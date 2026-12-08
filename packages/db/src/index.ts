@@ -8,7 +8,7 @@ export { uuidv7 } from './id.js';
 export { advisoryLockNamespace, advisoryLocks, gymAdvisoryLocks, gymAdvisoryLockKey, lockGym } from './locks.js';
 export type { GymAdvisoryLock } from './locks.js';
 export { auditActor, writeAudit } from './audit.js';
-export { readGymMarker, setGymMarkerLatest, setGymMarkerOnce } from './markers.js';
+export { lockGymForMarkers, readGymMarker, setGymMarkerLatest, setGymMarkerOnce } from './markers.js';
 export type { GymMarker, GymMarkerKey } from './markers.js';
 export { databaseCode } from './errors.js';
 export { allocateInvoiceNumber } from './invoice-numbers.js';

@@ -240,14 +240,20 @@ describe('when the steps run', () => {
     expect(runs()).toEqual([4, 3]);
   });
 
-  it('lets the caller go on after a failed step or an unreadable mark, and refuses to run inside a transaction', async () => {
+  it('names the steps that failed without throwing, every one for an unreadable mark, and refuses to run inside a transaction', async () => {
     await audit(gymA, 1);
     const failing: AuditCatchupStep = { key: 'failing', actions: [action], async apply() { throw new Error('step failed'); } }, after = recorder('then');
     const steps = [failing, after.step];
-    expect(await logged(() => catchup(steps).ensureCaughtUp(gymA))).toMatchObject([{ event: 'audit_catchup.step_failed', step: 'failing' }]);
+    const returned: (readonly string[])[] = [];
+    expect(await logged(async () => { returned.push(await catchup(steps).ensureCaughtUp(gymA)); }))
+      .toMatchObject([{ event: 'audit_catchup.step_failed', step: 'failing' }]);
     expect(after.pages).toHaveLength(1);
+    // Fresh marks mean nothing ran and nothing failed.
+    returned.push(await catchup([after.step]).ensureCaughtUp(gymA));
     const unreachable = createAuditCatchup({ steps: () => steps, scope: () => Promise.reject(new Error('database unavailable')) });
-    expect(await logged(() => unreachable.ensureCaughtUp(gymA))).toMatchObject([{ event: 'audit_catchup.marks_failed', gymId: gymA }]);
+    expect(await logged(async () => { returned.push(await unreachable.ensureCaughtUp(gymA)); }))
+      .toMatchObject([{ event: 'audit_catchup.marks_failed', gymId: gymA }]);
+    expect(returned).toEqual([['failing'], [], ['failing', 'then']]);
     await expect(database.forGym(gymA, () => catchup(steps).ensureCaughtUp(gymA))).rejects.toThrow('cannot run inside a transaction');
   });
 

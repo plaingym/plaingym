@@ -9,6 +9,7 @@ import { createFactories } from '@plaingym/db/testing/factories';
 import { createAuditCatchup } from '../../core/audit-catchup.js';
 import { TestClock } from '../../core/clock.js';
 import { createGymStatusService } from '../operator/status.js';
+import { backendPid, waitForWaiter } from '../privates/fixture.test-helper.js';
 import { createStaffInvitationService } from '../staff/profiles.invitations.js';
 import { checkSignatureImage } from '../waivers/signature-images.js';
 import { gymMarkersCatchup } from './markers.catchup.js';
@@ -60,6 +61,25 @@ it('refuses to resume a suspended gym whose deletion an earlier release started'
   // The resume catches the gym up itself.
   await expect(createGymStatusService({ scope: database.forGym, clock })(gymId, 'resume'))
     .rejects.toMatchObject({ code: 'conflict', details: { reason: ['deletion_started'] } });
+});
+
+it.each(['gym.suspended', 'gym.deletion_started'] as const)('waits for a transaction that locks the gym and then sets %s, and both commit', async key => {
+  // With a mark already there: inserting a first one locks the gym row itself.
+  await run();
+  await audit(key, 'gym', gymId);
+  // A suspend and a deletion's start lock the gym row, then set their marker.
+  const locked = Promise.withResolvers<number>(), waiting = Promise.withResolvers<void>();
+  const holder = database.forGym(gymId, async tx => {
+    await tx.select({ id: gyms.id }).from(gyms).where(eq(gyms.id, gymId)).for('update');
+    locked.resolve(await backendPid(tx));
+    await waiting.promise;
+    await setGymMarkerLatest(tx, { gymId, key, subjectId: gymId, at: at(20) });
+  });
+  const pid = await locked.promise, step = run();
+  const settled = Promise.allSettled([holder, step]);
+  try { await waitForWaiter(database, pid); } finally { waiting.resolve(); }
+  expect(await settled).toMatchObject([{ status: 'fulfilled' }, { status: 'fulfilled' }]);
+  expect(await markers()).toEqual([{ key, subjectId: gymId, setAt: at(20) }]);
 });
 
 it('keeps the first time of a once-only marker and the latest of one that moves, whatever this release wrote or the order read', async () => {

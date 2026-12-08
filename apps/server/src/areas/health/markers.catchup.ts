@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { setGymMarkerLatest, setGymMarkerOnce } from '@plaingym/db';
+import { lockGymForMarkers, setGymMarkerLatest, setGymMarkerOnce } from '@plaingym/db';
 import type { AuditCatchupStep, CatchupAuditRow } from '../../core/audit-catchup.js';
 
 type Marker = Parameters<typeof setGymMarkerOnce>[1];
@@ -28,6 +28,8 @@ export const gymMarkersCatchup: AuditCatchupStep = {
   actions: Object.keys(markers),
   async apply(tx, gymId, rows) {
     const found = rows.flatMap(row => markerOf(gymId, row) ?? []).sort((a, b) => a.at.getTime() - b.at.getTime());
+    // The gym before its markers, as an operator's suspend and a gym deletion's start take them.
+    if (found.length) await lockGymForMarkers(tx, gymId);
     for (const marker of found) await (markers[marker.key].once ? setGymMarkerOnce : setGymMarkerLatest)(tx, marker);
   },
 };

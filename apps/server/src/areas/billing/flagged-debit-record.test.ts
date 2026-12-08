@@ -17,6 +17,7 @@ import { createCheckoutDebitReviewProvider } from './alerts/checkout-debits.js';
 import { createPaymentService } from './payments.js';
 import { createPaymentRoutes } from './payments.routes.js';
 import { checkoutReviewAction } from './runner/reconciliation.js';
+import { invoiceProcessing } from './transitions/bank.js';
 import { createInvoiceTransitions, flaggedDebitRecorded } from './transitions/index.js';
 
 const db = useTestDatabase(), factory = createFactories(db), origin = 'https://gym.example.test';
@@ -94,6 +95,17 @@ describe("recording a settled Checkout bank debit flagged for its customer", () 
     expect(await f.audits('billing.invoice.paid')).toHaveLength(1);
     expect(await f.audits('billing.payment.recorded')).toHaveLength(1);
     expect(await read()).toBeNull();
+  });
+
+  it('refuses the flagged debit once an earlier release started another, with no catch-up since', async () => {
+    const f = await fixture();
+    f.clock.advance(60_000);
+    // What the earlier release left: its audit row only.
+    await factory('auditEvents', f.gymId, { action: invoiceProcessing, targetType: 'invoice', targetId: f.bill.id, occurredAt: f.clock.now(),
+      after: { status: 'processing', paymentIntentId: 'pi_2', sequence: 2 } });
+    await expect(f.service.recordFlaggedDebit(f.context, f.bill.id, { confirm: f.confirm })).rejects.toMatchObject(refused('debit_not_flagged'));
+    expect(f.findCharge).not.toHaveBeenCalled();
+    expect(await f.paid()).toEqual([]);
   });
 
   it('records nothing more on a repeat or a late webhook', async () => {

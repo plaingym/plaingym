@@ -3,13 +3,18 @@ import { expect, it, vi } from 'vitest';
 import { uuidv7 } from '@plaingym/db';
 import { TestClock } from '../../core/clock.js';
 import type { JobRegistration } from '../../core/registry.js';
+import { createBillingAlertJobs } from '../billing/alerts/alerts.jobs.js';
+import { createLapsedRefundJobs, createPaymentJobs } from '../billing/payments.jobs.js';
+import { detachJob } from '../billing/payments.mutations.js';
 import { createRunnerJobs, configureChargeRunner, rerunRestoreReconciliation } from '../billing/runner/runner.jobs.js';
 import type { ChargeRunner } from '../billing/runner/index.js';
 import { createTransitionJobs } from '../billing/transitions/transitions.jobs.js';
 import { createWebhookInboxRecoveryJobs } from '../billing/webhooks/inbox-recovery.jobs.js';
 import type { WebhookInbox } from '../billing/webhooks/inbox.js';
 import { createWebhookInboxJobs } from '../billing/webhooks/inbox.jobs.js';
-import { redactEarlierJob } from '../members/erasure-redaction.js';
+import { createCampaignJobs } from '../links/campaigns.jobs.js';
+import { campaignSendJob } from '../links/campaigns.js';
+import { clearBillingEmailJob, redactCustomerJob, redactEarlierJob } from '../members/erasure-redaction.js';
 import { createErasureJobs } from '../members/members.routes.js';
 import { createLeftoverPasswordJob } from '../staff/profiles.jobs.js';
 import { createAuditCatchupJobs } from './audit-catchup.jobs.js';
@@ -38,13 +43,18 @@ const hooked: readonly JobRegistration[] = [
   ...createRunnerJobs(() => undefined, undefined, undefined, stop),
   ...createWebhookInboxJobs({} as WebhookInbox, stop),
   ...createWebhookInboxRecoveryJobs(() => undefined, stop),
-  ...createErasureJobs({}, stop).filter(job => job.id === redactEarlierJob),
+  ...createLapsedRefundJobs({} as Parameters<typeof createLapsedRefundJobs>[0], stop),
+  ...createPaymentJobs(undefined, stop).filter(job => job.id === detachJob),
+  ...createBillingAlertJobs(() => undefined, stop).filter(job => job.id === 'billing.alerts.disputes'),
+  ...createCampaignJobs(undefined, stop).filter(job => job.id === campaignSendJob),
+  ...createErasureJobs({}, stop).filter(job => [redactCustomerJob, clearBillingEmailJob, redactEarlierJob].includes(job.id)),
   createLeftoverPasswordJob(() => undefined, stop),
 ];
-it('covers the transition, charge runner and webhook jobs, the daily erasure check and the staff password cleanup', () => {
-  expect(hooked.map(job => job.id).sort()).toEqual(['billing.runner.charge_failures', 'billing.runner.daily', 'billing.runner.reconcile',
-    'billing.runner.restore', 'billing.runner.retry', 'billing.transitions.effect', 'billing.transitions.publish', 'billing.webhooks.dispatch',
-    'billing.webhooks.recover', 'members.erasure.redact_earlier', 'staff.leftover_passwords']);
+it('covers the billing, erasure, campaign send and staff password jobs that read caught-up state', () => {
+  expect(hooked.map(job => job.id).sort()).toEqual(['billing.alerts.disputes', 'billing.payments.detach', 'billing.payments.settle_lapsed',
+    'billing.runner.charge_failures', 'billing.runner.daily', 'billing.runner.reconcile', 'billing.runner.restore', 'billing.runner.retry',
+    'billing.transitions.effect', 'billing.transitions.publish', 'billing.webhooks.dispatch', 'billing.webhooks.recover', 'links.campaigns.send',
+    'members.erasure.clear_billing_email', 'members.erasure.redact_customer', 'members.erasure.redact_earlier', 'staff.leftover_passwords']);
 });
 it.each(hooked.map(job => [job.id, job] as const))('%s catches its gym up first', async (_id, job) => {
   await expect(job.handler(undefined, context)).rejects.toThrow('caught up ' + gymId);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, eq, lt } from 'drizzle-orm';
 import type { Transaction } from './client.js';
+import { gyms } from './schema/gyms.js';
 import { gymMarkers } from './schema/markers.js';
 
 /** A marker's key, named after the audit action written beside it; `gym_markers_key_check` holds the same list. */
@@ -14,6 +15,14 @@ export async function readGymMarker(tx: Transaction, key: GymMarkerKey, subjectI
   const [row] = await tx.select({ setAt: gymMarkers.setAt }).from(gymMarkers)
     .where(and(eq(gymMarkers.key, key), eq(gymMarkers.subjectId, subjectId))).limit(1);
   return row?.setAt;
+}
+/**
+ * Locks the gym row `for key share`, as a new marker's foreign key does. A suspend and a deletion's start lock that row
+ * before their marker, so a transaction that sets their markers without changing the gym calls this first: taking the two
+ * in the other order can deadlock with them.
+ */
+export async function lockGymForMarkers(tx: Transaction, gymId: string): Promise<void> {
+  await tx.select({ id: gyms.id }).from(gyms).where(eq(gyms.id, gymId)).for('key share');
 }
 /**
  * Sets the marker unless it is set, keeping the first time. Returns whether this call set it: of two transactions setting

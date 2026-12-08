@@ -3,10 +3,12 @@ import { and, asc, eq, inArray, isNotNull, isNull, lte } from 'drizzle-orm';
 import { auditEvents, forGym, households, invoices, paymentMethods, payments, refunds, writeAudit } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
 import { idSchema } from '@plaingym/shared/contracts';
+import { caughtUpFirst, type EnsureCaughtUp } from '../../core/audit-catchup.js';
 import { notFound } from '../../core/interfaces/common.js';
 import { logInfo } from '../../core/log.js';
 import type { JobRegistration } from '../../core/registry.js';
 import { JobDeferred } from '../../infra/jobs/index.js';
+import { ensureCaughtUp } from '../health/audit-catchup.steps.js';
 import { untilStripeConnected } from '../settings/stripe-disconnected.js';
 import type { TransitionNotifications } from './transitions/notifications.js';
 import { snapshot } from './transitions/store.js';
@@ -21,9 +23,10 @@ export const lapsedRefundJob = 'billing.payments.settle_lapsed';
 /** The ordinary per-gym job lane serializes this sweep with duplicate-refund workers. A staff retry still sending a row
  * is waited for (`settleLapsed`). No transaction holds a provider call. */
 export function createLapsedRefundJobs(options: { scope?: typeof forGym; clock: Clock; transitions: InvoiceTransitions;
-  payments(gymId: string): Promise<Payments> }): readonly JobRegistration[] {
+  payments(gymId: string): Promise<Payments> },
+  caughtUp: EnsureCaughtUp = gymId => ensureCaughtUp(gymId, options.scope)): readonly JobRegistration[] {
   const scope = options.scope ?? forGym;
-  return [{ id: lapsedRefundJob, cron: '43 * * * *', async handler(_payload, context) {
+  return caughtUpFirst([{ id: lapsedRefundJob, cron: '43 * * * *', async handler(_payload, context) {
     const rows = await scope(context.gymId, tx => tx.select({ reservation: refunds, payment: payments }).from(refunds)
       .innerJoin(payments, eq(payments.id, refunds.paymentId)).where(and(eq(refunds.status, 'pending'), isNotNull(refunds.taggedAt),
         isNull(refunds.processorId), lte(refunds.createdAt, new Date(options.clock.now().getTime() - refundRetryWindowMs - refundSettleSkewMs)),
@@ -45,7 +48,7 @@ export function createLapsedRefundJobs(options: { scope?: typeof forGym; clock: 
         providerFor, payment, reservations).catch((error: unknown) => { failures.push(error); });
     }
     if (failures.length) throw failures[0];
-  } }];
+  } }], caughtUp);
 }
 
 interface DeliveryOptions {
@@ -57,7 +60,8 @@ interface DeliveryOptions {
 }
 let configured: DeliveryOptions | undefined;
 export function configurePaymentDelivery(options: DeliveryOptions) { configured = options; }
-export function createPaymentJobs(options?: DeliveryOptions): readonly JobRegistration[] {
+export function createPaymentJobs(options?: DeliveryOptions,
+  caughtUp: EnsureCaughtUp = gymId => ensureCaughtUp(gymId, options?.scope)): readonly JobRegistration[] {
   const read = () => { const value = options ?? configured; if (!value) throw new Error('Payment delivery is not configured'); return value; };
   return [
     { id: receiptJob, async handler(payload, ctx) {
@@ -72,7 +76,7 @@ export function createPaymentJobs(options?: DeliveryOptions): readonly JobRegist
       });
       await options.notifications.receipt(notice, { emailOnly: true });
     } },
-    { id: detachJob, async handler(payload, ctx) {
+    ...caughtUpFirst([{ id: detachJob, async handler(payload, ctx) {
       const { paymentMethodId, redactBillingDetails, customerId } = payload as { paymentMethodId: string; redactBillingDetails?: boolean; customerId?: unknown };
       idSchema.parse(paymentMethodId);
       const options = read(), scope = options.scope ?? forGym;
@@ -125,7 +129,7 @@ export function createPaymentJobs(options?: DeliveryOptions): readonly JobRegist
         await detach();
       }
       await recordCardDetached(scope, { gymId: ctx.gymId, actor: { kind: 'system' } }, ctx.clock, row);
-    } },
+    } }], caughtUp),
   ];
 }
 export const jobs = createPaymentJobs();

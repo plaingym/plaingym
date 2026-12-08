@@ -405,7 +405,8 @@ audit rows. Each key is named after the audit action written beside it, which st
 subject, checked by `gym_markers_gym_subject_check`), and `waiver.signature_image.claimed` and
 `waiver.signature_image.deleted` (a signature image's ID as subject). The app may change only `set_at` and never deletes
 a row; rows go with their gym. `readGymMarker`, `setGymMarkerOnce` (keeps the first time, and says whether this call
-set it) and `setGymMarkerLatest` (moves the time only forward) are the helpers. The migration backfills the markers
+set it), `setGymMarkerLatest` (moves the time only forward) and `lockGymForMarkers` (locks the gym row `for key share`
+before a marker is set, the order a suspend and a deletion's start use) are the helpers. The migration backfills the markers
 from the audit rows, each taking the ID of the row it comes from: a gym's first password cleanup run, its latest
 deletion start and latest suspend, and each signature image's latest claim and first deletion.
 

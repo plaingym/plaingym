@@ -12,6 +12,7 @@ export function createOperatorStatusRoutes(services: OperatorServices): readonly
       200: { description, content: { 'application/json': { schema: contract.response } } },
       404: { description: 'No gym has this ID' },
       409: { description: refused },
+      ...(action === 'resume' ? { 503: { description: "Couldn't check whether a deletion of the gym started; the gym stays suspended, so send the call again" } } : {}),
     } }, async (context) => context.json({ data: await change(context.req.valid('param').gymId, action) }, 200));
   return [
     statusRoute(operatorContracts.suspendGym, 'suspend', 'The gym is suspended', 'The gym is being deleted'),

@@ -58,8 +58,19 @@ job and the calls below do nothing.
   costs one. A failing step is logged (`audit_catchup.step_failed`), the others
   still run, and then the job fails, so Health shows it.
 * **Before other work.** `ensureCaughtUp(gymId)` runs the steps when a mark is
-  missing or over 20 minutes old. Billing's transition, charge runner and webhook
-  jobs, go-live's restore check, the daily erasure check, the staff password
-  cleanup and the operator's resume call it first, outside any transaction. A
-  failure is logged and the caller goes on. Go-live's check and the resume are the
-  only web requests that call it; other jobs and requests rely on the 15-minute job.
+  missing or over 20 minutes old. These call it first, outside any transaction:
+  * Jobs: billing's transition, charge runner and webhook jobs, its lapsed refund
+    sweep, dispute alert scan and card detach; link campaign sends; an erasure's
+    customer redaction, billing email clear and daily check; and the staff password
+    cleanup.
+  * Requests: go-live's restore check, Retry and Dismiss on a failed billing
+    follow-up, releasing or recording a flagged bank debit, and the operator's
+    resume.
+
+  Everything else relies on the 15-minute job. A failure is logged and the call
+  returns the failed steps' keys (every step's when the marks can't be read). The
+  callers go on, except the resume: if `gym_markers` failed it answers 503 and the
+  gym stays suspended.
+* **Gym row first.** The `gym_markers` step locks the gym row `for key share`
+  (`lockGymForMarkers`) before it sets a marker, the order an operator's suspend and
+  a gym deletion's start take them, so they can't deadlock.

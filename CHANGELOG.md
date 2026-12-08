@@ -53,10 +53,11 @@ and [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 - The bank debits an invoice is or was waiting for are now kept in a table of their own, filled by the upgrade from the
   earlier audit records. Those that start, fail or need checking while you are rolled back to the previous minor release
   are added in their order within 15 minutes of upgrading again. If you were rolled back for over 20 minutes, that happens
-  before billing's next job runs, the hourly check of unsettled debits included. After a shorter rollback, that check can
-  run first and take an earlier failed debit on the same invoice for the current one, which makes the invoice payable
-  again while the new debit settles. "Stop waiting for this bank debit" on the invoice can do the same, so don't use it
-  in the first 15 minutes after upgrading again.
+  before billing's next job runs, the hourly check of unsettled debits included, and before "Stop waiting for this bank
+  debit" on an invoice acts. After a shorter rollback, that check can run first and take an earlier failed debit on the
+  same invoice for the current one, which makes the invoice payable again while the new debit settles. "Stop waiting for
+  this bank debit" can then do the same, so after a shorter rollback don't use it in the first 15 minutes after upgrading
+  again.
 - How a refund came about, what Stripe later reported about it and when an invoice was first refunded are now kept on
   the refund and the invoice, filled by the upgrade from the earlier audit records. Refunds and Stripe reports recorded
   while you are rolled back to the previous minor release are caught up within 15 minutes of upgrading again. What

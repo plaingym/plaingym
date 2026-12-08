@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { AppError } from '@plaingym/shared';
 import { healthContracts } from '@plaingym/shared/contracts';
+import type { EnsureCaughtUp } from '../../core/audit-catchup.js';
 import { route, type RouteRegistration } from '../../core/registry.js';
 import { createContextTranslator } from '../../core/language.js';
 import type { TransitionEffects } from '../billing/transitions/effects.js';
+import { ensureCaughtUp } from './audit-catchup.steps.js';
 
 const t = createContextTranslator();
 
 type EffectFailures = Pick<TransitionEffects, 'exhaustedEffects' | 'retryEffect' | 'dismissEffect'>;
 let configured: EffectFailures | undefined;
 export function configureEffectFailures(effects: EffectFailures) { configured = effects; }
-export function createEffectFailureRoutes(effects?: EffectFailures): readonly RouteRegistration[] {
+/** Retry and Dismiss catch the gym up first, so they see a dismissal or retry an earlier release only audited. */
+export function createEffectFailureRoutes(effects?: EffectFailures, caughtUp: EnsureCaughtUp = ensureCaughtUp): readonly RouteRegistration[] {
   const read = () => {
     const found = effects ?? configured;
     if (!found) throw new AppError('unavailable', t('health/effect-failures:serverUnavailable'));
@@ -31,7 +34,9 @@ export function createEffectFailureRoutes(effects?: EffectFailures): readonly Ro
         responses: { 200: { description: 'Invoice effect action', content: { 'application/json': { schema: contract.response } } } } }, async c => {
         const context = c.get('context'), principal = context.principal;
         if (principal.kind !== 'staff' || principal.gymId !== context.gym.gymId) throw new AppError('not_found', 'Gym not found');
-        const data = await read()[action]({ gymId: context.gym.gymId, actor: { kind: 'user', userId: principal.userId } }, c.req.valid('json').effectId);
+        const service = read();
+        await caughtUp(context.gym.gymId);
+        const data = await service[action]({ gymId: context.gym.gymId, actor: { kind: 'user', userId: principal.userId } }, c.req.valid('json').effectId);
         c.header('Cache-Control', 'no-store');
         return c.json({ data }, 200);
       });

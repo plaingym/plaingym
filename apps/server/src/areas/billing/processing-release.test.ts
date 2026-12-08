@@ -2,7 +2,7 @@
 import '@hono/zod-openapi';
 import { describe, expect, it, vi } from 'vitest';
 import { and, eq } from 'drizzle-orm';
-import { auditEvents, invoices, paymentMethods, uuidv7 } from '@plaingym/db';
+import { auditCatchupMarks, auditEvents, invoices, paymentMethods, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { type StaffRole } from '@plaingym/shared';
@@ -12,13 +12,14 @@ import { TestClock } from '../../core/clock.js';
 import type { Principal } from '../../core/context.js';
 import { setLogSink } from '../../core/log.js';
 import type { ChargeOutcome, Payments } from '../../infra/payments/index.js';
+import { ensureCaughtUp } from '../health/audit-catchup.steps.js';
 import { authorize } from '../staff/auth.permissions.js';
 import { createCheckoutDebitReviewProvider } from './alerts/checkout-debits.js';
 import { createPaymentService, type PaymentOptions } from './payments.js';
 import { createPaymentRoutes } from './payments.routes.js';
 import { checkoutReviewAction } from './runner/reconciliation.js';
 import { createInvoiceTransitions, processingReleased } from './transitions/index.js';
-import { retriesStopped } from './transitions/bank.js';
+import { invoiceProcessing, retriesStopped } from './transitions/bank.js';
 
 const db = useTestDatabase(), factory = createFactories(db), origin = 'https://gym.example.test';
 type Answer = ChargeOutcome | Error;
@@ -62,6 +63,28 @@ type Fixture = Awaited<ReturnType<typeof fixture>>;
 const refused = (reason: string, code = 'conflict') => ({ code, details: { reason: [reason] } });
 
 describe('releasing an invoice stuck on a flagged Checkout bank debit', () => {
+  it('sees the debit an earlier release started after the flagged one, once the marks are old', async () => {
+    const f = await fixture();
+    expect(await ensureCaughtUp(f.gymId, db.forGym)).toEqual([]);
+    // What the earlier release left when the flagged debit failed and the payer started another: its audit row only.
+    f.clock.advance(60_000);
+    await factory('auditEvents', f.gymId, { action: invoiceProcessing, targetType: 'invoice', targetId: f.bill.id, occurredAt: f.clock.now(),
+      after: { status: 'processing', paymentIntentId: 'pi_2', sequence: 2 } });
+    await db.forGym(f.gymId, tx => tx.update(auditCatchupMarks).set({ readCreatedAt: new Date(Date.now() - 3_600_000) }));
+    expect(await f.service.getInvoice(f.gymId, f.bill.id)).toMatchObject({ debitFlagged: true });
+    await expect(f.service.releaseProcessing(f.context, f.bill.id)).rejects.toMatchObject(refused('debit_not_stuck'));
+    expect(f.findCharge).not.toHaveBeenCalled();
+    expect((await f.row()).status).toBe('processing');
+  });
+
+  it('goes on when the catch-up fails', async () => {
+    const f = await fixture(), caughtUp = vi.fn(async () => ['payment_intents']);
+    const service = createPaymentService({ scope: db.forGym, clock: f.clock, transitions: f.transitions, caughtUp,
+      paymentsFor: async () => ({ findCharge: f.findCharge }) as unknown as Payments });
+    expect(await service.releaseProcessing(f.context, f.bill.id)).toMatchObject({ status: 'open' });
+    expect(caughtUp).toHaveBeenCalledExactlyOnceWith(f.gymId);
+  });
+
   it('makes a one-off invoice open once Stripe reports the debit cancelled, without dunning, and cash then pays it', async () => {
     const f = await fixture();
     const before = await f.audits();

@@ -4,12 +4,14 @@ import { allocateInvoiceNumber, auditEvents, forGym, households, invoices, invoi
   paymentAttempts, chargeTypes, chargeTypeTaxRates, taxRates, uuidv7, type Transaction } from '@plaingym/db';
 import { AppError, type Clock } from '@plaingym/shared';
 import * as c from '@plaingym/shared/contracts';
+import type { EnsureCaughtUp } from '../../core/audit-catchup.js';
 import { clock as defaultClock } from '../../core/clock.js';
 import { logError } from '../../core/log.js';
 import { notFound, type MutationContext } from '../../core/interfaces/common.js';
 import type { GymSettingsAccessor } from '../../core/interfaces/gym-settings.js';
 import { isProviderOutage, type ChargeOutcome, type DetachOptions, type Payments } from '../../infra/payments/index.js';
 import type { JobRecovery, Jobs } from '../../infra/jobs/index.js';
+import { ensureCaughtUp } from '../health/audit-catchup.steps.js';
 import { gymSettingsAccessor } from '../settings/settings.js';
 import { catalogAudit } from './catalog.js';
 import { calculateOneOffInvoice } from './invoicing/index.js';
@@ -33,6 +35,8 @@ export interface PaymentOptions {
   runner?: Pick<ChargeRunner, 'charge'>;
   /** The runtime delegates to the gym's Payments.detachPaymentMethod outside the transaction. */
   detachCard?: (gymId: string, processorId: string, options?: DetachOptions) => Promise<void>;
+  /** Run before a flagged bank debit is released or recorded, so a debit an earlier release only audited counts. */
+  caughtUp?: EnsureCaughtUp;
 }
 export const presentInvoice = (r: typeof invoices.$inferSelect) => c.invoiceSchema.parse({
   id: r.id, createdAt: r.createdAt.toISOString(), householdId: r.householdId, kind: r.kind, status: r.status,
@@ -110,6 +114,7 @@ export async function issueOneOff(tx: Transaction, context: MutationContext, clo
 export function createPaymentService(options: PaymentOptions = {}) {
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
   const settings = options.settings ?? gymSettingsAccessor;
+  const caughtUp = options.caughtUp ?? (gymId => ensureCaughtUp(gymId, scope));
   const transitions = options.transitions ?? createInvoiceTransitions({ scope, clock });
   const dependencies = { ...options, scope, clock, settings, transitions };
   const mutations = createPaymentMutations(dependencies);
@@ -261,6 +266,7 @@ export function createPaymentService(options: PaymentOptions = {}) {
      * released here; a release that loses to a new bank debit is `debit_not_stuck`.
      */
     async releaseProcessing(context: MutationContext, invoiceId: string) {
+      await caughtUp(context.gymId);
       const { paymentIntentId, customerId } = await scope(context.gymId, async tx => {
         const row = await loadInvoice(tx, invoiceId, true);
         if (row.status !== 'processing') notProcessing();
@@ -300,6 +306,7 @@ export function createPaymentService(options: PaymentOptions = {}) {
      */
     async recordFlaggedDebit(context: MutationContext, invoiceId: string, input: c.RecordFlaggedDebitRequest) {
       const { confirm } = c.recordFlaggedDebitRequestSchema.parse(input);
+      await caughtUp(context.gymId);
       const notFlagged = () => paymentConflict('debit_not_flagged', 'This bank debit has not been flagged for a customer mismatch');
       const flagged = () => scope(context.gymId, async tx => {
         const row = await loadInvoice(tx, invoiceId);

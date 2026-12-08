@@ -11,7 +11,7 @@ import type { RequestContext } from '../../core/context.js';
 import { createMembersService, releaseErasedCheckoutJob, type MembersService } from './members.js';
 import { createMemberPhotoService, type MemberUploads } from './photos.js';
 import type { HouseholdPinSecret } from './pin.js';
-import type { EnsureCaughtUp } from '../../core/audit-catchup.js';
+import { caughtUpFirst, type EnsureCaughtUp } from '../../core/audit-catchup.js';
 import type { JobRecovery, Jobs } from '../../infra/jobs/index.js';
 import { ensureCaughtUp } from '../health/audit-catchup.steps.js';
 import { promoteWaitlist, type PromotionNoticeOptions } from '../bookings/bookings.js';
@@ -87,7 +87,7 @@ export function configureMembers(options: ErasureOptions & PromotionNoticeOption
  */
 export function createErasureJobs(supplied?: Pick<ErasureOptions, 'redactCustomer' | 'clearBillingEmail' | 'billingEmailSecret' | 'jobs' | 'releaseCheckout'> & { scope?: typeof forGym; uploadsFor?: MemberUploads },
   caughtUp: EnsureCaughtUp = gymId => ensureCaughtUp(gymId, supplied?.scope)): readonly JobRegistration[] {
-  return [{ id: redactCustomerJob, async handler(payload, ctx) {
+  return [...caughtUpFirst([{ id: redactCustomerJob, async handler(payload, ctx) {
     const { customerId, erasure, marker } = redactPayload.parse(payload);
     const redact = (supplied ?? configured)?.redactCustomer;
     if (!redact) throw new Error('Customer redaction is not configured');
@@ -99,7 +99,7 @@ export function createErasureJobs(supplied?: Pick<ErasureOptions, 'redactCustome
     const scope = supplied?.scope ?? forGym;
     await untilStripeConnected(scope, ctx.gymId, () => clearErasedBillingEmail(payload, ctx.gymId, clear,
       { secret: secret ?? '', clock: ctx.clock, timezone: ctx.timezone, jobs, scope }));
-  } },
+  } }], caughtUp),
   { id: releaseErasedFilesJob, async handler(payload, ctx) {
     const uploadsFor = (supplied ?? configured)?.uploadsFor;
     if (!uploadsFor) throw new Error('Erased file release is not configured');

@@ -12,12 +12,14 @@ import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createApp } from '../../core/app.js';
 import { TestClock } from '../../core/clock.js';
 import type { RequestEnvironment } from '../../core/context.js';
+import { setLogSink } from '../../core/log.js';
 import type { PermissionMiddleware } from '../../core/registry.js';
 import { createTenantResolver } from '../../core/tenancy.js';
 import { createGymJobPolicy } from '../../core/tenancy-jobs.js';
 import { PostgresJobs } from '../../infra/jobs/postgres.js';
 import { createGymsCommand } from '../../cli/gyms.js';
 import { createStatusSubcommands } from '../../cli/gyms-status.js';
+import { gymMarkersCatchup } from '../health/markers.catchup.js';
 import { createGymDeleteService } from '../settings/gym-delete.js';
 import { createTwoGyms, gymRows, operatorTestApi, type TestGym } from './fixture.test-helper.js';
 import { createGymStatusService } from './status.js';
@@ -86,6 +88,7 @@ describe('suspend and resume', () => {
       async caughtUp(gymId) {
         caught.push(gymId);
         await database.forGym(gymId, tx => setGymMarkerLatest(tx, { gymId, key: 'gym.deletion_started', subjectId: gymId, at: new Date('2026-12-02T12:00:00Z') }));
+        return [];
       } });
     await service(b.id, 'resume');
     await service(a.id, 'suspend');
@@ -93,6 +96,35 @@ describe('suspend and resume', () => {
     expect(caught).toEqual([]);
     await expect(service(a.id, 'resume')).rejects.toMatchObject({ code: 'conflict', details: { reason: ['deletion_started'] } });
     expect(caught).toEqual([a.id]);
+  });
+
+  it('answers a resume 503 and keeps the gym suspended while the markers step fails, then refuses the deletion it finds', async () => {
+    const { a } = await createTwoGyms(database), api = operatorTestApi(database);
+    // An earlier release's deletion that failed partway, only audited.
+    await setStatus(a, 'suspended');
+    await database.forGym(a.id, (tx) => writeAudit(tx, { gymId: a.id, actorKind: 'system', action: 'gym.deletion_started', targetType: 'gym',
+      targetId: a.id, occurredAt: api.clock.now() }));
+    const before = await gymRows(database, a.id);
+    const failing = vi.spyOn(gymMarkersCatchup, 'apply').mockRejectedValue(new Error('markers step failed')), previous = setLogSink(() => undefined);
+    try {
+      const response = await change(api, a, 'resume');
+      expect(response.status).toBe(503);
+      expect((await response.json()).error).toMatchObject({ code: 'unavailable' });
+      expect(failing).toHaveBeenCalledOnce();
+    } finally { failing.mockRestore(); setLogSink(previous); }
+    expect(await gymRows(database, a.id)).toEqual(before);
+    const refused = await change(api, a, 'resume');
+    expect(refused.status).toBe(409);
+    expect((await refused.json()).error).toMatchObject({ details: { reason: ['deletion_started'] } });
+    expect(await gymRows(database, a.id)).toEqual(before);
+  });
+
+  it('resumes a gym when only another catch-up step failed', async () => {
+    const { a } = await createTwoGyms(database);
+    await setStatus(a, 'suspended');
+    const service = createGymStatusService({ scope: database.forGym, clock: new TestClock(new Date('2026-12-01T12:00:00Z')),
+      caughtUp: async () => ['payment_intents'] });
+    expect(await service(a.id, 'resume')).toEqual({ gymId: a.id, status: 'active' });
   });
 
   it('answers 409 for a deleting gym and 404 for an unknown one, changing nothing', async () => {

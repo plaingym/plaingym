@@ -27,8 +27,11 @@ export interface AuditCatchupStep {
   readonly actions: readonly string[];
   apply(tx: Transaction, gymId: string, rows: readonly CatchupAuditRow[]): Promise<void>;
 }
-/** Catches the gym up before its caller acts. Called outside any transaction; a failed step never stops the caller. */
-export type EnsureCaughtUp = (gymId: string) => Promise<void>;
+/**
+ * Catches the gym up before its caller acts. Called outside any transaction; a failed step never throws, so a caller that
+ * ignores the result goes on.
+ */
+export type EnsureCaughtUp = (gymId: string) => Promise<unknown>;
 
 /** Audit rows one transaction reads, whether or not they are the step's. */
 export const catchupPageSize = 500;
@@ -118,14 +121,17 @@ export function createAuditCatchup(options: { steps: () => readonly AuditCatchup
       const failed = await runSteps(gymId, steps);
       if (failed.length) throw new Error(`Audit catch-up steps failed: ${failed.join(', ')}`);
     },
-    /** Runs the steps when a mark is missing or over 20 minutes old. A failure is logged, and the caller goes on. */
-    async ensureCaughtUp(gymId: string): Promise<void> {
+    /**
+     * Runs the steps when a mark is missing or over 20 minutes old. A failure is logged, not thrown: it returns the keys of
+     * the steps that failed, every step's when the marks can't be read.
+     */
+    async ensureCaughtUp(gymId: string): Promise<readonly string[]> {
       assertNoTransaction('Audit catch-up');
       const steps = activeSteps();
-      if (!steps.length) return;
-      try { if (await marksWithin(gymId, steps, ensureAgeSeconds)) return; }
-      catch (error) { logError('audit_catchup.marks_failed', { gymId }, error); return; }
-      await runSteps(gymId, steps);
+      if (!steps.length) return [];
+      try { if (await marksWithin(gymId, steps, ensureAgeSeconds)) return []; }
+      catch (error) { logError('audit_catchup.marks_failed', { gymId }, error); return steps.map(step => step.key); }
+      return runSteps(gymId, steps);
     },
   };
 }

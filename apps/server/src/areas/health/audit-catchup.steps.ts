@@ -38,5 +38,8 @@ export const auditCatchupSteps = (): readonly AuditCatchupStep[] => [
 
 /** The app's catch-up. Tests pass their database's scope. */
 export function appAuditCatchup(scope: typeof forGym = forGym) { return createAuditCatchup({ steps: auditCatchupSteps, scope }); }
-/** Called before work that reads state an earlier release may have left only in the audit rows, outside any transaction. */
-export async function ensureCaughtUp(gymId: string, scope?: typeof forGym): Promise<void> { await appAuditCatchup(scope).ensureCaughtUp(gymId); }
+/**
+ * Called before work that reads state an earlier release may have left only in the audit rows, outside any transaction.
+ * Returns the keys of the steps that failed; most callers go on whatever it returns.
+ */
+export async function ensureCaughtUp(gymId: string, scope?: typeof forGym): Promise<readonly string[]> { return appAuditCatchup(scope).ensureCaughtUp(gymId); }
