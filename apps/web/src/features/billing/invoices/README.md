@@ -83,9 +83,10 @@ can't be released here. After a release, or after a review hold is released, the
 page says so, and says when the household has no default payment method the
 billing run can charge (a failed debit on an unusable account removes that bank
 account, and a default that can't be the default doesn't count); when the method
-list can't be read, it says only that the release happened. On the same invoice,
-owners (`integrations.manage`, the access's `settleDebit`) also see **Record this
-settled bank debit**: its dialog reads Stripe when it opens and shows the payment
+list can't be read, it says only that the release happened. When the debit was
+flagged because its Stripe customer isn't the household's (the detail's
+`debitMismatch`), owners (`integrations.manage`, the access's `settleDebit`) also
+see **Record this settled bank debit**: its dialog reads Stripe when it opens and shows the payment
 (intent ID, amount, the Stripe customer that paid, the household's Stripe customer
 and the settled time), with Confirm disabled until that read answers; Confirm
 records exactly that intent and customer, and the page then says the invoice is

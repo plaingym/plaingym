@@ -17,7 +17,7 @@ const createdAt = '2026-10-25T12:00:00Z', gymId = id(1), home = id(2);
 const invoice: Invoice = { id: id(3), createdAt, householdId: home, kind: 'one_off', status: 'processing', number: 42,
   dueOn: '2026-10-25', periodStartsOn: null, periodEndsOn: null, amountCents: 2500, currency: 'USD', paidAt: null, needsReview: false,
   disputeId: null, disputeStatus: null };
-const flagged: InvoiceDetail = { invoice, payments: [], refunds: [], lineItems: [], debitFlagged: true };
+const flagged: InvoiceDetail = { invoice, payments: [], refunds: [], lineItems: [], debitFlagged: true, debitMismatch: true };
 const debit: FlaggedDebit = { paymentIntentId: 'pi_3Q0settledDebit', amountCents: 2500, currency: 'USD', stripeCustomerId: 'cus_payer',
   householdCustomerId: 'cus_household', settledAt: '2026-10-24T18:30:00.000Z' };
 const owner: InvoiceAccess = { record: true, refund: true, links: true, settleDebit: true };
@@ -39,7 +39,8 @@ function start(access: InvoiceAccess, answer?: (body: unknown) => Response | und
       bodies.push(body);
       const response = answer?.(body) ?? Response.json({ data: { debit,
         invoice: body.confirm ? { ...invoice, status: 'paid', paidAt: debit.settledAt } : null } });
-      if (response.ok && body.confirm) current = { ...shown, invoice: { ...invoice, status: 'paid', paidAt: debit.settledAt }, debitFlagged: false };
+      if (response.ok && body.confirm) current = { ...shown, invoice: { ...invoice, status: 'paid', paidAt: debit.settledAt },
+        debitFlagged: false, debitMismatch: false };
       return response;
     }
     if (url.pathname.endsWith('/payment-methods')) return Response.json({ data: [], pagination: { limit: 25, offset: 0, total: 0 } });
@@ -55,17 +56,30 @@ function start(access: InvoiceAccess, answer?: (body: unknown) => Response | und
 }
 const button = 'Record this settled bank debit';
 
-it('offers the record only to an owner, on a processing invoice whose debit was flagged', async () => {
+const stopWaiting = 'Stop waiting for this bank debit';
+
+it('offers the record only to an owner, on a processing invoice whose debit was flagged for its customer', async () => {
   start({ record: true, refund: true, links: true });
-  await screen.findByRole('button', { name: 'Stop waiting for this bank debit' });
+  await screen.findByRole('button', { name: stopWaiting });
   expect(screen.queryByRole('button', { name: button })).toBeNull();
   cleanup();
-  start(owner, undefined, { ...flagged, debitFlagged: false });
+  start(owner, undefined, { ...flagged, debitFlagged: false, debitMismatch: false });
   await screen.findByRole('heading', { name: 'Invoice items' });
   expect(screen.queryByRole('button', { name: button })).toBeNull();
   cleanup();
   start(owner);
   expect(await screen.findByRole('button', { name: button })).toBeDefined();
+  expect(screen.getByRole('button', { name: stopWaiting })).toBeDefined();
+});
+
+// The detail names no reason: a `pending` and an `attempt_resolved` finding both arrive as flagged without a mismatch.
+it.each([
+  ['a pending or attempt_resolved finding', { ...flagged, debitMismatch: false }],
+  ['a detail without the field', (({ debitMismatch: _mismatch, ...rest }) => rest)(flagged)],
+] as const)('offers an owner only to stop waiting for a debit not flagged for its customer: %s', async (_name, shown) => {
+  start(owner, undefined, shown);
+  expect(await screen.findByRole('button', { name: stopWaiting })).toBeDefined();
+  expect(screen.queryByRole('button', { name: button })).toBeNull();
 });
 
 it("shows Stripe's payment as read now, then records exactly that payment and customer", async () => {

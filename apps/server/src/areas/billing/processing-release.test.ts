@@ -24,8 +24,8 @@ import { invoiceProcessing, retriesStopped } from './transitions/bank.js';
 const db = useTestDatabase(), factory = createFactories(db), origin = 'https://gym.example.test';
 type Answer = ChargeOutcome | Error;
 
-/** A processing invoice whose latest processing intent is `pi_1`, with the sweep's finding for `findingFor`. */
-async function fixture(options: { kind?: 'one_off' | 'cycle'; reason?: string; findingFor?: string; older?: boolean } = {}) {
+/** A processing invoice whose latest processing intent is `pi_1`, with the sweep's finding for `findingFor` unless `unflagged`. */
+async function fixture(options: { kind?: 'one_off' | 'cycle'; reason?: string; findingFor?: string; older?: boolean; unflagged?: boolean } = {}) {
   const gymId = uuidv7(), clock = new TestClock('2026-11-20T12:00:00Z');
   await factory('gyms', gymId, { currency: 'USD', billingEnabled: true });
   const user = await factory('authUser', gymId), home = await factory('households', gymId, { stripeCustomerId: 'cus_1' });
@@ -40,7 +40,7 @@ async function fixture(options: { kind?: 'one_off' | 'cycle'; reason?: string; f
   }
   await transitions.paymentProcessing(system, { invoiceId: bill.id, paymentIntentId: 'pi_1' });
   await db.forGym(gymId, tx => tx.update(invoices).set({ checkoutSessionId: 'cs_1', checkoutExpiresAt: clock.now() }).where(eq(invoices.id, bill.id)));
-  await factory('auditEvents', gymId, { action: checkoutReviewAction, targetType: 'invoice', targetId: bill.id,
+  if (!options.unflagged) await factory('auditEvents', gymId, { action: checkoutReviewAction, targetType: 'invoice', targetId: bill.id,
     after: { reason: options.reason ?? 'customer_mismatch', paymentIntentId: options.findingFor ?? 'pi_1' } });
   const answers: Answer[] = [];
   const identity = { id: 'pi_1', amount: 2500, currency: 'usd', customerId: 'cus_1', metadata: { gymId, invoiceId: bill.id } };
@@ -232,11 +232,20 @@ describe('releasing an invoice stuck on a flagged Checkout bank debit', () => {
 
   it('marks only a processing invoice whose latest debit was flagged in the invoice detail', async () => {
     const f = await fixture();
-    expect(await f.service.getInvoice(f.gymId, f.bill.id)).toMatchObject({ debitFlagged: true });
+    expect(await f.service.getInvoice(f.gymId, f.bill.id)).toMatchObject({ debitFlagged: true, debitMismatch: true });
+    const unflagged = await fixture({ unflagged: true });
+    expect(await unflagged.service.getInvoice(unflagged.gymId, unflagged.bill.id)).toMatchObject({ debitFlagged: false, debitMismatch: false });
+    // A mismatch on an earlier debit says nothing about the one now processing.
     const older = await fixture({ older: true, findingFor: 'pi_0' });
-    expect(await older.service.getInvoice(older.gymId, older.bill.id)).toMatchObject({ debitFlagged: false });
+    expect(await older.service.getInvoice(older.gymId, older.bill.id)).toMatchObject({ debitFlagged: false, debitMismatch: false });
     await f.service.releaseProcessing(f.context, f.bill.id);
-    expect(await f.service.getInvoice(f.gymId, f.bill.id)).toMatchObject({ invoice: { status: 'open' }, debitFlagged: false });
+    expect(await f.service.getInvoice(f.gymId, f.bill.id))
+      .toMatchObject({ invoice: { status: 'open' }, debitFlagged: false, debitMismatch: false });
+  });
+
+  it.each(['pending', 'attempt_resolved'])('marks a debit flagged as %s without calling it a customer mismatch', async reason => {
+    const f = await fixture({ reason });
+    expect(await f.service.getInvoice(f.gymId, f.bill.id)).toMatchObject({ debitFlagged: true, debitMismatch: false });
   });
 
   it('releases a debit whose metadata names no invoice', async () => {

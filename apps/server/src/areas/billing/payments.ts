@@ -169,9 +169,11 @@ export function createPaymentService(options: PaymentOptions = {}) {
       const paid = await tx.select().from(payments).where(eq(payments.invoiceId, id)).orderBy(asc(payments.id));
       const returned = await tx.select({ refund: refunds }).from(refunds).innerJoin(payments, eq(payments.id, refunds.paymentId))
         .where(eq(payments.invoiceId, id)).orderBy(asc(refunds.id));
-      const debitFlagged = row.status === 'processing' && (await flaggedDebit(tx, row)) !== null;
+      const flagged = row.status === 'processing' ? await flaggedDebit(tx, row) : null;
+      const debitFlagged = flagged !== null;
+      const debitMismatch = flagged !== null && await mismatchFlagged(tx, id, flagged);
       const stripeRefundLeftCents = await stripeRefundLeft(tx, id);
-      return c.invoiceDetailSchema.parse({ invoice: presentInvoice(row), debitFlagged, ...(stripeRefundLeftCents ? { stripeRefundLeftCents } : {}),
+      return c.invoiceDetailSchema.parse({ invoice: presentInvoice(row), debitFlagged, debitMismatch, ...(stripeRefundLeftCents ? { stripeRefundLeftCents } : {}),
         lineItems: lines.map(({ gymId: _gym, createdAt, ...line }) => ({ ...line, createdAt: createdAt.toISOString() })),
         payments: paid.map(presentPayment), refunds: returned.map(r => presentRefund(r.refund)) });
     });

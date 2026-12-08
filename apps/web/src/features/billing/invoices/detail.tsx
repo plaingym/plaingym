@@ -187,7 +187,7 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
           {unchargedReason && <p id={chargeReason} className="text-sm text-muted-foreground sm:self-center">{text('chargeUncharged')}</p>}</>}
         {collectible && invoice.needsReview && access.refund && <Button variant="outline" onClick={event => open({ kind: 'releaseHold' }, event)}>{text('releaseHold')}</Button>}
         {invoice.status === 'processing' && access.refund && data.debitFlagged === true && <Button variant="outline" onClick={event => open({ kind: 'releaseProcessing' }, event)}>{text('releaseProcessing')}</Button>}
-        {invoice.status === 'processing' && access.settleDebit && data.debitFlagged === true && <Button variant="outline" onClick={event => open({ kind: 'recordDebit' }, event)}>{text('recordDebit')}</Button>}
+        {invoice.status === 'processing' && access.settleDebit && data.debitMismatch === true && <Button variant="outline" onClick={event => open({ kind: 'recordDebit' }, event)}>{text('recordDebit')}</Button>}
         {collectible && access.refund && <Button variant="destructive" onClick={event => open({ kind: 'voidInvoice' }, event)}>{text('voidInvoice')}</Button>}
         {collectible && invoice.amountCents > 0 && access.links && <Button variant="outline" onClick={event => open({ kind: 'link' }, event)}>{text('payLink')}</Button>}
         {stripeRefundLeft !== undefined && <Button variant="outline" onClick={event => open({ kind: 'stripeRefund', amountCents: stripeRefundLeft }, event)}>{text('stripeRefund')}</Button>}

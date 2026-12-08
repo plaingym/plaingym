@@ -98,7 +98,8 @@ failed bank attempts. A later failure for that intent finds the invoice no longe
 processing and is ignored. The invoice detail (`GET /api/billing/invoices/{invoiceId}`)
 carries `debitFlagged`, true only for a `processing` invoice whose latest
 processing intent the sweep flagged, and the admin invoice page offers **Stop
-waiting for this bank debit** only then. After a release, the page says so when
+waiting for this bank debit** only then. It also carries `debitMismatch`, true only
+when that intent has a `customer_mismatch` finding (below). After a release, the page says so when
 the household has no active default payment method left that the billing run can charge.
 
 A debit the sweep flagged because its Stripe customer isn't the household's
@@ -129,9 +130,9 @@ the accepted `customer_mismatch` and both customers. A payment recorded meanwhil
 by the webhook, a repeat or a concurrent record leaves the transition ignored and
 the request refused `already_paid`; a new bank debit started meanwhile refuses
 `debit_not_flagged`. The admin invoice page offers owners **Record this settled
-bank debit** on an invoice with `debitFlagged`; its dialog shows the check's
-answer and confirms exactly that intent and customer. The sweep itself still
-records nothing for a mismatched customer.
+bank debit** on an invoice with `debitMismatch`, so not on a debit flagged only for
+another reason; its dialog shows the check's answer and confirms exactly that intent
+and customer. The sweep itself still records nothing for a mismatched customer.
 
 When a Stripe disconnect left a cancelled private lesson's card or bank-debit refund
 to staff (`processorPaymentsLeftToStaff` in `alerts/refund-owed.ts`), the invoice

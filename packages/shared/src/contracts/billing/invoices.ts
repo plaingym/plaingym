@@ -100,6 +100,11 @@ export const invoiceDetailSchema = z.strictObject({
   /** True when the invoice is processing and its latest bank debit was flagged for checking; a release is offered only then. */
   debitFlagged: z.boolean().optional(),
   /**
+   * True when that debit was flagged because its Stripe customer isn't the household's (`customer_mismatch`); recording
+   * it once it settles is offered only then.
+   */
+  debitMismatch: z.boolean().optional(),
+  /**
    * What the card and bank payments of a cancelled private lesson still hold when a Stripe disconnect left their refund
    * to staff, in the invoice's currency. Absent when nothing is left or a refund of them is pending; recording them as
    * already refunded in Stripe is offered only with it.
