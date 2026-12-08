@@ -1,12 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { beforeEach, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
+import { OpenAPIHono } from '@hono/zod-openapi';
 import { gyms, gymDomains } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
+import { demoCreationResponse } from '@plaingym/shared/contracts';
 import { createGymDeleteService } from '../areas/settings/gym-delete.js';
+import { authorize } from '../areas/staff/auth.permissions.js';
 import { TestClock } from '../core/clock.js';
+import type { RequestEnvironment } from '../core/context.js';
+import { errorHandler } from '../core/errors.js';
 import { setLogSink } from '../core/log.js';
+import { createServerRegistry } from '../core/registry.js';
 import { PostgresJobs } from '../infra/jobs/postgres.js';
+import { createDemoRoutes } from './demo.routes.js';
 import { createDemoService } from './service.js';
 import { createDemoPool } from './pool.js';
 import { sandboxFlavourId, sandboxSettings, type DemoConfig } from './config.js';
@@ -143,7 +150,7 @@ it('moves the showcases to their new hosts when the default flavour changes, nev
   const f = fixture();
   await f.pool.refill();
   const swapped = f.makePool({ flavours: ['judo', 'bjj'] });
-  // Until each moves, a showcase off its flavour's host isn't offered: a copy asked on that host is of the host's flavour.
+  // Until each moves, a showcase off its flavour's host isn't offered: that host is about to show another flavour.
   expect([...(await swapped.showcases()).keys()]).toEqual([]);
   await swapped.refill();
   const hosts = await showcaseHosts();
@@ -168,7 +175,7 @@ it('keeps the old default\'s showcase on the default host while the new default 
   expect((await showcaseHosts())['showcase.demo.example.test']).toMatchObject({ gymId: old.gymId, flavour: 'bjj', kind: 'showcase' });
   await expect(f.service.live(old.gymId)).resolves.toMatchObject({ flavour: 'bjj' });
   expect(await summary()).toContain('pool:bjj:true');
-  // A copy asked on that host is of the host's flavour, so no showcase is offered off its own host.
+  // That host is about to show another flavour, so no showcase is offered off its own host.
   expect([...(await swapped.showcases()).keys()]).toEqual([]);
   await swapped.refill();
   const hosts = await showcaseHosts();
@@ -186,9 +193,15 @@ it('logs a claim that fails to finish, completes the refill, and finishes the cl
   const pool = createDemoPool({ config: f.config, key: Buffer.alloc(32, 17), clock: f.clock, service: f.service, scope, system: db.forSystem, topUp: async () => {} });
   // The visitor's claim commits, and finishing it fails: the claim stays pending.
   failing = true;
-  await expect(pool.request({ flavour: 'judo' })).rejects.toThrow('Database unavailable');
+  const released: string[] = [];
+  const unlogged = setLogSink(line => { released.push(line); });
+  try { await expect(pool.request({ flavour: 'judo' })).rejects.toThrow('Database unavailable'); }
+  finally { setLogSink(unlogged); }
   const claimed = (await rows()).filter(gym => sandboxSettings(gym.settings)?.allocationPending);
   expect(claimed).toHaveLength(1);
+  // Returning the claim to the pool failed too, so it is left for the refill.
+  expect(released.map(line => JSON.parse(line) as Record<string, unknown>)
+    .filter(line => line.event === 'demo.release_failed')).toEqual([expect.objectContaining({ gymId: claimed[0]!.id })]);
   const lines: string[] = [];
   const previous = setLogSink(line => { lines.push(line); });
   try { await pool.refill(); } finally { setLogSink(previous); }
@@ -323,6 +336,169 @@ it('makes room at the cap for a new flavour\'s showcase by retiring another flav
   // The outdated bjj showcase stays on its host until a current bjj gym can replace it.
   expect(hosts['showcase.demo.example.test']).toMatchObject({ flavour: 'bjj', kind: 'showcase' });
   expect(await summary()).toEqual(['showcase:bjj:true', 'showcase:judo:true']);
+});
+
+let peers = 0;
+/** **Make my own copy** as the demo's screens send it, to the create route on this host. */
+async function askOn(f: ReturnType<typeof fixture>, pool: ReturnType<typeof createDemoPool>, host: string, body: object = {}) {
+  const app = new OpenAPIHono<RequestEnvironment>(), peer = `192.0.2.${++peers}`;
+  app.use('*', async (c, next) => {
+    c.set('context', { gym: { gymId: '', timezone: 'UTC', enabledModules: new Set() }, principal: { kind: 'anonymous' }, clock: f.clock, requestId: 'pool-test' });
+    await next();
+  });
+  app.onError(errorHandler);
+  createServerRegistry({ routes: createDemoRoutes(f.service, { installOrigin: 'https://demo.example.test', pool, clientIp: { peerAddress: () => peer } }) })
+    .mount(app, authorize, new Set());
+  const response = await app.request(`https://${host}/api/demo/sandboxes`, { method: 'POST', headers: { host, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  expect(response.status).toBe(201);
+  return demoCreationResponse.parse(await response.json()).data;
+}
+
+it('copies the showcase on screen while the default host still holds the old default\'s', async () => {
+  const f = fixture();
+  await f.pool.refill();
+  const swapped = f.makePool({ flavours: ['judo', 'bjj'] });
+  // The default host still shows the jiu-jitsu academy, so that is what a copy asked there is.
+  expect(await askOn(f, swapped, 'showcase.demo.example.test')).toMatchObject({ flavour: 'bjj' });
+  // A request that names a flavour still gets it; the new default's one ready gym is its showcase's, so this one waits.
+  const named = await askOn(f, swapped, 'showcase.demo.example.test', { flavour: 'judo' });
+  if (!('pending' in named)) throw new Error('Expected a ticket');
+  await swapped.refill();
+  expect(await swapped.progress(named.ticket)).toMatchObject({ flavour: 'judo' });
+  expect(await askOn(f, swapped, 'showcase.demo.example.test')).toMatchObject({ flavour: 'judo' });
+  expect(await askOn(f, swapped, 'showcase-bjj.demo.example.test')).toMatchObject({ flavour: 'bjj' });
+});
+
+it('copies the host\'s flavour while the showcase on screen is of a flavour that no longer runs', async () => {
+  const f = fixture();
+  await f.pool.refill();
+  const only = f.makePool({ flavours: ['judo'] });
+  const copy = await askOn(f, only, 'showcase.demo.example.test');
+  if (!('pending' in copy)) throw new Error('Expected a ticket');
+  await only.refill();
+  expect(await only.progress(copy.ticket)).toMatchObject({ flavour: 'judo' });
+});
+
+/** A judo visitor left waiting: the judo pool's gym goes to a first one, so the next has only its own unseeded reservation. */
+async function waitingJudoVisitor(f: ReturnType<typeof fixture>) {
+  await f.pool.request({ flavour: 'judo' });
+  f.clock.advance(1);
+  const waiting = await f.pool.request({ flavour: 'judo' });
+  if (!('pending' in waiting)) throw new Error('Expected a ticket');
+  const reservation = (await rows()).find(gym => kindOf(gym) === 'queued' && flavourOf(gym) === 'judo')!;
+  f.clock.advance(1);
+  return { ticket: waiting.ticket, gymId: reservation.id };
+}
+
+it('gives the new default\'s first seeded gym to its showcase, then serves the visitor waiting for one', async () => {
+  const f = fixture();
+  await f.pool.refill();
+  const old = (await showcaseHosts())['showcase.demo.example.test']!;
+  const visitor = await waitingJudoVisitor(f);
+  const swapped = f.makePool({ flavours: ['judo', 'bjj'] });
+  f.seed.mockClear();
+  await swapped.refill();
+  const hosts = await showcaseHosts();
+  expect(hosts['showcase.demo.example.test']).toMatchObject({ gymId: f.seed.mock.calls[0]![0].gymId, flavour: 'judo', kind: 'showcase' });
+  // The old default's showcase moved to its own host, and is replaced there as any other.
+  expect(hosts['showcase-bjj.demo.example.test']).toMatchObject({ flavour: 'bjj', kind: 'showcase' });
+  expect((await rows()).some(gym => gym.id === old.gymId)).toBe(false);
+  expect(await swapped.progress(visitor.ticket)).toMatchObject({ gymId: visitor.gymId, flavour: 'judo' });
+});
+
+it('keeps the new default\'s ready gym for its showcase from waiting and arriving visitors, who stay in order', async () => {
+  const f = fixture();
+  await f.pool.refill();
+  const visitor = await waitingJudoVisitor(f);
+  const spare = await f.service.reserve('pool', undefined, 'judo');
+  await f.service.prepare(spare.gymId);
+  const swapped = f.makePool({ flavours: ['judo', 'bjj'] });
+  f.clock.advance(1);
+  const arrival = await swapped.request({ flavour: 'judo' });
+  if (!('pending' in arrival)) throw new Error('Expected a ticket');
+  expect(await swapped.progress(visitor.ticket)).toMatchObject({ pending: true, position: 1 });
+  expect(await swapped.progress(arrival.ticket)).toMatchObject({ pending: true, position: 2 });
+  await swapped.refill();
+  expect((await showcaseHosts())['showcase.demo.example.test']).toMatchObject({ gymId: spare.gymId, flavour: 'judo', kind: 'showcase' });
+  expect(await swapped.progress(visitor.ticket)).toMatchObject({ gymId: visitor.gymId });
+  expect(await swapped.progress(arrival.ticket)).toMatchObject({ flavour: 'judo' });
+  const taken = (await rows()).filter(gym => kindOf(gym) === 'private').map(gym => sandboxSettings(gym.settings)!.ticketHash);
+  expect(new Set(taken).size).toBe(taken.length);
+});
+
+it('serves a waiting visitor when the cap leaves no room for the new default\'s showcase', async () => {
+  const f = fixture();
+  await f.pool.refill();
+  const old = (await showcaseHosts())['showcase.demo.example.test']!;
+  const visitor = await waitingJudoVisitor(f);
+  f.config.maxSandboxes = (await rows()).length;
+  const swapped = f.makePool({ flavours: ['judo', 'bjj'] });
+  await swapped.refill();
+  expect(await swapped.progress(visitor.ticket)).toMatchObject({ gymId: visitor.gymId });
+  expect(await rows()).toHaveLength(f.config.maxSandboxes);
+  expect((await showcaseHosts())['showcase.demo.example.test']).toMatchObject({ gymId: old.gymId, kind: 'showcase' });
+});
+
+it('logs a showcase that has waited on the default host for more than a day, with its age, once an hour', async () => {
+  const f = fixture();
+  await f.pool.refill();
+  const old = (await showcaseHosts())['showcase.demo.example.test']!;
+  await f.pool.request({ flavour: 'judo' });
+  const swapped = f.makePool({ flavours: ['judo', 'bjj'] });
+  // The new default never gets a gym.
+  f.seed.mockRejectedValue(new Error('Seed unavailable'));
+  const lines: string[] = [];
+  const previous = setLogSink(line => { lines.push(line); });
+  const parked = () => lines.map(line => JSON.parse(line) as Record<string, unknown>).filter(line => line.event === 'demo.showcase_parked');
+  const run = () => expect(swapped.refill()).rejects.toThrow('Seed unavailable');
+  try {
+    f.clock.advance(23 * 3_600_000);
+    await run();
+    expect(parked()).toEqual([]);
+    f.clock.advance(2 * 3_600_000);
+    await run();
+    expect(parked()).toEqual([expect.objectContaining({ level: 'warn', gymId: old.gymId, flavour: 'bjj', ageHours: 25 })]);
+    f.clock.advance(60_000);
+    await run();
+    expect(parked()).toHaveLength(1);
+    f.clock.advance(3_600_000);
+    await run();
+    expect(parked()).toEqual([expect.anything(), expect.objectContaining({ ageHours: 26 })]);
+  } finally { setLogSink(previous); }
+  expect((await showcaseHosts())['showcase.demo.example.test']).toMatchObject({ gymId: old.gymId, kind: 'showcase' });
+});
+
+it('returns the visitor\'s own claim to the pool when finishing it fails', async () => {
+  const f = fixture();
+  await f.pool.refill();
+  const before = await summary();
+  let failures = 1;
+  const scope: typeof db.forGym = (gymId, fn) => failures-- > 0 ? Promise.reject(new Error('Database unavailable')) : db.forGym(gymId, fn);
+  const pool = createDemoPool({ config: f.config, key: Buffer.alloc(32, 17), clock: f.clock, service: f.service, scope, system: db.forSystem, topUp: async () => {} });
+  await expect(pool.request({ flavour: 'judo' })).rejects.toThrow('Database unavailable');
+  // The visitor never got a ticket, so nothing of theirs is left on the gym.
+  expect(await summary()).toEqual(before);
+  for (const gym of await rows()) {
+    const demo = sandboxSettings(gym.settings)!;
+    expect([demo.allocationPending, demo.ticketHash, demo.ticketExpiresAt, demo.copy, demo.handoffHash]).toEqual([undefined, undefined, undefined, undefined, undefined]);
+  }
+  expect(await pool.request({ flavour: 'judo' })).toMatchObject({ flavour: 'judo' });
+});
+
+it('leaves a private copy that was finished before the failure out of the pool', async () => {
+  const f = fixture();
+  await f.pool.refill();
+  let failures = 1;
+  // The finishing transaction commits, and its answer is lost.
+  const scope: typeof db.forGym = async (gymId, fn) => {
+    const result = await db.forGym(gymId, fn);
+    if (failures-- > 0) throw new Error('Connection lost');
+    return result;
+  };
+  const pool = createDemoPool({ config: f.config, key: Buffer.alloc(32, 17), clock: f.clock, service: f.service, scope, system: db.forSystem, topUp: async () => {} });
+  await expect(pool.request({ flavour: 'judo' })).rejects.toThrow('Connection lost');
+  expect(await summary()).toContain('private:judo:true');
+  expect(await summary()).not.toContain('pool:judo:true');
 });
 
 it('recovers a gym reserved but never initialized with the flavour its name gives', async () => {

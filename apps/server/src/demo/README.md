@@ -106,12 +106,16 @@ Startup reserves three slots for the showcase, its replacement and a private cop
 (with several flavours, every flavour's pool and two slots each, see **Flavours**).
 One install job seeds at a time across processes using the worker's renewed lease.
 Reservations and creation tickets live in gym settings; claims and handoffs use
-row locks. Ready pool gyms go to the oldest live ticket before a new visitor.
+row locks. Ready pool gyms go to the oldest live ticket before a new visitor
+(except while the default flavour changes, see **Flavours**).
 Position includes unready pool seeds ahead of the ticket; expired tickets release
 their reservations without seeding them. Allocation first records a durable claim,
 then commits the private transition and its audit in that gym's transaction. A
 request finishes its own claim first and still finishes the other committed claims
-if its own transition fails. Failures finishing older visitors' claims
+if its own transition fails. That visitor gets an error and no ticket, so their
+claim goes back to the pool in a new transaction (`demo.allocation_released`);
+only if that fails too (`demo.release_failed`) is it left for refill to finish.
+Failures finishing older visitors' claims
 are logged and left for refill to recover, so they do not fail the new request.
 A restart also completes unfinished claims. A restart discards an interrupted seed and seeds a fresh gym instead;
 waiting tickets move to the replacement. A durable `demo.replace-seed` job saves
@@ -453,19 +457,26 @@ numbers when they don't. The pool (`pool.ts`) keeps a pool and a showcase per fl
   default, `showcase-<id>.<DEMO_DOMAIN>` for each other. `promote` makes a ready pool gym of that flavour the showcase
   and moves the host to it in one transaction with the old showcase's retirement, so a swap never leaves the host
   without a showcase. When the install's default changes, the old default's showcase stays on the new default's host
-  until the new default's showcase takes that host (its `promote` retires the holder there), and a copy asked there
-  meanwhile is of the host's flavour, the new default. This holds whether or not the install still runs the old
-  default: if it does, its own swap to `showcase-<id>.<DEMO_DOMAIN>` waits until the new default has taken the host,
-  so `showcase.<DEMO_DOMAIN>` is never left without a gym while a running flavour has one there; that showcase isn't
-  replaced meanwhile. A swap waits while a job holds either showcase. `showcases()` offers only a ready showcase of
-  the flavour on that flavour's own host, so until the swap the entry page shows a flavour whose ready showcase is
-  still on another host (the old default's on the new default's host, the new default's on its former
-  `showcase-<id>.<DEMO_DOMAIN>`) as starting. Offered there, it would mislead a visitor: on the new default's host,
-  **Make my own copy** gives the host's flavour, not the one they were looking at; a former `showcase-<id>` host is no
-  running flavour's showcase host, so the demo routes there don't treat the gym as a showcase and refuse a copy. Each
-  showcase on its own host is replaced daily, weekly and after an update, as before.
-- **Copies and tickets.** `request(body, hostFlavour)` copies the flavour the body names, else the showcase host's,
-  else the default; one the install doesn't run gets the default. A ticket takes only a ready gym of its own flavour,
+  until the new default's showcase takes that host (its `promote` retires the holder there). **Make my own copy**
+  there meanwhile copies the showcase on screen while the install runs its flavour, else the host's flavour, the new
+  default (`copyFlavourAt`). This holds whether or not the install still runs the old default: if it does, its own swap
+  to `showcase-<id>.<DEMO_DOMAIN>` waits until the new default has taken the host, so `showcase.<DEMO_DOMAIN>` is never
+  left without a gym while a running flavour has one there; that showcase isn't replaced meanwhile. A swap waits while
+  a job holds either showcase. `showcases()` offers only a ready showcase of the flavour on that flavour's own host, so
+  until the swap the entry page shows a flavour whose ready showcase is still on another host (the old default's on the
+  new default's host, the new default's on its former `showcase-<id>.<DEMO_DOMAIN>`) as starting. Offered there, it
+  would mislead a visitor: the new default's host is about to show another flavour, and a former `showcase-<id>` host
+  is no running flavour's showcase host, so the demo routes there don't treat the gym as a showcase and refuse a copy.
+  Each showcase on its own host is replaced daily, weekly and after an update, as before.
+- **Taking over the default host.** While another flavour's showcase is on `showcase.<DEMO_DOMAIN>`, the new default's
+  showcase comes before the visitors: one ready gym of the default is kept from waiting and arriving visitors, the swap
+  runs before tickets are served, and when the default has no pool gym on the way, one is reserved and seeded ahead of
+  the tickets (a visitor then waits one seed longer, and tickets are still served in order). A seed that failed takes
+  its turn in line instead, and a full `DEMO_MAX_SANDBOXES` leaves the visitors to go on. A showcase still waiting
+  there more than a day after it was put there is logged (`demo.showcase_parked`, with `ageHours`), at most once an
+  hour per app process.
+- **Copies and tickets.** `request(body, hostFlavour)` copies the flavour the body names, else `hostFlavour` (on a
+  showcase host, what `copyFlavourAt` gives), else the default; one the install doesn't run gets the default. A ticket takes only a ready gym of its own flavour,
   waits only behind its flavour's older tickets, and its place in line counts only them. A ticket's own reservation
   is seeded as its flavour.
 - **Refill.** A flavour without a showcase or a gym on the way gets one before any pool fills, then each pool fills

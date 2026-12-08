@@ -97,10 +97,10 @@ export function createDemoRoutes(service: DemoService, options: {
       responses: { 201: { description: 'Created or queued', content: { 'application/json': { schema: create.response } } } },
     }, async (c) => {
       c.header('cache-control', 'no-store');
-      // A copy asked for on a showcase's host is of that showcase's flavour unless the request names one. Without a pool a
+      // A copy asked for on a showcase's host is of the flavour shown there unless the request names one. Without a pool a
       // flavour the seed doesn't know makes a copy of the seed's default.
       const flavour = c.req.valid('json').flavour;
-      return c.json({ data: options.pool ? await options.pool.request(c.req.valid('json'), showcaseFlavour(c))
+      return c.json({ data: options.pool ? await options.pool.request(c.req.valid('json'), await options.pool.copyFlavourAt(hostOf(c)))
         : await service.create(flavour && demoFlavours.has(flavour) ? storedFlavour(flavour) : undefined) }, 201);
     }),
     route({ ...progress, middleware: [modeGuard, installHost], request: { params: progress.params },
