@@ -3,6 +3,7 @@ import { formatCount } from '../../../lib/count.js';
 import { useId, useRef, useState, type FormEvent } from 'react';
 import { adjustClassCreditsRequestSchema, sellClassPackRequestSchema, type ClassPack } from '@plaingym/shared/contracts';
 import { money } from '../catalog/format.js';
+import { ApiError } from '../../../lib/api.js';
 import { Alert } from '../../../components/ui/alert.js';
 import { Button } from '../../../components/ui/button.js';
 import { Dialog } from '../../../components/ui/dialog.js';
@@ -41,8 +42,9 @@ export function SaleForm({ memberId, packs, today, client, close, sold }: {
   </Dialog>;
 }
 
-export function AdjustmentForm({ memberId, client, close, adjusted }: {
-  memberId: string; client: PackClient; close(): void; adjusted(): void;
+/** `failed` runs after a try the server didn't confirm, so the caller can read the credit history again. */
+export function AdjustmentForm({ memberId, client, close, adjusted, failed }: {
+  memberId: string; client: PackClient; close(): void; adjusted(): void; failed?(): void;
 }) {
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
   // One ID for as long as the form is open, whatever staff change between tries: a success closes the form, so after an
@@ -56,7 +58,8 @@ export function AdjustmentForm({ memberId, client, close, adjusted }: {
     if (!input.success) { setError(text('invalidAdjustment')); return; }
     inFlight.current = true; setBusy(true); setError('');
     try { await client.call('adjustClassCredits', input.data); adjusted(); }
-    catch (cause) { setError(failure(cause)); }
+    // Only a 4xx says nothing was saved; after any other failure the adjustment may be in the history already.
+    catch (cause) { setError(cause instanceof ApiError && cause.status < 500 ? failure(cause) : text('adjustUnknown')); failed?.(); }
     finally { inFlight.current = false; setBusy(false); }
   }
   return <Dialog title={text('adjust')} closeLabel={text('close')} onClose={close} dismissible={!busy}>

@@ -27,6 +27,8 @@ import { MemberForm } from './member-form.js';
 const pageSize = 50;
 /** The reads that show saved records on this screen, by the part of their query key after the gym. */
 const listReads = ['roster', 'tags', 'household-manager', 'household', 'billing'];
+/** Those of them that show no error of their own when they never loaded. */
+const silentReads = ['tags', 'billing'];
 export function MembersPage() {
   const bootstrap = useBootstrap();
   if (bootstrap.isPending) return <Page><LoadingState label={text('loading')}/></Page>;
@@ -45,9 +47,11 @@ function Roster({ gymId, manage, pricing }: { gymId: string; manage: boolean; pr
   const clear = () => { setSearch(''); setStatus(''); setTag(''); setOffset(0); };
   // Set when a read after a save failed: the screen shows the records from before it. It clears when those reads work again.
   const cache = useQueryClient(), [unread, setUnread] = useState(false);
-  // A 404 is a record that is gone, such as the household the save just deleted.
+  // A 404 is a record that is gone, such as the household the save just deleted. A read that never loaded shows no records
+  // from before the save, so it counts only when nothing else on the screen says it failed.
   const readFailed = () => cache.getQueryCache().findAll({ queryKey: ['members', gymId], type: 'active' }).some((query) => listReads.includes(String(query.queryKey[2]))
-    && query.state.status === 'error' && !(query.state.error instanceof ApiError && query.state.error.status === 404));
+    && query.state.status === 'error' && (query.state.data !== undefined || silentReads.includes(String(query.queryKey[2])))
+    && !(query.state.error instanceof ApiError && query.state.error.status === 404));
   const failing = useSyncExternalStore(useCallback((changed: () => void) => cache.getQueryCache().subscribe(notifyManager.batchCalls(changed)), [cache]), readFailed);
   useEffect(() => { if (!failing) setUnread(false); }, [failing]);
   const reread = async () => { await cache.invalidateQueries({ queryKey: ['members', gymId] }); setUnread(readFailed()); };

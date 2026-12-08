@@ -7,6 +7,7 @@ import { api } from '../../lib/api.js';
 import { t } from '../../lib/i18n.js';
 import { calendarDateLabel } from '../../lib/instant.js';
 import { healthReadSignal } from './read-limit.js';
+import { focusTargetClass, useNoticeFocus } from './notice-focus.js';
 import { Alert } from '../../components/ui/alert.js';
 import { Button } from '../../components/ui/button.js';
 import { Dialog } from '../../components/ui/dialog.js';
@@ -20,6 +21,7 @@ const label = (key: string, values?: Record<string, string | number>) => t('heal
  */
 export function ChargeFailures({ gymId, reporting }: { gymId: string; reporting: boolean }) {
   const cache = useQueryClient(), [confirming, setConfirming] = useState<readonly string[] | null>(null);
+  const { notice, target } = useNoticeFocus<HTMLHeadingElement>();
   // Under the health query's key, so one invalidation refreshes the tiles and this list together.
   const query = useQuery({ queryKey: ['health', gymId, 'charge-failures'], queryFn: async ({ signal }) => {
     const result = await api.GET(healthContracts.listChargeFailures.path, { signal: healthReadSignal(signal), cache: 'no-store' });
@@ -54,21 +56,23 @@ export function ChargeFailures({ gymId, reporting }: { gymId: string; reporting:
   const { reset } = dismiss;
   useEffect(() => { if (!reporting) { reset(); setConfirming(null); } }, [reporting, reset]);
   if (!reporting) return null;
-  if (query.isPending) return <p role="status" data-loading className="mt-4 text-sm">{label('loading')}</p>;
-  if (!query.data) return <ErrorState title={label('loadFailed')} onRetry={() => void query.refetch()} className="mt-4 sm:flex-col sm:items-stretch" />;
+  // A list that failed keeps its notice while it reads again: taking it down would drop the focus, and put it up anew to
+  // be announced again after every poll. A failure left from an earlier visit isn't up here, so that list is loading.
+  if (query.isPending && !query.isFetchedAfterMount) return <p role="status" data-loading className="mt-4 text-sm">{label('loading')}</p>;
+  if (!query.data) return <div ref={notice}><ErrorState title={label('loadFailed')} retryBusy={query.isFetching} onRetry={() => void query.refetch()} className="mt-4 sm:flex-col sm:items-stretch" /></div>;
   // A read that failed over a list already held keeps the list, but nothing is dismissed from it until a read works.
   const stale = query.isError;
   if (!reports.length && !stale) return null;
   // Stacked at every width: a tile's column is too narrow for the notice and its retry side by side.
-  const unread = stale && <ErrorState title={label('unread')} message={label('unreadHelp')} onRetry={() => void query.refetch()} className="sm:flex-col sm:items-stretch" />;
+  const unread = stale && <ErrorState title={label('unread')} message={label('unreadHelp')} retryBusy={query.isFetching} onRetry={() => void query.refetch()} className="sm:flex-col sm:items-stretch" />;
   // A dismissal already being sent keeps its button, so its progress stays on screen.
   const actions = !stale || dismiss.isPending;
   return <section aria-label={label('title')} className="mt-4 space-y-3 border-t border-border pt-4">
     <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-      <h3 className="font-medium">{label('title')}</h3>
+      <h3 ref={target} tabIndex={-1} className={'font-medium ' + focusTargetClass}>{label('title')}</h3>
       {actions && <Button variant="outline" className="w-full sm:w-auto" disabled={dismiss.isPending} onClick={() => { dismiss.reset(); setConfirming(reports.map((report) => report.runId)); }}>{label('dismissAll')}</Button>}
     </div>
-    {!confirming && unread}
+    {!confirming && unread && <div ref={notice}>{unread}</div>}
     {dismiss.isError && !confirming && <Alert variant="error" focusOnReveal>{label('dismissFailed')}</Alert>}
     <ul className="space-y-3">{reports.map((report) => <li key={report.runId} className="space-y-2 rounded-md border border-border p-3">
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">

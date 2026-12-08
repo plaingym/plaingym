@@ -39,12 +39,14 @@ export function MemberRanksPanel({ gymId, memberId, promote, client = ranksClien
   // The sub-rank follows the answer until staff choose one, and a choice holds only for the rank it was made on.
   const [subChoice, setSubChoice] = useState<{ rankId: string; subRank: number } | null>(null);
   const subRank = subChoice?.rankId === rankId ? subChoice.subRank : progress.data?.subRank ?? 0;
+  // After a failed read the sub-rank to offer isn't known: a rank that has any is recorded only once staff choose one.
+  const unknownSubRank = progress.isError && !!rank?.subRanks.length && subChoice?.rankId !== rankId;
   // A program's current rank is its latest promotion (the history comes latest first), and it counts on the whole rank system.
   const onSystem = history.data?.filter((entry) => ranks.some((item) => item.id === entry.rankId)) ?? [];
   const held = !!rank && onSystem.some((entry, index) => onSystem.findIndex((other) => other.programId === entry.programId) === index
     && (ranks.find((item) => item.id === entry.rankId)!.position > rank.position || (entry.rankId === rank.id && entry.subRank >= subRank)));
   async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); if (!program?.rankSystemId || !rank) return;
+    event.preventDefault(); if (!program?.rankSystemId || !rank || unknownSubRank) return;
     const element = event.currentTarget, form = new FormData(element); setBusy(true); setMessage('');
     try {
       await client.call('promote', { memberId, programId, rankId, rankSystemId: program.rankSystemId,
@@ -87,7 +89,9 @@ export function MemberRanksPanel({ gymId, memberId, promote, client = ranksClien
           <Field label={text('targetRank')}><Select value={rankId} onChange={(event) => { setRank(event.target.value); setSubChoice(null); }}>
             {ranks.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
           </Select></Field>
-          <Field label={text('subRank')}><Select value={subRank} onChange={(event) => setSubChoice({ rankId, subRank: Number(event.target.value) })}>
+          <Field label={text('subRank')}><Select value={unknownSubRank ? '' : subRank} onChange={(event) => setSubChoice({ rankId, subRank: Number(event.target.value) })}>
+            {/* Shown instead of the base rank, so choosing the base rank is a choice too. */}
+            {unknownSubRank && <option value="" disabled>{text('chooseSubRank')}</option>}
             <option value="0">{text('baseRank')}</option>{rank?.subRanks.map((item, index) => <option key={item.id} value={index + 1}>{item.name}</option>)}
           </Select></Field>
         </div>
@@ -98,7 +102,7 @@ export function MemberRanksPanel({ gymId, memberId, promote, client = ranksClien
         <Field label={text('promotedAt')}><Input name="promotedAt" type="datetime-local" required/></Field>
         <Field label={text('notes')}><Input name="notes"/></Field>
         {/* Until the first answer the sub-rank isn't known yet. */}
-        <Button type="submit" className="w-full sm:w-auto" disabled={!programId || !rankId || progress.isLoading}>{text('promote')}</Button>
+        <Button type="submit" className="w-full sm:w-auto" disabled={!programId || !rankId || progress.isLoading || unknownSubRank}>{text('promote')}</Button>
       </fieldset>
     </form> : message && <p role="status">{message}</p>}
   </section>;

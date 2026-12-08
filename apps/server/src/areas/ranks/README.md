@@ -79,7 +79,8 @@ corrections and old history. Those reads go by the highest, so a lower one chang
 one's current rank. An equal one wins the tie in its own program, so the criteria there
 count from its date, whether that is later or earlier than the other's. The member's
 Ranks tab says when the chosen rank and sub-rank, or a higher one, is already held, and
-starts the sub-rank at the one eligibility offers.
+starts the sub-rank at the one eligibility offers. After a failed eligibility read, a
+rank with sub-ranks is recorded only once staff choose one or the read works.
 
 `memberProgress` applies the ordering to one member's history, supplied by the caller
 from its own scope. It returns each program's current rank, the next step and the

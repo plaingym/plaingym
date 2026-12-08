@@ -131,6 +131,11 @@ An `Alert` with `focusOnReveal`, or a `FormMessage` error, revealed under an ope
 `alert` for error); callers can override it for a note. A conditional variant can keep
 `focusOnReveal` enabled: it focuses only errors.
 
+`ErrorState`'s `retryBusy` turns the retry off without dropping focus. The System health
+lists use it: they keep the notice while a retry or a poll reads again, so the failure is
+announced once, and move focus to the list when a working read removes a notice that held
+it (`features/health/notice-focus.ts`).
+
 `lib/use-draft.ts` keeps field edits across refetches, lets untouched fields follow
 the server, and reports conflicts on edited fields. Its optional normalization
 mapper compares stored and typed values without changing what the user types.

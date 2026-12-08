@@ -279,6 +279,44 @@ describe('a member who holds a rank from another program on the system', () => {
     await waitFor(() => expect(select('Sub-rank').value).toBe('2'));
     expect(date.value).toBe('');
   });
+  async function openAfterFailedRead() {
+    const opened = await open();
+    const answer = opened.client.eligibility.getMockImplementation()!;
+    opened.client.eligibility.mockRejectedValue(new Error('Lost'));
+    fireEvent.change(select('Target rank'), { target: { value: blue.id } });
+    await screen.findByRole('alert');
+    return { ...opened, works: () => { opened.client.eligibility.mockImplementation(answer); } };
+  }
+  it('records nothing after a failed eligibility read until staff retry', async () => {
+    const { client, works } = await openAfterFailedRead();
+    expect(select('Sub-rank').value).toBe('');
+    expect(select('Sub-rank').selectedOptions[0]!.textContent).toBe('Choose a sub-rank');
+    expect(button().disabled).toBe(true);
+    fireEvent.submit(button().closest('form')!);
+    expect(client.call).not.toHaveBeenCalled();
+    works();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(select('Sub-rank').value).toBe('1'));
+    expect(button().disabled).toBe(false);
+  });
+  it.each([0, 2])('records after a failed eligibility read once staff choose sub-rank %s', async chosen => {
+    const { client } = await openAfterFailedRead();
+    fireEvent.change(select('Sub-rank'), { target: { value: String(chosen) } });
+    expect(button().disabled).toBe(false);
+    fireEvent.change(screen.getByLabelText('Promotion date and time'), { target: { value: '2026-10-22T12:00' } });
+    fireEvent.click(button());
+    await waitFor(() => expect(client.call).toHaveBeenCalledWith('promote', expect.objectContaining({ rankId: blue.id, subRank: chosen })));
+  });
+  it('still records a rank without sub-ranks after a failed eligibility read', async () => {
+    const client = makeClient(); client.ranks.mockResolvedValue([{ ...white, subRanks: [] }]); client.eligibility.mockRejectedValue(new Error('Lost'));
+    start(<MemberRanksPanel timezone="UTC" gymId={gymId} memberId={memberId} promote client={client}/>);
+    await screen.findByRole('alert');
+    expect(select('Sub-rank').value).toBe('0');
+    expect(button().disabled).toBe(false);
+    fireEvent.change(screen.getByLabelText('Promotion date and time'), { target: { value: '2026-10-22T12:00' } });
+    fireEvent.click(button());
+    await waitFor(() => expect(client.call).toHaveBeenCalledWith('promote', expect.objectContaining({ rankId: white.id, subRank: 0 })));
+  });
 });
 
 it('leaves a rank system without ranks out of the promotion forms', async () => {

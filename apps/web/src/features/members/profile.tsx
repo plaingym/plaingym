@@ -2,7 +2,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { canStaff, languagePacks, type StaffRole } from '@plaingym/shared';
+import { canStaff, listedLanguage, type StaffRole } from '@plaingym/shared';
 import * as c from '@plaingym/shared/contracts';
 import { useBootstrap } from '../../app/context.js';
 import { createRegistries } from '../../lib/registries.js';
@@ -98,13 +98,16 @@ function Profile({ memberId, gymId, roles, enabledModules }: { memberId: string;
     </>}
   </Page></MemberReadNotice.Provider>;
 }
-/** The member's own language among their details, in its own name; one who saved none follows the gym's, or the one their lead chose on a public form (`fallback`). */
+/**
+ * The member's own language among their details, in its own name; one who saved none follows the gym's, or the one their
+ * lead chose on a public form (`fallback`). A tag no pack has reads as the gym's default, which their messages go out in,
+ * and a saved one still outranks the lead's.
+ */
 function MemberLanguage({ language, fallback }: { language: string | null; fallback: string | null }) {
-  const { gymLanguage } = useGymLanguage();
+  const { gymLanguage } = useGymLanguage(), own = listedLanguage(language);
   return <div className="min-w-0"><dt className="text-sm text-muted-foreground">{t('shell/language:label')}</dt>
-    {/* A tag no pack has is shown as it is stored, with no `lang`: it need not name a language a browser knows. */}
-    <dd>{language ? <span lang={languagePacks.some((pack) => pack.tag === language) ? language : undefined}>{languageName(language)}</span>
-      : defaultLanguageLabel(gymLanguage, fallback)}</dd></div>;
+    <dd>{own ? <span lang={own}>{languageName(own)}</span>
+      : defaultLanguageLabel(gymLanguage, language ? null : listedLanguage(fallback))}</dd></div>;
 }
 function Photo({ member, manage }: { member: c.Member; manage: boolean }) {
   const state = useMemberSave();

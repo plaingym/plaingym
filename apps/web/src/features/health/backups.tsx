@@ -12,6 +12,7 @@ import { CheckboxField } from '../../components/ui/select.js';
 import { Dialog } from '../../components/ui/dialog.js';
 import { ErrorState } from '../../components/ui/states.js';
 import { healthReadSignal } from './read-limit.js';
+import { focusTargetClass, useNoticeFocus } from './notice-focus.js';
 
 const label = (key: string, values?: Record<string, string | number>) => t('health/backups:' + key, values);
 /** A failed manual backup names a destination cause the owner can fix; any other failure keeps the general text. */
@@ -25,6 +26,7 @@ export function BackupActions({ gymId, owner, onConfirmed }: { gymId: string; ow
   const [confirming, setConfirming] = useState<number | null>(null), [checked, setChecked] = useState(false);
   // Retain the ID across an uncertain response: retrying the same click must not take another snapshot.
   const [requestId, setRequestId] = useState<string | null>(null);
+  const { notice, target } = useNoticeFocus<HTMLElement>();
   const query = useQuery({ queryKey: key, retry: false, queryFn: async ({ signal }) => {
     const result = await api.GET(backupControlContracts.get.path, { signal: healthReadSignal(signal), cache: 'no-store' });
     if (!result.response.ok) throw new Error('Backup state failed');
@@ -47,12 +49,14 @@ export function BackupActions({ gymId, owner, onConfirmed }: { gymId: string; ow
     cache.setQueryData(key, parseResponse(backupControlResponseSchema, result.data).data);
     setConfirming(null); onConfirmed?.();
   }, onSettled: refresh });
-  if (query.isPending) return <p role="status" data-loading className="text-sm">{label('loading')}</p>;
-  if (!query.data) return <ErrorState title={label('loadFailed')} onRetry={() => void query.refetch()} className="mt-4 sm:flex-col sm:items-stretch" />;
+  // A read that failed keeps its notice while it reads again, so the focus stays and the failure isn't announced anew.
+  // A failure left from an earlier visit isn't one: until a read answers here, this one is loading.
+  if (query.isPending && !query.isFetchedAfterMount) return <p role="status" data-loading className="text-sm">{label('loading')}</p>;
+  if (!query.data) return <div ref={notice}><ErrorState title={label('loadFailed')} retryBusy={query.isFetching} onRetry={() => void query.refetch()} className="mt-4 sm:flex-col sm:items-stretch" /></div>;
   const state = query.data;
   if (!state.available) return null;
   const busy = now.isPending || ['queued', 'running'].includes(state.manual?.status ?? '');
-  return <section aria-label={label('title')} className="mt-4 min-w-0 space-y-3">
+  return <section ref={target} tabIndex={-1} aria-label={label('title')} className={'mt-4 min-w-0 space-y-3 ' + focusTargetClass}>
     {state.pruningHeld && <Alert>
       <p>{label('hold')}</p>
       {owner ? <Button type="button" className="mt-3 w-full sm:w-auto" variant="outline" onClick={() => { setChecked(false); confirm.reset(); setConfirming(state.revision); }}>{label('review')}</Button>

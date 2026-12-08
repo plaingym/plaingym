@@ -178,9 +178,38 @@ it.each([['count', 'Credit change', '4'], ['reason', 'Reason', 'Other reason']])
     field('Credit change', '5'); field('Reason', 'Correction'); const form = screen.getByLabelText('Reason').closest('form')!;
     fireEvent.submit(form); await waitFor(() => expect(form.querySelector('fieldset')!.disabled).toBe(false));
     field(label, value); fireEvent.submit(form);
-    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('already used for different values'));
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('already saved with different values'));
+    expect(screen.getByRole('alert').textContent).toContain('check the credit history before adjusting again');
     expect(api.call).toHaveBeenCalledTimes(2); expect(sentIds(api)[1]).toBe(sentIds(api)[0]); expect(adjusted).not.toHaveBeenCalled();
   });
+const mayBeSaved = 'may already be saved. Check the credit history before adjusting again.';
+it.each([['a lost response', new TypeError('Failed to fetch'), mayBeSaved], ['a server error', new ApiError(500, 'failed'), mayBeSaved],
+  ['a refusal', new ApiError(403, 'forbidden'), 'The request failed. Try again.']])(
+  'reads the credit history again after %s', async (_name, cause, message) => {
+    const api = client(); vi.mocked(api.call).mockRejectedValue(cause);
+    await failAdjustment(api);
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain(message));
+    await waitFor(() => expect(api.ledger).toHaveBeenCalledTimes(2));
+  });
+async function failAdjustment(api: PackClient, page?: () => Promise<void>) {
+  start(<PackPanel gymId={id(1)} memberId={id(3)} timezone="America/Vancouver" client={api}
+    access={{ record: true, refund: false, links: false, settleDebit: false }}/>);
+  await screen.findByText('Correction');
+  await page?.();
+  fireEvent.click(screen.getByRole('button', { name: 'Adjust credits' }));
+  field('Credit change', '2'); field('Reason', 'Correction'); fireEvent.submit(screen.getByLabelText('Reason').closest('form')!);
+  await screen.findByRole('alert');
+}
+it('returns to the newest page of the history after a failed adjustment', async () => {
+  const api = client(); vi.mocked(api.call).mockRejectedValue(new TypeError('Failed to fetch'));
+  vi.mocked(api.ledger).mockImplementation(async () => ({ ...ledger, pagination: { limit: 25, offset: 0, total: 26 } }));
+  await failAdjustment(api, async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    await screen.findByText('26–26 of 26');
+  });
+  await screen.findByText('1–25 of 26');
+  expect(api.ledger).toHaveBeenLastCalledWith(id(3), 0);
+});
 it('sends a new adjustment ID when the form is opened again after a success', async () => {
   const api = client(); vi.mocked(api.call).mockResolvedValue({} as never);
   async function adjust() {

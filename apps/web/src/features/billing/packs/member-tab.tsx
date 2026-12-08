@@ -31,6 +31,8 @@ export function PackPanel({ gymId, memberId, timezone, access, client = packClie
     refetchInterval: () => Date.now() < refreshUntil ? 2000 : false });
   const packs = useQuery({ queryKey: packCatalogKey(gymId), queryFn: () => client.packs(), enabled: access.record && action === 'sale' });
   function changed() { setAction(null); setOffset(0); void cache.invalidateQueries({ queryKey: ['billing', gymId] }); }
+  // A try that failed may still have been saved: read the history again, from its newest page.
+  function adjustmentFailed() { setOffset(0); void cache.invalidateQueries({ queryKey: key }); }
   const date = (value: string) => instantLabel(value, timezone);
   const invoice = (id: string | null, number: number | null) => id === null || number === null ? null : <Button variant="link" className="w-full sm:w-auto" onClick={() => setInvoiceId(id)}>{text('invoiceNumber', { number })}</Button>;
   return <section aria-label={text('tabTitle')} className={'min-w-0 space-y-5 ' + userNames}>
@@ -67,7 +69,7 @@ export function PackPanel({ gymId, memberId, timezone, access, client = packClie
       {packs.isPending && <LoadingState/>}{packs.isError && <ErrorState onRetry={() => void packs.refetch()}/>}
       {packs.data && <SaleForm memberId={memberId} packs={packs.data} today={localDate(new Date(), timezone)} client={client} close={() => setAction(null)} sold={id => { changed(); setRefreshUntil(Date.now() + 60_000); setInvoiceId(id); }}/>}
     </>}
-    {action === 'adjust' && access.record && <AdjustmentForm memberId={memberId} client={client} close={() => setAction(null)} adjusted={changed}/>}
+    {action === 'adjust' && access.record && <AdjustmentForm memberId={memberId} client={client} close={() => setAction(null)} adjusted={changed} failed={adjustmentFailed}/>}
     {invoiceId && <Dialog size="wide" title={text('invoice')} closeLabel={text('close')} onClose={() => setInvoiceId(null)}>
       <InvoiceDetails key={invoiceId} gymId={gymId} invoiceId={invoiceId} access={access} onCreditChange={() => setRefreshUntil(Date.now() + 60_000)}/>
     </Dialog>}

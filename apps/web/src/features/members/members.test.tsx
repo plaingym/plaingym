@@ -648,15 +648,53 @@ describe('member admin UI', () => {
       await saveTag(new ApiError(404, 'not_found'));
       expect(screen.queryByText(notice)).toBeNull();
     });
-  });
-  it.each([['pt-BR', 'Português (Brasil)', 'pt-BR'], ['xx-gone', 'xx-gone', null]])(
-    'marks the member\'s language %s as one only when a pack has it', async (language, shown, lang) => {
+    it('adds no notice above the list that never loaded, which says so itself', async () => {
+      bootstrap(['admin']);
       const fallback = vi.mocked(memberRequest).getMockImplementation()!;
-      vi.mocked(memberRequest).mockImplementation(async (schema, path, ...rest) => path === '/api/members/' + memberId
-        ? { data: { ...member, language } } : fallback(schema, path, ...rest));
-      view(<MemberProfile memberId={memberId}/>);
-      expect((await screen.findByText(shown)).getAttribute('lang')).toBe(lang);
+      vi.mocked(memberRequest).mockImplementation(async (schema, path, ...rest) => {
+        if (path.startsWith('/api/members?')) throw new ApiError(500, 'failed');
+        return fallback(schema, path, ...rest);
+      });
+      view(<MembersPage/>);
+      await screen.findByRole('alert');
+      const reads = () => vi.mocked(memberRequest).mock.calls.filter(([, path]) => path.startsWith('/api/members?')).length, before = reads();
+      fireEvent.change(screen.getByLabelText('Tag name'), { target: { value: 'Competitor' } });
+      fireEvent.submit(screen.getByRole('button', { name: 'Create tag' }).closest('form')!);
+      await waitFor(() => expect(reads()).toBe(before + 1));
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Create tag' }).hasAttribute('disabled')).toBe(false));
+      await screen.findByRole('alert');
+      expect(screen.queryByText(notice)).toBeNull();
     });
+    it('says so for tags that never loaded, which show no error of their own', async () => {
+      bootstrap(['admin']);
+      const fallback = vi.mocked(memberRequest).getMockImplementation()!;
+      vi.mocked(memberRequest).mockImplementation(async (schema, path, ...rest) => {
+        if (path.startsWith('/api/member-tags?')) throw new ApiError(500, 'failed');
+        if (path.startsWith('/api/members?')) return { data: [member], pagination: { limit: 50, offset: 0, total: 1 } };
+        return fallback(schema, path, ...rest);
+      });
+      view(<MembersPage/>);
+      await screen.findByText('1–1 of 1 member');
+      fireEvent.change(screen.getByLabelText('Tag name'), { target: { value: 'Competitor' } });
+      fireEvent.submit(screen.getByRole('button', { name: 'Create tag' }).closest('form')!);
+      await screen.findByText(notice);
+    });
+  });
+  it.each([
+    ['a tag no pack has', 'xx-gone', null],
+    // A saved tag outranks the lead's choice, so their messages follow the gym.
+    ['a tag no pack has over a lead\'s choice', 'xx-gone', 'pt-BR'],
+    ['a lead\'s tag no pack has', null, 'xx-gone'],
+  ])('shows the gym default for %s', async (_name, language, leadLanguage) => {
+    const fallback = vi.mocked(memberRequest).getMockImplementation()!;
+    vi.mocked(memberRequest).mockImplementation(async (schema, path, ...rest) => path === '/api/members/' + memberId
+      ? { data: { ...member, language, leadLanguage } } : fallback(schema, path, ...rest));
+    bootstrap(['coach']);
+    view(<MemberProfile memberId={memberId}/>);
+    const value = (await screen.findByText('Language', { selector: 'dt' })).nextElementSibling!;
+    expect(value.textContent).toBe('Gym default (English)');
+    expect(value.querySelector('[lang]')).toBeNull();
+  });
   it('lets managers delete a member only after typing their name, then returns to the member list', async () => {
     bootstrap(['admin']); view(<MemberProfile memberId={memberId}/>);
     fireEvent.click(await screen.findByRole('button', { name: 'Delete member' }));

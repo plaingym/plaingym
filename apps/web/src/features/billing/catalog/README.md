@@ -78,7 +78,9 @@ keep their existing permissions. A sale adds credits only once paid. Adjustments
 require a reason, and server refusals stay inside the form. The form keeps one
 adjustment ID while it is open, so a retry after a lost response never applies a
 second adjustment: unchanged values answer with the first one, and a changed count
-or reason is refused once the first one was recorded. A sale, collection or refund
+or reason is refused once the first one was recorded. A failed adjustment reads the
+credit history again from its newest page; when it may have been saved, the form
+says to check that history before adjusting again. A sale, collection or refund
 refreshes the credit balance, then checks every two seconds for one minute so
 delayed effects appear. Viewing and closing an unchanged invoice starts no
 follow-up reads. The **Refresh credits** action also reloads the balance and

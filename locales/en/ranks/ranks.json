@@ -35,6 +35,7 @@
   "subRanks": "Sub-ranks",
   "subRank": "Sub-rank",
   "baseRank": "Base rank",
+  "chooseSubRank": "Choose a sub-rank",
   "addSubRank": "Add sub-rank",
   "moveUp": "Move sub-rank up",
   "moveDown": "Move sub-rank down",
