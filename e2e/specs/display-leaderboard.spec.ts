@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { Page } from '@playwright/test';
 import { Client, test, expect, addDays, clientAddress, gymOrigin, gymTimezone, localDate, mondayOf, type Program, type RecordId } from '../support.js';
+import { awaitLastingShowcase, listsPlaces, showcase, showcaseFilledAt } from '../boards.js';
 import { accessibleLayout, horizontalOverflow } from '../responsive.js';
 
 // Every board style as the display link serves it, under the page's own headers: on a TV nobody can scroll, and on a phone.
@@ -176,12 +177,15 @@ test('every leaderboard style fits ten places on a 1080p screen, and a phone wit
   }
 });
 
-/** The demo showcase's leaderboard page, once the showcase is ready (up to 150 seconds). */
-async function showcaseBoard() {
-  const showcase = 'https://showcase.demo.localhost';
+/**
+ * The demo showcase's leaderboard page, once the showcase is ready (up to 150 seconds). With `lasting`, of a showcase that
+ * lasts that much longer (`awaitLastingShowcase`).
+ */
+async function showcaseBoard(lasting?: number) {
   const entry = new Client('https://demo.localhost');
   await expect.poll(async () => (await entry.request<{ data?: { showcase?: string } }>('/api/demo')).body?.data?.showcase ?? '',
     { timeout: 150_000, intervals: [2_000], message: 'The showcase is ready' }).not.toBe('');
+  if (lasting !== undefined) await awaitLastingShowcase(lasting);
   return showcase + (await new Client(showcase).request('/api/demo/screens/leaderboard')).location!;
 }
 
@@ -211,7 +215,8 @@ test('the podium fits a 1080p screen with long names, tied or not, and a phone w
   // The style switcher shows only in demo mode, so the showcase's own is put on this gym's board, where the page draws it.
   const demo = await browser.newContext({ ignoreHTTPSErrors: true, extraHTTPHeaders: { 'x-forwarded-for': clientAddress() } });
   const demoPage = await demo.newPage();
-  await demoPage.goto((await showcaseBoard()) + '?style=podium');
+  // The photo's classes are read off a full board, so not off one a turned week has emptied.
+  await demoPage.goto((await showcaseBoard(30_000)) + '?style=podium');
   const switcher = await demoPage.locator('[data-style-switcher]').evaluate((element) => element.outerHTML);
   const photo = await demoPage.locator('[data-board] img[data-avatar-photo]').first().getAttribute('class');
   await demo.close();
@@ -285,7 +290,8 @@ test('the podium fits a 1080p screen with long names, tied or not, and a phone w
 
 test('a leaderboard photo that cannot be read shows the member\'s initials', async ({ page }) => {
   test.setTimeout(180_000);
-  const board = await showcaseBoard();
+  // The link is held while the page is set up, so it is a showcase's that outlasts that.
+  const board = await showcaseBoard(30_000);
   await page.context().setExtraHTTPHeaders({ 'x-forwarded-for': clientAddress() });
   await page.setViewportSize({ width: 1920, height: 1080 });
   // One photo is asked for under a reference that names nothing, so the app answers as it does for a missing object.
@@ -295,8 +301,13 @@ test('a leaderboard photo that cannot be read shows the member\'s initials', asy
     broken ??= url;
     await route.continue(url === broken ? { url: url.replace(/[^/]+$/, 'A'.repeat(43)) } : {});
   });
+  const filledAt = await showcaseFilledAt();
   const missing = page.waitForResponse((response) => response.request().resourceType() === 'image' && response.status() === 404);
+  // An empty board asks for no photo: the wait then ends with the page, which is no failure.
+  missing.catch(() => undefined);
   await page.goto(board);
+  // Empty only once the showcase's week has turned, and then there is no photo to break.
+  if (!await listsPlaces(page, filledAt)) return;
   await missing;
   const hidden = page.locator('[data-board] img[data-avatar-photo][hidden]');
   await expect(hidden).toHaveCount(1);

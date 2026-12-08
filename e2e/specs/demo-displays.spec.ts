@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { Page } from '@playwright/test';
 import { Client, test, expect, clientAddress, createClass, demoClient, type Person } from '../support.js';
-import { weekStartOf } from '../dates.js';
+import { awaitLastingShowcase, listsPlaces, showcase, showcaseFilledAt } from '../boards.js';
 import { accessibleLayout } from '../responsive.js';
 
 const entryOrigin = 'https://demo.localhost';
-const showcase = 'https://showcase.demo.localhost';
 const showcaseNote = 'The showcase is shared and read-only: this timer runs on this screen only. Make your own copy to control it from your phone.';
 /** The gym screens card's links beside the leaderboard's own card. */
 const screens = [['Gym display', 'display'], ['Creed or rules', 'creed'], ['Round timer', 'timer']] as const;
@@ -26,40 +25,23 @@ async function visit(page: Page, width: number) {
   await page.context().setExtraHTTPHeaders({ 'x-forwarded-for': clientAddress() });
   await page.setViewportSize({ width, height: 900 });
 }
-/**
- * When the showcase's board was filled: the demo fills a gym's board as it makes it the showcase, a day before the expiry
- * it then names. Read it before opening a board, since a showcase replaced in between is filled later, never earlier.
- */
-async function showcaseFilledAt() {
-  const demo = await new Client(showcase).json<{ data: { expiresAt: string } }>('/api/demo');
-  return Date.parse(demo.data.expiresAt) - 86_400_000;
-}
-/**
- * Checks that the board `page` shows lists ten places, and says whether it does. A board counts only its own week and the
- * showcase gains no check-ins, so after a week turns its board is empty until the demo's next showcase takes over. Only
- * then, with the board's week later than the week of `filledAt` (demo gyms keep UTC), is an empty one accepted. A private
- * copy gives none.
- */
-async function listsPlaces(page: Page, filledAt?: number, timeout?: number) {
-  const board = page.locator('[data-board]');
-  await expect(board).toBeAttached();
-  if (filledAt !== undefined && await board.locator('[data-empty]').count()
-    && (await page.locator('[data-week]').getAttribute('data-week'))! > weekStartOf(filledAt, 'UTC')) return false;
-  await expect(board.locator('li[data-place]')).toHaveCount(10, timeout === undefined ? {} : { timeout });
-  return true;
-}
 /** The student's place on the board, and its avatar. */
 const studentPlace = (page: Page) => page.locator('[data-board] li[data-place]').filter({ hasText: student });
 const studentAvatar = (page: Page) => studentPlace(page).locator('[data-avatar]');
 /**
  * Puts the student on the board `page` shows, whenever it was filled (one filled on a Monday holds no check-in of theirs):
- * one check-in more than the last of ten places has, each at a class of its own far ahead (a visit without a class counts
- * once a day). `undo` collects how to take each class and check-in back.
+ * one check-in more than the last of ten places has.
  */
 async function checkStudentIn(page: Page, owner: Client, undo: (() => Promise<unknown>)[]) {
   await expect(page.locator('[data-board]')).toBeVisible();
   const counts = (await page.locator('[data-board] li[data-place]').getByText(/^\d+ check-ins?$/).allTextContents()).map((text) => parseInt(text, 10));
-  const needed = counts.length < 10 ? 1 : Math.min(...counts) + 1;
+  await recordStudentVisits(owner, counts.length < 10 ? 1 : Math.min(...counts) + 1, undo);
+}
+/**
+ * Checks the student in `needed` times now, each at a class of its own far ahead (a visit without a class counts once a
+ * day). `undo` collects how to take each class and check-in back.
+ */
+async function recordStudentVisits(owner: Client, needed: number, undo: (() => Promise<unknown>)[]) {
   const member = (await owner.json<{ data: Person[] }>('/api/members?search=Alex')).data
     .find((person) => person.firstName === 'Alex' && person.lastName === 'Student')!;
   for (let index = 0; index < needed; index++) {
@@ -89,7 +71,9 @@ for (const { gym, width } of [{ gym: 'showcase', width: 1280 }, { gym: 'private 
       return response.location!;
     };
     await visit(page, width);
-    const filledAt = gym === 'showcase' ? await showcaseFilledAt() : undefined;
+    // This test holds the showcase's display links from start to end.
+    if (gym === 'showcase') await awaitLastingShowcase(90_000);
+    const filledAt = gym === 'showcase' ? await showcaseFilledAt() : sandboxes[0]!.askedAt;
     await page.goto(origin + '/demo');
     const start = page.locator('section').filter({ has: page.getByRole('heading', { level: 2, name: 'Gym screens', exact: true }) }).last();
     for (const [name, screen] of screens) {
@@ -115,14 +99,19 @@ for (const { gym, width } of [{ gym: 'showcase', width: 1280 }, { gym: 'private 
     const openBoard = featured.getByRole('link', { name: 'Open the leaderboard', exact: true });
     expect((await openBoard.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     await accessibleLayout(page, info, `leaderboard-card-${width}`);
-    await openBoard.click();
-    await expect(page).toHaveURL(board);
-    // The podium shows the seeded avatars. The showcase's student has one when the board lists them: a board filled on a
-    // Monday doesn't.
-    if (await listsPlaces(page, filledAt)) {
-      await expect.poll(() => podiumPhotos(page)).toBeGreaterThanOrEqual(2);
-      if (gym === 'showcase' && await studentPlace(page).count()) await expect(studentAvatar(page).locator('img')).toHaveCount(1);
-    }
+    // A copy's board gets a check-in of its own, so it shows one even once the week of its sample check-ins has turned.
+    const undo: (() => Promise<unknown>)[] = [];
+    try {
+      if (gym !== 'showcase') await recordStudentVisits(await demoClient(sandboxes[0]!, 'owner'), 1, undo);
+      await openBoard.click();
+      await expect(page).toHaveURL(board);
+      // The podium shows the seeded avatars. The showcase's student has one when the board lists them: a board filled on a
+      // Monday doesn't.
+      if (await listsPlaces(page, filledAt)) {
+        await expect.poll(() => podiumPhotos(page)).toBeGreaterThanOrEqual(2);
+        if (gym === 'showcase' && await studentPlace(page).count()) await expect(studentAvatar(page).locator('img')).toHaveCount(1);
+      } else if (gym !== 'showcase') await expect(studentPlace(page)).toHaveCount(1);
+    } finally { for (const step of undo.reverse()) await step(); }
     await page.goto(origin + '/demo');
 
     const hub = origin + await leadsTo('display'), timer = origin + await leadsTo('timer');
@@ -213,6 +202,7 @@ test('the showcase leaderboard shows every style through its switcher for this s
   await visit(page, 1280);
   const writes: string[] = [];
   page.on('request', (request) => { if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method())) writes.push(`${request.method()} ${request.url()}`); });
+  await awaitLastingShowcase(90_000);
   await page.clock.install();
   await page.goto(showcase + '/api/demo/screens/leaderboard');
   const board = page.url(), path = new URL(board).pathname, shown = page.locator('[data-board]');
@@ -249,6 +239,7 @@ test('on a 1080p screen the showcase leaderboard fits under the switcher in ever
   await visit(page, 1920);
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
+  await awaitLastingShowcase(90_000);
   const filledAt = await showcaseFilledAt();
   await page.goto(showcase + '/api/demo/screens/leaderboard');
   const board = page.url();

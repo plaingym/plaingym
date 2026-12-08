@@ -400,6 +400,9 @@ from `support.ts` with `createClass` and `showWeek`, keep to these rules:
   the promotion form. `toISOString()` is UTC, which is neither unless the zone is `UTC`. A class
   that must start within minutes (the join spec checks in to one) can't wait for `classStart`'s
   window, so it may cross a local midnight; it still takes its day and week from its own start.
+* A leaderboard counts only its own week. Read a demo gym's board with `listsPlaces` from
+  `boards.ts`, which accepts fewer than ten places only once the week the gym was filled in has
+  turned, and call `awaitLastingShowcase` before holding one of the showcase's display links.
 * The portal schedule starts each gym-local week on Monday, like the admin calendar.
   A near-future class can fall in the next week, so `showPortalClass` in `support.ts`
   checks the current page and then **Next week**. The demo join's `portalClass` does

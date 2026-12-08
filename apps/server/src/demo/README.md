@@ -84,12 +84,13 @@ or when a new week starts in the gym's timezone (UTC for demo gyms): the
 leaderboard counts only the current week, and the showcase gains no check-ins.
 If the cap delays replacement, the current showcase keeps serving until the swap.
 
-A pool gym waits up to a day, so it may have been seeded last week. Just before
-one is handed out or becomes the showcase, the pool tops up its sample check-ins
-for the current week (`topUpBoardCheckIns`, `demo.displays_topped_up`). It
-writes only a gym still in the pool or claimed and not yet handed out, and adds
-nothing when the seed or an earlier top-up already filled the current week. A
-failure is logged (`demo.top_up_failed`) and the gym is shown anyway.
+A pool gym waits up to a day, so it may have been seeded yesterday, or last week.
+Just before one is handed out or becomes the showcase, the pool tops up its sample
+check-ins to what a gym seeded that day would have (`topUpBoardCheckIns`,
+`demo.displays_topped_up`), removing none. It writes only a gym still in the pool or
+claimed and not yet handed out, and adds nothing when the seed or an earlier top-up
+already filled it that day. A failure is logged (`demo.top_up_failed`) and the gym
+is shown anyway.
 
 Each seed records the running release (`seedRevision`, the version and commit
 `createDemoRuntime` passes to the service) when the gym becomes ready. A ready
@@ -574,12 +575,13 @@ Runtime and shared composition use these exports:
   student gets none and isn't among the ten places: their progress page then opens on the class visits of earlier
   weeks. Two of the
   adults, **Marcus Rivera** and **Elena Petrova**, are free to check in at the kiosk: none of these open training
-  check-ins of theirs is dated today (on a Monday they get none, and stay below the ten places). A gym counts one
-  open training visit per member a day, so a
-  visitor's open training check-in of either adds a visit to their count for the week. The check-ins are written directly,
-  up to two a day, which the check-in service wouldn't allow. A gym seeded one week and
-  shown the next gets the new week's check-ins the same way just before it is shown (above); one already filled that
-  week gets no more. A private copy still in use when a new week starts is left as it is.
+  check-ins of theirs is dated today (on a Monday they get none, and stay below the ten places). From Tuesday on each
+  has at least the count of the tenth place (one seen no more than that takes tenth, or sits level with it just below).
+  A gym counts one open training visit per member a day, so a visitor's open training check-in of either adds a visit
+  to their count for the week, and from Tuesday on the board shows it. The check-ins are written directly, up to two a
+  day, which the check-in service wouldn't allow. A gym seeded on one day and shown on a later one, in the same week or
+  the next, gets that day's check-ins the same way just before it is shown (above), on top of those it has, which count
+  towards the two a day. A private copy still in use when a new week starts is left as it is.
   The SMS seed enables the sample gym's SMS switch, gives the three longest-standing active members with a phone
   fictional numbers and consent, and captures example texts once. It constructs
   no provider transport. The outbox lists email and SMS together in descending

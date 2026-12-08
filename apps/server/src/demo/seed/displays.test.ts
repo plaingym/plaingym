@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, eq, inArray, lte } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
-import { attendances, auditEvents, classSessions, households, kioskDevices, members } from '@plaingym/db';
+import { attendances, auditEvents, classSessions, households, invoices, kioskDevices, members, paymentAttempts } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { addDays, localDate, localMidnight, startOfWeek } from '@plaingym/shared/time';
 import { createDisplayDocumentService } from '../../areas/displays/documents.js';
@@ -37,6 +37,10 @@ function busiestDay(week: Awaited<ReturnType<typeof weekCheckIns>>) {
   return Math.max(0, ...days.values());
 }
 
+/** The open training check-ins dated while the gym is closed. */
+const whileClosed = (week: Awaited<ReturnType<typeof weekCheckIns>>) => week.filter((row) => row.visit.sessionId === null
+  && (row.visit.occurredAt.getUTCHours() < 6 || row.visit.occurredAt.getUTCHours() > 20));
+
 const board = (gymId: string, now: Date) => createLeaderboardQuery({ scope: db.forGym })(gymId, 'UTC', { includeMinors: false, now });
 /** The board's entries with the member ID as the photo of each one whose photo shows. */
 const photoBoard = async (gymId: string, now: Date) => (await createLeaderboardQuery({ scope: db.forGym })(gymId, 'UTC',
@@ -64,6 +68,9 @@ async function expectFullBoard(gymId: string, now: Date) {
   // open-mat visit of theirs today.
   expect(week.filter((row) => [...demoKioskMembers, demoStudentName].includes(memberKey(row.member)) && row.visit.sessionId === null
     && localDate(row.visit.occurredAt, 'UTC') === today)).toEqual([]);
+  // From Tuesday on, one more visit of either kiosk adult shows on the board: each holds the tenth place's count at least.
+  if (today !== startOfWeek(today)) for (const name of demoKioskMembers)
+    expect(week.filter((row) => memberKey(row.member) === name).length, name).toBeGreaterThanOrEqual(entries.at(-1)!.count);
   // The hidden adult checks in often enough for a place and is still left off.
   const hidden = week.filter((row) => `${row.member.firstName} ${row.member.lastName}` === demoHiddenMember);
   expect(hidden[0]!.member.leaderboardHidden).toBe(true);
@@ -315,6 +322,8 @@ describe('a visitor checking in at the demo kiosk', { timeout: 120_000 }, () => 
     ['a new gym on a Sunday', '2026-12-06T20:00:00Z', undefined],
     ['a topped-up gym on a Monday', '2026-12-07T12:00:00Z', '2026-12-06T20:00:00Z'],
     ['a topped-up gym on a Sunday', '2026-12-06T20:00:00Z', '2026-11-29T20:00:00Z'],
+    ['a gym filled on a Monday and handed out on Tuesday', '2026-12-01T09:00:00Z', '2026-11-30T12:00:00Z'],
+    ['a gym filled on a Monday and handed out on Saturday', '2026-12-05T12:00:00Z', '2026-11-30T12:00:00Z'],
   ])('raises each sample kiosk member\'s count in %s', async (_name, at, seededAt) => {
     const { clock, gymId } = await gymAt(at, seededAt), now = clock.now();
     const week = await expectFullBoard(gymId, now);
@@ -327,13 +336,53 @@ describe('a visitor checking in at the demo kiosk', { timeout: 120_000 }, () => 
       const [result] = await kiosk.checkin(gymId, device!.id, { name, pin: demoPin, checkins: [{ memberId: member.id, sessionId: null }] });
       expect(result!.status).toBe('checked_in');
       expect((await weekCheckIns(gymId, now)).filter((row) => row.member.id === member.id)).toHaveLength(before + 1);
+      // From Tuesday on the visitor sees it: the board now lists them with the new count.
+      if (localDate(now, 'UTC') !== startOfWeek(localDate(now, 'UTC'))) expect((await board(gymId, now)).entries)
+        .toContainEqual(expect.objectContaining({ firstName: member.firstName, count: before + 1 }));
     }
   });
 
-  it('adds nothing to a gym already filled earlier in the same week', async () => {
-    const { clock, gymId } = await gymAt('2026-12-08T12:00:00Z', '2026-12-07T12:00:00Z');
-    expect(await db.forGym(gymId, (tx) => tx.select().from(auditEvents).where(eq(auditEvents.action, displaysToppedUp)))).toEqual([]);
-    expect((await board(gymId, clock.now())).entries).toHaveLength(10);
+});
+
+describe('a demo gym filled on a Monday and handed out later that week', { timeout: 120_000 }, () => {
+  it.each([
+    ['Tuesday', '2026-12-01T09:00:00Z', ['2026-11-30', '2026-12-01']],
+    ['Saturday', '2026-12-05T20:00:00Z', ['2026-11-30', '2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05']],
+  ])('has the board of a gym filled that %s', async (_day, at, days) => {
+    const clock = new TestClock('2026-11-30T12:00:00Z'), demo = portalFixture(db, false, clock);
+    const { gymId } = await demo.service.reserve('pool');
+    await demo.service.prepare(gymId);
+    const visits = () => db.forGym(gymId, (tx) => tx.select().from(attendances).where(eq(attendances.gymId, gymId)));
+    const money = () => db.forGym(gymId, async (tx) => [(await tx.select().from(invoices)).length, (await tx.select().from(paymentAttempts)).length]);
+    const history = () => db.forGym(gymId, async (tx) => (await tx.select().from(auditEvents)).map((row) => row.action).sort());
+    const filled = await visits(), moneyThen = await money(), historyThen = await history();
+    const monday = (await board(gymId, clock.now())).entries[0]!.count;
+    // Handed out later the day it was filled: nothing more.
+    clock.advance(3_600_000);
+    await topUpBoardCheckIns(gymId, { scope: db.forGym, clock });
+    expect(await visits()).toHaveLength(filled.length);
+    expect(await history()).toEqual(historyThen);
+
+    clock.advance(Date.parse(at) - clock.now().getTime());
+    await topUpBoardCheckIns(gymId, { scope: db.forGym, clock });
+
+    const full = await board(gymId, clock.now());
+    expect(full.entries[0]!.count).toBeGreaterThan(monday);
+    const week = await expectFullBoard(gymId, clock.now());
+    expect(new Set(week.map((row) => localDate(row.visit.occurredAt, 'UTC')))).toEqual(new Set(days));
+    expect(whileClosed(week)).toEqual([]);
+    expect((await photoBoard(gymId, clock.now())).slice(0, 3).filter((entry) => entry.photo).length).toBeGreaterThanOrEqual(2);
+    // Nothing recorded before the hand-out changed, and the top-up wrote only check-ins and its own record: no invoice,
+    // payment or other work.
+    const topped = await visits();
+    expect(topped).toEqual(expect.arrayContaining(filled));
+    expect(await money()).toEqual(moneyThen);
+    expect(await history()).toEqual([...historyThen, displaysToppedUp].sort());
+    // The same day again, later: nothing more.
+    clock.advance(2 * 3_600_000);
+    await topUpBoardCheckIns(gymId, { scope: db.forGym, clock });
+    expect(await visits()).toHaveLength(topped.length);
+    expect(await history()).toEqual([...historyThen, displaysToppedUp].sort());
   });
 });
 

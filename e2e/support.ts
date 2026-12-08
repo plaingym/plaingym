@@ -23,7 +23,8 @@ export interface RecordId { id: string; revision: number }
 export interface Person extends RecordId { firstName: string; lastName: string; householdId: string }
 export interface Program extends RecordId { name: string; rankSystemId: string }
 export interface Rank extends RecordId { name: string; position: number }
-export interface Sandbox { gymId: string; origin: string; kioskToken: string }
+/** `askedAt` is when the copy was asked for: its sample check-ins are no older than that week. */
+export interface Sandbox { gymId: string; origin: string; kioskToken: string; askedAt?: number }
 export interface Operation {
   permission: { kind: string; capability?: string; purpose?: string };
   additionalPermissions?: { kind: string; capability?: string }[];
@@ -239,7 +240,8 @@ export const test = base.extend<{ cspGuard: CspGuard; cspViolations: string[] },
   sandboxes: [async ({ browserName: _browserName }, use) => {
     await use(await cached('sandboxes', async () => {
       const entry = new Client('https://demo.localhost');
-      async function copy() {
+      async function copy(): Promise<Sandbox> {
+        const askedAt = Date.now();
         let result = await entry.json<{ data: Sandbox | { pending: true; ticket: string; position: number } }>('/api/demo/sandboxes', 'POST', {});
         const deadline = Date.now() + 90_000;
         while ('pending' in result.data) {
@@ -247,7 +249,7 @@ export const test = base.extend<{ cspGuard: CspGuard; cspViolations: string[] },
           await new Promise(resolve => setTimeout(resolve, 1000));
           result = await entry.json('/api/demo/creations/' + result.data.ticket);
         }
-        return result.data;
+        return { ...result.data, askedAt };
       }
       return [await copy(), await copy()];
     }));
