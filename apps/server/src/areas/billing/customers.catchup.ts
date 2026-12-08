@@ -100,7 +100,8 @@ export const stripeCustomerLinksCatchup: AuditCatchupStep = {
   },
 };
 
-const creationActions = [customerUnlinkedAction, reservationAction, creationRetriedAction, creationReleasedAction, ambiguousMatchAction,
+// Read when used, not when this module loads: its imports can form a cycle, which leaves a constant unset until then.
+const creationActions = () => [customerUnlinkedAction, reservationAction, creationRetriedAction, creationReleasedAction, ambiguousMatchAction,
   matchHeldAction];
 type CreationState = Omit<CustomerCreation, 'id' | 'gymId' | 'createdAt' | 'householdId'>;
 /** A household's creation audit row and its place among them by `created_at`, then ID. */
@@ -169,7 +170,7 @@ async function staleCreations(tx: Transaction, gymId: string, householdIds: read
   const audits = new Map<string, CreationAudit[]>(householdIds.map(id => [id, []]));
   for (const audit of await tx.select({ id: auditEvents.id, householdId: auditEvents.targetId, action: auditEvents.action,
     after: auditEvents.after, occurredAt: auditEvents.occurredAt, createdAt: auditEvents.createdAt }).from(auditEvents)
-    .where(and(eq(auditEvents.gymId, gymId), inArray(auditEvents.action, creationActions), eq(auditEvents.targetType, 'household'),
+    .where(and(eq(auditEvents.gymId, gymId), inArray(auditEvents.action, creationActions()), eq(auditEvents.targetType, 'household'),
       inArray(auditEvents.targetId, [...householdIds]))).orderBy(auditEvents.createdAt, auditEvents.id)) {
     const own = audits.get(audit.householdId)!;
     own.push({ ...audit, place: own.length });
@@ -190,7 +191,7 @@ async function staleCreations(tx: Transaction, gymId: string, householdIds: read
  */
 export const stripeCustomerCreationsCatchup: AuditCatchupStep = {
   key: 'stripe_customer_creations',
-  actions: creationActions,
+  get actions() { return creationActions(); },
   async apply(tx, gymId, rows) {
     const named = [...new Set(rows.filter(row => row.targetType === 'household').map(row => row.targetId))];
     const held = await lockHouseholds(tx, gymId, (await staleCreations(tx, gymId, named)).map(row => row.householdId));

@@ -17,7 +17,8 @@ import { restoresCatchup } from './restore.catchup.js';
 
 /**
  * Every step, in the order they run: Stripe's own state first, then what billing reads, then the rest. A function, so
- * a step may import a module whose jobs call `ensureCaughtUp`.
+ * a step may import a module whose jobs call `ensureCaughtUp`. Such an import can form a cycle, so a step reads what it
+ * imports only when called: `actions` that name an imported constant are a getter.
  */
 export const auditCatchupSteps = (): readonly AuditCatchupStep[] => [
   stripeStateCatchup,

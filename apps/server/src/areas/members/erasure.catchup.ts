@@ -11,8 +11,10 @@ import { billingEmailAbandonedAction, billingEmailClearedAction, billingEmailMis
 
 const erasedAction = 'household.anonymized', unlinkedAction = 'billing.customer.unlinked', revokedAction = 'billing.card.revoked';
 const memberErasedAction = 'member.anonymized';
-const redactionJobActions = [redactionQueuedAction, customerRedactionSkippedAction, customerRedactionResetAction, customerRedactionAbandonedAction];
-const billingEmailActions = [billingEmailQueuedAction, billingEmailClearedAction, billingEmailNoMatchAction, billingEmailSkippedAction,
+// Read when used, not when this module loads: its imports can form a cycle, which leaves a constant unset until then.
+const redactionJobActions = () => [redactionQueuedAction, customerRedactionSkippedAction, customerRedactionResetAction,
+  customerRedactionAbandonedAction];
+const billingEmailActions = () => [billingEmailQueuedAction, billingEmailClearedAction, billingEmailNoMatchAction, billingEmailSkippedAction,
   billingEmailMissingAction, billingEmailResetAction, billingEmailAbandonedAction, revokedAction];
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
@@ -150,10 +152,12 @@ async function catchUpErasedMembers(tx: Transaction, gymId: string, memberIds: r
  */
 export const erasureCatchup: AuditCatchupStep = {
   key: 'erasure',
-  actions: [memberErasedAction, erasedAction, unlinkedAction, customerRedactedAction, ...redactionJobActions, ...billingEmailActions],
+  get actions() {
+    return [memberErasedAction, erasedAction, unlinkedAction, customerRedactedAction, ...redactionJobActions(), ...billingEmailActions()];
+  },
   async apply(tx, gymId, rows) {
     const of = (...actions: string[]) => rows.filter(row => actions.includes(row.action));
-    const jobs = of(...redactionJobActions), skipped = of(customerRedactionSkippedAction);
+    const jobs = of(...redactionJobActions()), skipped = of(customerRedactionSkippedAction);
     await catchUpErasedMembers(tx, gymId, [...new Set(of(memberErasedAction).map(row => row.targetId))]);
     // Jobs refer to their erasure's row, so the erasures go first. An erasure brings its jobs whichever was read first, in
     // the same transaction: the daily check would queue one without them again.
@@ -161,6 +165,6 @@ export const erasureCatchup: AuditCatchupStep = {
       recorded(of(customerRedactedAction), 'stripeCustomerId'));
     await catchUpRedactionJobs(tx, gymId, [...new Set([...erasures, ...recorded(jobs, 'erasure')])],
       recorded(skipped, 'stripeCustomerId'));
-    await catchUpBillingEmailClears(tx, gymId, recorded(of(...billingEmailActions), 'erasure').filter(id => uuid.test(id)));
+    await catchUpBillingEmailClears(tx, gymId, recorded(of(...billingEmailActions()), 'erasure').filter(id => uuid.test(id)));
   },
 };
