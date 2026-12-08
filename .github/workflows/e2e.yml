@@ -128,10 +128,11 @@ jobs:
       # Dependencies would repeat fresh-setup in every members-mat shard. Without them the wizard
       # stays first on shard 1; other stacks complete setup through the single-gym fixture's API path.
       - run: pnpm --dir e2e test --test-list coverage/shard-${{ matrix.shard }}.txt --no-deps
-      # The public pages' phone and desktop checks (apps/server/src/public/pages/README.md) serve the real pages with
-      # stand-in services, so they need the workspace's packages but no stack. One shard runs them, after its specs,
-      # also when a spec failed. Every check runs, so one run names every broken page group.
-      - name: Check the public pages at phone and desktop widths
+      # Phone and desktop checks that need the workspace's packages but no stack: the public pages'
+      # (apps/server/src/public/pages/README.md) serve the real pages with stand-in services, and four admin screens'
+      # (mobile-check.mjs under apps/web/src/features) build a fixture with stand-in API answers. One shard runs them,
+      # after its specs, also when a spec failed. Every check runs, so one run names every broken page group.
+      - name: Check pages at phone and desktop widths
         if: ${{ !cancelled() && matrix.shard == 1 && steps.chromium.outcome == 'success' }}
         timeout-minutes: 10
         run: |
@@ -140,6 +141,9 @@ jobs:
           failed=0
           for check in mobile-check join.mobile-check privates.mobile-check; do
             pnpm --filter @plaingym/server exec tsx "src/public/pages/$check.mjs" || failed=1
+          done
+          for area in campaigns leads reports waivers; do
+            node "apps/web/src/features/$area/mobile-check.mjs" || failed=1
           done
           exit "$failed"
       - if: ${{ !cancelled() }}

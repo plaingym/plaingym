@@ -312,7 +312,8 @@ export function createRanksService(options: { scope?: typeof forGym; clock: Cloc
         const { program, rank } = await references(tx, query.programId, query.rankId);
         const roster = await tx.select({ id: members.id, createdAt: members.createdAt, dateOfBirth: members.dateOfBirth })
           .from(members).where(activeRoster(gymId))
-          .orderBy(asc(members.id));
+          // The order staff read, as in the member list. Offset pages need it total, so the ID breaks ties.
+          .orderBy(asc(members.lastName), asc(members.firstName), asc(members.id));
         const history = await latestOnSystems(tx, gymId, [rank.rankSystemId], now);
         return { program, rank, roster, history };
       });

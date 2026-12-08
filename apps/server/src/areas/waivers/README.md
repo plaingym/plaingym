@@ -224,10 +224,11 @@ tab reads the gym timezone from the existing staff-readable
 schedule options endpoint and formats dates in the page's display locale.
 Conflict messages and the demo's uploads-disabled message are displayed;
 unexpected server errors retain a generic message.
-`apps/web/src/features/waivers/mobile-check.mjs` checks 360 px and desktop
-layouts against the isolated Vite `browser-fixture.html`, including modal flows,
-44 px controls, no horizontal page scroll and axe WCAG A/AA. It requires the
-existing e2e dependencies and the selected browser. Pass the Vite URL and then
-`edge`, `firefox` or `webkit`; Edge is the default. It saves each browser's canvas
-PNG alongside the screenshots for server validation. The fixture is not
-imported by the application.
+`node apps/web/src/features/waivers/mobile-check.mjs` builds the standalone
+`browser-fixture.html`, serves it on `E2E_LOOPBACK` and checks 360 px and desktop
+layouts, including modal flows, 44 px controls, no horizontal page scroll and
+axe WCAG A/AA. It requires `pnpm generate`, the existing e2e dependencies and the
+selected browser: `chromium` (Playwright's, the default), `edge`, `firefox` or
+`webkit` as its argument. It saves each browser's canvas PNG alongside the
+screenshots for server validation. The fixture is not imported by the
+application. The End-to-end workflow runs it in Chromium.

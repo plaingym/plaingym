@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /* global document, window */
-// Run against Vite on an isolated port; install the existing e2e dependencies first.
+// Builds its own fixture and serves it; install the existing e2e dependencies first.
 import { createRequire } from 'node:module';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-const require = createRequire(new URL('../../../../../e2e/package.json', import.meta.url));
-const { chromium, firefox, webkit, expect } = require('@playwright/test');
-const { default: AxeBuilder } = require('@axe-core/playwright');
+const webRequire = createRequire(new URL('../../../package.json', import.meta.url));
+const e2eRequire = createRequire(new URL('../../../../../e2e/package.json', import.meta.url));
+const { build, preview } = webRequire('vite');
+const { chromium, firefox, webkit, expect } = e2eRequire('@playwright/test');
+const { default: AxeBuilder } = e2eRequire('@axe-core/playwright');
 const serverRequire = createRequire(new URL('../../../../../apps/server/package.json', import.meta.url));
 const PDFKit = serverRequire('pdfkit'), pdfChunks = [];
 const pdfSource = new PDFKit();
@@ -15,11 +17,16 @@ const pdfReady = new Promise(resolve => pdfSource.on('end', resolve));
 pdfSource.text('Synthetic uploaded waiver for browser layout checks.'); pdfSource.end();
 await pdfReady;
 const pdfBytes = Buffer.concat(pdfChunks);
-const output = new URL('../../../../../coverage/waivers/', import.meta.url); await mkdir(output, { recursive: true });
-const engineName = process.argv[3] ?? 'edge';
-const engine = { edge: chromium, firefox, webkit }[engineName];
-if (!engine) throw new Error('Choose edge, firefox or webkit');
-const browser = await engine.launch({ headless: true, ...(engineName === 'edge' ? { channel: 'msedge' } : {}) });
+const root = fileURLToPath(new URL('../../../', import.meta.url));
+const output = new URL('../../../../../coverage/waivers/', import.meta.url);
+const outDir = fileURLToPath(new URL('fixture/', output));
+const host = process.env.E2E_LOOPBACK ?? '127.0.0.1';
+const fixtureUrl = `http://${host}:5194/src/features/waivers/browser-fixture.html`;
+const engineName = process.argv[2] ?? 'chromium';
+const engine = { chromium, edge: chromium, firefox, webkit }[engineName];
+if (!engine) throw new Error('Choose chromium, edge, firefox or webkit');
+const timeout = setTimeout(() => { console.error('Waiver browser check exceeded five minutes'); process.exit(1); }, 300000);
+let server, browser;
 const id = '01900000-0000-7000-8000-000000000001';
 const template = { id, name: 'Participation agreement', kind: 'agreement', version: 2, body: 'Read these terms before signing.\n山田太郎 王小明 김민수\nأحمد محمد 12345', retiredAt: null, createdAt: '2026-10-24T12:00:00Z' };
 const unsigned = { ...template, id: '01900000-0000-7000-8000-000000000003', name: 'New participation terms', version: 3 };
@@ -32,6 +39,10 @@ const signature = { id: '01900000-0000-7000-8000-000000000002', memberId: id, te
   snapshotHash: 'b'.repeat(64), signatureImageKey: snapshot.signatureImage.key, signatureImageHash: snapshot.signatureImage.hash, signedAt: snapshot.signedAt };
 const mutations = [];
 try {
+  await mkdir(output, { recursive: true });
+  await build({ root, build: { outDir, emptyOutDir: true, rollupOptions: { input: fileURLToPath(new URL('./browser-fixture.html', import.meta.url)) } } });
+  server = await preview({ root, build: { outDir }, preview: { host, port: 5194, strictPort: true } });
+  browser = await engine.launch({ headless: true, ...(engineName === 'edge' ? { channel: 'msedge' } : {}) });
   for (const width of [360, 1280]) {
     const context = await browser.newContext({ viewport: { width, height: 900 } }), page = await context.newPage();
     let demo = true, pdf = false, documentReads = 0, documentFailure = false;
@@ -76,7 +87,7 @@ try {
       if (await discard.isVisible()) await discard.click();
       await expect(page.getByRole('dialog')).toHaveCount(0);
     };
-    await page.goto((process.argv[2] ?? 'http://127.0.0.1:5194') + '/src/features/waivers/browser-fixture.html');
+    await page.goto(fixtureUrl);
     await page.getByRole('button', { name: 'Edit template' }).first().waitFor();
     await expect(page.getByText('Signed — current version', { exact: true })).toBeVisible();
     await expect(page.getByText('Needs a signature', { exact: true })).toBeVisible();
@@ -140,11 +151,15 @@ try {
     await check('pdf-refresh-error');
     await page.route('**/api/portal/**/document', route => route.fulfill({ json: { householdId: id,
       data: { url: new URL('/api/waivers/template-document?token=fixture', route.request().url()).href, expiresAt: new Date(Date.now() + 300_000).toISOString() } } }));
-    await page.goto((process.argv[2] ?? 'http://127.0.0.1:5194') + '/src/features/waivers/browser-fixture.html?portal=1');
+    await page.goto(fixtureUrl + '?portal=1');
     await expect(page.getByRole('link', { name: 'Open the document' })).toBeVisible();
     await expect(page.locator('input[type=checkbox][required]')).toHaveCount(1);
     await check('pdf-portal');
     await context.close();
   }
   console.log(`Waiver screens (${engineName}): 360px and 1280px, editor/signing flows, 44px controls, overflow and axe passed.`);
-} finally { await browser.close(); }
+} finally {
+  clearTimeout(timeout);
+  await browser?.close();
+  await server?.close();
+}

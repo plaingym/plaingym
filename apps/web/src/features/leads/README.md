@@ -77,5 +77,7 @@ reuses the booking client. Strings live in `locales/en/leads/screens.json`.
 the page with mocked API responses and checks it at 360 px and 1280 px: no
 horizontal page scroll, 44 px touch targets, axe (WCAG 2 A/AA) on the board, with
 lost leads shown, in the lost, booking and log-contact dialogs, on an open and a
-lost lead page, and on the follow-ups due tile with 20 leads. It needs the `e2e` dependencies
-(`pnpm install --ignore-workspace` in `e2e/`) and uses `E2E_LOOPBACK` as its host.
+lost lead page, and on the follow-ups due tile with 20 leads. It needs `pnpm generate`
+and the `e2e` dependencies with Playwright Chromium
+(`pnpm --dir e2e install --frozen-lockfile`, `pnpm --dir e2e exec playwright install chromium`),
+and uses `E2E_LOOPBACK` as its host. The End-to-end workflow runs it.

@@ -276,6 +276,20 @@ describe('rank editing and promotion services', () => {
     const page = await service.eligibility(f.gymId, { ...query, limit: 2, offset: 1, readyOnly: 'true' });
     expect(page).toEqual({ data: expected.slice(1, 3), pagination: { limit: 2, offset: 1, total: expected.length } });
   });
+  it('lists eligibility by last name, first name, then member ID, across pages', async () => {
+    const f = await fixture();
+    const add = (firstName: string, lastName: string) => factory('members', f.gymId, { status: 'active', firstName, lastName });
+    // Created out of name order, so ID order would differ. The fixture's own member is "Test Member".
+    const zimmer = await add('Ana', 'Zimmer'), cleo = await add('Cleo', 'Abbott'), bo = await add('Bo', 'Abbott');
+    const namesake = await add('Test', 'Member');
+    const expected = [bo.id, cleo.id, ...[f.member.id, namesake.id].sort(), zimmer.id];
+    for (const readyOnly of ['false', 'true']) {
+      const query = { programId: f.program.id, rankId: f.rank.id, readyOnly };
+      expect((await f.service.eligibility(f.gymId, query)).data.map(row => row.memberId)).toEqual(expected);
+      const pages = await Promise.all([0, 2, 4].map(offset => f.service.eligibility(f.gymId, { ...query, limit: 2, offset })));
+      expect(pages.flatMap(page => page.data.map(row => row.memberId))).toEqual(expected);
+    }
+  });
   it('paginates consistently, filters inactive programs, and rejects stale configuration saves', async () => {
     const f = await fixture();
     await f.service.updateProgram(f.context, f.program.id, { revision: 1, active: false });

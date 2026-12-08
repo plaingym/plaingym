@@ -26,7 +26,8 @@ or provider IDs that the previous minor cannot evaluate (`docs/versioning.md`).
 Closing or cancelling an edited rank asks before discarding any changed field,
 including its name, position, color, sub-ranks and criterion targets.
 
-Eligibility uses active, non-anonymized members. Attendance and elapsed time start
+Eligibility uses active, non-anonymized members, listed by last name, first name,
+then member ID, as the member list orders them. Attendance and elapsed time start
 at the promotion that gave the member their current rank in the selected program (the
 highest on its rank system, below), or the member's creation time while they hold
 none there. Each sub-rank promotion resets those counters.

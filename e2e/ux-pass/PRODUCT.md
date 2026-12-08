@@ -94,8 +94,7 @@ registration screens. The waiver uses a new seeded signer; no bearer URL is pict
 Each file must be under 200,000 bytes. Sizes also go in `e2e/coverage/product-capture.json`.
 Billing uses the plan catalog: invoice sequence numbers can vary with concurrent
 seed work. The ranks screen is scrolled to promotion readiness and progress. The app lists
-promotion rows by member ID, and the order of the seeded members can differ between runs,
-so the capture hands the ranks page its rows in name order. The list is opened on the
+promotion rows by name, so every run pictures the same order. The list is opened on the
 program and target rank that show a member ready for promotion soonest; the run fails if
 no ready member is in the picture.
 

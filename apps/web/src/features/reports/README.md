@@ -78,3 +78,4 @@ run `node apps/web/src/features/reports/mobile-check.mjs` for standalone browser
 checks at 360 and 1280 px. It uses `E2E_LOOPBACK`, mocks API answers, checks axe,
 page overflow, 44 px controls and a real CSV download, and saves screenshots in
 `coverage/reports/`. It closes its browser and preview server when finished.
+The End-to-end workflow runs it.

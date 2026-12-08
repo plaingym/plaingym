@@ -16,10 +16,10 @@ const settings = { id: gym.id, name: gym.name, slug: 'gym', timezone: 'UTC', cur
   existingSiteUrl: null, bookingWindowDays: 14, cancellationCutoffMinutes: 60, billingEnabled: false,
   memberEmailsEnabled: false, memberSmsEnabled: false, smsDailyCap: 1000, bankDebitsEnabled: false, retryDays: [3, 7], dropInChargeTypeId: null, revision: 3, createdAt: '2026-11-01T12:00:00Z', updatedAt: '2026-11-01T12:00:00Z' };
 const signIn = { password: false, magicLink: true };
-const installEmail = { source: 'install', host: null, port: null, security: null, from: null, signIn, signInAfterSave: signIn, signInAfterRemove: null, removeBlocked: false };
+const installEmail = { source: 'install', unreadable: false, googleConfigured: false, host: null, port: null, security: null, from: null, signIn, signInAfterSave: signIn, signInAfterRemove: null, removeBlocked: false };
 const noStripe = { configured: false, mode: null, webhookRegistered: false, accountLocked: false, testData: null, importedCustomersOnly: false };
 const base = { email: installEmail, payments: noStripe, backups: null, sandbox: false, integrationsEditable: false, paymentsEditable: false, revision: 3,
-  sms: { configured: false, provider: 'twilio', unreadable: false, accountSid: null, authKind: null, from: null, messagingServiceSid: null } };
+  sms: { configured: false, provider: 'twilio', unreadable: false, accountSid: null, authKind: null, from: null, messagingServiceSid: null, baseUrl: 'https://api.twilio.com' } };
 const stored = { ...base,
   email: { ...installEmail, source: 'gym', host: 'a-very-long-smtp-host-name-that-has-to-wrap.mail.gym-with-a-long-domain.example', port: 587, security: 'starttls',
     from: 'front-desk-with-a-long-address@gym-with-a-long-domain.example', signInAfterRemove: signIn },
@@ -61,11 +61,16 @@ try {
       await expect(region.getByRole('heading', { name: 'Email', exact: true })).toBeVisible();
       await expect(region.getByRole('heading', { name: 'Payments', exact: true })).toBeVisible();
       await expect(region.getByRole('textbox')).toHaveCount(0);
-      await expect(region.getByRole('form')).toHaveCount(0);
-      await expect(region.getByRole('button')).toHaveCount(1);
+      // The daily text cap is the one thing the owner may still change here.
+      await expect(region.getByRole('form', { name: 'SMS daily cap' })).toBeVisible();
+      await expect(region.getByRole('form')).toHaveCount(1);
+      await expect(region.getByRole('button')).toHaveText(['Save daily text cap', 'Reload']);
       expect(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth), name).toBe(true);
-      expect(await region.evaluate((element) => [...element.querySelectorAll('button,input,select,a')].filter((control) => control.getClientRects().length
-        && control.getBoundingClientRect().height < 44).map((control) => control.outerHTML.slice(0, 120))), name).toEqual([]);
+      // A checkbox or switch is touched through its label.
+      expect(await region.evaluate((element) => [...element.querySelectorAll('button,input,select,a')]
+        .map((control) => control.matches('input[type=checkbox]') ? control.closest('label') ?? control : control)
+        .filter((control) => control.getClientRects().length && control.getBoundingClientRect().height < 44)
+        .map((control) => control.outerHTML.slice(0, 120))), name).toEqual([]);
       expect((await new AxeBuilder({ page }).include(`section[aria-label="${title}"]`).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations, name).toEqual([]);
       await region.screenshot({ path: resolve(output, `${name}-${width}.png`) });
     };

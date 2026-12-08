@@ -41,8 +41,9 @@ installs only the browser (`playwright install chromium`), skipping the `apt-get
 use an installed Edge instead of bundled Chromium.
 
 After its specs, shard 1 also installs the workspace and runs the public pages' three browser
-checks (`apps/server/src/public/pages/README.md`). They aren't Playwright tests: a failure
-shows in that step's log, not in the merged report.
+checks (`apps/server/src/public/pages/README.md`) and the `mobile-check.mjs` of the campaigns,
+leads, reports and waivers screens (`apps/web/src/features/`). They aren't Playwright tests: a
+failure shows in that step's log, not in the merged report.
 
 Each shard uploads `e2e-shard-N`, containing its blob report, traces, screenshots,
 and `containers.log` (also on success). After all shards finish, including a failed

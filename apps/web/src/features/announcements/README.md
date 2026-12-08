@@ -60,8 +60,7 @@ failed and skipped counts. Senders without a staff profile display their
 account ID. History uses stacked cards on phones.
 
 `page.test.tsx` and `api.test.ts` cover interactions, role gating and transport.
-`node apps/web/src/features/announcements/mobile-check.mjs` builds a standalone
-browser fixture and checks 360 px and desktop layouts, touch targets and axe.
-It uses mocked API responses and closes its preview server and browser.
 `e2e/specs/announcements.spec.ts` checks the production dialog's compose tests,
 refusals and recovery at 360 px and 1280 px, including screenshots and axe.
+`e2e/specs/announcements-sms.spec.ts` does the same for a text message's preview,
+confirmation and scheduled history.

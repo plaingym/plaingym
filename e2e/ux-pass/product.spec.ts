@@ -48,10 +48,8 @@ test('capture the seeded product screens in both themes and densities, in each l
   const members = (await owner.json<{ data: Person[] }>('/api/members?limit=100')).data;
   const member = members.find(row => row.firstName === 'Marcus' && row.lastName === 'Rivera');
   expect(member).toBeDefined();
-  // The promotion list comes in member ID order, which differs between runs with the order the seed made its members in:
-  // the capture lists it by name, so every run pictures the same rows. As it opens it may show nobody ready.
-  const byName = nameOrder(members);
-  const promotion = keys.includes('ranks') ? await readyPromotion(owner, byName) : undefined;
+  // As it opens, the promotion list may show nobody ready.
+  const promotion = keys.includes('ranks') ? await readyPromotion(owner) : undefined;
   const screens = adminScreens({ populated: true, owner });
   const sets = new Map<string, Manifest>();
   const evidence: { file: string; bytes: number }[] = [];
@@ -105,11 +103,6 @@ test('capture the seeded product screens in both themes and densities, in each l
             else if (key === 'displays') await page.goto(sandbox.origin + '/api/demo/screens/leaderboard?style=podium');
             else {
               await owner.browser(context);
-              if (key === 'ranks') await page.route(url => url.pathname === '/api/promotions/eligibility', async route => {
-                const { pathname, search } = new URL(route.request().url());
-                const body = await owner.json<{ data: Eligibility[] }>(pathname + search);
-                await route.fulfill({ json: { ...body, data: byName(body.data) } });
-              });
               // The plan catalog avoids sequence numbers assigned by concurrent invoice seed work.
               const name = key === 'billing' ? 'plans' : key === 'server' ? 'health' : key;
               await page.goto(sandbox.origin + (key === 'members' ? '/admin/members/' + member!.id : screens.find(screen => screen.name === name)!.path));
@@ -283,20 +276,13 @@ async function writeManifests(captured: ReadonlyMap<string, Manifest>) {
 }
 
 interface PromotionChoice { programId: string; rankId: string }
-interface Eligibility { memberId: string; eligible: boolean }
-
-/** Puts promotion rows in their members' name order. */
-function nameOrder(members: Person[]) {
-  const names = new Map(members.map(member => [member.id, `${member.firstName} ${member.lastName}`]));
-  const name = (row: Eligibility) => names.get(row.memberId) ?? '';
-  return (rows: Eligibility[]) => [...rows].sort((a, b) => name(a).localeCompare(name(b), 'en'));
-}
+interface Eligibility { eligible: boolean }
 
 /**
  * The program and target rank whose list of all members shows a ready one soonest, then has the most of them: the
  * lowest target rank, which the page opens on, may have nobody ready. Only the rank system the page opens on is looked at.
  */
-async function readyPromotion(owner: Owner, byName: ReturnType<typeof nameOrder>): Promise<PromotionChoice> {
+async function readyPromotion(owner: Owner): Promise<PromotionChoice> {
   const list = async <T>(path: string) => (await owner.json<{ data: T[] }>(path)).data;
   const [system] = await list<RecordId>('/api/rank-systems?limit=100');
   expect(system).toBeDefined();
@@ -305,7 +291,7 @@ async function readyPromotion(owner: Owner, byName: ReturnType<typeof nameOrder>
   const ranks = await list<Rank>('/api/ranks?limit=100&rankSystemId=' + system!.id);
   const choices: (PromotionChoice & { first: number; ready: number })[] = [];
   for (const program of programs) for (const rank of ranks) {
-    const rows = byName(await list<Eligibility>(`/api/promotions/eligibility?limit=100&programId=${program.id}&rankId=${rank.id}`));
+    const rows = await list<Eligibility>(`/api/promotions/eligibility?limit=100&programId=${program.id}&rankId=${rank.id}`);
     const first = rows.findIndex(row => row.eligible);
     if (first >= 0) choices.push({ programId: program.id, rankId: rank.id, first, ready: rows.filter(row => row.eligible).length });
   }
