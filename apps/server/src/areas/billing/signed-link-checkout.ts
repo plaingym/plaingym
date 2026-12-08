@@ -12,6 +12,7 @@ import { signedLinkWaiversComplete } from '../waivers/waivers.js';
 import { createCustomersService, customerUnlinkedAction, CustomerUnavailable } from './customers.js';
 import { isAssignmentInvoice } from './assignment-invoices.js';
 import { readGymSettings } from '../settings/settings.js';
+import { stripeSwitchSnapshot, stripeWriteCurrent } from './stripe-writes.js';
 import { createCardHandlers } from './webhooks/handlers/methods.js';
 import { completeCampaignIn } from '../links/campaigns.model.js';
 import { defaultRefusal } from './payments.mutations.js';
@@ -177,7 +178,7 @@ export function createSignedLinkCheckout(options: SignedCheckoutOptions) {
     }
   }
   async function startCard(gymId: string, linkId: string, customerId: string, provider: Payments, successUrl: string, cancelUrl: string,
-    debitType: BankDebitType | undefined, flow?: CheckoutReturn) {
+    debitType: BankDebitType | undefined, switched: string | null, flow?: CheckoutReturn) {
     // The persisted start association also supplies the next attempt's stable key. Concurrent
     // clicks and lost creation responses retry one attempt; terminal sessions advance the key.
     for (let attempt = 0; attempt < 3; attempt++) {
@@ -228,16 +229,23 @@ export function createSignedLinkCheckout(options: SignedCheckoutOptions) {
         ...(reservation ? { expiresAt: reservation.expiresAt } : {}),
         idempotencyKey: attemptKey + (reservation ? `:reservation:${reservation.id}` : '') });
       ownedSetup(session, gymId, linkId, customerId);
-      await scope(gymId, async tx => {
+      const stored = await scope(gymId, async tx => {
+        // Stripe was disconnected or switched since this start read its key: no page the app no longer follows is opened.
+        if (!await stripeWriteCurrent(tx, gymId, switched)) return false;
         const { household } = await locked(tx, gymId, linkId);
         if (household.stripeCustomerId !== customerId) missing();
         const current = await setupStart(tx, linkId, household);
-        if (current === session.id) return;
+        if (current === session.id) return true;
         if (current !== prepared.sessionId) throw new AppError('conflict', 'Card setup changed');
         await audit(tx, gymId, 'billing.card_setup.started', linkId, { sessionId: session.id, customerId,
           ...(reservation ? { expiresAt: reservation.expiresAt.toISOString() } : {}) });
         await keepSession(tx, gymId, linkId, session.id, 'card_setup');
+        return true;
       });
+      if (!stored) {
+        await provider.expireCheckout(session.id).catch(() => undefined);
+        unavailable();
+      }
       // A POST retry can contain Stripe's original open response after expiry/completion.
       // Retrieve the persisted session on the next iteration before exposing its URL.
     }
@@ -329,9 +337,12 @@ export function createSignedLinkCheckout(options: SignedCheckoutOptions) {
       return { link, customerId: household.stripeCustomerId, invoice, savesCard, reservationLinkId, replaying };
     });
     await checkBilling(gymId, !!prepared.invoice);
-    let customerId: string, provider: Payments;
+    let customerId: string, provider: Payments, switched: string | null;
     try {
       customerId = prepared.customerId ?? await customers.ensureCustomer(gymId, prepared.link.householdId);
+      // Read before the key, so a start whose key was disconnected or switched meanwhile can tell. After the customer:
+      // its creation handles a switch itself, with the new key.
+      switched = await scope(gymId, tx => stripeSwitchSnapshot(tx, gymId));
       try { provider = await options.paymentsFor(gymId); }
       catch (error) { throw new CustomerUnavailable('stripe_not_configured', error); }
       // A stored ID (imported, or from before a key change) may be one this account can't read: it is never sent to Checkout,
@@ -345,7 +356,7 @@ export function createSignedLinkCheckout(options: SignedCheckoutOptions) {
     }
     let session: CheckoutSession;
     await checkBilling(gymId, !!prepared.invoice);
-    if (!prepared.invoice) return startCard(gymId, linkId, customerId, provider, successUrl, cancelUrl, debitType, flow);
+    if (!prepared.invoice) return startCard(gymId, linkId, customerId, provider, successUrl, cancelUrl, debitType, switched, flow);
     if (prepared.invoice.checkoutSessionId) {
       const found = await provider.readPaymentObject({ kind: 'checkout', id: prepared.invoice.checkoutSessionId });
       if (found.status !== 'found' || found.value.kind !== 'checkout') unavailable();

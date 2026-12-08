@@ -119,6 +119,13 @@ describe('a switch to live the older release recorded', () => {
     await catchup.run(gymId);
     expect(await state(gymId)).toMatchObject([{ savedMode: null, lastSavedMode: 'live', switchSnapshotId: skip.id, switchSnapshotReason: 'stripe_removed' }]);
   });
+
+  it('keeps a disconnect when an earlier save is caught up after it', async () => {
+    await older(gymId, saved, 'gym', gymId, 1, { mode: 'live' }, { mode: null });
+    const disconnect = await older(gymId, 'integrations.stripe_removed', 'gym', gymId, 2, { mode: null }, { mode: 'live' });
+    await catchup.run(gymId);
+    expect(await state(gymId)).toMatchObject([{ savedMode: null, lastSavedMode: 'live', switchSnapshotId: disconnect.id, switchSnapshotReason: 'stripe_removed' }]);
+  });
 });
 
 describe('disputes the older release recorded', () => {

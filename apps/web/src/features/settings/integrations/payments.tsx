@@ -15,6 +15,7 @@ import { FormMessage } from '../../../components/ui/alert.js';
 import { Input } from '../../../components/ui/input.js';
 import { Label } from '../../../components/ui/label.js';
 import { CheckboxField } from '../../../components/ui/select.js';
+import { DisconnectStripe } from './payments-disconnect.js';
 import { failedText, integrationsOf, refusedText, text, type ChangeResult, type useIntegrations } from './state.js';
 
 const label = (key: string) => text('payments.' + key);
@@ -87,7 +88,8 @@ export function PaymentsIntegrationSection({ payments, editable, lastEventAt, st
   const counts = payments.testData;
   return <div className="grid min-w-0 gap-4">
     <h3 className="text-base font-semibold">{label('title')}</h3>
-    <p className="text-sm">{payments.configured ? text('payments.configured', { mode: label('mode_' + payments.mode) }) : label('notConfigured')}</p>
+    <p className="text-sm">{payments.configured ? text('payments.configured', { mode: label('mode_' + payments.mode) })
+      : payments.unreadable ? t('settings/integration-removal:stripe.unreadable') : label('notConfigured')}</p>
     {payments.configured && <p className="text-sm text-muted-foreground">{label(payments.webhookRegistered ? 'webhookRegistered' : 'webhookMissing')}</p>}
     {payments.configured && lastEventAt !== undefined && <p className="text-sm text-muted-foreground">
       {lastEventAt ? text('payments.lastEvent', { time: instantLabel(lastEventAt) }) : label('noEvent')}</p>}
@@ -144,5 +146,7 @@ export function PaymentsIntegrationSection({ payments, editable, lastEventAt, st
         <div className="flex flex-col gap-3 sm:flex-row"><Button type="submit" disabled={state.gymFailed}>{label(busy ? 'saving' : 'save')}</Button></div>
       </fieldset>
     </form>}
+    {editable && !switchKey && (payments.configured || payments.unreadable) && <DisconnectStripe billingOn={gym.settings?.billingEnabled ?? false}
+      busy={busy} setBusy={setBusy} setMessage={setMessage} state={state}/>}
   </div>;
 }

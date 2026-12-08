@@ -306,6 +306,14 @@ Stripe customer isn't the household's: the server reads the payment from Stripe
 again and records it once, audited, only when it succeeded with the invoice's
 amount and currency.
 
+Disconnecting Stripe deletes the gym's encrypted key and signing secret. It is refused
+while billing is on, a payment or refund is in progress or a received Stripe event is
+unprocessed. The app first closes, at Stripe, the payment and card pages it opened, and
+checks all of it again in the transaction that deletes the key. It closes only pages
+tagged with this gym, and removes only the endpoint stored with the key. Only when Stripe refuses the key, or it can't be
+read, can an owner leave pages open, with a second confirmation that the audit
+(`integrations.stripe_removed`, no secrets) counts.
+
 Removing gym SMTP settings counts a configured Google client for the gym as a
 remaining sign-in method; it does not check whether the owner's identity can use
 Google. The Email section explains this rule and asks the owner to confirm Google
@@ -317,7 +325,7 @@ On a multi-gym install the email, SMS and payments parts are the operator's by d
 (`GYM_INTEGRATIONS=operator`): the sections are read-only and their write routes
 answer 403 even for an owner. `GYM_INTEGRATIONS=payments` opens only the payments
 part: an owner saves the gym's own Stripe key (encrypted and bound to that gym, so
-no other gym can read or use it) and switches bank debits, while email and SMS
+no other gym can read or use it), disconnects it and switches bank debits, while email and SMS
 writes still answer 403. With `GYM_INTEGRATIONS=gym` owners can name their own
 SMTP server, so a gym owner's input reaches the server's network. Ports stay limited
 to 25, 465, 587 and 2525, and a gym's own server must be on the public internet: the

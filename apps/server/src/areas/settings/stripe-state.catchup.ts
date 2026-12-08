@@ -3,7 +3,8 @@ import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { auditEvents, gymStripeStates, gyms, invoiceDisputeRecords, invoices, payments, type Transaction } from '@plaingym/db';
 import type { AuditCatchupStep, CatchupAuditRow } from '../../core/audit-catchup.js';
 
-const saved = 'integrations.stripe_saved', setup = 'setup.stripe_configured', cleared = 'integrations.stripe_test_cleared';
+const saved = 'integrations.stripe_saved', setup = 'setup.stripe_configured', cleared = 'integrations.stripe_test_cleared',
+  removed = 'integrations.stripe_removed';
 const disputed = 'billing.invoice.disputed';
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -21,8 +22,8 @@ interface StripeAudit { id: string; action: string; before: unknown; after: unkn
 /**
  * The gym's state by the rule the state tables were first filled with, from its Stripe audits in `created_at`, then ID
  * order. The saved modes are those of the newest saves. The snapshot is the newest test-data clear, the newest Payments
- * save that changed the mode, or the newest setup save that changed or removed an earlier mode (a first save moves
- * none), and the test switch is the newest clear.
+ * save that changed the mode, or the newest disconnect or setup save that changed or removed an earlier mode (a first
+ * save moves none), and the test switch is the newest clear.
  */
 function rebuilt(audits: readonly StripeAudit[]) {
   const saves = audits.filter(audit => audit.action !== cleared);
@@ -49,7 +50,7 @@ function rebuilt(audits: readonly StripeAudit[]) {
 async function catchUpState(tx: Transaction, gymId: string) {
   const audits = await tx.select({ id: auditEvents.id, action: auditEvents.action, before: auditEvents.before, after: auditEvents.after,
     occurredAt: auditEvents.occurredAt }).from(auditEvents).where(and(eq(auditEvents.gymId, gymId), eq(auditEvents.targetType, 'gym'),
-    eq(auditEvents.targetId, gymId), inArray(auditEvents.action, [saved, setup, cleared]))).orderBy(auditEvents.createdAt, auditEvents.id);
+    eq(auditEvents.targetId, gymId), inArray(auditEvents.action, [saved, setup, cleared, removed]))).orderBy(auditEvents.createdAt, auditEvents.id);
   if (!audits.length) return;
   const want = rebuilt(audits);
   const [row] = await tx.select().from(gymStripeStates).where(eq(gymStripeStates.gymId, gymId));
@@ -129,7 +130,7 @@ async function catchUpDisputes(tx: Transaction, gymId: string, rows: readonly Ca
  * The gym's saved Stripe mode, its switches and its dispute records, caught up with what an earlier release audited
  * without them. Under the same gym row lock every Stripe save and switch holds.
  */
-export const stripeStateCatchup: AuditCatchupStep = { key: 'stripe_state', actions: [saved, setup, cleared, disputed],
+export const stripeStateCatchup: AuditCatchupStep = { key: 'stripe_state', actions: [saved, setup, cleared, removed, disputed],
   async apply(tx, gymId, rows) {
     await tx.select({ id: gyms.id }).from(gyms).where(eq(gyms.id, gymId)).for('update');
     await catchUpState(tx, gymId);

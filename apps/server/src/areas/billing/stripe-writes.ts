@@ -5,6 +5,7 @@ import { gymStripeStates, type forGym, type Transaction } from '@plaingym/db';
 import { holdGymSettings } from '../settings/settings.js';
 
 export const stripeTestClearedAction = 'integrations.stripe_test_cleared';
+export const stripeRemovedAction = 'integrations.stripe_removed';
 type StripeMode = 'test' | 'live';
 export type StripeSwitchReason = 'stripe_test_cleared' | 'stripe_removed' | 'stripe_mode_changed';
 
@@ -31,8 +32,9 @@ export async function latestTestSwitch(tx: Transaction, gymId: string): Promise<
 export const latestTestSwitchId = async (tx: Transaction, gymId: string): Promise<string | null> => (await latestTestSwitch(tx, gymId))?.id ?? null;
 
 /**
- * The write guard's snapshot: the gym's latest test-data clear, the latest Payments save that changed the Stripe mode, or
- * the latest setup Stripe step save that changed or removed it (each recorded in its save's transaction). A key read
+ * The write guard's snapshot: the gym's latest test-data clear, the latest Payments change that changed the Stripe mode
+ * or disconnected Stripe, or the latest setup Stripe step save that changed or removed it (each recorded in its save's
+ * transaction). A key read
  * before any of them is stale even when the save had nothing to clear. Cleared test data is still identified by
  * `latestTestSwitch` alone.
  */
@@ -44,14 +46,14 @@ export async function stripeSwitch(tx: Transaction, gymId: string): Promise<{ id
   const row = await stripeState(tx, gymId);
   return row?.switchSnapshotId ? { id: row.switchSnapshotId, reason: row.switchSnapshotReason as StripeSwitchReason } : null;
 }
-/** The mode of the latest Stripe save that had one (setup's skip has none), or null when no save did. */
+/** The mode of the latest Stripe save that had one (a disconnect or setup's skip has none), or null when no save did. */
 export async function lastSavedStripeMode(tx: Transaction, gymId: string): Promise<StripeMode | null> {
   return ((await stripeState(tx, gymId))?.lastSavedMode ?? null) as StripeMode | null;
 }
 
 /**
- * Records a Stripe save (the Payments save or setup's Stripe step) beside its audit row, in the save's transaction under
- * the gym row lock: its mode (null for a skip), and the switch snapshot when the save changed or removed an earlier
+ * Records a Stripe save (the Payments save or disconnect, or setup's Stripe step) beside its audit row, in the save's
+ * transaction under the gym row lock: its mode (null for a skip or a disconnect), and the switch snapshot when the save changed or removed an earlier
  * mode. A first save (no earlier mode) moves no snapshot, since the gym had no key to be stale before it.
  */
 export async function recordStripeSave(tx: Transaction, gymId: string, save: { auditId: string; before: StripeMode | null;

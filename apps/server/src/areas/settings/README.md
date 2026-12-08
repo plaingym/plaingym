@@ -116,7 +116,30 @@ using the same promotion as card removal. The revocation and
 `billing.card.default_changed` audit commit together under the household lock.
 A kept default stays unchanged; a household with no kept active card has no default.
 
-On a multi-gym install email, SMS and payments are read-only for gym owners under `GYM_INTEGRATIONS=operator` (the default); `gym` opens all three, and `payments` opens payments alone (`gymIntegrationsEditable` in `core/tenancy.ts`, asked per kind). GET reports email and SMS as `integrationsEditable` and payments as `paymentsEditable`. While a kind is read-only its changes answer 403 (`operator_managed`): saving or removing email or SMS for `integrationsEditable`; saving a Stripe key and switching bank debits (`PUT /api/settings/payments/bank-debits`) for `paymentsEditable`. Single-gym installs ignore the variable, and both flags are always true there.
+`DELETE /api/settings/integrations/stripe` (`integrations.disconnect.ts`) disconnects
+Stripe. It is refused while billing is on (`billing_on`), while a charge, debit or refund
+is in progress (`payments_in_progress`: `assertSettled`, a Checkout debit still settling
+on an invoice paid another way, or a cancelled private lesson's card refund queued within
+the last day), and while a received Stripe event is still to be processed
+(`events_pending`). Outside any transaction it expires the Checkout sessions of open and
+past-due invoices and the open card setup sessions, and cancels action-needed
+PaymentIntents. A page that turns out paid refuses the disconnect; Stripe not answering
+is `unreachable`. The save's transaction then repeats every check under the gym row lock,
+drops the sessions and reservations, closes the action-needed attempts as
+`intent_canceled`, deletes `stripe_config` and audits `integrations.stripe_removed`. Row
+locks never wait (`busy`), and a page opened meanwhile starts another round, at most
+three. After the commit only the endpoint that was stored is removed; a failure is
+logged, and the next connection to the account retires it. When Stripe refuses the key
+for an open page (401, 403, 404, or an object not tagged for this gym), or the settings
+can't be read, the answer is `pages_open` until the request says `leavePagesOpen`. An
+attempt whose PaymentIntent was left open closes as `failed` with the code it had, not
+`intent_canceled`, so a later success Stripe reports is still recorded.
+Customers, cards, payments and the last saved mode stay, so the account and mode checks
+above still bind the next key. The disconnect moves the switch snapshot: a charge, refund
+or card setup start that read the key before it is refused. GET sends `unreadable: true`
+only while stored settings can't be read.
+
+On a multi-gym install email, SMS and payments are read-only for gym owners under `GYM_INTEGRATIONS=operator` (the default); `gym` opens all three, and `payments` opens payments alone (`gymIntegrationsEditable` in `core/tenancy.ts`, asked per kind). GET reports email and SMS as `integrationsEditable` and payments as `paymentsEditable`. While a kind is read-only its changes answer 403 (`operator_managed`): saving or removing email or SMS for `integrationsEditable`; saving a Stripe key, disconnecting Stripe and switching bank debits (`PUT /api/settings/payments/bank-debits`) for `paymentsEditable`. Single-gym installs ignore the variable, and both flags are always true there.
 
 SMS provider settings (`integrations.sms.ts`, PUT/DELETE `/api/settings/integrations/sms`)
 also supply PATCH `/api/settings/integrations/sms/cap`: an integer from 1 to

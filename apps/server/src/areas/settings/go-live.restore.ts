@@ -22,8 +22,8 @@ export async function readRestoreCheck(tx: Transaction) {
 }
 
 /**
- * The latest Stripe save's mode, none after setup's skip. Both Stripe save paths record it in the transaction that saves
- * the encrypted credentials. Called inside forGym: the gym's one `gym_stripe_states` row is the only one it can see.
+ * The latest Stripe save's mode, none after a disconnect or setup's skip. Each records it in the transaction that saves
+ * or deletes the encrypted credentials. Called inside forGym: the gym's one `gym_stripe_states` row is the only one it can see.
  */
 export async function readSavedStripeMode(tx: Transaction) {
   const [saved] = await tx.select({ mode: gymStripeStates.savedMode }).from(gymStripeStates).limit(1);

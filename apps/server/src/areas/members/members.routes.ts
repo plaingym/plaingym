@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { z } from '@hono/zod-openapi';
 import { bodyLimit } from 'hono/body-limit';
-import type { forGym } from '@plaingym/db';
+import { forGym } from '@plaingym/db';
 import { AppError, canStaff, type Clock } from '@plaingym/shared';
 import * as c from '@plaingym/shared/contracts';
 import { route, type JobRegistration } from '../../core/registry.js';
@@ -22,6 +22,7 @@ import { createPortalInvitationStore } from '../../infra/auth/portal-invitations
 import { recordErasureDetach } from '../billing/payments.mutations.js';
 import type { PrivateCancellation } from '../privates/cancel.js';
 import { cancelForErasedMember } from '../privates/erasure.js';
+import { untilStripeConnected } from '../settings/stripe-disconnected.js';
 
 function mutation(context: RequestContext) {
   if (context.principal.kind !== 'staff' || context.principal.gymId !== context.gym.gymId) throw new AppError('not_found', 'Resource not found');
@@ -81,7 +82,8 @@ export function configureMembers(options: ErasureOptions & PromotionNoticeOption
 /**
  * The erasure's retries: redaction of an erased household's provider customer (the payload carries the ID the erasure
  * cleared) and the release of the erased member's files (the payload carries their keys). Card detaches use the billing
- * area's `billing.payments.detach` job. A held invoice's stored Checkout is expired through the payment service.
+ * area's `billing.payments.detach` job. A held invoice's stored Checkout is expired through the payment service. While
+ * Stripe is disconnected, the jobs that write to the customer wait for a key.
  */
 export function createErasureJobs(supplied?: Pick<ErasureOptions, 'redactCustomer' | 'clearBillingEmail' | 'billingEmailSecret' | 'jobs' | 'releaseCheckout'> & { scope?: typeof forGym; uploadsFor?: MemberUploads },
   caughtUp: EnsureCaughtUp = gymId => ensureCaughtUp(gymId, supplied?.scope)): readonly JobRegistration[] {
@@ -89,13 +91,14 @@ export function createErasureJobs(supplied?: Pick<ErasureOptions, 'redactCustome
     const { customerId, erasure, marker } = redactPayload.parse(payload);
     const redact = (supplied ?? configured)?.redactCustomer;
     if (!redact) throw new Error('Customer redaction is not configured');
-    await redact(ctx.gymId, customerId, { erasure, marker });
+    await untilStripeConnected(supplied?.scope ?? forGym, ctx.gymId, () => redact(ctx.gymId, customerId, { erasure, marker }));
   } },
   { id: clearBillingEmailJob, async handler(payload, ctx) {
     const { clearBillingEmail: clear, billingEmailSecret: secret, jobs } = (supplied ?? configured) ?? {};
     if (!clear) throw new Error('Billing email erasure is not configured');
-    await clearErasedBillingEmail(payload, ctx.gymId, clear, { secret: secret ?? '', clock: ctx.clock, timezone: ctx.timezone, jobs,
-      ...(supplied?.scope ? { scope: supplied.scope } : {}) });
+    const scope = supplied?.scope ?? forGym;
+    await untilStripeConnected(scope, ctx.gymId, () => clearErasedBillingEmail(payload, ctx.gymId, clear,
+      { secret: secret ?? '', clock: ctx.clock, timezone: ctx.timezone, jobs, scope }));
   } },
   { id: releaseErasedFilesJob, async handler(payload, ctx) {
     const uploadsFor = (supplied ?? configured)?.uploadsFor;

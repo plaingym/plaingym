@@ -116,13 +116,18 @@ before the gym's latest `integrations.stripe_test_cleared` audit (`latestTestSwi
 `gym_stripe_states` row).
 
 Dispatch reads the switch snapshot (`stripeSwitchSnapshot`: the latest test-data
-clear, the latest Payments save that changed the Stripe mode, or the latest setup
-Stripe step save that changed or removed a stored mode) before resolving
+clear, the latest Payments change that changed the Stripe mode or disconnected Stripe,
+or the latest setup Stripe step save that changed or removed a stored mode) before resolving
 its provider. For a test provider, `stripe-writes.ts` carries that snapshot through
 the handler's separate transactions. Each takes the gym settings lock before invoice
 or household locks and checks the snapshot again. A switch committed meanwhile rolls back the stale transaction
 and finishes the event with the same skipped-event audit. Live events keep their
 normal write path.
+
+Disconnecting Stripe is refused while an event is unprocessed and its automatic
+retries haven't run out (`unfinishedStripeEvents` in `inbox-unfinished.ts`). The expiry
+and cancellation events its own page closings cause don't count: the disconnect
+records those outcomes itself and marks the events processed (`finishStripeEvents`).
 
 A failed handler records only `handler_failed` and the failure time as
 `failed_at`, preserves any existing `processed_at` (a failed replay cannot erase

@@ -73,10 +73,12 @@ export const stripeTestDataSchema = z.strictObject({
  * would clear, while the gym is in test mode with Stripe customers, cards or payments (null otherwise).
  * `importedCustomersOnly` is true while the gym has no Stripe settings and its only Stripe references are imported
  * customer IDs: any account's key is then accepted, and customers it can't read get new ones when they're first needed.
+ * `unreadable` is true, and only then present, while Stripe settings are stored but can't be read: `configured` is false,
+ * and they can be replaced or disconnected.
  */
 export const paymentsIntegrationSchema = z.strictObject({
   configured: z.boolean(), mode: z.enum(['test', 'live']).nullable(), webhookRegistered: z.boolean(), accountLocked: z.boolean(),
-  testData: stripeTestDataSchema.nullable(), importedCustomersOnly: z.boolean(),
+  testData: stripeTestDataSchema.nullable(), importedCustomersOnly: z.boolean(), unreadable: z.boolean().optional(),
 });
 /**
  * The `reference` a card payment carries once a switch from test to live has marked it as a test payment. Card payments
@@ -128,6 +130,14 @@ export const removeEmailIntegrationRequestSchema = z.strictObject({ revision: re
 export const saveStripeIntegrationRequestSchema = z.strictObject({
   revision: revisionSchema, restrictedKey: z.string().regex(restrictedKeyPattern), clearTestData: z.boolean().default(false),
 });
+/**
+ * Disconnects Stripe: the gym's open Stripe pages are closed, the stored key is deleted and the webhook endpoint removed.
+ * Refused while billing is on (`billing_on`), while a payment or refund is in progress (`payments_in_progress`) and while
+ * a received Stripe event is still to be processed (`events_pending`). When Stripe refuses the stored key, or it can't be
+ * read, open pages can't be closed (`pages_open`): `leavePagesOpen` is the owner's second confirmation, which disconnects
+ * anyway. It changes nothing while the pages can be closed.
+ */
+export const removeStripeIntegrationRequestSchema = z.strictObject({ revision: revisionSchema, leavePagesOpen: z.boolean().default(false) });
 export const createBackupKeyRequestSchema = z.strictObject({
   revision: revisionSchema,
   destination: setupS3CredentialsSchema,
@@ -179,6 +189,8 @@ export const integrationsContracts = {
     body: removeSmsIntegrationRequestSchema, response: integrationsResponseSchema },
   saveStripe: { method: 'put', path: '/api/settings/integrations/stripe', permission: own,
     body: saveStripeIntegrationRequestSchema, response: integrationsResponseSchema },
+  removeStripe: { method: 'delete', path: '/api/settings/integrations/stripe', permission: own,
+    body: removeStripeIntegrationRequestSchema, response: integrationsResponseSchema },
   createBackupKey: { method: 'post', path: '/api/settings/integrations/backups', permission: own,
     body: createBackupKeyRequestSchema, response: createBackupKeyResponseSchema },
   confirmBackupKey: { method: 'post', path: '/api/settings/integrations/backups/confirm', permission: own,
@@ -205,6 +217,7 @@ export type SignInMethods = z.infer<typeof signInMethodsSchema>;
 export type SaveEmailIntegrationRequest = z.infer<typeof saveEmailIntegrationRequestSchema>;
 export type RemoveEmailIntegrationRequest = z.infer<typeof removeEmailIntegrationRequestSchema>;
 export type SaveStripeIntegrationRequest = z.infer<typeof saveStripeIntegrationRequestSchema>;
+export type RemoveStripeIntegrationRequest = z.infer<typeof removeStripeIntegrationRequestSchema>;
 export type CreateBackupKeyRequest = z.infer<typeof createBackupKeyRequestSchema>;
 export type ConfirmBackupKeyRequest = z.infer<typeof confirmBackupKeyRequestSchema>;
 export type ReplaceBackupCredentialsRequest = z.infer<typeof replaceBackupCredentialsRequestSchema>;

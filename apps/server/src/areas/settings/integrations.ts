@@ -7,7 +7,7 @@ import { AppError, type Clock } from '@plaingym/shared';
 import { gymProjection, presentGym } from './settings.js';
 import { backupDestinationSchema, type BackupsIntegration, type ConfirmBackupKeyRequest, type CreateBackupKeyRequest, type EmailIntegration,
   type ReplaceBackupCredentialsRequest,
-  type Integrations, type RemoveEmailIntegrationRequest, type SaveEmailIntegrationRequest, type SaveStripeIntegrationRequest, type SmtpTestFailure, type StripeTestData,
+  type Integrations, type RemoveEmailIntegrationRequest, type RemoveStripeIntegrationRequest, type SaveEmailIntegrationRequest, type SaveStripeIntegrationRequest, type SmtpTestFailure, type StripeTestData,
   type GoogleLogin, type RemoveGoogleLoginRequest, type SaveGoogleLoginRequest,
   type SaveSmsIntegrationRequest, type RemoveSmsIntegrationRequest, type UpdateSmsDailyCapRequest, updateBankDebitsRequestSchema,
   stripeTestPaymentReference, terminalDisputeStatuses } from '@plaingym/shared/contracts';
@@ -36,6 +36,7 @@ import { readEmailSendFailure, type EmailSendFailure } from './email-status.js';
 import { createGoogleClientResolver, encryptGoogleConfig, readGoogleConfig, requireGoogleClient, type CheckGoogle } from './google-login.js';
 import { readStoredSecret } from './unreadable-secret.js';
 import { requireBackupDestination, type CheckBackupDestination } from './backup-destination.js';
+import { createStripeDisconnect } from './integrations.disconnect.js';
 import { createSmsIntegration, type SmsIntegrationOptions } from './integrations.sms.js';
 
 const t = createContextTranslator();
@@ -388,7 +389,8 @@ export function createIntegrationsService(options: IntegrationsOptions) {
     const imported = importedOnly(config, reference);
     return { email: await email(gym, userId, sendFailure), sms: sms.present(gym),
       payments: { configured: config !== null, mode: config?.mode ?? null, webhookRegistered: Boolean(config?.endpointId),
-        accountLocked: reference !== null && !imported, testData: test, importedCustomersOnly: imported },
+        accountLocked: reference !== null && !imported, testData: test, importedCustomersOnly: imported,
+        ...(gym.stripeConfig && !config ? { unreadable: true } : {}) },
       backups: backups(gym), sandbox, integrationsEditable, paymentsEditable, revision: gym.revision };
   }
   const userOf = (context: MutationContext) => {
@@ -452,6 +454,8 @@ export function createIntegrationsService(options: IntegrationsOptions) {
   };
   const sms = createSmsIntegration({ key: options.key, scope, clock, tenancy: options.config.tenancy, sandbox,
     assertChangeable: () => assertChangeable('sms'), userOf, assertCurrent, save, ...(options.smsFactory ? { smsFactory: options.smsFactory } : {}) });
+  const disconnectStripe = createStripeDisconnect({ key: options.key, scope, clock, transportFor, origin: options.origin, connection: stripe, save,
+    openSetups, assertSettled, paymentsInProgress, rowBusy });
   return {
     async bankDebitStatus(gymId: string) {
       return scope(gymId, async tx => {
@@ -623,6 +627,14 @@ export function createIntegrationsService(options: IntegrationsOptions) {
       await stripe.retireStale(gymId, origin, previous, config, reused);
       if (retire && previous) await retireTestObjects(gymId, previous, retire);
       return present(gymId, userId);
+    },
+
+    /** Disconnects Stripe while billing is off and nothing is in progress (`integrations.disconnect.ts`). */
+    async removeStripe(context: MutationContext, input: RemoveStripeIntegrationRequest): Promise<Integrations> {
+      assertChangeable('payments');
+      const userId = userOf(context);
+      await disconnectStripe(context, userId, input);
+      return present(context.gymId, userId);
     },
 
     /**

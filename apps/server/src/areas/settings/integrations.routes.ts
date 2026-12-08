@@ -32,7 +32,7 @@ function gymResource(entry: RouteRegistration): RouteRegistration {
 export function createIntegrationsRoutes(service?: IntegrationsService): RouteRegistration[] {
   const current = () => service ?? integrationsService();
   const cap = settingsContracts.updateSmsDailyCap;
-  const { get, saveEmail, removeEmail, saveSms, removeSms, saveStripe, createBackupKey, confirmBackupKey, replaceBackupCredentials, getGoogle, saveGoogle, removeGoogle } = integrationsContracts;
+  const { get, saveEmail, removeEmail, saveSms, removeSms, saveStripe, removeStripe, createBackupKey, confirmBackupKey, replaceBackupCredentials, getGoogle, saveGoogle, removeGoogle } = integrationsContracts;
   const bankDebits = { path: '/api/settings/payments/bank-debits', permission: saveStripe.permission } as const;
   return [
     gymResource(route({ ...bankDebits, method: 'get', responses: response(z.object({ data: z.object({ unavailableAt: instantSchema.nullable() }) }), 'Latest outstanding bank payment refusal') },
@@ -55,6 +55,8 @@ export function createIntegrationsRoutes(service?: IntegrationsService): RouteRe
       async (c) => c.json({ data: await current().removeSms(owner(c), c.req.valid('json')) }, 200)),
     route({ ...saveStripe, request: body(saveStripe.body), responses: response(saveStripe.response, 'The integrations with the new Stripe key') },
       async (c) => c.json({ data: await current().saveStripe(owner(c), c.req.valid('json')) }, 200)),
+    route({ ...removeStripe, request: body(removeStripe.body), responses: response(removeStripe.response, 'The integrations without Stripe') },
+      async (c) => c.json({ data: await current().removeStripe(owner(c), c.req.valid('json')) }, 200)),
     route({ ...createBackupKey, request: body(createBackupKey.body), responses: response(createBackupKey.response, 'The new backup key, shown once') },
       async (c) => {
         // The answer holds the new backup private key, shown once: no cache may keep it.

@@ -17,7 +17,7 @@ import { setLogSink } from '../../core/log.js';
 import { jobsContract, infraContractGyms } from '../../core/registry-infra-contracts.js';
 import { PostgresJobs, PostgresJobStatsQuery, retentionJob, startJobsWorker, waitForGymJobs } from './postgres.js';
 import { cronOccurrences, occurrenceKey } from './cron.js';
-import { FakeJobs, withJobTransaction, type JobTransaction, type Jobs, type JobOptions, type JobRecovery } from './index.js';
+import { FakeJobs, JobDeferred, withJobTransaction, type JobTransaction, type Jobs, type JobOptions, type JobRecovery } from './index.js';
 
 const database = useTestDatabase();
 const factory = createFactories(database);
@@ -125,6 +125,22 @@ it('defers gym work without spending attempts, then executes it once eligible; s
   await q.runNext();
   expect(await row(skipped.jobId)).toMatchObject({ status: 'succeeded', attempts: 1 });
   expect(handler).toHaveBeenCalledOnce();
+});
+
+it('defers a job whose handler throws JobDeferred, even on its last attempt, then runs it', async () => {
+  let waiting = true;
+  const q = queue({ retryBaseMs: 1000 });
+  q.handle('handler.deferred', async () => { if (waiting) throw new JobDeferred('waiting'); });
+  const { jobId } = await q.enqueue('handler.deferred', { original: true }, { ...options, maxAttempts: 1 });
+  for (const minutes of [1, 2, 4]) {
+    const now = clock.now().getTime();
+    expect(await q.runNext()).toBe(true);
+    expect(await row(jobId)).toMatchObject({ status: 'pending', attempts: 0, failureCount: 0, runAt: new Date(now + minutes * 60_000), lockedUntil: null, lockToken: null });
+    clock.advance(minutes * 60_000);
+  }
+  waiting = false;
+  expect(await q.runNext()).toBe(true);
+  expect(await row(jobId)).toMatchObject({ status: 'succeeded', attempts: 1, lastError: null });
 });
 
 it('persists growing policy backoff across workers and caps it at an hour', async () => {

@@ -15,6 +15,7 @@ import type { Jobs, JobOptions, JobHandler, HandleOptions, JobContext, JobRecove
 import { assertJobTransaction, type JobTransaction } from './transaction.js';
 import { cronOccurrences, occurrenceKey, validateCron } from './cron.js';
 import { assertStoredTimezone } from './timezone.js';
+import { JobDeferred } from './deferred.js';
 
 type Scope = { forGym: typeof forGym; forSystem: typeof forSystem };
 type Row = typeof jobs.$inferSelect;
@@ -632,7 +633,7 @@ export class PostgresJobs implements Jobs, JobRecovery {
         const gymId = row.gymId;
         if (policy === true) await withDefaultLocale(() => this.#handlers.get(row.name)!(value, { ...context, gymId }));
       }
-    } catch (error) { failed = true; failure = error; }
+    } catch (error) { failed = true; failure = error; deferred = error instanceof JobDeferred; }
     finally { heartbeatAbort.abort(); await heartbeatResult; }
     const now = this.clock.now();
     const final = row.attempts >= row.maxAttempts;

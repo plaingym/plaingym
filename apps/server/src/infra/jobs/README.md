@@ -180,6 +180,9 @@ statistics. Database statuses are `pending`, `running`, `succeeded`, and `failed
 `pendingSystemPayloads(name)` reads only pending/running install payloads for an
 exact job name. Internal orchestration uses it to retain polling progress while
 a failed demo seed's tenant reservation is being replaced; gym jobs are excluded.
+A handler that throws `JobDeferred` is deferred like a job its policy defers (below):
+the job stays pending, keeps its key and uses no attempt. Use it only for work that
+waits for an owner's action, such as cleanup owed to a disconnected Stripe account.
 The optional `eligibleGym` policy is checked immediately before a gym handler.
 A false or `skip` result acknowledges the queued job without calling its handler.
 `defer` returns the job to pending with its attempt count unchanged; `true` runs

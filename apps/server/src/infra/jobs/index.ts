@@ -5,7 +5,9 @@ import { clock as systemClock } from '../../core/clock.js';
 import { withDefaultLocale } from '../../core/context-locale.js';
 import { assertJobTransaction, jobTransactionStates, type JobTransaction } from './transaction.js';
 import { assertStoredTimezone } from './timezone.js';
+import { JobDeferred } from './deferred.js';
 
+export { JobDeferred } from './deferred.js';
 export { assertJobTransaction, withJobTransaction, type JobTransaction } from './transaction.js';
 export { resetFailedJobs } from './recovery.js';
 export interface JobOptions {
@@ -254,7 +256,13 @@ export class FakeJobs implements Jobs, JobRecovery {
         clock: this.clock,
       }));
       job.status = 'completed';
-    } catch {
+    } catch (error) {
+      if (error instanceof JobDeferred) {
+        job.attempt--;
+        job.status = 'queued';
+        job.runAt = new Date(this.clock.now().getTime() + 60_000);
+        return true;
+      }
       // As in the real queue, a failed job's run time records when it failed.
       const final = job.attempt >= (job.options.maxAttempts ?? 3);
       job.status = final ? 'failed' : 'queued';

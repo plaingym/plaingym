@@ -205,6 +205,17 @@ again, and every change is recorded in the audit log without them.
   accepted. With a live key, a customer the account can't read gets a new one the
   first time that member pays or saves a card; a test key can't read live
   customers, so with one, those members' payment and card links aren't available.
+  **Disconnect Stripe** deletes the stored key and removes the webhook endpoint.
+  Turn billing off first, and wait for any payment or refund in progress. The app
+  closes the Stripe payment and card pages that are open, so nobody can pay on one
+  afterwards. Members can't pay online and saved cards aren't charged until you
+  connect again; staff still record cash, checks and other payments. Customers, saved
+  cards and payment history stay, so connecting the same Stripe account and mode again
+  picks up where you left off. Handle later refunds and disputes in your Stripe
+  Dashboard. If Stripe refuses the stored key, or it can't be read, open pages can't
+  be closed: the page asks you to confirm once more, and you then check the Stripe
+  Dashboard for payments made over the next day. Removed cards and erased members
+  that still have to be cleared at Stripe wait until you connect the account again.
 * **Backups** sets up backups skipped in setup, or moves them to another bucket,
   or replaces the backup key. As in setup, the app shows a new private key **once**,
   and nothing changes until you paste it back to prove you saved it; until then,

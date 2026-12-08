@@ -88,9 +88,9 @@ export async function stripeReference(tx: Transaction, gymId: string): Promise<{
 export const importedOnly = (config: StripeConfig | null, reference: { customersOnly: boolean } | null) => config === null && reference?.customersOnly === true;
 /**
  * The mode of the latest key saved for the gym (in setup or Settings → Payments), or null when none was. With no
- * settings stored (setup's skip removed them, or they can't be read) and the app's own references held, a key change
- * compares its mode with this one. Unlike go-live's `readSavedStripeMode` (the latest save's mode, none after a skip),
- * it passes over a skip, which saves no mode (`gym_stripe_states.last_saved_mode`).
+ * settings stored (a disconnect or setup's skip removed them, or they can't be read) and the app's own references held, a
+ * key change compares its mode with this one. Unlike go-live's `readSavedStripeMode` (the latest save's mode, none after
+ * either), it passes over both, which save no mode (`gym_stripe_states.last_saved_mode`).
  */
 export async function savedStripeMode(tx: Transaction, gymId: string): Promise<'test' | 'live' | null> {
   return lastSavedStripeMode(tx, gymId);

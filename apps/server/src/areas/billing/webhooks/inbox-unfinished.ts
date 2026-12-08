@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { and, eq, inArray, isNull, not } from 'drizzle-orm';
+import { stripeEvents, type Transaction } from '@plaingym/db';
+import { closedEvent } from './inbox-recovery.js';
+
+/** The events Stripe sends when a Checkout page is expired or a PaymentIntent cancelled. */
+const closings = new Set(['checkout.session.expired', 'payment_intent.canceled']);
+
+/**
+ * The gym's received events still to be processed: waiting, running, or failed with automatic retries left. An event
+ * whose retries ran out waits for a manual replay and isn't listed. `closing` names the Stripe object an expiry or
+ * cancellation event is about, null for every other event. Called inside forGym.
+ */
+export async function unfinishedStripeEvents(tx: Transaction, gymId: string): Promise<{ id: string; closing: string | null }[]> {
+  const rows = await tx.select({ id: stripeEvents.id, type: stripeEvents.type, payload: stripeEvents.payload }).from(stripeEvents)
+    .where(and(eq(stripeEvents.gymId, gymId), isNull(stripeEvents.processedAt), not(closedEvent(tx, gymId, stripeEvents.id))));
+  return rows.map(({ id, type, payload }) => {
+    const objectId = (payload as { objectId?: unknown } | null)?.objectId;
+    return { id, closing: closings.has(type) && typeof objectId === 'string' ? objectId : null };
+  });
+}
+
+/**
+ * Finishes events whose outcome the caller records itself, in the caller's transaction; their dispatch jobs then do
+ * nothing. The rows are locked without waiting: one another write holds throws `lock_not_available`.
+ */
+export async function finishStripeEvents(tx: Transaction, gymId: string, ids: readonly string[], at: Date): Promise<void> {
+  for (let index = 0; index < ids.length; index += 500) {
+    const events = and(eq(stripeEvents.gymId, gymId), inArray(stripeEvents.id, ids.slice(index, index + 500)), isNull(stripeEvents.processedAt));
+    await tx.select({ id: stripeEvents.id }).from(stripeEvents).where(events).for('update', { noWait: true });
+    await tx.update(stripeEvents).set({ processedAt: at, error: null, failedAt: null }).where(events);
+  }
+}

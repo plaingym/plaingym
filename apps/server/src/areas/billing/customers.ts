@@ -122,7 +122,7 @@ export function createCustomersService(options: CustomersOptions) {
       // A switch committed after the provider was resolved, without seeing this creation (reserved after it looked):
       // the customer was made with the old key. Abandon the creation as the switch does, in a new generation.
       if (!current) {
-        // Why the snapshot moved: test data cleared, the key removed (only setup's skip saves no mode), or its mode changed.
+        // Why the snapshot moved: test data cleared, the key removed (a disconnect or setup's skip), or its mode changed.
         const latest = await stripeSwitch(tx, gymId);
         const abandoned = await audit(tx, gymId, householdId, customerUnlinkedAction, {
           customerId: null, reason: latest?.reason ?? 'stripe_mode_changed',

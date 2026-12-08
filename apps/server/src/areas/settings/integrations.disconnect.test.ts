@@ -1,0 +1,524 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { OpenAPIHono } from '@hono/zod-openapi';
+import { asc, eq, inArray } from 'drizzle-orm';
+// eslint-disable-next-line database/system-tables -- Fixtures store received Stripe events and read whether they were finished.
+import { auditEvents, gymStripeStates, gyms, households, invoices, paymentAttempts, paymentMethods, payments, stripeEvents, uuidv7, type Transaction } from '@plaingym/db';
+import { useTestDatabase } from '@plaingym/db/testing/database';
+import { createFactories } from '@plaingym/db/testing/factories';
+import { AppError, staffRoles, type StaffRole } from '@plaingym/shared';
+import { assertNoTransaction } from '@plaingym/shared/transaction';
+import { integrationsResponseSchema } from '@plaingym/shared/contracts';
+import { createServerRegistry } from '../../core/registry.js';
+import { errorHandler } from '../../core/errors.js';
+import type { RequestEnvironment } from '../../core/context.js';
+import { TestClock } from '../../core/clock.js';
+import { setLogSink } from '../../core/log.js';
+import { authConfig } from '../../infra/auth/config.js';
+import { FakeJobs } from '../../infra/jobs/index.js';
+import { StripeFixtures } from '../../infra/payments/stripe-fixtures.js';
+import { StripePayments } from '../../infra/payments/stripe.js';
+import { stripeProvisioner } from '../../infra/payments/setup.js';
+import { authorize } from '../staff/auth.permissions.js';
+import { createPaymentJobs } from '../billing/payments.jobs.js';
+import { detachJob } from '../billing/payments.mutations.js';
+import { createPaymentService } from '../billing/payments.js';
+import { createSignedLinkCheckout } from '../billing/signed-link-checkout.js';
+import { createInvoiceTransitions } from '../billing/transitions/index.js';
+import { createErasureJobs, redactCustomerJob } from '../members/members.routes.js';
+import { readStripeConfig } from '../setup/stripe-step.js';
+import { createIntegrationsService, type IntegrationsOptions } from './integrations.js';
+import { createIntegrationsRoutes } from './integrations.routes.js';
+
+const database = useTestDatabase(), factory = createFactories(database), clock = new TestClock('2026-11-02T12:00:00Z');
+const key = Buffer.alloc(32, 7), origin = 'https://gym.invalid', rejected = { type: 'StripeAuthenticationError', statusCode: 401 };
+const common = { AUTH_SECRET: 'stripe-disconnect-settings-secret-32-characters' };
+const singleEnv = { ...common, TENANCY: 'single', AUTH_PASSWORD_LOGIN: 'auto' }, multiEnv = { ...common, TENANCY: 'multi', AUTH_PASSWORD_LOGIN: 'off' };
+
+/** A synthetic account whose requests a test can watch, fail or act between. None may run inside a transaction. */
+class Account extends StripeFixtures {
+  before: ((method: string, path: string) => unknown) | undefined;
+  constructor(readonly live: boolean, firstId: number) { super('provisioning', undefined, firstId); }
+  override async request(input: Parameters<StripeFixtures['request']>[0]) {
+    assertNoTransaction('test Stripe request');
+    await this.before?.(input.method, input.path);
+    const result = await super.request(input), stored = typeof result.id === 'string' ? this.objects.get(result.id) : undefined;
+    if (stored && this.live) stored.livemode = true;
+    return this.live && 'livemode' in result ? { ...result, livemode: true } : result;
+  }
+}
+const accounts = new Map<string, Account>();
+const account = (apiKey: string) => {
+  if (!accounts.has(apiKey)) accounts.set(apiKey, new Account(apiKey.startsWith('rk_live_'), (accounts.size + 1) * 1000));
+  return accounts.get(apiKey)!;
+};
+const base: IntegrationsOptions = { key, env: singleEnv, config: authConfig(singleEnv, false), origin: async () => origin, hasPassword: async () => true, clock,
+  scope: database.forGym, provisioner: apiKey => stripeProvisioner(account(apiKey), apiKey.startsWith('rk_live_') ? 'live' : 'test'), transport: account };
+const single = createIntegrationsService(base);
+
+type Service = ReturnType<typeof createIntegrationsService>;
+function server(gymId: string, userId: string, options: { service?: Service; role?: StaffRole; principalGym?: string } = {}) {
+  const app = new OpenAPIHono<RequestEnvironment>();
+  app.use('*', async (c, next) => {
+    c.set('context', { gym: { gymId, timezone: 'UTC', enabledModules: new Set() },
+      principal: { kind: 'staff', gymId: options.principalGym ?? gymId, userId, roles: [options.role ?? 'owner'] }, clock, requestId: 'test' });
+    await next();
+  });
+  app.onError(errorHandler);
+  createServerRegistry({ routes: createIntegrationsRoutes(options.service ?? single) }).mount(app, authorize, new Set());
+  return app;
+}
+async function call(app: ReturnType<typeof server>, method: string, path: string, body?: unknown) {
+  const response = await app.request('/api/settings/integrations' + path, { method,
+    ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) });
+  const text = await response.text();
+  expect(text).not.toMatch(/rk_(test|live)_|fixture-signing-secret/);
+  const json = JSON.parse(text) as { data?: unknown; error?: { details?: Record<string, string[]> } };
+  return { status: response.status, json, details: json.error?.details };
+}
+const row = async (gymId: string) => (await database.forGym(gymId, tx => tx.select().from(gyms).where(eq(gyms.id, gymId))))[0]!;
+const snapshot = (gymId: string) => database.forGym(gymId, async tx => ({ gym: await tx.select().from(gyms).where(eq(gyms.id, gymId)),
+  households: await tx.select().from(households).orderBy(asc(households.id)), cards: await tx.select().from(paymentMethods).orderBy(asc(paymentMethods.id)),
+  invoices: await tx.select().from(invoices).orderBy(asc(invoices.id)), attempts: await tx.select().from(paymentAttempts).orderBy(asc(paymentAttempts.id)),
+  payments: await tx.select().from(payments).orderBy(asc(payments.id)), state: await tx.select().from(gymStripeStates) }));
+const removals = (gymId: string) => database.forGym(gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, 'integrations.stripe_removed')));
+
+let keys = 0;
+/** A gym connected to its own account, with a payer who has a customer and a saved card. Billing is off. */
+async function connected(mode: 'test' | 'live' = 'live') {
+  const gymId = uuidv7(), apiKey = 'rk_' + mode + '_gym' + ++keys, stripe = account(apiKey);
+  await factory('gyms', gymId, { billingEnabled: false });
+  const owner = (await factory('authUser', gymId)).id, app = server(gymId, owner);
+  const saveKey = async (restrictedKey = apiKey) => call(app, 'PUT', '/stripe', { revision: (await row(gymId)).revision, restrictedKey });
+  expect((await saveKey()).status).toBe(200);
+  const provider = new StripePayments(gymId, { transport: stripe, webhookSecret: 'fixture', mode, clock });
+  const customer = await provider.createCustomer({ email: 'payer@example.test', name: 'Payer', householdId: uuidv7(), idempotencyKey: gymId });
+  const payer = await factory('households', gymId, { stripeCustomerId: customer.id, email: 'payer@example.test' });
+  await factory('householdStripeCustomers', gymId, { householdId: payer.id, customerId: customer.id, linkSource: 'created', linkedAt: clock.now() });
+  const card = await factory('paymentMethods', gymId, { householdId: payer.id, processorId: 'pm_4242', isDefault: true });
+  let numbers = 0;
+  const invoice = (values: Record<string, unknown> = {}) => factory('invoices', gymId, { householdId: payer.id, kind: 'one_off', status: 'open', number: ++numbers, ...values });
+  const payPage = async () => {
+    const bill = await invoice();
+    const session = await provider.createCheckout({ mode: 'payment', customerId: customer.id, invoiceId: bill.id, amount: bill.amountCents, currency: 'usd',
+      successUrl: origin + '/l/return', cancelUrl: origin + '/l/return', saveForOffSession: false, idempotencyKey: 'pay:' + bill.id });
+    await database.forGym(gymId, tx => tx.update(invoices).set({ checkoutSessionId: session.id, checkoutExpiresAt: new Date('2026-11-03T00:00:00Z') }).where(eq(invoices.id, bill.id)));
+    return { bill, session };
+  };
+  const cardLink = () => factory('signedLinks', gymId, { householdId: payer.id, purpose: 'update_card', expiresAt: new Date('2026-12-01T00:00:00Z') });
+  const cardPage = async () => {
+    const link = await cardLink();
+    const session = await provider.createCheckout({ mode: 'setup', customerId: customer.id, linkId: link.id, successUrl: origin + '/l/return',
+      cancelUrl: origin + '/l/return', saveForOffSession: true, idempotencyKey: 'setup:' + link.id });
+    await factory('signedLinkSessions', gymId, { linkId: link.id, sessionId: session.id, kind: 'card_setup', startedAt: new Date(clock.now().getTime() - 3600_000) });
+    return session;
+  };
+  const actionNeeded = async () => {
+    const bill = await invoice({ status: 'past_due' });
+    const intent = await stripe.request({ method: 'POST', path: '/v1/payment_intents', params: { amount: 10000, currency: 'usd', customer: customer.id, metadata: { gym_id: gymId } } });
+    const attempt = await factory('paymentAttempts', gymId, { invoiceId: bill.id, status: 'requires_action', paymentIntentId: String(intent.id),
+      stripeCustomerId: customer.id, savedPaymentMethod: 'pm_4242', declineCode: 'authentication_required', resolvedAt: new Date(clock.now().getTime() - 60_000) });
+    return { bill, attempt, intentId: String(intent.id) };
+  };
+  const config = async () => readStripeConfig(key, (await row(gymId)).stripeConfig, gymId);
+  const disconnect = async (extra: Record<string, unknown> = {}, on = app) => call(on, 'DELETE', '/stripe', { revision: (await row(gymId)).revision, ...extra });
+  const status = (id: string) => stripe.objects.get(id)?.status;
+  return { gymId, apiKey, stripe, owner, app, saveKey, provider, customer, payer, card, invoice, payPage, cardLink, cardPage, actionNeeded, config, disconnect, status };
+}
+type Connected = Awaited<ReturnType<typeof connected>>;
+/** Refused with `details`, and the gym's rows are exactly what they were. */
+async function refused(f: Connected, status: number, details: Record<string, string[]>, extra: Record<string, unknown> = {}) {
+  const before = await snapshot(f.gymId), result = await f.disconnect(extra);
+  expect({ status: result.status, details: result.details }).toEqual({ status, details });
+  expect(await snapshot(f.gymId)).toEqual(before);
+  expect(await removals(f.gymId)).toEqual([]);
+  expect(f.stripe.objects.has((await f.config())?.endpointId ?? '')).toBe(true);
+}
+
+let logs: string[], previousSink: ReturnType<typeof setLogSink>;
+beforeEach(() => { logs = []; previousSink = setLogSink(line => { logs.push(line); }); });
+afterEach(() => {
+  setLogSink(previousSink);
+  expect(logs.join('\n')).not.toMatch(/rk_(test|live)_|fixture-signing-secret/);
+});
+
+describe('disconnecting Stripe', () => {
+  it.each(['test', 'live'] as const)('closes every open page, deletes the key and the endpoint, and keeps the books (%s)', async (mode) => {
+    const f = await connected(mode), other = await connected(mode);
+    const pay = await f.payPage(), setup = await f.cardPage(), action = await f.actionNeeded(), otherPay = await other.payPage();
+    const reserved = await f.invoice({ checkoutExpiresAt: new Date('2026-11-03T00:00:00Z') });
+    // A paid invoice keeps its completed session as history, which is never asked about.
+    const paid = await f.invoice({ status: 'paid', checkoutSessionId: 'cs_completed' });
+    await factory('payments', f.gymId, { invoiceId: paid.id, method: 'card', paymentIntentId: 'pi_paid' });
+    const endpoint = (await f.config())!.endpointId, before = await snapshot(f.gymId), otherBefore = await snapshot(other.gymId);
+
+    const result = await f.disconnect();
+    expect(result.status, JSON.stringify(result.json)).toBe(200);
+    expect(integrationsResponseSchema.parse(result.json).data.payments).toMatchObject({ configured: false, mode: null, webhookRegistered: false, accountLocked: true });
+    expect([pay.session.id, setup.id, action.intentId].map(f.status)).toEqual(['expired', 'expired', 'canceled']);
+    expect(f.stripe.objects.has(endpoint)).toBe(false);
+    const after = await snapshot(f.gymId);
+    expect(after.gym[0]).toMatchObject({ stripeConfig: null, billingEnabled: false, revision: before.gym[0]!.revision + 1 });
+    expect({ households: after.households, cards: after.cards, payments: after.payments })
+      .toEqual({ households: before.households, cards: before.cards, payments: before.payments });
+    for (const id of [pay.bill.id, reserved.id]) expect(after.invoices.find(item => item.id === id)).toMatchObject({ status: 'open', checkoutSessionId: null, checkoutExpiresAt: null });
+    expect(after.invoices.find(item => item.id === paid.id)).toMatchObject({ status: 'paid', checkoutSessionId: 'cs_completed' });
+    expect(after.invoices.find(item => item.id === action.bill.id)).toMatchObject({ status: 'past_due' });
+    expect(after.attempts).toMatchObject([{ id: action.attempt.id, status: 'failed', declineCode: 'intent_canceled' }]);
+    const [audit, ...rest] = await removals(f.gymId);
+    expect(rest).toEqual([]);
+    expect(audit).toMatchObject({ actorKind: 'user', actorUserId: f.owner, before: { mode, endpointId: endpoint },
+      after: { mode: null, endpointId: null, pagesClosed: 3, pagesLeftOpen: 0, actionNeeded: 1 } });
+    expect(JSON.stringify(audit)).not.toContain(f.apiKey);
+    expect(after.state).toMatchObject([{ savedMode: null, lastSavedMode: mode, switchSnapshotId: audit!.id, switchSnapshotReason: 'stripe_removed' }]);
+    // The other gym keeps its key, its page and its endpoint.
+    expect(await snapshot(other.gymId)).toEqual(otherBefore);
+    expect(other.status(otherPay.session.id)).toBe('open');
+    expect(other.stripe.objects.has((await other.config())!.endpointId)).toBe(true);
+    // A repeated disconnect changes nothing more.
+    expect(await f.disconnect()).toMatchObject({ status: 409, details: { stripe: ['not_configured'] } });
+    expect(await snapshot(f.gymId)).toEqual(after);
+  });
+
+  it('leaves cash and check payments working, on an invoice that had an open page and on one that needed action', async () => {
+    const f = await connected(), pay = await f.payPage(), action = await f.actionNeeded();
+    expect((await f.disconnect()).status).toBe(200);
+    const service = createPaymentService({ scope: database.forGym, clock, transitions: createInvoiceTransitions({ scope: database.forGym, clock }),
+      paymentsFor: async () => null });
+    for (const [bill, method] of [[pay.bill, 'cash'], [action.bill, 'check']] as const) {
+      await service.manualPayment({ gymId: f.gymId, actor: { kind: 'user', userId: f.owner } }, bill.id,
+        { method, amountCents: bill.amountCents, currency: bill.currency, paidAt: clock.now().toISOString(), reference: 'Receipt ' + method } as never);
+      expect((await database.forGym(f.gymId, tx => tx.select().from(invoices).where(eq(invoices.id, bill.id))))[0]).toMatchObject({ status: 'paid' });
+    }
+  });
+
+  it('reconnects the same account and mode where it left off, and still refuses another account or mode', async () => {
+    const f = await connected();
+    expect((await f.disconnect()).status).toBe(200);
+    expect(await f.saveKey('rk_test_gymother' + keys)).toMatchObject({ status: 409, details: { restrictedKey: ['mode_locked'] } });
+    // Every synthetic account starts with the same sample cards; a real one wouldn't hold this gym's.
+    account('rk_live_gymother' + keys).objects.delete('pm_4242');
+    expect(await f.saveKey('rk_live_gymother' + keys)).toMatchObject({ status: 409, details: { restrictedKey: ['account_locked'] } });
+    expect(await f.config()).toBeNull();
+    expect((await f.saveKey()).status).toBe(200);
+    const after = await snapshot(f.gymId);
+    expect(after.households).toMatchObject([{ stripeCustomerId: f.customer.id }]);
+    expect(after.cards).toMatchObject([{ id: f.card.id, isDefault: true, revokedAt: null }]);
+    expect(f.stripe.objects.has((await f.config())!.endpointId)).toBe(true);
+    expect((await f.disconnect()).status).toBe(200);
+  });
+});
+
+describe('a refused disconnect changes nothing', () => {
+  it('with billing on, a stale revision, or no key ever connected', async () => {
+    const f = await connected(), page = await f.payPage();
+    await database.forGym(f.gymId, tx => tx.update(gyms).set({ billingEnabled: true }).where(eq(gyms.id, f.gymId)));
+    await refused(f, 409, { stripe: ['billing_on'] });
+    await refused(f, 409, { stripe: ['billing_on'] }, { leavePagesOpen: true });
+    await database.forGym(f.gymId, tx => tx.update(gyms).set({ billingEnabled: false }).where(eq(gyms.id, f.gymId)));
+    expect((await f.disconnect({ revision: 99 })).status).toBe(409);
+    expect(f.status(page.session.id)).toBe('open');
+    const never = uuidv7(), gym = await factory('gyms', never);
+    expect(await call(server(never, f.owner), 'DELETE', '/stripe', { revision: gym.revision })).toMatchObject({ status: 409, details: { stripe: ['not_configured'] } });
+  });
+
+  const day = 24 * 3600_000;
+  it.each<[string, (f: Connected) => Promise<unknown>]>([
+    ['a pending charge', async f => factory('paymentAttempts', f.gymId, { invoiceId: (await f.invoice()).id, status: 'pending' })],
+    ['a processing bank debit', async f => factory('paymentAttempts', f.gymId, { invoiceId: (await f.invoice({ status: 'processing' })).id, status: 'processing', paymentIntentId: 'pi_debit', processingAt: clock.now() })],
+    ['a processing Checkout debit', f => f.invoice({ status: 'processing' })],
+    ['a pending refund', async f => {
+      const bill = await f.invoice({ status: 'paid' }), payment = await factory('payments', f.gymId, { invoiceId: bill.id, method: 'card', paymentIntentId: 'pi_refunding' });
+      return factory('refunds', f.gymId, { invoiceId: bill.id, paymentId: payment.id, status: 'pending' } as never);
+    }],
+    ['a debit still settling on an invoice paid in cash', async f => {
+      const bill = await f.invoice({ status: 'paid' });
+      await factory('payments', f.gymId, { invoiceId: bill.id, method: 'cash' });
+      return factory('invoicePaymentIntents', f.gymId, { invoiceId: bill.id, paymentIntentId: 'pi_late', kind: 'late', sequence: null, recordedAt: clock.now() } as never);
+    }],
+    ['a cancelled lesson’s refund not yet sent', async f => {
+      const bill = await f.invoice({ status: 'paid' });
+      await factory('payments', f.gymId, { invoiceId: bill.id, method: 'card', paymentIntentId: 'pi_lesson' });
+      const booking = await factory('privateBookings', f.gymId, { householdId: f.payer.id });
+      return factory('privateBookingRefunds', f.gymId, { bookingId: booking.id, invoiceId: bill.id, createdAt: new Date(clock.now().getTime() - day / 2) });
+    }],
+  ])('with %s', async (_name, prepare) => {
+    const f = await connected(), page = await f.payPage();
+    await prepare(f);
+    await refused(f, 409, { restrictedKey: ['payments_in_progress'] });
+    await refused(f, 409, { restrictedKey: ['payments_in_progress'] }, { leavePagesOpen: true });
+    expect(f.status(page.session.id)).toBe('open');
+  });
+
+  it('with a received event still to be processed, but not with one whose retries ran out or another gym’s', async () => {
+    const f = await connected(), other = await connected();
+    const event = await factory('stripeEvents', f.gymId, { type: 'payment_intent.succeeded', payload: { objectId: 'pi_x' } });
+    await refused(f, 409, { stripe: ['events_pending'] });
+    // An expiry this disconnect didn't cause counts too.
+    await database.forGym(f.gymId, tx => tx.update(stripeEvents).set({ type: 'checkout.session.expired' }).where(eq(stripeEvents.id, event.id)));
+    await refused(f, 409, { stripe: ['events_pending'] });
+    expect((await other.disconnect()).status).toBe(200);
+    await factory('stripeEventRecovery', f.gymId, { eventId: event.id, resets: 0, exhaustedAt: clock.now() } as never);
+    expect((await f.disconnect()).status).toBe(200);
+  });
+
+  it('when a page was paid, or is paid while it is being closed', async () => {
+    const f = await connected(), first = await f.payPage();
+    f.stripe.completeCheckout(first.session.id);
+    await refused(f, 409, { restrictedKey: ['payments_in_progress'] });
+    const g = await connected(), second = await g.payPage();
+    g.stripe.before = (_method, path) => { if (path.endsWith('/expire')) { g.stripe.before = undefined; g.stripe.completeCheckout(second.session.id); } };
+    await refused(g, 409, { restrictedKey: ['payments_in_progress'] }, { leavePagesOpen: true });
+  });
+
+  it('when the payer finishes an action-needed charge first', async () => {
+    const f = await connected(), action = await f.actionNeeded();
+    f.stripe.objects.get(action.intentId)!.status = 'succeeded';
+    await refused(f, 409, { restrictedKey: ['payments_in_progress'] });
+  });
+
+  it.each(['/v1/checkout/sessions/', '/v1/payment_intents/'])('when Stripe can’t be reached (%s), even with the second confirmation', async (failing) => {
+    const f = await connected();
+    await f.payPage(); await f.cardPage(); await f.actionNeeded();
+    f.stripe.before = (_method, path) => { if (path.startsWith(failing)) throw Object.assign(new Error('down'), { type: 'StripeConnectionError' }); };
+    await refused(f, 503, { stripe: ['unreachable'] });
+    await refused(f, 503, { stripe: ['unreachable'] }, { leavePagesOpen: true });
+    f.stripe.before = undefined;
+    expect((await f.disconnect()).status).toBe(200);
+  });
+
+  it('when another write holds a row it changes, at once and without waiting for it', async () => {
+    const f = await connected(), page = await f.payPage();
+    let release!: () => void, ready!: () => void;
+    const released = new Promise<void>(resolve => { release = resolve; }), locked = new Promise<void>(resolve => { ready = resolve; });
+    const holder = database.forGym(f.gymId, async (tx: Transaction) => {
+      await tx.select().from(invoices).where(eq(invoices.id, page.bill.id)).for('update');
+      ready(); await released;
+    });
+    await locked;
+    try { await refused(f, 409, { restrictedKey: ['busy'] }); } finally { release(); await holder; }
+    expect((await f.disconnect()).status).toBe(200);
+  });
+
+  it('when billing is turned on, or another setting is saved, while the pages are closed', async () => {
+    const f = await connected();
+    await f.payPage();
+    f.stripe.before = async (_method, path) => {
+      if (!path.endsWith('/expire')) return;
+      f.stripe.before = undefined;
+      await database.forGym(f.gymId, tx => tx.update(gyms).set({ billingEnabled: true }).where(eq(gyms.id, f.gymId)));
+    };
+    expect(await f.disconnect()).toMatchObject({ status: 409, details: { stripe: ['billing_on'] } });
+    expect(await f.config()).not.toBeNull();
+  });
+});
+
+describe('while the disconnect runs', () => {
+  it('closes a page opened meanwhile too, and gives up when they keep coming', async () => {
+    const f = await connected();
+    await f.payPage();
+    let late: Awaited<ReturnType<Connected['payPage']>> | undefined;
+    f.stripe.before = async (_method, path) => { if (path.endsWith('/expire') && !late) { f.stripe.before = undefined; late = await f.payPage(); } };
+    expect((await f.disconnect()).status).toBe(200);
+    expect(f.status(late!.session.id)).toBe('expired');
+    const g = await connected();
+    await g.payPage();
+    let opening = false;
+    g.stripe.before = async (_method, path) => { if (path.endsWith('/expire') && !opening) { opening = true; await g.payPage(); opening = false; } };
+    expect(await g.disconnect()).toMatchObject({ status: 409, details: { restrictedKey: ['busy'] } });
+    expect(await g.config()).not.toBeNull();
+  });
+
+  it('finishes the events its own closings cause, and refuses on any other event', async () => {
+    const f = await connected(), page = await f.payPage(), action = await f.actionNeeded(), own: string[] = [];
+    f.stripe.before = async (method, path) => {
+      if (method !== 'POST' || !/\/(expire|cancel)$/.test(path)) return;
+      const cancel = path.endsWith('/cancel');
+      own.push((await factory('stripeEvents', f.gymId, { type: cancel ? 'payment_intent.canceled' : 'checkout.session.expired',
+        payload: { objectId: cancel ? action.intentId : page.session.id } })).id);
+    };
+    expect((await f.disconnect()).status).toBe(200);
+    expect(own).toHaveLength(2);
+    const events = await database.forGym(f.gymId, tx => tx.select().from(stripeEvents).where(inArray(stripeEvents.id, own)));
+    expect(events.map(event => event.processedAt)).toEqual([clock.now(), clock.now()]);
+    const g = await connected();
+    await g.payPage();
+    g.stripe.before = async (_method, path) => {
+      if (path.endsWith('/expire')) await factory('stripeEvents', g.gymId, { type: 'checkout.session.completed', payload: { objectId: 'cs_other' } });
+    };
+    expect(await g.disconnect()).toMatchObject({ status: 409, details: { stripe: ['events_pending'] } });
+    expect(await g.config()).not.toBeNull();
+  });
+
+  it('opens no card page for a start that read the key before the disconnect', async () => {
+    const f = await connected(), link = await f.cardLink();
+    const checkout = createSignedLinkCheckout({ scope: database.forGym, clock, paymentsFor: async () => f.provider, originFor: async () => origin });
+    f.stripe.before = async (method, path) => {
+      if (method !== 'POST' || path !== '/v1/checkout/sessions') return;
+      f.stripe.before = undefined;
+      expect((await f.disconnect()).status).toBe(200);
+    };
+    await expect(checkout.start(f.gymId, link.id)).rejects.toMatchObject({ code: 'unavailable' });
+    const sessions = [...f.stripe.objects.values()].filter(object => object.object === 'checkout.session');
+    expect(sessions.map(session => session.status)).toEqual(['expired']);
+  });
+
+  it('opens no payment page for a start under way when billing was turned off', async () => {
+    const f = await connected(), bill = await f.invoice();
+    const billing = (billingEnabled: boolean) => database.forGym(f.gymId, tx => tx.update(gyms).set({ billingEnabled }).where(eq(gyms.id, f.gymId)));
+    await billing(true);
+    const link = await factory('signedLinks', f.gymId, { householdId: f.payer.id, purpose: 'pay_invoice', invoiceId: bill.id, expiresAt: new Date('2026-12-01T00:00:00Z') });
+    const checkout = createSignedLinkCheckout({ scope: database.forGym, clock, paymentsFor: async () => f.provider, originFor: async () => origin });
+    f.stripe.before = async (method, path) => {
+      if (method !== 'POST' || path !== '/v1/checkout/sessions') return;
+      f.stripe.before = undefined;
+      await billing(false);
+      expect((await f.disconnect()).status).toBe(200);
+      // Even reconnected with billing on again before the start goes on, its reservation is gone.
+      expect((await f.saveKey()).status).toBe(200);
+      await billing(true);
+    };
+    await expect(checkout.start(f.gymId, link.id)).rejects.toMatchObject({ code: 'conflict' });
+    const sessions = [...f.stripe.objects.values()].filter(object => object.object === 'checkout.session');
+    expect(sessions.map(session => session.status)).toEqual(['expired']);
+  });
+
+  it('stays disconnected when the endpoint can’t be removed, and never removes a new one', async () => {
+    const f = await connected(), old = (await f.config())!.endpointId;
+    f.stripe.before = (_method, path) => { if (path.startsWith('/v1/webhook_endpoints')) throw Object.assign(new Error('down'), { type: 'StripeConnectionError' }); };
+    expect((await f.disconnect()).status).toBe(200);
+    expect(await f.config()).toBeNull();
+    expect(logs.join('\n')).toContain('payments.webhook_endpoint_remove_failed');
+    f.stripe.before = undefined;
+    expect((await f.saveKey()).status).toBe(200);
+    // The next connection removes the endpoint left behind.
+    expect(f.stripe.objects.has(old)).toBe(false);
+
+    const g = await connected(), first = (await g.config())!.endpointId;
+    g.stripe.before = async (_method, path) => {
+      if (!path.startsWith('/v1/webhook_endpoints')) return;
+      g.stripe.before = undefined;
+      expect((await g.saveKey()).status).toBe(200);
+    };
+    expect((await g.disconnect()).status).toBe(200);
+    const second = (await g.config())!.endpointId;
+    expect(second).not.toBe(first);
+    expect([first, second].map(id => g.stripe.objects.has(id))).toEqual([false, true]);
+  });
+});
+
+describe('a key Stripe refuses, or settings that can’t be read', () => {
+  it('asks for the second confirmation only while pages are open, then disconnects', async () => {
+    const f = await connected(), page = await f.payPage(), action = await f.actionNeeded();
+    f.stripe.before = () => { throw Object.assign(new Error('Invalid API Key'), rejected); };
+    await refused(f, 409, { stripe: ['pages_open'] });
+    expect((await f.disconnect({ leavePagesOpen: true })).status).toBe(200);
+    expect(f.status(page.session.id)).toBe('open');
+    expect((await removals(f.gymId))[0]).toMatchObject({ after: { pagesClosed: 0, pagesLeftOpen: 2, actionNeeded: 1 } });
+    const after = await snapshot(f.gymId);
+    expect(after.invoices.find(item => item.id === page.bill.id)).toMatchObject({ checkoutSessionId: null, checkoutExpiresAt: null });
+    // Stripe never cancelled this intent: a success it reports after a reconnect is still recorded, once.
+    expect(after.attempts).toMatchObject([{ id: action.attempt.id, status: 'failed', declineCode: 'authentication_required' }]);
+    const paid = await createInvoiceTransitions({ scope: database.forGym, clock }).cardSucceeded({ gymId: f.gymId, actor: { kind: 'system' } },
+      { method: 'card', invoiceId: action.bill.id, attemptId: action.attempt.id, paymentId: uuidv7(), paymentIntentId: action.intentId, chargeId: 'ch_left_open',
+        amountCents: action.bill.amountCents, currency: action.bill.currency, paidAt: clock.now().toISOString() });
+    expect(paid.outcome).toBe('applied');
+    expect((await snapshot(f.gymId)).invoices.find(item => item.id === action.bill.id)).toMatchObject({ status: 'paid' });
+    const g = await connected();
+    g.stripe.before = () => { throw Object.assign(new Error('Invalid API Key'), rejected); };
+    expect((await g.disconnect()).status).toBe(200);
+  });
+
+  it('never closes another gym’s page, whatever the invoice names', async () => {
+    const f = await connected(), other = await connected(), theirs = await other.payPage();
+    f.stripe.objects.set(theirs.session.id, other.stripe.objects.get(theirs.session.id)!);
+    await f.invoice({ checkoutSessionId: theirs.session.id });
+    await refused(f, 409, { stripe: ['pages_open'] });
+    expect((await f.disconnect({ leavePagesOpen: true })).status).toBe(200);
+    expect(other.status(theirs.session.id)).toBe('open');
+  });
+
+  it('disconnects unreadable settings, with the second confirmation while a page is open', async () => {
+    const f = await connected();
+    await f.payPage();
+    await database.forGym(f.gymId, tx => tx.update(gyms).set({ stripeConfig: 'unreadable' }).where(eq(gyms.id, f.gymId)));
+    expect(integrationsResponseSchema.parse((await call(f.app, 'GET', '')).json).data.payments).toMatchObject({ configured: false, unreadable: true });
+    expect(await f.disconnect()).toMatchObject({ status: 409, details: { stripe: ['pages_open'] } });
+    expect((await row(f.gymId)).stripeConfig).toBe('unreadable');
+    const result = await f.disconnect({ leavePagesOpen: true });
+    expect(result.status).toBe(200);
+    expect(integrationsResponseSchema.parse(result.json).data.payments).not.toHaveProperty('unreadable');
+    expect((await snapshot(f.gymId)).state).toMatchObject([{ savedMode: null, lastSavedMode: 'live' }]);
+    expect(await f.saveKey('rk_test_gymunread' + keys)).toMatchObject({ status: 409, details: { restrictedKey: ['mode_locked'] } });
+  });
+});
+
+describe('who can disconnect Stripe', () => {
+  const service = (env: NodeJS.ProcessEnv, extra: Partial<IntegrationsOptions> = {}) =>
+    createIntegrationsService({ ...base, env, config: authConfig(env, true), ...extra });
+  it('only owners, and only of this gym', async () => {
+    const f = await connected(), other = await connected(), before = await snapshot(f.gymId);
+    for (const role of staffRoles.filter(role => role !== 'owner'))
+      expect((await f.disconnect({}, server(f.gymId, f.owner, { role }))).status, role).toBe(403);
+    expect((await f.disconnect({}, server(f.gymId, other.owner, { principalGym: other.gymId }))).status).toBe(403);
+    expect(await snapshot(f.gymId)).toEqual(before);
+  });
+  it.each([[undefined, false], ['operator', false], ['payments', true], ['gym', true]] as const)('on a multi-gym install with GYM_INTEGRATIONS=%s: %s', async (value, allowed) => {
+    const f = await connected(), before = await snapshot(f.gymId);
+    const result = await f.disconnect({}, server(f.gymId, f.owner, { service: service({ ...multiEnv, GYM_INTEGRATIONS: value }) }));
+    expect(result.status).toBe(allowed ? 200 : 403);
+    if (allowed) return expect(await f.config()).toBeNull();
+    expect(result.details).toEqual({ integrations: ['operator_managed'] });
+    expect(await snapshot(f.gymId)).toEqual(before);
+  });
+  it('a single-gym install whatever the variable says, and never a demo gym', async () => {
+    const f = await connected(), demo = server(f.gymId, f.owner, { service: service({ ...multiEnv, GYM_INTEGRATIONS: 'gym' }, { sandbox: true }) });
+    expect((await f.disconnect({}, demo)).status).toBe(403);
+    expect(await f.config()).not.toBeNull();
+    const app = server(f.gymId, f.owner, { service: createIntegrationsService({ ...base, env: { ...singleEnv, GYM_INTEGRATIONS: 'operator' } }) });
+    expect((await f.disconnect({}, app)).status).toBe(200);
+  });
+});
+
+describe('an erasure’s cleanup at Stripe', () => {
+  const queueFor = (provider: () => StripePayments | null) => {
+    const queue = new FakeJobs(clock);
+    const required = () => provider() ?? (() => { throw new AppError('unavailable', 'Stripe is not configured for this gym'); })();
+    for (const job of [...createErasureJobs({ scope: database.forGym, redactCustomer: async (_gymId, customerId) => required().redactCustomer(customerId) }),
+      ...createPaymentJobs({ scope: database.forGym, notifications: {} as never, detachCard: async (_gymId, id, options) => required().detachPaymentMethod(id, options) })])
+      if (job.id === redactCustomerJob || job.id === detachJob) queue.handle(job.id, job.handler);
+    return queue;
+  };
+  async function enqueue(queue: FakeJobs, f: { gymId: string }, customerId: string, paymentMethodId: string) {
+    const options = { gymId: f.gymId, timezone: 'UTC', maxAttempts: 2 };
+    await queue.enqueue(redactCustomerJob, { customerId }, options);
+    await queue.enqueue(detachJob, { paymentMethodId }, options);
+  }
+  const start = clock.now();
+  afterEach(() => { clock.advance(start.getTime() - clock.now().getTime()); });
+  it('waits for a reconnect without using up its attempts', async () => {
+    const f = await connected();
+    let provider: StripePayments | null = null;
+    const queue = queueFor(() => provider);
+    Object.assign(f.stripe.objects.get('pm_4242')!, { customer: f.customer.id, metadata: { gym_id: f.gymId } });
+    await database.forGym(f.gymId, tx => tx.update(paymentMethods).set({ isDefault: false, revokedAt: clock.now() }).where(eq(paymentMethods.id, f.card.id)));
+    expect((await f.disconnect()).status).toBe(200);
+    await enqueue(queue, f, f.customer.id, f.card.id);
+    for (let run = 0; run < 6; run++) { while (await queue.runNext()); clock.advance(3600_000); }
+    expect(queue.jobs.map(job => [job.status, job.attempt])).toEqual([['queued', 0], ['queued', 0]]);
+    expect((await f.saveKey()).status).toBe(200);
+    provider = f.provider;
+    while (await queue.runNext());
+    expect(queue.jobs.map(job => job.status)).toEqual(['completed', 'completed']);
+    expect(f.stripe.objects.get('pm_4242')).toMatchObject({ customer: null });
+  });
+  it('fails as before for a gym that never connected Stripe', async () => {
+    const gymId = uuidv7();
+    await factory('gyms', gymId);
+    const home = await factory('households', gymId), card = await factory('paymentMethods', gymId, { householdId: home.id, processorId: 'pm_imported', revokedAt: clock.now() });
+    const queue = queueFor(() => null);
+    await enqueue(queue, { gymId }, 'cus_imported', card.id);
+    for (let run = 0; run < 3; run++) { while (await queue.runNext()); clock.advance(3600_000); }
+    expect(queue.jobs.map(job => [job.status, job.attempt])).toEqual([['failed', 2], ['failed', 2]]);
+  });
+});

@@ -6,6 +6,8 @@ import { idSchema } from '@plaingym/shared/contracts';
 import { notFound } from '../../core/interfaces/common.js';
 import { logInfo } from '../../core/log.js';
 import type { JobRegistration } from '../../core/registry.js';
+import { JobDeferred } from '../../infra/jobs/index.js';
+import { untilStripeConnected } from '../settings/stripe-disconnected.js';
 import type { TransitionNotifications } from './transitions/notifications.js';
 import { snapshot } from './transitions/store.js';
 import { PaymentMethodCustomerDeleted, type DetachOptions, type Payments } from '../../infra/payments/index.js';
@@ -87,8 +89,8 @@ export function createPaymentJobs(options?: DeliveryOptions): readonly JobRegist
       // Only an erasure asks for the card's billing details to be cleared; a staff removal queues the job without the flag.
       if (!row.revokedAt) return;
       if (detached && redactBillingDetails !== true) return;
-      const detach = () => redactBillingDetails === true ? options.detachCard(ctx.gymId, row.processorId, { redactBillingDetails: true })
-        : options.detachCard(ctx.gymId, row.processorId);
+      const detach = () => untilStripeConnected(scope, ctx.gymId, () => redactBillingDetails === true
+        ? options.detachCard(ctx.gymId, row.processorId, { redactBillingDetails: true }) : options.detachCard(ctx.gymId, row.processorId));
       // An erasure clears the household's customer link in the transaction that queues this job, so its payload carries
       // the customer ID it read from that household's row; a detach queued before the erasure falls back to the customer
       // the household's latest erasure cleared, kept until its redaction and while this job is pending or running, only
@@ -99,6 +101,7 @@ export function createPaymentJobs(options?: DeliveryOptions): readonly JobRegist
       const adoptId = stripeCustomerId ?? erasedCustomerId ?? validCustomerId(anonymizedCustomerId);
       try { await detach(); }
       catch (first) {
+        if (first instanceof JobDeferred) throw first;
         // The card's own customer was deleted at Stripe, so nothing can charge the card for it: the card counts as
         // detached. Its billing details at Stripe stay as they are; the deleted customer no longer reaches them.
         if (first instanceof PaymentMethodCustomerDeleted) {

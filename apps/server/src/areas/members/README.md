@@ -324,7 +324,10 @@ job queue (required) through `configureMembers`; without a queue the erasure rou
 refuses with `unavailable` before changing anything. After commit the route
 detaches each card, redacts the customer and marks the files deleted, each attempt
 logged on failure (identifiers and safe error classifications, never message text)
-and left to its job. An immediate detach that Stripe refuses because the customer has no
+and left to its job. While Stripe is disconnected, the detach, redaction and billing email jobs wait
+for a key without using up their attempts (`untilStripeConnected` in
+`areas/settings/stripe-disconnected.ts`); a gym that never saved a key fails them as any error does.
+An immediate detach that Stripe refuses because the customer has no
 gym tag (recognised by its `PaymentObjectUntagged` class, when a people CSV linked it) is
 instead logged at info as `members.erasure.detach_deferred` (identifiers only) and left to
 its job, which adopts the customer or fails with the job's error. Any other immediate
