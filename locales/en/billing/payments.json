@@ -206,7 +206,7 @@
   "errors.checkout_reserved": "A Checkout payment is reserved for this invoice. Resolve it before voiding the invoice.",
   "errors.not_processing": "This invoice is no longer waiting for a bank debit. Reload it to see its status.",
   "errors.debit_not_stuck": "This bank debit hasn't been flagged for checking. Bank debits can take several days; the dashboard counts it if it needs you.",
-  "errors.debit_paid": "Stripe reports this debit as paid, so the invoice keeps waiting for it. If it was paid by a Stripe customer other than this household's, the gym's owner can check it and record it on this invoice; otherwise check the payment in the Stripe Dashboard.",
+  "errors.debit_paid": "Stripe reports this debit as paid, so the invoice keeps waiting for it. If this invoice offers the gym's owner Record this settled bank debit, the owner can check the payment and record it there; otherwise check the payment in the Stripe Dashboard.",
   "errors.debit_processing": "Stripe reports this debit as still processing. Wait for it to settle.",
   "errors.debit_open": "Stripe still shows this debit as open. Cancel the payment in the Stripe Dashboard, then try again.",
   "errors.debit_mismatch": "Stripe's record of this debit doesn't match this invoice. Check it in the Stripe Dashboard.",

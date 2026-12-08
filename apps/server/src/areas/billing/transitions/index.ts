@@ -49,14 +49,20 @@ export type BillingInvoiceTransitions = Omit<InvoiceTransitions, 'processingFail
   releaseProcessing: (context: MutationContext, request: ProcessingRelease) => Promise<InvoiceTransitionResult>;
   recordFlaggedDebit: (context: MutationContext, request: FlaggedDebitRecord) => Promise<InvoiceTransitionResult>;
 };
-/** Whether the sweep flagged this intent for a customer mismatch; one flagged for another reason is not offered. */
-export async function mismatchFlagged(tx: Transaction, invoiceId: string, paymentIntentId: string) {
+/**
+ * Whether the owner may record this intent: the sweep flagged it for a customer mismatch and it has no charge-runner
+ * attempt. One flagged for another reason is not offered, and one with an attempt belongs to the runner.
+ */
+export async function recordableMismatch(tx: Transaction, invoiceId: string, paymentIntentId: string) {
   const findings = await tx.select({ after: auditEvents.after }).from(auditEvents).where(and(
     eq(auditEvents.targetType, 'invoice'), eq(auditEvents.targetId, invoiceId), eq(auditEvents.action, checkoutReviewAction)));
-  return findings.some(event => {
+  if (!findings.some(event => {
     const after = event.after as { reason?: unknown; paymentIntentId?: unknown } | null;
     return after?.reason === 'customer_mismatch' && after.paymentIntentId === paymentIntentId;
-  });
+  })) return false;
+  const attempts = await tx.select({ id: paymentAttempts.id }).from(paymentAttempts)
+    .where(eq(paymentAttempts.paymentIntentId, paymentIntentId));
+  return attempts.length === 0;
 }
 export function createInvoiceTransitions(options: TransitionOptions = {}): BillingInvoiceTransitions {
   const scope = stripeWriteScope(options.scope ?? forGym), clock = options.clock ?? defaultClock;
@@ -251,10 +257,7 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
       return scope(context.gymId, async tx => {
         const invoice = await lockInvoice(tx, request.invoiceId);
         if (invoice.status !== 'processing' || (await processingIntents(tx, invoice.id)).at(-1) !== request.paymentIntentId
-          || !await mismatchFlagged(tx, invoice.id, request.paymentIntentId)) return result('ignored', invoice);
-        // A Checkout debit the sweep flags for a customer mismatch has no charge-runner attempt; one that has gained one
-        // belongs to the runner.
-        if (await attempt(tx, invoice, request.paymentIntentId)) return result('ignored', invoice);
+          || !await recordableMismatch(tx, invoice.id, request.paymentIntentId)) return result('ignored', invoice);
         const [home] = await tx.select({ stripeCustomerId: households.stripeCustomerId }).from(households)
           .where(eq(households.id, invoice.householdId));
         const paid = await pay(context, payment, tx);

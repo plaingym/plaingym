@@ -303,8 +303,8 @@ covers **Settings → Updates**, the switch and nightly window for automatic pat
 secret is never returned, logged or audited. On an invoice it also gates
 recording a settled bank debit the hourly sweep left unrecorded because its
 Stripe customer isn't the household's: the server reads the payment from Stripe
-again and records it once, audited, only when it succeeded with the invoice's
-amount and currency.
+again and records it once, audited, only when it has no charge-runner attempt and
+succeeded with the invoice's amount and currency.
 
 Disconnecting Stripe deletes the gym's encrypted key and signing secret. It is refused
 while billing is on, a payment or refund is in progress or a received Stripe event is

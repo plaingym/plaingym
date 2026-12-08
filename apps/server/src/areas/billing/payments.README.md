@@ -99,14 +99,16 @@ processing and is ignored. The invoice detail (`GET /api/billing/invoices/{invoi
 carries `debitFlagged`, true only for a `processing` invoice whose latest
 processing intent the sweep flagged, and the admin invoice page offers **Stop
 waiting for this bank debit** only then. It also carries `debitMismatch`, true only
-when that intent has a `customer_mismatch` finding (below). After a release, the page says so when
+when that intent has a `customer_mismatch` finding and no charge-runner attempt
+(below). After a release, the page says so when
 the household has no active default payment method left that the billing run can charge.
 
 A debit the sweep flagged because its Stripe customer isn't the household's
 (`customer_mismatch`) can't be released once it settles, so the owner may record
 it instead through `POST /api/billing/invoices/{invoiceId}/record-flagged-debit`
 (`integrations.manage`, owners only). It applies only to a `processing` invoice
-whose latest processing intent has a `customer_mismatch` finding; otherwise it
+whose latest processing intent has a `customer_mismatch` finding and no
+charge-runner attempt (a debit with one belongs to the runner); otherwise it
 refuses `already_paid` (the invoice is paid or refunded), `not_processing` or
 `debit_not_flagged` without calling Stripe. Every call reads the intent from
 Stripe outside any transaction, with its settled time, and refuses as the release
@@ -128,8 +130,8 @@ membership activation and the receipt) and writes one
 `billing.invoice.flagged_debit_recorded` audit naming the intent, payment, amount,
 the accepted `customer_mismatch` and both customers. A payment recorded meanwhile
 by the webhook, a repeat or a concurrent record leaves the transition ignored and
-the request refused `already_paid`; a new bank debit started meanwhile refuses
-`debit_not_flagged`. The admin invoice page offers owners **Record this settled
+the request refused `already_paid`; a new bank debit or a charge-runner attempt
+that appeared meanwhile refuses `debit_not_flagged`. The admin invoice page offers owners **Record this settled
 bank debit** on an invoice with `debitMismatch`, so not on a debit flagged only for
 another reason; its dialog shows the check's answer and confirms exactly that intent
 and customer. The sweep itself still records nothing for a mismatched customer.

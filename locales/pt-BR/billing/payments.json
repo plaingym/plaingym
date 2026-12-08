@@ -206,7 +206,7 @@
   "errors.checkout_reserved": "Um pagamento pelo Checkout está reservado para esta fatura. Resolva-o antes de anular a fatura.",
   "errors.not_processing": "Esta fatura não está mais esperando um débito bancário. Recarregue-a para ver a situação.",
   "errors.debit_not_stuck": "Este débito bancário não foi marcado para conferência. Débitos bancários podem levar vários dias; o painel o conta se ele precisar de você.",
-  "errors.debit_paid": "O Stripe informa este débito como pago, então a fatura continua esperando por ele. Se ele foi pago por um cliente do Stripe diferente do desta família, o proprietário da academia pode conferi-lo e registrá-lo nesta fatura; caso contrário, confira o pagamento no painel do Stripe.",
+  "errors.debit_paid": "O Stripe informa este débito como pago, então a fatura continua esperando por ele. Se esta fatura oferecer ao proprietário da academia a opção Registrar este débito bancário concluído, o proprietário pode conferir o pagamento e registrá-lo por ali; caso contrário, confira o pagamento no painel do Stripe.",
   "errors.debit_processing": "O Stripe informa este débito como ainda em processamento. Espere ele ser concluído.",
   "errors.debit_open": "O Stripe ainda mostra este débito como em aberto. Cancele o pagamento no painel do Stripe e tente de novo.",
   "errors.debit_mismatch": "O registro deste débito no Stripe não corresponde a esta fatura. Confira-o no painel do Stripe.",

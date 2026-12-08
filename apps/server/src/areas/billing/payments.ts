@@ -14,7 +14,7 @@ import { ensureCaughtUp } from '../../core/ensure-caught-up.js';
 import { gymSettingsAccessor } from '../settings/settings.js';
 import { catalogAudit } from './catalog.js';
 import { calculateOneOffInvoice } from './invoicing/index.js';
-import { createInvoiceTransitions, mismatchFlagged, type BillingInvoiceTransitions } from './transitions/index.js';
+import { createInvoiceTransitions, recordableMismatch, type BillingInvoiceTransitions } from './transitions/index.js';
 import { releaseActionNeeded, releaseCheckout, type ChargeRunner } from './runner/index.js';
 import { checkoutReviewAction, createReconciliation } from './runner/reconciliation.js';
 import { processingIntents } from './transitions/bank.js';
@@ -171,7 +171,7 @@ export function createPaymentService(options: PaymentOptions = {}) {
         .where(eq(payments.invoiceId, id)).orderBy(asc(refunds.id));
       const flagged = row.status === 'processing' ? await flaggedDebit(tx, row) : null;
       const debitFlagged = flagged !== null;
-      const debitMismatch = flagged !== null && await mismatchFlagged(tx, id, flagged);
+      const debitMismatch = flagged !== null && await recordableMismatch(tx, id, flagged);
       const stripeRefundLeftCents = await stripeRefundLeft(tx, id);
       return c.invoiceDetailSchema.parse({ invoice: presentInvoice(row), debitFlagged, debitMismatch, ...(stripeRefundLeftCents ? { stripeRefundLeftCents } : {}),
         lineItems: lines.map(({ gymId: _gym, createdAt, ...line }) => ({ ...line, createdAt: createdAt.toISOString() })),
@@ -311,7 +311,7 @@ export function createPaymentService(options: PaymentOptions = {}) {
      * Every call reads the debit from Stripe after the click; a call without `confirm` only returns it, and one with
      * `confirm` records it once, only when Stripe still names the payment and customer the owner checked. Refusals beyond
      * `readDebit`'s: an invoice already paid is `already_paid`, one not processing is `not_processing`; a latest debit not
-     * flagged for a customer mismatch is `debit_not_flagged`; one Stripe reports still processing is `debit_processing`,
+     * flagged for a customer mismatch, or with a charge-runner attempt, is `debit_not_flagged`; one Stripe reports still processing is `debit_processing`,
      * open `debit_open`, failed or cancelled `debit_failed`; an amount or currency other than the invoice's is
      * `debit_amount_mismatch`; a debit or customer other than the confirmed ones is `debit_changed`.
      */
@@ -324,7 +324,7 @@ export function createPaymentService(options: PaymentOptions = {}) {
         if (['paid', 'partially_refunded', 'refunded'].includes(row.status)) paymentConflict('already_paid', 'Invoice is already paid');
         if (row.status !== 'processing') notProcessing();
         const latest = (await processingIntents(tx, row.id)).at(-1);
-        if (latest === undefined || !await mismatchFlagged(tx, row.id, latest)) return notFlagged();
+        if (latest === undefined || !await recordableMismatch(tx, row.id, latest)) return notFlagged();
         return { row, paymentIntentId: latest, household: await loadHousehold(tx, row.householdId) };
       });
       const { row, paymentIntentId, household } = await flagged();

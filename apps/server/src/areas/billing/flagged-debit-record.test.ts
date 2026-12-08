@@ -201,6 +201,33 @@ describe("recording a settled Checkout bank debit flagged for its customer", () 
     expect(await f.audits(flaggedDebitRecorded)).toEqual([]);
   });
 
+  const runnerAttempt = (f: Fixture) => factory('paymentAttempts', f.gymId,
+    { invoiceId: f.bill.id, paymentIntentId: 'pi_1', amountCents: 2500, currency: 'USD' });
+
+  it("neither offers nor checks a mismatched debit that has a charge-runner attempt: it is the runner's", async () => {
+    const f = await fixture();
+    expect(await f.service.getInvoice(f.gymId, f.bill.id)).toMatchObject({ debitFlagged: true, debitMismatch: true });
+    await runnerAttempt(f);
+    expect(await f.service.getInvoice(f.gymId, f.bill.id)).toMatchObject({ debitFlagged: true, debitMismatch: false });
+    for (const body of [{}, { confirm: f.confirm }])
+      await expect(f.service.recordFlaggedDebit(f.context, f.bill.id, body)).rejects.toMatchObject(refused('debit_not_flagged'));
+    expect(f.findCharge).not.toHaveBeenCalled();
+    expect(await f.paid()).toEqual([]);
+    expect((await f.row()).status).toBe('processing');
+  });
+
+  it('records nothing when the debit gains a charge-runner attempt while Stripe is read', async () => {
+    const f = await fixture();
+    f.findCharge.mockImplementationOnce(async () => {
+      await runnerAttempt(f);
+      return { ...f.identity, status: 'succeeded', succeededAt: settledAt };
+    });
+    await expect(f.service.recordFlaggedDebit(f.context, f.bill.id, { confirm: f.confirm })).rejects.toMatchObject(refused('debit_not_flagged'));
+    expect(await f.paid()).toEqual([]);
+    expect(await f.audits(flaggedDebitRecorded)).toEqual([]);
+    expect((await f.row()).status).toBe('processing');
+  });
+
   it('logs a debit Stripe refuses to read under the flagged-debit event', async () => {
     const f = await fixture();
     f.answers.push(Object.assign(new Error('Invalid API key'), { type: 'StripeAuthenticationError', statusCode: 401 }));
