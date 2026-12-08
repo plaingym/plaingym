@@ -273,7 +273,7 @@ new one, and a booked answer clears it. A signed booking cookie (two hours, like
 `GET`. `/privates/cancel/{token}` checks the booking confirmation's cancel
 link, shows the lesson and cancels it as its booker before the cutoff;
 afterwards it says to contact the gym. `privates.test.ts` covers these against
-PostgreSQL; `privates.mobile-check.mjs` renders the pages in Edge at 360 and
+PostgreSQL; `privates.mobile-check.mjs` renders the pages in Chromium at 360 and
 1280 px, light and dark, for touch targets and axe.
 
 Composition requires the runtime to call `configurePublicPages` with its existing
@@ -286,8 +286,16 @@ public contracts. The services still validate the decoded PNG and enforce the de
 signature allowance before storage.
 
 `pages.test.ts` exercises real PostgreSQL and the production route registrations.
-`mobile-check.mjs` renders the real pages and shared assets in Edge at 360 and
+`mobile-check.mjs` renders the real pages and shared assets in Chromium at 360 and
 1280 px, checks touch targets and axe, and submits drawn and file signatures.
+
+The three browser checks (`mobile-check.mjs`, `join.mobile-check.mjs` and
+`privates.mobile-check.mjs`) serve the pages with stand-in services, so they need
+no database. The End-to-end workflow runs them on every run of its suite, after
+the first shard's specs. To run one yourself, install the `e2e` package and its
+Chromium (`pnpm --dir e2e install --frozen-lockfile`,
+`pnpm --dir e2e exec playwright install chromium`), run `pnpm generate`, then
+`pnpm --filter @plaingym/server exec tsx src/public/pages/mobile-check.mjs`.
 
 ## Language
 

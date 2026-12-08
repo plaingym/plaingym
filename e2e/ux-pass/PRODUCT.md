@@ -36,9 +36,11 @@ The English pictures' fields read in the US form whatever the workstation's regi
 settings. `--lang=en-US` alone doesn't do that on Windows, where Chromium words the fields
 of any English tag by the workstation's regional format, so that browser also runs the
 Blink feature `LangAttributeAwareFormControlUI`, and before each picture the capture gives
-every date and time field `lang="en_US"` and builds it again. It checks the fields' text,
-on a sample page before the first English picture and then on every pictured page, and
-fails if a Chromium update stops this working. No machine setting needs changing.
+every date and time field `lang="en_US"` and builds it again. It checks that each date,
+month, time and date-and-time field shows its own value the US way (month first, a
+12-hour clock), on a sample page before the first English picture and then on every
+pictured page, and fails if a Chromium update stops this working. No machine setting
+needs changing.
 An unmaintained or unknown tag is refused with the list, before anything is built.
 
 `product.mjs` sets `CAPTURE_CLOCK_INSTANT` to the most recent Monday 12:00 UTC
@@ -51,9 +53,14 @@ shim is mounted, never included in the app image. No production clock or setting
 changes. The capture overlay refuses a missing or unparsable `CAPTURE_CLOCK_INSTANT`
 before any image build.
 
+The pictures' browsers run with `--disable-partial-raster`. Without it Chromium repaints
+only what changed as a page loads, so the smoothing along borders, corners and letters
+depends on the order things arrived in, and a recapture changes pictures of pages that
+didn't change.
+
 `node --test e2e/ux-pass/product.test.mjs` checks the instant, the clock shim, the
-`--flavour` and `--language` options and the overlay without Docker; Repo compliance runs
-it on every push.
+`--flavour` and `--language` options, the date fields' US wording and the overlay without
+Docker; Repo compliance runs it on every push.
 
 The fourteen screens go to `apps/server/src/demo/screenshots/` as WebP at 1x and 2x,
 in light and dark. Portal, private lesson, languages and waiver screens are 390×844, kiosk 768×900, the gym
@@ -86,10 +93,11 @@ only seeded people and data belong here, never tokens, QR credentials or device
 registration screens. The waiver uses a new seeded signer; no bearer URL is pictured.
 Each file must be under 200,000 bytes. Sizes also go in `e2e/coverage/product-capture.json`.
 Billing uses the plan catalog: invoice sequence numbers can vary with concurrent
-seed work. The ranks screen is scrolled to promotion readiness and progress. Its
-promotion list is opened on the program and target rank that show a member ready for
-promotion soonest, because the order of the seeded members can differ between runs; the
-run fails if no ready member is in the picture.
+seed work. The ranks screen is scrolled to promotion readiness and progress. The app lists
+promotion rows by member ID, and the order of the seeded members can differ between runs,
+so the capture hands the ranks page its rows in name order. The list is opened on the
+program and target rank that show a member ready for promotion soonest; the run fails if
+no ready member is in the picture.
 
 The runner removes its stack with `down --volumes --remove-orphans` and removes its
 unique capture image unless `E2E_IMAGE` supplied it. Cleanup has a two-minute timeout.

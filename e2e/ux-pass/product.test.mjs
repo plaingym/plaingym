@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { buildInfo } from '../../scripts/release/version.mjs';
+import { attributeValue, readsUs } from './product-fields.ts';
 import { productOverlay } from './product-stack.mjs';
 import { captureBuildIdentity, captureClockInstant, captureOptions, flavourIds, maintainedLanguages } from './product.mjs';
 
@@ -161,6 +162,36 @@ for (const flavour of [undefined, '', 'judo']) {
     });
   });
 }
+
+test('a date or time field passes when it shows its value the US way', () => {
+  for (const [type, value, shown] of [
+    ['date', '1988-08-31', '08/31/1988'], ['date', '1988-05-08', '05/08/1988'], ['date', '', 'mm/dd/yyyy'],
+    ['month', '2025-12', 'December 2025'], ['month', '', '--------- ----'],
+    ['time', '17:05', '05:05 PM'], ['time', '00:30', '12:30 AM'], ['time', '12:00', '12:00 PM'], ['time', '09:15:07', '09:15:07 AM'],
+    ['time', '09:15', '09:15:00 AM'], ['time', '', '--:-- --'],
+    // As Chromium joins the parts, and with a comma before the time.
+    ['datetime-local', '1988-08-31T17:05', '08/31/198805:05PM'], ['datetime-local', '1988-08-31T17:05', '08/31/1988, 05:05 PM'],
+    ['datetime-local', '', 'mm/dd/yyyy--:----'],
+    // Left-to-right and right-to-left marks, which nobody sees.
+    ['date', '1988-08-31', String.fromCodePoint(0x200e) + '08/' + String.fromCodePoint(0x200f) + '31/1988'],
+  ]) assert.equal(readsUs(type, value, shown), true, `${type} ${value}: ${shown}`);
+});
+
+test('a day-first date, a 24-hour time and an ISO date are refused', () => {
+  for (const [type, value, shown] of [
+    ['date', '1988-08-31', '31/08/1988'], ['date', '1988-05-08', '08/05/1988'], ['date', '1988-08-31', '1988-08-31'],
+    ['date', '', 'dd/mm/yyyy'], ['date', '', 'yyyy-mm-dd'], ['month', '2025-12', 'December, 2025'],
+    ['time', '17:05', '17:05'], ['time', '09:15', '09:15'], ['time', '17:05', '05:05 AM'], ['time', '', '--:--'],
+    ['datetime-local', '1988-08-31T17:05', '31/08/1988, 05:05 PM'], ['datetime-local', '1988-08-31T17:05', '08/31/1988, 17:05'],
+    ['text', 'anything', 'anything'],
+  ]) assert.equal(readsUs(type, value, shown), false, `${type} ${value}: ${shown}`);
+});
+
+test('an attribute is found by its name, never by a value spelled like it', () => {
+  assert.equal(attributeValue(['name', 'type', 'type', 'date'], 'type'), 'date');
+  assert.equal(attributeValue(['value', 'type', 'lang', 'en_US'], 'type'), '');
+  assert.equal(attributeValue(undefined, 'type'), '');
+});
 
 for (const instant of [undefined, '', 'next Monday']) {
   test(`the clock shim refuses ${JSON.stringify(instant) ?? 'a missing instant'}`, () => {

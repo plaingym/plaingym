@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /* global document, innerWidth, getComputedStyle */
 /* eslint-disable no-restricted-syntax -- Standalone browser QA resolves the isolated e2e dependency installation; the server never imports this file. */
-// Run from the repository root with the server's tsx runner; uses the installed Edge browser.
+// Run with the server's tsx runner (`pnpm --filter @plaingym/server exec tsx src/public/pages/mobile-check.mjs`);
+// uses pinned Chromium and the e2e dependencies (`pnpm --dir e2e install --frozen-lockfile`). The End-to-end workflow runs it.
 import { createRequire } from 'node:module';
 import { mkdir, readFile } from 'node:fs/promises';
 import { serve } from '@hono/node-server';
@@ -34,7 +35,7 @@ const app = createApp({ skipSetup: true, authorize, contributions: { routes: cre
   resolveGym: async (c, next) => { c.set('context', { ...c.get('context'), gym: { gymId, timezone: 'UTC', enabledModules: new Set() } }); await next(); },
   session: async (_c, next) => { await next(); } });
 const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 });
-const browser = await chromium.launch({ channel: 'msedge', headless: true });
+const browser = await chromium.launch({ headless: true });
 const base = 'http://127.0.0.1:' + server.address().port;
 const errors = [];
 const check = async (page, name) => {

@@ -92,8 +92,9 @@ jobs:
       - name: Test install and bootstrap checks
         run: sudo sh deploy/test/install.sh
       # Keep runtime layers, especially the pinned snapshot apt install, without exporting intermediate source
-      # and dependency layers on each push. The image scan stores mode=max only on main; branches can fall back
-      # to that cache. The pnpm store mount is not exported. A cache failure never fails the build.
+      # and dependency layers on each push to a branch. Every stage (mode=max) is stored only on main, as the image
+      # scan does: branches can fall back to that cache, and a build here on main must not replace it with a
+      # smaller one. The pnpm store mount is not exported. A cache failure never fails the build.
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
       - name: Build on the native CPU
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
@@ -107,7 +108,7 @@ jobs:
           tags: ${{ env.IMAGE }}
           load: true
           cache-from: type=gha,scope=image-${{ matrix.arch }}
-          cache-to: type=gha,scope=image-${{ matrix.arch }},mode=min,ignore-error=true
+          cache-to: type=gha,scope=image-${{ matrix.arch }},mode=${{ github.ref == 'refs/heads/main' && 'max' || 'min' }},ignore-error=true
       - name: Check the built architecture
         run: test "$(docker image inspect "$IMAGE" --format '{{.Architecture}}')" = "${{ matrix.arch }}"
       - name: Test the production stack

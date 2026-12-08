@@ -40,6 +40,10 @@ installs only the browser (`playwright install chromium`), skipping the `apt-get
 `pnpm.cmd` if PowerShell blocks unsigned command shims. Set `E2E_BROWSER_CHANNEL=msedge` to
 use an installed Edge instead of bundled Chromium.
 
+After its specs, shard 1 also installs the workspace and runs the public pages' three browser
+checks (`apps/server/src/public/pages/README.md`). They aren't Playwright tests: a failure
+shows in that step's log, not in the merged report.
+
 Each shard uploads `e2e-shard-N`, containing its blob report, traces, screenshots,
 and `containers.log` (also on success). After all shards finish, including a failed
 shard, the report job merges their blobs into one HTML report. Download
@@ -364,7 +368,8 @@ to the gym's own hostname (`deliverStripeEvent` in `portal.ts`, shared with demo
   hold its cover class with its open request.
 
 Browser specs and their helpers import only e2e tooling and local test helpers.
-The End-to-end workflow installs this package independently of the application.
+The End-to-end workflow installs this package independently of the application
+and runs the specs before it installs the workspace.
 
 `authorization-inventory.json` is a reviewed snapshot, not regenerated during
 tests. It lists every operation of the running OpenAPI document with its class: who may

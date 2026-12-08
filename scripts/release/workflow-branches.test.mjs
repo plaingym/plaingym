@@ -180,16 +180,18 @@ test('a task branch that changes deploy/ runs the deploy shell tests as Image ch
   assert.deepEqual(pushBranches(read('image.yml')), ['main', 'next', 'integration/**']);
 });
 
-test('Image scan stores every build stage only on main, and gives arm64 as long as Image checks does', () => {
+test('Image scan and Image checks store every build stage only on main, and give arm64 as long', () => {
+  const cacheTo = "cache-to: type=gha,scope=image-${{ matrix.arch }},mode=${{ github.ref == 'refs/heads/main' && 'max' || 'min' }},ignore-error=true";
   const lines = read('image-scan.yml').split('\n').map((line) => line.trim());
-  assert.deepEqual(lines.filter((line) => line.startsWith('cache-to:')),
-    ["cache-to: type=gha,scope=image-${{ matrix.arch }},mode=${{ github.ref == 'refs/heads/main' && 'max' || 'min' }},ignore-error=true"]);
+  assert.deepEqual(lines.filter((line) => line.startsWith('cache-to:')), [cacheTo]);
   assert.ok(lines.includes('timeout-minutes: ${{ matrix.minutes }}'), 'the scan job takes its timeout from the matrix');
   assert.ok(lines.includes('- {arch: amd64, runner: ubuntu-24.04, minutes: 30}'), 'amd64 timeout');
   assert.ok(lines.includes('- {arch: arm64, runner: ubuntu-24.04-arm, minutes: 40}'), 'arm64 timeout');
   const imageChecks = block(read('image.yml').split('\n'), '  native:').map((line) => line.trim());
   assert.ok(imageChecks.includes('timeout-minutes: 40'), 'Image checks timeout, which the arm64 scan matches');
-  assert.ok(imageChecks.includes('cache-to: type=gha,scope=image-${{ matrix.arch }},mode=min,ignore-error=true'), 'Image checks cache');
+  // The two write the same scopes, so a smaller mode in either would replace the other's full cache on main.
+  assert.deepEqual(read('image.yml').split('\n').map((line) => line.trim()).filter((line) => line.startsWith('cache-to:')), [cacheTo],
+    'Image checks cache');
 });
 
 test('every scripts/ module the deploy/release scripts import starts Deploy tests and Image checks', () => {

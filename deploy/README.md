@@ -141,13 +141,14 @@ finds no passing run for the same commit (it normally reuses the integration
 branch's result on `next`, and `next`'s on `main`), so the scan's weekly run on
 `main` is what seeds both architectures' caches for new branches. The pnpm store
 mount is a cache mount, not a layer, so the GitHub cache does not hold it; a
-changed lockfile downloads its packages again, as on a fresh runner today. Image
-checks export only runtime-stage layers (`mode=min`), retaining the pinned apt
-installation without exporting intermediate source and dependency layers on
-every push. The image scan stores all stages (`mode=max`) only on `main`, for
-both architectures, so a fallback to that cache can also reuse dependency
-installation with unchanged manifests and lockfile; its runs on any other ref
-store only the runtime layers, as Image checks do. Intermediate build layers
+changed lockfile downloads its packages again, as on a fresh runner today. On
+any ref but `main`, Image checks and the image scan export only runtime-stage
+layers (`mode=min`), retaining the pinned apt installation without exporting
+intermediate source and dependency layers on every push. On `main` both store
+all stages (`mode=max`), for both architectures, so a fallback to that cache can
+also reuse dependency installation with unchanged manifests and lockfile, and a
+build by Image checks there does not replace the scan's full cache with a smaller
+one. Intermediate build layers
 are not retained by a branch's minimal cache. Entries share the repository's
 10 GB Actions cache quota and are evicted least recently used first.
 `gh cache list` shows them by scope.

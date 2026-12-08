@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /* global document, innerWidth, getComputedStyle */
 /* eslint-disable no-restricted-syntax -- Standalone browser QA resolves the isolated e2e dependency installation; the server never imports this file. */
-// Run from the repository root with the server's tsx runner; uses pinned Chromium.
+// Run with the server's tsx runner (`pnpm --filter @plaingym/server exec tsx src/public/pages/join.mobile-check.mjs`);
+// uses pinned Chromium and the e2e dependencies (`pnpm --dir e2e install --frozen-lockfile`). The End-to-end workflow runs it.
 import { createRequire } from 'node:module';
 import { mkdir, readFile } from 'node:fs/promises';
 import { serve } from '@hono/node-server';
@@ -125,9 +126,10 @@ try {
     state = 'active'; await expect(page.locator('main')).toContainText('If this address can receive a portal login, a sign-in link is on its way.', { timeout: 6000 });
     expect(await page.locator('[data-join-confirming]').count()).toBe(0);
     // It gives up after its limit (about 90 s on the page's clock) and leaves Check again.
+    // Each poll waits for the last one's answer, so a slow machine needs more steps than the page makes polls.
     state = 'pending'; const slow = await context.newPage();
     await slow.clock.install(); await slow.goto(base + '/join/return'); await expect(slow.locator('[data-join-confirming]')).toBeVisible();
-    for (let i = 0; i < 50; i++) { await slow.clock.runFor(2100); await slow.waitForTimeout(30); }
+    for (let i = 0; i < 500 && !await slow.locator('[data-join-stalled]').isVisible(); i++) { await slow.clock.runFor(2100); await slow.waitForTimeout(30); }
     await expect(slow.locator('[data-join-stalled]')).toBeVisible(); await expect(slow.locator('[data-join-progress]')).toBeHidden();
     await expect(slow.locator('a', { hasText: 'Check again' })).toBeVisible(); await check(slow, width + '-confirming-stalled'); await slow.close();
     await page.goto(base + '/join/cancelled'); await check(page, width + '-cancelled');

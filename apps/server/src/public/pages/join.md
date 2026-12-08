@@ -374,8 +374,10 @@ submission as the final authority.
 
 `join.test.ts` exercises real PostgreSQL, the production route registrations, the real
 waiver, membership, signed-link Checkout, invoice-transition and webhook-handler services,
-and the runner, with FakePayments. With the separate `e2e` dependencies installed and
-the pinned Chromium installed, `pnpm --filter @plaingym/server exec tsx src/public/pages/join.mobile-check.mjs`
+and the runner, with FakePayments. With the separate `e2e` dependencies installed, the
+pinned Chromium installed and `pnpm generate` run,
+`pnpm --filter @plaingym/server exec tsx src/public/pages/join.mobile-check.mjs`
+(the End-to-end workflow runs it too)
 checks every join page at 360 and 1280 px (no horizontal scroll, 44 px targets, and
 axe WCAG A/AA with JavaScript), trial/free plan forms, a refused and an accepted promo
 code with the review step, drawn and file signatures,

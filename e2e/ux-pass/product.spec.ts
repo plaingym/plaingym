@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { mkdir, readFile, readdir, unlink, writeFile } from 'node:fs/promises';
 import { test, expect, addDays, Client, demoClient, type Person, type Program, type Rank, type RecordId, type Sandbox } from '../support.js';
 import { openContext, settle, themes } from './capture.js';
+import { attributeValue, dateFieldTypes, readsUs } from './product-fields.js';
 import { adminScreens } from './screens.js';
 import type { Browser, Page } from '@playwright/test';
 
@@ -38,17 +39,19 @@ test('capture the seeded product screens in both themes and densities, in each l
     if (!seeded.ranks) keys = keys.filter(key => key !== 'ranks');
   }
   const judo = keys.includes('packs') ? await demoClient(await judoClub(), 'owner') : undefined;
-  // The seeded members' order differs between runs, so the promotion list as it opens may show nobody ready.
-  const promotion = keys.includes('ranks') ? await readyPromotion(owner) : undefined;
-  const members = (await owner.json<{ data: Person[] }>('/api/members?limit=100')).data;
-  const member = members.find(row => row.firstName === 'Marcus' && row.lastName === 'Rivera');
-  expect(member).toBeDefined();
   const household = (await student.json<{ data: RecordId }>('/api/portal/household')).data;
   const signer = (await owner.json<{ data: RecordId }>('/api/members', 'POST',
     { householdId: household.id, firstName: 'Sam', lastName: 'Unsigned', dateOfBirth: '1990-01-01' })).data;
   const link = (await owner.json<{ data: { token: string } }>('/api/links', 'POST',
     { purpose: 'sign_waiver', householdId: household.id, memberId: signer.id,
       expiresAt: new Date(fixedTime.getTime() + 86_400_000).toISOString() })).data;
+  const members = (await owner.json<{ data: Person[] }>('/api/members?limit=100')).data;
+  const member = members.find(row => row.firstName === 'Marcus' && row.lastName === 'Rivera');
+  expect(member).toBeDefined();
+  // The promotion list comes in member ID order, which differs between runs with the order the seed made its members in:
+  // the capture lists it by name, so every run pictures the same rows. As it opens it may show nobody ready.
+  const byName = nameOrder(members);
+  const promotion = keys.includes('ranks') ? await readyPromotion(owner, byName) : undefined;
   const screens = adminScreens({ populated: true, owner });
   const sets = new Map<string, Manifest>();
   const evidence: { file: string; bytes: number }[] = [];
@@ -70,7 +73,7 @@ test('capture the seeded product screens in both themes and densities, in each l
       // A browser words its own month and date fields in the language it was started in, which a page's locale doesn't
       // change, so every language gets a browser of its own.
       const speaker = await playwright.chromium.launch({ ...launchOptions, channel, headless,
-        args: [...launchOptions.args ?? [], ...language === 'en' ? englishArgs : ['--lang=' + language]] });
+        args: [...launchOptions.args ?? [], ...stableArgs, ...language === 'en' ? englishArgs : ['--lang=' + language]] });
       started.push(speaker);
       if (language === 'en') await checkUsDates(speaker);
       const manifest: Manifest = {};
@@ -102,6 +105,11 @@ test('capture the seeded product screens in both themes and densities, in each l
             else if (key === 'displays') await page.goto(sandbox.origin + '/api/demo/screens/leaderboard?style=podium');
             else {
               await owner.browser(context);
+              if (key === 'ranks') await page.route(url => url.pathname === '/api/promotions/eligibility', async route => {
+                const { pathname, search } = new URL(route.request().url());
+                const body = await owner.json<{ data: Eligibility[] }>(pathname + search);
+                await route.fulfill({ json: { ...body, data: byName(body.data) } });
+              });
               // The plan catalog avoids sequence numbers assigned by concurrent invoice seed work.
               const name = key === 'billing' ? 'plans' : key === 'server' ? 'health' : key;
               await page.goto(sandbox.origin + (key === 'members' ? '/admin/members/' + member!.id : screens.find(screen => screen.name === name)!.path));
@@ -129,6 +137,7 @@ test('capture the seeded product screens in both themes and densities, in each l
               await page.getByRole('heading', { name: text('ready'), exact: true }).evaluate(element => element.scrollIntoView({ block: 'start' }));
               await page.evaluate(() => scrollBy(0, -120));
               // The first ready member's whole row (name and progress) must sit above the demo bar, wherever it is in the list.
+              // `clear` takes the bar to lie along the bottom of the viewport and looks at no other fixed overlay.
               const row = page.locator('li').filter({ has: ready }).first();
               const clear = () => row.evaluate(element => {
                 const box = element.getBoundingClientRect(), bar = document.querySelector('[data-demo-control]')?.getBoundingClientRect();
@@ -136,11 +145,9 @@ test('capture the seeded product screens in both themes and densities, in each l
               });
               if (!await clear()) await row.evaluate(element => element.scrollIntoView({ block: 'center' }));
               await expect(row).toBeInViewport({ ratio: 1 });
-              expect(await clear(), `${language} ranks: the first ready row is wholly in view above the demo bar`).toBe(true);
+              await expect.poll(clear, { message: `${language} ranks: the first ready row is wholly in view above the demo bar` }).toBe(true);
             }
-            if (language === 'en') {
-              for (const field of await usDateFields(page)) expect(field, `${key} date field`).not.toMatch(/\d{4}-\d\d|yyyy-mm|,/);
-            }
+            if (language === 'en') await expectUsDates(page, key);
             // Freeze client time before navigation; the container clock fixes the seed and server labels too.
             const bytes = await webp(await page.screenshot({ animations: 'disabled', caret: 'hide' }));
             expect(bytes.length, `${language} ${key} WebP budget`).toBeLessThan(200_000);
@@ -169,6 +176,12 @@ test('capture the seeded product screens in both themes and densities, in each l
 });
 
 /**
+ * Draws the same page the same way every time. Chromium otherwise repaints only what changed as a page loads, which
+ * leaves edges smoothed a little differently by the order things arrived in, so pictures changed from run to run.
+ */
+const stableArgs = ['--disable-partial-raster'];
+
+/**
  * The English pictures' browser. `--lang` alone isn't enough: on Windows, Chromium words the date fields of any English
  * tag by the workstation's regional format. With this Blink feature a field follows its own `lang`, which `usDateFields`
  * sets.
@@ -177,20 +190,19 @@ const englishArgs = ['--lang=en-US', '--enable-blink-features=LangAttributeAware
 
 /**
  * Words the page's native date and time fields in the US form, whatever the workstation's regional settings, and returns
- * the text each shows. The underscore in `en_US` matters: Windows doesn't take it for the workstation's own language,
- * so no regional format of that language replaces the US one.
+ * each field's type, value and the text it shows. The underscore in `en_US` matters: Windows doesn't take it for the
+ * workstation's own language, so no regional format of that language replaces the US one.
  */
-async function usDateFields(page: Page): Promise<string[]> {
-  const fields = 'input[type="date"], input[type="month"], input[type="datetime-local"], input[type="time"]';
-  await page.locator(fields).evaluateAll(inputs => {
-    for (const input of inputs as HTMLInputElement[]) {
-      input.lang = 'en_US';
-      // A field already drawn keeps its wording until it is built again; its value stays.
-      const type = input.type;
-      input.type = 'text';
-      input.type = type;
-    }
-  });
+async function usDateFields(page: Page): Promise<{ type: string; value: string; shown: string }[]> {
+  const fields = dateFieldTypes.map(type => `input[type="${type}"]`).join(', ');
+  const rebuilt = await page.locator(fields).evaluateAll(inputs => (inputs as HTMLInputElement[]).map(input => {
+    input.lang = 'en_US';
+    // A field already drawn keeps its wording until it is built again; its value stays.
+    const type = input.type;
+    input.type = 'text';
+    input.type = type;
+    return { type, value: input.value };
+  }));
   // A native field's text sits in the browser's own shadow tree, which only the debugging protocol reads.
   const session = await page.context().newCDPSession(page);
   try {
@@ -198,22 +210,33 @@ async function usDateFields(page: Page): Promise<string[]> {
     type Node = typeof root;
     const children = (node: Node) => [...node.shadowRoots ?? [], ...node.children ?? []];
     const text = (node: Node): string => node.nodeName === '#text' ? node.nodeValue : children(node).map(text).join('');
-    const found = (node: Node): string[] => {
+    const found = (node: Node): { type: string; shown: string }[] => {
       if (node.nodeName !== 'INPUT') return children(node).flatMap(found);
-      const type = node.attributes?.[node.attributes.indexOf('type') + 1] ?? '';
-      return ['date', 'month', 'datetime-local', 'time'].includes(type) ? [text(node)] : [];
+      const type = attributeValue(node.attributes, 'type');
+      return dateFieldTypes.includes(type) ? [{ type, shown: text(node) }] : [];
     };
-    return found(root);
+    const read = found(root);
+    // Both walks are in document order: as many fields read as were rebuilt, so each value meets its own text.
+    expect(read.map(field => field.type), 'date and time fields read').toEqual(rebuilt.map(field => field.type));
+    return rebuilt.map((field, index) => ({ ...field, shown: read[index]!.shown }));
   } finally { await session.detach(); }
 }
 
-/** Fails the run before any English picture if the browser can't word a date and a month the US way. */
+/** Fails unless every date and time field of the page shows its value the US way; returns how many there are. */
+async function expectUsDates(page: Page, screen: string): Promise<number> {
+  const fields = await usDateFields(page);
+  expect(fields.filter(({ type, value, shown }) => !readsUs(type, value, shown)), `${screen}: date and time fields not in the US form`).toEqual([]);
+  return fields.length;
+}
+
+/** Fails the run before any English picture if the browser can't word each kind of date and time field the US way. */
 async function checkUsDates(browser: Browser) {
   const context = await browser.newContext({ locale: 'en-US' });
   try {
     const page = await context.newPage();
-    await page.setContent('<html lang="en"><body><input type="date" value="1988-08-31"><input type="month" value="2025-12">');
-    expect((await usDateFields(page)).map(field => field.replace(/\s/g, ''))).toEqual(['08/31/1988', 'December2025']);
+    await page.setContent('<html lang="en"><body><input type="date" value="1988-08-31"><input type="month" value="2025-12">'
+      + '<input type="datetime-local" value="1988-08-31T17:05"><input type="time" value="17:05">');
+    expect(await expectUsDates(page, 'sample page')).toBe(4);
   } finally { await context.close(); }
 }
 
@@ -260,12 +283,20 @@ async function writeManifests(captured: ReadonlyMap<string, Manifest>) {
 }
 
 interface PromotionChoice { programId: string; rankId: string }
+interface Eligibility { memberId: string; eligible: boolean }
+
+/** Puts promotion rows in their members' name order. */
+function nameOrder(members: Person[]) {
+  const names = new Map(members.map(member => [member.id, `${member.firstName} ${member.lastName}`]));
+  const name = (row: Eligibility) => names.get(row.memberId) ?? '';
+  return (rows: Eligibility[]) => [...rows].sort((a, b) => name(a).localeCompare(name(b), 'en'));
+}
 
 /**
  * The program and target rank whose list of all members shows a ready one soonest, then has the most of them: the
  * lowest target rank, which the page opens on, may have nobody ready. Only the rank system the page opens on is looked at.
  */
-async function readyPromotion(owner: Owner): Promise<PromotionChoice> {
+async function readyPromotion(owner: Owner, byName: ReturnType<typeof nameOrder>): Promise<PromotionChoice> {
   const list = async <T>(path: string) => (await owner.json<{ data: T[] }>(path)).data;
   const [system] = await list<RecordId>('/api/rank-systems?limit=100');
   expect(system).toBeDefined();
@@ -274,7 +305,7 @@ async function readyPromotion(owner: Owner): Promise<PromotionChoice> {
   const ranks = await list<Rank>('/api/ranks?limit=100&rankSystemId=' + system!.id);
   const choices: (PromotionChoice & { first: number; ready: number })[] = [];
   for (const program of programs) for (const rank of ranks) {
-    const rows = await list<{ eligible: boolean }>(`/api/promotions/eligibility?limit=100&programId=${program.id}&rankId=${rank.id}`);
+    const rows = byName(await list<Eligibility>(`/api/promotions/eligibility?limit=100&programId=${program.id}&rankId=${rank.id}`));
     const first = rows.findIndex(row => row.eligible);
     if (first >= 0) choices.push({ programId: program.id, rankId: rank.id, first, ready: rows.filter(row => row.eligible).length });
   }

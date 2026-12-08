@@ -114,7 +114,8 @@ jobs:
       - run: pnpm --dir e2e install --frozen-lockfile
       # The runner image already has Chromium's system libraries; --with-deps would add an apt-get
       # download (fonts, xvfb) that can stall for many minutes on a slow package mirror.
-      - run: pnpm --dir e2e exec playwright install chromium
+      - id: chromium
+        run: pnpm --dir e2e exec playwright install chromium
         timeout-minutes: 5
       - run: pnpm --dir e2e check-types
       - name: Assign whole files by recorded duration
@@ -127,6 +128,20 @@ jobs:
       # Dependencies would repeat fresh-setup in every members-mat shard. Without them the wizard
       # stays first on shard 1; other stacks complete setup through the single-gym fixture's API path.
       - run: pnpm --dir e2e test --test-list coverage/shard-${{ matrix.shard }}.txt --no-deps
+      # The public pages' phone and desktop checks (apps/server/src/public/pages/README.md) serve the real pages with
+      # stand-in services, so they need the workspace's packages but no stack. One shard runs them, after its specs,
+      # also when a spec failed. Every check runs, so one run names every broken page group.
+      - name: Check the public pages at phone and desktop widths
+        if: ${{ !cancelled() && matrix.shard == 1 && steps.chromium.outcome == 'success' }}
+        timeout-minutes: 10
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm generate
+          failed=0
+          for check in mobile-check join.mobile-check privates.mobile-check; do
+            pnpm --filter @plaingym/server exec tsx "src/public/pages/$check.mjs" || failed=1
+          done
+          exit "$failed"
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
