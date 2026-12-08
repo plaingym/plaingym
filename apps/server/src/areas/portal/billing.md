@@ -27,7 +27,8 @@ household header and the existing signed-link Checkout runtime configuration.
 Once its Checkout opens, a start revokes the login's older unused links for that
 invoice, or for the card, so only the newest start's link stays usable. It leaves
 a newer link alone (by creation time, then ID), since that start may still be
-running. A start whose link a newer simultaneous start revoked answers 409 with
+running. A login's card links are created one at a time, so a newer start always
+finds the older link. A start whose link a newer simultaneous start revoked answers 409 with
 reason `checkout_in_progress`, and the page asks the payer to try again. When
 both starts got the same Checkout from Stripe, that start leaves it open, so the
 other tab's payment page still works. A start that took over an earlier
@@ -37,8 +38,8 @@ words a `checkout_in_progress` answer as a card update, not a payment. A start
 never takes over the open Checkout of a newer start of the same login for that
 invoice: it answers 409 `checkout_in_progress` and leaves that Checkout open,
 while a newer start still takes over an older one's. An older start that comes to
-store its Checkout once a newer one has renewed the invoice's reservation gets the
-same answer. Credit reads require no additional runtime wiring and offer no purchase or adjustment action.
+store its Checkout once a newer one has closed or replaced it gets the same answer,
+also while the newer one has yet to reserve its own. Credit reads require no additional runtime wiring and offer no purchase or adjustment action.
 
 Refund totals use the household invoice grant and sum only successful refunds
 across that invoice's payments. Other invoices and households cannot contribute.

@@ -23,6 +23,9 @@ in `public/links/README.md`.
 
 `createMany(context, requests)` creates several links in one transaction, all or none,
 and returns each `{ link, token }` in request order; `create` is the one-link case.
+`createCardLink` creates the member portal's card link. It first takes an advisory lock
+for the login and dates the link after the login's last one for that household, so
+those links get creation times in the order they commit, whatever each process's clock says.
 `createSignedLinksIn(tx, context, requests, now)` does the same inside a caller's
 transaction (campaign creation). Every request is checked before anything is inserted:
 one query per resource kind (households, invoices, waiver members, campaigns) and per

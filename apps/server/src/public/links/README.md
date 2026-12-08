@@ -201,24 +201,30 @@ Concurrent calls share one session. An unknown/lost creation response may be
 retried with identical parameters for 23 hours, within provider idempotency
 retention. After that, an invoice with no stored session ID receives an audited
 new reservation and key under its lock. The previous URL was never disclosed:
-responses are saved before returning or expired on failed adoption. A start whose
-last write fails because its link stopped working or the database failed reads the
-invoice again first, and leaves the session open when the invoice stores it and can
-still be paid by the household's current customer (another start may be showing
-it), or when that read fails too. Late responses
+a session is saved before its URL is returned. One that can't be saved is expired,
+except when the start's last write failed because its link stopped working or the
+database failed. That start reads the invoice again first. It leaves the session
+open when the household's current customer can still pay the invoice and the
+invoice either stores the session (another start may be showing it) or stores none
+and keeps the same reservation (another start may be about to store it, and the next
+start gets it again), and also when that read fails too. Late responses
 cannot overwrite a newer reservation. The old key is never reused. A stored
 session is replaced only after the provider confirms it expired. When another
 pay link opens an invoice's open, link-tagged session, the service expires it,
 re-reads it and renews under the invoice lock. If payment wins that race, starting
 returns a conflict. When two links take over one invoice's session at once, the
 one that finds the other's new session stored answers 409 with reason
-`checkout_in_progress` and leaves that session open. A start locks its link
+`checkout_in_progress` and leaves that session open. A start that comes to save its
+session and finds another start saved it first reads it from the provider again, and
+answers the same 409 when it has expired. If that read fails, it hands out the session
+it got. A start locks its link
 `FOR NO KEY UPDATE` before the invoice, so another link's start can store the
 session both got from the provider, under the link that reserved it, without the
 two deadlocking. A member portal start never takes over the open session of a
 link the same login minted later for that invoice: it answers the same 409 and
 leaves that session open. It also answers that 409 when it comes to store its
-session and such a link has renewed the reservation. Untagged sessions remain shared. Network or revocation
+session, the reservation or stored session is no longer its own, and such a link made
+the current reservation or is still usable. Untagged sessions remain shared. Network or revocation
 errors never authorize a wider resource.
 
 Starting Checkout does not use the link. The browser receives an authenticated,

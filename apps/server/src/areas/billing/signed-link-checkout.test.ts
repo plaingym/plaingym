@@ -29,7 +29,7 @@ import { createWebhookInboxRoutes } from './webhooks/inbox.routes.js';
 import { composeBillingWebhooks } from './webhooks/handlers/composition.js';
 import { unsavedMethodsCatchup } from './webhooks/methods.catchup.js';
 import { stripeCustomerCreationsCatchup } from './customers.catchup.js';
-import { createSignedLinkCheckout } from './signed-link-checkout.js';
+import { createSignedLinkCheckout, type CheckoutReturn } from './signed-link-checkout.js';
 import { customerUnlinkedAction, recordCustomerUnlinks } from './customers.js';
 
 const db = useTestDatabase(), factory = createFactories(db);
@@ -1337,12 +1337,12 @@ describe('a start whose link a simultaneous start revoked', () => {
     expect((await run.created.mock.results[1]!.value as CheckoutSession).id).toBe(won.session.id);
     expect(await status(f, won.session.id)).toBe('expired');
   });
-  it('expires the session when the invoice no longer stores it', async () => {
+  it('expires the session when the invoice no longer stores it or keeps its reservation', async () => {
     const run = await interleaved(), { f, won } = run;
     await f.links.revoke(f.context, f.linkId);
     expect((await stored(f)).checkoutSessionId).toBe(won.session.id);
-    // As reconciliation does: it clears the stored session.
-    await db.forGym(f.gymId, tx => tx.update(invoices).set({ checkoutSessionId: null }).where(eq(invoices.id, f.invoice.id)));
+    // As disconnecting Stripe does: it clears the stored session and its reservation.
+    await db.forGym(f.gymId, tx => tx.update(invoices).set({ checkoutSessionId: null, checkoutExpiresAt: null }).where(eq(invoices.id, f.invoice.id)));
     run.release();
     await expect(run.loser).rejects.toMatchObject({ code: 'not_found' });
     expect((await run.created.mock.results[1]!.value as CheckoutSession).id).toBe(won.session.id);
@@ -1383,7 +1383,53 @@ describe('a start whose link a simultaneous start revoked', () => {
     expect(await status(f, won.session.id)).toBe('open');
     expect((await stored(f)).checkoutSessionId).toBe(won.session.id);
   });
-  it('expires a session no start stored when the database fails the last write, and the next start opens a new one', async () => {
+  /**
+   * The other start reserves and has its session, not stored yet. This start replays the reservation and gets the same
+   * session; `change` comes before its last write, which fails. `release()` lets the other start store it.
+   */
+  async function failedBeforeStored(transactions: readonly number[], change?: (f: Awaited<ReturnType<typeof fixture>>) => Promise<unknown>) {
+    const f = await fixture('pay_invoice'), service = failing(transactions), create = f.fake.createCheckout.bind(f.fake);
+    const b = await f.links.create(f.context, { purpose: 'pay_invoice', householdId: f.household.id,
+      invoiceId: f.invoice.id, expiresAt: f.created.link.expiresAt });
+    const firstIn = Promise.withResolvers<void>(), first = Promise.withResolvers<void>(), sessions: string[] = [];
+    vi.spyOn(f.fake, 'createCheckout').mockImplementation(async request => {
+      const session = await create(request), call = sessions.push(session.id);
+      if (call === 1) { firstIn.resolve(); await first.promise; }
+      else if (call === 2) { await change?.(f); service.state.armed = true; }
+      return session;
+    });
+    const other = f.checkout.start(f.gymId, b.link.id);
+    // The assertions attach their own handlers; this one only keeps an early rejection from going unhandled.
+    other.catch(() => undefined);
+    await firstIn.promise;
+    const error = await service.over(f).start(f.gymId, f.linkId).then(() => null, (reason: unknown) => reason);
+    expect(sessions).toEqual([sessions[0], sessions[0]]);
+    expect((await stored(f)).checkoutSessionId).toBeNull();
+    return { f, error, other, sessionId: sessions[0]!, release: () => first.resolve() };
+  }
+  it.each([['the database fails its last write', [2], false], ['its link was revoked', [], true]] as const)(
+    'leaves open the session the other start has yet to store when %s', async (_name, transactions, revoked) => {
+      const { f, error, other, sessionId, release } = await failedBeforeStored(transactions,
+        revoked ? f => f.links.revoke(f.context, f.linkId) : undefined);
+      if (revoked) expect(error).toMatchObject({ code: 'not_found' });
+      else { expect(error).toBeInstanceOf(Error); expect(error).not.toBeInstanceOf(AppError); }
+      release();
+      expect((await other).session.id).toBe(sessionId);
+      expect(await status(f, sessionId)).toBe('open');
+      expect((await stored(f)).checkoutSessionId).toBe(sessionId);
+    });
+  it.each([
+    ['the invoice was voided', { status: 'void' }],
+    ['the reservation was renewed', { checkoutExpiresAt: new Date('2099-01-01T00:00:00Z') }],
+    ['the reservation was cleared', { checkoutExpiresAt: null }],
+  ] as const)('expires the session no start stored when the last write fails and %s', async (_name, change) => {
+    const { f, other, sessionId, release } = await failedBeforeStored([1],
+      f => db.forGym(f.gymId, tx => tx.update(invoices).set(change).where(eq(invoices.id, f.invoice.id))));
+    expect(await status(f, sessionId)).toBe('expired');
+    release();
+    await expect(other).rejects.toMatchObject({ code: 'conflict' });
+  });
+  it('leaves a session no start stored open when the database fails the last write, and the next start hands it out', async () => {
     const f = await fixture('pay_invoice'), service = failing([2]), create = f.fake.createCheckout.bind(f.fake);
     const created = vi.spyOn(f.fake, 'createCheckout').mockImplementationOnce(async request => {
       const session = await create(request);
@@ -1394,10 +1440,10 @@ describe('a start whose link a simultaneous start revoked', () => {
     expect(error).toBeInstanceOf(Error);
     expect(error).not.toBeInstanceOf(AppError);
     const lost = await created.mock.results[0]!.value as CheckoutSession;
-    expect(await status(f, lost.id)).toBe('expired');
+    expect(await status(f, lost.id)).toBe('open');
     expect((await stored(f)).checkoutSessionId).toBeNull();
     const next = await f.checkout.start(f.gymId, f.linkId);
-    expect(next.session.id).not.toBe(lost.id);
+    expect(next.session.id).toBe(lost.id);
     expect(await status(f, next.session.id)).toBe('open');
     expect((await stored(f)).checkoutSessionId).toBe(next.session.id);
   });
@@ -1585,6 +1631,8 @@ describe('portal starts of one login for one invoice', () => {
   async function overtakenWhileStoring(newer: 'reserved' | 'stored', login: 'same' | 'other' = 'same', portal = true) {
     const all = await logins(), { f, a, b, mint, other } = all;
     const link = login === 'same' ? b : await mint(other.id);
+    // With another login's link, this login has no newer link of its own in use.
+    if (login === 'other') await f.links.revoke(f.context, b.link.id);
     const start = (linkId: string) => f.checkout.start(f.gymId, linkId, false, undefined, portal);
     const create = f.fake.createCheckout.bind(f.fake);
     const held = { first: Promise.withResolvers<void>(), third: Promise.withResolvers<void>() };
@@ -1621,6 +1669,112 @@ describe('portal starts of one login for one invoice', () => {
     'gives no such reason when the reservation went to %s', async (_name, login, portal) => {
       expect((await overtakenWhileStoring('stored', login, portal)).details?.reason ?? []).not.toContain('checkout_in_progress');
     });
+  /**
+   * The older link `a` reserves and gets its session, and waits before its last write until `release()`. `b` replays that
+   * reservation, stores the session and waits just before or after expiring it, so the invoice still stores it, or until the
+   * expired-Checkout webhook has `cleared` it too. With a `flow`, whose key differs, `b` gets and stores a session of its own.
+   */
+  async function storedByNewer(held: 'before' | 'after' | 'cleared', flow?: CheckoutReturn, change?: (all: Awaited<ReturnType<typeof logins>>) => Promise<unknown>) {
+    const all = await logins(), { f, a, b, portal } = all;
+    const create = f.fake.createCheckout.bind(f.fake), expire = f.fake.expireCheckout.bind(f.fake);
+    const first = Promise.withResolvers<void>(), firstIn = Promise.withResolvers<void>();
+    const expiry = Promise.withResolvers<void>(), expiryIn = Promise.withResolvers<void>();
+    const sessions: string[] = [];
+    vi.spyOn(f.fake, 'createCheckout').mockImplementation(async request => {
+      const session = await create(request);
+      if (sessions.push(session.id) === 1) { firstIn.resolve(); await first.promise; }
+      return session;
+    });
+    vi.spyOn(f.fake, 'expireCheckout').mockImplementationOnce(async id => {
+      if (held !== 'before') await expire(id);
+      if (held === 'cleared') {
+        await db.forGym(f.gymId, tx => tx.update(invoices).set({ checkoutSessionId: null, checkoutExpiresAt: null }).where(eq(invoices.checkoutSessionId, id)));
+        // The next reservation is made later, so its expiry is a new one.
+        f.clock.advance(60_000);
+      }
+      expiryIn.resolve();
+      await expiry.promise;
+      return expire(id);
+    });
+    const older = portal(a.link.id);
+    // The assertions attach their own handlers; these only keep an early rejection from going unhandled.
+    older.catch(() => undefined);
+    await firstIn.promise;
+    const newer = f.checkout.start(f.gymId, b.link.id, false, flow, true);
+    newer.catch(() => undefined);
+    await Promise.race([expiryIn.promise, newer]);
+    expect(sessions).toHaveLength(2);
+    expect(sessions[1] === sessions[0]).toBe(!flow);
+    expect((await all.stored()).checkoutSessionId).toBe(held === 'cleared' ? null : sessions[1]);
+    await change?.(all);
+    first.resolve();
+    return { ...all, older, newer, sessionId: sessions[0]!, finish: () => expiry.resolve() };
+  }
+  it('answers checkout_in_progress to an older link’s start whose session the newer one stored and has just expired', async () => {
+    const { b, older, newer, sessionId, finish, status, stored } = await storedByNewer('after');
+    await expect(older).rejects.toMatchObject(inProgress);
+    finish();
+    const won = await newer;
+    expect(won.session.metadata.linkId).toBe(b.link.id);
+    expect(won.session.id).not.toBe(sessionId);
+    expect(await status(won.session.id)).toBe('open');
+    expect((await stored()).checkoutSessionId).toBe(won.session.id);
+  });
+  const packs: CheckoutReturn = { successPath: '/l/return', cancelPath: '/portal/privates/packs', lifetimeMs: 23 * 60 * 60 * 1000 };
+  it.each([
+    ['the webhook cleared the reservation before the newer start reserved again', 'cleared', undefined],
+    ['a newer start with other return pages stored its own session under the older one’s reservation', 'after', packs],
+  ] as const)('answers checkout_in_progress to an older link’s start when %s', async (_name, held, flow) => {
+    const { b, older, newer, finish, status, stored } = await storedByNewer(held, flow);
+    const refused = await older.then(() => null, (error: unknown) => error);
+    expect(refused).toMatchObject({ ...inProgress, message: 'Invoice changed' });
+    finish();
+    const won = await newer;
+    expect(won.session.metadata.linkId).toBe(b.link.id);
+    expect(await status(won.session.id)).toBe('open');
+    expect((await stored()).checkoutSessionId).toBe(won.session.id);
+  });
+  it.each([
+    ['revoked', { revokedAt: new Date('2026-01-01T00:00:00Z') }],
+    ['used', { usedAt: new Date('2026-01-01T00:00:00Z') }],
+    ['expired', { expiresAt: new Date('2026-01-01T00:00:00Z') }],
+    ['another login’s', 'other'],
+    ['staff’s or the system’s', { createdBy: null }],
+  ] as const)('gives no such reason when the only newer link is %s', async (_name, change) => {
+    const { older, finish, newer } = await storedByNewer('cleared', undefined, ({ f, b, other }) => db.forGym(f.gymId, tx =>
+      tx.update(signedLinks).set(change === 'other' ? { createdBy: other.id } : change).where(eq(signedLinks.id, b.link.id))));
+    const refused = await older.then(() => null, (error: unknown) => error);
+    expect(refused).toMatchObject({ code: 'conflict', message: 'Invoice changed' });
+    expect((refused as AppError).details?.reason ?? []).not.toContain('checkout_in_progress');
+    finish();
+    await newer.catch(() => undefined);
+  });
+  it('hands an older link’s start its session while the newer start that stored it has not expired it', async () => {
+    const { older, newer, sessionId, finish, status } = await storedByNewer('before');
+    expect((await older).session).toMatchObject({ id: sessionId, status: 'open' });
+    expect(await status(sessionId)).toBe('open');
+    finish();
+    expect(await status((await newer).session.id)).toBe('open');
+  });
+  it('hands out the session another start stored when the provider can’t be read again', async () => {
+    const { older, newer, sessionId, finish } = await storedByNewer('before', undefined, async ({ f }) => {
+      vi.spyOn(f.fake, 'readPaymentObject').mockRejectedValueOnce(new Error('provider timeout'));
+    });
+    expect((await older).session).toMatchObject({ id: sessionId, status: 'open' });
+    finish();
+    await newer;
+  });
+  it('does not call a session another start stored and the payer has completed a payment in progress', async () => {
+    const all = await storedByNewer('before', undefined, async ({ f, stored }) => {
+      f.fake.completeCheckout((await stored()).checkoutSessionId!);
+    });
+    const refused = await all.older.then(() => null, (error: unknown) => error);
+    expect(refused).toMatchObject({ code: 'conflict', message: 'Checkout is no longer open' });
+    expect((refused as AppError).details?.reason ?? []).not.toContain('checkout_in_progress');
+    all.finish();
+    await expect(all.newer).rejects.toMatchObject({ code: 'conflict' });
+    expect((await all.stored()).checkoutSessionId).toBe(all.sessionId);
+  });
   it('lets a newer link’s start take over an older link’s open Checkout', async () => {
     const { a, b, portal, status, stored } = await logins();
     const first = await portal(a.link.id), second = await portal(b.link.id);

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import '@hono/zod-openapi';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { and, eq } from 'drizzle-orm';
+// eslint-disable-next-line database/system-tables -- The test reads the database's lock table to know the second start is waiting; it touches no gym data.
+import { and, eq, sql } from 'drizzle-orm';
 import { householdUsers, invoices, members, paymentMethods, signedLinks, uuidv7 } from '@plaingym/db';
 // eslint-disable-next-line no-restricted-imports -- Initialize the default app-role pools for the production registrations; no raw queries.
 import { initializeDatabase, closeDatabase } from '@plaingym/db/client';
@@ -80,6 +81,11 @@ const json = async <T>(response: Response, schema: { parse(value: unknown): T })
 /** Every billing route with a valid request for an invoice, so a denial is never a validation error. */
 const routes = (invoiceId: string) => [['GET', '/api/portal/invoices'], ['GET', `/api/portal/invoices/${invoiceId}`], ['GET', `/api/portal/invoices/${invoiceId}/receipt`],
   ['POST', `/api/portal/invoices/${invoiceId}/checkout`], ['GET', '/api/portal/payment-methods'], ['POST', '/api/portal/payment-methods/checkout']] as const;
+/** How many advisory lock requests of this test database are waiting, read on a connection no start uses. */
+async function advisoryWaiters(): Promise<number> {
+  // eslint-disable-next-line database/system-tables -- The lock-table probe.
+  return (await db.system.db.execute(sql`select count(*)::int as n from pg_locks where locktype = 'advisory' and not granted and database = (select oid from pg_database where datname = current_database())`))[0]!.n as number;
+}
 const portalLinks = (f: Fixture) => db.forGym(f.gymId, tx => tx.select().from(signedLinks).where(eq(signedLinks.createdBy, f.payerUser.id)));
 
 describe('portal billing routes', () => {
@@ -229,9 +235,9 @@ describe('portal billing routes', () => {
     expect((await portalLinks(f)).map(link => link.revokedAt === null)).toEqual([false]);
   });
   /** A billing service over the fixture's database whose Checkout is the given one. */
-  const withCheckout = (f: Fixture, checkout: PortalCheckout) => portalApp(db, f, payerPrincipal(f), createPortalBillingRoutes(
+  const withCheckout = (f: Fixture, checkout: PortalCheckout, linkScope = db.forGym) => portalApp(db, f, payerPrincipal(f), createPortalBillingRoutes(
     createPortalBillingService({ households: createMemberHouseholdContext(db.forGym), householdScope: db.forHousehold, clock: f.clock,
-      links: createSignedLinksService({ scope: db.forGym, clock: f.clock }), checkout: () => checkout, uploadsFor: () => async () => f.uploads }),
+      links: createSignedLinksService({ scope: linkScope, clock: f.clock }), checkout: () => checkout, uploadsFor: () => async () => f.uploads }),
     () => receipts), f.clock);
   it('starts the portal’s Checkout as a portal start', async () => {
     const f = await fixture(), seen: Parameters<PortalCheckout['start']>[] = [];
@@ -412,6 +418,37 @@ describe('portal billing routes', () => {
     newer.resolve();
     await onlyWorkingPage(f, await second, linkIds[1]!);
   });
+  it('leaves one working page for the card when the first start’s link commits only after a second start began', async () => {
+    const f = await fixture(), path = '/api/portal/payment-methods/checkout';
+    const inside = Promise.withResolvers<void>(), commit = Promise.withResolvers<void>();
+    let hold = true;
+    const scope: typeof db.forGym = (gymId, work) => {
+      const mine = hold; hold = false;
+      return db.forGym(gymId, async tx => {
+        const result = await work(tx);
+        if (mine) { inside.resolve(); await commit.promise; }
+        return result;
+      });
+    };
+    const server = withCheckout(f, f.checkout, scope);
+    const first = send(server, 'POST', path);
+    await inside.promise;
+    f.clock.advance(1_000);
+    let finished = false;
+    const second = Promise.resolve(send(server, 'POST', path)).finally(() => { finished = true; });
+    // Wait on the database's own state, with no timer: the second start is either waiting for the first link or finished.
+    let waiting = false;
+    for (let tries = 0; tries < 5_000 && !waiting && !finished; tries++) waiting = await advisoryWaiters() > 0;
+    commit.resolve();
+    const answers = await Promise.all([first, second]);
+    // The first start opened its Checkout before the second revoked its link, or was told the second one had.
+    expect([200, 409]).toContain(answers[0].status);
+    if (answers[0].status === 409) expect(await answers[0].json()).toMatchObject({ error: { details: { reason: ['checkout_in_progress'] } } });
+    const linkIds = (await portalLinks(f)).sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime()).map(link => link.id);
+    expect(linkIds).toHaveLength(2);
+    await onlyWorkingPage(f, answers[1], linkIds[1]!);
+    expect(waiting).toBe(true);
+  });
   it('leaves one working page when the older start finishes after a newer start has expired its Checkout', async () => {
     const f = await fixture(), linkIds: string[] = [], path = `/api/portal/invoices/${f.open.id}/checkout`;
     const opened = Promise.withResolvers<void>(), older = Promise.withResolvers<void>();
@@ -467,8 +504,16 @@ describe('portal billing routes', () => {
     // The newer start replayed the older one's reservation: the same key, so the same session.
     expect([keys[1], sessions[1]]).toEqual([keys[0], sessions[0]]);
     older.resolve();
-    expect((await first).status).toBe(200);
-    expect(await usableLinks(f)).toEqual([...linkIds].sort());
+    const answer = await first;
+    if (before === 'stores the replayed Checkout') {
+      expect(answer.status).toBe(200);
+      expect(await usableLinks(f)).toEqual([...linkIds].sort());
+    } else {
+      // The newer start has closed the page the older one would open.
+      expect(answer.status).toBe(409);
+      expect(await answer.json()).toMatchObject({ error: { code: 'conflict', details: { reason: ['checkout_in_progress'] } } });
+      expect(await usableLinks(f)).toEqual([linkIds[1]]);
+    }
     newer.resolve();
     const sessionId = await onlyWorkingPage(f, await second, linkIds[1]!);
     expect(sessionId).not.toBe(sessions[0]);

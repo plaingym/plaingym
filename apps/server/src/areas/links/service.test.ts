@@ -229,6 +229,20 @@ describe('signed link creation and metadata', () => {
       expect(await service.unusedBy(gymB, input)).toEqual([]);
     } finally { clock.set(initial); }
   });
+  it('dates a login’s next card link after its last one when the clock stands still or is behind', async () => {
+    const payer = (await factory('authUser', gymA)).id, other = (await factory('authUser', gymA)).id;
+    const input = { purpose: 'update_card', householdId: householdA, expiresAt: '2026-10-23T12:00:00Z' } as const;
+    // Earlier than every other case's links, which later cases read by recency.
+    const initial = clock.now(), start = initial.getTime() - 2 * 60 * 60_000;
+    try {
+      const made = async (by: string, at: number) => {
+        clock.set(new Date(at));
+        return new Date((await service.createCardLink(gymA, by, input)).link.createdAt).getTime() - start;
+      };
+      expect([await made(payer, start), await made(payer, start), await made(payer, start - 200), await made(other, start - 200),
+        await made(payer, start + 1000)]).toEqual([0, 1, 2, -200, 1000]);
+    } finally { clock.set(initial); }
+  });
 });
 
 describe('token lifecycle', () => {

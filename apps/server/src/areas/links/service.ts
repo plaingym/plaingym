@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createHash, randomBytes } from 'node:crypto';
-import { and, asc, count, desc, eq, inArray, isNull, ne } from 'drizzle-orm';
+// eslint-disable-next-line database/system-tables -- One transaction-scoped advisory lock orders a login's card links.
+import { and, asc, count, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import {
   auditEvents, forGym, households, invoices, linkCampaigns, members, signedLinks, uuidv7, writeAudit,
   type Transaction,
@@ -221,6 +222,22 @@ export function createSignedLinksService(options: {
   async function create(context: MutationContext, input: CreateSignedLinkRequest) {
     return (await createMany(context, [input]))[0]!;
   }
+  /**
+   * Creates a login's card link once the login's earlier one has committed, and dates it after that one even when this
+   * process's clock is behind, so creation times follow commit order. The lock is the transaction's first and only this
+   * function takes it, so nobody waits for it while holding another.
+   */
+  async function createCardLink(gymId: string, userId: string, input: Extract<CreateSignedLinkRequest, { purpose: 'update_card' }>) {
+    return scope(gymId, async tx => {
+      // eslint-disable-next-line database/system-tables -- Transaction-scoped advisory lock only, with the gym and user ID bound as data.
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${'signed_links.card:' + gymId + ':' + userId}, 0))`);
+      const [last] = await tx.select({ createdAt: signedLinks.createdAt }).from(signedLinks).where(and(eq(signedLinks.gymId, gymId),
+        eq(signedLinks.householdId, input.householdId), eq(signedLinks.purpose, input.purpose), eq(signedLinks.createdBy, userId)))
+        .orderBy(desc(signedLinks.createdAt)).limit(1);
+      const now = new Date(Math.max(clock.now().getTime(), (last?.createdAt.getTime() ?? 0) + 1));
+      return (await createSignedLinksIn(tx, { gymId, actor: { kind: 'user', userId } }, [input], now))[0]!;
+    });
+  }
   async function get(gymId: string, linkId: string) {
     return scope(gymId, async (tx) => {
       const [row] = await tx.select().from(signedLinks).where(and(eq(signedLinks.gymId, gymId), eq(signedLinks.id, linkId)));
@@ -232,7 +249,7 @@ export function createSignedLinksService(options: {
     return scope(context.gymId, tx => revokeSignedLinkIn(tx, context, linkId, clock.now()));
   }
   return {
-    create, createMany, get, revoke,
+    create, createCardLink, createMany, get, revoke,
     async list(gymId: string, input: Partial<SignedLinkListQuery> = {}) {
       const query = signedLinkListQuerySchema.parse(input);
       return scope(gymId, async (tx) => {

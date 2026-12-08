@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNull } from 'drizzle-orm';
 import { auditEvents, forGym, households, invoices, members, paymentAttempts, paymentMethods, signedLinks, signedLinkSessions, uuidv7, writeAudit } from '@plaingym/db';
 import type { Transaction } from '@plaingym/db';
 import { AppError, type Clock } from '@plaingym/shared';
@@ -264,16 +264,18 @@ export function createSignedLinkCheckout(options: SignedCheckoutOptions) {
     const issue = cardChargeIssue(invoice.amountCents, invoice.currency);
     if (issue) throw new AppError('conflict', 'Contact the gym to arrange a manual payment; this invoice cannot be paid by card', { reason: [issue] });
   }
-  /** Whether `otherId` is a link the same login minted after `link` for the same household, purpose and invoice (newest
-   * first, as `unusedBy` orders them). A link's creator and creation time never change, so the read needs no lock. */
+  /** Whether `otherId`, or without one any link still usable, is a link the same login minted after `link` for the same
+   * household, purpose and invoice (newest first, as `unusedBy` orders them). A link's creator and creation time never
+   * change, so the read needs no lock. */
   async function newerOfLogin(tx: Transaction, link: Pick<typeof signedLinks.$inferSelect, 'id' | 'householdId' | 'purpose' | 'invoiceId' | 'createdBy' | 'createdAt'>,
-    otherId: string) {
+    otherId?: string) {
     const createdBy = link.createdBy, invoiceId = link.invoiceId;
     if (!createdBy || !invoiceId) return false;
-    const [other] = await tx.select({ id: signedLinks.id, createdAt: signedLinks.createdAt }).from(signedLinks)
-      .where(and(eq(signedLinks.id, otherId), eq(signedLinks.householdId, link.householdId), eq(signedLinks.purpose, link.purpose),
-        eq(signedLinks.invoiceId, invoiceId), eq(signedLinks.createdBy, createdBy)));
-    return !!other && (other.createdAt.getTime() > link.createdAt.getTime()
+    const others = await tx.select({ id: signedLinks.id, createdAt: signedLinks.createdAt }).from(signedLinks)
+      .where(and(eq(signedLinks.householdId, link.householdId), eq(signedLinks.purpose, link.purpose),
+        eq(signedLinks.invoiceId, invoiceId), eq(signedLinks.createdBy, createdBy), otherId ? eq(signedLinks.id, otherId)
+          : and(isNull(signedLinks.usedAt), isNull(signedLinks.revokedAt), gt(signedLinks.expiresAt, clock.now()))));
+    return others.some(other => other.createdAt.getTime() > link.createdAt.getTime()
       || (other.createdAt.getTime() === link.createdAt.getTime() && other.id > link.id));
   }
   /** The link whose start made the invoice's reservation, found by its exact expiry. */
@@ -289,15 +291,19 @@ export function createSignedLinkCheckout(options: SignedCheckoutOptions) {
     return reservation?.linkId;
   }
   /**
-   * Whether a start may be showing this session: the invoice stores it and can still be paid, by the household's current
-   * customer. The invoice lock waits for a start that is storing it. Also true when the database can't say: a session no
-   * start stored was never handed out, so leaving it open lets nobody pay twice, while expiring it could close a payer's page.
+   * Whether a start may be showing this session or still come to store it: the invoice stores it, or stores none and keeps
+   * the reservation it was made for, and can still be paid, by the household's current customer. The invoice lock waits for
+   * a start that is storing it. Also true when the database can't say: a session no start stored was never handed out, so
+   * leaving it open lets nobody pay twice, while expiring it could close a payer's page.
    */
-  async function maybeShown(gymId: string, invoiceId: string, sessionId: string, customerId: string) {
+  async function maybeShown(gymId: string, reserved: Pick<typeof invoices.$inferSelect, 'id' | 'checkoutExpiresAt'>, sessionId: string, customerId: string) {
     try {
       return await scope(gymId, async tx => {
-        const [invoice] = await tx.select().from(invoices).where(eq(invoices.id, invoiceId)).for('update');
-        if (invoice?.checkoutSessionId !== sessionId || !(await readGymSettings(tx, gymId)).billingEnabled) return false;
+        const [invoice] = await tx.select().from(invoices).where(eq(invoices.id, reserved.id)).for('update');
+        if (!invoice || !(await readGymSettings(tx, gymId)).billingEnabled) return false;
+        const unstored = invoice.checkoutSessionId === null && invoice.checkoutExpiresAt !== null
+          && invoice.checkoutExpiresAt.getTime() === reserved.checkoutExpiresAt?.getTime();
+        if (invoice.checkoutSessionId !== sessionId && !unstored) return false;
         const [household] = await tx.select({ customerId: households.stripeCustomerId }).from(households).where(eq(households.id, invoice.householdId));
         if (household?.customerId !== customerId) return false;
         await payable(tx, invoice);
@@ -330,8 +336,8 @@ export function createSignedLinkCheckout(options: SignedCheckoutOptions) {
       const renewBy = clock.now().getTime() + (flow ? 31 * 60 * 1000 : 0);
       if (!invoice.checkoutSessionId && (!invoice.checkoutExpiresAt || invoice.checkoutExpiresAt.getTime() <= renewBy)) {
         // With no stored ID, no URL was exposed: a session is persisted before its URL is returned. One whose
-        // adoption failed is expired, or left open at the provider when the database couldn't say whether it was
-        // stored. Renew under the invoice lock with a new key; never reuse the old key outside its retention window.
+        // adoption failed is expired, or left open at the provider while its reservation is current or when the
+        // database couldn't say. Renew under the invoice lock with a new key; never reuse the old key outside its retention window.
         const replacing = !!invoice.checkoutExpiresAt;
         invoice.checkoutExpiresAt = new Date(clock.now().getTime() + windowMs);
         await tx.update(invoices).set({ checkoutExpiresAt: invoice.checkoutExpiresAt }).where(eq(invoices.id, invoice.id));
@@ -432,6 +438,7 @@ export function createSignedLinkCheckout(options: SignedCheckoutOptions) {
     }
     if (session.metadata.gymId !== gymId || (session.metadata.linkId && session.metadata.linkId !== sessionLinkId) || session.customerId !== customerId
       || session.mode !== 'payment' || session.savesCard !== prepared.savesCard || session.metadata.invoiceId !== prepared.invoice.id) unavailable();
+    let storedByOther = false;
     try {
       await checkBilling(gymId, !!prepared.invoice);
       await scope(gymId, async tx => {
@@ -442,12 +449,14 @@ export function createSignedLinkCheckout(options: SignedCheckoutOptions) {
           if (!invoice || !['open', 'past_due'].includes(invoice.status)) throw new AppError('conflict', 'Invoice changed');
           if (invoice.checkoutExpiresAt?.getTime() !== prepared.invoice.checkoutExpiresAt?.getTime()
             || (invoice.checkoutSessionId && invoice.checkoutSessionId !== session.id)) {
-            // A newer start of the same login took this one's session over, so the payer's other tab is the one to use.
+            // A newer start of the same login took this one's session over, so the payer's other tab is the one to use. It may
+            // not have made its own reservation yet: then its link is still usable.
             const holder = portal ? await reservationLink(tx, invoice) : undefined;
-            throw new AppError('conflict', 'Invoice changed',
-              holder && await newerOfLogin(tx, link, holder) ? { reason: ['checkout_in_progress'] } : undefined);
+            const overtaken = portal && ((!!holder && await newerOfLogin(tx, link, holder)) || await newerOfLogin(tx, link));
+            throw new AppError('conflict', 'Invoice changed', overtaken ? { reason: ['checkout_in_progress'] } : undefined);
           }
           await payable(tx, invoice);
+          storedByOther = !prepared.invoice.checkoutSessionId && !!invoice.checkoutSessionId;
           if (!invoice.checkoutSessionId) {
             await tx.update(invoices).set({ checkoutSessionId: session.id }).where(eq(invoices.id, invoice.id));
             await audit(tx, gymId, 'billing.checkout.started', sessionLinkId, { sessionId: session.id });
@@ -456,17 +465,28 @@ export function createSignedLinkCheckout(options: SignedCheckoutOptions) {
         }
       });
     } catch (error) {
-      // A simultaneous start that read the same reservation may have got this session from the provider and stored it: then
-      // it is that start's payment page. A refusal of the invoice itself (`conflict`) or of billing (`unavailable`) already
-      // says nobody may pay with it. Anything else (this link was revoked, or the database failed) says nothing about it.
+      // A simultaneous start that read the same reservation may have got this session from the provider, and stored it or be
+      // about to: then it is that start's payment page. A refusal of the invoice itself (`conflict`) or of billing (`unavailable`)
+      // already says nobody may pay with it. Anything else (this link was revoked, or the database failed) says nothing about it.
       const refused = error instanceof AppError && error.code !== 'not_found';
-      if (refused || !await maybeShown(gymId, prepared.invoice.id, session.id, customerId))
+      if (refused || !await maybeShown(gymId, prepared.invoice, session.id, customerId))
         await provider.expireCheckout(session.id).catch(() => undefined);
       throw error;
     }
     // Persist the replayed session before handing it over. The existing path confirms
     // expiry before renewing the invoice-wide key, and retains completed sessions.
     if (sessionLinkId !== linkId || session.status === 'expired' || prepared.replaying) return start(gymId, linkId, renewed, flow, portal);
+    // Another start got this session too and stored it first. It may have expired it since, to replace it with its own, and
+    // not have renewed the reservation yet: the provider says whether the page still works. If that read fails, this start keeps
+    // the session it got: it is already stored, and a private lesson's caller answers a failed start by closing the payer's page.
+    const found = storedByOther ? await provider.readPaymentObject({ kind: 'checkout', id: session.id }).catch(() => null) : null;
+    if (found) {
+      if (found.status !== 'found' || found.value.kind !== 'checkout') unavailable();
+      session = found.value.object;
+      if (session.status === 'expired') {
+        throw new AppError('conflict', 'Another Checkout was started at the same time', { reason: ['checkout_in_progress'] });
+      }
+    }
     if (session.status !== 'open') throw new AppError('conflict', 'Checkout is no longer open');
     return { session, expiresAt: new Date(Math.min(prepared.link.expiresAt.getTime(),
       prepared.invoice?.checkoutExpiresAt?.getTime() ?? clock.now().getTime() + 23 * 60 * 60 * 1000)).toISOString() };

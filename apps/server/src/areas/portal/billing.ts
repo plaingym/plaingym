@@ -31,7 +31,7 @@ export interface PortalCheckout {
 }
 export interface PortalBillingOptions {
   households?: MemberHouseholdContext; householdScope?: typeof forHousehold; clock?: Clock;
-  links?: Pick<ReturnType<typeof createSignedLinksService>, 'create' | 'revoke' | 'get' | 'unusedBy'>;
+  links?: Pick<ReturnType<typeof createSignedLinksService>, 'create' | 'createCardLink' | 'revoke' | 'get' | 'unusedBy'>;
   checkout: () => PortalCheckout;
   uploadsFor: () => (gymId: string) => Promise<Uploads>;
   render?: typeof renderPdf;
@@ -76,8 +76,11 @@ export function createPortalBillingService(options: PortalBillingOptions) {
    */
   async function checkout(identity: PortalIdentity, request: { purpose: 'pay_invoice'; invoiceId: string } | { purpose: 'update_card' },
     flow?: CheckoutReturn): Promise<PortalCheckoutStart> {
-    const created = await links.create({ gymId: identity.gymId, actor: { kind: 'user', userId: identity.userId } },
-      { householdId: identity.householdId, expiresAt: new Date(clock.now().getTime() + checkoutLinkLifetimeMs).toISOString(), ...request });
+    const input = { householdId: identity.householdId, expiresAt: new Date(clock.now().getTime() + checkoutLinkLifetimeMs).toISOString() };
+    // The cleanup below finds every older link only if older links commit first, so a login's card links are created one at a
+    // time. An invoice needs no such order: an older start that comes late finds the newer one's Checkout and is refused.
+    const created = request.purpose === 'update_card' ? await links.createCardLink(identity.gymId, identity.userId, { ...input, ...request })
+      : await links.create({ gymId: identity.gymId, actor: { kind: 'user', userId: identity.userId } }, { ...input, ...request });
     const system = { gymId: identity.gymId, actor: { kind: 'system' as const } };
     const mine = () => links.unusedBy(identity.gymId, { householdId: identity.householdId, purpose: request.purpose, createdBy: identity.userId,
       ...(request.purpose === 'pay_invoice' ? { invoiceId: request.invoiceId } : {}) });
