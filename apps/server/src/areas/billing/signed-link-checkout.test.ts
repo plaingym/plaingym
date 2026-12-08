@@ -3,11 +3,12 @@ import { createHmac } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { describe, expect, it, vi } from 'vitest';
 import { and, eq } from 'drizzle-orm';
-import { auditEvents, households, invoices, paymentMethods, signedLinks, uuidv7, writeAudit } from '@plaingym/db';
+import { auditEvents, households, invoices, members, paymentMethods, signedLinks, uuidv7, writeAudit } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { AppError, createTranslator } from '@plaingym/shared';
 import { TestClock } from '../../core/clock.js';
+import { personLocale, withLocale } from '../../core/language.js';
 import { createApp } from '../../app.js';
 import { FakeJobs } from '../../infra/jobs/index.js';
 import { FakeEmail } from '../../infra/email/index.js';
@@ -89,9 +90,9 @@ it('replays short card setup with a persisted expiry after a lost response, and 
 });
 const origin = 'https://gym.example.test', secret = 'synthetic-signing-secret';
 async function fixture(purpose: 'pay_invoice' | 'update_card' | 'onboarding' = 'update_card', stripe = false, currency = 'USD', bankDebitsEnabled = false,
-  timezone = 'UTC') {
+  timezone = 'UTC', language = 'en') {
   const gymId = uuidv7(), clock = new TestClock('2026-10-27T12:00:00Z');
-  await factory('gyms', gymId, { currency, billingEnabled: true, memberEmailsEnabled: true, bankDebitsEnabled, timezone });
+  await factory('gyms', gymId, { currency, billingEnabled: true, memberEmailsEnabled: true, bankDebitsEnabled, timezone, language });
   const household = await factory('households', gymId, { stripeCustomerId: 'cus_fixture', email: 'payer@example.test' });
   const member = await factory('members', gymId, { householdId: household.id });
   const invoice = await factory('invoices', gymId, { householdId: household.id, number: 1, status: 'open', amountCents: 100, kind: 'one_off' });
@@ -192,6 +193,40 @@ describe('bank-enabled signed Checkout', () => {
       expect(await f.links.resolve(f.gymId, f.created.token)).toEqual({ status: 'used' });
       expect(await f.links.resolve(f.gymId, f.created.token, { linkId: f.linkId, sessionId: 'wrong' })).toEqual({ status: 'used' });
     }
+  });
+  const padText = { en: 'Membership dues on each billing date, and other charges you approve',
+    'pt-BR': 'Mensalidades em cada data de cobrança e outras cobranças que você autorizar' };
+  /** A CAD gym with bank debits in `language`, and its payer's own language (null: none saved). */
+  async function padFixture(purpose: 'pay_invoice' | 'update_card', language: string, own: string | null) {
+    const f = await fixture(purpose, false, 'CAD', true, 'UTC', language);
+    const speak = (to: string | null) => db.forGym(f.gymId, tx => tx.update(members)
+      .set({ email: f.household.email, language: to }).where(eq(members.id, f.member.id)));
+    await speak(own);
+    return { f, speak, create: vi.spyOn(f.fake, 'createCheckout') };
+  }
+  for (const purpose of ['pay_invoice', 'update_card'] as const) it.each([
+    ['pt-BR', null, 'pt-BR'], ['pt-BR', 'en', 'en'], ['en', 'pt-BR', 'pt-BR'],
+  ] as const)('writes the debit mandate’s schedule for ' + purpose + ' at a %s gym with a payer who saved %s in %s, whatever the request’s language', async (language, own, expected) => {
+    const { f, create } = await padFixture(purpose, language, own);
+    const request = personLocale(expected === 'en' ? 'pt-BR' : 'en', { language: 'en', region: null });
+    await withLocale(request, () => f.checkout.start(f.gymId, f.linkId));
+    expect(create.mock.calls.map(([sent]) => sent.bankDebit)).toEqual([{ type: 'acss_debit', intervalDescription: padText[expected] }]);
+  });
+  it.each(['pay_invoice', 'update_card'] as const)('repeats the same %s request after a lost reply once the payer’s language changed', async purpose => {
+    const { f, speak, create } = await padFixture(purpose, 'pt-BR', null);
+    create.mockRejectedValueOnce(new Error('Reply lost'));
+    await expect(f.checkout.start(f.gymId, f.linkId)).rejects.toThrow('Reply lost');
+    await speak('en');
+    expect((await f.checkout.start(f.gymId, f.linkId)).session.status).toBe('open');
+    expect(create.mock.calls[0]![0].bankDebit).toEqual({ type: 'acss_debit', intervalDescription: padText['pt-BR'] });
+    expect(create.mock.calls[1]).toEqual(create.mock.calls[0]);
+  });
+  it('repeats the English text an earlier release reserved', async () => {
+    const { f, create } = await padFixture('update_card', 'pt-BR', null), bankDebit = { type: 'acss_debit', intervalDescription: padText.en };
+    await db.forGym(f.gymId, tx => writeAudit(tx, { gymId: f.gymId, actorKind: 'system', action: 'billing.checkout.methods_reserved',
+      targetType: 'signed_link', targetId: f.linkId, before: { attemptKey: `signed-link:${f.linkId}:setup` }, after: { bankDebit }, occurredAt: f.clock.now() }));
+    await f.checkout.start(f.gymId, f.linkId);
+    expect(create.mock.calls.map(([sent]) => sent.bankDebit)).toEqual([bankDebit]);
   });
   it('reuses a card fallback after the provider creates it but its reply is lost', async () => {
     const f = await fixture('pay_invoice', false, 'USD', true);
@@ -1174,7 +1209,7 @@ describe('a start whose link a simultaneous start revoked', () => {
    * Link B's start reserves and calls the provider; link A's start reads B's reservation and gets the same session. B's
    * start stores it and returns; A's start waits before its last transaction until `release()`.
    */
-  async function interleaved() {
+  async function interleaved(losing?: (f: Awaited<ReturnType<typeof fixture>>) => Pick<Awaited<ReturnType<typeof fixture>>['checkout'], 'start'>) {
     const f = await fixture('pay_invoice');
     const b = await f.links.create(f.context, { purpose: 'pay_invoice', householdId: f.household.id,
       invoiceId: f.invoice.id, expiresAt: f.created.link.expiresAt });
@@ -1190,7 +1225,7 @@ describe('a start whose link a simultaneous start revoked', () => {
     });
     const winner = f.checkout.start(f.gymId, b.link.id);
     await firstIn.promise;
-    const loser = f.checkout.start(f.gymId, f.linkId);
+    const loser = (losing?.(f) ?? f.checkout).start(f.gymId, f.linkId);
     // The assertions below attach their own handlers; this one only keeps an early rejection from going unhandled.
     loser.catch(() => undefined);
     await secondIn.promise;
@@ -1249,6 +1284,82 @@ describe('a start whose link a simultaneous start revoked', () => {
     run.release();
     await expect(run.loser).rejects.toMatchObject({ code: 'not_found' });
     expect((await run.created.mock.results[1]!.value as CheckoutSession).id).toBe(won.session.id);
+    expect(await status(f, won.session.id)).toBe('expired');
+  });
+  /**
+   * A Checkout service over the fixture whose transactions fail, once `armed`, by their number from then on: the billing
+   * check is 1, the last write 2 and the read after its failure 3. Each failure is PostgreSQL refusing a statement at the
+   * end of the transaction, which rolls it back.
+   */
+  function failing(transactions: readonly number[]) {
+    const state = { armed: false, count: 0 };
+    const scope: typeof db.forGym = (gymId, fn) => db.forGym(gymId, async tx => {
+      const fails = state.armed && transactions.includes(++state.count);
+      const result = await fn(tx);
+      if (fails) await tx.update(households).set({ gymId: uuidv7() });
+      return result;
+    });
+    return { state, over: (f: Awaited<ReturnType<typeof fixture>>) => createSignedLinkCheckout({ scope, clock: f.clock,
+      paymentsFor: async () => f.provider, originFor: async () => origin }) };
+  }
+  /** Both starts have the session and the other one stored it; `change` comes before this start's last write fails. */
+  async function failed(transactions: readonly number[], change?: (f: Awaited<ReturnType<typeof fixture>>) => Promise<unknown>) {
+    const service = failing(transactions), run = await interleaved(service.over);
+    await change?.(run.f);
+    expect((await stored(run.f)).checkoutSessionId).toBe(run.won.session.id);
+    service.state.armed = true;
+    run.release();
+    const error = await run.loser.then(() => null, (reason: unknown) => reason);
+    expect((await run.created.mock.results[1]!.value as CheckoutSession).id).toBe(run.won.session.id);
+    return { ...run, error };
+  }
+  it.each([['billing check', 1], ['last write', 2]] as const)('leaves open the session the other start stored when the database fails the %s', async (_name, transaction) => {
+    const { f, won, expire, error } = await failed([transaction]);
+    expect(error).toBeInstanceOf(Error);
+    expect(error).not.toBeInstanceOf(AppError);
+    expect(expire).not.toHaveBeenCalled();
+    expect(await status(f, won.session.id)).toBe('open');
+    expect((await stored(f)).checkoutSessionId).toBe(won.session.id);
+  });
+  it('expires a session no start stored when the database fails the last write, and the next start opens a new one', async () => {
+    const f = await fixture('pay_invoice'), service = failing([2]), create = f.fake.createCheckout.bind(f.fake);
+    const created = vi.spyOn(f.fake, 'createCheckout').mockImplementationOnce(async request => {
+      const session = await create(request);
+      service.state.armed = true;
+      return session;
+    });
+    const error = await service.over(f).start(f.gymId, f.linkId).then(() => null, (reason: unknown) => reason);
+    expect(error).toBeInstanceOf(Error);
+    expect(error).not.toBeInstanceOf(AppError);
+    const lost = await created.mock.results[0]!.value as CheckoutSession;
+    expect(await status(f, lost.id)).toBe('expired');
+    expect((await stored(f)).checkoutSessionId).toBeNull();
+    const next = await f.checkout.start(f.gymId, f.linkId);
+    expect(next.session.id).not.toBe(lost.id);
+    expect(await status(f, next.session.id)).toBe('open');
+    expect((await stored(f)).checkoutSessionId).toBe(next.session.id);
+  });
+  it.each([
+    ['the invoice was voided', f => db.forGym(f.gymId, tx => tx.update(invoices).set({ status: 'void' }).where(eq(invoices.id, f.invoice.id)))],
+    ['a charge of the invoice is pending', f => factory('paymentAttempts', f.gymId, { invoiceId: f.invoice.id, amountCents: 100, currency: 'USD', status: 'pending' })],
+    ['the household’s customer changed', f => db.forGym(f.gymId, tx => tx.update(households).set({ stripeCustomerId: 'cus_other' }).where(eq(households.id, f.household.id)))],
+  ] as [string, (f: Awaited<ReturnType<typeof fixture>>) => Promise<unknown>][])(
+    'expires the stored session when the database fails the last write and %s', async (_name, change) => {
+      const { f, won } = await failed([1], change);
+      expect(await status(f, won.session.id)).toBe('expired');
+    });
+  it.each([['the last write', [2, 3], undefined], ['only the read, after the link was revoked', [3], 'revoked']] as const)(
+    'leaves the session open when the read after the failure fails too: %s', async (_name, transactions, revoked) => {
+      const { f, won, expire, error } = await failed(transactions, revoked && (f => f.links.revoke(f.context, f.linkId)));
+      if (revoked) expect(error).toMatchObject({ code: 'not_found' });
+      else expect(error).not.toBeInstanceOf(AppError);
+      expect(expire).not.toHaveBeenCalled();
+      expect(await status(f, won.session.id)).toBe('open');
+    });
+  it('expires the stored session when the last write finds a pending charge, also while the database fails what follows', async () => {
+    const { f, won, error } = await failed([3],
+      f => factory('paymentAttempts', f.gymId, { invoiceId: f.invoice.id, amountCents: 100, currency: 'USD', status: 'pending' }));
+    expect(error).toMatchObject({ code: 'conflict', message: 'Invoice cannot be paid' });
     expect(await status(f, won.session.id)).toBe('expired');
   });
 });
@@ -1405,6 +1516,49 @@ describe('portal starts of one login for one invoice', () => {
     expect(await status(won.session.id)).toBe('open');
     expect((await stored()).checkoutSessionId).toBe(won.session.id);
   });
+  /**
+   * The older link `a` reserves and gets its session, and waits before it stores it until `release()`. `newer` replays that
+   * reservation, stores and expires the session, and renews the reservation: up to its own session, or until that is stored.
+   */
+  async function overtakenWhileStoring(newer: 'reserved' | 'stored', login: 'same' | 'other' = 'same', portal = true) {
+    const all = await logins(), { f, a, b, mint, other } = all;
+    const link = login === 'same' ? b : await mint(other.id);
+    const start = (linkId: string) => f.checkout.start(f.gymId, linkId, false, undefined, portal);
+    const create = f.fake.createCheckout.bind(f.fake);
+    const held = { first: Promise.withResolvers<void>(), third: Promise.withResolvers<void>() };
+    const reached = { first: Promise.withResolvers<void>(), third: Promise.withResolvers<void>() };
+    let calls = 0;
+    vi.spyOn(f.fake, 'createCheckout').mockImplementation(async request => {
+      const call = ++calls, session = await create(request);
+      if (call === 1) { reached.first.resolve(); await held.first.promise; }
+      else if (call === 3) { reached.third.resolve(); await held.third.promise; }
+      return session;
+    });
+    const older = start(a.link.id);
+    // The assertions attach their own handlers; these only keep an early rejection from going unhandled.
+    older.catch(() => undefined);
+    await reached.first.promise;
+    const winner = start(link.link.id);
+    winner.catch(() => undefined);
+    await Promise.race([reached.third.promise, winner]);
+    if (newer === 'stored') { held.third.resolve(); await winner; }
+    held.first.resolve();
+    const refused = await older.then(() => null, (error: unknown) => error);
+    held.third.resolve();
+    const won = await winner;
+    expect(won.session.metadata.linkId).toBe(link.link.id);
+    expect(await all.status(won.session.id)).toBe('open');
+    expect((await all.stored()).checkoutSessionId).toBe(won.session.id);
+    expect(refused).toMatchObject({ code: 'conflict', message: 'Invoice changed' });
+    return refused as AppError;
+  }
+  it.each(['reserved', 'stored'] as const)('answers checkout_in_progress to an older link’s start that comes to store its session once the newer one has %s its own', async newer => {
+    expect(await overtakenWhileStoring(newer)).toMatchObject(inProgress);
+  });
+  it.each([['another login’s link', 'other', true], ['a start that isn’t a portal start', 'same', false]] as const)(
+    'gives no such reason when the reservation went to %s', async (_name, login, portal) => {
+      expect((await overtakenWhileStoring('stored', login, portal)).details?.reason ?? []).not.toContain('checkout_in_progress');
+    });
   it('lets a newer link’s start take over an older link’s open Checkout', async () => {
     const { a, b, portal, status, stored } = await logins();
     const first = await portal(a.link.id), second = await portal(b.link.id);

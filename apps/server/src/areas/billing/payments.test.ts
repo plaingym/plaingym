@@ -41,9 +41,9 @@ import { refundSending, refundSendLeaseMs, refundSent, refundSettleSkewMs } from
 import { readEffectWork } from './transitions/effects.test-helper.js';
 
 const db = useTestDatabase(), factory = createFactories(db), stripeAudit = stripeAuditFactory(db.forGym), origin = 'https://gym.example.test';
-async function fixture(currency: 'USD' | 'CAD' | 'GBP' | 'EUR' = 'USD') {
+async function fixture(currency: 'USD' | 'CAD' | 'GBP' | 'EUR' = 'USD', language = 'en') {
   const gymId = uuidv7(), clock = new TestClock('2026-10-25T12:00:00Z');
-  await factory('gyms', gymId, { currency, billingEnabled: true, memberEmailsEnabled: true });
+  await factory('gyms', gymId, { currency, billingEnabled: true, memberEmailsEnabled: true, language });
   const user = await factory('authUser', gymId), home = await factory('households', gymId, { stripeCustomerId: 'cus_fixture', email: 'payer@example.invalid' });
   const card = await factory('paymentMethods', gymId, { householdId: home.id, processorId: 'pm_4242', isDefault: true });
   const provider = new FakePayments(gymId, clock); provider.seedCustomer({ id: 'cus_fixture', email: 'payer@example.invalid' });
@@ -145,6 +145,17 @@ describe('staff import of externally attached cards', () => {
     expect(await f.service.charge(f.context, f.invoice.id)).toMatchObject({ status: 'processing' });
     expect(createCharge).toHaveBeenCalledWith(expect.objectContaining({ paymentMethodId: 'pm_matching_bank',
       ...(mandateId ? { mandateId } : {}) }));
+  });
+  it.each([
+    ['pt-BR', null, '1 cartão e 1 conta bancária'], ['pt-BR', 'en', '1 card and 1 bank account'], ['en', 'pt-BR', '1 cartão e 1 conta bancária'],
+  ] as const)('writes the summary at a %s gym for a staff member who saved %s: %s', async (language, own, summary) => {
+    const f = await fixture('USD', language); await empty(f);
+    await factory('staffProfiles', f.gymId, { userId: f.user.id, language: own });
+    attached(f, 'pm_imported_card');
+    f.provider.recordPaymentMethod({ id: 'pm_bank', customerId: 'cus_fixture', type: 'us_bank_account', bankName: 'Test bank', last4: '1234' });
+    await f.service.importCustomerCards(f.context, f.home.id);
+    await f.jobs.runNext();
+    expect(await actions(f, 'billing.card.import_finished')).toMatchObject([{ after: { outcome: 'finished', summary } }]);
   });
   it('counts a CAD account without a reusable mandate as skipped and charges the imported card', async () => {
     const f = await fixture('CAD'); await empty(f);

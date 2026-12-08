@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { z } from 'zod';
-import { forGym, paymentMethods, uuidv7, type Transaction } from '@plaingym/db';
-import { createTranslator, type Clock } from '@plaingym/shared';
+import { auditEvents, forGym, paymentMethods, uuidv7, type Transaction } from '@plaingym/db';
+import type { Clock } from '@plaingym/shared';
 import { idSchema } from '@plaingym/shared/contracts';
-import { locales } from '@plaingym/shared/locales';
+import { createContextTranslator, withLocale } from '../../core/language.js';
 import type { JobRegistration } from '../../core/registry.js';
+import { readStaffLocale } from '../../core/tenancy-locale.js';
 import { withJobTransaction, type Jobs } from '../../infra/jobs/index.js';
 import { CardCursorRefused, CardImportRefused, type CustomerCardPage, type PaymentMethod, type PaymentMethodType, type Payments } from '../../infra/payments/index.js';
 import { holdGymSettings, readGymSettings } from '../settings/settings.js';
@@ -17,7 +18,7 @@ import { promoteDefaultCard } from './payments.mutations.js';
 export const customerCardImportJob = 'billing.payments.import_customer_cards';
 export const customerCardChunkSize = 100;
 export const customerCardRestartLimit = 3;
-const t = createTranslator(locales.en ?? {});
+const t = createContextTranslator();
 const cursorSchema = z.string().regex(/^[A-Za-z0-9_]+$/);
 /** Marks a payload whose `switched` is the write guard's snapshot (`stripeSwitchSnapshot`); see `configurationCurrent`. */
 export const cardImportSnapshotVersion = 2;
@@ -42,6 +43,14 @@ async function configurationCurrent(tx: Transaction, gymId: string, payload: z.i
   if (payload.switchedVersion === cardImportSnapshotVersion) return stripeWriteCurrent(tx, gymId, payload.switched);
   await holdGymSettings(tx, gymId);
   return await latestTestSwitchId(tx, gymId) === payload.switched;
+}
+
+/** The language the stored summary is written in: that of the staff member who requested the import, else the gym's. */
+async function requesterLocale(tx: Transaction, gymId: string, householdId: string, requestId: string) {
+  const [request] = await tx.select({ userId: auditEvents.actorUserId }).from(auditEvents).where(and(
+    eq(auditEvents.targetType, 'household'), eq(auditEvents.targetId, householdId),
+    eq(auditEvents.action, 'billing.card.import_requested'), eq(auditEvents.after, { requestId }))).limit(1);
+  return readStaffLocale(tx, gymId, request?.userId ?? null);
 }
 
 export interface CustomerCardImportOptions {
@@ -222,15 +231,17 @@ export function createCustomerCardImportJobs(options: CustomerCardImportOptions)
       }
       if (!page.nextCursor && !skippedPage.nextCursor) {
         await promoteDefaultCard(tx, actor, options.clock, household.id, context.timezone, payload.requestId);
-        const imported = importedBankAccounts || skippedBankAccounts
-          ? t('billing/customer-card-import:summary', {
+        const summary = () => {
+          const imported = t('billing/customer-card-import:summary', {
             cards: t('billing/customer-card-import:card', { count: importedCards }),
             bankAccounts: t('billing/customer-card-import:bankAccount', { count: importedBankAccounts }),
-          }) : undefined;
-        const bankSummary = imported === undefined ? {} : { importedCards, importedBankAccounts, skippedBankAccounts,
+          });
+          return skippedMandatePermissions
+            ? t('billing/customer-card-import:summaryWithMandateReadSkips', { imported, count: skippedMandatePermissions }) : imported;
+        };
+        const bankSummary = !importedBankAccounts && !skippedBankAccounts ? {} : { importedCards, importedBankAccounts, skippedBankAccounts,
           ...(skippedMandatePermissions ? { skippedMandatePermissions } : {}),
-          summary: skippedMandatePermissions
-            ? t('billing/customer-card-import:summaryWithMandateReadSkips', { imported, count: skippedMandatePermissions }) : imported };
+          summary: withLocale(await requesterLocale(tx, gymId, household.id, payload.requestId), summary) };
         await catalogAudit(tx, actor, options.clock, 'billing.card.import_finished', 'household', household.id, undefined,
           { requestId: payload.requestId, outcome: 'finished', ...(filledCards ? { filledCards } : {}), skippedCards,
             restarts: payload.restarts, ...bankSummary });

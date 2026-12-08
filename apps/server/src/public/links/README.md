@@ -200,7 +200,11 @@ Concurrent calls share one session. An unknown/lost creation response may be
 retried with identical parameters for 23 hours, within provider idempotency
 retention. After that, an invoice with no stored session ID receives an audited
 new reservation and key under its lock. The previous URL was never disclosed:
-responses are saved before returning or expired on failed adoption. Late responses
+responses are saved before returning or expired on failed adoption. A start whose
+last write fails because its link stopped working or the database failed reads the
+invoice again first, and leaves the session open when the invoice stores it and can
+still be paid by the household's current customer (another start may be showing
+it), or when that read fails too. Late responses
 cannot overwrite a newer reservation. The old key is never reused. A stored
 session is replaced only after the provider confirms it expired. When another
 pay link opens an invoice's open, link-tagged session, the service expires it,
@@ -212,7 +216,8 @@ one that finds the other's new session stored answers 409 with reason
 session both got from the provider, under the link that reserved it, without the
 two deadlocking. A member portal start never takes over the open session of a
 link the same login minted later for that invoice: it answers the same 409 and
-leaves that session open. Untagged sessions remain shared. Network or revocation
+leaves that session open. It also answers that 409 when it comes to store its
+session and such a link has renewed the reservation. Untagged sessions remain shared. Network or revocation
 errors never authorize a wider resource.
 
 Starting Checkout does not use the link. The browser receives an authenticated,

@@ -36,8 +36,9 @@ Checkout and then finds that another tab's start stored its own also answers
 words a `checkout_in_progress` answer as a card update, not a payment. A start
 never takes over the open Checkout of a newer start of the same login for that
 invoice: it answers 409 `checkout_in_progress` and leaves that Checkout open,
-while a newer start still takes over an older one's. Credit reads require no
-additional runtime wiring and offer no purchase or adjustment action.
+while a newer start still takes over an older one's. An older start that comes to
+store its Checkout once a newer one has renewed the invoice's reservation gets the
+same answer. Credit reads require no additional runtime wiring and offer no purchase or adjustment action.
 
 Refund totals use the household invoice grant and sum only successful refunds
 across that invoice's payments. Other invoices and households cannot contribute.

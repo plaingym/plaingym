@@ -396,8 +396,11 @@ own key, and a dispute or refund-owed alert one message per language among its r
 (`staffLanguagesIn`), the gym's language keeping the alert's plain key. Dates and amounts use the reader's language
 with the gym's country; the amount stays in the invoice's currency. This covers receipts, failed-payment and
 authentication notices, card-expiry emails and texts, and price-change notices. API messages follow the request's
-language. Text written into stored records (invoice line descriptions, audit summaries) and the pre-authorized debit
-description sent to Stripe stay English. The messages are in `locales/<language>/billing/`.
+language. The invoice lines the app writes itself are stored in the gym's language. The payment schedule on a
+pre-authorized debit mandate, sent to Stripe Checkout, follows the household's billing-email language as above, never the
+request's; it is kept with the Checkout's reservation, so a retry sends the same text after a language change. A card
+import's stored summary is in the language of the staff member who requested it, else the gym's. The messages are in
+`locales/<language>/billing/`.
 
 ## Composition
 

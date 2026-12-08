@@ -2,11 +2,11 @@
 import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
 import { auditEvents, forGym, households, invoices, members, paymentAttempts, paymentMethods, signedLinks, signedLinkSessions, uuidv7, writeAudit } from '@plaingym/db';
 import type { Transaction } from '@plaingym/db';
-import { AppError, createTranslator, type Clock } from '@plaingym/shared';
+import { AppError, type Clock } from '@plaingym/shared';
 import { cardChargeIssue } from '@plaingym/shared/money';
 import { BankDebitUnavailable, type Payments, type CheckoutSession, type CheckoutRequest } from '../../infra/payments/index.js';
-import { locales } from '@plaingym/shared/locales';
 import { clock as defaultClock } from '../../core/clock.js';
+import { createContextTranslator, withLocale } from '../../core/language.js';
 import { logError } from '../../core/log.js';
 import { signedLinkWaiversComplete } from '../waivers/waivers.js';
 import { createCustomersService, customerUnlinkedAction, CustomerUnavailable } from './customers.js';
@@ -15,13 +15,20 @@ import { readGymSettings } from '../settings/settings.js';
 import { createCardHandlers } from './webhooks/handlers/methods.js';
 import { completeCampaignIn } from '../links/campaigns.model.js';
 import { defaultRefusal } from './payments.mutations.js';
+import { householdLocaleIn } from './recipient-locale.js';
 import { localDate } from '@plaingym/shared/time';
 
-const t = createTranslator(locales.en ?? {});
-function bankDebitFor(gym: { bankDebitsEnabled: boolean; currency: string }): CheckoutRequest['bankDebit'] {
-  if (gym.bankDebitsEnabled && gym.currency === 'USD') return { type: 'us_bank_account' };
-  if (gym.bankDebitsEnabled && gym.currency === 'CAD') return { type: 'acss_debit', intervalDescription: t('billing/payments:padInterval') };
+const t = createContextTranslator();
+type BankDebitType = NonNullable<CheckoutRequest['bankDebit']>['type'];
+function bankDebitFor(gym: { bankDebitsEnabled: boolean; currency: string }): BankDebitType | undefined {
+  if (gym.bankDebitsEnabled && gym.currency === 'USD') return 'us_bank_account';
+  if (gym.bankDebitsEnabled && gym.currency === 'CAD') return 'acss_debit';
   return undefined;
+}
+/** A Canadian mandate's schedule is written in the payer's saved language, else the gym's, never the request's. */
+async function describedDebit(tx: Transaction, gymId: string, householdId: string, type: BankDebitType | undefined): Promise<CheckoutRequest['bankDebit']> {
+  if (type !== 'acss_debit') return type && { type };
+  return { type, intervalDescription: withLocale(await householdLocaleIn(tx, gymId, householdId), () => t('billing/payments:padInterval')) };
 }
 /**
  * The household's default payment method, share-locked, when it can still be charged: a card not expired in the gym's
@@ -140,18 +147,20 @@ export function createSignedLinkCheckout(options: SignedCheckoutOptions) {
       || setup.customerId !== session.customerId || setup.paymentMethodId !== session.paymentMethodId) unavailable();
     await cards.collect(gymId, provider, session.customerId, session.paymentMethodId, setup.mandateId, setup.id);
   }
-  async function createCheckout(provider: Payments, gymId: string, bankDebit: CheckoutRequest['bankDebit'], request: CheckoutRequest & { linkId: string }) {
-    // A lost response retries the original options, even if the gym toggled bank payments or
-    // enabled the method at Stripe in the meantime. The link lock serializes the choice.
+  async function createCheckout(provider: Payments, gymId: string, debitType: BankDebitType | undefined, request: CheckoutRequest & { linkId: string }) {
+    // A lost response retries the original options, even if the gym toggled bank payments, enabled the
+    // method at Stripe or the payer changed language in the meantime. The link lock serializes the choice.
     const target = { attemptKey: request.idempotencyKey };
     const choice = await scope(gymId, async tx => {
-      await tx.select({ id: signedLinks.id }).from(signedLinks).where(eq(signedLinks.id, request.linkId)).for('update');
+      const [link] = await tx.select({ householdId: signedLinks.householdId }).from(signedLinks).where(eq(signedLinks.id, request.linkId)).for('update');
+      if (!link) missing();
       const [saved] = await tx.select({ action: auditEvents.action, after: auditEvents.after }).from(auditEvents).where(and(
         eq(auditEvents.targetType, 'signed_link'), eq(auditEvents.targetId, request.linkId), eq(auditEvents.before, target),
         inArray(auditEvents.action, ['billing.checkout.methods_reserved', 'billing.bank_debits.unavailable'])))
         .orderBy(desc(auditEvents.occurredAt), desc(auditEvents.id)).limit(1);
       if (saved) return { fallback: saved.action === 'billing.bank_debits.unavailable',
         bank: (saved.after as { bankDebit?: CheckoutRequest['bankDebit'] } | null)?.bankDebit };
+      const bankDebit = await describedDebit(tx, gymId, link.householdId, debitType);
       await writeAudit(tx, { gymId, actorKind: 'system', action: 'billing.checkout.methods_reserved', targetType: 'signed_link',
         targetId: request.linkId, before: target, after: bankDebit ? { bankDebit } : {}, occurredAt: clock.now() });
       return { fallback: false, bank: bankDebit };
@@ -168,7 +177,7 @@ export function createSignedLinkCheckout(options: SignedCheckoutOptions) {
     }
   }
   async function startCard(gymId: string, linkId: string, customerId: string, provider: Payments, successUrl: string, cancelUrl: string,
-    bankDebit: CheckoutRequest['bankDebit'], flow?: CheckoutReturn) {
+    debitType: BankDebitType | undefined, flow?: CheckoutReturn) {
     // The persisted start association also supplies the next attempt's stable key. Concurrent
     // clicks and lost creation responses retry one attempt; terminal sessions advance the key.
     for (let attempt = 0; attempt < 3; attempt++) {
@@ -214,7 +223,7 @@ export function createSignedLinkCheckout(options: SignedCheckoutOptions) {
           occurredAt: clock.now(), after: { attemptKey, expiresAt: expiresAt.toISOString(), customerId } });
         return { id, expiresAt };
       }) : null;
-      const session = await createCheckout(provider, gymId, bankDebit, { mode: 'setup', customerId, linkId, successUrl,
+      const session = await createCheckout(provider, gymId, debitType, { mode: 'setup', customerId, linkId, successUrl,
         cancelUrl, saveForOffSession: true,
         ...(reservation ? { expiresAt: reservation.expiresAt } : {}),
         idempotencyKey: attemptKey + (reservation ? `:reservation:${reservation.id}` : '') });
@@ -244,15 +253,44 @@ export function createSignedLinkCheckout(options: SignedCheckoutOptions) {
   }
   /** Whether `otherId` is a link the same login minted after `link` for the same household, purpose and invoice (newest
    * first, as `unusedBy` orders them). A link's creator and creation time never change, so the read needs no lock. */
-  async function newerOfLogin(gymId: string, link: Pick<typeof signedLinks.$inferSelect, 'id' | 'householdId' | 'purpose' | 'invoiceId' | 'createdBy' | 'createdAt'>,
+  async function newerOfLogin(tx: Transaction, link: Pick<typeof signedLinks.$inferSelect, 'id' | 'householdId' | 'purpose' | 'invoiceId' | 'createdBy' | 'createdAt'>,
     otherId: string) {
     const createdBy = link.createdBy, invoiceId = link.invoiceId;
     if (!createdBy || !invoiceId) return false;
-    const [other] = await scope(gymId, async tx => tx.select({ id: signedLinks.id, createdAt: signedLinks.createdAt }).from(signedLinks)
+    const [other] = await tx.select({ id: signedLinks.id, createdAt: signedLinks.createdAt }).from(signedLinks)
       .where(and(eq(signedLinks.id, otherId), eq(signedLinks.householdId, link.householdId), eq(signedLinks.purpose, link.purpose),
-        eq(signedLinks.invoiceId, invoiceId), eq(signedLinks.createdBy, createdBy))));
+        eq(signedLinks.invoiceId, invoiceId), eq(signedLinks.createdBy, createdBy)));
     return !!other && (other.createdAt.getTime() > link.createdAt.getTime()
       || (other.createdAt.getTime() === link.createdAt.getTime() && other.id > link.id));
+  }
+  /** The link whose start made the invoice's reservation, found by its exact expiry. */
+  async function reservationLink(tx: Transaction, invoice: Pick<typeof invoices.$inferSelect, 'id' | 'householdId' | 'checkoutExpiresAt'>) {
+    if (!invoice.checkoutExpiresAt) return undefined;
+    const [reservation] = await tx.select({ linkId: auditEvents.targetId }).from(auditEvents)
+      .innerJoin(signedLinks, eq(signedLinks.id, auditEvents.targetId)).where(and(
+        eq(auditEvents.targetType, 'signed_link'), eq(signedLinks.invoiceId, invoice.id),
+        eq(signedLinks.householdId, invoice.householdId),
+        eq(auditEvents.after, { expiresAt: invoice.checkoutExpiresAt.toISOString() }),
+        inArray(auditEvents.action, ['billing.checkout.reserved', 'billing.checkout.reservation_renewed'])))
+      .orderBy(desc(auditEvents.occurredAt), desc(auditEvents.id)).limit(1);
+    return reservation?.linkId;
+  }
+  /**
+   * Whether a start may be showing this session: the invoice stores it and can still be paid, by the household's current
+   * customer. The invoice lock waits for a start that is storing it. Also true when the database can't say: a session no
+   * start stored was never handed out, so leaving it open lets nobody pay twice, while expiring it could close a payer's page.
+   */
+  async function maybeShown(gymId: string, invoiceId: string, sessionId: string, customerId: string) {
+    try {
+      return await scope(gymId, async tx => {
+        const [invoice] = await tx.select().from(invoices).where(eq(invoices.id, invoiceId)).for('update');
+        if (invoice?.checkoutSessionId !== sessionId || !(await readGymSettings(tx, gymId)).billingEnabled) return false;
+        const [household] = await tx.select({ customerId: households.stripeCustomerId }).from(households).where(eq(households.id, invoice.householdId));
+        if (household?.customerId !== customerId) return false;
+        await payable(tx, invoice);
+        return true;
+      });
+    } catch (error) { return !(error instanceof AppError); }
   }
   /** `portal`: a portal start, whose login's newest link for the invoice keeps its open Checkout. */
   async function start(gymId: string, linkId: string, renewed = false, flow?: CheckoutReturn, portal = false): Promise<{ session: CheckoutSession; expiresAt: string }> {
@@ -263,7 +301,7 @@ export function createSignedLinkCheckout(options: SignedCheckoutOptions) {
     const returnUrl = new URL('/l/return', origin).href;
     const successUrl = flow ? new URL(flow.successPath, origin).href : returnUrl, cancelUrl = flow ? new URL(flow.cancelPath, origin).href : returnUrl;
     const windowMs = flow?.lifetimeMs ?? 23 * 60 * 60 * 1000;
-    const gym = await settings(gymId), bankDebit = bankDebitFor(gym);
+    const gym = await settings(gymId), debitType = bankDebitFor(gym);
     const prepared = await scope(gymId, async tx => {
       const { link, household } = await locked(tx, gymId, linkId);
       if (link.purpose !== 'pay_invoice') return { link, customerId: household.stripeCustomerId, invoice: null, savesCard: true };
@@ -278,23 +316,17 @@ export function createSignedLinkCheckout(options: SignedCheckoutOptions) {
       // A flow's session expires with its reservation, which must leave the provider's 30-minute minimum.
       const renewBy = clock.now().getTime() + (flow ? 31 * 60 * 1000 : 0);
       if (!invoice.checkoutSessionId && (!invoice.checkoutExpiresAt || invoice.checkoutExpiresAt.getTime() <= renewBy)) {
-        // With no stored ID, no URL was exposed: successful responses are persisted before
-        // returning, or expired on failed adoption. Renew under the invoice lock with a new
-        // key; never reuse the old key outside its retention window.
+        // With no stored ID, no URL was exposed: a session is persisted before its URL is returned. One whose
+        // adoption failed is expired, or left open at the provider when the database couldn't say whether it was
+        // stored. Renew under the invoice lock with a new key; never reuse the old key outside its retention window.
         const replacing = !!invoice.checkoutExpiresAt;
         invoice.checkoutExpiresAt = new Date(clock.now().getTime() + windowMs);
         await tx.update(invoices).set({ checkoutExpiresAt: invoice.checkoutExpiresAt }).where(eq(invoices.id, invoice.id));
         await audit(tx, gymId, replacing ? 'billing.checkout.reservation_renewed' : 'billing.checkout.reserved', linkId,
           { expiresAt: invoice.checkoutExpiresAt.toISOString() });
       }
-      const [reservation] = !invoice.checkoutSessionId ? await tx.select({ linkId: auditEvents.targetId }).from(auditEvents)
-        .innerJoin(signedLinks, eq(signedLinks.id, auditEvents.targetId)).where(and(
-          eq(auditEvents.targetType, 'signed_link'), eq(signedLinks.invoiceId, invoice.id),
-          eq(signedLinks.householdId, link.householdId),
-          eq(auditEvents.after, { expiresAt: invoice.checkoutExpiresAt!.toISOString() }),
-          inArray(auditEvents.action, ['billing.checkout.reserved', 'billing.checkout.reservation_renewed'])))
-        .orderBy(desc(auditEvents.occurredAt), desc(auditEvents.id)).limit(1) : [];
-      return { link, customerId: household.stripeCustomerId, invoice, savesCard, reservationLinkId: reservation?.linkId, replaying };
+      const reservationLinkId = invoice.checkoutSessionId ? undefined : await reservationLink(tx, invoice);
+      return { link, customerId: household.stripeCustomerId, invoice, savesCard, reservationLinkId, replaying };
     });
     await checkBilling(gymId, !!prepared.invoice);
     let customerId: string, provider: Payments;
@@ -313,7 +345,7 @@ export function createSignedLinkCheckout(options: SignedCheckoutOptions) {
     }
     let session: CheckoutSession;
     await checkBilling(gymId, !!prepared.invoice);
-    if (!prepared.invoice) return startCard(gymId, linkId, customerId, provider, successUrl, cancelUrl, bankDebit, flow);
+    if (!prepared.invoice) return startCard(gymId, linkId, customerId, provider, successUrl, cancelUrl, debitType, flow);
     if (prepared.invoice.checkoutSessionId) {
       const found = await provider.readPaymentObject({ kind: 'checkout', id: prepared.invoice.checkoutSessionId });
       if (found.status !== 'found' || found.value.kind !== 'checkout') unavailable();
@@ -322,7 +354,8 @@ export function createSignedLinkCheckout(options: SignedCheckoutOptions) {
         if (session.metadata.gymId !== gymId || session.customerId !== customerId || session.mode !== 'payment'
           || session.metadata.invoiceId !== prepared.invoice.id || session.savesCard !== prepared.savesCard) unavailable();
         // A portal start never takes over the Checkout of a newer start of the same login: that is the other tab's payment page.
-        if (portal && await newerOfLogin(gymId, prepared.link, session.metadata.linkId)) {
+        const otherId = session.metadata.linkId;
+        if (portal && await scope(gymId, tx => newerOfLogin(tx, prepared.link, otherId))) {
           throw new AppError('conflict', 'Another Checkout was started at the same time', { reason: ['checkout_in_progress'] });
         }
         // Another link may take over only after provider-confirmed expiry. Payment can win
@@ -362,7 +395,7 @@ export function createSignedLinkCheckout(options: SignedCheckoutOptions) {
       if (session.status !== 'open') throw new AppError('conflict', 'Checkout is no longer open');
     } else {
       const invoice = prepared.invoice;
-      session = await createCheckout(provider, gymId, bankDebit, {
+      session = await createCheckout(provider, gymId, debitType, {
         mode: 'payment', customerId, linkId: prepared.reservationLinkId ?? linkId,
         invoiceId: invoice.id, amount: invoice.amountCents, currency: invoice.currency.toLowerCase(),
         successUrl, cancelUrl, saveForOffSession: prepared.savesCard,
@@ -388,9 +421,14 @@ export function createSignedLinkCheckout(options: SignedCheckoutOptions) {
         if (household.stripeCustomerId !== customerId) missing();
         if (prepared.invoice) {
           const [invoice] = await tx.select().from(invoices).where(and(eq(invoices.id, prepared.invoice.id), eq(invoices.householdId, link.householdId))).for('update');
-          if (!invoice || !['open', 'past_due'].includes(invoice.status)
-            || invoice.checkoutExpiresAt?.getTime() !== prepared.invoice.checkoutExpiresAt?.getTime()
-            || (invoice.checkoutSessionId && invoice.checkoutSessionId !== session.id)) throw new AppError('conflict', 'Invoice changed');
+          if (!invoice || !['open', 'past_due'].includes(invoice.status)) throw new AppError('conflict', 'Invoice changed');
+          if (invoice.checkoutExpiresAt?.getTime() !== prepared.invoice.checkoutExpiresAt?.getTime()
+            || (invoice.checkoutSessionId && invoice.checkoutSessionId !== session.id)) {
+            // A newer start of the same login took this one's session over, so the payer's other tab is the one to use.
+            const holder = portal ? await reservationLink(tx, invoice) : undefined;
+            throw new AppError('conflict', 'Invoice changed',
+              holder && await newerOfLogin(tx, link, holder) ? { reason: ['checkout_in_progress'] } : undefined);
+          }
           await payable(tx, invoice);
           if (!invoice.checkoutSessionId) {
             await tx.update(invoices).set({ checkoutSessionId: session.id }).where(eq(invoices.id, invoice.id));
@@ -400,16 +438,12 @@ export function createSignedLinkCheckout(options: SignedCheckoutOptions) {
         }
       });
     } catch (error) {
-      const invoiceId = prepared.invoice?.id;
-      // A simultaneous start of another link that read the same reservation got this session from the provider, stored it
-      // and revoked this link: it is that start's payment page, so it stays open. This start's own write rolled back.
-      const kept = invoiceId !== undefined && error instanceof AppError && error.code === 'not_found' && await scope(gymId, async tx => {
-        const [link] = await tx.select({ revokedAt: signedLinks.revokedAt }).from(signedLinks).where(eq(signedLinks.id, linkId)).for('no key update');
-        const [invoice] = await tx.select({ status: invoices.status, checkoutSessionId: invoices.checkoutSessionId }).from(invoices)
-          .where(eq(invoices.id, invoiceId)).for('update');
-        return !!link?.revokedAt && !!invoice && ['open', 'past_due'].includes(invoice.status) && invoice.checkoutSessionId === session.id;
-      }).catch(() => false);
-      if (!kept) await provider.expireCheckout(session.id).catch(() => undefined);
+      // A simultaneous start that read the same reservation may have got this session from the provider and stored it: then
+      // it is that start's payment page. A refusal of the invoice itself (`conflict`) or of billing (`unavailable`) already
+      // says nobody may pay with it. Anything else (this link was revoked, or the database failed) says nothing about it.
+      const refused = error instanceof AppError && error.code !== 'not_found';
+      if (refused || !await maybeShown(gymId, prepared.invoice.id, session.id, customerId))
+        await provider.expireCheckout(session.id).catch(() => undefined);
       throw error;
     }
     // Persist the replayed session before handing it over. The existing path confirms
