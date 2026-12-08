@@ -216,7 +216,7 @@ export function createStripeDisconnect(options: DisconnectOptions) {
         if (!gym) throw new AppError('not_found', 'Gym not found');
         assertRevised(gym.revision === input.revision ? [gym] : []);
         assertReady(gym);
-        if (behind.length) throw new AppError('unavailable', "Couldn't finish the upgrade's catch-up, so Stripe is still connected. Try again.", { stripe: ['catch_up'] });
+        if (behind.length) throw new AppError('unavailable', "Couldn't finish the upgrade's catch-up, so Stripe is still connected. Try again.", { stripe: ['catchup_failed'] });
         return { config: readStripeConfig(options.key, gym.stripeConfig, gymId), pages: await openPages(tx), work: await readUnfinished(tx, gymId, closed) };
       });
       // Asked only when something is unfinished, before any page is closed.

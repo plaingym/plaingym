@@ -250,7 +250,7 @@ describe('the upgrade catch-up before a disconnect', () => {
     f.stripe.calls.length = 0;
     await withFailingStep(paymentIntentsCatchup, async () => {
       for (const leavePagesOpen of [false, true])
-        await expect(f.disconnect(leavePagesOpen)).rejects.toMatchObject({ code: 'unavailable', details: { stripe: ['catch_up'] } });
+        await expect(f.disconnect(leavePagesOpen)).rejects.toMatchObject({ code: 'unavailable', details: { stripe: ['catchup_failed'] } });
     });
     expect(await f.read.gym()).toEqual(before);
     expect(f.stripe.calls).toEqual([]);

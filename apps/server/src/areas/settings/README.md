@@ -119,7 +119,7 @@ A kept default stays unchanged; a household with no kept active card has no defa
 `DELETE /api/settings/integrations/stripe` (`integrations.disconnect.ts`) disconnects
 Stripe. Before it checks anything it runs the audit catch-up (`areas/health/README.md`,
 Audit catch-up), since a debit or refund an earlier release recorded may be only in an
-audit row; while a step isn't caught up it answers 503 `unavailable` (`catch_up`) and
+audit row; while a step isn't caught up it answers 503 `unavailable` (`catchup_failed`) and
 Stripe stays connected. It is refused while billing is on (`billing_on`), while a charge,
 debit or refund is in progress (`payments_in_progress`: a pending or processing attempt,
 a processing invoice, a pending refund, a Checkout debit still settling on an invoice paid

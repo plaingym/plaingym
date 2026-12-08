@@ -8,7 +8,7 @@ import { failedText, integrationsOf, refusedText, type useIntegrations } from '.
 
 const label = (key: string, values?: Record<string, string | number>) => t('settings/integration-removal:stripe.' + key, values);
 const refusals: Record<string, string> = { billing_on: 'billingOn', events_pending: 'eventsPending', payments_in_progress: 'inProgress', busy: 'busy',
-  unreachable: 'unreachable', not_configured: 'notConnected', catch_up: 'catchUp' };
+  unreachable: 'unreachable', not_configured: 'notConnected', catchup_failed: 'catchUp' };
 /** What a key Stripe refuses leaves unfinished. */
 interface Unfinished { payments: number; refunds: number; events: number; pages: number }
 /** The counts a refusal carries when the second confirmation covers what is in progress; null for any other refusal. */

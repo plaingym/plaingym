@@ -85,7 +85,7 @@ describe('Disconnect Stripe', () => {
   });
 
   it.each([
-    [503, 'stripe', 'catch_up', /an app update is still finishing/],
+    [503, 'stripe', 'catchup_failed', /an app update is still finishing/],
     [409, 'stripe', 'billing_on', /Billing is on/], [409, 'stripe', 'events_pending', /update from Stripe is still being processed/],
     [409, 'restrictedKey', 'payments_in_progress', /a payment or refund is in progress/], [409, 'restrictedKey', 'busy', /another payment or change was being saved/],
     [503, 'stripe', 'unreachable', /Stripe didn't answer/], [409, 'stripe', 'not_configured', /already disconnected/],
