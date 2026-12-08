@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from 'vitest';
 // eslint-disable-next-line database/system-tables -- One test scope sets its own transaction's planner settings.
 import { eq, inArray, sql } from 'drizzle-orm';
-import { auditEvents, billingTransitionEffects, invoices, signedLinkSessions, unsavedPaymentMethods, uuidv7 } from '@plaingym/db';
+import { auditEvents, billingTransitionEffects, invoices, members, signedLinks,signedLinkSessions, unsavedPaymentMethods, uuidv7 } from '@plaingym/db';
 // eslint-disable-next-line database/system-tables, no-restricted-imports -- More app-role connections than the test pool's two, for the first lock and a third piece of work in this disposable database.
 import { openConnection, scopedDatabase } from '@plaingym/db/client';
 import { useTestDatabase } from '@plaingym/db/testing/database';
@@ -16,6 +16,7 @@ import { FakeUploads } from '../../../infra/storage/index.js';
 import { createJoinCleanup } from '../../../public/pages/join.cleanup.js';
 import { completeClosedCampaignInvoice, deliverCampaignLink } from '../../links/campaigns.delivery.js';
 import { createSignedLinksIn, createSignedLinksService } from '../../links/service.js';
+import { createWaiversService } from '../../waivers/waivers.js';
 import { createSignedLinkCheckout } from '../signed-link-checkout.js';
 import { signedLinkSessionsCatchup } from '../signed-link-sessions.catchup.js';
 import { unsavedMethodsCatchup } from '../webhooks/methods.catchup.js';
@@ -70,7 +71,7 @@ async function fixture({ spare = false, linkFirst = false } = {}) {
     expect(rows.bills.map(row => row.status)).toEqual(['open', 'open']);
     expect(rows.audits.filter(row => row.action === 'public.join.retained')).toHaveLength(1);
   };
-  return { gymId, clock, options, context: { gymId, actor: { kind: 'user' as const, userId: user.id } }, household, bill, secondBill, link, secondLink,
+  return { gymId, clock, options, context: { gymId, actor: { kind: 'user' as const, userId: user.id } }, household, person, cleanup, bill, secondBill, link, secondLink,
     campaign, audit, provider, checkout, join, kept };
 }
 
@@ -207,6 +208,67 @@ it("finishes the unsaved methods' catch-up beside links created for its househol
   expect(await db.forGym(f.gymId, tx => tx.select().from(unsavedPaymentMethods))).toHaveLength(3);
 });
 
+/** Audits that settle a join. Being busy never writes one, even on the last day of a join's wait. */
+const settled = ['public.join.retained', 'public.join.void_stalled', 'public.join.voided', 'public.join.cleanup.started'];
+
+it.each(['abandoned', 'unpaid', 'interrupted'] as const)('leaves an %s join whose prospect a staff waiver link holds for the next cleanup, and both finish', async kind => {
+  const f = await fixture({ spare: true }), householdId = f.household.id, at = new Date('2026-11-10T12:00:00Z');
+  let clean = () => f.cleanup.voidUnpaid(f.gymId, householdId, 'UTC');
+  if (kind === 'abandoned') clean = await f.join('abandoned');
+  else {
+    // A join the cleanup would void: submitted and never paid, or interrupted before its invoice and link.
+    const plan = await factory('plans', f.gymId, { currency: 'USD' });
+    const membership = await factory('memberships', f.gymId, { householdId, memberId: f.person.id, planId: plan.id, status: 'pending' });
+    const membershipIds = [membership.id];
+    await db.forGym(f.gymId, async tx => {
+      if (kind === 'interrupted') await tx.delete(signedLinks);
+      await tx.delete(invoices).where(inArray(invoices.id, kind === 'interrupted' ? [f.bill, f.secondBill] : [f.secondBill]));
+    });
+    if (kind === 'unpaid') await f.audit('public.join.received', 'household', householdId, { invoiceId: f.bill, linkId: f.link, membershipIds }, at);
+    else {
+      await f.audit('public.join.admitted', 'household', householdId, { memberIds: [f.person.id], membershipIds, joinedOn: '2026-11-10' }, at);
+      await f.audit('public.join.submitting', 'household', householdId, null, at);
+    }
+  }
+  // The waiver link holds the prospect and is about to store its row, which names the household.
+  const [created, cleaned] = await forced(f.gymId, tx => tx`lock table signed_links in share mode`, () => createSignedLinksService(f.options).create(f.context, {
+    purpose: 'sign_waiver', memberId: f.person.id, householdId, expiresAt: '2026-12-08T00:00:00.000Z' }), mayFinish(clean));
+  expect(created.link).toMatchObject({ purpose: 'sign_waiver', revokedAt: null });
+  expect(cleaned).toBe(false);
+  const marks = () => db.forGym(f.gymId, async tx => (await tx.select().from(auditEvents).where(inArray(auditEvents.action, settled))).map(row => row.action));
+  expect(await marks()).toEqual([]);
+  // The next run finds the link: staff are following up.
+  expect(await clean()).toBe(false);
+  expect(await marks()).toEqual(['public.join.retained']);
+});
+
+it('finishes the cleanup of an abandoned join beside its waiver link being opened', async () => {
+  const f = await fixture(), clean = await f.join('abandoned');
+  const link = await factory('signedLinks', f.gymId, { householdId: f.household.id, purpose: 'sign_waiver', memberId: f.person.id, expiresAt: new Date('2027-01-01T00:00:00Z') });
+  const waivers = createWaiversService({ ...f.options, uploadsFor: async () => new FakeUploads(f.gymId, f.clock) });
+  // The cleanup holds the prospect and is about to look for a lead.
+  const [cleaned] = await forced(f.gymId, tx => tx`lock table leads in access exclusive mode`, clean,
+    () => waivers.completeSignedLink(f.gymId, link.id as string, f.person.id));
+  expect(cleaned).toBe(false);
+  await f.kept();
+});
+
+it('keeps an abandoned join staff took over without waiting for a link in use', async () => {
+  const f = await fixture(), clean = await f.join('abandoned'), holder = openConnection(db.appUrl, 1);
+  await db.forGym(f.gymId, tx => tx.update(members).set({ status: 'active', revision: 2 }).where(eq(members.id, f.person.id)));
+  try {
+    // An onboarding claim locks its link and then the household, so the cleanup must let go of the household by itself.
+    await holder.sql.begin(async tx => {
+      await tx`select set_config('app.gym_id', ${f.gymId}, true)`;
+      expect(await tx`select id from signed_links where id = ${f.link} for update`).toHaveLength(1);
+      let cleaned: boolean | undefined;
+      void clean().then(result => { cleaned = result; }, () => undefined);
+      await expect.poll(() => cleaned, { timeout: 10_000 }).toBe(false);
+    });
+  } finally { await holder.close(); }
+  await f.kept();
+});
+
 describe.each(['submitted', 'abandoned'] as const)('the cleanup of %s joins', kind => {
   it('leaves a join whose invoice a staff pay link holds for its next run, and both finish', async () => {
     const f = await fixture({ spare: true }), clean = await f.join(kind), email = new FakeEmail();
@@ -218,8 +280,6 @@ describe.each(['submitted', 'abandoned'] as const)('the cleanup of %s joins', ki
     expect(sent).toMatchObject({ purpose: 'pay_invoice', revokedAt: null });
     expect(email.messages).toHaveLength(1);
     expect(cleaned).toBe(false);
-    // Not settled for being busy, even on the last day of its wait.
-    const settled = ['public.join.retained', 'public.join.void_stalled', 'public.join.voided', 'public.join.cleanup.started'];
     expect(await db.forGym(f.gymId, tx => tx.select().from(auditEvents).where(inArray(auditEvents.action, settled)))).toEqual([]);
     expect(await clean()).toBe(false);
     await f.kept();

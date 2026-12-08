@@ -15,7 +15,8 @@ export function Field({ name, value, onChange, type = 'text', required = false }
   return <Label className="grid content-start gap-2">{text(name)}<Input type={type} value={value} required={required} onChange={(event) => onChange(event.target.value)}/></Label>;
 }
 export function ErrorMessage({ error }: { error: unknown }) {
-  const key = !(error instanceof ApiError) ? 'failed' : error.reason.includes(memberDeleteBlockedReason) ? 'deleteMemberBlocked' : error.status === 409 ? 'conflict' : 'failed';
+  const key = !(error instanceof ApiError) ? 'failed' : error.reason.includes(memberDeleteBlockedReason) ? 'deleteMemberBlocked'
+    : error.reason.includes('member_busy') ? 'memberBusy' : error.status === 409 ? 'conflict' : 'failed';
   return error ? <Alert variant="error" focusOnReveal role="alert">{text(key)}</Alert> : null;
 }
 /** Where the member list and profile check, after a save's reread, whether their reads worked; a screen outside them needs no notice. */

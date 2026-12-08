@@ -164,9 +164,13 @@ staff audit log and automatic checks stop. Its invoice and memberships stay as
 they are for staff follow-up; a later recorded payment can still complete it.
 
 Then, in one transaction under the household lock, it locks the household's links,
-then its invoices, then its memberships, and checks again. Neither cleanup waits for an
-invoice another transaction holds, such as a staff pay link being sent: that join is left
-as it is for the next run, and is never retained or stalled for it. A paid invoice is never
+then its invoices, its memberships and its members, and checks again. The cleanup of
+unsubmitted admissions locks the links before the members too, as signing a waiver link does,
+and keeps a join whose prospect staff already changed without locking either.
+Neither cleanup waits for an invoice or a member another transaction holds, such as a staff
+pay link being sent or a waiver link being created: that join is left as it is for the next
+run, and is never retained or stalled for it (logged as `public.join.invoice_busy` or
+`public.join.member_busy`). A paid invoice is never
 voided: its join completes through the paid-invoice effect. The join is kept for good
 (`public.join.retained`, so later runs skip it) when staff or the visitor did more than
 the join: another link (other than a spare revoked before use, such as a concurrent

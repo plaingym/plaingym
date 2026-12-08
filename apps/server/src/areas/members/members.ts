@@ -15,6 +15,7 @@ import { clock as defaultClock } from '../../core/clock.js';
 import { hashHouseholdPin, verifyHouseholdPin, type HouseholdPinSecret } from './pin.js';
 import { withJobTransaction, type Jobs, type JobTransaction } from '../../infra/jobs/index.js';
 import { logError } from '../../core/log.js';
+import { lockWithoutWaiting, restartWhileBusy } from './erasure-locks.js';
 import { billingEmailQueuedAction, clearBillingEmailJob, eraseCreditReasons, recordBillingEmailQueued, recordErasedCustomer, redactCustomerJob, releaseErasedFilesJob } from './erasure-redaction.js';
 import { billingEmailDigest, billingEmailKeyId } from '../../infra/payments/index.js';
 import { detachJob } from '../billing/payments.mutations.js';
@@ -333,15 +334,20 @@ export function createMembersService(options: MembersOptions = {}) {
      * Erases a member's personal data. Every cleanup outside the database (each revoked card's detach, each held invoice's
      * stored Checkout, the released files and the provider customer's redaction) is queued in the erasure's own transaction, so the queue is required: the erasure and
      * its retries commit or roll back together. Returns the released storage keys, revoked cards and erased provider customer
-     * for an immediate attempt after commit.
+     * for an immediate attempt after commit. Starts over while another transaction holds rows it needs, then refuses
+     * (`conflict`, reason `member_busy`) with nothing erased (`erasure-locks.ts`).
      */
     async eraseMember(context: MutationContext, id: string, input: c.AnonymizeMemberRequest, cleanup: ErasureQueue) {
       const { revision } = c.anonymizeMemberRequestSchema.parse(input);
-      return withJobTransaction(scope, context.gymId, async (transaction) => {
+      return restartWhileBusy(scope, context.gymId, () => withJobTransaction(scope, context.gymId, async (transaction) => {
         const { tx } = transaction;
         const found = missing((await tx.select({ householdId: members.householdId }).from(members).where(eq(members.id, id)))[0]);
         const home = await getHouseholdRow(tx, found.householdId);
-        // Match activation and assignment: household first, then read the member under its lock.
+        // Links before the member, as opening or signing a waiver link locks them. The household lock keeps out new ones.
+        const links = await lockWithoutWaiting(tx, signedLinks, and(eq(signedLinks.householdId, home.id), isNull(signedLinks.revokedAt)), 'no key update');
+        // Match activation and assignment: household first, then read the member under its lock. A new waiver link locks
+        // the member, then the household.
+        await lockWithoutWaiting(tx, members, eq(members.id, id), 'update');
         const before = missing((await tx.select({ ...memberFields, emailAddress: members.emailAddress }).from(members).where(eq(members.id, id)).for('update'))[0]);
         editable(before); const guard = revisionGuard(members.revision, revision), now = clock.now();
         const row = assertRevised(await tx.update(members).set({ firstName: 'Anonymized', lastName: 'Member', email: null, phone: null, dateOfBirth: null,
@@ -401,20 +407,16 @@ export function createMembersService(options: MembersOptions = {}) {
         const revokedCards: { id: string; processorId: string }[] = [];
         const releases: { invoiceId: string; sessionId: string }[] = [];
         if (last) {
-          // Checkout locks its signed link before its invoice. Revoke household links in that order too.
-          // They are locked by ID first, as a void does: the update alone locks them in no set order.
-          const live = and(eq(signedLinks.householdId, home.id), isNull(signedLinks.revokedAt));
-          await tx.select({ id: signedLinks.id }).from(signedLinks).where(live).orderBy(asc(signedLinks.id)).for('no key update');
-          await tx.update(signedLinks).set({ revokedAt: now }).where(live);
+          // The links locked above, before the invoices below, as Checkout locks them.
+          await tx.update(signedLinks).set({ revokedAt: now }).where(inArray(signedLinks.id, links));
           revokedCards.push(...await tx.update(paymentMethods).set({ revokedAt: now, isDefault: false })
             .where(and(eq(paymentMethods.householdId, home.id), isNull(paymentMethods.revokedAt)))
             .returning({ id: paymentMethods.id, processorId: paymentMethods.processorId }));
           for (const card of revokedCards) await audit(tx, context, 'billing.card.revoked', 'payment_method', card.id);
-          // Lock the invoices by ID first, as the audit catch-up does: the update alone locks them in no set order.
-          const payable = and(eq(invoices.householdId, home.id), inArray(invoices.status, ['open', 'past_due']));
-          await tx.select({ id: invoices.id }).from(invoices).where(payable).orderBy(asc(invoices.id)).for('no key update');
+          // A pay link or a bank account's removal locks the invoice, then the household held here.
+          const payable = await lockWithoutWaiting(tx, invoices, and(eq(invoices.householdId, home.id), inArray(invoices.status, ['open', 'past_due'])), 'no key update');
           // Record erasure's hold even if the runner already held the invoice, so join cleanup keeps it.
-          const held = await tx.update(invoices).set({ needsReview: true }).where(payable).returning({ id: invoices.id, checkoutSessionId: invoices.checkoutSessionId });
+          const held = await tx.update(invoices).set({ needsReview: true }).where(inArray(invoices.id, payable)).returning({ id: invoices.id, checkoutSessionId: invoices.checkoutSessionId });
           for (const invoice of held) await audit(tx, context, 'billing.invoice.held', 'invoice', invoice.id,
             undefined, { reason: 'household_anonymized' });
           for (const invoice of held) if (invoice.checkoutSessionId) releases.push({ invoiceId: invoice.id, sessionId: invoice.checkoutSessionId });
@@ -456,7 +458,7 @@ export function createMembersService(options: MembersOptions = {}) {
         const files = [...(before.photoKey ? [before.photoKey] : []), ...waivers.map((waiver) => waiver.key)];
         await queueReleasedFiles(transaction, cleanup, files, `release:${id}`, now);
         return { member: member(row), householdId: home.id, householdErased: last, freedSessionIds, revokedCards, erasedCustomerId: last ? billing?.customerId ?? null : null, files };
-      });
+      }));
     },
     /**
      * Deletes a member added by mistake, with everything that is theirs alone, and their household with its last member.

@@ -486,8 +486,13 @@ a member that is gone. A missing or foreign-gym member still produces 404. A del
 so adding a reference to members, households, memberships or signed links requires an explicit cleanup or refusal decision.
 Upcoming places are freed under each session's row lock and the route promotes their waitlists after commit. A
 delete removes bookings without cancellation audits; erasure cancels and audits the bookings it retains.
-Last-member erasure revokes household signed links before holding invoices, matching Checkout's link-before-invoice order.
-It locks the links by ID first, as voiding an invoice does, so the two can't deadlock.
+An erasure locks the household, then its unrevoked signed links by ID, then the member, and a last member's erasure holds
+the unpaid invoices at the end: links come before the member, as signing a waiver link locks them, and before invoices, as
+Checkout and voiding an invoice do. While it holds the household it never waits for a link, the member or an invoice,
+since others lock one of those first and then the household: a staff pay link or a bank account's removal the invoice, a
+new waiver link the member, an onboarding claim its link. When another transaction holds one, the erasure rolls back,
+waits for it while holding nothing, and starts over, up to three times (`erasure-locks.ts`), so it also revokes a link
+created meanwhile. If one is still busy it answers 409 with reason `member_busy`, and nothing is erased.
 The release of the photo and signature images commits with the delete as a `members.erasure.release_files` job (key
 `release-deleted:<member ID>`), so the route needs the job queue like erasure does, and the route marks the files
 deleted after commit as a head start. The `member.deleted` and `household.deleted` audit events carry IDs only.

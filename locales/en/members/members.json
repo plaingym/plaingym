@@ -4,6 +4,7 @@
   "title": "Members", "loading": "Loading…", "noAccess": "You do not have access to members.",
   "failed": "Could not save or load these details. Check the fields and try again.",
   "conflict": "These details changed. Refresh and review them before saving again.",
+  "memberBusy": "Something else is using this person’s records right now, so nothing was erased. Try again in a moment.",
   "firstName": "First name", "lastName": "Last name", "name": "Name", "email": "Email", "phone": "Phone",
   "dateOfBirth": "Date of birth", "dateOfBirthRefused": "Check the date of birth: use a date from 1900 up to today.", "dateOfBirthHint": "Needed for the household's payer to sign waivers and give text consent for a member under 18.", "status": "Status", "status.prospect": "Prospect", "status.trial": "Trial", "status.active": "Active",
   "status.frozen": "Frozen", "status.cancelled": "Cancelled", "status.visitor": "Visitor", "emailOptOut": "Do not send member emails",

@@ -739,6 +739,18 @@ describe('member admin UI', () => {
     dialog = within(screen.getByRole('dialog', { name: title }));
     expect(dialog.getByRole<HTMLInputElement>('textbox').value).toBe('');
   });
+  it('says to try again when an erasure finds the member busy', async () => {
+    bootstrap(['owner']);
+    const loaded = vi.mocked(memberRequest).getMockImplementation()!;
+    vi.mocked(memberRequest).mockImplementation(async (schema, path, method, ...rest) => {
+      if (path.endsWith('/anonymize')) throw new ApiError(409, 'conflict', ['member_busy']);
+      return loaded(schema, path, method, ...rest);
+    });
+    view(<MemberProfile memberId={memberId}/>);
+    fireEvent.click(await screen.findByRole('checkbox', { name: /permanently erases/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Erase personal data' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('nothing was erased. Try again in a moment.');
+  });
   it('keeps the delete confirmation open while pending and explains a refusal for billing records', async () => {
     bootstrap(['owner']);
     const loaded = vi.mocked(memberRequest).getMockImplementation()!;
