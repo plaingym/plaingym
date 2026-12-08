@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import '@hono/zod-openapi';
 import { randomBytes } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { describe, expect, inject, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { authAccount, encryptedFields, gyms, uuidv7 } from '@plaingym/db';
@@ -354,25 +355,42 @@ describe('APP_ENCRYPTION_KEY rotation', { timeout: 60_000 }, () => {
 describe('the v1 to v2 rewrite after migrations', { timeout: 60_000 }, () => {
   it.each(['rotation', 're-key'] as const)('opens no v1 value on a multi-gym install, which a %s still turns into v2', async (maintenanceRun) => {
     await withInstall(oldKey, async ({ database, stored, maintenance, gymIds }) => {
-      // Pending backup credentials share the active ones' context, and never count as unreadable.
+      // Both of one gym's backup credentials in v1: the active ones, and the pending ones, which share their context.
       const gymA = gymIds[0]!, pending = legacySecret(oldKey, 's3_config', 'pending credentials');
-      await database.forGym(gymA, (tx) => tx.update(gyms).set({ settings: { integrations: { backup: { s3Config: pending } } } }).where(eq(gyms.id, gymA)));
+      const active = legacySecret(oldKey, 's3_config', plaintext({ secretClass: 's3_config', owner: gymA }));
+      await database.forGym(gymA, (tx) => tx.update(gyms)
+        .set({ s3Config: active, settings: { integrations: { backup: { s3Config: pending } } } }).where(eq(gyms.id, gymA)));
       const pendingValue = async () => {
         const [row] = await database.forGym(gymA, (tx) => tx.select({ settings: gyms.settings }).from(gyms).where(eq(gyms.id, gymA)));
         return (row!.settings as { integrations: { backup: { s3Config: string } } }).integrations.backup.s3Config;
       };
       const before = await stored(), legacy = [...before].filter(([, value]) => value.startsWith('v1.'));
-      expect(legacy.length).toBe(8);
+      expect(legacy.length).toBe(9);
       const logs: string[] = [], previous = setLogSink((line) => logs.push(line));
+      const holder = openConnection(database.maintenanceUrl, 1);
+      let upgrade: ReturnType<typeof maintenance.upgradeSecrets> | undefined;
       try {
-        expect(await maintenance.upgradeSecrets(oldKey, { acceptV1: false })).toEqual({ rewritten: 0, unreadable: 8 });
-      } finally { setLogSink(previous); }
+        await holder.sql.begin(async (tx) => {
+          // It writes nothing, so it doesn't wait for rows someone else has locked.
+          await tx`select id from gyms for update`;
+          await tx`select id from auth_account for update`;
+          upgrade = maintenance.upgradeSecrets(oldKey, { acceptV1: false });
+          expect(await Promise.race([upgrade, delay(10_000, 'waited for a row lock', { ref: false })]))
+            .toEqual({ rewritten: 0, unreadable: 10 });
+        });
+      } finally {
+        await upgrade?.catch(() => undefined);
+        setLogSink(previous);
+        await holder.close();
+      }
       expect(JSON.stringify([...(await stored())]) === JSON.stringify([...before])).toBe(true);
       expect(await pendingValue() === pending).toBe(true);
-      const refused = logs.map((line) => JSON.parse(line) as { event: string; secretClass: string; owner: string });
+      const refused = logs.map((line) => JSON.parse(line) as { event: string; secretClass: string; owner: string; column: string });
       expect(refused.every(({ event }) => event === 'secrets.v1_refused')).toBe(true);
       expect(refused.map(({ secretClass, owner }) => secretClass + ':' + owner).sort())
         .toEqual([...legacy.map(([where]) => where), 's3_config:' + gymA].sort());
+      expect(refused.filter(({ secretClass }) => secretClass === 's3_config').map(({ owner, column }) => [owner, column]).sort())
+        .toEqual([[gymA, 's3_config_encrypted'], [gymA, 'settings.integrations.backup.s3Config']]);
       for (const hidden of [...legacy.flatMap(([, value]) => value.split('.').slice(1)), 'private ', oldKey.toString('hex')])
         expect(logs.join('\n').includes(hidden)).toBe(false);
 

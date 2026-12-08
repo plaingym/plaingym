@@ -60,17 +60,18 @@ let settings: { acceptV1: boolean } = { acceptV1: true };
 export function configureSecrets(next: { acceptV1: boolean }): void {
   settings = { acceptV1: next.acceptV1 };
 }
-/** The class and owner of each refused `v1` value already logged by this process. */
+/** The class, owner and column of each refused `v1` value already logged by this process. */
 const refusedV1 = new Set<string>();
 /**
- * Logs `secrets.v1_refused` with a refused `v1` value's class and owning row ID, once per process. The caller passes a
+ * Logs `secrets.v1_refused` with a refused `v1` value's class, owning row ID and column, once per process. The column is
+ * the class's registered one unless the caller names another place that holds a value of that class. The caller passes a
  * registered class and a row ID; the log never holds the value or the key.
  */
-export function logRefusedV1(context: SecretContext): void {
-  const owner = context.owner.toLowerCase(), seen = `${context.secretClass}:${owner}`;
+export function logRefusedV1(context: SecretContext, column: string = encryptedFieldFor(context.secretClass).column): void {
+  const owner = context.owner.toLowerCase(), seen = `${context.secretClass}:${owner}:${column}`;
   if (refusedV1.has(seen)) return;
   refusedV1.add(seen);
-  logWarn('secrets.v1_refused', { secretClass: context.secretClass, owner });
+  logWarn('secrets.v1_refused', { secretClass: context.secretClass, owner, column });
 }
 /**
  * The plaintext of a stored value; a `v1` envelope only while `configureSecrets` accepts them. A refused `v1` value
@@ -89,8 +90,8 @@ export function decryptSecret(key: Buffer, context: SecretContext, envelope: str
 /**
  * The stored value as a `v2` envelope under `to`, or null when it already is one (it opens as `v2` with `to`): what
  * restore's re-key, the `v1` rewrite after migrations and a key rotation store. Anything else must open with `from`, as
- * `v1` or `v2`, whatever `configureSecrets` says; otherwise this throws the fixed decrypt error. A multi-gym install's
- * rewrite after migrations never passes it a `v1` value. `from` and `to` may be the same key.
+ * `v1` or `v2`, whatever `configureSecrets` says; otherwise this throws the fixed decrypt error. A rewrite after
+ * migrations that refuses `v1` values never passes it one. `from` and `to` may be the same key.
  */
 export function reencryptSecret(from: Buffer, to: Buffer, context: SecretContext, envelope: string): string | null {
   let current: ReturnType<typeof openSecret> | null;

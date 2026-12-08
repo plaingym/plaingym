@@ -74,7 +74,8 @@ export async function rotateKey(options: KeyRotationOptions): Promise<void> {
 }
 /**
  * The step after migrations: stored `v1` secrets become `v2` under the same key, unless `acceptV1` is false (a
- * multi-gym install), where they stay as they are and are counted as unreadable. Logs counts here.
+ * multi-gym install, or several gyms and no mode named), where they stay as they are and are counted as unreadable.
+ * Logs counts here.
  */
 export async function upgradeStoredSecrets(database: PostgresMaintenance, appKey: Buffer, options: { acceptV1: boolean }): Promise<void> {
   const { rewritten, unreadable } = await database.upgradeSecrets(appKey, options);

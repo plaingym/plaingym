@@ -16,10 +16,11 @@ node maintenance.mjs restore-connect
 
 `migrate` then rewrites stored secrets still in `v1` envelopes as `v2` when
 `APP_ENCRYPTION_KEY` is set. With `TENANCY=multi` (which `database.sh prepare`
-sets) it opens no `v1` value: each stays as it is, is counted as unreadable and
-is logged as `secrets.v1_refused`; any value of `TENANCY` other than `single` or
-`multi` stops it before it migrates. `rotate-key` and restore's re-key read `v1`
-values in both modes. `rotate-key` re-encrypts every registered secret
+sets), or with `TENANCY` unset on an install holding more than one gym, it opens
+no `v1` value: each stays as it is, is counted as unreadable and is logged as
+`secrets.v1_refused`; any value of `TENANCY` other than `single` or `multi` stops
+it before it migrates. `rotate-key` and restore's re-key read `v1` values in both
+modes. `rotate-key` re-encrypts every registered secret
 from `APP_ENCRYPTION_KEY` to `NEW_APP_ENCRYPTION_KEY` under the backup lock, with
 the app stopped (`deploy/rotate-key.sh` runs it; `deploy/README.md`, "Rotating
 the encryption key"). It fences the app out by revoking `CONNECT` from `app` and

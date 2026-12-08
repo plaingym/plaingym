@@ -55,14 +55,16 @@ export async function maintenanceCommand(args: readonly string[]): Promise<void>
   if (args[0] === 'migrate') {
     const database = new PostgresMaintenance(required('MAINTENANCE_DATABASE_URL'));
     // Checked before anything changes: a mistyped value must not pass for a single-gym install.
-    const tenancy = process.env.TENANCY ?? 'single';
-    if (tenancy !== 'single' && tenancy !== 'multi') throw new RestoreFailure('TENANCY must be single or multi');
+    const tenancy = process.env.TENANCY;
+    if (tenancy !== undefined && tenancy !== 'single' && tenancy !== 'multi') throw new RestoreFailure('TENANCY must be single or multi');
     await database.migrate();
     // Then the v1 to v2 rewrite; both install modes supply the app key to their migrate step. A multi-gym install
-    // opens no v1 value here, so one moved into another gym's row is never bound to it.
+    // opens no v1 value here, so one moved into another gym's row is never bound to it. A run that names no mode does
+    // the same when the install holds more than one gym.
     if (process.env.APP_ENCRYPTION_KEY) {
       const { upgradeStoredSecrets } = await import('./restore.rotate-key.js');
-      await upgradeStoredSecrets(database, parseEncryptionKey(process.env.APP_ENCRYPTION_KEY), { acceptV1: tenancy === 'single' });
+      const acceptV1 = tenancy === 'single' || (tenancy === undefined && (await database.gymIds()).length <= 1);
+      await upgradeStoredSecrets(database, parseEncryptionKey(process.env.APP_ENCRYPTION_KEY), { acceptV1 });
     } else logInfo('secrets.upgrade_skipped', { reason: 'APP_ENCRYPTION_KEY is not configured' });
     return;
   }

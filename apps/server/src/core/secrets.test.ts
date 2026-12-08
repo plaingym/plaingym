@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { afterEach, describe, expect, it } from 'vitest';
 import { encryptedFields, uuidv7 } from '@plaingym/db';
-import { configureSecrets, decryptSecret, encryptSecret, openSecret, parseEncryptionKey, reencryptSecret, type SecretClass } from './secrets.js';
+import { configureSecrets, decryptSecret, encryptSecret, logRefusedV1, openSecret, parseEncryptionKey, reencryptSecret, type SecretClass } from './secrets.js';
 import { legacySecret } from './secrets.test-helper.js';
 import { setLogSink } from './log.js';
 
@@ -80,7 +80,7 @@ describe('secret envelopes', () => {
       configureSecrets({ acceptV1: true });
       expect(decryptSecret(key, context, legacy)).toBe('legacy value');
     });
-    it('logs a refused v1 value once per class and owner, never the value, the envelope or the key', () => {
+    it('logs a refused v1 value once per class, owner and column, never the value, the envelope or the key', () => {
       // `lines` is cleared between steps; `every` keeps each line for the leak check at the end.
       const lines: string[] = [], every: string[] = [], previous = setLogSink((line) => { lines.push(line); every.push(line); });
       try {
@@ -89,8 +89,9 @@ describe('secret envelopes', () => {
         configureSecrets({ acceptV1: false });
         const refused = () => lines.map((line) => JSON.parse(line) as Record<string, unknown>).filter((entry) => entry.event === 'secrets.v1_refused');
         expect(() => decryptSecret(key, context, legacy)).toThrow(/^Unable to decrypt secret$/);
-        expect(refused()).toEqual([expect.objectContaining({ level: 'warn', event: 'secrets.v1_refused', secretClass: 'stripe_config', owner })]);
-        expect(Object.keys(refused()[0]!).sort()).toEqual(['event', 'level', 'owner', 'secretClass', 'time']);
+        expect(refused()).toEqual([expect.objectContaining({ level: 'warn', event: 'secrets.v1_refused', secretClass: 'stripe_config', owner,
+          column: 'stripe_config_encrypted' })]);
+        expect(Object.keys(refused()[0]!).sort()).toEqual(['column', 'event', 'level', 'owner', 'secretClass', 'time']);
         // A second read, also with the owner in upper case, logs nothing more.
         expect(() => decryptSecret(key, context, legacy)).toThrow(/^Unable to decrypt secret$/);
         expect(() => decryptSecret(key, { ...context, owner: owner.toUpperCase() }, legacy)).toThrow(/^Unable to decrypt secret$/);
@@ -101,6 +102,10 @@ describe('secret envelopes', () => {
         const smtpLegacy = legacySecret(key, 'smtp_config', 'private legacy value');
         expect(() => decryptSecret(key, smtp, smtpLegacy)).toThrow(/^Unable to decrypt secret$/);
         expect(refused().map((entry) => [entry.secretClass, entry.owner])).toEqual([['stripe_config', owner], ['stripe_config', otherOwner], ['smtp_config', owner]]);
+        // So is the same class and owner stored somewhere else.
+        logRefusedV1(context, 'settings.elsewhere');
+        logRefusedV1(context, 'settings.elsewhere');
+        expect(refused().slice(3).map((entry) => [entry.owner, entry.column])).toEqual([[owner, 'settings.elsewhere']]);
         // A wrong key, a damaged v2 value, or a v1 value under the wrong key or class throws the same error and logs nothing.
         lines.length = 0;
         const fresh = { secretClass: 'stripe_config', owner: uuidv7() } as const, current = encryptSecret(key, fresh, 'private current value');
@@ -117,7 +122,7 @@ describe('secret envelopes', () => {
         configureSecrets({ acceptV1: false });
         expect(() => decryptSecret(key, fresh, legacy)).toThrow(/^Unable to decrypt secret$/);
         expect(refused()).toHaveLength(1);
-        expect(every).toHaveLength(4);
+        expect(every).toHaveLength(5);
         for (const line of every) {
           for (const leaked of ['private legacy value', legacy, ...legacy.split('.').slice(1), smtpLegacy, ...smtpLegacy.split('.').slice(1), current, damaged, key.toString('hex'), key.toString('base64')])
             expect(line).not.toContain(leaked);

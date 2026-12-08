@@ -465,11 +465,14 @@ it for `snapshot` and `snapshot-check`.
   The app and `gym-app` commands refuse to read a stored secret still in a `v1`
   envelope, and the `migrate` service, which holds `APP_ENCRYPTION_KEY`, doesn't
   rewrite one: after migrations it leaves each as it is, counts it as unreadable
-  and logs `secrets.v1_refused` with its class and owning row ID, so one moved
-  into another gym's row stays refused (`docs/security-model.md`). `prepare`
+  and logs `secrets.v1_refused` with its class, owning row ID and column, so one
+  moved into another gym's row stays refused (`docs/security-model.md`). `prepare`
   runs as multi-gym mode itself; set `TENANCY=multi` on a migrate step that runs
-  any other way, which otherwise rewrites `v1` values as a single-gym install
-  does. Key rotation and restore's re-key still turn `v1` values into `v2`.
+  any other way. With `TENANCY` unset, such a step also leaves `v1` values when
+  the install holds more than one gym, but rewrites them as a single-gym install
+  does while it holds one. Key rotation and restore's re-key still turn `v1`
+  values into `v2`, so replace the refused ones first
+  ([Rotating the encryption key](#rotating-the-encryption-key)).
   v1.2.0 was the first release to refuse `v1` values in multi-gym mode, so
   upgrade a multi-gym install older than it to a v1.2 release first and let that
   release's `migrate` service run, which rewrites them. Skipping it leaves any
@@ -926,8 +929,37 @@ cd /opt/plaingym
 sudo ./rotate-key.sh
 ```
 
-It takes the updater's lock, so it never runs beside `update.sh`; a new rotation
-requires the app to be running. It then:
+`rotate-key.sh` is for single-gym installs. Don't run it on a multi-gym install:
+it runs the rotation in the `app` service, which doesn't hold the `maintenance`
+role there, so it fails and leaves the app stopped.
+
+On a multi-gym install, first replace each stored value `secrets.v1_refused`
+names. Rotation opens `v1` values and binds each to the row holding it then, so
+one moved into another gym's row would start to work there. Each warning names
+the secret class, the row ID (a gym, or a sign-in account for the `oauth_*`
+classes) and the column, and running the `migrate` step again lists what is left.
+
+* **Stripe, email and text message settings:** the gym's owner saves them again,
+  which stores them as `v2`. `GYM_INTEGRATIONS` must open them to owners (`gym`,
+  or `payments` for Stripe alone); where it doesn't, remove the value from the
+  database.
+* **Backup credentials and keys, a Google client, sign-in tokens (`oauth_*`):**
+  remove the value from the database. A multi-gym install uses none of them.
+* **The QR check-in key (`qr_key`):** leave it in place only if you know it is
+  that gym's own. Nothing generates a new one, and without it the gym's check-in
+  codes and PINs don't work, as they don't while it is refused.
+
+Then stop every app process and run `node /app/maintenance.mjs rotate-key` in a
+one-off container of the `migrate` service, with `node` as its entrypoint, the
+current key in `APP_ENCRYPTION_KEY` and the new one in `NEW_APP_ENCRYPTION_KEY`.
+Keep both keys until it succeeds, and after a failure run it again with the same
+two. Once it succeeds, put the new key in the install's configuration, run
+`node /app/maintenance.mjs restore-connect` the same way, and start the app. The
+exit codes below say when the app may start with the current key instead, which
+also needs `restore-connect` first.
+
+`rotate-key.sh` takes the updater's lock, so it never runs beside `update.sh`; a
+new rotation requires the app to be running. It then:
 
 1. generates a new key and writes the current and new keys to
    `.rotate-key.inflight` (mode 0600), before anything is encrypted with the new

@@ -156,15 +156,13 @@ describe('maintenance.mjs rotate-key', { timeout: 60_000 }, () => {
     finally { await reset.close(); }
   });
 
-  it('opens no v1 value in a multi-gym migrate run, rewrites them in a single-gym one, and refuses another TENANCY', async () => {
-    const otherGym = uuidv7(), moved = legacySecret(next, 'smtp_config', 'smtp-again');
-    const connection = openConnection(db.maintenanceUrl, 1);
-    try {
-      await connection.sql`update gyms set smtp_config_encrypted = ${moved} where id = ${gymId}::uuid`;
-      // Someone with database write access saved the first gym's value into another gym's row.
-      await createFactories(scopedDatabase(connection.db))('gyms', otherGym, { smtpConfig: moved });
+  it('rewrites v1 values in a migrate without TENANCY only while there is one gym, never in multi-gym mode, and refuses another TENANCY', async () => {
+    const otherGym = uuidv7(), only = legacySecret(next, 'smtp_config', 'smtp-only'), moved = legacySecret(next, 'smtp_config', 'smtp-again');
+    async function store(value: string): Promise<void> {
+      const connection = openConnection(db.maintenanceUrl, 1);
+      try { await connection.sql`update gyms set smtp_config_encrypted = ${value} where id = ${gymId}::uuid`; }
+      finally { await connection.close(); }
     }
-    finally { await connection.close(); }
     const otherValue = async () => {
       const check = openConnection(db.maintenanceUrl, 1);
       try {
@@ -187,26 +185,51 @@ describe('maintenance.mjs rotate-key', { timeout: 60_000 }, () => {
     }
     const events = (logs: string[]) => logs.map((line) => JSON.parse(line) as Record<string, unknown>);
 
-    await expect(migrate('Multi')).rejects.toThrow('TENANCY must be single or multi');
-    expect((await storedValues()).smtp === moved && await otherValue() === moved).toBe(true);
+    // One gym and no mode named: the value can only be that gym's, so it is rewritten.
+    await store(only);
+    expect(events(await migrate(undefined))).toEqual([expect.objectContaining({ event: 'secrets.upgraded', rewritten: 1, unreadable: 0 })]);
+    const rewritten = openSecret(next, smtp, (await storedValues()).smtp);
+    expect(rewritten.version === 'v2' && rewritten.plaintext === 'smtp-only').toBe(true);
 
-    const logs = await migrate('multi');
-    expect((await storedValues()).smtp === moved && await otherValue() === moved).toBe(true);
+    await store(moved);
+    const connection = openConnection(db.maintenanceUrl, 1);
+    // Someone with database write access saved the first gym's value into another gym's row.
+    try { await createFactories(scopedDatabase(connection.db))('gyms', otherGym, { smtpConfig: moved }); }
+    finally { await connection.close(); }
+    const unchanged = async () => (await storedValues()).smtp === moved && await otherValue() === moved;
+
+    await expect(migrate('Multi')).rejects.toThrow('TENANCY must be single or multi');
+    expect(await unchanged()).toBe(true);
+
+    // Two gyms and no mode named: both are left as they are and logged.
+    const logs = await migrate(undefined);
+    expect(await unchanged()).toBe(true);
     expect(events(logs)).toEqual([
-      ...[gymId, otherGym].sort().map((owner) => expect.objectContaining({ event: 'secrets.v1_refused', secretClass: 'smtp_config', owner })),
+      ...[gymId, otherGym].sort().map((owner) => expect.objectContaining({
+        event: 'secrets.v1_refused', secretClass: 'smtp_config', owner, column: 'smtp_config_encrypted' })),
       expect.objectContaining({ event: 'secrets.upgraded', rewritten: 0, unreadable: 2 }),
     ]);
     for (const hidden of [...moved.split('.').slice(1), 'smtp-again', hex(next)]) expect(logs.join('\n').includes(hidden)).toBe(false);
+    // Running it again changes nothing; this test's one process has already logged both values.
+    expect(events(await migrate('multi'))).toEqual([expect.objectContaining({ event: 'secrets.upgraded', rewritten: 0, unreadable: 2 })]);
+    expect(await unchanged()).toBe(true);
     configureSecrets({ acceptV1: false });
     try { expect(() => decryptSecret(next, { secretClass: 'smtp_config', owner: otherGym }, moved)).toThrow('Unable to decrypt secret'); }
     finally { configureSecrets({ acceptV1: true }); }
 
-    // Without TENANCY the install is single-gym, whose step still rewrites each value, bound to the row holding it.
-    expect(events(await migrate(undefined))).toEqual([expect.objectContaining({ event: 'secrets.upgraded', rewritten: 2, unreadable: 0 })]);
+    // A migrate that says it is single-gym rewrites each value, bound to the row holding it.
+    expect(events(await migrate('single'))).toEqual([expect.objectContaining({ event: 'secrets.upgraded', rewritten: 2, unreadable: 0 })]);
     for (const [owner, value] of [[gymId, (await storedValues()).smtp], [otherGym, await otherValue()]] as const) {
       const opened = openSecret(next, { secretClass: 'smtp_config', owner }, value);
       expect(opened.version === 'v2' && opened.plaintext === 'smtp-again').toBe(true);
     }
+
+    // Multi-gym mode itself refuses them, also while the install holds one gym.
+    const cleanup = openConnection(db.maintenanceUrl, 1);
+    try { await cleanup.sql`delete from gyms where id = ${otherGym}::uuid`; } finally { await cleanup.close(); }
+    await store(moved);
+    expect(events(await migrate('multi'))).toEqual([expect.objectContaining({ event: 'secrets.upgraded', rewritten: 0, unreadable: 1 })]);
+    expect((await storedValues()).smtp === moved).toBe(true);
   });
 
   it('logs the skipped secret upgrade when migrate has no key', async () => {

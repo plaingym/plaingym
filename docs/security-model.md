@@ -946,18 +946,22 @@ or signed copies.
   (`TENANCY=multi`) the server and `gym-app` commands refuse `v1` values when
   they read them, so a saved `v1` value put into another gym's row doesn't open
   there. A refused `v1` value fails with the same error as a wrong key, and the
-  process logs one `secrets.v1_refused` warning per secret class and owning row
-  ID (never the value or the key). Single-gym installs still read `v1` values
+  process logs one `secrets.v1_refused` warning per secret class, owning row ID
+  and column (never the value or the key). Single-gym installs still read `v1` values
   for compatibility (one gym, so no value can cross gyms). The step after
   migrations receives the app key. On a single-gym install it rewrites every
   `v1` value it can open as `v2`, bound to the row it is in then. In multi-gym
   mode (the one-shot migrate service's `database.sh prepare`, or `migrate` with
   `TENANCY=multi`) it opens no `v1` value: each stays as it is, stays refused, is
   counted as unreadable and is logged with the same warning, and the step still
-  succeeds. So a saved `v1` value put into another gym's row isn't adopted at a
-  later deploy or restart. Key rotation and restore's re-key still turn `v1`
-  values into `v2` in every mode, bound to the row each is in then. Every save,
-  restore and key rotation writes `v2`.
+  succeeds. A `migrate` run with `TENANCY` unset does the same when the install
+  holds more than one gym; with one gym or none it rewrites them. So a saved
+  `v1` value put into another gym's row isn't adopted at a later deploy or
+  restart. Key rotation and restore's re-key still turn `v1` values into `v2` in
+  every mode, bound to the row each is in then. So on a multi-gym install,
+  replace each value `secrets.v1_refused` names before rotating the key
+  (`deploy/README.md`, "Rotating the encryption key"). Every save, restore and
+  key rotation writes `v2`.
 * **Key rotation.** `deploy/rotate-key.sh` replaces `APP_ENCRYPTION_KEY` with the
   app stopped: the `maintenance` role re-encrypts every registered value from the
   old key to the new one, gym by gym in short transactions under the backup lock,

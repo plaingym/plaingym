@@ -18,13 +18,14 @@ type Transaction = Parameters<Parameters<Connection['db']['transaction']>[0]>[0]
 const restoreOverrides = { default_transaction_read_only: 'off', statement_timeout: '0', lock_timeout: '0',
   idle_in_transaction_session_timeout: '0', transaction_timeout: '0' };
 type SecretField = { readonly table: string; readonly column: string; readonly secretClass: SecretClass; readonly pending?: boolean;
-  readonly read: SQL; readonly write: (value: string) => SQL };
+  /** Where the value is stored, for the logs, when `column` only names it in the query. */
+  readonly storedIn?: string; readonly read: SQL; readonly write: (value: string) => SQL };
 // Pending credentials use the same envelope context as the active S3 column when staff confirm them.
 // They live in settings until then, so maintenance must also visit this JSON leaf.
 const maintenanceFields: readonly SecretField[] = [...encryptedFields.map((field) => ({ ...field,
   read: sql`${sql.identifier(field.column)}`, write: (value: string) => sql`${sql.identifier(field.column)} = ${value}` })),
   { table: 'gyms', column: 'pending_s3_config', secretClass: 's3_config', pending: true,
-    read: sql`settings #>> '{integrations,backup,s3Config}'`,
+    storedIn: 'settings.integrations.backup.s3Config', read: sql`settings #>> '{integrations,backup,s3Config}'`,
     write: (value: string) => sql`settings = jsonb_set(settings, '{integrations,backup,s3Config}', to_jsonb(${value}::text), false)` }];
 type SecretRow = { id: string } & Record<string, string | null>;
 /** Where a stored secret that neither key opens is: its class and its row's ID, never its value. */
@@ -58,24 +59,30 @@ async function secretRows(tx: Transaction | Connection['db'], table: string, fie
 /**
  * A row's values as `v2` under `to` (only those that change), those that open with neither key, and how many are
  * already `v2` under `to` (`done`). With `refuseV1`, a `v1` value is never opened: it stays as it is, is listed in
- * `refused`, and counts as unreadable.
+ * `refused` with where it is stored, and counts as unreadable, pending credentials included.
  */
 function rewriteRow(row: SecretRow, fields: readonly SecretField[], from: Buffer, to: Buffer, refuseV1 = false) {
-  const set = new Map<SecretField, string>(), unreadable: UnreadableSecret[] = [], refused: UnreadableSecret[] = [];
+  const set = new Map<SecretField, string>(), unreadable: UnreadableSecret[] = [];
+  const refused: (UnreadableSecret & { readonly column: string })[] = [];
   let done = 0;
   for (const field of fields) {
     const value = row[field.column];
     if (value == null) continue;
     const secret = { secretClass: field.secretClass, owner: row.id };
-    // Pending credentials that don't open stay as they are and aren't counted, so they never block a restore or a
-    // rotation: confirming them answers that staff must generate a new backup key.
-    const leave = () => { if (!field.pending) unreadable.push(secret); };
-    if (refuseV1 && value.startsWith('v1.')) { refused.push(secret); leave(); continue; }
+    if (refuseV1 && value.startsWith('v1.')) {
+      refused.push({ ...secret, column: field.storedIn ?? field.column });
+      unreadable.push(secret);
+      continue;
+    }
     try {
       const next = reencryptSecret(from, to, secret, value);
       if (next !== null) set.set(field, next);
       else done++;
-    } catch { leave(); }
+    } catch {
+      // Pending credentials that don't open stay as they are and aren't counted, so they never block a restore or a
+      // rotation: confirming them answers that staff must generate a new backup key.
+      if (!field.pending) unreadable.push(secret);
+    }
   }
   return { set, unreadable, refused, done };
 }
@@ -214,7 +221,7 @@ export class PostgresMaintenance {
       return rows[0]!.held;
     } finally { await connection.close(); }
   }
-  /** The restored install's gyms, for restoring their object-store uploads. */
+  /** The install's gyms: a restore restores their object-store uploads, and a migrate without a mode counts them. */
   async gymIds(): Promise<string[]> {
     const connection = openConnection(this.url, 1);
     try { return (await connection.sql<{ id: string }[]>`select id from gyms order by id`).map((row) => row.id); }
@@ -258,7 +265,8 @@ export class PostgresMaintenance {
    * any other must open with `from`. With `skipUnreadable`, values that don't are left unchanged and counted;
    * otherwise one rolls back its transaction and throws. Earlier transactions stay committed, so that error is not an
    * {@link UnreadableSecretsError}, which promises nothing changed: run the rotation again. With `refuseV1`, `v1`
-   * values are left unopened with those, and each is logged once its transaction has committed.
+   * values are left unopened with those, and each is logged once its transaction has committed. Such a rewrite changes
+   * nothing, since only a `v1` value is ever rewritten under the same key, so it locks no rows.
    */
   async #rewriteSecrets(from: Buffer, to: Buffer, options: { legacyOnly: boolean; skipUnreadable: boolean; refuseV1?: boolean;
     afterCommit?: (table: string) => void | Promise<void> }) {
@@ -269,9 +277,9 @@ export class PostgresMaintenance {
         const size = table === 'gyms' ? 1 : 100;
         for (let after: string | null = null; ;) {
           const page = await connection.db.transaction(async (tx) => {
-            const rows = await secretRows(tx, table, fields, after, size, { lock: true, legacyOnly: options.legacyOnly });
+            const rows = await secretRows(tx, table, fields, after, size, { lock: !options.refuseV1, legacyOnly: options.legacyOnly });
             let changed = 0, skipped = 0;
-            const refused: UnreadableSecret[] = [];
+            const refused: ReturnType<typeof rewriteRow>['refused'] = [];
             for (const row of rows) {
               const result = rewriteRow(row, fields, from, to, options.refuseV1);
               if (result.unreadable.length && !options.skipUnreadable) throw new Error('A stored secret changed during the key rotation');
@@ -283,7 +291,7 @@ export class PostgresMaintenance {
             return { last: rows.at(-1)?.id ?? null, count: rows.length, changed, skipped, refused };
           });
           rewritten += page.changed; unreadable += page.skipped;
-          page.refused.forEach(logRefusedV1);
+          for (const { column, ...secret } of page.refused) logRefusedV1(secret, column);
           if (page.count) await options.afterCommit?.(table);
           if (page.count < size) break;
           after = page.last;
@@ -294,9 +302,10 @@ export class PostgresMaintenance {
   }
   /**
    * The step after migrations: rewrites each remaining `v1` value as `v2` under the same key, binding it to the row it
-   * is in now. Values the key doesn't open stay as they are and are counted. Without `acceptV1`, as on a multi-gym
-   * install, no `v1` value is opened: each stays as it is, is counted with those and is logged as `secrets.v1_refused`,
-   * so one moved into another gym's row is never bound to it. Does nothing once all are `v2`.
+   * is in now. Values the key doesn't open stay as they are and are counted. Without `acceptV1` (a multi-gym install,
+   * or several gyms and no mode named), no `v1` value is opened: each stays as it is, is counted with those and is
+   * logged as `secrets.v1_refused`, so one moved into another gym's row is never bound to it. Does nothing once all are
+   * `v2`.
    */
   async upgradeSecrets(key: Buffer, { acceptV1 }: { acceptV1: boolean }): Promise<{ rewritten: number; unreadable: number }> {
     assertNoTransaction('secrets.upgrade');
