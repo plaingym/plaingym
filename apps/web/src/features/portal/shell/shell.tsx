@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode, type Ref } from 'react';
-import { Link, Navigate, Outlet, useNavigate, useRouterState } from '@tanstack/react-router';
+import { Link, Navigate, Outlet, useNavigate, useRouter, useRouterState } from '@tanstack/react-router';
 import { onlineManager, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { canMember, type NavigationEntry } from '@plaingym/shared';
 import { portalContracts, type PortalContext, type PortalHouseholdChoice as HouseholdChoice, type ShellBootstrap } from '@plaingym/shared/contracts';
@@ -82,6 +82,25 @@ async function refreshName(cache: QueryClient, userId: string, change: symbol, a
   const stop = cache.getQueryCache().subscribe(event => {
     if (event.query.queryKey[0] !== 'shell') return;
     if (!mine()) stop(); else if (settled()) { stop(); lift(); }
+  });
+}
+/**
+ * Answers whether the person has stayed on the portal home since this call: false once another page has opened, even if
+ * they came back, since that page may still be sending what they entered on it.
+ */
+function watchHome(history: ReturnType<typeof useRouter>['history']) {
+  const atHome = () => history.location.pathname.replace(/\/$/, '') === '/portal';
+  let stayed = atHome();
+  const stop = history.subscribe(() => { if (!atHome()) { stayed = false; stop(); } });
+  return () => stayed;
+}
+/** Runs `then` now, or, while a sign-out is being sent, only if that sign-out fails: one that works leaves the portal. */
+function unlessSignedOut(cache: QueryClient, then: () => void) {
+  if (!cache.isMutating({ mutationKey: signOutKey })) return then();
+  const stop = cache.getMutationCache().subscribe(event => {
+    if (event.mutation?.options.mutationKey?.[0] !== signOutKey[0] || event.mutation.state.status !== 'error') return;
+    stop();
+    then();
   });
 }
 /**
@@ -260,7 +279,7 @@ function FailedSignOutStatus({ ref, pending }: { ref: Ref<HTMLParagraphElement>;
   return <p ref={ref} role="status" className={pending ? 'text-sm text-muted-foreground' : 'sr-only'}>{pending && shown && t('shell/shell:signingOut')}</p>;
 }
 function AuthenticatedPortal() {
-  const bootstrap = useBootstrap(), services = useShellServices(), cache = useQueryClient(), navigate = useNavigate();
+  const bootstrap = useBootstrap(), services = useShellServices(), cache = useQueryClient(), navigate = useNavigate(), router = useRouter();
   const session = bootstrap.data?.session, member = !!session?.member && session.roles.length === 0;
   const gymId = bootstrap.data?.gym.id, userId = session?.userId, login = portalLoginKey(gymId, userId);
   const pathname = useRouterState({ select: state => state.location.pathname });
@@ -313,10 +332,18 @@ function AuthenticatedPortal() {
         // The name is asked for again whatever stopped the steps above, and the switch goes home without waiting for it.
         // This runs even if the layout that asked for the switch has gone.
         // A page shows the one language it loaded, so when the new household's member has another, the page loads again in
-        // it. Only a choice made here does that, so a load never leads to another; a sign-out being sent isn't cut off.
-        if (userId && change) void refreshName(cache, userId, change, answer => {
-          if (bootstrapLanguage(answer) !== pageLanguage() && !cache.isMutating({ mutationKey: signOutKey })) reloadPage();
-        }); else void cache.invalidateQueries({ queryKey: bootstrapKey });
+        // it. Only a choice made here does that, so a load never leads to another. The read may be slow, so by then the page
+        // loads again only if the person has stayed home and nothing is being sent (this switch itself may still count as
+        // pending); otherwise the new language shows from the next page load. A sign-out being sent isn't cut off.
+        if (userId && change) {
+          const stayedHome = watchHome(router.history);
+          void refreshName(cache, userId, change, answer => {
+            if (bootstrapLanguage(answer) === pageLanguage()) return;
+            unlessSignedOut(cache, () => {
+              if (stayedHome() && !cache.isMutating({ predicate: mutation => mutation.state.variables !== householdId })) reloadPage();
+            });
+          });
+        } else void cache.invalidateQueries({ queryKey: bootstrapKey });
       }
     },
   });

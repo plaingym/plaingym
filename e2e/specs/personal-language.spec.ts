@@ -151,3 +151,31 @@ for (const width of [360, 1280]) {
     await info.attach('admin-language-pt-BR-' + width, { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' });
   });
 }
+
+test('a staff user with no language saved goes back from the sign-in page\'s choice to the gym\'s default', async ({ page }) => {
+  // The browser keeps the choice until the save, as the server's cookie does.
+  let kept = true;
+  const saves: unknown[] = [];
+  await page.route('**/api/**', async route => {
+    const request = route.request(), path = new URL(request.url()).pathname;
+    if (path === '/api/demo') return route.fulfill({ json: { data: { mode: 'disabled' } } });
+    if (path === '/api/auth/bootstrap') return route.fulfill({ json: { data: { gym: gym(), language: kept ? 'pt-BR' : 'en',
+      session: { userId, displayName: 'Owner', roles: ['owner'], member: false }, login: { password: true, magicLink: false, google: false } } } });
+    if (path === '/api/account/language') { saves.push(request.postDataJSON()); kept = false; return route.fulfill({ json: { data: { language: null } } }); }
+    if (path === '/api/account') return route.fulfill({ json: { data: { email: 'owner@example.invalid', password: true, googleLinked: false, roles: ['owner'],
+      households: [], pendingEmail: null, emailChange: 'no_email', emailChangeProof: 'password', language: null } } });
+    return route.fulfill(notFound);
+  });
+  await page.goto(gymOrigin + '/admin/account');
+  await expect(page.locator('html')).toHaveAttribute('lang', 'pt-BR');
+  await page.locator('[aria-controls="account-menu"]').click();
+  const language = page.locator('#account-menu').getByLabel('Idioma');
+  await expect(language).toHaveValue('pt-BR');
+  await language.selectOption('');
+  await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+  expect(saves).toEqual([{ language: null }]);
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+  await page.locator('[aria-controls="account-menu"]').click();
+  await expect(page.locator('#account-menu').getByLabel('Language')).toHaveValue('');
+});

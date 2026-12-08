@@ -96,7 +96,8 @@ function useDraft(gymId: string | undefined, step: number): Draft {
   }), [storageKey, values]);
 }
 
-const FormContext = createContext<{ busy: boolean; error: string | null; run(action: () => Promise<void>): Promise<void> } | null>(null);
+/** `action` resolves false when it saved nothing and set its own message. */
+const FormContext = createContext<{ busy: boolean; error: string | null; run(action: () => Promise<void | false>): Promise<void> } | null>(null);
 /**
  * A step's form. `action` returns false when the step didn't save (it set its own message); otherwise the step's draft is
  * cleared, unless `keepDraft` (the backup destination stays until its key is confirmed).
@@ -108,7 +109,11 @@ function Form({ children, action, submit = 'continue', submitText, secondary, dr
   const state = useContext(FormContext)!;
   return <form className="space-y-4" onChange={(event) => draft?.save(event.currentTarget)} onSubmit={(event: FormEvent<HTMLFormElement>) => {
     event.preventDefault(); const data = new FormData(event.currentTarget);
-    void state.run(async () => { if (await action(data) !== false && !keepDraft) draft?.clear(); });
+    void state.run(async () => {
+      const saved = await action(data);
+      if (saved !== false && !keepDraft) draft?.clear();
+      return saved;
+    });
   }}><DraftContext.Provider value={draft?.values ?? {}}><fieldset disabled={state.busy} className="min-w-0 space-y-4">{children}</fieldset></DraftContext.Provider>
     <SetupActions>{state.error && <p className="w-full text-sm font-medium">{t('setup/setup:seeError')}</p>}
       <Button type="submit" disabled={state.busy}>{state.busy ? t('setup/setup:saving') : submitText ?? t('setup/setup:' + submit)}</Button>{secondary}</SetupActions></form>;
@@ -161,6 +166,10 @@ export function SetupWizard({ client = setupClient, registries = createRegistrie
   // That late message leaves the focus alone when the owner has put it somewhere else by then.
   const [quietError, setQuietError] = useState(false);
   const errorBox = useRevealed<HTMLDivElement>(quietError ? null : error);
+  // A message has shown and nothing has been saved since: the owner may still be correcting what they typed, such as a
+  // client Google rejected, whose message goes as soon as they edit it.
+  const [unsaved, setUnsaved] = useState(false);
+  useEffect(() => { if (error !== null || conflictPending) setUnsaved(true); }, [error, conflictPending]);
   const [restore, setRestore] = useState(false);
   // The first screen's country, language and currency, kept in the browser until the gym details save them. The screen
   // comes before step 0 and opens again from steps 0 to 2 to change the choice.
@@ -215,10 +224,10 @@ export function SetupWizard({ client = setupClient, registries = createRegistrie
   };
   const refresh = () => { setOverride(null); return readAgain(); };
   const proceed = () => { setHeld(null); void refresh(); };
-  const run = async (action: () => Promise<void>) => {
+  const run = async (action: () => Promise<void | false>) => {
     if (busy) return;
     setBusy(true); setError(null); setConflictPending(false); setQuietError(false);
-    try { await action(); }
+    try { if (await action() !== false) setUnsaved(false); }
     catch (failure) {
       const reasons = failure instanceof ApiError ? failure.reason : [];
       const emailUnavailable = failure instanceof ApiError && failure.status === 503 && failure.code === 'EMAIL_UNAVAILABLE';
@@ -306,10 +315,12 @@ export function SetupWizard({ client = setupClient, registries = createRegistrie
     }, () => { /* no answer: the page keeps its language until it is next loaded */ });
   }, [choiceUsed, choice, services]);
   // The reload waits for what it would take with it: a save still running (its answer may say that setup changed
-  // elsewhere), a message, a confirmation, a backup key not yet confirmed, or the finished screen. The unavailable screen
-  // shows none of the steps' own.
+  // elsewhere), a message and then the next save that works, a confirmation, a backup key not yet confirmed, or the
+  // finished screen. It also waits for the sign-in form's "check your inbox" note, from the moment the link is sent, while
+  // the read that puts that form up is still on its way. The unavailable screen shows none of the steps' own.
+  const inboxNote = sent && step >= 2 && !session.data?.session?.roles.includes('owner');
   const keepsPage = busy || complete || finalFinishing
-    || (!unavailable && (conflictPending || error !== null || held !== null || backupKey !== null));
+    || (!unavailable && (conflictPending || error !== null || unsaved || held !== null || backupKey !== null || inboxNote));
   useEffect(() => {
     if (!reloadDue || keepsPage) return;
     setReloadDue(false); reloadPage();
@@ -567,8 +578,9 @@ export function SetupWizard({ client = setupClient, registries = createRegistrie
             <GoogleClientFields idPrefix="setup-google" rejected={error === 'googleRejected'} onEdit={() => { if (error === 'googleRejected') setError(null); }} /></Form>)}
         {step === 6 && !googlePage && (Stripe ? <SetupHoldContext.Provider value={{
           connected: held?.kind === 'stripe' ? { mode: held.mode, webhookRegistered: held.webhookRegistered } : null,
-          hold: (connected) => setHeld({ kind: 'stripe', ...connected }),
-          release: async () => { await refresh(); setHeld(null); },
+          // This step sends its own requests, and calls these only after one has saved, so an earlier message goes as in `run`.
+          hold: (connected) => { setError(null); setUnsaved(false); setHeld({ kind: 'stripe', ...connected }); },
+          release: async () => { setError(null); await refresh(); setUnsaved(false); setHeld(null); },
         }}><Stripe /></SetupHoldContext.Provider>
           : <><p>{t('setup/setup:stripeHint')}</p><SetupActions><Button disabled={busy} onClick={() => void run(async () => { await client.call('stripe', { choice: 'skip', revision }); await refresh(); })}>{t('setup/setup:continue')}</Button></SetupActions></>)}
         {step === 7 && <><p>{t('setup/setup:backupHint')}</p><p>{t('setup/setup:retention')}</p>

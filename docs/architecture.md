@@ -130,8 +130,10 @@ language, country and currency on the setup wizard's first screen (saved with th
 **Settings → Gym details → Language and region** (`PATCH /api/settings/language`). An adult member sets their own
 language in the portal and the payer each child's (`PUT /api/portal/members/{memberId}/language`, the leaderboard's
 manage rule), staff set any member's through the member update, and each staff user sets their own for the admin
-(`PUT /api/account/language`, on their staff profile). Saving one's own language expires the `lang` cookie, so the
-saved language applies from the next page.
+(`PUT /api/account/language`, on their staff profile). Saving one's own language, the gym's default included, expires
+the `lang` cookie and the sign-in page's mark beside it, so the saved language applies from the next page. While someone
+has none saved and the bootstrap answers in another language than the gym's (a choice the browser keeps), the account
+menu shows that language as chosen, so choosing the gym's default clears it.
 
 **After sign-in**, a saved language wins over a choice left in the browser (`preferSavedLanguage`): the shell bootstrap
 (`GET /api/auth/bootstrap`, the first read of the admin and the portal) and the portal's context read expire the `lang`
@@ -145,7 +147,8 @@ the browser's choice. A choice made with the sign-in page's switcher, which the 
 for an hour, becomes an adult member's own language at the portal's context read (`areas/portal/household.md`); a
 `?lang=` link alone saves nothing. A page shows the one language it loaded, so a password sign-in answered in another
 one loads its destination as a new page, and choosing or switching household in the portal loads the page again when
-the bootstrap read after it answers in another language.
+the bootstrap read after it answers in another language, if the person has stayed on the portal home and nothing is
+being sent (`apps/web/src/features/portal/shell/README.md`).
 
 **A request's language** (`createLanguageMiddleware`, after session loading): a listed tag in `?lang=` (which also
 sets the `lang` cookie: first-party, `SameSite=Lax`, one year, holding only the tag), else the `lang` cookie, else

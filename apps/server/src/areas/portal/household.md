@@ -39,9 +39,10 @@ gym has the language switcher off it is 403, and the portal hides its language
 controls (staff still set languages on the member page). The members service
 writes it with the revision check and a `member.language_changed` audit (no tag, only
 `changeSource: 'portal'`); the same choice
-again writes nothing. When the login changes its own member's language, the
-answer also expires the browser's `lang` cookie, so the next page follows the
-saved language rather than the switcher's earlier choice. Member reads report
+again writes nothing. When the login saves its own member's language (null, the
+gym's default, included), the answer also expires the browser's `lang` cookie and
+`lang_choice` mark, so the next page follows the saved language rather than the
+switcher's earlier choice. Member reads report
 `language` from the household query, and `leadLanguage`, the language that
 member's own lead chose on a public form (null when none), which both language
 controls name on their gym default option: it counts as the member's language for
@@ -52,7 +53,9 @@ offers the login's own member's language when the login decides it, and reloads
 the portal in it (a child's own login gets no choice; a payer who isn't on the
 roster switches like a visitor, through `?lang=`); the household page offers each
 member the login decides for. Both name a saved tag that no pack has by that tag,
-and keep it until another is chosen.
+and keep it until another is chosen. With none saved and a browser choice in
+another language than the gym's, the account menu shows that choice as the current
+one, so the gym's default can be chosen to clear it.
 
 `GET /api/portal/context`, which the portal reads first after a sign-in, settles
 the browser's choice while the gym has the switcher on. When the login's own member

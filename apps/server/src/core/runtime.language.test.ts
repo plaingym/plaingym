@@ -109,6 +109,27 @@ async function askForLink(cookie?: string) {
 /** The browser's switcher choice: the `lang` cookie and the sign-in page's mark beside it. */
 const chose = (language: string) => `${appCookieName(languageCookie)}=${language}; ${appCookieName(signInChoiceCookie)}=${language}`;
 
+it('shows the gym\'s language again once the gym\'s default is chosen after a sign-in page choice, through the runtime', async () => {
+  const sandbox = app.sandbox, owner = await app.login('owner');
+  await setLanguages({ language: 'en', languageSwitcher: true }, null);
+  const shown = async (cookie: string) => {
+    const response = await app.runtime.app.request(`${sandbox.origin}/api/auth/bootstrap`, { headers: app.headers(sandbox, cookie) });
+    expect(response.status, await response.clone().text()).toBe(200);
+    return (await response.json()).data.language as string;
+  };
+  const browser = `${owner}; ${chose('pt-BR')}`;
+  expect(await shown(browser)).toBe('pt-BR');
+
+  const saved = await app.runtime.app.request(`${sandbox.origin}/api/account/language`, { method: 'PUT',
+    headers: { ...app.headers(sandbox, browser), origin: sandbox.origin, 'content-type': 'application/json' },
+    body: JSON.stringify({ language: null }) });
+  expect(saved.status, await saved.clone().text()).toBe(200);
+  // The answer expires both cookies, so the browser's next page load sends only its session.
+  const expired = saved.headers.getSetCookie().filter(cookie => /Max-Age=0/i.test(cookie)).map(cookie => cookie.split('=')[0]);
+  expect(expired).toEqual([appCookieName(languageCookie), appCookieName(signInChoiceCookie)]);
+  expect(await shown(owner)).toBe('en');
+}, 90_000);
+
 it('writes the login switch page in the request\'s language through the runtime', async () => {
   const sandbox = app.sandbox, student = await app.login('student');
   await setLanguages({ language: 'en', languageSwitcher: true }, null);

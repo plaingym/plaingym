@@ -4,8 +4,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { AppError } from '@plaingym/shared';
 import { portalContracts as contracts, portalLeaderboardContracts, portalMemberParamsSchema } from '@plaingym/shared/contracts';
 import { route as plainRoute } from '../../core/registry.js';
-import { deleteAppCookie } from '../../core/cookies.js';
-import { languageCookie } from '../../core/language.js';
+import { forgetSwitcherChoice } from '../../core/language.js';
 import { portalRoute as route, portalIdentity } from './auth.permissions.js';
 import { createPortalHouseholdService, ok, type PortalHouseholdService } from './household.js';
 
@@ -46,7 +45,7 @@ export function createPortalHouseholdProfileRoutes(service: PortalHouseholdServi
       const context = c.get('context'), memberId = c.req.valid('param').memberId; c.header('Cache-Control', 'no-store');
       const data = await service.changeLanguage(portalIdentity(context), memberId, c.req.valid('json'), context.gym);
       // The login's own language is saved now, so the switcher's earlier choice in this browser no longer overrides it.
-      if (context.principal.kind === 'member' && context.principal.scope.memberId === memberId) deleteAppCookie(c, languageCookie);
+      if (context.principal.kind === 'member' && context.principal.scope.memberId === memberId) forgetSwitcherChoice(c);
       return c.json({ data }, 200);
     }),
     route({ ...contracts.changeHouseholdSmsConsent, request: { body: { required: true, content: { 'application/json': { schema: contracts.changeHouseholdSmsConsent.body } } } }, responses: ok('Updated billing phone SMS consent', contracts.changeHouseholdSmsConsent.response) }, async c => {

@@ -981,11 +981,11 @@ describe('setup wizard’s kept country choice', () => {
   });
 
   /** Another browser saved the gym details first: this page's save is refused as stale and its status moves on. */
-  async function refusedAsStale(reloadFails = false) {
+  async function refusedAsStale(reloadFails = false, movedTo = 3, googleSkipped = false) {
     const server = start(2);
     await screen.findByText('Brasil · Português (Brasil) · BRL');
     const answer = server.fetcher.getMockImplementation()!;
-    const movedOn = () => Response.json({ data: { currentStep: 3, completedSteps: [0, 1, 2], completed: false, revision: 2 } });
+    const movedOn = () => Response.json({ data: { currentStep: movedTo, completedSteps: Array.from({ length: movedTo }, (_, i) => i), completed: false, revision: 2, googleSkipped } });
     server.fetcher.mockImplementation(async (path, options) => {
       if (String(path) !== '/api/setup/gym') return answer(path, options);
       statusAnswer = reloadFails ? () => Response.json({}, { status: 500 }) : movedOn;
@@ -1020,6 +1020,93 @@ describe('setup wizard’s kept country choice', () => {
     expect(await screen.findByText(changed)).toBeDefined();
     await settle();
     expect(reloadPage).not.toHaveBeenCalled();
+  });
+  it('keeps holding the reload while a rejected Google client is edited, until a save works', async () => {
+    const server = await refusedAsStale(false, 6);
+    await screen.findByText(changed);
+    await settle();
+    let rejected = true;
+    server.fetcher.mockImplementation(async (path, options) => String(path).endsWith('/google') && rejected
+      ? Response.json({ error: { code: 'invalid_request', details: { reason: ['google_rejected'] } } }, { status: 400 })
+      : server.answer(path, options));
+    const secret = await waitFor(() => document.querySelector<HTMLInputElement>('input[name="clientSecret"]')!);
+    await userEvent.type(document.querySelector<HTMLInputElement>('input[name="clientId"]')!, 'client.apps.googleusercontent.com');
+    await userEvent.type(secret, 'secret');
+    await userEvent.click(screen.getByRole('button', { name: 'Salvar cliente do Google' }));
+    await screen.findByRole('alert');
+    await userEvent.type(secret, '-fixed');
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(reloadPage).not.toHaveBeenCalled();
+    expect(secret.value).toBe('secret-fixed');
+    rejected = false;
+    await userEvent.click(screen.getByRole('button', { name: 'Salvar cliente do Google' }));
+    // The saved step's confirmation holds it next.
+    const next = await screen.findByRole('button', { name: 'Continuar' });
+    expect(reloadPage).not.toHaveBeenCalled();
+    await userEvent.click(next);
+    await waitFor(() => expect(reloadPage).toHaveBeenCalledOnce());
+  });
+  it.each(['connected', 'skipped'] as const)('drops the message and reloads once the Stripe step is %s', async how => {
+    const server = await refusedAsStale(false, 6, true);
+    await screen.findByText(changed);
+    await settle();
+    expect(reloadPage).not.toHaveBeenCalled();
+    statusAnswer = null; server.fetcher.mockImplementation(server.answer);
+    if (how === 'skipped') await userEvent.click(await screen.findByRole('button', { name: 'Configurar depois' }));
+    else {
+      const key = await waitFor(() => document.querySelector<HTMLInputElement>('input[type="password"]')!);
+      await userEvent.type(key, 'rk_test_SYNTHETIC');
+      fireEvent.submit(key.form!);
+      // The confirmation holds the reload next, without the earlier message beside it.
+      const next = await screen.findByRole('button', { name: 'Continuar para os backups' });
+      expect(screen.queryByText(changed)).toBeNull();
+      expect(reloadPage).not.toHaveBeenCalled();
+      await userEvent.click(next);
+    }
+    await waitFor(() => expect(reloadPage).toHaveBeenCalledOnce());
+    expect(screen.queryByText(changed)).toBeNull();
+  });
+  it.each(['owner step', 'sign-in form'] as const)('holds the reload for the “check your inbox” note of a link sent from the %s', async from => {
+    const bootstrap = await services.loadBootstrap();
+    let signedIn = false;
+    vi.mocked(services.loadBootstrap).mockImplementation(async () => ({ ...bootstrap,
+      session: signedIn ? bootstrap.session : null, login: { password: false, magicLink: true } }));
+    vi.mocked(services.loadBootstrap).mockClear();
+    try {
+      const server = start(from === 'owner step' ? 1 : 2);
+      const answer = server.fetcher.getMockImplementation()!;
+      // Another browser moves setup on while the link is being sent.
+      let send!: () => void;
+      const sending = new Promise<void>((resolve) => { send = resolve; });
+      server.fetcher.mockImplementation(async (path, options) => {
+        if (!String(path).endsWith('/magic-link')) return answer(path, options);
+        statusAnswer = () => Response.json({ data: { currentStep: 3, completedSteps: [0, 1, 2], completed: false, revision: 2 } });
+        fireEvent(window, new Event('visibilitychange'));
+        await sending;
+        return Response.json({});
+      });
+      const email = await waitFor(() => {
+        const input = document.querySelector<HTMLInputElement>('input[name="email"]');
+        expect(input).not.toBeNull();
+        return input!;
+      });
+      fireEvent.change(email, { target: { value: 'owner@example.test' } });
+      if (from === 'owner step') {
+        fireEvent.change(document.querySelector('input[name="ownerName"]')!, { target: { value: 'Owner' } });
+        fireEvent.change(document.querySelector('input[name="password"]')!, { target: { value: 'a long enough phrase' } });
+      }
+      fireEvent.submit(email.form!);
+      // From the owner step the status is read again only after the link is sent.
+      if (from === 'sign-in form') await waitFor(() => expect(localStorage.getItem('setup.country')).toBeNull());
+      await act(async () => send());
+      await screen.findByText('Procure na sua caixa de entrada um link para entrar e depois volte aqui para continuar a configuração.');
+      await settle();
+      expect(reloadPage).not.toHaveBeenCalled();
+      // The link is opened: the owner is signed in, the form and its note give way to the step, and the page starts again.
+      signedIn = true;
+      fireEvent(window, new Event('visibilitychange'));
+      await waitFor(() => expect(reloadPage).toHaveBeenCalledOnce());
+    } finally { vi.mocked(services.loadBootstrap).mockReset().mockResolvedValue(bootstrap); }
   });
   it.each([
     ['the language the page already shows, without a reload', 'pt-BR', 'pt-BR', undefined, 0],

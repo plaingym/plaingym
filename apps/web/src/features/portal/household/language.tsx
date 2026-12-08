@@ -2,7 +2,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { portalContracts, type PortalMember } from '@plaingym/shared/contracts';
 import { t } from '../../../lib/i18n.js';
-import { LanguageSaveStatus, LanguageSelect, MenuLanguage, reloadInto, useGymLanguage, VisitorLanguageChoice } from '../../account/language.js';
+import { LanguageSaveStatus, LanguageSelect, MenuLanguage, OwnLanguageMenu, reloadInto, useGymLanguage, VisitorLanguageChoice } from '../../account/language.js';
 import { usePortalScope, type PortalScope } from './api.js';
 
 type Reloading = Parameters<typeof reloadInto>[1];
@@ -30,12 +30,7 @@ function OwnLanguage({ memberId, location }: { memberId: string; location?: Relo
   const save = useMutation({ mutationFn: (language: string | null) => saveLanguage(scope, member.data!, language), onSuccess: () => reloadInto(undefined, location) });
   // A child's own login reads its member but doesn't decide its language: the payer does, on the household page.
   if (member.data?.manageable !== true) return null;
-  const busy = save.isPending || save.isSuccess;
-  return <MenuLanguage>
-    <LanguageSelect label={text('label')} value={busy ? save.variables ?? null : member.data.language ?? null} fallback={member.data.leadLanguage ?? null} disabled={busy}
-      onChange={language => { if (language !== (member.data?.language ?? null)) save.mutate(language); }} />
-    <LanguageSaveStatus pending={busy} failed={save.isError} />
-  </MenuLanguage>;
+  return <OwnLanguageMenu saved={member.data.language ?? null} save={save} fallback={member.data.leadLanguage ?? null} />;
 }
 
 /**

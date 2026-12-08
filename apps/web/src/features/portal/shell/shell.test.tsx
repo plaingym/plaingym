@@ -302,6 +302,46 @@ it('keeps the page in its language when the new name can\'t be read, a sign-out 
   await waitFor(() => expect(identity()).toBe('Noa Second · Member'));
   expect(reloadPage).not.toHaveBeenCalled();
 });
+/** Switches to the household that answers in Portuguese and holds the read that says so, once the switch has gone home. */
+async function switchWithSlowRead() {
+  const f = portal(ids.first, { secondLanguage: 'pt-BR', hold: true }), user = userEvent.setup();
+  await user.selectOptions(await screen.findByRole('combobox'), ids.second);
+  await waitFor(() => expect(f.bootstrapGates).toHaveLength(1));
+  await waitFor(() => expect(f.cache.isMutating()).toBe(0));
+  expect(f.router.state.location.pathname).toBe('/portal');
+  return { f, user };
+}
+it.each(['on another page', 'back home from another page'] as const)('keeps the page when a slow read finds the person %s', async where => {
+  const { f } = await switchWithSlowRead();
+  await act(() => f.router.navigate({ to: '/portal/schedule' }));
+  if (where === 'back home from another page') await act(() => f.router.navigate({ to: '/portal' }));
+  f.release();
+  await waitFor(() => expect(identity()).toBe('Noa Second · Member'));
+  expect(reloadPage).not.toHaveBeenCalled();
+});
+it('keeps the page when a slow read finds a request being sent', async () => {
+  const { f } = await switchWithSlowRead();
+  const sending = f.cache.getMutationCache().build(f.cache, { mutationFn: () => new Promise<void>(() => undefined) });
+  void sending.execute(undefined);
+  f.release();
+  await waitFor(() => expect(identity()).toBe('Noa Second · Member'));
+  expect(reloadPage).not.toHaveBeenCalled();
+});
+it.each(['stays home', 'has left home'] as const)('makes up for the reload a sign-out held back once it fails, while the person %s', async where => {
+  const { f, user } = await switchWithSlowRead();
+  let fail!: () => void;
+  f.signOut.mockImplementation(() => new Promise((_, reject) => { fail = () => reject(new Error('offline')); }));
+  await user.click(await screen.findByRole('button', { name: 'Account' }));
+  await user.click(screen.getByRole('button', { name: 'Sign out' }));
+  f.release();
+  await waitFor(() => expect(identity()).toBe('Noa Second · Member'));
+  expect(reloadPage).not.toHaveBeenCalled();
+  if (where === 'has left home') await act(() => f.router.navigate({ to: '/portal/schedule' }));
+  await act(async () => fail());
+  await screen.findByText(signOutFailed);
+  if (where === 'stays home') await waitFor(() => expect(reloadPage).toHaveBeenCalledOnce());
+  else expect(reloadPage).not.toHaveBeenCalled();
+});
 it('updates the header name when the server opens another household on its own', async () => {
   const f = portal(ids.first);
   expect(await screen.findByRole('heading', { name: 'Welcome to your member portal' })).toBeDefined();

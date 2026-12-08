@@ -8,14 +8,16 @@ import { loadLanguage } from '../../../lib/i18n.js';
 import type { PortalScope } from './api.js';
 
 const gym = vi.hoisted(() => ({ current: { language: 'en', languageSwitcher: undefined as boolean | undefined } }));
+/** The language the server answered the page in. */
+const answered = vi.hoisted(() => ({ current: undefined as string | undefined }));
 const call = vi.hoisted(() => vi.fn());
-vi.mock('../../../app/context.js', () => ({ useBootstrap: () => ({ data: { gym: gym.current } }) }));
+vi.mock('../../../app/context.js', () => ({ useBootstrap: () => ({ data: { gym: gym.current, language: answered.current } }) }));
 const scope = vi.hoisted(() => ({ key: ['portal', 'gym', 'user', 'household', 'home'], ready: true, moving: false, refreshing: false, settling: false,
   own: <T,>(answer: T) => answer, run: <T,>(operation: () => Promise<T>) => operation(), call }));
 vi.mock('./api.js', () => ({ usePortalScope: () => scope }));
 const { MemberLanguage, PortalLanguageChoice } = await import('./language.js');
 
-afterEach(() => { cleanup(); call.mockReset(); gym.current = { language: 'en', languageSwitcher: undefined }; });
+afterEach(() => { cleanup(); call.mockReset(); gym.current = { language: 'en', languageSwitcher: undefined }; answered.current = undefined; });
 const page = () => ({ pathname: '/portal/household', search: '?lang=en', hash: '', assign: vi.fn(), reload: vi.fn() });
 const member = (overrides: Partial<PortalMember> = {}) => ({ id: '019ab4f0-0000-7000-8000-000000000002', firstName: 'Kim', lastName: 'Rivera', email: null, phone: null,
   dateOfBirth: '2016-06-01', photoKey: null, status: 'active', emergencyContacts: [], language: null, manageable: true, revision: 3,
@@ -34,6 +36,18 @@ describe('the portal header\'s language switcher', () => {
     fireEvent.change(select, { target: { value: 'pt-BR' } });
     await waitFor(() => expect(location.assign).toHaveBeenCalledWith('/portal/household'));
     expect(call.mock.calls[1]).toEqual([portalContracts.changeMemberLanguage, { language: 'pt-BR', revision: 3 }, { memberId: own.id }]);
+  });
+
+  it('shows the choice the browser keeps for a member with none saved, so the gym\'s default can be chosen', async () => {
+    const own = member({ dateOfBirth: '1990-01-01' }), location = page();
+    answered.current = 'pt-BR';
+    call.mockResolvedValue({ data: own, householdId: 'home' });
+    wrap(<PortalLanguageChoice memberId={own.id} location={location} />);
+    const select = await screen.findByLabelText('Language') as HTMLSelectElement;
+    expect(select.value).toBe('pt-BR');
+    fireEvent.change(select, { target: { value: '' } });
+    await waitFor(() => expect(location.assign).toHaveBeenCalledWith('/portal/household'));
+    expect(call.mock.calls[1]).toEqual([portalContracts.changeMemberLanguage, { language: null, revision: 3 }, { memberId: own.id }]);
   });
 
   it('shows a saved tag no pack has, in the menu and on the household page, and keeps it', async () => {

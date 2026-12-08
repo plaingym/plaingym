@@ -20,7 +20,7 @@ import { createPortalAuthorization, isPortalRoute } from './auth.permissions.js'
 import { createPortalAuthRoutes } from './auth.routes.js';
 import { createPortalHouseholdService } from './household.js';
 import { createPortalHouseholdProfileRoutes } from './household.routes.js';
-import { adultPrincipal, answerFor, otherPayerPrincipal, outsidePrincipals, payerPrincipal, portalFixture, rememberPortalApp, send, type PortalFixture } from './household.fixture.js';
+import { adultPrincipal, answerFor, otherPayerPrincipal, outsidePrincipals, payerPrincipal, portalFixture, portalTestHeaders, rememberPortalApp, send, type PortalFixture } from './household.fixture.js';
 
 const db = useTestDatabase(), factory = createFactories(db), clock = new TestClock('2026-12-04T16:00:00Z');
 beforeAll(() => initializeDatabase(db.appUrl));
@@ -162,6 +162,15 @@ describe('a visitor\'s language at sign-in', () => {
     server.request('/api/portal/context' + query, { headers: cookie ? { cookie } : {} });
   /** What the browser holds after the sign-in page's switcher: the choice and the mark beside it. */
   const switched = (tag: string) => `lang=${tag}; lang_choice=${tag}`;
+
+  it('clears the choice and the mark beside it when the member chooses the gym\'s default with none saved', async () => {
+    const f = await portalFixture(factory), adult = app(f, adultPrincipal(f));
+    const chosen = await adult.request(path(f.adult.id), { method: 'PUT', body: JSON.stringify({ language: null, revision: f.adult.revision }),
+      headers: { 'content-type': 'application/json', origin: 'http://localhost', ...portalTestHeaders(adult), cookie: switched('pt-BR') } });
+    expect(chosen.status, await chosen.clone().text()).toBe(200);
+    expect(chosen.headers.getSetCookie().filter(cookie => /Max-Age=0/i.test(cookie)).map(cookie => cookie.split('=')[0])).toEqual(['lang', 'lang_choice']);
+    expect(await language(f.gymId, f.adult.id)).toBeNull();
+  });
 
   it('saves the sign-in switcher\'s choice as the member\'s own when they have none, once, and clears the cookie', async () => {
     const f = await portalFixture(factory), adult = app(f, adultPrincipal(f));

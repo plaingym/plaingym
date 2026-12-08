@@ -7,10 +7,12 @@ import type { AccountSummary } from '@plaingym/shared/contracts';
 import type { AccountClient } from './client.js';
 
 const gym = vi.hoisted(() => ({ current: { language: 'en', languageSwitcher: undefined as boolean | undefined } }));
-vi.mock('../../app/context.js', () => ({ useBootstrap: () => ({ data: { gym: gym.current } }) }));
+/** The language the server answered the page in. */
+const answered = vi.hoisted(() => ({ current: undefined as string | undefined }));
+vi.mock('../../app/context.js', () => ({ useBootstrap: () => ({ data: { gym: gym.current, language: answered.current } }) }));
 const { LanguageSelect, StaffLanguageChoice, VisitorLanguageChoice, languageAddress, openInAnsweredLanguage } = await import('./language.js');
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); gym.current = { language: 'en', languageSwitcher: undefined }; });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); gym.current = { language: 'en', languageSwitcher: undefined }; answered.current = undefined; });
 const page = (search = '', hash = '') => ({ pathname: '/portal/schedule', search, hash, assign: vi.fn(), reload: vi.fn() });
 const options = () => (screen.getByRole('combobox') as HTMLSelectElement).options;
 const summary: AccountSummary = { email: 'owner@example.test', password: true, googleLinked: false, roles: ['owner'], households: [],
@@ -120,6 +122,35 @@ describe('a staff user\'s own language in the account menu', () => {
     expect((await screen.findByRole('alert')).textContent).toBe('The language wasn\'t saved. Try again.');
     expect(location.assign).not.toHaveBeenCalled();
     expect(location.reload).not.toHaveBeenCalled();
+  });
+
+  it('shows the choice the browser keeps while none is saved, so the gym\'s default can be chosen', async () => {
+    answered.current = 'pt-BR';
+    const { client, location } = staff(summary);
+    const select = await screen.findByLabelText('Language') as HTMLSelectElement;
+    expect([select.value, select.options[0]!.text]).toEqual(['pt-BR', 'Gym default (English)']);
+    fireEvent.change(select, { target: { value: 'pt-BR' } });
+    expect(client.changeLanguage).not.toHaveBeenCalled();
+    fireEvent.change(select, { target: { value: '' } });
+    await waitFor(() => expect(location.assign).toHaveBeenCalledWith('/portal/schedule'));
+    expect(client.changeLanguage).toHaveBeenCalledExactlyOnceWith(null);
+    expect(select.value).toBe('');
+    // The new page is answered in the gym's language, the choice gone.
+    cleanup();
+    answered.current = 'en';
+    staff(summary);
+    expect((await screen.findByLabelText('Language') as HTMLSelectElement).value).toBe('');
+  });
+
+  it.each([
+    ['the gym\'s own language', 'pt-BR', 'pt-BR', null, ''],
+    ['English, for a gym in a language no pack has', 'xx-YY', 'en', null, ''],
+    ['a saved language, whatever the page was asked for in', 'en', 'pt-BR', 'en', 'en'],
+  ])('reads no kept choice in %s', async (_, language, page, saved, chosen) => {
+    gym.current = { language, languageSwitcher: undefined };
+    answered.current = page;
+    staff({ ...summary, language: saved });
+    expect((await screen.findByLabelText('Language') as HTMLSelectElement).value).toBe(chosen);
   });
 
   it('shows nothing for a login without staff roles here', async () => {

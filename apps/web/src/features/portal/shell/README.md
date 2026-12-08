@@ -10,8 +10,10 @@ stores the household with the session on the server, then writes it into the cac
 cancelling a list load that began before the switch) and removes every other household's cached queries,
 which also cancels their loads in flight. It then reads the lists again, asks for the bootstrap again and
 returns to the portal home without waiting for that refetch. When that bootstrap answers in another language than the
-page shows (the new household's member has their own, or the previous one had), the page loads again in it, unless a
-sign-out is being sent. A household the server opens on its own keeps the page, and its notice, until the next load. Every portal answer names the household the server read it for. An answer, the shell's context or a
+page shows (the new household's member has their own, or the previous one had), the page loads again in it, but only
+while the person has stayed on the portal home since the switch and nothing is being sent: otherwise the new language
+shows from the next page load. While a sign-out is being sent the reload waits, and runs if that sign-out fails. A
+household the server opens on its own keeps the page, and its notice, until the next load. Every portal answer names the household the server read it for. An answer, the shell's context or a
 page's, for a household other than the one its key names is never stored (the household lists are read again instead).
 A page shows loading during a recovery it started, with its forms and signatures still mounted. One the shell started leaves the page on screen until the lists answer.
 A failed recovery keeps the draft. A confirmed move resets the page's local state

@@ -9,8 +9,7 @@ import { jsx } from 'hono/jsx/jsx-runtime';
 import { route } from '../../core/registry.js';
 import type { RequestEnvironment } from '../../core/context.js';
 import { cspNonce } from '../../core/csp.js';
-import { deleteAppCookie } from '../../core/cookies.js';
-import { createContextTranslator, currentLanguage, languageCookie, withPrincipalLanguage } from '../../core/language.js';
+import { createContextTranslator, currentLanguage, forgetSwitcherChoice, withPrincipalLanguage } from '../../core/language.js';
 import { buildLabel, buildLabelItem } from '../health/build-label.js';
 import { requestSession } from '../../infra/auth/middleware.js';
 import { createEmailChangeService, emailChangePagePath, type EmailChangeMail, type EmailChangeService } from '../../infra/auth/email-change.js';
@@ -201,8 +200,9 @@ export function createAccountRoutes(options?: AccountRouteOptions) {
         if (language !== null) await audit(tx, 'staff.language_changed', row.id, { language: 'gym' }, { language });
       });
     }
-    // The saved language applies from the next page; the switcher's earlier choice in this browser would override it.
-    deleteAppCookie(context, languageCookie);
+    // The saved language, or the gym's for null, applies from the next page; the switcher's earlier choice in this browser,
+    // such as the sign-in page's, would override it.
+    forgetSwitcherChoice(context);
     return context.json({ data: { language } }, 200);
   }),
   // The page the emailed link opens is server-rendered HTML, outside the JSON contracts, like the staff invitation page.

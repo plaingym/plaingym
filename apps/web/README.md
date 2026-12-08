@@ -42,9 +42,12 @@ wizard's first screen chose wins while it is kept in the browser (`src/lib/setup
 a listed language in `?lang=` wins over it, and before a gym exists applies with no choice kept too. Once setup is past
 the gym details or complete, even through another
 browser, the page forgets the choice and shows the gym's language, or a listed `?lang=` of its address while the
-gym's switcher is on. An open wizard that has to reload for this waits while it shows an error (such as that setup
-changed in another window), a saved step's confirmation, an unconfirmed backup key or the finished screen, and while a
-save runs.
+gym's switcher is on. An open wizard that has to reload for this waits while a save runs, while it shows a saved step's
+confirmation, an unconfirmed backup key, the sign-in form's "check your inbox" note or the finished screen, and, once it
+has shown an error (such as that setup changed in another window), until a later save works, even if the error has gone
+as the owner corrects a field.
+An account menu's language select (`OwnLanguageMenu`) shows the choice the browser keeps for someone with no language
+saved (the bootstrap answers in another language than the gym's), so the gym's default can be chosen.
 The sign-in page's switcher (`VisitorLanguageChoice signIn`, `src/features/account/language.tsx`) marks its choice in a
 `lang_choice` cookie, so the server saves only that choice for a member with no language saved. A password sign-in
 stays in the page, so when the signed-in bootstrap answers in another language (the login's saved one),

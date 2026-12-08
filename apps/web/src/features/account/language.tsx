@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useId, useState, type ReactNode } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
-import { englishLanguage, languagePacks } from '@plaingym/shared';
+import { useMutation, useQuery, type UseMutationResult } from '@tanstack/react-query';
+import { englishLanguage, languagePacks, resolveLanguage } from '@plaingym/shared';
 import { useBootstrap } from '../../app/context.js';
 import { Label } from '../../components/ui/label.js';
 import { Select } from '../../components/ui/select.js';
@@ -16,6 +16,17 @@ export const languageName = (tag: string) => languagePacks.find(pack => pack.tag
 export function useGymLanguage() {
   const gym = useBootstrap().data?.gym;
   return { gymLanguage: gym?.language ?? englishLanguage, switcher: gym?.languageSwitcher !== false };
+}
+
+/**
+ * The switcher choice this browser keeps for a signed-in person with no language saved, such as the sign-in page's: the
+ * server then answers the page in it, not in the gym's. Null when the answer is the gym's own language. It means that
+ * only for someone with none saved.
+ */
+function useKeptLanguage(): string | null {
+  const bootstrap = useBootstrap().data;
+  const answered = bootstrap?.language;
+  return answered && answered !== resolveLanguage([bootstrap.gym.language]) ? answered : null;
 }
 
 /**
@@ -133,6 +144,23 @@ export function openInAnsweredLanguage(answered: string | undefined, destination
   return true;
 }
 
+/**
+ * An account menu's choice of one's own language: `saved`, or with none the choice the browser keeps, so the gym's
+ * default can be chosen over it. It reads the bootstrap, so render it only once there is a saved value to show.
+ */
+export function OwnLanguageMenu({ saved, save, hint, fallback = null }: {
+  saved: string | null; hint?: ReactNode; fallback?: string | null;
+  save: Pick<UseMutationResult<unknown, Error, string | null>, 'isPending' | 'isSuccess' | 'isError' | 'variables' | 'mutate'>;
+}) {
+  const kept = useKeptLanguage();
+  const busy = save.isPending || save.isSuccess, current = saved ?? kept;
+  return <MenuLanguage>
+    <LanguageSelect label={text('label')} value={busy ? save.variables ?? null : current} disabled={busy} hint={hint}
+      fallback={fallback} onChange={language => { if (language !== current) save.mutate(language); }} />
+    <LanguageSaveStatus pending={busy} failed={save.isError} />
+  </MenuLanguage>;
+}
+
 const defaultClient = createAccountClient();
 /** A staff user's own language for the admin, in the account menu: saved to their profile, then the admin reloads in it. */
 export function StaffLanguageChoice({ userId, client = defaultClient, location }: {
@@ -142,10 +170,5 @@ export function StaffLanguageChoice({ userId, client = defaultClient, location }
   const save = useMutation({ mutationFn: (language: string | null) => client.changeLanguage(language), onSuccess: () => reloadInto(undefined, location) });
   // Only a login with staff roles here has an admin language; the summary leaves it out otherwise.
   if (account.data?.language === undefined) return null;
-  const busy = save.isPending || save.isSuccess;
-  return <MenuLanguage>
-    <LanguageSelect label={text('label')} value={busy ? save.variables ?? null : account.data.language} disabled={busy}
-      hint={text('adminHint')} onChange={language => { if (language !== account.data?.language) save.mutate(language); }} />
-    <LanguageSaveStatus pending={busy} failed={save.isError} />
-  </MenuLanguage>;
+  return <OwnLanguageMenu saved={account.data.language} save={save} hint={text('adminHint')} />;
 }
