@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { access } from 'node:fs/promises';
-import { serve } from '@hono/node-server';
 import { regularFontUrl } from './assets.js';
+import { listen } from './listen.js';
 import { runCommandLine, startRuntime } from './core/runtime.js';
 import { logInfo } from './core/log.js';
 import { runningVersion } from './areas/health/version.js';
@@ -17,7 +17,7 @@ if (args.length) {
   // Fail startup when a packaged asset is missing.
   await access(regularFontUrl);
   const runtime = await startRuntime(process.env, { modules: [websiteModule], configureModules: configureWebsite });
-  const server = serve({
+  const server = listen({
     fetch: runtime.app.fetch,
     hostname: process.env.HOST ?? '127.0.0.1',
     port: Number(process.env.PORT ?? 3000),

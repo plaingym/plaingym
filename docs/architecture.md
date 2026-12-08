@@ -19,6 +19,12 @@ A self-hosted install runs three containers from `deploy/compose.yaml`:
 | `app` | The PlainGym server (`apps/server`, bundled to `server.mjs`), with the built web app beside it. Runs as `node` on a read-only root filesystem with all capabilities dropped and no Docker access. |
 | `postgres` | PostgreSQL 18 on an internal network that only the app can reach. |
 
+Caddy reuses its connections to the app and closes an idle one after two minutes. The app
+keeps an idle connection open a little longer (125 seconds, `apps/server/src/listen.ts`), so
+Caddy closes it first and the app's idle limit never closes a connection Caddy is about to
+use. A different proxy in front of the app needs an idle time under 125 seconds for these
+connections too.
+
 The app's state is the database plus one data volume holding uploads and backup
 staging (or an S3-compatible bucket for uploads). Several identical app processes
 can share one database: job workers coordinate through the `jobs` table, and
