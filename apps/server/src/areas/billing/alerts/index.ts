@@ -244,15 +244,17 @@ export function createBillingAlerts(options: BillingAlertsOptions) {
     } else if (work.kind === 'private_refund_owed') {
       // Read when it sends: a refund staff have recorded meanwhile leaves nothing owed, and nothing is sent.
       const owed = await scope(gymId, tx => privateRefundOwed(tx, work.bookingId));
-      if (!owed || owed.amountCents <= 0 || !owed.currency) return;
+      const currency = owed?.currency;
+      if (!owed || owed.amountCents <= 0 || !currency) return;
       const groups = await staffGroups(gymId, privateRefundOwedKey(work.bookingId),
         await options.accounts.staffLogins(gymId, refundOwedRoles), work.languages);
       if (!groups.length) throw new Error('No staff email configured for refund alerts');
       const prepared = await options.prepare(gymId);
       const url = new URL('/admin/billing/invoices/' + owed.invoiceId, trustedBillingOrigin(prepared.origin)).href;
       await sendToStaff(gymId, work.kind, owed.invoiceId, { bookingId: work.bookingId }, prepared.email, groups,
-        () => renderBillingAlert({ gymName: prepared.gymName, kind: 'privateRefundOwed', timezone: gym.timezone, number: owed.number ?? owed.invoiceId,
-          student: owed.student, lessonType: owed.lessonType, startsAt: owed.startsAt, amountCents: owed.amountCents, currency: owed.currency, url },
+        () => renderBillingAlert({ gymName: prepared.gymName, kind: owed.processorCents > 0 ? 'privateRefundOwedStripe' : 'privateRefundOwed',
+          timezone: gym.timezone, number: owed.number ?? owed.invoiceId, student: owed.student, lessonType: owed.lessonType, startsAt: owed.startsAt,
+          processorCents: owed.processorCents, manualCents: owed.amountCents - owed.processorCents, currency, url },
         prepared.t));
     } else {
       // A test-mode dispute (one a switch to live closed, say, while its alert was queued or retrying) is never sent.

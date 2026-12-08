@@ -36,7 +36,7 @@
   "number": "Fatura",
   "status": "Situação",
   "all": "Todas as situações",
-  "refundOwedFilter": "Só dinheiro a devolver",
+  "refundOwedFilter": "Só aulas com valor a devolver",
   "draft": "Rascunho",
   "open": "Em aberto",
   "processing": "Processando",

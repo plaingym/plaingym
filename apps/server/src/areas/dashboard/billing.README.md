@@ -45,18 +45,21 @@ Definitions, also explained on each widget:
   `warning_closed`. Amounts are invoice totals; the locked schema has no separate
   disputed amount. This widget and the independent `billing.disputes` alert are
   omitted when there are no open disputes.
-* Cash owed back (`refundsOwed`, beside the widgets, omitted while nothing is owed) counts the cancelled private
+* Owed back (`refundsOwed`, beside the widgets, omitted while nothing is owed) counts the cancelled private
   lessons the cancellation audited as `privates.booking.refund_owed` (the lesson came back and was paid by cash,
   check or another way, so no money moved; `areas/privates/README.md`) whose invoice's manual payments still hold
   something after the refunds staff recorded, failed and canceled refunds giving nothing back. It totals what is
   owed per currency, since a lesson paid before a currency change keeps its own. It is the lasting record of that
   money beside the `private_refund_owed` email alert, which a gym without email settings never receives. Recording
-  the refund on the lesson's invoice removes the lesson. The answer names up to 20 of those invoices (`invoices`,
+  the refund on the lesson's invoice removes the lesson. A lesson whose audit has `stripeDisconnected: true` also
+  counts what its card and bank-debit payments still hold (not test-mode ones). Those leave the count when their refund
+  is recorded here: one made in the app or reported by Stripe's webhook, so only with Stripe connected again. A refund
+  made in the Stripe Dashboard while Stripe is disconnected is never recorded, so its lesson stays counted. The answer names up to 20 of those invoices (`invoices`,
   by invoice number), each with what it still owes back, and the panel links each one; `invoiceCount` counts every
   owed invoice, and the panel says how many it shows when it lists fewer; **All invoices owed back** opens the invoice list filtered to them (`refundOwed=cash`, built
   on the same owed lessons).
 
-After reading settings, the service calculates all four metrics and the cash owed back in one SQL
+After reading settings, the service calculates all four metrics and the money owed back in one SQL
 statement inside a short gym-scoped transaction. Membership estimates are grouped
 by household and due date in SQL; issued cycles suppress those estimates before
 open invoices are added. Annual normalization sums twelfths using PostgreSQL
@@ -67,13 +70,13 @@ connections. Unrelated paid history does not contribute.
 The shared `terminalDisputeStatuses` constant defines terminal disputes for the
 SQL filter, dashboard and existing alert provider. No new index is needed.
 
-All four metrics and the cash owed back share one statement's snapshot. Settings are read in a separate
+All four metrics and the money owed back share one statement's snapshot. Settings are read in a separate
 short transaction, so a concurrent settings change may appear on the next refresh.
 All metrics use the gym currency. A membership that is active or due by the
 window's end, or an invoice that is past due, open and overdue, due in the
 window or openly disputed, in another currency fails closed
 instead of displaying false zeroes: MRR, Past due and Upcoming charges come back with `status: 'unavailable'` and a placeholder amount of 0, which
 the panel never shows (it shows them as unavailable). Open disputes comes back the same way (with its count of open
-disputes in any currency) while one is open and is left out while none is, while the cash owed back, which totals per currency, still shows. The panel refreshes every five minutes,
+disputes in any currency) while one is open and is left out while none is, while the money owed back, which totals per currency, still shows. The panel refreshes every five minutes,
 on focus, and through Refresh billing. Calendar dates are formatted in UTC to
 keep their calendar day unchanged in every browser timezone.

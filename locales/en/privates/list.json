@@ -112,6 +112,8 @@
   "emailRefundedInPerson": "The gym will refund your payment in person.",
   "emailRefundedPartlyInPerson": "What's left of your card or bank payment will be refunded, and the gym will refund the rest of your payment in person.",
   "emailRefundedRest": "What's left of your payment will be refunded.",
+  "emailRefundedByGym": "The gym will refund your payment itself.",
+  "emailRefundedRestByGym": "The gym will refund what's left of your payment itself.",
   "emailHandedBack": "Your payment has already been refunded.",
   "emailRefundUnderWay": "A refund of your payment is already under way.",
   "emailKeptOwed": "The cancellation came after the cutoff, so the lesson's invoice is still owed.",

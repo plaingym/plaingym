@@ -2,6 +2,7 @@
 import { and, asc, eq, isNull } from 'drizzle-orm';
 import {
   auditActor, forGym, invoices, payments, privateBookingRefunds, privateBookings, refunds, RevisionConflictError, uuidv7, writeAudit,
+  type Transaction,
 } from '@plaingym/db';
 import { AppError, type Clock } from '@plaingym/shared';
 import {
@@ -15,11 +16,14 @@ import type { PortalIdentity } from '../../core/interfaces/member-household.js';
 import { logError } from '../../core/log.js';
 import { withJobTransaction, type Jobs, type JobTransaction } from '../../infra/jobs/index.js';
 import { privateRefundOwedKey, refundOwedAlertMaxAttempts, sendAlertJob, type AlertPayload } from '../billing/alerts/index.js';
-import { isManualPayment, manualPaymentsOwed, privateRefundOwedAction, refundOwedRoles } from '../billing/alerts/refund-owed.js';
+import {
+  isManualPayment, manualPaymentsOwed, privateRefundOwedAction, processorPaymentsOwed, processorRefundLeftToStaff, refundOwedRoles,
+} from '../billing/alerts/refund-owed.js';
 import { staffLanguagesIn } from '../billing/recipient-locale.js';
 import type { PaymentService } from '../billing/payments.js';
 import { lockInvoice } from '../billing/transitions/store.js';
 import { readPrivateLessonRules } from '../settings/private-lessons.js';
+import { stripeDisconnectedSince } from '../settings/stripe-disconnected.js';
 import { lockMemberPrivateCredits, returnPrivateCredit } from './credits.js';
 import { requirePortalStudent } from './portal-grant.js';
 import type { PrivateBookingRow } from './reserve.js';
@@ -97,6 +101,16 @@ export interface PrivateCancelOptions {
   payments?: () => Pick<PaymentService, 'voidInvoice' | 'refund'> | undefined;
 }
 
+type RefundCommand = typeof privateBookingRefunds.$inferSelect;
+/**
+ * Whether staff, not the app, refund the cancelled booking's card and bank-debit payments: a Stripe disconnect left them
+ * the refund, or will at the refund job's next run.
+ */
+export async function refundLeftToStaff(tx: Transaction, gymId: string, bookingId: string) {
+  const [command] = await tx.select().from(privateBookingRefunds).where(eq(privateBookingRefunds.bookingId, bookingId));
+  return command?.completedAt ? processorRefundLeftToStaff(tx, bookingId) : stripeDisconnectedSince(tx, gymId, command?.createdAt);
+}
+
 const system = (gymId: string): MutationContext => ({ gymId, actor: { kind: 'system' } });
 const auditOf = (actor: PrivateCancelActor) => auditActor(actor.kind === 'staff' ? { kind: 'user', userId: actor.userId }
   : actor.kind === 'portal' ? { kind: 'user', userId: actor.identity.userId } : { kind: 'system' });
@@ -106,11 +120,45 @@ export function createPrivateCancellation(options: PrivateCancelOptions = {}) {
   const jobs = () => options.jobs?.() ?? (() => { throw new Error('Private lesson cancellation jobs are not configured'); })();
   const paymentService = () => options.payments?.() ?? (() => { throw new Error('Private lesson payments are not configured'); })();
 
-  /** Writes the one refund command per booking and queues its job, in the caller's job transaction. */
+  /**
+   * Completes a refund command once and, in the same transaction, audits what is left for staff to give back and queues
+   * their one alert: the manual payments, and with `stripe` the card and bank-debit payments too.
+   */
+  async function completeRefund(transaction: JobTransaction, command: RefundCommand, stripe: boolean) {
+    const { tx, gymId } = transaction, { bookingId, invoiceId } = command;
+    const [completed] = await tx.update(privateBookingRefunds).set({ completedAt: clock.now() })
+      .where(and(eq(privateBookingRefunds.id, command.id), isNull(privateBookingRefunds.completedAt))).returning({ id: privateBookingRefunds.id });
+    if (!completed) return;
+    const manual = await manualPaymentsOwed(tx, invoiceId), processor = stripe ? await processorPaymentsOwed(tx, invoiceId) : null;
+    const amountCents = manual.amountCents + (processor?.amountCents ?? 0);
+    if (amountCents <= 0) return;
+    const { timezone } = await readPrivateLessonRules(tx, gymId);
+    await writeAudit(tx, { gymId, actorKind: 'system', action: privateRefundOwedAction, targetType: 'private_booking', targetId: bookingId,
+      after: { invoiceId, amountCents, currency: manual.currency ?? processor?.currency, ...(stripe ? { stripeDisconnected: true } : {}) }, occurredAt: clock.now() });
+    const languages = await staffLanguagesIn(tx, gymId, refundOwedRoles);
+    await jobs().enqueue(sendAlertJob, { kind: 'private_refund_owed', bookingId, ...(languages ? { languages } : {}) } satisfies AlertPayload, { gymId, timezone,
+      idempotencyKey: privateRefundOwedKey(bookingId), maxAttempts: refundOwedAlertMaxAttempts }, transaction);
+  }
+  /**
+   * Leaves a command's card and bank-debit refund to staff when Stripe is disconnected, or was since the command was
+   * written: the gym may have refunded it in Stripe meanwhile, so connecting again never sends it. False when Stripe
+   * stayed connected or no such payment has money left.
+   */
+  async function leaveToStaff(transaction: JobTransaction, command: RefundCommand) {
+    const { tx, gymId } = transaction;
+    if (!await stripeDisconnectedSince(tx, gymId, command.createdAt) || (await processorPaymentsOwed(tx, command.invoiceId)).amountCents <= 0) return false;
+    await completeRefund(transaction, command, true);
+    return true;
+  }
+  /**
+   * Writes the one refund command per booking and queues its job, in the caller's job transaction. With Stripe
+   * disconnected the refund is left to staff here, so a reconnect before the job runs changes nothing.
+   */
   async function commandRefund(transaction: JobTransaction, booking: PrivateBookingRow, timezone: string) {
     const { tx, gymId } = transaction;
-    await tx.insert(privateBookingRefunds).values({ id: uuidv7(clock.now().getTime()), gymId, bookingId: booking.id,
-      invoiceId: booking.invoiceId!, createdAt: clock.now() }).onConflictDoNothing();
+    const [command] = await tx.insert(privateBookingRefunds).values({ id: uuidv7(clock.now().getTime()), gymId, bookingId: booking.id,
+      invoiceId: booking.invoiceId!, createdAt: clock.now() }).onConflictDoNothing().returning();
+    if (command) await leaveToStaff(transaction, command);
     await jobs().enqueue(privateRefundJob, { bookingId: booking.id }, { gymId, timezone, idempotencyKey: privateRefundKey(booking.id), maxAttempts: 25 }, transaction);
   }
 
@@ -201,7 +249,8 @@ export function createPrivateCancellation(options: PrivateCancelOptions = {}) {
    * payment's refund is what is still unrefunded after the invoice's existing refunds, so a retry after a crash refunds
    * only what's left. A refund of ours still pending (its reservation committed, the processor call unanswered) is sent
    * again under its own key first. A cash, check or other manual payment is left as paid, since no money would move:
-   * completing the command queues one billing alert telling staff what to hand back.
+   * completing the command queues one billing alert telling staff what to hand back. After a Stripe disconnect nothing is
+   * sent and that alert covers the card and bank-debit payments too (`leaveToStaff`); an outage or a refused key is retried.
    */
   async function settleRefund(gymId: string, bookingId: string) {
     const [command] = await scope(gymId, tx => tx.select().from(privateBookingRefunds).where(eq(privateBookingRefunds.bookingId, bookingId)));
@@ -213,6 +262,11 @@ export function createPrivateCancellation(options: PrivateCancelOptions = {}) {
     if (invoice.status === 'processing') throw new Error('The invoice is waiting for a bank debit');
     // A bank debit that failed leaves the invoice unpaid: nothing to refund, so it is voided.
     if (['open', 'past_due', 'draft'].includes(invoice.status)) await service.voidInvoice(context, command.invoiceId, { reason: privateCancelReason });
+    // Under the invoice lock, so a staff refund being reserved is either counted or not yet made.
+    if (await withJobTransaction(scope, gymId, async transaction => {
+      await lockInvoice(transaction.tx, command.invoiceId);
+      return leaveToStaff(transaction, command);
+    })) return;
     const paidRows = await scope(gymId, tx => tx.select().from(payments).where(eq(payments.invoiceId, command.invoiceId)).orderBy(asc(payments.id)));
     for (const payment of paidRows.filter(row => !isManualPayment(row.method))) {
       const existing = () => scope(gymId, tx => tx.select().from(refunds).where(eq(refunds.paymentId, payment.id)).orderBy(asc(refunds.id)));
@@ -223,20 +277,7 @@ export function createPrivateCancellation(options: PrivateCancelOptions = {}) {
       const left = payment.amountCents - kept;
       if (left > 0) await service.refund(context, payment.id, { amountCents: left, currency: payment.currency, reason: privateCancelReason });
     }
-    await withJobTransaction(scope, gymId, async transaction => {
-      const { tx } = transaction;
-      const [completed] = await tx.update(privateBookingRefunds).set({ completedAt: clock.now() })
-        .where(and(eq(privateBookingRefunds.id, command.id), isNull(privateBookingRefunds.completedAt))).returning({ id: privateBookingRefunds.id });
-      if (!completed) return;
-      const owed = await manualPaymentsOwed(tx, command.invoiceId);
-      if (owed.amountCents <= 0) return;
-      const { timezone } = await readPrivateLessonRules(tx, gymId);
-      await writeAudit(tx, { gymId, actorKind: 'system', action: privateRefundOwedAction, targetType: 'private_booking', targetId: bookingId,
-        after: { invoiceId: command.invoiceId, amountCents: owed.amountCents, currency: owed.currency }, occurredAt: clock.now() });
-      const languages = await staffLanguagesIn(tx, gymId, refundOwedRoles);
-      await jobs().enqueue(sendAlertJob, { kind: 'private_refund_owed', bookingId, ...(languages ? { languages } : {}) } satisfies AlertPayload, { gymId, timezone,
-        idempotencyKey: privateRefundOwedKey(bookingId), maxAttempts: refundOwedAlertMaxAttempts }, transaction);
-    });
+    await withJobTransaction(scope, gymId, transaction => completeRefund(transaction, command, false));
   }
 
   return { cancel, settleVoid, settleRefund };

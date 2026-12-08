@@ -228,8 +228,13 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   what's left. A cash, check or other manual payment is left as paid (no money would move): the transaction that sets
   `completed_at` audits `privates.booking.refund_owed` (invoice, amount still owed back, currency) and queues one
   `private_refund_owed` billing alert (`billing.alerts.send`, `areas/billing/alerts/README.md`) for staff; the billing
-  dashboard's `refundsOwed` counts the lesson until staff record its refund (`areas/dashboard/billing.README.md`). Otherwise
-  `kept`. The booking becomes `cancelled` with `cancelled_by_kind` and `cancel_returned`, audited
+  dashboard's `refundsOwed` counts the lesson until staff record its refund (`areas/dashboard/billing.README.md`). With
+  Stripe disconnected (`stripeDisconnectedSince`, `areas/settings/stripe-disconnected.ts`), a card or bank-debit refund is
+  left to staff the same way: the cancelling transaction sets `completed_at`, and the one audit (with
+  `stripeDisconnected: true`) and alert cover those payments too. A refund queued before the disconnect is left to staff
+  at its job's next run, also when Stripe was connected again by then, since the gym may have refunded it in Stripe: the
+  app never sends it. An outage or a refused key is retried as before. The booker's email then says the gym refunds the
+  payment itself (`refunded_by_gym`, or `refunded_rest_by_gym` when part was already refunded). Otherwise `kept`. The booking becomes `cancelled` with `cancelled_by_kind` and `cancel_returned`, audited
   `privates.booking.cancelled` with the outcome. `erasure: true` (a member's erasure; only `by: 'gym'` by staff, or by the system actor, which cancels nothing else) also
   cancels a `held` booking, clearing its hold, and marks the notice `memberNotice: false`, so the student gets no email.
   Wiring: `configurePrivateCancellation({ jobs, payments })`.

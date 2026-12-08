@@ -30,7 +30,10 @@ function BillingMetric({ widget }: { widget: DashboardWidget }) {
 export const billingWidgetViews: readonly DashboardView[] = ['mrr', 'past_due', 'upcoming_charges', 'disputes'].map(id => ({
   id, permission: 'billing.read', render: widget => <BillingMetric widget={widget}/>,
 }));
-/** Cash, check or other payments the gym still has to hand back for cancelled private lessons. */
+/**
+ * Payments the gym's staff still have to give back for cancelled private lessons: cash, check and other ones, and card or
+ * bank ones the app couldn't refund because Stripe was disconnected.
+ */
 export function RefundsOwedCard({ owed }: { owed: BillingRefundsOwed }) {
   return <Card aria-labelledby="dashboard-refunds_owed" className="min-w-0 p-4 sm:p-6">
     <h2 id="dashboard-refunds_owed" className="text-lg font-semibold">{label('refundsOwed')}</h2>

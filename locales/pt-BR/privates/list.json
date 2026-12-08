@@ -112,6 +112,8 @@
   "emailRefundedInPerson": "A academia vai reembolsar seu pagamento pessoalmente.",
   "emailRefundedPartlyInPerson": "O que resta do seu pagamento por cartão ou débito bancário será reembolsado, e a academia vai reembolsar pessoalmente o restante.",
   "emailRefundedRest": "O que resta do seu pagamento será reembolsado.",
+  "emailRefundedByGym": "A própria academia vai reembolsar seu pagamento.",
+  "emailRefundedRestByGym": "A própria academia vai reembolsar o que resta do seu pagamento.",
   "emailHandedBack": "Seu pagamento já foi reembolsado.",
   "emailRefundUnderWay": "Um reembolso do seu pagamento já está em andamento.",
   "emailKeptOwed": "O cancelamento foi depois do prazo, então a fatura da aula continua em aberto.",

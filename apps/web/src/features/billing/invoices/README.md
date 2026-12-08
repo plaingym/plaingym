@@ -50,9 +50,10 @@ later; use Refresh credits after those actions to read the latest balance.
 
 The invoice list and detail show a muted **Processing** badge for processing
 invoices. Select **Processing** in the invoice list's **Status** filter to show
-only processing invoices. On the gym's invoice list, **Only cash owed back** shows
+only processing invoices. On the gym's invoice list, **Only lessons owed back** shows
 the invoices with a cancelled private lesson whose cash, check or other payment is
-still to hand back; the billing dashboard's **All invoices owed back** opens the
+still to hand back, or whose card or bank payment a Stripe disconnect left to staff;
+the billing dashboard's **All invoices owed back** opens the
 list with it checked (`?refundOwed=cash`). The box and the URL stay in step: the
 list follows the URL, and checking or unchecking the box replaces `?refundOwed=cash`
 there, so the admin nav's **Invoices** link, Back and a reload show the list the

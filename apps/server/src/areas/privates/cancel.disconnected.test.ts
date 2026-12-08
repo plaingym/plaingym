@@ -1,0 +1,224 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { eq } from 'drizzle-orm';
+import { describe, expect, it, vi } from 'vitest';
+import { members, payments as paymentRows, writeAudit } from '@plaingym/db';
+// eslint-disable-next-line database/system-tables -- Test-only: stores and clears the gym's Stripe settings directly.
+import { gyms } from '@plaingym/db';
+import { useTestDatabase } from '@plaingym/db/testing/database';
+import { stripeTestPaymentReference } from '@plaingym/shared/contracts';
+import { createBillingAlerts, sendAlertJob } from '../billing/alerts/index.js';
+import { recordStripeSave, stripeRemovedAction } from '../billing/stripe-writes.js';
+import { createBillingDashboardService } from '../dashboard/billing.js';
+import { createGymSettingsAccessor } from '../settings/settings.js';
+import { privateCancelNoticeJob, privateRefundJob, privateRefundOwedAction } from './cancel.js';
+import { cancelFixture, fixtureNow, hours, type CancelFixture } from './cancel.test-helper.js';
+
+const db = useTestDatabase();
+const settings = createGymSettingsAccessor({ scope: db.forGym });
+const flat = (text: string) => text.replace(/\s+/g, ' ');
+const later = (f: CancelFixture, ms = 60_000) => f.clock.set(new Date(f.clock.now().getTime() + ms));
+const cancel = (f: CancelFixture, bookingId: string) =>
+  f.cancellation.cancel({ gymId: f.gymId }, { bookingId, by: 'booker', actor: { kind: 'link' } });
+const owed = async (f: CancelFixture) => (await createBillingDashboardService({ scope: db.forGym, settings })
+  .get({ gymId: f.gymId, roles: ['owner'], clock: f.clock })).data.refundsOwed;
+const owedList = async (f: CancelFixture) =>
+  (await f.payments.listInvoices(f.gymId, { refundOwed: 'cash', limit: 100, offset: 0 })).data.map(invoice => invoice.id);
+const cardPayment = async (f: CancelFixture, invoiceId: string) =>
+  (await db.forGym(f.gymId, tx => tx.select().from(paymentRows).where(eq(paymentRows.invoiceId, invoiceId)))).find(row => row.method === 'card')!;
+const alertsQueued = (f: CancelFixture) => f.jobs.jobs.filter(job => job.name === sendAlertJob);
+const texts = (f: CancelFixture, to: string) => f.email.messages.filter(message => message.to === to).map(message => flat(message.text));
+
+/** Stores what a Stripe save (`live`) or the owner's disconnect (null) leaves behind, and gives or takes the provider. */
+async function saveStripe(f: CancelFixture, mode: 'live' | null) {
+  await db.forGym(f.gymId, async tx => {
+    await tx.update(gyms).set({ stripeConfig: mode && 'stored' }).where(eq(gyms.id, f.gymId));
+    const audit = await writeAudit(tx, { gymId: f.gymId, actorKind: 'user', actorUserId: f.staffUser.id, targetType: 'gym', targetId: f.gymId,
+      action: mode ? 'integrations.stripe_updated' : stripeRemovedAction, occurredAt: f.clock.now() });
+    await recordStripeSave(tx, f.gymId, { auditId: audit.id, before: mode ? null : 'live', after: mode });
+  });
+  f.stripe.connected = mode !== null;
+}
+/** Sends every queued staff alert twice, as a retry would, and returns the messages staff got. */
+async function sendAlerts(f: CancelFixture) {
+  const alerts = createBillingAlerts({ scope: db.forGym, clock: f.clock, jobs: f.jobs, settings,
+    accounts: { staffLogins: async () => [{ userId: 'desk', email: 'desk@example.invalid' }] },
+    prepare: async () => ({ email: f.email, origin: 'https://gym.example.com', gymName: 'Test Gym' }) });
+  for (const job of alertsQueued(f)) for (let attempt = 1; attempt <= 2; attempt++)
+    await alerts.send(job.payload, { jobId: job.id, gymId: f.gymId, timezone: 'UTC', attempt, clock: f.clock });
+  return f.email.messages.filter(message => message.to === 'desk@example.invalid');
+}
+/** A gym that had connected Stripe, with a lesson paid $80 by card, or $50 by card and $30 in cash. */
+async function paidLesson(mixed = false) {
+  const f = await cancelFixture(db);
+  await saveStripe(f,'live');
+  const row = await f.invoiceBooking('paid'), invoiceId = row.invoiceId!;
+  if (mixed) {
+    await db.forGym(f.gymId, tx => tx.update(paymentRows).set({ amountCents: 5000 }).where(eq(paymentRows.invoiceId, invoiceId)));
+    await f.factory('payments', f.gymId, { invoiceId, method: 'cash', amountCents: 3000, currency: 'USD', paidAt: fixtureNow });
+  }
+  return { f, row, invoiceId, refund: vi.spyOn(f.provider, 'refund') };
+}
+const counted = (invoiceId: string, amountCents: number) => ({ count: 1, totals: [{ amountCents, currency: 'USD' }],
+  invoices: [{ invoiceId, number: expect.any(Number), amountCents, currency: 'USD' }], invoiceCount: 1 });
+
+describe('a card-paid private lesson cancelled with Stripe disconnected', () => {
+  it('is owed back by staff: audited, alerted and counted once, and never sent after a reconnect', async () => {
+    const { f, row, invoiceId, refund } = await paidLesson();
+    await saveStripe(f,null);
+    later(f);
+    expect((await cancel(f, row.id)).outcome).toBe('refunded');
+    await f.run(privateRefundJob, 2);
+    expect((await f.read.commands(row.id))[0]!.completedAt).not.toBeNull();
+    expect(await f.read.audits(privateRefundOwedAction)).toMatchObject([{ targetId: row.id,
+      after: { invoiceId, amountCents: 8000, currency: 'USD', stripeDisconnected: true } }]);
+    expect(alertsQueued(f)).toHaveLength(1);
+    expect(await owed(f)).toEqual(counted(invoiceId, 8000));
+    expect(await owedList(f)).toEqual([invoiceId]);
+
+    const sent = await sendAlerts(f);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.subject).toBe('Payment to refund for a cancelled private lesson');
+    expect(flat(sent[0]!.text)).toContain('Refund $80.00 in your Stripe Dashboard');
+    expect(flat(sent[0]!.text)).not.toContain('by cash, check');
+
+    await f.run(privateCancelNoticeJob);
+    expect(texts(f, 'robin@example.invalid')).toEqual([expect.stringContaining('The gym will refund your payment itself.')]);
+    expect(texts(f, 'robin@example.invalid')[0]).not.toContain('will be refunded');
+
+    later(f);
+    await saveStripe(f,'live');
+    await f.run(privateRefundJob, 2);
+    expect(refund).not.toHaveBeenCalled();
+    expect(await f.read.refunds(invoiceId)).toEqual([]);
+    // Once it's recorded as refunded, here by staff through the new connection, it drops out.
+    await f.payments.refund(f.context, (await cardPayment(f, invoiceId)).id, { amountCents: 8000, currency: 'USD', reason: null });
+    expect(await owed(f)).toBeUndefined();
+    expect(await owedList(f)).toEqual([]);
+  });
+
+  it('paid partly by card: one alert and one count cover the card and the cash part', async () => {
+    const { f, row, invoiceId, refund } = await paidLesson(true);
+    await saveStripe(f,null);
+    later(f);
+    await cancel(f, row.id);
+    await f.run(privateRefundJob, 2);
+    expect(await f.read.audits(privateRefundOwedAction)).toMatchObject([{ after: { amountCents: 8000, stripeDisconnected: true } }]);
+    expect(await owed(f)).toEqual(counted(invoiceId, 8000));
+    const sent = await sendAlerts(f);
+    expect(sent).toHaveLength(1);
+    expect(flat(sent[0]!.text)).toContain('Refund $50.00 in your Stripe Dashboard');
+    expect(flat(sent[0]!.text)).toContain('Another $30.00 was paid by cash, check or another way');
+    await f.run(privateCancelNoticeJob);
+    expect(texts(f, 'robin@example.invalid')).toEqual([expect.stringContaining('The gym will refund your payment itself.')]);
+    expect(refund).not.toHaveBeenCalled();
+  });
+
+  it('owes only what earlier refunds left, and says so', async () => {
+    const { f, row, invoiceId } = await paidLesson();
+    await f.payments.refund(f.context, (await cardPayment(f, invoiceId)).id, { amountCents: 3000, currency: 'USD', reason: null });
+    later(f);
+    await saveStripe(f,null);
+    await cancel(f, row.id);
+    expect(await owed(f)).toEqual(counted(invoiceId, 5000));
+    await f.run(privateCancelNoticeJob);
+    expect(texts(f, 'robin@example.invalid')).toEqual([expect.stringContaining('The gym will refund what\'s left of your payment itself.')]);
+  });
+
+  it('writes the booker\'s email in the student\'s Brazilian Portuguese', async () => {
+    const { f, row } = await paidLesson(true);
+    await db.forGym(f.gymId, tx => tx.update(members).set({ language: 'pt-BR' }).where(eq(members.id, f.member.id)));
+    await saveStripe(f,null);
+    await cancel(f, row.id);
+    await f.run(privateCancelNoticeJob);
+    expect(texts(f, 'robin@example.invalid')).toEqual([expect.stringContaining('A própria academia vai reembolsar seu pagamento.')]);
+  });
+
+  it('leaves out a payment made in Stripe test mode, which moved no money', async () => {
+    const { f, row, invoiceId } = await paidLesson(true);
+    await db.forGym(f.gymId, async tx => tx.update(paymentRows).set({ reference: stripeTestPaymentReference })
+      .where(eq(paymentRows.id, (await tx.select().from(paymentRows).where(eq(paymentRows.method, 'card')))[0]!.id)));
+    await saveStripe(f,null);
+    await cancel(f, row.id);
+    // Nothing of the card part is owed, so nothing is handed to staff as Stripe's.
+    expect(await f.read.audits(privateRefundOwedAction)).toEqual([]);
+    expect((await f.read.commands(row.id))[0]!.completedAt).toBeNull();
+    expect(await owed(f)).toBeUndefined();
+    expect(await f.read.refunds(invoiceId)).toEqual([]);
+  });
+
+  it('keeps a cash-paid lesson as it was', async () => {
+    const f = await cancelFixture(db);
+    await saveStripe(f,'live');
+    const row = await f.invoiceBooking('open');
+    await f.payments.manualPayment(f.context, row.invoiceId!, { amountCents: 8000, currency: 'USD', method: 'cash', reference: null, paidAt: fixtureNow.toISOString() });
+    await saveStripe(f,null);
+    await cancel(f, row.id);
+    await f.run(privateRefundJob);
+    expect((await f.read.audits(privateRefundOwedAction)).map(event => event.after)).toEqual([{ invoiceId: row.invoiceId, amountCents: 8000, currency: 'USD' }]);
+    expect((await sendAlerts(f))[0]!.subject).toBe('Cash or check owed back for a cancelled private lesson');
+    await f.run(privateCancelNoticeJob);
+    expect(texts(f, 'robin@example.invalid')).toEqual([expect.stringContaining('The gym will refund your payment in person.')]);
+  });
+
+  it('shows a gym only its own', async () => {
+    const a = await paidLesson(), b = await paidLesson();
+    await saveStripe(a.f, null);
+    await cancel(a.f, a.row.id);
+    expect(await owed(a.f)).toEqual(counted(a.invoiceId, 8000));
+    expect(await owed(b.f)).toBeUndefined();
+    expect(await owedList(b.f)).toEqual([]);
+  });
+});
+
+describe('a lesson refund queued before the disconnect', () => {
+  it('is handed to staff at its next run', async () => {
+    const { f, row, invoiceId, refund } = await paidLesson();
+    await cancel(f, row.id);
+    later(f, hours(25));
+    await saveStripe(f,null);
+    expect(await owed(f)).toBeUndefined();
+    await f.run(privateRefundJob, 2);
+    expect(await f.read.audits(privateRefundOwedAction)).toHaveLength(1);
+    expect(alertsQueued(f)).toHaveLength(1);
+    expect(await owed(f)).toEqual(counted(invoiceId, 8000));
+    expect(refund).not.toHaveBeenCalled();
+  });
+
+  it('is handed to staff, not sent, when Stripe was connected again before that run', async () => {
+    const { f, row, invoiceId, refund } = await paidLesson();
+    await cancel(f, row.id);
+    later(f, hours(25));
+    await saveStripe(f,null);
+    later(f);
+    await saveStripe(f,'live');
+    await f.run(privateRefundJob, 2);
+    expect(refund).not.toHaveBeenCalled();
+    expect(await owed(f)).toEqual(counted(invoiceId, 8000));
+  });
+
+  it('that already reached Stripe is not owed by staff as well', async () => {
+    const { f, row, invoiceId, refund } = await paidLesson();
+    await cancel(f, row.id);
+    await f.run(privateRefundJob);
+    await saveStripe(f,null);
+    await f.run(privateRefundJob);
+    expect(refund).toHaveBeenCalledTimes(1);
+    expect(await f.read.refunds(invoiceId)).toHaveLength(1);
+    expect(await f.read.audits(privateRefundOwedAction)).toEqual([]);
+    expect(await owed(f)).toBeUndefined();
+  });
+});
+
+describe('a Stripe failure that is no disconnect', () => {
+  it('leaves the refund to its retries', async () => {
+    const { f, row, invoiceId, refund } = await paidLesson();
+    refund.mockRejectedValueOnce(new Error('Stripe is down'));
+    await cancel(f, row.id);
+    await expect(f.run(privateRefundJob)).rejects.toThrow('Stripe is down');
+    expect(await f.read.audits(privateRefundOwedAction)).toEqual([]);
+    expect((await f.read.commands(row.id))[0]!.completedAt).toBeNull();
+    await f.run(privateRefundJob);
+    expect(await f.read.refunds(invoiceId)).toMatchObject([{ amountCents: 8000, status: 'succeeded' }]);
+    expect(await owed(f)).toBeUndefined();
+  });
+});

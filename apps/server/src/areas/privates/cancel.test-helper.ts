@@ -51,7 +51,9 @@ export async function cancelFixture(db: Database, gym: Record<string, unknown> =
   const provider = new FakePayments(gymId, clock);
   provider.seedCustomer({ id: 'cus_fixture', email: 'payer@example.invalid' });
   const settings = createGymSettingsAccessor({ scope: db.forGym });
-  const billing = { scope: db.forGym, clock, settings, jobs: new FakeJobs(clock), paymentsFor: async () => provider,
+  /** Set `connected` to false to leave the payment service without a provider, as a gym with no Stripe key has. */
+  const stripe = { connected: true };
+  const billing = { scope: db.forGym, clock, settings, jobs: new FakeJobs(clock), paymentsFor: async () => stripe.connected ? provider : null,
     transitions: createInvoiceTransitions({ scope: db.forGym, clock }) };
   const payments = createPaymentService({ ...billing, runner: createChargeRunner({ ...billing, payments: async () => provider }) });
   const context = { gymId, actor: { kind: 'user' as const, userId: staffUser.id } };
@@ -108,6 +110,6 @@ export async function cancelFixture(db: Database, gym: Record<string, unknown> =
   };
   return { gymId, clock, factory, home, member, sibling, otherHome, outsider, staffUser, coachUser, otherCoachUser, payerUser, siblingUser, otherUser,
     profile, instructor, otherInstructor, type, provider, payments, context, jobs, email, cancellation, notices, run, booking, creditBooking,
-    invoiceBooking, read };
+    invoiceBooking, stripe, read };
 }
 export type CancelFixture = Awaited<ReturnType<typeof cancelFixture>>;

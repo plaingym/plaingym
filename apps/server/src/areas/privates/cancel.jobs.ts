@@ -22,7 +22,7 @@ import { isManualPayment, manualPaymentsOwed } from '../billing/alerts/refund-ow
 import { createGymSettingsAccessor } from '../settings/settings.js';
 import {
   privateBookingJobPayload, privateCancelNoticeJob, privateCancelNoticeKey, privateCancelNoticePayload, privateCancelReason, privateCancelTerms,
-  privateRefundJob, privateVoidJob, runtimeCancellation, type PrivateCancellation,
+  privateRefundJob, privateVoidJob, refundLeftToStaff, runtimeCancellation, type PrivateCancellation,
 } from './cancel.js';
 
 export interface PrivateCancelNoticesOptions {
@@ -57,7 +57,9 @@ export function createPrivateCancelNotices(options: PrivateCancelNoticesOptions)
    * or bank part is any processor payment with money left after the refunds made before this cancellation (its own
    * refunds may already be under way): only what's left (`refunded_rest`) when such a refund took part of the payments. With
    * neither left of a payment taken, it was already handed back (`handed_back`), or is being handed back while one of
-   * those refunds is still pending (`refund_under_way`).
+   * those refunds is still pending (`refund_under_way`). A card or bank part left to staff by a Stripe disconnect
+   * (`refundLeftToStaff`) promises no automatic refund: the gym refunds it, and any manual part, itself (`refunded_by_gym`,
+   * `refunded_rest_by_gym`).
    */
   async function emailResult(gymId: string, booking: typeof privateBookings.$inferSelect, outcome: PrivateCancelOutcome,
     invoiceStatus: string | null, neutral: boolean): Promise<PrivateCancelEmailResult> {
@@ -69,19 +71,24 @@ export function createPrivateCancelNotices(options: PrivateCancelNoticesOptions)
     }
     if (effect !== 'refunded' || !booking.invoiceId) return effect;
     const invoiceId = booking.invoiceId, cancelledAt = booking.cancelledAt;
-    const { owed, processorLeft, partlyRefunded, pending, paid } = await scope(gymId, async tx => {
+    const { owed, processorLeft, partlyRefunded, pending, paid, byStaff, manualRefunded } = await scope(gymId, async tx => {
       const all = await tx.select().from(payments).where(eq(payments.invoiceId, invoiceId));
       const processor = all.filter(row => !isManualPayment(row.method));
+      const byStaff = processor.length > 0 && await refundLeftToStaff(tx, gymId, booking.id);
+      // Left to staff, every refund counts: the cancellation makes none after it.
       const earlier = processor.length ? (await tx.select().from(refunds).where(inArray(refunds.paymentId, processor.map(row => row.id))))
-        .filter(refund => refund.reason !== privateCancelReason && !refundReleased(refund)
-          && (!cancelledAt || refund.createdAt < cancelledAt)) : [];
+        .filter(refund => !refundReleased(refund)
+          && (byStaff || (refund.reason !== privateCancelReason && (!cancelledAt || refund.createdAt < cancelledAt)))) : [];
       const left = processor.map(row => ({ amountCents: row.amountCents,
         refundedBefore: earlier.filter(refund => refund.paymentId === row.id).reduce((sum, refund) => sum + refund.amountCents, 0) }))
         .filter(row => row.amountCents > row.refundedBefore);
-      return { owed: (await manualPaymentsOwed(tx, invoiceId)).amountCents, processorLeft: left.length > 0,
+      const owed = (await manualPaymentsOwed(tx, invoiceId)).amountCents;
+      return { owed, processorLeft: left.length > 0,
         partlyRefunded: earlier.some(refund => refund.amountCents > 0), pending: earlier.some(refund => refund.status === 'pending'),
-        paid: all.some(row => row.amountCents > 0) };
+        paid: all.some(row => row.amountCents > 0), byStaff,
+        manualRefunded: owed < all.filter(row => isManualPayment(row.method)).reduce((sum, row) => sum + row.amountCents, 0) };
     });
+    if (byStaff && processorLeft) return partlyRefunded || manualRefunded ? 'refunded_rest_by_gym' : 'refunded_by_gym';
     if (owed > 0) return processorLeft ? 'refunded_partly_in_person' : 'refunded_in_person';
     if (processorLeft) return partlyRefunded ? 'refunded_rest' : effect;
     if (!paid) return effect;

@@ -185,7 +185,7 @@ it; else the gym's. For the household's own choice at its billing address (billi
 notices), a household whose payer logins are linked to no member has its one adult there as the payer. A billing text
 first takes the language of the first of its members, in its own order, who has one.
 A message to staff goes in each staff member's own language, else the gym's: one sent to several staff (a cover request,
-a dispute or cash owed back) is one message per language among them, each under its own delivery key.
+a dispute or a lesson payment owed back) is one message per language among them, each under its own delivery key.
 
 **Invoice lines the app writes itself** (the family discount, a sign-up fee, an upgrade credit) are stored in the gym's
 language when the invoice is created, whoever's request or job creates it (`invoiceText`,

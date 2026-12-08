@@ -304,7 +304,16 @@ says the payment has already been refunded), and
 owners, admins and front desk get one email ("Cash or check owed back for a cancelled private lesson") naming the
 lesson, the student and the amount owed back, to hand it back and then record the refund on the invoice. That email
 needs the gym's email settings, and isn't sent once the refund is recorded. Either way, the billing dashboard counts
-the lesson under "Cash owed back for cancelled private lessons" until staff record its refund. When it doesn't come back, the credit stays used, an unpaid invoice
+the lesson under "Owed back for cancelled private lessons" until staff record its refund.
+
+With Stripe disconnected, the app can't refund a card or bank payment, so staff do: the student's email says the gym will
+refund the payment itself, and the same staff get one email ("Payment to refund for a cancelled private lesson") with the
+amount to refund in the Stripe Dashboard, and any cash part to hand back. The billing dashboard counts the lesson too.
+The app never sends that refund later, not even once Stripe is connected again, since the gym may already have made it.
+A refund made in the Stripe Dashboard while Stripe is disconnected doesn't show up in the app, so its lesson stays counted
+on the billing dashboard; check the Stripe Dashboard before refunding one.
+
+When it doesn't come back, the credit stays used, an unpaid invoice
 is still owed and nothing is refunded; staff can still refund the invoice themselves. The cancel dialog shows which of
 these will happen before staff confirm.
 
@@ -415,8 +424,8 @@ one booking makes one person and one booking.
 
 The booker's confirmation email carries a link to cancel. Before the cancellation cutoff the link's page shows the lesson
 and **Cancel this lesson**, which cancels it as the student would from the portal: the payment comes back, or the open
-invoice is voided; the page says "Any payment for it comes back." A card or bank payment is refunded in full; a cash or
-other payment staff recorded is handed back by the gym in person
+invoice is voided; the page says "Any payment for it comes back." A card or bank payment is refunded in full (by
+the gym itself while Stripe is disconnected); a cash or other payment staff recorded is handed back by the gym in person
 ([Cancelling a private lesson](#cancelling-a-private-lesson)). The link works for that one lesson only and has no expiry of its own; after the cutoff its
 page says "Contact the gym to change this lesson."
 

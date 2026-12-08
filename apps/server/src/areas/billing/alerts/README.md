@@ -78,8 +78,11 @@ addresses the deduplicated staff who record payments (`owner`, `admin`, `front_d
 lesson type, time, amount and invoice number, linking to `/admin/billing/invoices/<invoiceId>`. It has 18 attempts,
 and its outcome audits (`billing.alert.private_refund_owed.sent` or `.uncertain`) target the invoice with the booking
 ID, under the same delivery rules as a dispute's. Whether or not it is delivered (a gym without email settings gets
-none), the billing dashboard counts the lesson under cash owed back until staff record its refund
+none), the billing dashboard counts the lesson as owed back until its refund is recorded
 (`areas/dashboard/billing.README.md`).
+When a Stripe disconnect left the lesson's card or bank-debit refund to staff (the owed audit has
+`stripeDisconnected: true`), the same one alert asks them to refund what those payments still hold in the Stripe
+Dashboard, after checking there that nobody has (test-mode payments are left out), and adds a line for a manual part.
 
 Delivery keys are `billing.alert.card_expiry:<paymentMethodId>:<dueOn>`,
 `billing.alert.dispute:<disputeId>` and `billing.alert.private_refund_owed:<bookingId>`. The queue hashes each together with the job

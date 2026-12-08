@@ -13,8 +13,9 @@ export const templates: readonly EmailTemplate[] = [];
 const fallback = createTranslator(locales.en ?? {}), inLanguage = createContextTranslator();
 type AlertContent = { kind: 'cardExpiry'; dueOn: string; expiryMonth: number; expiryYear: number }
   | { kind: 'dispute'; number: number | string; disputeId: string; status: string }
-  | { kind: 'privateRefundOwed'; number: number | string; student: string | null; lessonType: string; startsAt: Date;
-    amountCents: number; currency: string };
+  // `privateRefundOwedStripe`: a card or bank part (`processorCents`) was left to staff too, as Stripe was disconnected.
+  | { kind: 'privateRefundOwed' | 'privateRefundOwedStripe'; number: number | string; student: string | null; lessonType: string; startsAt: Date;
+    processorCents: number; manualCents: number; currency: string };
 export function renderBillingAlert(input: AlertContent & {
   url: string; timezone: string; gymName?: string | undefined;
 }, translator?: Translator) {
@@ -33,7 +34,8 @@ export function renderBillingAlert(input: AlertContent & {
       .format(zonedInstant(`${input.expiryYear}-${String(input.expiryMonth).padStart(2, '0')}-01`,
         '12:00', input.timezone, { gap: 'shift' })!),
   } : input.kind === 'dispute' ? { number: input.number, disputeId: input.disputeId, status: input.status } : {
-    number: input.number, lessonType: input.lessonType, amount: formatMinorUnits(input.amountCents, input.currency, language),
+    number: input.number, lessonType: input.lessonType, amount: formatMinorUnits(input.manualCents, input.currency, language),
+    processorAmount: formatMinorUnits(input.processorCents, input.currency, language),
     student: input.student ?? t('billing/alerts:privateRefundOwedStudentFallback'),
     when: new Intl.DateTimeFormat(language, { dateStyle: 'long', timeStyle: 'short', timeZone: input.timezone }).format(input.startsAt),
   };
@@ -44,6 +46,8 @@ export function renderBillingAlert(input: AlertContent & {
     children: createElement('div', null,
       createElement(EmailHeading, { t, messageKey: subjectKey, values }),
       createElement(EmailText, { t, messageKey: `billing/alerts:${input.kind}Body`, values }),
+      input.kind === 'privateRefundOwedStripe' && input.manualCents > 0
+        ? createElement(EmailText, { t, messageKey: 'billing/alerts:privateRefundOwedStripeManual', values }) : null,
       createElement(EmailButton, { t, messageKey: `billing/alerts:${input.kind}Button`, href: input.url })),
   });
 }

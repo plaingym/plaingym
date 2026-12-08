@@ -48,10 +48,11 @@ describe('billing dashboard panel', () => {
     vi.mocked(api.GET).mockResolvedValueOnce({ response: new Response(), data: { data: { generatedAt: '2026-10-26T12:00:00Z', currency: 'CAD', widgets,
       refundsOwed: { count: 3, totals: [{ amountCents: 2400, currency: 'CAD' }, { amountCents: 1000, currency: 'USD' }], invoices: owedInvoices, invoiceCount: 2 } } } } as Awaited<ReturnType<typeof api.GET>>);
     start();
-    const card = (await screen.findByRole('heading', { name: 'Cash owed back for cancelled private lessons' })).closest('[aria-labelledby]')!;
+    const card = (await screen.findByRole('heading', { name: 'Owed back for cancelled private lessons' })).closest('[aria-labelledby]')!;
     expect(card.textContent).toContain('24.00');
     expect(card.textContent).toContain('10.00');
     expect(card.textContent).toContain('Lessons: 3');
+    expect(card.textContent).toContain('refund those in your Stripe Dashboard');
     for (const invoice of owedInvoices) {
       const link = screen.getByRole('link', { name: new RegExp('^Invoice ' + invoice.number + ': ') });
       expect(link.getAttribute('href')).toBe('/admin/billing/invoices/' + invoice.invoiceId);
@@ -77,7 +78,7 @@ describe('billing dashboard panel', () => {
     vi.mocked(api.GET).mockResolvedValueOnce({ response: new Response(), data: { data: { generatedAt: '2026-10-26T12:00:00Z', currency: 'CAD', widgets,
       refundsOwed: { count: 25, totals: [{ amountCents: 2400, currency: 'CAD' }, { amountCents: 1000, currency: 'USD' }], invoices: owedInvoices, invoiceCount: 25 } } } } as Awaited<ReturnType<typeof api.GET>>);
     start();
-    const card = (await screen.findByRole('heading', { name: 'Cash owed back for cancelled private lessons' })).closest('[aria-labelledby]')!;
+    const card = (await screen.findByRole('heading', { name: 'Owed back for cancelled private lessons' })).closest('[aria-labelledby]')!;
     expect(card.textContent).toContain('Showing 2 of 25 invoices.');
     for (const invoice of owedInvoices) {
       expect(screen.getByRole('link', { name: new RegExp('^Invoice ' + invoice.number + ': ') })).toBeDefined();
@@ -98,7 +99,7 @@ describe('billing dashboard panel', () => {
   it('leaves the card out while nothing is owed back', async () => {
     start();
     await screen.findByRole('heading', { name: 'Open disputes' });
-    expect(screen.queryByRole('heading', { name: 'Cash owed back for cancelled private lessons' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Owed back for cancelled private lessons' })).toBeNull();
   });
   it('does not fetch for a coach or portal identity and hides stale billing payloads', () => {
     start(['coach']); expect(api.GET).not.toHaveBeenCalled();
