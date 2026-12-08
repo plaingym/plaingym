@@ -112,11 +112,18 @@ Position includes unready pool seeds ahead of the ticket; expired tickets releas
 their reservations without seeding them. Allocation first records a durable claim,
 then commits the private transition and its audit in that gym's transaction. A
 request finishes its own claim first and still finishes the other committed claims
-if its own transition fails. That visitor gets an error and no ticket, so their
-claim goes back to the pool in a new transaction (`demo.allocation_released`);
-only if that fails too (`demo.release_failed`) is it left for refill to finish.
+if its own transition fails. Its own unfinished claim then goes back to the pool in
+a new transaction (`demo.allocation_released`) and the visitor gets an error and no
+ticket; only if that fails too (`demo.release_failed`) is it left for refill to
+finish. A transition that did commit (its answer was lost) is logged
+(`demo.allocation_failed`) and the visitor gets that copy.
 Failures finishing older visitors' claims
 are logged and left for refill to recover, so they do not fail the new request.
+Once a visitor's ticket is stored on a finished copy or a queued reservation, a
+later failure doesn't fail the request: if building the answer fails
+(`demo.copy_answer_failed`), the visitor gets the ticket and polls it. A failure to
+wake the refill is only logged (`demo.wake_failed`); the scheduled refill does the
+same work.
 A restart also completes unfinished claims. A restart discards an interrupted seed and seeds a fresh gym instead;
 waiting tickets move to the replacement. A durable `demo.replace-seed` job saves
 the ticket before deletion and resumes an idempotent replacement bootstrap once
@@ -472,7 +479,8 @@ numbers when they don't. The pool (`pool.ts`) keeps a pool and a showcase per fl
   showcase comes before the visitors: one ready gym of the default is kept from waiting and arriving visitors, the swap
   runs before tickets are served, and when the default has no pool gym on the way, one is reserved and seeded ahead of
   the tickets (a visitor then waits one seed longer, and tickets are still served in order). A seed that failed takes
-  its turn in line instead, and a full `DEMO_MAX_SANDBOXES` leaves the visitors to go on. A showcase still waiting
+  its turn in line instead, and a full `DEMO_MAX_SANDBOXES` leaves the visitors to go on. A request refused at that cap
+  while a gym is kept back wakes the refill, so the swap doesn't wait for the scheduled one. A showcase still waiting
   there more than a day after it was put there is logged (`demo.showcase_parked`, with `ageHours`), at most once an
   hour per app process.
 - **Copies and tickets.** `request(body, hostFlavour)` copies the flavour the body names, else `hostFlavour` (on a

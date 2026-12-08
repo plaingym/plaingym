@@ -45,6 +45,17 @@ export function createDemoPool(options: {
   let wake: () => Promise<void> = async () => {};
   let checkpoint: (recovery: SeedRecovery) => Promise<void> = async () => {};
   let recoveryFor: (ticketHash: string) => Promise<SeedRecovery | undefined> = async () => undefined;
+  /** Starts a refill now. A failure never fails the caller: the scheduled refill does the same work. */
+  async function nudge() {
+    try { await wake(); }
+    catch (error) { logError('demo.wake_failed', {}, error); }
+  }
+  const pendingTicket = (ticket: string, position = 1) => ({ pending: true as const, ticket, position, retryAfterSeconds: 2 as const });
+  /** For a request whose ticket is already stored on a gym: if building the answer fails, the visitor still gets the ticket. */
+  async function answer<T>(ticket: string, gymId: string, build: () => Promise<T>) {
+    try { return await build(); }
+    catch (error) { logError('demo.copy_answer_failed', { gymId }, error); return pendingTicket(ticket); }
+  }
   const all = () => system(tx => tx.select().from(gyms).orderBy(asc(gyms.createdAt), asc(gyms.id)));
   /** The address each of these gyms is on. */
   const hostnamesOf = async (gymIds: string[]): Promise<ReadonlyMap<string, string>> => new Map(gymIds.length
@@ -168,18 +179,20 @@ export function createDemoPool(options: {
     gym.settings = { ...settingsOf(gym), demo: completed };
   }
   /**
-   * Gives a new visitor's unfinished claim back to the pool: they got an error and no ticket, so nobody could open the
-   * copy. A claim whose transition did commit is left alone. If this fails too, refill finishes the claim.
+   * Gives a new visitor's unfinished claim back to the pool: they get an error and no ticket, so nobody could open the
+   * copy. A claim whose transition did commit is left alone and returned: that copy is the visitor's. If this fails too,
+   * refill finishes the claim.
    */
-  async function release(gymId: string, ticketHash: string) {
+  async function release(gymId: string, ticketHash: string): Promise<SandboxSettings | undefined> {
     try {
-      await update(gymId, demo => {
+      const demo = await update(gymId, demo => {
         if (!demo.allocationPending || demo.kind !== 'queued' || demo.ticketHash !== ticketHash) return demo;
         const next: SandboxSettings = { ...demo, kind: 'pool' };
         delete next.allocationPending; delete next.ticketHash; delete next.ticketExpiresAt; delete next.copy; delete next.handoffHash;
         return next;
       }, 'demo.allocation_released');
-    } catch (error) { logError('demo.release_failed', { gymId }, error); }
+      return demo.kind === 'private' && demo.ticketHash === ticketHash ? demo : undefined;
+    } catch (error) { logError('demo.release_failed', { gymId }, error); return undefined; }
   }
   /** All allocators lock the same pool/queue rows in ID order, and select tickets in arrival order.
    * `exclude` names gyms with live jobs: refill must not claim them or jump an older ticket blocked by one.
@@ -202,8 +215,9 @@ export function createDemoPool(options: {
       // Visitors get this release's sample data first; outdated gyms serve only while no current one is ready.
       }).sort((a, b) => Number(outdated(a)) - Number(outdated(b)) || a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id));
       // While another flavour's showcase is on the default's host, one of the default's ready gyms is kept to take it over.
-      const kept = ready.findIndex(row => !outdated(row) && flavourOf(row) === defaultFlavour);
-      if (kept >= 0 && await leftOnDefaultHost(tx)) ready.splice(kept, 1);
+      const spare = ready.findIndex(row => !outdated(row) && flavourOf(row) === defaultFlavour);
+      const keptBack = spare >= 0 && Boolean(await leftOnDefaultHost(tx));
+      if (keptBack) ready.splice(spare, 1);
       async function save(row: Gym, demo: SandboxSettings) {
         const [saved] = await tx.update(gyms).set({ settings: { ...settingsOf(row), demo }, revision: row.revision + 1, updatedAt: now })
           .where(eq(gyms.id, row.id)).returning();
@@ -245,7 +259,7 @@ export function createDemoPool(options: {
           await save(candidate, demo); changes.push(candidate); own = candidate;
         }
       }
-      return { changes, own };
+      return { changes, own, keptBack };
     });
     // A durable claim stays inaccessible until its gym-scoped private transition and audit commit together.
     // If this process ends here, refill finishes the claim instead of allocating that ticket a second time.
@@ -253,8 +267,10 @@ export function createDemoPool(options: {
     try {
       if (allocated.own) await finishAllocation(allocated.own);
     } catch (error) {
-      await release(allocated.own!.id, hash(visitor!.ticket));
-      throw error;
+      const own = allocated.own!, finished = await release(own.id, hash(visitor!.ticket));
+      if (!finished) throw error;
+      own.settings = { ...settingsOf(own), demo: finished };
+      logError('demo.allocation_failed', { gymId: own.id }, error);
     } finally {
       for (const gym of allocated.changes) {
         if (gym === allocated.own) continue;
@@ -262,7 +278,7 @@ export function createDemoPool(options: {
         catch (error) { logError('demo.allocation_failed', { gymId: gym.id }, error); }
       }
     }
-    return { gym: allocated.own, count: allocated.changes.length };
+    return { gym: allocated.own, count: allocated.changes.length, keptBack: allocated.keptBack };
   }
   async function progress(ticket: string) {
     requireDemo(options.config);
@@ -270,9 +286,7 @@ export function createDemoPool(options: {
     let row = await ticketRow(ticket);
     if (!row) {
       const recovery = await recoveryFor(hash(ticket));
-      if (recovery?.demo.ticketExpiresAt && Date.parse(recovery.demo.ticketExpiresAt) > now) {
-        return { pending: true as const, ticket, position: 1, retryAfterSeconds: 2 as const };
-      }
+      if (recovery?.demo.ticketExpiresAt && Date.parse(recovery.demo.ticketExpiresAt) > now) return pendingTicket(ticket);
       // Recovery may have created the new reservation and finished its job between the two reads.
       row = await ticketRow(ticket);
     }
@@ -286,10 +300,10 @@ export function createDemoPool(options: {
         and(eq(demoText('kind'), 'pool'), eq(demoText('ready'), 'false')))))
       .orderBy(asc(gyms.createdAt), asc(gyms.id)));
     waiting.sort((a, b) => (a.order ?? `${a.createdAt.toISOString()}:${a.id}`).localeCompare(b.order ?? `${b.createdAt.toISOString()}:${b.id}`));
-    if (!waiting.some(gym => gym.started && gym.ready === 'false')) await wake();
+    if (!waiting.some(gym => gym.started && gym.ready === 'false')) await nudge();
     // The place in line counts only the ticket's own flavour: other flavours' tickets wait for other gyms.
     const line = waiting.filter(gym => sandboxFlavourId({ flavour: gym.flavour ?? undefined }) === flavourOf(row));
-    return { pending: true as const, ticket, position: Math.max(1, line.findIndex(gym => gym.id === row.id) + 1), retryAfterSeconds: 2 as const };
+    return pendingTicket(ticket, Math.max(1, line.findIndex(gym => gym.id === row.id) + 1));
   }
   async function recoverSeed(payload: unknown) {
     requireDemo(options.config);
@@ -362,12 +376,18 @@ export function createDemoPool(options: {
       requireDemo(options.config);
       const parsed = demoCopyRequest.parse(body), ticket = randomBytes(32).toString('base64url'), now = options.clock.now();
       const input = { role: parsed.role, page: parsed.page }, flavour = chosenFlavour(options.config, parsed.flavour ?? hostFlavour);
-      const { gym } = await allocateReady({ ticket, input, flavour });
-      if (gym) { await wake(); return completed(gym, ticket); }
-      const reservation = await options.service.reserve('queued', undefined, storedFlavour(flavour));
+      const { gym, keptBack } = await allocateReady({ ticket, input, flavour });
+      if (gym) { await nudge(); return answer(ticket, gym.id, () => completed(gym, ticket)); }
+      let reservation;
+      try { reservation = await options.service.reserve('queued', undefined, storedFlavour(flavour)); }
+      catch (error) {
+        // Every slot is taken while a ready gym is kept back for the default's host: run that swap now.
+        if (keptBack && error instanceof AppError && error.code === 'rate_limited') await nudge();
+        throw error;
+      }
       await update(reservation.gymId, (demo, gym) => ({ ...demo, kind: 'queued', ticketHash: hash(ticket), copy: input, ticketOrder: queueOrder(gym),
         ticketExpiresAt: new Date(now.getTime() + 3_600_000).toISOString(), handoffHash: hash(copyToken(ticket)) }));
-      return progress(ticket);
+      return answer(ticket, reservation.gymId, () => progress(ticket));
     },
     /** Called only by an install job: the job worker serializes the null-gym lane across processes and renews its lease. */
     async refill() {

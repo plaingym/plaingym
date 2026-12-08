@@ -13,6 +13,7 @@ import { errorHandler } from '../core/errors.js';
 import { setLogSink } from '../core/log.js';
 import { createServerRegistry } from '../core/registry.js';
 import { PostgresJobs } from '../infra/jobs/postgres.js';
+import { registerDemoCleanup } from './demo.jobs.js';
 import { createDemoRoutes } from './demo.routes.js';
 import { createDemoService } from './service.js';
 import { createDemoPool } from './pool.js';
@@ -485,7 +486,15 @@ it('returns the visitor\'s own claim to the pool when finishing it fails', async
   expect(await pool.request({ flavour: 'judo' })).toMatchObject({ flavour: 'judo' });
 });
 
-it('leaves a private copy that was finished before the failure out of the pool', async () => {
+/** Runs `work` and returns what it logged. */
+async function logged<T>(work: () => Promise<T>) {
+  const lines: string[] = [];
+  const previous = setLogSink(line => { lines.push(line); });
+  try { return { result: await work(), lines: lines.map(line => JSON.parse(line) as Record<string, unknown>) }; }
+  finally { setLogSink(previous); }
+}
+
+it('gives the visitor a copy that was finished though the answer to finishing it was lost', async () => {
   const f = fixture();
   await f.pool.refill();
   let failures = 1;
@@ -496,9 +505,101 @@ it('leaves a private copy that was finished before the failure out of the pool',
     return result;
   };
   const pool = createDemoPool({ config: f.config, key: Buffer.alloc(32, 17), clock: f.clock, service: f.service, scope, system: db.forSystem, topUp: async () => {} });
-  await expect(pool.request({ flavour: 'judo' })).rejects.toThrow('Connection lost');
+  const { result: copy, lines } = await logged(() => pool.request({ flavour: 'judo' }));
+  if ('pending' in copy) throw new Error('Expected a ready copy');
+  expect(lines).toEqual([expect.objectContaining({ event: 'demo.allocation_failed', gymId: copy.gymId })]);
   expect(await summary()).toContain('private:judo:true');
   expect(await summary()).not.toContain('pool:judo:true');
+  expect((await pool.handoff(copy.gymId, copy.handoffToken, '192.0.2.1')).response.status).toBe(303);
+});
+
+it('gives the visitor the finished copy when waking the refill fails', async () => {
+  const f = fixture();
+  await f.pool.refill();
+  f.pool.setWake(async () => { throw new Error('Queue unavailable'); });
+  const { result: copy, lines } = await logged(() => f.pool.request({ flavour: 'judo' }));
+  if ('pending' in copy) throw new Error('Expected a ready copy');
+  expect(lines).toEqual([expect.objectContaining({ event: 'demo.wake_failed' })]);
+  expect((await f.pool.handoff(copy.gymId, copy.handoffToken, '192.0.2.1')).response.status).toBe(303);
+});
+
+it('gives the visitor the ticket of the finished copy when reading its address fails', async () => {
+  const f = fixture();
+  await f.pool.refill();
+  let failing = false;
+  const system: typeof db.forSystem = fn => {
+    if (!failing) return db.forSystem(fn);
+    failing = false;
+    return Promise.reject(new Error('Database unavailable'));
+  };
+  const pool = createDemoPool({ config: f.config, key: Buffer.alloc(32, 17), clock: f.clock, service: f.service, scope: db.forGym, system, topUp: async () => {} });
+  // The wake follows the finish, so the next system read is the finished copy's address.
+  pool.setWake(async () => { failing = true; });
+  const { result: waiting, lines } = await logged(() => pool.request({ flavour: 'judo' }));
+  if (!('pending' in waiting)) throw new Error('Expected a ticket');
+  const finished = (await rows()).find(gym => kindOf(gym) === 'private')!;
+  expect(lines).toEqual([expect.objectContaining({ event: 'demo.copy_answer_failed', gymId: finished.id })]);
+  const copy = await pool.progress(waiting.ticket);
+  if ('pending' in copy) throw new Error('Expected the copy');
+  expect(copy.gymId).toBe(finished.id);
+  expect((await pool.handoff(copy.gymId, copy.handoffToken, '192.0.2.1')).response.status).toBe(303);
+});
+
+it('gives a waiting visitor the ticket when waking the refill or reading their place fails', async () => {
+  const f = fixture();
+  let calls = 0;
+  // With no ready gym, the second system read is the one for the visitor's own ticket.
+  const system: typeof db.forSystem = fn => ++calls === 2 ? Promise.reject(new Error('Database unavailable')) : db.forSystem(fn);
+  const pool = createDemoPool({ config: f.config, key: Buffer.alloc(32, 17), clock: f.clock, service: f.service, scope: db.forGym, system, topUp: async () => {} });
+  const unread = await logged(() => pool.request({ flavour: 'judo' }));
+  if (!('pending' in unread.result)) throw new Error('Expected a ticket');
+  expect(unread.lines).toEqual([expect.objectContaining({ event: 'demo.copy_answer_failed' })]);
+  pool.setWake(async () => { throw new Error('Queue unavailable'); });
+  f.clock.advance(1);
+  const unwoken = await logged(() => pool.request({ flavour: 'judo' }));
+  expect(unwoken.result).toMatchObject({ pending: true, position: 2 });
+  expect(unwoken.lines).toEqual([expect.objectContaining({ event: 'demo.wake_failed' })]);
+  await f.pool.refill();
+  expect(await pool.progress(unread.result.ticket)).toMatchObject({ flavour: 'judo' });
+});
+
+/** Every slot taken just after the default changes, so the new default's one ready gym is kept back for its showcase. */
+async function fullWithGymKeptBack() {
+  const f = fixture();
+  await f.pool.refill();
+  f.config.maxSandboxes = (await rows()).length;
+  const kept = (await rows()).find(gym => kindOf(gym) === 'pool' && flavourOf(gym) === 'judo')!;
+  return { f, kept, swapped: f.makePool({ flavours: ['judo', 'bjj'] }) };
+}
+
+it('swaps the showcase at once when a visitor is refused while a gym is kept back for it', async () => {
+  const { f, kept, swapped } = await fullWithGymKeptBack();
+  const jobs = new PostgresJobs({ database: { forGym: db.forGym, forSystem: db.forSystem }, clock: f.clock });
+  registerDemoCleanup(jobs, { config: f.config, service: f.service, pool: swapped, clock: f.clock, system: db.forSystem });
+  await expect(swapped.request({ flavour: 'judo' })).rejects.toThrow('Demo capacity reached');
+  // The refused request queued the refill itself: nothing here waits for the scheduled one.
+  expect(await jobs.runNext()).toBe(true);
+  expect((await showcaseHosts())['showcase.demo.example.test']).toMatchObject({ gymId: kept.id, flavour: 'judo', kind: 'showcase' });
+  expect(await rows()).toHaveLength(f.config.maxSandboxes);
+  expect(await swapped.request({ flavour: 'judo' })).toMatchObject({ flavour: 'judo', gymId: expect.any(String) });
+});
+
+it('still refuses the visitor as over capacity when waking the refill fails', async () => {
+  const { swapped } = await fullWithGymKeptBack();
+  swapped.setWake(async () => { throw new Error('Queue unavailable'); });
+  const { lines } = await logged(() => expect(swapped.request({ flavour: 'judo' })).rejects.toThrow('Demo capacity reached'));
+  expect(lines).toEqual([expect.objectContaining({ event: 'demo.wake_failed' })]);
+});
+
+it('does not wake the refill for a refused visitor when no gym is kept back', async () => {
+  const f = fixture();
+  await f.pool.refill();
+  f.config.maxSandboxes = (await rows()).length;
+  await f.pool.request({ flavour: 'judo' });
+  const wake = vi.fn(async () => {});
+  f.pool.setWake(wake);
+  await expect(f.pool.request({ flavour: 'judo' })).rejects.toThrow('Demo capacity reached');
+  expect(wake).not.toHaveBeenCalled();
 });
 
 it('recovers a gym reserved but never initialized with the flavour its name gives', async () => {
