@@ -54,6 +54,8 @@
   "openPdf": "Open the PDF",
   "pdfPage_one": "This document is a one-page PDF. Open it in this screen's browser, or scan its QR code in Settings on a phone.",
   "pdfPage_other": "This document is a PDF of {count} pages. Open it in this screen's browser, or scan its QR code in Settings on a phone.",
+  "pdfPageShowcase_one": "This document is a one-page PDF. Open it in this screen's browser.",
+  "pdfPageShowcase_other": "This document is a PDF of {count} pages. Open it in this screen's browser.",
   "multipartOnly": "The request must contain a multipart file upload.",
   "unavailable": "Document files are not available on this server.",
   "notFound": "Document not found.",

@@ -11,6 +11,8 @@ import { setPolicy } from '../../core/csp.js';
 import { createContextTranslator, personLocale, withLocale } from '../../core/language.js';
 import { route, type RouteRegistration } from '../../core/registry.js';
 import { rateLimit } from '../../core/rate-limit.js';
+import { sandboxSettings } from '../../demo/config.js';
+import { currentDemoGym } from '../../demo/request.js';
 import { createSettingsService } from '../settings/settings.js';
 import { documentReadLimit } from '../waivers/document-read.js';
 import { documentDetail, documentPage } from './documents.page.js';
@@ -28,6 +30,8 @@ const pageParams = tokenParams.extend({ id: z.string().max(64) });
 const notFound = (): never => { throw new AppError('not_found', 'Not found.'); };
 /** A display page's document ID: anything but a well-formed ID is simply not found. */
 const documentId = (id: string) => idSchema.safeParse(id).success ? id : notFound();
+/** The shared demo showcase, as the demo request guard (mounted only in demo mode) holds the request's gym. */
+const isShowcase = (gymId: string) => sandboxSettings(currentDemoGym(gymId)?.settings)?.kind === 'showcase';
 
 function mutation(c: Context<RequestEnvironment>) {
   const { gym, principal } = c.get('context');
@@ -95,7 +99,7 @@ export function createDocumentRoutes(options: DocumentRouteOptions = {}): readon
       setPolicy(c, displayPageDirectives);
       // A shared screen shows the gym's language, whoever opened it.
       return c.html(withLocale(personLocale(null, c.get('context').gym), () => documentPage({ gymName: name, document, t,
-        hubHref: displayPagePath(token), fileHref: displayPagePath(token, 'documentFile', document.id) })), 200);
+        hubHref: displayPagePath(token), fileHref: displayPagePath(token, 'documentFile', document.id), showcase: isShowcase(gymId) })), 200);
     }),
     // Each address gets the waiver documents' read budget, so a link holder can't stream the files without end.
     route({ method: 'get', path: displayPagePaths.documentFile, permission: { kind: 'public' }, middleware: [access(), documentReadLimit()],

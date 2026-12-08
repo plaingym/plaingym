@@ -40,8 +40,8 @@ export interface TimerFormProps {
   /** The timer being edited, or none for a new one. */
   readonly timer?: RoundTimer | undefined;
   readonly onSaved: (timer: RoundTimer) => void;
-  /** The timer changed elsewhere while this form was open: read the timers again. Answers whether they were. */
-  readonly onStale: () => Promise<boolean>;
+  /** The timer changed elsewhere while this form was open: read the timers again. Tells whether they were, and again, with `later`, once a later read works. */
+  readonly onStale: (tell: (reloaded: boolean, later?: boolean) => void) => void;
   readonly onClose: () => void;
   /** A new timer's choice of ready-made settings, shown above the fields: `fill` puts them in the form, still unsaved. */
   readonly presets?: ((fill: (settings: CreateRoundTimerRequest) => void) => ReactNode) | undefined;
@@ -56,6 +56,8 @@ export function TimerForm({ timer, onSaved, onStale, onClose, presets }: TimerFo
   const [bad, setBad] = useState<Field[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<'saveConflict' | 'saveConflictNotReloaded' | 'limit' | 'saveError' | null>(null);
+  /** Set when a later read changed the message: that takes no focus from the field being typed in. */
+  const [later, setLater] = useState(false);
   /** Counts the saves, so a read asked for by an earlier one says nothing about a later one. */
   const latest = useRef(0);
   const set = (field: Field) => (event: { target: { value: string } }) => setValues((current) => ({ ...current, [field]: event.target.value }));
@@ -65,7 +67,7 @@ export function TimerForm({ timer, onSaved, onStale, onClose, presets }: TimerFo
     event.preventDefault();
     const turn = ++latest.current;
     const { settings, bad: invalid } = settingsOf(values);
-    setBad(invalid); setError(null);
+    setBad(invalid); setError(null); setLater(false);
     if (!settings) return;
     setBusy(true);
     try {
@@ -76,7 +78,10 @@ export function TimerForm({ timer, onSaved, onStale, onClose, presets }: TimerFo
       if (result.response.status === 409) {
         if (!timer && reasonsIn(result.error).includes('timer_limit')) { setError('limit'); return; }
         // The message waits for the read, which it tells of; the form doesn't, and a later save drops it.
-        void onStale().then((reloaded) => { if (turn === latest.current) setError(reloaded ? 'saveConflict' : 'saveConflictNotReloaded'); });
+        onStale((reloaded, again = false) => {
+          if (turn !== latest.current) return;
+          setLater(again); setError(reloaded ? 'saveConflict' : 'saveConflictNotReloaded');
+        });
         return;
       }
       // The shared demo refuses every write; its notice opens from the refusal itself.
@@ -95,7 +100,7 @@ export function TimerForm({ timer, onSaved, onStale, onClose, presets }: TimerFo
   return <Dialog title={text(timer ? 'editTitle' : 'newTitle')} closeLabel={text('close')} onClose={onClose} dismissible={!busy}>
     <form className="space-y-3" onSubmit={(event) => void submit(event)} noValidate>
       {!timer && presets?.(fill)}
-      {error && <Alert variant="error" focusOnReveal>{text(error)}</Alert>}
+      {error && <Alert variant="error" focusOnReveal={!later}>{text(error)}</Alert>}
       {timer && <Alert>{text('editResets')}</Alert>}
       {field('name', text('fieldName'), { inputMode: 'text' })}
       {field('rounds', text('fieldRounds'), { hint: text('hintRounds') })}

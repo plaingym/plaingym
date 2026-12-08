@@ -23,7 +23,8 @@ characters). A gym has at most one. In **Settings → Gym displays**:
 * **Turn off** (after a confirmation) removes the link. Every display page is then not found.
 
 The shared demo's settings show the display, leaderboard, document and timer addresses without QR codes, as they stop
-working when the shared demo is replaced.
+working when the shared demo is replaced; a PDF's page on its screens names no code either. On any install, these
+settings show no QR code until the app has learned whether it is the shared demo.
 
 ### Screens on an old link
 
@@ -247,7 +248,7 @@ These reads have their own limit of 720 a minute for each public address, room f
 screens on the same network, and don't count toward the app's general request limit. Past that limit, a screen keeps
 what it shows and waits as long as the answer's `Retry-After` says before it reads again. A change refused because the
 timer changed somewhere else reloads the timers; when they can't be read just then (during that wait, say), the message
-says that what you see may be out of date.
+says that what you see may be out of date, until a later read works and it says they were reloaded.
 The link's key is 128 random bits, made when the timer is created and never changed by an edit. Saving a timer's
 settings resets its run to idle on every screen.
 

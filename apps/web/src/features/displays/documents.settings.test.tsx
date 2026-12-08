@@ -27,7 +27,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', fetcher);
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
-const panel = (link: string | null = token) => render(<DocumentsDisplaySettings token={link} revision={1} onRevision={() => {}}/>);
+const panel = (link: string | null = token) => render(<DocumentsDisplaySettings token={link} revision={1} onRevision={() => {}} onChanged={() => {}}/>);
 
 describe('the documents panel', () => {
   it('lists the documents in order, each with its address, open link and QR code, and the TV hint', async () => {

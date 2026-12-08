@@ -8,7 +8,7 @@ import { qrDataUrl } from '../../lib/qr.js';
 import { parseResponse } from '../../lib/response.js';
 import { Button } from '../../components/ui/button.js';
 import { Label } from '../../components/ui/label.js';
-import { useDemoMode } from '../demo/notice.js';
+import { useDemoDiscoveryStatus, useDemoMode } from '../demo/notice.js';
 import { DisplayAlert, focusIfLost } from './message.js';
 import type { DisplayMessage, DisplayPanelProps } from './panel.js';
 
@@ -23,7 +23,7 @@ const sameDraft = (a: Draft, b: Draft) =>
  * The leaderboard's settings in Gym displays: on or off, whether members under 18 show, with the hint on how a member
  * without a birth date counts, whether member photos show, with the hint on whose photo shows, and the board's style.
  * While the leaderboard is on and the display link exists, it shows the page's URL and QR code (no code on the shared
- * demo).
+ * demo, nor before demo discovery has answered).
  *
  * The panel saves with the revision of the settings it shows. It reports a save's new revision to the link only when
  * the save started from the link's own revision, so the link never takes a revision for a state it hasn't loaded; and
@@ -31,7 +31,8 @@ const sameDraft = (a: Draft, b: Draft) =>
  * only if what was saved didn't change.
  */
 export function LeaderboardDisplaySettings({ token, revision, onRevision }: DisplayPanelProps) {
-  const showcase = useDemoMode() === 'showcase';
+  const mode = useDemoMode(), discovery = useDemoDiscoveryStatus();
+  const codes = discovery === 'ready' && mode !== 'showcase';
   const [saved, setSaved] = useState<LeaderboardSettings | null>(null);
   const [draft, setDraft] = useState<Draft>({ enabled: false, includeMinors: false, style: defaultLeaderboardStyle, showPhotos: true });
   const [busy, setBusy] = useState(true);
@@ -41,19 +42,21 @@ export function LeaderboardDisplaySettings({ token, revision, onRevision }: Disp
   /** Set by Try again until its read answers. */
   const asked = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
+  /** Set while a refused save's read has failed: the shown settings are known to be out of date. */
+  const [outdated, setOutdated] = useState(false);
   const load = useCallback(async () => {
     const result = await api.GET('/api/displays/leaderboard');
     if (!result.response.ok) throw new Error();
     return parseResponse(leaderboardSettingsResponseSchema, result.data).data;
   }, []);
   const show = useCallback((next: LeaderboardSettings, keepDraft = false) => {
-    shown.current = next; setSaved(next);
+    shown.current = next; setSaved(next); setOutdated(false);
     if (!keepDraft) setDraft(draftOf(next));
   }, []);
-  // The first read, and the read after the link's revision passes the shown one. A revision that moves while a read is
-  // under way starts another, so an answer from before the change is never shown.
+  // The first read, the read after the link's revision passes the shown one, and the read Try again asks for. A revision
+  // that moves while a read is under way starts another, so an answer from before the change is never shown.
   useEffect(() => {
-    if (shown.current && shown.current.revision >= revision) return;
+    if (!asked.current && shown.current && shown.current.revision >= revision) return;
     let active = true;
     void load().then((next) => {
       if (!active) return;
@@ -91,8 +94,13 @@ export function LeaderboardDisplaySettings({ token, revision, onRevision }: Disp
     try {
       const result = await api.PUT('/api/displays/leaderboard', { body: { ...draft, revision: from } });
       if (result.response.status === 409) {
-        show(await load());
-        setMessage({ error: true, text: text('conflict') });
+        try {
+          show(await load());
+          setMessage({ error: true, text: text('conflict') });
+        } catch {
+          setOutdated(true);
+          setMessage({ error: true, text: text('loadFailed'), retry: true });
+        }
         return;
       }
       if (!result.response.ok) throw new Error();
@@ -104,8 +112,9 @@ export function LeaderboardDisplaySettings({ token, revision, onRevision }: Disp
     finally { setBusy(false); }
   }
   const changed = saved !== null && !sameDraft(draftOf(saved), draft);
-  // A save from a revision the link has passed would be refused and drop the change, so it waits for the read.
-  const behind = saved !== null && saved.revision < revision;
+  // A save from a revision the link has passed, or one a save was just refused at, would be refused and drop the
+  // change, so it waits for the read.
+  const behind = saved !== null && (saved.revision < revision || outdated);
   return <section className="min-w-0 space-y-3" aria-labelledby="leaderboard-settings-title">
     <h3 id="leaderboard-settings-title" ref={heading} tabIndex={-1} className="font-semibold">{text('settingsTitle')}</h3>
     <p>{text('settingsHelp')}</p>
@@ -149,7 +158,7 @@ export function LeaderboardDisplaySettings({ token, revision, onRevision }: Disp
       {saved.enabled && !token && <p>{text('linkOff')}</p>}
       {url && <div className="space-y-2">
         <h4 className="font-semibold">{text('pageTitle')}</h4>
-        {!showcase && (qr ? <img src={qr} alt={text('qrAlt')} className="h-auto w-full max-w-48 bg-white"/> : <p role="status">{text('qrFailed')}</p>)}
+        {codes && (qr ? <img src={qr} alt={text('qrAlt')} className="h-auto w-full max-w-48 bg-white"/> : <p role="status">{text('qrFailed')}</p>)}
         <code className="block break-all select-all">{url}</code>
         <Button variant="outline" asChild><a href={url} target="_blank" rel="noreferrer">{text('open')}</a></Button>
       </div>}

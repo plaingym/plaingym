@@ -110,7 +110,8 @@ those two, an error from the person's own save, Refresh or other action takes fo
 Gym displays and its panels offer Try again beside a read that failed as they appeared.
 The documents panel offers it too when the list can't be read again after a change, and
 the leaderboard panel when it can't read the settings after the display link changes;
-its Save stays off until it has.
+its Save stays off until it has. The display link and the leaderboard panel also offer it
+when they can't read again after a save refused as a conflict.
 Gym details owns the one brand-color control. The Website section links there
 and clears legacy website accents on save; the website uses a tint of the brand color.
 The Website section provides the logo upload and stays available while the site

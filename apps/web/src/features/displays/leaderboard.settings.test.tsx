@@ -228,6 +228,27 @@ describe('the leaderboard settings panel', () => {
     expect(enabled.checked).toBe(false);
     expect(screen.queryByRole('alert')).toBeNull();
   });
+  it.each([['changed elsewhere', true], ['unchanged', false]])(
+    'offers a Try again that only reads when the read after a conflict fails (settings %s)', async (_name, changed) => {
+      client.GET.mockResolvedValueOnce(reply(200, settings(false, false, 1))).mockResolvedValueOnce(reply(500))
+        .mockResolvedValueOnce(reply(200, settings(false, changed, 5)));
+      client.PUT.mockResolvedValue(reply(409));
+      const user = userEvent.setup();
+      render(<LeaderboardDisplaySettings token={token} revision={1} onRevision={() => {}}/>);
+      await user.click(await screen.findByRole('checkbox', { name: 'Show the leaderboard' }));
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+      expect((await screen.findByRole('alert')).textContent).toBe('The leaderboard settings could not be loaded.Try again');
+      expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
+      await user.click(screen.getByRole('button', { name: 'Try again' }));
+      expect(client.GET).toHaveBeenCalledTimes(3);
+      expect(client.PUT).toHaveBeenCalledTimes(1);
+      const enabled = screen.getByRole('checkbox', { name: 'Show the leaderboard' }) as HTMLInputElement;
+      if (changed) expect((await screen.findByRole('alert')).textContent).toContain('changed somewhere else');
+      else await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+      // The unsaved change stays only when what was saved didn't change.
+      expect(enabled.checked).toBe(!changed);
+      expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(changed);
+    });
   it('moves focus to the error of a save the person made', async () => {
     client.GET.mockResolvedValue(reply(200, settings(false, false, 1)));
     client.PUT.mockResolvedValue(reply(500));

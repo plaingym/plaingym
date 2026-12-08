@@ -14,6 +14,7 @@ import type { Principal, RequestEnvironment } from '../../core/context.js';
 import { createServerRegistry, type RouteRegistration } from '../../core/registry.js';
 import { errorHandler } from '../../core/errors.js';
 import { TestClock } from '../../core/clock.js';
+import { withDemoGym } from '../../demo/request.js';
 import { FakeUploads } from '../../infra/storage/index.js';
 import { authorize } from '../staff/auth.permissions.js';
 import { waiverDocumentFixture } from '../waivers/document.fixture.js';
@@ -41,11 +42,15 @@ async function gym() {
 type Gym = Awaited<ReturnType<typeof gym>>;
 const staff = (g: Gym, role: StaffRole = 'owner'): Principal => ({ kind: 'staff', gymId: g.gymId, userId: g.user.id, roles: [role] });
 const context = (g: Gym) => ({ gymId: g.gymId, actor: { kind: 'user' as const, userId: g.user.id } });
-function server(g: Gym, principal: Principal = { kind: 'anonymous' }, mounted: readonly RouteRegistration[] = routes) {
+/** `language` is the gym's; `demo` is the kind of demo gym the demo request guard holds the request's gym as. */
+function server(g: Gym, principal: Principal = { kind: 'anonymous' }, mounted: readonly RouteRegistration[] = routes,
+  { language, demo }: { language?: string; demo?: 'showcase' | 'private' } = {}) {
   const app = new OpenAPIHono<RequestEnvironment>();
   app.use('*', async (ctx, next) => {
-    ctx.set('context', { gym: { gymId: g.gymId, timezone: 'UTC', enabledModules: new Set() }, principal, clock, requestId: 'documents-test', clientIp: '203.0.113.9' });
-    await next();
+    ctx.set('context', { gym: { gymId: g.gymId, timezone: 'UTC', enabledModules: new Set(), ...language ? { language } : {} }, principal, clock,
+      requestId: 'documents-test', clientIp: '203.0.113.9' });
+    await (demo ? withDemoGym({ id: g.gymId, settings: { demo: { sandbox: true, ready: true, kind: demo, expiresAt: '2099-01-01T00:00:00.000Z' } } } as unknown as
+      Parameters<typeof withDemoGym>[0], next) : next());
   });
   app.onError(errorHandler);
   createServerRegistry({ routes: mounted }).mount(app, authorize, () => new Set());
@@ -145,6 +150,26 @@ describe('gym documents on the display link', () => {
     const html = await (await server(g).request(displayPagePath(token, 'document', pdf.id))).text();
     expect(html).toContain('a one-page PDF');
     expect(html).not.toContain('1 pages');
+  });
+  it.each([
+    ['en', 'This document is a PDF of 3 pages. Open it in this screen&#39;s browser', 'QR code'],
+    ['pt-BR', 'Este documento é um PDF de 3 páginas. Abra-o no navegador desta tela', 'QR code'],
+  ])('name a PDF\'s QR code in %s on a gym and its private demo copy, not on the demo showcase', async (language, start, code) => {
+    const g = await gym(), token = await linkOf(g);
+    const pdf = await service.create(context(g), { kind: 'pdf', title: 'Rules', file: ref(await uploaded(g, await waiverDocumentFixture(3))) });
+    const read = async (kind?: 'showcase' | 'private') => {
+      const response = await server(g, { kind: 'anonymous' }, routes, { language, ...kind ? { demo: kind } : {} })
+        .request(displayPagePath(token, 'document', pdf.id));
+      expect(response.status).toBe(200);
+      return response.text();
+    };
+    for (const html of [await read(), await read('private')]) {
+      expect(html).toContain(start);
+      expect(html).toContain(code);
+    }
+    const showcase = await read('showcase');
+    expect(showcase).toContain(start + '.');
+    expect(showcase).not.toContain(code);
   });
   it('limit how often one address reads a file', async () => {
     const g = await gym(), token = await linkOf(g);

@@ -54,6 +54,8 @@
   "openPdf": "Abrir o PDF",
   "pdfPage_one": "Este documento é um PDF de uma página. Abra-o no navegador desta tela, ou leia o QR code dele em Configurações com um celular.",
   "pdfPage_other": "Este documento é um PDF de {count} páginas. Abra-o no navegador desta tela, ou leia o QR code dele em Configurações com um celular.",
+  "pdfPageShowcase_one": "Este documento é um PDF de uma página. Abra-o no navegador desta tela.",
+  "pdfPageShowcase_other": "Este documento é um PDF de {count} páginas. Abra-o no navegador desta tela.",
   "multipartOnly": "A solicitação precisa conter um envio de arquivo multipart.",
   "unavailable": "Os arquivos de documentos não estão disponíveis neste servidor.",
   "notFound": "Documento não encontrado.",

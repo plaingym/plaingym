@@ -9,8 +9,9 @@ import { formatClock, formatMinutes, parseClock, sampleClock } from './clock.js'
 
 const client = vi.hoisted(() => ({ GET: vi.fn(), POST: vi.fn(), PUT: vi.fn(), DELETE: vi.fn() }));
 vi.mock('../../lib/api.js', async (original) => ({ ...await original<typeof import('../../lib/api.js')>(), api: client }));
-const demo = vi.hoisted(() => ({ mode: undefined as 'sandbox' | 'showcase' | undefined }));
-vi.mock('../demo/notice.js', async (original) => ({ ...await original<typeof import('../demo/notice.js')>(), useDemoMode: () => demo.mode }));
+const demo = vi.hoisted(() => ({ mode: undefined as 'sandbox' | 'showcase' | undefined, status: 'ready' as 'pending' | 'error' | 'ready' }));
+vi.mock('../demo/notice.js', async (original) => ({ ...await original<typeof import('../demo/notice.js')>(), useDemoMode: () => demo.mode,
+  useDemoDiscoveryStatus: () => demo.status }));
 
 const key = 'k'.repeat(22), start = Date.parse('2026-12-02T18:00:00Z');
 const reply = (status: number, data?: unknown) => ({ response: { ok: status < 300, status, headers: new Headers() }, data, error: status >= 300 ? data : undefined });
@@ -47,6 +48,7 @@ beforeEach(() => {
   vi.setSystemTime(start);
   server = [timer()];
   demo.mode = undefined;
+  demo.status = 'ready';
   for (const mock of Object.values(client)) mock.mockReset();
   client.GET.mockImplementation(reads);
 });
@@ -91,6 +93,12 @@ describe('the timers list', () => {
     expect(screen.getByText(window.location.origin + '/timer/' + key)).toBeDefined();
     expect(screen.getByRole('link', { name: 'Open timer' })).toBeDefined();
     expect(screen.queryAllByRole('img')).toHaveLength(mode === 'sandbox' ? 1 : 0);
+  });
+  it.each(['pending', 'error'] as const)('offers no QR code while demo discovery is %s; the link stays', async (status) => {
+    demo.status = status;
+    await show();
+    expect(screen.getByText(window.location.origin + '/timer/' + key)).toBeDefined();
+    expect(screen.queryByRole('img')).toBeNull();
   });
   it('says so when there are none, and when they cannot be loaded', async () => {
     server = [];
@@ -146,6 +154,8 @@ describe('the timers list', () => {
       expect(client.GET).toHaveBeenCalledTimes(before);
       await clock(2_000);
       expect(client.GET.mock.calls.length).toBeGreaterThan(before);
+      expect(await screen.findByText(/has been reloaded/)).toBeDefined();
+      expect(screen.queryByText(/may be out of date/)).toBeNull();
     });
     it('says the timer was reloaded again once reads are answered', async () => {
       const { user } = await waiting();
@@ -176,6 +186,35 @@ describe('the timers list', () => {
     await act(async () => { answers[1]!(200); });
     expect(await screen.findByText(/changed somewhere else.*has been reloaded/)).toBeDefined();
     expect(screen.queryByText(/what you see may be out of date/)).toBeNull();
+  });
+  it.each([['a run action', 'Start'], ['a save', 'Save']])('drops "out of date" after %s once a later read works', async (_name, press) => {
+    const user = setup(); await show();
+    if (press === 'Save') await user.click(screen.getByRole('button', { name: 'Edit' }));
+    for (const method of [client.POST, client.PUT]) method.mockResolvedValue(reply(409, { error: { code: 'conflict' } }));
+    client.GET.mockResolvedValue(reply(500));
+    await user.click(screen.getByRole('button', { name: press }));
+    await screen.findByText(/changed somewhere else, and what you see may be out of date/);
+    client.GET.mockImplementation(reads);
+    await clock(1_000);
+    expect(await screen.findByText(/changed somewhere else.*has been reloaded/)).toBeDefined();
+    expect(screen.queryByText(/out of date/)).toBeNull();
+  });
+  it.each<[string, string, string, () => HTMLElement]>([
+    ['a delete', 'Delete', 'Delete timer', () => screen.getByRole('button', { name: 'Edit' })],
+    ['a save', 'Edit', 'Save', () => within(screen.getByRole('dialog')).getByLabelText('Name')],
+  ])('leaves focus where the person moved it when a later read changes the message of %s', async (_name, open, press, elsewhere) => {
+    const user = setup(); await show();
+    await user.click(screen.getByRole('button', { name: open }));
+    for (const method of [client.PUT, client.DELETE]) method.mockResolvedValue(reply(409, { error: { code: 'conflict' } }));
+    client.GET.mockResolvedValue(reply(500));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: press }));
+    await screen.findByText(/changed somewhere else, and what you see may be out of date/);
+    const target = elsewhere();
+    act(() => { target.focus(); });
+    client.GET.mockImplementation(reads);
+    await clock(1_000);
+    expect(await screen.findByText(/changed somewhere else.*has been reloaded/)).toBeDefined();
+    expect(document.activeElement).toBe(target);
   });
   it('turns the add button off at 50 timers', async () => {
     server = Array.from({ length: 50 }, (_, index) => timer({ id: `0198a2b1-0000-7000-8000-${String(index).padStart(12, '0')}`, name: `Timer ${index}`, publicKey: String(index).padStart(22, 'k') }));

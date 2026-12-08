@@ -121,7 +121,8 @@ the waiver template checks in `infra/pdf/document.ts`, an image as a PNG or JPEG
 `<gymId>/displays/documents/<id>.<pdf|png|jpg>`; a create or update names it by key and digest, and the service
 reads it back and checks it again. A gym keeps at most 50. Create, update and reorder first lock the gym's
 `display_settings` row (`lockDocuments`; it never changes an existing row, and a gym without one gets an empty row,
-so its display link state then reads revision 1 rather than 0), then count, check that no other document names the file, and compute the position, so concurrent
+so its display link state then reads revision 1 rather than 0; **Settings → Gym displays** reads that state again
+after each saved document change, so the link's next change sends the current revision), then count, check that no other document names the file, and compute the position, so concurrent
 requests can't share a file or a position. A document names only an upload younger than `documentFileNamingAge`
 (23 hours), checked under the lock; an update sending back its own file is not a new naming and skips the check. Replacing or deleting a document marks its old file deleted after the change
 commits (`releaseFiles`). The service needs the gym's file storage, passed once by the runtime with
@@ -138,6 +139,7 @@ still marked; the run then fails with the first error.
 up to `documentUploadBytes`, 10 MiB plus framing, the same constant as its `core/body-limit.ts` entry, which answers
 an oversized body with the route's own too-large reason, and each gym
 gets 10 a minute) and, behind `displayAccess()`, `GET /display/{token}/documents/{id}` (the page from
-`documents.page.ts`: text escaped in paragraphs, an image filling the screen, or a link to a PDF) and
+`documents.page.ts`: text escaped in paragraphs, an image filling the screen, or a link to a PDF, whose words also
+point to its QR code in Settings except on the demo showcase, where Settings shows none) and
 `GET /display/{token}/documents/{id}/file` (the stored file inline, with the waiver template document's sandboxed
 policy and per-address read budget, `documentReadLimit()`). Its hub tiles follow the gym's order; a PDF's tile opens the file.

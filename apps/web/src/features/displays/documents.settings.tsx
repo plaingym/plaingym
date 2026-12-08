@@ -14,7 +14,7 @@ import { Dialog, DialogActions, DialogCancel } from '../../components/ui/dialog.
 import { Input } from '../../components/ui/input.js';
 import { Label } from '../../components/ui/label.js';
 import { Select, Textarea } from '../../components/ui/select.js';
-import { useDemoMode } from '../demo/notice.js';
+import { useDemoDiscoveryStatus, useDemoMode } from '../demo/notice.js';
 import { prepareImage } from '../website/images.js';
 import { DisplayAlert, focusIfLost } from './message.js';
 import type { DisplayMessage, DisplayPanelProps } from './panel.js';
@@ -136,10 +136,13 @@ function DocumentForm({ document, onSaved, onClose }: { document: DisplayDocumen
 
 /**
  * The gym's display documents in Settings → Gym displays: text, PDF and image, in order, each with its address and QR
- * code (no code on the shared demo) while the display link is on. Staff add, edit, reorder and delete them here.
+ * code (no code on the shared demo, nor before demo discovery has answered) while the display link is on. Staff add,
+ * edit, reorder and delete them here. `onChanged` reports each saved change: a gym's first one creates its display
+ * settings, which moves the revision the display link's actions send.
  */
-export function DocumentsDisplaySettings({ token }: DisplayPanelProps) {
-  const showcase = useDemoMode() === 'showcase';
+export function DocumentsDisplaySettings({ token, onChanged }: DisplayPanelProps & { readonly onChanged: () => void }) {
+  const mode = useDemoMode(), discovery = useDemoDiscoveryStatus();
+  const codes = discovery === 'ready' && mode !== 'showcase';
   const [documents, setDocuments] = useState<DisplayDocument[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<DisplayMessage | null>(null);
@@ -184,6 +187,7 @@ export function DocumentsDisplaySettings({ token }: DisplayPanelProps) {
         return;
       }
       if (!result.response.ok) throw new Error();
+      onChanged();
       if (await reload()) setMessage({ error: false, text: text(success) });
     } catch { setMessage({ error: true, text: text('error') }); }
     finally { setBusy(false); }
@@ -200,6 +204,7 @@ export function DocumentsDisplaySettings({ token }: DisplayPanelProps) {
   }
   async function saved(conflict: boolean, note: string) {
     setEditing(null); setMessage(null);
+    if (!conflict) onChanged();
     if (await reload()) setMessage({ error: conflict, text: note });
   }
   const full = (documents?.length ?? 0) >= displayDocumentLimit;
@@ -207,7 +212,7 @@ export function DocumentsDisplaySettings({ token }: DisplayPanelProps) {
     <h3 id="display-documents-title" ref={heading} tabIndex={-1} className="font-semibold">{text('title')}</h3>
     <p>{text('help')}</p>
     {/* The hint says to scan the PDF's code. */}
-    {!showcase && <p className="text-sm text-muted-foreground">{text('pdfHint')}</p>}
+    {codes && <p className="text-sm text-muted-foreground">{text('pdfHint')}</p>}
     {!token && <p className="text-sm">{text('linkOff')}</p>}
     <DisplayAlert message={message} onRetry={retry}/>
     {!documents && !message && <p role="status">{text('loading')}</p>}
@@ -228,7 +233,7 @@ export function DocumentsDisplaySettings({ token }: DisplayPanelProps) {
               <Button variant="outline" disabled={busy || index === documents.length - 1} aria-label={text('moveDown', { title: document.title })} onClick={() => move(index, 1)}>↓</Button>
             </div>
           </div>
-          {token && !showcase && qrs.get(document.id)
+          {token && codes && qrs.get(document.id)
             ? <img src={qrs.get(document.id)} alt={text('qrAlt', { title: document.title })} className="h-auto w-full max-w-40 bg-white"/>
             : null}
         </li>)}

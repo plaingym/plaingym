@@ -13,8 +13,9 @@ import { GymDisplaysSettings } from './settings.js';
 
 const client = vi.hoisted(() => ({ GET: vi.fn(), POST: vi.fn(), DELETE: vi.fn() }));
 vi.mock('../../lib/api.js', async (original) => ({ ...await original<typeof import('../../lib/api.js')>(), api: client }));
-const demo = vi.hoisted(() => ({ mode: undefined as 'sandbox' | 'showcase' | undefined }));
-vi.mock('../demo/notice.js', async (original) => ({ ...await original<typeof import('../demo/notice.js')>(), useDemoMode: () => demo.mode }));
+const demo = vi.hoisted(() => ({ mode: undefined as 'sandbox' | 'showcase' | undefined, status: 'ready' as 'pending' | 'error' | 'ready' }));
+vi.mock('../demo/notice.js', async (original) => ({ ...await original<typeof import('../demo/notice.js')>(), useDemoMode: () => demo.mode,
+  useDemoDiscoveryStatus: () => demo.status }));
 function render(content: ReactNode = <GymDisplaysSettings/>) {
   const services = ({ signInWithPassword: async () => {}, requestMagicLink: async () => {}, signOut: async () => {}, loadBootstrap: async () => ({
     gym: { id: 'gym', name: 'Gym', timezone: 'America/Los_Angeles', currency: 'USD', enabledModules: [] },
@@ -31,7 +32,7 @@ const first = 'A'.repeat(43), second = 'B'.repeat(42) + '_';
 const reply = (status: number, data?: unknown) => ({ response: { ok: status < 300, status }, data });
 const state = (token: string | null, revision: number) => ({ data: { link: token ? { token, createdAt: '2026-12-02T18:00:00Z' } : null, revision } });
 const link = (token: string) => window.location.origin + '/display/' + token;
-beforeEach(() => { demo.mode = undefined; client.GET.mockReset(); client.POST.mockReset(); client.DELETE.mockReset(); });
+beforeEach(() => { demo.mode = undefined; demo.status = 'ready'; client.GET.mockReset(); client.POST.mockReset(); client.DELETE.mockReset(); });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); window.history.replaceState(null, '', '/'); });
 
 describe('a settings link above Gym displays', () => {
@@ -76,8 +77,10 @@ describe('settings sections for gym displays and timers', () => {
 });
 
 describe('the QR codes in a demo', () => {
-  it.each(['showcase', 'sandbox'] as const)('are offered only on a private copy; the links stay (%s)', async (mode) => {
-    demo.mode = mode;
+  it.each([['showcase', 'ready'], ['sandbox', 'ready'], [undefined, 'ready'], [undefined, 'pending'], [undefined, 'error']] as const)(
+    'are offered on a private copy and a gym once discovery has answered; the links stay (%s, %s)', async (mode, status) => {
+    demo.mode = mode; demo.status = status;
+    const offered = status === 'ready' && mode !== 'showcase';
     const creed = { id: '01936f3e-0000-7000-8000-000000000001', title: 'Our creed', kind: 'text', body: 'Show up.', file: null, position: 0, revision: 1,
       createdAt: '2026-12-02T18:00:00.000Z' };
     client.GET.mockImplementation(async (path: string) => reply(200, path === '/api/displays/link' ? state(first, 1)
@@ -87,10 +90,10 @@ describe('the QR codes in a demo', () => {
       expect((await screen.findByText(address)).tagName).toBe('CODE');
     }
     for (const name of ['Open display', 'Open leaderboard', 'Open']) expect(screen.getByRole('link', { name })).toBeDefined();
-    const codes = mode === 'sandbox' ? ['QR code of the display link', 'QR code of the leaderboard page', 'QR code of Our creed'] : [];
+    const codes = offered ? ['QR code of the display link', 'QR code of the leaderboard page', 'QR code of Our creed'] : [];
     expect(screen.queryAllByRole('img').map((image) => image.getAttribute('alt'))).toEqual(codes);
-    // Nothing on the showcase tells of a code that isn't there.
-    expect(screen.queryAllByText(/QR code/)).toHaveLength(mode === 'sandbox' ? 1 : 0);
+    // Nothing tells of a code that isn't there.
+    expect(screen.queryAllByText(/QR code/)).toHaveLength(offered ? 1 : 0);
   });
 });
 
@@ -211,6 +214,51 @@ describe('the display link', () => {
     expect(await screen.findByText(/changed somewhere else/)).toBeDefined();
     expect(screen.getByText(link(second))).toBeDefined();
   });
+  it('offers a Try again that only reads when the read after a conflict fails', async () => {
+    let reads = 0;
+    client.GET.mockImplementation((path: string) => {
+      if (path !== '/api/displays/link') return new Promise(() => {});
+      reads += 1;
+      return Promise.resolve(reads === 2 ? reply(500) : reply(200, reads === 1 ? state(null, 0) : state(second, 3)));
+    });
+    client.POST.mockResolvedValue(reply(409, { error: { code: 'conflict' } }));
+    const user = userEvent.setup(); render();
+    await user.click(await screen.findByRole('button', { name: 'Create display link' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('The display link could not be loaded.Try again');
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText(link(second))).toBeDefined();
+    // The read that works still says the change was refused, so the link shown isn't taken for its result.
+    expect(screen.getByRole('alert').textContent).toBe('The display link was changed somewhere else. It has been reloaded.');
+    expect(client.POST).toHaveBeenCalledTimes(1);
+  });
+  it.each([['is read again', true], ['cannot be read again', false]])(
+    'sends the revision a gym\'s first document made, when the link %s', async (_name, readable) => {
+      // As the server answers: no display settings until the first document makes them, at revision 1.
+      const creed = { id: '01936f3e-0000-7000-8000-000000000001', title: 'Our creed', kind: 'text', body: 'Show up.', file: null, position: 0, revision: 1,
+        createdAt: '2026-12-02T18:00:00.000Z' };
+      let added = false;
+      client.GET.mockImplementation(async (path: string) => {
+        if (path === '/api/displays/link') return added && !readable ? reply(500) : reply(200, state(null, added ? 1 : 0));
+        if (path === '/api/displays/leaderboard') return reply(200, { data: { enabled: false, includeMinors: false, style: 'podium', showPhotos: true, revision: added ? 1 : 0 } });
+        return reply(200, { data: added ? [creed] : [] });
+      });
+      client.POST.mockImplementation(async (path: string, { body }: { body: { revision?: number } }) => {
+        if (path === '/api/displays/documents') { added = true; return reply(201, { data: creed }); }
+        return body.revision === 1 ? reply(200, state(first, 2)) : reply(409, { error: { code: 'conflict' } });
+      });
+      const user = userEvent.setup(); render();
+      await user.click(await screen.findByRole('button', { name: 'Add a document' }));
+      const dialog = within(screen.getByRole('dialog'));
+      await user.type(dialog.getByLabelText('Title'), 'Our creed');
+      await user.type(dialog.getByLabelText('Text', { selector: 'textarea' }), 'Show up.');
+      await user.click(dialog.getByRole('button', { name: 'Save' }));
+      expect(await screen.findByText('Document added.')).toBeDefined();
+      expect(screen.queryByRole('alert')).toBeNull();
+      if (!readable) return;
+      await user.click(screen.getByRole('button', { name: 'Create display link' }));
+      expect(client.POST).toHaveBeenLastCalledWith('/api/displays/link', { body: { revision: 1 } });
+      expect(await screen.findByText('Display link created.')).toBeDefined();
+    });
   it('moves focus to the error of a change the person made', async () => {
     client.GET.mockImplementation((path: string) => path === '/api/displays/link' ? Promise.resolve(reply(200, state(null, 0))) : new Promise(() => {}));
     client.POST.mockResolvedValue(reply(500));

@@ -7,7 +7,9 @@ spreads in `screen.routes.ts`, the public timer screen. The list answer carries 
 which the admin's control panels correct their clock by. Each open **Settings → Timers** screen reads the list every
 second, so that read doesn't count toward the app's flood limit: it is limited to `timerListLimit` (720) reads a
 minute per client address, counted before the sign-in and permission checks, and before gym resolution on a
-single-gym install (`core/app.ts`). Every other staff timer route counts toward the flood limit.
+single-gym install (`core/app.ts`). Every other staff timer route counts toward the flood limit. A change refused
+as a conflict there says whether the list was reloaded; where the read didn't work, the message changes once a later
+read does.
 
 `service.ts` lists, reads, creates (at most 50 a gym, under an advisory lock; a random 128-bit public key), edits
 (resets the run, keeps the key), gives a new public key (`newPublicKey`: under the row lock and the timer's

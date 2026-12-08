@@ -29,8 +29,11 @@ export interface TimerControlsProps {
   readonly clockOffset: number;
   /** The timer as the server answered a run action. */
   readonly onChanged: (timer: RoundTimer) => void;
-  /** The run moved on elsewhere: read the timers again. Answers whether they were, as a read can be refused or have to wait. */
-  readonly onStale: () => Promise<boolean>;
+  /**
+   * The run moved on elsewhere: read the timers again. Tells whether they were, as a read can be refused or have to wait,
+   * and tells again once a later read works.
+   */
+  readonly onStale: (tell: (reloaded: boolean) => void) => void;
 }
 
 /**
@@ -69,7 +72,7 @@ export function TimerControls({ timer, clockOffset, onChanged, onStale }: TimerC
         const notReady = reasonsIn(result.error).includes('run_state');
         if (notReady) setError('runNotReady');
         // The message of a conflict waits for the read, which it tells of; the buttons don't, and a later press drops it.
-        void onStale().then((reloaded) => { if (!notReady && turn === latest.current) setError(reloaded ? 'runConflict' : 'conflictNotReloaded'); });
+        onStale((reloaded) => { if (!notReady && turn === latest.current) setError(reloaded ? 'runConflict' : 'conflictNotReloaded'); });
         return;
       }
       throw new Error();

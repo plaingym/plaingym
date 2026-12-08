@@ -17,9 +17,9 @@ export function documentDetail(document: Pick<DisplayDocument, 'kind' | 'file'>,
 /**
  * One document on the display: text large with its paragraphs (always as text, never markup), an image filling the
  * screen, or for a PDF a link that opens the file in the screen's browser. `t` carries the `displays/link` and
- * `displays/documents` messages.
+ * `displays/documents` messages. On the demo `showcase`, whose Settings shows no QR codes, a PDF's page names none.
  */
-export function documentPage(input: { gymName: string; document: DisplayDocument; hubHref: string; fileHref: string; t: Translator }) {
+export function documentPage(input: { gymName: string; document: DisplayDocument; hubHref: string; fileHref: string; showcase?: boolean; t: Translator }) {
   const { document, t } = input;
   const back = h('p', null, h('a', { href: input.hubHref, class: 'inline-flex min-h-11 items-center text-lg underline sm:text-xl' }, t('displays/documents:back')));
   const body = document.kind === 'text'
@@ -28,7 +28,7 @@ export function documentPage(input: { gymName: string; document: DisplayDocument
     : document.kind === 'image'
       ? h('img', { src: input.fileHref, alt: document.title, class: 'block h-auto max-h-[85vh] w-full rounded-xl object-contain' })
       : h('section', { class: 'space-y-4 rounded-xl border border-border bg-card p-6 text-card-foreground sm:p-10' },
-        h('p', { class: 'text-xl sm:text-3xl' }, t('displays/documents:pdfPage', { count: document.file?.pages ?? 1 })),
+        h('p', { class: 'text-xl sm:text-3xl' }, t(input.showcase ? 'displays/documents:pdfPageShowcase' : 'displays/documents:pdfPage', { count: document.file?.pages ?? 1 })),
         h('a', { href: input.fileHref, class: 'inline-flex min-h-11 items-center rounded-md border border-border px-4 text-xl font-semibold underline sm:text-3xl' },
           t('displays/documents:openPdf')));
   return displayLayout({ gymName: input.gymName, title: document.title, t, content: h('div', { class: 'space-y-6' }, body, back) });

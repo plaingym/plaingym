@@ -12,7 +12,7 @@ import { Button, nameWrapClass, nameWrapMarker } from '../../components/ui/butto
 import { Dialog, DialogActions, DialogCancel } from '../../components/ui/dialog.js';
 import { Label } from '../../components/ui/label.js';
 import { Select } from '../../components/ui/select.js';
-import { useDemoMode } from '../demo/notice.js';
+import { useDemoDiscoveryStatus, useDemoMode } from '../demo/notice.js';
 import { formatClock, sampleClock, type ClockSample } from './clock.js';
 import { TimerControls } from './controls.js';
 import { TimerForm } from './form.js';
@@ -36,7 +36,8 @@ export function TimersSettings() {
   const [editing, setEditing] = useState<RoundTimer | 'new' | null>(null);
   const [deleting, setDeleting] = useState<RoundTimer | null>(null);
   const [moving, setMoving] = useState<RoundTimer | null>(null);
-  const [message, setMessage] = useState<{ error: boolean; text: string } | null>(null);
+  /** `later` marks a message a later read changed: nobody's action, so it takes no focus. */
+  const [message, setMessage] = useState<{ error: boolean; text: string; later?: boolean } | null>(null);
   const reading = useRef<Promise<boolean> | null>(null);
   /** Counts this screen's own changes: a list asked for before one would undo it on screen. */
   const writes = useRef(0);
@@ -44,6 +45,10 @@ export function TimersSettings() {
   const samples = useRef<readonly ClockSample[]>([]);
   /** The wait a refused read was told to keep (429 with `Retry-After`): when it began and how long it lasts. */
   const pause = useRef({ from: 0, ms: 0 });
+  /** The conflicts told of as not reloaded, each told again once a read works. */
+  const unread = useRef<(() => void)[]>([]);
+  /** Counts the changes asked from the list, so a conflict's message never replaces a later one's. */
+  const latest = useRef(0);
   /** Whether the timers were read and shown: false for a read that was skipped, refused, failed or out of date. */
   const load = useCallback(async () => {
     const waited = Date.now() - pause.current.from;
@@ -67,16 +72,23 @@ export function TimersSettings() {
       if (asked !== writes.current) return false;
       setTimers((current) => next.map((timer) => { const held = current?.find((entry) => entry.id === timer.id); return held ? newer(held, timer) : timer; }));
       setFailed(false);
+      for (const tell of unread.current.splice(0)) tell();
       return true;
     } catch { setFailed(true); return false; }
   }, []);
   /** Reads the timers, sharing a read already on its way. */
   const read = useCallback(() => reading.current ??= load().finally(() => { reading.current = null; }), [load]);
   /**
-   * A read asked for after this call: one already on its way may have left before the change. Answers as `load` does,
-   * so a conflict says the timer was reloaded only when it was.
+   * A read asked for after this call: one already on its way may have left before the change. Tells as `load` answers,
+   * so a conflict says the timer was reloaded only when it was; after a read that didn't work, it tells again once a
+   * later one has, with `later` set, so no message stays calling a reloaded list out of date.
    */
-  const reread = useCallback(async () => { await reading.current; return read(); }, [read]);
+  const reread = useCallback(async (tell: (reloaded: boolean, later?: boolean) => void) => {
+    await reading.current;
+    const reloaded = await read();
+    if (!reloaded) unread.current.push(() => tell(true, true));
+    tell(reloaded);
+  }, [read]);
   useEffect(() => {
     void read();
     const interval = setInterval(() => { if (document.visibilityState !== 'hidden') void read(); }, pollMs);
@@ -87,11 +99,15 @@ export function TimersSettings() {
     setTimers((current) => (current ?? []).some((entry) => entry.id === timer.id)
       ? (current ?? []).map((entry) => entry.id === timer.id ? timer : entry) : [...(current ?? []), timer]);
   }, []);
+  const conflict = (turn: number, reloadedKey: string) => reread((reloaded, later = false) => {
+    if (turn === latest.current) setMessage({ error: true, text: text(reloaded ? reloadedKey : 'conflictNotReloaded'), later });
+  });
   async function remove(timer: RoundTimer) {
     setDeleting(null); setMessage(null);
+    const turn = ++latest.current;
     try {
       const result = await api.DELETE('/api/timers/{id}', { params: { path: { id: timer.id } }, body: { revision: timer.revision } });
-      if (result.response.status === 409) { setMessage({ error: true, text: text(await reread() ? 'deleteConflict' : 'conflictNotReloaded') }); return; }
+      if (result.response.status === 409) { await conflict(turn, 'deleteConflict'); return; }
       if (result.response.status === 403 && reasonsIn(result.error).includes('demo_showcase_read_only')) return;
       if (!result.response.ok) throw new Error();
       writes.current++;
@@ -102,9 +118,10 @@ export function TimersSettings() {
   /** Gives the timer a new public key: its old link stops working at once, and its run carries on. */
   async function newAddress(timer: RoundTimer) {
     setMoving(null); setMessage(null);
+    const turn = ++latest.current;
     try {
       const result = await api.POST('/api/timers/{id}/public-key', { params: { path: { id: timer.id } }, body: { revision: timer.revision } });
-      if (result.response.status === 409) { setMessage({ error: true, text: text(await reread() ? 'newAddressConflict' : 'conflictNotReloaded') }); return; }
+      if (result.response.status === 409) { await conflict(turn, 'newAddressConflict'); return; }
       if (result.response.status === 403 && reasonsIn(result.error).includes('demo_showcase_read_only')) return;
       if (!result.response.ok) throw new Error();
       replace(parseResponse(roundTimerResponseSchema, result.data).data);
@@ -115,7 +132,7 @@ export function TimersSettings() {
   return <div className="min-w-0 space-y-4">
     <h2 className="text-lg font-semibold">{text('title')}</h2>
     <p>{text('help')}</p>
-    {message && (message.error ? <Alert variant="error" focusOnReveal>{message.text}</Alert> : <Alert>{message.text}</Alert>)}
+    {message && (message.error ? <Alert variant="error" focusOnReveal={!message.later}>{message.text}</Alert> : <Alert>{message.text}</Alert>)}
     {failed && <Alert variant={timers ? 'warning' : 'error'}>{text(timers ? 'readLost' : 'error')}</Alert>}
     {!timers && !failed && <p role="status">{text('loading')}</p>}
     {timers && <div className="space-y-2">
@@ -126,7 +143,7 @@ export function TimersSettings() {
     {timers?.map((timer) => <TimerCard key={timer.id} timer={timer} clockOffset={offset} onChanged={replace} onStale={reread}
       onEdit={() => setEditing(timer)} onDelete={() => setDeleting(timer)} onNewAddress={() => setMoving(timer)} />)}
     {editing && <TimerForm timer={editing === 'new' ? undefined : editing} onClose={() => setEditing(null)} onStale={reread}
-      onSaved={(saved) => { replace(saved); setEditing(null); setMessage({ error: false, text: text('saved', { name: saved.name }) }); }}
+      onSaved={(saved) => { latest.current++; replace(saved); setEditing(null); setMessage({ error: false, text: text('saved', { name: saved.name }) }); }}
       presets={(fill) => <PresetPicker onPick={fill} />} />}
     {deleting && <Dialog title={text('deleteTitle')} closeLabel={text('close')} onClose={() => setDeleting(null)}>
       <p>{text('deleteConfirm', { name: deleting.name })}</p>
@@ -198,13 +215,13 @@ interface CardProps {
   readonly timer: RoundTimer;
   readonly clockOffset: number;
   readonly onChanged: (timer: RoundTimer) => void;
-  readonly onStale: () => Promise<boolean>;
+  readonly onStale: (tell: (reloaded: boolean) => void) => void;
   readonly onEdit: () => void;
   readonly onDelete: () => void;
   readonly onNewAddress: () => void;
 }
 function TimerCard({ timer, clockOffset, onChanged, onStale, onEdit, onDelete, onNewAddress }: CardProps) {
-  const showcase = useDemoMode() === 'showcase';
+  const mode = useDemoMode(), discovery = useDemoDiscoveryStatus();
   const url = window.location.origin + timerPath(timer.publicKey);
   const qr = useMemo(() => { try { return qrDataUrl(url); } catch { return ''; } }, [url]);
   const [copied, setCopied] = useState(false);
@@ -231,8 +248,9 @@ function TimerCard({ timer, clockOffset, onChanged, onStale, onEdit, onDelete, o
     <div className="space-y-2">
       <p className="text-sm font-medium">{text('publicLink')}</p>
       <code className="block break-all select-all text-sm">{url}</code>
-      {/* The shared demo's links stop working when its gym is replaced, so it offers no code to scan. */}
-      {qr && !showcase && <img src={qr} alt={text('qrAlt', { name: timer.name })} className="h-auto w-full max-w-40 bg-white"/>}
+      {/* The shared demo's links stop working when its gym is replaced, so it offers no code to scan; nor does any
+        gym while demo discovery is pending or has failed, as the shared demo can't be told from a gym then. */}
+      {qr && discovery === 'ready' && mode !== 'showcase' &&<img src={qr} alt={text('qrAlt', { name: timer.name })} className="h-auto w-full max-w-40 bg-white"/>}
       <div className="flex flex-wrap gap-2">
         <Button variant="outline" onClick={() => void copy()}>{text(copied ? 'copied' : 'copy')}</Button>
         <Button variant="outline" asChild><a href={url} target="_blank" rel="noreferrer">{text('open')}</a></Button>
