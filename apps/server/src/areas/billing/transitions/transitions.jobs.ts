@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { caughtUpFirst, type EnsureCaughtUp } from '../../../core/audit-catchup.js';
+import { ensureCaughtUp } from '../../../core/ensure-caught-up.js';
 import type { JobRegistration } from '../../../core/registry.js';
-import { ensureCaughtUp } from '../../health/audit-catchup.steps.js';
 import type { TransitionEffects } from './effects.js';
 import { effectJob } from './effects.js';
 import { idSchema } from '@plaingym/shared/contracts';

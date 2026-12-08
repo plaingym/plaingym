@@ -16,9 +16,9 @@ import { gymMarkersCatchup } from './markers.catchup.js';
 import { restoresCatchup } from './restore.catchup.js';
 
 /**
- * Every step, in the order they run: Stripe's own state first, then what billing reads, then the rest. A function, so
- * a step may import a module whose jobs call `ensureCaughtUp`. Such an import can form a cycle, so a step reads what it
- * imports only when called: `actions` that name an imported constant are a getter.
+ * Every step, in the order they run: Stripe's own state first, then what billing reads, then the rest. Only startup and
+ * tests import this module: the code that calls `ensureCaughtUp` takes it from `core/ensure-caught-up.ts`, so the steps may
+ * import that code.
  */
 export const auditCatchupSteps = (): readonly AuditCatchupStep[] => [
   stripeStateCatchup,
@@ -37,10 +37,5 @@ export const auditCatchupSteps = (): readonly AuditCatchupStep[] => [
   publicRequestsCatchup,
 ];
 
-/** The app's catch-up. Tests pass their database's scope. */
+/** The app's catch-up, which startup gives to `configureAuditCatchup`. Tests pass their database's scope. */
 export function appAuditCatchup(scope: typeof forGym = forGym) { return createAuditCatchup({ steps: auditCatchupSteps, scope }); }
-/**
- * Called before work that reads state an earlier release may have left only in the audit rows, outside any transaction.
- * Returns the keys of the steps that failed; most callers go on whatever it returns.
- */
-export async function ensureCaughtUp(gymId: string, scope?: typeof forGym): Promise<readonly string[]> { return appAuditCatchup(scope).ensureCaughtUp(gymId); }

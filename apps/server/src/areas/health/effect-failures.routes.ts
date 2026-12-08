@@ -5,7 +5,7 @@ import type { EnsureCaughtUp } from '../../core/audit-catchup.js';
 import { route, type RouteRegistration } from '../../core/registry.js';
 import { createContextTranslator } from '../../core/language.js';
 import type { TransitionEffects } from '../billing/transitions/effects.js';
-import { ensureCaughtUp } from './audit-catchup.steps.js';
+import { ensureCaughtUp } from '../../core/ensure-caught-up.js';
 
 const t = createContextTranslator();
 

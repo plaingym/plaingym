@@ -133,13 +133,27 @@ describe('reading the audit rows', () => {
       id: auditCatchupMarks.readId }).from(auditCatchupMarks))).toEqual([{ early: true, id: 'ffffffff-ffff-ffff-ffff-ffffffffffff' }]);
   });
 
-  it('gives a step without actions no mark, so it still reads the whole history once it has some', async () => {
-    const id = await audit(gymA, 5_000), stub = recorder('later', []), real = recorder('later');
-    await catchup([stub.step]).run(gymA);
-    await catchup([stub.step]).ensureCaughtUp(gymA);
-    expect(await marks(gymA)).toEqual([]);
+  it.each([
+    ['is empty', () => []],
+    ['holds an unset name', () => [action, undefined as unknown as string]],
+    ['holds an empty name', () => [action, '']],
+    ['reads a name not yet set', (): string[] => { throw new ReferenceError('Cannot access \'action\' before initialization'); }],
+  ])('fails a step whose action list %s, keeps its mark and runs the others', async (_kind, actions) => {
+    const id = await audit(gymA, 5_000), broken = recorder('broken'), real = recorder('broken'), other = recorder('other');
+    const step: AuditCatchupStep = { key: 'broken', get actions() { return actions(); }, apply: broken.step.apply };
+    const failed = { event: 'audit_catchup.step_failed', gymId: gymA, step: 'broken' };
+    expect(await logged(() => expect(catchup([step, other.step]).run(gymA)).rejects.toThrow('Audit catch-up steps failed: broken')))
+      .toMatchObject([failed]);
+    expect((await marks(gymA)).map(mark => mark.step)).toEqual(['other']);
+    expect(other.pages).toEqual([[id]]);
+    // A mark another process left fresh doesn't make it count as caught up, and stays where it was.
     await catchup([real.step]).run(gymA);
     expect(real.pages).toEqual([[id]]);
+    const before = await marks(gymA), engine = catchup([step]);
+    expect(await logged(async () => { expect(await engine.ensureCaughtUp(gymA)).toEqual(['broken']); })).toMatchObject([failed]);
+    expect(await engine.ensureCaughtUp(gymA)).toEqual(['broken']);
+    expect(await marks(gymA)).toEqual(before);
+    expect(broken.pages).toEqual([]);
   });
 
   it('reads and writes only its own gym', async () => {

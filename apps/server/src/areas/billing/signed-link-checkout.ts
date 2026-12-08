@@ -9,7 +9,7 @@ import type { EnsureCaughtUp } from '../../core/audit-catchup.js';
 import { clock as defaultClock } from '../../core/clock.js';
 import { createContextTranslator, withLocale } from '../../core/language.js';
 import { logError } from '../../core/log.js';
-import { ensureCaughtUp } from '../health/audit-catchup.steps.js';
+import { ensureCaughtUp } from '../../core/ensure-caught-up.js';
 import { signedLinkWaiversComplete } from '../waivers/waivers.js';
 import { createCustomersService, customerUnlinkedAction, CustomerUnavailable } from './customers.js';
 import { isAssignmentInvoice } from './assignment-invoices.js';

@@ -11,7 +11,7 @@ import { notFound, type MutationContext } from '../../core/interfaces/common.js'
 import type { GymSettingsAccessor } from '../../core/interfaces/gym-settings.js';
 import { isProviderOutage, type ChargeOutcome, type DetachOptions, type Payments } from '../../infra/payments/index.js';
 import type { JobRecovery, Jobs } from '../../infra/jobs/index.js';
-import { ensureCaughtUp } from '../health/audit-catchup.steps.js';
+import { ensureCaughtUp } from '../../core/ensure-caught-up.js';
 import { gymSettingsAccessor } from '../settings/settings.js';
 import { catalogAudit } from './catalog.js';
 import { calculateOneOffInvoice } from './invoicing/index.js';

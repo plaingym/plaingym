@@ -7,6 +7,7 @@ import { AppError } from '@plaingym/shared';
 import { createApp } from './app.js';
 import { clock } from './clock.js';
 import type { RequestEnvironment } from './context.js';
+import { configureAuditCatchup } from './ensure-caught-up.js';
 import { assertMaintenanceCredentials, restoreStagingDirectory } from './maintenance-credentials.js';
 import { registerModuleJobs } from './modules.js';
 import { clientIp } from './rate-limit.js';
@@ -99,6 +100,7 @@ import { configurePriceNotice, createPriceNotice } from '../areas/billing/member
 import { configurePriceChanges, createPriceChangeService } from '../areas/billing/catalog.price-change.js';
 import { configureAnnouncements, createAnnouncementsService } from '../areas/announcements/send.js';
 import { createAnnouncementRecoveryJobs } from '../areas/announcements/recovery.js';
+import { appAuditCatchup } from '../areas/health/audit-catchup.steps.js';
 import { registerBackupJobs } from '../areas/health/backups.jobs.js';
 import { PostgresMaintenance } from '../areas/health/backups.database.js';
 import { backupsConfigured, configuredBackup, loadBackupConfig } from '../areas/health/restore.config.js';
@@ -201,6 +203,8 @@ export function floodLimit(env: NodeJS.ProcessEnv): number | undefined {
 }
 /** Shared setup for the server and the database-backed CLI commands. */
 async function prepare(env: NodeJS.ProcessEnv) {
+  // Before any job, request or command that catches its gym up.
+  configureAuditCatchup(appAuditCatchup);
   const demo = demoBootCheck(env);
   const key = parseEncryptionKey(required(env, 'APP_ENCRYPTION_KEY'));
   const mode = tenancyMode(env.TENANCY ?? 'single');

@@ -23,7 +23,7 @@ export default defineConfig({
     testTimeout: 30_000,
     hookTimeout: 30_000,
     clearMocks: true,
-    setupFiles: ['./apps/server/test/quiet-logs.ts', './apps/web/test/locale.ts'],
+    setupFiles: ['./apps/server/test/quiet-logs.ts', './apps/server/test/audit-catchup.ts', './apps/web/test/locale.ts'],
     // Changes that tests read without importing them. In `pnpm verify`, any of these runs every test.
     // Locale JSON isn't one: `pnpm generate` validates it, and CI runs the tests that assert its text.
     forceRerunTriggers: [

@@ -5,7 +5,7 @@ import { exhaustedEffectsResponseSchema, healthContracts } from '@plaingym/share
 import { createApp } from '../../core/app.js';
 import { authorize } from '../staff/auth.permissions.js';
 import { useExhaustedFixture } from '../billing/transitions/exhausted.fixture.test-helper.js';
-import { ensureCaughtUp } from './audit-catchup.steps.js';
+import { ensureCaughtUp } from '../../core/ensure-caught-up.js';
 import { createStatusProviders } from './status.providers.js';
 import { createEffectFailureRoutes } from './effect-failures.routes.js';
 

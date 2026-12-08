@@ -11,7 +11,7 @@ import { billingEmailAbandonedAction, billingEmailClearedAction, billingEmailMis
 
 const erasedAction = 'household.anonymized', unlinkedAction = 'billing.customer.unlinked', revokedAction = 'billing.card.revoked';
 const memberErasedAction = 'member.anonymized';
-// Read when used, not when this module loads: its imports can form a cycle, which leaves a constant unset until then.
+// Read when used, not when this module loads, so an import loop can't leave a name unset.
 const redactionJobActions = () => [redactionQueuedAction, customerRedactionSkippedAction, customerRedactionResetAction,
   customerRedactionAbandonedAction];
 const billingEmailActions = () => [billingEmailQueuedAction, billingEmailClearedAction, billingEmailNoMatchAction, billingEmailSkippedAction,

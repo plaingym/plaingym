@@ -2,7 +2,7 @@
 import { and, eq } from 'drizzle-orm';
 import { auditActor, gyms, readGymMarker, revisionGuard, assertRevised, setGymMarkerLatest, writeAudit, type Transaction } from '@plaingym/db';
 import { AppError } from '@plaingym/shared';
-import { ensureCaughtUp } from '../health/audit-catchup.steps.js';
+import { ensureCaughtUp } from '../../core/ensure-caught-up.js';
 import { gymMarkersCatchup } from '../health/markers.catchup.js';
 import type { OperatorServices } from './operator.js';
 

@@ -23,7 +23,7 @@ import { StripePayments, stripeTransport } from '../../infra/payments/stripe.js'
 import type { PaymentTransport } from '../../infra/payments/transport.js';
 import { setupTestMessage } from '../../emails/setup/setup.js';
 import { createStripeConnection, readStripeConfig, restrictedKeyMode, stripeFailure, type StripeConfig, type StripeProvisioner } from '../setup/stripe-step.js';
-import { ensureCaughtUp } from '../health/audit-catchup.steps.js';
+import { ensureCaughtUp } from '../../core/ensure-caught-up.js';
 import { pauseRestoredBillingForStripe } from './go-live.restore.js';
 import { backupColumns, backupKeyPair, newBlobKey, recipientOf } from '../setup/backup-key.js';
 import { customerUnlinkedAction, recordCustomerUnlinks } from '../billing/customers.js';

@@ -13,7 +13,7 @@ import { createMemberPhotoService, type MemberUploads } from './photos.js';
 import type { HouseholdPinSecret } from './pin.js';
 import { caughtUpFirst, type EnsureCaughtUp } from '../../core/audit-catchup.js';
 import { JobDeferred, type JobRecovery, type Jobs } from '../../infra/jobs/index.js';
-import { ensureCaughtUp } from '../health/audit-catchup.steps.js';
+import { ensureCaughtUp } from '../../core/ensure-caught-up.js';
 import { promoteWaitlist, type PromotionNoticeOptions } from '../bookings/bookings.js';
 import { PaymentMethodCustomerDeleted, PaymentObjectUntagged, type DetachOptions } from '../../infra/payments/index.js';
 import { releaseFiles } from '../../infra/storage/release.js';

@@ -59,7 +59,7 @@ async function renumber(tx: Transaction, invoiceIds: readonly string[], added: R
  */
 export const paymentIntentsCatchup: AuditCatchupStep = {
   key: 'payment_intents',
-  // Read on each run: the imported modules can still be loading when this one is.
+  // Read when used, not when this module loads, so an import loop can't leave a name unset.
   get actions() { return [invoiceProcessing, invoiceLateProcessing, lateProcessingResolved, checkoutReviewAction]; },
   async apply(tx, gymId, page) {
     const named = [...new Set(page.filter(row => row.targetType === 'invoice').map(row => row.targetId))];

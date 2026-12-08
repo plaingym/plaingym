@@ -12,7 +12,7 @@ import { TestClock } from '../../core/clock.js';
 import type { Principal } from '../../core/context.js';
 import { setLogSink } from '../../core/log.js';
 import type { ChargeOutcome, Payments } from '../../infra/payments/index.js';
-import { ensureCaughtUp } from '../health/audit-catchup.steps.js';
+import { ensureCaughtUp } from '../../core/ensure-caught-up.js';
 import { authorize } from '../staff/auth.permissions.js';
 import { createCheckoutDebitReviewProvider } from './alerts/checkout-debits.js';
 import { createPaymentService, type PaymentOptions } from './payments.js';

@@ -15,8 +15,8 @@ export type CatchupAuditRow = Pick<typeof auditEvents.$inferSelect,
  * page's transaction, with the page's rows of `actions` in `created_at` and then ID order (never none). It can get a row
  * again, and rows the running release wrote, so it must change nothing that is already there, except to blank what an
  * erasure left or to make a correction the step's own README describes; running it again then changes nothing more. It
- * writes no audit row, queues no job and calls no provider. A step with no actions doesn't run and gets no mark, so once
- * it has some it still reads the gym's whole history.
+ * writes no audit row, queues no job and calls no provider. A step whose `actions` are empty or hold an unset name fails
+ * before it reads anything, so its mark stays where it was.
  *
  * That order is the reading order, not always the order things happened in: some writers set `created_at` from the app's
  * clock and others leave the database's transaction start, so one transaction's rows can come reversed, even on two
@@ -90,12 +90,22 @@ function statesOf(steps: Steps, scope: typeof forGym): Map<string, GymState> {
 }
 
 /**
- * `steps` is read on each call, so a module that imports this one's callers can still define a step. Tests pass `now`, a
- * clock that never goes back, in milliseconds, and how long a web request waits.
+ * The step's audit actions. Throws for a list that would match nothing, or not all it should: one that is empty or holds a
+ * name that wasn't set yet when the list was made.
+ */
+function actionsOf(step: AuditCatchupStep): readonly string[] {
+  const actions: readonly unknown[] = step.actions;
+  if (!actions.length || actions.some(action => typeof action !== 'string' || !action))
+    throw new Error(`Audit catch-up step ${step.key} has no audit actions or an unset one`);
+  return step.actions;
+}
+
+/**
+ * `steps` is read on each call. Tests pass `now`, a clock that never goes back, in milliseconds, and how long a web request
+ * waits.
  */
 export function createAuditCatchup(options: { steps: Steps; scope?: typeof forGym; pageSize?: number; now?: () => number; requestWaitMs?: number }) {
   const { scope = forGym, pageSize = catchupPageSize, now = () => performance.now(), requestWaitMs = 5_000 } = options;
-  const activeSteps = () => options.steps().filter(step => step.actions.length > 0);
   const states = statesOf(options.steps, scope);
   function gymState(gymId: string): GymState {
     let state = states.get(gymId);
@@ -111,7 +121,7 @@ export function createAuditCatchup(options: { steps: Steps; scope?: typeof forGy
    * beginning of the gym's history, and takes the mark back there.
    */
   async function runStep(gymId: string, step: AuditCatchupStep): Promise<void> {
-    const mine = and(eq(auditCatchupMarks.gymId, gymId), eq(auditCatchupMarks.step, step.key));
+    const actions = actionsOf(step), mine = and(eq(auditCatchupMarks.gymId, gymId), eq(auditCatchupMarks.step, step.key));
     let place = beginning, until: string | undefined;
     for (let done = false; !done;) {
       await scope(gymId, async tx => {
@@ -127,7 +137,7 @@ export function createAuditCatchup(options: { steps: Steps; scope?: typeof forGy
         if (!mark) throw new Error('Audit catch-up mark is missing');
         until ??= mark.now;
         const page = await auditPage(tx, gymId, mark.ahead ? place : mark, until, pageSize);
-        const ids = page.filter(row => step.actions.includes(row.action)).map(row => row.id);
+        const ids = page.filter(row => actions.includes(row.action)).map(row => row.id);
         if (ids.length) await step.apply(tx, gymId, await tx.select({ id: auditEvents.id, action: auditEvents.action,
           targetType: auditEvents.targetType, targetId: auditEvents.targetId, before: auditEvents.before, after: auditEvents.after,
           occurredAt: auditEvents.occurredAt }).from(auditEvents).where(and(eq(auditEvents.gymId, gymId), inArray(auditEvents.id, ids)))
@@ -169,7 +179,7 @@ export function createAuditCatchup(options: { steps: Steps; scope?: typeof forGy
   return {
     /** The scheduled run: every step, unless all ran within the last minute. Throws once they have run if one failed. */
     async run(gymId: string): Promise<void> {
-      const steps = activeSteps();
+      const steps = options.steps();
       if (!steps.length || (await freshMarks(gymId, steps, jobAgeSeconds)).size === steps.length) return;
       const failed = new Set(steps.map(step => step.key));
       await runSteps(gymId, steps, failed);
@@ -184,7 +194,7 @@ export function createAuditCatchup(options: { steps: Steps; scope?: typeof forGy
      */
     async ensureCaughtUp(gymId: string): Promise<readonly string[]> {
       assertNoTransaction('Audit catch-up');
-      const steps = activeSteps();
+      const steps = options.steps();
       if (!steps.length) return [];
       const gym = gymState(gymId);
       if (!gym.running) {

@@ -8,7 +8,7 @@ import { notFound } from '../../core/interfaces/common.js';
 import { logInfo } from '../../core/log.js';
 import type { JobRegistration } from '../../core/registry.js';
 import { JobDeferred } from '../../infra/jobs/index.js';
-import { ensureCaughtUp } from '../health/audit-catchup.steps.js';
+import { ensureCaughtUp } from '../../core/ensure-caught-up.js';
 import { untilStripeConnected } from '../settings/stripe-disconnected.js';
 import type { TransitionNotifications } from './transitions/notifications.js';
 import { snapshot } from './transitions/store.js';

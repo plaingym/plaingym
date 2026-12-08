@@ -100,7 +100,7 @@ export const stripeCustomerLinksCatchup: AuditCatchupStep = {
   },
 };
 
-// Read when used, not when this module loads: its imports can form a cycle, which leaves a constant unset until then.
+// Read when used, not when this module loads, so an import loop can't leave a name unset.
 const creationActions = () => [customerUnlinkedAction, reservationAction, creationRetriedAction, creationReleasedAction, ambiguousMatchAction,
   matchHeldAction];
 type CreationState = Omit<CustomerCreation, 'id' | 'gymId' | 'createdAt' | 'householdId'>;

@@ -38,8 +38,14 @@ that release left of an erased member (`areas/members/README.md`).
 `core/audit-catchup.ts` is the engine and `audit-catchup.steps.ts` the ordered list
 of steps; each step lives beside the state it fills, in a `*.catchup.ts` file. A
 step names its audit actions and an `apply` that merges a page of their rows. A
-step that names no actions yet is skipped and gets no mark; while none does, the
-job and the calls below do nothing.
+step whose action list is empty or holds an unset name fails before it reads
+anything, like any failed step below.
+
+The steps import billing and member code that calls `ensureCaughtUp`, so callers
+take it from `core/ensure-caught-up.ts`, which imports no other module at run time.
+The runtime gives that module the steps (`configureAuditCatchup`) before any job,
+request or command runs; a call before that throws. `audit-catchup.load-order.test.ts`
+loads each step and each caller first and checks that every action name is set.
 
 * **Mark.** `audit_catchup_marks` holds, per gym and step, how far the step has
   read the gym's audit rows by `created_at` and then ID (compared in SQL, to the

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { EnsureCaughtUp } from '../../core/audit-catchup.js';
+import { ensureCaughtUp } from '../../core/ensure-caught-up.js';
 import type { JobRegistration } from '../../core/registry.js';
-import { ensureCaughtUp } from '../health/audit-catchup.steps.js';
 import type { StaffInvitationService } from './profiles.invitations.js';
 import { configuredStaffInvitations } from './profiles.routes.js';
 

@@ -10,7 +10,7 @@ import { recentWebhookFailureMs, type WebhookHealthQuery } from '../../../core/i
 import type { JobContext, Jobs, JobRecovery } from '../../../infra/jobs/index.js';
 import type { PaymentEvent, Payments } from '../../../infra/payments/index.js';
 import { PaymentWebhookError } from '../../../infra/payments/webhook-error.js';
-import { ensureCaughtUp } from '../../health/audit-catchup.steps.js';
+import { ensureCaughtUp } from '../../../core/ensure-caught-up.js';
 import { createWebhookInboxRecovery, resetRedeliveredDispatch } from './inbox-recovery.js';
 import { latestTestSwitch, stripeSwitchSnapshot, StripeTestModeSwitched, withProviderWrites } from '../stripe-writes.js';
 
