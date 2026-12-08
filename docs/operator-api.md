@@ -104,7 +104,8 @@ and `auth.owner_provisioned` for its first owner. `gyms create` writes the same.
   identical request answers 409 `conflict` with `details.reason` `already_created`
   and the gym's ID in `details.gymId` (for a caller whose 201 answer was lost).
   So does the retry of a create whose email failed, when the owner it made no longer
-  has a role in the gym. Either way it makes nobody an owner and sends nothing, so a
+  has a role in the gym, and every identical request after it, even once that person
+  has a role again. Either way it makes nobody an owner and sends nothing, so a
   delayed or repeated request can't hand the gym back to an owner its staff removed.
   `gyms create` prints that the gym was already created and exits 1. A gym created
   by an earlier version has no record that its link was sent: its first identical
@@ -116,7 +117,10 @@ and `auth.owner_provisioned` for its first owner. `gyms create` writes the same.
   owner, timezone, currency) answers 409 `conflict` with `details.reason`
   `details_mismatch`, and so does one whose gym isn't `active`. So once a gym is
   renamed, moves to another timezone or currency, or loses its first hostname, its
-  original request answers 409.
+  original request answers 409. A gym suspended, or whose deletion starts, while its
+  create is running answers the same if its owner isn't set up yet: nobody is made an
+  owner and nothing is sent. After a resume, the identical request finishes the
+  create.
 * Details the command would refuse answer 400 `invalid_request`.
 * A demo install (`DEMO_MODE=true`) refuses with 403 `forbidden`, as `gyms create`
   does: demo gyms come from the sandbox entry page.
@@ -135,8 +139,8 @@ port, and converts an international name to its ASCII form, as it does a request
 `Host`. A hostname that isn't valid answers 400, an unknown gym, or a hostname the
 gym doesn't hold, 404, and a gym being deleted 409. Add and verify also answer 400
 for an IP address, IPv4 or IPv6 however it is written, and for a name with no dot,
-such as `localhost`; remove still takes one the gym holds from before, and verify
-answers one the gym already holds as verified unchanged. Each change writes the gym's
+such as `localhost`; remove still takes one the gym holds from before, add answers
+one the gym already holds unchanged, and verify one it already holds as verified. Each change writes the gym's
 audit row with the `operator` actor (`gym.hostname_added`, `gym.hostname_verified`,
 `gym.hostname_removed`).
 

@@ -2,7 +2,8 @@
 import { expect, it, vi } from 'vitest';
 // eslint-disable-next-line database/system-tables -- One test reads backend PIDs to verify an owner step waits for the gym's row.
 import { eq, sql } from 'drizzle-orm';
-import { authUser, authAccount, staffRoles, auditEvents, uuidv7, writeAudit } from '@plaingym/db';
+// eslint-disable-next-line database/system-tables -- One test suspends and deletes a gym while its create is running.
+import { authUser, authAccount, gyms, staffRoles, auditEvents, uuidv7, writeAudit, type Transaction } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { isInTransaction } from '@plaingym/shared/transaction';
@@ -72,13 +73,11 @@ it('concurrently provisions one owner per gym without sharing another gym role',
   expect(audits.filter((event) => event.action === 'auth.owner_provisioned')).toHaveLength(1);
 });
 
-it('grants an existing login once when an overlapping repeat waits until after the owner was removed', async () => {
-  const gymId = uuidv7(); await factory('gyms', gymId);
-  const login = await factory('authUser', gymId), send = vi.fn(async () => {});
-  const provision = createOwnerService({ accounts, clock, sendMagicLink: send });
-  const input = { gymId, email: login.email, name: 'Owner', origin: 'https://overlap.example.test' };
-  // The holder stands for the first owner step and the removal after it: it has the gym's row, and commits the record
-  // that the owner was made with no role left.
+/**
+ * Runs `step` while another transaction holds the gym's row, and once `step` waits for that row, commits `change` in
+ * the holding transaction. Answers what `step` answered, or the error it threw.
+ */
+async function overlapping(gymId: string, change: (tx: Transaction) => Promise<unknown>, step: () => Promise<unknown>): Promise<unknown> {
   const locked = Promise.withResolvers<number>(), release = Promise.withResolvers<void>();
   const holder = database.forGym(gymId, async (tx) => {
     // eslint-disable-next-line database/system-tables -- The holder's backend PID, for the lock-wait probe.
@@ -86,19 +85,66 @@ it('grants an existing login once when an overlapping repeat waits until after t
     expect(await provisionedOwners(tx, gymId)).toEqual([]);
     locked.resolve(pid);
     await release.promise;
-    await writeAudit(tx, { gymId, actorKind: 'system', action: ownerProvisionedAction, targetType: 'user', targetId: login.id, occurredAt: clock.now() });
+    await change(tx);
   });
   holder.catch(locked.reject);
   const pid = await locked.promise;
-  const repeat = provision(input).catch((error: unknown) => error);
+  const outcome = step().catch((error: unknown) => error);
   try {
-    // From the gym pool: the waiting repeat may hold the only system connection.
+    // From the gym pool: the waiting step may hold the only system connection.
     await expect.poll(() => database.forGym(gymId, async (tx) =>
       // eslint-disable-next-line database/system-tables -- The lock-wait probe.
       (await tx.execute<{ n: number }>(sql`select count(*)::int as n from pg_stat_activity where ${pid} = any(pg_blocking_pids(pid))`))[0]!.n),
     { timeout: 5000 }).toBe(1);
   } finally { release.resolve(); await holder; }
-  expect(await repeat).toMatchObject({ code: 'conflict', details: { reason: ['already_created'] } });
+  return outcome;
+}
+
+it.each(['suspended', 'deleting'] as const)('makes no login or owner and sends nothing when the gym becomes %s during its create, which a retry can finish once it is active', async (status) => {
+  const send = vi.fn(async () => {}), provision = createOwnerService({ accounts, clock, sendMagicLink: send });
+  let gymId = '';
+  const service = (provisionOwner: typeof provision) =>
+    createGymService({ mode: 'multi', demo: false, system: database.forSystem, key: parseEncryptionKey('ab'.repeat(32)), clock, provisionOwner });
+  const input = { name: 'Overlap Gym', slug: `overlap-${status}`, hostname: `overlap-${status}.example.test`, ownerEmail: `overlap-${status}@example.test`,
+    timezone: 'UTC', currency: 'USD' };
+  // The status changes after the create saved the gym, while its owner step waits for the gym's row.
+  const create = service(async (owner) => {
+    gymId = owner.gymId;
+    const outcome = await overlapping(gymId, (tx) => tx.update(gyms).set({ status }).where(eq(gyms.id, gymId)), () => provision(owner));
+    if (outcome instanceof Error) throw outcome;
+    return outcome as Awaited<ReturnType<typeof provision>>;
+  });
+  await expect(create(input)).rejects.toMatchObject({ code: 'conflict', details: { reason: ['details_mismatch'] } });
+  expect(await accounts.findUserByEmail(input.ownerEmail)).toBeNull();
+  expect(await database.forGym(gymId, (tx) => tx.select().from(staffRoles))).toEqual([]);
+  expect(send).not.toHaveBeenCalled();
+  await database.forGym(gymId, (tx) => tx.update(gyms).set({ status: 'active' }).where(eq(gyms.id, gymId)));
+  expect(await service(provision)(input)).toMatchObject({ gymId, delivery: 'email' });
+  expect(await database.forGym(gymId, (tx) => tx.select().from(staffRoles))).toMatchObject([{ role: 'owner' }]);
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
+it('makes no login and sends nothing when the gym is already gone at the owner step', async () => {
+  const send = vi.fn(async () => {}), provision = createOwnerService({ accounts, clock, sendMagicLink: send });
+  const gone = { gymId: uuidv7(), name: 'Owner', origin: 'https://gone.example.test' }, email = 'gone-owner@example.test';
+  const login = await factory('authUser', gone.gymId);
+  await expect(provision({ ...gone, email: login.email })).rejects.toMatchObject({ code: 'conflict', details: { reason: ['details_mismatch'] } });
+  // A new login's own audit row, which names the gym, fails first.
+  await expect(provision({ ...gone, email })).rejects.toThrow();
+  expect(await accounts.findUserByEmail(email)).toBeNull();
+  expect(send).not.toHaveBeenCalled();
+});
+
+it('grants an existing login once when an overlapping repeat waits until after the owner was removed', async () => {
+  const gymId = uuidv7(); await factory('gyms', gymId);
+  const login = await factory('authUser', gymId), send = vi.fn(async () => {});
+  const provision = createOwnerService({ accounts, clock, sendMagicLink: send });
+  const input = { gymId, email: login.email, name: 'Owner', origin: 'https://overlap.example.test' };
+  // The holder stands for the first owner step and the removal after it: it has the gym's row, and commits the record
+  // that the owner was made with no role left.
+  const repeat = await overlapping(gymId, (tx) => writeAudit(tx, { gymId, actorKind: 'system', action: ownerProvisionedAction, targetType: 'user',
+    targetId: login.id, occurredAt: clock.now() }), () => provision(input));
+  expect(repeat).toMatchObject({ code: 'conflict', details: { reason: ['already_created'] } });
   expect(await database.forGym(gymId, (tx) => tx.select().from(staffRoles))).toEqual([]);
   expect(send).not.toHaveBeenCalled();
 });

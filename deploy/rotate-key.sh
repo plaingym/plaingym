@@ -79,6 +79,19 @@ restore_connect() {
   # Like the rotation, a one-off that bypasses the entrypoint, whose app-role check cannot connect under the fence.
   compose run --rm --no-deps -T --entrypoint node app /app/maintenance.mjs restore-connect </dev/null
 }
+require_single_gym() {
+  # On a multi-gym install the app service doesn't hold the maintenance role, so the one-offs could only fail, after the
+  # app was stopped. Read what they would get from a one-off of that service: its settings may come from any Compose or
+  # environment file, and the app may be stopped. Exit 10 is this check's own.
+  install_status=0
+  # shellcheck disable=SC2016
+  compose run --rm --no-deps -T --entrypoint sh app -c 'if [ "${TENANCY:-}" = multi ] || [ -z "${MAINTENANCE_DATABASE_URL:-}" ]; then exit 10; fi' </dev/null || install_status=$?
+  case "$install_status" in
+    0) ;;
+    10) fail 'rotate-key.sh is for single-gym installs, and the app service here runs TENANCY=multi or has no MAINTENANCE_DATABASE_URL. This run changed nothing; deploy/README.md, "Rotating the encryption key", has the commands to run instead.' ;;
+    *) fail 'Could not check the app service in a one-off container (reason above). This run changed nothing; run this again once that is fixed.' ;;
+  esac
+}
 wait_for_database() {
   # The one-off below skips the entrypoint's database wait, so a database still starting would read as an
   # uncertain failure: wait here, before an attempt is recorded as one that may commit.
@@ -126,10 +139,12 @@ if [ -f "$INFLIGHT" ]; then
     false) may_have_committed=false ;;
     *) may_have_committed=true ;;
   esac
+  require_single_gym
   echo 'Finishing the interrupted key rotation.'
 else
   valid_key "$current" || fail 'APP_ENCRYPTION_KEY in .env is not 64 hex characters. Nothing was changed.'
   compose ps --status running --services | grep -qx app || fail 'The app must be running before a key rotation. Nothing was changed.'
+  require_single_gym
   old=$current
   new=$(openssl rand -hex 32)
   # Both keys are on disk before any secret is written with the new one.

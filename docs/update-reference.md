@@ -320,6 +320,9 @@ channel while running …"); the run itself succeeds, since waiting is expected.
 While `/opt/plaingym/.rotate-key.inflight` exists, a manual update fails and the nightly
 update skips, both saying that key rotation is unfinished. Run `sudo ./rotate-key.sh` again to
 finish the rotation before updating; keep the marker and both keys until it succeeds.
+On a multi-gym install the script refuses to run: finish with the commands in
+[`deploy/README.md`](../deploy/README.md#rotating-the-encryption-key), which says when to
+delete the marker.
 
 * Rotation temporarily revokes the app's database CONNECT privilege and waits up to 30
   seconds for existing sessions to close, refusing if any remain. It never terminates

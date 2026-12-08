@@ -30,6 +30,11 @@ case "$*" in
     # A one-off like the rotation: the key never reaches it, and the host decides when the fence lifts.
     [ -z "${NEW_APP_ENCRYPTION_KEY:-}" ] || exit 98
     case "${FAIL_AT:-}" in connect|preflight-connect) exit 1 ;; esac ;;
+  *' run --rm --no-deps -T --entrypoint sh app -c '*)
+    # The install check runs for real, with the app service's settings: a single-gym install's unless a case sets others.
+    [ "${FAIL_AT:-}" != check ] || exit 125
+    for check do :; done
+    TENANCY=${APP_TENANCY-single} MAINTENANCE_DATABASE_URL=${APP_MAINTENANCE_URL-postgres://maintenance} sh -c "$check" ;;
   *' run '*) echo 'Unexpected rotation command' >&2; exit 99 ;;
   *'up -d '*) [ "${FAIL_AT:-}" != startup ] ;;
   *' exec -T postgres sh -c exec pg_isready '*)
@@ -310,6 +315,33 @@ grep -q 'Nothing was changed' "$temporary/output"
 [ "$(key_of)" = "$original" ]
 [ ! -e "$case_dir/.rotate-key.inflight" ]
 if grep -q -e ' stop app' -e ' rotate-key' "$CALLS"; then exit 1; fi
+# A multi-gym install, one whose app service lacks the maintenance role, and a check that can't run: the app keeps
+# running and no marker is left, or an earlier run's marker stays as it was.
+refused_install() { # MESSAGE NAME=VALUE...
+  refusal=$1; shift
+  cp "$case_dir/.env" "$temporary/environment"
+  for marker in none earlier; do
+    if [ "$marker" = earlier ]; then
+      printf 'old=%s\nnew=%s\nmay_have_committed=true\n' "$original" "$(printf 'b%.0s' $(seq 64))" > "$case_dir/.rotate-key.inflight"
+      cp "$case_dir/.rotate-key.inflight" "$temporary/marker"
+    fi
+    if env "$@" sh "$case_dir/rotate-key.sh" > "$temporary/output" 2>&1; then echo 'Expected the install to be refused' >&2; exit 1; fi
+    grep -qF "$refusal" "$temporary/output"
+    if grep -q -e ' stop app' -e ' rotate-key$' -e ' restore-connect' -e ' up -d ' "$CALLS"; then echo 'Acted on a refused install' >&2; exit 1; fi
+    cmp "$case_dir/.env" "$temporary/environment"
+    if [ "$marker" = none ]; then [ ! -e "$case_dir/.rotate-key.inflight" ]; else cmp "$case_dir/.rotate-key.inflight" "$temporary/marker"; fi
+    no_leaks "$original"
+  done
+}
+multi_refusal='deploy/README.md, "Rotating the encryption key", has the commands to run instead.'
+make_install multi-gym
+refused_install "$multi_refusal" APP_TENANCY=multi APP_MAINTENANCE_URL=
+make_install multi-gym-maintenance
+refused_install "$multi_refusal" APP_TENANCY=multi
+make_install no-maintenance
+refused_install "$multi_refusal" APP_TENANCY= APP_MAINTENANCE_URL=
+make_install unchecked
+refused_install 'Could not check the app service' FAIL_AT=check
 make_install locked
 if flock "$case_dir/.update.lock" sh "$case_dir/rotate-key.sh" > "$temporary/output" 2>&1; then exit 1; fi
 grep -qxF 'An update, key rotation or installer run is running; run this again once it finishes. Nothing was changed.' "$temporary/output"

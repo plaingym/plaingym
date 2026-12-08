@@ -48,9 +48,9 @@ function normalized(hostname: string): string {
   return value;
 }
 /**
- * What a new gym, `add` and a check by `verify` take: a normalized hostname that is a domain name with a dot, never an
+ * What a new gym, a new hostname and a check by `verify` take: a normalized hostname that is a domain name with a dot, never an
  * IP address. Normalizing already refuses an IPv6 address and writes every spelling of an IPv4 one as four dotted
- * numbers. `remove`, and `verify` of an already verified hostname, take any hostname a gym holds.
+ * numbers. `add`, `remove`, and `verify` of an already verified hostname, take any hostname the gym already holds.
  */
 export function assertDomainName(hostname: string): void {
   if (isIP(hostname) || !hostname.includes('.')) {
@@ -118,11 +118,11 @@ export function createOperatorHostnameService(services: Pick<OperatorServices, '
   return {
     async add(gymId, input) {
       const hostname = normalized(input);
-      assertDomainName(hostname);
       const row = await scope(gymId, async (tx) => {
         await lockGym(tx, gymId);
         const existing = await ownRow(tx, gymId, hostname);
         if (existing) return existing;
+        assertDomainName(hostname);
         const [inserted] = await tx.insert(gymDomains).values({ gymId, hostname, kind: 'custom' })
           .onConflictDoNothing({ target: gymDomains.hostname }).returning();
         // The gym's context sees only its own rows, so a conflict it can't see is another gym's hostname.

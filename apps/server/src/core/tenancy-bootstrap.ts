@@ -20,7 +20,8 @@ function hostnameTaken(error: unknown): boolean {
 /**
  * The `details.reason` of each conflict `reserveGym` answers: another gym holds the hostname, the slug's gym has other
  * details, or the slug's gym finished its bootstrap (its first owner was set up), so a repeat grants and sends nothing.
- * The owner step answers the last one too (`alreadyCreated`), for a first owner who has no role there any more.
+ * The owner step answers the last one too (`alreadyCreated`), for a first owner who has no role there any more, and
+ * `details_mismatch` for a gym that isn't active any more (`provisionedOwners`).
  */
 export const reserveGymConflict = { hostnameTaken: 'hostname_taken', detailsMismatch: 'details_mismatch', alreadyCreated: 'already_created' } as const;
 /** Whether an error is `reserveGym`'s conflict with this `details.reason`. */
@@ -37,10 +38,13 @@ export const ownerProvisionedAction = 'auth.owner_provisioned';
 /**
  * The users this gym's owner step already made an owner, whatever role they have now; empty until it first committed.
  * Holds the gym's row until `tx` (the gym's own context) ends, so of two owner steps the later one sees the earlier
- * one's record. `no key update`, since each may already have written a row that names the gym.
+ * one's record. `no key update`, since each may already have written a row that names the gym. A gym that isn't active
+ * under that lock (suspended or deleted since it was reserved) is the conflict `reserveGym` answers for one.
  */
 export async function provisionedOwners(tx: Transaction, gymId: string): Promise<readonly (string | null)[]> {
-  await tx.select({ id: gyms.id }).from(gyms).where(eq(gyms.id, gymId)).for('no key update');
+  const [gym] = await tx.select({ status: gyms.status }).from(gyms).where(eq(gyms.id, gymId)).for('no key update');
+  if (gym?.status !== 'active')
+    throw new AppError('conflict', 'This gym is no longer active; nothing was granted or sent', { reason: [reserveGymConflict.detailsMismatch] });
   const rows = await tx.select({ userId: auditEvents.targetId }).from(auditEvents)
     .where(and(eq(auditEvents.gymId, gymId), eq(auditEvents.action, ownerProvisionedAction)));
   return rows.map((row) => row.userId);
@@ -64,8 +68,8 @@ export async function reserveGym(input: {
   }
 }
 /**
- * Marks a reserved gym's bootstrap finished, once its first owner was set up: an identical create sent later answers a
- * conflict instead of sending a sign-in link again. A gym reserved before the marker existed resumes once more, which
+ * Marks a reserved gym's bootstrap finished, once its first owner was set up or the owner step answered
+ * `alreadyCreated`: an identical create sent later answers a conflict instead of sending a sign-in link again. A gym reserved before the marker existed resumes once more, which
  * writes it; like every resume, that grants nothing to an owner already made (`provisionedOwners`).
  */
 export async function finishGymBootstrap(gymId: string, options: { system: typeof forSystem; clock: Clock }) {

@@ -930,9 +930,17 @@ cd /opt/plaingym
 sudo ./rotate-key.sh
 ```
 
-`rotate-key.sh` is for single-gym installs. Don't run it on a multi-gym install:
-it runs the rotation in the `app` service, which doesn't hold the `maintenance`
-role there, so it fails and leaves the app stopped.
+`rotate-key.sh` is for single-gym installs. It runs the rotation in the `app`
+service, which doesn't hold the `maintenance` role on a multi-gym install. So it
+first reads that service's settings in a one-off container, and refuses when they
+have `TENANCY=multi` or no `MAINTENANCE_DATABASE_URL`: it doesn't stop the app, and
+writes nothing. On a multi-gym install, run the commands below instead; on a
+single-gym one, give the `app` service its `MAINTENANCE_DATABASE_URL` back (as in
+`compose.yaml`) and run the script again. Earlier versions of the script didn't
+refuse a multi-gym install; they failed, left the app stopped and left a
+`.rotate-key.inflight` file. If there is one, the app stays stopped until you finish
+the commands below with the file's `old` and `new` keys. Delete the file once the
+app runs with the new key.
 
 On a multi-gym install, first replace each stored value `secrets.v1_refused`
 names. Rotation opens `v1` values and binds each to the row holding it then, so
@@ -960,7 +968,8 @@ exit codes below say when the app may start with the current key instead, which
 also needs `restore-connect` first.
 
 `rotate-key.sh` takes the updater's lock, so it never runs beside `update.sh`; a
-new rotation requires the app to be running. It then:
+new rotation requires the app to be running. After the check for a single-gym
+install, it:
 
 1. generates a new key and writes the current and new keys to
    `.rotate-key.inflight` (mode 0600), before anything is encrypted with the new
@@ -1056,7 +1065,8 @@ failed CONNECT grant or `.env` write, an exit-4 refusal that restarts the app af
 an uncertain or older marker, waiting for a database that is still starting and
 changing nothing when it never answers,
 finishing with the same new key and restoring CONNECT on the next run,
-the refusals, and that no key reaches a command line or the output. The separate
+the refusals (a multi-gym install's among them, with the app left running), and
+that no key reaches a command line or the output. The separate
 image smoke test uses actual PostgreSQL, app, and Caddy containers:
 
 ```sh

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { auditEvents, gymDomains, gyms, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { isInTransaction } from '@plaingym/shared/transaction';
@@ -276,6 +276,24 @@ describe('IP addresses and single-label names', () => {
       expect(command.err[0], hostname).toMatch(/hostname/i);
     }
     expect(await gymRows(database, a.id)).toEqual(before);
+  });
+
+  it('are answered unchanged by add when the gym already holds them, through the API and the command, writing nothing', async () => {
+    const verifiedAt = new Date('2026-11-01T00:00:00Z');
+    const held = [{ hostname: '10.0.0.7', kind: 'custom' as const, verifiedAt }, { hostname: 'frontdesk', kind: 'custom' as const, verifiedAt: null }];
+    await database.forSystem((tx) => tx.insert(gymDomains).values(held.map((row) => ({ gymId: b.id, ...row }))));
+    const api = operatorTestApi(database), before = await gymRows(database, b.id);
+    for (const row of held) {
+      const unchanged = { ...row, verifiedAt: row.verifiedAt?.toISOString() ?? null };
+      const added = await send(api, 'POST', hostnamePath(b), { hostname: row.hostname });
+      expect(added.status, row.hostname).toBe(200);
+      expect(await added.json()).toEqual({ data: unchanged });
+      expect(await run(['add', b.id, row.hostname])).toEqual({ code: 0, out: [JSON.stringify(unchanged)], err: [] });
+      // For another gym it is no different from one nobody holds.
+      expect((await send(api, 'POST', hostnamePath(a), { hostname: row.hostname })).status, row.hostname).toBe(400);
+    }
+    expect(await gymRows(database, b.id)).toEqual(before);
+    await database.forSystem((tx) => tx.delete(gymDomains).where(inArray(gymDomains.hostname, held.map((row) => row.hostname))));
   });
 
   it('are refused by verify with 400, fetching nothing, unless already verified, and one stored earlier can still be removed', async () => {

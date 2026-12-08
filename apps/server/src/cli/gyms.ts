@@ -4,7 +4,7 @@ import { AppError, type Clock } from '@plaingym/shared';
 import { gymTimezoneSchema, currencySchema } from '@plaingym/shared/contracts';
 import { clock as defaultClock } from '../core/clock.js';
 import { normalizeHostname, tenancyMode, type TenancyMode } from '../core/tenancy.js';
-import { finishGymBootstrap, reserveGym } from '../core/tenancy-bootstrap.js';
+import { finishGymBootstrap, isReserveGymConflict, reserveGym, reserveGymConflict } from '../core/tenancy-bootstrap.js';
 import { parseEncryptionKey } from '../core/secrets.js';
 import { createDefaultOwnerService, type ProvisionOwner, type OwnerBootstrapResult } from '../areas/staff/auth.owner.js';
 import { assertDomainName } from '../areas/operator/hostnames.js';
@@ -41,9 +41,15 @@ export function createGymService(options: { mode?: TenancyMode; demo?: boolean; 
     const gymId = await reserveGym({ ...input, name: input.name.trim(), hostname, ownerEmail: email, timezone, currency },
       { system, clock, key: options.key, actor: { kind: 'operator' }, checkHostname: assertDomainName });
     // The reservation commits before identity/owner creation. Identical retries resume it until the owner step and its
-    // email succeed; account and owner writes share a second transaction, and the finished mark a third.
-    const owner = await options.provisionOwner({ gymId, email, name: input.name.trim(), origin: 'https://' + hostname, actor: { kind: 'operator' } });
-    await finishGymBootstrap(gymId, { system, clock });
+    // email succeed, or the owner step answers that the gym was already created; account and owner writes share a second transaction, and the finished mark a third.
+    const finish = () => finishGymBootstrap(gymId, { system, clock });
+    const owner = await options.provisionOwner({ gymId, email, name: input.name.trim(), origin: 'https://' + hostname, actor: { kind: 'operator' } })
+      .catch(async (error: unknown) => {
+        // Finished as well, or a later repeat would send a link once staff give that person a role again.
+        if (isReserveGymConflict(error, reserveGymConflict.alreadyCreated)) await finish();
+        throw error;
+      });
+    await finish();
     return { gymId, ...owner };
   };
 }

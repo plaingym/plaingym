@@ -131,7 +131,21 @@ describe('POST /api/operator/gyms', () => {
     expect(stderr).toEqual(['This gym was already created and its first owner set up; nothing was granted or sent']);
     expect(await roles()).toEqual([]);
     expect(links).toHaveLength(sentBefore);
-    expect(await gymRows(database, gymId)).toEqual(before);
+    // Only the finished mark changed.
+    const settings = { ...before.gym[0]!.settings as object, bootstrapFinishedAt: clock.now().toISOString() };
+    expect(await gymRows(database, gymId)).toEqual({ ...before, gym: [{ ...before.gym[0]!, settings }] });
+  });
+
+  it('sends no link to an owner who was removed, refused on a retry, and later given a role again', async () => {
+    const { gymId, userId, roles } = await failedSend('returned');
+    await database.forGym(gymId, (tx) => tx.delete(staffRoles).where(eq(staffRoles.userId, userId)));
+    expect((await post(details('returned'))).status).toBe(409);
+    await database.forGym(gymId, (tx) => tx.insert(staffRoles).values({ gymId, userId, role: 'coach', createdAt: clock.now() }));
+    const sentBefore = links.length, again = await post(details('returned'));
+    expect(again.status).toBe(409);
+    expect(await again.json()).toMatchObject({ error: { code: 'conflict', details: { reason: ['already_created'], gymId: [gymId] } } });
+    expect(await roles()).toEqual([{ userId, role: 'coach' }]);
+    expect(links).toHaveLength(sentBefore);
   });
 
   it('only sends the link on the retry when the owner has another role by then', async () => {
