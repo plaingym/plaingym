@@ -7,8 +7,8 @@ import { z } from 'zod';
 import type { Clock } from '@plaingym/shared';
 import { dateSchema, idSchema } from '@plaingym/shared/contracts';
 import { addDays, localDate } from '@plaingym/shared/time';
-import { checkSubmittedJoin, joinFollowedUp, submittedJoinSessions, voidAbandonedJoinInvoice, voidSubmittedJoin,
-  type SubmittedJoin } from '../../areas/billing/transitions/join-cleanup.js';
+import { checkSubmittedJoin, joinFollowedUp, lockJoinInvoices, recordedExpiredSessions, submittedJoinSessions, voidAbandonedJoinInvoice,
+  voidSubmittedJoin, type SubmittedJoin } from '../../areas/billing/transitions/join-cleanup.js';
 import { endDiscount, liveDiscounts, releaseDiscountUses } from '../../areas/billing/discounts/apply.js';
 import { createMembershipService } from '../../areas/billing/memberships.js';
 import { forgetHouseholdCustomers } from '../../areas/billing/customer-adoption.js';
@@ -29,12 +29,15 @@ const settledActions = ['public.join.completed', 'public.join.voided', 'public.j
 /** The parts of `public.join.received` and `public.join.discounted` (join.service.ts) the void reads. */
 const submitted = z.object({ invoiceId: idSchema, linkId: idSchema, membershipIds: z.array(idSchema).min(1).max(6) });
 const discountedRecord = z.object({ discountId: idSchema, uses: z.int32().positive() });
+/** Rolls back an admission's removal while another transaction holds its invoice: it isn't retained, and the next run tries again. */
+class InvoiceBusy extends Error {}
 export interface JoinCleanupOptions {
   scope?: typeof forGym;
   clock: Clock;
   uploadsFor(gymId: string): Promise<Uploads>;
   /** Confirms a submitted join's Checkout sessions closed before its invoice is voided. Without it (or with no provider
-   * configured), a join that started a Checkout is never voided; one that never started one still is. */
+   * configured), a join that started a Checkout is voided only when each of its sessions is already recorded as expired;
+   * one that never started one still is. */
   paymentsFor?(gymId: string): Promise<Payments | null>;
 }
 export function createJoinCleanup(options: JoinCleanupOptions) {
@@ -104,8 +107,8 @@ export function createJoinCleanup(options: JoinCleanupOptions) {
       // Locked as `checkSubmittedJoin` locks them. No link is deleted here: a household that has one is kept, with its invoice.
       const links = await tx.select({ id: signedLinks.id }).from(signedLinks).where(eq(signedLinks.householdId, householdId))
         .orderBy(asc(signedLinks.id)).for('no key update');
-      const bills = await tx.select({ id: invoices.id }).from(invoices).where(eq(invoices.householdId, householdId))
-        .orderBy(asc(invoices.id)).for('update');
+      const bills = await lockJoinInvoices(tx, householdId);
+      if (!bills) throw new InvoiceBusy();
       // A join creates exactly one invoice. Additional staff billing makes this household ineligible.
       if (bills.length > 1 || bills[0] && !await voidAbandonedJoinInvoice(tx, gymId, householdId, bills[0].id, clock)) return false;
       if (links.length && !bills.length) return false;
@@ -125,7 +128,14 @@ export function createJoinCleanup(options: JoinCleanupOptions) {
       return true;
     },
   });
-  const remove = removal.remove;
+  const remove: typeof removal.remove = async (gymId, householdId, uploads) => {
+    try { return await removal.remove(gymId, householdId, uploads); }
+    catch (error) {
+      if (!(error instanceof InvoiceBusy)) throw error;
+      logInfo('public.join.invoice_busy', { gymId, householdId });
+      return false;
+    }
+  };
   /** Older submissions could commit their discount before a conflicting first invoice. No payment surface exists here. */
   async function voidIncomplete(gymId: string, householdId: string, timezone: string) {
     return scope(gymId, async tx => {
@@ -194,8 +204,11 @@ export function createJoinCleanup(options: JoinCleanupOptions) {
     const closed = new Set<string>();
     if (found.sessions.length) {
       const provider = await options.paymentsFor?.(gymId);
-      if (!provider) return wait();
-      for (const id of found.sessions) {
+      if (!provider) {
+        // Nobody to ask, as after a disconnect: only a session already recorded as expired counts.
+        for (const id of await scope(gymId, tx => recordedExpiredSessions(tx, found.join))) closed.add(id);
+        if (found.sessions.some(id => !closed.has(id))) return wait();
+      } else for (const id of found.sessions) {
         const expiry = await provider.expireCheckout(id);
         if (expiry.status !== 'expired') {
           logInfo('public.join.void_waiting', { gymId, householdId, checkout: expiry.status });
@@ -210,6 +223,8 @@ export function createJoinCleanup(options: JoinCleanupOptions) {
       if (!join) return false;
       const check = await checkSubmittedJoin(tx, join, closed, clock);
       const retain = async () => { await audit(tx, gymId, 'public.join.retained', householdId); return false; };
+      // Never stalled for being busy, whatever the day: the next run tries again.
+      if (check.outcome === 'busy') { logInfo('public.join.invoice_busy', { gymId, householdId }); return false; }
       if (check.outcome !== 'ready') return check.outcome === 'keep' ? retain() : stall(tx, join);
       const rows = await tx.select().from(memberships).where(eq(memberships.householdId, householdId)).for('update');
       // Staff added or started a membership, or linked a login: the household is theirs to follow up.

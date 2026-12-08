@@ -3,6 +3,7 @@ import { and, asc, desc, eq, inArray, isNull, or } from 'drizzle-orm';
 import { auditEvents, households, invoices, paymentAttempts, paymentMethods, payments, signedLinks, type Transaction } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
 import { revokeSignedLinkIn } from '../../links/service.js';
+import { stripeRemovedAction } from '../stripe-writes.js';
 import { audit, snapshot, systemContext, type InvoiceRow } from './store.js';
 
 /** A submitted join's first invoice and the undisclosed link the join made for it (`public.join.received`). */
@@ -11,9 +12,10 @@ export interface SubmittedJoin { readonly householdId: string; readonly invoiceI
  * `ready`: nothing was paid or can still be paid, so the invoice may be voided. `wait`: a payment may still arrive or be
  * recorded (a Checkout not confirmed closed, a paid invoice whose join is completing), so a later run checks again.
  * `keep`: staff or the visitor did more than the join (another link or invoice, a used link, a payment, an attempt, a saved
- * card, a review hold staff released), so the join is left as it is.
+ * card, a review hold staff released), so the join is left as it is. `busy`: another transaction holds an invoice, so
+ * nothing was decided and a later run checks again.
  */
-export type SubmittedJoinCheck = { readonly outcome: 'wait' | 'keep' } | { readonly outcome: 'ready'; readonly invoice: InvoiceRow };
+export type SubmittedJoinCheck = { readonly outcome: 'wait' | 'keep' | 'busy' } | { readonly outcome: 'ready'; readonly invoice: InvoiceRow };
 const checkoutStarts = ['billing.checkout.started', 'billing.card_setup.started'];
 type LinkState = { readonly id: string; readonly revokedAt: Date | null; readonly usedAt: Date | null };
 /** Any link but a spare revoked before use (a concurrent submission's, or one whose delivery failed) is staff following
@@ -42,8 +44,33 @@ export async function submittedJoinSessions(tx: Transaction, join: SubmittedJoin
 }
 
 /**
+ * The sessions already recorded as expired at Stripe, for a gym with no key left to ask with: the ones a disconnect closed,
+ * and the ones whose expiry a webhook or reconciliation recorded on the join's invoice. An expired session can never be paid.
+ */
+export async function recordedExpiredSessions(tx: Transaction, join: SubmittedJoin): Promise<ReadonlySet<string>> {
+  const rows = await tx.select({ after: auditEvents.after }).from(auditEvents).where(or(eq(auditEvents.action, stripeRemovedAction),
+    and(inArray(auditEvents.action, ['billing.webhook.checkout_expired', 'billing.runner.checkout_released']), eq(auditEvents.targetId, join.invoiceId))));
+  return new Set(rows.flatMap(({ after }) => {
+    const { expiredSessions, expiredSessionId } = (after ?? {}) as { expiredSessions?: unknown; expiredSessionId?: unknown };
+    return [...(Array.isArray(expiredSessions) ? expiredSessions : []), expiredSessionId].filter(id => typeof id === 'string');
+  }));
+}
+
+/**
+ * Caller holds the household lock, so no invoice can be added meanwhile. Locks the household's invoices by ID without
+ * waiting, or returns null when another transaction holds one: a pay link or a bank method's revocation locks the invoice
+ * first and then the household, so waiting here could deadlock with it.
+ */
+export async function lockJoinInvoices(tx: Transaction, householdId: string): Promise<InvoiceRow[] | null> {
+  const own = eq(invoices.householdId, householdId);
+  const bills = await tx.select().from(invoices).where(own).orderBy(asc(invoices.id)).for('update', { skipLocked: true });
+  return bills.length === (await tx.select({ id: invoices.id }).from(invoices).where(own)).length ? bills : null;
+}
+
+/**
  * Caller holds the household lock. Locks the household's links, then its invoices (Checkout's order), and decides whether
- * the join's invoice may be voided. `closed` holds the sessions the provider confirmed expired since they were read.
+ * the join's invoice may be voided. `closed` holds the sessions known to have expired: the provider confirmed each since they
+ * were read, or, with no provider, {@link recordedExpiredSessions} has it.
  * Writes nothing. Links and invoices are each locked by ID, as the audit catch-up steps lock them, and the links
  * `for no key update`, so a Checkout start holding the invoice can still write a row naming one of them.
  */
@@ -56,7 +83,8 @@ export async function checkSubmittedJoin(tx: Transaction, join: SubmittedJoin, c
   if (!link || links.some(followUp(join)) || link.usedAt) return keep;
   // While the link can start a Checkout, a session could open after the provider's answer.
   if (!link.revokedAt && link.expiresAt > now) return wait;
-  const bills = await tx.select().from(invoices).where(eq(invoices.householdId, join.householdId)).orderBy(asc(invoices.id)).for('update');
+  const bills = await lockJoinInvoices(tx, join.householdId);
+  if (!bills) return { outcome: 'busy' };
   const invoice = bills.length === 1 && bills[0]!.id === join.invoiceId ? bills[0]! : undefined;
   if (!invoice) return keep;
   // Paid: the join completes through the paid-invoice effect. Never void a paid invoice.
@@ -77,7 +105,7 @@ export async function checkSubmittedJoin(tx: Transaction, join: SubmittedJoin, c
   if ((await tx.select({ id: payments.id }).from(payments).where(eq(payments.invoiceId, invoice.id)).limit(1)).length
     || (await tx.select({ id: paymentAttempts.id }).from(paymentAttempts).where(eq(paymentAttempts.invoiceId, invoice.id)).limit(1)).length
     || (await tx.select({ id: paymentMethods.id }).from(paymentMethods).where(eq(paymentMethods.householdId, join.householdId)).limit(1)).length) return keep;
-  // Expiry alone never proves a Checkout unpaid: only a session the provider confirmed expired counts as closed.
+  // Expiry alone never proves a Checkout unpaid: only a session Stripe reported expired counts as closed.
   if ((await submittedJoinSessions(tx, join)).some(id => !closed.has(id))) return wait;
   return { outcome: 'ready', invoice };
 }

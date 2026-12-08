@@ -152,13 +152,18 @@ up with another link, which it keeps (below), so a payer's live session there st
 not yet recorded, and an uncertain answer proves nothing: the join waits, and a later
 run asks again. A reserved session whose creation never returned exposed no URL, but
 its reservation must have ended. Without a payments resolver (`paymentsFor`), or with
-no provider configured, a join that started a Checkout waits. From the 21st local
+no provider configured, a join that started a Checkout waits, unless every session is
+already recorded as expired (`recordedExpiredSessions`): by the Stripe disconnect that
+closed it, or by the webhook or reconciliation that cleared it from the invoice. A page
+a disconnect left open keeps its join waiting. From the 21st local
 day after submission, a still-waiting join gets `public.join.void_stalled` in the
 staff audit log and automatic checks stop. Its invoice and memberships stay as
 they are for staff follow-up; a later recorded payment can still complete it.
 
 Then, in one transaction under the household lock, it locks the household's links,
-then its invoices, then its memberships, and checks again. A paid invoice is never
+then its invoices, then its memberships, and checks again. Neither cleanup waits for an
+invoice another transaction holds, such as a staff pay link being sent: that join is left
+as it is for the next run, and is never retained or stalled for it. A paid invoice is never
 voided: its join completes through the paid-invoice effect. The join is kept for good
 (`public.join.retained`, so later runs skip it) when staff or the visitor did more than
 the join: another link (other than a spare revoked before use, such as a concurrent

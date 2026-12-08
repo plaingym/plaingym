@@ -5,6 +5,8 @@ import { closedEvent } from './inbox-recovery.js';
 
 /** The events Stripe sends when a Checkout page is expired or a PaymentIntent cancelled. */
 const closings = new Set(['checkout.session.expired', 'payment_intent.canceled']);
+/** Whether an event of this type reports only that a page or PaymentIntent closed, never money. */
+export const closingEvent = (type: string) => closings.has(type);
 
 /**
  * The gym's received events still to be processed: waiting, running, or failed with automatic retries left. An event
@@ -16,7 +18,7 @@ export async function unfinishedStripeEvents(tx: Transaction, gymId: string): Pr
     .where(and(eq(stripeEvents.gymId, gymId), isNull(stripeEvents.processedAt), not(closedEvent(tx, gymId, stripeEvents.id))));
   return rows.map(({ id, type, payload }) => {
     const objectId = (payload as { objectId?: unknown } | null)?.objectId;
-    return { id, closing: closings.has(type) && typeof objectId === 'string' ? objectId : null };
+    return { id, closing: closingEvent(type) && typeof objectId === 'string' ? objectId : null };
   });
 }
 

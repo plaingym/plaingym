@@ -11,7 +11,9 @@ import type { JobContext, Jobs, JobRecovery } from '../../../infra/jobs/index.js
 import type { PaymentEvent, Payments } from '../../../infra/payments/index.js';
 import { PaymentWebhookError } from '../../../infra/payments/webhook-error.js';
 import { ensureCaughtUp } from '../../../core/ensure-caught-up.js';
+import { stripeDisconnected } from '../../settings/stripe-disconnected.js';
 import { createWebhookInboxRecovery, resetRedeliveredDispatch } from './inbox-recovery.js';
+import { closingEvent } from './inbox-unfinished.js';
 import { latestTestSwitch, stripeSwitchSnapshot, StripeTestModeSwitched, withProviderWrites } from '../stripe-writes.js';
 
 export const webhookDispatchJob = 'billing.webhooks.dispatch';
@@ -100,11 +102,7 @@ export function createWebhookInbox(options: {
   const caughtUp = options.caughtUp ?? (gymId => ensureCaughtUp(gymId, scope));
   const handlers = new Map<string, WebhookHandler>();
   const match = (gymId: string, eventId: string) => and(eq(stripeEvents.gymId, gymId), eq(stripeEvents.eventId, eventId));
-  async function paymentsFor(gymId: string) {
-    const payments = await options.paymentsFor(gymId);
-    if (!payments) throw new AppError('unavailable', 'Payments are not set up for this gym');
-    return payments;
-  }
+  const notSetUp = () => new AppError('unavailable', 'Payments are not set up for this gym');
   /**
    * Whether a stored event is from Stripe test mode: its recorded `livemode`, or, for one stored before that was recorded,
    * whether it arrived before the gym's latest switch from test to live (the key was a test key until then).
@@ -127,7 +125,8 @@ export function createWebhookInbox(options: {
     },
     async receive(gymId: string, body: Uint8Array, signature: string): Promise<void> {
       // Verification and any provider ownership lookups must finish before the inbox write.
-      const provider = await paymentsFor(gymId);
+      const provider = await options.paymentsFor(gymId);
+      if (!provider) throw notSetUp();
       const event = eventSchema.parse(await provider.parseWebhook(body, signature));
       if (event.gymId !== gymId) throw new PaymentWebhookError('webhook_not_for_gym');
       const { timezone } = await options.gymSettings.get(gymId);
@@ -178,7 +177,11 @@ export function createWebhookInbox(options: {
           throw new Error('Invalid stored webhook identity');
         const handler = handlers.get(event.type);
         const switched = handler ? await scope(context.gymId, tx => stripeSwitchSnapshot(tx, context.gymId)) : null;
-        const payments = handler ? await paymentsFor(context.gymId) : null;
+        const payments = handler ? await options.paymentsFor(context.gymId) : null;
+        // An expiry or cancellation stored just after a disconnect, usually one the disconnect caused: it reports no money
+        // and the disconnect already dropped the page, so it is finished unread. Any other event waits for a key.
+        if (handler && !payments && !(closingEvent(event.type) && await scope(context.gymId, tx => stripeDisconnected(tx, context.gymId))))
+          throw notSetUp();
         // The live key can't read a test-mode object, so its handler would fail every retry: the event is finished unread.
         let skipped = payments?.keyMode === 'live' && await testMode(context.gymId, row, event);
         if (handler && payments && !skipped) {

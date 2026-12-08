@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { OpenAPIHono } from '@hono/zod-openapi';
-import { asc, eq, inArray } from 'drizzle-orm';
+import { and, asc, eq, inArray } from 'drizzle-orm';
 // eslint-disable-next-line database/system-tables -- Fixtures store received Stripe events and read whether they were finished.
-import { auditEvents, gymStripeStates, gyms, households, invoices, paymentAttempts, paymentMethods, payments, stripeEvents, uuidv7, type Transaction } from '@plaingym/db';
+import { auditEvents, gymStripeStates, gyms, households, invoices, memberships, paymentAttempts, paymentMethods, payments, stripeEvents, uuidv7, type Transaction } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { AppError, staffRoles, type StaffRole } from '@plaingym/shared';
@@ -16,6 +16,7 @@ import { TestClock } from '../../core/clock.js';
 import { setLogSink } from '../../core/log.js';
 import { authConfig } from '../../infra/auth/config.js';
 import { FakeJobs } from '../../infra/jobs/index.js';
+import type { Payments } from '../../infra/payments/index.js';
 import { StripeFixtures } from '../../infra/payments/stripe-fixtures.js';
 import { StripePayments } from '../../infra/payments/stripe.js';
 import { stripeProvisioner } from '../../infra/payments/setup.js';
@@ -23,12 +24,19 @@ import { authorize } from '../staff/auth.permissions.js';
 import { createPaymentJobs } from '../billing/payments.jobs.js';
 import { detachJob } from '../billing/payments.mutations.js';
 import { createPaymentService } from '../billing/payments.js';
+import { releaseCheckout } from '../billing/runner/index.js';
+import { createReconciliation } from '../billing/runner/reconciliation.js';
 import { createSignedLinkCheckout } from '../billing/signed-link-checkout.js';
 import { createInvoiceTransitions } from '../billing/transitions/index.js';
+import { registerBillingWebhookHandlers } from '../billing/webhooks/handlers/index.js';
+import { createWebhookInboxJobs } from '../billing/webhooks/inbox.jobs.js';
+import { createWebhookInbox, webhookDispatchJob, type PaymentsResolver } from '../billing/webhooks/inbox.js';
 import { createErasureJobs, redactCustomerJob } from '../members/members.routes.js';
-import { readStripeConfig } from '../setup/stripe-step.js';
+import { createPaymentsResolver, readStripeConfig } from '../setup/stripe-step.js';
+import { createJoinCleanup } from '../../public/pages/join.cleanup.js';
 import { createIntegrationsService, type IntegrationsOptions } from './integrations.js';
 import { createIntegrationsRoutes } from './integrations.routes.js';
+import { createGymSettingsAccessor } from './settings.js';
 
 const database = useTestDatabase(), factory = createFactories(database), clock = new TestClock('2026-11-02T12:00:00Z');
 const key = Buffer.alloc(32, 7), origin = 'https://gym.invalid', rejected = { type: 'StripeAuthenticationError', statusCode: 401 };
@@ -98,8 +106,8 @@ async function connected(mode: 'test' | 'live' = 'live') {
   const card = await factory('paymentMethods', gymId, { householdId: payer.id, processorId: 'pm_4242', isDefault: true });
   let numbers = 0;
   const invoice = (values: Record<string, unknown> = {}) => factory('invoices', gymId, { householdId: payer.id, kind: 'one_off', status: 'open', number: ++numbers, ...values });
-  const payPage = async () => {
-    const bill = await invoice();
+  const payPage = async (values: Record<string, unknown> = {}) => {
+    const bill = await invoice(values);
     const session = await provider.createCheckout({ mode: 'payment', customerId: customer.id, invoiceId: bill.id, amount: bill.amountCents, currency: 'usd',
       successUrl: origin + '/l/return', cancelUrl: origin + '/l/return', saveForOffSession: false, idempotencyKey: 'pay:' + bill.id });
     await database.forGym(gymId, tx => tx.update(invoices).set({ checkoutSessionId: session.id, checkoutExpiresAt: new Date('2026-11-03T00:00:00Z') }).where(eq(invoices.id, bill.id)));
@@ -126,6 +134,14 @@ async function connected(mode: 'test' | 'live' = 'live') {
   return { gymId, apiKey, stripe, owner, app, saveKey, provider, customer, payer, card, invoice, payPage, cardLink, cardPage, actionNeeded, config, disconnect, status };
 }
 type Connected = Awaited<ReturnType<typeof connected>>;
+/** The webhook inbox with the billing handlers, and its queue. */
+function inboxFor(paymentsFor: PaymentsResolver) {
+  const queue = new FakeJobs(clock), scope = database.forGym;
+  const inbox = createWebhookInbox({ paymentsFor, jobs: queue, gymSettings: { get: async () => ({ timezone: 'UTC' }) }, clock, scope, system: database.forSystem });
+  registerBillingWebhookHandlers(inbox, { scope, clock, transitions: createInvoiceTransitions({ scope, clock }) });
+  for (const job of createWebhookInboxJobs(inbox)) if (job.id === webhookDispatchJob) queue.handle(job.id, job.handler);
+  return { inbox, queue };
+}
 /** Refused with `details`, and the gym's rows are exactly what they were. */
 async function refused(f: Connected, status: number, details: Record<string, string[]>, extra: Record<string, unknown> = {}) {
   const before = await snapshot(f.gymId), result = await f.disconnect(extra);
@@ -350,6 +366,35 @@ describe('while the disconnect runs', () => {
     expect(await g.config()).not.toBeNull();
   });
 
+  /** Verified with the old key just before the disconnect commits, and stored just after it. */
+  async function storedAfter(f: Connected, type: string, objectKind: 'checkout' | 'charge', objectId: string) {
+    const event = { id: 'evt_' + uuidv7(), type, gymId: f.gymId, objectKind, objectId };
+    const verifier = { keyMode: 'live', parseWebhook: async () => { expect((await f.disconnect()).status).toBe(200); return event; } } as unknown as Payments;
+    const resolve = createPaymentsResolver({ key, scope: database.forGym });
+    let received = false;
+    const { inbox, queue } = inboxFor(async (gymId) => { if (received) return resolve(gymId); received = true; return verifier; });
+    await inbox.receive(f.gymId, new Uint8Array(), 'signature');
+    const run = async () => {
+      await queue.runNext();
+      return { job: queue.jobs[0]!.status, event: (await database.forGym(f.gymId, tx => tx.select().from(stripeEvents).where(eq(stripeEvents.eventId, event.id))))[0]! };
+    };
+    return { run };
+  }
+  it('finishes an expiry or cancellation stored just after it', async () => {
+    for (const [type, kind] of [['checkout.session.expired', 'checkout'], ['payment_intent.canceled', 'charge']] as const) {
+      const f = await connected(), page = await f.payPage(), action = await f.actionNeeded();
+      const { run } = await storedAfter(f, type, kind, kind === 'checkout' ? page.session.id : action.intentId);
+      const before = await snapshot(f.gymId);
+      expect(await run()).toMatchObject({ job: 'completed', event: { processedAt: clock.now(), error: null, failedAt: null } });
+      expect(await snapshot(f.gymId)).toEqual(before);
+    }
+  });
+
+  it('keeps a payment stored just after it for a reconnect', async () => {
+    const f = await connected(), { run } = await storedAfter(f, 'payment_intent.succeeded', 'charge', 'pi_late');
+    expect(await run()).toMatchObject({ job: 'queued', event: { processedAt: null, error: 'handler_failed' } });
+  });
+
   it('opens no card page for a start that read the key before the disconnect', async () => {
     const f = await connected(), link = await f.cardLink();
     const checkout = createSignedLinkCheckout({ scope: database.forGym, clock, paymentsFor: async () => f.provider, originFor: async () => origin });
@@ -450,6 +495,80 @@ describe('a key Stripe refuses, or settings that can’t be read', () => {
     expect(integrationsResponseSchema.parse(result.json).data.payments).not.toHaveProperty('unreadable');
     expect((await snapshot(f.gymId)).state).toMatchObject([{ savedMode: null, lastSavedMode: 'live' }]);
     expect(await f.saveKey('rk_test_gymunread' + keys)).toMatchObject({ status: 409, details: { restrictedKey: ['mode_locked'] } });
+  });
+});
+
+describe('an unpaid online join whose payer had opened a Stripe page', () => {
+  /** Submitted the day before the disconnect. The cleanup runs after it, with no provider. */
+  async function unpaidJoin(f: Connected) {
+    const home = await factory('households', f.gymId), person = await factory('members', f.gymId, { householdId: home.id, status: 'prospect' });
+    const plan = await factory('plans', f.gymId), membership = await factory('memberships', f.gymId,
+      { householdId: home.id, memberId: person.id, planId: plan.id, status: 'pending' });
+    const { bill, session } = await f.payPage({ householdId: home.id });
+    const link = await factory('signedLinks', f.gymId, { householdId: home.id, purpose: 'pay_invoice', invoiceId: bill.id, expiresAt: new Date('2026-11-08T00:00:00Z') });
+    const audit = (action: string, targetType: string, targetId: string, after?: unknown) => database.forGym(f.gymId, tx => tx.insert(auditEvents)
+      .values({ gymId: f.gymId, actorKind: 'system', action, targetType, targetId, after, occurredAt: new Date('2026-11-01T12:00:00Z') }));
+    await audit('billing.checkout.started', 'signed_link', link.id, { sessionId: session.id });
+    await audit('public.join.submitting', 'household', home.id);
+    await audit('public.join.received', 'household', home.id, { invoiceId: bill.id, linkId: link.id, membershipIds: [membership.id] });
+    const clean = (at: string) => createJoinCleanup({ scope: database.forGym, clock: new TestClock(at), uploadsFor: async () => { throw new Error('No uploads'); },
+      paymentsFor: createPaymentsResolver({ key, scope: database.forGym }) }).run(f.gymId, 'UTC');
+    const read = () => database.forGym(f.gymId, async tx => ({
+      invoice: (await tx.select().from(invoices).where(eq(invoices.id, bill.id)))[0]!.status,
+      membership: (await tx.select().from(memberships).where(eq(memberships.id, membership.id)))[0]!.status,
+      settled: (await tx.select().from(auditEvents).where(and(eq(auditEvents.targetId, home.id),
+        inArray(auditEvents.action, ['public.join.voided', 'public.join.retained', 'public.join.void_stalled'])))).map(event => event.action) }));
+    return { bill, session, clean, read };
+  }
+  const voided = { invoice: 'void', membership: 'cancelled', settled: ['public.join.voided'] };
+
+  it('is voided when the disconnect closed the page', async () => {
+    const f = await connected(), join = await unpaidJoin(f);
+    expect((await f.disconnect()).status).toBe(200);
+    expect(f.status(join.session.id)).toBe('expired');
+    expect(await join.clean('2026-11-10T12:00:00Z')).toBe(1);
+    expect(await join.read()).toEqual(voided);
+  });
+
+  it('is voided when Stripe had reported the page expired before the disconnect', async () => {
+    const f = await connected(), join = await unpaidJoin(f);
+    await f.provider.expireCheckout(join.session.id);
+    const event = await factory('stripeEvents', f.gymId, { eventId: 'evt_expired_' + f.gymId, type: 'checkout.session.expired',
+      payload: { id: 'evt_expired_' + f.gymId, type: 'checkout.session.expired', gymId: f.gymId, objectId: join.session.id, objectKind: 'checkout', livemode: true } });
+    await inboxFor(async () => f.provider).inbox.dispatch({ eventId: event.eventId }, { gymId: f.gymId, timezone: 'UTC', clock, jobId: uuidv7(), attempt: 1 });
+    expect((await f.disconnect()).status).toBe(200);
+    expect(await join.clean('2026-11-10T12:00:00Z')).toBe(1);
+    expect(await join.read()).toEqual(voided);
+  });
+
+  it('is voided when reconciliation had cleared the expired page before the disconnect', async () => {
+    const f = await connected(), join = await unpaidJoin(f), scope = database.forGym;
+    const reconciliation = createReconciliation({ scope, clock, settings: createGymSettingsAccessor({ scope }),
+      transitions: createInvoiceTransitions({ scope, clock }), payments: async () => f.provider });
+    expect(await releaseCheckout(f.gymId, join.bill.id, join.session.id, f.provider, reconciliation, scope, { gymId: f.gymId, actor: { kind: 'system' } })).toBe('released');
+    expect((await f.disconnect()).status).toBe(200);
+    expect((await removals(f.gymId))[0]).toMatchObject({ after: { expiredSessions: [] } });
+    expect(await join.clean('2026-11-10T12:00:00Z')).toBe(1);
+    expect(await join.read()).toEqual(voided);
+  });
+
+  it('waits when the disconnect left the page open', async () => {
+    const f = await connected(), join = await unpaidJoin(f), closed = await f.payPage();
+    f.stripe.before = (_method, path) => { if (path.includes(join.session.id)) throw Object.assign(new Error('Not permitted'), { statusCode: 403 }); };
+    expect((await f.disconnect({ leavePagesOpen: true })).status).toBe(200);
+    expect([join.session.id, closed.session.id].map(f.status)).toEqual(['open', 'expired']);
+    expect((await removals(f.gymId))[0]).toMatchObject({ after: { pagesLeftOpen: 1, expiredSessions: [closed.session.id] } });
+    expect(await join.clean('2026-11-10T12:00:00Z')).toBe(0);
+    expect(await join.read()).toEqual({ invoice: 'open', membership: 'pending', settled: [] });
+    expect(await join.clean('2026-11-22T12:00:00Z')).toBe(0);
+    expect(await join.read()).toEqual({ invoice: 'open', membership: 'pending', settled: ['public.join.void_stalled'] });
+  });
+
+  it('never counts a completed card page as expired', async () => {
+    const f = await connected(), completed = await f.cardPage(), open = await f.cardPage();
+    f.stripe.completeCheckout(completed.id);
+    expect((await f.disconnect()).status).toBe(200);
+    expect((await removals(f.gymId))[0]).toMatchObject({ after: { pagesClosed: 2, expiredSessions: [open.id] } });
   });
 });
 

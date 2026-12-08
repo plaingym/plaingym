@@ -131,8 +131,14 @@ Disconnecting Stripe is refused while an event is unprocessed and its automatic
 retries haven't run out (`unfinishedStripeEvents` in `inbox-unfinished.ts`). The expiry
 and cancellation events its own page closings cause don't count: the disconnect
 records those outcomes itself and marks the events processed (`finishStripeEvents`).
+One verified before the disconnect commits and stored just after it is finished by
+dispatch without its handler while Stripe is disconnected. Any other event stored then
+fails as unavailable and is kept, so a reconnect can still process it. In a gym that
+never saved a key, every event with a handler fails that way.
+
 With a key Stripe refuses, or one that can't be read, an owner can confirm the disconnect
-anyway: other events stay unprocessed, for a reconnect to the same account.
+anyway: events not processed yet are kept for a reconnect to the same account, except
+that dispatch finishes an expiry or cancellation event without its handler, as above.
 
 A failed handler records only `handler_failed` and the failure time as
 `failed_at`, preserves any existing `processed_at` (a failed replay cannot erase

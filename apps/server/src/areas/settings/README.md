@@ -141,7 +141,9 @@ past-due invoices and the open card setup sessions, and cancels action-needed
 PaymentIntents. A page that turns out paid refuses the disconnect; Stripe not answering
 is `unreachable`. The save's transaction then repeats every check under the gym row lock,
 drops the sessions and reservations, closes the action-needed attempts as
-`intent_canceled`, deletes `stripe_config` and audits `integrations.stripe_removed`. Row
+`intent_canceled`, deletes `stripe_config` and audits `integrations.stripe_removed`, with the Checkout
+sessions that expired unused as `expiredSessions`: the unpaid joins' cleanup
+(`public/pages/join.md`) counts those as closed while there is no key to ask with. Row
 locks never wait (`busy`), and a page opened meanwhile starts another round, at most
 three. After the commit only the endpoint that was stored is removed; a failure is
 logged, and the next connection to the account retires it. When Stripe refuses the key

@@ -121,11 +121,12 @@ export function createStripeDisconnect(options: DisconnectOptions) {
   }
 
   /**
-   * Closes the pages not in `closed` with the stored key, adding each one Stripe confirms. Returns false when Stripe
-   * refuses the key for one of them, or the settings can't be read. Throws when a page turns out paid (its webhook records
-   * it) or Stripe can't be reached.
+   * Closes the pages not in `closed` with the stored key, adding each one Stripe confirms, and to `expired` each Checkout
+   * session that ended unused (a completed card setup is closed, not expired). Returns false when Stripe refuses the key
+   * for one of them, or the settings can't be read. Throws when a page turns out paid (its webhook records it) or Stripe
+   * can't be reached.
    */
-  async function closePages(gymId: string, config: StripeConfig | null, pages: StripePages, closed: Set<string>): Promise<boolean> {
+  async function closePages(gymId: string, config: StripeConfig | null, pages: StripePages, closed: Set<string>, expired: Set<string>): Promise<boolean> {
     const open = (ids: string[]) => ids.filter(id => !closed.has(id));
     if (!open(every(pages)).length) return true;
     if (!config) return false;
@@ -144,7 +145,9 @@ export function createStripeDisconnect(options: DisconnectOptions) {
         if ((session.metadata as { gym_id?: unknown } | undefined)?.gym_id !== gymId) { reachable = false; return; }
         if (session.status === 'complete' && !setup) options.paymentsInProgress();
         if (session.status === 'open') await transport.request({ method: 'POST', path: path + '/expire', params: {} });
+        if (session.status === 'open' || session.status === 'expired') expired.add(id);
       }
+      if (expiry.status === 'expired') expired.add(id);
       closed.add(id);
     }
     async function cancelIntent(id: string) {
@@ -203,7 +206,7 @@ export function createStripeDisconnect(options: DisconnectOptions) {
   }
 
   return async function disconnect(context: MutationContext, userId: string, input: RemoveStripeIntegrationRequest): Promise<void> {
-    const { gymId } = context, closed = new Set<string>();
+    const { gymId } = context, closed = new Set<string>(), expired = new Set<string>();
     const origin = await options.origin(gymId);
     // Before any check: a debit or refund an earlier release recorded may be only in its audit row.
     const behind = await options.caughtUp(gymId);
@@ -220,7 +223,7 @@ export function createStripeDisconnect(options: DisconnectOptions) {
       const refusedKey = !isQuiet(work) && await keyRefused(gymId, config);
       if (!refusedKey) assertQuiet(work);
       else if (!input.leavePagesOpen) askToLeave(work, every(pages).length);
-      const reachable = await closePages(gymId, config, pages, closed);
+      const reachable = await closePages(gymId, config, pages, closed, expired);
       if (!reachable && !input.leavePagesOpen)
         throw new AppError('conflict', 'Stripe refused the stored key, so open payment pages could not be closed', { stripe: ['pages_open'] });
       // Read again under the gym row lock: the endpoint check may have replaced the endpoint meanwhile.
@@ -236,7 +239,8 @@ export function createStripeDisconnect(options: DisconnectOptions) {
           removed = readStripeConfig(options.key, before.stripeConfig, gymId);
           const mode = removed?.mode ?? null;
           return { set: { stripeConfig: null }, action: stripeRemovedAction, before: { mode, endpointId: removed?.endpointId ?? null },
-            after: () => ({ mode: null, endpointId: null, ...dropped,
+            // The unpaid joins' cleanup reads the expired sessions: with no key, it can't ask Stripe about them.
+            after: () => ({ mode: null, endpointId: null, ...dropped, expiredSessions: [...expired].sort(),
               paymentsInProgress: left.payments, refundsInProgress: left.refunds, eventsUnprocessed: left.events }),
             recorded: (tx, audit) => recordStripeSave(tx, gymId, { auditId: audit.id, before: mode, after: null }) };
         });
