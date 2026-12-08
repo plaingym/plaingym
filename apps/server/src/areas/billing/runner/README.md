@@ -58,7 +58,7 @@ latest ends with no check and no failure). Those two find the latest restore as 
 record (`completed_at`, then ID) and match it by the `restore.completed` audit row it keeps (`restore_audit_id`, also
 its ID), which the restore job payload and the rerun name. A restore an older release ran after a rollback has only its
 audit row; the audit catch-up (`areas/health/restore.catchup.ts`, every 15 minutes, and before the restore job and the
-rerun once its marks are over 20 minutes old) gives it the record, under the audit row's ID, so a check after that runs
+rerun when `ensureCaughtUp` finds it due) gives it the record, under the audit row's ID, so a check after that runs
 for it. Which restore is the latest stays decided by
 `completed_at`. Queueing the restore job, follow-ups, retried attempts and
 the go-live page still find the latest restore from the `restore.completed` audit rows. A busy rerun answers 409. The lease has no elapsed-time takeover and is released when the call finishes or its
@@ -390,7 +390,7 @@ Only legacy invoices without saved days (null) fall back to `[3, 7]`; an empty s
 never permits an automatic retry. Later settings edits do not change an invoice's windows.
 A start and a stop that an older release recorded only as audit rows (after a rollback and a second upgrade, or
 while its processes shared the database) are filled in by the audit catch-up (`dunning.catchup.ts`, every 15
-minutes, and before the retry job once its marks are over 20 minutes old): each field from the first such audit row, and only while it is still empty, so a schedule the running
+minutes, and before the retry job when `ensureCaughtUp` finds it due): each field from the first such audit row, and only while it is still empty, so a schedule the running
 release started keeps its start and days. Attempt reservations are not caught up, since the app role can't update them.
 The invoice lock and the creation times of attempts that weren't abandoned (`create_abandoned`,
 `confirm_abandoned` or `test_cleared`) consume each retry window once. If

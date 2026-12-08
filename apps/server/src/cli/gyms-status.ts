@@ -2,6 +2,7 @@
 import { forGym } from '@plaingym/db';
 import { AppError, type Clock } from '@plaingym/shared';
 import { idSchema } from '@plaingym/shared/contracts';
+import { inBackground } from '../core/background.js';
 import { clock as defaultClock } from '../core/clock.js';
 import { tenancyMode, type TenancyMode } from '../core/tenancy.js';
 import { createGymStatusService, type GymStatusAction } from '../areas/operator/status.js';
@@ -21,7 +22,8 @@ export function createStatusSubcommands(options: { mode?: TenancyMode; scope?: t
         const gymId = idSchema.safeParse(args[0]);
         if (!gymId.success) throw new AppError('invalid_request', 'Invalid gym ID');
         const change = createGymStatusService({ scope: options.scope ?? forGym, clock: options.clock ?? defaultClock });
-        io.stdout(JSON.stringify(await change(gymId.data, action))); return 0;
+        // A command waits for a resume's whole catch-up, which would stop with the process.
+        io.stdout(JSON.stringify(await inBackground(() => change(gymId.data, action)))); return 0;
       } catch (error) { io.stderr(error instanceof AppError ? error.message : `Unable to ${action} the gym`); return 1; }
     } };
   };

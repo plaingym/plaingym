@@ -8,6 +8,7 @@ import { assertNoTransaction } from '@plaingym/shared/transaction';
 import type { JobStatsQuery, JobStats } from '../../core/interfaces/job-stats.js';
 import type { Id } from '@plaingym/shared/contracts';
 import { instantSchema, idSchema } from '@plaingym/shared/contracts';
+import { inBackground } from '../../core/background.js';
 import { clock as systemClock } from '../../core/clock.js';
 import { withDefaultLocale } from '../../core/context-locale.js';
 import { describeError, logError, logWarn } from '../../core/log.js';
@@ -620,7 +621,7 @@ export class PostgresJobs implements Jobs, JobRecovery {
       body = envelope(row.payload);
       const context = { jobId: row.id, timezone: body.timezone, attempt: row.attempts, clock: this.clock }, value = body.value;
       // Each job starts in English, never in the language of whatever request or job woke the worker.
-      if (row.gymId === null) await withDefaultLocale(() => this.#systemHandlers.get(row.name)!(value, { ...context, gymId: null }));
+      if (row.gymId === null) await inBackground(() => withDefaultLocale(() => this.#systemHandlers.get(row.name)!(value, { ...context, gymId: null })));
       else {
         let policy: boolean | 'skip' | 'defer' = 'defer';
         try { policy = this.#eligibleGym ? await this.#eligibleGym(row.gymId) : true; }
@@ -631,7 +632,7 @@ export class PostgresJobs implements Jobs, JobRecovery {
         }
         deferred = policy === 'defer';
         const gymId = row.gymId;
-        if (policy === true) await withDefaultLocale(() => this.#handlers.get(row.name)!(value, { ...context, gymId }));
+        if (policy === true) await inBackground(() => withDefaultLocale(() => this.#handlers.get(row.name)!(value, { ...context, gymId })));
       }
     } catch (error) { failed = true; failure = error; deferred = error instanceof JobDeferred; }
     finally { heartbeatAbort.abort(); await heartbeatResult; }

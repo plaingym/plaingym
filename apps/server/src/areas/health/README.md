@@ -45,7 +45,10 @@ job and the calls below do nothing.
   microsecond). With no mark a step reads the whole history once.
 * **Page.** One short transaction locks the mark, reads at most 500 audit rows of
   any action, applies the step's own and moves the mark. Two runs at once take
-  turns, and a mark never moves back. A page that throws leaves its mark.
+  turns, and neither moves the mark back. A page that throws leaves its mark.
+* **Clock.** A mark later than the database clock was written while that clock was
+  ahead, and rows written since can lie behind it. It counts as old, and the step reads
+  the gym's whole history again.
 * **Overlap.** `created_at` is when the row's transaction began or, from writers
   that set it (billing's do), the app's time during it, so a run starts 10 minutes
   before the mark to see rows committed behind it. A run reads up to its own start
@@ -57,8 +60,21 @@ job and the calls below do nothing.
   nothing while every mark is under a minute old, so a backlog of missed runs
   costs one. A failing step is logged (`audit_catchup.step_failed`), the others
   still run, and then the job fails, so Health shows it.
-* **Before other work.** `ensureCaughtUp(gymId)` runs the steps when a mark is
-  missing or over 20 minutes old. These call it first, outside any transaction:
+* **When `ensureCaughtUp(gymId)` runs the steps.** A process's first call for a gym
+  runs them all, whatever the marks say: after a quick second upgrade they still look
+  fresh. Later calls read the marks in one query and run only the steps whose mark is
+  missing, over 20 minutes old or ahead of the clock. Calls at the same time share one
+  run.
+* **After a failure.** `ensureCaughtUp` leaves a failed step alone for a minute, then
+  tries it again whatever its mark says. The 15-minute job never waits. The call
+  returns the keys of the steps that aren't caught up: failed, waiting or cut short
+  (every step's when the marks can't be read).
+* **Long histories.** A first read of 200,000 audit rows takes about a minute for all
+  the steps. A web request stops waiting after 5 seconds, logs
+  `audit_catchup.request_went_on` and goes on as after a failure, while the steps
+  finish. Jobs and the `gyms resume` command run `inBackground`
+  (`core/background.ts`) and wait until the end.
+* **Before other work.** These call `ensureCaughtUp` first, outside any transaction:
   * Jobs: billing's transition, charge runner and webhook jobs, its lapsed refund
     sweep, dispute alert scan and card detach; link campaign sends; an erasure's
     customer redaction, billing email clear and daily check; and the staff password
@@ -67,10 +83,9 @@ job and the calls below do nothing.
     follow-up, releasing or recording a flagged bank debit, and the operator's
     resume.
 
-  Everything else relies on the 15-minute job. A failure is logged and the call
-  returns the failed steps' keys (every step's when the marks can't be read). The
-  callers go on, except the resume: if `gym_markers` failed it answers 503 and the
-  gym stays suspended.
+  Everything else relies on the 15-minute job. The callers go on past a step that
+  isn't caught up, except the resume: while `gym_markers` is among the returned
+  keys it answers 503 and the gym stays suspended.
 * **Gym row first.** The `gym_markers` step locks the gym row `for key share`
   (`lockGymForMarkers`) before it sets a marker, the order an operator's suspend and
   a gym deletion's start take them, so they can't deadlock.

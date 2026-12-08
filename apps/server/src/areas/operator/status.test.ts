@@ -113,7 +113,9 @@ describe('suspend and resume', () => {
       expect(failing).toHaveBeenCalledOnce();
     } finally { failing.mockRestore(); setLogSink(previous); }
     expect(await gymRows(database, a.id)).toEqual(before);
-    const refused = await change(api, a, 'resume');
+    // The same process leaves a failed step alone for a minute; one with its own scope, like another app process, runs it.
+    const other = operatorTestApi(database, { scope: (id, fn) => database.forGym(id, fn) });
+    const refused = await change(other, a, 'resume');
     expect(refused.status).toBe(409);
     expect((await refused.json()).error).toMatchObject({ details: { reason: ['deletion_started'] } });
     expect(await gymRows(database, a.id)).toEqual(before);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { Clock } from '@plaingym/shared';
 import { assertNoTransaction } from '@plaingym/shared/transaction';
+import { inBackground } from '../../core/background.js';
 import { clock as systemClock } from '../../core/clock.js';
 import { withDefaultLocale } from '../../core/context-locale.js';
 import { assertJobTransaction, jobTransactionStates, type JobTransaction } from './transaction.js';
@@ -248,13 +249,13 @@ export class FakeJobs implements Jobs, JobRecovery {
     job.attempt++;
     try {
       // As in the real queue, each job starts in English, never in the language of the request that ran the queue.
-      await withDefaultLocale(() => handler(structuredClone(job.payload), {
+      await inBackground(() => withDefaultLocale(() => handler(structuredClone(job.payload), {
         jobId: job.id,
         gymId: job.options.gymId,
         timezone: job.options.timezone,
         attempt: job.attempt,
         clock: this.clock,
-      }));
+      })));
       job.status = 'completed';
     } catch (error) {
       if (error instanceof JobDeferred) {

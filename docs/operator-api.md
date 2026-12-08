@@ -196,10 +196,12 @@ one of them, on an install that had since returned to it, can leave a `suspended
 gym with uploads missing. [Delete](#delete-a-gym) it to finish.
 
 Resume answers 503 `unavailable` when it can't check whether such a deletion
-started. The gym stays `suspended`; send the same call again. If it keeps
+started. The gym stays `suspended`; send the same call again. The app can answer
+503 for up to a minute after a failed check, and while a long audit history is
+still being read (`audit_catchup.request_went_on` in the log). If it keeps
 answering 503, the app's log has the error (`audit_catchup.step_failed` or
-`audit_catchup.marks_failed`). The command exits 1 instead, and prints that log
-line and the message on its own stderr.
+`audit_catchup.marks_failed`). The command waits for the whole read; if the check
+fails, it exits 1 and prints that log line and the message on its own stderr.
 
 While a gym is suspended:
 
