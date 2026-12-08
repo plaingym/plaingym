@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, asc, eq, isNull } from 'drizzle-orm';
+import { and, asc, eq, isNull, ne } from 'drizzle-orm';
 import {
   auditActor, forGym, invoices, payments, privateBookingRefunds, privateBookings, refunds, RevisionConflictError, uuidv7, writeAudit,
   type Transaction,
@@ -17,7 +17,8 @@ import { logError } from '../../core/log.js';
 import { withJobTransaction, type JobRecovery, type Jobs, type JobTransaction } from '../../infra/jobs/index.js';
 import { privateRefundOwedKey, refundOwedAlertMaxAttempts, sendAlertJob, type AlertPayload } from '../billing/alerts/index.js';
 import {
-  isManualPayment, manualPaymentsOwed, privateRefundOwedAction, processorPaymentsOwed, processorRefundLeftToStaff, refundOwedRoles, unansweredRefunds,
+  isManualPayment, lostDisputePayment, manualPaymentsOwed, privateRefundOwedAction, processorPaymentsOwed, processorRefundLeftToStaff, refundOwedRoles,
+  unansweredRefunds,
 } from '../billing/alerts/refund-owed.js';
 import { staffLanguagesIn } from '../billing/recipient-locale.js';
 import type { PaymentService } from '../billing/payments.js';
@@ -25,7 +26,7 @@ import { refundsSending } from '../billing/transitions/lapsed-refunds.js';
 import { applyRefund } from '../billing/transitions/refunds.js';
 import { lockInvoice } from '../billing/transitions/store.js';
 import { readPrivateLessonRules } from '../settings/private-lessons.js';
-import { stripeDisconnectedSince } from '../settings/stripe-disconnected.js';
+import { lastStripeDisconnect, stripeDisconnectedSince } from '../settings/stripe-disconnected.js';
 import { lockMemberPrivateCredits, returnPrivateCredit } from './credits.js';
 import { requirePortalStudent } from './portal-grant.js';
 import type { PrivateBookingRow } from './reserve.js';
@@ -41,6 +42,8 @@ export const privateCancelReason = 'Private lesson cancelled';
 export const privateRefundKey = (bookingId: string) => `privates.booking.refund:${bookingId}`;
 export const privateVoidKey = (bookingId: string) => `privates.booking.void:${bookingId}`;
 export const privateCancelNoticeKey = (bookingId: string) => `privates.booking.cancelled:${bookingId}`;
+/** How long a refund job that failed after the latest Stripe disconnect stays failed before `resumeRefunds` queues it again. */
+const refundResumeWaitMs = 24 * 3_600_000;
 /** Job payloads carry identifiers only. Read from stored jobs: a newer release may add keys, which this one ignores. */
 export const privateBookingJobPayload = z.object({ bookingId: idSchema });
 /** `memberNotice: false` (a member's erasure) sends the student nothing; absent, the student's email goes as usual. */
@@ -110,6 +113,12 @@ export interface PrivateCancelOptions {
 export const isTestPayment = (payment: Pick<typeof payments.$inferSelect, 'method' | 'reference'>) =>
   !isManualPayment(payment.method) && payment.reference === stripeTestPaymentReference;
 
+/** Whether the invoice has card or bank-debit payments and Stripe test mode made every one of them. */
+async function paidInTestMode(tx: Transaction, invoiceId: string) {
+  const processor = (await tx.select().from(payments).where(eq(payments.invoiceId, invoiceId))).filter(row => !isManualPayment(row.method));
+  return processor.length > 0 && processor.every(isTestPayment);
+}
+
 type RefundCommand = typeof privateBookingRefunds.$inferSelect;
 /**
  * Whether staff, not the app, refund the cancelled booking's card and bank-debit payments: a Stripe disconnect left them
@@ -155,7 +164,8 @@ export function createPrivateCancellation(options: PrivateCancelOptions = {}) {
    * written: the gym may have refunded it in Stripe meanwhile, so connecting again never sends it. A refund Stripe never
    * answered for is still owed: its row is released as missing, so nothing sends it again, and a refund Stripe reports
    * later is still recorded. One a request may be sending right now can't be released yet: the job (`inJob`) throws and
-   * tries again. False when Stripe stayed connected or no such payment has money left.
+   * tries again. With no such payment left to repay, the job completes the command for the manual payments alone, or the
+   * cancellation does when a dispute was lost. False when Stripe stayed connected, or when the command is left to the job.
    */
   async function leaveToStaff(transaction: JobTransaction, command: RefundCommand, inJob = false) {
     const { tx, gymId } = transaction;
@@ -171,8 +181,15 @@ export function createPrivateCancellation(options: PrivateCancelOptions = {}) {
     }
     for (const row of unanswered) await applyRefund(tx, system(gymId), clock, invoice, { invoiceId: invoice.id, paymentId: row.paymentId,
       refundId: row.id, amountCents: row.amountCents, currency: row.currency, status: 'failed' }, { handedOver: true }, []);
-    if ((await processorPaymentsOwed(tx, invoice.id)).amountCents <= 0) return false;
-    await completeRefund(transaction, command, true, unanswered.reduce((sum, row) => sum + row.amountCents, 0));
+    const lost = await lostDisputePayment(tx, invoice.id);
+    if ((await processorPaymentsOwed(tx, invoice.id)).amountCents <= 0) {
+      // Nothing may be sent here either: a payment whose dispute was lost still holds its money, but the bank repaid it.
+      // So that one isn't left to the job, which a reconnect could come before. A bank debit in progress still is.
+      if (!inJob && (!lost || invoice.status === 'processing')) return false;
+      await completeRefund(transaction, command, false);
+      return true;
+    }
+    await completeRefund(transaction, command, true, unanswered.filter(row => row.paymentId !== lost).reduce((sum, row) => sum + row.amountCents, 0));
     return true;
   }
   /**
@@ -313,18 +330,28 @@ export function createPrivateCancellation(options: PrivateCancelOptions = {}) {
   /**
    * Queues again the job of each refund not finished although Stripe is disconnected, or was since the cancellation: one
    * that used up its attempts before the disconnect would never run, and so never hand its refund to staff. A job still
-   * waiting or running is left alone. While Stripe stayed connected, a used-up job stays failed.
+   * waiting or running is left alone. While Stripe stayed connected, a used-up job stays failed, except where every card
+   * and bank-debit payment was made in Stripe test mode: an older release gave up on those, so the cash beside them was
+   * never reported, and finishing the job sends nothing.
+   *
+   * Queueing a failed job again takes it, and its acknowledgement, out of System health. So one whose invoice still waits
+   * for a bank debit, which can't finish, is left alone, and one that failed after the latest disconnect waits a day.
    */
   async function resumeRefunds(gymId: string) {
-    const bookingIds = await scope(gymId, async tx => {
-      const open = await tx.select().from(privateBookingRefunds).where(isNull(privateBookingRefunds.completedAt)).orderBy(asc(privateBookingRefunds.id));
+    const { bookingIds, disconnectedAt } = await scope(gymId, async tx => {
+      const open = await tx.select({ command: privateBookingRefunds }).from(privateBookingRefunds)
+        .innerJoin(invoices, eq(invoices.id, privateBookingRefunds.invoiceId))
+        .where(and(isNull(privateBookingRefunds.completedAt), ne(invoices.status, 'processing'))).orderBy(asc(privateBookingRefunds.id));
       const left: string[] = [];
-      for (const command of open) if (await stripeDisconnectedSince(tx, gymId, command.createdAt)) left.push(command.bookingId);
-      return left;
+      for (const { command } of open)
+        if (await stripeDisconnectedSince(tx, gymId, command.createdAt) || await paidInTestMode(tx, command.invoiceId)) left.push(command.bookingId);
+      return { bookingIds: left, disconnectedAt: left.length ? await lastStripeDisconnect(tx, gymId) : undefined };
     });
     for (const bookingId of bookingIds) await withJobTransaction(scope, gymId, async transaction => {
       const queue = jobs(), key = privateRefundKey(bookingId);
       const [failed] = await queue.failedJobs?.(privateRefundJob, [key], { gymId }, transaction) ?? [];
+      if (failed && !(disconnectedAt && failed.failedAt <= disconnectedAt)
+        && clock.now().getTime() - failed.failedAt.getTime() < refundResumeWaitMs) return;
       if (failed && await queue.retryFailed?.(failed.jobId, { gymId, runAt: clock.now() }, transaction)) return;
       // The key keeps a waiting or running job as it is; a failed one the queue has since deleted is written again.
       const { timezone } = await readPrivateLessonRules(transaction.tx, gymId);

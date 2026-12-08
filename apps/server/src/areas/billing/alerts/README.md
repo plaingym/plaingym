@@ -86,6 +86,9 @@ Dashboard, after checking there that nobody has (test-mode payments are left out
 **Already refunded in Stripe** on the invoice, and adds a line for a manual part. When the app had asked Stripe for that
 refund and got no answer (`unansweredCents` in the audit), it says the refund may already have been made and to look in
 Stripe before paying anything back.
+A payment whose dispute was lost is left out, in full, as the bank repaid its payer (the app keeps no disputed amount).
+One with an open dispute stays in the amount, and the alert first says that it is disputed and to check the dispute in
+Stripe. So does a lost dispute an older release recorded without its payment, since nothing says which payment it repaid.
 
 Delivery keys are `billing.alert.card_expiry:<paymentMethodId>:<dueOn>`,
 `billing.alert.dispute:<disputeId>` and `billing.alert.private_refund_owed:<bookingId>`. The queue hashes each together with the job

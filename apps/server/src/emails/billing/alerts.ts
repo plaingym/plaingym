@@ -15,8 +15,9 @@ type AlertContent = { kind: 'cardExpiry'; dueOn: string; expiryMonth: number; ex
   | { kind: 'dispute'; number: number | string; disputeId: string; status: string }
   // `privateRefundOwedStripe`: a card or bank part (`processorCents`) was left to staff too, as Stripe was disconnected.
   // With `unanswered`, the app had asked Stripe for that refund and got no answer, so it may already be made.
+  // With `disputed`, a warning to check the payment's dispute comes first.
   | { kind: 'privateRefundOwed' | 'privateRefundOwedStripe'; number: number | string; student: string | null; lessonType: string; startsAt: Date;
-    processorCents: number; unanswered?: boolean; manualCents: number; currency: string };
+    processorCents: number; unanswered?: boolean; disputed?: boolean; manualCents: number; currency: string };
 export function renderBillingAlert(input: AlertContent & {
   url: string; timezone: string; gymName?: string | undefined;
 }, translator?: Translator) {
@@ -46,6 +47,8 @@ export function renderBillingAlert(input: AlertContent & {
     subjectKey, subjectValues: values, footerKey: 'billing/alerts:footer',
     children: createElement('div', null,
       createElement(EmailHeading, { t, messageKey: subjectKey, values }),
+      input.kind === 'privateRefundOwedStripe' && input.disputed
+        ? createElement(EmailText, { t, messageKey: 'billing/alerts:privateRefundOwedStripeDisputed', values }) : null,
       createElement(EmailText, { t, messageKey: input.kind === 'privateRefundOwedStripe' && input.unanswered
         ? 'billing/alerts:privateRefundOwedStripeUnanswered' : `billing/alerts:${input.kind}Body`, values }),
       input.kind === 'privateRefundOwedStripe' && input.manualCents > 0

@@ -224,7 +224,8 @@ sends one (below). It runs in the ordinary per-gym job lane alongside the duplic
 neither path sends a new refund after the window. It leaves reservations inside the
 window and untagged rows alone. A row with a processor ID normally settles through its
 webhook. One still pending from before the gym's latest Stripe disconnect, which removed
-that webhook, is read from Stripe again and recorded as its event would be. While Stripe is
+that webhook, is read from Stripe again and recorded as its event would be; every run reads
+all of them, so ones Stripe can't find don't hide the rest. While Stripe is
 disconnected the job leaves every refund that needs Stripe pending and doesn't fail.
 Repeated runs are safe.
 External refunds are matched and recorded under the same invoice lock and transaction

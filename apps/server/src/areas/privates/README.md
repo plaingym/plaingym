@@ -239,10 +239,16 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   releases its row as missing (`failed`, `released_missing`, no notice of its own), so nothing sends it again and a refund
   Stripe reports later is still recorded; the audit adds `unansweredCents`, and the alert says to look in Stripe before
   paying anything back. While a request may still be sending that refund, the job fails and tries again. One Stripe
-  answered for is never handed over, and a duplicate payment's reservation stays with its own worker. A job that used up
+  answered for is never handed over, and a duplicate payment's reservation stays with its own worker. A payment with an
+  open dispute is handed over with a warning in the alert; one whose dispute was lost isn't (`lostDisputePayment`), since
+  the bank repaid its payer: the cancellation, or the job when the disconnect came later, completes the command without
+  sending anything, so a reconnect changes nothing, and the booker's email counts that payment as handed back. A job that used up
   its 25 attempts before the disconnect has no next run, so the hourly `privates.booking.refund_resume`
   (`resumeRefunds`) queues the job of each such unfinished refund again; while Stripe stayed connected, it leaves a
-  failed job alone. An outage or a refused key is retried as before. The booker's email then says the gym refunds the
+  failed job alone, unless every card and bank-debit payment of the invoice is a test-mode one, where an older release gave
+  up before reporting the cash beside it. Queueing a job again also takes its acknowledgement out of System health, so a
+  job whose invoice is still `processing` is left alone, and one that failed after the latest disconnect is queued again
+  at most once a day. An outage or a refused key is retried as before. The booker's email then says the gym refunds the
   payment itself (`refunded_by_gym`, or `refunded_rest_by_gym` when part was already refunded). Otherwise `kept`. The booking becomes `cancelled` with `cancelled_by_kind` and `cancel_returned`, audited
   `privates.booking.cancelled` with the outcome. `erasure: true` (a member's erasure; only `by: 'gym'` by staff, or by the system actor, which cancels nothing else) also
   cancels a `held` booking, clearing its hold, and marks the notice `memberNotice: false`, so the student gets no email.

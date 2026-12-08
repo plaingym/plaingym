@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, eq, gte } from 'drizzle-orm';
+import { and, desc, eq, gte } from 'drizzle-orm';
 import { auditEvents, type forGym, type Transaction } from '@plaingym/db';
 import { AppError } from '@plaingym/shared';
 import { JobDeferred } from '../../infra/jobs/index.js';
@@ -16,6 +16,12 @@ export async function stripeDisconnectedSince(tx: Transaction, gymId: string, si
   if (!since) return false;
   return (await tx.select({ id: auditEvents.id }).from(auditEvents).where(and(eq(auditEvents.gymId, gymId),
     eq(auditEvents.action, stripeRemovedAction), gte(auditEvents.occurredAt, since))).limit(1)).length > 0;
+}
+
+/** When the gym last disconnected Stripe, also if it has been connected again; undefined when it never did. */
+export async function lastStripeDisconnect(tx: Transaction, gymId: string) {
+  return (await tx.select({ at: auditEvents.occurredAt }).from(auditEvents).where(and(eq(auditEvents.gymId, gymId),
+    eq(auditEvents.action, stripeRemovedAction))).orderBy(desc(auditEvents.occurredAt)).limit(1))[0]?.at;
 }
 
 /**

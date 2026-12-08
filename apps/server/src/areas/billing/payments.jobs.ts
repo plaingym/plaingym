@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, asc, desc, eq, inArray, isNotNull, isNull, lte } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, isNotNull, isNull, lte, ne, or } from 'drizzle-orm';
 import { auditEvents, forGym, households, invoices, paymentMethods, payments, refunds, writeAudit, type Transaction } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
 import { idSchema, stripeTestPaymentReference } from '@plaingym/shared/contracts';
@@ -9,9 +9,9 @@ import { logInfo, logWarn } from '../../core/log.js';
 import type { JobRegistration } from '../../core/registry.js';
 import { JobDeferred } from '../../infra/jobs/index.js';
 import { ensureCaughtUp } from '../../core/ensure-caught-up.js';
-import { stripeDisconnected, untilStripeConnected } from '../settings/stripe-disconnected.js';
+import { lastStripeDisconnect, stripeDisconnected, untilStripeConnected } from '../settings/stripe-disconnected.js';
 import { createDisputeRefundWriter } from './disputes-refunds.js';
-import { stripeRemovedAction, stripeSwitchSnapshot, withProviderWrites } from './stripe-writes.js';
+import { stripeSwitchSnapshot, withProviderWrites } from './stripe-writes.js';
 import type { TransitionNotifications } from './transitions/notifications.js';
 import { snapshot } from './transitions/store.js';
 import { PaymentMethodCustomerDeleted, type DetachOptions, type Payments } from '../../infra/payments/index.js';
@@ -21,16 +21,18 @@ import { erasedCustomerOf } from '../members/erasure-redaction.query.js';
 import { customerAdoptedAction, recordCustomerAdoption } from './customer-adoption.js';
 import { refundRetryWindowMs, refundSettleSkewMs, settleLapsed } from './transitions/lapsed-refunds.js';
 
-/** The refunds Stripe holds as pending that were made before the gym's latest Stripe disconnect, oldest first. */
-async function refundsBeforeDisconnect(tx: Transaction, gymId: string) {
-  const pending = await tx.select({ refund: refunds, payment: payments }).from(refunds).innerJoin(payments, eq(payments.id, refunds.paymentId))
-    .where(and(eq(refunds.status, 'pending'), isNotNull(refunds.processorId), inArray(payments.method, ['card', 'bank_debit'])))
-    .orderBy(asc(refunds.createdAt), asc(refunds.id)).limit(100);
-  if (!pending.length) return [];
-  const [removed] = await tx.select({ at: auditEvents.occurredAt }).from(auditEvents).where(and(eq(auditEvents.gymId, gymId),
-    eq(auditEvents.action, stripeRemovedAction))).orderBy(desc(auditEvents.occurredAt)).limit(1);
-  return pending.filter(row => removed && row.refund.createdAt <= removed.at && row.payment.reference !== stripeTestPaymentReference);
+/**
+ * A page of the refunds Stripe holds as pending that were made before the gym's latest Stripe disconnect, by ID, after
+ * `after`. One Stripe can't find stays pending, so the caller reads every page: a full one mustn't hide the rest.
+ */
+async function refundsBeforeDisconnect(tx: Transaction, disconnectedAt: Date, after: string | undefined) {
+  return tx.select({ refund: refunds, payment: payments }).from(refunds).innerJoin(payments, eq(payments.id, refunds.paymentId))
+    .where(and(eq(refunds.status, 'pending'), isNotNull(refunds.processorId), lte(refunds.createdAt, disconnectedAt),
+      inArray(payments.method, ['card', 'bank_debit']), or(isNull(payments.reference), ne(payments.reference, stripeTestPaymentReference)),
+      after ? gt(refunds.id, after) : undefined))
+    .orderBy(asc(refunds.id)).limit(refundPage);
 }
+const refundPage = 100;
 
 export const lapsedRefundJob = 'billing.payments.settle_lapsed';
 /** The ordinary per-gym job lane serializes this sweep with duplicate-refund workers. A staff retry still sending a row
@@ -57,8 +59,8 @@ export function createLapsedRefundJobs(options: { scope?: typeof forGym; clock: 
       group.reservations.push(reservation); byPayment.set(payment.id, group);
     }
     const failures: unknown[] = [];
-    const { disconnected, answered, switched } = await scope(context.gymId, async tx => ({ disconnected: await stripeDisconnected(tx, context.gymId),
-      answered: await refundsBeforeDisconnect(tx, context.gymId), switched: await stripeSwitchSnapshot(tx, context.gymId) }));
+    const { disconnected, disconnectedAt, switched } = await scope(context.gymId, async tx => ({ disconnected: await stripeDisconnected(tx, context.gymId),
+      disconnectedAt: await lastStripeDisconnect(tx, context.gymId), switched: await stripeSwitchSnapshot(tx, context.gymId) }));
     for (const { payment, reservations } of byPayment.values()) {
       // A disconnect with a refused key leaves refunds pending: they wait for the account to be connected again.
       if (disconnected && payment.reference !== stripeTestPaymentReference) continue;
@@ -67,13 +69,19 @@ export function createLapsedRefundJobs(options: { scope?: typeof forGym; clock: 
     }
     // Stripe answered for these as pending before a disconnect, which removed the webhook that would have told how they
     // ended. Read each again, as its event would have.
-    if (!disconnected) for (const { refund, payment } of answered) {
-      try {
-        const current = await providerFor(), read = await current.readPaymentObject({ kind: 'refund', id: refund.processorId! });
-        if (read.status !== 'found' || read.value.kind !== 'refund') { logWarn('billing.refunds.unverified', { gymId: context.gymId, invoiceId: payment.invoiceId, refundId: refund.id }); continue; }
-        const { object } = read.value;
-        if (object.status !== 'pending') await withProviderWrites(current, context.gymId, switched, () => writer.refund(context.gymId, payment, object, current));
-      } catch (error) { failures.push(error); }
+    let after: string | undefined, more = !disconnected && disconnectedAt !== undefined;
+    while (more) {
+      const answered = await scope(context.gymId, tx => refundsBeforeDisconnect(tx, disconnectedAt!, after));
+      for (const { refund, payment } of answered) {
+        try {
+          const current = await providerFor(), read = await current.readPaymentObject({ kind: 'refund', id: refund.processorId! });
+          if (read.status !== 'found' || read.value.kind !== 'refund') { logWarn('billing.refunds.unverified', { gymId: context.gymId, invoiceId: payment.invoiceId, refundId: refund.id }); continue; }
+          const { object } = read.value;
+          if (object.status !== 'pending') await withProviderWrites(current, context.gymId, switched, () => writer.refund(context.gymId, payment, object, current));
+        } catch (error) { failures.push(error); }
+      }
+      after = answered.at(-1)?.refund.id;
+      more = answered.length === refundPage;
     }
     if (failures.length) throw failures[0];
   } }], caughtUp);

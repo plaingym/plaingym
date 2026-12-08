@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { eq } from 'drizzle-orm';
 import { describe, expect, it, vi } from 'vitest';
-import { members, payments as paymentRows, refunds as refundRows, writeAudit } from '@plaingym/db';
+import { invoices, members, payments as paymentRows, refunds as refundRows, writeAudit } from '@plaingym/db';
 // eslint-disable-next-line database/system-tables -- Test-only: stores and clears the gym's Stripe settings directly.
 import { gyms } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { stripeTestPaymentReference } from '@plaingym/shared/contracts';
-import { FakePayments } from '../../infra/payments/index.js';
+import { FakePayments, type Dispute } from '../../infra/payments/index.js';
 import { createBillingAlerts, sendAlertJob } from '../billing/alerts/index.js';
 import { createDisputeRefundWriter } from '../billing/disputes-refunds.js';
 import { recordStripeSave, stripeRemovedAction } from '../billing/stripe-writes.js';
@@ -36,7 +36,9 @@ const markTest = async (f: CancelFixture, invoiceId: string) => {
   const { id } = await cardPayment(f, invoiceId);
   await db.forGym(f.gymId, tx => tx.update(paymentRows).set({ reference: stripeTestPaymentReference }).where(eq(paymentRows.id, id)));
 };
-const alertsQueued = (f: CancelFixture) => f.jobs.jobs.filter(job => job.name === sendAlertJob);
+/** Records what Stripe reports about a refund or dispute, as its webhook does. */
+const writer = (f: CancelFixture) => createDisputeRefundWriter({ scope: db.forGym, clock: f.clock, transitions: createInvoiceTransitions({ scope: db.forGym, clock: f.clock }) });
+const alertsQueued = (f:CancelFixture) => f.jobs.jobs.filter(job => job.name === sendAlertJob);
 const texts = (f: CancelFixture, to: string) => f.email.messages.filter(message => message.to === to).map(message => flat(message.text));
 
 /** Stores what a Stripe save (`live`) or the owner's disconnect (null) leaves behind, and gives or takes the provider. */
@@ -217,6 +219,103 @@ describe('a card-paid private lesson cancelled with Stripe disconnected', () => 
   });
 });
 
+describe('a disputed card payment of a lesson cancelled with Stripe disconnected', () => {
+  const warning = 'is disputed. Check the dispute in your Stripe Dashboard before you pay anything back';
+  /** The lesson's card payment is disputed, with Stripe's latest word on it, before the disconnect and the cancellation. */
+  async function disputedLesson(status: Dispute['status'], mixed = false) {
+    const lesson = await paidLesson(mixed), { f, row, invoiceId } = lesson;
+    const dispute = async (value: Dispute['status']) => {
+      const payment = await cardPayment(f, invoiceId);
+      return writer(f).dispute(f.gymId, payment, { id: 'dp_lesson', chargeId: payment.paymentIntentId!, amount: payment.amountCents, status: value });
+    };
+    expect(await dispute(status)).toBe('recorded');
+    await saveStripe(f, null);
+    later(f);
+    await cancel(f, row.id);
+    await f.run(privateRefundJob, 2);
+    expect((await f.read.commands(row.id))[0]!.completedAt).not.toBeNull();
+    expect(lesson.refund).not.toHaveBeenCalled();
+    return { ...lesson, dispute };
+  }
+
+  it('still open: owed in full, and the alert says to check the dispute first', async () => {
+    const { f, invoiceId, dispute } = await disputedLesson('open', true);
+    expect(await f.read.audits(privateRefundOwedAction)).toMatchObject([{ after: { amountCents: 8000, stripeDisconnected: true } }]);
+    expect(await owed(f)).toEqual(counted(invoiceId, 8000));
+    const sent = await sendAlerts(f);
+    expect(sent).toHaveLength(1);
+    expect(flat(sent[0]!.text)).toContain(warning);
+    expect(flat(sent[0]!.text)).toContain('Refund $50.00 in your Stripe Dashboard');
+    // Connected again, Stripe reports that the bank repaid the payer: only the cash is left.
+    await saveStripe(f, 'live');
+    await dispute('lost');
+    expect(await owed(f)).toEqual(counted(invoiceId, 3000));
+  });
+  it('won: owed as any other payment, without the warning', async () => {
+    const { f, invoiceId } = await disputedLesson('won');
+    expect(await owed(f)).toEqual(counted(invoiceId, 8000));
+    const sent = await sendAlerts(f);
+    expect(flat(sent[0]!.text)).toContain('Refund $80.00 in your Stripe Dashboard');
+    expect(flat(sent[0]!.text)).not.toContain('disputed');
+  });
+  it('lost: the bank repaid the payer, so nothing is owed or promised', async () => {
+    const { f, row, invoiceId } = await disputedLesson('lost');
+    expect(await f.read.audits(privateRefundOwedAction)).toEqual([]);
+    expect(alertsQueued(f)).toEqual([]);
+    expect(await owed(f)).toBeUndefined();
+    expect(await owedList(f)).toEqual([]);
+    expect(await f.read.refunds(invoiceId)).toEqual([]);
+    expect((await f.read.booking(row.id)).status).toBe('cancelled');
+    await f.run(privateCancelNoticeJob);
+    expect(texts(f, 'robin@example.invalid')).toEqual([expect.stringContaining('Your payment has already been refunded.')]);
+  });
+  it('lost, with a cash part: only the cash is owed', async () => {
+    const { f, invoiceId } = await disputedLesson('lost', true);
+    expect((await f.read.audits(privateRefundOwedAction)).map(event => event.after)).toEqual([{ invoiceId, amountCents: 3000, currency: 'USD' }]);
+    expect(await owed(f)).toEqual(counted(invoiceId, 3000));
+    const sent = await sendAlerts(f);
+    expect(sent.map(message => message.subject)).toEqual(['Cash or check owed back for a cancelled private lesson']);
+    expect(flat(sent[0]!.text)).toContain('$30.00');
+    await f.run(privateCancelNoticeJob);
+    expect(texts(f, 'robin@example.invalid')).toEqual([expect.stringContaining('The gym will refund your payment in person.')]);
+  });
+  it('lost, and Stripe connected again before the jobs run: still nothing sent or promised', async () => {
+    const { f, row, invoiceId, refund } = await paidLesson(true), payment = await cardPayment(f, invoiceId);
+    await writer(f).dispute(f.gymId, payment, { id: 'dp_lesson', chargeId: payment.paymentIntentId!, amount: payment.amountCents, status: 'lost' });
+    await saveStripe(f, null);
+    later(f);
+    await cancel(f, row.id);
+    later(f);
+    await saveStripe(f, 'live');
+    await f.run(privateRefundJob, 2);
+    expect(refund).not.toHaveBeenCalled();
+    expect((await f.read.audits(privateRefundOwedAction)).map(event => event.after)).toEqual([{ invoiceId, amountCents: 3000, currency: 'USD' }]);
+    expect(alertsQueued(f)).toHaveLength(1);
+    await f.run(privateCancelNoticeJob);
+    expect(texts(f, 'robin@example.invalid')).toEqual([expect.stringContaining('The gym will refund your payment in person.')]);
+  });
+  it('lost, with an unanswered refund, beside another card payment: no refund of the other one was asked for', async () => {
+    const { f, row, invoiceId } = await paidLesson(), payment = await cardPayment(f, invoiceId);
+    await f.factory('refunds', f.gymId, { paymentId: payment.id, amountCents: payment.amountCents, currency: 'USD', status: 'pending', processorId: null });
+    await writer(f).dispute(f.gymId, payment, { id: 'dp_lesson', chargeId: payment.paymentIntentId!, amount: payment.amountCents, status: 'lost' });
+    await f.factory('payments', f.gymId, { invoiceId, method: 'card', amountCents: 2000, currency: 'USD', paidAt: fixtureNow });
+    await saveStripe(f, null);
+    later(f);
+    await cancel(f, row.id);
+    expect((await f.read.audits(privateRefundOwedAction)).map(event => event.after))
+      .toEqual([{ invoiceId, amountCents: 2000, currency: 'USD', stripeDisconnected: true }]);
+  });
+  it('lost, recorded without its payment: still owed, with the warning', async () => {
+    const { f, row, invoiceId } = await paidLesson();
+    // As an older release recorded it: nothing says which payment the bank repaid.
+    await db.forGym(f.gymId, tx => tx.update(invoices).set({ disputeId: 'dp_old', disputeStatus: 'lost' }).where(eq(invoices.id, invoiceId)));
+    await saveStripe(f, null);
+    await cancel(f, row.id);
+    expect(await owed(f)).toEqual(counted(invoiceId, 8000));
+    expect(flat((await sendAlerts(f))[0]!.text)).toContain(warning);
+  });
+});
+
 describe('a lesson refund queued before the disconnect', () => {
   it('is handed to staff at its next run', async () => {
     const { f, row, invoiceId, refund } = await paidLesson();
@@ -298,6 +397,20 @@ describe('a lesson refund whose job used up its attempts', () => {
     expect(status()).toEqual(['failed']);
     expect(await f.read.audits(privateRefundOwedAction)).toEqual([]);
   });
+  it('is finished for the cash beside a Stripe test-mode payment, with Stripe connected all along', async () => {
+    const { f, invoiceId, refund, drain, status } = await usedUp(true);
+    // Marked after its job gave up, which leaves what an older release left: there the mark itself failed the job.
+    await db.forGym(f.gymId, tx => tx.update(refundRows).set({ status: 'failed' }));
+    await markTest(f, invoiceId);
+    refund.mockClear();
+    f.jobs.handle(sendAlertJob, async () => {});
+    for (let run = 1; run <= 2; run++) { await f.cancellation.resumeRefunds(f.gymId); await drain(); }
+    expect(status()).toEqual(['completed']);
+    expect((await f.read.audits(privateRefundOwedAction)).map(event => event.after)).toEqual([{ invoiceId, amountCents: 3000, currency: 'USD' }]);
+    expect(await owed(f)).toEqual(counted(invoiceId, 3000));
+    expect(alertsQueued(f)).toHaveLength(1);
+    expect(refund).not.toHaveBeenCalled();
+  });
   it('is not handed over once Stripe answered for its refund', async () => {
     const { f, invoiceId, drain, status } = await usedUp();
     const reserved = (await f.read.refunds(invoiceId)).at(-1)!;
@@ -312,6 +425,55 @@ describe('a lesson refund whose job used up its attempts', () => {
     expect((await f.read.refunds(invoiceId)).filter(row => row.status !== 'failed')).toMatchObject([{ id: reserved.id, status: 'succeeded' }]);
     expect(await f.read.audits(privateRefundOwedAction)).toEqual([]);
     expect(await owed(f)).toBeUndefined();
+  });
+  it('is left alone while its invoice waits for a bank debit, and handed over after that', async () => {
+    const { f, invoiceId, drain, status } = await usedUp();
+    const setStatus = (value: string) => db.forGym(f.gymId, tx => tx.update(invoices).set({ status: value }).where(eq(invoices.id, invoiceId)));
+    await setStatus('processing');
+    await saveStripe(f, null);
+    for (let hour = 1; hour <= 48; hour++) { later(f, hours(1)); await f.cancellation.resumeRefunds(f.gymId); }
+    expect(status()).toEqual(['failed']);
+    await setStatus('paid');
+    await f.cancellation.resumeRefunds(f.gymId);
+    f.jobs.handle(sendAlertJob, async () => {});
+    await drain();
+    expect(status()).toEqual(['completed']);
+    expect(await owed(f)).toEqual(counted(invoiceId, 8000));
+  });
+  it('that fails again after the disconnect is queued again at most once a day, and keeps an acknowledgement until then', async () => {
+    const { f, invoiceId, drain, status } = await usedUp();
+    later(f);
+    await saveStripe(f, null);
+    later(f);
+    const { id } = (await f.read.refunds(invoiceId)).find(refund => refund.status === 'pending')!;
+    const job = () => f.jobs.jobs.find(item => item.name === privateRefundJob)!;
+    /** Runs the job until the queue gives it up: each time, a request that may still be sending holds the hand-over back. */
+    const giveUp = async () => {
+      while (job().status === 'queued') {
+        if (job().runAt > f.clock.now()) f.clock.set(job().runAt);
+        await db.forGym(f.gymId, tx => markRefundSending(tx, f.context, f.clock, id));
+        await f.jobs.runNext();
+      }
+      expect(status()).toEqual(['failed']);
+    };
+    // Failed before the disconnect, so it is queued at once.
+    await f.cancellation.resumeRefunds(f.gymId);
+    expect(status()).toEqual(['queued']);
+    for (let day = 1; day <= 2; day++) {
+      await giveUp();
+      await f.jobs.acknowledgeFailed(job().id, { gymId: f.gymId, at: f.clock.now() });
+      for (let hour = 1; hour <= 23; hour++) { later(f, hours(1)); await f.cancellation.resumeRefunds(f.gymId); }
+      expect(job()).toMatchObject({ status: 'failed', acknowledgedAt: expect.any(Date) });
+      later(f, hours(1));
+      await f.cancellation.resumeRefunds(f.gymId);
+      expect(status()).toEqual(['queued']);
+    }
+    // The request's hold has run out by the next run.
+    f.jobs.handle(sendAlertJob, async () => {});
+    await drain();
+    expect(status()).toEqual(['completed']);
+    expect(alertsQueued(f)).toHaveLength(1);
+    expect(await owed(f)).toEqual(counted(invoiceId, 8000));
   });
   it('is looked for every hour, whether or not private lessons are on, in its own gym only', async () => {
     const a = await usedUp(), b = await usedUp();
@@ -340,7 +502,6 @@ describe('a lesson refund Stripe never answered for', () => {
     await saveStripe(f, null);
     return { ...lesson, answer, reservation: reservation! };
   }
-  const writer = (f: CancelFixture) => createDisputeRefundWriter({ scope: db.forGym, clock: f.clock, transitions: createInvoiceTransitions({ scope: db.forGym, clock: f.clock }) });
 
   it.each([true, false])('is handed to staff in full with one alert, and never sent again (Stripe made it: %s)', async (made) => {
     const { f, row, invoiceId, refund, answer, reservation } = await unanswered(made);

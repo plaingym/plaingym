@@ -171,6 +171,28 @@ async function refused(f: Connected, leavePagesOpen: boolean, details: Record<st
   expect(await f.read.removals()).toEqual([]);
 }
 
+it('settles a pending refund behind 100 older ones Stripe can’t find, after a reconnect', async () => {
+  const f = await connected(), stuck = await f.paid(), newer = await f.paid();
+  for (let count = 1; count <= 100; count++) await factory('refunds', f.gymId, { id: uuidv7(), paymentId: stuck.payment.id, amountCents: 1,
+    currency: stuck.bill.currency, status: 'pending', processorId: 're_gone_' + count, taggedAt: f.clock.now(), createdAt: f.clock.now() });
+  f.later(60_000);
+  const id = uuidv7(), made = await f.provider.refund({ chargeId: newer.intentId, amount: newer.bill.amountCents, idempotencyKey: 'refund:' + id, reservationId: id });
+  await factory('refunds', f.gymId, { id, paymentId: newer.payment.id, amountCents: newer.bill.amountCents, currency: newer.bill.currency, status: 'pending',
+    processorId: made.id, taggedAt: f.clock.now(), createdAt: f.clock.now() });
+  f.later(60_000);
+  f.stripe.fails = { statusCode: 401 };
+  await f.disconnect(true);
+  f.stripe.fails = null;
+  await f.connect();
+  const read = vi.spyOn(f.provider, 'readPaymentObject');
+  await f.settleRefunds();
+  const rows = await f.read.refunds();
+  expect(rows.filter(row => row.status !== 'pending')).toMatchObject([{ id, status: 'succeeded' }]);
+  expect(rows).toHaveLength(101);
+  // Each is read once a run.
+  expect(new Set(read.mock.calls.map(([reference]) => reference.id)).size).toBe(read.mock.calls.length);
+});
+
 describe.each(cases)('disconnecting Stripe with %s in progress', (_name, prepare) => {
   it('and a key Stripe refuses: refused once, then left as it is and settled after a reconnect', async () => {
     const f = await connected(), work = await prepare(f);

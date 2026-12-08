@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
 // eslint-disable-next-line database/system-tables -- Isolated parameterized owed lessons SQL under forGym, shared by the billing dashboard and the invoice list.
 import { sql } from 'drizzle-orm';
-import { auditEvents, invoices, members, payments, privateBookings, privateLessonTypes, refunds, type Transaction } from '@plaingym/db';
-import { refundReleased, refundStatusSchema, stripeTestPaymentReference } from '@plaingym/shared/contracts';
+import {
+  auditEvents, invoiceDisputeRecords, invoices, members, payments, privateBookings, privateLessonTypes, refunds, type Transaction,
+} from '@plaingym/db';
+import { refundReleased, refundStatusSchema, stripeTestPaymentReference, terminalDisputeStatuses } from '@plaingym/shared/contracts';
 import { duplicateReservation } from '../transitions/store.js';
 
 /**
@@ -20,13 +22,17 @@ export const refundOwedRoles = ['owner', 'admin', 'front_desk'] as const;
 /** Job idempotency key and durable send-state key, both kept permanently: one alert per cancelled booking. */
 export const privateRefundOwedKey = (bookingId: string) => `billing.alert.private_refund_owed:${bookingId}`;
 
+/** The dispute status that means the bank repaid the payer. */
+const lostDispute: typeof terminalDisputeStatuses[number] = 'lost';
+
 const list = (values: readonly string[]) => sql.join(values.map(value => sql`${value}`), sql`, `);
 
 /**
  * Cancelled private lessons staff owe money back for: each one the cancellation audited as owed back, with what its
  * invoice's cash, check and other payments still hold after the refunds recorded (a failed or canceled refund gave
  * nothing back), and its card and bank-debit payments too when Stripe was disconnected (not test-mode ones, which moved
- * no money). A lesson whose payments were all refunded drops out. One CTE of the billing aggregate.
+ * no money, nor one whose dispute was lost, which the bank repaid). A lesson whose payments were all refunded drops out.
+ * One CTE of the billing aggregate.
  */
 export function owedLessons(gymId: string) {
   const released = refundStatusSchema.options.filter(status => refundReleased({ status }));
@@ -39,7 +45,9 @@ export function owedLessons(gymId: string) {
       and exists (select 1 from audit_events a where a.gym_id = b.gym_id and a.action = ${privateRefundOwedAction}
         and a.target_type = 'private_booking' and a.target_id = b.id
         and (p.method in (${list(manualPaymentMethods)})
-          or (a.after ->> 'stripeDisconnected' = 'true' and p.reference is distinct from ${stripeTestPaymentReference})))
+          or (a.after ->> 'stripeDisconnected' = 'true' and p.reference is distinct from ${stripeTestPaymentReference}
+            and not exists (select 1 from invoice_dispute_records d join invoices i on i.gym_id = d.gym_id and i.id = d.invoice_id
+              and i.dispute_id = d.dispute_id where d.gym_id = p.gym_id and d.payment_id = p.id and i.dispute_status = ${lostDispute}))))
     group by b.id, b.invoice_id, p.currency`;
 }
 /**
@@ -51,10 +59,40 @@ export const owedBackInvoiceCondition = (gymId: string) =>
 
 /** What is still owed back on an invoice's manual payments: each one less its refunds that weren't released. */
 export const manualPaymentsOwed = (tx: Transaction, invoiceId: string) => paymentsOwed(tx, invoiceId, row => isManualPayment(row.method));
-/** The same for its card and bank-debit payments, without the test-mode ones, which moved no money. */
-export const processorPaymentsOwed = (tx: Transaction, invoiceId: string) => paymentsOwed(tx, invoiceId, processorPayment);
+/**
+ * The same for its card and bank-debit payments, without the test-mode ones, which moved no money, and without one whose
+ * dispute was lost: the bank repaid its payer.
+ */
+export const processorPaymentsOwed = async (tx: Transaction, invoiceId: string) => paymentsOwed(tx, invoiceId, await repayable(tx, invoiceId));
 type PaymentRow = typeof payments.$inferSelect;
 const processorPayment = (row: PaymentRow) => !isManualPayment(row.method) && row.reference !== stripeTestPaymentReference;
+const repayable = async (tx: Transaction, invoiceId: string) => {
+  const lost = await lostDisputePayment(tx, invoiceId);
+  return (row: PaymentRow) => processorPayment(row) && row.id !== lost;
+};
+/** The invoice's dispute, with the payment it is about: null when an older release recorded it without one. */
+async function invoiceDispute(tx: Transaction, invoiceId: string) {
+  const [row] = await tx.select({ status: invoices.disputeStatus, paymentId: invoiceDisputeRecords.paymentId }).from(invoices)
+    .leftJoin(invoiceDisputeRecords, and(eq(invoiceDisputeRecords.gymId, invoices.gymId), eq(invoiceDisputeRecords.invoiceId, invoices.id),
+      eq(invoiceDisputeRecords.disputeId, invoices.disputeId)))
+    .where(and(eq(invoices.id, invoiceId), isNotNull(invoices.disputeId)));
+  return row;
+}
+/** The payment whose lost dispute repaid its payer, or null. The app keeps no disputed amount, so it counts as repaid in full. */
+export async function lostDisputePayment(tx: Transaction, invoiceId: string) {
+  const dispute = await invoiceDispute(tx, invoiceId);
+  return dispute?.status === lostDispute ? dispute.paymentId : null;
+}
+/**
+ * Whether staff must look at a dispute before they repay what these payments hold: one of them has an open dispute, or
+ * the invoice has an open or lost one that doesn't say which payment it is about.
+ */
+async function disputeToCheck(tx: Transaction, invoiceId: string) {
+  const dispute = await invoiceDispute(tx, invoiceId);
+  if (!dispute || (dispute.status !== lostDispute && (terminalDisputeStatuses as readonly (string | null)[]).includes(dispute.status))) return false;
+  return (await paymentsHeld(tx, invoiceId, await repayable(tx, invoiceId)))
+    .some(row => row.amountCents > 0 && (dispute.paymentId === null || dispute.paymentId === row.payment.id));
+}
 async function paymentsOwed(tx: Transaction, invoiceId: string, counts: (row: PaymentRow) => boolean) {
   const held = await paymentsHeld(tx, invoiceId, counts);
   return { amountCents: held.reduce((sum, row) => sum + row.amountCents, 0), currency: held[0]?.payment.currency ?? null };
@@ -79,7 +117,7 @@ export async function processorPaymentsLeftToStaff(tx: Transaction, invoiceId: s
   const bookings = await tx.select({ id: privateBookings.id }).from(privateBookings).where(and(eq(privateBookings.invoiceId, invoiceId),
     eq(privateBookings.status, 'cancelled'), eq(privateBookings.cancelReturned, true)));
   for (const booking of bookings)
-    if (await processorRefundLeftToStaff(tx, booking.id)) return paymentsHeld(tx, invoiceId, processorPayment);
+    if (await processorRefundLeftToStaff(tx, booking.id)) return paymentsHeld(tx, invoiceId, await repayable(tx, invoiceId));
   return [];
 }
 
@@ -109,8 +147,8 @@ export const processorRefundLeftToStaff = async (tx: Transaction, bookingId: str
 /**
  * A cancelled private lesson whose payment comes back, with what staff still owe back on its invoice (`amountCents`, of
  * which `processorCents` was paid by card or bank debit and left to them by a Stripe disconnect; `unanswered` when the app
- * had asked Stripe for some of it and got no answer), or undefined when it isn't such a booking. An erased student is
- * named as nobody.
+ * had asked Stripe for some of it and got no answer, `disputed` when staff must check a dispute first), or undefined when
+ * it isn't such a booking. An erased student is named as nobody.
  */
 export async function privateRefundOwed(tx: Transaction, bookingId: string) {
   const [row] = await tx.select({ startsAt: privateBookings.startsAt, invoiceId: invoices.id, number: invoices.number,
@@ -124,6 +162,6 @@ export async function privateRefundOwed(tx: Transaction, bookingId: string) {
   const manual = await manualPaymentsOwed(tx, row.invoiceId);
   const left = await leftToStaff(tx, bookingId), processor = left ? await processorPaymentsOwed(tx, row.invoiceId) : null;
   return { ...row, student: row.erased ? null : `${row.firstName} ${row.lastName}`.trim(), processorCents: processor?.amountCents ?? 0,
-    unanswered: typeof left?.unansweredCents === 'number',
+    unanswered: typeof left?.unansweredCents === 'number', disputed: Boolean(left) && await disputeToCheck(tx, row.invoiceId),
     amountCents: manual.amountCents + (processor?.amountCents ?? 0), currency: manual.currency ?? processor?.currency ?? null };
 }

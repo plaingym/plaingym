@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, eq, inArray } from 'drizzle-orm';
 import {
-  forGym, households, householdUsers, invoices, members, payments, privateBookings, privateInstructors, privateLessonTypes, refunds, staffProfiles,
+  forGym, households, householdUsers, invoices, members, payments, privateBookingRefunds, privateBookings, privateInstructors, privateLessonTypes, refunds,
+  staffProfiles, type Transaction,
 } from '@plaingym/db';
 import { canMember, type Clock, type MemberRole } from '@plaingym/shared';
 import {
@@ -18,12 +19,21 @@ import { createPortalInvitationStore } from '../../infra/auth/portal-invitations
 import { createEmailDeliveries, MemberEmail, type Email } from '../../infra/email/index.js';
 import type { JobContext } from '../../infra/jobs/index.js';
 import { renderPrivateCancellation, renderPrivateCancellationStaffNotice, type PrivateCancelEmailResult } from '../../emails/privates/cancel.js';
-import { isManualPayment, manualPaymentsOwed } from '../billing/alerts/refund-owed.js';
+import { isManualPayment, lostDisputePayment, manualPaymentsOwed } from '../billing/alerts/refund-owed.js';
 import { createGymSettingsAccessor } from '../settings/settings.js';
+import { stripeDisconnectedSince } from '../settings/stripe-disconnected.js';
 import {
   isTestPayment, privateBookingJobPayload, privateCancelNoticeJob, privateCancelNoticeKey, privateCancelNoticePayload, privateCancelReason, privateCancelTerms,
   privateRefundJob, privateRefundResumeJob, privateVoidJob, refundLeftToStaff, runtimeCancellation, type PrivateCancellation,
 } from './cancel.js';
+
+/** Whether the cancellation's refund is finished and made no refund of this payment: still true once Stripe is connected again. */
+async function finishedWithoutRefunding(tx: Transaction, bookingId: string, paymentId: string) {
+  const [command] = await tx.select({ completedAt: privateBookingRefunds.completedAt }).from(privateBookingRefunds).where(eq(privateBookingRefunds.bookingId, bookingId));
+  if (!command?.completedAt) return false;
+  return !(await tx.select().from(refunds).where(and(eq(refunds.paymentId, paymentId), eq(refunds.reason, privateCancelReason))))
+    .some(refund => !refundReleased(refund));
+}
 
 export interface PrivateCancelNoticesOptions {
   accounts: Pick<AccountService, 'userEmail'>;
@@ -59,7 +69,7 @@ export function createPrivateCancelNotices(options: PrivateCancelNoticesOptions)
    * neither left of a payment taken, it was already handed back (`handed_back`), or is being handed back while one of
    * those refunds is still pending (`refund_under_way`). A card or bank part left to staff by a Stripe disconnect
    * (`refundLeftToStaff`) promises no automatic refund: the gym refunds it, and any manual part, itself (`refunded_by_gym`,
-   * `refunded_rest_by_gym`). A payment made in Stripe test mode moved no money and counts for none of this; a lesson paid
+   * `refunded_rest_by_gym`); one the bank repaid through a lost dispute counts as handed back. A payment made in Stripe test mode moved no money and counts for none of this; a lesson paid
    * only that way has nothing to refund (`nothing_taken`).
    */
   async function emailResult(gymId: string, booking: typeof privateBookings.$inferSelect, outcome: PrivateCancelOutcome,
@@ -75,7 +85,10 @@ export function createPrivateCancelNotices(options: PrivateCancelNoticesOptions)
     const { owed, processorLeft, partlyRefunded, pending, paid, tested, byStaff, manualRefunded } = await scope(gymId, async tx => {
       const recorded = await tx.select().from(payments).where(eq(payments.invoiceId, invoiceId));
       const all = recorded.filter(row => !isTestPayment(row));
-      const processor = all.filter(row => !isManualPayment(row.method));
+      // After a Stripe disconnect nobody refunds a payment whose dispute was lost: the bank already repaid it.
+      const lost = await lostDisputePayment(tx, invoiceId);
+      const repaid = lost && (await stripeDisconnectedSince(tx, gymId, cancelledAt ?? undefined) || await finishedWithoutRefunding(tx, booking.id, lost)) ? lost : null;
+      const processor = all.filter(row => !isManualPayment(row.method) && row.id !== repaid);
       const byStaff = processor.length > 0 && await refundLeftToStaff(tx, gymId, booking.id);
       // Left to staff, every refund counts: the cancellation makes none after it.
       const earlier = processor.length ? (await tx.select().from(refunds).where(inArray(refunds.paymentId, processor.map(row => row.id))))

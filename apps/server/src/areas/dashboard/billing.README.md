@@ -52,7 +52,7 @@ Definitions, also explained on each widget:
   owed per currency, since a lesson paid before a currency change keeps its own. It is the lasting record of that
   money beside the `private_refund_owed` email alert, which a gym without email settings never receives. Recording
   the refund on the lesson's invoice removes the lesson. A lesson whose audit has `stripeDisconnected: true` also
-  counts what its card and bank-debit payments still hold (not test-mode ones). Those leave the count when their refund
+  counts what its card and bank-debit payments still hold (not test-mode ones, nor one whose dispute was lost). Those leave the count when their refund
   is recorded here: one made in the app or reported by Stripe's webhook, both only with Stripe connected again, or one
   staff record as already refunded in Stripe, connected or not (`areas/billing/payments.README.md`). The answer names up to 20 of those invoices (`invoices`,
   by invoice number), each with what it still owes back, and the panel links each one; `invoiceCount` counts every
