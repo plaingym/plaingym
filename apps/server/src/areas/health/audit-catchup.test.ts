@@ -53,7 +53,7 @@ const hooked: readonly JobRegistration[] = [
 it('covers the billing, erasure, campaign send and staff password jobs that read caught-up state', () => {
   expect(hooked.map(job => job.id).sort()).toEqual(['billing.alerts.disputes', 'billing.alerts.send', 'billing.payments.detach',
     'billing.payments.settle_lapsed', 'billing.runner.charge_failures', 'billing.runner.daily', 'billing.runner.reconcile', 'billing.runner.restore', 'billing.runner.retry',
-    'billing.transitions.effect', 'billing.transitions.publish', 'billing.webhooks.dispatch', 'billing.webhooks.recover', 'links.campaigns.send',
+    'billing.transitions.effect', 'billing.transitions.publish', 'billing.webhooks.dispatch', 'billing.webhooks.recover', 'billing.webhooks.requeue', 'links.campaigns.send',
     'members.erasure.clear_billing_email', 'members.erasure.redact_customer', 'members.erasure.redact_earlier', 'staff.leftover_passwords']);
 });
 it.each(hooked.map(job => [job.id, job] as const))('%s catches its gym up first', async (_id, job) => {

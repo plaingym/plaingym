@@ -405,7 +405,7 @@ export function createSignedLinkCheckout(options: SignedCheckoutOptions) {
           await tx.update(invoices).set({ checkoutSessionId: null,
             checkoutExpiresAt,
           }).where(eq(invoices.id, invoice.id));
-          await audit(tx, gymId, 'billing.checkout.expired', linkId);
+          await audit(tx, gymId, 'billing.checkout.expired', linkId, { sessionId: session.id });
           await audit(tx, gymId, 'billing.checkout.reservation_renewed', linkId, { expiresAt: checkoutExpiresAt.toISOString() });
         });
         return start(gymId, linkId, true, flow, portal);

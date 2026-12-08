@@ -3,7 +3,7 @@ import { and, asc, desc, eq, inArray, isNull, or } from 'drizzle-orm';
 import { auditEvents, households, invoices, paymentAttempts, paymentMethods, payments, signedLinks, type Transaction } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
 import { revokeSignedLinkIn } from '../../links/service.js';
-import { stripeRemovedAction } from '../stripe-writes.js';
+import { expiryFinishedAction, stripeRemovedAction } from '../stripe-writes.js';
 import { audit, snapshot, systemContext, type InvoiceRow } from './store.js';
 
 /** A submitted join's first invoice and the undisclosed link the join made for it (`public.join.received`). */
@@ -45,14 +45,18 @@ export async function submittedJoinSessions(tx: Transaction, join: SubmittedJoin
 
 /**
  * The sessions already recorded as expired at Stripe, for a gym with no key left to ask with: the ones a disconnect closed,
- * and the ones whose expiry a webhook or reconciliation recorded on the join's invoice. An expired session can never be paid.
+ * the ones whose expiry event was finished while Stripe was disconnected, and the ones whose expiry is recorded on the join's invoice (by a webhook or reconciliation) or on one of the household's
+ * links (a card setup page's, by a webhook, or a payment page's the payer restarted). An expired session can never be paid.
  */
 export async function recordedExpiredSessions(tx: Transaction, join: SubmittedJoin): Promise<ReadonlySet<string>> {
-  const rows = await tx.select({ after: auditEvents.after }).from(auditEvents).where(or(eq(auditEvents.action, stripeRemovedAction),
-    and(inArray(auditEvents.action, ['billing.webhook.checkout_expired', 'billing.runner.checkout_released']), eq(auditEvents.targetId, join.invoiceId))));
+  const links = await tx.select({ id: signedLinks.id }).from(signedLinks).where(eq(signedLinks.householdId, join.householdId));
+  const rows = await tx.select({ after: auditEvents.after }).from(auditEvents).where(or(inArray(auditEvents.action, [stripeRemovedAction, expiryFinishedAction]),
+    and(inArray(auditEvents.action, ['billing.webhook.checkout_expired', 'billing.runner.checkout_released', 'billing.checkout.expired']),
+      inArray(auditEvents.targetId, [join.invoiceId, ...links.map(link => link.id)]))));
   return new Set(rows.flatMap(({ after }) => {
-    const { expiredSessions, expiredSessionId } = (after ?? {}) as { expiredSessions?: unknown; expiredSessionId?: unknown };
-    return [...(Array.isArray(expiredSessions) ? expiredSessions : []), expiredSessionId].filter(id => typeof id === 'string');
+    // `sessionId` is the restarted page's: of these actions, only `billing.checkout.expired` has it.
+    const { expiredSessions, expiredSessionId, sessionId } = (after ?? {}) as { expiredSessions?: unknown; expiredSessionId?: unknown; sessionId?: unknown };
+    return [...(Array.isArray(expiredSessions) ? expiredSessions : []), expiredSessionId, sessionId].filter(id => typeof id === 'string');
   }));
 }
 

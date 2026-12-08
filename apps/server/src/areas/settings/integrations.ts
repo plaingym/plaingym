@@ -19,6 +19,7 @@ import { logError } from '../../core/log.js';
 import { gymIntegrationsEditable, type IntegrationKind } from '../../core/tenancy.js';
 import { readStaffLocale } from '../../core/tenancy-locale.js';
 import { passwordLogin, type AuthConfig } from '../../infra/auth/config.js';
+import { withJobTransaction, type JobTransaction } from '../../infra/jobs/index.js';
 import { StripePayments, stripeTransport } from '../../infra/payments/stripe.js';
 import type { PaymentTransport } from '../../infra/payments/transport.js';
 import { setupTestMessage } from '../../emails/setup/setup.js';
@@ -33,6 +34,7 @@ import { endErasedCustomerLinks } from '../members/erasure-redaction.query.js';
 import { promoteDefaultCard } from '../billing/payments.mutations.js';
 import { recordStripeSave, recordTestSwitch, stripeTestClearedAction as testClearedAction } from '../billing/stripe-writes.js';
 import { testCleared } from '../billing/transitions/store.js';
+import { configuredWebhookInbox } from '../billing/webhooks/inbox.jobs.js';
 import { importedOnly, linkedCustomer, readsStripeReference, savedStripeMode, stripeReference, testCards } from './integrations.query.js';
 import { encryptSmtpConfig, installSmtpFingerprint, readSmtpSchema, sendSmtpTest, smtpFromEnvironment, storedSmtpFromRequest, type SendSmtpTest } from './smtp.js';
 import { readEmailSendFailure, type EmailSendFailure } from './email-status.js';
@@ -54,7 +56,7 @@ type Gym = typeof gyms.$inferSelect;
 export type IntegrationSave = (context: MutationContext, revision: number,
   change: (gym: Gym, tx: Transaction) => Promise<{ set: Partial<Gym>; action: string; before: Record<string, unknown>; after: (gym: Gym) => Record<string, unknown>;
     /** Records state kept beside the save's audit row, in the save's transaction under the gym row lock. */
-    recorded?: (tx: Transaction, audit: { id: string }) => Promise<void> }>,
+    recorded?: (tx: Transaction, audit: { id: string }, transaction: JobTransaction) => Promise<void> }>,
   options?: { emailTestSent?: boolean }) => Promise<Gym>;
 /** A new destination and key waiting for the owner to prove they saved the private key. Kept in the gym's opaque settings. */
 // Read from the gym's settings: a newer release may store more keys, which this one ignores after a rollback.
@@ -454,7 +456,8 @@ export function createIntegrationsService(options: IntegrationsOptions) {
   /** One short transaction: lock the gym, check the revision, apply the change and write its audit. */
   const save: IntegrationSave = async (context, revision, change, options = {}) => {
     const userId = userOf(context);
-    return scope(context.gymId, async (tx) => {
+    return withJobTransaction(scope, context.gymId, async (transaction) => {
+      const { tx } = transaction;
       const [before] = await readGym(tx, context.gymId).for('update');
       if (!before) throw new AppError('not_found', 'Gym not found');
       assertRevised(before.revision === revision ? [before] : []);
@@ -464,7 +467,7 @@ export function createIntegrationsService(options: IntegrationsOptions) {
         .where(and(eq(gyms.id, context.gymId), guard.matches)).returning());
       const audit = await writeAudit(tx, { gymId: context.gymId, actorKind: 'user', actorUserId: userId, action: plan.action, targetType: 'gym',
         targetId: context.gymId, before: plan.before, after: { ...plan.after(after), revision: after.revision }, occurredAt: clock.now() });
-      await plan.recorded?.(tx, audit);
+      await plan.recorded?.(tx, audit, transaction);
       if (options.emailTestSent) await writeAudit(tx, { gymId: context.gymId, actorKind: 'user', actorUserId: userId,
         action: 'integrations.email_tested', targetType: 'gym', targetId: context.gymId, after: { test: 'sent' }, occurredAt: clock.now() });
       return after;
@@ -645,8 +648,12 @@ export function createIntegrationsService(options: IntegrationsOptions) {
           ...(paused ? { billingEnabled: false } : {}) }, action: 'integrations.stripe_saved',
           before: { mode: was?.mode ?? null, endpointId: was?.endpointId ?? null },
           after: () => ({ mode: config.mode, endpointId: config.endpointId, endpointReused: reused, testDataCleared: switching }),
-          recorded: (tx, audit) => recordStripeSave(tx, gymId, { auditId: audit.id, before: was?.mode ?? null, after: config.mode,
-            testDataCleared: switching }) };
+          recorded: async (tx, audit, transaction) => {
+            await recordStripeSave(tx, gymId, { auditId: audit.id, before: was?.mode ?? null, after: config.mode, testDataCleared: switching });
+            // Events whose retries ran out while no key worked are queued again (`billing/webhooks/inbox.md`). Imported
+            // references may be another account's than the events, so only the app's own prove the account.
+            await configuredWebhookInbox()?.keySaved(transaction, { id: audit.id, timezone: before.timezone, sameAccount: checked?.own === true });
+          } };
       });
       await stripe.retireStale(gymId, origin, previous, config, reused);
       if (retire && previous) await retireTestObjects(gymId, previous, retire);

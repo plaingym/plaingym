@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, eq, inArray, isNull, not } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, isNull, not } from 'drizzle-orm';
 import { stripeEvents, type Transaction } from '@plaingym/db';
 import { closedEvent } from './inbox-recovery.js';
 
@@ -10,7 +10,7 @@ export const closingEvent = (type: string) => closings.has(type);
 
 /**
  * The gym's received events still to be processed: waiting, running, or failed with automatic retries left. An event
- * whose retries ran out waits for a manual replay and isn't listed. `closing` names the Stripe object an expiry or
+ * whose retries ran out waits for a saved key, a redelivery or a replay and isn't listed. `closing` names the Stripe object an expiry or
  * cancellation event is about, null for every other event. Called inside forGym.
  */
 export async function unfinishedStripeEvents(tx: Transaction, gymId: string): Promise<{ id: string; closing: string | null }[]> {
@@ -20,6 +20,12 @@ export async function unfinishedStripeEvents(tx: Transaction, gymId: string): Pr
     const objectId = (payload as { objectId?: unknown } | null)?.objectId;
     return { id, closing: closingEvent(type) && typeof objectId === 'string' ? objectId : null };
   });
+}
+
+/** A page of the gym's unprocessed events by ID, those whose retries ran out included. Called inside forGym. */
+export function unprocessedStripeEvents(tx: Transaction, gymId: string, after: string | undefined, limit: number) {
+  return tx.select().from(stripeEvents).where(and(eq(stripeEvents.gymId, gymId), isNull(stripeEvents.processedAt),
+    after ? gt(stripeEvents.id, after) : undefined)).orderBy(asc(stripeEvents.id)).limit(limit);
 }
 
 /**

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, eq, or } from 'drizzle-orm';
-import { forGym, households, invoices, paymentAttempts, payments, signedLinkSessions, uuidv7 } from '@plaingym/db';
+import { auditEvents, forGym, households, invoices, paymentAttempts, payments, signedLinkSessions, uuidv7 } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
 import { clock as defaultClock } from '../../../../core/clock.js';
 import { logWarn } from '../../../../core/log.js';
@@ -201,7 +201,19 @@ export function registerBillingWebhookHandlers(inbox: Pick<WebhookInbox, 'regist
       const session = current.object;
       if (session.status === 'expired') {
         if (session.metadata.gymId !== gymId) throw new Error('Checkout gym mismatch');
-        if (session.mode !== 'payment') return;
+        if (session.mode !== 'payment') {
+          // Recorded once on the link that started it: with Stripe disconnected, an unpaid join's cleanup can't ask about it.
+          await scope(gymId, async tx => {
+            const [start] = await tx.select({ linkId: signedLinkSessions.linkId }).from(signedLinkSessions)
+              .where(and(eq(signedLinkSessions.gymId, gymId), eq(signedLinkSessions.sessionId, session.id)));
+            if (!start) return;
+            const expiries = await tx.select({ after: auditEvents.after }).from(auditEvents)
+              .where(and(eq(auditEvents.targetId, start.linkId), eq(auditEvents.action, 'billing.webhook.checkout_expired')));
+            if (expiries.some(({ after }) => (after as { expiredSessionId?: unknown } | null)?.expiredSessionId === session.id)) return;
+            await audit(tx, system(gymId), clock, 'billing.webhook.checkout_expired', 'signed_link', start.linkId, { expiredSessionId: session.id });
+          });
+          return;
+        }
         // Only the invoice still storing this exact session loses its reservation; a newer session keeps its own.
         await scope(gymId, async tx => {
           const [invoice] = await tx.select().from(invoices).where(eq(invoices.checkoutSessionId, session.id)).for('update');

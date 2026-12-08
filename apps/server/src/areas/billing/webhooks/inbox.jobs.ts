@@ -2,15 +2,19 @@
 import { caughtUpFirst, type EnsureCaughtUp } from '../../../core/audit-catchup.js';
 import { ensureCaughtUp } from '../../../core/ensure-caught-up.js';
 import type { JobRegistration } from '../../../core/registry.js';
-import { webhookDispatchJob, type WebhookInbox } from './inbox.js';
+import { webhookDispatchJob, webhookRequeueJob, type WebhookInbox } from './inbox.js';
 
+const registrations = (read: () => WebhookInbox, caughtUp: EnsureCaughtUp) => caughtUpFirst([
+  { id: webhookDispatchJob, handler: async (payload, context) => read().dispatch(payload, context) },
+  { id: webhookRequeueJob, handler: async (payload, context) => read().requeue(payload, context) },
+], caughtUp);
 export function createWebhookInboxJobs(inbox: WebhookInbox, caughtUp: EnsureCaughtUp = ensureCaughtUp): readonly JobRegistration[] {
-  return caughtUpFirst([{ id: webhookDispatchJob, handler: (payload, context) => inbox.dispatch(payload, context) }], caughtUp);
+  return registrations(() => inbox, caughtUp);
 }
 let configured: WebhookInbox | undefined;
 export function configuredWebhookInbox() { return configured; }
 export function configureWebhookInboxJobs(inbox: WebhookInbox) { configured = inbox; }
-export const jobs: readonly JobRegistration[] = caughtUpFirst([{ id: webhookDispatchJob, async handler(payload, context) {
+export const jobs: readonly JobRegistration[] = registrations(() => {
   if (!configured) throw new Error('Webhook inbox jobs are not configured');
-  await configured.dispatch(payload, context);
-} }], ensureCaughtUp);
+  return configured;
+}, ensureCaughtUp);

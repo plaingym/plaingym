@@ -154,8 +154,11 @@ run asks again. A reserved session whose creation never returned exposed no URL,
 its reservation must have ended. Without a payments resolver (`paymentsFor`), or with
 no provider configured, a join that started a Checkout waits, unless every session is
 already recorded as expired (`recordedExpiredSessions`): by the Stripe disconnect that
-closed it, or by the webhook or reconciliation that cleared it from the invoice. A page
-a disconnect left open keeps its join waiting. From the 21st local
+closed it, by the webhook or reconciliation that cleared it from the invoice, by the
+webhook that reported a card setup page expired, or by the payer's return to an expired
+page, which starts a new one (`billing.checkout.expired`). A page a disconnect left open
+keeps its join waiting, unless its expiry event is finished while Stripe is disconnected
+(`billing.webhook.expiry_finished`). From the 21st local
 day after submission, a still-waiting join gets `public.join.void_stalled` in the
 staff audit log and automatic checks stop. Its invoice and memberships stay as
 they are for staff follow-up; a later recorded payment can still complete it.

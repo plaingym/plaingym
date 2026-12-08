@@ -132,13 +132,26 @@ retries haven't run out (`unfinishedStripeEvents` in `inbox-unfinished.ts`). The
 and cancellation events its own page closings cause don't count: the disconnect
 records those outcomes itself and marks the events processed (`finishStripeEvents`).
 One verified before the disconnect commits and stored just after it is finished by
-dispatch without its handler while Stripe is disconnected. Any other event stored then
+dispatch without its handler while Stripe is disconnected; a page's expiry is audited
+(`billing.webhook.expiry_finished`, with the session ID), which the unpaid joins' cleanup
+reads (`public/pages/join.md`). Any other event stored then
 fails as unavailable and is kept, so a reconnect can still process it. In a gym that
 never saved a key, every event with a handler fails that way.
 
 With a key Stripe refuses, or one that can't be read, an owner can confirm the disconnect
 anyway: events not processed yet are kept for a reconnect to the same account, except
 that dispatch finishes an expiry or cancellation event without its handler, as above.
+
+Saving a Stripe key in Settings → Payments queues `billing.webhooks.requeue` in the
+save's own transaction when the gym has unprocessed events (`keySaved`). Their retries may have
+run out while no key worked, whether Stripe was disconnected or only refused the key. The
+job queues each unprocessed event of the key's mode again, as a redelivery does: a failed
+dispatch is reset with fresh attempts and audited, and one no longer stored is queued
+anew. A key for another account queues none. Usually the save has read, with the new
+key, a Stripe object the app made or linked, which proves the account. A gym with only
+imported customers and cards has none, and those may be another account's, so there the
+job queues an event only if the key can read the event's own object. Until then the events
+stay counted in Health.
 
 A failed handler records only `handler_failed` and the failure time as
 `failed_at`, preserves any existing `processed_at` (a failed replay cannot erase

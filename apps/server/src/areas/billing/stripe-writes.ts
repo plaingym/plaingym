@@ -6,6 +6,8 @@ import { holdGymSettings } from '../settings/settings.js';
 
 export const stripeTestClearedAction = 'integrations.stripe_test_cleared';
 export const stripeRemovedAction = 'integrations.stripe_removed';
+/** Audited when a Checkout page's expiry event is finished without its handler because Stripe is disconnected. */
+export const expiryFinishedAction = 'billing.webhook.expiry_finished';
 type StripeMode = 'test' | 'live';
 export type StripeSwitchReason = 'stripe_test_cleared' | 'stripe_removed' | 'stripe_mode_changed';
 

@@ -160,7 +160,8 @@ Besides `voidInvoice`, `join-cleanup.ts` voids invoices for the public join's cl
 submitted. For a submitted join unpaid after seven days, `submittedJoinSessions` lists
 the Checkout sessions the household's links started for the caller to confirm expired
 with the provider (or, with Stripe disconnected, to find in `recordedExpiredSessions`:
-the sessions the disconnect's audit and the invoice's expiry audits name), `checkSubmittedJoin` (under the caller's household lock) locks the
+the sessions named by the disconnect's audit, by the expiry audits of the invoice and
+the household's links, and by the expiry events finished while disconnected), `checkSubmittedJoin` (under the caller's household lock) locks the
 household's links, then its invoices, and answers `ready`, `busy` (another transaction
 holds an invoice: `lockJoinInvoices` never waits for one, since a pay link locks the
 invoice before the household), `wait` (a paid invoice, a

@@ -134,7 +134,8 @@ goes through. The rows stay exactly as they are, and the audit counts them
 Stripe not answering, `leavePagesOpen` changes none of these refusals. After a reconnect to
 the same account the hourly reconciliation settles the charges and debits (a bank debit
 once it is 10 days old), `billing.payments.settle_lapsed` the refunds, and the inbox the
-events whose retries are left; one whose retries ran out needs a replay. A cancelled
+events: saving the key queues every unprocessed one again, also one whose retries ran out
+(`areas/billing/webhooks/inbox.md`). A cancelled
 lesson's refund Stripe never answered for is handed to staff instead
 (`areas/privates/README.md`). Outside any transaction it expires the Checkout sessions of open and
 past-due invoices and the open card setup sessions, and cancels action-needed
