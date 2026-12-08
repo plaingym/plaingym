@@ -22,8 +22,8 @@ export const healthReadAgeMs = 30_000;
  * late result is discarded. Slow tiles log their ID and duration only.
  */
 export function createHealthService(providers: readonly HealthTileProvider<HealthTile>[],
-  options: { tileTimeoutMs?: number; slowTileMs?: number; maxReadAgeMs?: number; maxReplacedAgeMs?: number; maxUnsettledReads?: number; maxUnsettledAgeMs?: number; maxHungReads?: number; statementTimeoutMs?: number; now?: () => number } = {}) {
-  const { tileTimeoutMs = 5000, slowTileMs = 2000, maxReadAgeMs = healthReadAgeMs, maxReplacedAgeMs = 4 * maxReadAgeMs, maxUnsettledReads = 3, maxUnsettledAgeMs = 30 * 60_000, maxHungReads = 12, statementTimeoutMs = 10_000, now = () => performance.now() } = options;
+  options: { tileTimeoutMs?: number; slowTileMs?: number; maxReadAgeMs?: number; maxReplacedAgeMs?: number; maxUnsettledReads?: number; maxUnsettledAgeMs?: number; maxHungReads?: number; maxHungSpareReads?: number; statementTimeoutMs?: number; now?: () => number } = {}) {
+  const { tileTimeoutMs = 5000, slowTileMs = 2000, maxReadAgeMs = healthReadAgeMs, maxReplacedAgeMs = 4 * maxReadAgeMs, maxUnsettledReads = 3, maxUnsettledAgeMs = 30 * 60_000, maxHungReads = 12, maxHungSpareReads = 4, statementTimeoutMs = 10_000, now = () => performance.now() } = options;
   const registry = new Map(providers.map((provider) => [provider.id, provider]));
   if (registry.size !== providers.length) throw new Error('Duplicate health provider');
   // At 0 no tile would ever be read.
@@ -47,23 +47,27 @@ export function createHealthService(providers: readonly HealthTileProvider<Healt
   };
   // Tiles whose wait at the maxHungReads cap is already logged.
   const hungLogged = new Set<string>();
+  const unsettledSpares = (tileKey: string) => [...unsettled.get(tileKey) ?? []].filter((entry) => entry.spare).length;
   // A read stops counting toward maxUnsettledReads once it is maxUnsettledAgeMs old (it keeps running), so a tile
-  // whose reads hang for good is checked again, until maxHungReads reads of any age are unsettled.
+  // whose reads hang for good is checked again, until maxHungReads reads of any age are unsettled. Spare reads (below)
+  // are limited by maxHungSpareReads instead, so they bring that cap no closer.
   // At maxUnsettledReads a tile read in several locales has one spare read, so another locale's reads can't use up
   // the one that finds the dependency answering again. It is open to a locale's timed retry, and to any request once
   // the tile's newest read has settled: the tile is answering, whatever older reads still hang. A tile read in one
   // locale never gets it: its newest read is always among those that fill the cap. An unsettled spare read counts
-  // only against its own locale, so it costs the others nothing.
+  // only against its own locale, so it costs the others nothing. So that it doesn't cost its own, once the tile's
+  // newest read has settled that locale may start one more past it (one in flight per tile), without waiting out the
+  // spare's age.
   const youngUnsettled = (tileKey: string, key: string) => {
     let count = 0, otherLocale = false;
-    let spare: Entry | undefined;
+    const spares: Entry[] = [];
     for (const entry of unsettled.get(tileKey) ?? []) {
       if (now() - entry.startedAt >= maxUnsettledAgeMs) continue;
-      if (entry.spare) spare = entry;
+      if (entry.spare) spares.push(entry);
       if (entry.key !== key) otherLocale = true;
       if (!entry.spare || entry.key === key) count++;
     }
-    return { count, otherLocale, spare };
+    return { count, otherLocale, spares };
   };
   const newestSettled = (tileKey: string) => {
     const last = newest.get(tileKey);
@@ -80,8 +84,8 @@ export function createHealthService(providers: readonly HealthTileProvider<Healt
       // starting another unless it is older than maxReadAgeMs, either
       // no replaced read is still pending or the running read has reached maxReplacedAgeMs (replacing the tracked
       // replaced read with the running one), fewer than maxUnsettledReads reads younger than maxUnsettledAgeMs are
-      // still unsettled for its gym and tile (or the tile's spare read is open to it, see youngUnsettled), and fewer
-      // than maxHungReads reads of any age are; the permission is still checked per request.
+      // still unsettled for its gym and tile and fewer than maxHungReads reads of any age are, spare reads aside (or
+      // the tile's spare read is open to it, see youngUnsettled); the permission is still checked per request.
       const tileKey = [context.gymId, id].join(':');
       /**
        * The read this request waits on, started if due; null while the caps hold it back and its locale has none.
@@ -94,19 +98,23 @@ export function createHealthService(providers: readonly HealthTileProvider<Healt
         if (!canStaff(context.roles, provider.permission)) return { entry: { read: Promise.resolve(failed()), startedAt: now(), loggedSlow: false, key, spare: false }, held: false };
         const running = inFlight.get(key);
         const age = running ? now() - running.startedAt : 0;
-        if (running && (age <= maxReadAgeMs || (replaced.has(key) && age < maxReplacedAgeMs))) return { entry: running, held: false };
-        const unsettledCount = unsettled.get(tileKey)?.size ?? 0;
         const young = youngUnsettled(tileKey, key);
+        const answering = newestSettled(tileKey);
+        const oneMore = answering && young.spares.length === 1 && young.spares[0]!.key === key;
+        // A newer read than this locale's spare has answered, so the spare isn't worth waiting for.
+        const passedBy = oneMore && running === young.spares[0];
+        if (running && !passedBy && (age <= maxReadAgeMs || (replaced.has(key) && age < maxReplacedAgeMs))) return { entry: running, held: false };
+        const unsettledCount = unsettled.get(tileKey)?.size ?? 0;
         const full = young.count >= maxUnsettledReads;
-        const spareOpen = !young.spare && (newestSettled(tileKey) || (age >= maxReplacedAgeMs && young.otherLocale));
-        if (unsettledCount >= maxHungReads) {
-          if (!hungLogged.has(tileKey)) {
-            hungLogged.add(tileKey);
-            logWarn('health.tile_hung', { gymId: context.gymId, tile: id, unsettled: unsettledCount });
-          }
-          return { entry: running ?? null, held: !running };
+        const spareOpen = young.spares.length ? oneMore : answering || (age >= maxReplacedAgeMs && young.otherLocale);
+        const spares = unsettledSpares(tileKey);
+        const startsSpare = full && spareOpen && spares < maxHungSpareReads;
+        const hung = !startsSpare && unsettledCount - spares >= maxHungReads;
+        if (hung && !hungLogged.has(tileKey)) {
+          hungLogged.add(tileKey);
+          logWarn('health.tile_hung', { gymId: context.gymId, tile: id, unsettled: unsettledCount });
         }
-        if (full && !spareOpen) return { entry: running ?? null, held: !running || (!!young.spare && young.spare.key !== key) };
+        if (hung || (full && !startsSpare)) return { entry: running ?? null, held: !running || young.spares.some((spare) => spare.key !== key) };
         if (running) {
           replaced.set(key, running);
           void running.read.finally(() => { if (replaced.get(key) === running) replaced.delete(key); });
@@ -140,7 +148,7 @@ export function createHealthService(providers: readonly HealthTileProvider<Healt
             unsettled.delete(tileKey);
             newest.delete(tileKey);
           }
-          if ((remaining?.size ?? 0) < maxHungReads) hungLogged.delete(tileKey);
+          if ((remaining?.size ?? 0) - unsettledSpares(tileKey) < maxHungReads) hungLogged.delete(tileKey);
           if (inFlight.get(key) === fresh) inFlight.delete(key);
           wakeWaiting(tileKey);
         });

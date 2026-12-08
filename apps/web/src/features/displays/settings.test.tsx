@@ -11,7 +11,7 @@ import { createRegistries } from '../../lib/registries.js';
 import { sectionHashLifetimeMs, useSectionHash } from '../settings/section-hash.js';
 import { GymDisplaysSettings } from './settings.js';
 
-const client = vi.hoisted(() => ({ GET: vi.fn(), POST: vi.fn(), DELETE: vi.fn() }));
+const client = vi.hoisted(() => ({ GET: vi.fn(), POST: vi.fn(), PUT: vi.fn(), DELETE: vi.fn() }));
 vi.mock('../../lib/api.js', async (original) => ({ ...await original<typeof import('../../lib/api.js')>(), api: client }));
 const demo = vi.hoisted(() => ({ mode: undefined as 'sandbox' | 'showcase' | undefined, status: 'ready' as 'pending' | 'error' | 'ready' }));
 vi.mock('../demo/notice.js', async (original) => ({ ...await original<typeof import('../demo/notice.js')>(), useDemoMode: () => demo.mode,
@@ -32,7 +32,10 @@ const first = 'A'.repeat(43), second = 'B'.repeat(42) + '_';
 const reply = (status: number, data?: unknown) => ({ response: { ok: status < 300, status }, data });
 const state = (token: string | null, revision: number) => ({ data: { link: token ? { token, createdAt: '2026-12-02T18:00:00Z' } : null, revision } });
 const link = (token: string) => window.location.origin + '/display/' + token;
-beforeEach(() => { demo.mode = undefined; demo.status = 'ready'; client.GET.mockReset(); client.POST.mockReset(); client.DELETE.mockReset(); });
+beforeEach(() => {
+  demo.mode = undefined; demo.status = 'ready';
+  client.GET.mockReset(); client.POST.mockReset(); client.PUT.mockReset(); client.DELETE.mockReset();
+});
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); window.history.replaceState(null, '', '/'); });
 
 describe('a settings link above Gym displays', () => {
@@ -292,5 +295,140 @@ describe('the display link', () => {
     render();
     expect((await screen.findByRole('alert')).textContent).toBe('The display link could not be loaded.Try again');
     expect(document.body.textContent).not.toContain('private details');
+  });
+});
+
+describe('after the read of the link that follows a gym\'s first document has failed', () => {
+  const creed = { id: '01936f3e-0000-7000-8000-000000000001', title: 'Our creed', kind: 'text', body: 'Show up.', file: null, position: 0, revision: 1,
+    createdAt: '2026-12-02T18:00:00.000Z' };
+  /** Answers as the server does: no display settings until the first document makes them, at revision 1. */
+  function gym() {
+    const server = { revision: 0, token: null as string | null, enabled: false, added: false, failures: 1 };
+    const leaderboard = () => reply(200, { data: { enabled: server.enabled, includeMinors: false, style: 'podium', showPhotos: true, revision: server.revision } });
+    const refusal = () => reply(409, { error: { code: 'conflict' } });
+    client.GET.mockImplementation(async (path: string) => {
+      if (path === '/api/displays/link') return server.added && server.failures-- > 0 ? reply(500) : reply(200, state(server.token, server.revision));
+      if (path === '/api/displays/leaderboard') return leaderboard();
+      return reply(200, { data: server.added ? [creed] : [] });
+    });
+    client.POST.mockImplementation(async (path: string, { body }: { body: { revision?: number } }) => {
+      if (path === '/api/displays/documents') { server.added = true; server.revision = 1; return reply(201, { data: creed }); }
+      if (body.revision !== server.revision) return refusal();
+      server.token = second; server.revision += 1;
+      return reply(200, state(server.token, server.revision));
+    });
+    client.PUT.mockImplementation(async (_path: string, { body }: { body: { revision: number; enabled: boolean } }) => {
+      if (body.revision !== server.revision) return refusal();
+      server.enabled = body.enabled; server.revision += 1;
+      return leaderboard();
+    });
+    return server;
+  }
+  async function addDocument() {
+    const user = userEvent.setup(); render();
+    const panel = within(await screen.findByRole('region', { name: 'Weekly leaderboard' }));
+    await panel.findByRole('checkbox', { name: 'Show the leaderboard' });
+    await user.click(await screen.findByRole('button', { name: 'Add a document' }));
+    const dialog = within(screen.getByRole('dialog'));
+    await user.type(dialog.getByLabelText('Title'), 'Our creed');
+    await user.type(dialog.getByLabelText('Text', { selector: 'textarea' }), 'Show up.');
+    await user.click(dialog.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Document added.')).toBeDefined();
+    const createLink = async () => {
+      await user.click(screen.getByRole('button', { name: 'Create display link' }));
+    };
+    const saveLeaderboard = async () => {
+      await user.click(panel.getByRole('checkbox', { name: 'Show the leaderboard' }));
+      await user.click(panel.getByRole('button', { name: 'Save' }));
+    };
+    return { user, panel, createLink, saveLeaderboard };
+  }
+  it.each(['the link', 'the leaderboard'])('changes %s first, then the other, with no refusal', async (which) => {
+    const server = gym();
+    const { createLink, saveLeaderboard } = await addDocument();
+    const actions = [[createLink, 'Display link created.'], [saveLeaderboard, 'Leaderboard settings saved.']] as const;
+    for (const [act, done] of which === 'the link' ? actions : [actions[1], actions[0]]) {
+      await act();
+      expect(await screen.findByText(done)).toBeDefined();
+      expect(screen.queryByRole('alert')).toBeNull();
+    }
+    expect(server).toMatchObject({ token: second, enabled: true, revision: 3 });
+  });
+  it('still refuses to create a link somebody else has made since', async () => {
+    const server = gym();
+    const { createLink } = await addDocument();
+    Object.assign(server, { token: first, revision: 2 });
+    await createLink();
+    expect((await screen.findByRole('alert')).textContent).toBe('The display link was changed somewhere else. It has been reloaded.');
+    expect(screen.getByText(link(first))).toBeDefined();
+    expect(client.POST).not.toHaveBeenCalledWith('/api/displays/link', expect.anything());
+  });
+  it('still refuses a leaderboard save over one somebody else has made since', async () => {
+    const server = gym();
+    const { panel, saveLeaderboard } = await addDocument();
+    // Somebody else turned the leaderboard on: ticking the box here would then save it off again.
+    Object.assign(server, { enabled: true, revision: 2 });
+    await saveLeaderboard();
+    expect(await panel.findByText('The display settings were changed somewhere else. They have been reloaded.')).toBeDefined();
+    expect(client.PUT).not.toHaveBeenCalled();
+    expect(panel.getByRole('checkbox', { name: 'Show the leaderboard' })).toHaveProperty('checked', true);
+  });
+  it('changes nothing while the link still cannot be read, and keeps the unsaved change', async () => {
+    const server = gym();
+    server.failures = 3;
+    const { user, panel, createLink, saveLeaderboard } = await addDocument();
+    await createLink();
+    expect((await screen.findByRole('alert')).textContent).toBe('The request failed. Try again.');
+    await saveLeaderboard();
+    expect(await panel.findByText('The request failed. Try again.')).toBeDefined();
+    expect(client.PUT).not.toHaveBeenCalled();
+    expect(client.POST).toHaveBeenCalledTimes(1);
+    expect(panel.getByRole('checkbox', { name: 'Show the leaderboard' })).toHaveProperty('checked', true);
+    await user.click(panel.getByRole('button', { name: 'Save' }));
+    expect(await panel.findByText('Leaderboard settings saved.')).toBeDefined();
+    expect(server.enabled).toBe(true);
+  });
+  it('keeps a link made while the read a leaderboard save made first was still under way', async () => {
+    gym();
+    const { createLink, saveLeaderboard } = await addDocument();
+    const answer = client.GET.getMockImplementation()!;
+    let release: (() => void) | undefined;
+    client.GET.mockImplementation((path: string) => {
+      if (path !== '/api/displays/link' || release) return answer(path);
+      const old = reply(200, state(null, 1));
+      return new Promise((resolve) => { release = () => resolve(old); });
+    });
+    await saveLeaderboard();
+    await createLink();
+    expect(await screen.findByText('Display link created.')).toBeDefined();
+    await act(async () => { release!(); });
+    expect(await screen.findByText('Leaderboard settings saved.')).toBeDefined();
+    expect(screen.getAllByText(link(second))).toHaveLength(1);
+  });
+  it('keeps a saved leaderboard when an older read of it answers after the save', async () => {
+    const server = gym();
+    const { panel, saveLeaderboard } = await addDocument();
+    const answer = client.GET.getMockImplementation()!;
+    let reads = 0, release: (() => void) | undefined;
+    client.GET.mockImplementation(async (path: string) => {
+      if (path !== '/api/displays/leaderboard') return answer(path);
+      const read = ++reads;
+      // The save's own read, taking a moment as a request does: somebody else made the link since the link was read.
+      if (read === 1) {
+        Object.assign(server, { token: first, revision: 2 });
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      // The panel's read, started as the link's revision moved: it answers late, with what was there before the save.
+      if (read === 2) {
+        const old = reply(200, { data: { enabled: false, includeMinors: false, style: 'podium', showPhotos: true, revision: 1 } });
+        return new Promise((resolve) => { release = () => resolve(old); });
+      }
+      return answer(path);
+    });
+    await saveLeaderboard();
+    expect(await panel.findByText('Leaderboard settings saved.')).toBeDefined();
+    await act(async () => { release!(); });
+    expect(panel.queryByText('The display settings were changed somewhere else. They have been reloaded.')).toBeNull();
+    expect(panel.getByRole('checkbox', { name: 'Show the leaderboard' })).toHaveProperty('checked', true);
   });
 });

@@ -2,7 +2,7 @@
 // @vitest-environment jsdom
 // A health list that failed keeps its notice while it reads again, and keeps the keyboard focus when a read works.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ShellServicesContext } from '../../app/context.js';
 import { api } from '../../lib/api.js';
@@ -144,5 +144,44 @@ describe.each(lists.slice(0, 2))('$name after a failed reread', ({ view, data, l
     await answer(data);
     expect(screen.queryByRole('alert')).toBeNull();
     expect(document.activeElement).toBe(landing());
+  });
+});
+
+const dialogs = [
+  { ...lists[0]!, open: 'Dismiss all', confirm: 'Dismiss all' },
+  { ...lists[1]!, open: 'Retry', confirm: 'Retry' },
+];
+describe.each(dialogs)('the $name confirmation after a failed reread', ({ view, data, open, confirm }) => {
+  async function dialogOpen() {
+    GET.mockResolvedValue(ok({ data }));
+    start(view);
+    await settle();
+    fireEvent.click(screen.getByRole('button', { name: open }));
+    return within(screen.getByRole('dialog'));
+  }
+  async function failAndRetry() {
+    failRead();
+    await poll();
+    await settle();
+    const button = retry();
+    act(() => button.focus());
+    GET.mockResolvedValue(ok({ data }));
+    fireEvent.click(button);
+    await settle();
+    expect(screen.queryByRole('alert')).toBeNull();
+  }
+  it('moves the focus to Cancel when a read removes the notice that held it', async () => {
+    const dialog = await dialogOpen();
+    await failAndRetry();
+    expect(document.activeElement).toBe(dialog.getByRole('button', { name: 'Cancel' }));
+  });
+  it('keeps the focus in the dialog when Cancel is off because the action is being sent', async () => {
+    vi.mocked(api.POST).mockImplementation(() => new Promise(() => {}));
+    const dialog = await dialogOpen();
+    fireEvent.click(dialog.getByRole('button', { name: confirm }));
+    await settle();
+    expect((dialog.getByRole('button', { name: 'Cancel' }) as HTMLButtonElement).disabled).toBe(true);
+    await failAndRetry();
+    expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true);
   });
 });

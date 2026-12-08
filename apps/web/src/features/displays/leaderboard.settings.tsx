@@ -28,9 +28,12 @@ const sameDraft = (a: Draft, b: Draft) =>
  * The panel saves with the revision of the settings it shows. It reports a save's new revision to the link only when
  * the save started from the link's own revision, so the link never takes a revision for a state it hasn't loaded; and
  * when the link's revision moves past it, it reloads its settings, with Save off until it has, keeping unsaved changes
- * only if what was saved didn't change.
+ * only if what was saved didn't change. When the link has a read to make up (`readMissed` answers with it), a save
+ * reads the settings again first, and goes ahead from their revision unless what was saved changed.
  */
-export function LeaderboardDisplaySettings({ token, revision, onRevision }: DisplayPanelProps) {
+export function LeaderboardDisplaySettings({ token, revision, onRevision, readMissed }: DisplayPanelProps & {
+  readonly readMissed?: () => Promise<{ readonly revision: number } | null>;
+}) {
   const mode = useDemoMode(), discovery = useDemoDiscoveryStatus();
   const codes = discovery === 'ready' && mode !== 'showcase';
   const [saved, setSaved] = useState<LeaderboardSettings | null>(null);
@@ -59,7 +62,8 @@ export function LeaderboardDisplaySettings({ token, revision, onRevision }: Disp
     if (!asked.current && shown.current && shown.current.revision >= revision) return;
     let active = true;
     void load().then((next) => {
-      if (!active) return;
+      // A save made while this read was under way has the newer answer.
+      if (!active || (shown.current && next.revision < shown.current.revision)) return;
       const before = shown.current, own = asked.current;
       asked.current = false;
       const same = before !== null && sameDraft(draftOf(before), draftOf(next));
@@ -90,8 +94,19 @@ export function LeaderboardDisplaySettings({ token, revision, onRevision }: Disp
   async function save() {
     if (!saved) return;
     setBusy(true); setMessage(null);
-    const from = saved.revision, linkCurrent = from === revision;
+    let from = saved.revision, linkRevision = revision;
     try {
+      const link = await readMissed?.();
+      if (link) {
+        const current = await load();
+        if (!sameDraft(draftOf(saved), draftOf(current))) {
+          show(current);
+          setMessage({ error: true, text: text('conflict') });
+          return;
+        }
+        show(current, true);
+        from = current.revision; linkRevision = link.revision;
+      }
       const result = await api.PUT('/api/displays/leaderboard', { body: { ...draft, revision: from } });
       if (result.response.status === 409) {
         try {
@@ -106,7 +121,7 @@ export function LeaderboardDisplaySettings({ token, revision, onRevision }: Disp
       if (!result.response.ok) throw new Error();
       const next = parseResponse(leaderboardSettingsResponseSchema, result.data).data;
       show(next);
-      if (linkCurrent) onRevision(next.revision);
+      if (from === linkRevision) onRevision(next.revision);
       setMessage({ error: false, text: text('saved') });
     } catch { setMessage({ error: true, text: text('error') }); }
     finally { setBusy(false); }

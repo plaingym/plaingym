@@ -22,6 +22,8 @@ const label = (key: string, values?: Record<string, string | number>) => t('heal
 export function ChargeFailures({ gymId, reporting }: { gymId: string; reporting: boolean }) {
   const cache = useQueryClient(), [confirming, setConfirming] = useState<readonly string[] | null>(null);
   const { notice, target } = useNoticeFocus<HTMLHeadingElement>();
+  // The same for the dialog's copy of the notice: its focus goes to Cancel, or, while that is off, to what held it.
+  const { notice: dialogNotice, target: cancel } = useNoticeFocus<HTMLButtonElement>();
   // Under the health query's key, so one invalidation refreshes the tiles and this list together.
   const query = useQuery({ queryKey: ['health', gymId, 'charge-failures'], queryFn: async ({ signal }) => {
     const result = await api.GET(healthContracts.listChargeFailures.path, { signal: healthReadSignal(signal), cache: 'no-store' });
@@ -89,10 +91,10 @@ export function ChargeFailures({ gymId, reporting }: { gymId: string; reporting:
       <div className="space-y-4"><p>{label('confirmHelp')}</p>
         {dismiss.isError && <Alert variant="error" focusOnReveal>{label('dismissFailed')}</Alert>}
         {/* The dialog covers the list's own retry. */}
-        {unread}
+        {unread && <div ref={dialogNotice}>{unread}</div>}
         <div className="flex flex-col gap-3 sm:flex-row">
           {actions && <Button disabled={dismiss.isPending} onClick={() => dismiss.mutate(confirming)}>{label(dismiss.isPending ? 'working' : 'confirm')}</Button>}
-          <Button variant="outline" disabled={dismiss.isPending} onClick={closeConfirm}>{label('cancel')}</Button></div></div>
+          <Button ref={dismiss.isPending ? null : cancel} variant="outline" disabled={dismiss.isPending} onClick={closeConfirm}>{label('cancel')}</Button></div></div>
     </Dialog>}
   </section>;
 }

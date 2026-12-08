@@ -122,7 +122,10 @@ the waiver template checks in `infra/pdf/document.ts`, an image as a PNG or JPEG
 reads it back and checks it again. A gym keeps at most 50. Create, update and reorder first lock the gym's
 `display_settings` row (`lockDocuments`; it never changes an existing row, and a gym without one gets an empty row,
 so its display link state then reads revision 1 rather than 0; **Settings → Gym displays** reads that state again
-after each saved document change, so the link's next change sends the current revision), then count, check that no other document names the file, and compute the position, so concurrent
+after each saved document change, so the link's next change sends the current revision, and if that read fails, the
+next link change or leaderboard save makes it first: a link change is still refused when somebody else changed the
+link, and a leaderboard save when somebody else changed the leaderboard's settings), then count, check that no other
+document names the file, and compute the position, so concurrent
 requests can't share a file or a position. A document names only an upload younger than `documentFileNamingAge`
 (23 hours), checked under the lock; an update sending back its own file is not a new naming and skips the check. Replacing or deleting a document marks its old file deleted after the change
 commits (`releaseFiles`). The service needs the gym's file storage, passed once by the runtime with

@@ -392,6 +392,28 @@ describe('health tile time limit', () => {
   }
   const ask = (service: ReturnType<typeof createHealthService>, locale: typeof english, gymId = context.gymId) =>
     withLocale(locale, () => service.get({ ...context, gymId })).then((response) => response.data.tiles.find((tile) => tile.id === b)?.message);
+  /** Each language asks once a minute for eight hours: when the hung line was first logged, and the reads started. */
+  async function hangForEightHours(...locales: Array<typeof english>) {
+    const { provider, resolvers } = manual(), service = createHealthService([provider], options);
+    const start = Date.now(), logged = hungLines().length;
+    let reachedAfter: number | undefined;
+    while (Date.now() - start < eightHours) {
+      const answers = Promise.all(locales.map((locale) => ask(service, locale)));
+      await vi.advanceTimersByTimeAsync(5000);
+      await answers;
+      if (hungLines().length > logged) reachedAfter ??= Date.now() - start;
+      await vi.advanceTimersByTimeAsync(55_000);
+    }
+    return { reachedAfter: reachedAfter!, reads: resolvers.length };
+  }
+  it('does not reach maxHungReads sooner with a second language, whose spare reads have a limit of their own', async () => {
+    const one = await hangForEightHours(english);
+    const two = await hangForEightHours(english, portuguese);
+    expect(one.reads).toBe(12);
+    // The twelve of one language and four spare ones.
+    expect(two.reads).toBe(16);
+    expect(two.reachedAfter).toBeGreaterThanOrEqual(one.reachedAfter);
+  });
   it('keeps a hanging tile within one set of caps for two languages, and reads for both once it settles', async () => {
     const { provider, resolvers } = manual();
     const service = createHealthService([provider], options);
@@ -401,13 +423,13 @@ describe('health tile time limit', () => {
       expect(await answers).toEqual([stillChecking.en, stillChecking['pt-BR']]);
       await vi.advanceTimersByTimeAsync(55_000);
     }
-    expect(resolvers).toHaveLength(12);
+    expect(resolvers).toHaveLength(16);
     expect(hungLines()).toHaveLength(1);
     resolvers.forEach((resolve) => resolve());
     await vi.advanceTimersByTimeAsync(0);
     const answers = Promise.all([ask(service, english), ask(service, portuguese)]);
-    expect(resolvers).toHaveLength(14);
-    resolvers.slice(12).forEach((resolve) => resolve());
+    expect(resolvers).toHaveLength(18);
+    resolvers.slice(16).forEach((resolve) => resolve());
     expect(await answers).toEqual(['Answered in en', 'Answered in pt-BR']);
     expect(vi.getTimerCount()).toBe(0);
   });
@@ -419,13 +441,18 @@ describe('health tile time limit', () => {
     return answers;
   }
   const spanish = { language: 'es', formattingLocale: 'es' };
-  /** A provider whose reads hang for good until `dependency.answering`, then answer after `dependency.ms`. */
+  /**
+   * A provider whose reads hang for good until `dependency.answering`, then answer after `dependency.ms`.
+   * `dependency.settleFirst(n)` answers the read of call `n`, counted from 0, though it started while hanging.
+   */
   function recovering() {
-    const dependency = { calls: 0, answering: false, ms: 0 };
+    const resolvers: Array<() => void> = [];
+    const dependency = { calls: 0, answering: false, ms: 0, settleFirst: (call: number) => resolvers[call]!() };
     const provider = healthProvider(b, () => {
       dependency.calls++;
       const message = 'Answered in ' + currentLocale().language;
       return new Promise<HealthTile>((resolve) => {
+        resolvers.push(() => resolve({ ...tileOf(b), message }));
         if (dependency.answering) setTimeout(() => resolve({ ...tileOf(b), message }), dependency.ms);
       });
     });
@@ -476,6 +503,36 @@ describe('health tile time limit', () => {
     for (let second = 191; second < 1800; second += 31) await askAt(service, second, english, portuguese, spanish);
     expect(resolvers).toHaveLength(5);
   });
+  it('answers the language holding the spare read once the tile answers a newer read', async () => {
+    const { dependency, service } = recovering();
+    await askAt(service, 0, english, portuguese);
+    // The Portuguese read is the second call. Both English reads and the spare one hang for good.
+    for (const second of [31, 151]) await askAt(service, second, english);
+    expect(dependency.calls).toBe(4);
+    dependency.answering = true;
+    dependency.settleFirst(1);
+    expect(await askAt(service, 160, portuguese)).toEqual(['Answered in pt-BR']);
+    for (const second of [166, 200, 400, 1000, 1700]) expect(await askAt(service, second, english)).toEqual(['Answered in en']);
+    expect(await askAt(service, 1750, portuguese)).toEqual(['Answered in pt-BR']);
+  });
+  it('starts only one more read for the spare read\'s language while it hangs', async () => {
+    const { provider, resolvers } = manual(), service = createHealthService([provider], options);
+    await askAt(service, 0, english, portuguese);
+    for (const second of [31, 151]) await askAt(service, second, english);
+    resolvers[1]!();
+    await vi.advanceTimersByTimeAsync(0);
+    const newer = ask(service, portuguese);
+    resolvers[4]!();
+    expect(await newer).toBe('Answered in pt-BR');
+    await askAt(service, 160, english);
+    expect(resolvers).toHaveLength(6);
+    // Another read settling later opens nothing while that one is still in flight.
+    const later = ask(service, portuguese);
+    resolvers[6]!();
+    expect(await later).toBe('Answered in pt-BR');
+    for (let second = 300; second < 1800; second += 121) await askAt(service, second, english);
+    expect(resolvers).toHaveLength(7);
+  });
   it('gives a held-back language the late answer of its own read while another language has the spare read', async () => {
     const { provider, resolvers } = manual(), service = createHealthService([provider], options);
     await askAt(service, 0, english, portuguese);
@@ -506,7 +563,7 @@ describe('health tile time limit', () => {
     expect(dependency.calls).toBe(3);
     expect(await askAt(service, 1800, english)).toEqual(['Answered in en']);
   });
-  it('lets one read past the cap for a second language whose reads keep hanging, and none past maxHungReads', async () => {
+  it('lets one read past the cap for a second language whose reads keep hanging, and none past maxHungSpareReads', async () => {
     const { provider, resolvers } = manual(), hung = createHealthService([provider], options);
     await askAt(hung, 0, english, portuguese);
     await askAt(hung, 31, english);
@@ -515,7 +572,7 @@ describe('health tile time limit', () => {
     for (let second = 182; second < 1800; second += 31) await askAt(hung, second, english, portuguese);
     expect(resolvers).toHaveLength(4);
 
-    const limited = manual(), service = createHealthService([limited.provider], { ...options, maxHungReads: 3 });
+    const limited = manual(), service = createHealthService([limited.provider], { ...options, maxHungReads: 3, maxHungSpareReads: 0 });
     const start = Date.now() / 1000;
     await askAt(service, start, english, portuguese);
     await askAt(service, start + 31, english);

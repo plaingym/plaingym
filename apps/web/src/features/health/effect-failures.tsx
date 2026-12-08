@@ -26,6 +26,8 @@ export function EffectFailures({ gymId, reporting, timezone }: { gymId: string; 
   const cache = useQueryClient();
   const [confirming, setConfirming] = useState<{ action: 'retry' | 'dismiss'; effect: ExhaustedEffect } | null>(null);
   const { notice, target } = useNoticeFocus<HTMLHeadingElement>();
+  // The same for the dialog's copy of the notice: its focus goes to Cancel, or, while that is off, to what held it.
+  const { notice: dialogNotice, target: cancel } = useNoticeFocus<HTMLButtonElement>();
   const query = useQuery({ queryKey: ['health', gymId, 'effect-failures'], enabled: reporting, refetchInterval: 60_000,
     queryFn: async ({ signal }) => {
       const result = await api.GET(healthContracts.listEffectFailures.path, { signal: healthReadSignal(signal), cache: 'no-store' });
@@ -78,10 +80,10 @@ export function EffectFailures({ gymId, reporting, timezone }: { gymId: string; 
         {confirming.action === 'retry' && <p>{label('recoveryBudget')}</p>}
         {mutation.isError && <Alert variant="error" focusOnReveal>{label('actionFailed')}</Alert>}
         {/* The dialog covers the list's own retry. */}
-        {unread}
+        {unread && <div ref={dialogNotice}>{unread}</div>}
         <div className="flex flex-col gap-3 sm:flex-row">
           {actions && <Button disabled={mutation.isPending} onClick={() => mutation.mutate(confirming)}>{label(mutation.isPending ? 'working' : confirming.action)}</Button>}
-          <Button variant="outline" disabled={mutation.isPending} onClick={close}>{label('cancel')}</Button>
+          <Button ref={mutation.isPending ? null : cancel} variant="outline" disabled={mutation.isPending} onClick={close}>{label('cancel')}</Button>
         </div>
       </div>
     </Dialog>}

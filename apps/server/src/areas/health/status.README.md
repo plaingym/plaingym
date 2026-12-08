@@ -23,12 +23,17 @@ answering again: a two-minute retry may start it, and so may any refresh once th
 read has settled, so a tile that answers again keeps answering while its older reads hang. While
 one language has the spare read, a refresh held back in another also waits within its 5 seconds
 for a read to settle and then tries again. A spare read that hangs too counts only against its
-own language and formats, and the tile has no other until it settles or is 30 minutes old. A
+own language and formats, and no other language gets one until it settles or is 30 minutes old. So that
+it isn't stuck behind its own spare read, that language may start one more once the tile's newest read
+has settled, at once if the read it was waiting on is the spare, with at most one such extra read in
+flight per tile; the extra read counts as a spare. A
 read still unsettled 30 minutes after it started no longer counts
 toward the three or as the spare, so a tile whose reads hang for good is checked again, but never beyond 12
-unsettled reads of any age per gym and tile: at that cap a refresh waits as it does at the cap of three, and
-the first refresh held back by it logs `health.tile_hung` once, with the gym ID, the tile ID
-and the count, until the count falls below the cap; if none of those reads ever settles, the tile reads
+unsettled reads of any age per gym and tile, not counting spare reads, which have their own limit of four
+(16 in all): at the limit of 12 a refresh waits as it does at the cap of three (a spare read may still start
+while three reads under 30 minutes old fill that cap), and the first refresh held back by it logs
+`health.tile_hung` once, with the gym ID, the tile ID and the count of all unsettled reads, until the reads
+counted toward the 12 fall below it; if no read ever settles, the tile reads
 "Still checking" until the app restarts, even after its dependency answers again). Each read's
 database statements run under a 10-second `statement_timeout` (`withStatementTimeout` from
 `@plaingym/db`; the `statementTimeoutMs` option, at least the tile limit), so a read stuck in

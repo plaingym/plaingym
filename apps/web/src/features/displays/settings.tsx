@@ -44,11 +44,23 @@ export function GymDisplaysSettings() {
   const heading = useRef<HTMLHeadingElement>(null);
   /** Set while a refused change's read has failed: the read that works still says the change was refused. */
   const refused = useRef(false);
+  /** Set while the read after a document change has failed: the revision shown may be an old one. */
+  const missed = useRef(false);
   const load = useCallback(async () => {
     const result = await api.GET('/api/displays/link');
     if (!result.response.ok) throw new Error();
-    return parseResponse(displayLinkResponseSchema, result.data).data;
+    const next = parseResponse(displayLinkResponseSchema, result.data).data;
+    missed.current = false;
+    return next;
   }, []);
+  /** Before a change after such a failure: reads the link again. Null when there is no read to make up. */
+  const readMissed = useCallback(async () => {
+    if (!missed.current) return null;
+    const next = await load();
+    // A change made from here while this read was under way has the newer answer.
+    setState((current) => current && next.revision >= current.revision ? next : current);
+    return next;
+  }, [load]);
   useEffect(() => {
     let active = true;
     void load().then((next) => {
@@ -89,7 +101,10 @@ export function GymDisplaysSettings() {
     setBusy(true); setMessage(null); setConfirming(null); setCopied(false);
     refused.current = false;
     try {
-      const body = { revision: state.revision };
+      const read = await readMissed();
+      // The link isn't the one shown, so somebody else changed it: this change is refused, as the server would.
+      if (read && read.link?.token !== state.link?.token) { setMessage({ error: true, text: text('conflict') }); return; }
+      const body = { revision: (read ?? state).revision };
       const result = kind === 'off' ? await api.DELETE('/api/displays/link', { body })
         : await api.POST('/api/displays/link', { body: timers ? { ...body, changeTimerAddresses: true } : body });
       if (result.response.status === 409) {
@@ -112,12 +127,13 @@ export function GymDisplaysSettings() {
   }
   const onRevision = useCallback((revision: number) => setState((current) => current && { ...current, revision }), []);
   // A gym's first saved document change creates its display settings, so the link's state is read again and its actions
-  // send the current revision. A failure here says nothing, as the document change was saved.
+  // send the current revision. A failure here says nothing, as the document change was saved; the next change of the
+  // link or the leaderboard reads again first.
   const onDocumentsChanged = useCallback(() => {
     setRereading((count) => count + 1);
     // A change made from here while this read was under way has the newer answer.
     void load().then((next) => setState((current) => current && next.revision >= current.revision ? next : current))
-      .catch(() => {})
+      .catch(() => { missed.current = true; })
       .finally(() => setRereading((count) => count - 1));
   }, [load]);
   const waiting = busy || rereading > 0;
@@ -144,7 +160,8 @@ export function GymDisplaysSettings() {
         </div>
       </>}
     </div>}
-    {state && <LeaderboardDisplaySettings token={state.link?.token ?? null} revision={state.revision} onRevision={onRevision}/>}
+    {state && <LeaderboardDisplaySettings token={state.link?.token ?? null} revision={state.revision} onRevision={onRevision}
+      readMissed={readMissed}/>}
     {state && <DocumentsDisplaySettings token={state.link?.token ?? null} revision={state.revision} onRevision={onRevision}
       onChanged={onDocumentsChanged}/>}
     {confirming && <Dialog title={text(confirming === 'off' ? 'turnOff' : 'regenerate')} closeLabel={text('close')} onClose={() => setConfirming(null)}>
