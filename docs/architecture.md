@@ -161,7 +161,9 @@ only after this, so the signed-link `/api/links` routes then set the language ag
 in place of the signed-in person ([`public/links`](../apps/server/src/public/links/README.md#language)). The session
 middleware answers the auth library's paths (`/api/auth/*` but the bootstrap) itself, so the app sets their language
 before it, under the same rules for an anonymous visitor (the switcher's choice, else the gym's), and keeps no cookie of
-a `?lang=` there: the login switch page is written in it, while every sign-in mail still takes its reader's. The sign-in
+a `?lang=` there. A login link opened without a switcher choice by a browser signed in at that gym then follows the
+signed-in person's own language, so the login switch page reads as their other pages do, while every sign-in mail still
+takes its reader's. The sign-in
 email change's confirmation page learns its link only when its script posts the token back to it, and answers that post
 under the same rules with the account the link names ([`areas/staff`](../apps/server/src/areas/staff/profiles.md#your-account)). The request
 context carries the result (`language`, `formattingLocale`), and `currentLanguage()` and `currentFormattingLocale()`

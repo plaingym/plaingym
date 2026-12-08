@@ -411,6 +411,118 @@ describe('health tile time limit', () => {
     expect(await answers).toEqual(['Answered in en', 'Answered in pt-BR']);
     expect(vi.getTimerCount()).toBe(0);
   });
+  /** Asks at `second` (seconds from the start) and returns the answer once the limit has passed. */
+  async function askAt(service: ReturnType<typeof createHealthService>, second: number, ...locales: Array<typeof english>) {
+    await vi.advanceTimersByTimeAsync(second * 1000 - Date.now());
+    const answers = Promise.all(locales.map((locale) => ask(service, locale)));
+    await vi.advanceTimersByTimeAsync(5000);
+    return answers;
+  }
+  const spanish = { language: 'es', formattingLocale: 'es' };
+  /** A provider whose reads hang for good until `dependency.answering`, then answer after `dependency.ms`. */
+  function recovering() {
+    const dependency = { calls: 0, answering: false, ms: 0 };
+    const provider = healthProvider(b, () => {
+      dependency.calls++;
+      const message = 'Answered in ' + currentLocale().language;
+      return new Promise<HealthTile>((resolve) => {
+        if (dependency.answering) setTimeout(() => resolve({ ...tileOf(b), message }), dependency.ms);
+      });
+    });
+    return { dependency, service: createHealthService([provider], options) };
+  }
+  it('recovers at the next two-minute retry when the first reads of two languages filled the cap, and keeps answering', async () => {
+    const { dependency, service } = recovering();
+    await askAt(service, 0, english, portuguese);
+    await askAt(service, 31, english);
+    expect(dependency.calls).toBe(3);
+    // The cap is full and the reads stay hung after the dependency answers again. The newest English read isn't two
+    // minutes old yet, so nothing starts for it.
+    dependency.answering = true;
+    expect(await askAt(service, 145, english)).toEqual([stillChecking.en]);
+    expect(dependency.calls).toBe(3);
+    expect(await askAt(service, 151, english)).toEqual(['Answered in en']);
+    expect(await askAt(service, 157, portuguese)).toEqual(['Answered in pt-BR']);
+    expect(dependency.calls).toBe(5);
+    for (const second of [163, 200, 400, 1000, 1700, 1790, 1801, 1900]) {
+      expect(await askAt(service, second, english)).toEqual(['Answered in en']);
+      expect(await askAt(service, second + 5, portuguese)).toEqual(['Answered in pt-BR']);
+    }
+    // A language that never had a read gets one too.
+    expect(await askAt(service, 1950, spanish)).toEqual(['Answered in es']);
+  });
+  it('answers two languages asking at the same moment, one after the other, once a hanging tile recovers', async () => {
+    const { dependency, service } = recovering();
+    await askAt(service, 0, english, portuguese);
+    await askAt(service, 31, english);
+    Object.assign(dependency, { answering: true, ms: 1000 });
+    // Portuguese still has its hung first read to wait on, and English takes the spare read first.
+    for (const second of [151, 157, 200, 400, 1000, 1700]) {
+      expect(await askAt(service, second, english, portuguese, spanish)).toEqual(['Answered in en', 'Answered in pt-BR', 'Answered in es']);
+    }
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it("keeps another language's slot when the read past the cap hangs too", async () => {
+    const { provider, resolvers } = manual(), service = createHealthService([provider], options);
+    await askAt(service, 0, english, portuguese);
+    await askAt(service, 31, english);
+    await askAt(service, 151, english);
+    expect(resolvers).toHaveLength(4);
+    // The Portuguese read settles: two English reads and the spare one stay hung.
+    resolvers[1]!();
+    await askAt(service, 160, portuguese);
+    expect(resolvers).toHaveLength(5);
+    // English has its three, and the tile its four.
+    for (let second = 191; second < 1800; second += 31) await askAt(service, second, english, portuguese, spanish);
+    expect(resolvers).toHaveLength(5);
+  });
+  it('gives a held-back language the late answer of its own read while another language has the spare read', async () => {
+    const { provider, resolvers } = manual(), service = createHealthService([provider], options);
+    await askAt(service, 0, english, portuguese);
+    await askAt(service, 31, english);
+    await askAt(service, 151, english);
+    const held = ask(service, portuguese);
+    await vi.advanceTimersByTimeAsync(1000);
+    resolvers[1]!();
+    expect(await held).toBe('Answered in pt-BR');
+    expect(resolvers).toHaveLength(4);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it('recovers at the two-minute retry after more than 30 minutes of hanging', async () => {
+    const { dependency, service } = recovering();
+    await askAt(service, 0, english, portuguese);
+    for (const second of [31, 151, 1800]) await askAt(service, second, english);
+    await askAt(service, 1831, portuguese);
+    await askAt(service, 1951, english);
+    expect(dependency.calls).toBe(7);
+    dependency.answering = true;
+    for (const second of [2072, 2100, 2500]) expect(await askAt(service, second, english, portuguese)).toEqual(['Answered in en', 'Answered in pt-BR']);
+  });
+  it('keeps the cap of three for one language after two minutes, with nothing spare', async () => {
+    const { dependency, service } = recovering();
+    for (const second of [0, 31, 151]) await askAt(service, second, english);
+    dependency.answering = true;
+    for (let second = 182; second < 1790; second += 31) expect(await askAt(service, second, english)).toEqual([stillChecking.en]);
+    expect(dependency.calls).toBe(3);
+    expect(await askAt(service, 1800, english)).toEqual(['Answered in en']);
+  });
+  it('lets one read past the cap for a second language whose reads keep hanging, and none past maxHungReads', async () => {
+    const { provider, resolvers } = manual(), hung = createHealthService([provider], options);
+    await askAt(hung, 0, english, portuguese);
+    await askAt(hung, 31, english);
+    await askAt(hung, 151, english, portuguese);
+    expect(resolvers).toHaveLength(4);
+    for (let second = 182; second < 1800; second += 31) await askAt(hung, second, english, portuguese);
+    expect(resolvers).toHaveLength(4);
+
+    const limited = manual(), service = createHealthService([limited.provider], { ...options, maxHungReads: 3 });
+    const start = Date.now() / 1000;
+    await askAt(service, start, english, portuguese);
+    await askAt(service, start + 31, english);
+    await askAt(service, start + 151, english, portuguese);
+    expect(limited.resolvers).toHaveLength(3);
+    expect(hungLines()).toHaveLength(1);
+  });
   it('starts the read of a held-back language as soon as a slot frees within the time limit', async () => {
     const { provider, resolvers } = manual();
     const service = createHealthService([provider], { ...options, maxUnsettledReads: 1, maxHungReads: 1 });

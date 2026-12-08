@@ -96,11 +96,11 @@ it('reads a signed-in person\'s language in no transaction of its own: a static 
     const saved = await transactions(path, cookie, extra), switched = await transactions(path, both(cookie, chosen), extra);
     expect(saved.count, `${who}: transactions with a saved language`).toBe(switched.count);
   }
-  // A signed link's answer is in its reader's language, which the link route reads once the bearer has resolved; the
-  // visitor's own is never read for it (the visitor here isn't signed in).
+  // A signed link's answer is in its reader's language, read in the transaction that resolves the bearer; the visitor's
+  // own is never read for it (the visitor here isn't signed in).
   const link = { authorization: `Bearer ${token}` };
   expect((await transactions('/api/links/update-card', '', link)).count, 'signed link: the reader\'s language')
-    .toBe((await transactions('/api/links/update-card', chosen, link)).count + 1);
+    .toBe((await transactions('/api/links/update-card', chosen, link)).count);
 
   // Each signed-in person's saved language still decides their answer; a visitor gets the gym's.
   const language = async (cookie: string) => JSON.parse((await transactions('/api/auth/bootstrap', cookie)).body).data.language;

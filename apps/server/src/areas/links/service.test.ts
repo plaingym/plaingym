@@ -241,6 +241,25 @@ describe('token lifecycle', () => {
     await expect(service.revoke({ ...mutation, gymId: gymB }, created.link.id)).rejects.toMatchObject({ code: 'not_found' });
     await expect(service.markUsed({ gymId: gymB, linkId: created.link.id })).rejects.toMatchObject({ code: 'not_found' });
   });
+  it('resolves an active link with its own household\'s reader when asked, and any other link as before', async () => {
+    const home = async (language: string | null) => {
+      const email = `${uuidv7()}@example.test`, { id } = await factory('households', gymA, { email });
+      await factory('members', gymA, { householdId: id, email, language });
+      return service.create(mutation, { householdId: id, purpose: 'update_card', expiresAt: request().expiresAt });
+    };
+    const resolve = (token: string, gymId = gymA) => service.resolve(gymId, token, undefined, { withReader: true });
+    const portuguese = await home('pt-BR'), unsaved = await home(null);
+    for (const [link, language] of [[portuguese, 'pt-BR'], [unsaved, 'en']] as const) {
+      expect(await resolve(link.token)).toMatchObject({ status: 'active', reader: { language } });
+      expect((await resolve(link.token) as { reader?: unknown }).reader).toEqual(await service.readerLocale(gymA, link.token));
+      expect(await service.resolve(gymA, link.token)).not.toHaveProperty('reader');
+    }
+    expect(await resolve(portuguese.token, gymB)).toEqual({ status: 'not_found' });
+    await service.revoke(mutation, portuguese.link.id);
+    expect(await resolve(portuguese.token)).toEqual({ status: 'revoked' });
+    await service.markUsed({ gymId: gymA, linkId: unsaved.link.id });
+    expect(await resolve(unsaved.token)).toEqual({ status: 'used' });
+  });
   it('expires at the exact clock instant, including offset timestamp input', async () => {
     const created = await service.create(mutation, { ...request(), expiresAt: '2026-10-22T05:00:01-07:00' });
     const initial = clock.now();

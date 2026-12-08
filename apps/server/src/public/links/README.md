@@ -30,7 +30,8 @@ An `/api/links` answer to an active link is written in the same language, even
 in a browser with its own signed-in session: the language middleware runs before
 the bearer is resolved, so the routes set the request's language again for the
 link's reader (`withPrincipalLanguage`, `core/language.ts`), with the `lang`
-cookie first under the switcher's rules. The translated text in these answers is
+cookie first under the switcher's rules. Without a switcher choice, the transaction
+that resolves the bearer reads the reader's language too. The translated text in these answers is
 the refusals of a signature upload or a waiver signing; the other refusals'
 messages are English, and no answer carries a formatted date or amount. An
 unavailable link is refused before any member's language is read.

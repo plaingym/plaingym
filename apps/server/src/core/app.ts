@@ -6,8 +6,8 @@ import { demoContracts, portalSignedLinkContracts, ranksContracts, setupContract
 import type { Context, MiddlewareHandler } from 'hono';
 import { clock as systemClock, type Clock } from './clock.js';
 import type { GymContext, RequestContext, RequestEnvironment } from './context.js';
-import { withPrincipalLanguage } from './language.js';
-import { isAuthPath } from '../infra/auth/middleware.js';
+import { languageOptions } from './language.js';
+import { inAuthLanguage, isAuthPath } from '../infra/auth/middleware.js';
 import { createServerRegistry, type PermissionMiddleware, type ServerContributions } from './registry.js';
 import { errorHandler, normalizeError, respondError } from './errors.js';
 import { csrf, type CanonicalOrigin } from './csrf.js';
@@ -32,8 +32,9 @@ export interface AppOptions {
   readonly session: MiddlewareHandler<RequestEnvironment>;
   /**
    * The request's language (`createLanguageMiddleware`), after the session, whose signed-in person it reads. When set,
-   * the auth paths the session answers itself (`isAuthPath`) get theirs before the session, for an anonymous visitor
-   * (the switcher's choice, else the gym's, under the default packs) and keeping no cookie of a `?lang=`.
+   * the auth paths the session answers itself (`isAuthPath`) get theirs before the session, under this middleware's
+   * options, for an anonymous visitor (the switcher's choice, else the gym's) and keeping no cookie of a `?lang=`; a
+   * login link opened by a signed-in browser then follows that person's own (`infra/auth/middleware.ts`).
    */
   readonly language?: MiddlewareHandler<RequestEnvironment>;
   readonly authorize: PermissionMiddleware;
@@ -240,8 +241,9 @@ export function createApp(options: AppOptions): OpenAPIHono<RequestEnvironment> 
   // The session middleware answers auth requests itself, so the language middleware after it never runs for them: their
   // language is set here, before it, for the anonymous principal (the switcher's choice, else the gym's). No `?lang=`
   // cookie is kept on these paths: a header set before the auth library's own response wouldn't reliably reach it.
-  if (options.language) app.use('*', (context, next) => isAuthPath(context.req.path)
-    && (context.get('context').gym as GymContext | undefined) ? withPrincipalLanguage(context, next) : next());
+  const language = options.language && languageOptions(options.language);
+  if (language) app.use('*', (context, next) => isAuthPath(context.req.path)
+    && (context.get('context').gym as GymContext | undefined) ? inAuthLanguage(context, next, language) : next());
   app.use('*', options.session);
   if (options.language) app.use('*', options.language);
   app.use('*', csrf(options.origin));

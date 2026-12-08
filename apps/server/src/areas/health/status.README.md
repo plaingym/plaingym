@@ -16,8 +16,16 @@ running, no longer tracked), up to at most three unsettled reads per gym and til
 counted across all languages and formats: while three are unsettled a refresh waits on the
 newest read in its own language and formats, or, having none, waits within its 5 seconds for
 one of the tile's reads to settle and then starts its own (or shares one just started in its
-language and formats), reading "Still checking" if neither happens; and one settling lets the next refresh start another; a read still unsettled 30 minutes after it started no longer counts
-toward the three, so a tile whose reads hang for good is checked again, but never beyond 12
+language and formats), reading "Still checking" if neither happens; and one settling lets the
+next refresh start another. A tile read in more than one language or format has one spare read
+past the three, so a second staff language can't use up the read that finds the dependency
+answering again: a two-minute retry may start it, and so may any refresh once the tile's newest
+read has settled, so a tile that answers again keeps answering while its older reads hang. While
+one language has the spare read, a refresh held back in another also waits within its 5 seconds
+for a read to settle and then tries again. A spare read that hangs too counts only against its
+own language and formats, and the tile has no other until it settles or is 30 minutes old. A
+read still unsettled 30 minutes after it started no longer counts
+toward the three or as the spare, so a tile whose reads hang for good is checked again, but never beyond 12
 unsettled reads of any age per gym and tile: at that cap a refresh waits as it does at the cap of three, and
 the first refresh held back by it logs `health.tile_hung` once, with the gym ID, the tile ID
 and the count, until the count falls below the cap; if none of those reads ever settles, the tile reads

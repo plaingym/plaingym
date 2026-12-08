@@ -32,7 +32,8 @@ type LinkRow = typeof signedLinks.$inferSelect;
 export const signedLinkExpiryDays = campaignLimits.expiryDays;
 export type SignedLinkPrincipal = Extract<Principal, { kind: 'signed_link' }>;
 export type SignedLinkResolution =
-  | { readonly status: 'active'; readonly principal: SignedLinkPrincipal }
+  /** `reader`, when asked for: the language of whoever the link was made for, as `readerLocale` reads it. */
+  | { readonly status: 'active'; readonly principal: SignedLinkPrincipal; readonly reader?: Locale }
   /** With a pay link's own Checkout receipt: `processing` while that session's bank debit settles, `paid` once it paid. */
   | { readonly status: 'used'; readonly processing?: true; readonly paid?: true }
   | { readonly status: 'not_found' | 'expired' | 'revoked' };
@@ -252,7 +253,9 @@ export function createSignedLinksService(options: {
         isNull(signedLinks.usedAt), isNull(signedLinks.revokedAt), input.invoiceId ? eq(signedLinks.invoiceId, input.invoiceId) : undefined))
         .orderBy(desc(signedLinks.createdAt), desc(signedLinks.id))).map(metadata));
     },
-    async resolve(gymId: string, token: string, receipt?: { linkId: string; sessionId: string }): Promise<SignedLinkResolution> {
+    /** With `withReader`, an active link's reader is read in the same transaction; any other link reads no one's language. */
+    async resolve(gymId: string, token: string, receipt?: { linkId: string; sessionId: string },
+      { withReader = false }: { withReader?: boolean } = {}): Promise<SignedLinkResolution> {
       // Avoid unbounded hashing and never reveal whether a malformed credential has a row.
       if (!/^[A-Za-z0-9_-]{32,256}$/.test(token)) return { status: 'not_found' };
       return scope(gymId, async (tx) => {
@@ -268,7 +271,9 @@ export function createSignedLinksService(options: {
           if (invoice?.status === 'processing' && !row.revokedAt && row.expiresAt > clock.now()) return { status, processing: true };
           if (invoice && paidStatuses.has(invoice.status)) return { status, paid: true };
         }
-        return status === 'active' ? { status, principal: principal(row) } : { status };
+        if (status !== 'active') return { status };
+        return { status, principal: principal(row),
+          ...(withReader ? { reader: await recipientLocale(tx, gymId, row.householdId, row.memberId) } : {}) };
       });
     },
     /** The language of whoever a link was made for, whatever its state now; the gym's for a token that names none. */

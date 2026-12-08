@@ -93,9 +93,9 @@ async function setLanguages(gym: { language: string; languageSwitcher: boolean }
   await database.forGym(gymId, tx => tx.update(staffProfiles).set({ language: staff }));
 }
 
-/** Asks for a sign-in link to the sandbox owner as a browser holding `cookie`, and returns the mail it got. */
-async function askForLink(cookie?: string) {
-  const sandbox = app.sandbox, email = `owner.${sandbox.gymId}@example.invalid`;
+/** Asks for a sign-in link to `email` (the sandbox owner's) as a browser holding `cookie`, and returns the mail it got. */
+async function askForLink(cookie?: string, email = `owner.${app.sandbox.gymId}@example.invalid`) {
+  const sandbox = app.sandbox;
   const response = await app.post('/api/auth/sign-in/magic-link', { email, callbackURL: '/admin' }, sandbox.origin,
     cookie ? { cookie } : {});
   expect(response.status, await response.clone().text()).toBe(200);
@@ -158,6 +158,37 @@ it('writes the login switch page in the request\'s language through the runtime'
   expect(await open(`${student}; ${chose('en')}`)).toMatch(portuguese);
   await setLanguages({ language: 'en', languageSwitcher: false }, null);
   expect(await open(`${student}; ${chose('pt-BR')}`)).toMatch(english);
+}, 90_000);
+
+it('writes the login switch page in the signed-in person\'s own language through the runtime', async () => {
+  const sandbox = app.sandbox, gymId = sandbox.gymId, owner = await app.login('owner'), student = await app.login('student');
+  // A link to another staff login, whose own language never decides the page the owner's browser gets.
+  const email = `other.${uuidv7()}@example.invalid`;
+  const user = await factory('authUser', gymId, { email });
+  await factory('staffRoles', gymId, { userId: user.id, role: 'coach' });
+  const { url } = await askForLink(undefined, email);
+  const open = async (cookie: string, query = '') => {
+    const page = await app.runtime.app.request(url + query, { headers: app.headers(sandbox, cookie) });
+    expect(page.status, await page.clone().text()).toBe(200);
+    expect(page.headers.get('set-cookie')).toBeNull();
+    const text = await page.text();
+    expect(text).toContain(email);
+    return /<html lang="([^"]+)">.*<title>([^<]+)<\/title>/s.exec(text)?.slice(1);
+  };
+  const portuguese = ['pt-BR', 'Entrar com outra conta?'], english = ['en', 'Sign in as someone else?'];
+
+  // Nothing saved: the gym's.
+  await setLanguages({ language: 'en', languageSwitcher: true }, null);
+  expect(await open(owner)).toEqual(english);
+  // Portuguese saved at an English gym, for staff only: a member with nothing saved still gets the gym's.
+  await setLanguages({ language: 'en', languageSwitcher: true }, 'pt-BR');
+  expect(await open(owner)).toEqual(portuguese);
+  expect(await open(student)).toEqual(english);
+  // The switcher's choice still comes first, while the gym has the switcher on.
+  expect(await open(`${owner}; ${chose('en')}`)).toEqual(english);
+  expect(await open(owner, '&lang=en')).toEqual(english);
+  await setLanguages({ language: 'en', languageSwitcher: false }, 'pt-BR');
+  expect(await open(`${owner}; ${chose('en')}`)).toEqual(portuguese);
 }, 90_000);
 
 it('writes a sign-in link asked for with Português chosen in its reader\'s language through the runtime', async () => {

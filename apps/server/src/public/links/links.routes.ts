@@ -82,14 +82,16 @@ export function createLinkRoutes(supplied?: PageRoutesOptions): readonly RouteRe
         if (bearer) {
           const token = /^Bearer ([A-Za-z0-9_-]{32,128})$/.exec(c.req.header('authorization') ?? '')?.[1];
           if (!token) throw new AppError('unauthenticated', 'Signed link required');
-          const resolved = await options().links.resolve(c.get('context').gym.gymId, token);
+          // The request's language was set before the bearer was known. The answer is written in the language of the
+          // link's reader, as its pages are, unless the visitor chose one with the switcher. Without such a choice, the
+          // transaction that resolves the link reads the reader's too.
+          const { links, readerLocale } = options();
+          const resolved = await links.resolve(c.get('context').gym.gymId, token, undefined,
+            { withReader: readerLocale !== undefined && !visitorLanguage(c) });
           if (resolved.status !== 'active') throw new AppError('not_found', 'Link not found');
           c.set('context', { ...c.get('context'), principal: resolved.principal });
-          // The request's language was set before the bearer was known. The answer is written in the language of the
-          // link's reader, as its pages are, unless the visitor chose one with the switcher.
-          const readerLocale = options().readerLocale;
           if (readerLocale) return withPrincipalLanguage(c, async () => authorize(permission)(c, next),
-            { ownLanguage: async gymId => (await readerLocale(gymId, token)).language });
+            { ownLanguage: async gymId => (resolved.reader ?? await readerLocale(gymId, token)).language });
         }
         return authorize(permission)(c, next);
       });

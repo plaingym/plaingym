@@ -45,7 +45,9 @@ An optional third argument, a pay link's Checkout receipt (`{ linkId, sessionId 
 adds to a `used` result `processing: true` while that session's bank debit settles (on
 an unrevoked, unexpired link), or `paid: true` once the invoice that session paid is
 paid, partially refunded or refunded, which the return page confirms. Another
-session's receipt adds nothing.
+session's receipt adds nothing. With `{ withReader: true }` as the fourth argument, an
+`active` result also carries `reader`, the locale of whoever the link was made for, read
+in the same transaction from the link's own household; the `/api/links` routes use it.
 The principal's resource fields are display metadata. Signed-link page handlers must
 use `forHousehold({ kind: 'signed_link', gymId, linkId, now: clock.now() }, ...)`,
 which reloads and verifies the actual link in its transaction. Recheck authorization

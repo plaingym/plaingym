@@ -180,20 +180,31 @@ async function runInRequestLanguage<T>(context: Context<RequestEnvironment>, cho
  */
 export function createLanguageMiddleware(options: LanguageMiddlewareOptions = {}): MiddlewareHandler<RequestEnvironment> {
   const ownLanguage = options.ownLanguage ?? createOwnLanguageReader(), packs = options.packs ?? languagePacks;
-  return async (context, next) => {
+  const middleware: MiddlewareHandler<RequestEnvironment> = async (context, next) => {
     if (!(context.get('context').gym as GymContext | undefined)) return next();
     const { asked, chosen } = switcherChoice(context, packs);
     if (asked) setAppCookie(context, languageCookie, asked, { path: '/', sameSite: 'Lax', httpOnly: true, maxAge: cookieAge });
     await runInRequestLanguage(context, chosen, ownLanguage, packs, next);
   };
+  builtWith.set(middleware, { ownLanguage, packs });
+  return middleware;
+}
+
+const builtWith = new WeakMap<MiddlewareHandler<RequestEnvironment>, Required<LanguageMiddlewareOptions>>();
+/**
+ * The reader and packs a language middleware was built with, for the paths it never runs on (`core/app.ts`); the
+ * defaults for a handler `createLanguageMiddleware` didn't make.
+ */
+export function languageOptions(middleware: MiddlewareHandler<RequestEnvironment>): Required<LanguageMiddlewareOptions> {
+  return builtWith.get(middleware) ?? { ownLanguage: createOwnLanguageReader(), packs: languagePacks };
 }
 
 /**
  * Sets the request's language again and runs `next` in it, for a route that learns who the request is for only after
  * the language middleware has run, such as from a signed link's bearer. Call it once the context holds that principal.
  * The order and the switcher's rules are the middleware's, with `ownLanguage` read for the new principal; it sets no
- * cookie, since the middleware has already kept a `?lang=` choice. The app also runs it, for the anonymous principal,
- * ahead of the session middleware on the auth paths that middleware answers itself (`core/app.ts`).
+ * cookie, since the middleware has already kept a `?lang=` choice. The auth paths, which the language middleware never
+ * runs on, get their language from it too (`inAuthLanguage` and the session middleware, `infra/auth/middleware.ts`).
  */
 export function withPrincipalLanguage<T>(context: Context<RequestEnvironment>, next: () => Promise<T>,
   options: LanguageMiddlewareOptions = {}): Promise<T> {
