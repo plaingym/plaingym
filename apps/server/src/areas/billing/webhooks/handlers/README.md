@@ -113,7 +113,8 @@ default-change check below still reads audits); an upgrade copies the rows from 
 earlier releases' audits (`packages/db` README, `0070`). What an earlier release
 audits after that upgrade is added by the audit catch-up (`../methods.catchup.ts`;
 `areas/health/README.md`, Audit catch-up): a missing row is inserted, and an
-existing one only gains a revocation, skip or completion it lacks. A payment Checkout still
+existing one only gains a revocation, skip or completion it lacks, or an earlier
+skip with its mandate and setup in place of a later one. A payment Checkout still
 uses its pay link and starts a join's memberships. Replaying a Checkout does not
 pay twice.
 

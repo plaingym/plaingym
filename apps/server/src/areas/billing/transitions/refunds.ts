@@ -42,7 +42,7 @@ export async function applyRefund(tx: Transaction, context: MutationContext, clo
   if (previous?.status === 'failed' && previous.processorId !== null && previous.processorId === request.processorId
     && request.status === 'succeeded') {
     if (previous.missingFoundAt !== null || previous.missingFailedBeforeFoundAt !== null
-      || !await releasedAsMissing(tx, context, clock, invoice.id, previous))
+      || !await releasedAsMissing(tx, context, clock, invoice.id, previous, request.status))
       return result('ignored', invoice);
     await tx.update(refunds).set({ missingFoundAt: clock.now() }).where(eq(refunds.id, previous.id));
     await audit(tx, context, clock, missingFound, 'refund', previous.id,
@@ -73,7 +73,7 @@ export async function applyRefund(tx: Transaction, context: MutationContext, clo
   if (verified && previous?.status === 'failed' && previous.processorId !== null && previous.processorId === request.processorId
     && request.status === 'failed') {
     if (previous.missingFailedBeforeFoundAt !== null) return result('ignored', invoice);
-    if (await releasedAsMissing(tx, context, clock, invoice.id, previous)) {
+    if (await releasedAsMissing(tx, context, clock, invoice.id, previous, request.status)) {
       await tx.update(refunds).set({ missingFailedBeforeFoundAt: clock.now() }).where(eq(refunds.id, previous.id));
       await audit(tx, context, clock, missingFailedBeforeFound, 'refund', previous.id,
         { processorId: previous.processorId, amountCents: previous.amountCents, currency: previous.currency });
@@ -249,14 +249,16 @@ export async function refundEffectSearch(tx: Transaction, gymId: string, invoice
 
 /** Record the provenance of the invoice's failed refunds with these processor IDs that have none yet, in a transaction of
  * its own, so a processor refund report that then fails keeps it and the restore check reads it on later passes. A report
- * passes the IDs `provenanceNeeded` returned. The caller holds the invoice lock, which every provenance writer takes and
- * then rereads under, so a refund gets at most one provenance audit. */
+ * passes the IDs `provenanceNeeded` returned and itself, for the status it reports: its own for its own refund, and failed
+ * for another one, which `provenanceNeeded` names only when the pending read shows it failed. The caller holds the invoice
+ * lock, which every provenance writer takes and then rereads under, so a refund gets at most one provenance audit. */
 export async function recordRefundProvenance(tx: Transaction, context: MutationContext, clock: Clock, invoiceId: string,
-  processorIds: readonly string[]) {
+  processorIds: readonly string[], report?: ProcessorRefundTransition) {
   if (!processorIds.length) return;
   const failed = await tx.select({ refund: refunds }).from(refunds).innerJoin(payments, eq(payments.id, refunds.paymentId))
     .where(and(eq(payments.invoiceId, invoiceId), eq(refunds.status, 'failed'), inArray(refunds.processorId, [...processorIds])));
-  for (const { refund } of failed) await releasedAsMissing(tx, context, clock, invoiceId, refund);
+  for (const { refund } of failed) await releasedAsMissing(tx, context, clock, invoiceId, refund,
+    report && (refund.processorId === report.processorRefund.id ? report.processorRefund.status : 'failed'));
 }
 
 /** The processor IDs of the failed refunds a processor refund report would ask `releasedAsMissing` about that have no
@@ -287,14 +289,15 @@ export async function provenanceNeeded(tx: Transaction, context: MutationContext
 }
 
 /** Whether the row's failure released it because the processor couldn't find the refund: as recorded, or for an older
- * failure with no record, from a one-time effect search whose answer is recorded as provenance. The caller read the row
- * under the invoice lock. */
+ * failure with no record, from a one-time effect search whose answer is recorded as provenance, with the status a report
+ * gave (the restore check has none). The audit catch-up reads that status when the answer was wrong. The caller read the
+ * row under the invoice lock. */
 async function releasedAsMissing(tx: Transaction, context: MutationContext, clock: Clock, invoiceId: string,
-  row: typeof refunds.$inferSelect): Promise<boolean> {
+  row: typeof refunds.$inferSelect, reportedStatus?: RefundTransition['status']): Promise<boolean> {
   if (row.releasedMissing !== null) return row.releasedMissing;
   const releasedMissing = await refundEffectSearch(tx, row.gymId, invoiceId, row);
   await tx.update(refunds).set({ releasedMissing }).where(eq(refunds.id, row.id));
-  await audit(tx, context, clock, refundProvenance, 'refund', row.id, { releasedMissing });
+  await audit(tx, context, clock, refundProvenance, 'refund', row.id, { releasedMissing, ...(reportedStatus ? { reportedStatus } : {}) });
   return releasedMissing;
 }
 

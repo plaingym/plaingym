@@ -89,11 +89,36 @@ it('finishes a collection an earlier release skipped, with its first mandate and
     { processorId: 'pm_skipped', collectionCompletedAt: null, collectionOutcome: null }]);
 });
 
-it('fills only what a row lacks: what the running release wrote stands against an older audit', async () => {
+it('keeps a default staff chose between an earlier release\'s skip and one this release recorded before the step', async () => {
+  const f = await fixture(), firstSkip = f.clock.now();
+  await f.audit(skipped, { paymentMethodId: 'pm_bank', mandateId: 'mandate_1', setupId: 'seti_1' });
+  f.clock.advance(60_000);
+  const chosen = await factory('paymentMethods', f.gymId, { householdId: f.household.id, processorId: 'pm_chosen', isDefault: true,
+    processorCreatedAt: new Date('2026-10-01T00:00:00Z') });
+  await factory('auditEvents', f.gymId, { action: 'billing.card.default_changed', targetType: 'payment_method', targetId: chosen.id,
+    after: { householdId: f.household.id }, occurredAt: f.clock.now() });
+  f.clock.advance(60_000);
+  const incomplete = { async readPaymentObject() {
+    return { status: 'unknown', incompleteBankMethod: { customerId: f.customerId } };
+  } } as unknown as Payments;
+  await f.cards.collect(f.gymId, incomplete, f.customerId, 'pm_bank', 'mandate_2', 'seti_2');
+  expect(await f.unsaved()).toMatchObject([{ skippedAt: f.clock.now(), skipMandateId: 'mandate_2', skipSetupId: 'seti_2' }]);
+
+  await catchUp(f.gymId);
+  const rows = await f.unsaved();
+  expect(rows).toMatchObject([{ processorId: 'pm_bank', skippedAt: firstSkip, skipMandateId: 'mandate_1', skipSetupId: 'seti_1' }]);
+  await catchUp(f.gymId);
+  expect(await f.unsaved()).toEqual(rows);
+  expect(await f.cards.update(f.gymId, f.bank('pm_bank'))).toEqual({ setupId: 'seti_1' });
+  expect((await f.saved()).map(row => [row.processorId, row.isDefault, row.mandateId]).sort())
+    .toEqual([['pm_bank', false, 'mandate_1'], ['pm_chosen', true, null]]);
+});
+
+it('fills only what a row lacks: what the running release wrote stands against an older audit, except a later skip', async () => {
   const f = await fixture(), old = new Date('2026-11-01T00:00:00Z'), otherInvoice = await factory('invoices', f.gymId, { householdId: f.household.id });
-  const row = { householdId: f.household.id, skippedAt: f.clock.now(), revokedAt: f.clock.now(), collectionCompletedAt: f.clock.now(), collectionOutcome: 'completed' };
+  const row = { householdId: f.household.id, skippedAt: old, revokedAt: f.clock.now(), collectionCompletedAt: f.clock.now(), collectionOutcome: 'completed' };
   await factory('unsavedPaymentMethods', f.gymId, { ...row, processorId: 'pm_full' });
-  await factory('unsavedPaymentMethods', f.gymId, { householdId: f.household.id, processorId: 'pm_skip', skippedAt: f.clock.now() });
+  await factory('unsavedPaymentMethods', f.gymId, { householdId: f.household.id, processorId: 'pm_skip', skippedAt: old });
   const before = await f.unsaved();
   for (const id of ['pm_full', 'pm_skip']) await f.audit(skipped, { paymentMethodId: id, mandateId: 'mandate_old', setupId: 'seti_old' }, old);
   await f.audit(revoked, { paymentMethodId: 'pm_full', invoiceId: otherInvoice.id }, old);

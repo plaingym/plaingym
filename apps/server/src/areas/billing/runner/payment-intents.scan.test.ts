@@ -11,4 +11,10 @@ it('keeps the sweep and the processing transition off the audit log', () => {
   expect(start).toBeGreaterThan(0); expect(end).toBeGreaterThan(start);
   expect(transitions.slice(start, end)).toContain('insert(invoicePaymentIntents)');
   expect(transitions.slice(start, end)).not.toMatch(/\bauditEvents\b|\baudit_events\b/);
+  // The one exception numbers the new audit for the previous release, which orders debits by those numbers. Nothing else
+  // in the transition uses the number.
+  expect(transitions.match(/\bnextProcessingAudit\(/g)).toHaveLength(1);
+  expect(transitions.slice(start, end)).toContain('audited = await nextProcessingAudit(');
+  expect(transitions.slice(start, end).match(/\baudited\b/g)).toHaveLength(2);
+  expect(transitions.slice(start, end)).toMatch(/await audit\(tx, context, clock, invoiceProcessing,[^;]*sequence: audited \}/);
 });

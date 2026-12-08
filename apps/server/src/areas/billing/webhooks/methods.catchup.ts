@@ -29,7 +29,8 @@ async function waitForInvoices(tx: Transaction, gymId: string, busy: InvoicesBus
  * Unsaved bank methods' revocations, skips and collections, by the rule of migration `0070_unsaved_payment_methods`: the
  * first audit of each kind for a household and method. A method without a row gets one. An existing row only gains a
  * kind it doesn't have, with everything that kind records: a revocation its invoice, a skip its mandate and setup, a
- * completion its outcome.
+ * completion its outcome. An audited skip earlier than the row's also replaces it, as the first skip decides which
+ * default was chosen since.
  *
  * Lock order: gym settings, then one household at a time, each before its invoices, as the join cleanups take them. A
  * bank debit's revocation takes the invoice first, so the step never waits for an invoice while it holds a household:
@@ -101,12 +102,15 @@ async function applyHousehold(tx: Transaction, gymId: string, householdId: strin
       on conflict (gym_id, household_id, processor_id) do update set
         revoked_at = coalesce(kept.revoked_at, excluded.revoked_at),
         revoked_invoice_id = case when kept.revoked_at is null then excluded.revoked_invoice_id else kept.revoked_invoice_id end,
-        skipped_at = coalesce(kept.skipped_at, excluded.skipped_at),
-        skip_mandate_id = case when kept.skipped_at is null then excluded.skip_mandate_id else kept.skip_mandate_id end,
-        skip_setup_id = case when kept.skipped_at is null then excluded.skip_setup_id else kept.skip_setup_id end,
+        skipped_at = least(kept.skipped_at, excluded.skipped_at),
+        skip_mandate_id = case when kept.skipped_at is null or excluded.skipped_at < kept.skipped_at
+          then excluded.skip_mandate_id else kept.skip_mandate_id end,
+        skip_setup_id = case when kept.skipped_at is null or excluded.skipped_at < kept.skipped_at
+          then excluded.skip_setup_id else kept.skip_setup_id end,
         collection_completed_at = coalesce(kept.collection_completed_at, excluded.collection_completed_at),
         collection_outcome = coalesce(kept.collection_outcome, excluded.collection_outcome)
       where (kept.revoked_at is null and excluded.revoked_at is not null)
         or (kept.skipped_at is null and excluded.skipped_at is not null)
+        or excluded.skipped_at < kept.skipped_at
         or (kept.collection_completed_at is null and excluded.collection_completed_at is not null)`);
 }

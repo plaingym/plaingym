@@ -43,13 +43,11 @@ and [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
   tables of their own, filled by the upgrade from the earlier audit records. A Stripe key saved, a switch made or a
   dispute recorded while you are rolled back to the previous minor release is missing from them once you upgrade again,
   until the app's background catch-up fills it in, within 15 minutes. After it, a switch from test to live made
-  meanwhile no longer gets a live key refused as another account's, a late bank debit recorded while you were rolled
-  back, after that switch, counts as a live one again, and a test-mode dispute recorded meanwhile isn't alerted as a
-  live one. Until then, one can be when its invoice also has other payments. If you switched to live meanwhile, also
-  look in Stripe for bank debits started on paid or void invoices between the second upgrade and the catch-up: the app
-  can miss those. A switch from test to live made after upgrading again keeps the live cards you imported while rolled
-  back: it runs the catch-up first, and if that fails or takes more than a few seconds, it changes nothing and asks you
-  to try again.
+  meanwhile no longer gets a live key refused as another account's, a late bank debit recorded after that switch, while
+  you were rolled back or before the catch-up, counts as a live one again, and a test-mode dispute recorded meanwhile
+  isn't alerted as a live one. Until then, one can be when its invoice also has other payments. A switch from test to
+  live made after upgrading again keeps the live cards you imported while rolled back: it runs the catch-up first, and
+  if that fails or takes more than a few seconds, it changes nothing and asks you to try again.
 - The bank debits an invoice is or was waiting for are now kept in a table of their own, filled by the upgrade from the
   earlier audit records. Those that start, fail or need checking while you are rolled back to the previous minor release
   are added in their order within 15 minutes of upgrading again, and before billing's next job runs, the hourly check of

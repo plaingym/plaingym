@@ -143,11 +143,11 @@ describe('Checkout debit dashboard widget', () => {
     expect(await read(f)).toHaveProperty('count', 1);
   });
 
-  it('counts a flagged debit whose audit repeats a number an older release used', async () => {
+  it('counts a flagged debit started before the catch-up added an older release\'s debits', async () => {
     // In the past, since a catch-up reads audit rows only up to the database's own time.
     const f = await fixture({ currency: 'USD', now: '2026-03-01T17:00:00Z' });
     const bill = await invoice(f), context = { gymId: f.gymId, actor: { kind: 'system' as const } };
-    // The older release numbered two debits that failed; the upgraded one starts again at 1.
+    // The older release numbered two debits that failed; the upgraded one's audit goes on from them.
     for (const [paymentIntentId, sequence] of [['pi_older_first', 1], ['pi_older_second', 2]] as const) {
       await factory('auditEvents', f.gymId, { action: 'billing.invoice.processing', targetType: 'invoice', targetId: bill.id,
         after: { status: 'processing', paymentIntentId, sequence }, occurredAt: f.clock.now(), createdAt: f.clock.now() });
@@ -155,7 +155,7 @@ describe('Checkout debit dashboard widget', () => {
     }
     await f.transitions.paymentProcessing(context, { invoiceId: bill.id, paymentIntentId: 'pi_flagged' });
     expect((await f.read()).audits.find(event => (event.after as { paymentIntentId?: string }).paymentIntentId === 'pi_flagged'))
-      .toMatchObject({ after: { sequence: 1 } });
+      .toMatchObject({ after: { sequence: 3 } });
     await factory('auditEvents', f.gymId, { action: checkoutReviewAction, targetType: 'invoice', targetId: bill.id,
       after: { reason: 'pending', paymentIntentId: 'pi_flagged' }, occurredAt: f.clock.now(), createdAt: f.clock.now() });
     expect(await read(f)).toHaveProperty('count', 1);

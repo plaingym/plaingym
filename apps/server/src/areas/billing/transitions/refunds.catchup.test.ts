@@ -125,6 +125,29 @@ describe('refunds an older release recorded', () => {
     expect(await f.notices('refund_found')).toBe(0);
   });
 
+  it('keeps a stale success quiet after a failure reported before the step', async () => {
+    const f = await fixture(), released = await f.releaseMissing();
+    await f.asOlderRelease(released.id);
+    // Without the older release's follow-up, the report finds no release and records no failure before found.
+    for (const effect of await readEffects(db.forGym, f.gymId, { notice: 'refund_missing' }))
+      await db.forGym(f.gymId, tx => tx.delete(billingTransitionEffects).where(eq(billingTransitionEffects.id, effect.id)));
+    f.clock.advance(60_000);
+    const reportedAt = f.clock.now();
+    await f.report('re_missing', 'failed');
+    expect(await f.refund('re_missing')).toMatchObject({ releasedMissing: false, missingFailedBeforeFoundAt: null });
+    expect((await state(f.gymId)).audits.filter(row => row.action === 'billing.refund.provenance').map(row => row.after))
+      .toEqual([{ releasedMissing: false, reportedStatus: 'failed' }]);
+
+    f.clock.advance(60_000);
+    await catchUp(f.gymId);
+    expect(await f.refund('re_missing')).toMatchObject({ releasedMissing: true, missingFailedBeforeFoundAt: reportedAt });
+    const before = await state(f.gymId);
+    await catchUp(f.gymId);
+    await f.report('re_missing', 'succeeded');
+    expect(await state(f.gymId)).toEqual(before);
+    expect(await f.notices('refund_found')).toBe(0);
+  });
+
   it('tells staff when Stripe cancels an untagged refund the app reserved, not an external one', async () => {
     const f = await fixture(), refundId = uuidv7();
     await f.transitions.refund(f.context, { invoiceId: f.invoiceId, paymentId: f.paymentId, refundId, amountCents: 4000, currency: 'USD', status: 'pending' });
@@ -226,6 +249,28 @@ describe('class packs an older release recorded', () => {
     expect(await f.entries()).toEqual([]);
   });
 
+  it('grants no credits after that failed refund when a partial one came before the step', async () => {
+    const f = await pack();
+    await f.report('re_full', 'succeeded');
+    const { firstRefundedAt } = await f.invoice();
+    f.clock.advance(60_000);
+    await f.report('re_full', 'failed');
+    await f.asOlderRelease((await f.refund('re_full')).id);
+    await db.forGym(f.gymId, tx => tx.update(invoices).set({ firstRefundedAt: null }).where(eq(invoices.id, f.invoiceId)));
+    f.clock.advance(60_000);
+    const later = f.clock.now();
+    await f.report('re_partial', 'succeeded', { amount: 4000 });
+    expect(await f.invoice()).toMatchObject({ status: 'partially_refunded', firstRefundedAt: later });
+
+    await catchUp(f.gymId);
+    expect(await f.invoice()).toMatchObject({ status: 'partially_refunded', firstRefundedAt });
+    const before = await state(f.gymId);
+    await catchUp(f.gymId);
+    expect(await state(f.gymId)).toEqual(before);
+    await f.grant();
+    expect(await f.entries()).toEqual([]);
+  });
+
   it('tells staff once about credits an erased member didn\'t get', async () => {
     const f = await pack();
     await db.forGym(f.gymId, tx => tx.update(members).set({ anonymizedAt: f.clock.now() }).where(eq(members.id, f.member.id)));
@@ -262,11 +307,12 @@ describe('what the fields already hold', () => {
       reversedAt: day(9), staffRequestedAt: day(9), duplicateReservedAt: day(9) };
     const refund = (gymId: string, paymentId: string, values = {}) => factory('refunds', gymId, { paymentId, amountCents: 100, currency: 'USD', ...values });
     const kept = await refund(f.gymId, f.paymentId, times), theirs = await refund(other.gymId, other.paymentId);
-    await db.forGym(f.gymId, tx => tx.update(invoices).set({ firstRefundedAt: day(9) }).where(eq(invoices.id, f.invoiceId)));
+    await db.forGym(f.gymId, tx => tx.update(invoices).set({ firstRefundedAt: day(1) }).where(eq(invoices.id, f.invoiceId)));
     for (const id of [kept.id, theirs.id]) for (const action of ['missing_found', 'missing_found_failed', 'missing_failed_before_found',
       'release_corrected', 'reversed', 'requested', 'duplicate_reserved'])
       await audit(f.gymId, 'refund', id, `billing.refund.${action}`, {}, day(1));
-    for (const id of [f.invoiceId, other.invoiceId]) await audit(f.gymId, 'invoice', id, 'billing.invoice.refunded', {}, day(1));
+    // Only an earlier refund replaces an invoice's first refund time.
+    for (const id of [f.invoiceId, other.invoiceId]) await audit(f.gymId, 'invoice', id, 'billing.invoice.refunded', {}, day(2));
     // A duplicate never becomes a settling payment, and this gym's audit says nothing about another gym's payment.
     await audit(f.gymId, 'payment', duplicate, 'billing.payment.recorded', { accepted: true }, day(1));
     await audit(f.gymId, 'payment', other.paymentId, 'billing.payment.recorded', { accepted: false }, day(1));

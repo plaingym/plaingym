@@ -16,6 +16,7 @@ import { stripeAuditFactory } from '../billing/stripe-state.test-helper.js';
 import { latestTestSwitchId, stripeSwitchSnapshot, stripeWriteCurrent } from '../billing/stripe-writes.js';
 import { invoiceLateProcessing } from '../billing/transitions/bank.js';
 import { createInvoiceTransitions } from '../billing/transitions/index.js';
+import { paymentIntentsCatchup } from '../billing/transitions/intents.catchup.js';
 import { stripeReference } from './integrations.query.js';
 import { createGymSettingsAccessor } from './settings.js';
 import { stripeStateCatchup } from './stripe-state.catchup.js';
@@ -84,6 +85,113 @@ describe('a switch to live the older release recorded', () => {
     expect(await swept()).toEqual(['pi_late']);
     // A write that read the snapshot before the switch is refused; one that reads it now is not.
     expect(await database.forGym(gymId, tx => stripeWriteCurrent(tx, gymId, save.id))).toBe(true);
+  });
+
+  /** Late debits this release recorded on paid invoices, and the hourly check's and the dashboard's view of them. */
+  function lateDebits() {
+    const clock = new TestClock(at(1)), transitions = createInvoiceTransitions({ scope: database.forGym, clock });
+    const sweep = createReconciliation({ scope: database.forGym, clock, transitions, settings: createGymSettingsAccessor({ scope: database.forGym, clock }),
+      payments: () => Promise.reject(new Error('No provider in this test')) });
+    const widget = createCheckoutDebitReviewProvider({ scope: database.forGym });
+    return {
+      async record(invoiceId: string, paymentIntentId: string, day: number) {
+        clock.set(at(day));
+        await transitions.paymentProcessing({ gymId, actor: { kind: 'system' } }, { invoiceId, paymentIntentId });
+        await older(gymId, checkoutReviewAction, 'invoice', invoiceId, day, { reason: 'pending', paymentIntentId });
+      },
+      rows: () => database.forGym(gymId, tx => tx.select().from(invoicePaymentIntents).where(eq(invoicePaymentIntents.kind, 'late'))
+        .orderBy(invoicePaymentIntents.recordedAt, invoicePaymentIntents.paymentIntentId)),
+      async checked() {
+        clock.set(at(25));
+        const switched = await database.forGym(gymId, tx => stripeSwitchSnapshot(tx, gymId));
+        return (await sweep.pending(gymId, { provider: null, switched })).issues.filter(issue => issue.kind === 'checkout_debit').map(issue => issue.id);
+      },
+      listed: async () => (await widget.read({ gymId, roles: ['owner'], clock }) as { count: number } | null)?.count ?? 0,
+    };
+  }
+  const bothSteps = createAuditCatchup({ steps: () => [stripeStateCatchup, paymentIntentsCatchup], scope: database.forGym });
+  /** Reads the gym's whole history again, as a first run does. */
+  const readAll = async () => {
+    await database.forGym(gymId, tx => tx.delete(auditCatchupMarks));
+    await bothSteps.run(gymId);
+  };
+
+  it.each(['no switch', 'an earlier switch'])('gives a late debit recorded before the step under %s the new switch, once', async previous => {
+    const debits = lateDebits(), first = previous === 'no switch' ? null
+      : (await newRelease(gymId, { action: cleared, targetType: 'gym', targetId: gymId, after: {}, occurredAt: at(1), createdAt: at(1) })).id;
+    const [test, live, failed] = [await invoice(gymId), await invoice(gymId), await invoice(gymId)];
+    await debits.record(test.id, 'pi_test', 2);
+    // The older release switched to live; this one records late debits before the step has run.
+    const clear = await older(gymId, cleared, 'gym', gymId, 3, {});
+    await debits.record(live.id, 'pi_live', 4);
+    await debits.record(failed.id, 'pi_failed', 5);
+    await database.forGym(gymId, tx => tx.update(invoicePaymentIntents).set({ resolvedAt: at(5) }).where(eq(invoicePaymentIntents.paymentIntentId, 'pi_failed')));
+    expect((await debits.rows()).map(row => row.stripeTestSwitchId)).toEqual([first, first, first]);
+
+    await readAll();
+    const rows = await debits.rows();
+    expect(rows.map(row => [row.paymentIntentId, row.stripeTestSwitchId])).toEqual([['pi_test', first], ['pi_live', clear.id], ['pi_failed', first]]);
+    expect(await debits.checked()).toEqual(['pi_live']);
+    expect(await debits.listed()).toBe(1);
+    await readAll();
+    expect(await debits.rows()).toEqual(rows);
+
+    // A later switch hides the debit and still doesn't bring its old row back.
+    await newRelease(gymId, { action: cleared, targetType: 'gym', targetId: gymId, after: {}, occurredAt: at(6), createdAt: at(6) });
+    await readAll();
+    expect(await debits.rows()).toEqual(rows);
+    expect(await debits.checked()).toEqual([]);
+    expect(await debits.listed()).toBe(0);
+  });
+
+  it('leaves a late debit that already has a row under the new switch', async () => {
+    const debits = lateDebits(), bill = await invoice(gymId);
+    const clear = await older(gymId, cleared, 'gym', gymId, 3, {});
+    await debits.record(bill.id, 'pi_live', 5);
+    await older(gymId, invoiceLateProcessing, 'invoice', bill.id, 4, { paymentIntentId: 'pi_live', stripeTestSwitchId: clear.id });
+    await createAuditCatchup({ steps: () => [paymentIntentsCatchup], scope: database.forGym }).run(gymId);
+    const rows = await debits.rows();
+    expect(rows.map(row => row.stripeTestSwitchId)).toEqual([clear.id, null]);
+    await readAll();
+    expect(await debits.rows()).toEqual(rows);
+    expect(await debits.checked()).toEqual(['pi_live']);
+  });
+
+  it('adds a late debit an older release recorded again after a later switch', async () => {
+    const debits = lateDebits(), bill = await invoice(gymId);
+    const first = await newRelease(gymId, { action: cleared, targetType: 'gym', targetId: gymId, after: {}, occurredAt: at(1), createdAt: at(1) });
+    await debits.record(bill.id, 'pi_live', 2);
+    const second = await older(gymId, cleared, 'gym', gymId, 3, {});
+    await older(gymId, invoiceLateProcessing, 'invoice', bill.id, 4, { paymentIntentId: 'pi_live', stripeTestSwitchId: second.id });
+    for (let run = 0; run < 2; run++) {
+      await readAll();
+      expect((await debits.rows()).map(row => [row.stripeTestSwitchId, row.recordedAt])).toEqual([[first.id, at(2)], [second.id, at(4)]]);
+    }
+    expect(await debits.checked()).toEqual(['pi_live']);
+  });
+
+  it('fails instead of waiting for a check that holds a late debit it would move, so the two can\'t deadlock', async () => {
+    const debits = lateDebits(), bill = await invoice(gymId);
+    const clear = await older(gymId, cleared, 'gym', gymId, 3, {});
+    await debits.record(bill.id, 'pi_live', 4);
+    const locked = Promise.withResolvers<void>(), proceed = Promise.withResolvers<void>();
+    const check = database.forGym(gymId, async tx => {
+      await tx.select({ id: invoicePaymentIntents.id }).from(invoicePaymentIntents).where(eq(invoicePaymentIntents.kind, 'late')).for('update');
+      locked.resolve();
+      await proceed.promise;
+    });
+    await Promise.race([locked.promise, check]);
+    const running = catchup.run(gymId).then(() => 'done', () => 'failed');
+    try {
+      expect(await Promise.race([running, new Promise(resolve => { setTimeout(resolve, 5_000, 'waiting'); })])).toBe('failed');
+    } finally {
+      proceed.resolve();
+      await Promise.allSettled([check, running]);
+    }
+    await check;
+    expect(await state(gymId)).toEqual([]);
+    await catchup.run(gymId);
+    expect((await debits.rows()).map(row => row.stripeTestSwitchId)).toEqual([clear.id]);
   });
 
   it('changes nothing on a second run, in another gym, or in state the newer release wrote', async () => {

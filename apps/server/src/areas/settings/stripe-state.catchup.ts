@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, eq, inArray, isNull } from 'drizzle-orm';
-import { auditEvents, gymStripeStates, gyms, invoiceDisputeRecords, invoices, payments, type Transaction } from '@plaingym/db';
+import { and, eq, gte, inArray, isNull } from 'drizzle-orm';
+import { auditEvents, gymStripeStates, gyms, invoiceDisputeRecords, invoicePaymentIntents as intents, invoices, payments,
+  type Transaction } from '@plaingym/db';
 import type { AuditCatchupStep, CatchupAuditRow } from '../../core/audit-catchup.js';
 
 const saved = 'integrations.stripe_saved', setup = 'setup.stripe_configured', cleared = 'integrations.stripe_test_cleared',
@@ -42,10 +43,29 @@ function rebuilt(audits: readonly StripeAudit[]) {
 }
 
 /**
+ * A late bank debit recorded after the switch, but before this step, carries the previous switch's ID, which the hourly
+ * check and the dashboard take for cleared test data. The unresolved ones get the new ID, unless the debit already has a
+ * row with it. Their audits keep the old ID; the payment intents step doesn't add a row for those again.
+ */
+async function moveLateDebits(tx: Transaction, gymId: string, previous: string | null, next: StripeAudit) {
+  // The check holds a debit's row and then waits for the gym row this step holds, so waiting here could deadlock. One
+  // that is busy fails the page, which runs again later.
+  const rows = await tx.select({ id: intents.id, invoiceId: intents.invoiceId, paymentIntentId: intents.paymentIntentId }).from(intents)
+    .where(and(eq(intents.gymId, gymId), eq(intents.kind, 'late'), isNull(intents.resolvedAt), gte(intents.recordedAt, next.occurredAt),
+      previous === null ? isNull(intents.stripeTestSwitchId) : eq(intents.stripeTestSwitchId, previous))).for('update', { noWait: true });
+  if (!rows.length) return;
+  const key = (row: { invoiceId: string; paymentIntentId: string }) => row.invoiceId + '\n' + row.paymentIntentId;
+  const current = new Set((await tx.select({ invoiceId: intents.invoiceId, paymentIntentId: intents.paymentIntentId }).from(intents)
+    .where(and(eq(intents.gymId, gymId), eq(intents.kind, 'late'), eq(intents.stripeTestSwitchId, next.id)))).map(key));
+  const moved = rows.filter(row => !current.has(key(row))).map(row => row.id);
+  if (moved.length) await tx.update(intents).set({ stripeTestSwitchId: next.id }).where(and(eq(intents.gymId, gymId), inArray(intents.id, moved)));
+}
+
+/**
  * Brings the gym's one `gym_stripe_states` row up to the Stripe saves and switches an earlier release recorded only as
  * audit rows. The saved modes follow the newest saves. The snapshot and the test switch move only to a later audit row
  * than the one they name, keeping that row's ID, so a write that read its snapshot before the move is refused and one
- * that read it after isn't.
+ * that read it after isn't. The late bank debits recorded since the test switch move with it.
  */
 async function catchUpState(tx: Transaction, gymId: string) {
   const audits = await tx.select({ id: auditEvents.id, action: auditEvents.action, before: auditEvents.before, after: auditEvents.after,
@@ -70,6 +90,7 @@ async function catchUpState(tx: Transaction, gymId: string) {
   if (later(row?.testSwitchId ?? null, want.testSwitch)) {
     change.testSwitchId = want.testSwitch!.id;
     change.testSwitchedAt = want.testSwitch!.occurredAt;
+    await moveLateDebits(tx, gymId, row?.testSwitchId ?? null, want.testSwitch!);
   }
   if (!row) await tx.insert(gymStripeStates).values({ gymId, ...change }).onConflictDoNothing();
   else if (Object.keys(change).length) await tx.update(gymStripeStates).set(change).where(eq(gymStripeStates.gymId, gymId));

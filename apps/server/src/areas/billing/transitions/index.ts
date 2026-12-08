@@ -11,6 +11,7 @@ import type { ChargeOutcome } from '../../../infra/payments/index.js';
 import type { PaymentsResolver } from '../webhooks/inbox.js';
 import { isAssignmentInvoice } from '../assignment-invoices.js';
 import { bankAttemptsExhausted, invoiceLateProcessing, invoiceProcessing, processingIntents, retriesStopped, revokeBankMethod } from './bank.js';
+import { nextProcessingAudit } from './processing-audit.js';
 import { logError, logWarn } from '../../../core/log.js';
 import { checkoutReviewAction } from '../runner/reconciliation.js';
 import { holdGymSettings, readBillingEnabled, readBillingRules } from '../../settings/settings.js';
@@ -182,10 +183,11 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
         if (isTerminal) return result('ignored', invoice);
         const next = { ...invoice, status: 'processing' };
         await tx.update(invoices).set({ status: next.status }).where(eq(invoices.id, invoice.id));
-        const started = { paymentIntentId: request.paymentIntentId, sequence: history.length + 1 };
+        const { paymentIntentId } = request, audited = await nextProcessingAudit(tx, context.gymId, invoice.id);
         await tx.insert(invoicePaymentIntents).values({ id: uuidv7(), gymId: context.gymId, invoiceId: invoice.id,
-          kind: 'processing', ...started, recordedAt: clock.now() });
-        await audit(tx, context, clock, invoiceProcessing, 'invoice', invoice.id, { ...snapshot(next), ...started }, snapshot(invoice));
+          kind: 'processing', paymentIntentId, sequence: history.length + 1, recordedAt: clock.now() });
+        await audit(tx, context, clock, invoiceProcessing, 'invoice', invoice.id,
+          { ...snapshot(next), paymentIntentId, sequence: audited }, snapshot(invoice));
         return result('applied', next);
       });
     },
@@ -372,7 +374,7 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
         const { needed } = applied;
         await scope(context.gymId, async tx => {
           const invoice = await lockInvoice(tx, request.invoiceId);
-          await recordRefundProvenance(tx, context, clock, invoice.id, needed);
+          await recordRefundProvenance(tx, context, clock, invoice.id, needed, request);
         });
         applied = await apply(true);
       }

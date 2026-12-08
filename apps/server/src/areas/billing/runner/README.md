@@ -364,7 +364,17 @@ resolution, under the invoice lock. When it added a `processing` row to an invoi
 the invoice's numbers don't run from 1 without a gap or repeat, it then numbers that
 invoice's `processing` rows from 1 by `recorded_at` (rows recorded at the same instant
 keep the order of their numbers), since the two releases can give two debits the same
-`sequence`. The invoice itself doesn't change.
+`sequence`. The invoice itself doesn't change. The previous release orders an invoice's
+debits by the numbers in their `billing.invoice.processing` audits, so a new audit's
+`sequence` is above every one the invoice's audits carry (`nextProcessingAudit`), also
+while the table lacks some of them.
+
+A late debit recorded before the catch-up has seen an earlier release's switch to live
+is stored under the previous switch. When the `stripe_state` step
+(`areas/settings/stripe-state.catchup.ts`) moves the switch, it gives the unresolved
+`late` rows recorded since then the new one, unless the debit already has a row with it,
+so the sweep reads them. Their audits keep the old switch, and the `payment_intents` step
+adds no row for an audit whose debit was moved this way.
 
 Insufficient funds permits up to three failed bank attempts on the invoice;
 an abandoned attempt, or one cancelled before it was confirmed, doesn't count. An

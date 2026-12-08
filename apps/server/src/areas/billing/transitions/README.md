@@ -282,10 +282,12 @@ After a rollback and a second upgrade, or while two releases share the database,
 leaves this state only in its audits. The audit catch-up's `refunds` step (`refunds.catchup.ts`;
 [Audit catch-up](../../health/README.md#audit-catch-up)) then sets these fields, with a refund's
 `duplicate_reserved_at` and `release_corrected_at` and a pack sale's `credits_not_granted_at`, under the
-invoice lock. A payment only becomes not accepted, and the other fields are filled only while empty, with one
-exception: the newest failure audit with a `releasedMissing` flag replaces a different `released_missing`,
-since a report that came before the step can have stored a wrong `false`. A `billing.refund.provenance` audit
-only fills an empty one. The step sends nothing and undoes nothing done before it ran.
+invoice lock. A payment only becomes not accepted, and the other fields are filled only while empty, with two
+exceptions. The newest failure audit with a `releasedMissing` flag replaces a different `released_missing`,
+since a report that came before the step can have stored a wrong `false`; a `billing.refund.provenance` audit
+only fills an empty one. When such a `false` came from a report that the refund failed, the step also sets
+`missing_failed_before_found_at` to that report's time, unless the refund was found. An earlier `billing.invoice.refunded` audit replaces a later `first_refunded_at`, which a
+refund made before the step can have stored. The step sends nothing and undoes nothing done before it ran.
 
 `createTransitionEffects` takes Jobs, gym settings, the same transition service,
 MembershipLifecycle, a per-gym Payments resolver, notifications and a retry
@@ -469,7 +471,7 @@ release as missing, the notice's `missingEffectId`. Inside their write, success 
 reports check the found and failure-first markers (`missing_found_at`, `missing_failed_before_found_at`)
 before `released_missing`. While that is null, on an older failure no audit classified, the first
 report searches for the matching `refund_missing` effect and records the answer in the field, beside
-a `billing.refund.provenance` audit; later reports read the field. A processor refund report first checks itself under
+a `billing.refund.provenance` audit with the status it reports (`reportedStatus`); later reports read the field. A processor refund report first checks itself under
 the invoice lock (`provenanceNeeded`): a report for another payment, gym, currency or
 charge, or on a processing invoice, asks about no refund. Otherwise it asks only about
 the failed refunds it could reach: its own row, when it reports that row succeeded or

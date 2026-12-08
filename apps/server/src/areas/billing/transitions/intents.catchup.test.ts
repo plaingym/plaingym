@@ -83,7 +83,12 @@ it('keeps an invoice waiting for the debit the older release started after one f
   expect(await processingRows(f)).toEqual([[first, 1], [second, 2], [third, 3]]);
 });
 
-it('puts a debit the older release recorded before one that repeats its number', async () => {
+/** The intents as the older release orders them: by the numbers in their audits. */
+const auditedOrder = async (f: Fixture) => (await f.read()).audits.filter(event => event.action === invoiceProcessing)
+  .map(event => event.after as { paymentIntentId: string; sequence: number }).sort((a, b) => a.sequence - b.sequence)
+  .map(event => [event.paymentIntentId, event.sequence]);
+
+it('puts a debit the older release recorded before one this release started, in the table and for the older release', async () => {
   const f = await pastFixture(), bill = await invoice(f);
   const first = await start(f, bill, 'first');
   await fail(f, bill, first);
@@ -93,12 +98,17 @@ it('puts a debit the older release recorded before one that repeats its number',
   const third = await startOnOlder(f, bill, 'third', 3);
   await setStatus(f, bill, 'past_due');
   f.clock.advance(minute);
-  // The upgraded release counts its own table's rows, so it starts at 2 again.
+  // The upgraded release numbers its table's rows by what the table holds, and the audit above every earlier audit.
   const fourth = await start(f, bill, 'fourth');
   expect(await processingRows(f)).toEqual([[first, 1], [fourth, 2]]);
+  const numbered = [[first, 1], [second, 2], [third, 3], [fourth, 4]];
+  expect(await auditedOrder(f)).toEqual(numbered);
 
-  await catchUp(f.gymId);
-  expect(await processingRows(f)).toEqual([[first, 1], [second, 2], [third, 3], [fourth, 4]]);
+  for (let run = 0; run < 2; run++) {
+    await catchUp(f.gymId);
+    expect(await processingRows(f)).toEqual(numbered);
+    expect(await auditedOrder(f)).toEqual(numbered);
+  }
   expect(await fail(f, bill, third)).toBe('ignored');
   expect(await fail(f, bill, fourth)).toBe('applied');
 });

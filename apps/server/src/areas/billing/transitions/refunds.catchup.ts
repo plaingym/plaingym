@@ -65,13 +65,18 @@ async function missingState(tx: Transaction, gymId: string, ids: string[]): Prom
     const rows = audits.get(refund.id) ?? [], failure = rows.findLast(flaggedFailure);
     const provenance = rows.find(row => row.action === 'billing.refund.provenance');
     const at = (stored: Date | null, action: string) => stored ?? first(refund.id, action);
+    const missingFoundAt = at(refund.missingFoundAt, 'billing.refund.missing_found');
+    // Stripe reported the refund failed before this step, and the report took its release for an ordinary failure, so it
+    // didn't record that the failure came before any success.
+    const failedUnrecorded = !missingFoundAt && failure && releaseFlag(failure) === true && provenance && releaseFlag(provenance) === false
+      && after(provenance).reportedStatus === 'failed' ? provenance.occurredAt : null;
     const fields = {
-      // The one stored value an audit replaces. Every failure is recorded with its flag, so a different one was stored by a
+      // The one stored refund value an audit replaces. Every failure is recorded with its flag, so a different one was stored by a
       // report that came before this step and found neither the flag nor the release's follow-up.
       releasedMissing: (failure && releaseFlag(failure)) ?? refund.releasedMissing ?? (provenance && releaseFlag(provenance)) ?? null,
-      missingFoundAt: at(refund.missingFoundAt, 'billing.refund.missing_found'),
+      missingFoundAt,
       missingFoundFailedAt: at(refund.missingFoundFailedAt, 'billing.refund.missing_found_failed'),
-      missingFailedBeforeFoundAt: at(refund.missingFailedBeforeFoundAt, 'billing.refund.missing_failed_before_found'),
+      missingFailedBeforeFoundAt: at(refund.missingFailedBeforeFoundAt, 'billing.refund.missing_failed_before_found') ?? failedUnrecorded,
       reversedAt: at(refund.reversedAt, 'billing.refund.reversed'),
       staffRequestedAt: at(refund.staffRequestedAt, 'billing.refund.requested'),
       duplicateReservedAt: at(refund.duplicateReservedAt, 'billing.refund.duplicate_reserved'),
@@ -86,7 +91,8 @@ async function missingState(tx: Transaction, gymId: string, ids: string[]): Prom
   for (const invoice of await tx.select({ id: invoices.id, firstRefundedAt: invoices.firstRefundedAt }).from(invoices)
     .where(and(eq(invoices.gymId, gymId), inArray(invoices.id, ids)))) {
     const firstRefundedAt = first(invoice.id, 'billing.invoice.refunded');
-    if (firstRefundedAt && !invoice.firstRefundedAt) changes.push({ invoiceId: invoice.id,
+    // The earliest refund decides, as in `applyRefund`: one made before this step can have stored a later time.
+    if (firstRefundedAt && (!invoice.firstRefundedAt || firstRefundedAt < invoice.firstRefundedAt)) changes.push({ invoiceId: invoice.id,
       write: () => tx.update(invoices).set({ firstRefundedAt }).where(and(eq(invoices.gymId, gymId), eq(invoices.id, invoice.id))) });
   }
 
@@ -102,7 +108,8 @@ async function missingState(tx: Transaction, gymId: string, ids: string[]): Prom
 /**
  * Refunds' provenance and once-only markers, invoices' first refund, pack sales' ungranted credits and payments'
  * acceptance that a release recorded only as audit rows. A payment only ever becomes not accepted, and every other field
- * is filled only while empty, by the rules of the migrations that first filled them, except `releasedMissing` (above).
+ * is filled only while empty, by the rules of the migrations that first filled them, except `releasedMissing` (above) and
+ * an invoice's first refund, which an earlier one replaces.
  *
  * Audits the running release wrote find their fields set, so a page usually locks nothing. What is missing is read again
  * under the invoice locks, which every writer of these fields holds. They are taken in ID order, as other steps do.

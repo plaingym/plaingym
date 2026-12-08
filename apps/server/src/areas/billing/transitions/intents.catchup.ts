@@ -4,6 +4,7 @@ import { auditEvents, invoicePaymentIntents as intents, invoices, type Transacti
 import type { AuditCatchupStep } from '../../../core/audit-catchup.js';
 import { holdGymSettings } from '../../settings/settings.js';
 import { checkoutReviewAction, lateProcessingResolved } from '../runner/reconciliation.js';
+import { stripeTestClearedAction } from '../stripe-writes.js';
 import { invoiceLateProcessing, invoiceProcessing } from './bank.js';
 
 type IntentRow = typeof intents.$inferInsert;
@@ -88,11 +89,24 @@ export const paymentIntentsCatchup: AuditCatchupStep = {
       const resolution = row.kind === 'late' && row.resolvedAt === null ? resolutions.get(intentKey(row.invoiceId, row.paymentIntentId)) : undefined;
       if (resolution) await tx.update(intents).set(resolution).where(eq(intents.id, row.id));
     }
+    const switched = recorded.filter(row => row.kind === 'late' && row.stripeTestSwitchId !== null);
+    const switches = new Map(switched.length ? (await tx.select({ id: auditEvents.id, occurredAt: auditEvents.occurredAt }).from(auditEvents)
+      .where(and(eq(auditEvents.gymId, gymId), eq(auditEvents.action, stripeTestClearedAction)))).map(row => [row.id, row.occurredAt]) : []);
+    // The audit names one switch or none, and the debit has a row under a later switch that was made before the audit: the
+    // Stripe state step moved the row there, so the audit's own row isn't missing.
+    const moved = (row: IntentRow) => {
+      const own = row.stripeTestSwitchId ? switches.get(row.stripeTestSwitchId) : new Date(0);
+      return row.kind === 'late' && own !== undefined && switched.some(other => {
+        const at = switches.get(other.stripeTestSwitchId!);
+        return other.invoiceId === row.invoiceId && other.paymentIntentId === row.paymentIntentId
+          && at !== undefined && at > own && at <= row.recordedAt;
+      });
+    };
     // The first audit of each missing row; a row already in the table keeps its values.
     const known = new Set(recorded.map(rowKey)), missing: IntentRow[] = [];
     for (const audit of audits) {
       const row = auditedRow(gymId, audit, resolutions);
-      if (!row || known.has(rowKey(row))) continue;
+      if (!row || known.has(rowKey(row)) || moved(row)) continue;
       known.add(rowKey(row));
       missing.push(row);
     }
