@@ -5,9 +5,11 @@ import type { Transaction } from '@plaingym/db';
 import { AppError, type Clock } from '@plaingym/shared';
 import { cardChargeIssue } from '@plaingym/shared/money';
 import { BankDebitUnavailable, type Payments, type CheckoutSession, type CheckoutRequest } from '../../infra/payments/index.js';
+import type { EnsureCaughtUp } from '../../core/audit-catchup.js';
 import { clock as defaultClock } from '../../core/clock.js';
 import { createContextTranslator, withLocale } from '../../core/language.js';
 import { logError } from '../../core/log.js';
+import { ensureCaughtUp } from '../health/audit-catchup.steps.js';
 import { signedLinkWaiversComplete } from '../waivers/waivers.js';
 import { createCustomersService, customerUnlinkedAction, CustomerUnavailable } from './customers.js';
 import { isAssignmentInvoice } from './assignment-invoices.js';
@@ -67,10 +69,13 @@ export interface SignedCheckoutOptions {
   paymentsFor(gymId: string): Promise<Payments>;
   /** Trusted configured origin, never the request Host. */
   originFor(gymId: string): Promise<string>;
+  /** Run before a customer is created or a returning browser's card is saved, so what an earlier release only audited counts. */
+  caughtUp?: EnsureCaughtUp;
 }
 export function createSignedLinkCheckout(options: SignedCheckoutOptions) {
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
-  const customers = createCustomersService({ scope, clock, paymentsFor: options.paymentsFor });
+  const caughtUp = options.caughtUp ?? (gymId => ensureCaughtUp(gymId, scope));
+  const customers = createCustomersService({ scope, clock, paymentsFor: options.paymentsFor, caughtUp });
   const settings = (gymId: string) => scope(gymId, tx => readGymSettings(tx, gymId));
   const cards = createCardHandlers({ scope, clock });
   async function checkBilling(gymId: string, payment: boolean) {
@@ -336,6 +341,8 @@ export function createSignedLinkCheckout(options: SignedCheckoutOptions) {
       const reservationLinkId = invoice.checkoutSessionId ? undefined : await reservationLink(tx, invoice);
       return { link, customerId: household.stripeCustomerId, invoice, savesCard, reservationLinkId, replaying };
     });
+    // A card start can save an earlier session's method (`recoverCard`). Here, before the start reads any Stripe state.
+    if (!prepared.invoice) await caughtUp(gymId);
     await checkBilling(gymId, !!prepared.invoice);
     let customerId: string, provider: Payments, switched: string | null;
     try {
@@ -502,8 +509,11 @@ export function createSignedLinkCheckout(options: SignedCheckoutOptions) {
       const provider = await options.paymentsFor(gymId);
       const found = await provider.readPaymentObject({ kind: 'checkout', id: sessionId });
       if (found.status === 'found' && found.value.kind === 'checkout') session = found.value.object;
-      if (session?.metadata.gymId === gymId && session.metadata.linkId === linkId)
+      if (session?.metadata.gymId === gymId && session.metadata.linkId === linkId) {
+        // Only a card setup saves a method; a paid Checkout's return needs no catch-up.
+        if (session.mode === 'setup') await caughtUp(gymId);
         await recoverCard(gymId, linkId, session, provider);
+      }
     }
     return scope(gymId, async tx => {
       const { link, household } = await locked(tx, gymId, linkId, true);

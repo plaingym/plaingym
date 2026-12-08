@@ -25,7 +25,8 @@ import { holdGymSettings, readGymSettings } from '../settings/settings.js';
 import { bankAccountType, cardImportSnapshotVersion, customerCardImportJob } from './customer-card-import.js';
 import { customerAdoptedAction, recordCustomerAdoption } from './customer-adoption.js';
 
-type Options = PaymentOptions & { scope: typeof forGym; clock: Clock; transitions: InvoiceTransitions; settings: GymSettingsAccessor };
+type Options = PaymentOptions & { scope: typeof forGym; clock: Clock; transitions: InvoiceTransitions; settings: GymSettingsAccessor;
+  caughtUp: NonNullable<PaymentOptions['caughtUp']> };
 export const receiptJob = 'billing.payments.receipt';
 export const detachJob = 'billing.payments.detach';
 /** A row a staff retry may send again under `refund:<row ID>`, the key it was first sent with: a reservation, or a refund
@@ -111,7 +112,7 @@ export async function promoteDefaultCard(tx: Transaction, context: MutationConte
   }
 }
 
-export function createPaymentMutations({ scope, clock, settings, transitions, jobs, recovery, paymentsFor, detachCard }: Options) {
+export function createPaymentMutations({ scope, clock, settings, transitions, jobs, recovery, paymentsFor, detachCard, caughtUp }: Options) {
   return {
     async importCustomerCards(context: MutationContext, householdId: string) {
       // Check local ownership before configuration or provider access.
@@ -251,6 +252,8 @@ export function createPaymentMutations({ scope, clock, settings, transitions, jo
     },
     async refund(context: MutationContext, paymentId: string, input: c.CreateRefundRequest) {
       const request = c.createRefundRequestSchema.parse(input);
+      // Before any read: whether the payment is a duplicate, and the Stripe switch snapshot, may be only in audit rows.
+      await caughtUp(context.gymId);
       const loaded = await scope(context.gymId, async tx => {
         const payment = (await tx.select().from(payments).where(eq(payments.id, c.idSchema.parse(paymentId))))[0] ?? notFound();
         const invoice = await loadInvoice(tx, payment.invoiceId, true);

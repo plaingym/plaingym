@@ -256,7 +256,7 @@ describe('new household billing through production route registrations', () => {
   it('logs database failure names while retaining the safe member response type', async () => {
     const f = await fixture('update_card'), error = new Error('Failed query with payer@example.invalid');
     let calls = 0;
-    const checkout = createSignedLinkCheckout({ clock: f.clock, paymentsFor: f.paymentsFor, originFor: async () => origin,
+    const checkout = createSignedLinkCheckout({ clock: f.clock, paymentsFor: f.paymentsFor, originFor: async () => origin, caughtUp: async () => undefined,
       // Call 1 reads the billing switch, call 2 prepares the link; fail the customer reservation.
       scope: (gymId, fn) => { if (++calls === 3) throw error; return db.forGym(gymId, fn); } });
     await expect(checkout.start(f.gymId, f.link.link.id)).rejects.toBeInstanceOf(CustomerNotLinked);

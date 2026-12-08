@@ -80,8 +80,10 @@ tables up to date:
   customer adds its missing `household_stripe_customers` row or fills that row's empty
   link or adoption. Each `payment_method.created` audit (only the people import writes
   one) adds the missing `payment_method_imports` row, so a later switch to live keeps
-  that card. The switch doesn't run the catch-up itself: one saved before the step has
-  run still revokes the card. What is already there stays.
+  that card. The switch runs the catch-up first, at the process's first call for the gym
+  or when it hasn't run for 20 minutes, and answers 503 with nothing changed while a step
+  isn't caught up: failed, waiting up to a minute after a failure, or still running after
+  5 seconds. What is already there stays.
 * **Creations** (`stripe_customer_creations`). For each household an unlink,
   reservation, retry, release, ambiguity or hold audit names, the step works out the
   row from all of the household's such audits, as the migration that first filled it
@@ -94,7 +96,9 @@ tables up to date:
   compare, isn't used for this: a switch to live takes it before it writes its unlinks.
   An earlier release's unlink also ends a reservation this release made in the old
   generation before the step ran; a creation then in flight isn't linked and starts
-  again under the new key. `last_reserved_at` only moves forward.
+  again under the new key. To avoid that, the signed-link Checkout passes the catch-up
+  as `caughtUp`, which `ensureCustomer` runs before it reads anything; if a step fails,
+  the creation goes on. `last_reserved_at` only moves forward.
 
 Neither step adds a row for a deleted household or payment method.
 

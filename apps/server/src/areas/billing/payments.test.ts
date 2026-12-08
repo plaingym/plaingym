@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 // eslint-disable-next-line database/system-tables -- One test reads backend PIDs to see a refund wait on the gym row lock; one shifts card times by a microsecond.
 import { eq, sql } from 'drizzle-orm';
 // eslint-disable-next-line database/system-tables -- One test holds the gym row the way a settings save does.
-import { auditEvents, gyms, households, invoices, paymentAttempts, paymentMethods, payments, refunds, signedLinks, uuidv7 } from '@plaingym/db';
+import { auditEvents, gyms, households, invoices, paymentAttempts, paymentMethods, payments, refunds, signedLinks, uuidv7, writeAudit } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { canStaff, createTranslator, type StaffRole } from '@plaingym/shared';
@@ -21,6 +21,7 @@ import { StripePayments } from '../../infra/payments/stripe.js';
 import { StripeFixtures } from '../../infra/payments/stripe-fixtures.js';
 import { FakeJobs, PostgresJobs } from '../../infra/jobs/index.js';
 import { FakeEmail } from '../../infra/email/index.js';
+import { oldMarks, withFailingStep } from '../health/audit-catchup.test-helper.js';
 import { authorize } from '../staff/auth.permissions.js';
 import { createGoLiveService } from '../settings/go-live.js';
 import { createGymSettingsAccessor } from '../settings/settings.js';
@@ -28,6 +29,7 @@ import { createSignedLinksService } from '../links/service.js';
 import { createSignedLinksRoutes } from '../links/service.routes.js';
 import { createInvoiceTransitions } from './transitions/index.js';
 import { createTransitionNotifications } from './transitions/notifications.js';
+import { refundsCatchup } from './transitions/refunds.catchup.js';
 import { createPaymentService } from './payments.js';
 import { createDisputeRefundWriter, processorRefundId } from './disputes-refunds.js';
 import { createChargeRunner, type ChargeResult } from './runner/index.js';
@@ -1509,6 +1511,22 @@ describe('one-off collection and payment durability', () => {
     expect(await f.service.refund(f.context, payment!.id, input)).toMatchObject({ id: row!.id, status: 'succeeded' });
     expect(await refundRows(payment!.id, f)).toMatchObject([{ id: row!.id, staffRequestedAt }]);
   });
+  it.each([['leaves the invoice paid', false, 'paid'], ['still goes through when the catch-up step fails', true, 'refunded']] as const)(
+    'a staff refund of a duplicate an earlier release only audited %s', async (_name, failing, status) => {
+      const f = await fixture(); await f.service.charge(f.context, f.invoice.id);
+      await oldMarks(db.forGym, f.gymId);
+      const charge = await f.provider.createCharge({ amount: 2500, currency: 'usd', customerId: 'cus_fixture', paymentMethodId: 'pm_4242',
+        invoiceId: f.invoice.id, attemptId: uuidv7(), idempotencyKey: 'duplicate:create' });
+      const paid = await f.provider.confirmCharge(charge.id, { idempotencyKey: 'duplicate:confirm' });
+      if (paid.status !== 'succeeded') throw new Error('Expected a paid duplicate');
+      const duplicate = await factory('payments', f.gymId, { invoiceId: f.invoice.id, method: 'card', amountCents: 2500, currency: 'USD',
+        paymentIntentId: charge.id, chargeId: paid.latestChargeId, paidAt: f.clock.now() });
+      await db.forGym(f.gymId, tx => writeAudit(tx, { gymId: f.gymId, actorKind: 'system', action: 'billing.payment.recorded', targetType: 'payment',
+        targetId: duplicate.id, after: { invoiceId: f.invoice.id, accepted: false }, occurredAt: f.clock.now() }));
+      const refund = () => f.service.refund(f.context, duplicate.id, { amountCents: 2500, currency: 'USD', reason: 'Paid twice' });
+      expect(await (failing ? withFailingStep(refundsCatchup, refund) : refund())).toMatchObject({ status: 'succeeded' });
+      expect((await f.service.getInvoice(f.gymId, f.invoice.id)).invoice.status).toBe(status);
+    });
   it('waits through the skew margin when the settling process is ahead of a staff sender', async () => {
     const f = await fixture(), { payment, refundId } = await lapsedReservation(f);
     // The worker is two seconds past its cutoff while the staff process is two seconds inside it.

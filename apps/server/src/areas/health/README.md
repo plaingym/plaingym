@@ -80,12 +80,17 @@ job and the calls below do nothing.
     customer redaction, billing email clear and daily check; and the staff password
     cleanup.
   * Requests: go-live's restore check, Retry and Dismiss on a failed billing
-    follow-up, releasing or recording a flagged bank debit, and the operator's
-    resume.
+    follow-up, releasing or recording a flagged bank debit, the operator's resume,
+    a staff refund, the switch from test to live Stripe keys, a signed link's card
+    setup start and return, a Checkout that creates the household's Stripe customer,
+    and a webhook redelivery that finds its dispatch failed (an ordinary delivery
+    never waits).
 
   Everything else relies on the 15-minute job. The callers go on past a step that
-  isn't caught up, except the resume: while `gym_markers` is among the returned
-  keys it answers 503 and the gym stays suspended.
+  isn't caught up, with two exceptions that answer 503 and change nothing: the
+  resume, while `gym_markers` is among the returned keys, so the gym stays
+  suspended; and the switch to live, while any step is, since it could remove a
+  live card an earlier release imported.
 * **Gym row first.** The `gym_markers` step locks the gym row `for key share`
   (`lockGymForMarkers`) before it sets a marker, the order an operator's suspend and
   a gym deletion's start take them, so they can't deadlock.

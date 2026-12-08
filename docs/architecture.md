@@ -325,9 +325,9 @@ the gym's timezone. Finished jobs are pruned on a retention schedule.
 
 A job every 15 minutes runs the audit catch-up: steps that fill tables from audit
 rows an earlier release wrote without them (after a rollback and a second
-upgrade). Most billing jobs, and a few other jobs and staff or operator actions, run
-them first when the process hasn't yet, or when they haven't run for 20 minutes
-(`areas/health/README.md`, Audit catch-up).
+upgrade). Most billing jobs, a few other jobs and staff or operator actions, a payer's
+card setup and a redelivered Stripe event run them first when the process hasn't yet,
+or when they haven't run for 20 minutes (`areas/health/README.md`, Audit catch-up).
 
 Producers that need a job to commit with application writes use
 `withJobTransaction(forGym, gymId, callback)` and pass its caller transaction to

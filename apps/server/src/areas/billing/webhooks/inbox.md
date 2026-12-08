@@ -32,8 +32,11 @@ globally unique. Receipt commits before enqueue; 200 follows durable enqueue. A
 redelivery repairs an interrupted enqueue with the same persistent job key, without
 replacing the saved event or re-running a completed one.
 The runtime passes the queue's recovery capability as `recovery` to
-`createWebhookInbox` as well as `jobs`. A redelivery locks the stored event's row and,
-while it is still unprocessed, resets an exhausted original dispatch job with `retryFailed`, and audits
+`createWebhookInbox` as well as `jobs`. A redelivery that finds the original dispatch
+job failed first runs the audit catch-up, at the process's first call for the gym or if
+it hasn't run for 20 minutes (and goes on if a step fails or is still running after 5
+seconds), so resets an earlier release only audited count. It then locks the
+stored event's row and, while it is still unprocessed, resets an exhausted original dispatch job with `retryFailed`, and audits
 `billing.webhook.dispatch_retried` in the same transaction, keeping its ID, payload and key.
 Concurrent redeliveries reset it only once; pending and running jobs are unchanged.
 Queue or recovery errors fail the request so the provider retries.

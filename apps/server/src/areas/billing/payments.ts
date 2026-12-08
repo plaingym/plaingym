@@ -35,7 +35,10 @@ export interface PaymentOptions {
   runner?: Pick<ChargeRunner, 'charge'>;
   /** The runtime delegates to the gym's Payments.detachPaymentMethod outside the transaction. */
   detachCard?: (gymId: string, processorId: string, options?: DetachOptions) => Promise<void>;
-  /** Run before a flagged bank debit is released or recorded, so a debit an earlier release only audited counts. */
+  /**
+   * Run before a flagged bank debit is released or recorded, so a debit an earlier release only audited counts, and before
+   * a staff refund, so a duplicate payment it only audited doesn't count toward its invoice.
+   */
   caughtUp?: EnsureCaughtUp;
 }
 export const presentInvoice = (r: typeof invoices.$inferSelect) => c.invoiceSchema.parse({
@@ -116,7 +119,7 @@ export function createPaymentService(options: PaymentOptions = {}) {
   const settings = options.settings ?? gymSettingsAccessor;
   const caughtUp = options.caughtUp ?? (gymId => ensureCaughtUp(gymId, scope));
   const transitions = options.transitions ?? createInvoiceTransitions({ scope, clock });
-  const dependencies = { ...options, scope, clock, settings, transitions };
+  const dependencies = { ...options, scope, clock, settings, transitions, caughtUp };
   const mutations = createPaymentMutations(dependencies);
   const providerFor = async (gymId: string) => await options.paymentsFor?.(gymId)
     ?? paymentUnavailable('payments_unavailable', 'Stripe is unavailable; existing card or Checkout payments must be resolved before recording cash');

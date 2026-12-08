@@ -18,6 +18,7 @@ import { StripeFixtures } from '../../infra/payments/stripe-fixtures.js';
 import { FixtureRecorder, type Tape } from '../../infra/payments/recording.js';
 import { recordingTransport, replayTransport } from '../../infra/payments/transport.js';
 import { FakeUploads } from '../../infra/storage/index.js';
+import { oldMarks, runCatchup, withFailingStep } from '../health/audit-catchup.test-helper.js';
 import { createGymSettingsAccessor } from '../settings/settings.js';
 import { createSignedLinksService } from '../links/service.js';
 import { createCampaignsService } from '../links/campaigns.js';
@@ -26,6 +27,8 @@ import { demoSignaturePng } from '../../demo/seed/waivers-image.js';
 import { createWebhookInbox, createWebhookHealthQuery } from './webhooks/inbox.js';
 import { createWebhookInboxRoutes } from './webhooks/inbox.routes.js';
 import { composeBillingWebhooks } from './webhooks/handlers/composition.js';
+import { unsavedMethodsCatchup } from './webhooks/methods.catchup.js';
+import { stripeCustomerCreationsCatchup } from './customers.catchup.js';
 import { createSignedLinkCheckout } from './signed-link-checkout.js';
 import { customerUnlinkedAction, recordCustomerUnlinks } from './customers.js';
 
@@ -167,6 +170,65 @@ async function tapeFor(f: Awaited<ReturnType<typeof fixture>>, name: string, ext
     else replay!.assertConsumed();
   };
 }
+
+describe('state an earlier release left only in audit rows', () => {
+  type Fixture = Awaited<ReturnType<typeof fixture>>;
+  const audited = (f: Fixture, action: string, targetType: string, targetId: string, values: { before?: unknown; after: unknown }) =>
+    db.forGym(f.gymId, tx => writeAudit(tx, { gymId: f.gymId, actorKind: 'system', action, targetType, targetId, occurredAt: f.clock.now(), ...values }));
+  /** A household the earlier release unlinked when it saved a live key, and its next customer creation. */
+  async function unlinkedHousehold() {
+    const f = await fixture('pay_invoice');
+    await db.forGym(f.gymId, tx => tx.update(households).set({ stripeCustomerId: null }).where(eq(households.id, f.household.id)));
+    await oldMarks(db.forGym, f.gymId);
+    await audited(f, 'integrations.stripe_saved', 'gym', f.gymId, { before: { mode: 'test' }, after: { mode: 'live' } });
+    const unlinked = await audited(f, customerUnlinkedAction, 'household', f.household.id, { after: { customerId: null, reason: 'stripe_mode_changed' } });
+    const create = f.fake.createCustomer.bind(f.fake), spy = vi.spyOn(f.fake, 'createCustomer');
+    return { f, create, spy, keys: () => spy.mock.calls.map(([request]) => request.idempotencyKey),
+      key: `household:${f.household.id}:customer`, unlinked: unlinked.id };
+  }
+  it('makes one customer, in the generation its unlink started', async () => {
+    const { f, create, spy, keys, key, unlinked } = await unlinkedHousehold();
+    // The 15-minute job runs while Stripe answers.
+    spy.mockImplementationOnce(async request => {
+      const customer = await create(request);
+      await runCatchup(db.forGym, f.gymId);
+      return customer;
+    });
+    await f.checkout.start(f.gymId, f.linkId);
+    expect(keys()).toEqual([`${key}:after:${unlinked}`]);
+    expect(await db.forGym(f.gymId, tx => tx.select({ id: auditEvents.id }).from(auditEvents).where(eq(auditEvents.action, customerUnlinkedAction))))
+      .toEqual([{ id: unlinked }]);
+  });
+  it('still makes a customer when a step fails', async () => {
+    const { f, keys, key } = await unlinkedHousehold();
+    await withFailingStep(stripeCustomerCreationsCatchup, () => f.checkout.start(f.gymId, f.linkId));
+    expect(keys()).toEqual([key]);
+  });
+
+  /** A finished bank setup whose method the earlier release revoked before it was saved. */
+  async function revokedSetup() {
+    const f = await fixture('update_card', false, 'USD', true);
+    const opened = await f.checkout.start(f.gymId, f.linkId);
+    const session = f.fake.completeCheckout(opened.session.id, { method: 'us_bank_account' });
+    await oldMarks(db.forGym, f.gymId);
+    await audited(f, 'billing.payment_method.unsaved_revoked', 'household', f.household.id,
+      { after: { paymentMethodId: session.paymentMethodId, invoiceId: f.invoice.id } });
+    return { f, session, saved: () => db.forGym(f.gymId, tx => tx.select({ processorId: paymentMethods.processorId }).from(paymentMethods)) };
+  }
+  it('saves no revoked bank method when its payer returns or starts again', async () => {
+    const returned = await revokedSetup();
+    expect(await returned.f.checkout.complete(returned.f.gymId, returned.f.linkId, returned.session.id)).toBe(false);
+    expect(await returned.saved()).toEqual([]);
+    const restarted = await revokedSetup();
+    expect((await restarted.f.checkout.start(restarted.f.gymId, restarted.f.linkId)).session.id).not.toBe(restarted.session.id);
+    expect(await restarted.saved()).toEqual([]);
+  });
+  it('still completes a return when the step fails', async () => {
+    const { f, session, saved } = await revokedSetup();
+    expect(await withFailingStep(unsavedMethodsCatchup, () => f.checkout.complete(f.gymId, f.linkId, session.id))).toBe(true);
+    expect(await saved()).toEqual([{ processorId: session.paymentMethodId }]);
+  });
+});
 
 describe('bank-enabled signed Checkout', () => {
   for (const purpose of ['update_card', 'pay_invoice'] as const) it.each(['USD', 'CAD'])('offers bank payment in ' + purpose + ' for %s', async currency => {

@@ -6,6 +6,7 @@ import { and, eq, isNull } from 'drizzle-orm';
 import { sql } from 'drizzle-orm';
 import { forGym, households, stripeCustomerCreations, uuidv7, writeAudit, type Transaction } from '@plaingym/db';
 import { AppError, type Clock } from '@plaingym/shared';
+import type { EnsureCaughtUp } from '../../core/audit-catchup.js';
 import { clock as defaultClock } from '../../core/clock.js';
 import { CustomerCreationInProgress, CustomerDeleted, type Payments } from '../../infra/payments/index.js';
 import { stripeSwitch, stripeSwitchSnapshot, stripeWriteCurrent } from './stripe-writes.js';
@@ -25,6 +26,11 @@ export interface CustomersOptions {
   clock?: Clock;
   paymentsFor(gymId: string): Promise<Payments>;
   sleep?: (milliseconds: number) => Promise<void>;
+  /**
+   * Run before a creation, so it uses the generation and reservation an earlier release only audited. The signed-link
+   * Checkout passes the app's. It has no default here: the catch-up steps import this module.
+   */
+  caughtUp?: EnsureCaughtUp;
 }
 
 /** The provider request for a household, in the customer generation after `unlinked`. */
@@ -54,6 +60,8 @@ export function createCustomersService(options: CustomersOptions) {
   const lastSwitch = stripeSwitchSnapshot;
 
   async function ensureCustomer(gymId: string, householdId: string, retried = false): Promise<string> {
+    // Before the switch snapshot is read: a catch-up that moved it afterwards would look like a switch.
+    if (!retried) await options.caughtUp?.(gymId);
     // Resolve local configuration before reserving an operation that might reach Stripe.
     // Existing/imported IDs never depend on provider configuration or payer details.
     const { existing, switched } = await scope(gymId, async tx => {

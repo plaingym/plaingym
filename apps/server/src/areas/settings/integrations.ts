@@ -23,6 +23,7 @@ import { StripePayments, stripeTransport } from '../../infra/payments/stripe.js'
 import type { PaymentTransport } from '../../infra/payments/transport.js';
 import { setupTestMessage } from '../../emails/setup/setup.js';
 import { createStripeConnection, readStripeConfig, restrictedKeyMode, stripeFailure, type StripeConfig, type StripeProvisioner } from '../setup/stripe-step.js';
+import { ensureCaughtUp } from '../health/audit-catchup.steps.js';
 import { pauseRestoredBillingForStripe } from './go-live.restore.js';
 import { backupColumns, backupKeyPair, newBlobKey, recipientOf } from '../setup/backup-key.js';
 import { customerUnlinkedAction, recordCustomerUnlinks } from '../billing/customers.js';
@@ -95,6 +96,8 @@ export interface IntegrationsOptions {
   /** Tests fake Google's token endpoint; production asks it about each client before saving. */
   checkGoogle?: CheckGoogle;
   smsFactory?: SmsIntegrationOptions['smsFactory'];
+  /** Run before a switch from test to live; returns the keys of the catch-up steps that failed. */
+  caughtUp?: (gymId: string) => Promise<readonly string[]>;
 }
 
 /**
@@ -104,6 +107,7 @@ export interface IntegrationsOptions {
  */
 export function createIntegrationsService(options: IntegrationsOptions) {
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
+  const caughtUp = options.caughtUp ?? (gymId => ensureCaughtUp(gymId, scope));
   const sandbox = options.sandbox ?? false, single = options.config.tenancy === 'single';
   // Email and SMS open together; payments may open alone (`GYM_INTEGRATIONS=payments`).
   const integrationsEditable = gymIntegrationsEditable(options.config.tenancy, options.env, 'email');
@@ -580,6 +584,7 @@ export function createIntegrationsService(options: IntegrationsOptions) {
       assertChangeable('payments');
       const userId = userOf(context), gymId = context.gymId;
       const mode = restrictedKeyMode(input.restrictedKey);
+      const behind = input.clearTestData && mode === 'live' ? await caughtUp(gymId) : [];
       const { gym, previous, reference, saved, switching } = await scope(gymId, async (tx) => {
         const [row] = await readGym(tx, gymId);
         if (!row) throw new AppError('not_found', 'Gym not found');
@@ -591,6 +596,8 @@ export function createIntegrationsService(options: IntegrationsOptions) {
         return { gym: row, previous: stored, reference: await stripeReference(tx, gymId), saved: await savedStripeMode(tx, gymId), switching: clearing };
       });
       assertRevised(gym.revision === input.revision ? [gym] : []);
+      // A live card an earlier release imported may be only in its audit row, and the switch would remove it as a test one.
+      if (switching && behind.length) throw new AppError('unavailable', "Couldn't finish the upgrade's catch-up, so nothing was switched. Try again.");
       // With no key stored (a setup skip, or settings that can't be read), the latest saved key's mode, while the app's own references exist.
       const locked = previous?.mode ?? (reference?.own ? saved : null);
       if (reference && locked && locked !== mode && !switching)

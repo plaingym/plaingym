@@ -11,6 +11,7 @@ import { createAuditCatchup } from '../../../core/audit-catchup.js';
 import { TestClock } from '../../../core/clock.js';
 import { PostgresJobs } from '../../../infra/jobs/index.js';
 import { FakePayments } from '../../../infra/payments/index.js';
+import { oldMarks, withFailingStep } from '../../health/audit-catchup.test-helper.js';
 import { createWebhookInboxJobs } from './inbox.jobs.js';
 import { createWebhookInbox } from './inbox.js';
 import { webhookDispatchRecoveryExhausted as exhausted, webhookDispatchRetried as retried, webhookRecoveryDelayMs, webhookRecoveryLimit } from './inbox-recovery.js';
@@ -76,6 +77,34 @@ it('leaves an event an earlier release exhausted closed, until a redelivery reop
   await f.fail();
   f.clock.advance(2 * webhookRecoveryDelayMs);
   expect(await f.sweep()).toEqual({ recovered: 1, exhausted: 0 });
+});
+
+it('counts the resets an earlier release made before a redelivery resets the event, and only then', async () => {
+  const f = await fixture();
+  await oldMarks(db.forGym, f.gymId);
+  for (let reset = 0; reset < 3; reset++) {
+    f.clock.advance(1_000);
+    await audit(f.gymId, f.eventId, retried, f.clock.now(), { at: f.clock.now().toISOString() });
+  }
+  f.clock.advance(1_000);
+  await f.deliver();
+  expect(await recovery(f.gymId)).toMatchObject([{ resets: 4, lastResetAt: f.clock.now() }]);
+
+  // The dispatch is queued again, so another delivery has nothing to reset and doesn't wait for the steps.
+  await oldMarks(db.forGym, f.gymId);
+  const marks = () => db.forGym(f.gymId, tx => tx.select().from(auditCatchupMarks).orderBy(auditCatchupMarks.step));
+  const before = await marks();
+  await f.deliver();
+  expect(await marks()).toEqual(before);
+});
+
+it('still resets a redelivered event when the step fails', async () => {
+  const f = await fixture();
+  await oldMarks(db.forGym, f.gymId);
+  await audit(f.gymId, f.eventId, retried, f.clock.now(), { at: f.clock.now().toISOString() });
+  f.clock.advance(1_000);
+  await withFailingStep(webhookRecoveryCatchup, f.deliver);
+  expect(await recovery(f.gymId)).toMatchObject([{ resets: 1, lastResetAt: f.clock.now() }]);
 });
 
 it('rebuilds a row from all its audits: the resets an earlier release made since count with the ones before', async () => {

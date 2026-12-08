@@ -20,12 +20,13 @@ and [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
   minutes.
 - An unsaved bank method's revocation, skip and completed collection are now kept in a table of their own. The upgrade
   fills it from the earlier audit records. A method revoked, skipped or collected while you are rolled back to the
-  previous minor release is caught up within 15 minutes of upgrading again; until then a revoked method can be saved
-  again, and one saved by then stays saved.
+  previous minor release is caught up within 15 minutes of upgrading again, and before a payer's card setup or a Stripe
+  event can save a method.
 - Whether a payment settled its invoice or was an excess refunded as a duplicate is now the payment's own `accepted`
   field, which billing and the revenue report read instead of the payment's audit row. The upgrade fills the field
   from each payment's audit row. A duplicate card payment recorded after rolling back to the previous minor release
-  is caught up within 15 minutes of upgrading again; until then it can count as a settling payment.
+  is caught up within 15 minutes of upgrading again; until then it can count as a settling payment. A staff refund waits
+  for the catch-up, so refunding such a duplicate leaves its invoice paid.
 - Each restore is now also kept as a record of its own, which billing's check after a restore reads to find the latest
   restore. The upgrade fills the records from the earlier audit entries. A restore that the previous minor release runs
   after you roll back leaves no record; a background catch-up gives it one from its audit entry within 15 minutes of
@@ -46,7 +47,9 @@ and [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
   back, after that switch, counts as a live one again, and a test-mode dispute recorded meanwhile isn't alerted as a
   live one. Until then, one can be when its invoice also has other payments. If you switched to live meanwhile, also
   look in Stripe for bank debits started on paid or void invoices between the second upgrade and the catch-up: the app
-  can miss those.
+  can miss those. A switch from test to live made after upgrading again keeps the live cards you imported while rolled
+  back: it runs the catch-up first, and if that fails or takes more than a few seconds, it changes nothing and asks you
+  to try again.
 - The bank debits an invoice is or was waiting for are now kept in a table of their own, filled by the upgrade from the
   earlier audit records. Those that start, fail or need checking while you are rolled back to the previous minor release
   are added in their order within 15 minutes of upgrading again, and before billing's next job runs, the hourly check of

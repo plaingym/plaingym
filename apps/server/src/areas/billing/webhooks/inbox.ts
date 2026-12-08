@@ -3,12 +3,14 @@ import { and, count, eq, gte, inArray, isNotNull, isNull, max, min, or } from 'd
 import { auditEvents, forGym, forSystem, paymentAttempts, stripeEvents, uuidv7, writeAudit } from '@plaingym/db';
 import { AppError, type Clock } from '@plaingym/shared';
 import { z } from 'zod';
+import type { EnsureCaughtUp } from '../../../core/audit-catchup.js';
 import { clock as systemClock } from '../../../core/clock.js';
 import { logError, stackFrames, type LogFields } from '../../../core/log.js';
 import { recentWebhookFailureMs, type WebhookHealthQuery } from '../../../core/interfaces/webhook-health.js';
 import type { JobContext, Jobs, JobRecovery } from '../../../infra/jobs/index.js';
 import type { PaymentEvent, Payments } from '../../../infra/payments/index.js';
 import { PaymentWebhookError } from '../../../infra/payments/webhook-error.js';
+import { ensureCaughtUp } from '../../health/audit-catchup.steps.js';
 import { createWebhookInboxRecovery, resetRedeliveredDispatch } from './inbox-recovery.js';
 import { latestTestSwitch, stripeSwitchSnapshot, StripeTestModeSwitched, withProviderWrites } from '../stripe-writes.js';
 
@@ -91,8 +93,11 @@ export function createWebhookInbox(options: {
   clock?: Clock;
   scope?: typeof forGym;
   system?: typeof forSystem;
+  /** Run before a redelivery resets its failed dispatch, so the resets an earlier release only audited count. */
+  caughtUp?: EnsureCaughtUp;
 }) {
   const scope = options.scope ?? forGym, system = options.system ?? forSystem, clock = options.clock ?? systemClock;
+  const caughtUp = options.caughtUp ?? (gymId => ensureCaughtUp(gymId, scope));
   const handlers = new Map<string, WebhookHandler>();
   const match = (gymId: string, eventId: string) => and(eq(stripeEvents.gymId, gymId), eq(stripeEvents.eventId, eventId));
   async function paymentsFor(gymId: string) {
@@ -138,7 +143,11 @@ export function createWebhookInbox(options: {
       });
       // A redelivery also recovers a dispatch that used all its attempts; its reset counts toward the sweep's limit.
       // Reset only this gym's failed original job; concurrent deliveries cannot reset queued or running work.
-      if (options.recovery) await resetRedeliveredDispatch({ job: webhookDispatchJob, scope, clock, recovery: options.recovery }, gymId, row.id);
+      // Only a delivery that finds one waits for the catch-up; the reset checks again under the event's row lock.
+      if (options.recovery && (await options.recovery.failedJobs(webhookDispatchJob, [row.id], { gymId })).length) {
+        await caughtUp(gymId);
+        await resetRedeliveredDispatch({ job: webhookDispatchJob, scope, clock, recovery: options.recovery }, gymId, row.id);
+      }
     },
     async dispatch(payload: unknown, context: JobContext): Promise<void> {
       const input = dispatchSchema.parse(payload);
