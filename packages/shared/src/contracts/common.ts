@@ -9,6 +9,10 @@ export type { EndpointContract, RawEndpointContract } from './definition.js';
 export const idSchema = z.uuid();
 /** Calendar date in the gym's timezone, without a time or UTC conversion. */
 export const dateSchema = z.iso.date();
+/** The first date of birth a form or import takes: an earlier year is a mistyped one. */
+export const earliestBirthDate = '1900-01-01';
+/** A date of birth being entered. Reads keep `dateSchema`, so a stored earlier date stays readable. */
+export const birthDateSchema = dateSchema.refine(date => date >= earliestBirthDate, `Date of birth must be ${earliestBirthDate} or later`);
 /** ISO timestamp with an explicit UTC marker or numeric timezone offset. */
 export const instantSchema = z.iso.datetime({ offset: true });
 /**

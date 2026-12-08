@@ -17,7 +17,8 @@ and Stripe IDs. `collection` is how the household pays: `automatic` or `manual`,
 any letter case. Unknown statuses and invalid cells become errors instead of guessed values.
 Birth dates accept ISO dates and unambiguous numeric dates. A consistently
 day-first or month-first date elsewhere in the file resolves ambiguous cells;
-otherwise change those cells to YYYY-MM-DD. Unmapped optional cells preserve
+otherwise change those cells to YYYY-MM-DD. A date in the future or before
+1900-01-01 is a row error. Unmapped optional cells preserve
 existing member values on update. PINs and medical notes are never imported.
 Remove medical notes and unrelated fields from the suggested mapping.
 

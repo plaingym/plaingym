@@ -60,11 +60,14 @@
   "fieldRequired": "Preencha este campo.",
   "fieldEmail": "Informe um e-mail como nome@example.com.",
   "fieldDate": "Informe uma data completa.",
-  "fieldBirthDate": "Informe uma data de nascimento que não esteja no futuro.",
+  "fieldBirthDate": "Informe uma data de nascimento que não esteja no futuro nem antes de 1900.",
   "fieldRange": "Escolha uma data dentro das datas oferecidas.",
   "fieldInvalid": "Confira o que você informou aqui.",
   "fieldConsent": "Concorde com este documento para continuar.",
   "fieldSignature": "Desenhe sua assinatura acima ou escolha uma imagem PNG.",
   "fieldImage": "Escolha uma imagem PNG de até 256 KB.",
-  "fieldGuardian": "Um pai, mãe ou responsável legal deve assinar por participantes com menos de 18 anos."
+  "fieldGuardian": "Um pai, mãe ou responsável legal deve assinar por participantes com menos de 18 anos.",
+  "fieldPng": "Escolha uma imagem PNG de assinatura válida e compatível (até 256 KB, 1200 por 600 pixels).",
+  "signatureAgain": "Adicione sua assinatura de novo antes de enviar: a página não conseguiu guardá-la.",
+  "documentsChanged": "Os termos mudaram. Revise e assine os documentos atuais abaixo."
 }

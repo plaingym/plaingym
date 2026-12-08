@@ -2,7 +2,7 @@
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useMemo, useRef, useState } from 'react';
 import { portalAccessContracts, portalContracts, portalHouseholdHeader, type EndpointContract } from '@plaingym/shared/contracts';
-import { localDate } from '@plaingym/shared/time';
+import { adultAge, hasReachedAge, localDate } from '@plaingym/shared/time';
 import { useBootstrap } from '../../../app/context.js';
 import { ApiError, createJsonTransport, pageLanguageQuery } from '../../../lib/api.js';
 import { billingRequest } from '../../billing/catalog/api.js';
@@ -168,12 +168,9 @@ export const notFound = (error: unknown) => error instanceof ApiError && error.s
 export function gymToday(timezone: string, now = new Date()) { return localDate(now, timezone); }
 /** Mirrors the waiver guardian rule to choose the signer kind; the server decides. An unknown birthday cannot establish adulthood. */
 export function needsGuardian(dateOfBirth: string | null, today: string) {
-  return !dateOfBirth || age(dateOfBirth, today) < 18;
+  return !dateOfBirth || !hasReachedAge(dateOfBirth, adultAge, today);
 }
 /** Mirrors the server's `payerMayActFor`: a payer acts for children only with a recorded birth date under 18. */
 export function knownMinor(dateOfBirth: string | null, today: string) {
-  return !!dateOfBirth && age(dateOfBirth, today) < 18;
-}
-function age(dateOfBirth: string, today: string) {
-  return Number(today.slice(0, 4)) - Number(dateOfBirth.slice(0, 4)) - Number(today.slice(5) < dateOfBirth.slice(5));
+  return !!dateOfBirth && !hasReachedAge(dateOfBirth, adultAge, today);
 }

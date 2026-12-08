@@ -556,6 +556,40 @@ describe('portal household page', () => {
     await screen.findByText('Kim Rivera');
     expect(screen.queryByRole('dialog')).toBeNull();
   });
+  it('refuses a date of birth before 1900 under the field, and edits a stored year 12 in other fields', async () => {
+    const stored = { ...people[1]!, dateOfBirth: '0012-05-05' };
+    const endpoint = `/api/portal/members/${ids.child}`;
+    // A year 12 reads as an adult, so the login edits its own record.
+    const view = mount(<PortalHousehold />, (path, init) => {
+      if (path === '/api/portal/household') return { data: household };
+      if (path.startsWith('/api/portal/members?')) return page([stored]);
+      if (path === endpoint && init?.method === 'PATCH') return { data: stored };
+      return undefined;
+    }, { context: { role: 'payer', memberId: ids.child } });
+    const sent = (index: number) => JSON.parse(String(view.calls('PATCH', endpoint)[index]![1]!.body)) as unknown;
+    const refusal = 'Check the date of birth: use a year from 1900 on.';
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit details' }));
+    let dialog = within(screen.getByRole('dialog'));
+    fireEvent.change(dialog.getByLabelText('First name'), { target: { value: 'Kimmy' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(view.calls('PATCH', endpoint)).toHaveLength(1));
+    expect(sent(0)).toEqual({ firstName: 'Kimmy', revision: stored.revision });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit details' }));
+    dialog = within(screen.getByRole('dialog'));
+    const born = dialog.getByLabelText('Date of birth');
+    fireEvent.change(born, { target: { value: '1899-12-31' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }));
+    expect(dialog.getByRole('alert').textContent).toBe(refusal);
+    expect(born.getAttribute('aria-invalid')).toBe('true');
+    expect(view.calls('PATCH', endpoint)).toHaveLength(1);
+    fireEvent.change(born, { target: { value: '1900-01-01' } });
+    expect(dialog.queryByRole('alert')).toBeNull();
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(view.calls('PATCH', endpoint)).toHaveLength(2));
+    expect(sent(1)).toEqual({ dateOfBirth: '1900-01-01', revision: stored.revision });
+  });
   it.each(['household', 'member'] as const)('joins the gym\'s country code to a typed %s phone and shows no setup hint', async kind => {
     const view = mount(<PortalHousehold />, (path, init) => {
       if (path === '/api/portal/household') return { data: household };

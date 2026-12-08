@@ -4,7 +4,7 @@ import { PortalRecovery } from './recovery.js';
 import { useEffect, useRef, useState, type ComponentProps, type FormEvent } from 'react';
 import { useDraft } from '../../../lib/use-draft.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { portalContracts as contracts, portalLeaderboardContracts, type PortalContext, type PortalEmergencyContact, type PortalHousehold, type PortalMember } from '@plaingym/shared/contracts';
+import { birthDateSchema, portalContracts as contracts, portalLeaderboardContracts, type PortalContext, type PortalEmergencyContact, type PortalHousehold, type PortalMember } from '@plaingym/shared/contracts';
 import { useBootstrap } from '../../../app/context.js';
 import { t } from '../../../lib/i18n.js';
 import { Button } from '../../../components/ui/button.js';
@@ -311,6 +311,7 @@ function EditMember({ member, scope, close, pending, start, finish }: {
   const { emergencyContacts: contacts } = draft.values;
   const setContacts = (value: PortalEmergencyContact[]) => draft.set('emergencyContacts', value);
   const [changed, setChanged] = useState(false);
+  const [birthDateRefused, setBirthDateRefused] = useState(false);
   const save = useMutation({ mutationFn: async () => {
     const changes = draft.changes();
     if (!Object.keys(changes).length) return false;
@@ -323,6 +324,12 @@ function EditMember({ member, scope, close, pending, start, finish }: {
   return <Dialog title={text('editTitle', { name: member.firstName })} closeLabel={text('close')} onClose={close} dismissible={!save.isPending} unsavedChanges={changed} size="wide">
     <form className="space-y-4" onChange={() => setChanged(true)} onSubmit={event => {
       event.preventDefault();
+      // Only a date this save would send: a stored date before 1900 stays as it is while other fields are edited.
+      const born = draft.values.dateOfBirth;
+      if (born && born !== member.dateOfBirth && !birthDateSchema.safeParse(born).success) {
+        setBirthDateRefused(true); (event.currentTarget.elements.namedItem('dateOfBirth') as HTMLInputElement).focus();
+        return;
+      }
       if (!start()) return;
       save.mutate();
     }}>
@@ -332,7 +339,11 @@ function EditMember({ member, scope, close, pending, start, finish }: {
         <Field prefix="member" name="lastName" label={text('lastName')} value={draft.values.lastName} onChange={event => draft.set('lastName', event.target.value)} required autoComplete="off" />
         <Field prefix="member" name="email" label={text('email')} value={draft.values.email ?? ''} onChange={event => draft.set('email', event.target.value)} type="email" />
         <PhoneInput id="member-phone" label={text('phone')} value={draft.values.phone ?? ''} onChange={value => draft.set('phone', value)} defaultCountry={country} />
-        <Field prefix="member" name="dateOfBirth" label={text('dateOfBirth')} value={draft.values.dateOfBirth ?? ''} onChange={event => draft.set('dateOfBirth', event.target.value)} type="date" />
+        <div className="min-w-0 space-y-2">
+          <Field prefix="member" name="dateOfBirth" label={text('dateOfBirth')} value={draft.values.dateOfBirth ?? ''} type="date" aria-invalid={birthDateRefused || undefined}
+            aria-describedby={birthDateRefused ? 'member-dateOfBirth-error' : undefined} onChange={event => { setBirthDateRefused(false); draft.set('dateOfBirth', event.target.value); }} />
+          {birthDateRefused && <p id="member-dateOfBirth-error" role="alert" className="text-sm font-semibold text-destructive">{text('dateOfBirthRefused')}</p>}
+        </div>
       </div>
       <fieldset className="space-y-3"><legend className="font-semibold">{text('contacts')}</legend>
         {contacts.map((item, index) => <div key={index} className="grid gap-3 rounded-lg border border-border p-3 sm:grid-cols-2">

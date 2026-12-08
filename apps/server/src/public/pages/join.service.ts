@@ -155,7 +155,8 @@ export function joinFieldProblems(contact: c.PublicContact,
     const prefix = ['members', i];
     bound(member.firstName, 200, [...prefix, 'member', 'firstName']); bound(member.lastName, 200, [...prefix, 'member', 'lastName']);
     const dated = c.dateSchema.safeParse(member.dateOfBirth).success;
-    if (dated && member.dateOfBirth > today) problems.push({ path: [...prefix, 'member', 'dateOfBirth'], kind: 'birthDate' });
+    if (dated && (member.dateOfBirth > today || member.dateOfBirth < c.earliestBirthDate))
+      problems.push({ path: [...prefix, 'member', 'dateOfBirth'], kind: 'birthDate' });
     signatures.forEach(({ signer }, j) => {
       const path = [...prefix, 'signatures', j, 'signer'];
       bound(signer.name, 200, [...path, 'name']);

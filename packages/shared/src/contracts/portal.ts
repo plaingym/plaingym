@@ -6,7 +6,7 @@ import type { EndpointContract } from './definition.js';
 import { languageSchema, storedLanguageSchema } from './language.js';
 import { householdParamsSchema, householdUserParamsSchema, householdUserSchema, memberSmsSchema, householdSmsSchema, changeSmsConsentRequestSchema, changeHouseholdSmsConsentRequestSchema, uploadMemberPhotoRequestSchema } from './members.js';
 import {
-  amountCentsSchema, currencySchema, dateSchema, idSchema, instantSchema,
+  amountCentsSchema, birthDateSchema, currencySchema, dateSchema, idSchema, instantSchema,
   listResponseSchema, paginationSchema, revisionSchema, taxRateMillionthsSchema,
 } from './common.js';
 import {
@@ -69,7 +69,7 @@ export const portalMemberListResponseSchema = listResponseSchema(portalMemberSch
 export const portalMemberUpdateRequestSchema = portalMemberSchema.pick({
   firstName: true, lastName: true, email: true, phone: true, dateOfBirth: true,
   photoKey: true, emergencyContacts: true,
-}).partial().extend({ revision: revisionSchema });
+}).extend({ dateOfBirth: birthDateSchema.nullable() }).partial().extend({ revision: revisionSchema });
 /**
  * A member's own language: a shipped pack, or null to follow the gym's. An adult sets their own and the payer each child's,
  * under `language.self`.

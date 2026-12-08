@@ -5,6 +5,7 @@ import type { members, plans, taxRates } from '../../../db/src/schema/index.js';
 import {
   AppError, errorResponse, errorStatus,
   amountCentsSchema, currencySchema, dateSchema, idSchema, instantSchema,
+  createMemberRequestSchema, memberSchema, portalMemberSchema, portalMemberUpdateRequestSchema, publicApplicantSchema, updateMemberRequestSchema,
   listResponseSchema, moneySchema, paginationMetaSchema, paginationSchema,
   revisionSchema, taxRateMillionthsSchema,
   type ErrorResponse, type Id, type IsoDate, type IsoInstant, type ListResponse,
@@ -38,6 +39,17 @@ describe('contract IDs and dates', () => {
       expect(dateSchema.safeParse(value).success).toBe(false);
     },
   );
+  it('takes a date of birth from 1900-01-01 on every write contract, while reads keep an earlier one', () => {
+    const writes = [publicApplicantSchema.shape.dateOfBirth, createMemberRequestSchema.shape.dateOfBirth,
+      updateMemberRequestSchema.shape.dateOfBirth, portalMemberUpdateRequestSchema.shape.dateOfBirth];
+    for (const schema of writes) {
+      expect(schema.safeParse('1900-01-01').success).toBe(true);
+      for (const value of ['1899-12-31', '0012-05-05', '1900-02-29']) expect(schema.safeParse(value).success).toBe(false);
+    }
+    for (const schema of writes.slice(1)) expect(schema.safeParse(null).success && schema.safeParse(undefined).success).toBe(true);
+    for (const schema of [dateSchema, memberSchema.shape.dateOfBirth, portalMemberSchema.shape.dateOfBirth])
+      expect(schema.parse('0012-05-05')).toBe('0012-05-05');
+  });
   it('preserves UTC, fractional seconds, and explicit offsets across DST changes', () => {
     for (const value of ['2026-10-21T23:59:59Z', '2026-10-21T23:59:59.123456Z',
       '2026-11-01T01:30:00-07:00', '2026-11-01T01:30:00-08:00', '2026-10-21T12:00:00+05:30']) {

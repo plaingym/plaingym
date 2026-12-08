@@ -105,6 +105,8 @@ change a membership, or return member/account IDs. A matching email receives the
 same status, body, headers and confirmation page as a new address. Staff reconcile
 duplicate intake records after contacting the visitor.
 
+Every public form refuses a date of birth in the future or before 1900-01-01.
+
 The trial, drop-in and join JSON routes take an optional contact `address` only in
 the household address shape: `line1`, `line2`, `city` and `region` up to 200
 characters, `postalCode` up to 20, and `countryCode` as two capital letters; any
@@ -160,6 +162,16 @@ and message as they are. The scripts mark those fields, and the phone or discoun
 code that `sms_phone_required` or `code_refused` is about. The summary keeps a
 refusal's own message where it has one, names the marked fields otherwise, and is
 the generic one only when no field is named.
+
+Without the script, a refused `POST /trial` or `POST /drop-in` answers 400 with the
+same form again: what was typed is filled back in (escaped; never the hidden field),
+each refused field has a message under it, `aria-invalid` and `aria-describedby`,
+and a focused summary above the fields names them (`intake.form.ts`). A page can't
+keep a chosen file, so the drop-in form asks for the signature again, and signer
+details and their messages return only to the document and version they were typed
+for. When the documents changed, the summary says so. A body that
+isn't a form, and a drop-in whose documents can't be listed, get the generic
+refusal page.
 
 Drop-ins first review every current template. `POST /drop-in/signatures` validates
 the applicant, honeypot, template versions and bounded PNGs before creating a

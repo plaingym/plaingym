@@ -60,11 +60,14 @@
   "fieldRequired": "Fill in this field.",
   "fieldEmail": "Enter an email address like name@example.com.",
   "fieldDate": "Enter a complete date.",
-  "fieldBirthDate": "Enter a date of birth that isn't in the future.",
+  "fieldBirthDate": "Enter a date of birth that isn't in the future or before 1900.",
   "fieldRange": "Choose a date within the dates offered.",
   "fieldInvalid": "Check what you entered here.",
   "fieldConsent": "Agree to this document to continue.",
   "fieldSignature": "Draw your signature above, or choose a PNG image.",
   "fieldImage": "Choose a PNG image up to 256 KB.",
-  "fieldGuardian": "A parent or legal guardian must sign for anyone under 18."
+  "fieldGuardian": "A parent or legal guardian must sign for anyone under 18.",
+  "fieldPng": "Choose a valid, supported PNG signature image (up to 256 KB, 1200 by 600 pixels).",
+  "signatureAgain": "Add your signature again before you send: the page couldn't keep it.",
+  "documentsChanged": "The waivers have changed. Review and sign the current documents below."
 }

@@ -69,6 +69,14 @@ describe('birth dates and duplicate identities', () => {
     expect(parseDate('25/04/2012', null, today)).toBe('2012-04-25');
     expect(parseDate('04/25/2012', null, today)).toBe('2012-04-25');
   });
+  it('takes 1900-01-01 and refuses the day before and a year typed short, in either layout', () => {
+    expect(parseDate('1900-01-01', null, today)).toBe('1900-01-01');
+    expect(parseDate('01/01/1900', null, today)).toBe('1900-01-01');
+    expect(parseDate('31/12/1899', null, today)).toBe('invalid');
+    expect(parseDate('0012-05-05', null, today)).toBe('invalid');
+    expect(person({ dateOfBirth: '1899-12-31' })).toMatchObject({ dateOfBirth: null, issues: [{ column: 'dateOfBirth', code: 'invalid_value' }] });
+    expect(person({ dateOfBirth: '1900-01-01' })).toMatchObject({ dateOfBirth: '1900-01-01', issues: [] });
+  });
   it('includes names in email identities so siblings sharing an email stay separate', () => {
     const parent = person({ email: 'family@example.test' }), child = person({ firstName: 'Lee', email: 'family@example.test' });
     expect(lookupKeys(child).some((key) => knownKeys(parent).includes(key))).toBe(false);

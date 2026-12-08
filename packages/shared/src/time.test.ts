@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
-import { addDays, hasReachedAge, isCalendarDate, latestBirthDateForAge, localDate, localMidnight, localTime, monthStart, nextMonth, sqlInstant,
+import { addDays, completedYears, hasReachedAge, isCalendarDate, latestBirthDateForAge, localDate, localMidnight, localTime, monthStart, nextMonth, sqlInstant,
   startOfWeek, timeZoneId, weekday, zonedInstant } from '@plaingym/shared/time';
 
 describe('shared time conversions', () => {
@@ -102,8 +102,17 @@ describe('the age rule', () => {
     expect(hasReachedAge('2008-02-29', 20, '2028-03-01')).toBe(true);
   });
   it('refuses a birth date that is not a calendar date', () => {
-    for (const birthDate of ['2008-6-15', '2007-02-29', '2008-06-15T00:00:00Z', ''])
+    for (const birthDate of ['2008-6-15', '2007-02-29', '2008-06-15T00:00:00Z', '']) {
       expect(() => hasReachedAge(birthDate, 18, '2026-06-15')).toThrow(RangeError);
+      expect(() => completedYears(birthDate, '2026-06-15')).toThrow(RangeError);
+    }
+  });
+  it.each([
+    ['2008-06-15', '2026-06-14', 17], ['2008-06-15', '2026-06-15', 18], ['2008-02-29', '2026-02-28', 17],
+    ['2008-02-29', '2026-03-01', 18], ['2026-01-01', '2026-06-15', 0], ['2026-06-16', '2026-06-15', 0],
+    ['2030-01-01', '2026-06-15', 0], ['0012-05-05', '2026-06-15', 2014],
+  ])('someone born on %s has completed on %s: %i years', (birthDate, date, years) => {
+    expect(completedYears(birthDate, date)).toBe(years);
   });
   it.each([
     [18, '2026-12-02', '2008-12-02'], [18, '2027-01-01', '2009-01-01'], [18, '2028-02-29', '2010-02-28'],
@@ -124,7 +133,8 @@ describe('the age rule', () => {
         // The birth dates around the latest one, where the answer changes.
         for (let offset = -3; offset <= 3; offset++) {
           const birthDate = addDays(latest, offset), expected = completed(birthDate, date) >= years;
-          if (hasReachedAge(birthDate, years, date) !== expected || (birthDate <= latest) !== expected)
+          if (hasReachedAge(birthDate, years, date) !== expected || (birthDate <= latest) !== expected
+            || completedYears(birthDate, date) !== completed(birthDate, date))
             differences.push(`${birthDate} ${years} on ${date}`);
         }
       }

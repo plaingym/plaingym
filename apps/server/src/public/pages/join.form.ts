@@ -66,7 +66,9 @@ export async function readJoinForm(fields: FormData, templates: readonly WaiverT
     const name = String(path.at(-1)), label = path[0] === 'contact' && name === 'name' ? text('contactName') : labels[name];
     return label ? text('checkField', { field: (path[0] === 'members' ? text('member', { number: Number(path[1]) + 1 }) + ': ' : '') + label }) : text('checkApplicants');
   };
+  const birthDates = new Set<string>();
   for (const problem of joinFieldProblems(contact, members, now, timezone)) {
+    if (problem.kind === 'birthDate') birthDates.add(problem.path.join('.'));
     const person = text('member', { number: Number(problem.path[1]) + 1 });
     const signature = members[Number(problem.path[1])]?.signatures[Number(problem.path[3])];
     const document = person + ': ' + (templates.find(tp => tp.id === signature?.templateId)?.name ?? text('signature'));
@@ -78,8 +80,8 @@ export async function readJoinForm(fields: FormData, templates: readonly WaiverT
     ...(value('code').trim() ? { code: value('code') } : {}) });
   if (!parsed.success) {
     for (const issue of parsed.error.issues) {
-      // File failures already have a document-specific problem above.
-      if (issue.path.at(-1) === 'pngBase64') continue;
+      // File failures and a date of birth out of range already have their own problem above.
+      if (issue.path.at(-1) === 'pngBase64' || birthDates.has(issue.path.join('.'))) continue;
       add(issue.path, fieldProblem(issue.path));
     }
   }

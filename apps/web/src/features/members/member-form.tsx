@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useId, useState, type FormEvent } from 'react';
+import { useId, useRef, useState, type FormEvent } from 'react';
 import * as c from '@plaingym/shared/contracts';
 import { Button } from '../../components/ui/button.js';
 import { Input } from '../../components/ui/input.js';
@@ -15,6 +15,9 @@ import { ErrorMessage, Field, text, useDraft, useMemberSave } from './common.js'
 export function MemberForm({ member, householdId, onSaved }: { member?: c.Member; householdId: string; onSaved?: (member: c.Member) => void }) {
   const statusHelpId = useId();
   const dateOfBirthHintId = useId();
+  const dateOfBirthErrorId = useId();
+  const dateOfBirthInput = useRef<HTMLInputElement>(null);
+  const [birthDateRefused, setBirthDateRefused] = useState(false);
   const draft = useDraft({ firstName: member?.firstName ?? '', lastName: member?.lastName ?? '', email: member?.email ?? '',
     phone: member?.phone ?? '', dateOfBirth: member?.dateOfBirth ?? '', status: member?.status ?? ('prospect' as c.MemberStatus),
     emailOptOut: member?.emailOptOut ?? false, emergencyContacts: member?.emergencyContacts ?? ([] as c.EmergencyContact[]),
@@ -26,6 +29,11 @@ export function MemberForm({ member, householdId, onSaved }: { member?: c.Member
   const [resets, setResets] = useState(0);
   function submit(event: FormEvent) {
     event.preventDefault();
+    // Only a date this save would send: a stored date before 1900 stays as it is while other fields are edited.
+    if (values.dateOfBirth && values.dateOfBirth !== member?.dateOfBirth && !c.birthDateSchema.safeParse(values.dateOfBirth).success) {
+      setBirthDateRefused(true); dateOfBirthInput.current?.focus();
+      return;
+    }
     void state.save(async () => {
       // Empty text inputs clear optional fields.
       const changed = member ? draft.changes() : values;
@@ -44,7 +52,10 @@ export function MemberForm({ member, householdId, onSaved }: { member?: c.Member
     <div className="grid gap-3 sm:grid-cols-2"><Field name="firstName" value={values.firstName} onChange={(value) => set('firstName', value)} required/><Field name="lastName" value={values.lastName} onChange={(value) => set('lastName', value)} required/>
       <Field name="email" type="email" value={values.email} onChange={(value) => set('email', value)}/><PhoneInput id="member-phone" label={text('phone')} value={values.phone} onChange={(value) => set('phone', value)} defaultCountry={country}
         resetKey={resets} {...(country ? {} : { hint: t('shell/phone:noGymCountry') })}/>
-      <div className="min-w-0 space-y-2"><Label className="grid gap-2">{text('dateOfBirth')}<Input type="date" aria-describedby={dateOfBirthHintId} value={values.dateOfBirth} onChange={(event) => set('dateOfBirth', event.target.value)}/></Label>
+      <div className="min-w-0 space-y-2"><Label className="grid gap-2">{text('dateOfBirth')}<Input type="date" ref={dateOfBirthInput} aria-invalid={birthDateRefused || undefined}
+        aria-describedby={birthDateRefused ? `${dateOfBirthHintId} ${dateOfBirthErrorId}` : dateOfBirthHintId} value={values.dateOfBirth}
+        onChange={(event) => { setBirthDateRefused(false); set('dateOfBirth', event.target.value); }}/></Label>
+        {birthDateRefused && <p id={dateOfBirthErrorId} role="alert" className="text-sm font-semibold text-destructive">{text('dateOfBirthRefused')}</p>}
         <p id={dateOfBirthHintId} className="text-sm text-muted-foreground">{text('dateOfBirthHint')}</p></div>
       <div className="min-w-0 space-y-2"><Label className="grid gap-2">{text('status')}<Select aria-describedby={statusHelpId} value={values.status} onChange={(event) => set('status', c.memberStatusSchema.parse(event.target.value))}>{c.memberStatusSchema.options.map((value) => <option key={value} value={value}>{text('status.' + value)}</option>)}</Select></Label>
         <p id={statusHelpId} className="text-sm text-muted-foreground">{text('statusHelp')}</p></div>

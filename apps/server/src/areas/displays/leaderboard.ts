@@ -7,11 +7,10 @@ import { assertRevised, attendances, displaySettings, forGym, householdUsers, me
 import type { Clock } from '@plaingym/shared';
 import { defaultLeaderboardStyle, leaderboardStyleSchema, updateLeaderboardSettingsRequestSchema, type LeaderboardSettings }
   from '@plaingym/shared/contracts';
-import { addDays, latestBirthDateForAge, localDate, localMidnight, localTime, startOfWeek, zonedInstant } from '@plaingym/shared/time';
+import { addDays, adultAge, latestBirthDateForAge, localDate, localMidnight, localTime, startOfWeek, zonedInstant } from '@plaingym/shared/time';
 import type { MutationContext } from '../../core/interfaces/common.js';
 import { clock as defaultClock } from '../../core/clock.js';
 import { lastInitial } from '../kiosk/checkin.js';
-import { adultAge } from '../waivers/snapshot.js';
 
 /** The board shows this many members at most. */
 export const leaderboardSize = 10;

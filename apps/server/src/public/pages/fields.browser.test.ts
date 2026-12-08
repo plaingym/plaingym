@@ -254,6 +254,23 @@ describe('a refused post', () => {
     expect(control('email').value).toBe(person.email);
   });
 
+  it('takes over the messages of a native post the server refused, and removes them as their fields change', () => {
+    const { posts } = load(intakePage({ gym, t, kind: 'trial', dropInFee: null, refused: { values: person,
+      problems: new Map([['dateOfBirth', 'fieldBirthDate'], ['email', 'fieldEmail']]) } }), publicBrowserScript);
+    expect(marked()).toEqual(['dateOfBirth', 'email']);
+    expect(said('email')).toBe(text('fieldEmail'));
+    control('email').dispatchEvent(new Event('input', { bubbles: true }));
+    expect(marked()).toEqual(['dateOfBirth']);
+    expect(document.getElementById('email-error')).toBeNull();
+    expect(control('email').hasAttribute('aria-describedby')).toBe(false);
+    control('firstName').value = '';
+    submit();
+    expect(marked()).toEqual(['firstName']);
+    expect(document.querySelector('[data-refused-summary]')).toBeNull();
+    expect(document.getElementById('dateOfBirth-error')).toBeNull();
+    expect(posts).toEqual([]);
+  });
+
   it.each([['no details', undefined], ['no field on this form', { fields: ['honeypot', 'planId'] }]])('shows the generic message for a 400 with %s', async (_case, details) => {
     load(trialHtml(), publicBrowserScript, () => refusal(details));
     fill(person);

@@ -65,7 +65,7 @@
   "signatureFile": "Escolher imagem da assinatura (PNG, até 256 KB)",
   "checkPng": "{document}: escolha uma imagem PNG de assinatura válida e compatível (até 256 KB, 1200 por 600 pixels).",
   "checkGuardian": "{document}: um pai, mãe ou responsável legal deve assinar por quem tem menos de 18 anos.",
-  "checkBirthDate": "{member}: a data de nascimento não pode estar no futuro.",
+  "checkBirthDate": "{member}: a data de nascimento não pode estar no futuro nem antes de 1900.",
   "clear": "Limpar assinatura",
   "consent": "Li este documento e concordo com ele.",
   "submit": "Continuar para o pagamento",

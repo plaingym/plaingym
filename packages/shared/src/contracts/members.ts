@@ -4,7 +4,7 @@ import type { EndpointContract } from './definition.js';
 import { memberStatusSchema } from './states.js';
 import { languageSchema, storedLanguageSchema } from './language.js';
 import {
-  dateSchema, idSchema, instantSchema, listResponseSchema, paginationSchema, revisionSchema,
+  birthDateSchema, dateSchema, idSchema, instantSchema, listResponseSchema, paginationSchema, revisionSchema,
 } from './common.js';
 
 const nameSchema = z.string().trim().min(1);
@@ -94,7 +94,7 @@ export const memberMedicalNotesSchema = z.strictObject({
 const memberEditableFieldsSchema = householdMemberSchema.pick({
   firstName: true, lastName: true, email: true, phone: true, photoKey: true,
   dateOfBirth: true, status: true, emergencyContacts: true, emailOptOut: true, leaderboardHidden: true,
-});
+}).extend({ dateOfBirth: birthDateSchema.nullable() });
 export const createMemberRequestSchema = memberEditableFieldsSchema.partial().extend({
   householdId: idSchema,
   firstName: nameSchema,

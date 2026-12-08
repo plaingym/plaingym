@@ -17,6 +17,7 @@ import { checkSigners, createPublicPagesService, type PublicPagesOptions, type P
 import { intakePage, privatesOn, publicPageDirectives, themeCss } from './page.js';
 import { publicBrowserScript } from './browser.js';
 import { namesRefusedFields } from './refused-fields.js';
+import { intakeFieldProblems } from './intake.form.js';
 import { configureDropInCleanup } from './pages.jobs.js';
 import { createContextTranslator } from '../../core/language.js';
 import { languageChoices, visitorLanguage } from '../language.page.js';
@@ -112,11 +113,13 @@ export function createPublicRoutes(supplied?: PublicRoutesOptions): readonly Rou
     // Native forms work without JavaScript; drop-ins can select a PNG instead of drawing.
     result.push(route({ method: 'post', path: '/' + kind, permission: { kind: 'public' }, middleware: [budget, bounded], responses: pages }, async ctx => {
       const context = ctx.get('context'), config = options();
+      let submitted: FormData | undefined;
       try {
         const contentType = ctx.req.header('content-type')?.split(';')[0]?.trim().toLowerCase();
         if (contentType !== 'application/x-www-form-urlencoded' && contentType !== 'multipart/form-data')
           throw new AppError('invalid_request', 'Expected a form submission');
         const fields = await ctx.req.raw.formData().catch(() => { throw new AppError('invalid_request', 'Invalid form submission'); });
+        submitted = fields;
         const value = (name: string) => String(fields.get(name) ?? '');
         const phone = joinPhone(value('phoneCountry'), value('phone'));
         const input = publicTrialRequestSchema.parse({ contact: { name: value('contactName'), email: value('email'), ...(phone ? { phone } : {}) },
@@ -146,7 +149,16 @@ export function createPublicRoutes(supplied?: PublicRoutesOptions): readonly Rou
           return ctx.html(intakePage({ ...(await config.service.config(context.gym.gymId)).data, kind, t: config.t ?? translator, ...chrome(ctx),
             state: refused.state }), 429);
         if (!(error instanceof z.ZodError) && !(error instanceof AppError && error.code === 'invalid_request')) throw error;
-        return ctx.html(intakePage({ ...(await config.service.config(context.gym.gymId)).data, kind, t: config.t ?? translator, ...chrome(ctx), state: 'failed' }), 400);
+        const page = { ...(await config.service.config(context.gym.gymId)).data, kind, t: config.t ?? translator, ...chrome(ctx) };
+        const templates = kind === 'trial' ? [] : await config.service.required(context.gym.gymId).catch((cause: unknown) => {
+          if (cause instanceof AppError && cause.code === 'unavailable') return null;
+          throw cause;
+        });
+        // A post that couldn't be read, or a drop-in with no documents to sign, has no form to show again.
+        if (!submitted || !templates) return ctx.html(intakePage({ ...page, state: 'failed' }), 400);
+        const values = Object.fromEntries([...submitted].filter((entry): entry is [string, string] => typeof entry[1] === 'string'));
+        return ctx.html(intakePage({ ...page, templates,
+          refused: { values, problems: await intakeFieldProblems(submitted, templates, context.clock.now(), context.gym.timezone) } }), 400);
       }
     }));
   }

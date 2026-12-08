@@ -2,7 +2,7 @@
 import { z } from 'zod';
 import type { EndpointContract } from './definition.js';
 import {
-  amountCentsSchema, currencySchema, dateSchema, idSchema,
+  amountCentsSchema, birthDateSchema, currencySchema, idSchema,
   listResponseSchema, paginationSchema, revisionSchema,
 } from './common.js';
 import { waiverSignerSchema, waiverDigestSchema, waiverTemplateSchema, waiverTemplateVersionSchema } from './waivers.js';
@@ -30,7 +30,7 @@ export const publicPageConfigResponseSchema = z.strictObject({ data: z.strictObj
   dropInFee: z.strictObject({ amountCents: amountCentsSchema.nonnegative(), currency: currencySchema, plusTax: z.boolean() }).nullable(),
 }) });
 export const publicApplicantSchema = z.strictObject({
-  firstName: z.string().trim().min(1), lastName: z.string().trim().min(1), dateOfBirth: dateSchema,
+  firstName: z.string().trim().min(1), lastName: z.string().trim().min(1), dateOfBirth: birthDateSchema,
 });
 // The household address shape with a bound on each field; not trimmed, since a later
 // submission is compared with the stored value.

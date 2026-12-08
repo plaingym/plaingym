@@ -222,6 +222,11 @@ export const publicBrowserScript = String.raw`// SPDX-License-Identifier: AGPL-3
   ${refusalScript}
   ${phoneScript}
   ${fieldScript}
+  // A refused native post comes back marked: take its messages over, so editing a field removes them.
+  for (const note of form.querySelectorAll('[data-field-error]')) {
+    const name = note.getAttribute('data-field-error');
+    marks.set(name, { note, fields: named(name).map(element => [element, null]) });
+  }
   async function post(path, body) {
     const response = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     if (!response.ok) throw await refused(await refusal(response), response);
@@ -230,7 +235,9 @@ export const publicBrowserScript = String.raw`// SPDX-License-Identifier: AGPL-3
   form.addEventListener('submit', async event => {
     event.preventDefault();
     const submit = form.querySelector('button[type=submit]');
-    if (submit.disabled || !checkFields()) return;
+    if (submit.disabled) return;
+    form.querySelector('[data-refused-summary]')?.remove();
+    if (!checkFields()) return;
     submit.disabled = true; feedback.textContent = message('busy');
     try {
       const fields = new FormData(form), value = name => String(fields.get(name) || '');

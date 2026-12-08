@@ -49,8 +49,8 @@ posted, and so does a field a refusal names ([README](README.md#fields-of-the-si
 
 A native submission refused before its admission is stored redisplays the form
 with typed contact, member and signer details and any discount code. It names
-missing signature images and consent per member and document, invalid or unsupported PNGs, future birth dates and
-guardian requirements, and identifies invalid fields reported by validation.
+missing signature images and consent per member and document, invalid or unsupported PNGs, birth dates in the future
+or before 1900, and guardian requirements, and identifies invalid fields reported by validation.
 The refusal summary takes focus on page load. Its messages come from the original
 validation or service refusal; redisplay does not validate the fields again.
 Signature files must be selected again. If a document has changed, its signer

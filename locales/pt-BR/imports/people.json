@@ -5,7 +5,7 @@
   "unsupportedField": "A importação de pessoas não usa este campo. Remova-o das colunas relacionadas.",
   "medicalNotes": "Observações médicas nunca são importadas. Remova esta coluna das colunas relacionadas e anote no perfil do aluno.",
   "invalidEmail": "Digite um e-mail válido.",
-  "invalidDate": "Digite uma data real no passado, como 2012-04-25.",
+  "invalidDate": "Digite uma data real no passado, de 1900 em diante, como 2012-04-25.",
   "ambiguousDate": "Esta data pode ser dia/mês ou mês/dia. Use o formato AAAA-MM-DD.",
   "invalidStatus": "Use prospect, trial, active, frozen, cancelled ou visitor.",
   "invalidBoolean": "Use yes ou no.",

@@ -946,6 +946,7 @@ describe('public join pages through the production registrations', () => {
     ['missing consent', 'waiver-0-0-consent', '', 'agree to the document'],
     ['minor self-signing', 'member-0-dateOfBirth', '2016-05-06', 'a parent or legal guardian must sign'],
     ['future birth date', 'member-0-dateOfBirth', '2099-01-01', 'date of birth must not be in the future'],
+    ['birth date before 1900', 'member-0-dateOfBirth', '1899-12-31', 'Person 1: date of birth must not be in the future or before 1900.'],
     ['invalid email', 'email', 'invalid', 'Check Email.'],
     ['missing signer', 'waiver-0-0-name', '', 'Check Person 1: Signer full name.'],
     ['long signer', 'waiver-0-0-name', 'x'.repeat(201), 'Check Person 1: Signer full name.'],
@@ -967,6 +968,20 @@ describe('public join pages through the production registrations', () => {
     expect(html).toContain(message);
     expect(html).toContain('data-join-form');
     expect(await f.joined()).toHaveLength(0);
+  });
+  it('names a birth date before 1900 once, and joins someone born on 1900-01-01', async () => {
+    const f = await fixture();
+    const submit = async (dateOfBirth: string) => {
+      const form = nativeForm(f, f.free.id, 'born-1900@example.invalid');
+      form.set('member-0-dateOfBirth', dateOfBirth);
+      return f.server.request(await requestWithLength(origin + '/join', { method: 'POST', headers: { origin }, body: form }));
+    };
+    const refused = await submit('1899-12-31');
+    expect(refused.status).toBe(400);
+    expect(await refused.text()).not.toContain('Check Person 1: Date of birth.');
+    expect(await f.joined()).toHaveLength(0);
+    expect((await submit('1900-01-01')).status).toBe(303);
+    expect((await f.rows()).members.some(person => person.dateOfBirth === '1900-01-01')).toBe(true);
   });
   it.each(['', 'March 3'])('names only the birth date field when it is %j, without age-based problems', async dateOfBirth => {
     const f = await fixture(), form = nativeForm(f, f.plan.id, 'no-birth-date@example.invalid');

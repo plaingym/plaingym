@@ -83,6 +83,33 @@ it('still saves a changed date of birth', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   await waitFor(() => expect(memberRequest).toHaveBeenCalledWith(expect.anything(), '/api/members/' + memberId, 'PATCH', expect.objectContaining({ dateOfBirth: '2010-05-05' })));
 });
+const refusedBirthDate = 'Check the date of birth: use a year from 1900 on.';
+it.each(['Create member', 'Save'])('refuses a date of birth before 1900 under the field and sends nothing (%s)', async button => {
+  view(<MemberForm {...(button === 'Save' ? { member } : {})} householdId={homeId}/>);
+  fireEvent.change(screen.getByLabelText('First name'), { target: { value: 'New' } });
+  fireEvent.change(screen.getByLabelText('Last name'), { target: { value: 'Person' } });
+  const born = screen.getByLabelText('Date of birth');
+  fireEvent.change(born, { target: { value: '1899-12-31' } });
+  fireEvent.click(screen.getByRole('button', { name: button }));
+  expect(screen.getByRole('alert').textContent).toBe(refusedBirthDate);
+  expect(born.getAttribute('aria-invalid')).toBe('true');
+  expect(describedBy(born)).toBe(`${hint} ${refusedBirthDate}`);
+  expect(document.activeElement).toBe(born);
+  expect(memberRequest).not.toHaveBeenCalled();
+  fireEvent.change(born, { target: { value: '1900-01-01' } });
+  expect(screen.queryByRole('alert')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: button }));
+  await waitFor(() => expect(memberRequest).toHaveBeenCalledWith(expect.anything(), expect.any(String), expect.any(String), expect.objectContaining({ dateOfBirth: '1900-01-01' })));
+});
+it('edits another field of a member with a stored year 12, sending no date of birth', async () => {
+  view(<MemberForm member={{ ...member, dateOfBirth: '0012-05-05' }} householdId={homeId}/>);
+  expect((screen.getByLabelText('Date of birth') as HTMLInputElement).value).toBe('0012-05-05');
+  fireEvent.change(screen.getByLabelText('First name'), { target: { value: 'Alexandra' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(memberRequest).toHaveBeenCalled());
+  expect(vi.mocked(memberRequest).mock.calls[0]![3]).toEqual({ firstName: 'Alexandra', revision: 1 });
+  expect(screen.queryByRole('alert')).toBeNull();
+});
 it('lets staff set an existing member\'s language, and back to the gym\'s', async () => {
   view(<MemberForm member={member} householdId={homeId}/>);
   const select = screen.getByLabelText('Language') as HTMLSelectElement;

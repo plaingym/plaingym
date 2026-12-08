@@ -91,7 +91,7 @@ export function publicLayout(input: { gym: PublicBranding; title: string; t: Tra
  * with + (or keeps it as typed when its prefix carries a carrier code). `selected` (a redisplayed choice, possibly empty)
  * wins over the gym's country.
  */
-export function phoneField(t: Translator, options: { label: string; country?: string | null | undefined; selected?: string; value?: string }) {
+export function phoneField(t: Translator, options: { label: string; country?: string | null | undefined; selected?: string; value?: string; mark?: FieldMark }) {
   const choices = phoneCountryOptions(currentLanguage());
   const selected = typeof options.selected === 'string' ? options.selected : callingCode(options.country) !== null ? options.country!.toUpperCase() : '';
   return h('div', { class: 'space-y-1' },
@@ -107,8 +107,22 @@ export function phoneField(t: Translator, options: { label: string; country?: st
       }, choice.label))),
     h('label', { for: 'phone', class: 'block' }, optionalLabel(t, options.label)),
     h('input', { id: 'phone', name: 'phone', type: 'tel', autocomplete: 'tel', maxlength: 95, 'data-label': options.label,
-      ...(options.value !== undefined ? { value: options.value } : {}), class: inputClass }));
+      ...(options.value !== undefined ? { value: options.value } : {}), ...options.mark?.attributes, class: inputClass }),
+    options.mark?.note ?? null);
 }
+/** A field of a redisplayed form: the attributes that mark its input wrong, and the message that goes under it. */
+export interface FieldMark { attributes: Readonly<Record<string, string>>; note: ReturnType<typeof h> | null }
+/**
+ * A refused native post, shown again: what was typed (no file, which a page can't keep) and the message key under each
+ * field it names.
+ */
+export interface RefusedForm { values: Readonly<Record<string, string>>; problems: ReadonlyMap<string, string> }
+/** What a field of a redisplayed form is given; `label` names it in the summary. */
+type Redisplay = { values: RefusedForm['values']; mark: (name: string, label: string) => FieldMark };
+const unmarked: FieldMark = { attributes: {}, note: null };
+/** Whether a refused post's fields at position `i` were filled in for this document and version. */
+const sameDocument = (values: RefusedForm['values'], template: WaiverTemplate, i: number) =>
+  values[`waiver-${i}-template`] === template.id && values[`waiver-${i}-version`] === String(template.version);
 export interface IntakePageInput {
   kind: 'trial' | 'drop-in'; gym: PublicBranding; t: Translator; templates?: WaiverTemplate[];
   dropInFee: { amountCents: number; currency: string; plusTax: boolean } | null;
@@ -117,34 +131,68 @@ export interface IntakePageInput {
   privates?: boolean;
   /** The language switcher's choices, while the gym allows it. */
   languages?: readonly LanguageChoice[] | undefined;
+  /** A refused native post to show again, with a summary above the fields. */
+  refused?: RefusedForm;
 }
 export function intakePage(input: IntakePageInput) {
   const text = pageText(input.t), title = text(input.state === 'received' ? 'received' : input.kind);
-  const field = (name: string, label: string, type = 'text', autocomplete = 'off', max = 200) =>
-    h('label', { for: name, class: 'block space-y-1' }, requiredLabel(input.t, text(label)),
-      h('input', { id: name, name, type, required: true, autocomplete, maxlength: max, 'data-label': text(label), class: inputClass }));
+  // The fields are built before the summary, so it names the marked ones in the form's order.
+  const marked: string[] = [];
+  const redisplay: Redisplay | undefined = input.refused && { values: input.refused.values, mark: (name, label) => {
+    const key = input.refused!.problems.get(name);
+    if (!key) return unmarked;
+    marked.push(label);
+    return { attributes: { 'aria-invalid': 'true', 'aria-describedby': name + '-error' },
+      note: h('p', { id: name + '-error', class: fieldErrorClass, 'data-field-error': name }, text(key)) };
+  } };
+  const field = (name: string, label: string, type = 'text', autocomplete = 'off', max = 200) => {
+    const mark = redisplay?.mark(name, text(label)) ?? unmarked;
+    return [h('label', { for: name, class: 'block space-y-1' }, requiredLabel(input.t, text(label)),
+      h('input', { id: name, name, type, required: true, autocomplete, maxlength: max, 'data-label': text(label),
+        ...(redisplay ? { value: redisplay.values[name] ?? '' } : {}), ...mark.attributes, class: inputClass })), mark.note];
+  };
   const fee = input.kind === 'drop-in' ? h('p', { class: 'font-semibold' }, input.dropInFee
     ? text(input.dropInFee.plusTax ? 'feePlusTax' : 'fee', { amount: formatMoney(input.dropInFee.amountCents, input.dropInFee.currency, currentFormattingLocale()) }) : text('feeUnknown')) : null;
+  const form = () => {
+    const fields = [
+      ...field('firstName', 'firstName', 'text', 'given-name'), ...field('lastName', 'lastName', 'text', 'family-name'),
+      ...field('dateOfBirth', 'dateOfBirth', 'date', 'bday'), ...field('contactName', 'contactName', 'text', 'name'),
+      ...field('email', 'email', 'email', 'email', 254),
+      phoneField(input.t, { label: text('phone'), country: input.gym.address?.country,
+        ...(redisplay ? { selected: redisplay.values.phoneCountry ?? '', value: redisplay.values.phone ?? '', mark: redisplay.mark('phone', text('phone')) } : {}) }),
+      h('div', { hidden: true, 'aria-hidden': 'true' }, h('label', null, text('honeypot'), h('input', { name: 'honeypot', tabindex: -1, autocomplete: 'off' }))),
+      ...(input.templates ?? []).map((template, i) => waiverForm(template, i, input.t, redisplay)),
+    ];
+    const changed = !!redisplay && (input.templates ?? []).some((template, i) => !sameDocument(redisplay.values, template, i));
+    const summary = redisplay ? h('div', { role: 'alert', tabindex: -1, autofocus: true, class: 'space-y-2 break-words rounded-lg border border-destructive p-3', 'data-refused-summary': true },
+      changed ? h('p', { class: fieldErrorClass }, text('documentsChanged')) : null,
+      marked.length || !changed ? h('p', { class: fieldErrorClass }, marked.length ? text('fixFields') + ' ' + marked.join(', ') : text('failed')) : null,
+      input.kind === 'drop-in' ? h('p', null, text('signatureAgain')) : null) : null;
+    return h('form', { method: 'post', action: '/' + input.kind, enctype: input.kind === 'drop-in' ? 'multipart/form-data' : 'application/x-www-form-urlencoded',
+      'data-public-form': input.kind, 'data-error-class': fieldErrorClass, class: panel },
+      summary,
+      h('p', null, text(input.kind === 'trial' ? 'trialHelp' : 'drop-inHelp')),
+      ...fields,
+      h('p', { id: 'feedback', role: 'status', 'aria-live': 'polite', class: 'break-words' }),
+      h('button', { type: 'submit', class: button }, text('submit')),
+      ...['failed', 'conflict', 'signatureRequired', 'signerRefused', 'guardianRequired', 'busy', 'retry', 'limited', 'intakeLimited'].map(key => h('span', { hidden: true, 'data-message': key }, text(key))),
+      ...fieldMessages(input.t));
+  };
   const content = h('section', { class: 'space-y-4' }, fee,
     input.state ? h('section', { class: panel, role: 'status' }, h('p', null, text(input.state === 'received' ? 'receivedBody' : input.state === 'limited' ? 'intakeLimited' : input.state)))
-      : h('form', { method: 'post', action: '/' + input.kind, enctype: input.kind === 'drop-in' ? 'multipart/form-data' : 'application/x-www-form-urlencoded',
-        'data-public-form': input.kind, 'data-error-class': fieldErrorClass, class: panel },
-        h('p', null, text(input.kind === 'trial' ? 'trialHelp' : 'drop-inHelp')),
-        field('firstName', 'firstName', 'text', 'given-name'), field('lastName', 'lastName', 'text', 'family-name'),
-        field('dateOfBirth', 'dateOfBirth', 'date', 'bday'), field('contactName', 'contactName', 'text', 'name'),
-        field('email', 'email', 'email', 'email', 254), phoneField(input.t, { label: text('phone'), country: input.gym.address?.country }),
-        h('div', { hidden: true, 'aria-hidden': 'true' }, h('label', null, text('honeypot'), h('input', { name: 'honeypot', tabindex: -1, autocomplete: 'off' }))),
-        ...(input.templates ?? []).map((template, i) => waiverForm(template, i, input.t)),
-        h('p', { id: 'feedback', role: 'status', 'aria-live': 'polite', class: 'break-words' }),
-        h('button', { type: 'submit', class: button }, text('submit')),
-        ...['failed', 'conflict', 'signatureRequired', 'signerRefused', 'guardianRequired', 'busy', 'retry', 'limited', 'intakeLimited'].map(key => h('span', { hidden: true, 'data-message': key }, text(key))),
-        ...fieldMessages(input.t)));
+      : form());
   return publicLayout({ gym: input.gym, title, t: input.t, content, script: !input.state, privates: input.privates, languages: input.languages });
 }
 /** One template's review and signature fields, as `/drop-in` shows them (also on `/privates`). */
-export function waiverForm(template: WaiverTemplate, i: number, t: Translator) {
+export function waiverForm(template: WaiverTemplate, i: number, t: Translator, redisplay?: Redisplay) {
   const text = pageText(t), prefix = 'waiver-' + i;
   const named = (key: string) => template.name + ': ' + text(key);
+  // Typed values and their messages return only to the document they were typed for.
+  const same = redisplay && sameDocument(redisplay.values, template, i) ? redisplay : undefined;
+  const typed = (part: string) => same?.values[prefix + '-' + part];
+  const mark = (part: string, key: string) => same?.mark(prefix + '-' + part, named(key)) ?? unmarked;
+  const kind = mark('kind', 'signerKind'), name = mark('name', 'signerName'), relationship = mark('relationship', 'relationship'),
+    image = mark('image', 'signature'), consent = mark('consent', 'consent');
   return h('fieldset', { class: panel, 'data-waiver': true, 'data-template': template.id, 'data-version': template.version },
     h('legend', { class: 'text-lg font-semibold' }, template.name),
     h('input', { type: 'hidden', name: prefix + '-template', value: template.id }),
@@ -153,14 +201,18 @@ export function waiverForm(template: WaiverTemplate, i: number, t: Translator) {
     waiverDocumentView(template, t),
     h('p', null, text('guardianHelp')),
     h('label', { for: prefix + '-kind', class: 'block space-y-1' }, requiredLabel(t, text('signerKind')),
-      h('select', { id: prefix + '-kind', name: prefix + '-kind', 'data-label': named('signerKind'), class: inputClass }, h('option', { value: 'self' }, text('self')), h('option', { value: 'guardian' }, text('guardian')))),
-    h('label', { for: prefix + '-name', class: 'block space-y-1' }, requiredLabel(t, text('signerName')), h('input', { id: prefix + '-name', name: prefix + '-name', required: true, maxlength: 200, 'data-label': named('signerName'), class: inputClass })),
-    h('label', { for: prefix + '-relationship', class: 'block space-y-1' }, text('relationship'), h('input', { id: prefix + '-relationship', name: prefix + '-relationship', maxlength: 100, 'data-label': named('relationship'), class: inputClass })),
+      h('select', { id: prefix + '-kind', name: prefix + '-kind', 'data-label': named('signerKind'), ...kind.attributes, class: inputClass },
+        h('option', { value: 'self' }, text('self')), h('option', { value: 'guardian', selected: typed('kind') === 'guardian' }, text('guardian')))), kind.note,
+    h('label', { for: prefix + '-name', class: 'block space-y-1' }, requiredLabel(t, text('signerName')), h('input', { id: prefix + '-name', name: prefix + '-name', required: true, maxlength: 200, 'data-label': named('signerName'),
+      ...(redisplay ? { value: typed('name') ?? '' } : {}), ...name.attributes, class: inputClass })), name.note,
+    h('label', { for: prefix + '-relationship', class: 'block space-y-1' }, text('relationship'), h('input', { id: prefix + '-relationship', name: prefix + '-relationship', maxlength: 100, 'data-label': named('relationship'),
+      ...(redisplay ? { value: typed('relationship') ?? '' } : {}), ...relationship.attributes, class: inputClass })), relationship.note,
     h('p', { id: prefix + '-signature' }, requiredLabel(t, text('signature'))), h('p', { id: prefix + '-help' }, text('signatureHelp')),
     h('canvas', { width: 900, height: 300, class: 'block h-40 w-full touch-none rounded-lg border border-border bg-white', 'aria-labelledby': prefix + '-signature', 'aria-describedby': prefix + '-help' }),
     h('button', { type: 'button', class: secondaryButton, 'data-clear-signature': true }, text('clear')),
-    h('label', { for: prefix + '-image', class: 'block space-y-1' }, signatureFileLabel(t, text('signatureFile')), h('input', { id: prefix + '-image', name: prefix + '-image', type: 'file', accept: 'image/png', 'data-label': named('signature'), class: inputClass })),
-    h('label', { class: 'flex min-h-11 items-center gap-3' }, h('input', { type: 'checkbox', name: prefix + '-consent', required: true, 'data-label': named('consent'), class: checkboxClass }), h('span', null, requiredLabel(t, text('consent')))));
+    h('label', { for: prefix + '-image', class: 'block space-y-1' }, signatureFileLabel(t, text('signatureFile')), h('input', { id: prefix + '-image', name: prefix + '-image', type: 'file', accept: 'image/png', 'data-label': named('signature'), ...image.attributes, class: inputClass })),
+    image.note ?? (redisplay ? h('p', { class: 'text-sm font-semibold' }, text('signatureAgain')) : null),
+    h('label', { class: 'flex min-h-11 items-center gap-3' }, h('input', { type: 'checkbox', name: prefix + '-consent', required: true, checked: typed('consent') === 'on', 'data-label': named('consent'), ...consent.attributes, class: checkboxClass }), h('span', null, requiredLabel(t, text('consent')))), consent.note);
 }
 
 const rgb = (hex: string) => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));

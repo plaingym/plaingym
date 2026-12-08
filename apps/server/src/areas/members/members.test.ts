@@ -311,6 +311,23 @@ describe('member route access boundaries', () => {
     await service.updateHousehold(context(), home.id, { revision: 1, address: { city: 'Example' } });
     expect((await service.getHousehold(gymA, home.id)).address).toEqual({ city: 'Example' });
   });
+  it('refuses a date of birth before 1900 on writes, while a stored year 12 stays readable and editable', async () => {
+    const person = await factory('members', gymA, { dateOfBirth: '0012-05-05' }), owner = staff('owner');
+    const create = (dateOfBirth: string) => send(owner, '/api/members', 'POST', { householdId: person.householdId, firstName: 'Born', lastName: 'Then', dateOfBirth });
+    const update = (changes: Record<string, unknown>) => send(owner, `/api/members/${person.id}`, 'PATCH', changes);
+    const stored = () => database.forGym(gymA, tx => tx.select({ firstName: members.firstName, dateOfBirth: members.dateOfBirth }).from(members)
+      .where(eq(members.householdId, person.householdId)));
+    expect((await create('1899-12-31')).status).toBe(400);
+    expect((await update({ revision: 1, dateOfBirth: '1899-12-31' })).status).toBe(400);
+    expect(await stored()).toEqual([{ firstName: person.firstName, dateOfBirth: '0012-05-05' }]);
+    expect((await service.getMember(gymA, person.id)).dateOfBirth).toBe('0012-05-05');
+    expect((await send(owner, `/api/members/${person.id}`)).status).toBe(200);
+    expect((await update({ revision: 1, firstName: 'Renamed' })).status).toBe(200);
+    expect(await stored()).toEqual([{ firstName: 'Renamed', dateOfBirth: '0012-05-05' }]);
+    expect((await update({ revision: 2, dateOfBirth: '1900-01-01' })).status).toBe(200);
+    expect((await create('1900-01-01')).ok).toBe(true);
+    expect((await stored()).map(row => row.dateOfBirth)).toEqual(['1900-01-01', '1900-01-01']);
+  });
   it('reads extended emergency contacts while refusing the same extension on writes', async () => {
     const contact = { name: 'Parent', relationship: null, phone: '555-0100', email: null }, emergencyContacts = [{ ...contact, future: true }];
     const person = await factory('members', gymA, { emergencyContacts });

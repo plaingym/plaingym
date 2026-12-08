@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { z } from 'zod';
-import { householdBillingSettingsSchema, memberStatusSchema, type ImportColumnMapping, type ImportIssue, type ImportTargetField } from '@plaingym/shared/contracts';
+import { earliestBirthDate, householdBillingSettingsSchema, memberStatusSchema, type ImportColumnMapping, type ImportIssue, type ImportTargetField } from '@plaingym/shared/contracts';
 import { t } from '../pipeline.messages.js';
 import { csvValue, duplicateKey, type CsvRow } from '../pipeline.csv.js';
 
@@ -50,7 +50,7 @@ export function detectDateOrder(values: Iterable<string>): DateOrder {
   }
   return dmy === mdy ? null : dmy ? 'dmy' : 'mdy';
 }
-/** Returns an ISO date, or why the value can't be used. Dates after `today` or before 1900 are invalid. */
+/** Returns an ISO date, or why the value can't be used. Dates after `today` or before `earliestBirthDate` are invalid. */
 export function parseDate(value: string, order: DateOrder, today: string): string | 'invalid' | 'ambiguous' {
   let year: number, month: number, day: number;
   const iso = isoDate.exec(value);
@@ -65,9 +65,9 @@ export function parseDate(value: string, order: DateOrder, today: string): strin
     [day, month] = resolved === 'dmy' ? [first, second] : [second, first];
   }
   const date = new Date(Date.UTC(year, month - 1, day));
-  if (year < 1900 || date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return 'invalid';
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return 'invalid';
   const text = date.toISOString().slice(0, 10);
-  return text > today ? 'invalid' : text;
+  return text < earliestBirthDate || text > today ? 'invalid' : text;
 }
 
 export interface ParseOptions { dateOrder: DateOrder; today: string }

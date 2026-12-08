@@ -100,6 +100,19 @@ describe('portal household routes', () => {
     const logs = await db.forGym(f.gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, 'household.sms_consent_changed')));
     expect(logs).toHaveLength(4); expect(JSON.stringify(logs.map(log => [log.before, log.after]))).not.toContain('1202555');
   });
+  it('refuses a date of birth before 1900 on portal writes, while a stored year 12 stays readable and editable', async () => {
+    const f = await portalFixture(factory), server = app(f, payerPrincipal(f)), path = `/api/portal/members/${f.payer.id}`;
+    const stored = async () => (await db.forGym(f.gymId, tx => tx.select().from(memberRows).where(eq(memberRows.id, f.payer.id))))[0]!;
+    await db.forGym(f.gymId, tx => tx.update(memberRows).set({ dateOfBirth: '0012-05-05' }).where(eq(memberRows.id, f.payer.id)));
+    const read = await json(await server.request(path), contracts.profile.response);
+    expect(read.data.dateOfBirth).toBe('0012-05-05');
+    const edited = await json(await send(server, 'PATCH', path, { revision: read.data.revision, firstName: 'Renamed' }), contracts.updateMember.response);
+    expect(await stored()).toMatchObject({ firstName: 'Renamed', dateOfBirth: '0012-05-05' });
+    expect((await send(server, 'PATCH', path, { revision: edited.data.revision, dateOfBirth: '1899-12-31' })).status).toBe(400);
+    expect(await stored()).toMatchObject({ dateOfBirth: '0012-05-05', revision: edited.data.revision });
+    await json(await send(server, 'PATCH', path, { revision: edited.data.revision, dateOfBirth: '1900-01-01' }), contracts.updateMember.response);
+    expect((await stored()).dateOfBirth).toBe('1900-01-01');
+  });
   it('projects extended stored emergency contacts and still refuses extensions on portal writes', async () => {
     const f = await portalFixture(factory), server = app(f, payerPrincipal(f));
     const contact = { name: 'Grandparent', relationship: null, phone: '555-0100', email: null, future: true };

@@ -5,7 +5,7 @@
   "unsupportedField": "The people import doesn't use this field. Remove it from the mapping.",
   "medicalNotes": "Medical notes are never imported. Remove this column from the mapping and add notes on the member's profile.",
   "invalidEmail": "Enter a valid email address.",
-  "invalidDate": "Enter a real past date, such as 2012-04-25.",
+  "invalidDate": "Enter a real past date from 1900 on, such as 2012-04-25.",
   "ambiguousDate": "This date could be day-first or month-first. Use the YYYY-MM-DD format.",
   "invalidStatus": "Use prospect, trial, active, frozen, cancelled, or visitor.",
   "invalidBoolean": "Use yes or no.",

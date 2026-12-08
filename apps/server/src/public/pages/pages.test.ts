@@ -474,6 +474,21 @@ describe('core public pages through the production registrations', () => {
     expect(rows.audits.filter(a => a.action === 'lead.created')).toHaveLength(2);
     expect(JSON.stringify(rows.audits)).not.toContain('existing@example.invalid');
   });
+  it('refuses a date of birth before 1900 on trial and drop-in posts, naming the field, and takes 1900-01-01', async () => {
+    const f = await fixture(), before = (await f.rows()).members.length;
+    const born = (dateOfBirth: string) => { const input = body('born@example.invalid'); return { ...input, member: { ...input.member, dateOfBirth } }; };
+    const early = born('1899-12-31');
+    for (const [path, input] of [['/api/public/trial', early], ['/drop-in/signatures', f.admission(early)]] as const) {
+      const reply = await f.post(path, input);
+      expect(reply.status).toBe(400);
+      expect((await reply.json() as { error: { details?: unknown } }).error.details).toEqual({ fields: ['member.dateOfBirth'] });
+    }
+    expect((await f.rows()).members).toHaveLength(before);
+    expect((await f.post('/api/public/trial', born('1900-01-01'))).status).toBe(200);
+    const admitted = await f.admit(born('1900-01-01'));
+    expect((await f.post('/api/public/drop-in', admitted)).status).toBe(200);
+    expect((await f.rows()).members.filter(member => member.dateOfBirth === '1900-01-01')).toHaveLength(2);
+  });
   it('rejects bots on JSON, admission and native forms before writing or sending mail', async () => {
     const f = await fixture(), before = await f.rows();
     for (const path of ['/api/public/trial', '/api/public/drop-in', '/drop-in/signatures']) {
@@ -707,6 +722,111 @@ describe('core public pages through the production registrations', () => {
     expect(await f.uploads.get(f.gymId)!.list(f.gymId + '/waivers/')).toEqual([]);
     const valid = await f.server.request(origin + '/drop-in', { method: 'POST', headers: { origin }, body: form('guardian') });
     expect(valid.status).toBe(200); expect(await valid.text()).toContain('Request received');
+  });
+  it.each([
+    ['en', undefined, pagesText], ['pt-BR', { language: 'pt-BR', region: 'BR' }, portuguesePages],
+  ])('shows a refused native trial and drop-in again in %s, with what was typed and a message under each refused field', async (tag, spoken, words) => {
+    const f = await fixture(), server = f.app(f.gymId, { kind: 'anonymous' }, spoken), before = await f.rows();
+    const escaped = (value: string) => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+      .replaceAll('"', '&quot;').replaceAll('\'', '&#39;');
+    const control = (html: string, name: string) => html.match(new RegExp(`<(?:input|select)[^>]* name="${name}"[^>]*>`))![0];
+    const said = (html: string, name: string) => html.match(new RegExp(`<p id="${name}-error"[^>]*>([^<]*)</p>`))?.[1];
+    const summary = (html: string) => html.match(/<div role="alert"[^>]*><p[^>]*>([^<]*)<\/p>/)![1];
+    const wrong = (html: string, name: string, key: keyof typeof words) => {
+      expect(control(html, name)).toContain('aria-invalid="true"');
+      expect(control(html, name)).toContain(`aria-describedby="${name}-error"`);
+      expect(said(html, name)).toBe(escaped(words[key]));
+    };
+    const markup = '<img src=x onerror="alert(1)">';
+    const typed = { firstName: markup, lastName: 'O\'Neil & Sons', dateOfBirth: '1899-12-31', contactName: '"><script>bad()</script>',
+      email: 'visitor@example', phoneCountry: 'GB', phone: '020 7946 0018', honeypot: '' };
+
+    const trial = await server.request(origin + '/trial', { method: 'POST', headers: { origin }, body: new URLSearchParams(typed) });
+    expect(trial.status).toBe(400);
+    const page = await trial.text();
+    expect(page).toContain(`<html lang="${tag}"`);
+    expect(page).toContain('data-public-form="trial"');
+    expect(page).not.toContain(markup);
+    expect(page).not.toContain('<script>bad()');
+    for (const name of ['firstName', 'lastName', 'dateOfBirth', 'contactName', 'email', 'phone'] as const)
+      expect(control(page, name)).toContain(`value="${escaped(typed[name])}"`);
+    expect(page).toMatch(/<option value="GB"[^>]* selected/);
+    wrong(page, 'dateOfBirth', 'fieldBirthDate');
+    wrong(page, 'email', 'fieldEmail');
+    expect(control(page, 'firstName')).not.toContain('aria-invalid="true"');
+    expect(page.match(/data-field-error=/g)).toHaveLength(2);
+    expect(summary(page)).toBe(escaped(`${words.fixFields} ${words.dateOfBirth}, ${words.email}`));
+    expect(page).not.toContain(escaped(words.signatureAgain));
+
+    // A parent or guardian is needed on the first document; the second misses a relationship, its consent and a real image.
+    const templates = await f.service.required(f.gymId), form = new FormData();
+    for (const [key, value] of Object.entries({ ...typed, firstName: 'Kid', dateOfBirth: '2015-06-01', email: 'visitor@example.invalid' })) form.set(key, value);
+    for (const [i, template] of templates.entries()) {
+      form.set(`waiver-${i}-template`, template.id); form.set(`waiver-${i}-version`, String(template.version));
+      form.set(`waiver-${i}-kind`, i === 0 ? 'self' : 'guardian'); form.set(`waiver-${i}-name`, markup);
+      if (i === 0) form.set(`waiver-${i}-consent`, 'on');
+      form.set(`waiver-${i}-image`, new File([i === 0 ? new Uint8Array(png) : 'not an image'], 'signature.png', { type: 'image/png' }));
+    }
+    const dropIn = await server.request(origin + '/drop-in', { method: 'POST', headers: { origin }, body: form });
+    expect(dropIn.status).toBe(400);
+    const again = await dropIn.text();
+    expect(again).toContain('data-public-form="drop-in"');
+    expect(again).not.toContain(markup);
+    wrong(again, 'waiver-0-kind', 'fieldGuardian');
+    wrong(again, 'waiver-1-relationship', 'fieldRequired');
+    wrong(again, 'waiver-1-image', 'fieldPng');
+    wrong(again, 'waiver-1-consent', 'fieldConsent');
+    expect(again.match(/data-field-error=/g)).toHaveLength(4);
+    expect(control(again, 'waiver-0-name')).toContain(`value="${escaped(markup)}"`);
+    expect(control(again, 'waiver-0-consent')).toContain('checked');
+    expect(control(again, 'waiver-1-consent')).not.toContain('checked');
+    expect(again).toMatch(/<select id="waiver-1-kind"[^>]*><option value="self">[^<]*<\/option><option value="guardian" selected/);
+    expect(summary(again)).toContain(escaped(`${words.fixFields} ${templates[0]!.name}: ${words.signerKind}`));
+    expect(again).toContain(escaped(words.signatureAgain));
+
+    // The hidden field is neither named nor sent back; a post that isn't a form has nothing to show again.
+    const bot = await server.request(origin + '/trial', { method: 'POST', headers: { origin }, body: new URLSearchParams({ ...typed,
+      firstName: 'Bot', dateOfBirth: '1990-01-01', email: 'bot@example.invalid', honeypot: 'filled-by-bot' }) });
+    expect(bot.status).toBe(400);
+    const trapped = await bot.text();
+    expect(summary(trapped)).toBe(escaped(words.failed));
+    expect(trapped).not.toContain('filled-by-bot');
+    const unread = await server.request(origin + '/trial', { method: 'POST', headers: { origin, 'content-type': 'text/plain' }, body: 'firstName=A' });
+    expect(unread.status).toBe(400);
+    expect(await unread.text()).not.toContain('data-public-form');
+
+    const after = await f.rows();
+    for (const table of ['members', 'homes', 'leads', 'signatures', 'audits'] as const) expect(after[table]).toHaveLength(before[table].length);
+    expect(await f.uploads.get(f.gymId)!.list(f.gymId + '/waivers/')).toEqual([]);
+    expect(f.notices).toHaveLength(0);
+  });
+  it('marks only a future date of birth on a native drop-in, and says when the documents changed instead of marking them', async () => {
+    const f = await fixture(), input = body(), before = (await f.rows()).members.length;
+    const templates = await f.service.required(f.gymId);
+    const submit = async (dateOfBirth: string) => {
+      const form = new FormData();
+      for (const [key, value] of Object.entries({ firstName: input.member.firstName, lastName: input.member.lastName, dateOfBirth,
+        contactName: input.contact.name, email: input.contact.email, honeypot: '' })) form.set(key, value);
+      for (const [i, template] of templates.entries()) {
+        form.set(`waiver-${i}-template`, template.id); form.set(`waiver-${i}-version`, String(template.version));
+        form.set(`waiver-${i}-kind`, 'self'); form.set(`waiver-${i}-name`, 'New Visitor'); form.set(`waiver-${i}-consent`, 'on');
+        form.set(`waiver-${i}-image`, new File([new Uint8Array(png)], 'signature.png', { type: 'image/png' }));
+      }
+      const reply = await f.server.request(origin + '/drop-in', { method: 'POST', headers: { origin }, body: form });
+      expect(reply.status).toBe(400);
+      const html = await reply.text();
+      return { html, marked: [...html.matchAll(/data-field-error="([^"]*)"/g)].map(match => match[1]) };
+    };
+    const future = await submit('2090-01-02');
+    expect(future.marked).toEqual(['dateOfBirth']);
+    expect(future.html).not.toContain(pagesText.documentsChanged);
+    // A document added while the form was open: nothing typed was wrong, so no field is marked.
+    await factory('waiverTemplates', f.gymId, { name: 'Courtesy', body: 'I agree to be kind.' });
+    const changed = await submit('1990-01-02');
+    expect(changed.marked).toEqual([]);
+    expect(changed.html).toContain(pagesText.documentsChanged);
+    expect(changed.html).toContain('Courtesy');
+    expect((await f.rows()).members).toHaveLength(before);
   });
   it('names the signer refusals on the drop-in page', async () => {
     const f = await fixture(), html = await (await f.server.request(origin + '/drop-in')).text();

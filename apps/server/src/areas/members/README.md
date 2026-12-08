@@ -1,6 +1,11 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # Members and households
 
+A date of birth entered on a member (here or in the portal) must be 1900-01-01 or
+later (`birthDateSchema`), so a mistyped year such as `0012` is refused. A stored
+earlier date still reads, and the member can be edited in other fields: an update
+sends only what changed.
+
 SMS choices are independent, initially off, and attached to the normalized phone
 using the gym's country. `sms` on member and household reads reports validity,
 normalized phone, and each consent's timestamp and source. The billing phone has
