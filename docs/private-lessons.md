@@ -292,7 +292,8 @@ new credit of the same lesson type instead, usable for the pack's own expiry len
 cancellation (or without expiry when the pack had none); a later refund of the old pack doesn't take it back. A
 student's erasure, which cancels their lessons as the gym, gives them no new credit. An unpaid
 invoice is voided; a paid invoice's card and bank payments are refunded in full,
-once, to the payments that paid them, and a refund that fails is tried again until all of it is back. When staff had
+once, to the payments that paid them, and a refund that fails is tried again, up to 25 times over several days. After
+that the app gives up and **System health** counts a failed job, so check the lesson's invoice. When staff had
 already refunded part of the card or bank payments before the cancellation, only what's left is refunded, and with no
 cash, check or other payment owed back the student's email says "What's left of your payment will be refunded."; when
 they had refunded all of them, the email says
@@ -306,9 +307,14 @@ lesson, the student and the amount owed back, to hand it back and then record th
 needs the gym's email settings, and isn't sent once the refund is recorded. Either way, the billing dashboard counts
 the lesson under "Owed back for cancelled private lessons" until staff record its refund.
 
+A payment marked "Stripe test mode" took no money, so nothing is refunded for it; cash or a check beside it is still
+handed back. The email for a lesson paid only that way says "No money was taken for this lesson, so there is nothing to
+refund."
+
 With Stripe disconnected, the app can't refund a card or bank payment, so staff do: the student's email says the gym will
 refund the payment itself, and the same staff get one email ("Payment to refund for a cancelled private lesson") with the
 amount to refund in the Stripe Dashboard, and any cash part to hand back. The billing dashboard counts the lesson too.
+A refund the app had already given up on before the disconnect reaches staff the same way, within about an hour.
 The app never sends that refund later, not even once Stripe is connected again, since the gym may already have made it.
 Check the Stripe Dashboard before refunding one. Once it's refunded there, an owner or admin opens the lesson's invoice,
 chooses **Already refunded in Stripe** and confirms the amount. That records the refund of the whole card and bank part

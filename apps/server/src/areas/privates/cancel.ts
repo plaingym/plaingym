@@ -7,14 +7,14 @@ import {
 import { AppError, type Clock } from '@plaingym/shared';
 import {
   idSchema, privateCancelDecision, privateCancelOutcomeSchema, refundReleased, returnedInvoiceOutcome, type PrivateCancelledByKind,
-  type PrivateCancelOutcome, type PrivateCancelRefusal,
+  stripeTestPaymentReference, type PrivateCancelOutcome, type PrivateCancelRefusal,
 } from '@plaingym/shared/contracts';
 import { z } from 'zod';
 import { clock as defaultClock } from '../../core/clock.js';
 import { notFound, type MutationContext } from '../../core/interfaces/common.js';
 import type { PortalIdentity } from '../../core/interfaces/member-household.js';
 import { logError } from '../../core/log.js';
-import { withJobTransaction, type Jobs, type JobTransaction } from '../../infra/jobs/index.js';
+import { withJobTransaction, type JobRecovery, type Jobs, type JobTransaction } from '../../infra/jobs/index.js';
 import { privateRefundOwedKey, refundOwedAlertMaxAttempts, sendAlertJob, type AlertPayload } from '../billing/alerts/index.js';
 import {
   isManualPayment, manualPaymentsOwed, privateRefundOwedAction, processorPaymentsOwed, processorRefundLeftToStaff, refundOwedRoles,
@@ -30,6 +30,7 @@ import type { PrivateBookingRow } from './reserve.js';
 
 export const privateBookingCancelled = 'privates.booking.cancelled';
 export const privateRefundJob = 'privates.booking.refund';
+export const privateRefundResumeJob = 'privates.booking.refund_resume';
 export const privateVoidJob = 'privates.booking.void';
 export const privateCancelNoticeJob = 'privates.booking.cancel_notice';
 export { privateRefundOwedAction };
@@ -93,13 +94,19 @@ export interface PrivateCancelInput {
   readonly erasure?: boolean | undefined;
 }
 export interface PrivateCancelResult { readonly booking: PrivateBookingRow; readonly outcome: PrivateCancelOutcome }
+type RefundRecovery = Pick<JobRecovery, 'failedJobs' | 'retryFailed'>;
 export interface PrivateCancelOptions {
   scope?: typeof forGym;
   clock?: Clock;
-  jobs?: () => Jobs | undefined;
+  /** The queue; `resumeRefunds` also resets its used-up refund jobs. */
+  jobs?: () => Jobs & Partial<RefundRecovery> | undefined;
   /** The payment service: `voidInvoice` for an unpaid invoice, `refund` for each payment of a paid one. */
   payments?: () => Pick<PaymentService, 'voidInvoice' | 'refund'> | undefined;
 }
+
+/** A card or bank-debit payment a switch to a live key marked as made in Stripe test mode: it moved no money, so nothing comes back. */
+export const isTestPayment = (payment: Pick<typeof payments.$inferSelect, 'method' | 'reference'>) =>
+  !isManualPayment(payment.method) && payment.reference === stripeTestPaymentReference;
 
 type RefundCommand = typeof privateBookingRefunds.$inferSelect;
 /**
@@ -159,8 +166,10 @@ export function createPrivateCancellation(options: PrivateCancelOptions = {}) {
     const [command] = await tx.insert(privateBookingRefunds).values({ id: uuidv7(clock.now().getTime()), gymId, bookingId: booking.id,
       invoiceId: booking.invoiceId!, createdAt: clock.now() }).onConflictDoNothing().returning();
     if (command) await leaveToStaff(transaction, command);
-    await jobs().enqueue(privateRefundJob, { bookingId: booking.id }, { gymId, timezone, idempotencyKey: privateRefundKey(booking.id), maxAttempts: 25 }, transaction);
+    await enqueueRefund(transaction, booking.id, timezone);
   }
+  const enqueueRefund = (transaction: JobTransaction, bookingId: string, timezone: string) => jobs().enqueue(privateRefundJob, { bookingId },
+    { gymId: transaction.gymId, timezone, idempotencyKey: privateRefundKey(bookingId), maxAttempts: 25 }, transaction);
 
   async function cancel(context: { gymId: string }, input: PrivateCancelInput): Promise<PrivateCancelResult> {
     const { gymId } = context, { actor, by } = input;
@@ -191,7 +200,7 @@ export function createPrivateCancellation(options: PrivateCancelOptions = {}) {
         // A booking that spent no credit has nothing to give back and is whole. A credit whose lot has expired isn't
         // returned to it, since it could never be used again: the gym's cancellation grants a fresh one instead, and the
         // booker's gives none.
-        const answer = await returnPrivateCredit(tx, { gymId, bookingId: booking.id, now, ...(by === 'gym' ? { by, timezone } : { by }) });
+        const answer = await returnPrivateCredit(tx, { gymId, bookingId: booking.id, now, ...(by === 'gym' ? { by, timezone, actor: auditOf(actor) } : { by }) });
         returned = answer === true || answer === null;
         outcome = answer === 'expired' ? 'expired' : returned ? 'returned' : 'kept';
       } else if (terms.returns && invoice) {
@@ -248,7 +257,8 @@ export function createPrivateCancellation(options: PrivateCancelOptions = {}) {
    * Refunds every card and bank-debit payment of a cancelled booking's invoice in full through the processor, once: each
    * payment's refund is what is still unrefunded after the invoice's existing refunds, so a retry after a crash refunds
    * only what's left. A refund of ours still pending (its reservation committed, the processor call unanswered) is sent
-   * again under its own key first. A cash, check or other manual payment is left as paid, since no money would move:
+   * again under its own key first. A payment marked as made in Stripe test mode moved no money and is skipped.
+   * A cash, check or other manual payment is left as paid, since no money would move:
    * completing the command queues one billing alert telling staff what to hand back. After a Stripe disconnect nothing is
    * sent and that alert covers the card and bank-debit payments too (`leaveToStaff`); an outage or a refused key is retried.
    */
@@ -268,7 +278,7 @@ export function createPrivateCancellation(options: PrivateCancelOptions = {}) {
       return leaveToStaff(transaction, command);
     })) return;
     const paidRows = await scope(gymId, tx => tx.select().from(payments).where(eq(payments.invoiceId, command.invoiceId)).orderBy(asc(payments.id)));
-    for (const payment of paidRows.filter(row => !isManualPayment(row.method))) {
+    for (const payment of paidRows.filter(row => !isManualPayment(row.method) && !isTestPayment(row))) {
       const existing = () => scope(gymId, tx => tx.select().from(refunds).where(eq(refunds.paymentId, payment.id)).orderBy(asc(refunds.id)));
       // Only one the processor never answered for: a refund it holds as pending settles through its webhook.
       for (const pending of (await existing()).filter(row => row.status === 'pending' && row.processorId === null && row.reason === privateCancelReason))
@@ -280,13 +290,35 @@ export function createPrivateCancellation(options: PrivateCancelOptions = {}) {
     await withJobTransaction(scope, gymId, transaction => completeRefund(transaction, command, false));
   }
 
-  return { cancel, settleVoid, settleRefund };
+  /**
+   * Queues again the job of each refund not finished although Stripe is disconnected, or was since the cancellation: one
+   * that used up its attempts before the disconnect would never run, and so never hand its refund to staff. A job still
+   * waiting or running is left alone. While Stripe stayed connected, a used-up job stays failed.
+   */
+  async function resumeRefunds(gymId: string) {
+    const bookingIds = await scope(gymId, async tx => {
+      const open = await tx.select().from(privateBookingRefunds).where(isNull(privateBookingRefunds.completedAt)).orderBy(asc(privateBookingRefunds.id));
+      const left: string[] = [];
+      for (const command of open) if (await stripeDisconnectedSince(tx, gymId, command.createdAt)) left.push(command.bookingId);
+      return left;
+    });
+    for (const bookingId of bookingIds) await withJobTransaction(scope, gymId, async transaction => {
+      const queue = jobs(), key = privateRefundKey(bookingId);
+      const [failed] = await queue.failedJobs?.(privateRefundJob, [key], { gymId }, transaction) ?? [];
+      if (failed && await queue.retryFailed?.(failed.jobId, { gymId, runAt: clock.now() }, transaction)) return;
+      // The key keeps a waiting or running job as it is; a failed one the queue has since deleted is written again.
+      const { timezone } = await readPrivateLessonRules(transaction.tx, gymId);
+      await enqueueRefund(transaction, bookingId, timezone);
+    });
+  }
+
+  return { cancel, settleVoid, settleRefund, resumeRefunds };
 }
 export type PrivateCancellation = ReturnType<typeof createPrivateCancellation>;
 
 let configured: Omit<PrivateCancelOptions, 'scope'> & { scope?: typeof forGym } = {};
 /** Composition supplies the job queue and payment service before routes or the worker run. */
-export function configurePrivateCancellation(options: { jobs: Jobs; payments: Pick<PaymentService, 'voidInvoice' | 'refund'>; clock?: Clock }) {
+export function configurePrivateCancellation(options: { jobs: Jobs & RefundRecovery; payments: Pick<PaymentService, 'voidInvoice' | 'refund'>; clock?: Clock }) {
   configured = { jobs: () => options.jobs, payments: () => options.payments, ...(options.clock ? { clock: options.clock } : {}) };
 }
 /** The runtime's cancellation, as configured; for the routes, jobs and the signed cancel link. */

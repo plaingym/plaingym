@@ -116,6 +116,7 @@
   "emailRefundedRestByGym": "A própria academia vai reembolsar o que resta do seu pagamento.",
   "emailHandedBack": "Seu pagamento já foi reembolsado.",
   "emailRefundUnderWay": "Um reembolso do seu pagamento já está em andamento.",
+  "emailNothingTaken": "Nenhum valor foi cobrado por esta aula, então não há nada a reembolsar.",
   "emailKeptOwed": "O cancelamento foi depois do prazo, então a fatura da aula continua em aberto.",
   "emailKeptPaid": "O cancelamento foi depois do prazo, então o pagamento não é reembolsado.",
   "emailExpired": "O crédito tinha vencido, então não foi devolvido.",

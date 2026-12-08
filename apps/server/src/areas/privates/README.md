@@ -55,7 +55,8 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   (`by: 'gym'`, with the gym's timezone) and the lot has expired, it writes one fresh `grant` of one credit instead,
   tied to the booking and to no sale (one per booking by `private_credit_entries_grant_booking_key`), of the lot's
   lesson type, expiring at local midnight `expiryDays` after the cancellation's local date (the pack's, following a
-  granted lot back to its sale; null never expires), audits `privates.credits.cancel_granted` and gives `true`. The
+  granted lot back to its sale; null never expires), audits `privates.credits.cancel_granted` with the cancellation's
+  actor (`actor`, the system by default) and gives `true`. The
   refunded-pack check on the old lot runs first, and an erased member gets no fresh credit (`'expired'`, as before). The fresh lot is spent, given back to and expired like a sale's lot;
   it belongs to no sale, so a later refund of the old pack doesn't take it back. `saleReversal` says whether a sale stands reversed: more
   `reverse` than `reinstate` entries, read holding the member's credit lock, which every writer of them takes
@@ -225,7 +226,8 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   invoice was paid meanwhile); a paid one gets its `private_booking_refunds` row and job `privates.booking.refund`
   (`refunded`), which refunds each card or bank-debit payment's still unrefunded amount through the payment service
   (resending a refund of its own still pending under the same key) and then sets `completed_at`, so a retry refunds only
-  what's left. A cash, check or other manual payment is left as paid (no money would move): the transaction that sets
+  what's left. A payment marked as made in Stripe test mode (`isTestPayment`) moved no money and is skipped, so it never
+  holds up the rest. A cash, check or other manual payment is left as paid (no money would move): the transaction that sets
   `completed_at` audits `privates.booking.refund_owed` (invoice, amount still owed back, currency) and queues one
   `private_refund_owed` billing alert (`billing.alerts.send`, `areas/billing/alerts/README.md`) for staff; the billing
   dashboard's `refundsOwed` counts the lesson until staff record its refund (`areas/dashboard/billing.README.md`). With
@@ -233,7 +235,9 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   left to staff the same way: the cancelling transaction sets `completed_at`, and the one audit (with
   `stripeDisconnected: true`) and alert cover those payments too. A refund queued before the disconnect is left to staff
   at its job's next run, also when Stripe was connected again by then, since the gym may have refunded it in Stripe: the
-  app never sends it. An outage or a refused key is retried as before. The booker's email then says the gym refunds the
+  app never sends it. A job that used up its 25 attempts before the disconnect has no next run, so the hourly
+  `privates.booking.refund_resume` (`resumeRefunds`) queues the job of each such unfinished refund again; while Stripe
+  stayed connected, it leaves a failed job alone. An outage or a refused key is retried as before. The booker's email then says the gym refunds the
   payment itself (`refunded_by_gym`, or `refunded_rest_by_gym` when part was already refunded). Otherwise `kept`. The booking becomes `cancelled` with `cancelled_by_kind` and `cancel_returned`, audited
   `privates.booking.cancelled` with the outcome. `erasure: true` (a member's erasure; only `by: 'gym'` by staff, or by the system actor, which cancels nothing else) also
   cancels a `held` booking, clearing its hold, and marks the notice `memberNotice: false`, so the student gets no email.
@@ -258,7 +262,8 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   before the cancellation; a card-only refund says "What's left of your payment will be refunded." (`refunded_rest`)
   when such a refund took part of the card or bank payments, and the refund in full otherwise; with neither left of a
   payment taken it says the payment was already refunded (`handed_back`), or that a refund is already under way while
-  one of those refunds is still `pending` (`refund_under_way`)). A student since moved to another household, and, for a
+  one of those refunds is still `pending` (`refund_under_way`); a Stripe test-mode payment counts for none of this, and
+  a lesson paid only that way says no money was taken (`nothing_taken`)). A student since moved to another household, and, for a
   lesson not paid with a credit, a student of the paying household who isn't its payer get the neutral `cancelled`
   result: the email says only that the lesson is cancelled. Not the payer means a member-scope portal login of their
   own, or no login while the household has a login that may manage billing and the student's email (trimmed, any case)

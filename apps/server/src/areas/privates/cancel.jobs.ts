@@ -21,8 +21,8 @@ import { renderPrivateCancellation, renderPrivateCancellationStaffNotice, type P
 import { isManualPayment, manualPaymentsOwed } from '../billing/alerts/refund-owed.js';
 import { createGymSettingsAccessor } from '../settings/settings.js';
 import {
-  privateBookingJobPayload, privateCancelNoticeJob, privateCancelNoticeKey, privateCancelNoticePayload, privateCancelReason, privateCancelTerms,
-  privateRefundJob, privateVoidJob, refundLeftToStaff, runtimeCancellation, type PrivateCancellation,
+  isTestPayment, privateBookingJobPayload, privateCancelNoticeJob, privateCancelNoticeKey, privateCancelNoticePayload, privateCancelReason, privateCancelTerms,
+  privateRefundJob, privateRefundResumeJob, privateVoidJob, refundLeftToStaff, runtimeCancellation, type PrivateCancellation,
 } from './cancel.js';
 
 export interface PrivateCancelNoticesOptions {
@@ -59,7 +59,8 @@ export function createPrivateCancelNotices(options: PrivateCancelNoticesOptions)
    * neither left of a payment taken, it was already handed back (`handed_back`), or is being handed back while one of
    * those refunds is still pending (`refund_under_way`). A card or bank part left to staff by a Stripe disconnect
    * (`refundLeftToStaff`) promises no automatic refund: the gym refunds it, and any manual part, itself (`refunded_by_gym`,
-   * `refunded_rest_by_gym`).
+   * `refunded_rest_by_gym`). A payment made in Stripe test mode moved no money and counts for none of this; a lesson paid
+   * only that way has nothing to refund (`nothing_taken`).
    */
   async function emailResult(gymId: string, booking: typeof privateBookings.$inferSelect, outcome: PrivateCancelOutcome,
     invoiceStatus: string | null, neutral: boolean): Promise<PrivateCancelEmailResult> {
@@ -71,8 +72,9 @@ export function createPrivateCancelNotices(options: PrivateCancelNoticesOptions)
     }
     if (effect !== 'refunded' || !booking.invoiceId) return effect;
     const invoiceId = booking.invoiceId, cancelledAt = booking.cancelledAt;
-    const { owed, processorLeft, partlyRefunded, pending, paid, byStaff, manualRefunded } = await scope(gymId, async tx => {
-      const all = await tx.select().from(payments).where(eq(payments.invoiceId, invoiceId));
+    const { owed, processorLeft, partlyRefunded, pending, paid, tested, byStaff, manualRefunded } = await scope(gymId, async tx => {
+      const recorded = await tx.select().from(payments).where(eq(payments.invoiceId, invoiceId));
+      const all = recorded.filter(row => !isTestPayment(row));
       const processor = all.filter(row => !isManualPayment(row.method));
       const byStaff = processor.length > 0 && await refundLeftToStaff(tx, gymId, booking.id);
       // Left to staff, every refund counts: the cancellation makes none after it.
@@ -85,13 +87,13 @@ export function createPrivateCancelNotices(options: PrivateCancelNoticesOptions)
       const owed = (await manualPaymentsOwed(tx, invoiceId)).amountCents;
       return { owed, processorLeft: left.length > 0,
         partlyRefunded: earlier.some(refund => refund.amountCents > 0), pending: earlier.some(refund => refund.status === 'pending'),
-        paid: all.some(row => row.amountCents > 0), byStaff,
+        paid: all.some(row => row.amountCents > 0), tested: all.length < recorded.length, byStaff,
         manualRefunded: owed < all.filter(row => isManualPayment(row.method)).reduce((sum, row) => sum + row.amountCents, 0) };
     });
     if (byStaff && processorLeft) return partlyRefunded || manualRefunded ? 'refunded_rest_by_gym' : 'refunded_by_gym';
     if (owed > 0) return processorLeft ? 'refunded_partly_in_person' : 'refunded_in_person';
     if (processorLeft) return partlyRefunded ? 'refunded_rest' : effect;
-    if (!paid) return effect;
+    if (!paid) return tested ? 'nothing_taken' : effect;
     return pending ? 'refund_under_way' : 'handed_back';
   }
   /**
@@ -186,6 +188,7 @@ export function createPrivateCancelJobs(options: {
     { id: privateRefundJob, async handler(payload, context) {
       await cancellation().settleRefund(context.gymId, privateBookingJobPayload.parse(payload).bookingId);
     } },
+    { id: privateRefundResumeJob, cron: '37 * * * *', async handler(_payload, context) { await cancellation().resumeRefunds(context.gymId); } },
     { id: privateVoidJob, async handler(payload, context) {
       await cancellation().settleVoid(context.gymId, privateBookingJobPayload.parse(payload).bookingId);
     } },

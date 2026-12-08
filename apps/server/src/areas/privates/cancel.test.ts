@@ -290,7 +290,8 @@ describe('cancelling a private lesson', () => {
     const grants = async (bookingId: string) => (await f.read.credits(bookingId)).filter(entry => entry.kind === 'grant');
     const [fresh] = await grants(first.id);
     expect(fresh).toMatchObject({ lessonTypeId: f.type.id, credits: 1, saleId: null, lotId: null, expiresAt: freshExpiry });
-    expect(await f.read.audits(privateCreditCancelGranted)).toMatchObject([{ targetId: fresh!.id, after: { bookingId: first.id, expiredLotId: expect.any(String) } }]);
+    expect(await f.read.audits(privateCreditCancelGranted)).toMatchObject([{ targetId: fresh!.id, actorKind: 'user', actorUserId: f.staffUser.id,
+      after: { bookingId: first.id, expiredLotId: expect.any(String) } }]);
     expect(await f.read.audits(privateBookingCancelled)).toMatchObject([{ targetId: first.id, after: { by: 'gym', outcome: 'returned' } }]);
 
     // Two returns racing for one booking grant once; a later cancellation finds it and grants nothing more.

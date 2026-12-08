@@ -116,6 +116,7 @@
   "emailRefundedRestByGym": "The gym will refund what's left of your payment itself.",
   "emailHandedBack": "Your payment has already been refunded.",
   "emailRefundUnderWay": "A refund of your payment is already under way.",
+  "emailNothingTaken": "No money was taken for this lesson, so there is nothing to refund.",
   "emailKeptOwed": "The cancellation came after the cutoff, so the lesson's invoice is still owed.",
   "emailKeptPaid": "The cancellation came after the cutoff, so the payment is not refunded.",
   "emailExpired": "The credit had expired, so it wasn't returned.",

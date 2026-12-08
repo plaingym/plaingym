@@ -16,11 +16,11 @@ const t = createContextTranslator();
  * refund of card or bank payments staff had already partly refunded is `refunded_rest` (only what's left), and a refund
  * with nothing left to hand back (staff had already refunded the whole payment) is `handed_back`, or `refund_under_way`
  * while one of those refunds is still pending. With Stripe disconnected, staff refund a card or bank payment (and any
- * manual one beside it) themselves: `refunded_by_gym`, or `refunded_rest_by_gym` when part was already refunded. `cancelled` says only that the lesson is cancelled, for a student who
- * can't read the lesson's invoice: no sentence on the payment.
+ * manual one beside it) themselves: `refunded_by_gym`, or `refunded_rest_by_gym` when part was already refunded. A lesson paid only in Stripe test
+ * mode is `nothing_taken`. `cancelled` says only that the lesson is cancelled, for a student who can't read the lesson's invoice: no sentence on the payment.
  */
 export type PrivateCancelEmailResult = PrivateCancelEffect | 'kept_credit_used' | 'refunded_in_person' | 'refunded_partly_in_person'
-  | 'refunded_rest' | 'refunded_by_gym' | 'refunded_rest_by_gym' | 'handed_back' | 'refund_under_way' | 'cancelled';
+  | 'refunded_rest' | 'refunded_by_gym' | 'refunded_rest_by_gym' | 'handed_back' | 'refund_under_way' | 'nothing_taken' | 'cancelled';
 const resultKeys: Record<Exclude<PrivateCancelEmailResult, 'cancelled'>, string> = {
   returned: 'privates/list:emailReturned', refunded: 'privates/list:emailRefunded', voided: 'privates/list:emailVoided',
   expired: 'privates/list:emailExpired', kept_credit: 'privates/list:emailKeptCredit', kept_owed: 'privates/list:emailKeptOwed', kept_paid: 'privates/list:emailKeptPaid',
@@ -28,6 +28,7 @@ const resultKeys: Record<Exclude<PrivateCancelEmailResult, 'cancelled'>, string>
   refunded_partly_in_person: 'privates/list:emailRefundedPartlyInPerson', refunded_rest: 'privates/list:emailRefundedRest',
   refunded_by_gym: 'privates/list:emailRefundedByGym', refunded_rest_by_gym: 'privates/list:emailRefundedRestByGym',
   handed_back: 'privates/list:emailHandedBack', refund_under_way: 'privates/list:emailRefundUnderWay',
+  nothing_taken: 'privates/list:emailNothingTaken',
 };
 const oneLine = (value: string) => value.replace(/[\s\p{Cc}]+/gu, ' ').trim();
 const when = (startsAt: Date, timezone: string) =>

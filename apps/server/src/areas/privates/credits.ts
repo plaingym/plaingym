@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, eq, inArray, isNotNull, isNull, sum } from 'drizzle-orm';
-import { auditEvents, invoices, members, privateBookings, privateCreditEntries, privateLessonPackSales, uuidv7, writeAudit,
+import { auditActor, auditEvents, invoices, members, privateBookings, privateCreditEntries, privateLessonPackSales, uuidv7, writeAudit,
   type Transaction } from '@plaingym/db';
 import { AppError } from '@plaingym/shared';
 import type { PrivateCancelledByKind } from '@plaingym/shared/contracts';
@@ -98,9 +98,10 @@ export const privateCreditCancelGranted = 'privates.credits.cancel_granted';
 
 /**
  * Who cancelled, for returnPrivateCredit: the booker or staff for them (the booker by default), or the gym, with the
- * gym's timezone for the expiry of a fresh credit.
+ * gym's timezone for the expiry of a fresh credit and the actor its audit names (the system by default).
  */
-export type PrivateCreditReturnBy = { by?: Exclude<PrivateCancelledByKind, 'gym'> } | { by: 'gym'; timezone: string };
+export type PrivateCreditReturnBy = { by?: Exclude<PrivateCancelledByKind, 'gym'> }
+  | { by: 'gym'; timezone: string; actor?: ReturnType<typeof auditActor> };
 
 const lotSource = (tx: Transaction, lotId: string) => tx.select({ saleId: privateCreditEntries.saleId, bookingId: privateCreditEntries.bookingId })
   .from(privateCreditEntries).where(and(eq(privateCreditEntries.id, lotId), isNull(privateCreditEntries.lotId)));
@@ -163,7 +164,7 @@ export async function returnPrivateCredit(tx: Transaction, input: { gymId: strin
     const [entry] = await tx.insert(privateCreditEntries).values({ id: uuidv7(input.now.getTime()), gymId: input.gymId,
       memberId: use.memberId, lessonTypeId: lot.lessonTypeId, kind: 'grant', credits: 1, bookingId: input.bookingId, expiresAt,
       createdAt: input.now }).onConflictDoNothing().returning();
-    if (entry) await writeAudit(tx, { gymId: input.gymId, actorKind: 'system', action: privateCreditCancelGranted,
+    if (entry) await writeAudit(tx, { gymId: input.gymId, ...(input.actor ?? auditActor({ kind: 'system' })), action: privateCreditCancelGranted,
       targetType: 'private_credit_entry', targetId: entry.id, after: { ...entry, expiredLotId: use.lotId },
       occurredAt: input.now, createdAt: input.now });
     return true;
