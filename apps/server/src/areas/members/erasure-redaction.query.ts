@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, notExists } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, notExists } from 'drizzle-orm';
 // eslint-disable-next-line database/system-tables -- Isolated fragments: counters and first-time stamps (coalesce), the newest release, the page cursor and an advisory lock, with values bound as data.
 import { sql } from 'drizzle-orm';
-import { erasureBillingEmailClears, erasureCustomerRedactions, erasureRedactionJobs, households, paymentMethods, uuidv7, type Transaction } from '@plaingym/db';
+import { auditEvents, erasureBillingEmailClears, erasureCustomerRedactions, erasureRedactionJobs, households, paymentMethods, uuidv7, type Transaction } from '@plaingym/db';
+import { cardDetachedAction } from '../billing/payments.mutations.js';
 
 /**
  * The erasure cleanup's state lives in its own tables (`packages/db/src/schema/erasure.ts`); the audit actions below are
@@ -86,7 +87,7 @@ export async function recordRedactionQueued(tx: Transaction, gymId: string, job:
 /**
  * A redaction of the customer succeeded: every erasure of it recorded so far is redacted, so the daily check queues none
  * of them again and resets none of their jobs. The customer ID itself stays until no redaction or card detach job that
- * needs it waits or runs (`dropRedactedCustomers`).
+ * needs it waits or runs, and no failed detach can still be retried (`dropRedactedCustomers`).
  */
 export async function recordCustomerRedacted(tx: Transaction, gymId: string, customerId: string, at: Date) {
   await tx.update(erasures).set({ redactedAt: at })
@@ -225,14 +226,25 @@ function afterErasure(gymId: string, afterId?: string) {
 }
 
 /**
- * The job keys of every redaction job for this customer the gym may hold: each daily check job's for an erasure of it,
- * and each erasure's own (`redact:<erasure>`, queued by `eraseMember`). A redacted erasure counts while it keeps the ID.
+ * The job keys of every redaction job for these customers the gym may hold, each with its customer: each daily check
+ * job's for an erasure of the customer, and each erasure's own (`redact:<erasure>`, queued by `eraseMember`). A redacted
+ * erasure counts while it keeps the ID.
  */
-export async function customerRedactionKeys(tx: Transaction, gymId: string, customerId: string): Promise<string[]> {
-  const rows = await tx.select({ id: erasures.id, key: markers.jobKey }).from(erasures)
+export async function customerRedactionKeys(tx: Transaction, gymId: string, customerIds: readonly string[]): Promise<Map<string, string>> {
+  if (customerIds.length === 0) return new Map();
+  const rows = await tx.select({ id: erasures.id, customerId: erasures.stripeCustomerId, key: markers.jobKey }).from(erasures)
     .leftJoin(markers, and(eq(markers.gymId, erasures.gymId), eq(markers.erasureId, erasures.id)))
-    .where(and(eq(erasures.gymId, gymId), eq(erasures.stripeCustomerId, customerId)));
-  return [...new Set(rows.flatMap(row => [`redact:${row.id}`, ...row.key ? [row.key] : []]))];
+    .where(and(eq(erasures.gymId, gymId), inArray(erasures.stripeCustomerId, [...customerIds])));
+  return new Map(rows.flatMap(row => [`redact:${row.id}`, ...row.key ? [row.key] : []].map(key => [key, row.customerId!] as const)));
+}
+
+/** The keys of the daily check's jobs for this customer that the reset sweep still reads and has reset fewer than `maxResets` times. */
+export async function resettableRedactionKeys(tx: Transaction, gymId: string, customerId: string, maxResets: number): Promise<string[]> {
+  const rows = await tx.select({ key: markers.jobKey }).from(markers)
+    .innerJoin(erasures, and(eq(erasures.gymId, markers.gymId), eq(erasures.id, markers.erasureId)))
+    .where(and(eq(markers.gymId, gymId), eq(erasures.stripeCustomerId, customerId), isNull(erasures.redactedAt), isNull(markers.endedAt),
+      lt(markers.resets, maxResets)));
+  return rows.map(row => row.key);
 }
 
 /** Whether a redaction of the erasure's customer succeeded at or after the erasure. */
@@ -245,20 +257,29 @@ export async function redactedSinceErasure(tx: Transaction, gymId: string, erasu
  * Redacted erasures that still keep their customer ID, oldest first, at most `limit`, after the erasure `afterId`. Each
  * comes with the keys of its redaction jobs (`keys`) and of the card detaches of its household's revoked methods
  * (`detachKeys`): a detach queued before the erasure finds its customer through the ID (`erasedCustomerOf`).
+ * `undetachedKeys` are those of the methods with no finished detach recorded. Once the household's link moved on
+ * (`link_ended_at`) no detach reads the ID, so both are empty.
  */
 export async function redactedCustomers(tx: Transaction, gymId: string, limit: number, afterId?: string) {
-  const rows = await tx.select({ id: erasures.id, householdId: erasures.householdId }).from(erasures)
+  const rows = await tx.select({ id: erasures.id, householdId: erasures.householdId, linkEndedAt: erasures.linkEndedAt }).from(erasures)
     .where(and(eq(erasures.gymId, gymId), isNotNull(erasures.redactedAt), isNotNull(erasures.stripeCustomerId), afterErasure(gymId, afterId)))
     .orderBy(asc(erasures.createdAt), asc(erasures.id)).limit(limit);
   if (rows.length === 0) return [];
   const keys = await tx.select({ erasureId: markers.erasureId, key: markers.jobKey }).from(markers)
     .where(and(eq(markers.gymId, gymId), inArray(markers.erasureId, rows.map(row => row.id))));
-  const revoked = await tx.select({ id: paymentMethods.id, householdId: paymentMethods.householdId }).from(paymentMethods)
-    .where(and(eq(paymentMethods.gymId, gymId), inArray(paymentMethods.householdId, rows.map(row => row.householdId)),
-      isNotNull(paymentMethods.revokedAt)));
-  return rows.map(row => ({ id: row.id,
-    keys: [`redact:${row.id}`, ...keys.filter(key => key.erasureId === row.id).map(key => key.key)],
-    detachKeys: revoked.filter(method => method.householdId === row.householdId).map(method => `detach:${method.id}`) }));
+  const linked = rows.filter(row => row.linkEndedAt === null).map(row => row.householdId);
+  const revoked = linked.length === 0 ? [] : await tx.select({ id: paymentMethods.id, householdId: paymentMethods.householdId }).from(paymentMethods)
+    .where(and(eq(paymentMethods.gymId, gymId), inArray(paymentMethods.householdId, linked), isNotNull(paymentMethods.revokedAt)));
+  const detached = new Set(revoked.length === 0 ? [] : (await tx.select({ id: auditEvents.targetId }).from(auditEvents)
+    .where(and(eq(auditEvents.gymId, gymId), eq(auditEvents.action, cardDetachedAction), eq(auditEvents.targetType, 'payment_method'),
+      inArray(auditEvents.targetId, revoked.map(method => method.id))))).map(audit => audit.id));
+  return rows.map(row => {
+    const methods = row.linkEndedAt === null ? revoked.filter(method => method.householdId === row.householdId) : [];
+    return { id: row.id,
+      keys: [`redact:${row.id}`, ...keys.filter(key => key.erasureId === row.id).map(key => key.key)],
+      detachKeys: methods.map(method => `detach:${method.id}`),
+      undetachedKeys: methods.filter(method => !detached.has(method.id)).map(method => `detach:${method.id}`) };
+  });
 }
 
 /** Drops the customer ID of redacted erasures. */

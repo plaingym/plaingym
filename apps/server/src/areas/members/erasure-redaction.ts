@@ -13,7 +13,7 @@ import { billingEmailAbandonedAction, billingEmailClearedAction, billingEmailEra
   customerRedactionAbandonedAction, customerRedactionKeys, customerRedactionResetAction, customerRedactionSkippedAction, customerRedactionsToRetry,
   dropRedactedCustomers, erasuresToRedact, lockBillingEmailErasure, recordBillingEmailEvent, recordCustomerRedacted, recordLinkedSkip,
   recordRedactionEnded, recordRedactionQueued, recordRetryReset, redactedCustomers, redactedSinceErasure, redactionMarkerFor,
-  redactionQueuedAction } from './erasure-redaction.query.js';
+  redactionQueuedAction, resettableRedactionKeys } from './erasure-redaction.query.js';
 
 /**
  * With `eraseRemovalReasons`, the only updates of either credit ledger: erase free text while preserving the append-only
@@ -195,33 +195,39 @@ export const billingEmailResetDelayMs = 24 * 60 * 60_000;
  * redaction job for its customer (a marker's, or an erasure's own `redact:<erasure>`) is still pending or running
  * (`unfinishedJobs`), and only while no redaction of its customer was recorded at or after it; otherwise a later run
  * queues it once that job has finished without redacting. An erasure left waiting keeps no place in the batch: the run
- * reads on past it. Either skip settles its markers for the reset sweep for good, so their exhausted jobs are left and
+ * reads on past it, and asks for a page's waiting jobs all at once. Either skip settles its markers for the reset sweep for good, so their exhausted jobs are left and
  * only the new job redacts the customer. Each is reset, while no other redaction job for its customer is pending or
  * running, after 1, 2, 4 and 8 days from its final failure, at most four times, then audited and logged (identifiers
  * only) as abandoned and never selected again. A customer redaction out of resets isn't abandoned while another job for
- * its customer is pending or running: the run logs that (info, identifiers only), and a later run decides again. First,
- * drops the customer ID of redacted erasures once no redaction or card detach job that needs it waits or runs (`dropRedactedIds`). Returns
+ * its customer is pending or running, or failed with resets left: the run logs that (info, identifiers only), and a later run decides again. First,
+ * drops the customer ID of redacted erasures once no redaction or card detach job that needs it waits or runs, and no
+ * failed detach can still be retried (`dropRedactedIds`). Returns
  * the number of customer redactions queued plus email clears and customer redactions reset (each capped at `batch`).
  */
 export async function queueEarlierRedactions(options: { gymId: string; timezone: string; jobs: Pick<Jobs, 'enqueue'> & Partial<JobRecovery>; clock: Clock; scope?: typeof forGym; batch?: number }): Promise<number> {
   const { gymId, timezone, jobs, clock, scope = forGym, batch = redactEarlierBatch } = options;
   await dropRedactedIds(options);
+  /** Those of these customers with a redaction job that still waits or runs (a marker's, or an erasure's own). */
+  const customersWaiting = async (customerIds: readonly string[]) => {
+    if (!jobs.unfinishedJobs || customerIds.length === 0) return new Set<string>();
+    const keys = await scope(gymId, tx => customerRedactionKeys(tx, gymId, customerIds));
+    return new Set((await jobs.unfinishedJobs(redactCustomerJob, [...keys.keys()], { gymId })).map(key => keys.get(key)!));
+  };
   let queued = 0, afterId: string | undefined;
   // An erasure left waiting keeps no place in the batch: read on past it until `batch` are queued or none are left.
   for (;;) {
     const pending = await scope(gymId, tx => erasuresToRedact(tx, gymId, batch, afterId));
+    // Asked once for the whole page, so a page of waiting erasures costs no more than one.
+    const waiting = await customersWaiting([...new Set(pending.map(erasure => erasure.customerId!))]);
     for (const { id, householdId, customerId: kept, released } of pending) {
       if (queued >= batch) break;
       const customerId = kept!; // The query reads only erasures that keep their customer ID.
       // An erasure queued again after its marker's linked skip stopped holding takes a key of its own, named in its marker.
       const key = released ? `redact-earlier:${id}:${released}` : `redact-earlier:${id}`;
-      // An erasure waits while a redaction job for its customer still waits or runs (a marker's, or an erasure's own): that job may redact the customer.
-      if (jobs.unfinishedJobs) {
-        const keys = await scope(gymId, tx => customerRedactionKeys(tx, gymId, customerId));
-        if ((await jobs.unfinishedJobs(redactCustomerJob, keys, { gymId })).length > 0) continue;
-      }
+      // An erasure waits while a redaction job for its customer still waits or runs: that job may redact the customer.
+      if (waiting.has(customerId)) continue;
       // The job and its marker commit together, so the job can't run (and record its redaction or skip) before the marker exists.
-      queued += await withJobTransaction(scope, gymId, async transaction => {
+      const added = await withJobTransaction(scope, gymId, async transaction => {
         // Read after the job check: a job that redacted the customer and then finished recorded the redaction first.
         if (await redactedSinceErasure(transaction.tx, gymId, id)) return 0;
         const marker = await writeAudit(transaction.tx, { gymId, actorKind: 'system', action: redactionQueuedAction, targetType: 'household',
@@ -231,6 +237,9 @@ export async function queueEarlierRedactions(options: { gymId: string; timezone:
         await jobs.enqueue(redactCustomerJob, { customerId, erasure: id, marker: marker.id }, { gymId, timezone, idempotencyKey: key, maxAttempts: 12 }, transaction);
         return 1;
       });
+      queued += added;
+      // The page's next erasure of this customer waits for the job just queued.
+      if (added && jobs.unfinishedJobs) waiting.add(customerId);
     }
     if (pending.length < batch || queued >= batch) break;
     afterId = pending.at(-1)!.id;
@@ -274,9 +283,14 @@ export async function queueEarlierRedactions(options: { gymId: string; timezone:
     hold: {
       abandonEvent: 'members.erasure.customer_redaction_abandon_deferred',
       async applies(marker) {
-        if (!jobs.unfinishedJobs || !marker.customerId) return false;
-        const keys = await scope(gymId, tx => customerRedactionKeys(tx, gymId, marker.customerId!));
-        return (await jobs.unfinishedJobs(redactCustomerJob, keys, { gymId })).length > 0;
+        return marker.customerId != null && (await customersWaiting([marker.customerId])).size > 0;
+      },
+      // Another job for the customer failed but has resets left, so this run or a later one resets it. It holds back only
+      // an abandonment: were it to hold back a reset too, two such jobs would wait for each other.
+      async abandonment(marker) {
+        if (!marker.customerId) return false;
+        const keys = await scope(gymId, tx => resettableRedactionKeys(tx, gymId, marker.customerId!, billingEmailMaxResets));
+        return (await recovery.jobs.failedJobs(redactCustomerJob, keys, { gymId })).length > 0;
       },
     },
   });
@@ -287,10 +301,11 @@ export async function queueEarlierRedactions(options: { gymId: string; timezone:
  * Drops the customer ID of each redacted erasure once no redaction job for it and no card detach of its household's
  * revoked methods waits or runs: until then the customer's keys still name its redaction jobs, so no other job for the
  * customer is queued or reset beside them, and a detach queued before the erasure finds its customer through the ID. A
- * job that failed for good holds nothing. Reads the oldest first, `batch` a page and at most `redactedReadLimit` a run,
- * past those it keeps.
+ * redaction that failed for good holds nothing. A detach that did holds the ID while the queue keeps the job (90 days)
+ * and no finished detach of its card is recorded: staff can still retry the removal, and the retry needs the ID. Reads the
+ * oldest first, `batch` a page and at most `redactedReadLimit` a run, past those it keeps.
  */
-async function dropRedactedIds(options: { gymId: string; jobs: Partial<Pick<JobRecovery, 'unfinishedJobs'>>; scope?: typeof forGym; batch?: number }) {
+async function dropRedactedIds(options: { gymId: string; jobs: Partial<Pick<JobRecovery, 'unfinishedJobs' | 'failedJobs'>>; scope?: typeof forGym; batch?: number }) {
   const { gymId, jobs, scope = forGym, batch = redactEarlierBatch } = options;
   const unfinished = async (name: string, keys: string[]) =>
     new Set(keys.length > 0 && jobs.unfinishedJobs ? await jobs.unfinishedJobs(name, keys, { gymId }) : []);
@@ -300,7 +315,14 @@ async function dropRedactedIds(options: { gymId: string; jobs: Partial<Pick<JobR
     const page = await scope(gymId, tx => redactedCustomers(tx, gymId, limit, afterId));
     const redactions = await unfinished(redactCustomerJob, page.flatMap(erasure => erasure.keys));
     const detaches = await unfinished(detachJob, page.flatMap(erasure => erasure.detachKeys));
-    const done = page.filter(erasure => !erasure.keys.some(key => redactions.has(key)) && !erasure.detachKeys.some(key => detaches.has(key)));
+    // Read after the jobs that wait or run, so one that fails for good between the two reads still counts.
+    const undetached = page.flatMap(erasure => erasure.undetachedKeys);
+    const failed = new Set(undetached.length > 0 && jobs.failedJobs
+      ? (await jobs.failedJobs(detachJob, undetached, { gymId })).map(job => job.idempotencyKey) : []);
+    // Asked again after the failed ones: staff can retry a failed removal between the two reads, which puts it in neither.
+    const retried = await unfinished(detachJob, undetached);
+    const done = page.filter(erasure => !erasure.keys.some(key => redactions.has(key)) && !erasure.detachKeys.some(key => detaches.has(key))
+      && !erasure.undetachedKeys.some(key => failed.has(key) || retried.has(key)));
     if (done.length > 0) await scope(gymId, tx => dropRedactedCustomers(tx, gymId, done.map(erasure => erasure.id)));
     if (page.length < limit) return;
     read += page.length;
@@ -316,15 +338,15 @@ interface RetryMarker { id: string; erasureId: string; householdId: string; key?
 /**
  * Pages through one kind of recovery marker (by marker ID) and resets its exhausted job once the backoff from the final
  * failure has passed; after `billingEmailMaxResets` resets, the next exhausted failure is audited and logged as abandoned
- * unless `hold` applies. A marker `hold` applies to is neither reset nor abandoned in this run; one held back from
- * abandonment is logged as `hold.abandonEvent` (info). Audits target the marker and carry identifiers only. Returns the
+ * unless `hold` applies. A marker `hold.applies` to is neither reset nor abandoned in this run, and one
+ * `hold.abandonment` is true for isn't abandoned; one held back from abandonment is logged as `hold.abandonEvent` (info). Audits target the marker and carry identifiers only. Returns the
  * resets, at most `batch`.
  */
 async function resetExhausted(options: { gymId: string; jobs: Pick<JobRecovery, 'failedJobs' | 'retryFailed'>; clock: Clock; scope: typeof forGym; batch: number },
   kind: { job: string; keyPrefix: string; resetAction: string; abandonedAction: string; page(afterId?: string): Promise<RetryMarker[]>;
     beforeReset?(markers: ReadonlyMap<string, RetryMarker>): Promise<void>;
     reset(tx: Transaction, marker: RetryMarker): Promise<void>; abandoned(tx: Transaction, marker: RetryMarker, at: Date): Promise<void>;
-    hold?: { abandonEvent: string; applies(marker: RetryMarker): Promise<boolean> } }): Promise<number> {
+    hold?: { abandonEvent: string; applies(marker: RetryMarker): Promise<boolean>; abandonment(marker: RetryMarker): Promise<boolean> } }): Promise<number> {
   const { gymId, jobs, clock, scope, batch } = options;
   let retried = 0, afterId: string | undefined;
   for (;;) {
@@ -339,7 +361,7 @@ async function resetExhausted(options: { gymId: string; jobs: Pick<JobRecovery, 
       if (resets >= billingEmailMaxResets) {
         const identifiers = { gymId, householdId: marker.householdId, erasureId: marker.erasureId, jobId: job.jobId };
         // Asked before anything is recorded: a held marker stays selected, and a later run decides again.
-        if (kind.hold && await kind.hold.applies(marker)) {
+        if (kind.hold && (await kind.hold.applies(marker) || await kind.hold.abandonment(marker))) {
           logInfo(kind.hold.abandonEvent, identifiers);
           continue;
         }

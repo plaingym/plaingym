@@ -378,7 +378,10 @@ erasure that cleared a Stripe customer, with the customer ID, when a redaction o
 household's link moved on (an unlink, or a later erasure of the household). The customer ID is kept until the
 customer is redacted: the daily check drops it once no redaction job for it and no `billing.payments.detach` job for a
 revoked method of its household is pending or running (a detach queued before the erasure finds its customer through the
-ID; a job that failed for good holds nothing), leaving the row's identifiers and times. A run reads at most 1,000
+ID), leaving the row's identifiers and times. A detach that failed for good also keeps the ID, while the queue
+keeps the job (90 days from that failure) and the card has no `billing.card.detached` audit, so staff's retry of the
+card removal can still find the customer; the ID goes at the next daily check once the card is removed. A redaction that
+failed for good keeps nothing, and once the household's link moved on no detach does. A run reads at most 1,000
 redacted erasures that still keep an ID, oldest first, 200 at a time and past those it keeps.
 `erasure_redaction_jobs` holds each job the daily check queued (its marker), with its key, how it
 ended, the linked skip that released it and its resets; `erasure_billing_email_clears` each billing email clear an
@@ -388,9 +391,10 @@ once the install upgrades again, the audit catch-up (`erasure.catchup.ts`, `area
 before the daily check reads the tables. It adds missing rows and fills in missing times, a job's end, newer linked
 skip and larger reset count, and never writes a customer ID to a row that exists, so a dropped one stays dropped.
 
-A release before removal reasons also leaves the reasons on a member's removed private lesson credits when it erases
-them, and the member can't be erased again. The same catch-up step reads `member.anonymized` audits and blanks those
-reasons for each member they name who is erased now, leaving the entries' credits and dates.
+An earlier release also leaves what it doesn't know when it erases a member, who can't be erased again: the reasons on
+their removed private lesson credits, the language saved on them and on their lead, and their public request record
+(`public_requests`). The same catch-up step reads `member.anonymized` audits and, for each member they name who is erased
+now, blanks those reasons (leaving the entries' credits and dates), clears both languages and deletes that record.
 
 Customers erased before the redaction covered every field are handled by `members.erasure.redact_earlier`, a daily job
 (`erasure-redaction.ts`): per gym it reads the pending redactions above and queues one
@@ -427,12 +431,15 @@ still reset up to the cap. The check queues an erasure, the first time or again 
 `members.erasure.redact_customer` job for its customer is still pending or running (the queue's `unfinishedJobs`, asked
 for every marker's key and every erasure's own `redact:<erasure audit ID>` of that customer, including a redacted
 erasure that still keeps the ID), and only while no redaction of its customer was recorded at or after it, read after that check; an erasure left waiting keeps no place in
-the run's 200, which reads on past it. The reset sweep likewise leaves an exhausted job while another job for its
+the run's 200, which reads on past it, asking for the waiting jobs of a page of up to 200 erasures at once. The reset
+sweep likewise leaves an exhausted job while another job for its
 customer is pending or running, so one job redacts the customer; a job queued between the check and the queuing
-(another erasure of the customer at that moment) can still redact it a second time, which the provider accepts. A job
-that has used its four resets waits the same way: the sweep writes no abandon audit and no error for it, logs
+(another erasure of the customer while the run goes through that page) can still redact it a second time, which the
+provider accepts. A job
+that has used its four resets waits the same way, and also while another of the check's jobs for its customer has failed
+with resets left: the sweep writes no abandon audit and no error for it, logs
 `members.erasure.customer_redaction_abandon_deferred` at info with the gym, household, erasure and job IDs only (once
-per run while the other job waits), and a later run with no other job waiting abandons the marker, unless a redaction
+per run while the other job holds it back), and a later run with no such job abandons the marker, unless a redaction
 of the customer or a skip has settled it by then.
 `guardRedaction(redact, { clock, scope })` wraps the provider redaction: it checks again when the redaction runs,
 skipping, logging (`members.erasure.redaction_skipped_linked`) and auditing (the linked skip above) a customer a

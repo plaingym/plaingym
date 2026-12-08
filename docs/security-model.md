@@ -1080,14 +1080,20 @@ or signed copies.
   most four times per marker, then audits and logs them as abandoned with
   identifiers only, never the customer ID in the log; a marker whose customer was
   redacted after it is never reset. While another redaction job for the customer
-  is pending or running, the sweep neither resets nor abandons the marker: it
+  is pending or running, the sweep neither resets nor abandons the marker. While
+  another one the sweep queued has failed with resets left, it doesn't abandon the
+  marker. For a marker out of resets held back either way, it
   logs `members.erasure.customer_redaction_abandon_deferred` at info (identifiers
   only) instead of the abandon audit and error, and a later run decides again.
   This state lives in gym-scoped tables with forced row-level security, not in
   audit rows (the audits stay as history): `erasure_customer_redactions` keeps
   each erased Stripe customer ID until a redaction of it succeeds, and the daily
   sweep drops the ID once no redaction job for it, and no card detach of the
-  household's revoked methods, is pending or running;
+  household's revoked methods, is pending or running. A detach that failed for good
+  also keeps the ID, for up to 90 days from that failure, while staff can still retry
+  removing the card; the ID goes at the next daily sweep once the card is removed. No
+  detach keeps it once the household's customer link moved on (an unlink or a later
+  erasure);
   `erasure_redaction_jobs` and `erasure_billing_email_clears` keep the queued
   jobs, their outcomes, resets and abandonments (members README).
   Erasure and deletion unlink staff profiles and advance their revisions, so stale

@@ -2,7 +2,7 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { and, eq } from 'drizzle-orm';
 // eslint-disable-next-line database/system-tables -- Fail and inspect the sweep's durable redaction job to prove its recovery.
-import { auditEvents, erasureCustomerRedactions, households, jobs as jobRows, uuidv7, writeAudit } from '@plaingym/db';
+import { auditEvents, erasureCustomerRedactions, erasureRedactionJobs, households, jobs as jobRows, uuidv7, writeAudit } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { createMembersService } from './members.js';
@@ -851,8 +851,8 @@ describe('recovery of exhausted customer redactions', () => {
     expect(await f.audits(customerRedactionAbandonedAction)).toEqual([]);
     expect(await f.row()).toMatchObject({ status: 'failed' });
     expect((await database.forGym(f.gymId, tx => customerRedactionsToRetry(tx, f.gymId, 1000))).map(row => row.id)).toContain(f.marker.id);
-    // That job runs out of attempts. A job another gym holds for the same customer ID holds nothing back here.
-    await setRow(f.gymId, second.id, { status: 'failed', attempts: 12, runAt: f.recoveryClock.now() });
+    // That job finishes without redacting. A job another gym holds for the same customer ID holds nothing back here.
+    await setRow(f.gymId, second.id, { status: 'succeeded' });
     await erasedWithQueue(f.otherGym, f.customerId, new PostgresJobs({ database, clock: f.recoveryClock }));
     expect(await logged(f.sweep, 0)).toEqual([{ time: expect.any(String), level: 'error',
       event: 'members.erasure.customer_redaction_abandoned', gymId: f.gymId, householdId: f.home.id, erasureId, jobId }]);
@@ -860,5 +860,38 @@ describe('recovery of exhausted customer redactions', () => {
       after: { erasure: erasureId, jobId } })]);
     expect(await database.forGym(f.otherGym, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, customerRedactionAbandonedAction)))).toEqual([]);
     expect((await redactionRows(f.otherGym)).map(row => row.status)).toEqual(['pending']);
+  });
+  it.each(['first', 'last'])('abandons no marker out of resets while another job for its customer failed with resets left, read %s', async order => {
+    const f = await queued();
+    await f.fail();
+    await erased(f.gymId, f.customerId);
+    expect(await f.sweep()).toBe(1);
+    const second = (await redactionRows(f.gymId)).find(row => row.status === 'pending')!;
+    const secondMarker = (await markersOf(f.gymId)).find(marker => marker.id !== f.marker.id)!;
+    const resets = (id: string, count: number) => database.forGym(f.gymId, tx => tx.update(erasureRedactionJobs).set({ resets: count })
+      .where(eq(erasureRedactionJobs.id, id)));
+    const failSecond = () => setRow(f.gymId, second.id, { status: 'failed', attempts: 12, runAt: f.recoveryClock.now() });
+    await failSecond();
+    await resets(f.marker.id, billingEmailMaxResets);
+    // The queue returns failed jobs in no set order: read the marker out of resets first, then last.
+    const queue = new PostgresJobs({ database, clock: f.recoveryClock }), firstId = (await f.row()).id;
+    const jobs = { enqueue: queue.enqueue.bind(queue), retryFailed: queue.retryFailed.bind(queue), existingJobs: queue.existingJobs.bind(queue),
+      unfinishedJobs: queue.unfinishedJobs.bind(queue),
+      failedJobs: async (...args: Parameters<typeof queue.failedJobs>) => (await queue.failedJobs(...args))
+        .sort((a, b) => (Number(b.jobId === firstId) - Number(a.jobId === firstId)) * (order === 'first' ? 1 : -1)) };
+    const run = () => queueEarlierRedactions({ gymId: f.gymId, timezone: 'UTC', jobs, clock: f.recoveryClock, scope: database.forGym });
+    // Within the other job's backoff nothing is reset, and the marker isn't given up either.
+    expect(await run()).toBe(0);
+    expect(await f.audits(customerRedactionAbandonedAction)).toEqual([]);
+    f.recoveryClock.advance(billingEmailResetDelayMs);
+    expect(await run()).toBe(1);
+    expect(await f.audits(customerRedactionAbandonedAction)).toEqual([]);
+    expect(await f.audits(customerRedactionResetAction)).toEqual([expect.objectContaining({ targetId: secondMarker.id })]);
+    expect((await redactionRows(f.gymId)).filter(row => row.status === 'pending').map(row => row.id)).toEqual([second.id]);
+    // Once the other job is out of resets too, both are given up.
+    await failSecond();
+    await resets(secondMarker.id, billingEmailMaxResets);
+    expect(await run()).toBe(0);
+    expect((await f.audits(customerRedactionAbandonedAction)).map(audit => audit.targetId).sort()).toEqual([f.marker.id, secondMarker.id].sort());
   });
 });

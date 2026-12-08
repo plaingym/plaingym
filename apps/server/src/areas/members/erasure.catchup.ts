@@ -2,7 +2,7 @@
 import { and, eq, inArray, isNotNull } from 'drizzle-orm';
 // eslint-disable-next-line database/system-tables -- The reviewed backfill of the erasure tables as upserts, bound to one gym in every read, with every value bound as data.
 import { sql } from 'drizzle-orm';
-import { members, type Transaction } from '@plaingym/db';
+import { leads, members, publicRequests, type Transaction } from '@plaingym/db';
 import type { AuditCatchupStep, CatchupAuditRow } from '../../core/audit-catchup.js';
 import { eraseRemovalReasons } from './erasure-redaction.js';
 import { billingEmailAbandonedAction, billingEmailClearedAction, billingEmailMissingAction, billingEmailNoMatchAction, billingEmailQueuedAction,
@@ -126,18 +126,23 @@ async function catchUpBillingEmailClears(tx: Transaction, gymId: string, erasure
 }
 
 /**
- * A release before removal reasons leaves them when it erases a member, who can't be erased again. Only a member who is
- * erased now loses them.
+ * A release before removal reasons, saved languages and public request records leaves them when it erases a member, who
+ * can't be erased again. Only a member who is erased now loses them, and one who has none isn't written.
  */
-async function catchUpRemovalReasons(tx: Transaction, gymId: string, memberIds: readonly string[]) {
+async function catchUpErasedMembers(tx: Transaction, gymId: string, memberIds: readonly string[]) {
   if (!memberIds.length) return;
-  const erased = await tx.select({ id: members.id }).from(members)
-    .where(and(eq(members.gymId, gymId), inArray(members.id, [...memberIds]), isNotNull(members.anonymizedAt)));
-  if (erased.length) await eraseRemovalReasons(tx, erased.map(member => member.id));
+  const erased = (await tx.select({ id: members.id }).from(members)
+    .where(and(eq(members.gymId, gymId), inArray(members.id, [...memberIds]), isNotNull(members.anonymizedAt)))).map(member => member.id);
+  if (!erased.length) return;
+  await eraseRemovalReasons(tx, erased);
+  await tx.update(members).set({ language: null }).where(and(eq(members.gymId, gymId), inArray(members.id, erased), isNotNull(members.language)));
+  await tx.update(leads).set({ language: null }).where(and(eq(leads.gymId, gymId), inArray(leads.memberId, erased), isNotNull(leads.language)));
+  await tx.delete(publicRequests).where(and(eq(publicRequests.gymId, gymId), inArray(publicRequests.memberId, erased)));
 }
 
 /**
- * What a release left of a member's erasure. First, the reasons on the member's removed private lesson credits. Then the
+ * What a release left of a member's erasure. First, the reasons on the member's removed private lesson credits, the
+ * languages saved on the member and their lead, and the public request they came from. Then the
  * Stripe cleanup it recorded only as audit rows: erased customers still to redact, the daily check's jobs and billing
  * email clears. The page's rows only name what may have changed. Each of those states then comes from its whole audit
  * history, by the rules of the migration that first filled the tables (`0061_erasure_redactions`), so neither their order
@@ -149,7 +154,7 @@ export const erasureCatchup: AuditCatchupStep = {
   async apply(tx, gymId, rows) {
     const of = (...actions: string[]) => rows.filter(row => actions.includes(row.action));
     const jobs = of(...redactionJobActions), skipped = of(customerRedactionSkippedAction);
-    await catchUpRemovalReasons(tx, gymId, [...new Set(of(memberErasedAction).map(row => row.targetId))]);
+    await catchUpErasedMembers(tx, gymId, [...new Set(of(memberErasedAction).map(row => row.targetId))]);
     // Jobs refer to their erasure's row, so the erasures go first. An erasure brings its jobs whichever was read first, in
     // the same transaction: the daily check would queue one without them again.
     const erasures = await catchUpErasures(tx, gymId, [...new Set(of(erasedAction, unlinkedAction).map(row => row.targetId))],

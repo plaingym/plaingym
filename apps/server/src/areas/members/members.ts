@@ -399,9 +399,11 @@ export function createMembersService(options: MembersOptions = {}) {
             .where(and(eq(paymentMethods.householdId, home.id), isNull(paymentMethods.revokedAt)))
             .returning({ id: paymentMethods.id, processorId: paymentMethods.processorId }));
           for (const card of revokedCards) await audit(tx, context, 'billing.card.revoked', 'payment_method', card.id);
+          // Lock the invoices by ID first, as the audit catch-up does: the update alone locks them in no set order.
+          const payable = and(eq(invoices.householdId, home.id), inArray(invoices.status, ['open', 'past_due']));
+          await tx.select({ id: invoices.id }).from(invoices).where(payable).orderBy(asc(invoices.id)).for('no key update');
           // Record erasure's hold even if the runner already held the invoice, so join cleanup keeps it.
-          const held = await tx.update(invoices).set({ needsReview: true }).where(and(eq(invoices.householdId, home.id),
-            inArray(invoices.status, ['open', 'past_due']))).returning({ id: invoices.id, checkoutSessionId: invoices.checkoutSessionId });
+          const held = await tx.update(invoices).set({ needsReview: true }).where(payable).returning({ id: invoices.id, checkoutSessionId: invoices.checkoutSessionId });
           for (const invoice of held) await audit(tx, context, 'billing.invoice.held', 'invoice', invoice.id,
             undefined, { reason: 'household_anonymized' });
           for (const invoice of held) if (invoice.checkoutSessionId) releases.push({ invoiceId: invoice.id, sessionId: invoice.checkoutSessionId });

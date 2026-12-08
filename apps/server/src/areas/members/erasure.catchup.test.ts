@@ -2,8 +2,8 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 // eslint-disable-next-line database/system-tables -- Fixtures place audit rows and age a gym's marks by the database's own time.
 import { asc, eq, getTableColumns, sql } from 'drizzle-orm';
-import { auditCatchupMarks, auditEvents, erasureBillingEmailClears, erasureCustomerRedactions, erasureRedactionJobs, households, members,
-  privateCreditEntries, uuidv7 } from '@plaingym/db';
+import { auditCatchupMarks, auditEvents, erasureBillingEmailClears, erasureCustomerRedactions, erasureRedactionJobs, households, leads, members,
+  privateCreditEntries, publicRequests, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { createAuditCatchup } from '../../core/audit-catchup.js';
@@ -289,6 +289,35 @@ describe('removed private lesson credits', () => {
     await run(pageSize);
     expect(await ledger()).toEqual(after);
   });
+});
+
+it.each([500, 1])('clears the languages and public request of members erased without it, once, %i audit rows to a page', async pageSize => {
+  async function prospect(values: { erased: boolean; gym?: string }) {
+    const gym = values.gym ?? gymId, person = await factory('members', gym, { language: 'pt-BR', anonymizedAt: values.erased ? clock.now() : null });
+    await factory('leads', gym, { memberId: person.id, language: 'pt-BR' });
+    await factory('publicRequests', gym, { memberId: person.id });
+    await audit('member.anonymized', 'member', person.id, { gym });
+    return person.id;
+  }
+  /** Each with its row version, which any write changes. */
+  const rows = (gym = gymId) => database.forGym(gym, async tx => ({
+    members: await tx.select({ id: members.id, language: members.language, version: sql<string>`xmin::text` }).from(members).orderBy(asc(members.id)),
+    leads: await tx.select({ id: leads.memberId, language: leads.language, version: sql<string>`xmin::text` }).from(leads).orderBy(asc(leads.memberId)),
+    requests: await tx.select({ id: publicRequests.memberId, version: sql<string>`xmin::text` }).from(publicRequests).orderBy(asc(publicRequests.memberId)),
+  }));
+  const first = await prospect({ erased: true }), second = await prospect({ erased: true });
+  // Named by an audit, but not erased now; and an erased member of another gym.
+  const current = await prospect({ erased: false });
+  await prospect({ erased: true, gym: otherGym });
+  const kept = await rows(otherGym);
+
+  await run(pageSize);
+  const after = await rows(), version = expect.any(String) as string;
+  const languages = [{ id: first, language: null, version }, { id: second, language: null, version }, { id: current, language: 'pt-BR', version }];
+  expect(after).toEqual({ members: languages, leads: languages, requests: [{ id: current, version }] });
+  expect(await rows(otherGym)).toEqual(kept);
+  await run(pageSize);
+  expect(await rows()).toEqual(after);
 });
 
 it('skips a customer a household links, and queues its erasure once none does', async () => {
