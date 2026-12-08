@@ -1335,7 +1335,8 @@ describe('invoice transitions with real PostgreSQL', () => {
           return f.transitions.processorRefund(context, incoming);
         } } });
         const done = holding.refund(f.gymId, payment, other, { readPaymentObject: async reference => reference.id === 're_unreadable'
-          ? { status: 'found', value: { kind: 'refund', object: read } } : f.provider.readPaymentObject(reference) });
+          ? { status: 'found', value: { kind: 'refund', object: read } } : f.provider.readPaymentObject(reference),
+        listRefunds: chargeId => f.provider.listRefunds(chargeId) });
         await Promise.race([held, done]);
         // Meanwhile an external refund releases the pending refund as missing.
         const external = await f.provider.refund({ chargeId: f.success.paymentIntentId, amount: 9000, idempotencyKey: 'external' });
@@ -1379,10 +1380,10 @@ describe('invoice transitions with real PostgreSQL', () => {
       amountCents: 2000, status: 'pending', processorId: 're_unreadable' });
     const external = await f.provider.refund({ chargeId: f.success.paymentIntentId, amount: 9000, idempotencyKey: 'external' });
     const failure = new Error('Processor read failed');
-    const provider: Pick<typeof f.provider, 'readPaymentObject'> = { readPaymentObject: async reference => {
+    const provider: Pick<typeof f.provider, 'readPaymentObject' | 'listRefunds'> = { readPaymentObject: async reference => {
       if (reference.id === 're_unreadable') throw failure;
       return f.provider.readPaymentObject(reference);
-    } };
+    }, listRefunds: chargeId => f.provider.listRefunds(chargeId) };
     const writer = createDisputeRefundWriter({ ...f.options, transitions: f.transitions }), before = await f.read();
     await expect(writer.refund(f.gymId, payment, external, provider)).rejects.toBe(failure);
     expect(await f.read()).toEqual(before);
@@ -1396,8 +1397,9 @@ describe('invoice transitions with real PostgreSQL', () => {
     await f.transitions.refund(f.context, { ...base, refundId: unverifiedId, amountCents: 2000, status: 'pending', processorId: 're_unverified' });
     await f.transitions.refund(f.context, { ...base, refundId: unsentId, amountCents: 6000, status: 'pending', tagged: true });
     const external = await f.provider.refund({ chargeId: f.success.paymentIntentId, amount: 3000, idempotencyKey: 'external' });
-    const provider: Pick<typeof f.provider, 'readPaymentObject'> = { readPaymentObject: async reference =>
-      reference.id === 're_unverified' ? { status: 'unknown', reference } : f.provider.readPaymentObject(reference) };
+    const provider: Pick<typeof f.provider, 'readPaymentObject' | 'listRefunds'> = { readPaymentObject: async reference =>
+      reference.id === 're_unverified' ? { status: 'unknown', reference } : f.provider.readPaymentObject(reference),
+    listRefunds: chargeId => f.provider.listRefunds(chargeId) };
     const writer = createDisputeRefundWriter({ ...f.options, transitions: f.transitions }), before = await f.read();
     const lines: string[] = [], previous = setLogSink(line => { lines.push(line); });
     try {

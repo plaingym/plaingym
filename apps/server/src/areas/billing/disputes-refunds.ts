@@ -11,6 +11,7 @@ import type { InvoiceTransitions, ProcessorRefundTransition } from '../../core/i
 import type { ChargeOutcome, Dispute, Payments, Refund } from '../../infra/payments/index.js';
 import type { BillingAlerts } from './alerts/index.js';
 import { stripeWriteCurrent, stripeWriteScope } from './stripe-writes.js';
+import { recordedByHand } from './transitions/refunds.js';
 import { audit, effect, lockInvoice } from './transitions/store.js';
 
 type Payment = typeof payments.$inferSelect;
@@ -73,7 +74,8 @@ export function createDisputeRefundWriter(options: DisputeRefundOptions) {
    * are released (untagged ones too, once a refund naming another reservation leaves them unmatched). A later success
    * for a refund billing released as missing changes nothing: the transition records it once for staff and answers
    * ignored, so it still counts as handled. False when the refund does not belong to this payment. */
-  async function refund(gymId: string, payment: Payment, value: Refund, provider: Pick<Payments, 'readPaymentObject'>): Promise<boolean> {
+  async function refund(gymId: string, payment: Payment, value: Refund,
+    provider: Pick<Payments, 'readPaymentObject' | 'listRefunds'>): Promise<boolean> {
     const currency = value.currency.toUpperCase();
     if (value.metadata.gymId !== gymId || currency !== payment.currency
       || ![payment.paymentIntentId, payment.chargeId].includes(value.chargeId)) return false;
@@ -84,15 +86,21 @@ export function createDisputeRefundWriter(options: DisputeRefundOptions) {
     // another gym's metadata, an uncertain object) goes in neither list, so the row counts as unread and blocks a
     // release. A read that throws fails this write before the transition runs, even for the app's own refund or a
     // replay. Once the reads finish, those paths do not need to release other reservations.
-    const pending = refundReleased(value) ? [] : await scope(gymId, tx => tx.select().from(refunds)
-      .where(eq(refunds.paymentId, payment.id)));
+    const rows = await scope(gymId, tx => tx.select().from(refunds).where(eq(refunds.paymentId, payment.id)));
+    const pending = refundReleased(value) ? []
+      : rows.filter(row => row.status === 'pending' && row.processorId !== null && row.processorId !== value.id);
     const pendingRefunds: Refund[] = [];
     const missingRefunds: string[] = [];
-    for (const row of pending.filter(row => row.status === 'pending' && row.processorId !== null && row.processorId !== value.id)) {
+    for (const row of pending) {
       const found = await provider.readPaymentObject({ kind: 'refund', id: row.processorId! });
       if (found.status === 'unknown' && found.missing === true) missingRefunds.push(row.processorId!);
       else if (found.status === 'found' && found.value.kind === 'refund') pendingRefunds.push(found.value.object);
     }
+    // Where staff recorded money by hand, the processor's other refunds tell whether a refund with no row of its own is
+    // that money. Those with no row either are passed with the pending reads, which are only ever looked up by a row's ID.
+    if (rows.some(recordedByHand) && !rows.some(row => row.processorId === value.id))
+      pendingRefunds.push(...(await provider.listRefunds(value.chargeId)).filter(listed => listed.id !== value.id
+        && !refundReleased(listed) && !rows.some(row => row.processorId === listed.id)));
     const request: ProcessorRefundTransition = { invoiceId: payment.invoiceId, paymentId: payment.id,
       refundId: processorRefundId(gymId, value.id), processorRefund: value, pendingRefunds, missingRefunds };
     await options.transitions.processorRefund(system(gymId), request);

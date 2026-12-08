@@ -51,11 +51,27 @@ async function cancelledLesson({ mixed = false, connected = false } = {}) {
   const payment = (await db.forGym(f.gymId, tx => tx.select().from(paymentRows).where(eq(paymentRows.invoiceId, invoiceId))))
     .find(paid => paid.method === 'card')!;
   const writer = createDisputeRefundWriter({ scope: db.forGym, clock: f.clock, transitions: createInvoiceTransitions({ scope: db.forGym, clock: f.clock }) });
-  return { f, invoiceId, payment, send: vi.spyOn(f.provider, 'refund'),
+  // The refunds Stripe holds on the payment, reported or not: its list and its single reads answer from these.
+  const atStripe = new Map<string, Refund>();
+  const list = f.provider.listRefunds.bind(f.provider), read = f.provider.readPaymentObject.bind(f.provider);
+  vi.spyOn(f.provider, 'listRefunds').mockImplementation(async chargeId => { await list(chargeId); return [...atStripe.values()]; });
+  vi.spyOn(f.provider, 'readPaymentObject').mockImplementation(async reference => {
+    const object = atStripe.get(reference.id);
+    return object ? { status: 'found', value: { kind: 'refund', object } } : read(reference);
+  });
+  /** Makes a refund in Stripe, or changes its status there, without reporting it. */
+  const inStripe = (id: string, amount: number, status: Refund['status'] = 'succeeded', reservationId?: string): Refund => {
+    const refund = { id, chargeId: payment.paymentIntentId!, amount, currency: 'usd', status, metadata: { gymId: f.gymId },
+      ...(reservationId ? { reservationId } : {}) };
+    atStripe.set(id, refund);
+    return refund;
+  };
+  return { f, invoiceId, payment, inStripe, send: vi.spyOn(f.provider, 'refund'),
     record: (amountCents = 8000) => f.payments.recordStripeRefund(f.context, invoiceId, usd(amountCents)),
     /** Stripe's report of a refund made in its Dashboard, as a webhook or the restore check passes it on. */
-    report: (id: string, amount: number, status: Refund['status'] = 'succeeded', reservationId?: string) => writer.refund(f.gymId, payment,
-      { id, chargeId: payment.paymentIntentId!, amount, currency: 'usd', status, metadata: { gymId: f.gymId }, ...(reservationId ? { reservationId } : {}) }, f.provider),
+    report: (...refund: Parameters<typeof inStripe>) => writer.refund(f.gymId, payment, inStripe(...refund), f.provider),
+    notices:async () => (await db.forGym(f.gymId, tx => tx.select().from(billingTransitionEffects)))
+      .filter(effect => (effect.work as { notice?: string }).notice === 'refund_failed').length,
     refunds: async () => (await f.read.refunds(invoiceId)).map(({ amountCents, status, processorId }) => ({ amountCents, status, processorId }))
       .sort((a, b) => a.amountCents - b.amountCents || a.status.localeCompare(b.status)),
     status: async () => (await f.read.invoice(invoiceId)).status,
@@ -134,6 +150,8 @@ describe("Stripe's own report of the refund", () => {
     expect(await l.left()).toBeUndefined();
     await expect(l.record()).rejects.toMatchObject(refused('stripe_refund_not_left'));
     expect(await l.refunds()).toEqual([{ amountCents: 8000, status: 'succeeded', processorId: 're_1' }]);
+    // A payment with no record costs no list read.
+    expect(l.f.provider.listRefunds).not.toHaveBeenCalled();
   });
 
   it('that comes later is matched, not counted again, also when replayed', async () => {
@@ -196,6 +214,176 @@ describe("Stripe's own report of the refund", () => {
     await l.report('re_2', 8000);
     expect(await l.refunds()).toEqual([{ amountCents: 3000, status: 'failed', processorId: 're_1' },
       { amountCents: 5000, status: 'canceled', processorId: null }, { amountCents: 8000, status: 'succeeded', processorId: 're_2' }]);
+    expect(await l.status()).toBe('refunded');
+    expect(await l.owed()).toBeUndefined();
+  });
+});
+
+describe('a Stripe refund beside the record', () => {
+  /** Staff refunded $50 and $30 in Stripe and recorded $80; Stripe then reports that the $30 failed. */
+  async function partFailed(other: Refund['status'] = 'succeeded') {
+    const l = await cancelledLesson();
+    l.inStripe('re_50', 5000, other);
+    await l.record();
+    await l.report('re_30', 3000, 'failed');
+    expect(await l.owed()).toEqual([usd(3000)]);
+    return l;
+  }
+
+  it('that succeeds, the other part covering the record, counts as new money', async () => {
+    const l = await partFailed();
+    for (let delivery = 0; delivery < 2; delivery++) await l.report('re_retry', 3000);
+    expect(await l.refunds()).toEqual([{ amountCents: 3000, status: 'failed', processorId: 're_30' },
+      { amountCents: 3000, status: 'succeeded', processorId: 're_retry' }, { amountCents: 5000, status: 'succeeded', processorId: null }]);
+    expect(await l.status()).toBe('refunded');
+    expect(await l.owed()).toBeUndefined();
+    // The part that was good all along still takes its own record.
+    await l.report('re_50', 5000);
+    expect(await l.refunds()).toEqual([{ amountCents: 3000, status: 'failed', processorId: 're_30' },
+      { amountCents: 3000, status: 'succeeded', processorId: 're_retry' }, { amountCents: 5000, status: 'succeeded', processorId: 're_50' }]);
+  });
+
+  it('that fails, the other part covering the record, leaves only its own part owed', async () => {
+    const l = await partFailed();
+    for (let delivery = 0; delivery < 2; delivery++) await l.report('re_retry', 3000, 'failed');
+    expect(await l.refunds()).toEqual([{ amountCents: 3000, status: 'failed', processorId: 're_30' },
+      { amountCents: 3000, status: 'failed', processorId: 're_retry' }, { amountCents: 5000, status: 'succeeded', processorId: null }]);
+    expect(await l.status()).toBe('partially_refunded');
+    expect(await l.owed()).toEqual([usd(3000)]);
+    expect(await l.notices()).toBe(2);
+  });
+
+  it('that is pending holds its room until it ends', async () => {
+    const l = await partFailed();
+    await l.report('re_retry', 3000, 'pending');
+    expect(await l.refunds()).toContainEqual({ amountCents: 3000, status: 'pending', processorId: 're_retry' });
+    expect(await l.left()).toBeUndefined();
+    await l.report('re_retry', 3000);
+    expect(await l.status()).toBe('refunded');
+    expect(await l.owed()).toBeUndefined();
+  });
+
+  it("takes its room from the app's own refund that never reached Stripe", async () => {
+    const l = await partFailed(), refundId = '019a0000-0000-7000-8000-000000000002';
+    await createInvoiceTransitions({ scope: db.forGym, clock: l.f.clock }).refund(l.f.context,
+      { invoiceId: l.invoiceId, paymentId: l.payment.id, refundId, ...usd(3000), status: 'pending', tagged: true });
+    await l.report('re_retry', 3000);
+    const rows = await l.refunds();
+    expect(rows).toHaveLength(4);
+    expect(rows).toEqual(expect.arrayContaining([{ amountCents: 3000, status: 'failed', processorId: null },
+      { amountCents: 3000, status: 'failed', processorId: 're_30' },
+      { amountCents: 3000, status: 'succeeded', processorId: 're_retry' }, { amountCents: 5000, status: 'succeeded', processorId: null }]));
+    expect(await l.owed()).toBeUndefined();
+  });
+
+  it('that succeeds after another retry failed unreported counts too', async () => {
+    const l = await partFailed();
+    await l.report('re_a', 3000, 'pending');
+    l.inStripe('re_a', 3000, 'failed');
+    await l.report('re_b', 3000);
+    expect(await l.owed()).toBeUndefined();
+    await l.report('re_a', 3000, 'failed');
+    expect(await l.owed()).toBeUndefined();
+  });
+
+  // Nothing orders the reports, and a retry may be made before the first failure has been reported.
+  it.each([
+    { retry: 'succeeded', order: ['re_30', 're_retry'], owed: undefined },
+    { retry: 'succeeded', order: ['re_retry', 're_30'], owed: undefined },
+    { retry: 'failed', order: ['re_30', 're_retry'], owed: [usd(3000)] },
+    { retry: 'failed', order: ['re_retry', 're_30'], owed: [usd(3000)] },
+  ] as const)('made before any report and $retry gives the same total, reported as $order', async ({ retry, order, owed }) => {
+    const l = await cancelledLesson();
+    l.inStripe('re_50', 5000);
+    l.inStripe('re_30', 3000, 'failed');
+    l.inStripe('re_retry', 3000, retry);
+    await l.record();
+    for (const id of order) await l.report(id, 3000, id === 're_30' ? 'failed' : retry);
+    expect(await l.owed()).toEqual(owed);
+  });
+
+  // A bank refund stays pending for days, so one part's failure can be reported before another's success.
+  it('that was made before a failure was reported is the money staff recorded ahead of making it', async () => {
+    const l = await cancelledLesson();
+    await l.record();
+    l.inStripe('re_50', 5000, 'failed');
+    l.inStripe('re_30', 3000);
+    await l.report('re_50', 5000, 'failed');
+    await l.report('re_30', 3000);
+    expect(await l.refunds()).toEqual([{ amountCents: 3000, status: 'succeeded', processorId: 're_30' },
+      { amountCents: 5000, status: 'failed', processorId: 're_50' }]);
+    expect(await l.owed()).toEqual([usd(5000)]);
+  });
+
+  it.each([[4000, 4000], [5000, 3000]])('made only after a first part of %i failed is still the recorded money', async (first, second) => {
+    const l = await cancelledLesson();
+    await l.record();
+    await l.report('re_first', first, 'failed');
+    await l.report('re_second', second);
+    const rows = await l.refunds();
+    expect(rows).toHaveLength(2);
+    expect(rows).toEqual(expect.arrayContaining([{ amountCents: first, status: 'failed', processorId: 're_first' },
+      { amountCents: second, status: 'succeeded', processorId: 're_second' }]));
+    expect(await l.status()).toBe('partially_refunded');
+    expect(await l.owed()).toEqual([usd(first)]);
+  });
+
+  // Were the larger one to fail, no record would be large enough to take its failure.
+  it('is matched while only a refund larger than the record could cover it', async () => {
+    const l = await cancelledLesson();
+    await l.record();
+    await l.report('re_30', 3000, 'failed');
+    l.inStripe('re_60', 6000, 'pending');
+    await l.report('re_20', 2000);
+    expect(await l.refunds()).toEqual([{ amountCents: 2000, status: 'succeeded', processorId: 're_20' },
+      { amountCents: 3000, status: 'failed', processorId: 're_30' }, { amountCents: 3000, status: 'succeeded', processorId: null }]);
+    await l.report('re_60', 6000);
+    expect(await l.owed()).toBeUndefined();
+  });
+
+  it('and recorded again is that new record, even once another part has failed', async () => {
+    const l = await partFailed();
+    l.inStripe('re_retry', 3000);
+    await l.record(3000);
+    await l.report('re_50', 5000, 'failed');
+    await l.report('re_retry', 3000);
+    expect(await l.refunds()).toEqual([{ amountCents: 3000, status: 'failed', processorId: 're_30' },
+      { amountCents: 3000, status: 'succeeded', processorId: 're_retry' }, { amountCents: 5000, status: 'failed', processorId: 're_50' }]);
+    expect(await l.owed()).toEqual([usd(5000)]);
+  });
+
+  it('counted while the other part was pending, leaves that part owed if it then fails', async () => {
+    const l = await partFailed('pending');
+    await l.report('re_retry', 3000);
+    expect(await l.owed()).toBeUndefined();
+    await l.report('re_50', 5000, 'failed');
+    expect(await l.owed()).toEqual([usd(5000)]);
+  });
+
+  it("that doesn't fit beside it is matched to it, counting the money once", async () => {
+    const l = await cancelledLesson();
+    await l.record();
+    await l.report('re_1', 5000, 'pending');
+    expect(await l.refunds()).toEqual([{ amountCents: 8000, status: 'succeeded', processorId: null }]);
+    await l.report('re_1', 5000);
+    await l.report('re_2', 3000);
+    expect(await l.refunds()).toEqual([{ amountCents: 3000, status: 'succeeded', processorId: 're_2' },
+      { amountCents: 5000, status: 'succeeded', processorId: 're_1' }]);
+    expect(await l.status()).toBe('refunded');
+  });
+
+  it('with no room beside a part not yet reported failed is matched, keeping the total', async () => {
+    const l = await cancelledLesson();
+    l.inStripe('re_50', 5000);
+    await l.record();
+    await l.report('re_30', 3000);
+    l.inStripe('re_30', 3000, 'failed');
+    await l.report('re_retry', 3000);
+    expect(await l.refunds()).toEqual([{ amountCents: 2000, status: 'succeeded', processorId: null },
+      { amountCents: 3000, status: 'succeeded', processorId: 're_30' }, { amountCents: 3000, status: 'succeeded', processorId: 're_retry' }]);
+    expect(await l.status()).toBe('refunded');
+    await l.report('re_30', 3000, 'failed');
+    await l.report('re_50', 5000);
     expect(await l.status()).toBe('refunded');
     expect(await l.owed()).toBeUndefined();
   });

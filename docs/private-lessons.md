@@ -314,7 +314,11 @@ Check the Stripe Dashboard before refunding one. Once it's refunded there, an ow
 chooses **Already refunded in Stripe** and confirms the amount. That records the refund of the whole card and bank part
 and takes it off the billing dashboard; it sends no money and no email, and works with Stripe connected or not. A cash part
 stays owed until its own refund is recorded. If Stripe later reports the same refund, it isn't counted twice; if Stripe
-reports that it failed, the lesson is owed again and owners and admins get an email.
+reports that it failed, the lesson is owed again and owners and admins get an email. When Stripe's other refunds of that
+payment still cover the record, as after a first attempt that failed and a second that went through, owners and admins
+get the email but nothing more is owed, so check the Stripe Dashboard before paying anyone back another way. A refund you
+make there for what is owed again counts on its own once Stripe reports it. If the lesson stays on the billing dashboard
+although you refunded it, choose **Already refunded in Stripe** again.
 
 When it doesn't come back, the credit stays used, an unpaid invoice
 is still owed and nothing is refunded; staff can still refund the invoice themselves. The cancel dialog shows which of

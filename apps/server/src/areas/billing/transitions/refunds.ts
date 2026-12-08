@@ -184,7 +184,7 @@ export async function applyProcessorRefund(tx: Transaction, context: MutationCon
     return applyRefund(tx, context, clock, invoice, { ...request, refundId: untagged[0]!.id }, {}, warnings);
   }
   const byHand = rows.filter(recordedByHand);
-  if (byHand.length) {
+  if (byHand.length && !besideRecord(rows, payment.amountCents, input)) {
     // Staff already recorded this money as refunded in Stripe. A pending refund changes nothing until it ends.
     if (value.status === 'pending') return result('ignored', invoice);
     // A refund the app itself sent is never the one staff made in Stripe, so its failure says nothing about theirs.
@@ -240,8 +240,30 @@ export async function applyProcessorRefund(tx: Transaction, context: MutationCon
 }
 
 /** A refund staff recorded as already made in Stripe that no Stripe refund has been matched to yet. */
-const recordedByHand = (row: typeof refunds.$inferSelect) =>
+export const recordedByHand = (row: typeof refunds.$inferSelect) =>
   row.status === 'succeeded' && row.processorId === null && row.reason === refundedInStripeReason;
+
+/**
+ * Whether a Stripe refund is other money than staff recorded by hand, such as a retry of a part that failed: the
+ * payment's other Stripe refunds that have no row of their own, succeeded or pending, already cover every record.
+ * `pendingRefunds` carries those for such a payment. Neither times nor amounts alone can tell, since staff may record
+ * before making the refund and reports come in any order. One that may still send money must also fit beside what is
+ * recorded as made, and beside a pending refund the processor confirms. Other pending rows and unsent app refunds are
+ * settled as for any other Stripe refund.
+ */
+function besideRecord(rows: readonly (typeof refunds.$inferSelect)[], paymentCents: number,
+  { processorRefund: value, pendingRefunds }: ProcessorRefundTransition): boolean {
+  const total = (amounts: readonly number[]) => amounts.reduce((sum, amount) => sum + amount, 0);
+  const records = rows.filter(recordedByHand).map(row => row.amountCents), largest = Math.max(...records);
+  // An app refund names its reservation: it is never the one staff made. One larger than every record couldn't be taken
+  // back out of them if it failed later, so it covers none.
+  const others = pendingRefunds.filter(other => other.id !== value.id && other.reservationId === undefined
+    && other.amount <= largest && !refundReleased(other) && !rows.some(row => row.processorId === other.id));
+  if (total(others.map(other => other.amount)) < total(records)) return false;
+  const held = rows.filter(row => row.status === 'succeeded' || row.status === 'pending'
+    && pendingRefunds.some(read => read.id === row.processorId && !refundReleased(read)));
+  return refundReleased(value) || value.amount <= paymentCents - total(held.map(row => row.amountCents));
+}
 
 /**
  * Gives a reported Stripe refund the money staff recorded by hand, so it is counted once: the record of the same amount

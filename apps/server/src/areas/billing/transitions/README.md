@@ -457,14 +457,22 @@ one invoice lock and transaction, so the notice counts the refund that caused th
 release once it has succeeded. If recording fails, all releases and their notices roll back too.
 A payment may hold a refund staff recorded by hand as already made in Stripe (succeeded,
 no processor ID, reason `refunded_in_stripe`; `../payments.README.md`). A Stripe refund with
-no row of its own is matched to it, so the money counts once: the record of the same
-amount takes the processor ID, or a larger one is split, the matched part keeping its
-time (`billing.refund.matched`). A success larger than every record replaces as much of
-them as it covers (`billing.refund.replaced`). A pending report changes nothing. A failed
-or canceled one is matched too and then reverses that part as any failed refund does, with
-the `refund_failed` notice, so the money is owed again. If that was an earlier attempt and
-the later refund succeeded, its own report records it, or staff record it again. A failed
-refund the app itself sent (it names a reservation) leaves the record alone.
+no row of its own may be that money or other money, such as a retry of a part that failed.
+Neither times nor amounts can tell, since staff may record before making the refund and
+reports come in any order, so the writer (`../disputes-refunds.ts`) lists the payment's
+refunds at Stripe, outside the transaction, and passes those with no row of their own in
+`pendingRefunds`. The reported one is other money, handled as any other Stripe refund, when
+the others of these that are succeeded or pending already cover every record. One the app
+sent, or one larger than every record (its later failure couldn't be taken back out of
+them), covers none. One that succeeded or is pending must also fit beside the refunds recorded as
+made and the pending ones Stripe confirms; other pending rows and app refunds not yet linked
+to a Stripe one are settled as above. Every other one is matched to the record, so the money
+counts once: the record of the same amount takes the processor ID, or a larger one is split,
+the matched part keeping its time (`billing.refund.matched`). A success larger than every
+record replaces as much of them as it covers (`billing.refund.replaced`). A pending report
+that is matched changes nothing. A failed or canceled one is matched too and then reverses
+that part as any failed refund does, with the `refund_failed` notice, so the money is owed
+again. A failed refund the app itself sent (it names a reservation) leaves the record alone.
 Processor-bound pending refunds are read outside the transaction and terminal outcomes
 are reconciled under the lock before deciding which unsent reservations no longer fit.
 A pending row the processor reports missing (the read answers unknown with `missing: true`:
