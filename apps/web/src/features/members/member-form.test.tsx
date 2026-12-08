@@ -11,9 +11,9 @@ import { loadLanguage } from '../../lib/i18n.js';
 
 vi.mock('./api.js', () => ({ memberRequest: vi.fn() }));
 vi.mock('../../app/context.js', () => ({ useBootstrap: vi.fn() }));
-/** The gym's country code as the shell bootstrap carries it (none: the gym has not set one). */
-function gymCountry(country?: string) {
-  vi.mocked(useBootstrap).mockReturnValue({ data: { gym: { ...(country ? { country } : {}) } } } as unknown as ReturnType<typeof useBootstrap>);
+/** The gym's country code (none: the gym has not set one) and timezone as the shell bootstrap carries them. */
+function gymCountry(country?: string, timezone = 'UTC') {
+  vi.mocked(useBootstrap).mockReturnValue({ data: { gym: { timezone, ...(country ? { country } : {}) } } } as unknown as ReturnType<typeof useBootstrap>);
 }
 const homeId = '019ab4f0-0000-7000-8000-000000000001', memberId = '019ab4f0-0000-7000-8000-000000000002';
 const member: Member = { id: memberId, householdId: homeId, firstName: 'Alex', lastName: 'Smith', email: null, phone: null, photoKey: null,
@@ -25,7 +25,7 @@ function view(component: React.ReactNode) {
 }
 const describedBy = (input: HTMLElement) => (input.getAttribute('aria-describedby') ?? '').split(' ').map(id => document.getElementById(id)?.textContent ?? '').join(' ');
 beforeEach(() => { vi.mocked(memberRequest).mockResolvedValue({ data: member }); gymCountry('CA'); });
-afterEach(() => { cleanup(); vi.clearAllMocks(); });
+afterEach(() => { cleanup(); vi.clearAllMocks(); vi.useRealTimers(); });
 
 it('describes a new member\'s date of birth with what it is needed for', () => {
   view(<MemberForm householdId={homeId}/>);
@@ -83,7 +83,39 @@ it('still saves a changed date of birth', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   await waitFor(() => expect(memberRequest).toHaveBeenCalledWith(expect.anything(), '/api/members/' + memberId, 'PATCH', expect.objectContaining({ dateOfBirth: '2010-05-05' })));
 });
-const refusedBirthDate = 'Check the date of birth: use a year from 1900 on.';
+const refusedBirthDate = 'Check the date of birth: use a date from 1900 up to today.';
+// At 10:30 UTC both gyms are on another date than UTC: one a day ahead, one a day behind.
+const gymDates = [
+  { timezone: 'Pacific/Kiritimati', today: '2026-10-30', tomorrow: '2026-10-31' },
+  { timezone: 'Pacific/Pago_Pago', today: '2026-10-28', tomorrow: '2026-10-29' },
+];
+function atGym(timezone: string) { vi.setSystemTime(new Date('2026-10-29T10:30:00Z')); gymCountry('CA', timezone); }
+it.each(gymDates.flatMap(dates => ['Create member', 'Save'].map(button => ({ ...dates, button }))))(
+  'refuses tomorrow in $timezone under the field and saves today ($button)', async ({ timezone, today, tomorrow, button }) => {
+    atGym(timezone);
+    view(<MemberForm {...(button === 'Save' ? { member } : {})} householdId={homeId}/>);
+    fireEvent.change(screen.getByLabelText('First name'), { target: { value: 'New' } });
+    fireEvent.change(screen.getByLabelText('Last name'), { target: { value: 'Person' } });
+    const born = screen.getByLabelText('Date of birth');
+    fireEvent.change(born, { target: { value: tomorrow } });
+    fireEvent.click(screen.getByRole('button', { name: button }));
+    expect(screen.getByRole('alert').textContent).toBe(refusedBirthDate);
+    expect(born.getAttribute('aria-invalid')).toBe('true');
+    expect(describedBy(born)).toBe(`${hint} ${refusedBirthDate}`);
+    expect(memberRequest).not.toHaveBeenCalled();
+    fireEvent.change(born, { target: { value: today } });
+    expect(screen.queryByRole('alert')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: button }));
+    await waitFor(() => expect(memberRequest).toHaveBeenCalledWith(expect.anything(), expect.any(String), expect.any(String), expect.objectContaining({ dateOfBirth: today })));
+  });
+it.each(gymDates)('edits another field of a member with a stored future date of birth in $timezone', async ({ timezone }) => {
+  atGym(timezone);
+  view(<MemberForm member={{ ...member, dateOfBirth: '2102-05-05' }} householdId={homeId}/>);
+  fireEvent.change(screen.getByLabelText('First name'), { target: { value: 'Renamed' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(memberRequest).toHaveBeenCalledWith(expect.anything(), '/api/members/' + memberId, 'PATCH', { firstName: 'Renamed', revision: 1 }));
+  expect(screen.queryByRole('alert')).toBeNull();
+});
 it.each(['Create member', 'Save'])('refuses a date of birth before 1900 under the field and sends nothing (%s)', async button => {
   view(<MemberForm {...(button === 'Save' ? { member } : {})} householdId={homeId}/>);
   fireEvent.change(screen.getByLabelText('First name'), { target: { value: 'New' } });

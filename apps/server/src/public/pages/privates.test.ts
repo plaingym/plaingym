@@ -121,6 +121,12 @@ describe('the page and its open times', () => {
     expect(times.data[0]).toMatchObject({ instructors: [{ displayName: 'Ana Coach', amountCents: 8000, currency: 'USD', price: '$80.00' }] });
   });
 
+  it('gives the page script a zone every browser reads at a gym stored with an old zone name', async () => {
+    const f = await publicFixture();
+    await f.setRules({ timezone: 'IST' });
+    expect(await (await f.call('/privates')).text()).toContain('data-timezone="Asia/Kolkata"');
+  });
+
   it('shows a Portuguese gym\'s page in Portuguese, its prices in the gym\'s formats, and books in that language', async () => {
     const f = await publicFixture({ spoken: { language: 'pt-BR', region: 'BR' }, paymentMode: 'gym' });
     const price = formatMoney(8000, 'USD', 'pt-BR');

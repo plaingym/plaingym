@@ -60,7 +60,7 @@
   "firstName": "First name",
   "lastName": "Last name",
   "dateOfBirth": "Date of birth",
-  "dateOfBirthRefused": "Check the date of birth: use a year from 1900 on.",
+  "dateOfBirthRefused": "Check the date of birth: use a date from 1900 up to today.",
   "contact_name": "Contact name",
   "contact_relationship": "Relationship",
   "contact_phone": "Contact phone",

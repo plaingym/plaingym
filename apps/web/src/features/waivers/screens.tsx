@@ -2,6 +2,7 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { canStaff } from '@plaingym/shared';
+import { readableZone } from '@plaingym/shared/time';
 import { waiverSigningSnapshotSchema, type WaiverTemplate, type WaiverDocument as DocumentReference } from '@plaingym/shared/contracts';
 import { useBootstrap } from '../../app/context.js';
 import { displayLocale, t } from '../../lib/i18n.js';
@@ -109,7 +110,7 @@ export function MemberWaivers({ gymId, memberId, manage, timezone = 'UTC', local
       return snapshot.template.id === row.id && snapshot.template.version === row.version;
     }),
   })) });
-  const date = new Intl.DateTimeFormat(locale, { timeZone: timezone, dateStyle: 'medium', timeStyle: 'short' });
+  const date = new Intl.DateTimeFormat(locale, { timeZone: readableZone(timezone), dateStyle: 'medium', timeStyle: 'short' });
   async function pdf(id: string) { setError(null); setDownload(null); try { setDownload((await client.call('pdf', undefined, { signatureId: id })).data.url); } catch (error) { setError(errorText(error, 'pdfError')); } }
   return <section className="min-w-0 space-y-4" aria-label={text('title')}>
     <h2 className="text-lg font-semibold">{text('title')}</h2>

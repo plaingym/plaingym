@@ -60,7 +60,7 @@
   "firstName": "Nome",
   "lastName": "Sobrenome",
   "dateOfBirth": "Data de nascimento",
-  "dateOfBirthRefused": "Confira a data de nascimento: use um ano a partir de 1900.",
+  "dateOfBirthRefused": "Confira a data de nascimento: use uma data de 1900 até hoje.",
   "contact_name": "Nome do contato",
   "contact_relationship": "Parentesco",
   "contact_phone": "Telefone do contato",

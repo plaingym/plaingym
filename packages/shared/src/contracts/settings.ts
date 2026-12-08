@@ -5,16 +5,19 @@ import { idSchema, currencySchema, instantSchema, revisionSchema } from './commo
 import { languageSchema, regionSchema, storedLanguageSchema, storedRegionSchema } from './language.js';
 import type { RoutePermission } from '../permissions.js';
 import { phoneCountries } from '../phone-countries.js';
-import { timeZoneId } from '../time.js';
+import { readableZone, timeZoneId } from '../time.js';
 
 const manage = { kind: 'staff', capability: 'settings.manage' } as const satisfies RoutePermission;
 const goLive = { kind: 'staff', capability: 'go_live.manage' } as const satisfies RoutePermission;
 const name = z.string().trim().min(1);
 const knownZone = (value: string) => {
-  try { new Intl.DateTimeFormat('en', { timeZone: value }); return true; }
+  try { new Intl.DateTimeFormat('en', { timeZone: readableZone(value) }); return true; }
   catch { return false; }
 };
-/** A zone `Intl` knows. Stored zones, which may predate the new-value rule, are read with this schema. */
+/**
+ * A zone `Intl` knows, or an old three-letter name `readableZone` reads. Stored zones, which may predate the new-value
+ * rule, are read with this schema.
+ */
 export const storedTimezoneSchema = z.string().min(1).refine(knownZone, 'Use a supported IANA timezone');
 const timezoneMessage = 'Use UTC or a region such as America/Vancouver';
 /** `Etc/GMT+5` is UTC−5: the sign is inverted, and a region form exists for every offset. */

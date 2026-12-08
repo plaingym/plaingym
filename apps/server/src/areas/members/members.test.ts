@@ -37,11 +37,11 @@ const context = (gymId = gymA) => ({ gymId, actor: { kind: 'system' as const } }
 const erasureQueue = (jobs = new FakeJobs(clock)) => ({ jobs, timezone: 'UTC' });
 let userId: string;
 beforeAll(async () => { await factory('gyms', gymA); await factory('gyms', gymB); userId = (await factory('authUser', gymA)).id; });
-function server(principal: Principal, gymId = gymA) {
+function server(principal: Principal, gymId = gymA, people = service) {
   const app = new OpenAPIHono<RequestEnvironment>({ defaultHook: (result, ctx) => { if (!result.success) return respondError(ctx, result.error); } });
   app.use('*', async (ctx, next) => { ctx.set('context', { principal, gym: { gymId, timezone: 'UTC', enabledModules: new Set() }, requestId: 'test', clock }); await next(); });
   app.onError(errorHandler);
-  createServerRegistry({ routes: createMembersRoutes(service, uploadsFor, { jobs: new FakeJobs(clock) }) }).mount(app, authorize, new Set()); return app;
+  createServerRegistry({ routes: createMembersRoutes(people, uploadsFor, { jobs: new FakeJobs(clock) }) }).mount(app, authorize, new Set()); return app;
 }
 function erasureServer(erasure: Parameters<typeof createMembersRoutes>[2]) {
   const app = new OpenAPIHono<RequestEnvironment>();
@@ -328,6 +328,29 @@ describe('member route access boundaries', () => {
     expect((await create('1900-01-01')).ok).toBe(true);
     expect((await stored()).map(row => row.dateOfBirth)).toEqual(['1900-01-01', '1900-01-01']);
   });
+  // At 10:30 UTC both gyms are on another date than UTC: one a day ahead, one a day behind.
+  it.each([['Pacific/Kiritimati', '2026-10-23', '2026-10-24'], ['Pacific/Pago_Pago', '2026-10-21', '2026-10-22']])(
+    'refuses a date of birth after the local date of a gym in %s, while a stored future one stays editable', async (timezone, today, tomorrow) => {
+      const gymId = uuidv7(); await factory('gyms', gymId, { timezone });
+      const person = await factory('members', gymId, { dateOfBirth: '2102-05-05' });
+      const early = createMembersService({ scope: database.forGym, clock: new TestClock('2026-10-22T10:30:00Z') });
+      const owner = server({ kind: 'staff', userId, gymId, roles: ['owner'] }, gymId, early);
+      const create = (dateOfBirth: string) => send(owner, '/api/members', 'POST', { householdId: person.householdId, firstName: 'Born', lastName: 'Then', dateOfBirth });
+      const update = (changes: Record<string, unknown>) => send(owner, `/api/members/${person.id}`, 'PATCH', changes);
+      const stored = () => database.forGym(gymId, tx => tx.select({ firstName: members.firstName, dateOfBirth: members.dateOfBirth }).from(members)
+        .where(eq(members.householdId, person.householdId)));
+      const refused = await create(tomorrow);
+      expect(refused.status).toBe(400);
+      expect(await refused.json()).toMatchObject({ error: { code: 'invalid_request', details: { fields: ['dateOfBirth'] } } });
+      expect((await update({ revision: 1, dateOfBirth: tomorrow })).status).toBe(400);
+      expect(await stored()).toEqual([{ firstName: person.firstName, dateOfBirth: '2102-05-05' }]);
+      expect(await (await send(owner, `/api/members/${person.id}`)).json()).toMatchObject({ data: { dateOfBirth: '2102-05-05' } });
+      expect((await update({ revision: 1, firstName: 'Renamed' })).status).toBe(200);
+      expect(await stored()).toEqual([{ firstName: 'Renamed', dateOfBirth: '2102-05-05' }]);
+      expect((await update({ revision: 2, dateOfBirth: today })).status).toBe(200);
+      expect((await create(today)).ok).toBe(true);
+      expect((await stored()).map(row => row.dateOfBirth)).toEqual([today, today]);
+    });
   it('reads extended emergency contacts while refusing the same extension on writes', async () => {
     const contact = { name: 'Parent', relationship: null, phone: '555-0100', email: null }, emergencyContacts = [{ ...contact, future: true }];
     const person = await factory('members', gymA, { emergencyContacts });

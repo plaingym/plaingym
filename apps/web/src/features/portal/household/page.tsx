@@ -300,7 +300,7 @@ function EditMember({ member, scope, close, pending, start, finish }: {
   member: PortalMember; scope: PortalScope; close(): void; pending: boolean; start(): boolean; finish(): void;
 }) {
   const cache = useQueryClient();
-  const country = useBootstrap().data?.gym.country;
+  const gym = useBootstrap().data?.gym, country = gym?.country;
   const draft = useDraft({ firstName: member.firstName, lastName: member.lastName, email: member.email,
     phone: member.phone, dateOfBirth: member.dateOfBirth, emergencyContacts: member.emergencyContacts }, value => ({
     firstName: value.firstName.trim(), lastName: value.lastName.trim(), email: value.email?.trim() || null,
@@ -324,9 +324,9 @@ function EditMember({ member, scope, close, pending, start, finish }: {
   return <Dialog title={text('editTitle', { name: member.firstName })} closeLabel={text('close')} onClose={close} dismissible={!save.isPending} unsavedChanges={changed} size="wide">
     <form className="space-y-4" onChange={() => setChanged(true)} onSubmit={event => {
       event.preventDefault();
-      // Only a date this save would send: a stored date before 1900 stays as it is while other fields are edited.
+      // Only a date this save would send: a stored date before 1900 or after the gym's today stays while other fields are edited.
       const born = draft.values.dateOfBirth;
-      if (born && born !== member.dateOfBirth && !birthDateSchema.safeParse(born).success) {
+      if (born && born !== member.dateOfBirth && (!birthDateSchema.safeParse(born).success || (gym && born > gymToday(gym.timezone)))) {
         setBirthDateRefused(true); (event.currentTarget.elements.namedItem('dateOfBirth') as HTMLInputElement).focus();
         return;
       }

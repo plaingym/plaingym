@@ -8,6 +8,7 @@ import { forGym, members, memberRanks, memberships, households, householdUsers, 
 import { AppError, type Clock } from '@plaingym/shared';
 import * as c from '@plaingym/shared/contracts';
 import { normalizePhone } from '@plaingym/shared/phone';
+import { localDate } from '@plaingym/shared/time';
 import type { MutationContext } from '../../core/interfaces/common.js';
 import { forgetErasedAddressDigests } from '../announcements/erasure.js';
 import { clock as defaultClock } from '../../core/clock.js';
@@ -25,7 +26,7 @@ import { portalMayBook } from '../bookings/bookings.rules.js';
 import { queueErasedMemberCancellations } from '../privates/erasure.js';
 import type { PhotoSource } from './photos.js';
 import { lockMemberForWrite, memberWriteScope, smsState, smsPhoneChange, readPhoneCountry, withoutSmsColumns, clearedMemberSms, clearedHouseholdSms, auditSmsCleared, auditSmsConsent, type SmsSource } from './member-write.js';
-import { readGymSettings } from '../settings/settings.js';
+import { readGymSettings, readGymTimezone } from '../settings/settings.js';
 import { clearSmsOptOut, forgetUnheldSmsOptOut, readSmsOptedOut } from './sms-opt-out.js';
 
 /** The queue and gym timezone an erasure's cleanup jobs are inserted with. */
@@ -102,6 +103,11 @@ export function createMembersService(options: MembersOptions = {}) {
     audit(tx, context, 'member.language_changed', 'member', id, undefined, { changeSource: source });
   /** Staff may turn a member's photo opt-in off but never on: only the member, or the payer for a child, opts in. */
   const refuseOptIn = () => { throw new AppError('forbidden', 'Members opt in to showing their photo themselves'); };
+  /** A sent date of birth may not be after the gym's local date. One already stored stays until it is sent again. */
+  const refuseFutureBirthDate = async (tx: Transaction, gymId: string, date: string | null | undefined) => {
+    if (date && date > localDate(clock.now(), await readGymTimezone(tx, gymId)))
+      throw new AppError('invalid_request', 'Date of birth cannot be after today', { fields: ['dateOfBirth'] });
+  };
   const getMemberRow = async (tx: Transaction, id: string) => missing((await tx.select(memberFields).from(members).where(eq(members.id, id)))[0]);
   const getHouseholdRow = async (tx: Transaction, id: string) => missing((await tx.select(householdFields).from(households).where(eq(households.id, id)).for('update'))[0]);
   async function freeUpcomingPlaces(tx: Transaction, memberId: string, now: Date, context: MutationContext, mode: 'cancel' | 'delete' = 'cancel') {
@@ -157,6 +163,7 @@ export function createMembersService(options: MembersOptions = {}) {
       if (data.photoKey) throw new AppError('invalid_request', 'Use the photo upload endpoint');
       return scope(context.gymId, async (tx) => {
         await getHouseholdRow(tx, data.householdId);
+        await refuseFutureBirthDate(tx, context.gymId, data.dateOfBirth);
         const country = await phoneCountry(tx, context.gymId, [data.phone]);
         const row = missing((await tx.insert(members).values({ ...data, phoneE164: normalizePhone(data.phone, country), id: uuidv7(), gymId: context.gymId, createdAt: clock.now() }).returning(memberFields))[0]);
         await audit(tx, context, 'member.created', 'member', row.id); return member(row, country);
@@ -169,6 +176,7 @@ export function createMembersService(options: MembersOptions = {}) {
       if (changes.leaderboardPhoto) refuseOptIn();
       const { updated, bookable } = await scope(context.gymId, async (tx) => {
         const before = await lockMemberForWrite(tx, id, 'update'); editable(before);
+        await refuseFutureBirthDate(tx, context.gymId, changes.dateOfBirth);
         const country = await phoneCountry(tx, context.gymId, [changes.phone === undefined ? before.phone : changes.phone]);
         const { changedPhone, phoneE164, changedNumber } = smsPhoneChange(before, changes.phone, country);
         const guard = revisionGuard(members.revision, revision);

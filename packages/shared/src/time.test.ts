@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { gymTimezoneSchema, storedTimezoneSchema } from '@plaingym/shared/contracts';
-import { addDays, completedYears, hasReachedAge, isCalendarDate, latestBirthDateForAge, localDate, localMidnight, localTime, monthStart, nextMonth, sqlInstant,
-  startOfWeek, timeZoneId, weekday, zonedInstant } from '@plaingym/shared/time';
+import { addDays, completedYears, hasReachedAge, isCalendarDate, latestBirthDateForAge, localDate, localMidnight, localTime, monthStart, nextMonth, readableZone,
+  sqlInstant, startOfWeek, timeZoneId, weekday, zonedInstant } from '@plaingym/shared/time';
 
 describe('shared time conversions', () => {
   it.each([
@@ -130,6 +130,33 @@ describe('old three-letter zone names', () => {
   it('still refuses them as a new timezone', () => {
     for (const [name] of refusedByTemporal)
       for (const value of [name, name.toLowerCase()]) expect(gymTimezoneSchema.safeParse(value).success, value).toBe(false);
+  });
+  it('names each as its zone, and leaves every other name as given', () => {
+    for (const [name, zone] of refusedByTemporal)
+      for (const value of [name, name.toLowerCase()]) expect(readableZone(value), value).toBe(zone);
+    for (const name of [...Intl.supportedValuesOf('timeZone'), ...readByTemporal, 'asia/kolkata', 'Mars/Olympus'])
+      expect(readableZone(name)).toBe(name);
+  });
+  it('reads them with an Intl that refuses them, as Firefox and Safari do', async () => {
+    const Real = Intl.DateTimeFormat, refused = new Set<string>(refusedByTemporal.map(([name]) => name));
+    vi.spyOn(Intl, 'DateTimeFormat').mockImplementation(function (locales?: Intl.LocalesArgument, options?: Intl.DateTimeFormatOptions) {
+      if (refused.has(options?.timeZone?.toUpperCase() ?? '')) throw new RangeError(`invalid time zone: ${options!.timeZone}`);
+      return new Real(locales, options);
+    } as typeof Intl.DateTimeFormat);
+    try {
+      expect(() => new Intl.DateTimeFormat('en', { timeZone: 'IST' })).toThrow(RangeError);
+      // A fresh module, so no formatter an earlier test built answers for these names.
+      vi.resetModules();
+      const time = await import('@plaingym/shared/time');
+      const instant = new Date('2026-07-15T20:00:00Z');
+      for (const [name, zone] of refusedByTemporal)
+        for (const value of [name, name.toLowerCase()]) {
+          expect(time.localTime(instant, value), value).toEqual(time.localTime(instant, zone));
+          expect(storedTimezoneSchema.safeParse(value).success, value).toBe(true);
+        }
+      expect(time.localTime(instant, 'IST')).toEqual({ date: '2026-07-16', time: '01:30:00' });
+      expect(storedTimezoneSchema.safeParse('Mars/Olympus').success).toBe(false);
+    } finally { vi.restoreAllMocks(); }
   });
 });
 

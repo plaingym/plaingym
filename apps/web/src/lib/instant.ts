@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { readableZone } from '@plaingym/shared/time';
 import { useBootstrap } from '../app/context.js';
 import { displayLocale } from './i18n.js';
 
@@ -18,7 +19,7 @@ export function dateFormatter(style: Style, timezone?: string, locale = displayL
   const key = JSON.stringify([style, timezone, locale]);
   let formatter = cache.get(key);
   if (!formatter) {
-    formatter = new Intl.DateTimeFormat(locale, { ...options[style], timeZone: timezone });
+    formatter = new Intl.DateTimeFormat(locale, { ...options[style], timeZone: timezone === undefined ? undefined : readableZone(timezone) });
     if (cache.size >= 128) cache.delete(cache.keys().next().value!);
     cache.set(key, formatter);
   }

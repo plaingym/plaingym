@@ -21,10 +21,10 @@ import { isPortalRoute, portalRoute } from './auth.permissions.js';
 const db = useTestDatabase(), factory = createFactories(db), clock = new TestClock('2026-10-29T16:00:00Z');
 beforeAll(() => initializeDatabase(db.appUrl));
 afterAll(closeDatabase);
-function app(f: PortalFixture, principal: Principal, production = false) {
+function app(f: PortalFixture, principal: Principal, production = false, at = clock) {
   const service = createPortalHouseholdService({ households: createMemberHouseholdContext(db.forGym), householdScope: db.forHousehold,
-    members: createMembersService({ scope: db.forGym, clock }), clock });
-  return portalApp(db, f, principal, production ? areaContributions.routes ?? [] : createPortalHouseholdProfileRoutes(service), clock);
+    members: createMembersService({ scope: db.forGym, clock: at }), clock: at });
+  return portalApp(db, f, principal, production ? areaContributions.routes ?? [] : createPortalHouseholdProfileRoutes(service), at);
 }
 /** A record's number-changed audits from one change source, oldest first. */
 const numberChanges = (gymId: string, type: 'member' | 'household', targetId: string, source: string) => db.forGym(gymId, async tx =>
@@ -113,6 +113,22 @@ describe('portal household routes', () => {
     await json(await send(server, 'PATCH', path, { revision: edited.data.revision, dateOfBirth: '1900-01-01' }), contracts.updateMember.response);
     expect((await stored()).dateOfBirth).toBe('1900-01-01');
   });
+  // At 10:30 UTC both gyms are on another date than UTC: one a day ahead, one a day behind.
+  it.each([['Pacific/Kiritimati', '2026-10-30', '2026-10-31'], ['Pacific/Pago_Pago', '2026-10-28', '2026-10-29']])(
+    'refuses a date of birth after the local date of a gym in %s on portal writes, while a stored future one stays editable', async (timezone, today, tomorrow) => {
+      const f = await portalFixture(factory, { timezone }), path = `/api/portal/members/${f.child.id}`;
+      const server = app(f, payerPrincipal(f), false, new TestClock('2026-10-29T10:30:00Z'));
+      const stored = async () => (await db.forGym(f.gymId, tx => tx.select().from(memberRows).where(eq(memberRows.id, f.child.id))))[0]!;
+      await db.forGym(f.gymId, tx => tx.update(memberRows).set({ dateOfBirth: '2102-05-05' }).where(eq(memberRows.id, f.child.id)));
+      const read = await json(await server.request(path), contracts.profile.response);
+      expect(read.data.dateOfBirth).toBe('2102-05-05');
+      const edited = await json(await send(server, 'PATCH', path, { revision: read.data.revision, firstName: 'Renamed' }), contracts.updateMember.response);
+      expect(await stored()).toMatchObject({ firstName: 'Renamed', dateOfBirth: '2102-05-05' });
+      expect((await send(server, 'PATCH', path, { revision: edited.data.revision, dateOfBirth: tomorrow })).status).toBe(400);
+      expect(await stored()).toMatchObject({ dateOfBirth: '2102-05-05', revision: edited.data.revision });
+      await json(await send(server, 'PATCH', path, { revision: edited.data.revision, dateOfBirth: today }), contracts.updateMember.response);
+      expect((await stored()).dateOfBirth).toBe(today);
+    });
   it('projects extended stored emergency contacts and still refuses extensions on portal writes', async () => {
     const f = await portalFixture(factory), server = app(f, payerPrincipal(f));
     const contact = { name: 'Grandparent', relationship: null, phone: '555-0100', email: null, future: true };

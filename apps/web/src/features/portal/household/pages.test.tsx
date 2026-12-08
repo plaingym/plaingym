@@ -55,8 +55,8 @@ function PageHost({ children }: { children: ReactNode }) {
  * (the open household unless a test says otherwise); the household lists, which the pages read again after an answer for
  * another household, keep naming the open one.
  */
-function mount(element: ReactNode, handle: Handler, { context, answeredFor, householdLists, usePageHost = true, country, leaderboard }: {
-  context?: PortalContext; answeredFor?: string; householdLists?: () => Promise<Response>; usePageHost?: boolean; country?: string;
+function mount(element: ReactNode, handle: Handler, { context, answeredFor, householdLists, usePageHost = true, country, leaderboard, timezone = 'UTC' }: {
+  context?: PortalContext; answeredFor?: string; householdLists?: () => Promise<Response>; usePageHost?: boolean; country?: string; timezone?: string;
   /** Whether the bootstrap says the gym's leaderboard is on. */
   leaderboard?: boolean;
 } = {}) {
@@ -77,7 +77,7 @@ function mount(element: ReactNode, handle: Handler, { context, answeredFor, hous
     return result instanceof Response ? result : result === undefined ? new Response(null, { status: 404 }) : Response.json({ ...result as object, householdId: answeredFor ?? current });
   });
   vi.stubGlobal('fetch', fetcher);
-  const services: ShellServices = { loadBootstrap: async () => ({ gym: { id: ids.gym, name: 'Test Gym', timezone: 'UTC', currency: 'USD', enabledModules: [], ...(country ? { country } : {}),
+  const services: ShellServices = { loadBootstrap: async () => ({ gym: { id: ids.gym, name: 'Test Gym', timezone, currency: 'USD', enabledModules: [], ...(country ? { country } : {}),
     ...(leaderboard === undefined ? {} : { leaderboardEnabled: leaderboard }) },
     session: { userId: ids.user, displayName: 'Test User', roles: [], member: true }, login: { password: true, magicLink: false } }), signOut: vi.fn(), signInWithPassword: vi.fn(), requestMagicLink: vi.fn() };
   const cache = portalTestCache(ids.gym, ids.user, ids.household, { defaultOptions: { queries: { retry: false } } });
@@ -89,7 +89,7 @@ function mount(element: ReactNode, handle: Handler, { context, answeredFor, hous
   const stored = () => cache.getQueryCache().findAll({ queryKey: portalHouseholdKey(portalLoginKey(ids.gym, ids.user), ids.household) }).filter(query => query.state.data !== undefined);
   return { fetcher, calls, stored, cache };
 }
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.useRealTimers(); });
 
 it.each(['household', 'waivers', 'schedule', 'checkin', 'progress'] as const)('keeps the first %s read loading while a 404 refreshes household lists', async name => {
   let release!: (response: Response) => void;
@@ -567,7 +567,7 @@ describe('portal household page', () => {
       return undefined;
     }, { context: { role: 'payer', memberId: ids.child } });
     const sent = (index: number) => JSON.parse(String(view.calls('PATCH', endpoint)[index]![1]!.body)) as unknown;
-    const refusal = 'Check the date of birth: use a year from 1900 on.';
+    const refusal = 'Check the date of birth: use a date from 1900 up to today.';
     fireEvent.click(await screen.findByRole('button', { name: 'Edit details' }));
     let dialog = within(screen.getByRole('dialog'));
     fireEvent.change(dialog.getByLabelText('First name'), { target: { value: 'Kimmy' } });
@@ -590,6 +590,41 @@ describe('portal household page', () => {
     await waitFor(() => expect(view.calls('PATCH', endpoint)).toHaveLength(2));
     expect(sent(1)).toEqual({ dateOfBirth: '1900-01-01', revision: stored.revision });
   });
+  // At 10:30 UTC both gyms are on another date than UTC: one a day ahead, one a day behind.
+  it.each([['Pacific/Kiritimati', '2026-10-30', '2026-10-31'], ['Pacific/Pago_Pago', '2026-10-28', '2026-10-29']])(
+    'refuses a date of birth after the local date of a gym in %s under the field, and edits a stored future one in other fields', async (timezone, today, tomorrow) => {
+      vi.setSystemTime(new Date('2026-10-29T10:30:00Z'));
+      const stored = { ...people[1]!, dateOfBirth: '2102-05-05' };
+      const endpoint = `/api/portal/members/${ids.child}`;
+      const view = mount(<PortalHousehold />, (path, init) => {
+        if (path === '/api/portal/household') return { data: household };
+        if (path.startsWith('/api/portal/members?')) return page([stored]);
+        if (path === endpoint && init?.method === 'PATCH') return { data: stored };
+        return undefined;
+      }, { context: { role: 'payer', memberId: ids.child }, timezone });
+      const sent = (index: number) => JSON.parse(String(view.calls('PATCH', endpoint)[index]![1]!.body)) as unknown;
+      fireEvent.click(await screen.findByRole('button', { name: 'Edit details' }));
+      let dialog = within(screen.getByRole('dialog'));
+      fireEvent.change(dialog.getByLabelText('First name'), { target: { value: 'Kimmy' } });
+      fireEvent.click(dialog.getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(view.calls('PATCH', endpoint)).toHaveLength(1));
+      expect(sent(0)).toEqual({ firstName: 'Kimmy', revision: stored.revision });
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+      fireEvent.click(screen.getByRole('button', { name: 'Edit details' }));
+      dialog = within(screen.getByRole('dialog'));
+      const born = dialog.getByLabelText('Date of birth');
+      fireEvent.change(born, { target: { value: tomorrow } });
+      fireEvent.click(dialog.getByRole('button', { name: 'Save' }));
+      expect(dialog.getByRole('alert').textContent).toBe('Check the date of birth: use a date from 1900 up to today.');
+      expect(born.getAttribute('aria-invalid')).toBe('true');
+      expect(view.calls('PATCH', endpoint)).toHaveLength(1);
+      fireEvent.change(born, { target: { value: today } });
+      expect(dialog.queryByRole('alert')).toBeNull();
+      fireEvent.click(dialog.getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(view.calls('PATCH', endpoint)).toHaveLength(2));
+      expect(sent(1)).toEqual({ dateOfBirth: today, revision: stored.revision });
+    });
   it.each(['household', 'member'] as const)('joins the gym\'s country code to a typed %s phone and shows no setup hint', async kind => {
     const view = mount(<PortalHousehold />, (path, init) => {
       if (path === '/api/portal/household') return { data: household };

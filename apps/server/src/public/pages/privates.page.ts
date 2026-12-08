@@ -2,6 +2,7 @@
 import { jsx as h } from 'hono/jsx';
 import type { Translator } from '@plaingym/shared';
 import type { PrivateCancelOutcome, PublicBranding, PublicPrivateOptions, WaiverTemplate } from '@plaingym/shared/contracts';
+import { readableZone } from '@plaingym/shared/time';
 import { currentFormattingLocale } from '../../core/context-locale.js';
 import type { LanguageChoice } from '../language.page.js';
 import { button, fieldErrorClass, fieldMessages, inputClass, panel, phoneField, publicLayout, requiredLabel, secondaryButton, waiverForm } from './page.js';
@@ -71,7 +72,7 @@ export function privatesPage(input: PrivatesPageInput) {
         h('li', { class: 'break-words' }, text('instructorPrice', { instructor: instructor.displayName, price: instructor.price })))))));
   // Booking needs the page script; without it the form has no Book button and the page says so. The button is also
   // disabled until the script runs, so pressing Enter in a field never submits the form natively.
-  const form = h('form', { method: 'post', action: '/privates', class: panel, 'data-privates-form': true, 'data-timezone': options.timezone,
+  const form = h('form', { method: 'post', action: '/privates', class: panel, 'data-privates-form': true, 'data-timezone': readableZone(options.timezone),
     'data-locale': currentFormattingLocale(), 'data-error-class': fieldErrorClass },
     h('noscript', null, h('p', { class: 'font-semibold' }, text('noscript'))),
     h('label', { for: 'lessonType', class: 'block space-y-1' }, requiredLabel(input.t, text('lessonType')),

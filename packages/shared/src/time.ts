@@ -15,7 +15,10 @@ export function isCalendarDate(value: string): boolean {
   try { Temporal.PlainDate.from(value, { overflow: 'reject' }); return true; }
   catch { return false; }
 }
-/** The old three-letter names `Intl` reads but Temporal refuses, each with the zone `Intl` reads it as. */
+/**
+ * The old three-letter names that Temporal and some browsers' `Intl` (Firefox, Safari) refuse, each with the zone the
+ * server's `Intl` reads it as.
+ */
 const shortZones = new Map(Object.entries({
   ACT: 'Australia/Darwin', AET: 'Australia/Sydney', AGT: 'America/Argentina/Buenos_Aires', ART: 'Africa/Cairo',
   AST: 'America/Anchorage', BET: 'America/Sao_Paulo', BST: 'Asia/Dhaka', CAT: 'Africa/Maputo', CNT: 'America/St_Johns',
@@ -23,8 +26,12 @@ const shortZones = new Map(Object.entries({
   IST: 'Asia/Kolkata', JST: 'Asia/Tokyo', MIT: 'Pacific/Apia', NET: 'Asia/Yerevan', NST: 'Pacific/Auckland', PLT: 'Asia/Karachi',
   PNT: 'America/Phoenix', PRT: 'America/Puerto_Rico', PST: 'America/Los_Angeles', SST: 'Pacific/Guadalcanal', VST: 'Asia/Ho_Chi_Minh',
 }));
-/** A stored zone name as Temporal can read it. Every zone name goes through this before it reaches Temporal. */
-function temporalZone(timezone: string): string {
+/**
+ * A stored zone name as every reader can take it: an old three-letter name (such as `IST`) is the zone it stands for,
+ * and any other name is returned as given. A zone name goes through this before it reaches Temporal or a browser's
+ * `Intl`.
+ */
+export function readableZone(timezone: string): string {
   return shortZones.get(timezone.toUpperCase()) ?? timezone;
 }
 /**
@@ -34,17 +41,17 @@ function temporalZone(timezone: string): string {
  * `Asia/Kolkata`). Throws for any other zone Temporal doesn't know.
  */
 export function timeZoneId(timezone: string): string {
-  return Temporal.Instant.fromEpochMilliseconds(0).toZonedDateTimeISO(temporalZone(timezone)).timeZoneId;
+  return Temporal.Instant.fromEpochMilliseconds(0).toZonedDateTimeISO(readableZone(timezone)).timeZoneId;
 }
 /** The calendar date an instant falls on in `timezone`. */
 export function localDate(instant: Date, timezone: string): string {
-  return Temporal.Instant.fromEpochMilliseconds(instant.getTime()).toZonedDateTimeISO(temporalZone(timezone)).toPlainDate().toString();
+  return Temporal.Instant.fromEpochMilliseconds(instant.getTime()).toZonedDateTimeISO(readableZone(timezone)).toPlainDate().toString();
 }
 /** One formatter per zone name, since building one costs far more than reading with it. */
 const wallClocks = new Map<string, Intl.DateTimeFormat>();
 function wallClock(timezone: string): Intl.DateTimeFormat {
   let format = wallClocks.get(timezone);
-  if (!format) wallClocks.set(timezone, format = new Intl.DateTimeFormat('en-CA', { timeZone: timezone, hourCycle: 'h23',
+  if (!format) wallClocks.set(timezone, format = new Intl.DateTimeFormat('en-CA', { timeZone: readableZone(timezone), hourCycle: 'h23',
     year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }));
   return format;
 }
@@ -115,7 +122,7 @@ export function weekday(date: string): number {
  */
 export function zonedInstant(date: string, time: string, timezone: string, options: { gap: 'skip' | 'shift' }): Date | null {
   const wall = Temporal.PlainDate.from(date, { overflow: 'reject' }).toPlainDateTime(Temporal.PlainTime.from(time, { overflow: 'reject' }));
-  const zoned = wall.toZonedDateTime(temporalZone(timezone), { disambiguation: 'compatible' });
+  const zoned = wall.toZonedDateTime(readableZone(timezone), { disambiguation: 'compatible' });
   if (options.gap === 'skip' && Temporal.PlainDateTime.compare(zoned.toPlainDateTime(), wall) !== 0) return null;
   return new Date(zoned.epochMilliseconds);
 }

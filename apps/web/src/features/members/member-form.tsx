@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useId, useRef, useState, type FormEvent } from 'react';
 import * as c from '@plaingym/shared/contracts';
+import { localDate } from '@plaingym/shared/time';
 import { Button } from '../../components/ui/button.js';
 import { Input } from '../../components/ui/input.js';
 import { Label } from '../../components/ui/label.js';
@@ -24,13 +25,14 @@ export function MemberForm({ member, householdId, onSaved }: { member?: c.Member
     // Empty follows the gym's language.
     language: member?.language ?? '' });
   const state = useMemberSave(), { values, set } = draft, contacts = values.emergencyContacts;
-  const country = useBootstrap().data?.gym.country;
+  const gym = useBootstrap().data?.gym, country = gym?.country;
   // Counts resets, so the phone field drops a country chosen with no number even when the reset leaves its value unchanged.
   const [resets, setResets] = useState(0);
   function submit(event: FormEvent) {
     event.preventDefault();
-    // Only a date this save would send: a stored date before 1900 stays as it is while other fields are edited.
-    if (values.dateOfBirth && values.dateOfBirth !== member?.dateOfBirth && !c.birthDateSchema.safeParse(values.dateOfBirth).success) {
+    // Only a date this save would send: a stored date before 1900 or after the gym's today stays while other fields are edited.
+    const born = values.dateOfBirth;
+    if (born && born !== member?.dateOfBirth && (!c.birthDateSchema.safeParse(born).success || (gym && born > localDate(new Date(), gym.timezone)))) {
       setBirthDateRefused(true); dateOfBirthInput.current?.focus();
       return;
     }
