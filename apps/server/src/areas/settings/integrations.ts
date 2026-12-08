@@ -459,7 +459,7 @@ export function createIntegrationsService(options: IntegrationsOptions) {
   const sms = createSmsIntegration({ key: options.key, scope, clock, tenancy: options.config.tenancy, sandbox,
     assertChangeable: () => assertChangeable('sms'), userOf, assertCurrent, save, ...(options.smsFactory ? { smsFactory: options.smsFactory } : {}) });
   const disconnectStripe = createStripeDisconnect({ key: options.key, scope, clock, transportFor, origin: options.origin, connection: stripe, save,
-    openSetups, assertSettled, paymentsInProgress, rowBusy });
+    openSetups, caughtUp, paymentsInProgress, rowBusy });
   return {
     async bankDebitStatus(gymId: string) {
       return scope(gymId, async tx => {
@@ -636,7 +636,7 @@ export function createIntegrationsService(options: IntegrationsOptions) {
       return present(gymId, userId);
     },
 
-    /** Disconnects Stripe while billing is off and nothing is in progress (`integrations.disconnect.ts`). */
+    /** Disconnects Stripe while billing is off and nothing is in progress, unless Stripe refuses the key (`integrations.disconnect.ts`). */
     async removeStripe(context: MutationContext, input: RemoveStripeIntegrationRequest): Promise<Integrations> {
       assertChangeable('payments');
       const userId = userOf(context);

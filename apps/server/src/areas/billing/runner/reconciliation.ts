@@ -120,11 +120,11 @@ async function staleLateCheckouts(tx: Transaction, before: Date, switched: strin
       inArray(invoices.status, terminalInvoiceStatuses), notExists(paid), notExists(resolved)));
   return rows.map(row => ({ ...row, late: true }));
 }
-/** Whether a Checkout bank debit is still settling on an invoice that was meanwhile paid another way or voided. */
-export async function hasLateDebit(tx: Transaction, gymId: string, clock: Clock): Promise<boolean> {
+/** How many Checkout bank debits are still settling on invoices that were meanwhile paid another way or voided. */
+export async function countLateDebits(tx: Transaction, gymId: string, clock: Clock): Promise<number> {
   // A day ahead, so a debit recorded at this moment counts too.
   const before = new Date(clock.now().getTime() + 24 * 60 * 60_000);
-  return (await staleLateCheckouts(tx, before, await latestTestSwitchId(tx, gymId))).length > 0;
+  return (await staleLateCheckouts(tx, before, await latestTestSwitchId(tx, gymId))).length;
 }
 
 export function createReconciliation(options: Options) {

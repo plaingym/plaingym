@@ -316,7 +316,8 @@ refund the payment itself, and the same staff get one email ("Payment to refund 
 amount to refund in the Stripe Dashboard, and any cash part to hand back. The billing dashboard counts the lesson too.
 A refund the app had already given up on before the disconnect reaches staff the same way, within about an hour.
 The app never sends that refund later, not even once Stripe is connected again, since the gym may already have made it.
-Check the Stripe Dashboard before refunding one. Once it's refunded there, an owner or admin opens the lesson's invoice,
+Check the Stripe Dashboard before refunding one. If the app had asked Stripe for the refund and got no answer before the
+disconnect, the email says so: the refund may already have been made. Once it's refunded there, an owner or admin opens the lesson's invoice,
 chooses **Already refunded in Stripe** and confirms the amount. That records the refund of the whole card and bank part
 and takes it off the billing dashboard; it sends no money and no email, and works with Stripe connected or not. A cash part
 stays owed until its own refund is recorded. If Stripe later reports the same refund, it isn't counted twice; if Stripe

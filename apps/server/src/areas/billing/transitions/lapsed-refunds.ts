@@ -50,19 +50,24 @@ export interface LapsedRefundOptions {
   clock: Clock;
   transitions: Pick<InvoiceTransitions, 'refund'>;
 }
-/** The reservations a staff request may still be sending. Read under the invoice lock, past the window: a request that
- * hasn't recorded its send by then never will, since it checks the window under the same lock. */
+/** The reservations a request may still be sending. The caller holds the invoice lock, under which each send is recorded. */
+export async function refundsSending(tx: Transaction, clock: Clock, ids: readonly string[]) {
+  if (!ids.length) return new Set<string | null>();
+  const events = await tx.select({ action: auditEvents.action, targetId: auditEvents.targetId, after: auditEvents.after,
+    occurredAt: auditEvents.occurredAt }).from(auditEvents)
+    .where(and(eq(auditEvents.targetType, 'refund'), inArray(auditEvents.action, [refundSending, refundSent]), inArray(auditEvents.targetId, [...ids])));
+  const sendId = (event: typeof events[number]) => (event.after as { sendId?: string } | null)?.sendId;
+  const finished = new Set(events.filter(event => event.action === refundSent).map(sendId));
+  const leased = clock.now().getTime() - refundSendLeaseMs;
+  return new Set<string | null>(events.filter(event => event.action === refundSending && !finished.has(sendId(event))
+    && event.occurredAt.getTime() > leased).map(event => event.targetId));
+}
+/** The same for lapsed reservations, past the window: a request that hasn't recorded its send by then never will, since
+ * it checks the window under the same lock. */
 async function sending(options: LapsedRefundOptions, gymId: string, invoiceId: string, ids: readonly string[]) {
   return options.scope(gymId, async tx => {
     await lockInvoice(tx, invoiceId);
-    const events = await tx.select({ action: auditEvents.action, targetId: auditEvents.targetId, after: auditEvents.after,
-      occurredAt: auditEvents.occurredAt }).from(auditEvents)
-      .where(and(eq(auditEvents.targetType, 'refund'), inArray(auditEvents.action, [refundSending, refundSent]), inArray(auditEvents.targetId, [...ids])));
-    const sendId = (event: typeof events[number]) => (event.after as { sendId?: string } | null)?.sendId;
-    const finished = new Set(events.filter(event => event.action === refundSent).map(sendId));
-    const leased = options.clock.now().getTime() - refundSendLeaseMs;
-    return new Set(events.filter(event => event.action === refundSending && !finished.has(sendId(event))
-      && event.occurredAt.getTime() > leased).map(event => event.targetId));
+    return refundsSending(tx, options.clock, ids);
   });
 }
 

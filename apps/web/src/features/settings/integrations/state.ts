@@ -16,10 +16,11 @@ async function fetchIntegrations(): Promise<Integrations> {
 }
 /**
  * A refused change: its HTTP status, the server's refusal reason (`details` codes, never its message), whether a conflict
- * left the latest saved settings on screen (`moved`) or kept what was there, and, when the integrations were read again,
- * whether payments are still the gym's to change (`paymentsEditable`).
+ * left the latest saved settings on screen (`moved`) or kept what was there, when the integrations were read again,
+ * whether payments are still the gym's to change (`paymentsEditable`), and all the `details`, for a refusal that has more
+ * than its reason.
  */
-export interface Refused { status: number; reason: string | null; moved: boolean; paymentsEditable?: boolean }
+export interface Refused { status: number; reason: string | null; moved: boolean; paymentsEditable?: boolean; details?: Record<string, unknown> | undefined }
 /** The reply to one change: a refusal's fields, or the picked result. */
 export interface ChangeResult<T> extends Refused { result: T | null }
 /**
@@ -33,8 +34,9 @@ export const refusedText = (reply: { status: number; moved: boolean; reason?: st
     : reply.status === 409 ? (reply.moved ? 'conflict' : 'conflictKept') : 'error');
 /** The text for a change that threw: one that timed out may still have gone through. */
 export const failedText = (error: unknown) => text(error instanceof SaveTimeoutError ? 'timeout' : 'error');
+const detailsOf = (body: unknown) => (body as { error?: { details?: Record<string, unknown> } } | undefined)?.error?.details;
 const reasonOf = (body: unknown) => {
-  const details = (body as { error?: { details?: Record<string, unknown> } } | undefined)?.error?.details;
+  const details = detailsOf(body);
   const first = details ? Object.values(details)[0] : undefined;
   return Array.isArray(first) && typeof first[0] === 'string' ? first[0] : null;
 };
@@ -51,7 +53,7 @@ export function useIntegrations() {
   const reload = useCallback(() => { gym.reload(); void query.refetch(); }, [gym.reload, query.refetch]);
   /** Reads a refused save: after a conflict or an operator-managed refusal, what is shown is out of date. */
   async function refused(saved: { status: number; error: unknown; moved: boolean }): Promise<Refused> {
-    const reply: Refused = { status: saved.status, reason: reasonOf(saved.error), moved: saved.moved };
+    const reply: Refused = { status: saved.status, reason: reasonOf(saved.error), moved: saved.moved, details: detailsOf(saved.error) };
     if (saved.status !== 409 && reply.reason !== 'operator_managed') return reply;
     const reread = await query.refetch();
     // A failed read keeps the old values, which can't say who manages what now.

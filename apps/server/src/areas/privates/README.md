@@ -235,9 +235,14 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   left to staff the same way: the cancelling transaction sets `completed_at`, and the one audit (with
   `stripeDisconnected: true`) and alert cover those payments too. A refund queued before the disconnect is left to staff
   at its job's next run, also when Stripe was connected again by then, since the gym may have refunded it in Stripe: the
-  app never sends it. A job that used up its 25 attempts before the disconnect has no next run, so the hourly
-  `privates.booking.refund_resume` (`resumeRefunds`) queues the job of each such unfinished refund again; while Stripe
-  stayed connected, it leaves a failed job alone. An outage or a refused key is retried as before. The booker's email then says the gym refunds the
+  app never sends it. A refund Stripe never answered for (pending, no processor ID) is still owed: the same transaction
+  releases its row as missing (`failed`, `released_missing`, no notice of its own), so nothing sends it again and a refund
+  Stripe reports later is still recorded; the audit adds `unansweredCents`, and the alert says to look in Stripe before
+  paying anything back. While a request may still be sending that refund, the job fails and tries again. One Stripe
+  answered for is never handed over, and a duplicate payment's reservation stays with its own worker. A job that used up
+  its 25 attempts before the disconnect has no next run, so the hourly `privates.booking.refund_resume`
+  (`resumeRefunds`) queues the job of each such unfinished refund again; while Stripe stayed connected, it leaves a
+  failed job alone. An outage or a refused key is retried as before. The booker's email then says the gym refunds the
   payment itself (`refunded_by_gym`, or `refunded_rest_by_gym` when part was already refunded). Otherwise `kept`. The booking becomes `cancelled` with `cancelled_by_kind` and `cancel_returned`, audited
   `privates.booking.cancelled` with the outcome. `erasure: true` (a member's erasure; only `by: 'gym'` by staff, or by the system actor, which cancels nothing else) also
   cancels a `held` booking, clearing its hold, and marks the notice `memberNotice: false`, so the student gets no email.

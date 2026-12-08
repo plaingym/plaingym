@@ -83,7 +83,9 @@ none), the billing dashboard counts the lesson as owed back until its refund is 
 When a Stripe disconnect left the lesson's card or bank-debit refund to staff (the owed audit has
 `stripeDisconnected: true`), the same one alert asks them to refund what those payments still hold in the Stripe
 Dashboard, after checking there that nobody has (test-mode payments are left out), then to have an owner or admin choose
-**Already refunded in Stripe** on the invoice, and adds a line for a manual part.
+**Already refunded in Stripe** on the invoice, and adds a line for a manual part. When the app had asked Stripe for that
+refund and got no answer (`unansweredCents` in the audit), it says the refund may already have been made and to look in
+Stripe before paying anything back.
 
 Delivery keys are `billing.alert.card_expiry:<paymentMethodId>:<dueOn>`,
 `billing.alert.dispute:<disputeId>` and `billing.alert.private_refund_owed:<bookingId>`. The queue hashes each together with the job

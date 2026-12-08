@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, asc, eq, inArray } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
 // eslint-disable-next-line database/system-tables -- Isolated parameterized owed lessons SQL under forGym, shared by the billing dashboard and the invoice list.
 import { sql } from 'drizzle-orm';
 import { auditEvents, invoices, members, payments, privateBookings, privateLessonTypes, refunds, type Transaction } from '@plaingym/db';
 import { refundReleased, refundStatusSchema, stripeTestPaymentReference } from '@plaingym/shared/contracts';
+import { duplicateReservation } from '../transitions/store.js';
 
 /**
  * The audit of a cancelled booking's payment left for staff to give back: its manual payments, and with
  * `stripeDisconnected: true` in `after` its card and bank-debit payments too, which the app then never refunds by itself.
+ * `unansweredCents` is the part of those the app had asked Stripe to refund without getting an answer.
  */
 export const privateRefundOwedAction = 'privates.booking.refund_owed';
 /** Methods only the gym itself can give back: the payment service records their refunds but sends no money. */
@@ -81,17 +83,34 @@ export async function processorPaymentsLeftToStaff(tx: Transaction, invoiceId: s
   return [];
 }
 
-/** Whether the cancelled booking's card and bank-debit refund was left to staff because Stripe was disconnected. */
-export async function processorRefundLeftToStaff(tx: Transaction, bookingId: string) {
+/**
+ * The invoice's card and bank-debit refunds Stripe never answered for: reserved, with no processor ID. A duplicate
+ * payment's reservation is left out, since its own worker sends and settles it. The caller holds the invoice lock.
+ */
+export async function unansweredRefunds(tx: Transaction, invoiceId: string) {
+  const rows = (await tx.select({ refund: refunds, payment: payments }).from(refunds).innerJoin(payments, eq(payments.id, refunds.paymentId))
+    .where(and(eq(payments.invoiceId, invoiceId), eq(refunds.status, 'pending'), isNull(refunds.processorId))).orderBy(asc(refunds.id)))
+    .filter(row => processorPayment(row.payment)).map(row => row.refund);
+  const unanswered: typeof rows = [];
+  for (const row of rows) if (!await duplicateReservation(tx, row)) unanswered.push(row);
+  return unanswered;
+}
+
+/** The audit of a card and bank-debit refund left to staff because Stripe was disconnected, or undefined. */
+async function leftToStaff(tx: Transaction, bookingId: string) {
   const rows = await tx.select({ after: auditEvents.after }).from(auditEvents).where(and(eq(auditEvents.action, privateRefundOwedAction),
     eq(auditEvents.targetType, 'private_booking'), eq(auditEvents.targetId, bookingId)));
-  return rows.some(row => (row.after as { stripeDisconnected?: unknown } | null)?.stripeDisconnected === true);
+  return rows.map(row => row.after as { stripeDisconnected?: unknown; unansweredCents?: unknown } | null)
+    .find(after => after?.stripeDisconnected === true);
 }
+/** Whether the cancelled booking's card and bank-debit refund was left to staff because Stripe was disconnected. */
+export const processorRefundLeftToStaff = async (tx: Transaction, bookingId: string) => Boolean(await leftToStaff(tx, bookingId));
 
 /**
  * A cancelled private lesson whose payment comes back, with what staff still owe back on its invoice (`amountCents`, of
- * which `processorCents` was paid by card or bank debit and left to them by a Stripe disconnect), or undefined when it
- * isn't such a booking. An erased student is named as nobody.
+ * which `processorCents` was paid by card or bank debit and left to them by a Stripe disconnect; `unanswered` when the app
+ * had asked Stripe for some of it and got no answer), or undefined when it isn't such a booking. An erased student is
+ * named as nobody.
  */
 export async function privateRefundOwed(tx: Transaction, bookingId: string) {
   const [row] = await tx.select({ startsAt: privateBookings.startsAt, invoiceId: invoices.id, number: invoices.number,
@@ -103,7 +122,8 @@ export async function privateRefundOwed(tx: Transaction, bookingId: string) {
     .where(and(eq(privateBookings.id, bookingId), eq(privateBookings.status, 'cancelled'), eq(privateBookings.cancelReturned, true)));
   if (!row) return undefined;
   const manual = await manualPaymentsOwed(tx, row.invoiceId);
-  const processor = await processorRefundLeftToStaff(tx, bookingId) ? await processorPaymentsOwed(tx, row.invoiceId) : null;
+  const left = await leftToStaff(tx, bookingId), processor = left ? await processorPaymentsOwed(tx, row.invoiceId) : null;
   return { ...row, student: row.erased ? null : `${row.firstName} ${row.lastName}`.trim(), processorCents: processor?.amountCents ?? 0,
+    unanswered: typeof left?.unansweredCents === 'number',
     amountCents: manual.amountCents + (processor?.amountCents ?? 0), currency: manual.currency ?? processor?.currency ?? null };
 }

@@ -216,7 +216,12 @@ again, and every change is recorded in the audit log without them.
   staff get an email and the billing dashboard lists it until an owner or admin
   chooses **Already refunded in Stripe** on its invoice. If Stripe refuses the stored key, or it can't be read, open pages can't
   be closed: the page asks you to confirm once more, and you then check the Stripe
-  Dashboard for payments made over the next day. Removed cards and erased members
+  Dashboard for payments made over the next day. The same confirmation lets you
+  disconnect while payments, refunds or updates from Stripe are unfinished, as after a
+  Stripe account was closed, and says how many there are. They stay as they are, and
+  connecting the same account again lets the app check how they ended (a bank payment
+  about 10 days after it started). System health lists an update that still
+  fails. Removed cards and erased members
   that still have to be cleared at Stripe wait until you connect the account again.
 * **Backups** sets up backups skipped in setup, or moves them to another bucket,
   or replaces the backup key. As in setup, the app shows a new private key **once**,

@@ -494,7 +494,10 @@ queues none. A missing row the external refund fits beside stays `pending`. A re
 throws fails the whole write, so a network error never releases anything.
 
 A failure sets the refund's `released_missing`; its audit also records `releasedMissing` and, for a
-release as missing, the notice's `missingEffectId`. Inside their write, success and verified failure
+release as missing, the notice's `missingEffectId`. A cancelled private lesson's refund the processor
+never answered for, handed to staff after a Stripe disconnect (`handedOver`), is released as missing too,
+with no processor ID, notice or `missingEffectId`: the alert about the money owed tells staff, and a refund
+the processor reports later gets its own row. Inside their write, success and verified failure
 reports check the found and failure-first markers (`missing_found_at`, `missing_failed_before_found_at`)
 before `released_missing`. While that is null, on an older failure no audit classified, the first
 report searches for the matching `refund_missing` effect and records the answer in the field, beside

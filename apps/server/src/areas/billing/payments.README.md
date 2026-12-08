@@ -217,7 +217,11 @@ each payment's refunds once. A reservation on a payment marked `Stripe test mode
 released without calling Stripe: the live key can't read it, and the staff path never
 sends one (below). It runs in the ordinary per-gym job lane alongside the duplicate-refund worker;
 neither path sends a new refund after the window. It leaves reservations inside the
-window, untagged rows, and rows with a processor ID alone. Repeated runs are safe.
+window and untagged rows alone. A row with a processor ID normally settles through its
+webhook. One still pending from before the gym's latest Stripe disconnect, which removed
+that webhook, is read from Stripe again and recorded as its event would be. While Stripe is
+disconnected the job leaves every refund that needs Stripe pending and doesn't fail.
+Repeated runs are safe.
 External refunds are matched and recorded under the same invoice lock and transaction
 that releases any unsent reservations they leave no room for. If the external refund
 still exceeds the payment after removing those reservations, nothing is released.
@@ -252,7 +256,9 @@ called, the refund uses `stripeWriteCurrent` to take `holdGymSettings`, compare 
 switch audit read before resolving Stripe, and check the payment again: a switch in
 progress holds the gym row, so it either sees the pending refund (and refuses to
 run) or commits first, marking the payment; the refund is then refused
-(`test_payment`) and its reservation ends `failed`, with no processor refund. A Stripe refund must be a whole step of its currency (whole ISK or UGX, a last
+(`test_payment`) and its reservation ends `failed`, with no processor refund. A refund that
+meets a Stripe disconnect there is refused as `stripe_disconnected`: a new reservation ends
+`failed` the same way, and one an earlier request may have sent stays pending. A Stripe refund must be a whole step of its currency (whole ISK or UGX, a last
 digit of 0 in KWD), as Stripe refuses others: one off the step is refused (`refund_off_step`)
 before anything is reserved. Manual refunds record money already returned to the payer, in any
 minor unit. Routes restrict refunds to owners and

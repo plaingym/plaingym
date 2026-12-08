@@ -65,6 +65,27 @@ describe('Disconnect Stripe', () => {
   });
 
   it.each([
+    [{ restrictedKey: ['payments_in_progress'], payments: ['2'], refunds: ['1'], events: ['0'], pages: ['3'] },
+      ['Payments in progress: 2.', 'Refunds in progress: 1.', /may still be open: 3\./, /left to your staff/, /new payments over the next day/], [/Updates from Stripe/]],
+    [{ stripe: ['events_pending'], payments: ['0'], refunds: ['0'], events: ['4'], pages: ['0'] },
+      ['Updates from Stripe not processed yet: 4.'], [/Payments in progress:/, /Refunds in progress:/, /may still be open/, /left to your staff/, /over the next day/]],
+  ])('names what a refused key leaves in progress, and only then disconnects (%j)', async (details, shown, hidden) => {
+    client.DELETE.mockResolvedValueOnce(reply(409, { error: { code: 'conflict', message: 'private server text', details }, requestId: 'r' }))
+      .mockImplementationOnce(async () => { current = gone; return reply(200, { data: gone }); });
+    renderSection();
+    const { user, dialog } = await open();
+    await user.click(within(dialog).getByRole('button', { name: 'Disconnect Stripe' }));
+    const warning = await screen.findByRole('dialog', { name: 'Payments may still be in progress' });
+    for (const text of [...shown, /Connect the same Stripe account again/]) expect(within(warning).getByText(text)).toBeTruthy();
+    for (const text of hidden) expect(within(warning).queryByText(text)).toBeNull();
+    expect(client.DELETE).toHaveBeenCalledTimes(1);
+    await user.click(within(warning).getByRole('button', { name: 'Disconnect anyway' }));
+    expect(await screen.findByText('Stripe is disconnected.')).toBeTruthy();
+    expect(client.DELETE.mock.calls).toEqual([[path, body(false)], [path, body(true)]]);
+  });
+
+  it.each([
+    [503, 'stripe', 'catch_up', /an app update is still finishing/],
     [409, 'stripe', 'billing_on', /Billing is on/], [409, 'stripe', 'events_pending', /update from Stripe is still being processed/],
     [409, 'restrictedKey', 'payments_in_progress', /a payment or refund is in progress/], [409, 'restrictedKey', 'busy', /another payment or change was being saved/],
     [503, 'stripe', 'unreachable', /Stripe didn't answer/], [409, 'stripe', 'not_configured', /already disconnected/],

@@ -31,6 +31,15 @@
   "stripe.openTitle": "Páginas de pagamento podem continuar abertas",
   "stripe.openBody": "A chave salva não consegue fechar páginas da Stripe que alunos ainda podem ter abertas: a Stripe a recusou ou ela não pode ser lida. Um aluno ainda poderia pagar em uma delas por até um dia, e esse pagamento não vai aparecer aqui.",
   "stripe.openCheck": "Se você desconectar mesmo assim, procure novos pagamentos no painel da Stripe durante o próximo dia e registre ou reembolse os que encontrar.",
+  "stripe.catchUp": "A Stripe continua conectada: uma atualização do app ainda está terminando. Tente de novo em alguns minutos.",
+  "stripe.unfinishedTitle": "Pode haver pagamentos em andamento",
+  "stripe.unfinishedBody": "A Stripe recusou a chave salva ou ela não pode ser lida, então o app não consegue saber como estes itens terminaram:",
+  "stripe.unfinishedPayments": "Pagamentos em andamento: {count}.",
+  "stripe.unfinishedRefunds": "Reembolsos em andamento: {count}.",
+  "stripe.unfinishedEvents": "Atualizações da Stripe ainda não processadas: {count}.",
+  "stripe.unfinishedPages": "Páginas de pagamento e de cartão que podem continuar abertas: {count}. Um aluno ainda poderia pagar em uma delas por até um dia.",
+  "stripe.unfinishedStays": "Se você desconectar mesmo assim, os pagamentos e reembolsos continuam marcados como em andamento. Conecte a mesma conta da Stripe de novo e o app verifica como eles terminaram. Saúde do sistema mostra as atualizações que continuarem falhando.",
+  "stripe.unfinishedLesson": "O reembolso de uma aula particular cancelada que a Stripe não respondeu fica com a sua equipe, que recebe um e-mail. Confira na Stripe antes de devolver qualquer valor.",
   "stripe.disconnectAnyway": "Desconectar mesmo assim",
   "stripe.unreadable": "A chave da Stripe salva não pode ser lida, então os alunos não podem pagar com cartão. Informe a chave de novo ou desconecte a Stripe."
 }

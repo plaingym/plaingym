@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, eq, exists, gt, inArray, isNotNull, isNull, or } from 'drizzle-orm';
-import { assertRevised, auditEvents, databaseCode, gyms, invoices, paymentAttempts, payments, privateBookingRefunds, type forGym, type Transaction } from '@plaingym/db';
+import { assertRevised, auditEvents, databaseCode, gyms, invoices, paymentAttempts, payments, privateBookingRefunds, refunds, type forGym, type Transaction } from '@plaingym/db';
 import { AppError, type Clock } from '@plaingym/shared';
 import type { RemoveStripeIntegrationRequest } from '@plaingym/shared/contracts';
 import type { MutationContext } from '../../core/interfaces/common.js';
 import { logError } from '../../core/log.js';
 import { StripePayments } from '../../infra/payments/stripe.js';
 import type { PaymentTransport } from '../../infra/payments/transport.js';
-import { hasLateDebit } from '../billing/runner/reconciliation.js';
+import { countLateDebits } from '../billing/runner/reconciliation.js';
 import { recordStripeSave, stripeRemovedAction } from '../billing/stripe-writes.js';
 import { finishStripeEvents, unfinishedStripeEvents } from '../billing/webhooks/inbox-unfinished.js';
 import { readStripeConfig, type StripeConfig, type createStripeConnection } from '../setup/stripe-step.js';
@@ -16,6 +16,8 @@ import type { IntegrationSave } from './integrations.js';
 type Gym = typeof gyms.$inferSelect;
 /** What a payer could still complete at Stripe: payment pages, card setup pages and action-needed PaymentIntents. */
 interface StripePages { checkouts: string[]; setups: string[]; intents: string[] }
+/** Counts of what the app still waits for Stripe to settle: invoices being paid, refunds, and received events. */
+interface Unfinished { payments: number; refunds: number; events: number }
 const every = (pages: StripePages) => [...pages.checkouts, ...pages.setups, ...pages.intents];
 /** A page opened while the others were being closed is closed too, this many times over, before the owner is asked to try again. */
 const maxRounds = 3;
@@ -31,13 +33,15 @@ export interface DisconnectOptions {
   connection: Pick<ReturnType<typeof createStripeConnection>, 'retireStale'>;
   save: IntegrationSave;
   openSetups: (tx: Transaction) => Promise<string[]>;
-  assertSettled: (tx: Transaction) => Promise<void>;
+  /** The audit catch-up: the keys of the steps that aren't caught up. */
+  caughtUp: (gymId: string) => Promise<readonly string[]>;
   paymentsInProgress: () => never;
   rowBusy: () => never;
 }
 
+const statusOf = (error: unknown) => (error as { statusCode?: number } | null)?.statusCode ?? 0;
 /** Stripe answered that this key can't reach the object: a rejected key, a missing permission, or another account's object. */
-const refusedByStripe = (error: unknown) => [401, 403, 404].includes((error as { statusCode?: number } | null)?.statusCode ?? 0);
+const refusedByStripe = (error: unknown) => [401, 403, 404].includes(statusOf(error));
 
 /**
  * Disconnects the gym's Stripe key (owners only; the caller checks that payments are the gym's to change). Money paid
@@ -45,28 +49,68 @@ const refusedByStripe = (error: unknown) => [401, 403, 404].includes((error as {
  * the stored settings in one transaction that checks everything again, then remove the webhook endpoint. A failure before
  * the transaction commits leaves Stripe connected (a closed page opens again from its link); one after it is logged.
  * Customers, saved cards and payment history stay, and hold a later key to the same account and mode.
+ *
+ * Payments and refunds in progress and unprocessed events refuse the disconnect. With a key Stripe refuses they would
+ * never finish, so the second confirmation (`leavePagesOpen`) covers them too: their rows stay as they are, for a
+ * reconnect to the same account to settle, and the audit counts them.
  */
 export function createStripeDisconnect(options: DisconnectOptions) {
   const { scope, clock } = options;
   const payable = inArray(invoices.status, ['open', 'past_due']);
 
-  /** Refuses while something at Stripe isn't recorded yet. `closed` holds the objects this request closed itself. */
-  async function assertQuiet(tx: Transaction, gym: Gym, closed: ReadonlySet<string>): Promise<string[]> {
+  function assertReady(gym: Gym) {
     if (!gym.stripeConfig) throw new AppError('conflict', 'Stripe is not connected', { stripe: ['not_configured'] });
     if (gym.billingEnabled) throw new AppError('conflict', 'Turn billing off before disconnecting Stripe', { stripe: ['billing_on'] });
-    await options.assertSettled(tx);
-    // A debit still settling on an invoice paid another way, and a cancelled lesson's refund not yet sent to Stripe.
-    if (await hasLateDebit(tx, gym.id, clock)) options.paymentsInProgress();
+  }
+
+  /**
+   * What at Stripe isn't recorded yet, and `closings`, the events of the objects in `closed`, which this request closed
+   * itself: they hold nothing this change doesn't record.
+   */
+  async function readUnfinished(tx: Transaction, gymId: string, closed: ReadonlySet<string>): Promise<Unfinished & { closings: string[] }> {
+    const paying = new Set([...await tx.select({ id: paymentAttempts.invoiceId }).from(paymentAttempts).where(inArray(paymentAttempts.status, ['pending', 'processing'])),
+      ...await tx.select({ id: invoices.id }).from(invoices).where(eq(invoices.status, 'processing'))].map(row => row.id));
+    const refunding = await tx.select({ invoiceId: payments.invoiceId }).from(refunds).innerJoin(payments, eq(payments.id, refunds.paymentId))
+      .where(eq(refunds.status, 'pending'));
+    // A cancelled lesson's refund not yet sent to Stripe; one already reserved is counted above.
     const processorPaid = tx.select({ id: payments.id }).from(payments)
       .where(and(eq(payments.invoiceId, privateBookingRefunds.invoiceId), inArray(payments.method, ['card', 'bank_debit'])));
-    const [refund] = await tx.select({ id: privateBookingRefunds.id }).from(privateBookingRefunds).where(and(isNull(privateBookingRefunds.completedAt),
-      gt(privateBookingRefunds.createdAt, new Date(clock.now().getTime() - refundUnderWayMs)), exists(processorPaid))).limit(1);
-    if (refund) options.paymentsInProgress();
-    // Closing a page makes Stripe report it: those events hold nothing this change doesn't record itself.
-    const events = await unfinishedStripeEvents(tx, gym.id);
-    if (events.some(event => event.closing === null || !closed.has(event.closing)))
-      throw new AppError('conflict', 'A Stripe event is still being processed; try again in a moment', { stripe: ['events_pending'] });
-    return events.map(event => event.id);
+    const lessons = (await tx.select({ invoiceId: privateBookingRefunds.invoiceId }).from(privateBookingRefunds).where(and(isNull(privateBookingRefunds.completedAt),
+      gt(privateBookingRefunds.createdAt, new Date(clock.now().getTime() - refundUnderWayMs)), exists(processorPaid))))
+      .filter(lesson => !refunding.some(refund => refund.invoiceId === lesson.invoiceId));
+    const events = await unfinishedStripeEvents(tx, gymId);
+    const closings = events.filter(event => event.closing !== null && closed.has(event.closing)).map(event => event.id);
+    // A debit still settling on an invoice paid another way counts as a payment too.
+    return { payments: paying.size + await countLateDebits(tx, gymId, clock), refunds: refunding.length + lessons.length,
+      events: events.length - closings.length, closings };
+  }
+  const isQuiet = (work: Unfinished) => !work.payments && !work.refunds && !work.events;
+  /** The key works, or Stripe can't be asked: what is unfinished still settles, so the disconnect waits for it. */
+  function assertQuiet(work: Unfinished) {
+    if (work.payments || work.refunds) options.paymentsInProgress();
+    if (work.events) throw new AppError('conflict', 'A Stripe event is still being processed; try again in a moment', { stripe: ['events_pending'] });
+  }
+  /** The same refusals for a key Stripe refuses, after the reason with the counts the second confirmation names. */
+  function askToLeave(work: Unfinished, pages: number): never {
+    throw new AppError('conflict', 'The stored key is refused or unreadable, so what is in progress at Stripe can’t finish', {
+      ...(work.payments || work.refunds ? { restrictedKey: ['payments_in_progress'] } : { stripe: ['events_pending'] }),
+      payments: [String(work.payments)], refunds: [String(work.refunds)], events: [String(work.events)], pages: [String(pages)] });
+  }
+
+  /**
+   * Whether the stored key is of no more use: it can't be read, or Stripe refuses to read the account's payments with it.
+   * Reads only. Any other failure, such as Stripe not answering, is no refusal.
+   */
+  async function keyRefused(gymId: string, config: StripeConfig | null): Promise<boolean> {
+    if (!config) return true;
+    let transport: PaymentTransport;
+    try { transport = options.transportFor(config.apiKey); }
+    catch (error) { logError('settings.stripe_disconnect_key_invalid', { gymId }, error); return true; }
+    try { await transport.request({ method: 'GET', path: '/v1/payment_intents', params: { limit: 1 } }); return false; }
+    catch (error) {
+      logError('settings.stripe_disconnect_key_check_failed', { gymId }, error);
+      return [401, 403].includes(statusOf(error));
+    }
   }
 
   async function openPages(tx: Transaction): Promise<StripePages> {
@@ -161,14 +205,21 @@ export function createStripeDisconnect(options: DisconnectOptions) {
   return async function disconnect(context: MutationContext, userId: string, input: RemoveStripeIntegrationRequest): Promise<void> {
     const { gymId } = context, closed = new Set<string>();
     const origin = await options.origin(gymId);
+    // Before any check: a debit or refund an earlier release recorded may be only in its audit row.
+    const behind = await options.caughtUp(gymId);
     for (let round = 1; ; round++) {
-      const { config, pages } = await scope(gymId, async (tx) => {
+      const { config, pages, work } = await scope(gymId, async (tx) => {
         const [gym] = await tx.select().from(gyms).where(eq(gyms.id, gymId));
         if (!gym) throw new AppError('not_found', 'Gym not found');
         assertRevised(gym.revision === input.revision ? [gym] : []);
-        await assertQuiet(tx, gym, closed);
-        return { config: readStripeConfig(options.key, gym.stripeConfig, gymId), pages: await openPages(tx) };
+        assertReady(gym);
+        if (behind.length) throw new AppError('unavailable', "Couldn't finish the upgrade's catch-up, so Stripe is still connected. Try again.", { stripe: ['catch_up'] });
+        return { config: readStripeConfig(options.key, gym.stripeConfig, gymId), pages: await openPages(tx), work: await readUnfinished(tx, gymId, closed) };
       });
+      // Asked only when something is unfinished, before any page is closed.
+      const refusedKey = !isQuiet(work) && await keyRefused(gymId, config);
+      if (!refusedKey) assertQuiet(work);
+      else if (!input.leavePagesOpen) askToLeave(work, every(pages).length);
       const reachable = await closePages(gymId, config, pages, closed);
       if (!reachable && !input.leavePagesOpen)
         throw new AppError('conflict', 'Stripe refused the stored key, so open payment pages could not be closed', { stripe: ['pages_open'] });
@@ -176,13 +227,17 @@ export function createStripeDisconnect(options: DisconnectOptions) {
       let removed = null as StripeConfig | null;
       try {
         await options.save(context, input.revision, async (before, tx) => {
-          const events = await assertQuiet(tx, before, closed);
+          assertReady(before);
+          const left = await readUnfinished(tx, gymId, closed);
+          if (!refusedKey) assertQuiet(left);
           const dropped = await dropPages(tx, gymId, userId, closed, !reachable);
-          await finishStripeEvents(tx, gymId, events, clock.now());
+          // Only the events of its own closings: any other stays for a reconnect.
+          await finishStripeEvents(tx, gymId, left.closings, clock.now());
           removed = readStripeConfig(options.key, before.stripeConfig, gymId);
           const mode = removed?.mode ?? null;
           return { set: { stripeConfig: null }, action: stripeRemovedAction, before: { mode, endpointId: removed?.endpointId ?? null },
-            after: () => ({ mode: null, endpointId: null, ...dropped }),
+            after: () => ({ mode: null, endpointId: null, ...dropped,
+              paymentsInProgress: left.payments, refundsInProgress: left.refunds, eventsUnprocessed: left.events }),
             recorded: (tx, audit) => recordStripeSave(tx, gymId, { auditId: audit.id, before: mode, after: null }) };
         });
       } catch (error) {

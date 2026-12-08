@@ -160,6 +160,7 @@
   "errors.refund_reconciled": "O reembolso pendente foi conferido com o Stripe e liberado, e esta solicitação não movimentou dinheiro. Confira o pagamento e reembolse de novo só se ainda for devido.",
   "errors.refund_released": "O reembolso pendente foi liberado, então nada foi enviado ao Stripe. Confira o pagamento e reembolse de novo só se ainda for devido.",
   "errors.refund_identity": "Não foi possível identificar o reembolso na processadora. Fale com um proprietário ou administrador.",
+  "errors.stripe_disconnected": "O Stripe foi desconectado antes de este reembolso ser enviado, então esta solicitação não movimentou dinheiro. Confira o pagamento no painel do Stripe e reembolse lá se ele ainda for devido.",
   "errors.test_payment": "Este é um pagamento no modo de teste do Stripe, feito antes de a academia passar para o modo real, então não pode ser reembolsado. Nenhum dinheiro real foi movimentado.",
   "errors.no_receipt": "Esta fatura ainda não tem recibo.",
   "errors.receipt_unavailable": "O envio de recibos não está configurado. Fale com um proprietário ou administrador.",

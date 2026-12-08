@@ -31,6 +31,15 @@
   "stripe.openTitle": "Payment pages may still be open",
   "stripe.openBody": "The stored key can't close Stripe pages that members may still have open: Stripe refused it, or it can't be read. A member could still pay on one for up to a day, and that payment won't show up here.",
   "stripe.openCheck": "If you disconnect anyway, check your Stripe Dashboard for new payments over the next day, and record or refund any you find.",
+  "stripe.catchUp": "Stripe is still connected: an app update is still finishing. Try again in a few minutes.",
+  "stripe.unfinishedTitle": "Payments may still be in progress",
+  "stripe.unfinishedBody": "Stripe refused the stored key, or it can't be read, so the app can't find out how these ended:",
+  "stripe.unfinishedPayments": "Payments in progress: {count}.",
+  "stripe.unfinishedRefunds": "Refunds in progress: {count}.",
+  "stripe.unfinishedEvents": "Updates from Stripe not processed yet: {count}.",
+  "stripe.unfinishedPages": "Payment and card pages that may still be open: {count}. A member could still pay on one for up to a day.",
+  "stripe.unfinishedStays": "If you disconnect anyway, payments and refunds stay marked as in progress. Connect the same Stripe account again and the app checks how they ended. System health lists any update that still fails.",
+  "stripe.unfinishedLesson": "A cancelled private lesson's refund that Stripe hasn't answered is left to your staff, who get an email. Look in Stripe before you pay anything back.",
   "stripe.disconnectAnyway": "Disconnect anyway",
   "stripe.unreadable": "The stored Stripe key can't be read, so members can't pay by card. Enter the key again, or disconnect Stripe."
 }

@@ -18,10 +18,12 @@ export type RefundWarning = {
 
 /** The caller holds the invoice lock; every reservation, audit and effect commits with the refund. `verified` marks a
  * report or pending read the processor returned for the row's own processor ID, which only the processor refund path
- * passes. `tookBack` marks a failure that took money back out of other rows, so the invoice status is recomputed. */
+ * passes. `tookBack` marks a failure that took money back out of other rows, so the invoice status is recomputed.
+ * `handedOver` releases a reservation the processor never answered for as missing, without a notice of its own: the
+ * caller tells staff that the money is theirs to give back. */
 export async function applyRefund(tx: Transaction, context: MutationContext, clock: Clock, invoice: InvoiceRow,
-  request: RefundTransition, { appCreated, missing, verified, tookBack }: { appCreated?: boolean; missing?: boolean; verified?: boolean;
-    tookBack?: boolean }, warnings: RefundWarning[]): Promise<InvoiceTransitionResult> {
+  request: RefundTransition, { appCreated, missing, verified, tookBack, handedOver }: { appCreated?: boolean; missing?: boolean;
+    verified?: boolean; tookBack?: boolean; handedOver?: boolean }, warnings: RefundWarning[]): Promise<InvoiceTransitionResult> {
   idSchema.parse(request.refundId); moneySchema.parse({ amountCents: request.amountCents, currency: request.currency });
   if (invoice.status === 'processing') conflict('Payment is processing');
   if (request.amountCents <= 0 || !['pending', 'succeeded', 'failed', 'canceled'].includes(request.status)) conflict('Invalid refund');
@@ -93,7 +95,7 @@ export async function applyRefund(tx: Transaction, context: MutationContext, clo
   const values = { status: request.status, processorId: request.processorId ?? null,
     resolvedAt: request.status === 'pending' ? null : clock.now() };
   const missingEffectId = missing && request.status === 'failed' ? uuidv7() : undefined;
-  const failure = request.status === 'failed' ? { releasedMissing: missingEffectId !== undefined } : {};
+  const failure = request.status === 'failed' ? { releasedMissing: missingEffectId !== undefined || handedOver === true } : {};
   if (previous) await tx.update(refunds).set({ ...values, ...failure, ...(reversed ? { reversedAt: clock.now() } : {}) })
     .where(eq(refunds.id, request.refundId));
   else {
@@ -125,7 +127,7 @@ export async function applyRefund(tx: Transaction, context: MutationContext, clo
   else if (request.status === 'failed' && previous && await duplicateReservation(tx, previous))
     await effect(tx, context, clock, { kind: 'staff_notice', notice: 'duplicate_released', invoiceId: invoice.id,
       paymentId: payment.id, refundId: request.refundId });
-  else if (request.status === 'failed' && previous && context.actor.kind === 'system' && pastRefundWindow(previous, clock))
+  else if (request.status === 'failed' && !handedOver && previous && context.actor.kind === 'system' && pastRefundWindow(previous, clock))
     await effect(tx, context, clock, { kind: 'staff_notice', notice: 'refund_released', invoiceId: invoice.id,
       paymentId: payment.id, refundId: request.refundId });
   const lowered = reversed || tookBack;

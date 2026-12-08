@@ -88,16 +88,17 @@ loads each step and each caller first and checks that every action name is set.
     cleanup.
   * Requests: go-live's restore check, Retry and Dismiss on a failed billing
     follow-up, releasing or recording a flagged bank debit, the operator's resume,
-    a staff refund, the switch from test to live Stripe keys, a signed link's card
+    a staff refund, the switch from test to live Stripe keys, a Stripe disconnect, a signed link's card
     setup start and return, a Checkout that creates the household's Stripe customer,
     and a webhook redelivery that finds its dispatch failed (an ordinary delivery
     never waits).
 
   Everything else relies on the 15-minute job. The callers go on past a step that
-  isn't caught up, with two exceptions that answer 503 and change nothing: the
+  isn't caught up, with three exceptions that answer 503 and change nothing: the
   resume, while `gym_markers` is among the returned keys, so the gym stays
-  suspended; and the switch to live, while any step is, since it could remove a
-  live card an earlier release imported.
+  suspended; the switch to live, while any step is, since it could remove a
+  live card an earlier release imported; and a Stripe disconnect, while any step
+  is, since it could miss a debit or refund an earlier release recorded.
 * **Gym row first.** The `gym_markers` step locks the gym row `for key share`
   (`lockGymForMarkers`) before it sets a marker, the order an operator's suspend and
   a gym deletion's start take them, so they can't deadlock.

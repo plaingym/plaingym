@@ -117,11 +117,26 @@ using the same promotion as card removal. The revocation and
 A kept default stays unchanged; a household with no kept active card has no default.
 
 `DELETE /api/settings/integrations/stripe` (`integrations.disconnect.ts`) disconnects
-Stripe. It is refused while billing is on (`billing_on`), while a charge, debit or refund
-is in progress (`payments_in_progress`: `assertSettled`, a Checkout debit still settling
-on an invoice paid another way, or a cancelled private lesson's card refund queued within
-the last day), and while a received Stripe event is still to be processed
-(`events_pending`). Outside any transaction it expires the Checkout sessions of open and
+Stripe. Before it checks anything it runs the audit catch-up (`areas/health/README.md`,
+Audit catch-up), since a debit or refund an earlier release recorded may be only in an
+audit row; while a step isn't caught up it answers 503 `unavailable` (`catch_up`) and
+Stripe stays connected. It is refused while billing is on (`billing_on`), while a charge,
+debit or refund is in progress (`payments_in_progress`: a pending or processing attempt,
+a processing invoice, a pending refund, a Checkout debit still settling on an invoice paid
+another way, or a cancelled private lesson's card refund queued within the last day), and
+while a received Stripe event is still to be processed (`events_pending`). A key that no
+longer works would never finish these. So while something is unfinished, and before any
+page is closed, it lists one PaymentIntent with the stored key. When Stripe refuses that
+(401 or 403), or the settings can't be read, the refusal keeps its reason and adds the
+counts `payments`, `refunds`, `events` and `pages`, and a request with `leavePagesOpen`
+goes through. The rows stay exactly as they are, and the audit counts them
+(`paymentsInProgress`, `refundsInProgress`, `eventsUnprocessed`). With a working key, or
+Stripe not answering, `leavePagesOpen` changes none of these refusals. After a reconnect to
+the same account the hourly reconciliation settles the charges and debits (a bank debit
+once it is 10 days old), `billing.payments.settle_lapsed` the refunds, and the inbox the
+events whose retries are left; one whose retries ran out needs a replay. A cancelled
+lesson's refund Stripe never answered for is handed to staff instead
+(`areas/privates/README.md`). Outside any transaction it expires the Checkout sessions of open and
 past-due invoices and the open card setup sessions, and cancels action-needed
 PaymentIntents. A page that turns out paid refuses the disconnect; Stripe not answering
 is `unreachable`. The save's transaction then repeats every check under the gym row lock,
@@ -136,7 +151,8 @@ attempt whose PaymentIntent was left open closes as `failed` with the code it ha
 `intent_canceled`, so a later success Stripe reports is still recorded.
 Customers, cards, payments and the last saved mode stay, so the account and mode checks
 above still bind the next key. The disconnect moves the switch snapshot: a charge, refund
-or card setup start that read the key before it is refused. GET sends `unreadable: true`
+or card setup start that read the key before it is refused (a refund as
+`stripe_disconnected`). GET sends `unreadable: true`
 only while stored settings can't be read.
 
 On a multi-gym install email, SMS and payments are read-only for gym owners under `GYM_INTEGRATIONS=operator` (the default); `gym` opens all three, and `payments` opens payments alone (`gymIntegrationsEditable` in `core/tenancy.ts`, asked per kind). GET reports email and SMS as `integrationsEditable` and payments as `paymentsEditable`. While a kind is read-only its changes answer 403 (`operator_managed`): saving or removing email or SMS for `integrationsEditable`; saving a Stripe key, disconnecting Stripe and switching bank debits (`PUT /api/settings/payments/bank-debits`) for `paymentsEditable`. Single-gym installs ignore the variable, and both flags are always true there.

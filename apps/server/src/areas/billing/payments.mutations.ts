@@ -12,7 +12,7 @@ import { logError } from '../../core/log.js';
 import { notFound, type MutationContext } from '../../core/interfaces/common.js';
 import type { InvoiceTransitions } from '../../core/interfaces/invoice-transitions.js';
 import type { GymSettingsAccessor } from '../../core/interfaces/gym-settings.js';
-import { stripeSwitchSnapshot, stripeWriteCurrent } from './stripe-writes.js';
+import { stripeSwitch, stripeSwitchSnapshot, stripeWriteCurrent } from './stripe-writes.js';
 import { catalogAudit } from './catalog.js';
 import { processorRefundId } from './disputes-refunds.js';
 import { loadHousehold, loadInvoice, presentRefund, type PaymentOptions } from './payments.js';
@@ -292,14 +292,17 @@ export function createPaymentMutations({ scope, clock, settings, transitions, jo
       await transitions.refund(context, { ...base, status: 'pending', ...(provider ? { tagged: true } : {}) });
       // A switch from test to live holds the gym row for its whole save. Waiting for it once the reservation has committed
       // means the switch either sees this pending refund (and refuses to run) or committed first and marked the payment
-      // as test, which the refund then refuses. Nothing has reached Stripe yet.
-      const { released, tag, sendId } = await scope(context.gymId, async tx => {
+      // as test, which the refund then refuses. A disconnect holds the same row. This request has sent nothing yet.
+      const { released, disconnected, tag, sendId } = await scope(context.gymId, async tx => {
         const currentMode = await stripeWriteCurrent(tx, context.gymId, provider ? switched : undefined);
         await loadInvoice(tx, invoice.id, true);
         const current = (await tx.select().from(refunds).where(eq(refunds.id, refundId)))[0] ?? notFound();
         const [paid] = await tx.select({ reference: payments.reference }).from(payments).where(eq(payments.id, paymentId));
-        if (processorPayment && (!currentMode || paid?.reference === c.stripeTestPaymentReference))
-          return { released: current.status === 'pending' && current.processorId === null, tag: {}, sendId: null };
+        if (processorPayment && (!currentMode || paid?.reference === c.stripeTestPaymentReference)) {
+          const disconnected = paid?.reference !== c.stripeTestPaymentReference && (await stripeSwitch(tx, context.gymId))?.reason === 'stripe_removed';
+          // A disconnect with a refused key leaves a refund sent earlier as it is: its request may have reached Stripe.
+          return { released: current.status === 'pending' && current.processorId === null && !(disconnected && pending), disconnected, tag: {}, sendId: null };
+        }
         // A webhook released the reservation after it was read: its amount is no longer held, so nothing may be sent.
         if (c.refundReleased(current)) paymentConflict('refund_released', 'The pending refund was released. Check the payment, and refund again only if it is still owed');
         if (current.reason !== null && current.reason !== request.reason) paymentConflict('pending_refund', 'Resolve the pending refund first');
@@ -314,12 +317,13 @@ export function createPaymentMutations({ scope, clock, settings, transitions, jo
           await catalogAudit(tx, context, clock, 'billing.refund.requested', 'refund', refundId, undefined,
             { paymentId, amountCents: request.amountCents, currency: request.currency });
         }
-        return { released: null, tag: current.taggedAt ? { reservationId: refundId } : {},
+        return { released: null, disconnected: false, tag: current.taggedAt ? { reservationId: refundId } : {},
           sendId: provider ? await markRefundSending(tx, context, clock, refundId) : null };
       });
       if (released !== null) {
         // The reservation never reached Stripe: it ends failed, with no processor refund, and releases its amount.
         if (released) await transitions.refund(context, { ...base, status: 'failed' });
+        if (disconnected) paymentConflict('stripe_disconnected', 'Stripe was disconnected, so this refund was not sent');
         paymentConflict('test_payment', 'A Stripe test-mode payment can’t be refunded with the live key');
       }
       if (provider && sendId) {

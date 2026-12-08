@@ -19,14 +19,15 @@ const integrations = { backups: null, sandbox: false, integrationsEditable: fals
   email: { source: 'install', unreadable: false, googleConfigured: false, host: null, port: null, security: null, from: null, signIn, signInAfterSave: signIn, signInAfterRemove: null, removeBlocked: false },
   sms: { configured: false, provider: 'twilio', unreadable: false, accountSid: null, authKind: null, from: null, messagingServiceSid: null },
   payments: { configured: true, mode: 'live', webhookRegistered: true, accountLocked: true, testData: null, importedCustomersOnly: false } };
-let language = 'en', billingEnabled = false;
+const pagesOpen = { stripe: ['pages_open'] }, unfinished = { restrictedKey: ['payments_in_progress'], payments: ['12'], refunds: ['3'], events: ['4'], pages: ['5'] };
+let language = 'en', billingEnabled = false, refusal = pagesOpen;
 const server = createServer(async (req, res) => {
   const path = new URL(req.url ?? '/', 'http://localhost').pathname;
   if (path.startsWith('/api/')) {
     const body = path === '/api/demo' ? { data: { mode: 'disabled' } } : path === '/api/auth/bootstrap' ? { data: { gym, session, login: signIn, language } }
       : path === '/api/settings' ? { data: { ...settings, billingEnabled } } : path === '/api/settings/integrations' ? { data: integrations } : undefined;
     res.setHeader('Content-Type', 'application/json');
-    if (req.method === 'DELETE') { res.statusCode = 409; res.end(JSON.stringify({ error: { code: 'conflict', message: 'Refused', details: { stripe: ['pages_open'] } }, requestId: 'r' })); return; }
+    if (req.method === 'DELETE') { res.statusCode = 409; res.end(JSON.stringify({ error: { code: 'conflict', message: 'Refused', details: refusal }, requestId: 'r' })); return; }
     if (body === undefined) res.statusCode = 404;
     res.end(JSON.stringify(body ?? { error: { code: 'not_found', message: 'Not found' } })); return;
   }
@@ -36,8 +37,8 @@ const server = createServer(async (req, res) => {
 });
 await new Promise((done) => server.listen(0, '127.0.0.1', done));
 const origin = 'http://127.0.0.1:' + server.address().port;
-const words = { en: { disconnect: 'Disconnect Stripe', title: 'Disconnect Stripe?', open: 'Payment pages may still be open' },
-  'pt-BR': { disconnect: 'Desconectar a Stripe', title: 'Desconectar a Stripe?', open: 'Páginas de pagamento podem continuar abertas' } };
+const words = { en: { disconnect: 'Disconnect Stripe', title: 'Disconnect Stripe?', open: 'Payment pages may still be open', unfinished: 'Payments may still be in progress' },
+  'pt-BR': { disconnect: 'Desconectar a Stripe', title: 'Desconectar a Stripe?', open: 'Páginas de pagamento podem continuar abertas', unfinished: 'Pode haver pagamentos em andamento' } };
 const browser = await chromium.launch({ channel: process.env.E2E_BROWSER_CHANNEL ?? 'msedge', headless: true }), errors = [];
 const timer = setTimeout(() => { console.error('Disconnect Stripe browser check timed out'); process.exit(1); }, 180_000);
 try {
@@ -65,12 +66,15 @@ try {
     await button.click();
     await expect((await check(text.title, 'billing-on')).getByRole('button', { name: text.disconnect, exact: true })).toHaveCount(0);
     billingEnabled = false;
-    await page.goto(origin + '/admin/settings');
-    await button.scrollIntoViewIfNeeded();
-    await page.screenshot({ path: resolve(output, `section-${lang}-${width}.png`) });
-    await button.click();
-    await (await check(text.title, 'disconnect')).getByRole('button', { name: text.disconnect, exact: true }).click();
-    await check(text.open, 'pages-open');
+    for (const [answer, title, name] of [[pagesOpen, text.open, 'pages-open'], [unfinished, text.unfinished, 'unfinished']]) {
+      refusal = answer;
+      await page.goto(origin + '/admin/settings');
+      await button.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: resolve(output, `section-${lang}-${width}.png`) });
+      await button.click();
+      await (await check(text.title, 'disconnect')).getByRole('button', { name: text.disconnect, exact: true }).click();
+      await check(title, name);
+    }
     await context.close();
   }
   // Other sections read endpoints this check doesn't serve; their 404s are expected.

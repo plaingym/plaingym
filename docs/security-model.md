@@ -311,8 +311,11 @@ while billing is on, a payment or refund is in progress or a received Stripe eve
 unprocessed. The app first closes, at Stripe, the payment and card pages it opened, and
 checks all of it again in the transaction that deletes the key. It closes only pages
 tagged with this gym, and removes only the endpoint stored with the key. Only when Stripe refuses the key, or it can't be
-read, can an owner leave pages open, with a second confirmation that the audit
-(`integrations.stripe_removed`, no secrets) counts.
+read, can an owner leave pages open, or disconnect with payments, refunds or events
+unfinished, with a second confirmation. The audit (`integrations.stripe_removed`, no
+secrets) counts what was left. The disconnect decides none of it: a reconnect to the same
+account settles it. The exception is a cancelled private lesson's refund Stripe never
+answered for, which is handed to staff and never sent again.
 
 Removing gym SMTP settings counts a configured Google client for the gym as a
 remaining sign-in method; it does not check whether the owner's identity can use
