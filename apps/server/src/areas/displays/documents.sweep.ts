@@ -18,8 +18,9 @@ export interface DocumentFileSweepOptions {
 
 /**
  * Marks deleted the gym's uploaded document files that no document names and that are older than
- * `documentFileSweepAge`: a dialog closed after its upload, or a create refused afterwards, leaves one behind. Only the
- * gym's own `<gymId>/displays/documents/` prefix is read. A document can't come to name a file this old (see
+ * `documentFileSweepAge`: a dialog closed after its upload, a create refused afterwards, or a document deleted or given
+ * another file while the old one could still be named leaves one behind. Only the gym's own
+ * `<gymId>/displays/documents/` prefix is read. A document can't come to name a file this old (see
  * `documentFileNamingAge`), so the names read here stay true until the files are marked. Marking twice changes
  * nothing, so a failed or repeated run is safe; the storage sweep removes marked files later.
  */

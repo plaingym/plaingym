@@ -32,8 +32,10 @@ export function GymDisplaysSettings() {
   const { instantLabel } = useGymTime();
   const [state, setState] = useState<DisplayLinkState | null>(null);
   const [busy, setBusy] = useState(true);
-  /** Reads of the link after a document change still under way: the link's actions wait for them. */
+  /** Reads of the link after a document change still under way: the link's actions and the leaderboard's Save wait for them. */
   const [rereading, setRereading] = useState(0);
+  /** Set while the leaderboard panel is saving: both share one revision, so the link's actions wait for it. */
+  const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<DisplayMessage | null>(null);
   const [confirming, setConfirming] = useState<'regenerate' | 'off' | null>(null);
   /** Whether the Regenerate confirm offers to change the timers' addresses; null while it asks for the timers. */
@@ -57,7 +59,7 @@ export function GymDisplaysSettings() {
   const readMissed = useCallback(async () => {
     if (!missed.current) return null;
     const next = await load();
-    // A change made from here while this read was under way has the newer answer.
+    // A newer read of the link may have answered while this one was under way.
     setState((current) => current && next.revision >= current.revision ? next : current);
     return next;
   }, [load]);
@@ -136,7 +138,9 @@ export function GymDisplaysSettings() {
       .catch(() => { missed.current = true; })
       .finally(() => setRereading((count) => count - 1));
   }, [load]);
-  const waiting = busy || rereading > 0;
+  /** The link is being read or changed. */
+  const unsettled = busy || rereading > 0;
+  const waiting = unsettled || saving;
   return <div className="min-w-0 space-y-4">
     <h2 ref={heading} tabIndex={-1} className="text-lg font-semibold">{text('title')}</h2>
     <p>{text('help')}</p>
@@ -161,7 +165,7 @@ export function GymDisplaysSettings() {
       </>}
     </div>}
     {state && <LeaderboardDisplaySettings token={state.link?.token ?? null} revision={state.revision} onRevision={onRevision}
-      readMissed={readMissed}/>}
+      readMissed={readMissed} waiting={unsettled} onSending={setSaving}/>}
     {state && <DocumentsDisplaySettings token={state.link?.token ?? null} revision={state.revision} onRevision={onRevision}
       onChanged={onDocumentsChanged}/>}
     {confirming && <Dialog title={text(confirming === 'off' ? 'turnOff' : 'regenerate')} closeLabel={text('close')} onClose={() => setConfirming(null)}>
@@ -172,7 +176,7 @@ export function GymDisplaysSettings() {
         <p id="display-link-timers-hint" className="text-sm text-muted-foreground">{text('changeTimersHint')}</p>
       </div>}
       <DialogActions className={confirming === 'regenerate' && offerTimers ? 'mt-3' : ''}>
-        <Button disabled={confirming === 'regenerate' && offerTimers === null} onClick={() => void change(confirming)}>
+        <Button disabled={waiting || (confirming === 'regenerate' && offerTimers === null)} onClick={() => void change(confirming)}>
           {text(confirming === 'off' ? 'turnOffConfirmButton' : 'regenerateConfirmButton')}</Button>
         <DialogCancel variant="outline">{text('cancel')}</DialogCancel>
       </DialogActions>

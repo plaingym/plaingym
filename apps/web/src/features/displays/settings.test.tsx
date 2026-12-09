@@ -343,6 +343,27 @@ describe('after the read of the link that follows a gym\'s first document has fa
     };
     return { user, panel, createLink, saveLeaderboard };
   }
+  it('keeps the leaderboard\'s Save off while the link is read again, then saves the change', async () => {
+    const server = gym();
+    server.failures = 0;
+    const answer = client.GET.getMockImplementation()!;
+    let release: (() => void) | undefined;
+    client.GET.mockImplementation(async (path: string) => {
+      if (path !== '/api/displays/link' || !server.added) return answer(path);
+      await new Promise<void>((resolve) => { release = resolve; });
+      return answer(path);
+    });
+    const { panel, saveLeaderboard } = await addDocument();
+    await saveLeaderboard();
+    expect(panel.getByRole('button', { name: 'Save' })).toHaveProperty('disabled', true);
+    expect(client.PUT).not.toHaveBeenCalled();
+    await act(async () => { release!(); });
+    await waitFor(() => expect(panel.getByRole('button', { name: 'Save' })).toHaveProperty('disabled', false));
+    expect(panel.getByRole('checkbox', { name: 'Show the leaderboard' })).toHaveProperty('checked', true);
+    await userEvent.click(panel.getByRole('button', { name: 'Save' }));
+    expect(await panel.findByText('Leaderboard settings saved.')).toBeDefined();
+    expect(server).toMatchObject({ enabled: true, revision: 2 });
+  });
   it.each(['the link', 'the leaderboard'])('changes %s first, then the other, with no refusal', async (which) => {
     const server = gym();
     const { createLink, saveLeaderboard } = await addDocument();
@@ -388,22 +409,47 @@ describe('after the read of the link that follows a gym\'s first document has fa
     expect(await panel.findByText('Leaderboard settings saved.')).toBeDefined();
     expect(server.enabled).toBe(true);
   });
-  it('keeps a link made while the read a leaderboard save made first was still under way', async () => {
-    gym();
+  it.each(['link', 'leaderboard'])('keeps the link\'s buttons off while a leaderboard save reads the %s first', async (held) => {
+    const server = gym();
     const { createLink, saveLeaderboard } = await addDocument();
     const answer = client.GET.getMockImplementation()!;
     let release: (() => void) | undefined;
-    client.GET.mockImplementation((path: string) => {
-      if (path !== '/api/displays/link' || release) return answer(path);
-      const old = reply(200, state(null, 1));
-      return new Promise((resolve) => { release = () => resolve(old); });
+    client.GET.mockImplementation(async (path: string) => {
+      if (path !== '/api/displays/' + held || release) return answer(path);
+      await new Promise<void>((resolve) => { release = resolve; });
+      return answer(path);
     });
     await saveLeaderboard();
+    expect(screen.getByRole('button', { name: 'Create display link' })).toHaveProperty('disabled', true);
     await createLink();
-    expect(await screen.findByText('Display link created.')).toBeDefined();
     await act(async () => { release!(); });
     expect(await screen.findByText('Leaderboard settings saved.')).toBeDefined();
-    expect(screen.getAllByText(link(second))).toHaveLength(1);
+    expect(client.POST).not.toHaveBeenCalledWith('/api/displays/link', expect.anything());
+    await createLink();
+    expect(await screen.findByText('Display link created.')).toBeDefined();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(server).toMatchObject({ token: second, enabled: true, revision: 3 });
+  });
+  it('keeps the leaderboard\'s Save off while a link change is sent, and the unsaved change', async () => {
+    const server = gym();
+    server.failures = 0;
+    const { user, panel, createLink } = await addDocument();
+    const answer = client.POST.getMockImplementation()!;
+    let release: (() => void) | undefined;
+    client.POST.mockImplementation(async (path: string, options: unknown) => {
+      await new Promise<void>((resolve) => { release = resolve; });
+      return answer(path, options);
+    });
+    const save = () => panel.getByRole('button', { name: 'Save' });
+    await user.click(panel.getByRole('checkbox', { name: 'Show the leaderboard' }));
+    await waitFor(() => expect(save()).toHaveProperty('disabled', false));
+    await createLink();
+    expect(save()).toHaveProperty('disabled', true);
+    await act(async () => { release!(); });
+    await waitFor(() => expect(save()).toHaveProperty('disabled', false));
+    await user.click(save());
+    expect(await panel.findByText('Leaderboard settings saved.')).toBeDefined();
+    expect(server).toMatchObject({ token: second, enabled: true, revision: 3 });
   });
   it('keeps a saved leaderboard when an older read of it answers after the save', async () => {
     const server = gym();

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { eq } from 'drizzle-orm';
 import { auditEvents, displayDocuments, uuidv7 } from '@plaingym/db';
@@ -14,14 +14,16 @@ import type { Principal, RequestEnvironment } from '../../core/context.js';
 import { createServerRegistry, type RouteRegistration } from '../../core/registry.js';
 import { errorHandler } from '../../core/errors.js';
 import { TestClock } from '../../core/clock.js';
+import { setLogSink } from '../../core/log.js';
 import { withDemoGym } from '../../demo/request.js';
 import { FakeUploads } from '../../infra/storage/index.js';
 import { authorize } from '../staff/auth.permissions.js';
 import { waiverDocumentFixture } from '../waivers/document.fixture.js';
 import { documentReadBudget } from '../waivers/document-read.js';
-import { createDisplayDocumentService, documentFileNamingAge, documentFilePrefix } from './documents.js';
+import { createDisplayDocumentService, documentFileNamingAge, documentFilePrefix, documentFileSweepAge } from './documents.js';
 import { paragraphs } from './documents.page.js';
 import { createDocumentRoutes, createDocumentTiles } from './documents.routes.js';
+import { createDocumentFileSweep } from './documents.sweep.js';
 import { createHubRoutes } from './hub.routes.js';
 import { createDisplayLinkService, createDisplayMiddleware } from './link.js';
 
@@ -211,17 +213,16 @@ describe('the documents staff API', () => {
     expect(ordered.map((document) => document.id)).toEqual([text.id, pdf.id]);
     expect((await send(app, 'PUT', '/api/displays/document-order', { ids: [text.id] })).status).toBe(409);
 
-    // Replacing the file marks the old one deleted after the change commits.
+    // Files uploaded just now are left to the daily sweep, after a replacement and after a delete.
     const replacement = await uploaded(g, await waiverDocumentFixture(3));
     const replaced = displayDocumentResponseSchema.parse(await (await send(app, 'PUT', '/api/displays/documents/' + pdf.id,
       { kind: 'pdf', title: 'Rules', file: ref(replacement), revision: pdf.revision })).json()).data;
     expect(replaced.file).toMatchObject({ pages: 3 });
-    expect((await store(g.gymId).head(file.key))?.deletedAt).toBeTruthy();
-    expect((await store(g.gymId).head(replacement.key))?.deletedAt).toBeFalsy();
+    expect((await store(g.gymId).head(file.key))?.deletedAt).toBeFalsy();
 
     const removed = await send(app, 'DELETE', '/api/displays/documents/' + pdf.id, { revision: replaced.revision });
     expect(removed.status).toBe(200);
-    expect((await store(g.gymId).head(replacement.key))?.deletedAt).toBeTruthy();
+    expect((await store(g.gymId).head(replacement.key))?.deletedAt).toBeFalsy();
     for (const page of ['document', 'documentFile'] as const) expect((await server(g).request(displayPagePath(token, page, pdf.id))).status).toBe(404);
     expect((await send(app, 'DELETE', '/api/displays/documents/' + pdf.id, { revision: replaced.revision })).status).toBe(404);
 
@@ -326,6 +327,176 @@ describe('the documents staff API', () => {
     const g = await gym(), bare = createDisplayDocumentService({ scope: db.forGym, clock });
     await expect(bare.create(context(g), { kind: 'text', title: 'Rules', body: 'Be kind.' })).resolves.toMatchObject({ kind: 'text' });
     await expect(bare.uploadFile(context(g), jpeg())).rejects.toMatchObject({ code: 'unavailable' });
+  });
+});
+
+/** A point one side of a race stops at, and the other waits for. */
+function gate() {
+  let open!: () => void;
+  const opened = new Promise<void>((resolve) => { open = resolve; });
+  return { open, opened };
+}
+
+describe.each(['a delete', 'a file replacement'])('the file %s lets go', (kind) => {
+  afterEach(() => { vi.restoreAllMocks(); });
+  const pass = (milliseconds: number) => clock.set(new Date(clock.now().getTime() + milliseconds));
+  /** A service whose transactions stay open, their work done, until `resume` opens. */
+  function slowly() {
+    const held = gate(), resume = gate();
+    const slow = createDisplayDocumentService({ uploadsFor: async (gymId) => store(gymId), clock,
+      scope: (gymId, run) => db.forGym(gymId, async (tx) => { const result = await run(tx); held.open(); await resume.opened; return result; }) });
+    return { slow, held, resume };
+  }
+  /** Whether a request is still unanswered a moment later, as one waiting for a lock is. */
+  async function waiting(request: Promise<unknown>) {
+    let settled = false;
+    void request.finally(() => { settled = true; }).catch(() => {});
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    return !settled;
+  }
+  /** A document whose uploaded file is `age` old when the test begins; the file replacing it is new. */
+  async function setup(age = 0) {
+    const g = await gym(), file = ref(await uploaded(g, jpeg()));
+    const document = await service.create(context(g), { kind: 'image', title: 'Poster', file });
+    pass(age);
+    const replacement = ref(await uploaded(g, jpeg()));
+    const change = (by = service): Promise<unknown> => kind === 'a delete'
+      ? by.remove(context(g), document.id, { revision: document.revision })
+      : by.update(context(g), document.id, { kind: 'image', title: 'Poster', file: replacement, revision: document.revision });
+    const create = () => Promise.allSettled([service.create(context(g), { kind: 'image', title: 'Second', file })]).then(([result]) => result!);
+    const naming = () => db.forGym(g.gymId, (tx) => tx.select({ id: displayDocuments.id }).from(displayDocuments)
+      .where(eq(displayDocuments.fileKey, file.key)));
+    const marked = async () => Boolean((await store(g.gymId).head(file.key))?.deletedAt);
+    /** The create succeeded, and its document is the one naming the file, which can still be read. */
+    const hasItsFile = async (result: PromiseSettledResult<{ id: string }>) => {
+      if (result.status !== 'fulfilled') throw result.reason;
+      expect(await naming()).toEqual([{ id: result.value.id }]);
+      await expect(service.file(g.gymId, result.value.id)).resolves.toMatchObject({ contentType: 'image/jpeg' });
+    };
+    return { g, file, document, uploads: store(g.gymId), change, create, naming, marked, hasItsFile };
+  }
+  const refused = { status: 'rejected', reason: { code: 'invalid_request', details: { reason: ['fileMissing'] } } };
+
+  it('stays with a create that read it back before the change committed', async () => {
+    const { uploads, change, create, hasItsFile } = await setup();
+    const read = gate(), resume = gate(), get = uploads.get.bind(uploads);
+    vi.spyOn(uploads, 'get').mockImplementationOnce(async (key) => { const body = await get(key); read.open(); await resume.opened; return body; });
+    const created = create();
+    await read.opened;
+    await change();
+    resume.open();
+    await hasItsFile(await created);
+  });
+  it('stays with a create that waited for the change\'s transaction', async () => {
+    const { change, create, hasItsFile } = await setup();
+    const { slow, held, resume } = slowly();
+    const changed = change(slow);
+    await held.opened;
+    const created = create();
+    const waited = await waiting(created);
+    resume.open();
+    await changed;
+    expect(waited).toBe(true);
+    await hasItsFile(await created);
+  });
+  it('stays with a create that named it before the change had read its upload time', async () => {
+    const { file, uploads, change, create, hasItsFile } = await setup(documentFileNamingAge - 1);
+    const reading = gate(), resume = gate(), head = uploads.head.bind(uploads);
+    let held = false;
+    vi.spyOn(uploads, 'head').mockImplementation(async (key) => {
+      if (key === file.key && !held) { held = true; reading.open(); await resume.opened; }
+      return head(key);
+    });
+    const changed = change();
+    await reading.opened;
+    const created = await create();
+    // The change judged the age under its lock, so the time that passes now changes nothing.
+    pass(documentFileNamingAge);
+    resume.open();
+    await changed;
+    await hasItsFile(created);
+  });
+  it('is refused to a create that read it back before it grew too old to be named', async () => {
+    const { uploads, change, create, naming, marked } = await setup(documentFileNamingAge - 1);
+    const read = gate(), resume = gate(), get = uploads.get.bind(uploads);
+    vi.spyOn(uploads, 'get').mockImplementationOnce(async (key) => { const body = await get(key); read.open(); await resume.opened; return body; });
+    const created = create();
+    await read.opened;
+    pass(1);
+    await change();
+    resume.open();
+    expect(await created).toMatchObject(refused);
+    expect(await naming()).toEqual([]);
+    expect(await marked()).toBe(true);
+  });
+  it('is refused to a create between the change\'s commit and its mark on an old file', async () => {
+    const { uploads, change, create, naming, marked } = await setup(documentFileNamingAge);
+    const marking = gate(), resume = gate(), mark = uploads.markDeleted.bind(uploads);
+    vi.spyOn(uploads, 'markDeleted').mockImplementationOnce(async (key) => { marking.open(); await resume.opened; await mark(key); });
+    const changed = change();
+    await marking.opened;
+    const created = await create();
+    resume.open();
+    await changed;
+    expect(created).toMatchObject(refused);
+    expect(await naming()).toEqual([]);
+    expect(await marked()).toBe(true);
+  });
+  it('is judged only once a document change still in its transaction has ended', async () => {
+    const { g, change } = await setup();
+    const { slow, held, resume } = slowly();
+    const other = slow.create(context(g), { kind: 'text', title: 'Rules', body: 'x' });
+    await held.opened;
+    const changed = change();
+    const waited = await waiting(changed);
+    resume.open();
+    await Promise.all([other, changed]);
+    expect(waited).toBe(true);
+  });
+  it('is marked at once when it was already too old to be named', async () => {
+    const { change, marked } = await setup(documentFileNamingAge);
+    await change();
+    expect(await marked()).toBe(true);
+  });
+  it('is left to the daily sweep while it could still be named', async () => {
+    const { g, change, marked } = await setup(documentFileNamingAge - 1);
+    const sweeper = createDocumentFileSweep({ uploadsFor: async (gymId) => store(gymId), scope: db.forGym, clock });
+    await change();
+    expect(await marked()).toBe(false);
+    pass(documentFileSweepAge - documentFileNamingAge + 1);
+    await sweeper.sweep(g.gymId);
+    expect(await marked()).toBe(true);
+  });
+  it.each(['head', 'markDeleted'] as const)('does not undo the change when storage refuses %s', async (call) => {
+    const { g, file, document, uploads, change, naming, marked } = await setup(documentFileNamingAge);
+    // The replacing file is read back before the change, so only a call for the old file fails.
+    const real = uploads[call].bind(uploads);
+    vi.spyOn(uploads, call).mockImplementation(async (key: string) => {
+      if (key === file.key) throw new Error('storage refused');
+      return real(key) as never;
+    });
+    const lines: string[] = [], previous = setLogSink((line) => { lines.push(line); });
+    try { await change(); }
+    finally { setLogSink(previous); vi.restoreAllMocks(); }
+    expect(lines.filter((line) => line.includes('display.document.release_failed'))).toHaveLength(1);
+    expect(await naming()).toEqual([]);
+    expect(await service.find(g.gymId, document.id)).toEqual(kind === 'a delete' ? null : expect.objectContaining({ revision: document.revision + 1 }));
+    expect(await marked()).toBe(false);
+    pass(documentFileSweepAge - documentFileNamingAge);
+    await createDocumentFileSweep({ uploadsFor: async (gymId) => store(gymId), scope: db.forGym, clock }).sweep(g.gymId);
+    expect(await marked()).toBe(true);
+  });
+  it('is left alone while another document names it', async () => {
+    const { g, document, change, naming, marked } = await setup(documentFileNamingAge);
+    // No request can make two documents share a file; a row that does keeps it all the same.
+    const other = uuidv7();
+    await db.forGym(g.gymId, async (tx) => {
+      const [row] = await tx.select().from(displayDocuments).where(eq(displayDocuments.id, document.id));
+      await tx.insert(displayDocuments).values({ ...row!, id: other, position: 1 });
+    });
+    await change();
+    expect(await naming()).toEqual([{ id: other }]);
+    expect(await marked()).toBe(false);
   });
 });
 

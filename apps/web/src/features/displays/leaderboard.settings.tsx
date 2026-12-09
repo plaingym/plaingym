@@ -31,8 +31,12 @@ const sameDraft = (a: Draft, b: Draft) =>
  * only if what was saved didn't change. When the link has a read to make up (`readMissed` answers with it), a save
  * reads the settings again first, and goes ahead from their revision unless what was saved changed.
  */
-export function LeaderboardDisplaySettings({ token, revision, onRevision, readMissed }: DisplayPanelProps & {
+export function LeaderboardDisplaySettings({ token, revision, onRevision, readMissed, waiting = false, onSending }: DisplayPanelProps & {
   readonly readMissed?: () => Promise<{ readonly revision: number } | null>;
+  /** Set while the link is being read again or changed, so its revision may be about to move: Save is off. */
+  readonly waiting?: boolean;
+  /** Reports a save under way, from its first request to its last: the link's actions wait for it. */
+  readonly onSending?: (sending: boolean) => void;
 }) {
   const mode = useDemoMode(), discovery = useDemoDiscoveryStatus();
   const codes = discovery === 'ready' && mode !== 'showcase';
@@ -93,7 +97,7 @@ export function LeaderboardDisplaySettings({ token, revision, onRevision, readMi
   }, [url]);
   async function save() {
     if (!saved) return;
-    setBusy(true); setMessage(null);
+    setBusy(true); setMessage(null); onSending?.(true);
     let from = saved.revision, linkRevision = revision;
     try {
       const link = await readMissed?.();
@@ -124,7 +128,7 @@ export function LeaderboardDisplaySettings({ token, revision, onRevision, readMi
       if (from === linkRevision) onRevision(next.revision);
       setMessage({ error: false, text: text('saved') });
     } catch { setMessage({ error: true, text: text('error') }); }
-    finally { setBusy(false); }
+    finally { setBusy(false); onSending?.(false); }
   }
   const changed = saved !== null && !sameDraft(draftOf(saved), draft);
   // A save from a revision the link has passed, or one a save was just refused at, would be refused and drop the
@@ -169,7 +173,7 @@ export function LeaderboardDisplaySettings({ token, revision, onRevision, readMi
           </Label>)}
         </div>
       </fieldset>
-      <Button disabled={busy || behind || !changed} onClick={() => void save()}>{text('save')}</Button>
+      <Button disabled={busy || waiting || behind || !changed} onClick={() => void save()}>{text('save')}</Button>
       {saved.enabled && !token && <p>{text('linkOff')}</p>}
       {url && <div className="space-y-2">
         <h4 className="font-semibold">{text('pageTitle')}</h4>

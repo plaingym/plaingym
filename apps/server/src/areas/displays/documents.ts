@@ -11,6 +11,7 @@ import {
 import type { MutationContext } from '../../core/interfaces/common.js';
 import { clock as defaultClock } from '../../core/clock.js';
 import { createContextTranslator } from '../../core/language.js';
+import { logError } from '../../core/log.js';
 import { documentByteLimit, validateDocumentPdf } from '../../infra/pdf/document.js';
 import type { Uploads } from '../../infra/storage/index.js';
 import { releaseFiles } from '../../infra/storage/release.js';
@@ -38,6 +39,8 @@ export const documentFileSweepAge = 24 * 60 * 60 * 1000;
  */
 export const documentFileNamingAge = documentFileSweepAge - 60 * 60 * 1000;
 const fileName = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(pdf|png|jpg)$/;
+/** A file a change stopped naming that no other document names, and when that was judged under the gym's lock. */
+type Unnamed = { readonly key: string; readonly judgedAt: Date };
 const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 
 /** The file's type from its first bytes, whatever name or type the browser gave it: a PDF, a PNG or a JPEG, else none. */
@@ -82,9 +85,11 @@ export interface DisplayDocumentServiceOptions {
  * The gym's display documents: text kept in the row, or a PDF or image kept in uploads under
  * `<gymId>/displays/documents/`. A file is uploaded first (checked: a PDF passes the waiver template checks, an image
  * is a PNG or JPEG), then named by its key and digest when a document is created or changed, when it's checked again.
- * Replacing or deleting a document's file marks the old object deleted once the change has committed. Every change is
- * audited; a gym keeps at most `displayDocumentLimit` documents. Creates, changes and reorders hold the gym's lock
- * (`lockDocuments`), so two of them can't name one file or take one position.
+ * Replacing or deleting a document's file marks the old object deleted once the change has committed if it was already
+ * too old to be named (`documentFileNamingAge`); a younger one is left to the daily sweep, so a document naming it in
+ * the meantime keeps it. Every change is audited; a gym keeps at most `displayDocumentLimit` documents. Creates,
+ * changes, deletes and reorders hold the gym's lock (`lockDocuments`), so two of them can't name one file or take one
+ * position, and none names a file that is then marked deleted.
  */
 export function createDisplayDocumentService(options: DisplayDocumentServiceOptions = {}) {
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
@@ -96,6 +101,8 @@ export function createDisplayDocumentService(options: DisplayDocumentServiceOpti
     writeAudit(tx, { gymId: context.gymId, actorKind: context.actor.kind,
       ...(context.actor.kind === 'user' ? { actorUserId: context.actor.userId } : {}),
       action, targetType: 'display_document', targetId, before, after, occurredAt: clock.now() });
+  const namedBy = (gymId: string, key: string, except?: string) => and(eq(displayDocuments.gymId, gymId),
+    eq(displayDocuments.fileKey, key), ...except ? [ne(displayDocuments.id, except)] : []);
 
   /** Reads an uploaded file named in a request back from storage and checks it again before a row may name it. */
   async function checkedFile(gymId: string, kind: 'pdf' | 'image', file: { key: string; hash: string }) {
@@ -113,18 +120,32 @@ export function createDisplayDocumentService(options: DisplayDocumentServiceOpti
     const pages = contentType === 'application/pdf' ? (await validateDocumentPdf(bytes, gymId)).pages : null;
     return { file: { fileKey: file.key, contentType: contentType!, bytes: bytes.length, pages }, uploadedAt: info!.createdAt };
   }
-  /**
-   * Under the gym's lock: the named upload is still young enough that the sweep can't have judged it unnamed, and no
-   * other document names it.
-   */
+  /** Under the gym's lock: the named upload is still young enough that the sweep can't have judged it unnamed, and no other document names it. */
   async function claimable(tx: Transaction, gymId: string, checked: { file: { fileKey: string }; uploadedAt: Date }, except?: string) {
     if (clock.now().getTime() - checked.uploadedAt.getTime() >= documentFileNamingAge) invalid('fileMissing');
-    const [used] = await tx.select({ id: displayDocuments.id }).from(displayDocuments).where(and(eq(displayDocuments.gymId, gymId),
-      eq(displayDocuments.fileKey, checked.file.fileKey), ...except ? [ne(displayDocuments.id, except)] : []));
+    const [used] = await tx.select({ id: displayDocuments.id }).from(displayDocuments)
+      .where(namedBy(gymId, checked.file.fileKey, except));
     if (used) invalid('fileUsed');
   }
-  const release = (gymId: string, keys: readonly string[]) =>
-    releaseFiles(gymId, keys, uploadsOf, 'display.document.release_failed');
+  /** Under the gym's lock, after a document stopped naming a file: the file and the time, unless another document names it. */
+  async function unnamedNow(tx: Transaction, gymId: string, key: string): Promise<Unnamed | null> {
+    const [used] = await tx.select({ id: displayDocuments.id }).from(displayDocuments).where(namedBy(gymId, key));
+    return used ? null : { key, judgedAt: clock.now() };
+  }
+  /**
+   * After the commit: marks the file deleted only if it was already too old to be named when it was judged. Creates and
+   * changes hold the same lock and refuse a file that old, so none has named it since or will. A younger one stays for
+   * the daily sweep, as does one whose upload time or mark storage refuses.
+   */
+  async function release(gymId: string, unnamed: Unnamed | null) {
+    if (!unnamed) return;
+    const { key, judgedAt } = unnamed, event = 'display.document.release_failed';
+    let uploadedAt: Date | undefined;
+    try { uploadedAt = (await (await uploadsOf(gymId)).head(key))?.createdAt; }
+    catch (error) { logError(event, { gymId, key }, error); return; }
+    if (uploadedAt && judgedAt.getTime() - uploadedAt.getTime() >= documentFileNamingAge)
+      await releaseFiles(gymId, [key], uploadsOf, event);
+  }
 
   const service = {
     async list(gymId: string): Promise<DisplayDocument[]> {
@@ -170,7 +191,7 @@ export function createDisplayDocumentService(options: DisplayDocumentServiceOpti
       const request = updateDisplayDocumentRequestSchema.parse(input);
       const checked = request.kind !== 'text' && request.file ? await checkedFile(context.gymId, request.kind, request.file) : null;
       const file = checked?.file ?? null;
-      const { row, released } = await scope(context.gymId, async (tx) => {
+      const { row, unnamed } = await scope(context.gymId, async (tx) => {
         await lockDocuments(tx, context.gymId, clock.now());
         const [before] = await tx.select().from(displayDocuments)
           .where(and(eq(displayDocuments.gymId, context.gymId), eq(displayDocuments.id, id))).for('update');
@@ -184,23 +205,25 @@ export function createDisplayDocumentService(options: DisplayDocumentServiceOpti
           ...request.kind === 'text' ? { body: request.body } : {}, ...file ?? {}, revision: guard.next })
           .where(and(eq(displayDocuments.gymId, context.gymId), eq(displayDocuments.id, id), guard.matches)).returning());
         await audit(tx, context, 'display.document.updated', id, audited(before!), audited(after));
-        return { row: after, released: file && before!.fileKey && before!.fileKey !== file.fileKey ? [before!.fileKey] : [] };
+        const replaced = file && before!.fileKey !== file.fileKey ? before!.fileKey : null;
+        return { row: after, unnamed: replaced ? await unnamedNow(tx, context.gymId, replaced) : null };
       });
-      await release(context.gymId, released);
+      await release(context.gymId, unnamed);
       return present(row);
     },
     async remove(context: MutationContext, id: string, input: unknown): Promise<{ id: string }> {
       const { revision } = deleteDisplayDocumentRequestSchema.parse(input);
-      const removed = await scope(context.gymId, async (tx) => {
+      const unnamed = await scope(context.gymId, async (tx) => {
+        await lockDocuments(tx, context.gymId, clock.now());
         const [before] = await tx.select().from(displayDocuments)
           .where(and(eq(displayDocuments.gymId, context.gymId), eq(displayDocuments.id, id))).for('update');
         if (!before) notFound();
         if (before!.revision !== revision) throw new RevisionConflictError();
         await tx.delete(displayDocuments).where(and(eq(displayDocuments.gymId, context.gymId), eq(displayDocuments.id, id)));
         await audit(tx, context, 'display.document.deleted', id, audited(before!), null);
-        return before!;
+        return before!.fileKey ? unnamedNow(tx, context.gymId, before!.fileKey) : null;
       });
-      if (removed.fileKey) await release(context.gymId, [removed.fileKey]);
+      await release(context.gymId, unnamed);
       return { id };
     },
     /** Sets the order the display shows: every document's ID once; a list that no longer matches the gym's documents is a conflict. */

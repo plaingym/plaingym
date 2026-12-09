@@ -119,16 +119,23 @@ The display link's timer page reads the timer's public state, which `displayAcce
 audited (`display.document.*`) without the text or the file's key. An upload is checked when it arrives (a PDF by
 the waiver template checks in `infra/pdf/document.ts`, an image as a PNG or JPEG by its bytes) and stored under
 `<gymId>/displays/documents/<id>.<pdf|png|jpg>`; a create or update names it by key and digest, and the service
-reads it back and checks it again. A gym keeps at most 50. Create, update and reorder first lock the gym's
+reads it back and checks it again. A gym keeps at most 50. Create, update, delete and reorder first lock the gym's
 `display_settings` row (`lockDocuments`; it never changes an existing row, and a gym without one gets an empty row,
 so its display link state then reads revision 1 rather than 0; **Settings → Gym displays** reads that state again
-after each saved document change, so the link's next change sends the current revision, and if that read fails, the
+after each saved document change, with the link's actions and the leaderboard's **Save** off until it has answered (as
+each is while the other is sending a change, since they share the revision), so
+the next change sends the current revision, and if that read fails, the
 next link change or leaderboard save makes it first: a link change is still refused when somebody else changed the
-link, and a leaderboard save when somebody else changed the leaderboard's settings), then count, check that no other
-document names the file, and compute the position, so concurrent
-requests can't share a file or a position. A document names only an upload younger than `documentFileNamingAge`
-(23 hours), checked under the lock; an update sending back its own file is not a new naming and skips the check. Replacing or deleting a document marks its old file deleted after the change
-commits (`releaseFiles`). The service needs the gym's file storage, passed once by the runtime with
+link, and a leaderboard save when somebody else changed the leaderboard's settings). Create and update then check,
+under that lock, that no other document names the file, and a create counts the documents and computes the position, so
+concurrent requests can't share a file or a position. A document names only an upload younger than
+`documentFileNamingAge` (23 hours), checked under the lock too; an update sending back its own file is not a new naming
+and skips these checks. Replacing or deleting a document marks its old file deleted only if no document names it and it
+was already 23 hours old, both judged under the lock: no create or update can name a file that old, so none names a
+marked one. The mark is made after the change commits (`releaseFiles`), with the upload's time read from storage then,
+since storage can't be called inside a transaction; a storage failure is logged (`display.document.release_failed`) and
+leaves the change saved. A younger file, or one storage refused, is left to the daily sweep, and a document naming it in
+the meantime keeps it. The service needs the gym's file storage, passed once by the runtime with
 `configureDisplayDocuments({ uploadsFor, clock })`; without it text documents work and files answer 503.
 
 `documents.sweep.ts` is the daily gym job `displays.documents.sweep` (registered in `jobs.ts`, using the storage and
