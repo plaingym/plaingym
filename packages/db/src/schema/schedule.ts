@@ -97,6 +97,8 @@ export const classBookings = pgTable('class_bookings', {
   ref('class_bookings_session_fk', t.gymId, t.sessionId, classSessions),
   uniqueIndex('class_bookings_active_key').on(t.gymId, t.sessionId, t.memberId).where(sql`${t.status} <> 'cancelled'`),
   index('class_bookings_member_idx').on(t.gymId, t.memberId, t.sessionId),
+  // Booking reads a session's latest booking time, cancelled bookings included, under the session lock.
+  index('class_bookings_session_created_idx').on(t.gymId, t.sessionId, t.createdAt),
   // Waitlist positions keep gaps: allocate max + 1 under the session lock and promote the lowest; never renumber.
   uniqueIndex('class_bookings_waitlist_key').on(t.gymId, t.sessionId, t.waitlistPosition).where(sql`${t.status} = 'waitlisted'`),
   choice('class_bookings_status_check', t.status, ['booked', 'waitlisted', 'cancelled']),

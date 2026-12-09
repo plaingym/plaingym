@@ -586,6 +586,14 @@ row. Existing rows keep null, so an open row's old value counts as an exhaustion
 fails under a newly saved key, its retries run out, or it is processed. The previous minor release neither reads nor
 writes it.
 
+Migration `0083_booking_session_created_index.sql` adds `class_bookings_session_created_idx` on
+`(gym_id, session_id, created_at)`. Every booking reads the latest `created_at` among the session's bookings, cancelled
+ones included, while it holds the session row lock; the partial keys skip cancelled rows, so without it the read walks
+the gym's whole booking history in `class_bookings_member_idx`. On a gym of 100,000 bookings over 1,000 members that was
+about 1,000 buffers per booking, measured before the index went in; with it the read takes 3 or 4.
+`bookings.booking-time.plan.test.ts` beside the booking service builds that gym and checks that the read stays an index
+scan of a few buffers.
+
 Keep the SQL file name, journal tag, index and snapshot name aligned.
 
 `databaseCode(error)` returns a database error's SQLSTATE code, also when Drizzle wraps the driver

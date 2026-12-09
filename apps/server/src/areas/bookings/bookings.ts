@@ -52,6 +52,11 @@ async function requireMember(tx: Transaction, context: BookingActor, memberId: s
   if (!member) notFound();
   if (member.anonymizedAt) { if (context.portal) notFound(); bookingConflict('erasedMember'); }
 }
+/** The latest booking time among a session's bookings, cancelled ones included; booking reads it under the session lock. */
+export function latestBookingTimeQuery(tx: Transaction, sessionId: string) {
+  return tx.select({ createdAt: classBookings.createdAt }).from(classBookings)
+    .where(eq(classBookings.sessionId, sessionId)).orderBy(desc(classBookings.createdAt)).limit(1);
+}
 /**
  * The creation time of a booking written while its session row is locked: the clock's now, or 1 ms after the
  * session's latest booking when that is not earlier. Several app processes can share one database with clocks
@@ -60,8 +65,7 @@ async function requireMember(tx: Transaction, context: BookingActor, memberId: s
  * another process with a clock ahead has booked the session, later bookings there follow that time.
  */
 async function lockedBookingTime(tx: Transaction, sessionId: string, now: Date): Promise<Date> {
-  const [latest] = await tx.select({ createdAt: classBookings.createdAt }).from(classBookings)
-    .where(eq(classBookings.sessionId, sessionId)).orderBy(desc(classBookings.createdAt)).limit(1);
+  const [latest] = await latestBookingTimeQuery(tx, sessionId);
   // A stored time finer than the millisecond reads back rounded down, so 1 ms after the read value is still later.
   return latest && latest.createdAt.getTime() >= now.getTime() ? new Date(latest.createdAt.getTime() + 1) : now;
 }
