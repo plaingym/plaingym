@@ -187,9 +187,10 @@ export async function applyProcessorRefund(tx: Transaction, context: MutationCon
     return applyRefund(tx, context, clock, invoice, { ...request, refundId: untagged[0]!.id }, {}, warnings);
   }
   const byHand = rows.filter(recordedByHand);
-  // Staff made the record after the writer read the rows: without the processor's list, a failure could take back money
-  // that another refund returned. The next run lists.
-  if (byHand.length && !input.refundsListed) conflict('Refunds must be listed beside a refund recorded by hand');
+  // Staff made a record after the writer read the rows: the processor's list, if any, may lack the refund it stands for,
+  // so a failure could take back money that refund returned. The next run lists again. What is left of a split record
+  // keeps its ID, so another report's write never looks like a new record.
+  if (byHand.some(row => !input.listedForRecords?.includes(row.id))) conflict('Refunds must be listed after a refund is recorded by hand');
   if (byHand.length && !besideRecord(rows, payment.amountCents, input)) {
     // Staff already recorded this money as refunded in Stripe. A pending refund changes nothing until it ends.
     if (value.status === 'pending') return result('ignored', invoice);

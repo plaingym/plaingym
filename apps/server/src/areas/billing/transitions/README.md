@@ -468,11 +468,11 @@ no row of its own may be that money or other money, such as a retry of a part th
 Neither times nor amounts can tell, since staff may record before making the refund and
 reports come in any order, so the writer (`../disputes-refunds.ts`) lists the payment's
 refunds at Stripe, outside the transaction, and passes those with no row of their own in
-`pendingRefunds`, with `refundsListed` set. When the payment's first such record is made after
-the writer read its rows, there is no list, so under the lock the report is refused as a
-conflict and changes nothing. A webhook job's next run lists; the restore check reports the
-refund as an issue. A later record beside an older one is not refused: the list taken for the
-older one is used. The reported one is other money, handled as any other Stripe refund, when
+`pendingRefunds`, with the IDs of the records it saw in `listedForRecords`. When staff make
+another record after the writer read its rows, the first or a later one, the list may lack the
+refund that record stands for, so under the lock the report is refused as a conflict and
+changes nothing. A webhook job's next run lists again; the restore check reports the refund as
+an issue. The reported one is other money, handled as any other Stripe refund, when
 the others of these that are succeeded or pending already cover every record. One the app
 sent covers none, and neither does one larger than every record (it replaces them once it
 succeeds), except that for a failed or canceled report every refund that succeeded counts,

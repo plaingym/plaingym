@@ -518,6 +518,42 @@ describe('a failed Stripe refund reported out of step with good ones', () => {
     expect(await l.owed()).toBeUndefined();
   });
 
+  it("reported while staff record more money beside an older record runs again with Stripe's new list", async () => {
+    const l = await cancelledLesson();
+    await l.record();
+    await l.report('re_30', 3000, 'failed');
+    l.inStripe('re_50', 5000);
+    expect(await l.owed()).toEqual([usd(3000)]);
+    const transitions = createInvoiceTransitions({ scope: db.forGym, clock: l.f.clock });
+    const list = vi.mocked(l.f.provider.listRefunds), before = list.mock.calls.length;
+    // After the writer listed Stripe's refunds for the older record, staff make another one and record it.
+    let pressed = false;
+    const writer = createDisputeRefundWriter({ scope: db.forGym, clock: l.f.clock, transitions: {
+      async processorRefund(context, request) {
+        if (!pressed) {
+          pressed = true;
+          l.inStripe('re_30_good', 3000);
+          await l.record(3000);
+        }
+        return transitions.processorRefund(context, request);
+      } } });
+    const failed = l.inStripe('re_30_retry', 3000, 'failed'), deliver = () => writer.refund(l.f.gymId, l.payment, failed, l.f.provider);
+    await expect(deliver()).rejects.toMatchObject({ code: 'conflict' });
+    expect(list.mock.calls).toHaveLength(before + 1);
+    const first = { amountCents: 3000, status: 'failed', processorId: 're_30' }, older = { amountCents: 5000, status: 'succeeded', processorId: null };
+    const newer = { amountCents: 3000, status: 'succeeded', processorId: null };
+    expect(await l.refunds()).toEqual([first, newer, older]);
+    expect(await l.notices()).toBe(1);
+    for (let delivery = 0; delivery < 2; delivery++) await deliver();
+    expect(await l.refunds()).toEqual([first, { ...first, processorId: 're_30_retry' }, newer, older]);
+    expect(await l.owed()).toBeUndefined();
+    await l.report('re_30_good', 3000);
+    await l.report('re_50', 5000);
+    expect(await l.refunds()).toEqual([first, { ...first, processorId: 're_30_retry' }, { ...newer, processorId: 're_30_good' },
+      { ...older, processorId: 're_50' }]);
+    expect(await l.owed()).toBeUndefined();
+  });
+
   it('takes nothing from a record that a larger good refund covers', async () => {
     const l = await cancelledLesson();
     await l.record();
