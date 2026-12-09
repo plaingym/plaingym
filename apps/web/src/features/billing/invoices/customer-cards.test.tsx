@@ -31,7 +31,7 @@ it('queues an import for this household and refreshes cards without needing an i
   expect(fetcher).toHaveBeenCalledWith(`/api/billing/households/${householdId}/payment-methods/import`, expect.objectContaining({ method: 'POST', body: '{}' }));
   imported = true;
   fireEvent.click(screen.getByRole('button', { name: 'Refresh payment methods' }));
-  await screen.findByText('Visa · 4242 · 12/2035');
+  await screen.findByText('Visa ending 4242 · 12/2035');
   expect(screen.getByText('Default payment method')).toBeDefined();
 });
 const card: MaskedPaymentMethod = { id: '00000000-0000-7000-8000-000000000003', householdId, createdAt: '2026-01-01T00:00:00Z',

@@ -47,7 +47,7 @@ it('shows a revoked method with no removal state as Removed with no retry button
 });
 it('offers Remove and Make default on an active card that is not the default', async () => {
   start([base]);
-  const item = (await screen.findByText('Visa · 4242 · 12/2035')).closest('li')!;
+  const item = (await screen.findByText('Visa ending 4242 · 12/2035')).closest('li')!;
   expect(within(item).getByRole('button', { name: 'Remove payment method' })).toBeDefined();
   expect(within(item).getByRole('button', { name: 'Make default' })).toBeDefined();
 });
@@ -75,11 +75,11 @@ it('hides Make default and shows the note when canBeDefault is false, and shows 
   expect(within(bankItem).queryByRole('button', { name: 'Make default' })).toBeNull();
   expect(within(bankItem).getByRole('button', { name: 'Remove payment method' })).toBeDefined();
 
-  const eligibleItem = (await screen.findByText('Visa · 1111 · 12/2035')).closest('li')!;
+  const eligibleItem = (await screen.findByText('Visa ending 1111 · 12/2035')).closest('li')!;
   expect(within(eligibleItem).getByRole('button', { name: 'Make default' })).toBeDefined();
   expect(within(eligibleItem).queryByText("This bank account can't be used for automatic charges at this gym, so it can't be the default.")).toBeNull();
 
-  const omittedItem = (await screen.findByText('Visa · 4242 · 12/2035')).closest('li')!;
+  const omittedItem = (await screen.findByText('Visa ending 4242 · 12/2035')).closest('li')!;
   expect(within(omittedItem).getByRole('button', { name: 'Make default' })).toBeDefined();
   expect(within(omittedItem).queryByText("This bank account can't be used for automatic charges at this gym, so it can't be the default.")).toBeNull();
 
@@ -102,7 +102,7 @@ it('warns on a default row that canBeDefault false marks, and on no other defaul
   expect(within(bankItem).queryByRole('button', { name: 'Make default' })).toBeNull();
   expect(screen.getAllByText(warning)).toHaveLength(1);
   cleanup();
-  for (const [card, label] of [[eligible, 'Visa · 1111 · 12/2035'], [omitted, 'Visa · 4242 · 12/2035']] as const) {
+  for (const [card, label] of [[eligible, 'Visa ending 1111 · 12/2035'], [omitted, 'Visa ending 4242 · 12/2035']] as const) {
     start([card]);
     const item = (await screen.findByText(label)).closest('li')!;
     expect(within(item).getByText('Default payment method')).toBeDefined();

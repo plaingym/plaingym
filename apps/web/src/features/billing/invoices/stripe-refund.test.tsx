@@ -63,7 +63,7 @@ it('names the amount, records exactly it, and shows the refund as recorded by st
   // The invoice's own total isn't the amount being confirmed.
   expect(form.textContent).not.toContain('$80.00');
   expect(bodies).toEqual([]);
-  fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+  fireEvent.click(screen.getByRole('button', { name: /^Record \S+ refund$/ }));
   await screen.findByText('The refund made in Stripe is recorded.');
   expect(bodies).toEqual([{ amountCents: 5000, currency: 'USD' }]);
   await screen.findByText('Recorded by staff as already refunded in Stripe');
@@ -73,6 +73,6 @@ it('names the amount, records exactly it, and shows the refund as recorded by st
 it('keeps the form open with the reason when the amount has changed', async () => {
   start(true, left, 'stripe_refund_changed');
   fireEvent.click(await screen.findByRole('button', { name: button }));
-  fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+  fireEvent.click(await screen.findByRole('button', { name: /^Record \S+ refund$/ }));
   expect((await screen.findByRole('alert')).textContent).toContain('The amount left to refund has changed, so nothing was recorded.');
 });

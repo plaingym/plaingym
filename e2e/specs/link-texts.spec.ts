@@ -46,7 +46,7 @@ for (const width of [360, 1280]) {
       await accessibleLayout(page, info, 'text-link-recipients-' + width);
       await mkdir('coverage/link-texts', { recursive: true });
       await writeFile(`coverage/link-texts/${width}-recipients.png`, await page.screenshot({ fullPage: true }));
-      await page.getByRole('region', { name: 'Pay link', exact: true }).getByRole('button', { name: 'Confirm', exact: true }).click();
+      await page.getByRole('region', { name: 'Pay link', exact: true }).getByRole('button', { name: 'Send pay link', exact: true }).click();
       await expect(page.getByText(/earlier message may have been delivered/)).toBeVisible();
       await page.getByRole('button', { name: 'Send again', exact: true }).click();
       await expect(page.getByText('Pay link sent to the household.', { exact: true })).toBeVisible();
@@ -60,7 +60,7 @@ for (const width of [360, 1280]) {
       await page.getByRole('button', { name: 'Send or share pay link', exact: true }).click();
       await expect(page.getByRole('option', { name: /Consented Recipient.*Payer only/ })).toHaveAttribute('disabled', '');
       await delivery.selectOption('sms:household');
-      await page.getByRole('region', { name: 'Pay link', exact: true }).getByRole('button', { name: 'Confirm', exact: true }).click();
+      await page.getByRole('region', { name: 'Pay link', exact: true }).getByRole('button', { name: 'Send pay link', exact: true }).click();
       await expect.poll(() => sends.length).toBe(3);
       expect(sends[2]).toMatchObject({ channel: 'sms' });
       expect(sends[2]!.recipientMemberId).toBeUndefined();

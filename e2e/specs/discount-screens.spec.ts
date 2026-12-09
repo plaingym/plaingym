@@ -42,8 +42,8 @@ for (const width of [360, 1280]) {
     await owner.browser(context); const page = await context.newPage();
     try {
       await page.goto(gymOrigin + '/admin/billing/plans');
-      await page.getByRole('button', { name: 'Create discount', exact: true }).click();
-      await page.getByLabel('Discount name').fill(name); await page.getByLabel('Discount code').fill(code);
+      await page.getByRole('button', { name: 'Add discount', exact: true }).click();
+      await page.getByLabel('Name', { exact: true }).fill(name); await page.getByLabel('Code (optional)', { exact: true }).fill(code);
       await page.getByLabel('Discount type').selectOption('percent'); await page.getByLabel('Percentage (up to 100)').fill('25');
       await page.getByRole('combobox', { name: /^Duration/ }).selectOption('cycles'); await page.getByLabel('Number of cycles').fill('3');
       await page.getByLabel('Also waive the sign-up fee').check(); await check(page, info, 'editor-' + width);
@@ -105,11 +105,11 @@ for (const width of [360, 1280]) {
       await page.getByRole('button', { name: 'Remove discount', exact: true }).click(); await expect(page.getByRole('button', { name: 'Add discount', exact: true })).toBeVisible();
       await page.goto(gymOrigin + '/admin/billing/plans'); await page.getByRole('button', { name: 'Edit Replacement ' + width, exact: true }).click();
       await expect(page.getByLabel('Discount type')).toBeDisabled(); await check(page, info, 'locked-' + width);
-      await page.getByLabel('Discount name').fill(name); await page.getByRole('button', { name: 'Save discount', exact: true }).click();
+      await page.getByLabel('Name', { exact: true }).fill(name); await page.getByRole('button', { name: 'Save discount', exact: true }).click();
       await expect(page.getByRole('dialog').getByRole('alert')).toContainText('name or code already exists');
       await expect(page.getByRole('button', { name: 'Save discount', exact: true })).toBeEnabled();
       await check(page, info, 'duplicate-refused-' + width);
-      await page.getByLabel('Discount name').fill('Replacement ' + width);
+      await page.getByLabel('Name', { exact: true }).fill('Replacement ' + width);
       await page.getByLabel('Active', { exact: true }).uncheck(); await page.getByRole('button', { name: 'Save discount', exact: true }).click();
       await expect(page.getByRole('dialog')).toHaveCount(0);
       const stored = (await owner.json<{ data: { active: boolean } }>('/api/billing/discounts/' + replacement.id)).data;
@@ -120,11 +120,11 @@ for (const width of [360, 1280]) {
       await editor.getByLabel('Name', { exact: true }).fill('Conflict plan ' + width);
       await editor.getByLabel(new RegExp('^Conflict tax ' + width)).check();
       await owner.json('/api/billing/tax-rates/' + tax.id, 'PATCH', { revision: 1, active: false });
-      await editor.getByRole('button', { name: 'Save', exact: true }).click();
+      await editor.getByRole('button', { name: 'Save plan', exact: true }).click();
       await expect(editor.getByRole('alert')).toContainText('A selected tax rate is inactive');
-      await expect(editor.getByRole('button', { name: 'Save', exact: true })).toBeEnabled();
+      await expect(editor.getByRole('button', { name: 'Save plan', exact: true })).toBeEnabled();
       await check(page, info, 'catalog-tax-refused-' + width);
-      await editor.getByRole('button', { name: 'Save', exact: true }).click();
+      await editor.getByRole('button', { name: 'Save plan', exact: true }).click();
       await expect(editor).toHaveCount(0);
       await page.goto(gymOrigin + '/admin/members/' + member.id);
       const family = page.getByLabel('Family discount (%)', { exact: true });

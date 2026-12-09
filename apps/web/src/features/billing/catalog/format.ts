@@ -7,6 +7,8 @@ export { amountInputPattern, amountInputStep, minorUnitsToInput, parseMinorUnits
 export const text = (key: string) => t('billing/catalog:' + key);
 /** A catalog message with values. */
 export const say = (key: string, values: Record<string, string | number>) => t('billing/catalog:' + key, values);
+/** One card style for every catalog item: plans, tax rates, charge types, class packs and discounts. */
+export const catalogCard = 'min-w-0 space-y-2 rounded-lg border border-border bg-card p-4';
 export const selectClass = 'min-h-11 w-full min-w-0 rounded-md border border-input bg-background px-3 text-base';
 /** A non-negative decimal with up to `places` fraction digits as an integer of 10^-places units (tax rates; prices use parseMinorUnits). */
 export function decimalUnits(value: string, places: number) {

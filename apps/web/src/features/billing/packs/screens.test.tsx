@@ -44,7 +44,7 @@ function editor(api: PackClient, record?: ClassPack) {
   start(<PackEditor {...(record ? { record } : {})} currency="CAD" taxes={[]} client={api} close={vi.fn()} saved={vi.fn()}/>);
 }
 const field = (label: string | RegExp, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
-const submit = () => fireEvent.submit(screen.getByRole('button', { name: 'Save' }).closest('form')!);
+const submit = () => fireEvent.submit(screen.getByRole('button', { name: 'Save class pack' }).closest('form')!);
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
 it('asks before discarding pack edits through Cancel and keeps them when staying', () => {
@@ -105,13 +105,13 @@ it.each([true, false])('archives or restores through the active flag: %s', async
 it('holds the stale revision and prevents saving again until the editor is reopened', async () => {
   const api = client(); vi.mocked(api.call).mockRejectedValue(new ApiError(409, 'conflict', ['revision_conflict'])); editor(api, pack); submit();
   expect(await screen.findByRole('alert')).toHaveProperty('textContent', expect.stringContaining('changed elsewhere'));
-  expect(screen.getByRole('button', { name: 'Save' })).toHaveProperty('disabled', true);
+  expect(screen.getByRole('button', { name: 'Save class pack' })).toHaveProperty('disabled', true);
   submit(); expect(api.call).toHaveBeenCalledOnce();
 });
 it('words an unclassified conflict as a refusal and leaves Save available', async () => {
   const api = client(); vi.mocked(api.call).mockRejectedValue(new ApiError(409, 'conflict', [])); editor(api, pack); submit();
   expect(await screen.findByRole('alert')).toHaveProperty('textContent', expect.stringContaining('The server refused this change.'));
-  expect(screen.getByRole('button', { name: 'Save' })).toHaveProperty('disabled', false);
+  expect(screen.getByRole('button', { name: 'Save class pack' })).toHaveProperty('disabled', false);
 });
 it('lists archived packs only when requested', async () => {
   const api = client(); vi.mocked(api.packs).mockResolvedValue([pack, { ...pack, id: id(11), name: 'Old pack', active: false }]);
@@ -123,7 +123,8 @@ it('wraps an unbroken pack name through the plans page rule', async () => {
   const api = client(), name = 'P'.repeat(60); vi.mocked(api.packs).mockResolvedValue([{ ...pack, name }]);
   start(<div className={userNames}><PackCatalog gymId={id(1)} client={api}/></div>);
   expect(breaksAnywhere(await screen.findByRole('heading', { name }))).toBe(true);
-  expect(breaksAnywhere(screen.getByRole('button', { name: 'Edit ' + name }))).toBe(true);
+  // The card's edit button shows only "Edit"; the name is in its accessible name.
+  expect(screen.getByRole('button', { name: 'Edit ' + name }).textContent).toBe('Edit');
   expect(screen.getByRole('region', { name: 'Class packs' }).className).not.toContain('wrap-anywhere');
 });
 it('reloads packs and tax rates when the catalog section refreshes after a tax change', async () => {
@@ -282,7 +283,7 @@ it.each(['owner', 'admin', 'front_desk', 'coach'] as const)('registers and rende
 it.each(['currency_mismatch', 'tax_inactive'])('keeps Save available for the specific %s refusal', async reason => {
   const api = client(); vi.mocked(api.call).mockRejectedValue(new ApiError(409, 'conflict', [reason])); editor(api, pack); submit();
   expect(await screen.findByRole('alert')).toHaveProperty('textContent', expect.stringContaining(reason === 'currency_mismatch' ? 'currency' : 'tax'));
-  expect(screen.getByRole('button', { name: 'Save' })).toHaveProperty('disabled', false);
+  expect(screen.getByRole('button', { name: 'Save class pack' })).toHaveProperty('disabled', false);
   expect(screen.queryByText(/changed elsewhere/)).toBeNull();
 });
 it.each([false, true])('follows credit effects only after an invoice changes: %s', async changed => {

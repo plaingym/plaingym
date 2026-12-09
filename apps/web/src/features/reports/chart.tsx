@@ -5,7 +5,11 @@ import { useId } from 'react';
 import { text } from './data.js';
 
 export interface ChartSeries { label: string; values: number[]; line?: boolean }
-/** Small SVG chart; the immediately following table is the full text alternative. */
+/**
+ * Small SVG chart; the immediately following table is the full text alternative. The SVG scales with its box, so it is
+ * capped in width and draws its axis labels only from `lg`, where they render at about 12 to 16 px; below that the
+ * caption under it gives the range and scale.
+ */
 export function ReportChart({ title, periods, series, monthly = false, format = formatCount }: {
   title: string; periods: string[]; series: ChartSeries[]; monthly?: boolean; format?: (value: number) => string;
 }) {
@@ -19,12 +23,12 @@ export function ReportChart({ title, periods, series, monthly = false, format = 
   const tones = ['text-primary', 'text-muted-foreground', 'text-foreground'];
   return <figure className="min-w-0 space-y-2 rounded-xl border border-border p-3">
     <figcaption className="font-medium">{title}</figcaption>
-    <p id={id + '-description'} className="text-sm text-muted-foreground">{text('chartHelp')}</p>
-    <svg role="img" aria-labelledby={id + '-title'} aria-describedby={id + '-description'} viewBox="0 0 610 220" className="h-auto w-full">
+    <p id={id + '-description'} className="sr-only">{text('chartHelp')}</p>
+    <svg role="img" aria-labelledby={id + '-title'} aria-describedby={id + '-description'} viewBox="0 0 610 220" className="h-auto w-full max-w-3xl">
       <title id={id + '-title'}>{title}</title>
       <line x1="50" y1={y(0)} x2="590" y2={y(0)} className="stroke-border" />
-      <text x="4" y="18" className="hidden fill-muted-foreground text-[12px] sm:block">{format(max)}</text>
-      <text x="4" y="190" className="hidden fill-muted-foreground text-[12px] sm:block">{format(min)}</text>
+      <text x="4" y="18" className="hidden fill-muted-foreground text-[12px] lg:block">{format(max)}</text>
+      <text x="4" y="190" className="hidden fill-muted-foreground text-[12px] lg:block">{format(min)}</text>
       {series.map((item, seriesIndex) => <g key={item.label} className={tones[seriesIndex % tones.length]}>
         {item.line ? <>
           <polyline fill="none" stroke="currentColor" strokeWidth="2" points={item.values.map((value, index) => `${x(index)},${y(value)}`).join(' ')} />
@@ -35,7 +39,7 @@ export function ReportChart({ title, periods, series, monthly = false, format = 
         </rect>)}
       </g>)}
       {labels.map((label, index) => (index === 0 || index === periods.length - 1 || (index % labelStep === 0 && periods.length - 1 - index >= labelStep))
-        && <text key={index} x={x(index)} y="210" textAnchor={index === periods.length - 1 ? 'end' : 'middle'} className="hidden fill-muted-foreground text-[12px] sm:block">{label}</text>)}
+        && <text key={index} x={x(index)} y="210" textAnchor={index === periods.length - 1 ? 'end' : 'middle'} className="hidden fill-muted-foreground text-[12px] lg:block">{label}</text>)}
     </svg>
     <p className="text-sm text-muted-foreground">{text('chartRange', { from: labels[0] ?? '', to: labels.at(-1) ?? '', min: format(min), max: format(max) })}</p>
     <ul className="flex flex-wrap gap-3 text-sm">{series.map((item, index) => <li key={item.label} className="flex items-center gap-2">

@@ -271,7 +271,7 @@ describe('general settings and the cached shell summary', () => {
       <OneOffEditor gymId={settings.id} householdId={id(3)} custom catalog client={invoices} close={() => {}} created={() => {}}/>
     </ShellServicesContext.Provider></QueryClientProvider>);
     const editor = screen.getByRole('dialog');
-    fireEvent.change(await within(editor).findByLabelText('Charge source'), { target: { value: 'custom' } });
+    fireEvent.change(await within(editor).findByLabelText('Amount from'), { target: { value: 'custom' } });
     expect(within(editor).getByLabelText('Amount (CAD)')).toBeDefined();
 
     const currency = await screen.findByRole('form', { name: 'Language and region' });

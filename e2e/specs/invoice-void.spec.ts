@@ -19,14 +19,15 @@ for (const width of [360, 1280]) {
       await page.goto(gymOrigin + '/admin/billing/invoices');
       await page.getByRole('button', { name: 'View invoice ' + bill.number, exact: true }).click();
       await page.getByRole('button', { name: 'Void invoice', exact: true }).click();
-      const reason = page.getByRole('textbox', { name: 'Reason', exact: true });
+      const view = page.getByRole('region', { name: 'Void invoice', exact: true });
+      const reason = view.getByRole('textbox', { name: 'Reason (kept in the audit log)', exact: true });
       await expect(reason).toHaveAttribute('required', '');
       await reason.fill('Invoice entered in error');
-      await expect(page.getByText('This invoice will no longer be owed.', { exact: false })).toBeVisible();
+      await expect(view.getByText(/The household will no longer owe \S+\./)).toBeVisible();
       await accessibleLayout(page, info, 'invoice-void-' + width);
       await mkdir('coverage/invoice-void', { recursive: true });
       await writeFile(`coverage/invoice-void/${width}.png`, await page.screenshot({ fullPage: true }));
-      await page.getByRole('button', { name: 'Confirm', exact: true }).click();
+      await view.getByRole('button', { name: 'Void invoice', exact: true }).click();
       await expect(page.getByText('Invoice voided. No payment is owed on this invoice.')).toBeVisible();
       await expect(page.getByRole('button', { name: 'Void invoice', exact: true })).toHaveCount(0);
       await expect(page.getByRole('button', { name: 'Charge saved payment method', exact: true })).toHaveCount(0);

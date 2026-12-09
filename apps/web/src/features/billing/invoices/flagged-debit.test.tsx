@@ -12,6 +12,8 @@ import { createInvoiceClient } from './api.js';
 import { InvoiceDetails, type InvoiceAccess } from './detail.js';
 
 afterEach(cleanup);
+/** The flagged debit actions' buttons, named for their result. */
+const submitAction = /^(Stop waiting|Record debit)$/;
 const id = (n: number) => '019a0af0-9c00-7000-8000-' + String(n).padStart(12, '0');
 const createdAt = '2026-10-25T12:00:00Z', gymId = id(1), home = id(2);
 const invoice: Invoice = { id: id(3), createdAt, householdId: home, kind: 'one_off', status: 'processing', number: 42,
@@ -86,14 +88,14 @@ it("shows Stripe's payment as read now, then records exactly that payment and cu
   const bodies = start(owner);
   fireEvent.click(await screen.findByRole('button', { name: button }));
   await screen.findByText(/Stripe reports this bank debit as settled, but it was paid by a Stripe customer other than this household's/);
-  const form = screen.getByRole('button', { name: 'Confirm' }).closest('form')!;
+  const form = screen.getByRole('button', { name: submitAction }).closest('form')!;
   await within(form).findByText('pi_3Q0settledDebit');
   expect(within(form).getByText('cus_payer')).toBeDefined();
   expect(within(form).getByText('cus_household')).toBeDefined();
   expect(within(form).getByText(formatMinorUnits(2500, 'USD', 'en'))).toBeDefined();
   expect(within(form).getByText('Settled').nextElementSibling?.textContent).toMatch(/2026/);
   expect(bodies).toEqual([{}]);
-  fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+  fireEvent.click(screen.getByRole('button', { name: submitAction }));
   await screen.findByText('The bank debit is recorded and the invoice is paid.');
   expect(bodies).toEqual([{}, { confirm: { paymentIntentId: 'pi_3Q0settledDebit', stripeCustomerId: 'cus_payer' } }]);
   await waitFor(() => expect(screen.queryByRole('button', { name: button })).toBeNull());
@@ -106,7 +108,7 @@ it('offers no confirm until the check answers, and shows why the check was refus
   expect(failed.textContent).toContain("Stripe's payment couldn't be shown");
   expect(failed.textContent).toContain('Stripe still shows this debit as open, so there is no settled payment to record yet.');
   expect(failed.textContent).not.toContain('Cancel the payment');
-  expect((screen.getByRole('button', { name: 'Confirm' }) as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByRole('button', { name: submitAction }) as HTMLButtonElement).disabled).toBe(true);
   expect(bodies).toEqual([{}]);
 });
 
@@ -114,7 +116,7 @@ it("shows a record's refusal in the form and reads Stripe again when the debit c
   const bodies = start(owner, body => (body as { confirm?: unknown }).confirm ? refusal('debit_changed') : Response.json({ data: { debit, invoice: null } }));
   fireEvent.click(await screen.findByRole('button', { name: button }));
   await screen.findByText('pi_3Q0settledDebit');
-  fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+  fireEvent.click(screen.getByRole('button', { name: submitAction }));
   expect((await screen.findByRole('alert')).textContent).toContain('Stripe now reports a different debit or customer than the one shown.');
   await waitFor(() => expect(bodies).toHaveLength(3));
   expect(bodies[2]).toEqual({});
@@ -122,7 +124,7 @@ it("shows a record's refusal in the form and reads Stripe again when the debit c
   start(owner, body => (body as { confirm?: unknown }).confirm ? refusal('payments_unavailable', 503) : Response.json({ data: { debit, invoice: null } }));
   fireEvent.click(await screen.findByRole('button', { name: button }));
   await screen.findByText('pi_3Q0settledDebit');
-  fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+  fireEvent.click(screen.getByRole('button', { name: submitAction }));
   expect((await screen.findByRole('alert')).textContent).toContain("Stripe couldn't be reached, so nothing was recorded. Try again shortly.");
 });
 
@@ -132,11 +134,11 @@ it('drops the shown payment and the confirm when the read after a changed debit 
     : ++checks > 1 ? refusal('debit_not_flagged') : Response.json({ data: { debit, invoice: null } }));
   fireEvent.click(await screen.findByRole('button', { name: button }));
   await screen.findByText('pi_3Q0settledDebit');
-  fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+  fireEvent.click(screen.getByRole('button', { name: submitAction }));
   await screen.findByText("Stripe's payment couldn't be shown");
   expect(screen.queryByText('pi_3Q0settledDebit')).toBeNull();
   expect(screen.queryByText('cus_payer')).toBeNull();
-  expect((screen.getByRole('button', { name: 'Confirm' }) as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByRole('button', { name: submitAction }) as HTMLButtonElement).disabled).toBe(true);
   expect(bodies).toEqual([{}, { confirm: { paymentIntentId: 'pi_3Q0settledDebit', stripeCustomerId: 'cus_payer' } }, {}]);
 });
 
@@ -150,7 +152,7 @@ it('lays the payment out for a 360 px phone: one column, long Stripe IDs wrap, f
   expect(list.className.split(' ')).toEqual(expect.arrayContaining(['grid', 'min-w-0', 'sm:grid-cols-2']));
   expect(list.className).not.toMatch(/(^| )grid-cols-/);
   for (const text of ['pi_3Q0settledDebit', 'cus_payer', 'cus_household']) expect(screen.getByText(text).className).toContain('break-all');
-  expect(screen.getByRole('button', { name: 'Confirm' }).className).toContain('w-full');
+  expect(screen.getByRole('button', { name: submitAction }).className).toContain('w-full');
 });
 
 it('shows the dialog in Portuguese', async () => {
@@ -163,7 +165,7 @@ it('shows the dialog in Portuguese', async () => {
     for (const label of ['Pagamento no Stripe', 'Pago pelo cliente do Stripe', 'Cliente do Stripe desta família', 'Concluído em'])
       expect(within(form).getByText(label)).toBeDefined();
     expect(within(form).getByText('Valor').nextElementSibling?.textContent).toBe(formatMinorUnits(2500, 'USD', 'pt-BR'));
-    fireEvent.click(within(form).getByRole('button', { name: 'Confirmar' }));
+    fireEvent.click(within(form).getByRole('button', { name: 'Registrar débito' }));
     expect((await screen.findByRole('alert')).textContent).toContain('O valor ou a moeda deste débito no Stripe não é o da fatura');
     expect(bodies).toHaveLength(2);
     expect(document.body.textContent).not.toContain('billing/payments:');

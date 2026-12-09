@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useRef, useState, type FormEvent } from 'react';
+import { useId, useRef, useState, type FormEvent } from 'react';
 import { createDiscountRequestSchema, type Discount, type Plan } from '@plaingym/shared/contracts';
 import { minorUnitsToInput, parseMinorUnits } from '@plaingym/shared/money';
 import { ApiError } from '../../../lib/api.js';
-import { Dialog, DialogCancel } from '../../../components/ui/dialog.js';
+import { Dialog, DialogActions, DialogCancel } from '../../../components/ui/dialog.js';
+import { HelpTip } from '../../../components/ui/help-tip.js';
 import { Alert } from '../../../components/ui/alert.js';
 import { Button } from '../../../components/ui/button.js';
 import { Input } from '../../../components/ui/input.js';
@@ -22,6 +23,7 @@ export function DiscountEditor({ record, currency, plans, client, close, saved }
   const [refused, setRefused] = useState(false);
   const inFlight = useRef(false), locked = record?.termsLocked ?? false;
   const denomination = record?.currency ?? currency;
+  const eligible = plans.filter(plan => plan.currency === denomination), codeField = useId();
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); if (inFlight.current || stale) return;
     const form = new FormData(event.currentTarget);
@@ -54,8 +56,11 @@ export function DiscountEditor({ record, currency, plans, client, close, saved }
       {error && <Alert variant="error" focusOnReveal role="alert">{error}</Alert>}
       <fieldset disabled={busy} className="grid min-w-0 gap-4 sm:grid-cols-2">
         <Label className="block min-w-0 sm:col-span-2">{text('name')}<Input name="name" required maxLength={100} defaultValue={record?.name}/></Label>
-        <Label className="block min-w-0 sm:col-span-2">{text('code')}<Input name="code" pattern="[A-Za-z0-9\-]{3,40}" maxLength={40} defaultValue={record?.code ?? ''}/></Label>
-        <p className="text-sm text-muted-foreground sm:col-span-2">{text('codeHelp')}</p>
+        <div className="min-w-0 sm:col-span-2">
+          <div className="flex items-center gap-1"><Label htmlFor={codeField}>{text('codeOptional')}</Label><HelpTip label={text('codeOptional')}>{text('codeMore')}</HelpTip></div>
+          <Input id={codeField} name="code" className="sm:max-w-xs" pattern="[A-Za-z0-9\-]{3,40}" maxLength={40} defaultValue={record?.code ?? ''}/>
+          <p className="mt-1 text-sm text-muted-foreground">{text('codeHelp')}</p>
+        </div>
         <fieldset disabled={locked} className="min-w-0 space-y-4 sm:col-span-2">
           <legend className="font-medium">{text('terms')}</legend>
           <p className="text-sm text-muted-foreground">{text(locked ? 'locked' : 'termsHelp')}</p>
@@ -75,13 +80,13 @@ export function DiscountEditor({ record, currency, plans, client, close, saved }
         <Label className="block min-w-0">{text('endsOn')}<Input name="endsOn" type="date" defaultValue={record?.endsOn ?? ''}/></Label>
         <Label className="block min-w-0">{text('maxUses')}<Input name="maxUses" type="number" min={Math.max(record?.uses ?? 0, 1)} step={1} defaultValue={record?.maxUses ?? ''}/></Label>
         <p className="text-sm text-muted-foreground sm:col-span-2">{text('limitsHelp')}</p>
-        <fieldset className="min-w-0 sm:col-span-2"><legend className="font-medium">{text('plans')}</legend>
+        {eligible.length > 0 && <fieldset className="min-w-0 sm:col-span-2"><legend className="font-medium">{text('plans')}</legend>
           <p className="text-sm text-muted-foreground">{text('plansHelp')}</p>
-          {plans.filter(plan => plan.currency === denomination).map(plan => <CheckboxField key={plan.id} name="planIds" value={plan.id} label={plan.name} defaultChecked={record?.planIds.includes(plan.id)}/>)}
-        </fieldset>
+          {eligible.map(plan => <CheckboxField key={plan.id} name="planIds" value={plan.id} label={plan.name} defaultChecked={record?.planIds.includes(plan.id)}/>)}
+        </fieldset>}
         <CheckboxField name="active" label={text('active')} defaultChecked={record?.active ?? true}/>
-        <div className="flex flex-col gap-2 sm:col-span-2 sm:flex-row"><Button type="submit" disabled={stale}>{text(busy ? 'saving' : 'save')}</Button>
-          <DialogCancel variant="outline">{text(stale ? 'closeReload' : 'cancel')}</DialogCancel></div>
+        <DialogActions className="sm:col-span-2"><Button type="submit" disabled={stale}>{text(busy ? 'saving' : 'save')}</Button>
+          <DialogCancel variant="outline">{text(stale ? 'closeReload' : 'cancel')}</DialogCancel></DialogActions>
       </fieldset>
     </form>
   </Dialog>;

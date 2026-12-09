@@ -9,7 +9,12 @@ with a back control and focus restored to the action button that was clicked, ex
 after a charge or refund that didn't succeed, when the focus goes to its message,
 and after a success that removes or disables that action, when the success message
 takes it, or, with none (cash, check or a refund), the household heading above the
-invoice's details.
+invoice's details. Each action view names the invoice and its amount (record-debit
+and Stripe-refund views name their own amount instead) and says what
+the action does before its button, which names the result (**Record $X payment**,
+**Charge $X**, **Void invoice**); void and refund buttons are destructive, and
+**Void invoice** sits apart from the other invoice actions. Status badges are
+colored by status, and a review hold adds its own badge.
 
 Household billing and invoice details share `CardList` for payment methods and
 their confirmations. Household billing is available before an invoice exists. Staff with
@@ -88,13 +93,13 @@ flagged because its Stripe customer isn't the household's and has no charge-runn
 attempt still open or succeeded (the detail's `debitMismatch`), owners (`integrations.manage`, the access's `settleDebit`) also
 see **Record this settled bank debit**: its dialog reads Stripe when it opens and shows the payment
 (intent ID, amount, the Stripe customer that paid, the household's Stripe customer
-and the settled time), with Confirm disabled until that read answers; Confirm
+and the settled time), with **Record debit** disabled until that read answers; it
 records exactly that intent and customer, and the page then says the invoice is
 paid. A refusal of the read or the record shows its reason (a changed debit reads
 Stripe again); long Stripe IDs wrap on a phone. An invoice with
 `stripeRefundLeftCents` (a cancelled private lesson whose card refund a Stripe
 disconnect left to staff) offers staff with `refunds.create` **Already refunded in
-Stripe**: the form names the amount, Confirm records exactly that amount without
+Stripe**: the form names the amount, and its button (**Record $X refund**) records exactly that amount without
 sending money, and the page then says it is recorded. Server routes enforce the same permissions. A
 failed charge reports that the invoice remains open; unresolved outcomes tell
 staff to check the invoice before collecting another payment. A refund that

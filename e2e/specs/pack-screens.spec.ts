@@ -24,14 +24,14 @@ for (const width of [360, 1280]) {
     await owner.browser(context); const page = await context.newPage();
     try {
       await page.goto(gymOrigin + '/admin/billing/plans');
-      await page.getByRole('button', { name: 'Create class pack' }).click();
+      await page.getByRole('button', { name: 'Add class pack' }).click();
       const name = 'Class pack ' + width + ' ' + 'Q'.repeat(56);
       await page.getByLabel('Name', { exact: true }).fill(name);
       await page.getByLabel('Price (' + settings.currency + ')').fill('12');
       await page.getByLabel('Credits', { exact: true }).fill('10');
       await page.getByLabel('Expiry days (optional)').fill('90');
       await check(page, info, 'editor-' + width);
-      await page.getByRole('button', { name: 'Save', exact: true }).click();
+      await page.getByRole('button', { name: 'Save class pack', exact: true }).click();
       await expect(page.getByRole('dialog')).toHaveCount(0);
       await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
       await check(page, info, 'catalog-' + width);
@@ -46,7 +46,7 @@ for (const width of [360, 1280]) {
       await expect(invoice.getByRole('button', { name: 'Record cash or check' })).toBeVisible();
       await check(page, info, 'invoice-' + width);
       await invoice.getByRole('button', { name: 'Record cash or check' }).click();
-      await invoice.getByRole('button', { name: 'Confirm', exact: true }).click();
+      await invoice.getByRole('button', { name: /^Record .+ payment$/ }).click();
       await expect(invoice.getByText('Paid', { exact: true }).first()).toBeVisible();
       await invoice.getByRole('button', { name: 'Close', exact: true }).click();
       await expect(page.getByText('Available credits: 10')).toBeVisible();

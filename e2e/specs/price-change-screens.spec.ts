@@ -41,8 +41,8 @@ for (const width of [360, 1280]) test('plan price selection, summary, warning an
   try {
     await page.goto(gymOrigin + '/admin/billing/plans');
     await page.getByRole('button', { name: 'Edit ' + name, exact: true }).click();
-    await page.getByLabel('Amount (' + settings.currency + ')').fill('120.00');
-    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.getByLabel('Price (' + settings.currency + ')').fill('120.00');
+    await page.getByRole('button', { name: 'Save plan', exact: true }).click();
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByRole('heading', { name: 'Change plan price' })).toBeVisible();
     await capture(page, info, 'choice-' + width);
@@ -79,9 +79,9 @@ for (const width of [360, 1280]) test('plan price selection, summary, warning an
       if (request.method() === 'GET' && new URL(request.url()).pathname === '/api/billing/plans/' + plan.id + '/price-change') termsPreviews.push(request.url());
     });
     await page.getByRole('button', { name: 'Edit ' + name, exact: true }).click();
-    await page.getByLabel('Amount (' + settings.currency + ')').fill('130.00');
+    await page.getByLabel('Price (' + settings.currency + ')').fill('130.00');
     await page.getByLabel('Billing interval').selectOption('annual');
-    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.getByRole('button', { name: 'Save plan', exact: true }).click();
     await expect(dialog.getByRole('radio')).toHaveCount(1);
     await expect(dialog.getByRole('note')).toContainText('Changing the billing interval or currency applies only to new members');
     await capture(page, info, 'terms-new-only-' + width);

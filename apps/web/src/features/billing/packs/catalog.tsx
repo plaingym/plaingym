@@ -3,8 +3,10 @@ import { formatCount } from '../../../lib/count.js';
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ClassPack } from '@plaingym/shared/contracts';
-import { money } from '../catalog/format.js';
+import { catalogCard, money } from '../catalog/format.js';
+import { CatalogHeader } from '../catalog/header.js';
 import { Button } from '../../../components/ui/button.js';
+import { Badge } from '../../../components/ui/table.js';
 import { CheckboxField } from '../../../components/ui/select.js';
 import { LoadingState, ErrorState, EmptyState } from '../../../components/ui/states.js';
 import { packCatalogKey, packClient, type PackClient } from './api.js';
@@ -22,20 +24,17 @@ export function PackCatalog({ gymId, client = packClient }: { gymId: string; cli
   const refresh = () => { setEditor(null); void cache.invalidateQueries({ queryKey: ['billing', gymId] }); };
   const packs = useQuery({ queryKey: packCatalogKey(gymId), queryFn: () => client.packs() });
   const rows = packs.data?.filter(pack => archived || pack.active);
-  return <section aria-label={text('catalogTitle')} className="min-w-0 space-y-4 border-t pt-5">
-    <h2 className="text-lg font-semibold">{text('catalogTitle')}</h2>
+  return <section aria-label={text('catalogTitle')} className="min-w-0 space-y-3 border-t pt-5">
+    <CatalogHeader title={text('catalogTitle')}>{data.data && packs.data && <Button variant="outline" className="w-full sm:w-auto" onClick={() => setEditor('new')}>{text('createPack')}</Button>}</CatalogHeader>
     {(data.isPending || packs.isPending) && <LoadingState/>}{(data.isError || packs.isError) && <ErrorState onRetry={() => { void data.refetch(); void packs.refetch(); }}/> }
     {data.data && packs.data && <>
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <CheckboxField label={text('showArchived')} checked={archived} onChange={event => setArchived(event.target.checked)}/>
-        <Button onClick={() => setEditor('new')}>{text('createPack')}</Button>
-      </div>
-      {!rows?.length && <EmptyState title={text('noPacks')} description={text('noPacksHelp')}/>}
-      <ul className="grid min-w-0 gap-3 lg:grid-cols-2">{rows?.map(pack => <li key={pack.id} className="min-w-0 space-y-2 rounded-lg border p-4">
-        <h3 className="font-semibold">{pack.name}</h3><p className="text-sm text-muted-foreground">{text(pack.active ? 'active' : 'archived')}</p>
+      <CheckboxField label={text('showArchived')} checked={archived} onChange={event => setArchived(event.target.checked)}/>
+      {!rows?.length && <EmptyState title={text(packs.data.length ? 'noActiveShown' : 'noPacks')} description={text('noPacksHelp')}/>}
+      <ul className="grid min-w-0 gap-3 lg:grid-cols-2">{rows?.map(pack => <li key={pack.id} className={catalogCard}>
+        <div className="flex min-w-0 items-start justify-between gap-2"><h3 className="font-semibold">{pack.name}</h3><Badge tone={pack.active ? 'success' : 'muted'}>{text(pack.active ? 'active' : 'archived')}</Badge></div>
         <p>{money(pack.amountCents, pack.currency)} · {text('creditCount', { count: formatCount(pack.credits) })}</p>
-        <p>{pack.expiryDays === null ? text('neverExpires') : text('expiresDays', { days: formatCount(pack.expiryDays), count: pack.expiryDays })}</p>
-        <Button wrap variant="outline" className="w-full sm:w-auto" onClick={() => setEditor(pack)}>{text('editNamed', { name: pack.name })}</Button>
+        <p className="text-sm text-muted-foreground">{pack.expiryDays === null ? text('neverExpires') : text('expiresDays', { days: formatCount(pack.expiryDays), count: pack.expiryDays })}</p>
+        <Button variant="outline" className="w-full sm:w-auto" aria-label={text('editNamed', { name: pack.name })} onClick={() => setEditor(pack)}>{text('edit')}</Button>
       </li>)}</ul>
       {editor && <PackEditor {...(editor === 'new' ? {} : { record: editor })} currency={data.data.currency} taxes={data.data.taxes} client={client} close={refresh} saved={refresh}/>}
     </>}

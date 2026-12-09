@@ -15,15 +15,15 @@ describe('catalog draft reloads', () => {
   it('compares amounts and sign-up fees by parsed value when reloading and clearing clashes', () => {
     const props = { kind: 'plans' as const, currency: 'USD', taxes: [], busy: false, save: vi.fn() };
     const { rerender } = render(<CatalogEditor {...props} record={plan}/>);
-    fireEvent.change(screen.getByLabelText('Amount (USD)'), { target: { value: '50' } });
+    fireEvent.change(screen.getByLabelText('Price (USD)'), { target: { value: '50' } });
     fireEvent.change(screen.getByLabelText('Sign-up fee (USD)'), { target: { value: '10.0' } });
     rerender(<CatalogEditor {...props} record={{ ...plan, revision: 2, amountCents: 5000, signupFeeCents: 1000 }}/>);
     expect(screen.queryByRole('note')).toBeNull();
-    fireEvent.change(screen.getByLabelText('Amount (USD)'), { target: { value: '55' } });
+    fireEvent.change(screen.getByLabelText('Price (USD)'), { target: { value: '55' } });
     fireEvent.change(screen.getByLabelText('Sign-up fee (USD)'), { target: { value: '15' } });
     rerender(<CatalogEditor {...props} record={{ ...plan, revision: 3, amountCents: 6000, signupFeeCents: 2000 }}/>);
     expect(screen.getAllByRole('note')).toHaveLength(2);
-    fireEvent.change(screen.getByLabelText('Amount (USD)'), { target: { value: '60' } });
+    fireEvent.change(screen.getByLabelText('Price (USD)'), { target: { value: '60' } });
     fireEvent.change(screen.getByLabelText('Sign-up fee (USD)'), { target: { value: '20.000' } });
     // Invalid precision stays a text difference, rather than being rounded into agreement.
     expect(screen.getAllByRole('note')).toHaveLength(1);
@@ -40,11 +40,11 @@ describe('catalog draft reloads', () => {
   it('shows the latest same-field value next to the retained draft, keeps it across reloads and clears it on agreement', () => {
     const props = { kind: 'plans' as const, currency: 'USD', taxes: [], busy: false, save: vi.fn() };
     const { rerender } = render(<CatalogEditor {...props} record={plan}/>);
-    fireEvent.change(screen.getByLabelText('Amount (USD)'), { target: { value: '45.00' } });
+    fireEvent.change(screen.getByLabelText('Price (USD)'), { target: { value: '45.00' } });
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'My draft' } });
     const fresh = { ...plan, revision: 2, amountCents: 5000, name: 'Latest name', signupFeeCents: 1000 };
     rerender(<CatalogEditor {...props} record={fresh}/>);
-    const amount = screen.getByLabelText('Amount (USD)') as HTMLInputElement;
+    const amount = screen.getByLabelText('Price (USD)') as HTMLInputElement;
     expect(amount.value).toBe('45.00');
     expect(within(amount.parentElement!.parentElement!).getByRole('note').textContent).toContain('50.00');
     expect(screen.getByText(/Latest value: Latest name/)).toBeTruthy();
@@ -75,7 +75,7 @@ describe('catalog draft reloads', () => {
       fireEvent.change(screen.getByLabelText('Tax rate (%)'), { target: { value: '8.125' } });
       fireEvent.click(screen.getByLabelText('Tax included'));
     } else {
-      fireEvent.change(screen.getByLabelText('Amount (USD)'), { target: { value: '45.29' } });
+      fireEvent.change(screen.getByLabelText('Price (USD)'), { target: { value: '45.29' } });
       if (kind === 'plans') {
         fireEvent.change(screen.getByLabelText('Billing interval'), { target: { value: 'annual' } });
         fireEvent.change(screen.getByLabelText('Sign-up fee (USD)'), { target: { value: '3.12' } });

@@ -10,6 +10,8 @@ import { createInvoiceClient } from './api.js';
 import { InvoiceDetails } from './detail.js';
 
 afterEach(cleanup);
+/** An invoice action's button, named for its result. */
+const submitAction = /^(Record \S+ payment|Charge \S+|Record \S+ refund|Send pay link|Show pay link|Void invoice|Refund payment|Release review hold|Stop waiting|Record debit|Resend receipt)$/;
 const id = (n: number) => '019a0af0-9c00-7000-8000-' + String(n).padStart(12, '0');
 const createdAt = '2026-10-25T12:00:00Z', gymId = id(1), home = id(2);
 const invoice: Invoice = { id: id(3), createdAt, householdId: home, kind: 'one_off', status: 'open', number: 42,
@@ -88,7 +90,7 @@ it('shows the specific send refusal reason instead of Stripe is unavailable when
       <InvoiceDetails gymId={gymId} invoiceId={invoice.id} client={sendClient} access={{ record: true, refund: false, links: true }}/>
     </ShellServicesContext.Provider></QueryClientProvider>);
   fireEvent.click(await screen.findByRole('button', { name: 'Send or share pay link' }));
-  fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+  fireEvent.click(await screen.findByRole('button', { name: submitAction }));
   const alert = await screen.findByRole('alert');
   expect(alert.textContent).toContain("Member email is turned off for this gym, so the link wasn't emailed.");
   expect(alert.textContent).not.toContain('Stripe is unavailable');
@@ -107,7 +109,7 @@ it('shows the save error instead of delivery failed when /api/links/send answers
       <InvoiceDetails gymId={gymId} invoiceId={invoice.id} client={sendClient} access={{ record: true, refund: false, links: true }}/>
     </ShellServicesContext.Provider></QueryClientProvider>);
   fireEvent.click(await screen.findByRole('button', { name: 'Send or share pay link' }));
-  fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+  fireEvent.click(await screen.findByRole('button', { name: submitAction }));
   const alert = await screen.findByRole('alert');
   expect(alert.textContent).toContain('Could not save. Reload the invoice and check for a pending payment before trying again.');
   expect(alert.textContent).not.toContain("The link couldn't be delivered");
@@ -129,7 +131,7 @@ it.each([
       <InvoiceDetails gymId={gymId} invoiceId={invoice.id} client={sendClient} access={{ record: true, refund: false, links: true }}/>
     </ShellServicesContext.Provider></QueryClientProvider>);
   fireEvent.click(await screen.findByRole('button', { name: 'Send or share pay link' }));
-  fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+  fireEvent.click(await screen.findByRole('button', { name: submitAction }));
   const alert = await screen.findByRole('alert');
   expect(alert.textContent).toContain(expected);
   expect(alert.textContent).not.toContain('Could not save. Reload the invoice and check for a pending payment before trying again.');
@@ -176,7 +178,7 @@ it.each([
     resolvedAt: status === 'pending' ? null : createdAt } }));
   const refund = await screen.findByRole('button', { name: 'Refund' });
   refund.focus(); fireEvent.click(refund);
-  fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+  fireEvent.click(screen.getByRole('button', { name: submitAction }));
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Back to invoice' })).toBeNull());
   if (expected) {
     const shown = screen.getByText(expected).closest(`[role="${role}"]`);
@@ -224,7 +226,7 @@ it.each([
   const charge = await screen.findByRole<HTMLButtonElement>('button', { name: 'Charge saved payment method' });
   await waitFor(() => expect(charge.disabled).toBe(false));
   charge.focus(); fireEvent.click(charge);
-  fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+  fireEvent.click(screen.getByRole('button', { name: submitAction }));
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Back to invoice' })).toBeNull());
   const shown = message(expected);
   expect(shown?.getAttribute('role')).toBe(role ?? 'status');
@@ -238,10 +240,22 @@ it('puts the focus on the success message when a charge leaves its button disabl
   const charge = await screen.findByRole<HTMLButtonElement>('button', { name: 'Charge saved payment method' });
   await waitFor(() => expect(charge.disabled).toBe(false));
   charge.focus(); fireEvent.click(charge);
-  fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+  fireEvent.click(screen.getByRole('button', { name: submitAction }));
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Back to invoice' })).toBeNull());
   expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Charge saved payment method' }).disabled).toBe(true);
   await focusMovesTo(() => message('Paid'));
+});
+it('shows the invoice, its amount and what a charge does before its button names the amount', async () => {
+  startCharge('succeeded');
+  const charge = await screen.findByRole<HTMLButtonElement>('button', { name: 'Charge saved payment method' });
+  await waitFor(() => expect(charge.disabled).toBe(false));
+  fireEvent.click(charge);
+  const view = screen.getByRole('region', { name: 'Charge saved payment method' });
+  expect(within(view).getByText('Invoice #42 · $25.00')).toBeDefined();
+  expect(within(view).getByText('Charges $25.00 to the household’s default saved payment method now.')).toBeDefined();
+  const buttons = within(view).getAllByRole('button');
+  expect(buttons.indexOf(within(view).getByRole('button', { name: 'Charge $25.00' })))
+    .toBeLessThan(buttons.indexOf(within(view).getByRole('button', { name: 'Back to invoice' })));
 });
 
 /** An open invoice whose cash payment, receipt and void leave it as the server would. */
@@ -317,7 +331,7 @@ async function confirmAction(name: string, fill?: () => void, clickOnly = false)
   if (clickOnly) expect(document.activeElement).toBe(document.body); else opener.focus();
   fireEvent.click(opener);
   fill?.();
-  fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+  fireEvent.click(screen.getByRole('button', { name: submitAction }));
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Back to invoice' })).toBeNull());
 }
 
@@ -348,7 +362,7 @@ it("says a partial refund was saved when the invoice can't be read again, and of
   const { readsWork } = startUnread(paid);
   fireEvent.click(await screen.findByRole('button', { name: 'Refund' }));
   fireEvent.change(screen.getByRole('textbox', { name: 'Amount' }), { target: { value: '10.00' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+  fireEvent.click(screen.getByRole('button', { name: submitAction }));
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Back to invoice' })).toBeNull());
   expect(screen.getByText(unreadTitle)).toBeTruthy();
   for (const name of ['Refund', 'View receipt', 'Resend receipt']) expect(screen.queryByRole('button', { name })).toBeNull();
@@ -367,7 +381,7 @@ it("says the invoice couldn't be loaded again, not that it was saved, after a de
   const charge = await screen.findByRole<HTMLButtonElement>('button', { name: 'Charge saved payment method' });
   await waitFor(() => expect(charge.disabled).toBe(false));
   fireEvent.click(charge);
-  fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+  fireEvent.click(screen.getByRole('button', { name: submitAction }));
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Back to invoice' })).toBeNull());
   await screen.findByText(attemptTitle);
   expect(screen.getByText('It may not show this attempt yet, so its actions are hidden until it loads.')).toBeTruthy();
@@ -385,7 +399,7 @@ it("says the invoice couldn't be loaded again, not that it was saved, after a fa
   const { readsWork } = startUnread(paid, { refund: 'failed' });
   fireEvent.click(await screen.findByRole('button', { name: 'Refund' }));
   fireEvent.change(screen.getByRole('textbox', { name: 'Amount' }), { target: { value: '10.00' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+  fireEvent.click(screen.getByRole('button', { name: submitAction }));
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Back to invoice' })).toBeNull());
   await screen.findByText(attemptTitle);
   expect(screen.getByText("The refund didn't go through. Nothing was returned to the member.")).toBeTruthy();
@@ -414,6 +428,28 @@ it('shows no saved-but-unread message when the invoice is read again after a cas
   expect(screen.queryByText(unreadTitle)).toBeNull();
 });
 
+it.each([
+  ['Record cash or check', 'Record $25.00 payment', 'Records $25.00 paid in cash or by check, and marks the invoice paid.', 'default'],
+  ['Void invoice', 'Void invoice', 'The household will no longer owe $25.00.', 'destructive'],
+  ['Release review hold', 'Release review hold', 'This invoice can be collected again.', 'default'],
+] as const)('shows the invoice, its amount and what %s does before its button names the result', async (opener, button, effect, tone) => {
+  startActions({ initial: { ...detail, invoice: { ...invoice, needsReview: true } } });
+  fireEvent.click(await screen.findByRole('button', { name: opener }));
+  const view = screen.getByRole('region', { name: opener });
+  expect(within(view).getByText('Invoice #42 · $25.00')).toBeDefined();
+  expect(within(view).getByText(effect, { exact: false })).toBeDefined();
+  const submit = within(view).getByRole('button', { name: button });
+  expect(submit.className.includes('bg-destructive')).toBe(tone === 'destructive');
+  // The way back sits after the action's button, at the end of the form.
+  const buttons = within(view).getAllByRole('button');
+  expect(buttons.indexOf(submit)).toBeLessThan(buttons.indexOf(within(view).getByRole('button', { name: 'Back to invoice' })));
+});
+it('sets the void action apart from the invoice\'s other actions', async () => {
+  startActions();
+  const voidButton = await screen.findByRole('button', { name: 'Void invoice' });
+  expect(voidButton.parentElement?.contains(screen.getByRole('button', { name: 'Record cash or check' }))).toBe(false);
+});
+
 it('puts the focus on the invoice heading after a cash payment removes its button', async () => {
   startActions();
   await confirmAction('Record cash or check');
@@ -423,14 +459,14 @@ it('puts the focus on the invoice heading after a cash payment removes its butto
 
 it('puts the focus on the success message after a void removes its button', async () => {
   startActions();
-  await confirmAction('Void invoice', () => fireEvent.change(screen.getByRole('textbox', { name: 'Reason' }), { target: { value: 'Entered twice' } }));
+  await confirmAction('Void invoice', () => fireEvent.change(screen.getByRole('textbox', { name: 'Reason (kept in the audit log)' }), { target: { value: 'Entered twice' } }));
   expect(screen.queryByRole('button', { name: 'Void invoice' })).toBeNull();
   await focusMovesTo(() => message('Invoice voided. No payment is owed on this invoice.'));
 });
 
 it('puts the focus on the success message of an action clicked without focusing its button first', async () => {
   startActions();
-  await confirmAction('Void invoice', () => fireEvent.change(screen.getByRole('textbox', { name: 'Reason' }), { target: { value: 'Entered twice' } }), true);
+  await confirmAction('Void invoice', () => fireEvent.change(screen.getByRole('textbox', { name: 'Reason (kept in the audit log)' }), { target: { value: 'Entered twice' } }), true);
   expect(screen.queryByRole('button', { name: 'Void invoice' })).toBeNull();
   await focusMovesTo(() => message('Invoice voided. No payment is owed on this invoice.'));
 });
@@ -476,7 +512,7 @@ it('returns the focus to the opener when the view is left without an action', as
 it('keeps the refund dialog open with the refusal when a refund is already pending', async () => {
   startRefund(() => Response.json({ error: { code: 'conflict', message: 'Refund pending', details: { reason: ['pending_refund'] } } }, { status: 409 }));
   fireEvent.click(await screen.findByRole('button', { name: 'Refund' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+  fireEvent.click(screen.getByRole('button', { name: submitAction }));
   const alert = await screen.findByRole('alert');
   expect(alert.textContent).toContain('This payment has a pending refund. Resolve it before requesting another');
   expect(screen.getByRole('button', { name: 'Back to invoice' })).toBeDefined();
@@ -496,7 +532,7 @@ it('offers only what a lost dispute left of a payment, and says why a refund ove
   const amount = screen.getByLabelText('Amount') as HTMLInputElement;
   expect(amount.value).toBe('50.00');
   fireEvent.change(amount, { target: { value: '60.00' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+  fireEvent.click(screen.getByRole('button', { name: submitAction }));
   const alert = await screen.findByRole('alert');
   expect(alert.textContent).toContain('A lost dispute took part or all of this payment');
   expect(screen.getByRole('button', { name: 'Back to invoice' })).toBeDefined();
@@ -548,7 +584,7 @@ it('offers to stop waiting for a bank debit on a processing invoice only to staf
   fireEvent.click(await screen.findByRole('button', { name: 'Stop waiting for this bank debit' }));
   await screen.findByText(/Stripe is checked first: the invoice can be collected again only if Stripe reports the debit failed or cancelled/);
   expect(screen.queryByText('$25.00', { selector: 'form p' })).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+  fireEvent.click(screen.getByRole('button', { name: submitAction }));
   await screen.findByText('The invoice no longer waits for the bank debit. Collect it, send a pay link or void it.');
   expect(calls).toEqual([`/api/billing/invoices/${invoice.id}/release-processing`]);
 });
@@ -569,7 +605,7 @@ it('says when a bank debit release left the household without an active default 
     { cards: () => [{ ...card, type: 'us_bank_account', brand: null, bankName: 'Test Bank', expiryMonth: null, expiryYear: null,
       isDefault: !released, revokedAt: released ? createdAt : null }] });
   fireEvent.click(await screen.findByRole('button', { name: 'Stop waiting for this bank debit' }));
-  fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+  fireEvent.click(await screen.findByRole('button', { name: submitAction }));
   await screen.findByText('The invoice no longer waits for the bank debit. This household has no default payment method the billing run '
     + 'can charge, so send a pay link, record a payment or void it.');
   expect(screen.queryByText(/Collect it/)).toBeNull();
@@ -602,7 +638,7 @@ it.each([
   const calls = startProcessing(true, undefined, { shown: texts.shown, cards });
   const opener = await screen.findByRole('button', { name: texts.button });
   opener.focus(); fireEvent.click(opener);
-  fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+  fireEvent.click(await screen.findByRole('button', { name: submitAction }));
   await screen.findByText(texts[expected]);
   // The release removes its own button, so the message takes the focus.
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Back to invoice' })).toBeNull());
@@ -618,9 +654,9 @@ it('after a review hold release with only a default the billing run cannot charg
   const charge = await screen.findByRole('button', { name: 'Charge saved payment method' });
   expect((charge as HTMLButtonElement).disabled).toBe(true);
   fireEvent.click(await screen.findByRole('button', { name: 'Release review hold' }));
-  await screen.findByText('Confirm collection of this overdue invoice. This household has no default payment method the billing run can charge, '
+  await screen.findByText('This invoice can be collected again. This household has no default payment method the billing run can charge, '
     + 'so send a pay link or record a payment.');
-  fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+  fireEvent.click(await screen.findByRole('button', { name: submitAction }));
   await screen.findByText(releasedTexts.releaseHold.none);
   const after = await screen.findByRole('button', { name: 'Charge saved payment method' });
   expect((after as HTMLButtonElement).disabled).toBe(true);
@@ -643,7 +679,7 @@ it('shows why a bank debit release was refused in the form', async () => {
   startProcessing(true, () => Response.json({ error: { code: 'conflict', message: 'Stripe still shows this debit as open',
     details: { reason: ['debit_open'] } } }, { status: 409 }));
   fireEvent.click(await screen.findByRole('button', { name: 'Stop waiting for this bank debit' }));
-  fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+  fireEvent.click(await screen.findByRole('button', { name: submitAction }));
   const alert = await screen.findByRole('alert');
   expect(alert.textContent).toContain('Stripe still shows this debit as open. Cancel the payment in the Stripe Dashboard, then try again.');
 });
@@ -652,7 +688,7 @@ it("gives a bank debit release its own text when Stripe can't be reached, an upg
   startProcessing(true, () => Response.json({ error: { code: 'unavailable', message: 'Stripe is unavailable',
     details: { reason: ['payments_unavailable'] } } }, { status: 503 }));
   fireEvent.click(await screen.findByRole('button', { name: 'Stop waiting for this bank debit' }));
-  fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+  fireEvent.click(await screen.findByRole('button', { name: submitAction }));
   const unavailable = await screen.findByRole('alert');
   expect(unavailable.textContent).toContain("Stripe couldn't be reached, so the invoice still waits for the bank debit. Try again shortly.");
   expect(unavailable.textContent).not.toContain('Any existing card or pay-link payment');
@@ -660,14 +696,14 @@ it("gives a bank debit release its own text when Stripe can't be reached, an upg
   startProcessing(true, () => Response.json({ error: { code: 'unavailable', message: 'The upgrade is still finishing',
     details: { reason: ['catchup_failed'] } } }, { status: 503 }));
   fireEvent.click(await screen.findByRole('button', { name: 'Stop waiting for this bank debit' }));
-  fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+  fireEvent.click(await screen.findByRole('button', { name: submitAction }));
   expect((await screen.findByRole('alert')).textContent)
     .toContain("The app's last upgrade is still finishing, so the invoice still waits for the bank debit. Try again in a few minutes.");
   cleanup();
   startProcessing(true, () => Response.json({ error: { code: 'conflict', message: 'Stripe has no record of this debit under the current key',
     details: { reason: ['debit_unknown'] } } }, { status: 409 }));
   fireEvent.click(await screen.findByRole('button', { name: 'Stop waiting for this bank debit' }));
-  fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+  fireEvent.click(await screen.findByRole('button', { name: submitAction }));
   expect((await screen.findByRole('alert')).textContent).toContain("Stripe has no record of this debit under the gym's current Stripe key, "
     + 'for example after the key was changed or the payment was deleted, so the invoice keeps waiting for it and can\'t be released here. '
     + 'Check the debit in the Stripe Dashboard of the account that made it.');
@@ -681,7 +717,7 @@ it.each([
 ])('shows the %s refusal of a bank debit release in the form', async (reason, text) => {
   startProcessing(true, () => Response.json({ error: { code: 'conflict', message: 'Refused', details: { reason: [reason] } } }, { status: 409 }));
   fireEvent.click(await screen.findByRole('button', { name: 'Stop waiting for this bank debit' }));
-  fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+  fireEvent.click(await screen.findByRole('button', { name: submitAction }));
   const alert = await screen.findByRole('alert');
   expect(alert.textContent).toContain(text);
   expect(alert.textContent).not.toContain("Stripe couldn't be reached");

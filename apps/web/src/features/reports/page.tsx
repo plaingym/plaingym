@@ -10,7 +10,6 @@ import { Alert } from '../../components/ui/alert.js';
 import { Button } from '../../components/ui/button.js';
 import { Input } from '../../components/ui/input.js';
 import { Label } from '../../components/ui/label.js';
-import { Select } from '../../components/ui/select.js';
 import { LoadingState, ErrorState } from '../../components/ui/states.js';
 import { reportClient, type ReportClient } from './api.js';
 import { allRows, defaultRange, text, type AttendanceBreakdown } from './data.js';
@@ -55,10 +54,10 @@ function ReportsContent({ gymId, userId, timezone, client = reportClient, report
     }}>
       <div className="grid min-w-0 grid-cols-1 items-end gap-3 sm:grid-cols-3">
         <div className="min-w-0 space-y-2"><Label htmlFor="report-from">{text('from')}</Label>
-          <Input id="report-from" type="month" required value={from} max={currentMonth} min="0001-01" aria-describedby="report-range-help" onChange={event => setFrom(event.target.value)} />
+          <Input id="report-from" type="month" required value={from} max={currentMonth} min="0001-01" placeholder={currentMonth} aria-describedby="report-range-help" onChange={event => setFrom(event.target.value)} />
         </div>
         <div className="min-w-0 space-y-2"><Label htmlFor="report-to">{text('to')}</Label>
-          <Input id="report-to" type="month" required value={to} max={currentMonth} min="0001-01" aria-describedby="report-range-help" onChange={event => setTo(event.target.value)} />
+          <Input id="report-to" type="month" required value={to} max={currentMonth} min="0001-01" placeholder={currentMonth} aria-describedby="report-range-help" onChange={event => setTo(event.target.value)} />
         </div>
         <Button type="submit">{text('apply')}</Button>
       </div>
@@ -72,15 +71,8 @@ function ReportsContent({ gymId, userId, timezone, client = reportClient, report
     </div>
     <div id="report-panel" role="tabpanel" aria-labelledby={'report-tab-' + selected} tabIndex={0} className="min-w-0 space-y-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
       <p className="text-sm text-muted-foreground">{text('shownRange', { from: monthLabel(range.from), to: monthLabel(range.to) })}</p>
-      {selected === 'attendance' && <>
-        <div className="space-y-2 sm:max-w-sm"><Label htmlFor="report-granularity">{text('granularity')}</Label>
-          <Select id="report-granularity" value={granularity} onChange={event => { setGranularity(event.target.value as 'week' | 'month'); setRow(allRows); }}>
-            <option value="month">{text('month')}</option><option value="week">{text('week')}</option>
-          </Select>
-        </div>
-        <AttendanceReport {...view} granularity={granularity} breakdown={breakdown}
-          onBreakdown={next => { setBreakdown(next); setRow(allRows); }} selected={row} onSelect={setRow} />
-      </>}
+      {selected === 'attendance' && <AttendanceReport {...view} granularity={granularity} onGranularity={next => { setGranularity(next); setRow(allRows); }}
+        breakdown={breakdown} onBreakdown={next => { setBreakdown(next); setRow(allRows); }} selected={row} onSelect={setRow} />}
       {selected === 'coaching' && <CoachingReport {...view} />}
       {selected === 'members' && <MembersReport {...view} />}
       {selected === 'revenue' && <RevenueReport {...view} />}

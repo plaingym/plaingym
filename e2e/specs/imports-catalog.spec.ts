@@ -33,12 +33,12 @@ for (const width of [360, 1280]) {
       await page.goto(gymOrigin + '/admin/billing/plans');
       await page.getByRole('button', { name: 'Charge types', exact: true }).click();
       await page.getByRole('button', { name: 'Edit ' + name, exact: true }).click();
-      await page.getByLabel(`Amount (${currency})`, { exact: true }).fill('45.00');
+      await page.getByLabel(`Price (${currency})`, { exact: true }).fill('45.00');
       await owner.json('/api/billing/charge-types/' + charge.id, 'PATCH', { revision: charge.revision, amountCents: 5000 });
-      await page.getByRole('button', { name: 'Save', exact: true }).click();
+      await page.getByRole('button', { name: 'Save charge type', exact: true }).click();
       await page.getByRole('button', { name: 'Reload record', exact: true }).click();
       await expect(page.getByRole('note').filter({ hasText: 'Latest value: 50.00' })).toBeVisible();
-      await expect(page.getByLabel(`Amount (${currency})`, { exact: true })).toHaveValue('45.00');
+      await expect(page.getByLabel(`Price (${currency})`, { exact: true })).toHaveValue('45.00');
       await capture('catalog-clash');
 
       const uploadId = '01900000-0000-7000-8000-000000000001';

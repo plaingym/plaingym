@@ -46,6 +46,7 @@
   "next": "Próximo",
   "card": "Cartão",
   "cardLabel": "{brand} •••• {last4}",
+  "cardNoDigits": "{brand} •••• {detail}",
   "unknownCard": "????",
   "namedBankEnding": "Conta {bankName} com final {last4}",
   "bankEnding": "Conta bancária com final {last4}",

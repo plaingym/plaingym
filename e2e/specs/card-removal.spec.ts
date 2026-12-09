@@ -55,7 +55,7 @@ for (const width of [360, 1280]) {
       await expect(page.getByText(bankLabel, { exact: true })).toBeVisible();
       await accessibleLayout(page, info, 'processing-invoice-detail-' + width);
       await info.attach('processing-invoice-detail-' + width, { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' });
-      const card = page.getByRole('listitem').filter({ hasText: 'Visa · 4242 · 12/2030' });
+      const card = page.getByRole('listitem').filter({ hasText: 'Visa ending 4242 · 12/2030' });
       await card.getByRole('button', { name: 'Remove payment method', exact: true }).click();
       const confirmation = page.getByRole('region', { name: 'Remove saved payment method', exact: true });
       await expect(confirmation.getByText('The newest remaining payment method without an expiry date or whose stored expiry has not passed becomes the default for automatic payments.', { exact: false })).toBeVisible();

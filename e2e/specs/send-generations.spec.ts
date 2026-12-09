@@ -46,7 +46,7 @@ for (const width of [360, 1280]) {
     await page.goto(gymOrigin + '/admin/billing/invoices');
     await page.getByRole('button', { name: 'View invoice ' + bill.number, exact: true }).click();
     await page.getByRole('button', { name: 'Send or share pay link', exact: true }).click();
-    await page.getByRole('region', { name: 'Pay link', exact: true }).getByRole('button', { name: 'Confirm', exact: true }).click();
+    await page.getByRole('region', { name: 'Pay link', exact: true }).getByRole('button', { name: 'Send pay link', exact: true }).click();
     await expect(page.getByText(/may have been delivered/)).toBeVisible();
     await info.attach('invoice-uncertain-' + width, { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);

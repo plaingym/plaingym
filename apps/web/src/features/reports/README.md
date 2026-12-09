@@ -33,10 +33,16 @@ staff profile is told to ask an owner to add one in Staff. The Month column keep
 The default range is twelve inclusive months through the gym's current month.
 Month ranges, table dates and chart labels use readable calendar labels without
 shifting dates into the browser's timezone. Each period includes its start date
-and stops before its Before date. A selection with zero counts keeps the chart
-and table and explains the zeros; an empty answer says there are no results.
-Apply a range of at most 24 months. Attendance supports month or week. Zero-activity
-periods stay in filtered tables; unique members must not be added across program
+and stops before its Before date. An empty answer, or an attendance, coaching or
+member selection whose counts are all zero, shows an empty state instead of the
+chart and table, suggesting another range (or, on attendance filtered to one
+program or tag, another filter).
+Each report's counting rules sit in a closed **How this report counts** disclosure.
+Apply a range of at most 24 months; a refused range names the `YYYY-MM` format for
+browsers that show the month fields as text boxes. Attendance supports month or week,
+chosen beside its breakdown and filter; the period and breakdown selects stay in place
+while another period loads or fails. Zero-activity periods stay in filtered tables
+that have other activity; unique members must not be added across program
 or tag rows, and neither must a visit's check-ins, which count under each of its
 programs and tags. Boundary periods retain the
 API's partial marker, including alongside In progress or Upcoming. Current periods

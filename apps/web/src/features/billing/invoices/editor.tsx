@@ -6,7 +6,7 @@ import { useBootstrap } from '../../../app/context.js';
 import { invoiceError, type InvoiceClient } from './api.js';
 import { amountInputPattern, text, money, parseMinorUnits } from './format.js';
 import { Button } from '../../../components/ui/button.js';
-import { Dialog } from '../../../components/ui/dialog.js';
+import { Dialog, DialogActions, DialogCancel } from '../../../components/ui/dialog.js';
 import { Autocomplete } from '../../../components/ui/autocomplete.js';
 import { Input } from '../../../components/ui/input.js';
 import { Label } from '../../../components/ui/label.js';
@@ -48,9 +48,10 @@ export function OneOffEditor({ gymId, householdId, custom, catalog, client, clos
           <Autocomplete label={text('searchHousehold')} query={search} value={chosen} onQueryChange={setSearch} onChange={setChosen}
             options={(homes.data?.data ?? []).map(home => ({ id: home.id, label: home.name }))} loading={homes.isPending} required />
           {homes.isPending && <LoadingState/>}{homes.isError && !homes.data && <ErrorState onRetry={() => void homes.refetch()}/>}
-          <p className="text-sm text-muted-foreground">{text('householdSearchHelp')}</p>
+          {/* Only when the search may have more matches than it shows. */}
+          {(homes.data?.data.length ?? 0) >= 25 && <p className="text-sm text-muted-foreground">{text('householdSearchHelp')}</p>}
         </>}
-        {custom && <Label className="block">{text('source')}<Select value={source} onChange={event => setSource(event.target.value)}><option value="charge_type">{text('chargeType')}</option><option value="custom">{text('custom')}</option></Select></Label>}
+        {custom && <Label className="block">{text('source')}<Select value={source} onChange={event => setSource(event.target.value)}><option value="charge_type">{text('sourceChargeType')}</option><option value="custom">{text('custom')}</option></Select></Label>}
         {source === 'charge_type' ? <Label className="block">{text('chargeType')}<Select name="chargeTypeId" required><option value="">{text('chooseCharge')}</option>
           {setup.data.charges.filter(c => c.active).map(c => <option key={c.id} value={c.id}>{c.name} · {money(c.amountCents, c.currency)}</option>)}</Select></Label>
           : <>
@@ -61,7 +62,7 @@ export function OneOffEditor({ gymId, householdId, custom, catalog, client, clos
         <Label className="block">{text('dueOn')}<Input name="dueOn" type="date" required defaultValue={localDate(new Date(), gym.timezone)}/></Label>
         {source === 'charge_type' && !setup.data.charges.some(c => c.active) && <Alert role="status">{text(catalog ? (custom ? 'noChargeTypesManager' : 'noChargeTypesCatalog') : (custom ? 'noChargeTypesCustom' : 'noChargeTypes'))}</Alert>}
         <p className="text-sm text-muted-foreground">{text('createHelp')}</p>
-        <Button type="submit" className="w-full sm:w-auto">{text(busy ? 'saving' : 'create')}</Button>
+        <DialogActions><Button type="submit">{text(busy ? 'saving' : 'create')}</Button><DialogCancel variant="outline">{text('cancel')}</DialogCancel></DialogActions>
       </fieldset>
     </form>}
   </Dialog>;

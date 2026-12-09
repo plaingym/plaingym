@@ -11,12 +11,14 @@ import { Button } from '../../../components/ui/button.js';
 import { Dialog } from '../../../components/ui/dialog.js';
 import { EmptyState } from '../../../components/ui/states.js';
 import { userNames } from '../../../components/ui/page.js';
+import { CatalogHeader } from './header.js';
+import { Badge } from '../../../components/ui/table.js';
 import { ApiError } from '../../../lib/api.js';
 import { cn } from '../../../lib/utils.js';
 import { billingClient, loadCatalog, previewPriceChange, type BillingClient } from './api.js';
 import { planTermsChanged, PriceChange, priceRefusalText, type PriceChangeState } from './price-change.js';
 import { ArchiveConfirmation, CatalogEditor, type CatalogKind, type CatalogRecord } from './editor.js';
-import { money, revisionConflict, saveError, say, text } from './format.js';
+import { catalogCard, money, revisionConflict, saveError, say, text } from './format.js';
 import { PackCatalog } from '../packs/catalog.js';
 import { DiscountCatalog } from '../discounts/catalog.js';
 
@@ -141,16 +143,18 @@ export function CatalogWorkspace({ gymId, client = billingClient }: { gymId: str
       {archive && <ArchiveConfirmation rate={archive.rate} usage={archive.usage} busy={busy} confirm={confirmArchive} cancel={() => { setArchive(null); setMessage(''); }}/>}
       {editor && <CatalogEditor key={kind + (editor === 'new' ? 'new' : editor.id)} kind={kind} {...(editor === 'new' ? {} : { record: editor })} currency={data.data.settings.currency} taxes={data.data.taxes} busy={busy} locked={archive !== null} stale={stale} save={save}/>}
       </div></div></Dialog>}
-      {!editor && !archive && <Button onClick={() => { setEditor('new'); setStale(false); }}>{text('create.' + kind)}</Button>}
+      <section aria-label={text(kind)} className="min-w-0 space-y-3">
+      <CatalogHeader title={text(kind)}>{!editor && !archive && <Button className="w-full sm:w-auto" onClick={() => { setEditor('new'); setStale(false); }}>{text('create.' + kind)}</Button>}</CatalogHeader>
       {!data.data[kind].length && <EmptyState title={text('empty.' + kind)} description={text('emptyHelp.' + kind)}/>}
       <ul className="grid min-w-0 gap-3 lg:grid-cols-2">{data.data[kind].map(record => {
         const priced = 'taxRateIds' in record ? record : undefined;
         const archived = priced ? data.data.taxes.filter(rate => !rate.active && carries(priced, rate.id)) : [];
         const carriers = 'rateMillionths' in record && !record.active ? [...data.data.plans, ...data.data.charges].filter(item => carries(item, record.id)).length : 0;
-        return <li key={record.id} className="min-w-0 rounded-lg border border-border bg-card p-4">
-          <h2 className="text-lg font-medium">{record.name}</h2><p className="text-sm text-muted-foreground">{text(record.active ? 'active' : 'inactive')}</p>
-          {'amountCents' in record ? <p className="mt-2">{money(record.amountCents, record.currency)} {'interval' in record ? '/ ' + text(record.interval) : ''}</p> : <p className="mt-2">{record.rateMillionths / 10_000}% · {text(record.inclusive ? 'inclusive' : 'exclusive')}</p>}
-          {'signupFeeCents' in record && <p className="text-sm">{text('signupFee')}: {money(record.signupFeeCents, record.currency)} · {text('trialDays')}: {record.trialDays}</p>}
+        return <li key={record.id} className={catalogCard}>
+          <div className="flex min-w-0 items-start justify-between gap-2"><h3 className="font-semibold">{record.name}</h3><Badge tone={record.active ? 'success' : 'muted'}>{text(record.active ? 'active' : 'inactive')}</Badge></div>
+          {'amountCents' in record ? <p>{'interval' in record ? say(record.interval === 'annual' ? 'perYear' : 'perMonth', { amount: money(record.amountCents, record.currency) }) : money(record.amountCents, record.currency)}</p> : <p>{record.rateMillionths / 10_000}% · {text(record.inclusive ? 'inclusive' : 'exclusive')}</p>}
+          {'signupFeeCents' in record && record.signupFeeCents > 0 && <p className="text-sm text-muted-foreground">{say('signupFeeAmount', { amount: money(record.signupFeeCents, record.currency) })}</p>}
+          {'trialDays' in record && record.trialDays > 0 && <p className="text-sm text-muted-foreground">{say('trialDaysCount', { count: record.trialDays, days: formatCount(record.trialDays) })}</p>}
           {priced && archived.length > 0 && <Alert role="note" className="mt-3 space-y-2">
             <p>{say('interval' in priced ? 'archivedOnPlan' : 'archivedOnCharge', { names: archived.map(rate => rate.name).join(', ') })}</p>
             <Button wrap variant="outline" className="w-full sm:w-auto" disabled={busy} onClick={() => void removeArchived(priced, archived)}>{say('removeArchived', { name: record.name })}</Button>
@@ -159,9 +163,10 @@ export function CatalogWorkspace({ gymId, client = billingClient }: { gymId: str
             <p>{say('archivedRate', { count: formatCount(carriers) })}</p>
             <Button wrap variant="outline" className="w-full sm:w-auto" disabled={busy} onClick={() => void removeEverywhere(record)}>{say('removeEverywhere', { name: record.name })}</Button>
           </Alert>}
-          <Button wrap className="mt-3 w-full sm:w-auto" variant="outline" onClick={() => { setEditor(record); setArchive(null); setMessage(''); setStale(false); }} disabled={busy || (editor !== 'new' && editor?.id === record.id)}>{text('edit')} {record.name}</Button>
+          <Button className="w-full sm:w-auto" variant="outline" aria-label={say('editNamed', { name: record.name })} onClick={() => { setEditor(record); setArchive(null); setMessage(''); setStale(false); }} disabled={busy || (editor !== 'new' && editor?.id === record.id)}>{text('edit')}</Button>
         </li>;
       })}</ul>
+      </section>
     </>}
   </div>;
 }

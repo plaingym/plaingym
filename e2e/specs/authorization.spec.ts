@@ -529,7 +529,7 @@ for (const width of [360, 1280]) test('pack-only tax archive confirms its affect
   await page.getByRole('button', { name: 'Tax rates', exact: true }).click();
   await page.getByRole('button', { name: 'Edit ' + name, exact: true }).click();
   await page.getByLabel('Active', { exact: true }).uncheck();
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.getByRole('button', { name: 'Save tax rate', exact: true }).click();
   const panel = page.getByRole('region', { name: 'Archive ' + name + '?' });
   await expect(panel.getByRole('heading', { name: 'Class packs' })).toBeVisible();
   await expect(panel.getByText('These catalog items still carry this tax rate. Archiving it removes it from all of them.')).toBeVisible();

@@ -14,7 +14,9 @@ function cardBrand(brand: string): string {
 
 export function paymentMethodLabel(method: Pick<MaskedPaymentMethod, 'type' | 'brand' | 'bankName' | 'last4'>, t: Translator): string {
   if (method.type === 'card') {
-    return t('cardLabel', { brand: method.brand ? cardBrand(method.brand) : t('card'), last4: method.last4 ?? t('unknownCard') });
+    const brand = method.brand ? cardBrand(method.brand) : t('card');
+    // Without the last four digits, the label can't say "ending …": it has its own wording.
+    return method.last4 ? t('cardLabel', { brand, last4: method.last4 }) : t('cardNoDigits', { brand, detail: t('unknownCard') });
   }
   if (method.bankName) {
     return method.last4 ? t('namedBankEnding', { bankName: method.bankName, last4: method.last4 })

@@ -1,7 +1,10 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # Billing catalog
 
-Plans, tax rates and charge types are created and edited in a dialog. Save
+Plans, tax rates and charge types are created and edited in a dialog. Each save
+button names its record (**Save plan**, **Save tax rate**, **Save charge type**, and
+**Save class pack** and **Save discount** in their own editors); "Save" below means
+that button. Save
 failures and revision reloads stay in that dialog. After a price change applies, the same
 dialog is titled **Price change result** and shows its outcome. A plan price change replaces
 the editor with its review dialog, and cancelling that review returns to the draft.

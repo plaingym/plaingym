@@ -46,6 +46,7 @@
   "next": "Next",
   "card": "Card",
   "cardLabel": "{brand} •••• {last4}",
+  "cardNoDigits": "{brand} •••• {detail}",
   "unknownCard": "????",
   "namedBankEnding": "{bankName} account ending {last4}",
   "bankEnding": "Bank account ending {last4}",

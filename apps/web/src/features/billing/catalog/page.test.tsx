@@ -25,6 +25,8 @@ const member: Member = { id: id(4), createdAt, householdId: id(5), firstName: 'A
 const membership: Membership = { id: id(6), createdAt, memberId: member.id, householdId: member.householdId, planId: plan.id, status: 'active', currency: 'CAD', amountCents: 9999,
   interval: 'monthly', startsOn: '2026-10-01', nextDueOn: '2026-10-31', trialEndsOn: null, frozenAt: null, resumesOn: null, cancelledAt: null, commitmentEndsOn: '2027-04-01',
   scheduledPlanId: null, scheduledAmountCents: null, scheduledInterval: null, scheduledOn: null, discount: null, revision: 2 };
+/** The catalog editor's save button, named for what it saves. */
+const saveRecord = /^Save (plan|tax rate|charge type)$/;
 function client() {
   const plans = vi.fn(async () => [plan]);
   return { plans, taxes: vi.fn(async () => [tax]), charges: vi.fn(async (): Promise<ChargeType[]> => []), settings: vi.fn(async () => settings), member: vi.fn(async () => member), householdBilling: vi.fn(async () => ({ id: member.householdId, billingDay: 31, familyDiscountBasisPoints: 0, collection: 'automatic' as const, revision: 1 })),
@@ -48,9 +50,9 @@ describe('catalog and member billing screens', () => {
     start(<CatalogWorkspace gymId={id(1)} client={api}/>);
     fireEvent.click(await screen.findByRole('button', { name: 'Edit Unlimited' }));
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Draft' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(screen.getByRole('button', { name: saveRecord }));
     expect((await screen.findByRole('alert')).textContent).toContain(message);
-    await waitFor(() => expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() => expect((screen.getByRole('button', { name: saveRecord }) as HTMLButtonElement).disabled).toBe(false));
     expect(screen.queryByRole('button', { name: 'Reload record' })).toBeNull();
     expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Draft');
   });
@@ -59,10 +61,10 @@ describe('catalog and member billing screens', () => {
     start(<CatalogWorkspace gymId={id(1)} client={api}/>);
     fireEvent.click(await screen.findByRole('button', { name: 'Add plan' }));
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'New plan' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(screen.getByRole('button', { name: saveRecord }));
     expect((await screen.findByRole('alert')).textContent).toContain('while this record was being created');
     expect(screen.queryByRole('button', { name: 'Reload record' })).toBeNull();
-    await waitFor(() => expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() => expect((screen.getByRole('button', { name: saveRecord }) as HTMLButtonElement).disabled).toBe(false));
   });
   it('prunes tax selections when only the tax list changes and keeps them pruned after reactivation', async () => {
     const save = vi.fn(async () => {}), extra = { ...tax, id: id(90), name: 'Extra tax' };
@@ -70,7 +72,7 @@ describe('catalog and member billing screens', () => {
     const view = render(<CatalogEditor {...props} taxes={[tax, extra]}/>);
     fireEvent.click(screen.getByLabelText('Extra tax (9.975%, Tax added)'));
     view.rerender(<CatalogEditor {...props} taxes={[tax, { ...extra, active: false }]}/>);
-    fireEvent.submit(screen.getByRole('button', { name: 'Save' }).closest('form')!);
+    fireEvent.submit(screen.getByRole('button', { name: saveRecord }).closest('form')!);
     await waitFor(() => expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ taxRateIds: [tax.id] })));
     view.rerender(<CatalogEditor {...props} taxes={[tax, extra]}/>);
     expect((screen.getByLabelText('Extra tax (9.975%, Tax added)') as HTMLInputElement).checked).toBe(false);
@@ -91,8 +93,8 @@ describe('catalog and member billing screens', () => {
     start(<CatalogWorkspace gymId={id(1)} client={api}/>);
     const open = async () => {
       fireEvent.click(await screen.findByRole('button', { name: 'Edit Unlimited' }));
-      fireEvent.change(screen.getByLabelText('Amount (CAD)'), { target: { value: '120.00' } });
-      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      fireEvent.change(screen.getByLabelText('Price (CAD)'), { target: { value: '120.00' } });
+      fireEvent.click(screen.getByRole('button', { name: saveRecord }));
       return screen.findByRole('dialog', { name: 'Change plan price' });
     };
     const dialog = await open();
@@ -113,10 +115,10 @@ describe('catalog and member billing screens', () => {
     const api = client(); vi.mocked(api.call).mockRejectedValueOnce(new ApiError(400, 'invalid_request', ['price_change_date_passed']));
     start(<CatalogWorkspace gymId={id(1)} client={api}/>);
     fireEvent.click(await screen.findByRole('button', { name: 'Edit Unlimited' }));
-    fireEvent.change(screen.getByLabelText('Amount (CAD)'), { target: { value: '120.00' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.change(screen.getByLabelText('Price (CAD)'), { target: { value: '120.00' } });
+    fireEvent.click(screen.getByRole('button', { name: saveRecord }));
     expect((await screen.findByRole('alert')).textContent).toContain('The price change must start on or after today');
-    expect((screen.getByLabelText('Amount (CAD)') as HTMLInputElement).value).toBe('120.00');
+    expect((screen.getByLabelText('Price (CAD)') as HTMLInputElement).value).toBe('120.00');
     expect(api.call).toHaveBeenCalledTimes(1);
   });
   it.each(['interval', 'currency'] as const)('offers only new members without a preview when the price and %s change', async term => {
@@ -125,9 +127,9 @@ describe('catalog and member billing screens', () => {
     start(<CatalogWorkspace gymId={id(1)} client={api}/>);
     fireEvent.click(await screen.findByRole('button', { name: 'Edit Unlimited' }));
     const currency = term === 'currency' ? 'USD' : 'CAD';
-    fireEvent.change(screen.getByLabelText(`Amount (${currency})`), { target: { value: '120.00' } });
+    fireEvent.change(screen.getByLabelText(`Price (${currency})`), { target: { value: '120.00' } });
     if (term === 'interval') fireEvent.change(screen.getByLabelText('Billing interval'), { target: { value: 'annual' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(screen.getByRole('button', { name: saveRecord }));
     const dialog = await screen.findByRole('dialog', { name: 'Change plan price' });
     expect(api.call).not.toHaveBeenCalled();
     expect(within(dialog).getAllByRole('radio')).toHaveLength(1);
@@ -136,9 +138,9 @@ describe('catalog and member billing screens', () => {
     expect(screen.getAllByRole('dialog')).toHaveLength(1);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     expect(screen.getByRole('dialog', { name: 'Edit plan' })).toBeDefined();
-    expect((screen.getByLabelText(`Amount (${currency})`) as HTMLInputElement).value).toBe('120.00');
+    expect((screen.getByLabelText(`Price (${currency})`) as HTMLInputElement).value).toBe('120.00');
     expect((screen.getByLabelText('Billing interval') as HTMLSelectElement).value).toBe(term === 'interval' ? 'annual' : 'monthly');
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(screen.getByRole('button', { name: saveRecord }));
     const reopened = await screen.findByRole('dialog', { name: 'Change plan price' });
     fireEvent.click(within(reopened).getByRole('button', { name: 'Review change' }));
     fireEvent.click(within(reopened).getByRole('button', { name: 'Apply price change' }));
@@ -154,8 +156,8 @@ describe('catalog and member billing screens', () => {
   it('edits the catalog with read revisions and exact cents', async () => {
     const api = client(); start(<CatalogWorkspace gymId={id(1)} client={api}/>);
     fireEvent.click(await screen.findByRole('button', { name: 'Edit Unlimited' }));
-    fireEvent.change(screen.getByLabelText('Amount (CAD)'), { target: { value: '100.29' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.change(screen.getByLabelText('Price (CAD)'), { target: { value: '100.29' } });
+    fireEvent.click(screen.getByRole('button', { name: saveRecord }));
     await waitFor(() => expect(api.call).toHaveBeenCalledWith('updatePlan', expect.objectContaining({ amountCents: 10029, revision: 3, taxRateIds: [tax.id] }), { planId: plan.id }));
   });
   it('shows and takes a zero-decimal gym\'s prices in whole yen', async () => {
@@ -164,14 +166,14 @@ describe('catalog and member billing screens', () => {
     start(<CatalogWorkspace gymId={id(1)} client={api}/>);
     expect(await screen.findByText(/¥12,000/)).toBeTruthy(); expect(screen.getByText(/¥5,500/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Edit Unlimited' }));
-    const amount = screen.getByLabelText('Amount (JPY)') as HTMLInputElement, fee = screen.getByLabelText('Sign-up fee (JPY)') as HTMLInputElement;
+    const amount = screen.getByLabelText('Price (JPY)') as HTMLInputElement, fee = screen.getByLabelText('Sign-up fee (JPY)') as HTMLInputElement;
     expect([amount.value, amount.step, fee.value]).toEqual(['12000', '1', '5500']);
     fireEvent.change(amount, { target: { value: '2500.5' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(screen.getByRole('button', { name: saveRecord }));
     // The step attribute refuses a fraction of a yen before the form submits.
     expect(amount.checkValidity()).toBe(false); expect(api.call).not.toHaveBeenCalled();
     fireEvent.change(amount, { target: { value: '2500' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(screen.getByRole('button', { name: saveRecord }));
     await waitFor(() => expect(api.call).toHaveBeenCalledWith('updatePlan', expect.objectContaining({ amountCents: 2500, signupFeeCents: 5500, currency: 'JPY' }), { planId: plan.id }));
   });
   it('takes a three-decimal gym\'s prices in fils', async () => {
@@ -179,10 +181,10 @@ describe('catalog and member billing screens', () => {
     api.plans.mockResolvedValue([dinar]); api.settings.mockResolvedValue({ ...settings, currency: 'KWD' });
     start(<CatalogWorkspace gymId={id(1)} client={api}/>);
     fireEvent.click(await screen.findByRole('button', { name: 'Edit Unlimited' }));
-    const amount = screen.getByLabelText('Amount (KWD)') as HTMLInputElement;
+    const amount = screen.getByLabelText('Price (KWD)') as HTMLInputElement;
     expect([amount.value, amount.step]).toEqual(['12.50', '0.01']);
     fireEvent.change(amount, { target: { value: '7.25' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(screen.getByRole('button', { name: saveRecord }));
     await waitFor(() => expect(api.call).toHaveBeenCalledWith('updatePlan', expect.objectContaining({ amountCents: 7250, currency: 'KWD' }), { planId: plan.id }));
   });
   it('keeps the open record on its read revision until a reload', async () => {
@@ -191,7 +193,7 @@ describe('catalog and member billing screens', () => {
     const edit = screen.getByRole('button', { name: 'Edit Unlimited' }) as HTMLButtonElement;
     expect(edit.disabled).toBe(true);
     vi.mocked(api.call).mockRejectedValueOnce(new ApiError(409, 'conflict', ['revision_conflict']));
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(screen.getByRole('button', { name: saveRecord }));
     await screen.findByRole('button', { name: 'Reload record' });
     expect(edit.disabled).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
@@ -202,7 +204,7 @@ describe('catalog and member billing screens', () => {
     start(<CatalogWorkspace gymId={id(1)} client={api}/>);
     fireEvent.click(await screen.findByRole('button', { name: 'Edit Unlimited' }));
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'My changed plan' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(screen.getByRole('button', { name: saveRecord }));
     await screen.findByRole('alert');
     expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('My changed plan');
   });
@@ -219,15 +221,15 @@ describe('catalog and member billing screens', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Edit ' + record.name }));
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Staff draft' } });
     if ('amountCents' in record) {
-      fireEvent.change(screen.getByLabelText('Amount (CAD)'), { target: { value: '40.29' } });
+      fireEvent.change(screen.getByLabelText('Price (CAD)'), { target: { value: '40.29' } });
     } else fireEvent.change(screen.getByLabelText('Tax rate (%)'), { target: { value: '8.25' } });
     // Another staff member changes untouched fields while this editor is open.
     api.plans.mockResolvedValue([{ ...plan, revision: plan.revision + 1, interval: 'annual', active: false }]);
     api.charges.mockResolvedValue([{ ...charge, revision: charge.revision + 1, active: false }]);
     api.taxes.mockResolvedValue([{ ...tax, revision: tax.revision + 1, inclusive: true }]);
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(screen.getByRole('button', { name: saveRecord }));
     const reload = await screen.findByRole('button', { name: 'Reload record' });
-    expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: saveRecord }) as HTMLButtonElement).disabled).toBe(true);
     await waitFor(() => expect(api.plans.mock.calls.length).toBeGreaterThan(1));
     // Edits made after the failed save also survive the reload.
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Staff draft after conflict' } });
@@ -237,29 +239,29 @@ describe('catalog and member billing screens', () => {
     expect((screen.getByLabelText('Active') as HTMLInputElement).checked).toBe(section === 'Tax rates');
     if (section === 'Plans') expect((screen.getByLabelText('Billing interval') as HTMLSelectElement).value).toBe('annual');
     if (section === 'Tax rates') expect((screen.getByLabelText('Tax included') as HTMLInputElement).checked).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(screen.getByRole('button', { name: saveRecord }));
     await waitFor(() => expect(api.call).toHaveBeenLastCalledWith(operation, expect.objectContaining({
       revision: record.revision + 1, name: 'Staff draft after conflict',
       ...('amountCents' in record ? { amountCents: 4029, active: false } : { rateMillionths: 82500, inclusive: true }),
     }), { [parameter]: record.id }));
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Save' })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('button', { name: saveRecord })).toBeNull());
   });
   it('retains a draft and offers another reload when reloading fails', async () => {
     const api = client(); vi.mocked(api.call).mockRejectedValueOnce(new ApiError(409, 'conflict', ['revision_conflict']));
     start(<CatalogWorkspace gymId={id(1)} client={api}/>);
     fireEvent.click(await screen.findByRole('button', { name: 'Edit Unlimited' }));
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'My draft' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(screen.getByRole('button', { name: saveRecord }));
     const reload = await screen.findByRole('button', { name: 'Reload record' });
     api.plans.mockRejectedValueOnce(new Error('Offline'));
     fireEvent.click(reload);
     await waitFor(() => expect((screen.getByRole('button', { name: 'Reload record' }) as HTMLButtonElement).disabled).toBe(false));
     expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('My draft');
-    expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: saveRecord }) as HTMLButtonElement).disabled).toBe(true);
     api.plans.mockResolvedValue([{ ...plan, revision: 4 }]);
     fireEvent.click(screen.getByRole('button', { name: 'Reload record' }));
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Reload record' })).toBeNull());
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(screen.getByRole('button', { name: saveRecord }));
     await waitFor(() => expect(api.call).toHaveBeenLastCalledWith('updatePlan', expect.objectContaining({ revision: 4, name: 'My draft' }), { planId: plan.id }));
   });
   it('keeps a removed record draft without allowing another stale save', async () => {
@@ -268,11 +270,11 @@ describe('catalog and member billing screens', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Edit Unlimited' }));
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'My draft' } });
     api.plans.mockResolvedValue([]);
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(screen.getByRole('button', { name: saveRecord }));
     fireEvent.click(await screen.findByRole('button', { name: 'Reload record' }));
     expect(await screen.findByText(/This record is no longer in the catalog/)).toBeTruthy();
     expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('My draft');
-    expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: saveRecord }) as HTMLButtonElement).disabled).toBe(true);
     expect(api.call).toHaveBeenCalledTimes(1);
   });
   it('drops tax selections that no longer apply, retains applicable edits and reloads untouched fields', async () => {
@@ -286,19 +288,19 @@ describe('catalog and member billing screens', () => {
     fireEvent.click(screen.getByLabelText('Active', { exact: true }));
     api.taxes.mockResolvedValue([{ ...tax, active: false }, extra]);
     api.plans.mockResolvedValue([{ ...plan, revision: 4, taxRateIds: [], signupFeeCents: 3500, trialDays: 7 }]);
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(screen.getByRole('button', { name: saveRecord }));
     const reload = await screen.findByRole('button', { name: 'Reload record' });
     // An invalid field edited after the conflict must survive too.
-    fireEvent.change(screen.getByLabelText('Amount (CAD)'), { target: { value: '' } });
+    fireEvent.change(screen.getByLabelText('Price (CAD)'), { target: { value: '' } });
     fireEvent.click(reload);
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Reload record' })).toBeNull());
-    expect((screen.getByLabelText('Amount (CAD)') as HTMLInputElement).value).toBe('');
+    expect((screen.getByLabelText('Price (CAD)') as HTMLInputElement).value).toBe('');
     expect(screen.queryByLabelText(/Sales tax/)).toBeNull();
     expect((screen.getByLabelText('Extra tax (9.975%, Tax added)') as HTMLInputElement).checked).toBe(true);
     expect((screen.getByLabelText('Sign-up fee (CAD)') as HTMLInputElement).value).toBe('35.00');
     expect((screen.getByLabelText('Trial days') as HTMLInputElement).value).toBe('7');
-    fireEvent.change(screen.getByLabelText('Amount (CAD)'), { target: { value: '10.00' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.change(screen.getByLabelText('Price (CAD)'), { target: { value: '10.00' } });
+    fireEvent.click(screen.getByRole('button', { name: saveRecord }));
     await waitFor(() => expect(api.call).toHaveBeenLastCalledWith('updatePlan', expect.objectContaining({
       revision: 4, taxRateIds: [extra.id], active: false, signupFeeCents: 3500, trialDays: 7, commitmentMonths: null,
     }), { planId: plan.id }));
@@ -316,12 +318,12 @@ describe('catalog and member billing screens', () => {
     fireEvent.click(box('Extra tax')); fireEvent.click(box('Third tax'));
     // Another staff member adds a rate this draft never touched.
     api.plans.mockResolvedValue([{ ...plan, revision: 4, taxRateIds: [tax.id, extra.id, fourth.id] }]);
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(screen.getByRole('button', { name: saveRecord }));
     fireEvent.click(await screen.findByRole('button', { name: 'Reload record' }));
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Reload record' })).toBeNull());
     expect([box('Sales tax').checked, box('Extra tax').checked, box('Third tax').checked, box('Fourth tax').checked]).toEqual([true, false, true, true]);
     expect(screen.queryByRole('note')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(screen.getByRole('button', { name: saveRecord }));
     await waitFor(() => expect(api.call).toHaveBeenLastCalledWith('updatePlan',
       expect.objectContaining({ revision: 4, taxRateIds: expect.arrayContaining([tax.id, third.id, fourth.id]) }), { planId: plan.id }));
     // The merged selection is exactly these three rates, in any order.
@@ -334,7 +336,7 @@ describe('catalog and member billing screens', () => {
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'QST' } });
     fireEvent.change(screen.getByLabelText('Tax rate (%)'), { target: { value: '9.975' } });
     fireEvent.click(screen.getByLabelText('Tax included'));
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(screen.getByRole('button', { name: saveRecord }));
     await waitFor(() => expect(api.call).toHaveBeenCalledWith('createTaxRate', expect.objectContaining({ rateMillionths: 99750, inclusive: true }), {}));
     fireEvent.click(screen.getByRole('button', { name: 'Charge types' }));
     expect(await screen.findByText('No charge types yet')).toBeTruthy();
@@ -349,7 +351,7 @@ describe('catalog and member billing screens', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Tax rates' }));
     fireEvent.click(screen.getByRole('button', { name: 'Edit Sales tax' }));
     fireEvent.click(screen.getByLabelText('Active'));
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(screen.getByRole('button', { name: saveRecord }));
   }
   it('shows what carries a tax rate and the memberships affected before archiving it', async () => {
     const api = client(); answering(api, usage); await archiveFromEditor(api);
@@ -400,7 +402,7 @@ describe('catalog and member billing screens', () => {
     const api = client(); answering(api, { chargeTypes: [], packs: [], privateLessonTypes: [], privateLessonPacks: [], plans: [], memberships: 0 }); await archiveFromEditor(api);
     await waitFor(() => expect(api.call).toHaveBeenCalledWith('updateTaxRate', expect.objectContaining({ revision: 1, active: false }), { taxRateId: tax.id }));
     expect(vi.mocked(api.call).mock.calls.find(call => call[0] === 'updateTaxRate')?.[1]).not.toHaveProperty('detach');
-    expect(screen.queryByRole('region')).toBeNull();
+    expect(screen.queryByRole('region', { name: /^(Archive|Remove) / })).toBeNull();
   });
   it('counts and names packs before confirming a pack-only tax detach', async () => {
     const api = client(); answering(api, { chargeTypes: [], plans: [], memberships: 0, privateLessonTypes: [], privateLessonPacks: [],
@@ -453,12 +455,12 @@ describe('catalog and member billing screens', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Reload record' })).toBeNull());
     expect((screen.getByLabelText('Active') as HTMLInputElement).checked).toBe(false);
     expect((screen.getByLabelText('Tax included') as HTMLInputElement).checked).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(screen.getByRole('button', { name: saveRecord }));
     const panel = await screen.findByRole('region', { name: 'Archive Sales tax?' });
     fireEvent.click(within(panel).getByRole('button', { name: /Remove and archive/ }));
     await waitFor(() => expect(api.call).toHaveBeenLastCalledWith('updateTaxRate',
       expect.objectContaining({ revision: 2, active: false, inclusive: true, detach: true }), { taxRateId: tax.id }));
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Save' })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('button', { name: saveRecord })).toBeNull());
   });
   it('shows the confirmation when something attached the rate after the check', async () => {
     const api = client(); let found: TaxRateUsage = { chargeTypes: [], packs: [], privateLessonTypes: [], privateLessonPacks: [], plans: [], memberships: 0 };
@@ -498,7 +500,7 @@ describe('catalog and member billing screens', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Tax rates' }));
     fireEvent.click(screen.getByRole('button', { name: 'Edit Sales tax' }));
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Old sales tax' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(screen.getByRole('button', { name: saveRecord }));
     await waitFor(() => expect(api.call).toHaveBeenCalledWith('updateTaxRate', expect.objectContaining({ revision: 2, name: 'Old sales tax', active: false }), { taxRateId: tax.id }));
     expect(api.call).not.toHaveBeenCalledWith('getTaxRateUsage', undefined, expect.anything());
   });
@@ -572,7 +574,7 @@ describe('catalog and member billing screens', () => {
     fireEvent.click(within(panel).getByRole('button', { name: 'Remove from items: 3' }));
     await waitFor(() => expect(screen.queryByRole('region', { name: 'Remove Sales tax from these items?' })).toBeNull());
     expect(screen.queryByRole('button', { name: 'Reload record' })).toBeNull();
-    await waitFor(() => expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() => expect((screen.getByRole('button', { name: saveRecord }) as HTMLButtonElement).disabled).toBe(false));
   });
   it('offers proration by default and sends the selected first-period choice', async () => {
     const api = client(); start(<MembershipPanel gymId={id(1)} memberId={member.id} manage client={api} now={new Date(createdAt)}/>);

@@ -122,7 +122,7 @@ export function CatalogEditor({ kind, record, currency, taxes, busy, locked = fa
         <div className="min-w-0"><Label className="block min-w-0">{text('rate')}<Input name="rate" inputMode="decimal" type="number" min="0" max="100" step="0.0001" required value={draft.rate} onChange={event => change('rate', event.target.value)}/></Label>{latest('rate')}</div>
         <div className="min-w-0"><Label className="flex min-h-11 items-center gap-3"><input className="size-5" type="checkbox" name="inclusive" checked={draft.inclusive} onChange={event => change('inclusive', event.target.checked)}/>{text('inclusive')}</Label>{latest('inclusive')}</div>
       </> : <>
-        <div className="min-w-0"><Label className="block min-w-0">{text('amount')} ({currency})<Input name="amount" inputMode="decimal" type="number" min="0" step={amountInputStep(currency)} required value={draft.amount} onChange={event => change('amount', event.target.value)}/></Label>{latest('amount')}</div>
+        <div className="min-w-0"><Label className="block min-w-0">{say('price', { currency })}<Input name="amount" inputMode="decimal" type="number" min="0" step={amountInputStep(currency)} required value={draft.amount} onChange={event => change('amount', event.target.value)}/></Label>{latest('amount')}</div>
         {kind === 'plans' && record && <p className="text-sm text-muted-foreground sm:col-span-2">{text('pcEditorHelp')}</p>}
         {kind === 'plans' && <>
           <div className="min-w-0"><Label className="block min-w-0">{text('interval')}<select className={selectClass} name="interval" value={draft.interval} onChange={event => change('interval', event.target.value as typeof draft.interval)}><option value="monthly">{text('monthly')}</option><option value="annual">{text('annual')}</option></select></Label>{latest('interval')}</div>
@@ -139,7 +139,7 @@ export function CatalogEditor({ kind, record, currency, taxes, busy, locked = fa
         </fieldset>
       </>}
       <div className="min-w-0"><Label className="flex min-h-11 items-center gap-3"><input className="size-5" type="checkbox" name="active" checked={draft.active} onChange={event => change('active', event.target.checked)}/>{text('active')}</Label>{latest('active')}</div>
-      <DialogActions className="sm:col-span-2"><Button type="submit" disabled={stale}>{text(busy ? 'saving' : 'save')}</Button><DialogCancel variant="outline">{text('cancel')}</DialogCancel></DialogActions>
+      <DialogActions className="sm:col-span-2"><Button type="submit" disabled={stale}>{text(busy ? 'saving' : 'save.' + kind)}</Button><DialogCancel variant="outline">{text('cancel')}</DialogCancel></DialogActions>
     </fieldset>
   </form>;
 }

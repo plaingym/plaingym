@@ -55,14 +55,14 @@ it('lists benefits, uses, eligibility, locked terms and optional inactive cards'
   start(<DiscountCatalog gymId={id(1)} client={api.discounts} billing={api.billing}/>);
   expect(await screen.findByText('Uses: 2 / 10')).toBeDefined();
   expect(screen.getByText('12.5% off · Sign-up fee waived')).toBeDefined();
-  expect(screen.getByText('Plans: Unlimited')).toBeDefined(); expect(screen.getByText(/Terms are locked/)).toBeDefined();
+  expect(screen.getByText('Plans: Unlimited')).toBeDefined(); expect(screen.getByText('Terms locked: it has been used.')).toBeDefined();
   expect(screen.queryByText('Old offer')).toBeNull(); fireEvent.click(screen.getByLabelText('Include inactive discounts'));
   expect(screen.getByText('Old offer')).toBeDefined();
 });
 it.each([0, 2])('disables historically used terms with %s current uses but permits metadata edits', async uses => {
   const api = clients(); start(<DiscountEditor record={{ ...discount, uses }} plans={[plan]} currency="USD" client={api.discounts} close={vi.fn()} saved={vi.fn()}/>);
   expect((screen.getByLabelText('Discount type').closest('fieldset') as HTMLFieldSetElement).disabled).toBe(true);
-  field('Discount name', 'Renamed'); fireEvent.click(screen.getByLabelText('Active')); save();
+  field('Name', 'Renamed'); fireEvent.click(screen.getByLabelText('Active')); save();
   await waitFor(() => expect(api.discounts.update).toHaveBeenCalledWith(discount.id, {
     name: 'Renamed', code: 'FAMILY', endsOn: null, maxUses: 10, active: false, planIds: [plan.id], revision: 4,
   }));
@@ -71,7 +71,7 @@ it('shows the catalog terms lock even with zero current uses', async () => {
   const api = clients(); vi.mocked(api.discounts.list).mockResolvedValue([{ ...discount, uses: 0 }]);
   start(<DiscountCatalog gymId={id(1)} client={api.discounts} billing={api.billing}/>);
   expect(await screen.findByText('Uses: 0 / 10')).toBeDefined();
-  expect(screen.getByText(/Terms are locked/)).toBeDefined();
+  expect(screen.getByText('Terms locked: it has been used.')).toBeDefined();
 });
 it('allows editing the terms of a never-applied discount', async () => {
   const api = clients(); start(<DiscountEditor record={{ ...discount, uses: 0, termsLocked: false }} plans={[plan]} currency="USD" client={api.discounts} close={vi.fn()} saved={vi.fn()}/>);
@@ -81,13 +81,13 @@ it('allows editing the terms of a never-applied discount', async () => {
 });
 it('creates a fixed amount in the currency minor units and preserves duration and plan selection', async () => {
   const api = clients(); start(<DiscountEditor plans={[plan]} currency="USD" client={api.discounts} close={vi.fn()} saved={vi.fn()}/>);
-  field('Discount name', 'Ten off'); field('Discount type', 'amount'); field('Amount (USD)', '10.50'); field('Duration', 'cycles'); field('Number of cycles', '3');
+  field('Name', 'Ten off'); field('Discount type', 'amount'); field('Amount (USD)', '10.50'); field('Duration', 'cycles'); field('Number of cycles', '3');
   fireEvent.click(screen.getByLabelText(plan.name)); save();
   await waitFor(() => expect(api.discounts.create).toHaveBeenCalledWith(expect.objectContaining({ amountCents: 1050, percentBasisPoints: null, currency: 'USD', cycles: 3, duration: 'cycles', planIds: [plan.id] })));
 });
 it.each(['0', '100.01', '10.125', 'abc'])('rejects invalid percentage %s before transport', async value => {
   const api = clients(); start(<DiscountEditor plans={[plan]} currency="USD" client={api.discounts} close={vi.fn()} saved={vi.fn()}/>);
-  field('Discount name', 'Offer'); field('Discount type', 'percent'); field('Percentage (up to 100)', value); save();
+  field('Name', 'Offer'); field('Discount type', 'percent'); field('Percentage (up to 100)', value); save();
   expect(await screen.findByRole('alert')).toBeDefined(); expect(api.discounts.create).not.toHaveBeenCalled();
 });
 it('gives the code fields patterns browsers compile with the v flag', async () => {
@@ -108,10 +108,10 @@ it('keeps a conflicted editor open and blocks resubmitting its stale revision', 
 it('keeps edits and Save available after a duplicate name refusal', async () => {
   const api = clients(); vi.mocked(api.discounts.update).mockRejectedValueOnce(new ApiError(409, 'conflict', ['discount_duplicate']));
   start(<DiscountEditor record={discount} plans={[plan]} currency="USD" client={api.discounts} close={vi.fn()} saved={vi.fn()}/>);
-  field('Discount name', 'Duplicate'); save();
+  field('Name', 'Duplicate'); save();
   expect((await screen.findByRole('alert')).textContent).toContain('name or code already exists');
   expect((screen.getByRole('button', { name: 'Save discount' }) as HTMLButtonElement).disabled).toBe(false);
-  field('Discount name', 'Unique'); save();
+  field('Name', 'Unique'); save();
   await waitFor(() => expect(api.discounts.update).toHaveBeenLastCalledWith(discount.id, expect.objectContaining({ name: 'Unique', revision: discount.revision })));
 });
 it('words a conflict without a known reason as a refusal and leaves Save available', async () => {
@@ -168,11 +168,11 @@ it('keeps an edited discount draft when Cancel is kept editable, then closes on 
   start(<><CatalogWorkspace gymId={id(1)} client={api.billing}/><DiscountCatalog gymId={id(1)} client={api.discounts} billing={api.billing}/></>);
   fireEvent.click(await screen.findByRole('button', { name: 'Edit ' + discount.name }));
   const dialog = screen.getByRole('dialog'), form = within(dialog);
-  field('Discount name', 'Renamed', form);
+  field('Name', 'Renamed', form);
   fireEvent.click(form.getByRole('button', { name: 'Cancel' }));
   expect(form.getByText('Discard your unsaved changes?')).toBeDefined();
   fireEvent.click(form.getByRole('button', { name: 'Keep editing' }));
-  expect((form.getByLabelText('Discount name') as HTMLInputElement).value).toBe('Renamed');
+  expect((form.getByLabelText('Name') as HTMLInputElement).value).toBe('Renamed');
   expect(screen.getByRole('dialog')).toBe(dialog);
   expect(api.discounts.list).toHaveBeenCalledTimes(1);
   fireEvent.click(form.getByRole('button', { name: 'Cancel' }));
@@ -196,7 +196,7 @@ it('keeps an edited stale discount editor open on Close and reload until discard
   start(<><CatalogWorkspace gymId={id(1)} client={api.billing}/><DiscountCatalog gymId={id(1)} client={api.discounts} billing={api.billing}/></>);
   fireEvent.click(await screen.findByRole('button', { name: 'Edit ' + discount.name }));
   const dialog = screen.getByRole('dialog'), form = within(dialog);
-  field('Discount name', 'Renamed', form); save();
+  field('Name', 'Renamed', form); save();
   expect(await form.findByRole('alert')).toHaveProperty('textContent', expect.stringContaining('Close and reload'));
   fireEvent.click(form.getByRole('button', { name: 'Close and reload' }));
   expect(form.getByText('Discard your unsaved changes?')).toBeDefined();
@@ -265,7 +265,8 @@ it('wraps an unbroken discount name through the plans page rule', async () => {
   const api = clients(), name = 'D'.repeat(60); vi.mocked(api.discounts.list).mockResolvedValue([{ ...discount, name }]);
   start(<div className={userNames}><DiscountCatalog gymId={id(1)} client={api.discounts} billing={api.billing}/></div>);
   expect(breaksAnywhere(await screen.findByRole('heading', { name }))).toBe(true);
-  expect(breaksAnywhere(screen.getByRole('button', { name: 'Edit ' + name }))).toBe(true);
+  // The card's edit button shows only "Edit"; the name is in its accessible name.
+  expect(screen.getByRole('button', { name: 'Edit ' + name }).textContent).toBe('Edit');
   expect(screen.getByRole('region', { name: 'Discounts' }).className).not.toContain('wrap-anywhere');
 });
 it('sets the wrap rule on the plans page root, above the pack and discount catalogs', async () => {

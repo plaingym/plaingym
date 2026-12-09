@@ -2,7 +2,7 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { createClassPackRequestSchema, updateClassPackRequestSchema, type ClassPack, type TaxRate } from '@plaingym/shared/contracts';
 import { amountInputStep, minorUnitsToInput, parseMinorUnits } from '@plaingym/shared/money';
-import { Dialog, DialogCancel } from '../../../components/ui/dialog.js';
+import { Dialog, DialogActions, DialogCancel } from '../../../components/ui/dialog.js';
 import { Alert } from '../../../components/ui/alert.js';
 import { Button } from '../../../components/ui/button.js';
 import { Input } from '../../../components/ui/input.js';
@@ -46,17 +46,17 @@ export function PackEditor({ record, currency, taxes, client, close, saved }: {
         <Label className="block min-w-0 sm:col-span-2">{text('name')}<Input name="name" required defaultValue={record?.name}/></Label>
         <Label className="block min-w-0">{text('price', { currency: denomination })}<Input name="amount" type="number" inputMode="decimal" min="0" step={amountInputStep(denomination)} required defaultValue={minorUnitsToInput(record?.amountCents ?? 0, denomination)}/></Label>
         <Label className="block min-w-0">{text('credits')}<Input name="credits" type="number" min="1" max="100" step="1" required defaultValue={record?.credits ?? 10}/></Label>
-        <Label className="block min-w-0 sm:col-span-2">{text('expiryDays')}<Input name="expiryDays" type="number" min="1" max="3650" step="1" defaultValue={record?.expiryDays ?? ''}/></Label>
-        <p className="text-sm text-muted-foreground sm:col-span-2">{text('expiryHelp')}</p>
+        <div className="min-w-0"><Label className="block min-w-0">{text('expiryDays')}<Input name="expiryDays" type="number" min="1" max="3650" step="1" defaultValue={record?.expiryDays ?? ''}/></Label>
+          <p className="mt-1 text-sm text-muted-foreground">{text('expiryHelp')}</p></div>
         <fieldset className="min-w-0 sm:col-span-2"><legend className="font-medium">{text('taxRates')}</legend>
           {taxes.filter(rate => rate.active || record?.taxRateIds.includes(rate.id)).map(rate => <CheckboxField key={rate.id} name="taxRateIds" value={rate.id} defaultChecked={record?.taxRateIds.includes(rate.id)} label={rate.name + (rate.active ? '' : ' · ' + text('archived'))}/>)}
           {!taxes.length && <p className="text-sm text-muted-foreground">{text('noTaxes')}</p>}
         </fieldset>
         <CheckboxField name="active" defaultChecked={record?.active ?? true} label={text('active')}/>
-        <div className="flex flex-col gap-2 sm:col-span-2 sm:flex-row">
-          <Button type="submit" disabled={stale}>{text(busy ? 'working' : 'save')}</Button>
+        <DialogActions className="sm:col-span-2">
+          <Button type="submit" disabled={stale}>{text(busy ? 'working' : 'savePack')}</Button>
           <DialogCancel variant="outline">{text(stale ? 'closeReload' : 'cancel')}</DialogCancel>
-        </div>
+        </DialogActions>
       </fieldset>
     </form>
   </Dialog>;

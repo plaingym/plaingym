@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Button } from '../../../components/ui/button.js';
 import { Alert } from '../../../components/ui/alert.js';
+import { HelpTip } from '../../../components/ui/help-tip.js';
 import { invoiceClient, invoiceError, type InvoiceClient } from './api.js';
 import { text } from './format.js';
 import { CardList, invalidateHouseholdCards } from './card-list.js';
@@ -21,11 +22,13 @@ export function CustomerCardImport({ gymId, householdId, allowed, client = invoi
   }
   if (!allowed) return null;
   return <div className="min-w-0 space-y-3">
-    <p className="text-sm text-muted-foreground">{text('importCardsHelp')}</p>
     {error && <Alert variant="error" focusOnReveal>{error}</Alert>}
     {queued && <Alert focusOnReveal>{text('importCardsQueued')}</Alert>}
     <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
-      <Button variant="outline" disabled={busy} onClick={() => void requestImport()}>{text(busy ? 'saving' : 'importCards')}</Button>
+      <div className="flex min-w-0 items-center gap-1">
+        <Button variant="outline" className="min-w-0 flex-1 sm:flex-none" disabled={busy} onClick={() => void requestImport()}>{text(busy ? 'saving' : 'importCards')}</Button>
+        <HelpTip label={text('importCards')}>{text('importCardsHelp')}</HelpTip>
+      </div>
       <Button variant="outline" onClick={() => void invalidateHouseholdCards(cache, gymId, householdId)}>{text('refreshCards')}</Button>
     </div>
   </div>;

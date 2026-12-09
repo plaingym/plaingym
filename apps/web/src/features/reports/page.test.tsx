@@ -212,7 +212,7 @@ describe('report tables and CSV downloads', () => {
       buckets: coachingFixture.buckets.map(bucket => ({ ...bucket, coaches: [], totals: { taught: 0, covered: 0 } })) }));
     mount(service); await userEvent.click(screen.getByRole('tab', { name: 'Coaching' }));
     expect(await screen.findByText('No activity in this range')).toBeDefined();
-    expect(screen.queryByText('All counts are zero for this selection. The chart and table include each period.')).toBeNull();
+    expect(screen.queryByRole('table')).toBeNull();
   });
 });
 
@@ -223,13 +223,32 @@ it('formats report ranges and calendar dates without raw ISO on screen', async (
   expect(table.textContent).not.toMatch(/2026-10-01/);
   expect(screen.getByText(/^Showing /).textContent).toMatch(/Showing [A-Z][a-z]+ \d{4} through [A-Z][a-z]+ \d{4}\./);
 });
-it('keeps zero attendance periods visible with an explanation that matches them', async () => {
+it('shows periods of nothing but zeros as an empty report, not a chart and table of zeros', async () => {
   const service = client();
   service.attendance = vi.fn(async () => ({ ...attendanceFixture, buckets: attendanceFixture.buckets.map(bucket => ({ ...bucket, programs: [], tags: [], totals: { checkIns: 0, uniqueMembers: 0 } })) }));
   mount(service);
-  expect(await screen.findByText('All counts are zero for this selection. The chart and table include each period.')).toBeDefined();
-  expect(screen.getByRole('table')).toBeDefined();
-  expect(screen.queryByText('No activity in this range')).toBeNull();
+  expect(await screen.findByText('No activity in this range')).toBeDefined();
+  // With every program shown, another filter wouldn't help: only the range is suggested.
+  expect(screen.getByText('Choose another range.')).toBeDefined();
+  expect(screen.queryByRole('table')).toBeNull();
+  expect(screen.queryByRole('img')).toBeNull();
+});
+it('keeps the attendance period select while another period loads or fails, so a failed period can be switched back', async () => {
+  const service = client();
+  service.attendance = vi.fn(async (query: Parameters<ReportClient['attendance']>[0]) => {
+    if (query.granularity === 'week') throw new Error('unavailable');
+    return attendanceFixture;
+  }) as ReportClient['attendance'];
+  mount(service);
+  await screen.findByRole('table');
+  const period = screen.getByLabelText('Attendance period');
+  await userEvent.selectOptions(period, 'week');
+  await waitFor(() => expect(screen.queryByRole('table')).toBeNull());
+  await waitFor(() => expect(service.attendance).toHaveBeenLastCalledWith(expect.objectContaining({ granularity: 'week' }), expect.any(AbortSignal)));
+  // The same select stays in place through the failed week request.
+  expect(screen.getByLabelText('Attendance period')).toBe(period);
+  await userEvent.selectOptions(period, 'month');
+  expect(await screen.findByRole('table')).toBeDefined();
 });
 
 describe('report access through production composition', () => {

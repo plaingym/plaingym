@@ -6,7 +6,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { refundedInStripeReason, refundReleased, type Household, type Member, type InvoiceDetail } from '@plaingym/shared/contracts';
 import { AmountInputError, cardChargeIssue } from '@plaingym/shared/money';
 import { InvoiceRequestError, invoiceClient, invoiceError, type InvoiceClient } from './api.js';
-import { text, money, minorUnitsToInput, parseMinorUnits } from './format.js';
+import { text, money, minorUnitsToInput, parseMinorUnits, statusTone } from './format.js';
 import { Button } from '../../../components/ui/button.js';
 import { useDialogOperation, useDialogSaved } from '../../../components/ui/dialog.js';
 import { t } from '../../../lib/i18n.js';
@@ -18,6 +18,8 @@ import { Alert, useRevealed } from '../../../components/ui/alert.js';
 import { Badge, StackedItem, StackedList } from '../../../components/ui/table.js';
 import { PageSection } from '../../../components/ui/page.js';
 import { LoadingState, ErrorState, EmptyState } from '../../../components/ui/states.js';
+import { HelpTip } from '../../../components/ui/help-tip.js';
+import { Disclosure } from '../../../components/ui/disclosure.js';
 import { CustomerCardImport } from './customer-cards.js';
 import { CardList } from './card-list.js';
 
@@ -51,6 +53,8 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
   const summary = useRef<HTMLHeadingElement>(null), succeeded = useRef(false);
   const linkSend = useSendGeneration('invoice-link'), { uncertain } = linkSend;
   const [draft, setDraft] = useState(false), [discard, setDiscard] = useState(false), keep = useRef<HTMLButtonElement>(null);
+  // The pay link's delivery choice, so its button says whether it sends the link or shows it.
+  const [showLink, setShowLink] = useState(false), deliveryField = useId();
   const markSaved = useDialogSaved();
   useDialogOperation(busy);
   useEffect(() => {
@@ -72,7 +76,7 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
   const debitCheck = useQuery({ queryKey: debitKey, queryFn: async () => (await client.recordFlaggedDebit(invoiceId)).debit,
     enabled: action?.kind === 'recordDebit', retry: false, staleTime: 0, gcTime: 0 });
   // The clicked button, not `document.activeElement`: Safari and Firefox on macOS don't focus a clicked button, which would leave the page body as the opener.
-  function open(next: Action, event: MouseEvent<HTMLElement>) { if (next.kind === 'recordDebit') cache.removeQueries({ queryKey: debitKey }); linkSend.reset(); succeeded.current = false; trigger.current = event.currentTarget; setError(''); setMessage(''); setFocusMessage(false); setUrl(''); setDraft(false); setDiscard(false); setAction(next); }
+  function open(next: Action, event: MouseEvent<HTMLElement>) { if (next.kind === 'recordDebit') cache.removeQueries({ queryKey: debitKey }); linkSend.reset(); succeeded.current = false; trigger.current = event.currentTarget; setError(''); setMessage(''); setFocusMessage(false); setUrl(''); setDraft(false); setDiscard(false); setShowLink(false); setAction(next); }
   /** Focus returning to the button that opened the form would scroll a phone past the message above the invoice. */
   function stayOnMessage() { trigger.current = null; setFocusMessage(true); }
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -166,6 +170,9 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
   const stripeRefundLeft = access.refund ? data.stripeRefundLeftCents : undefined;
   // The method list shows a default the run can't charge, so the disabled Charge button says why.
   const unchargedReason = allCards.data === 'uncharged';
+  const amountDue = money(invoice.amountCents, invoice.currency);
+  const invoiceLine = text('invoiceLine', { number: invoice.number === null ? text('draft') : text('numberValue', { number: invoice.number }), amount: amountDue });
+  const back = <Button variant="outline" className="w-full sm:w-auto" disabled={busy} onClick={() => { if (draft) setDiscard(true); else setAction(null); }}>{text('backToInvoice')}</Button>;
   return <div className="min-w-0 space-y-6">
     {message && <Alert ref={revealed} tabIndex={-1} variant={failedMessage ? 'error' : 'info'} focusOnReveal
       className="focus:outline-none focus-visible:ring-2 focus-visible:ring-ring">{message}</Alert>}
@@ -177,24 +184,30 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
     <PageSection>
       <h2 ref={summary} tabIndex={-1} className="rounded-md text-lg font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background">{household.data?.name ?? text('household')}</h2>
       <dl className="grid min-w-0 gap-3 sm:grid-cols-2">
-        <div><dt>{text('number')}</dt><dd>{invoice.number ?? text('draft')}</dd></div>
-        <div><dt>{text('status')}</dt><dd><Badge tone={invoice.status === 'processing' ? 'muted' : 'default'}>{text(invoice.status)}</Badge></dd></div>
+        <div><dt>{text('number')}</dt><dd>{invoice.number === null ? text('draft') : text('numberValue', { number: invoice.number })}</dd></div>
+        <div><dt>{text('status')}</dt><dd className="flex flex-wrap gap-2"><Badge tone={statusTone(invoice.status)}>{text(invoice.status)}</Badge>
+          {invoice.needsReview && <Badge tone="warning">{text('reviewHold')}</Badge>}</dd></div>
         <div><dt>{text('amount')}</dt><dd>{money(invoice.amountCents, invoice.currency)}</dd></div>
         <div><dt>{text('dueOn')}</dt><dd>{calendarDateLabel(invoice.dueOn)}</dd></div>
       </dl>
-      {invoice.needsReview && <Alert>{text('needsReview')}</Alert>}
+      {invoice.needsReview && <Alert variant="warning">{text('needsReview')}</Alert>}
       {!unread && <div className="flex flex-col flex-wrap gap-2 sm:flex-row">
         {collectible && access.record && <><Button onClick={event => open({ kind: 'cash' }, event)}>{text('recordCash')}</Button><Button variant="outline" disabled={invoice.needsReview || allCards.data !== 'chargeable'}
-          aria-describedby={unchargedReason ? chargeReason : undefined} onClick={event => open({ kind: 'charge' }, event)}>{text('charge')}</Button>
-          {unchargedReason && <p id={chargeReason} className="text-sm text-muted-foreground sm:self-center">{text('chargeUncharged')}</p>}</>}
+          aria-describedby={unchargedReason || invoice.needsReview ? chargeReason : undefined} onClick={event => open({ kind: 'charge' }, event)}>{text('charge')}</Button></>}
         {collectible && invoice.needsReview && access.refund && <Button variant="outline" onClick={event => open({ kind: 'releaseHold' }, event)}>{text('releaseHold')}</Button>}
         {invoice.status === 'processing' && access.refund && data.debitFlagged === true && <Button variant="outline" onClick={event => open({ kind: 'releaseProcessing' }, event)}>{text('releaseProcessing')}</Button>}
         {invoice.status === 'processing' && access.settleDebit && data.debitMismatch === true && <Button variant="outline" onClick={event => open({ kind: 'recordDebit' }, event)}>{text('recordDebit')}</Button>}
-        {collectible && access.refund && <Button variant="destructive" onClick={event => open({ kind: 'voidInvoice' }, event)}>{text('voidInvoice')}</Button>}
         {collectible && invoice.amountCents > 0 && access.links && <Button variant="outline" onClick={event => open({ kind: 'link' }, event)}>{text('payLink')}</Button>}
         {stripeRefundLeft !== undefined && <Button variant="outline" onClick={event => open({ kind: 'stripeRefund', amountCents: stripeRefundLeft }, event)}>{text('stripeRefund')}</Button>}
         {invoice.paidAt && <Button variant="outline" onClick={event => open({ kind: 'viewReceipt' }, event)}>{text('viewReceipt')}</Button>}
         {invoice.paidAt && access.record && <Button variant="outline" onClick={event => open({ kind: 'receipt' }, event)}>{text('resendReceipt')}</Button>}
+      </div>}
+      {/* Why Charge is disabled, on its own line so the action row keeps its order. */}
+      {!unread && collectible && access.record && (unchargedReason || invoice.needsReview)
+        && <p id={chargeReason} className="text-sm text-muted-foreground">{text(invoice.needsReview ? 'chargeHeld' : 'chargeUncharged')}</p>}
+      {/* The destructive action sits apart from the others, on its own row. */}
+      {!unread && collectible && access.refund && <div className="border-t border-border pt-4">
+        <Button variant="destructive" className="w-full sm:w-auto" onClick={event => open({ kind: 'voidInvoice' }, event)}>{text('voidInvoice')}</Button>
       </div>}
     </PageSection>
     <PageSection title={text('items')}><LineItems data={data}/></PageSection>
@@ -216,18 +229,20 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
       <CardList key={`cards:${invoice.householdId}`} gymId={gymId} householdId={invoice.householdId} allowed={access.record} client={client} onActionChange={setCardOpen}/>
     </PageSection>
     </div>
-    {action && <section aria-labelledby={actionTitle} className="space-y-4">
-      <Button variant="outline" disabled={busy} onClick={() => { if (draft) setDiscard(true); else setAction(null); }}>{text('backToInvoice')}</Button>
+    {action && <section aria-labelledby={actionTitle} className="max-w-2xl space-y-4">
       <h3 id={actionTitle} ref={heading} tabIndex={-1} className="text-lg font-semibold">{text(action.kind === 'cash' ? 'recordCash' : action.kind)}</h3>
       {discard && <Alert><p>{t('shell/shell:discardHelp')}</p><div className="mt-3 flex flex-wrap gap-2">
         <Button ref={keep} disabled={busy} onClick={() => { setDiscard(false); heading.current?.focus(); }}>{t('shell/shell:keepEditing')}</Button>
         <Button variant="destructive" disabled={busy} onClick={() => { markSaved(); setDiscard(false); setDraft(false); setAction(null); }}>{t('shell/shell:discard')}</Button>
       </div></Alert>}
-      {action.kind === 'viewReceipt' ? <Receipt data={data}/> : <form onSubmit={event => void submit(event)} onChangeCapture={() => setDraft(true)} className="space-y-4">
+      {action.kind === 'viewReceipt' ? <><Receipt data={data}/>{back}</> : <form onSubmit={event => void submit(event)} onChangeCapture={() => setDraft(true)} className="space-y-4">
         {error && <Alert variant="error" focusOnReveal role="alert">{error}</Alert>}
         <fieldset disabled={busy} className="space-y-4">
-          {action.kind !== 'releaseHold' && action.kind !== 'releaseProcessing' && action.kind !== 'recordDebit' && action.kind !== 'stripeRefund' && <p>{action.kind === 'refund' && text('remainingRefundable') + ': '}{money(action.kind === 'refund' ? refundable(data, action.payment) : invoice.amountCents, invoice.currency)}</p>}
-          {action.kind === 'releaseHold' && <p>{text(allCards.data === 'none' || allCards.data === 'uncharged' ? 'releaseHoldHelpNoCard' : 'releaseHoldHelp')}</p>}
+          {/* Which invoice and how much, before anything that moves money or changes what is owed. */}
+          {action.kind !== 'recordDebit' && action.kind !== 'stripeRefund' && <p className="font-medium">{invoiceLine}</p>}
+          {action.kind === 'refund' && <p className="font-medium">{text('remainingRefundableAmount', { amount: money(refundable(data, action.payment), action.payment.currency) })}</p>}
+          {action.kind === 'cash' && <p>{text('cashHelp', { amount: amountDue })}</p>}
+          {action.kind === 'releaseHold' && <p>{text(allCards.data === 'none' || allCards.data === 'uncharged' ? 'releaseHoldHelpNoCard' : 'releaseHoldHelp', { amount: amountDue })}</p>}
           {action.kind === 'releaseProcessing' && <p>{text('releaseProcessingHelp')}</p>}
           {action.kind === 'stripeRefund' && <p>{text('stripeRefundHelp', { amount: money(action.amountCents, invoice.currency) })}</p>}
           {action.kind === 'recordDebit' && <>
@@ -245,19 +260,21 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
             <Label className="block">{text('reference')}<Input name="reference"/></Label>
           </>}
           {action.kind === 'voidInvoice' && <>
-            <p>{text('voidHelp')}</p>
+            <p>{text('voidHelp', { amount: amountDue })}</p>
             <Label className="block">{text('voidReason')}<Input name="reason" required maxLength={1000} pattern=".*\S.*"/></Label>
           </>}
           {action.kind === 'refund' && <>
-            <p className="text-sm text-muted-foreground">{text(action.payment.method === 'card' ? 'refundHelp' : 'manualRefundHelp')}</p>
-            {action.payment.lostToDisputeCents !== undefined && <p className="text-sm text-muted-foreground">
+            <p>{text(action.payment.method === 'card' ? 'refundHelp' : 'manualRefundHelp')}</p>
+            {action.payment.method === 'card' && <Disclosure summary={text('pendingRefundsTitle')}>{text('pendingRefunds')}</Disclosure>}
+            {action.payment.lostToDisputeCents !== undefined && <p>
               {text('lostToDisputeHelp', { amount: money(action.payment.lostToDisputeCents, action.payment.currency) })}</p>}
             <Label className="block">{text('amount')}<Input name="amount" required inputMode="decimal" defaultValue={minorUnitsToInput(refundable(data, action.payment), action.payment.currency)}/></Label>
             <Label className="block">{text('reason')}<Input name="reason"/></Label>
           </>}
-          {action.kind === 'charge' && <p>{text('chargeHelp')}</p>}
+          {action.kind === 'charge' && <p>{text('chargeHelp', { amount: amountDue })}</p>}
           {action.kind === 'link' && <>
-            <Label className="block">{text('delivery')}<Select name="delivery">
+            <div className="flex items-center gap-1"><Label htmlFor={deliveryField}>{text('delivery')}</Label><HelpTip label={text('delivery')}>{text('smsHelp')}</HelpTip></div>
+            <Select id={deliveryField} name="delivery" onChange={event => setShowLink(event.target.value === 'copy')}>
               <option value="email">{text('emailLink')}</option><option value="copy">{text('showLink')}</option>
               <option value="sms:household" disabled={!household.data?.sms?.notices || !household.data.sms.phoneValid}>
                 {text('smsLink')}: {text('billingPhone')}{smsRefusal(household.data?.sms)}
@@ -268,19 +285,32 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
                   {text('smsLink')}: {person.firstName} {person.lastName}{refusal}
                 </option>;
               })}
-            </Select></Label>
+            </Select>
             {(people.isError || household.isError) && <ErrorState message={text('smsRecipientsError')} onRetry={() => {
               if (people.isError) void people.refetch();
               if (household.isError) void household.refetch();
             }}/>}
-            <p className="text-sm text-muted-foreground">{text('smsHelp')}</p>
           </>}
-          {url ? <Label className="block">{text('linkReady')}<Input readOnly value={url} onFocus={event => event.target.select()}/></Label>
-            : <Button type="submit" className="w-full sm:w-auto" disabled={action.kind === 'recordDebit' && (!debitCheck.data || debitCheck.isError || debitCheck.isFetching)}>{text(busy ? 'saving' : uncertain ? 'sendAgain' : 'confirm')}</Button>}
+          {url && <Label className="block">{text('linkReady')}<Input readOnly value={url} onFocus={event => event.target.select()}/></Label>}
         </fieldset>
+        <div className="flex flex-col gap-2 sm:flex-row">
+          {!url && <Button type="submit" className="w-full sm:w-auto" variant={action.kind === 'voidInvoice' || action.kind === 'refund' ? 'destructive' : 'default'} disabled={busy || (action.kind === 'recordDebit' && (!debitCheck.data || debitCheck.isError || debitCheck.isFetching))}>
+            {busy ? text('saving') : uncertain ? text('sendAgain') : submitLabel(action, showLink, amountDue, invoice.currency)}</Button>}
+          {back}
+        </div>
       </form>}
     </section>}
   </div>;
+}
+/** The action's button names its result, with the amount where the action fixes it (`docs/ui-guidelines.md`, A4). */
+function submitLabel(action: Action, showLink: boolean, amount: string, currency: string) {
+  switch (action.kind) {
+    case 'cash': return text('submit.cash', { amount });
+    case 'charge': return text('submit.charge', { amount });
+    case 'stripeRefund': return text('submit.stripeRefund', { amount: money(action.amountCents, currency) });
+    case 'link': return text(showLink ? 'submit.showLink' : 'submit.sendLink');
+    default: return text('submit.' + action.kind);
+  }
 }
 function smsRefusal(sms?: { notices: unknown; phoneValid: boolean }) {
   return !sms?.notices ? ' — ' + text('smsNoConsent') : !sms.phoneValid ? ' — ' + text('smsInvalidPhone') : '';
@@ -306,7 +336,8 @@ function LineItems({ data }: { data: InvoiceDetail }) {
 }
 function Receipt({ data }: { data: InvoiceDetail }) {
   const { instantLabel } = useGymTime();
-  return <div className="space-y-4"><p>{text('number')} {data.invoice.number} · {money(data.invoice.amountCents, data.invoice.currency)}</p>
+  return <div className="space-y-4"><p>{text('invoiceLine', { number: data.invoice.number === null ? text('draft') : text('numberValue', { number: data.invoice.number }),
+    amount: money(data.invoice.amountCents, data.invoice.currency) })}</p>
     <LineItems data={data}/>{data.payments.map(p => <p key={p.id}>{text(p.method)} · {money(p.amountCents, p.currency)} · {instantLabel(p.paidAt)}</p>)}
     {data.refunds.map(r => <p key={r.id}>{text('refund')} · {money(r.amountCents, r.currency)} · {text(r.status)}</p>)}
   </div>;

@@ -17,6 +17,8 @@ import { createInvoiceClient, InvoiceRequestError } from './api.js';
 import { registration } from './registrations.js';
 import type { Invoice, InvoiceDetail, MaskedPaymentMethod, GymSettings, Payment } from '@plaingym/shared/contracts';
 
+/** An invoice action's button, named for its result. */
+const submitAction = /^(Record \S+ payment|Charge \S+|Record \S+ refund|Send pay link|Show pay link|Void invoice|Refund payment|Release review hold|Stop waiting|Record debit|Resend receipt)$/;
 const id = (n: number) => '019a0af0-9c00-7000-8000-' + String(n).padStart(12, '0');
 const createdAt = '2026-10-25T12:00:00Z', gymId = id(1), home = id(2);
 const invoice: Invoice = { id: id(3), createdAt, householdId: home, kind: 'one_off', status: 'open', number: 42,
@@ -77,6 +79,12 @@ it('offers no cash owed back filter on a household invoice list', async () => {
   await screen.findByRole('listitem');
   expect(screen.queryByRole('checkbox', { name: 'Only lessons owed back' })).toBeNull();
 });
+it('titles one invoice\'s page with its number, from the one detail request', async () => {
+  const f = transport();
+  start(<InvoicePage client={f.client} invoiceId={invoice.id}/>);
+  expect(await screen.findByRole('heading', { level: 1, name: 'Invoice #42' })).toBeDefined();
+  expect(f.fetcher.mock.calls.filter(([path]) => String(path).endsWith('/invoices/' + invoice.id))).toHaveLength(1);
+});
 it('lists the invoices owed back in cash while the page\'s filter is on, and every invoice from the first page once it is off', async () => {
   const f = transport(), changes = vi.fn();
   let setOwed: (owed: boolean) => void = () => {};
@@ -113,7 +121,7 @@ it.each(['card', 'us_bank_account'] as const)('offers to charge the saved paymen
   const button = await screen.findByRole('button', { name: 'Charge saved payment method' });
   await waitFor(() => expect(button).toHaveProperty('disabled', false));
   fireEvent.click(button);
-  expect(screen.getByText('Confirm this charge to the household’s default saved payment method.')).toBeDefined();
+  expect(screen.getByText(/^Charges \S+ to the household’s default saved payment method now\.$/)).toBeDefined();
 });
 it('shows a two-digit expiry month only when the card has both expiry fields', async () => {
   const f = transport({}, [
@@ -123,9 +131,9 @@ it('shows a two-digit expiry month only when the card has both expiry fields', a
     { ...card, id: id(13), last4: '3333', expiryMonth: null, isDefault: false },
   ]);
   start(<CardList gymId={gymId} householdId={home} allowed={false} client={f.client}/>);
-  expect(await screen.findByText('Visa · 4242 · 08/2030')).toBeDefined();
+  expect(await screen.findByText('Visa ending 4242 · 08/2030')).toBeDefined();
   for (const last4 of ['1111', '2222', '3333']) {
-    expect(screen.getByText('Visa · ' + last4)).toBeDefined();
+    expect(screen.getByText('Visa ending ' + last4)).toBeDefined();
   }
 });
 function transport(initial: Partial<InvoiceDetail> = {}, methods: MaskedPaymentMethod[] = [card]) {
@@ -203,7 +211,7 @@ it.each([false, true])('lists payer text recipients with reasons when billing ph
   expect(screen.getByRole('option', { name: /Bad Phone — Invalid or missing phone/ })).toHaveProperty('disabled', true);
   expect(screen.getByRole('option', { name: /Erased Member — Member erased/ })).toHaveProperty('disabled', true);
   fireEvent.change(screen.getByLabelText('Delivery'), { target: { value: billingPhone ? 'sms:household' : 'sms:' + id(101) } });
-  fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+  fireEvent.click(screen.getByRole('button', { name: submitAction }));
   await screen.findByText('Pay link sent to the household.');
   const request = f.fetcher.mock.calls.find(([path]) => String(path) === '/api/links/send');
   expect(JSON.parse(String(request?.[1]?.body))).toMatchObject({ channel: 'sms', householdId: home });
@@ -227,10 +235,10 @@ it.each(['open', 'past_due'] as const)('voids an %s invoice with a reason and re
   const f = transport({ invoice: { ...invoice, status } });
   start(<InvoiceDetails gymId={gymId} invoiceId={invoice.id} access={admin} client={f.client}/>);
   fireEvent.click(await screen.findByRole('button', { name: 'Void invoice' }));
-  const reason = screen.getByRole('textbox', { name: 'Reason' });
+  const reason = screen.getByRole('textbox', { name: 'Reason (kept in the audit log)' });
   expect(reason).toHaveProperty('required', true);
   fireEvent.change(reason, { target: { value: 'Issued in error' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+  fireEvent.click(screen.getByRole('button', { name: submitAction }));
   await screen.findByText('Invoice voided. No payment is owed on this invoice.');
   expect(f.fetcher).toHaveBeenCalledWith('/api/billing/invoices/' + invoice.id + '/void', expect.objectContaining({
     method: 'POST', body: JSON.stringify({ reason: 'Issued in error' }),
@@ -248,10 +256,10 @@ it.each([
   f.client.call = vi.fn(async () => { throw new InvoiceRequestError(reason); }) as typeof f.client.call;
   start(<InvoiceDetails gymId={gymId} invoiceId={invoice.id} access={admin} client={f.client}/>);
   fireEvent.click(await screen.findByRole('button', { name: 'Void invoice' }));
-  fireEvent.change(screen.getByRole('textbox', { name: 'Reason' }), { target: { value: 'Mistake' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+  fireEvent.change(screen.getByRole('textbox', { name: 'Reason (kept in the audit log)' }), { target: { value: 'Mistake' } });
+  fireEvent.click(screen.getByRole('button', { name: submitAction }));
   expect(await screen.findByRole('alert')).toHaveProperty('textContent', explanation);
-  expect(screen.getByRole('textbox', { name: 'Reason' })).toHaveProperty('value', 'Mistake');
+  expect(screen.getByRole('textbox', { name: 'Reason (kept in the audit log)' })).toHaveProperty('value', 'Mistake');
 });
 it('does not offer invoice voiding to front desk', async () => {
   const f = transport();
@@ -268,8 +276,8 @@ it.each(['succeeded', 'failed', 'pending', 'requires_action'] as const)('follows
   const charge = await screen.findByRole('button', { name: 'Charge saved payment method' });
   await waitFor(() => expect(charge).toHaveProperty('disabled', false));
   fireEvent.click(charge);
-  fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
-  await waitFor(() => expect(screen.queryByRole('button', { name: 'Confirm' })).toBeNull());
+  fireEvent.click(screen.getByRole('button', { name: submitAction }));
+  await waitFor(() => expect(screen.queryByRole('button', { name: submitAction })).toBeNull());
   expect(changed).toHaveBeenCalledTimes(status === 'succeeded' ? 1 : 0);
 });
 it.each(['succeeded', 'failed', 'pending', 'canceled'] as const)('follows credits only for a successful refund: %s', async status => {
@@ -279,8 +287,8 @@ it.each(['succeeded', 'failed', 'pending', 'canceled'] as const)('follows credit
     ? Promise.resolve({ data: { status } }) : call(name, ...args)) as typeof f.client.call;
   start(<InvoiceDetails gymId={gymId} invoiceId={invoice.id} access={admin} client={f.client} onCreditChange={changed}/>);
   fireEvent.click(await screen.findByRole('button', { name: 'Refund' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
-  await waitFor(() => expect(screen.queryByRole('button', { name: 'Confirm' })).toBeNull());
+  fireEvent.click(screen.getByRole('button', { name: submitAction }));
+  await waitFor(() => expect(screen.queryByRole('button', { name: submitAction })).toBeNull());
   expect(changed).toHaveBeenCalledTimes(status === 'succeeded' ? 1 : 0);
 });
 it('reports credit-affecting collection, while viewing an invoice reports no change', async () => {
@@ -288,7 +296,7 @@ it('reports credit-affecting collection, while viewing an invoice reports no cha
   start(<InvoiceDetails gymId={gymId} invoiceId={invoice.id} access={admin} client={f.client} onCreditChange={changed}/>);
   fireEvent.click(await screen.findByRole('button', { name: 'Record cash or check' }));
   expect(changed).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+  fireEvent.click(screen.getByRole('button', { name: submitAction }));
   await waitFor(() => expect(changed).toHaveBeenCalledOnce());
   expect(await screen.findByText('Paid')).toBeDefined();
 });
@@ -301,7 +309,7 @@ describe('invoice and household payment UI', () => {
     await within(dialog).findByRole('option', { name: 'Rivera household' }); fireEvent.keyDown(combo, { key: 'Enter' });
     expect((combo as HTMLInputElement).value).toBe('Rivera household');
     expect(within(dialog).queryByRole('combobox', { name: 'Household' })).toBeNull();
-    fireEvent.change(within(dialog).getByLabelText('Charge source'), { target: { value: 'custom' } });
+    fireEvent.change(within(dialog).getByLabelText('Amount from'), { target: { value: 'custom' } });
     fireEvent.change(within(dialog).getByLabelText('Description'), { target: { value: 'Equipment' } });
     fireEvent.change(within(dialog).getByLabelText('Amount (USD)'), { target: { value: '10.29' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Add one-off charge' }));
@@ -317,7 +325,7 @@ describe('invoice and household payment UI', () => {
     expect(screen.getAllByRole('dialog')).toHaveLength(1); expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'View receipt' }));
     fireEvent.click(screen.getByRole('button', { name: 'Back to invoice' })); expect(document.activeElement).toBe(receipt);
     fireEvent.click(screen.getByRole('button', { name: 'Refund' })); expect(screen.getAllByRole('dialog')).toHaveLength(1);
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm' })); expect(await screen.findByRole('alert')).toBeDefined();
+    fireEvent.click(screen.getByRole('button', { name: submitAction })); expect(await screen.findByRole('alert')).toBeDefined();
     expect(screen.getAllByRole('dialog')).toHaveLength(1);
     fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '10.29' } });
     fireEvent.click(screen.getByRole('button', { name: 'Back to invoice' }));
@@ -351,7 +359,7 @@ describe('invoice and household payment UI', () => {
     expect(within(dialog).getByRole('heading', { name: 'Record cash or check' })).toBeDefined();
     fireEvent.change(within(dialog).getByLabelText('Payment method'), { target: { value: 'check' } });
     fireEvent.change(within(dialog).getByLabelText('Reference (optional)'), { target: { value: 'Check 204' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: submitAction }));
     await waitFor(() => expect(screen.queryByRole('region')).toBeNull());
     const sent = f.fetcher.mock.calls.find(([path]) => String(path).endsWith('/payments'));
     expect(JSON.parse(String(sent?.[1]?.body))).toMatchObject({ method: 'check', reference: 'Check 204', amountCents: 2500, currency: 'USD' });
@@ -363,7 +371,7 @@ describe('invoice and household payment UI', () => {
     start(<InvoiceDetails gymId={gymId} invoiceId={invoice.id} access={admin} client={f.client}/>);
     fireEvent.click(await screen.findByRole('button', { name: 'Refund' }));
     const dialog = screen.getByRole('region'); fireEvent.change(within(dialog).getByLabelText('Amount'), { target: { value: '10.29' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: submitAction }));
     expect(await within(dialog).findByRole('alert')).toBeDefined();
     expect((within(dialog).getByLabelText('Amount') as HTMLInputElement).value).toBe('10.29');
     const sent = f.fetcher.mock.calls.find(([path]) => String(path).endsWith('/refunds'));
@@ -372,7 +380,7 @@ describe('invoice and household payment UI', () => {
   it('uses the signed-link service to email a link bound to this invoice and household', async () => {
     const f = transport(); start(<InvoiceDetails gymId={gymId} invoiceId={invoice.id} access={desk} client={f.client}/>);
     fireEvent.click(await screen.findByRole('button', { name: 'Send or share pay link' }));
-    fireEvent.click(within(screen.getByRole('region')).getByRole('button', { name: 'Confirm' }));
+    fireEvent.click(within(screen.getByRole('region')).getByRole('button', { name: submitAction }));
     await screen.findByText('Pay link sent to the household.');
     const sent = f.fetcher.mock.calls.find(([path]) => String(path) === '/api/links/send');
     expect(JSON.parse(String(sent?.[1]?.body))).toMatchObject({ purpose: 'pay_invoice', invoiceId: invoice.id, householdId: home });
@@ -384,7 +392,7 @@ describe('invoice and household payment UI', () => {
       usedAt: null, revokedAt: createdAt, createdBy: id(10) } });
     start(<InvoiceDetails gymId={gymId} invoiceId={invoice.id} access={desk} client={f.client}/>);
     fireEvent.click(await screen.findByRole('button', { name: 'Send or share pay link' }));
-    fireEvent.click(within(screen.getByRole('region')).getByRole('button', { name: 'Confirm' }));
+    fireEvent.click(within(screen.getByRole('region')).getByRole('button', { name: submitAction }));
     await screen.findByText('Manual-payment instructions sent to the household.');
     expect(screen.queryByText('Pay link sent to the household.')).toBeNull();
   });
@@ -395,7 +403,7 @@ describe('invoice and household payment UI', () => {
       usedAt: null, revokedAt: createdAt, createdBy: id(10) } });
     start(<InvoiceDetails gymId={gymId} invoiceId={invoice.id} access={desk} client={f.client}/>);
     fireEvent.click(await screen.findByRole('button', { name: 'Send or share pay link' }));
-    fireEvent.click(within(screen.getByRole('region')).getByRole('button', { name: 'Confirm' }));
+    fireEvent.click(within(screen.getByRole('region')).getByRole('button', { name: submitAction }));
     await screen.findByText('Pay link sent to the household.');
     expect(screen.queryByText('Manual-payment instructions sent to the household.')).toBeNull();
   });
@@ -412,7 +420,7 @@ describe('invoice and household payment UI', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add one-off charge' }));
     const dialog = screen.getByRole('dialog');
     await within(dialog).findByLabelText('Charge type');
-    expect(within(dialog).queryByLabelText('Charge source')).toBeNull();
+    expect(within(dialog).queryByLabelText('Amount from')).toBeNull();
     expect(within(dialog).queryByLabelText('Amount (USD)')).toBeNull();
     expect(within(dialog).queryByLabelText('Description')).toBeNull();
     // The fixture has no charge types, so front desk is told whom to ask instead of facing an empty list.
@@ -425,7 +433,7 @@ describe('invoice and household payment UI', () => {
     await within(dialog).findByLabelText('Charge type');
     expect(within(dialog).getByText('No charge types are set up. Add one in the billing catalog, or use a custom amount.')).toBeDefined();
     expect(within(dialog).queryByText('No charge types are set up. Ask an owner or admin to add one.')).toBeNull();
-    fireEvent.change(within(dialog).getByLabelText('Charge source'), { target: { value: 'custom' } });
+    fireEvent.change(within(dialog).getByLabelText('Amount from'), { target: { value: 'custom' } });
     expect(within(dialog).queryByText('No charge types are set up. Add one in the billing catalog, or use a custom amount.')).toBeNull();
   });
   it.each([
@@ -472,7 +480,7 @@ describe('invoice and household payment UI', () => {
     }
     start(<Editor/>);
     const dialog = screen.getByRole('dialog');
-    fireEvent.change(await within(dialog).findByLabelText('Charge source'), { target: { value: 'custom' } });
+    fireEvent.change(await within(dialog).findByLabelText('Amount from'), { target: { value: 'custom' } });
     expect(within(dialog).getByLabelText('Amount (USD)')).toBeDefined();
     fireEvent.click(screen.getByRole('button', { name: 'Lose access' }));
     fireEvent.change(within(dialog).getByLabelText('Charge type'), { target: { value: charge.id } });
@@ -485,20 +493,20 @@ describe('invoice and household payment UI', () => {
     const f = transport(), cache = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
     start(<OneOffEditor gymId={gymId} householdId={home} custom catalog client={f.client} close={() => {}} created={() => {}}/>, cache);
     const dialog = screen.getByRole('dialog');
-    const source = await within(dialog).findByLabelText('Charge source');
+    const source = await within(dialog).findByLabelText('Amount from');
     await act(() => cache.fetchQuery({ queryKey: bootstrapKey, queryFn: async () => { throw new Error('offline'); } }).catch(() => undefined));
     // The query cache tells the screen about the failure on the next timer turn.
     await act(() => new Promise<void>(resolve => { setTimeout(resolve); }));
     expect(cache.getQueryState(bootstrapKey)?.status).toBe('error');
     expect(cache.getQueryData(bootstrapKey)).toBeDefined();
     expect(within(dialog).queryByText('Something went wrong. Please try again.')).toBeNull();
-    expect(within(dialog).getByLabelText('Charge source')).toBe(source);
+    expect(within(dialog).getByLabelText('Amount from')).toBe(source);
   });
   it('keeps the one-off form with no error when a background read of its charge types and taxes fails', async () => {
     const f = transport(), cache = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
     start(<OneOffEditor gymId={gymId} householdId={home} custom catalog client={f.client} close={() => {}} created={() => {}}/>, cache);
     const dialog = screen.getByRole('dialog');
-    const source = await within(dialog).findByLabelText('Charge source');
+    const source = await within(dialog).findByLabelText('Amount from');
     const key = ['billing', gymId, 'invoice-editor'];
     await waitFor(() => expect(cache.getQueryState(key)?.status).toBe('success'));
     await act(() => cache.fetchQuery({ queryKey: key, queryFn: async () => { throw new Error('offline'); } }).catch(() => undefined));
@@ -507,7 +515,7 @@ describe('invoice and household payment UI', () => {
     expect(cache.getQueryState(key)?.status).toBe('error');
     expect(cache.getQueryData(key)).toBeDefined();
     expect(within(dialog).queryByText('Something went wrong. Please try again.')).toBeNull();
-    expect(within(dialog).getByLabelText('Charge source')).toBe(source);
+    expect(within(dialog).getByLabelText('Amount from')).toBe(source);
   });
   it('keeps the household search with no error when a background read of it fails', async () => {
     const f = transport(), cache = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
@@ -528,7 +536,7 @@ describe('invoice and household payment UI', () => {
     const f = transport(); start(<InvoiceList gymId={gymId} householdId={home} access={admin} custom={true} catalog={true} client={f.client}/>);
     fireEvent.click(screen.getByRole('button', { name: 'Add one-off charge' }));
     const dialog = screen.getByRole('dialog');
-    fireEvent.change(await within(dialog).findByLabelText('Charge source'), { target: { value: 'custom' } });
+    fireEvent.change(await within(dialog).findByLabelText('Amount from'), { target: { value: 'custom' } });
     fireEvent.change(within(dialog).getByLabelText('Description'), { target: { value: 'Equipment' } });
     fireEvent.change(within(dialog).getByLabelText('Amount (USD)'), { target: { value: '10.29' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Add one-off charge' }));
@@ -568,7 +576,7 @@ describe('invoice and household payment UI', () => {
     start(<InvoiceDetails gymId={gymId} invoiceId={invoice.id} access={desk} client={f.client}/>);
     const charge = await screen.findByRole('button', { name: 'Charge saved payment method' });
     await waitFor(() => expect((charge as HTMLButtonElement).disabled).toBe(false)); fireEvent.click(charge);
-    fireEvent.click(within(screen.getByRole('region')).getByRole('button', { name: 'Confirm' }));
+    fireEvent.click(within(screen.getByRole('region')).getByRole('button', { name: submitAction }));
     expect((await screen.findByRole('alert')).textContent).toBe(message);
     expect(screen.queryByText('Server-only message')).toBeNull();
   });
@@ -580,8 +588,8 @@ describe('invoice and household payment UI', () => {
     if (!access.refund) { expect(release).toBeNull(); return; }
     await waitFor(() => expect(f.fetcher.mock.calls.filter(([path]) => String(path).includes('/payment-methods')).length).toBe(2));
     fireEvent.click(release!);
-    expect(screen.getByText('Confirm collection of this overdue invoice. The next billing run will charge the saved payment method unless you charge it now or record a payment first.')).toBeDefined();
-    fireEvent.click(within(screen.getByRole('region')).getByRole('button', { name: 'Confirm' }));
+    expect(screen.getByText(/^This invoice can be collected again\. The next billing run will charge \S+ to the saved payment method unless you charge it now or record a payment first\.$/)).toBeDefined();
+    fireEvent.click(within(screen.getByRole('region')).getByRole('button', { name: submitAction }));
     await screen.findByText('Review hold released. The next billing run will charge the saved payment method unless you charge it now or record a payment first.');
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Release review hold' })).toBeNull());
     expect(f.fetcher.mock.calls.some(([path]) => String(path).endsWith('/charge'))).toBe(false);
@@ -594,7 +602,7 @@ describe('invoice and household payment UI', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Release review hold' }));
     await screen.findByText(/This household has no default payment method the billing run can charge, so send a pay link or record a payment/);
     expect(screen.queryByText(/will charge the saved payment method/)).toBeNull();
-    fireEvent.click(within(screen.getByRole('region')).getByRole('button', { name: 'Confirm' }));
+    fireEvent.click(within(screen.getByRole('region')).getByRole('button', { name: submitAction }));
     await screen.findByText('Review hold released. This household has no default payment method the billing run can charge, so send a pay link or record a payment.');
   });
   it.each(['missing', 'revoked', 'not_default'])('disables card charging for a %s default card', async state => {
@@ -615,7 +623,7 @@ describe('invoice and household payment UI', () => {
     start(<InvoiceDetails gymId={gymId} invoiceId={invoice.id} access={admin} client={f.client}/>);
     fireEvent.click(await screen.findByRole('button', { name: 'Refund' }));
     const dialog = screen.getByRole('region'); fireEvent.change(within(dialog).getByLabelText('Amount'), { target: { value: '1.255' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: submitAction }));
     const alert = await within(dialog).findByRole('alert');
     const sent = f.fetcher.mock.calls.find(([path]) => String(path).endsWith('/refunds'));
     if (sends) expect(JSON.parse(String(sent?.[1]?.body))).toMatchObject({ amountCents: 1255, currency: 'KWD' });
@@ -645,7 +653,7 @@ describe('invoice and household payment UI', () => {
     start(<InvoiceDetails gymId={gymId} invoiceId={invoice.id} access={desk} client={f.client}/>);
     const charge = await screen.findByRole('button', { name: 'Charge saved payment method' });
     await waitFor(() => expect((charge as HTMLButtonElement).disabled).toBe(false)); fireEvent.click(charge);
-    fireEvent.click(within(screen.getByRole('region')).getByRole('button', { name: 'Confirm' }));
+    fireEvent.click(within(screen.getByRole('region')).getByRole('button', { name: submitAction }));
     await screen.findByText('The payment is still being resolved. A card payment usually settles within minutes; a bank debit can take a few business days.');
   });
 });
@@ -662,7 +670,7 @@ it('shows an uncertain pay-link replay and changes generation only on a delibera
   });
   start(<InvoiceDetails gymId={gymId} invoiceId={invoice.id} access={desk} client={f.client}/>);
   fireEvent.click(await screen.findByRole('button', { name: 'Send or share pay link' }));
-  fireEvent.click(within(screen.getByRole('region')).getByRole('button', { name: 'Confirm' }));
+  fireEvent.click(within(screen.getByRole('region')).getByRole('button', { name: submitAction }));
   await screen.findByText(/earlier message may have been delivered/);
   expect(screen.queryByText('Pay link sent to the household.')).toBeNull();
   uncertain = false;

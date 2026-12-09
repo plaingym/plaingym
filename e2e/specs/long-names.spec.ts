@@ -118,7 +118,7 @@ test('the admin bookings panel wraps a class name with no break opportunity', as
 });
 
 for (const kind of ['class-packs', 'discounts'] as const) {
-  test('the ' + kind + ' catalog wraps its named edit button', async ({ page, sandboxes }, info) => {
+  test('the ' + kind + ' catalog wraps a long name on its card', async ({ page, sandboxes }, info) => {
     const { sandbox, owner } = await sandboxOwner(sandboxes), name = unbreakable('Catalog');
     const currency = (await owner.json<{ data: { currency: string }[] }>('/api/billing/plans?limit=1')).data[0]?.currency ?? 'USD';
     await owner.json('/api/billing/' + kind, 'POST', kind === 'class-packs'
@@ -126,11 +126,12 @@ for (const kind of ['class-packs', 'discounts'] as const) {
       : { name, currency, percentBasisPoints: 1000, duration: 'forever' });
     await admin(page, sandbox, owner, '/admin/billing/plans');
     const edit = page.getByRole('button', { name: 'Edit ' + name, exact: true });
-    await expect(edit).toBeVisible();
-    await expect(edit).toHaveAttribute('data-name-wrap', '');
+    // The card names the record in its heading; the edit button shows only "Edit" and carries the name in its accessible name.
+    await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
+    await expect(edit).toHaveText('Edit');
     await phoneAndDesktop(page, info, kind + ' catalog');
     await edit.click();
-    await expect(page.getByRole('textbox', { name: kind === 'class-packs' ? 'Name' : 'Discount name', exact: true })).toHaveValue(name);
+    await expect(page.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue(name);
     await phoneAndDesktop(page, info, kind + ' editor');
   });
 }
@@ -268,7 +269,7 @@ test('the billing catalog wraps a plan name with no break opportunity', async ({
   await noSideways(page, 'billing catalog');
   // The edit form lists the tax rates and prices by name too.
   const edit = page.getByRole('button', { name: 'Edit ' + name, exact: true });
-  await expect(edit).toHaveAttribute('data-name-wrap', '');
+  await expect(edit).toHaveText('Edit');
   await edit.click();
   await noSideways(page, 'billing catalog editor');
 });

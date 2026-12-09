@@ -8,6 +8,7 @@ import { LoadingState, EmptyState, ErrorState } from '../../components/ui/states
 import { Label } from '../../components/ui/label.js';
 import { Select } from '../../components/ui/select.js';
 import { PageSection } from '../../components/ui/page.js';
+import { Disclosure } from '../../components/ui/disclosure.js';
 import type { ReportClient } from './api.js';
 import { text, attendanceRows, attendanceTable, coachingTable, membersTable, revenueTable, allRows, unassignedRow, breakdownKeys, type AttendanceBreakdown } from './data.js';
 import { ReportChart } from './chart.js';
@@ -18,13 +19,15 @@ function Result<T>({ query, children }: { query: UseQueryResult<T>; children: (d
   if (!query.data) return <ErrorState onRetry={() => void query.refetch()} />;
   return children(query.data);
 }
-const empty = () => <EmptyState title={text('empty')} description={text('emptyHelp')} />;
+/** No periods, or nothing but zeros in them: a new gym's report is an empty state, not a chart and table of zeros. */
+const empty = (filtered = false) => <EmptyState title={text('empty')} description={text(filtered ? 'emptyFilterHelp' : 'emptyHelp')} />;
 const filename = (report: string, range: ReportRangeQuery, suffix = '') => `${report}-${range.from}-${range.to}${suffix}.csv`;
 // Switching tabs reuses a recently read report while keeping explicit retries available.
 const staleTime = 60_000;
 export interface ReportViewProps { gymId: string; userId: string; range: ReportRangeQuery; client: ReportClient }
-export function AttendanceReport({ gymId, userId, range, client, granularity, breakdown, onBreakdown, selected, onSelect }: ReportViewProps & {
-  granularity: AttendanceReportQuery['granularity']; breakdown: AttendanceBreakdown; onBreakdown: (breakdown: AttendanceBreakdown) => void;
+export function AttendanceReport({ gymId, userId, range, client, granularity, onGranularity, breakdown, onBreakdown, selected, onSelect }: ReportViewProps & {
+  granularity: AttendanceReportQuery['granularity']; onGranularity: (granularity: AttendanceReportQuery['granularity']) => void;
+  breakdown: AttendanceBreakdown; onBreakdown: (breakdown: AttendanceBreakdown) => void;
   selected: string; onSelect: (row: string) => void;
 }) {
   const query = useQuery({ queryKey: ['reports', gymId, userId, 'attendance', range, granularity],
@@ -45,29 +48,39 @@ export function AttendanceReport({ gymId, userId, range, client, granularity, br
   }, [query.data, breakdown, selected]);
   useEffect(() => { if (model && model.selection !== selected) onSelect(model.selection); }, [model, selected, onSelect]);
   const messages = breakdownKeys[breakdown];
-  return <Result query={query}>{() => {
-    const { choices, table, values, periods, series } = model!;
-    return <PageSection title={text('attendance')}>
-      <div className="grid min-w-0 grid-cols-1 gap-3 sm:max-w-2xl sm:grid-cols-2">
-        <div className="min-w-0 space-y-2"><Label htmlFor="report-breakdown">{text('breakdown')}</Label>
-          <Select id="report-breakdown" value={breakdown} onChange={event => onBreakdown(event.target.value as AttendanceBreakdown)}>
-            <option value="program">{text(breakdownKeys.program.column)}</option><option value="tag">{text(breakdownKeys.tag.column)}</option>
-          </Select>
-        </div>
-        <div className="min-w-0 space-y-2"><Label htmlFor="report-row">{text(messages.column)}</Label>
-          <Select id="report-row" value={model!.selection} onChange={event => onSelect(event.target.value)}>
-            <option value={allRows}>{text(messages.all)}</option>
-            {[...choices].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-          </Select>
-        </div>
+  // The period and breakdown selects stay outside the result: a new period loads (or fails) below them, so they keep the
+  // focus and a failed period can be switched back.
+  return <PageSection title={text('attendance')}>
+    <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:max-w-4xl lg:grid-cols-3">
+      <div className="min-w-0 space-y-2"><Label htmlFor="report-granularity">{text('granularity')}</Label>
+        <Select id="report-granularity" value={granularity} onChange={event => onGranularity(event.target.value as AttendanceReportQuery['granularity'])}>
+          <option value="month">{text('month')}</option><option value="week">{text('week')}</option>
+        </Select>
       </div>
-      <p className="text-sm text-muted-foreground">{text(messages.help)}</p>
-      {periods.length === 0 ? empty() : values.every(value => value === 0) && <p className="text-sm text-muted-foreground">{text('zeroHelp')}</p>}
-      {periods.length > 0 && <ReportChart title={text('attendanceChart')} monthly={granularity === 'month'} periods={periods} series={series} />}
-      <DataTable title={text('attendanceTable')} table={table}
-        filename={filename('attendance', range, '-' + granularity + (breakdown === 'tag' ? '-tags' : ''))} />
-    </PageSection>;
-  }}</Result>;
+      <div className="min-w-0 space-y-2"><Label htmlFor="report-breakdown">{text('breakdown')}</Label>
+        <Select id="report-breakdown" value={breakdown} onChange={event => onBreakdown(event.target.value as AttendanceBreakdown)}>
+          <option value="program">{text(breakdownKeys.program.column)}</option><option value="tag">{text(breakdownKeys.tag.column)}</option>
+        </Select>
+      </div>
+      {model && <div className="min-w-0 space-y-2"><Label htmlFor="report-row">{text(messages.column)}</Label>
+        <Select id="report-row" value={model.selection} onChange={event => onSelect(event.target.value)}>
+          <option value={allRows}>{text(messages.all)}</option>
+          {[...model.choices].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+        </Select>
+      </div>}
+    </div>
+    <Result query={query}>{() => {
+      const { selection, table, values, periods, series } = model!;
+      return <>
+        <Disclosure summary={text('howCounted')}>{text(messages.help)}</Disclosure>
+        {periods.length === 0 || values.every(value => value === 0) ? empty(selection !== allRows) : <>
+          <ReportChart title={text('attendanceChart')} monthly={granularity === 'month'} periods={periods} series={series} />
+          <DataTable title={text('attendanceTable')} table={table}
+            filename={filename('attendance', range, '-' + granularity + (breakdown === 'tag' ? '-tags' : ''))} />
+        </>}
+      </>;
+    }}</Result>
+  </PageSection>;
 }
 export function MembersReport({ gymId, userId, range, client }: ReportViewProps) {
   const query = useQuery({ queryKey: ['reports', gymId, userId, 'members', range], staleTime, queryFn: ({ signal }) => client.members(range, signal) });
@@ -78,11 +91,12 @@ export function MembersReport({ gymId, userId, range, client }: ReportViewProps)
       { label: text('activeAtEnd'), values: query.data.buckets.map(bucket => bucket.activeAtEnd), line: true },
     ] }), [query.data]);
   return <Result query={query}>{data => <PageSection title={text('members')}>
-    <p className="text-sm text-muted-foreground">{text('membersHelp')}</p>
-    {data.buckets.length === 0 ? empty() : data.buckets.every(bucket => bucket.activeAtStart === 0 && bucket.activeAtEnd === 0 && bucket.frozenAtEnd === 0
-      && bucket.new === 0 && bucket.imported === 0 && bucket.cancelled === 0) && <p className="text-sm text-muted-foreground">{text('zeroHelp')}</p>}
-    {data.buckets.length > 0 && <ReportChart title={text('membersChart')} monthly periods={model!.periods} series={model!.series} />}
-    <DataTable title={text('membersTable')} table={model!.table} filename={filename('members', range)} />
+    <Disclosure summary={text('howCounted')}>{text('membersHelp')}</Disclosure>
+    {data.buckets.every(bucket => bucket.activeAtStart === 0 && bucket.activeAtEnd === 0 && bucket.frozenAtEnd === 0
+      && bucket.new === 0 && bucket.imported === 0 && bucket.cancelled === 0) ? empty() : <>
+      <ReportChart title={text('membersChart')} monthly periods={model!.periods} series={model!.series} />
+      <DataTable title={text('membersTable')} table={model!.table} filename={filename('members', range)} />
+    </>}
   </PageSection>}</Result>;
 }
 export function CoachingReport({ gymId, userId, range, client }: ReportViewProps) {
@@ -95,15 +109,14 @@ export function CoachingReport({ gymId, userId, range, client }: ReportViewProps
     if (own && data.coaches.length === 0) return <PageSection title={text('coachingOwn')}>
       <p className="text-sm text-muted-foreground">{text('noStaffProfile')}</p>
     </PageSection>;
-    // With no coach to list (no class taught in the range), the table has no rows, so it reads as empty, not as zeros.
-    const none = data.buckets.length === 0 || data.coaches.length === 0;
+    // No coach to list (no class taught in the range), or only zeros: empty, as the other reports.
+    const none = data.coaches.length === 0 || model!.series[0]!.values.every(value => value === 0);
     return <PageSection title={text(own ? 'coachingOwn' : 'coaching')}>
-      <p className="text-sm text-muted-foreground">{text('coachingHelp')}</p>
-      {none ? empty() : model!.series[0]!.values.every(value => value === 0)
-        && <p className="text-sm text-muted-foreground">{text('zeroHelp')}</p>}
-      {!none && <ReportChart title={text(own ? 'coachingOwnChart' : 'coachingChart')} monthly
-        periods={model!.periods} series={model!.series} />}
-      <DataTable title={text(own ? 'coachingOwnTable' : 'coachingTable')} table={model!.table} filename={filename('coaching', range)} />
+      <Disclosure summary={text('howCounted')}>{text('coachingHelp')}</Disclosure>
+      {none ? empty() : <>
+        <ReportChart title={text(own ? 'coachingOwnChart' : 'coachingChart')} monthly periods={model!.periods} series={model!.series} />
+        <DataTable title={text(own ? 'coachingOwnTable' : 'coachingTable')} table={model!.table} filename={filename('coaching', range)} />
+      </>}
     </PageSection>;
   }}</Result>;
 }
@@ -113,13 +126,14 @@ export function RevenueReport({ gymId, userId, range, client }: ReportViewProps)
     table: revenueTable(currency), periods: currency.buckets.map(bucket => bucket.startDate),
     series: [{ label: text('net'), values: currency.buckets.map(bucket => bucket.totals.net) }],
   })), [query.data]);
-  return <Result query={query}>{data => <div className="min-w-0 space-y-6">
-    <p className="text-sm text-muted-foreground">{text('revenueHelp')}</p>
+  return <Result query={query}>{data => <PageSection title={text('revenue')}>
+    <Disclosure summary={text('howCounted')}>{text('revenueHelp')}</Disclosure>
     {data.currencies.length === 0 && empty()}
-    {currencies!.map(currency => <PageSection key={currency.currency} title={text('revenueCurrency', { currency: currency.currency })}>
+    {currencies!.map(currency => <section key={currency.currency} aria-label={text('revenueCurrency', { currency: currency.currency })} className="min-w-0 space-y-3">
+      <h3 className="font-semibold">{text('revenueCurrency', { currency: currency.currency })}</h3>
       <ReportChart title={text('revenueChart', { currency: currency.currency })} monthly periods={currency.periods}
         series={currency.series} format={value => formatMinorUnits(value, currency.currency, displayLocale())} />
       <DataTable title={text('revenueTable', { currency: currency.currency })} table={currency.table} filename={filename('revenue', range, '-' + currency.currency)} />
-    </PageSection>)}
-  </div>}</Result>;
+    </section>)}
+  </PageSection>}</Result>;
 }

@@ -15,6 +15,15 @@ export interface AdminScreen {
   extras?: { name: string; reach: (page: Page, origin: string) => Promise<void> }[];
 }
 
+/** Opens the first record's editor in one section of the plans page, so plans, packs and discounts each show their edit form. */
+const editFirst = (section: string) => async (page: Page) => {
+  const edit = page.getByRole('region', { name: section, exact: true }).getByRole('button', { name: /^Edit / }).first();
+  await expect(edit).toBeVisible({ timeout: 5_000 });
+  await edit.click();
+  await expect(page.getByRole('dialog').last()).toBeVisible();
+  await settle(page);
+};
+
 /** Opens the first detail link on a list screen. */
 const firstLink = (list: string, prefix: string) => async (page: Page, origin: string) => {
   await page.goto(origin + list);
@@ -44,7 +53,9 @@ export function adminScreens({ populated, owner }: { populated: boolean; owner?:
     { name: 'staff', path: '/admin/staff', dialogs: [{ name: 'invite', button: 'Invite staff' }, { name: 'add-profile', button: 'Add profile' }] },
     { name: 'invoices', path: '/admin/billing/invoices', dialogs: [{ name: 'one-off', button: 'Add one-off charge' }] },
     { name: 'plans', path: '/admin/billing/plans', tabs: true,
-      dialogs: [{ name: 'new-plan', button: /^(New plan|Add plan|Add Plans)$/ }, { name: 'new-pack', button: 'Create class pack' }, { name: 'new-discount', button: 'Create discount' }] },
+      dialogs: [{ name: 'new-plan', button: /^(New plan|Add plan|Add Plans)$/ }, { name: 'new-pack', button: 'Add class pack' }, { name: 'new-discount', button: 'Add discount' }],
+      extras: [{ name: 'dialog-edit-plan', reach: editFirst('Plans') }, { name: 'dialog-edit-pack', reach: editFirst('Class packs') },
+        { name: 'dialog-edit-discount', reach: editFirst('Discounts') }] },
     { name: 'waivers', path: '/admin/waivers', dialogs: [{ name: 'new-template', button: 'New template' }] },
     { name: 'announcements', path: '/admin/announcements', dialogs: [{ name: 'compose', button: 'New announcement' }] },
     { name: 'campaigns', path: '/admin/campaigns', dialogs: [{ name: 'new', button: /^(New|New campaign|Create campaign)$/ }] },
