@@ -128,6 +128,18 @@ describe('InvoiceTransitions fake', () => {
     await fake.cardFailed(mutation, failure);
     expect(fake.read(gym, invoiceId).status).toBe('refunded');
   });
+  it('refuses a new reservation over what a lost dispute left with its own reason, but records a processor refund', async () => {
+    const fake = build();
+    await fake.cardSucceeded(mutation, success);
+    fake.seedLostDispute(gym, paymentId, 3000);
+    const reserve = (refundId: string, amountCents: number) =>
+      fake.refund(mutation, { invoiceId, paymentId, refundId, amountCents, currency: 'CAD', status: 'pending' });
+    await expect(reserve(id(31), 8000)).rejects.toMatchObject({ code: 'conflict', details: { reason: ['refund_lost_to_dispute'] } });
+    expect((await reserve(id(32), 7000)).outcome).not.toBe('ignored');
+    // Recorded from the processor, as a Dashboard refund's webhook is: never capped by the lost dispute.
+    expect((await fake.refund(mutation, { ...refund, refundId: id(33), processorId: 're_9', amountCents: 2000 })).invoice.status)
+      .toBe('partially_refunded');
+  });
   it('reserves pending refunds and rejects over-refunds, mismatched currency and reused processor IDs', async () => {
     const fake = build();
     await fake.cardSucceeded(mutation, success);

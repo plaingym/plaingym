@@ -3,7 +3,7 @@ import { formatCount } from '../../../lib/count.js';
 import { calendarDateLabel, useGymTime } from '../../../lib/instant.js';
 import { useEffect, useId, useRef, useState, type FormEvent, type MouseEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { refundedInStripeReason, refundReleased, type Household, type Member, type InvoiceDetail, type Payment } from '@plaingym/shared/contracts';
+import { refundedInStripeReason, refundReleased, type Household, type Member, type InvoiceDetail } from '@plaingym/shared/contracts';
 import { AmountInputError, cardChargeIssue } from '@plaingym/shared/money';
 import { InvoiceRequestError, invoiceClient, invoiceError, type InvoiceClient } from './api.js';
 import { text, money, minorUnitsToInput, parseMinorUnits } from './format.js';
@@ -25,6 +25,8 @@ import { CardList } from './card-list.js';
 export interface InvoiceAccess { record: boolean; refund: boolean; links: boolean; settleDebit?: boolean }
 type Action = { kind: 'cash' | 'charge' | 'link' | 'receipt' | 'viewReceipt' | 'releaseHold' | 'releaseProcessing' | 'recordDebit' | 'voidInvoice' } | { kind: 'refund'; payment: Payment }
   | { kind: 'stripeRefund'; amountCents: number };
+/** A payment as the invoice detail sends it, with what a lost dispute took of it. */
+type Payment = InvoiceDetail['payments'][number];
 /** A record refusal's own wording where the release's would give the wrong advice. */
 const recordErrors: Record<string, string> = { debit_open: 'errors.record_debit_open', debit_unknown: 'errors.record_debit_unknown',
   payments_unavailable: 'errors.record_unavailable' };
@@ -248,6 +250,8 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
           </>}
           {action.kind === 'refund' && <>
             <p className="text-sm text-muted-foreground">{text(action.payment.method === 'card' ? 'refundHelp' : 'manualRefundHelp')}</p>
+            {action.payment.lostToDisputeCents !== undefined && <p className="text-sm text-muted-foreground">
+              {text('lostToDisputeHelp', { amount: money(action.payment.lostToDisputeCents, action.payment.currency) })}</p>}
             <Label className="block">{text('amount')}<Input name="amount" required inputMode="decimal" defaultValue={minorUnitsToInput(refundable(data, action.payment), action.payment.currency)}/></Label>
             <Label className="block">{text('reason')}<Input name="reason"/></Label>
           </>}
@@ -289,8 +293,10 @@ function memberSmsRefusal(person: Member, household?: Household) {
     || person.email?.trim().toLowerCase() !== household.email.trim().toLowerCase()
     ? ' — ' + text('smsPayerOnly') : '';
 }
+/** What the app may still refund of a payment: less its refunds kept and what a lost dispute took, which the server refuses. */
 function refundable(data: InvoiceDetail, payment: Payment) {
-  return payment.amountCents - data.refunds.filter(r => r.paymentId === payment.id && !refundReleased(r)).reduce((sum, r) => sum + r.amountCents, 0);
+  return Math.max(0, payment.amountCents - (payment.lostToDisputeCents ?? 0)
+    - data.refunds.filter(r => r.paymentId === payment.id && !refundReleased(r)).reduce((sum, r) => sum + r.amountCents, 0));
 }
 function LineItems({ data }: { data: InvoiceDetail }) {
   return <StackedList>{data.lineItems.map(line => <StackedItem key={line.id}>

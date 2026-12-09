@@ -323,7 +323,8 @@ the dispute in Stripe first. Don't refund what the bank gives back to the payer:
 lost, choose **Already refunded in Stripe** to take the lesson off the dashboard. When the app already knows that a dispute
 is lost, it asks only for the part the bank didn't give back, and the student's email promises only that part; with
 nothing left, it says the payment has already been refunded. A lost dispute recorded before the app kept disputed amounts,
-or one Stripe reports in another currency than the payment's, counts as the whole payment. Once it's refunded there, an
+or one Stripe reports in another currency than the payment's, counts as the whole payment, and so does one Stripe reports
+at 99% or more of the payment (exchange rates can turn 80.00 into 79.93). Once it's refunded there, an
 owner or admin opens the lesson's invoice,
 chooses **Already refunded in Stripe** and confirms the amount. That records the refund of the whole card and bank part
 and takes it off the billing dashboard; it sends no money and no email, and works with Stripe connected or not. A cash part

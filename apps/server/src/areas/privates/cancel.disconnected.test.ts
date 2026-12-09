@@ -41,6 +41,8 @@ const markTest = async (f: CancelFixture, invoiceId: string) => {
 const writer = (f: CancelFixture) => createDisputeRefundWriter({ scope: db.forGym, clock: f.clock, transitions: createInvoiceTransitions({ scope: db.forGym, clock: f.clock }) });
 const alertsQueued = (f:CancelFixture) => f.jobs.jobs.filter(job => job.name === sendAlertJob);
 const texts = (f: CancelFixture, to: string) => f.email.messages.filter(message => message.to === to).map(message => flat(message.text));
+/** A staff refund the lost dispute leaves no room for, refused with its own reason for the dialog. */
+const lostRefusal = { code: 'conflict', message: 'Refund exceeds what a lost dispute left of the payment', details: { reason: ['refund_lost_to_dispute'] } };
 
 /** Stores what a Stripe save (`live`) or the owner's disconnect (null) leaves behind but its audit row, and gives or takes the provider. */
 async function saveStripe(f: CancelFixture, mode: 'live' | null) {
@@ -303,6 +305,31 @@ describe('a disputed card payment of a lesson cancelled with Stripe disconnected
     await dispute('lost');
     expect(await owed(f)).toEqual(counted(invoiceId, 5000));
   });
+  // Exchange rates can make Stripe report a dispute over the whole payment as slightly less.
+  it('lost over 99% of it after the cancellation: counts as the whole payment, so nothing is still owed', async () => {
+    const { f, invoiceId, dispute } = await disputedLesson('open', false, 7993);
+    expect(await owed(f)).toEqual(counted(invoiceId, 8000));
+    await saveStripe(f, 'live');
+    await dispute('lost');
+    expect(await owed(f)).toBeUndefined();
+    expect(await owedList(f)).toEqual([]);
+  });
+  it('lost over just under 99% of it after the cancellation: the rest is still owed', async () => {
+    const { f, invoiceId, dispute } = await disputedLesson('open', false, 7900);
+    await saveStripe(f, 'live');
+    await dispute('lost');
+    expect(await owed(f)).toEqual(counted(invoiceId, 100));
+  });
+  it('lost over 99% of it: nothing is owed, alerted or promised', async () => {
+    const { f, row, invoiceId } = await disputedLesson('lost', false, 7993);
+    expect(await f.read.audits(privateRefundOwedAction)).toEqual([]);
+    expect(alertsQueued(f)).toEqual([]);
+    expect(await owed(f)).toBeUndefined();
+    expect(await f.read.refunds(invoiceId)).toEqual([]);
+    expect((await f.read.booking(row.id)).status).toBe('cancelled');
+    await f.run(privateCancelNoticeJob);
+    expect(texts(f, 'robin@example.invalid')).toEqual([expect.stringContaining('Your payment has already been refunded.')]);
+  });
   it('lost over part of it, with the rest refunded before: nothing is owed or promised', async () => {
     const { f, row, invoiceId, refund } = await paidLesson(), payment = await cardPayment(f, invoiceId);
     await f.payments.refund(f.context, payment.id, { amountCents: 5000, currency: 'USD', reason: null });
@@ -475,9 +502,51 @@ describe('a card payment lost in a dispute, with Stripe connected', () => {
     const refundOf = (amountCents: number) => f.payments.refund(f.context, payment.id, { amountCents, currency: 'USD', reason: null });
     // Of the 8000 payment, 3000 are lost and 4000 refunded: 1000 are left.
     expect(await refundOf(4000)).toMatchObject({ status: 'succeeded' });
-    await expect(refundOf(2000)).rejects.toThrow('Refund exceeds payment');
+    await expect(refundOf(2000)).rejects.toMatchObject(lostRefusal);
     expect(await refundOf(1000)).toMatchObject({ status: 'succeeded' });
     expect((await f.read.refunds(invoiceId)).map(refund => refund.amountCents)).toEqual([4000, 1000]);
+  });
+  it('in part: the invoice shows what it took, and a staff refund over the rest is refused with its own reason', async () => {
+    const { f, invoiceId, refund } = await paidLesson();
+    await lose(f, invoiceId, 3000);
+    const payment = await cardPayment(f, invoiceId);
+    expect((await f.payments.getInvoice(f.gymId, invoiceId)).payments).toEqual([expect.objectContaining({ id: payment.id,
+      amountCents: 8000, lostToDisputeCents: 3000 })]);
+    const refundOf = (amountCents: number) => f.payments.refund(f.context, payment.id, { amountCents, currency: 'USD', reason: null });
+    await expect(refundOf(6000)).rejects.toMatchObject(lostRefusal);
+    expect(await f.read.refunds(invoiceId)).toEqual([]);
+    expect(await refundOf(5000)).toMatchObject({ status: 'succeeded' });
+    expect(refund.mock.calls.map(([request]) => request.amount)).toEqual([5000]);
+  });
+  it('recorded without an amount: the invoice shows it took the whole payment, and a staff refund is refused with its own reason', async () => {
+    const { f, invoiceId, refund } = await paidLesson();
+    await lose(f, invoiceId, 3000);
+    await db.forGym(f.gymId, tx => tx.update(invoiceDisputeRecords).set({ disputedAmountCents: null }));
+    const payment = await cardPayment(f, invoiceId);
+    expect((await f.payments.getInvoice(f.gymId, invoiceId)).payments).toEqual([expect.objectContaining({ lostToDisputeCents: 8000 })]);
+    await expect(f.payments.refund(f.context, payment.id, { amountCents: 1000, currency: 'USD', reason: null })).rejects.toMatchObject(lostRefusal);
+    expect(refund).not.toHaveBeenCalled();
+  });
+  it('over 99% of it: counts as the whole payment, so nothing is refunded, asked for or promised', async () => {
+    const { f, row, invoiceId, refund } = await paidLesson();
+    await lose(f, invoiceId, 7993);
+    await cancel(f, row.id);
+    await f.run(privateCancelNoticeJob);
+    expect(texts(f, 'robin@example.invalid')).toEqual([expect.stringContaining('Your payment has already been refunded.')]);
+    await f.run(privateRefundJob, 2);
+    expect(refund).not.toHaveBeenCalled();
+    expect((await f.read.commands(row.id))[0]!.completedAt).not.toBeNull();
+    expect(await f.read.audits(privateRefundOwedAction)).toEqual([]);
+    expect(alertsQueued(f)).toEqual([]);
+    expect((await f.payments.getInvoice(f.gymId, invoiceId)).payments).toEqual([expect.objectContaining({ lostToDisputeCents: 8000 })]);
+  });
+  it('over just under 99% of it: the rest is refunded', async () => {
+    const { f, row, invoiceId, refund } = await paidLesson();
+    await lose(f, invoiceId, 7900);
+    await cancel(f, row.id);
+    await f.run(privateRefundJob, 2);
+    expect(refund.mock.calls.map(([request]) => request.amount)).toEqual([100]);
+    expect((await f.payments.getInvoice(f.gymId, invoiceId)).payments).toEqual([expect.objectContaining({ lostToDisputeCents: 7900 })]);
   });
 });
 

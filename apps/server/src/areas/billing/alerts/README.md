@@ -88,7 +88,8 @@ refund and got no answer (`unansweredCents` in the audit), it says the refund ma
 Stripe before paying anything back.
 What a lost dispute took of a payment is left out, as the bank repaid its payer, and the rest is asked for
 (`lostToDispute`, from `disputed_amount_cents` in the dispute's record). A lost dispute recorded without its amount, by an
-older release or because Stripe reported it in another currency, counts as the whole payment. A payment with an open dispute stays in the amount, and the alert first says that it is disputed and to check the dispute in
+older release or because Stripe reported it in another currency, counts as the whole payment, and so does one Stripe
+reports at 99% or more of the payment (exchange rates can make it report 79.93 of 80.00). A payment with an open dispute stays in the amount, and the alert first says that it is disputed and to check the dispute in
 Stripe. So does a lost dispute an older release recorded without its payment, since nothing says which payment it repaid.
 
 Delivery keys are `billing.alert.card_expiry:<paymentMethodId>:<dueOn>`,

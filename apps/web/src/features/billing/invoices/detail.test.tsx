@@ -142,8 +142,8 @@ const summaryHeading = () => screen.getByRole('heading', { name: 'Rivera househo
 const message = (words: string) => screen.getAllByText(words).map(element => element.closest('[data-variant]')).find(Boolean);
 /** The focus moves in an effect, which can run just after the page shows the result of an action. */
 const focusMovesTo = (element: () => unknown) => waitFor(() => expect(document.activeElement).toBe(element()));
-function startRefund(answer: () => Response) {
-  let shown = paid;
+function startRefund(answer: () => Response, initial: InvoiceDetail = paid) {
+  let shown = initial;
   const refundClient = createInvoiceClient(async (path, init) => {
     const url = new URL(String(path), 'http://gym.test');
     if (url.pathname === '/api/billing/invoices/' + invoice.id) return Response.json({ data: shown });
@@ -151,7 +151,7 @@ function startRefund(answer: () => Response) {
       const response = answer();
       if (response.ok) {
         const refund = ((await response.clone().json()) as { data: InvoiceDetail['refunds'][number] }).data;
-        shown = { ...paid, invoice: { ...paid.invoice, status: refund.status === 'succeeded' ? 'refunded' : 'paid' },
+        shown = { ...initial, invoice: { ...initial.invoice, status: refund.status === 'succeeded' ? 'refunded' : 'paid' },
           refunds: [{ ...refund }] };
       }
       return response;
@@ -483,6 +483,30 @@ it('keeps the refund dialog open with the refusal when a refund is already pendi
   expect(screen.queryByText(failedText)).toBeNull();
 });
 
+/** An $80.00 card payment a lost dispute took `lost` of. */
+const disputed = (lost: number): InvoiceDetail => ({ ...paid, invoice: { ...paid.invoice, amountCents: 8000 },
+  payments: [{ ...paid.payments[0]!, amountCents: 8000, lostToDisputeCents: lost }] });
+const lostRefusal = () => Response.json({ error: { code: 'conflict', message: 'Refund exceeds what a lost dispute left of the payment',
+  details: { reason: ['refund_lost_to_dispute'] } } }, { status: 409 });
+it('offers only what a lost dispute left of a payment, and says why a refund over it was refused', async () => {
+  startRefund(lostRefusal, disputed(3000));
+  fireEvent.click(await screen.findByRole('button', { name: 'Refund' }));
+  expect(screen.getByText('Remaining refundable amount: $50.00')).toBeDefined();
+  expect(screen.getByText(/A lost dispute took \$30\.00 of this payment/)).toBeDefined();
+  const amount = screen.getByLabelText('Amount') as HTMLInputElement;
+  expect(amount.value).toBe('50.00');
+  fireEvent.change(amount, { target: { value: '60.00' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+  const alert = await screen.findByRole('alert');
+  expect(alert.textContent).toContain('A lost dispute took part or all of this payment');
+  expect(screen.getByRole('button', { name: 'Back to invoice' })).toBeDefined();
+});
+it('offers nothing of a payment a lost dispute took whole', async () => {
+  startRefund(lostRefusal, disputed(8000));
+  fireEvent.click(await screen.findByRole('button', { name: 'Refund' }));
+  expect(screen.getByText('Remaining refundable amount: $0.00')).toBeDefined();
+  expect(screen.getByText(/A lost dispute took \$80\.00 of this payment/)).toBeDefined();
+});
 const processing: InvoiceDetail ={ ...detail, invoice: { ...invoice, status: 'processing' }, debitFlagged: true };
 function startProcessing(refund: boolean, release?: () => Response,
   { shown = processing, cards = () => [{ ...card, isDefault: true }] }: { shown?: InvoiceDetail; cards?: () => MaskedPaymentMethod[] | null } = {}) {

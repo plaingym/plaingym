@@ -9,6 +9,13 @@ import type { Refund } from '../../infra/payments/index.js';
 
 /** Stripe keeps an idempotency key for 24 hours. A staff retry reuses its reservation's key only inside this window. */
 export const refundRetryWindowMs = 23 * 3600_000;
+/**
+ * Refuses a new refund reservation that, with the refunds kept and what a lost dispute took of the payment, passes the
+ * payment. Its own reason tells staff a dispute took part or all of it; a refund made in Stripe's Dashboard is still recorded.
+ */
+export function refundLostToDispute(): never {
+  throw new AppError('conflict', 'Refund exceeds what a lost dispute left of the payment', { reason: ['refund_lost_to_dispute'] });
+}
 
 export interface InvoiceSnapshot extends Money {
   readonly id: Id;
@@ -176,6 +183,7 @@ export class FakeInvoiceTransitions implements InvoiceTransitions {
   readonly #charges = new Map<string, string>();
   readonly #refunds = new Map<string, StoredRefund>();
   readonly #processorRefunds = new Map<string, string>();
+  readonly #lost = new Map<string, number>();
   readonly #effects: InvoiceEffect[] = [];
   readonly #processingHistory = new Map<string, string[]>();
   constructor(invoices: readonly InvoiceFixture[] = [], attempts: readonly InvoiceAttemptFixture[] = [], private readonly clock: Clock = defaultClock,
@@ -207,6 +215,14 @@ export class FakeInvoiceTransitions implements InvoiceTransitions {
       createdAt: this.clock.now(), appCreated: request.processorId === undefined || tagged || fixture.requested === true
         || fixture.duplicateReserved === true || fixture.originalPending === true });
     if (processorKey !== undefined) this.#processorRefunds.set(processorKey, key);
+  }
+  /**
+   * What a lost dispute took of a payment, already counted as the real `lostToDispute` counts it: seed the whole payment for
+   * a dispute recorded without its amount or reported at 99% or more of the payment.
+   */
+  seedLostDispute(gymId: Id, paymentId: Id, amountCents: number): void {
+    if (!Number.isSafeInteger(amountCents) || amountCents <= 0) throw new Error('Invalid lost amount');
+    this.#lost.set(scopedKey(gymId, paymentId), amountCents);
   }
   get effects(): readonly InvoiceEffect[] { return structuredClone(this.#effects); }
   get refunds(): RefundTransition[] { return structuredClone([...this.#refunds.values()].map(row => row.request)); }
@@ -435,6 +451,9 @@ export class FakeInvoiceTransitions implements InvoiceTransitions {
       && gymId === context.gymId && other.paymentId === payment.id && !refundReleased(other))
       .reduce((sum, [, { request: other }]) => sum + other.amountCents, 0);
     if (!refundReleased(request) && reserved + request.amountCents > payment.amountCents) conflict('Refund exceeds payment');
+    // A new reservation of ours can't pass what a lost dispute (`seedLostDispute`) left of the payment.
+    if (!previous && request.status === 'pending' && request.processorId === undefined
+      && reserved + request.amountCents + (this.#lost.get(scopedKey(context.gymId, payment.id)) ?? 0) > payment.amountCents) refundLostToDispute();
     const tagged = previous?.tagged ?? (request.tagged === true && request.status === 'pending');
     const createdInApp = previous?.appCreated ?? (request.processorId === undefined || tagged);
     appCreated ||= createdInApp;

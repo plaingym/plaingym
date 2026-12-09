@@ -24,6 +24,11 @@ export const privateRefundOwedKey = (bookingId: string) => `billing.alert.privat
 
 /** The dispute status that means the bank repaid the payer. */
 const lostDispute: typeof terminalDisputeStatuses[number] = 'lost';
+/**
+ * A lost dispute Stripe reports at this share of its payment or more took the whole payment: exchange rates can make it
+ * report a dispute over the whole payment as slightly less (79.93 of 80.00), and the rest is no refund to make or promise.
+ */
+const wholeDisputePercent = 99, percentBase = 100;
 
 const list = (values: readonly string[]) => sql.join(values.map(value => sql`${value}`), sql`, `);
 
@@ -39,7 +44,9 @@ export function owedLessons(gymId: string) {
   return sql`
     select b.id, b.invoice_id, p.currency, sum(greatest(0, p.amount_cents - coalesce((select sum(r.amount_cents) from refunds r
       where r.gym_id = p.gym_id and r.payment_id = p.id and r.status not in (${list(released)})), 0)
-      - coalesce((select sum(coalesce(d.disputed_amount_cents, p.amount_cents)) from invoice_dispute_records d
+      - coalesce((select sum(case when d.disputed_amount_cents is null
+          or d.disputed_amount_cents::bigint * ${percentBase}::int >= p.amount_cents::bigint * ${wholeDisputePercent}::int
+          then p.amount_cents else least(p.amount_cents, d.disputed_amount_cents) end) from invoice_dispute_records d
         join invoices i on i.gym_id = d.gym_id and i.id = d.invoice_id and i.dispute_id = d.dispute_id
         where d.gym_id = p.gym_id and d.invoice_id = p.invoice_id and d.payment_id = p.id and i.dispute_status = ${lostDispute}), 0))) as amount
     from private_bookings b
@@ -88,13 +95,19 @@ export async function lostDisputePayment(tx: Transaction, invoiceId: string) {
   return dispute?.status === lostDispute ? dispute.paymentId : null;
 }
 /**
- * How much of each of the invoice's payments the bank repaid through a lost dispute, which nobody refunds again. A dispute
- * recorded without its amount, as by an older release, counts as the whole payment.
+ * How much of a payment a lost dispute of `disputedCents` took: the whole payment when the dispute was recorded without its
+ * amount (as by an older release), or for at least `wholeDisputePercent` of it; else that amount.
+ */
+const takenByDispute = (paymentCents: number, disputedCents: number | null) =>
+  disputedCents === null || disputedCents * percentBase >= paymentCents * wholeDisputePercent ? paymentCents : Math.min(paymentCents, disputedCents);
+/**
+ * How much of each of the invoice's payments the bank repaid through a lost dispute, which nobody refunds again: the
+ * whole payment for a dispute recorded without its amount or for nearly all of it (`takenByDispute`).
  */
 export async function lostToDispute(tx: Transaction, invoiceId: string) {
   const dispute = await invoiceDispute(tx, invoiceId);
   return (payment: Pick<PaymentRow, 'id' | 'amountCents'>) => dispute?.status === lostDispute && dispute.paymentId === payment.id
-    ? Math.min(payment.amountCents, dispute.amountCents ?? payment.amountCents) : 0;
+    ? takenByDispute(payment.amountCents, dispute.amountCents ?? null) : 0;
 }
 /**
  * Whether staff must look at a dispute before they repay what these payments hold: one of them has an open dispute, or

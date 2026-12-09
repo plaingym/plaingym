@@ -20,7 +20,7 @@ import { checkoutReviewAction, createReconciliation } from './runner/reconciliat
 import { processingIntents } from './transitions/bank.js';
 import { paymentIntentsCatchup } from './transitions/intents.catchup.js';
 import { hasOpenDispute } from './disputes-refunds.js';
-import { owedBackInvoiceCondition } from './alerts/refund-owed.js';
+import { lostToDispute, owedBackInvoiceCondition } from './alerts/refund-owed.js';
 import { chargeSkipped, paymentConflict, paymentUnavailable } from './payments.errors.js';
 import { createPaymentMutations } from './payments.mutations.js';
 import { createStripeRefundRecord, stripeRefundLeft } from './stripe-refund-record.js';
@@ -173,9 +173,15 @@ export function createPaymentService(options: PaymentOptions = {}) {
       const debitFlagged = flagged !== null;
       const debitMismatch = flagged !== null && await recordableMismatch(tx, id, flagged);
       const stripeRefundLeftCents = await stripeRefundLeft(tx, id);
+      // What a lost dispute took of each payment, which a refund the app makes can't take again (`applyRefund`).
+      const lost = await lostToDispute(tx, id);
+      const withLost = (payment: typeof paid[number]) => {
+        const lostToDisputeCents = lost(payment);
+        return { ...presentPayment(payment), ...(lostToDisputeCents > 0 ? { lostToDisputeCents } : {}) };
+      };
       return c.invoiceDetailSchema.parse({ invoice: presentInvoice(row), debitFlagged, debitMismatch, ...(stripeRefundLeftCents ? { stripeRefundLeftCents } : {}),
         lineItems: lines.map(({ gymId: _gym, createdAt, ...line }) => ({ ...line, createdAt: createdAt.toISOString() })),
-        payments: paid.map(presentPayment), refunds: returned.map(r => presentRefund(r.refund)) });
+        payments: paid.map(withLost), refunds: returned.map(r => presentRefund(r.refund)) });
     });
   }
   return {

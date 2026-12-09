@@ -177,8 +177,11 @@ payment. The transitions handle a card outcome that races another payment.
 Refunds reserve their balance through the transitions before calling Stripe;
 pending refunds count against the refundable balance. A new reservation the app makes
 also counts what a lost dispute took of the payment (`lostToDispute`; a lost dispute
-recorded without its amount counts as the whole payment), so it answers
-`Refund exceeds payment` for more than is left. A new Stripe refund reservation is
+recorded without its amount, or one Stripe reports at 99% or more of the payment,
+counts as the whole payment), so it refuses more than is left with its own reason,
+`refund_lost_to_dispute`. Refunds recorded from Stripe, as a refund made in its
+Dashboard is, are never capped by it. The invoice detail sends each payment's
+`lostToDisputeCents`, and the admin refund dialog offers only what is left. A new Stripe refund reservation is
 tagged (`refunds.tagged_at`) and its Stripe refund names the row in
 `reservation_id` metadata, so a refund made in Stripe's dashboard during the
 reservation can't take it (see the webhook handlers' README). A retry reads

@@ -5,7 +5,8 @@ import type { Clock } from '@plaingym/shared';
 import { idSchema, moneySchema, refundedInStripeReason, refundReleased } from '@plaingym/shared/contracts';
 import { conflict, notFound, type MutationContext } from '../../../core/interfaces/common.js';
 import { logWarn } from '../../../core/log.js';
-import type { RefundTransition, ProcessorRefundTransition, InvoiceTransitionResult } from '../../../core/interfaces/invoice-transitions.js';
+import { refundLostToDispute, type RefundTransition, type ProcessorRefundTransition, type InvoiceTransitionResult }
+  from '../../../core/interfaces/invoice-transitions.js';
 import { lostToDispute } from '../alerts/refund-owed.js';
 import { findEffect } from './effect-rows.js';
 import { pastRefundWindow, sameRefund } from './lapsed-refunds.js';
@@ -96,7 +97,7 @@ export async function applyRefund(tx: Transaction, context: MutationContext, clo
   // A new reservation of ours can't pass what a lost dispute left of the payment. One the processor reports, and a retry of
   // a reservation made before the dispute was lost, are already made or are settled as they are.
   if (!previous && request.status === 'pending' && request.processorId === undefined
-    && reserved + request.amountCents + (await lostToDispute(tx, invoice.id))(payment) > payment.amountCents) conflict('Refund exceeds payment');
+    && reserved + request.amountCents + (await lostToDispute(tx, invoice.id))(payment) > payment.amountCents) refundLostToDispute();
   const values = { status: request.status, processorId: request.processorId ?? null,
     resolvedAt: request.status === 'pending' ? null : clock.now() };
   const missingEffectId = missing && request.status === 'failed' ? uuidv7() : undefined;

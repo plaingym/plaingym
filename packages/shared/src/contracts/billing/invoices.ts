@@ -95,7 +95,11 @@ export const invoiceLineItemSchema = z.discriminatedUnion('kind', [
 export const invoiceDetailSchema = z.strictObject({
   invoice: invoiceSchema,
   lineItems: z.array(invoiceLineItemSchema),
-  payments: z.array(paymentSchema),
+  /**
+   * Each payment with what a lost dispute took of it (`lostToDisputeCents`, absent when none did): the bank repaid that part,
+   * so a refund the app makes can't take it again. A lost dispute recorded without its amount counts as the whole payment.
+   */
+  payments: z.array(paymentSchema.extend({ lostToDisputeCents: amountCentsSchema.positive().optional() })),
   refunds: z.array(refundSchema),
   /** True when the invoice is processing and its latest bank debit was flagged for checking; a release is offered only then. */
   debitFlagged: z.boolean().optional(),

@@ -109,7 +109,11 @@ active default the billing run can charge, including when card loading fails; wh
 the household's default can't be the default, a short reason shows beside the
 disabled button. Card lookup covers all
 pages. The refund dialog displays the remaining amount after pending and
-successful refunds, and uses that amount as its initial input.
+successful refunds and what a lost dispute took of the payment (the invoice
+detail's `lostToDisputeCents`), and uses that amount as its initial input. When
+a lost dispute took any of the payment, the dialog says how much and that a
+refund made in Stripe's Dashboard is still recorded; the server's refusal of a
+refund over what is left (`refund_lost_to_dispute`) shows its own message.
 
 Receipt view reads the stored invoice lines, payments and refunds. Pay links use
 the signed-link contracts directly, and are bound to one invoice and household.
