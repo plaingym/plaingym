@@ -487,8 +487,8 @@ only key, so it gets these protections ([gym-displays.md](gym-displays.md)):
   per gym, as for waiver templates. Creates, changes, deletes and reorders run one after another under a per-gym
   lock, so two documents never name one file. A daily gym job marks deleted the gym's uploaded document files that no
   document names once they are a day old, and replacing or deleting a document marks its old file at once if it was
-  uploaded 23 hours before or earlier. A document may name only an upload less than 23 hours old, so it never names a
-  file marked either way.
+  uploaded 24 hours before or earlier. A document may name only an upload less than 23 hours old, so it never names a
+  file marked either way, also across app processes whose clocks differ by well under an hour.
 
 ### Timer pages
 

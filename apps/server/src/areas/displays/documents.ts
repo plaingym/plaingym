@@ -30,7 +30,7 @@ const extensions: Record<ContentType, string> = { 'application/pdf': 'pdf', 'ima
 export const documentFilePrefix = (gymId: string) => `${gymId}/displays/documents/`;
 /** A document upload's body: the largest file with its multipart framing. The route and the app's body limit share it. */
 export const documentUploadBytes = documentByteLimit + 1024 * 1024;
-/** The gym job marks deleted an uploaded file that no document names once it is this old. */
+/** An uploaded file that no document names is marked deleted only once it is this old: by the gym job, a delete or a replacement. */
 export const documentFileSweepAge = 24 * 60 * 60 * 1000;
 /**
  * A document may name an upload only while it is younger than this, checked inside the naming transaction, so no
@@ -86,8 +86,8 @@ export interface DisplayDocumentServiceOptions {
  * `<gymId>/displays/documents/`. A file is uploaded first (checked: a PDF passes the waiver template checks, an image
  * is a PNG or JPEG), then named by its key and digest when a document is created or changed, when it's checked again.
  * Replacing or deleting a document's file marks the old object deleted once the change has committed if it was already
- * too old to be named (`documentFileNamingAge`); a younger one is left to the daily sweep, so a document naming it in
- * the meantime keeps it. Every change is audited; a gym keeps at most `displayDocumentLimit` documents. Creates,
+ * old enough for the sweep (`documentFileSweepAge`); a younger one is left to the daily sweep, so a document naming it
+ * in the meantime keeps it. Every change is audited; a gym keeps at most `displayDocumentLimit` documents. Creates,
  * changes, deletes and reorders hold the gym's lock (`lockDocuments`), so two of them can't name one file or take one
  * position, and none names a file that is then marked deleted.
  */
@@ -133,9 +133,10 @@ export function createDisplayDocumentService(options: DisplayDocumentServiceOpti
     return used ? null : { key, judgedAt: clock.now() };
   }
   /**
-   * After the commit: marks the file deleted only if it was already too old to be named when it was judged. Creates and
-   * changes hold the same lock and refuse a file that old, so none has named it since or will. A younger one stays for
-   * the daily sweep, as does one whose upload time or mark storage refuses.
+   * After the commit: marks the file deleted only if it was already as old as the sweep marks (`documentFileSweepAge`)
+   * when it was judged. Creates and changes hold the same lock and refuse a file an hour younger than that, so none has
+   * named it since or will, even on another app process whose clock is behind by less than the hour. A younger one
+   * stays for the daily sweep, as does one whose upload time or mark storage refuses.
    */
   async function release(gymId: string, unnamed: Unnamed | null) {
     if (!unnamed) return;
@@ -143,7 +144,7 @@ export function createDisplayDocumentService(options: DisplayDocumentServiceOpti
     let uploadedAt: Date | undefined;
     try { uploadedAt = (await (await uploadsOf(gymId)).head(key))?.createdAt; }
     catch (error) { logError(event, { gymId, key }, error); return; }
-    if (uploadedAt && judgedAt.getTime() - uploadedAt.getTime() >= documentFileNamingAge)
+    if (uploadedAt && judgedAt.getTime() - uploadedAt.getTime() >= documentFileSweepAge)
       await releaseFiles(gymId, [key], uploadsOf, event);
   }
 

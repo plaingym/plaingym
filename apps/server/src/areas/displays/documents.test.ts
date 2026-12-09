@@ -363,7 +363,7 @@ describe.each(['a delete', 'a file replacement'])('the file %s lets go', (kind) 
     const change = (by = service): Promise<unknown> => kind === 'a delete'
       ? by.remove(context(g), document.id, { revision: document.revision })
       : by.update(context(g), document.id, { kind: 'image', title: 'Poster', file: replacement, revision: document.revision });
-    const create = () => Promise.allSettled([service.create(context(g), { kind: 'image', title: 'Second', file })]).then(([result]) => result!);
+    const create = (by = service) => Promise.allSettled([by.create(context(g), { kind: 'image', title: 'Second', file })]).then(([result]) => result!);
     const naming = () => db.forGym(g.gymId, (tx) => tx.select({ id: displayDocuments.id }).from(displayDocuments)
       .where(eq(displayDocuments.fileKey, file.key)));
     const marked = async () => Boolean((await store(g.gymId).head(file.key))?.deletedAt);
@@ -422,7 +422,7 @@ describe.each(['a delete', 'a file replacement'])('the file %s lets go', (kind) 
     vi.spyOn(uploads, 'get').mockImplementationOnce(async (key) => { const body = await get(key); read.open(); await resume.opened; return body; });
     const created = create();
     await read.opened;
-    pass(1);
+    pass(documentFileSweepAge - documentFileNamingAge + 1);
     await change();
     resume.open();
     expect(await created).toMatchObject(refused);
@@ -430,7 +430,7 @@ describe.each(['a delete', 'a file replacement'])('the file %s lets go', (kind) 
     expect(await marked()).toBe(true);
   });
   it('is refused to a create between the change\'s commit and its mark on an old file', async () => {
-    const { uploads, change, create, naming, marked } = await setup(documentFileNamingAge);
+    const { uploads, change, create, naming, marked } = await setup(documentFileSweepAge);
     const marking = gate(), resume = gate(), mark = uploads.markDeleted.bind(uploads);
     vi.spyOn(uploads, 'markDeleted').mockImplementationOnce(async (key) => { marking.open(); await resume.opened; await mark(key); });
     const changed = change();
@@ -453,22 +453,45 @@ describe.each(['a delete', 'a file replacement'])('the file %s lets go', (kind) 
     await Promise.all([other, changed]);
     expect(waited).toBe(true);
   });
-  it('is marked at once when it was already too old to be named', async () => {
-    const { change, marked } = await setup(documentFileNamingAge);
+  /** A second app process on the same database and storage, its clock behind the first one's. */
+  const behind = (milliseconds: number) => createDisplayDocumentService({ uploadsFor: async (gymId) => store(gymId), scope: db.forGym,
+    clock: { now: () => new Date(clock.now().getTime() - milliseconds) } });
+  const apart = 30 * 60 * 1000;
+  it('stays with a create on a process whose clock is behind, when the file has just grown too old to be named', async () => {
+    const { change, create, hasItsFile } = await setup(documentFileNamingAge);
+    await change();
+    await hasItsFile(await create(behind(apart)));
+  });
+  it('is refused to a create on a process whose clock is behind, once it is old enough to be marked', async () => {
+    const { uploads, change, create, naming, marked } = await setup(documentFileSweepAge);
+    const marking = gate(), resume = gate(), mark = uploads.markDeleted.bind(uploads);
+    vi.spyOn(uploads, 'markDeleted').mockImplementationOnce(async (key) => { marking.open(); await resume.opened; await mark(key); });
+    const changed = change();
+    await marking.opened;
+    // Not marked yet, so only the slower process's own reading of the age can refuse it.
+    const created = await create(behind(apart));
+    resume.open();
+    await changed;
+    expect(created).toMatchObject(refused);
+    expect(await naming()).toEqual([]);
+    expect(await marked()).toBe(true);
+  });
+  it('is marked at once when it is already old enough for the daily sweep', async () => {
+    const { change, marked } = await setup(documentFileSweepAge);
     await change();
     expect(await marked()).toBe(true);
   });
-  it('is left to the daily sweep while it could still be named', async () => {
-    const { g, change, marked } = await setup(documentFileNamingAge - 1);
+  it('is left to the daily sweep while it is younger than that', async () => {
+    const { g, change, marked } = await setup(documentFileSweepAge - 1);
     const sweeper = createDocumentFileSweep({ uploadsFor: async (gymId) => store(gymId), scope: db.forGym, clock });
     await change();
     expect(await marked()).toBe(false);
-    pass(documentFileSweepAge - documentFileNamingAge + 1);
+    pass(1);
     await sweeper.sweep(g.gymId);
     expect(await marked()).toBe(true);
   });
   it.each(['head', 'markDeleted'] as const)('does not undo the change when storage refuses %s', async (call) => {
-    const { g, file, document, uploads, change, naming, marked } = await setup(documentFileNamingAge);
+    const { g, file, document, uploads, change, naming, marked } = await setup(documentFileSweepAge);
     // The replacing file is read back before the change, so only a call for the old file fails.
     const real = uploads[call].bind(uploads);
     vi.spyOn(uploads, call).mockImplementation(async (key: string) => {
@@ -482,12 +505,11 @@ describe.each(['a delete', 'a file replacement'])('the file %s lets go', (kind) 
     expect(await naming()).toEqual([]);
     expect(await service.find(g.gymId, document.id)).toEqual(kind === 'a delete' ? null : expect.objectContaining({ revision: document.revision + 1 }));
     expect(await marked()).toBe(false);
-    pass(documentFileSweepAge - documentFileNamingAge);
     await createDocumentFileSweep({ uploadsFor: async (gymId) => store(gymId), scope: db.forGym, clock }).sweep(g.gymId);
     expect(await marked()).toBe(true);
   });
   it('is left alone while another document names it', async () => {
-    const { g, document, change, naming, marked } = await setup(documentFileNamingAge);
+    const { g, document, change, naming, marked } = await setup(documentFileSweepAge);
     // No request can make two documents share a file; a row that does keeps it all the same.
     const other = uuidv7();
     await db.forGym(g.gymId, async (tx) => {

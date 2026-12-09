@@ -131,17 +131,19 @@ under that lock, that no other document names the file, and a create counts the 
 concurrent requests can't share a file or a position. A document names only an upload younger than
 `documentFileNamingAge` (23 hours), checked under the lock too; an update sending back its own file is not a new naming
 and skips these checks. Replacing or deleting a document marks its old file deleted only if no document names it and it
-was already 23 hours old, both judged under the lock: no create or update can name a file that old, so none names a
-marked one. The mark is made after the change commits (`releaseFiles`), with the upload's time read from storage then,
-since storage can't be called inside a transaction; a storage failure is logged (`display.document.release_failed`) and
-leaves the change saved. A younger file, or one storage refused, is left to the daily sweep, and a document naming it in
+was already `documentFileSweepAge` (24 hours) old, both judged under the lock: no create or update can name a file that
+old, so none names a marked one. Each process judges ages by its own clock; the hour between the two ages covers
+processes whose clocks differ by less than that. The mark is made after the change commits (`releaseFiles`), with the
+upload's time read from storage then, since storage can't be called inside a transaction; a storage failure is logged
+(`display.document.release_failed`) and leaves the change saved. A younger file, or one storage refused, is left to the daily sweep, and a document naming it in
 the meantime keeps it. The service needs the gym's file storage, passed once by the runtime with
 `configureDisplayDocuments({ uploadsFor, clock })`; without it text documents work and files answer 503.
 
 `documents.sweep.ts` is the daily gym job `displays.documents.sweep` (registered in `jobs.ts`, using the storage and
 clock given to `configureDisplayDocuments`): it lists `<gymId>/displays/documents/`, and marks deleted each file
 older than `documentFileSweepAge` (24 hours) that no document names, so such a file goes within two days. The hour
-between the two ages is why it can read the names without the lock: no transaction naming a file can last that long.
+between the two ages is why it can read the names without the lock: a transaction naming a file, together with the
+difference between two app processes' clocks, stays far inside it.
 Marking twice changes nothing. A file storage won't mark is logged (`displays.document.mark_failed`) and the others are
 still marked; the run then fails with the first error.
 
