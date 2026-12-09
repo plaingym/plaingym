@@ -3,7 +3,7 @@ import { createHmac } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { auditEvents, invoices, paymentAttempts, paymentMethods, payments, refunds, signedLinks, uuidv7, writeAudit } from '@plaingym/db';
+import { auditEvents, expiredCheckoutSessions, households, invoices, paymentAttempts, paymentMethods, payments, refunds, signedLinks, uuidv7, writeAudit } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { TestClock } from '../../../../core/clock.js';
@@ -24,6 +24,7 @@ import { createWebhookInboxRoutes } from '../inbox.routes.js';
 import { createWebhookInboxJobs } from '../inbox.jobs.js';
 import { createTransitionJobs } from '../../transitions/transitions.jobs.js';
 import { revokeBankMethod } from '../../transitions/bank.js';
+import { checkoutReviewAction } from '../../runner/reconciliation.js';
 import { composeBillingWebhooks } from './composition.js';
 import { billingWebhookTypes, registerBillingWebhookHandlers, type HandlerOptions } from './index.js';
 import { createCampaignsService } from '../../../links/campaigns.js';
@@ -249,9 +250,10 @@ describe('billing webhook handlers with PostgreSQL and Stripe adapter fixtures',
     await f.run('checkout.session.expired', { kind: 'checkout', id: older.id });
     const after = await f.read();
     expect(after.invoice).toMatchObject({ checkoutSessionId: newer.id, checkoutExpiresAt: before.invoice.checkoutExpiresAt });
-    expect(expiredAudits(after)).toHaveLength(0);
+    // The older page is recorded with its one audit row, which names no invoice.
+    expect(expiredAudits(after)).toMatchObject([{ targetType: 'checkout_session', after: { expiredSessionId: older.id } }]);
   });
-  it('changes nothing for a session Stripe still reports open, or an expired session on a paid invoice', async () => {
+  it('changes nothing for a session Stripe still reports open, and records an expired session a paid invoice keeps once', async () => {
     const f = await fixture('one_off'), session = await paySession(f, 'open');
     await reserve(f, session.id);
     const open = await f.read();
@@ -260,8 +262,43 @@ describe('billing webhook handlers with PostgreSQL and Stripe adapter fixtures',
     await reserve(f, session.id, { status: 'paid', paidAt: f.clock.now() }); await f.provider.expireCheckout(session.id);
     const paid = await f.read();
     await f.run('checkout.session.expired', { kind: 'checkout', id: session.id });
-    expect(await f.read()).toEqual(paid);
+    const recorded = await f.read();
+    // The page is now on record, with its one audit row; the paid invoice keeps its session, and a replay adds nothing.
+    expect(recorded.invoice).toEqual(paid.invoice);
+    expect(expiredAudits(recorded)).toMatchObject([{ after: { expiredSessionId: session.id } }]);
+    await f.run('checkout.session.expired', { kind: 'checkout', id: session.id });
+    expect(await f.read()).toEqual(recorded);
     expect(paid.invoice).toMatchObject({ status: 'paid', checkoutSessionId: session.id });
+  });
+  const expiredRows = (f: Fixture) => db.forGym(f.gymId, tx => tx.select().from(expiredCheckoutSessions));
+  it('records an expired card setup page before its link row exists, with one audit row, and nothing on replay', async () => {
+    const f = await fixture();
+    const session = await f.provider.createCheckout({ mode: 'setup', customerId: 'cus_fixture', successUrl: 'https://gym.invalid/ok',
+      cancelUrl: 'https://gym.invalid/cancel', saveForOffSession: true, idempotencyKey: 'setup-expired' });
+    await f.provider.expireCheckout(session.id);
+    const ref = { kind: 'checkout' as const, id: session.id };
+    await f.run('checkout.session.expired', ref); await f.run('checkout.session.expired', ref);
+    expect((await expiredRows(f)).map(row => row.sessionId)).toEqual([session.id]);
+    expect(expiredAudits(await f.read())).toMatchObject([{ after: { expiredSessionId: session.id } }]);
+  });
+  it('audits the expired card setup page of a link on that link, once', async () => {
+    const f = await fixture(), linkId = uuidv7();
+    const session = await f.provider.createCheckout({ mode: 'setup', customerId: 'cus_fixture', successUrl: 'https://gym.invalid/ok',
+      cancelUrl: 'https://gym.invalid/cancel', saveForOffSession: true, idempotencyKey: 'setup-linked' });
+    await startSession(f, linkId, session.id); await f.provider.expireCheckout(session.id);
+    const ref = { kind: 'checkout' as const, id: session.id };
+    await f.run('checkout.session.expired', ref); await f.run('checkout.session.expired', ref);
+    expect((await expiredRows(f)).map(row => row.sessionId)).toEqual([session.id]);
+    expect(expiredAudits(await f.read())).toMatchObject([{ targetType: 'signed_link', targetId: linkId, after: { expiredSessionId: session.id } }]);
+  });
+  it('records an expired payment page no invoice stores any more with one audit row, and nothing on replay', async () => {
+    const f = await fixture('one_off'), session = await paySession(f, 'dropped');
+    await f.provider.expireCheckout(session.id);
+    const ref = { kind: 'checkout' as const, id: session.id };
+    await f.run('checkout.session.expired', ref); await f.run('checkout.session.expired', ref);
+    expect((await expiredRows(f)).map(row => row.sessionId)).toEqual([session.id]);
+    expect(expiredAudits(await f.read())).toMatchObject([{ after: { expiredSessionId: session.id } }]);
+    expect((await f.read()).invoice).toMatchObject({ status: 'open', checkoutSessionId: null });
   });
   it('handles the expired Checkout event', () => {
     expect(billingWebhookTypes).toContain('checkout.session.expired');
@@ -1223,6 +1260,84 @@ describe('billing webhook handlers with PostgreSQL and Stripe adapter fixtures',
     await f.run('charge.dispute.updated', { kind: 'dispute', id: 'dp_dashboard' });
     const rows = await f.read(); expect(rows.invoice).toMatchObject({ status: 'paid', disputeId: 'dp_dashboard', disputeStatus: 'won' });
     expect(rows.audits.filter(a => a.action === 'billing.invoice.disputed')).toHaveLength(2);
+  });
+  /** A debit recorded under another Stripe customer, as the owner's recording of a flagged debit leaves it: paid, with the household's customer differing. */
+  async function recordedUnderAnotherCustomer(f: Fixture) {
+    await f.run('payment_intent.succeeded');
+    await db.forGym(f.gymId, tx => tx.update(households).set({ stripeCustomerId: 'cus_household' }).where(eq(households.id, f.household.id)));
+    expect((await f.read()).payments).toHaveLength(1);
+  }
+  it.each(billingWebhookTypes.filter(t => t.startsWith('charge.dispute.')))('records %s of a debit recorded under another Stripe customer', async type => {
+    const f = await fixture(); await recordedUnderAnotherCustomer(f);
+    f.transport.objects.set('dp_mismatch', { id: 'dp_mismatch', object: 'dispute', charge: 'ch_2', amount: 10000, status: 'needs_response', metadata: {} });
+    await f.run(type, { kind: 'dispute', id: 'dp_mismatch' });
+    const rows = await f.read();
+    expect(rows.invoice).toMatchObject({ status: 'paid', disputeId: 'dp_mismatch', disputeStatus: 'open' });
+    expect(rows.audits.filter(a => a.action === 'billing.invoice.disputed')).toHaveLength(1);
+  });
+  it('records two Dashboard refunds of a debit recorded under another Stripe customer', async () => {
+    const f = await fixture(); await recordedUnderAnotherCustomer(f);
+    refund(f, 're_dashboard', 2500);
+    await f.run('charge.refunded'); await f.run('refund.created', { kind: 'refund', id: 're_dashboard' });
+    let rows = await f.read();
+    expect(rows.refunds).toMatchObject([{ processorId: 're_dashboard', status: 'succeeded', amountCents: 2500 }]);
+    expect(rows.invoice.status).toBe('partially_refunded');
+    refund(f, 're_app', 7500, 'succeeded', {});
+    await f.run('refund.updated', { kind: 'refund', id: 're_app' });
+    rows = await f.read();
+    expect(rows.refunds).toHaveLength(2); expect(rows.invoice.status).toBe('refunded');
+  });
+  /** A Checkout bank debit under customer `cus_payer` that the sweep flagged and the owner recorded; the household's is `cus_fixture`. */
+  async function flaggedDebitRecorded(f: Fixture) {
+    f.transport.objects.set('pi_flag', { id: 'pi_flag', object: 'payment_intent', amount: 10000, currency: 'usd', customer: 'cus_payer',
+      payment_method: 'pm_usbank_6789', status: 'succeeded', latest_charge: 'ch_flag', metadata: { gym_id: f.gymId, invoice_id: f.invoice.id } });
+    f.transport.objects.set('ch_flag', { id: 'ch_flag', object: 'charge', payment_intent: 'pi_flag', metadata: {}, created: f.transport.now });
+    await f.composed.transitions.paymentProcessing({ gymId: f.gymId, actor: { kind: 'system' } }, { invoiceId: f.invoice.id, paymentIntentId: 'pi_flag' });
+    await factory('auditEvents', f.gymId, { action: checkoutReviewAction, targetType: 'invoice', targetId: f.invoice.id,
+      after: { reason: 'customer_mismatch', paymentIntentId: 'pi_flag' } });
+    const user = await factory('authUser', f.gymId);
+    expect(await f.composed.transitions.recordFlaggedDebit({ gymId: f.gymId, actor: { kind: 'user', userId: user.id } }, {
+      invoiceId: f.invoice.id, paymentId: uuidv7(), paymentIntentId: 'pi_flag', chargeId: 'ch_flag', amountCents: 10000, currency: 'USD',
+      paidAt: f.clock.now().toISOString(), method: 'bank_debit', stripeCustomerId: 'cus_payer' })).toMatchObject({ outcome: 'applied' });
+    const [payment] = (await f.read()).payments;
+    expect(payment).toMatchObject({ paymentIntentId: 'pi_flag', chargeId: 'ch_flag' });
+    return payment!;
+  }
+  it('records a dispute of a debit the owner recorded as flagged for its customer', async () => {
+    const f = await fixture(); await flaggedDebitRecorded(f);
+    f.transport.objects.set('dp_flag', { id: 'dp_flag', object: 'dispute', charge: 'ch_flag', amount: 10000, status: 'needs_response', metadata: {} });
+    await f.run('charge.dispute.created', { kind: 'dispute', id: 'dp_flag' });
+    const rows = await f.read();
+    expect(rows.invoice).toMatchObject({ status: 'paid', disputeId: 'dp_flag', disputeStatus: 'open' });
+    expect(rows.audits.filter(a => a.action === 'billing.invoice.disputed')).toHaveLength(1);
+  });
+  it("records an app refund on its reservation and a Dashboard refund of a debit the owner recorded as flagged for its customer", async () => {
+    const f = await fixture(), payment = await flaggedDebitRecorded(f);
+    const reservation = await factory('refunds', f.gymId, { paymentId: payment.id, amountCents: 7500, currency: 'USD', status: 'pending',
+      taggedAt: f.clock.now() });
+    f.transport.objects.set('re_app', { id: 're_app', object: 'refund', charge: 'ch_flag', amount: 7500, currency: 'usd', status: 'succeeded',
+      metadata: { reservation_id: reservation.id }, created: 1792929600 });
+    await f.run('refund.updated', { kind: 'refund', id: 're_app' });
+    expect((await f.read()).refunds).toMatchObject([{ id: reservation.id, processorId: 're_app', status: 'succeeded' }]);
+    f.transport.objects.set('re_flag', { id: 're_flag', object: 'refund', charge: 'ch_flag', amount: 2500, currency: 'usd', status: 'succeeded',
+      metadata: {}, created: 1792929600 });
+    await f.run('charge.refunded', { kind: 'charge', id: 'pi_flag' });
+    const rows = await f.read();
+    expect(rows.refunds).toHaveLength(2);
+    expect(rows.refunds.find(row => row.processorId === 're_flag')).toMatchObject({ status: 'succeeded', amountCents: 2500 });
+    expect(rows.invoice.status).toBe('refunded');
+  });
+  it('still refuses a refund or dispute of an intent under another Stripe customer that has no recorded payment', async () => {
+    const f = await fixture();
+    await db.forGym(f.gymId, tx => tx.update(households).set({ stripeCustomerId: 'cus_household' }).where(eq(households.id, f.household.id)));
+    refund(f);
+    f.transport.objects.set('dp_unrecorded', { id: 'dp_unrecorded', object: 'dispute', charge: 'ch_2', amount: 10000, status: 'needs_response', metadata: {} });
+    await expect(f.run('charge.refunded')).rejects.toThrow('customer mismatch');
+    await expect(f.run('refund.created', { kind: 'refund', id: 're_dashboard' })).rejects.toThrow('customer mismatch');
+    await expect(f.run('charge.dispute.created', { kind: 'dispute', id: 'dp_unrecorded' })).rejects.toThrow('customer mismatch');
+    const rows = await f.read();
+    expect(rows.payments).toEqual([]); expect(rows.refunds).toEqual([]);
+    expect(rows.invoice).toMatchObject({ status: 'open', disputeId: null });
   });
   it('rejects cross-gym metadata, cross-household customer identities, and missing objects', async () => {
     const f = await fixture(), other = await fixture();

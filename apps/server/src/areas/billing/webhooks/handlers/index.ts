@@ -96,7 +96,12 @@ export function registerBillingWebhookHandlers(inbox: Pick<WebhookInbox, 'regist
       case 'Checkout link association is unresolved': throw new Error('Checkout link association is unresolved');
     }
   }
-  async function match(gymId: string, outcome: ChargeOutcome) {
+  /**
+   * `returns` is set on the refund and dispute paths only: a payment already stored on the matched invoice (which the
+   * single-invoice check below ties to the intent) stands without the customer check, since the owner may have recorded
+   * a debit under another customer. Wherever a payment would be recorded the customer must be the household's.
+   */
+  async function match(gymId: string, outcome: ChargeOutcome, returns = false) {
     if (outcome.status === 'unknown') throw new Error('Webhook PaymentIntent is unresolved');
     if (outcome.metadata.gymId !== gymId) throw new Error('Webhook payment gym mismatch');
     return scope(gymId, async tx => {
@@ -108,7 +113,8 @@ export function registerBillingWebhookHandlers(inbox: Pick<WebhookInbox, 'regist
       const invoice = (await tx.select().from(invoices).where(eq(invoices.id, [...ids][0]!)))[0];
       if (!invoice) throw new Error('Webhook invoice is unresolved');
       const household = (await tx.select().from(households).where(eq(households.id, invoice.householdId)))[0];
-      if (!household || household.stripeCustomerId !== outcome.customerId)
+      const recorded = returns && payment?.invoiceId === invoice.id;
+      if (!household || (household.stripeCustomerId !== outcome.customerId && !recorded))
         throw new Error('Webhook payment customer mismatch');
       if (outcome.metadata.attemptId && outcome.metadata.attemptId !== attempt?.id)
         throw new Error('Webhook attempt is unresolved');
@@ -133,7 +139,7 @@ export function registerBillingWebhookHandlers(inbox: Pick<WebhookInbox, 'regist
   async function parentPayment(gymId: string, provider: Payments, intentId: string, kind: 'Refund' | 'Dispute') {
     // The adapter's chargeId on refunds/disputes is their parent PaymentIntent, including dashboard objects.
     const { outcome, payment } = await writer.parentPayment(gymId, provider, intentId, success => applyIntent(gymId, success));
-    await match(gymId, outcome);
+    await match(gymId, outcome, true);
     if (!payment) throw new Error(`${kind} payment is unresolved`);
     return payment;
   }
@@ -181,7 +187,7 @@ export function registerBillingWebhookHandlers(inbox: Pick<WebhookInbox, 'regist
     const current = await readCurrent(provider, { kind: expected, id: event.objectId });
     if (event.type === 'charge.refunded') {
       if (current.kind !== 'charge') throw new Error('Expected PaymentIntent');
-      await match(gymId, current.object);
+      await match(gymId, current.object, true);
       const listed = await provider.listRefunds(event.objectId);
       if (!listed.length) throw new Error('Refunded charge has no resolved refunds');
       for (const id of new Set(listed.map(refund => refund.id))) {
@@ -203,13 +209,14 @@ export function registerBillingWebhookHandlers(inbox: Pick<WebhookInbox, 'regist
       if (session.status === 'expired') {
         if (session.metadata.gymId !== gymId) throw new Error('Checkout gym mismatch');
         if (session.mode !== 'payment') {
-          // Recorded once on the link that started it: with Stripe disconnected, an unpaid join's cleanup can't ask about it.
+          // Recorded once, whether or not the link that started it is stored yet: with Stripe disconnected, an unpaid
+          // join's cleanup can't ask about it. A newly recorded page is audited on its link, or on a fresh target without one.
           await scope(gymId, async tx => {
+            const added = (await recordExpiredSessions(tx, gymId, [session.id], clock.now())).length > 0;
             const [start] = await tx.select({ linkId: signedLinkSessions.linkId }).from(signedLinkSessions)
               .where(and(eq(signedLinkSessions.gymId, gymId), eq(signedLinkSessions.sessionId, session.id)));
-            if (!start) return;
-            if (!(await recordExpiredSessions(tx, gymId, [session.id], clock.now())).length) return;
-            await audit(tx, system(gymId), clock, 'billing.webhook.checkout_expired', 'signed_link', start.linkId, { expiredSessionId: session.id });
+            if (added) await audit(tx, system(gymId), clock, 'billing.webhook.checkout_expired', start ? 'signed_link' : 'checkout_session',
+              start?.linkId ?? uuidv7(), { expiredSessionId: session.id });
           });
           return;
         }
@@ -217,11 +224,14 @@ export function registerBillingWebhookHandlers(inbox: Pick<WebhookInbox, 'regist
         await scope(gymId, async tx => {
           const [invoice] = await tx.select().from(invoices).where(eq(invoices.checkoutSessionId, session.id)).for('update');
           // Also when no invoice stores it any more: a disconnect may have dropped the page without closing it.
-          await recordExpiredSessions(tx, gymId, [session.id], clock.now());
-          if (!invoice || !['open', 'past_due'].includes(invoice.status)) return;
-          await tx.update(invoices).set({ checkoutSessionId: null, checkoutExpiresAt: null }).where(eq(invoices.id, invoice.id));
-          await audit(tx, system(gymId), clock, 'billing.webhook.checkout_expired', 'invoice', invoice.id,
-            { checkoutSessionId: null, expiredSessionId: session.id });
+          const added = (await recordExpiredSessions(tx, gymId, [session.id], clock.now())).length > 0;
+          if (invoice && ['open', 'past_due'].includes(invoice.status)) {
+            await tx.update(invoices).set({ checkoutSessionId: null, checkoutExpiresAt: null }).where(eq(invoices.id, invoice.id));
+            await audit(tx, system(gymId), clock, 'billing.webhook.checkout_expired', 'invoice', invoice.id,
+              { checkoutSessionId: null, expiredSessionId: session.id });
+          } else if (added) {
+            await audit(tx, system(gymId), clock, 'billing.webhook.checkout_expired', 'checkout_session', uuidv7(), { expiredSessionId: session.id });
+          }
         });
         return;
       }

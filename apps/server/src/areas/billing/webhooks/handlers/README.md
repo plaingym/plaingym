@@ -12,11 +12,15 @@ A Checkout session the provider now reports expired clears `checkoutSessionId`
 and `checkoutExpiresAt` of the open or past-due invoice that stores that exact
 session, under its lock, and audits `billing.webhook.checkout_expired`. A newer
 stored session, a paid invoice, a session still open, or a replay changes no invoice.
-An expired card setup session a signed link started (`signed_link_sessions`) is audited
-once, with the same action, on that link, unless a disconnect or a skipped test-mode event
-already recorded it. Both kinds are recorded once in
-`expired_checkout_sessions` (`recordExpiredSessions`, `../../expired-sessions.ts`), a payment
-session also when no invoice stores it any more.
+Every expired session is recorded once in `expired_checkout_sessions`
+(`recordExpiredSessions`, `../../expired-sessions.ts`), a card setup session before
+its signed link row (`signed_link_sessions`) is looked up, and a payment session also
+when no invoice stores it any more. Clearing an invoice's session is always audited on
+that invoice. Otherwise a session newly recorded gets one
+`billing.webhook.checkout_expired` audit row (history only; nothing reads it): on the
+link that started a setup session, or on a row of its own (target type
+`checkout_session`). A session a disconnect or a skipped test-mode event already
+recorded, and a replay, add none there.
 
 Intents use `applyChargeOutcome`; payment Checkout uses `cardSucceeded` without
 an attempt ID. Charge IDs come from `latestChargeId`. Both paths request
@@ -24,7 +28,11 @@ an attempt ID. Charge IDs come from `latestChargeId`. Both paths request
 `succeededAt` for payment and invoice timestamps, including delayed delivery and
 replay. A missing success timestamp is retryable, never replaced by processing
 time. Matching checks the gym, invoice, stored attempt/payment identities and
-household customer. Missing invoice metadata can be recovered from the stored
+household customer, except on the refund and dispute paths for an intent whose
+payment is already stored on that invoice (the owner may have recorded a bank debit
+made under another Stripe customer): there the stored payment stands and the customer
+is not compared. An intent with no stored payment is still refused wherever a payment
+would be recorded. Missing invoice metadata can be recovered from the stored
 payment or attempt. A settling Checkout debit can enter processing and then
 fail without a runner attempt. If the intent already failed when Checkout
 completion arrives, the handler records processing and applies the normalized
