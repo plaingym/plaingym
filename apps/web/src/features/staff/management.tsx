@@ -7,6 +7,7 @@ import { Button } from '../../components/ui/button.js';
 import { Pager } from '../../components/ui/pager.js';
 import { Alert } from '../../components/ui/alert.js';
 import { Dialog } from '../../components/ui/dialog.js';
+import { HelpTip } from '../../components/ui/help-tip.js';
 import { Label } from '../../components/ui/label.js';
 import { Page, PageHeader, PageSection } from '../../components/ui/page.js';
 import { CheckboxField, Select, Textarea } from '../../components/ui/select.js';
@@ -49,13 +50,13 @@ export function StaffManagement({ roles: actorRoles, passwordEnabled, services =
     setMessage(label((e instanceof StaffRequestError || e instanceof ApiError) && e.status === 409 ? 'conflict' : 'error'));
   }
   async function load() {
-    const [p, r] = await Promise.all([services.profiles(offset, search), services.roles(roleOffset)]);
+    const [p, r] = await Promise.all([services.profiles(offset, search.trim()), services.roles(roleOffset)]);
     setProfiles(p); setRoles(r.data); setTotalRoles(r.pagination.total);
   }
   useEffect(() => {
     if (!allowed) return;
     let active = true; setBusy(true);
-    void Promise.all([services.profiles(offset, search), services.roles(roleOffset)]).then(([p, r]) => {
+    void Promise.all([services.profiles(offset, search.trim()), services.roles(roleOffset)]).then(([p, r]) => {
       if (active) { setProfiles(p); setRoles(r.data); setTotalRoles(r.pagination.total); }
     }).catch((e: unknown) => { if (active) error(e); }).finally(() => { if (active) setBusy(false); });
     return () => { active = false; };
@@ -84,8 +85,8 @@ export function StaffManagement({ roles: actorRoles, passwordEnabled, services =
         const result = await services.invite(email ? { ...request, delivery: 'email', sendGeneration: inviteSend.generation(request) } : { ...request, delivery: 'print' });
         if (result.delivery === 'email') inviteSend.settle(result);
         if (result.delivery === 'print') setInvitationUrl(result.invitationUrl);
-      })}><fieldset disabled={busy} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr_auto] lg:items-end">
-        <Field text={label('email')}><Input name="email" type="email" required autoComplete="email"/></Field><RoleSelect/>
+      })}><fieldset disabled={busy} className="grid gap-3 sm:grid-cols-2 sm:items-end lg:grid-cols-[2fr_1fr_1.5fr_auto]">
+        <Field text={label('email')} className="sm:col-span-2 lg:col-span-1"><Input name="email" type="email" required autoComplete="email"/></Field><RoleSelect/>
         <Field text={label('delivery')}><Select name="delivery" defaultValue="print"><option value="print">{label('printLink')}</option><option value="email">{label('sendEmail')}</option></Select></Field>
         <Button type="submit">{label(uncertain ? 'sendAgain' : 'invite')}</Button></fieldset></form>
       {uncertain && <Alert>{label('sendUncertain')}</Alert>}
@@ -95,11 +96,11 @@ export function StaffManagement({ roles: actorRoles, passwordEnabled, services =
         <div className="grid grid-cols-2 gap-2 sm:flex print:hidden"><Button onClick={() => window.print()}>{label('print')}</Button><Button variant="outline" onClick={() => setInvitationUrl('')}>{label('dismiss')}</Button></div>
       </div>}
     </div></PageSection>
-    <PageSection className="print:hidden" title={label('profiles')} actions={<Button disabled={busy} onClick={() => { setMessage(''); setEditing(null); setCreating(true); }}>{label('addProfile')}</Button>}>
-      <form role="search" onSubmit={(event) => { event.preventDefault(); setOffset(0); setSearch(value(new FormData(event.currentTarget), 'search')); }} className="flex flex-col gap-2 sm:flex-row sm:items-end">
-        <Field text={label('search')} className="flex-1"><Input name="search" type="search"/></Field><Button type="submit" variant="outline" disabled={busy}>{label('searchButton')}</Button></form>
+    <PageSection className="print:hidden" title={label('profiles')} actions={<Button variant="outline" disabled={busy} onClick={() => { setMessage(''); setEditing(null); setCreating(true); }}>{label('addProfile')}</Button>}>
+      <div role="search" aria-label={label('filters')} className="grid gap-3 sm:grid-cols-3">
+        <Field text={label('search')}><Input name="search" type="search" value={search} onChange={(event) => { setOffset(0); setSearch(event.target.value); }}/></Field></div>
       {!profiles ? busy && <LoadingState label={label('loading')}/> : profiles.data.length === 0
-        ? <EmptyState title={label(search ? 'empty' : 'noProfiles')} description={label(search ? 'emptyHelp' : 'noProfilesHelp')}/>
+        ? <EmptyState title={label(search.trim() ? 'empty' : 'noProfiles')} description={label(search.trim() ? 'emptyHelp' : 'noProfilesHelp')}/>
         : <StackedList>{profiles.data.map((profile) => <StackedItem key={profile.id} className="flex-row items-center justify-between gap-3">
           <div className="min-w-0"><p className="font-medium">{profile.displayName}</p>
             <p className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">{profile.rank}{profile.isPublic && <Badge tone="muted">{label('public')}</Badge>}</p></div>
@@ -135,14 +136,17 @@ export function StaffManagement({ roles: actorRoles, passwordEnabled, services =
         <div className="flex flex-col gap-2 sm:flex-row"><Button type="submit" disabled={busy}>{label('save')}</Button><Button variant="outline" disabled={busy} onClick={closeEditor}>{label('cancel')}</Button></div>
       </form>
     </Dialog>}
-    <PageSection className="print:hidden" title={label('access')} description={label('accessHelp')}>
+    <PageSection className="print:hidden" title={label('access')}>
+      <div className="flex items-center gap-1"><p className="text-sm text-muted-foreground">{label('accessHelp')}</p>
+        <HelpTip label={label('access')}>{label('accessMore')}</HelpTip></div>
       <form onSubmit={(event) => submit(event, async (data) => {
         if (!grantUserId) return;
         await services.grantRole(grantUserId, value(data, 'role') as AssignableStaffRole);
         setGrantUserId(''); setGrantPicker((key) => key + 1);
       })}
-        className="rounded-xl border border-border bg-card p-4 sm:p-6"><fieldset disabled={busy} className="grid gap-3 sm:grid-cols-[2fr_1fr_auto] sm:items-end">
-        <PersonPicker key={grantPicker} name="userId" kind="account" services={services} onChange={setGrantUserId}/><RoleSelect/><Button type="submit" disabled={!grantUserId}>{label('grantRole')}</Button></fieldset></form>
+        className="rounded-xl border border-border bg-card p-4 sm:p-6"><fieldset disabled={busy} className="min-w-0 space-y-3">
+        <PersonPicker key={grantPicker} name="userId" kind="account" services={services} onChange={setGrantUserId}/>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-end"><div className="sm:w-64"><RoleSelect/></div><Button type="submit" disabled={!grantUserId}>{label('grantRole')}</Button></div></fieldset></form>
       {roles.length > 0 && <StackedList>{roles.map((role) => <StackedItem key={role.id} className="gap-3">
         <h3 className="flex flex-wrap items-center gap-2 font-semibold"><span>{nameFor(role)}</span><Badge>{label(role.role)}</Badge></h3>
         {role.role !== 'owner' && (role.role !== 'admin' || actorRoles.includes('owner')) && <><form key={role.revision} onSubmit={(event) => submit(event, (data) => services.changeRole(role.id, value(data, 'role') as AssignableStaffRole, role.revision))}>

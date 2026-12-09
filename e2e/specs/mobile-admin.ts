@@ -104,7 +104,9 @@ export async function adminScreens(browser: Browser, install: Install, info: Tes
       await page.getByLabel('Search members', { exact: true }).fill(last);
       await page.getByRole('link', { name: new RegExp(`Casey ${last}`) }).click();
       await expect(page.getByRole('heading', { level: 1, name: `Casey ${last}` })).toBeVisible();
-      await expect(page.getByRole('combobox', { name: 'Status', exact: true })).toHaveAccessibleDescription(/Membership changes reset this status/);
+      await page.getByRole('button', { name: 'More about Status', exact: true }).click();
+      await expect(page.getByText(/Membership changes reset this status/)).toBeVisible();
+      await page.keyboard.press('Escape');
       await check(page, info, `${size}-member-profile`);
 
       // Promotion from the profile's ranks tab.

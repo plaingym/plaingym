@@ -10,6 +10,7 @@ import { displayLocale, t } from '../../lib/i18n.js';
 import { formatMinorUnits } from '@plaingym/shared/money';
 import { Button } from '../../components/ui/button.js';
 import { Card } from '../../components/ui/card.js';
+import { HelpTip } from '../../components/ui/help-tip.js';
 import { PageSection } from '../../components/ui/page.js';
 import { LoadingState, ErrorState, EmptyState } from '../../components/ui/states.js';
 import { DashboardWidgets } from './widgets.js';
@@ -24,11 +25,10 @@ function BillingMetric({ widget }: { widget: DashboardWidget }) {
     {'invoiceCount' in widget && <p className="text-sm text-muted-foreground">{label(widget.id === 'upcoming_charges' ? 'chargeCount' : 'invoiceCount', { count: formatCount(widget.invoiceCount) })}</p>}
     {widget.id === 'disputes' && <p className="text-sm text-muted-foreground">{label('disputeCount', { count: formatCount(widget.count) })}</p>}
     {widget.id === 'upcoming_charges' && <p className="text-sm text-muted-foreground">{label('range', { from: calendarDate(widget.from), through: calendarDate(widget.through) })}</p>}
-    <p className="text-sm text-muted-foreground">{label('help.' + widget.id)}</p>
   </div>;
 }
 export const billingWidgetViews: readonly DashboardView[] = ['mrr', 'past_due', 'upcoming_charges', 'disputes'].map(id => ({
-  id, permission: 'billing.read', render: widget => <BillingMetric widget={widget}/>,
+  id, permission: 'billing.read', render: widget => <BillingMetric widget={widget}/>, help: () => label('help.' + id),
 }));
 /**
  * Payments the gym's staff still have to give back for cancelled private lessons: cash, check and other ones, and card or
@@ -36,11 +36,13 @@ export const billingWidgetViews: readonly DashboardView[] = ['mrr', 'past_due', 
  */
 export function RefundsOwedCard({ owed }: { owed: BillingRefundsOwed }) {
   return <Card aria-labelledby="dashboard-refunds_owed" className="min-w-0 p-4 sm:p-6">
-    <h2 id="dashboard-refunds_owed" className="text-lg font-semibold">{label('refundsOwed')}</h2>
+    <div className="flex items-start justify-between gap-2">
+      <h2 id="dashboard-refunds_owed" className="text-lg font-semibold">{label('refundsOwed')}</h2>
+      <HelpTip label={label('refundsOwed')} className="-mt-2 -mr-2">{label('help.refundsOwed')}</HelpTip>
+    </div>
     <div className="min-w-0 space-y-3 pt-3">
       {owed.totals.map(total => <p key={total.currency} className="text-3xl font-semibold tabular-nums">{money(total.amountCents, total.currency)}</p>)}
       <p className="text-sm text-muted-foreground">{label('refundsOwedCount', { count: formatCount(owed.count) })}</p>
-      <p className="text-sm text-muted-foreground">{label('help.refundsOwed')}</p>
       <ul className="divide-y divide-border">
         {owed.invoices.map(invoice => <li key={invoice.invoiceId + ':' + invoice.currency}>
           <a className="flex min-h-11 items-center font-medium underline underline-offset-4"

@@ -27,13 +27,16 @@ const describedBy = (input: HTMLElement) => (input.getAttribute('aria-describedb
 beforeEach(() => { vi.mocked(memberRequest).mockResolvedValue({ data: member }); gymCountry('CA'); });
 afterEach(() => { cleanup(); vi.clearAllMocks(); vi.useRealTimers(); });
 
-it('describes a new member\'s date of birth with what it is needed for', () => {
+it('explains a new member\'s date of birth in a help popover', () => {
   view(<MemberForm householdId={homeId}/>);
-  expect(describedBy(screen.getByLabelText('Date of birth'))).toBe(hint);
+  expect(screen.queryByText(hint)).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'More about Date of birth' }));
+  expect(screen.getByText(hint)).toBeDefined();
 });
-it('describes an existing member\'s date of birth with what it is needed for', () => {
+it('explains an existing member\'s date of birth in a help popover', () => {
   view(<MemberForm member={{ ...member, dateOfBirth: '2010-05-05' }} householdId={homeId}/>);
-  expect(describedBy(screen.getByLabelText('Date of birth'))).toBe(hint);
+  fireEvent.click(screen.getByRole('button', { name: 'More about Date of birth' }));
+  expect(screen.getByText(hint)).toBeDefined();
 });
 const noGymCountry = "Set the gym's country code in Settings → Gym details to preselect it here.";
 it('creates a member with the gym\'s country code joined to the typed phone', async () => {
@@ -101,7 +104,7 @@ it.each(gymDates.flatMap(dates => ['Create member', 'Save'].map(button => ({ ...
     fireEvent.click(screen.getByRole('button', { name: button }));
     expect(screen.getByRole('alert').textContent).toBe(refusedBirthDate);
     expect(born.getAttribute('aria-invalid')).toBe('true');
-    expect(describedBy(born)).toBe(`${hint} ${refusedBirthDate}`);
+    expect(describedBy(born)).toBe(refusedBirthDate);
     expect(memberRequest).not.toHaveBeenCalled();
     fireEvent.change(born, { target: { value: today } });
     expect(screen.queryByRole('alert')).toBeNull();
@@ -125,7 +128,7 @@ it.each(['Create member', 'Save'])('refuses a date of birth before 1900 under th
   fireEvent.click(screen.getByRole('button', { name: button }));
   expect(screen.getByRole('alert').textContent).toBe(refusedBirthDate);
   expect(born.getAttribute('aria-invalid')).toBe('true');
-  expect(describedBy(born)).toBe(`${hint} ${refusedBirthDate}`);
+  expect(describedBy(born)).toBe(refusedBirthDate);
   expect(document.activeElement).toBe(born);
   expect(memberRequest).not.toHaveBeenCalled();
   fireEvent.change(born, { target: { value: '1900-01-01' } });

@@ -14,6 +14,8 @@ import { Page, PageHeader } from '../../components/ui/page.js';
 import { Button } from '../../components/ui/button.js';
 import { Pager } from '../../components/ui/pager.js';
 import { Dialog, DialogCancel } from '../../components/ui/dialog.js';
+import { Disclosure } from '../../components/ui/disclosure.js';
+import { HelpTip } from '../../components/ui/help-tip.js';
 import { Input } from '../../components/ui/input.js';
 import { Label } from '../../components/ui/label.js';
 import { Select, Textarea, CheckboxField } from '../../components/ui/select.js';
@@ -73,7 +75,7 @@ function TemplateEditor({ row, client, close, saved }: { row: WaiverTemplate | '
   }
   return <Dialog title={text(row === 'new' ? 'create' : 'edit')} closeLabel={text('close')} dismissible={!busy} onClose={close} size="wide">
     <form className="space-y-4" onSubmit={event => void save(event)}>
-      <p>{text('versionNote')}</p>{error && <Alert variant="error" focusOnReveal role="alert">{error}</Alert>}
+      <div className="flex items-center gap-1"><p>{text('versionNote')}</p><HelpTip label={text('versionNote')}>{text('versionMore')}</HelpTip></div>{error &&<Alert variant="error" focusOnReveal role="alert">{error}</Alert>}
       <div><Label htmlFor="waiver-name">{text('name')}</Label><Input id="waiver-name" name="name" required maxLength={200} readOnly={row !== 'new'} defaultValue={row === 'new' ? '' : row.name} /></div>
       <div><Label htmlFor="waiver-kind">{text('kind')}</Label><Select id="waiver-kind" name="kind" defaultValue={row === 'new' ? 'waiver' : row.kind}>
         {(row === 'new' ? ['waiver', 'agreement'] : [row.kind]).map(kind => <option key={kind} value={kind}>{text(kind)}</option>)}
@@ -84,11 +86,12 @@ function TemplateEditor({ row, client, close, saved }: { row: WaiverTemplate | '
       {format === 'text' ? <div><Label htmlFor="waiver-body">{text('body')}</Label><Textarea id="waiver-body" name="body" required maxLength={80_000} rows={14} defaultValue={row === 'new' ? '' : row.body} /></div>
         : <div className="min-w-0 space-y-2"><Label htmlFor="waiver-document">{text('uploadDocument')}</Label>
           <Input id="waiver-document" type="file" accept="application/pdf,.pdf" disabled={busy} onChange={event => void upload(event.target.files?.[0])} />
-          <p>{text('documentLimits')}</p>{document && <p role="status">{text('documentUploaded', { pages: formatCount(document.pages), bytes: formatCount(document.bytes) })}</p>}
+          <div className="flex items-center gap-1"><p className="text-sm text-muted-foreground">{text('documentLimits')}</p>
+            <HelpTip label={text('uploadDocument')}>{text('documentRules')}</HelpTip></div>{document && <p role="status">{text('documentUploaded', { pages: formatCount(document.pages), bytes: formatCount(document.bytes) })}</p>}
         </div>}
       <div className="flex flex-wrap gap-3"><Button type="submit" disabled={busy}>{text('publish')}</Button>
-        {row !== 'new' && !row.retiredAt && <Button type="button" variant="destructive" disabled={busy} onClick={() => void retire()}>{text('retire')}</Button>}
-        <DialogCancel variant="outline" disabled={busy}>{text('close')}</DialogCancel></div>
+        <DialogCancel variant="outline" disabled={busy}>{text('close')}</DialogCancel>
+        {row !== 'new' && !row.retiredAt && <Button type="button" variant="destructive" className="sm:ml-auto" disabled={busy} onClick={() => void retire()}>{text('retire')}</Button>}</div>
     </form>
   </Dialog>;
 }
@@ -132,7 +135,7 @@ export function MemberWaivers({ gymId, memberId, manage, timezone = 'UTC', local
         <p>{text(row.details.signer.kind === 'guardian' ? 'guardianSignature' : 'signer')}: {row.details.signer.name}
           {row.details.signer.kind === 'guardian' && ` (${row.details.signer.relationship})`}</p></>}
       <p>{text('signedAt')}: <time dateTime={row.details?.signedAt ?? row.signedAt}>{date.format(new Date(row.details?.signedAt ?? row.signedAt))}</time> · {timezone}</p>
-      <p className="break-all text-sm text-muted-foreground">{row.snapshotHash}</p>
+      <Disclosure summary={text('signatureRecord')}><p className="break-all">{row.snapshotHash}</p></Disclosure>
       {!row.details && <Alert variant="warning">{text('unreadable')}</Alert>}
       <Button variant="outline" onClick={() => void pdf(row.id)}>{text('pdf')}</Button>
     </li>)}</ul>

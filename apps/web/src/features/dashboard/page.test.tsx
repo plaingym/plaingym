@@ -100,6 +100,8 @@ describe('dashboard page', () => {
       return;
     }
     const card = within(screen.getByRole('region', { name: 'Classes needing cover' }));
+    expect(card.queryByText('Classes whose coach asked for cover. Open one to take it.')).toBeNull();
+    fireEvent.click(card.getByRole('button', { name: 'More about Classes needing cover' }));
     expect(card.getByText('Classes whose coach asked for cover. Open one to take it.')).toBeDefined();
     expect(card.getByRole('link', { name: 'Fundamentals · 2026-12-03 18:00' }).getAttribute('href')).toBe(classHref);
     expect(card.getByText('Showing 1 of 21.')).toBeDefined();

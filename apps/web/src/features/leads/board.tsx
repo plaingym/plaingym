@@ -113,7 +113,7 @@ export function LeadActions({ lead, client, timezone, onDone, logContact = true 
   // A won lead keeps its stage; only its follow-up date and the contact log stay open to staff.
   const won = lead.stage === 'won';
   return <div className="min-w-0 space-y-3">
-    {!lost && <div className="grid min-w-0 gap-2 sm:grid-cols-2 xl:grid-cols-1">
+    {!lost && <div className="grid min-w-0 gap-2">
       {!won && <Select aria-label={text('stageFor', { name })} value={lead.stage} disabled={busy}
         onChange={event => void run(() => client.edit(lead, { stage: event.target.value as (typeof openStages)[number] }), text('saved'))}>
         {openStages.map(stage => <option key={stage} value={stage}>{text('stage.' + stage)}</option>)}

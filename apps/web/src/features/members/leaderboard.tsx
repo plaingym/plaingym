@@ -5,6 +5,7 @@ import * as c from '@plaingym/shared/contracts';
 import { t } from '../../lib/i18n.js';
 import { Button } from '../../components/ui/button.js';
 import { Alert } from '../../components/ui/alert.js';
+import { HelpTip } from '../../components/ui/help-tip.js';
 import { memberRequest } from './api.js';
 
 const text = (key: string, values?: Record<string, string | number>) => t('members/leaderboard:' + key, values);
@@ -35,7 +36,9 @@ export function LeaderboardChoices({ hidden, showPhoto, name, staff = false, rea
   const hideSwitch = !readOnly && onHiddenChange, photoSwitch = !readOnly && onPhotoChange && showPhoto !== undefined && (!staff || showPhoto);
   const note = readOnly ? (name === undefined ? 'decidedForYou' : 'decidedByThemselves') : staff ? 'staffNote' : 'memberNote';
   return <section aria-label={text('title')} className="min-w-0 space-y-3 rounded-lg border border-border p-4">
-    <h3 className="font-semibold">{text('title')}</h3>
+    {staff && !readOnly ? <div className="flex items-center justify-between gap-1"><h3 className="font-semibold">{text('title')}</h3>
+      <HelpTip label={text('title')} className="-my-2 -mr-2">{text(note, values)}</HelpTip></div>
+      : <h3 className="font-semibold">{text('title')}</h3>}
     <p className="text-sm wrap-anywhere">{text((hidden ? 'hidden_' : 'shown_') + subject, values)}</p>
     {showPhoto !== undefined && <p className="text-sm wrap-anywhere">{text((showPhoto ? 'photoOn_' : 'photoOff_') + subject, values)}</p>}
     {(hideSwitch || photoSwitch) && <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
@@ -44,7 +47,7 @@ export function LeaderboardChoices({ hidden, showPhoto, name, staff = false, rea
       {photoSwitch && <Button type="button" variant="outline" wrap className="w-full whitespace-normal sm:w-auto" disabled={disabled || saving}
         onClick={() => void change(() => onPhotoChange(!showPhoto))}>{text((showPhoto ? 'photoStop_' : 'photoShow_') + subject, values)}</Button>}
     </div>}
-    <p className="text-sm text-muted-foreground wrap-anywhere">{text(note, values)}</p>
+    {!(staff && !readOnly) && <p className="text-sm text-muted-foreground wrap-anywhere">{text(note, values)}</p>}
     {error && <Alert variant="error" role="alert">{text('failed')}</Alert>}
   </section>;
 }

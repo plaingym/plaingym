@@ -121,7 +121,7 @@ try {
     await page.reload();
     await page.getByRole('button', { name: 'Edit template' }).first().click();
     await expect(page.getByLabel('Document format')).toHaveValue('pdf');
-    await page.getByLabel('Upload a PDF').setInputFiles({ name: 'waiver.pdf', mimeType: 'application/pdf', buffer: pdfBytes });
+    await page.getByLabel('Upload a PDF', { exact: true }).setInputFiles({ name: 'waiver.pdf', mimeType: 'application/pdf', buffer: pdfBytes });
     await expect(page.getByRole('status')).toContainText('PDF uploaded and validated.');
     await check('pdf-editor');
     await closeDialog();

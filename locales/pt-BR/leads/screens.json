@@ -19,6 +19,7 @@
   "due": "Retorno pendente",
   "dueHelp": "Retorno pendente significa para hoje ou antes, no fuso {timezone}, só em leads abertos.",
   "showLost": "Mostrar perdidos",
+  "filters": "Filtrar leads",
   "stage.new": "Novo",
   "stage.contacted": "Contatado",
   "stage.trial_booked": "Experimental marcada",

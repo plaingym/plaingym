@@ -52,7 +52,9 @@ describe('billing dashboard panel', () => {
     expect(card.textContent).toContain('24.00');
     expect(card.textContent).toContain('10.00');
     expect(card.textContent).toContain('Lessons: 3');
-    expect(card.textContent).toContain('refund those in your Stripe Dashboard');
+    expect(card.textContent).not.toContain('refund those in Stripe first');
+    fireEvent.click(screen.getByRole('button', { name: 'More about Owed back for cancelled private lessons' }));
+    expect(card.textContent).toContain('refund those in Stripe first');
     for (const invoice of owedInvoices) {
       const link = screen.getByRole('link', { name: new RegExp('^Invoice ' + invoice.number + ': ') });
       expect(link.getAttribute('href')).toBe('/admin/billing/invoices/' + invoice.invoiceId);

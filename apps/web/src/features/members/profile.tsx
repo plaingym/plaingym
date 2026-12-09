@@ -66,6 +66,13 @@ function Profile({ memberId, gymId, roles, enabledModules }: { memberId: string;
   const readFailed = () => [['members', gymId, memberId], ['members', gymId, 'household', householdId]].some((key) => client.getQueryState(key)?.status === 'error');
   useEffect(() => { if (!query.isError && !household.isError) setUnread(false); }, [query.isError, household.isError]);
   const reread = async () => { await client.invalidateQueries({ queryKey: ['members', gymId] }); setUnread(readFailed()); };
+  // The destructive sections close the Profile tab, below everything else; an erased member has no tabs, so they follow the header.
+  const dataSection = member && (canStaff(roles, 'members.delete') || (!member.anonymizedAt && canStaff(roles, 'members.anonymize'))) &&
+    <section aria-label={text('memberData')} className="space-y-4 border-t border-destructive/30 pt-6">
+      <h2 className="text-lg font-semibold">{text('memberData')}</h2>
+      {!member.anonymizedAt && canStaff(roles, 'members.anonymize') && <Anonymize member={member}/>}
+      {canStaff(roles, 'members.delete') && <DeleteMember gymId={gymId} member={member}/>}
+    </section>;
   return <MemberReadNotice.Provider value={() => setUnread(readFailed())}><Page>
     <Link to="/admin/members" className="-my-2 inline-flex min-h-11 items-center gap-1 text-sm font-medium underline underline-offset-4"><span aria-hidden="true">‹</span>{text('backToMembers')}</Link>
     {query.isPending ? <LoadingState label={text('loading')}/> : !query.data ? <ErrorState message={text('loadFailed')} onRetry={() => void query.refetch()}/> : member && <>
@@ -73,7 +80,7 @@ function Profile({ memberId, gymId, roles, enabledModules }: { memberId: string;
         actions={<Button variant="outline" onClick={() => void client.invalidateQueries({ queryKey: ['members', gymId] })}>{text('refresh')}</Button>}/>
       {unread && <ErrorState title={text('savedUnread')} message={text('savedUnreadHelp')} onRetry={() => void reread()}/>}
       {member.anonymizedAt && <Alert>{text('anonymized')}</Alert>}
-      <MemberTabs memberId={memberId} roles={roles} enabledModules={enabledModules} overview={!member.anonymizedAt && <div className="grid items-start gap-6 lg:grid-cols-2"><div className="min-w-0 space-y-6">
+      <MemberTabs memberId={memberId} roles={roles} enabledModules={enabledModules} overview={!member.anonymizedAt && <div className="space-y-6"><div className="grid items-start gap-6 lg:grid-cols-2"><div className="min-w-0 space-y-6">
         <Panel title={text('profile')}>{manage ? <MemberForm member={member} householdId={member.householdId}/> : <>
           <dl className="grid gap-3 sm:grid-cols-2">{(['status', 'email', 'phone', 'dateOfBirth'] as const).map((field) => <div key={field} className="min-w-0"><dt className="text-sm text-muted-foreground">{text(field)}</dt>
             <dd>{field === 'status' ? text('status.' + member.status) : field === 'dateOfBirth' && member.dateOfBirth ? calendarDateLabel(member.dateOfBirth) : member[field] || '—'}</dd></div>)}<MemberLanguage language={member.language ?? null} fallback={member.leadLanguage ?? null}/></dl>
@@ -88,13 +95,8 @@ function Profile({ memberId, gymId, roles, enabledModules }: { memberId: string;
         <Photo member={member} manage={manage}/><MemberTags gymId={gymId} memberId={memberId} manage={canStaff(roles, 'tags.manage')}/>
       </div><div className="min-w-0 space-y-6">{manage && <HouseholdDetails key={member.householdId} gymId={gymId} householdId={member.householdId} member={member} pricing={canStaff(roles, 'plans.manage')}/>}
         {canStaff(roles, 'medical.read') && <MedicalNotes gymId={gymId} memberId={memberId} manage={manage}/>}
-      </div></div>}/>
-      {(canStaff(roles, 'members.delete') || (!member.anonymizedAt && canStaff(roles, 'members.anonymize'))) &&
-        <section aria-label={text('memberData')} className="space-y-4 border-t border-destructive/30 pt-6">
-          <h2 className="text-lg font-semibold">{text('memberData')}</h2>
-          {!member.anonymizedAt && canStaff(roles, 'members.anonymize') && <Anonymize member={member}/>}
-          {canStaff(roles, 'members.delete') && <DeleteMember gymId={gymId} member={member}/>}
-        </section>}
+      </div></div>{dataSection}</div>}/>
+      {member.anonymizedAt && dataSection}
     </>}
   </Page></MemberReadNotice.Provider>;
 }

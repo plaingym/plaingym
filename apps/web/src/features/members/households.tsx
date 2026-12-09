@@ -142,7 +142,7 @@ function PinForm({ household, gymId }: { household: c.Household; gymId: string }
   const clearLock = () => { setSaved(null); setLockCleared(false); void state.save(
     () => memberRequest(c.householdResponseSchema, `/api/households/${household.id}/pin-lock/clear`, 'POST', c.clearHouseholdPinLockRequestSchema.parse({ revision: household.revision })),
     () => setLockCleared(true)); };
-  return <form className="space-y-3 border-t border-border pt-4" onSubmit={(event) => { event.preventDefault(); submit(false); }}><ErrorMessage error={state.error}/>
+  return <form className="space-y-3 border-t border-border pt-4" onSubmit={(event) => { event.preventDefault(); submit(false); }}><h3 className="font-semibold">{text('pinHeading')}</h3><ErrorMessage error={state.error}/>
     <p className="text-sm">{text(household.pinSet ? 'pinIsSet' : 'pinNotSet')}</p>
     {locked && lockedUntil && <Alert variant="warning" className="space-y-3">
       <p>{t('members/members:pinLocked', { time: instantLabel(lockedUntil) })}</p>
@@ -174,7 +174,7 @@ function BillingForm({ billing, pricing }: { billing: c.HouseholdBillingSettings
     const { day, collection } = { ...draft.values, ...draft.changes() };
     await memberRequest(c.householdBillingSettingsResponseSchema, `/api/households/${billing.id}/billing-settings`, 'PATCH', c.updateHouseholdBillingSettingsRequestSchema.parse({ revision: billing.revision, billingDay: Number(day), familyDiscountBasisPoints, collection }));
   }, draft.reset); }}>
-    <ErrorMessage error={state.error}/><Field name="billingDay" type="number" value={draft.values.day} onChange={(value) => draft.set('day', value)}/>
+    <h3 className="font-semibold">{text('billingHeading')}</h3><ErrorMessage error={state.error}/><Field name="billingDay" type="number" value={draft.values.day} onChange={(value) => draft.set('day', value)}/>
     <Label className="grid gap-2">{text('collection')}<Select value={draft.values.collection} aria-describedby={draft.values.collection === 'manual' ? collectionHelp : undefined}
       onChange={event => draft.set('collection', event.target.value as c.HouseholdBillingSettings['collection'])}>
       {(['automatic', 'manual'] as const).map(value => <option key={value} value={value}>{text('collection.' + value)}</option>)}

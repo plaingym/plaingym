@@ -3,6 +3,7 @@ import { useId, useRef, useState, type FormEvent } from 'react';
 import * as c from '@plaingym/shared/contracts';
 import { localDate } from '@plaingym/shared/time';
 import { Button } from '../../components/ui/button.js';
+import { HelpTip } from '../../components/ui/help-tip.js';
 import { Input } from '../../components/ui/input.js';
 import { Label } from '../../components/ui/label.js';
 import { PhoneInput } from '../../components/ui/phone-input.js';
@@ -14,8 +15,8 @@ import { LanguageSelect } from '../account/language.js';
 import { ErrorMessage, Field, text, useDraft, useMemberSave } from './common.js';
 
 export function MemberForm({ member, householdId, onSaved }: { member?: c.Member; householdId: string; onSaved?: (member: c.Member) => void }) {
-  const statusHelpId = useId();
-  const dateOfBirthHintId = useId();
+  const statusId = useId();
+  const dateOfBirthId = useId();
   const dateOfBirthErrorId = useId();
   const dateOfBirthInput = useRef<HTMLInputElement>(null);
   const [birthDateRefused, setBirthDateRefused] = useState(false);
@@ -54,13 +55,15 @@ export function MemberForm({ member, householdId, onSaved }: { member?: c.Member
     <div className="grid gap-3 sm:grid-cols-2"><Field name="firstName" value={values.firstName} onChange={(value) => set('firstName', value)} required/><Field name="lastName" value={values.lastName} onChange={(value) => set('lastName', value)} required/>
       <Field name="email" type="email" value={values.email} onChange={(value) => set('email', value)}/><PhoneInput id="member-phone" label={text('phone')} value={values.phone} onChange={(value) => set('phone', value)} defaultCountry={country}
         resetKey={resets} {...(country ? {} : { hint: t('shell/phone:noGymCountry') })}/>
-      <div className="min-w-0 space-y-2"><Label className="grid gap-2">{text('dateOfBirth')}<Input type="date" ref={dateOfBirthInput} aria-invalid={birthDateRefused || undefined}
-        aria-describedby={birthDateRefused ? `${dateOfBirthHintId} ${dateOfBirthErrorId}` : dateOfBirthHintId} value={values.dateOfBirth}
-        onChange={(event) => { setBirthDateRefused(false); set('dateOfBirth', event.target.value); }}/></Label>
-        {birthDateRefused && <p id={dateOfBirthErrorId} role="alert" className="text-sm font-semibold text-destructive">{text('dateOfBirthRefused')}</p>}
-        <p id={dateOfBirthHintId} className="text-sm text-muted-foreground">{text('dateOfBirthHint')}</p></div>
-      <div className="min-w-0 space-y-2"><Label className="grid gap-2">{text('status')}<Select aria-describedby={statusHelpId} value={values.status} onChange={(event) => set('status', c.memberStatusSchema.parse(event.target.value))}>{c.memberStatusSchema.options.map((value) => <option key={value} value={value}>{text('status.' + value)}</option>)}</Select></Label>
-        <p id={statusHelpId} className="text-sm text-muted-foreground">{text('statusHelp')}</p></div>
+      <div className="min-w-0 space-y-2"><div className="flex items-center gap-1"><Label htmlFor={dateOfBirthId}>{text('dateOfBirth')}</Label>
+        <HelpTip label={text('dateOfBirth')}>{text('dateOfBirthHint')}</HelpTip></div>
+        <Input id={dateOfBirthId} type="date" ref={dateOfBirthInput} aria-invalid={birthDateRefused || undefined}
+          aria-describedby={birthDateRefused ? dateOfBirthErrorId : undefined} value={values.dateOfBirth}
+          onChange={(event) => { setBirthDateRefused(false); set('dateOfBirth', event.target.value); }}/>
+        {birthDateRefused && <p id={dateOfBirthErrorId} role="alert" className="text-sm font-semibold text-destructive">{text('dateOfBirthRefused')}</p>}</div>
+      <div className="min-w-0 space-y-2"><div className="flex items-center gap-1"><Label htmlFor={statusId}>{text('status')}</Label>
+        <HelpTip label={text('status')}>{text('statusHelp')}</HelpTip></div>
+        <Select id={statusId} value={values.status} onChange={(event) => set('status', c.memberStatusSchema.parse(event.target.value))}>{c.memberStatusSchema.options.map((value) => <option key={value} value={value}>{text('status.' + value)}</option>)}</Select></div>
       {member && <LanguageSelect label={t('shell/language:label')} value={values.language || null} fallback={member.leadLanguage ?? null} onChange={(language) => set('language', language ?? '')}/>}
     </div><CheckboxField label={text('emailOptOut')} checked={values.emailOptOut} onChange={(event) => set('emailOptOut', event.target.checked)}/>
     <fieldset className="min-w-0 space-y-3"><legend className="font-medium">{text('emergencyContacts')}</legend>{contacts.map((contact, index) => {

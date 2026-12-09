@@ -19,6 +19,7 @@
   "due": "Follow-up due",
   "dueHelp": "Follow-up due means due today or earlier in {timezone}, open leads only.",
   "showLost": "Show lost",
+  "filters": "Filter leads",
   "stage.new": "New",
   "stage.contacted": "Contacted",
   "stage.trial_booked": "Trial booked",

@@ -46,7 +46,8 @@ it('offers staff no way to turn a photo on', () => {
   renderStaff(member);
   expect(screen.getByText('Ada Lovelace\'s photo isn\'t shown on the leaderboard.')).toBeDefined();
   expect(screen.queryByRole('button', { name: /photo/ })).toBeNull();
-  expect(screen.getAllByRole('button')).toHaveLength(1);
+  expect(screen.getAllByRole('button').map(button => button.getAttribute('aria-label') ?? button.textContent))
+    .toEqual(['More about Leaderboard', 'Hide from the leaderboard']);
 });
 
 it('reads absent flags as shown without a photo', () => {

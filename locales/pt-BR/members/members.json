@@ -19,6 +19,7 @@
   "collection": "Como esta família paga", "collection.automatic": "Cartão salvo, cobrado automaticamente",
   "collection.manual": "Paga na academia (dinheiro, cheque ou outro)",
   "collectionManualHelp": "A cobrança diária não cobra esta família. Registre cada pagamento na fatura.",
+  "pinHeading": "PIN de check-in", "billingHeading": "Cobrança",
   "pin": "Novo PIN da família (4–8 dígitos)", "setPin": "Definir PIN", "clearPin": "Apagar PIN",
   "pinIsSet": "Há um PIN definido.", "pinNotSet": "Nenhum PIN definido.", "pinNew": "Novo PIN (4–8 dígitos)", "pinSaved": "PIN salvo.", "pinCleared": "PIN apagado.",
   "pinShared": "Outra família usa este PIN. Alunos com nomes parecidos podem não conseguir fazer check-in.",

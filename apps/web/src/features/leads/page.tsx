@@ -6,6 +6,7 @@ import { useBootstrap } from '../../app/context.js';
 import { Page, PageHeader } from '../../components/ui/page.js';
 import { Alert } from '../../components/ui/alert.js';
 import { Button } from '../../components/ui/button.js';
+import { HelpTip } from '../../components/ui/help-tip.js';
 import { Label } from '../../components/ui/label.js';
 import { Select, CheckboxField } from '../../components/ui/select.js';
 import { LoadingState, ErrorState } from '../../components/ui/states.js';
@@ -34,18 +35,20 @@ function LeadsBoard({ timezone, client }: { timezone: string; client: LeadClient
     });
   }
   return <Page>
-    <PageHeader title={text('title')} description={text('help')} actions={<Button asChild><a href="/trial">{text('addLead')}</a></Button>} />
-    <p className="text-sm text-muted-foreground">{text('entryHelp')}</p>
-    <div className="grid min-w-0 gap-3 sm:grid-cols-2 lg:grid-cols-3 lg:items-end">
+    <PageHeader title={text('title')} description={text('help')} actions={<div className="flex items-center gap-1">
+      <Button asChild><a href="/trial">{text('addLead')}</a></Button>
+      <HelpTip label={text('addLead')}>{text('entryHelp')}</HelpTip></div>} />
+    <div role="search" aria-label={text('filters')} className="grid min-w-0 gap-3 sm:grid-cols-3 sm:items-end">
       <div className="min-w-0 space-y-2"><Label htmlFor="leads-source">{text('source')}</Label>
         <Select id="leads-source" value={filters.source} onChange={event => setFilters({ ...filters, source: event.target.value as Filters['source'] })}>
           <option value="">{text('allSources')}</option>
           {[...leadSourceSchema.options, 'unknown' as const].map(source => <option key={source} value={source}>{text('source.' + source)}</option>)}
         </Select></div>
-      <CheckboxField label={text('due')} checked={filters.due} onChange={event => setFilters({ ...filters, due: event.target.checked })} />
+      <div className="flex items-center gap-1">
+        <CheckboxField label={text('due')} checked={filters.due} onChange={event => setFilters({ ...filters, due: event.target.checked })} />
+        <HelpTip label={text('due')}>{text('dueHelp', { timezone })}</HelpTip></div>
       <CheckboxField label={text('showLost')} checked={showLost} onChange={event => setShowLost(event.target.checked)} />
     </div>
-    <p className="text-sm text-muted-foreground">{text('dueHelp', { timezone })}</p>
     {outcome && <div ref={notice} tabIndex={-1}>{outcome.error ? <Alert variant="error" focusOnReveal role="alert">{outcome.message}</Alert> : <p role="status" className="text-sm">{outcome.message}</p>}</div>}
     <div className="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
       {stages.map(stage => <StageColumn key={stage} stage={stage} filters={filters} version={versions[stage] ?? 0} client={client} timezone={timezone} onDone={done} />)}
