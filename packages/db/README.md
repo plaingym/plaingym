@@ -353,7 +353,8 @@ can never name another gym's invoice, household, link or audit row:
   `skip_mandate_id` and `skip_setup_id`, and `collection_completed_at` with `collection_outcome` (`completed`,
   `abandoned` or `unlinked`; both set or both null).
 * `stripe_event_recovery`: one row per gym and webhook event (`event_id` is the `stripe_events` row's ID): `resets`
-  (not negative), `last_reset_at`, `last_reset_stamp`, `exhausted_at` and `last_dispatch_stamp`.
+  (not negative), `last_reset_at`, `last_reset_stamp`, `exhausted_at`, `last_dispatch_stamp` and, from `0082`,
+  `restarted_at`.
 * `signed_link_sessions`: one row per gym and Checkout `session_id`, naming its signed link (`link_id`, indexed) and
   its `kind` (`checkout` or `card_setup`), with `started_at`. Each Checkout start inserts its row beside its
   `billing.checkout.started` or `billing.card_setup.started` audit. Webhook link completion reads a link's rows, and
@@ -578,6 +579,12 @@ in gym exports, and what an earlier release audits after a rollback is not caugh
   time it was recorded (`recorded_at`). The sessions come from the disconnect audits' `expiredSessions`, the
   `expiredSessionId` of `billing.webhook.checkout_expired`, `billing.runner.checkout_released` and
   `billing.webhook.expiry_finished`, and the `sessionId` of `billing.checkout.expired`.
+
+Migration `0082_stripe_event_restart.sql` adds the nullable `stripe_event_recovery.restarted_at`: when a saved Stripe key
+started a failed webhook event's count again, kept apart from `exhausted_at`, which before held that moment on an open
+row. Existing rows keep null, so an open row's old value counts as an exhaustion: the event blocks a disconnect until it
+fails under a newly saved key, its retries run out, or it is processed. The previous minor release neither reads nor
+writes it.
 
 Keep the SQL file name, journal tag, index and snapshot name aligned.
 

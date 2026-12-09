@@ -62,7 +62,9 @@ transaction as each reset or exhaustion audit; the audits stay as history and
 the sweep and redeliveries never read them. The row holds the resets since the latest exhaustion
 (all of them before the first one), the latest of those resets' own time and its
 stamp, the exhaustion's stamp (`exhausted_at`) until a reset reopens the event, and the
-latest dispatch audit's stamp. A saved key's fresh start also sets `exhausted_at` (below). The
+latest dispatch audit's stamp. An open row can still hold an exhaustion that an earlier release
+or the catch-up below left there; nothing reads it. A saved key's fresh start sets `restarted_at`
+(below), which an exhaustion, and a reset that reopens one, clear. The
 latest reset is the last one written, since every writer holds the row lock. A
 reset's time is the resetting process's own clock read, the run time it set, which
 its audit also records as `after.at`. A reset's `occurred_at` can be raised past
@@ -169,18 +171,23 @@ its own, so its retries don't queue the others again.
 An event that had already failed may fail for another reason than the key, and would then
 block a disconnect until its retries run out again. So the job gives each such event a
 fresh start, also while its dispatch is still queued or running: its recovery row counts
-from one reset again, with `exhausted_at` set to that moment and no exhaustion audit. Once
+from one reset again, with `restarted_at` set to that moment and no exhaustion audit. Once
 the event fails after it, the event no longer blocks a disconnect, though its retries go on
-and Health still counts it. An attempt that began before the fresh start may have used the
-old key, so its failure moves `exhausted_at` past itself and the event still blocks. Dispatch
-tells by comparing `exhausted_at` with the value it read before it resolved the key, not by
-times, since processes' clocks can differ. The next save moves `exhausted_at` in its own
-transaction for the events an earlier save queued again, so they block until they fail under
-the new key. The save lists, in the requeue job's payload, the events that had failed since an
-earlier save; one the job then skips (another account's, or an object the key can't read, or
-every one when the gym has no key left by the time the job runs) goes back to not blocking, as
-it was before the save.
-An event that first fails after the save blocks as any other does.
+and Health still counts it. An exhaustion closes the event and clears `restarted_at`, so after
+a redelivery reopens it, it blocks again until it fails under a newly saved key. An attempt
+that began before the fresh start may have used the old key, so its failure moves `restarted_at`
+past itself and the event still blocks, unless it already counted as tried under the current
+key. Dispatch tells by comparing `restarted_at` with the value it read before it resolved the
+key, not by times, since processes' clocks can differ. The next save moves `restarted_at` in its
+own transaction for the failed events an earlier save queued again, so they block until they
+fail under the new key. An event the job skips (another account's, a live event under a test
+key, an object the key can't read, or every one when the gym has no key left by the time the
+job runs) goes back to not blocking, with `restarted_at` set back to its failure time, once no
+try of it waits or runs: the job reads this from the recovery row, so it holds also when two
+saves came before their jobs ran. One whose dispatch job still waits or runs blocks until that
+try fails. An event whose own requeue job fails its last attempt while queuing it goes back the
+same way; a last attempt that fails before it reaches the event (reading the key or the stored event fails) or whose
+lease runs out leaves it blocking until the sweep's next try. An event that first fails after the save blocks as any other does.
 
 A failed handler records only `handler_failed` and the failure time as
 `failed_at`, preserves any existing `processed_at` (a failed replay cannot erase

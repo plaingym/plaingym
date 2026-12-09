@@ -568,6 +568,13 @@
       "when": 1796786006343,
       "tag": "0081_stripe_disconnects",
       "breakpoints": true
+    },
+    {
+      "idx": 82,
+      "version": "7",
+      "when": 1796824731282,
+      "tag": "0082_stripe_event_restart",
+      "breakpoints": true
     }
   ]
 }

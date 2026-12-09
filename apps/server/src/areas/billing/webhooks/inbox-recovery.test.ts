@@ -17,7 +17,7 @@ import { FakeJobs, PostgresJobs, withJobTransaction } from '../../../infra/jobs/
 import { FakePayments, type PaymentEvent } from '../../../infra/payments/index.js';
 import { jobs as billingJobs } from '../jobs.js';
 import { configureWebhookInboxJobs, createWebhookInboxJobs } from './inbox.jobs.js';
-import { createWebhookHealthQuery, createWebhookInbox, webhookDispatchJob } from './inbox.js';
+import { createWebhookHealthQuery, createWebhookInbox, webhookDispatchJob, webhookRequeueJob } from './inbox.js';
 import { closedEvent, openEvents, resetRedeliveredDispatch, webhookDispatchRecoveryExhausted, webhookDispatchRetried, webhookRecoveryDelayMs,
   webhookRecoveryLimit, webhookRecoveryPage } from './inbox-recovery.js';
 import { webhookRecoveryJob } from './inbox-recovery.jobs.js';
@@ -254,26 +254,165 @@ it.each(['redelivery', 'saved key'] as const)('reopens an exhausted event whose 
   expect(await f.stored()).toMatchObject({ processedAt: f.clock.now(), error: null });
 });
 
-it.each([true, false])('a saved key whose requeue skips an event puts back its state (failed under the earlier key: %s)', async (tried) => {
-  const f = await fixture();
+/**
+ * An event whose dispatch used its attempts, which an earlier saved key queued again: it has failed under that key
+ * since (`tried`), or not yet. `live` stores it as a live-mode event.
+ */
+async function restartedEvent(tried: boolean, live = false) {
+  const f = await fixture(), provider = (await f.options.paymentsFor())!;
+  if (live) provider.keyMode = 'live';
   f.handler.mockRejectedValue(new Error('Unavailable'));
   await f.deliver(); await f.exhaust();
   const saved = await f.stored(), earlier = new Date(f.clock.now().getTime() - 3_600_000);
-  // An earlier save queued the event again; it has failed since (or not yet).
   await db.forGym(f.gymId, async tx => {
     await tx.update(stripeEvents).set({ error: 'handler_failed', failedAt: tried ? f.clock.now() : earlier }).where(eq(stripeEvents.id, saved.id));
-    await tx.insert(stripeEventRecovery).values({ gymId: f.gymId, eventId: saved.id, resets: 1, exhaustedAt: tried ? earlier : f.clock.now(), lastDispatchStamp: earlier });
+    await tx.insert(stripeEventRecovery).values({ gymId: f.gymId, eventId: saved.id, resets: 1,
+      restartedAt: tried ? earlier : f.clock.now(), lastDispatchStamp: earlier });
   });
   const blocking = async () => (await db.forGym(f.gymId, tx => unfinishedEventRows(tx, f.gymId))).map(row => row.id);
-  expect(await blocking()).toEqual(tried ? [] : [saved.id]);
-  // The new key can't read the event's object (a gym with only imported customers), so the requeue skips the event.
-  await withJobTransaction(db.forGym, f.gymId, transaction => f.inbox.keySaved(transaction, { id: uuidv7(), timezone: 'UTC', sameAccount: false }));
-  expect(await blocking()).toEqual([saved.id]);
-  const queued = await f.queue.failedJobs(webhookDispatchJob, [saved.id], { gymId: f.gymId });
+  // `sameAccount: false`: the new key can read none of the gym's own objects (a gym with only imported customers),
+  // and it can't read the event's object either, so the requeue skips the event.
+  const save = (sameAccount = false) => withJobTransaction(db.forGym, f.gymId,
+    transaction => f.inbox.keySaved(transaction, { id: uuidv7(), timezone: 'UTC', sameAccount }));
+  const failedDispatch = () => f.queue.failedJobs(webhookDispatchJob, [saved.id], { gymId: f.gymId });
+  const dropRequeues = () => db.forSystem(tx => tx.delete(jobs).where(eq(jobs.name, webhookRequeueJob)));
+  const context = () => ({ jobId: uuidv7(), gymId: f.gymId, timezone: 'UTC', attempt: 1, clock: f.clock });
+  return { ...f, provider, saved, earlier, blocking, save, failedDispatch, dropRequeues, context };
+}
+
+it.each([true, false])('a saved key whose requeue skips an event with no dispatch waiting puts it back (failed under the earlier key: %s)', async (tried) => {
+  const f = await restartedEvent(tried);
+  expect(await f.blocking()).toEqual(tried ? [] : [f.saved.id]);
+  await f.save();
+  expect(await f.blocking()).toEqual([f.saved.id]);
+  const queued = await f.failedDispatch();
   expect(await f.queue.runNext()).toBe(true);
-  expect(await f.queue.failedJobs(webhookDispatchJob, [saved.id], { gymId: f.gymId })).toEqual(queued);
-  expect(await blocking()).toEqual(tried ? [] : [saved.id]);
+  expect(await f.failedDispatch()).toEqual(queued);
+  // The new key won't try it, and no try under an earlier key is still to come.
+  expect(await f.blocking()).toEqual([]);
   expect(await f.audits()).toEqual([]);
+});
+
+it('two saves before the first requeue runs: the skipped event stops blocking once the jobs have run', async () => {
+  const f = await restartedEvent(true);
+  await f.save();
+  f.clock.advance(1000);
+  await f.save();
+  expect(await f.blocking()).toEqual([f.saved.id]);
+  expect(await f.queue.runNext()).toBe(true);
+  expect(await f.queue.runNext()).toBe(true);
+  expect(await f.queue.runNext()).toBe(false);
+  expect(await f.blocking()).toEqual([]);
+  expect(await f.audits()).toEqual([]);
+});
+
+it('a skipped event whose dispatch still waits blocks until that dispatch fails under the new key', async () => {
+  const f = await restartedEvent(true);
+  const [failed] = await f.failedDispatch();
+  expect(await f.queue.retryFailed(failed!.jobId, { gymId: f.gymId, runAt: new Date(f.clock.now().getTime() + 60_000) })).toBe(true);
+  await f.save();
+  expect(await f.queue.runNext()).toBe(true);
+  expect(await f.blocking()).toEqual([f.saved.id]);
+  f.clock.advance(60_000);
+  expect(await f.queue.runNext()).toBe(true);
+  expect(await f.stored()).toMatchObject({ error: 'handler_failed', failedAt: f.clock.now() });
+  expect(await f.blocking()).toEqual([]);
+});
+
+it('a test key’s requeue skips a live event and puts it back', async () => {
+  const f = await restartedEvent(true, true);
+  f.provider.keyMode = 'test';
+  await f.save(true);
+  expect(await f.blocking()).toEqual([f.saved.id]);
+  const queued = await f.failedDispatch();
+  expect(await f.queue.runNext()).toBe(true);
+  expect(await f.failedDispatch()).toEqual(queued);
+  expect(await f.blocking()).toEqual([]);
+});
+
+it.each(['the requeue', 'an earlier release'] as const)('a requeue job of one event, queued by %s, puts it back when it skips it', async (by) => {
+  const f = await restartedEvent(true);
+  const read = vi.spyOn(f.provider, 'readPaymentObject');
+  if (by === 'the requeue') {
+    read.mockRejectedValueOnce(new Error('Stripe is unavailable'));
+    await f.save();
+    expect(await f.queue.runNext()).toBe(true);
+  } else {
+    await f.save();
+    await f.dropRequeues();
+    // The payload an earlier release wrote, with the restart in it: the job reads the row instead.
+    await f.queue.enqueue(webhookRequeueJob, { sameAccount: false, eventId: f.saved.eventId,
+      restarted: { start: f.clock.now().toISOString(), tried: [f.saved.id] } }, { gymId: f.gymId, timezone: 'UTC', idempotencyKey: uuidv7(), maxAttempts: 10 });
+  }
+  expect(await f.blocking()).toEqual([f.saved.id]);
+  expect(await f.queue.runNext()).toBe(true);
+  expect(read).toHaveBeenLastCalledWith({ kind: 'charge', id: 'pi_fixture' });
+  expect(await f.blocking()).toEqual([]);
+  expect(await f.audits()).toEqual([]);
+});
+
+it('a requeue job of one event that runs out of attempts puts its event back', async () => {
+  const f = await restartedEvent(true);
+  vi.spyOn(f.provider, 'readPaymentObject').mockRejectedValue(new Error('Stripe is unavailable'));
+  await f.save();
+  expect(await f.queue.runNext()).toBe(true);
+  for (let attempt = 1; attempt <= 10; attempt++) {
+    expect(await f.blocking()).toEqual([f.saved.id]);
+    expect(await f.queue.runNext()).toBe(true);
+    f.clock.advance(3_600_000);
+  }
+  const [requeue] = await db.forSystem(tx => tx.select().from(jobs).where(and(eq(jobs.name, webhookRequeueJob), eq(jobs.status, 'failed'))));
+  expect(requeue).toMatchObject({ attempts: 10 });
+  expect(await f.blocking()).toEqual([]);
+  expect(await f.failedDispatch()).toHaveLength(1);
+});
+
+it.each(['before', 'after'] as const)('a dispatch that began %s the save and fails after the put-back counts as a try under the new key', async (when) => {
+  const f = await restartedEvent(true);
+  // The save's requeue job runs where the test says, as a direct call.
+  const save = async () => { await f.save(); await f.dropRequeues(); };
+  if (when === 'after') await save();
+  let putBack: string[] | undefined;
+  f.handler.mockClear();
+  f.handler.mockImplementation(async () => {
+    if (when === 'before') await save();
+    await f.inbox.requeue({ sameAccount: false }, f.context());
+    putBack = await f.blocking();
+    f.clock.advance(1000);
+    throw new Error('Unavailable');
+  });
+  // A replay runs apart from the failed dispatch job.
+  await f.inbox.replay(f.gymId, f.saved.eventId);
+  expect(await f.queue.runNext()).toBe(true);
+  expect(f.handler).toHaveBeenCalledTimes(1);
+  expect(putBack).toEqual([]);
+  expect(await f.stored()).toMatchObject({ error: 'handler_failed', failedAt: f.clock.now() });
+  expect(await f.blocking()).toEqual([]);
+});
+
+it('an event a redelivery reopened after an exhaustion an earlier release recorded blocks a disconnect when it fails again', async () => {
+  const f = await fixture();
+  f.handler.mockRejectedValue(new Error('Unavailable'));
+  await f.deliver(); await f.exhaust();
+  const saved = await f.stored(), exhaustedAt = new Date(f.clock.now().getTime() - 3_600_000);
+  const blocking = async () => (await db.forGym(f.gymId, tx => unfinishedEventRows(tx, f.gymId))).map(row => row.id);
+  // The upgrade keeps the old exhaustion on the row the redelivery's reset reopened.
+  await seedDispatchAudits(f.gymId, saved.id, [{ action: webhookDispatchRecoveryExhausted, occurredAt: exhaustedAt },
+    { action: webhookDispatchRetried, occurredAt: new Date(exhaustedAt.getTime() + 60_000) }]);
+  expect((await db.forGym(f.gymId, tx => tx.select().from(stripeEventRecovery)))).toMatchObject([{ resets: 1, exhaustedAt, restartedAt: null }]);
+  expect(await blocking()).toEqual([saved.id]);
+  const [failed] = await f.queue.failedJobs(webhookDispatchJob, [saved.id], { gymId: f.gymId });
+  expect(await f.queue.retryFailed(failed!.jobId, { gymId: f.gymId, runAt: f.clock.now() })).toBe(true);
+  expect(await f.queue.runNext()).toBe(true);
+  expect(await f.stored()).toMatchObject({ error: 'handler_failed', failedAt: f.clock.now() });
+  expect(await blocking()).toEqual([saved.id]);
+  // A saved key's restart still lets it go once it fails under that key.
+  f.clock.advance(1000);
+  await withJobTransaction(db.forGym, f.gymId, transaction => f.inbox.keySaved(transaction, { id: uuidv7(), timezone: 'UTC', sameAccount: true }));
+  expect(await blocking()).toEqual([saved.id]);
+  for (let round = 0; round < 3; round++) { while (await f.queue.runNext()); f.clock.advance(60_000); }
+  expect((await db.forGym(f.gymId, tx => tx.select().from(stripeEventRecovery)))[0]!.restartedAt).not.toBeNull();
+  expect(await blocking()).toEqual([]);
 });
 
 it('a saved key whose requeue finds the gym disconnected again puts back the events it restarted', async () => {
@@ -283,7 +422,7 @@ it('a saved key whose requeue finds the gym disconnected again puts back the eve
   const saved = await f.stored(), earlier = new Date(f.clock.now().getTime() - 3_600_000);
   await db.forGym(f.gymId, async tx => {
     await tx.update(stripeEvents).set({ error: 'handler_failed', failedAt: f.clock.now() }).where(eq(stripeEvents.id, saved.id));
-    await tx.insert(stripeEventRecovery).values({ gymId: f.gymId, eventId: saved.id, resets: 1, exhaustedAt: earlier, lastDispatchStamp: earlier });
+    await tx.insert(stripeEventRecovery).values({ gymId: f.gymId, eventId: saved.id, resets: 1, restartedAt: earlier, lastDispatchStamp: earlier });
   });
   const blocking = async () => (await db.forGym(f.gymId, tx => unfinishedEventRows(tx, f.gymId))).map(row => row.id);
   await withJobTransaction(db.forGym, f.gymId, transaction => f.inbox.keySaved(transaction, { id: uuidv7(), timezone: 'UTC', sameAccount: true }));

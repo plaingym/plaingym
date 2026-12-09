@@ -941,7 +941,7 @@ describe('an event that fails with a working key too', () => {
 
   it('still blocks the disconnect when its first try under one saved key fails after the next save', async () => {
     const f = await failing(1), start = clock.now(), earlier = new Date(start.getTime() - 60_000);
-    await factory('stripeEventRecovery', f.gymId, { eventId: f.event.id, resets: 1, exhaustedAt: start } as never);
+    await factory('stripeEventRecovery', f.gymId, { eventId: f.event.id, resets: 1, restartedAt: start } as never);
     await database.forGym(f.gymId, tx => tx.update(stripeEvents).set({ error: 'handler_failed', failedAt: earlier }).where(eq(stripeEvents.id, f.event.id)));
     f.stripe.before = async () => {
       f.stripe.before = undefined;

@@ -364,13 +364,15 @@ export const unsavedPaymentMethods = pgTable('unsaved_payment_methods', {
 /**
  * Webhook dispatch recovery for one of the gym's `stripe_events` rows (`event_id` is that row's ID): automatic resets
  * since the last exhaustion, the latest reset's own time and its commit stamp, the open exhaustion, and the stamp of
- * the latest dispatch audit (each stamp at least 1 ms after the one before, under the event's row lock). On an open row
- * `exhausted_at` is instead when a saved Stripe key queued the event again.
+ * the latest dispatch audit (each stamp at least 1 ms after the one before, under the event's row lock). An open row
+ * can still hold an exhaustion that a reset reopened, which nothing reads. `restarted_at` is when a saved Stripe key
+ * started the event's count again: a failure at or after it is a try under that key. An exhaustion, and a reset that
+ * reopens one, clear it.
  */
 export const stripeEventRecovery = pgTable('stripe_event_recovery', {
   ...base(), eventId: uuid('event_id').notNull(), resets: integer('resets').notNull().default(0),
   lastResetAt: instant('last_reset_at'), lastResetStamp: instant('last_reset_stamp'), exhaustedAt: instant('exhausted_at'),
-  lastDispatchStamp: instant('last_dispatch_stamp'),
+  lastDispatchStamp: instant('last_dispatch_stamp'), restartedAt: instant('restarted_at'),
 }, (t) => [...scoped('stripe_event_recovery', t), unique('stripe_event_recovery_event_key').on(t.gymId, t.eventId),
   check('stripe_event_recovery_resets_check', sql`${t.resets} >= 0`)]).enableRLS();
 /** One row per completed database restore in the gym, naming the restore's `restore.completed` audit row. */
