@@ -1,7 +1,7 @@
 {
   "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
   "title": "Book a private lesson",
-  "intro": "Pick a lesson, a day and a time with one of our instructors. You don't need to be a member.",
+  "intro": "Book a time with one of our instructors; you don't need to be a member.",
   "membersOnly": "Sign in to the member portal to book a private lesson.",
   "signIn": "Sign in to the member portal",
   "unavailable": "Contact the gym to book a private lesson.",

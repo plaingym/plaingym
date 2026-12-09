@@ -102,8 +102,8 @@ address with `hreflang` alternates (`x-default` is the address without `?lang=`)
 and a page asked for with `?lang=` has that address as its canonical one. With the
 switcher off there are neither, and `?lang=` changes nothing.
 
-Public contact pages omit missing channels. On `/contact`, a Contact card with no
-public phone or email shows a visitor-facing line instead. Address, phone and
+Public contact pages omit missing channels. On `/contact`, a phone and email card
+with neither, and a location card with no address, each say so in a short line. Address, phone and
 email setup guidance stays in the admin Website section; owners may publish only
 the channels they choose.
 

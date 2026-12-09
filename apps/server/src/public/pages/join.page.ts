@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { jsx as h } from 'hono/jsx';
-import { waiverDocumentView } from './page.js';
+import { disclosure, waiverDocumentView } from './page.js';
 import type { Translator } from '@plaingym/shared';
 import type { PublicBranding, PublicPlan, WaiverTemplate } from '@plaingym/shared/contracts';
 import { formatMoney } from '../../core/money.js';
@@ -43,7 +43,8 @@ export function joinPlansPage(input: JoinPageInput & { plans: readonly PublicPla
   const text = joinText(input.t);
   const content = input.plans.length ? h('section', { class: 'space-y-4' }, h('p', null, text('plansHelp')),
     h('ul', { class: 'space-y-4' }, ...input.plans.map(plan => h('li', { class: panel }, h('h2', { class: 'text-xl font-semibold' }, plan.name),
-      ...price(input, plan), h('a', { href: '/join?plan=' + plan.id, class: button }, text('choose', { plan: plan.name }))))))
+      // One button per plan, none of them the page's single primary: choosing is the same weight for each.
+      ...price(input, plan), h('a', { href: '/join?plan=' + plan.id, class: secondaryButton }, text('choose', { plan: plan.name }))))))
     : h('section', { class: panel, role: 'status' }, h('p', null, text('noPlans')), h('a', { href: '/portal', class: link }, text('portal')));
   return layout(input, text('title'), content);
 }
@@ -111,8 +112,10 @@ export function joinFormPage(input: JoinPageInput & { plan: PublicPlan; count: n
     ...['failed', 'conflict', 'signatureRequired', 'busy', 'unavailable', 'tooLarge', 'retry', 'limited', 'intakeLimited', 'codeRefused', 'smsPhoneRequired'].map(key => h('span', { hidden: true, 'data-message': key }, text(key))),
     h('span', { hidden: true, 'data-message': 'signerRefused' }, input.t('public/pages:signerRefused')),
     ...fieldMessages(input.t));
-  const summary = h('section', { class: panel }, ...price(input, plan), h('p', null, text('formHelp')),
-    h('p', { class: 'text-sm text-muted-foreground' }, text(plan.amountCents === 0 ? 'dueTodayFree' : plan.trialDays > 0 ? 'dueTodayTrial' : 'dueToday')));
+  // What is due stays in sight; how the form works waits behind a disclosure.
+  const summary = h('section', { class: panel }, ...price(input, plan),
+    h('p', { class: 'text-sm text-muted-foreground' }, text(plan.amountCents === 0 ? 'dueTodayFree' : plan.trialDays > 0 ? 'dueTodayTrial' : 'dueToday')),
+    disclosure(text('formHelpSummary'), h('p', null, text('formHelp'))));
   const feedback = input.errors?.length ? h('section', { role: 'alert', tabindex: -1, autofocus: true, class: panel }, h('p', null, text('checkDetails')),
     h('ul', { class: 'list-disc space-y-2 pl-5' }, ...input.errors.map(message => h('li', null, message))), h('p', null, text('selectSignaturesAgain'))) : null;
   return layout(input, text('formTitle', { plan: plan.name }), h('div', { class: 'space-y-6' }, feedback, summary, counter, form), true);

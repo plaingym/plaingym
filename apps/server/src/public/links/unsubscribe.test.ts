@@ -145,7 +145,7 @@ it('GET has no side effects and the page and API show only the linked member, gy
     expect(f.brandingFor).toHaveBeenCalledTimes(i + 1);
     for (const privateText of ['Sibling', 'Outsider', 'secret@example.test', f.member.householdId, f.sibling.id, f.outsider.id,
       'data-checkout', 'data-waiver=', 'data-complete=']) expect(html).not.toContain(privateText);
-    expect(html).not.toContain('Complete these steps');  }
+    expect(html).not.toContain('This secure link needs no account');  }
   expect(await (await f.request()).json()).toEqual({ data: { purpose: 'unsubscribe',
     member: { firstName: f.member.firstName, lastName: f.member.lastName }, optedOut: false } });
   expect(await db.forGym(f.gymId, tx => tx.select().from(announcementOptOuts))).toEqual([]);

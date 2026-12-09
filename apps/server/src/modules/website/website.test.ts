@@ -769,8 +769,8 @@ describe('follow-ups', () => {
       expect(body).toContain('Changes this week');
       const week = body.slice(body.indexOf('Changes this week'));
       expect(week).toContain('Thursday, Nov 5');
-      expect(week).toMatch(/Evening kids<span[^>]*>Cancelled<\/span>/);
-      expect(week).toContain('line-through');
+      // Only the cancelled name is struck through, not its badge.
+      expect(week).toMatch(/<span class="line-through">Evening kids<\/span><span[^>]*>Cancelled<\/span>/);
       expect(week).toContain('Saturday, Nov 7');
       expect(week).toMatch(/Guest seminar<span[^>]*>One-off<\/span>/);
       expect(week).toContain('10:00 AM–12:00 PM'); expect(week).toContain('With Coach Public');

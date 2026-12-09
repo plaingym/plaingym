@@ -5,7 +5,7 @@ import type { PrivateCancelOutcome, PublicBranding, PublicPrivateOptions, Waiver
 import { readableZone } from '@plaingym/shared/time';
 import { currentFormattingLocale } from '../../core/context-locale.js';
 import type { LanguageChoice } from '../language.page.js';
-import { button, fieldErrorClass, fieldMessages, inputClass, panel, phoneField, publicLayout, requiredLabel, secondaryButton, waiverForm } from './page.js';
+import { button, disclosure, fieldErrorClass, fieldMessages, inputClass, panel, phoneField, publicLayout, requiredLabel, secondaryButton, waiverForm } from './page.js';
 import type { PublicPrivateView } from './privates.js';
 
 /**
@@ -63,10 +63,11 @@ export function privatesPage(input: PrivatesPageInput) {
         h('span', null, text(pay === 'online' ? 'payOnline' : 'payGym')))))
     : h('div', { class: 'space-y-1' }, h('input', { type: 'hidden', name: 'pay', value: pays[0] ?? 'gym' }),
       h('p', { class: 'font-semibold' }, text(pays[0] === 'online' ? 'payOnlineOnly' : 'payGym')));
-  const prices = h('section', { class: panel, 'aria-labelledby': 'lessons' },
-    h('h2', { id: 'lessons', class: 'text-xl font-semibold' }, text('lessons')),
+  // Each open time shows its instructor's price, so the full list waits behind a disclosure: the form starts on the first screen.
+  const prices = disclosure(text('lessons'),
     ...options.lessonTypes.map(type => h('div', { class: 'min-w-0 space-y-1' },
-      h('h3', { class: 'break-words font-semibold' }, text('typeTitle', { name: type.name, count: type.durationMinutes })),
+      // An h2: the disclosure's summary isn't a heading, so these sit directly under the page's h1.
+      h('h2', { class: 'break-words font-semibold' }, text('typeTitle', { name: type.name, count: type.durationMinutes })),
       type.description ? h('p', { class: 'whitespace-pre-wrap break-words' }, type.description) : null,
       h('ul', { class: 'space-y-1' }, ...type.instructors.map(instructor =>
         h('li', { class: 'break-words' }, text('instructorPrice', { instructor: instructor.displayName, price: instructor.price })))))));

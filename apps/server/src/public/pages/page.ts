@@ -47,15 +47,31 @@ export const gymLogo = (key: string, name: string) => h('img', {
   src: '/public/pages/logo/' + logoVersion(key), alt: name, width: 64, height: 64,
   class: 'h-16 w-16 rounded-lg bg-white object-contain p-1',
 });
-/** Public contact details also remain available with the website turned off. */
+/**
+ * A closed-by-default native `details` styled like the web app's `Disclosure` (`docs/ui-guidelines.md`, U13): longer
+ * explanation a visitor opens when they want it, without a page script. Never put an error, a charge or consent text in one.
+ */
+export function disclosure(summary: string, ...children: (ReturnType<typeof h> | null)[]) {
+  return h('details', { class: 'group/disclosure min-w-0' },
+    h('summary', { class: 'flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-md font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden' },
+      h('svg', { viewBox: '0 0 24 24', width: 16, height: 16, fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true',
+        class: 'shrink-0 -rotate-90 text-muted-foreground transition-transform motion-reduce:transition-none rtl:rotate-90 group-open/disclosure:rotate-0 rtl:group-open/disclosure:rotate-0' },
+        h('path', { d: 'm6 9 6 6 6-6' })),
+      summary),
+    h('div', { class: 'min-w-0 space-y-2 pb-2 ps-6' }, ...children));
+}
+/**
+ * Public contact details also remain available with the website turned off. A gym that published none gets no card: a
+ * "Contact the gym" heading over nothing to contact helps no visitor.
+ */
 export function contactBlock(gym: PublicBranding, t: Translator) {
   const text = pageText(t), lines = addressLines(gym.address);
-  return h('section', { class: panel, 'aria-label': text('contactGym') },
+  if (!lines.length && !gym.phone && !gym.email) return null;
+  return h('section', { class: 'min-w-0 space-y-2 rounded-xl border border-border bg-card p-4 sm:p-6', 'aria-label': text('contactGym') },
     h('h2', { class: 'text-xl font-semibold' }, text('contactGym')),
     lines.length ? h('address', { class: 'not-italic break-words' }, ...lines.map(line => h('p', null, line))) : null,
     gym.phone ? h('p', null, h('a', { href: telephoneHref(gym.phone), class: 'inline-flex min-h-11 items-center break-all underline' }, gym.phone)) : null,
-    gym.email ? h('p', null, h('a', { href: 'mailto:' + gym.email, class: 'inline-flex min-h-11 items-center break-all underline' }, gym.email)) : null,
-    !lines.length && !gym.phone && !gym.email ? h('p', null, text('contactMissing')) : null);
+    gym.email ? h('p', null, h('a', { href: 'mailto:' + gym.email, class: 'inline-flex min-h-11 items-center break-all underline' }, gym.email)) : null);
 }
 /** Whether the request's gym has private lessons on, so its public pages' footer links `/privates`. */
 export const privatesOn = (context: { readonly gym: { readonly enabledModules: ReadonlySet<string> } }) => context.gym.enabledModules.has('privates');

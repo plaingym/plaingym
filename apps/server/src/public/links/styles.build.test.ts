@@ -43,6 +43,11 @@ describe('public stylesheet sources', () => {
       '.group-data-paused\\:opacity-60', '.tabular-nums']) expect(css).toContain(selector);
   });
 
+  it("compiles the public disclosure's arbitrary variant that hides Safari's own marker", async () => {
+    const css = await stylesheet([fileURLToPath(new URL('../pages/page.ts', import.meta.url))]);
+    expect(css).toContain('::-webkit-details-marker');
+  });
+
   it('keeps the staff invitation layout classes even without any other page', async () => {
     const source = fileURLToPath(new URL('../../areas/staff/profiles.accept.ts', import.meta.url));
     expect(await linkStyleSources()).toContain(source);

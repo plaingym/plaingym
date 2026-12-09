@@ -94,7 +94,7 @@ function layout(input: SitePageInput, content: Node) {
     h('link', { rel: 'alternate', hreflang: 'x-default', href: base })] : [];
   const structured = input.page === 'home' || input.page === 'contact';
   // Tailwind's base styles drop link underlines; the current page's link gets one back.
-  const navLink = 'flex min-h-11 items-center rounded-md px-3 hover:bg-muted';
+  const navLink = 'flex min-h-11 items-center whitespace-nowrap rounded-md px-3 hover:bg-muted lg:px-2';
   const lines = addressLines(site.gym.address);
   return '<!doctype html>' + h('html', { lang: currentLanguage() },
     h('head', null, h('meta', { charset: 'utf-8' }), h('meta', { name: 'viewport', content: 'width=device-width, initial-scale=1' }),
@@ -113,15 +113,17 @@ function layout(input: SitePageInput, content: Node) {
           h('a', { href: '/', class: 'flex min-h-11 min-w-0 items-center gap-3 font-bold no-underline' },
             site.gym.logoVersion ? h('img', { src: logoUrl(site), alt: '', width: 40, height: 40, class: 'h-10 w-10 shrink-0 object-contain' }) : null,
             h('span', { class: 'min-w-0 break-words' }, site.gym.name)),
-          h('div', { class: 'hidden items-center gap-2 lg:flex' },
-            navigation(input, text('nav.label'), 'flex flex-wrap items-center gap-1', navLink),
-            h('a', { href: '/portal', class: primaryButton }, text('signIn'))),
+          // Signing in is navigation, so it is an outline button: the page's own primary is its main call to action.
+          // The desktop navigation keeps its width, so its links stay on one row; a long gym name wraps instead.
+          h('div', { class: 'hidden shrink-0 items-center gap-2 lg:flex' },
+            navigation(input, text('nav.label'), 'flex flex-wrap items-center justify-end gap-1', navLink),
+            h('a', { href: '/portal', class: outlineButton + ' shrink-0 whitespace-nowrap' }, text('signIn'))),
           // Without script: the menu is a disclosure that opens below the header on phones and tablets.
           h('details', { class: 'shrink-0 lg:hidden' },
             h('summary', { class: 'flex min-h-11 min-w-11 cursor-pointer list-none items-center justify-center rounded-md border border-border px-4 font-medium' }, text('menu')),
             h('div', { class: 'absolute inset-x-0 top-full z-10 space-y-2 border-b border-border bg-background px-4 py-3 shadow-md' },
               navigation(input, text('nav.label'), 'grid gap-1', navLink),
-              h('a', { href: '/portal', class: primaryButton + ' w-full' }, text('signIn')))))),
+              h('a', { href: '/portal', class: outlineButton + ' w-full' }, text('signIn')))))),
       h('main', { id: 'main', class: 'mx-auto w-full max-w-5xl flex-1 space-y-10 px-4 py-8 sm:px-6 sm:py-12' }, content),
       h('footer', { class: 'bg-secondary text-secondary-foreground' },
         h('div', { class: 'mx-auto grid w-full max-w-5xl gap-6 px-4 py-8 sm:grid-cols-2 sm:px-6' },
@@ -135,30 +137,37 @@ function layout(input: SitePageInput, content: Node) {
           input.languages ? h('div', { class: 'min-w-0 sm:col-span-2' }, languageSwitcher(input.languages, text('language'))) : null)))).toString();
 }
 
-function calls(input: SitePageInput, extra = false) {
+/** The page's calls to action: trying a class is the primary, except on the memberships page, where joining is. */
+function calls(input: SitePageInput, extra = false, joinFirst = false) {
   const text = textFor(input.t);
+  const trial = h('a', { href: '/trial', class: joinFirst ? outlineButton : primaryButton }, text('trial'));
+  const join = h('a', { href: '/join', class: joinFirst ? primaryButton : outlineButton }, text('join'));
   return h('div', { class: 'flex flex-col gap-3 sm:flex-row sm:flex-wrap' },
-    h('a', { href: '/trial', class: primaryButton }, text('trial')),
-    h('a', { href: '/join', class: outlineButton }, text('join')),
+    ...(joinFirst ? [join, trial] : [trial, join]),
     extra ? h('a', { href: '/drop-in', class: outlineButton }, text('dropIn')) : null,
     extra && input.privates ? h('a', { href: '/privates', class: outlineButton }, text('privates')) : null);
 }
 const section = (title: string, ...children: (Node | null)[]) => h('section', { class: 'space-y-4' }, h('h2', { class: heading }, title), ...children);
-const empty = (message: string) => h('p', { class: card }, message);
+/** An empty list's state: what is missing, as a title. */
+const empty = (message: string) => h('p', { class: card + ' font-semibold' }, message);
 
 type Line = Pick<SiteClass, 'name' | 'localStartTime' | 'durationMinutes' | 'tags' | 'coach' | 'programIds'>;
 /** A date as a heading, such as "Wednesday, Nov 4"; `date` is a calendar date, so the zone is fixed. */
 const dateHeading = (date: string) =>
   new Intl.DateTimeFormat(currentFormattingLocale(),{ weekday: 'long', month: 'short', day: 'numeric', timeZone: 'UTC' }).format(Date.parse(date + 'T00:00:00Z'));
-function classLine(item: Line, input: SitePageInput, programNames: ReadonlyMap<string, string>, day: number | null, change?: SiteSession['change']) {
+/** One class or session. `program` is the program whose card holds the line, so its name isn't repeated under it; a tag
+ * or program that only repeats the class's own name is left out too. Only the name of a cancelled session is struck through, not
+ * its badge. */
+function classLine(item: Line, input: SitePageInput, programNames: ReadonlyMap<string, string>, day: number | null, change?: SiteSession['change'], program?: string) {
   const text = textFor(input.t);
   const time = text('timeRange', { start: wallTime(item.localStartTime, 0), end: wallTime(item.localStartTime, item.durationMinutes) });
-  const names = item.programIds.map((id) => programNames.get(id)).filter((name): name is string => !!name);
+  const same = (tag: string) => tag.trim().toLocaleLowerCase() === item.name.trim().toLocaleLowerCase();
+  const names = item.programIds.filter((id) => id !== program).map((id) => programNames.get(id)).filter((name): name is string => !!name && !same(name));
   return h('li', { class: 'min-w-0 space-y-1 border-t border-border py-3 first:border-t-0' },
     h('p', { class: 'font-semibold' }, day !== null ? text('dayTime', { day: weekdayName(day), time }) : time),
-    h('p', { class: change === 'cancelled' ? 'break-words line-through' : 'break-words' }, item.name,
-      change ? h('span', { class: 'ml-2 rounded bg-muted px-2 py-0.5 text-sm font-semibold' }, text('change.' + change)) : null,
-      ...item.tags.map((tag) => h('span', { class: 'ml-2 inline-block rounded bg-muted px-2 py-0.5 text-sm' }, tag))),
+    h('p', { class: 'break-words' }, change === 'cancelled' ? h('span', { class: 'line-through' }, item.name) : item.name,
+      change ? h('span', { class: 'ml-2 inline-block rounded bg-muted px-2 py-0.5 text-sm font-semibold' }, text('change.' + change)) : null,
+      ...item.tags.filter((tag) => !same(tag)).map((tag) => h('span', { class: 'ml-2 inline-block rounded bg-muted px-2 py-0.5 text-sm' }, tag))),
     item.coach ? h('p', { class: 'break-words text-muted-foreground' }, text('coach', { name: item.coach })) : null,
     names.length ? h('p', { class: 'break-words text-sm text-muted-foreground' }, names.join(' · ')) : null);
 }
@@ -186,11 +195,11 @@ function home(input: SitePageInput) {
 }
 function programsPage(input: SitePageInput) {
   const text = textFor(input.t), { site } = input, names = new Map(site.programs.map((program) => [program.id, program.name]));
-  return [h('h1', { class: 'text-3xl font-bold' }, text('nav.programs')), h('p', null, text('programsIntro')),
-    site.programs.length ? h('ul', { class: 'grid gap-4 md:grid-cols-2' }, ...site.programs.map((program) => {
+  return [h('h1', { class: 'text-3xl font-bold' }, text('nav.programs')), site.programs.length ? h('p', null, text('programsIntro')) : null,
+    site.programs.length ? h('ul', { class: 'grid items-start gap-4 md:grid-cols-2' }, ...site.programs.map((program) => {
       const classes = site.classes.filter((item) => item.programIds.includes(program.id));
       return h('li', { class: card + ' space-y-2' }, h('h2', { class: 'break-words text-xl font-semibold' }, program.name),
-        classes.length ? h('ul', null, ...classes.map((item) => classLine(item, input, names, item.weekday))) : h('p', { class: 'text-muted-foreground' }, text('noProgramClasses')));
+        classes.length ? h('ul', null, ...classes.map((item) => classLine(item, input, names, item.weekday, undefined, program.id))) : h('p', { class: 'text-muted-foreground' }, text('noProgramClasses')));
     })) : empty(text('noPrograms')), calls(input)];
 }
 /** This week's cancelled, one-off and moved sessions by date, or nothing when the week runs as the timetable says. */
@@ -199,7 +208,7 @@ function weekChanges(input: SitePageInput, names: ReadonlyMap<string, string>) {
   if (!sessions.length) return null;
   const dates = [...new Set(sessions.map((session) => session.date))];
   return section(text('thisWeek'), h('p', null, text('thisWeekIntro')),
-    h('div', { class: 'grid gap-4 md:grid-cols-2 lg:grid-cols-3' }, ...dates.map((date) =>
+    h('div', { class: 'grid items-start gap-4 md:grid-cols-2 lg:grid-cols-3' }, ...dates.map((date) =>
       h('section', { class: card }, h('h3', { class: 'text-lg font-semibold' }, dateHeading(date)),
         h('ul', null, ...sessions.filter((session) => session.date === date).map((session) => classLine(session, input, names, null, session.change)))))));
 }
@@ -207,8 +216,9 @@ function schedulePage(input: SitePageInput) {
   const text = textFor(input.t), { site } = input, names = new Map(site.programs.map((program) => [program.id, program.name]));
   const days = [...new Set(site.classes.map((item) => item.weekday))];
   return [h('h1', { class: 'text-3xl font-bold' }, text('nav.schedule')),
-    h('p', null, text('scheduleIntro', { timezone: site.gym.timezone })),
-    days.length ? h('div', { class: 'grid gap-4 md:grid-cols-2 lg:grid-cols-3' }, ...days.map((day) =>
+    // This week's one-off sessions show times too, so the time zone line stays with them.
+    days.length || site.sessions.length ? h('p', null, text('scheduleIntro', { timezone: site.gym.timezone })) : null,
+    days.length ? h('div', { class: 'grid items-start gap-4 md:grid-cols-2 lg:grid-cols-3' }, ...days.map((day) =>
       h('section', { class: card }, h('h2', { class: 'text-lg font-semibold' }, weekdayName(day)),
         h('ul', null, ...site.classes.filter((item) => item.weekday === day).map((item) => classLine(item, input, names, null))))))
       : empty(text('noClasses')),
@@ -226,9 +236,9 @@ function planLine(plan: SitePlan, input: SitePageInput) {
 }
 function plansPage(input: SitePageInput) {
   const text = textFor(input.t), { site } = input;
-  return [h('h1', { class: 'text-3xl font-bold' }, text('nav.plans')), h('p', null, text('plansIntro')),
+  return [h('h1', { class: 'text-3xl font-bold' }, text('nav.plans')), site.plans.length ? h('p', null, text('plansIntro')) : null,
     site.plans.length ? h('ul', { class: 'grid gap-4 sm:grid-cols-2 lg:grid-cols-3' }, ...site.plans.map((plan) => planLine(plan, input))) : empty(text('noPlans')),
-    calls(input, true)];
+    calls(input, true, site.plans.length > 0)];
 }
 function coachesPage(input: SitePageInput) {
   const text = textFor(input.t), { site } = input;

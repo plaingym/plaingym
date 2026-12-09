@@ -1,7 +1,7 @@
 {
   "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
   "title": "Reserve uma aula particular",
-  "intro": "Escolha uma aula, um dia e um horário com um dos nossos professores. Você não precisa ser aluno.",
+  "intro": "Reserve um horário com um dos nossos professores; você não precisa ser aluno.",
   "membersOnly": "Entre no portal do aluno para reservar uma aula particular.",
   "signIn": "Entrar no portal do aluno",
   "unavailable": "Fale com a academia para reservar uma aula particular.",

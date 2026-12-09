@@ -49,8 +49,9 @@ function linkDocument({ data, state, portalClaim, keepCard, processing = false, 
   const payable = data?.purpose === 'pay_invoice' && ['open', 'past_due'].includes(data.invoice.invoice.status) && data.invoice.invoice.amountCents !== 0
     && !cardChargeIssue(data.invoice.invoice.amountCents, data.invoice.invoice.currency);
   const kept = data?.purpose === 'onboarding' ? keepCard ?? null : null;
+  // Portal access is optional, so it is never the primary: the card or the next signature is.
   const primaryAction = data?.purpose === 'onboarding'
-    ? portalClaim ? 'portal' : kept ? unsigned ? 'waiver' : 'keep'
+    ? kept ? unsigned ? 'waiver' : 'keep'
       : !data.paymentMethods.some(method => method.last4) ? 'card' : unsigned ? 'waiver' : 'complete'
     : data?.purpose === 'update_card' ? 'card' : data?.purpose === 'sign_waiver' ? 'waiver' : payable ? 'invoice' : 'complete';
   const methodText = (method: { type: string; bankName: string | null; last4: string }) =>
@@ -61,6 +62,10 @@ function linkDocument({ data, state, portalClaim, keepCard, processing = false, 
   const title = !state && data?.purpose === 'unsubscribe' ? announcementText('title')
     : state === 'paid' ? text('completedTitle') : text(state ?? data?.purpose ?? 'unavailable');
   const money = (value: number, currency: string) => formatMoney(value, currency, locale);
+  /** Whose page it is: the gym's logo, when set, and name. */
+  const gymHeader = () => gymName ? h('header', { class: 'space-y-2' },
+    logoKey ? gymLogo(logoKey, gymName) : null,
+    h('p', { class: 'break-words font-semibold' }, gymName)) : null;
   const date = (value: string) => new Intl.DateTimeFormat(locale, { dateStyle: 'long', timeZone: timezone })
     .format(zonedInstant(value, '12:00', timezone, { gap: 'shift' })!);
   const settling = processing || (data?.purpose === 'pay_invoice' && data.invoice.invoice.status === 'processing');
@@ -140,9 +145,7 @@ function linkDocument({ data, state, portalClaim, keepCard, processing = false, 
       data || (tablet && state === 'alreadyDone') ? h('script', { src: '/l/client.js', defer: true }) : null),
     h('body', { class: 'm-0 bg-background text-foreground', 'data-state': state ?? '', 'data-purpose': data?.purpose ?? '', 'data-tablet': String(tablet) },
       h('main', { class: 'mx-auto w-full max-w-2xl space-y-6 px-4 py-6 sm:px-6 sm:py-10' },
-        gymName ? h('header', { class: 'space-y-2' },
-          logoKey ? gymLogo(logoKey, gymName) : null,
-          h('p', { class: 'break-words font-semibold' }, gymName)) : null,
+        gymHeader(),
         tablet ? h('aside', { class: panel }, h('p', { class: 'font-semibold' }, text('tablet')), h('p', null, text('tabletHelp')),
           h('a', { class: secondaryButton, href: '/l/cleared', 'data-exit': true }, text('clear'))) : null,
         notice ?? h('header', { class: 'space-y-2' }, h('h1', { class: 'text-2xl font-bold sm:text-3xl' }, title),
@@ -154,12 +157,13 @@ function linkDocument({ data, state, portalClaim, keepCard, processing = false, 
           h('form', { 'data-portal-claim': true, class: 'space-y-4' },
             h('label', { for: 'portal-email', class: 'block space-y-1' }, text('portalEmail'), h('input', { id: 'portal-email', name: 'email', type: 'email', required: true, maxlength: 254, autocomplete: 'username', class: input })),
             portalClaim.password ? h('label', { for: 'portal-password', class: 'block space-y-1' }, text('portalPassword'), h('input', { id: 'portal-password', name: 'password', type: 'password', required: true, minlength: 12, maxlength: 128, autocomplete: 'new-password', class: input })) : null,
-            h('button', { type: 'submit', class: button }, text('portalClaim')))) : null,
+            h('button', { type: 'submit', class: secondaryButton }, text('portalClaim')))) : null,
         invoice, card, waivers, unsubscribe,
         data && data.purpose !== 'sign_waiver' && data.purpose !== 'unsubscribe' ? h('button', { type: 'button', class: primaryAction === 'complete' ? button : secondaryButton, 'data-complete': true }, text('checkCompletion')) : null,
         data ? h('noscript', null, text('javascript')) : null,
         h('footer', { class: 'flex flex-wrap gap-x-4' }, h('a', { href: '/source', rel: 'noreferrer', class: 'inline-flex min-h-11 items-center underline' }, text('source')), buildLabelItem(undefined, buildLabel(undefined, undefined, t)))),
-      data?.purpose !== 'unsubscribe' ? h('template', { id: 'completed-message' }, h('section', { class: panel, tabindex: -1 },
+      // The script swaps the page's content for this, so it keeps whose page it is.
+      data?.purpose !== 'unsubscribe' ? h('template', { id: 'completed-message' }, gymHeader(), h('section', { class: panel, tabindex: -1 },
         h('h1', { class: 'text-2xl font-bold' }, text('completedTitle')),
         h('p', null, text(settling ? 'bankProcessing' : 'completed_' + (data?.purpose ?? 'onboarding'))),
         h('a', { class: button, href: '/portal' }, text('portalSignIn')))) : null,

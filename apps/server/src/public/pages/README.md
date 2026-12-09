@@ -10,7 +10,7 @@ The shared shell on `/join`, `/trial` and `/drop-in` (including their status
 pages) shows the gym's address, public phone and public email when configured.
 The address comes from Settings → Gym details; phone and email come from
 Settings → Website and remain public with the website switched off. Missing
-channels are omitted; with no contact details, visitors see a short fallback.
+channels are omitted; with no contact details at all, the page has no contact card.
 Its footer links `/join`, `/trial`, `/drop-in`, the portal and the source code,
 and `/privates` while the gym has private lessons on (the request's enabled
 modules, passed to `publicLayout` as `privates`).

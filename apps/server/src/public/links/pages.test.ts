@@ -67,6 +67,14 @@ describe('signed-link presentation and return receipts', () => {
     const controls = [...page.split('</main>')[0]!.matchAll(/<(?:a|button)\b[^>]*\bclass="([^"]*)"/g)];
     expect(controls.filter(([, classes]) => classes?.split(' ').includes('bg-primary'))).toHaveLength(1);
     expect(page).toMatch(/class="[^"]*bg-background[^"]*" data-clear-signature/);
+    // Optional portal access is never the primary: with no saved card, adding one is.
+    expect(page).toMatch(/class="[^"]*bg-background[^"]*">Create portal access</);
+    expect(page).toMatch(/class="[^"]*bg-primary[^"]*" data-checkout/);
+  });
+  it('keeps the gym name on the confirmation the page script swaps in', () => {
+    const page = linkPage({ now, timezone: 'UTC', t, gymName: 'North <Gym>', data: { purpose: 'update_card', paymentMethods: [] } });
+    const template = page.slice(page.indexOf('<template id="completed-message">'));
+    expect(template).toMatch(/^<template id="completed-message"><header[^>]*>.*North &lt;Gym&gt;.*<\/header><section/);
   });
   it.each(['alreadyDone', 'unavailable', 'replaced', 'cleared'] as const)('keeps gym branding on the %s page', state => {
     const page = linkPage({ now, timezone: 'UTC', t, state, gymName: 'North <Gym>', logoKey: 'gym/website/logo/one.png' });

@@ -7,6 +7,7 @@ import { pageLanguage, t } from '../../lib/i18n.js';
 import { Page, PageHeader, PageSection } from '../../components/ui/page.js';
 import { Card } from '../../components/ui/card.js';
 import { Button } from '../../components/ui/button.js';
+import { Disclosure } from '../../components/ui/disclosure.js';
 import { DemoMenuLink, useDemoExpiry, useDemoJoin, useDemoLogin, useDemoMenu, useDemoMode } from './notice.js';
 import { instantLabel } from '../../lib/instant.js';
 import { CreateCopyButton } from './copy.js';
@@ -88,7 +89,9 @@ function SandboxLanding() {
           <span className="w-fit rounded-lg bg-secondary p-3 text-primary"><DemoIcon name={role} /></span>
           <h3 className="text-lg font-semibold">{t(`demo/demo:${role}Label`)}</h3>
           <p className="flex-1">{t(roleHelp(role, ranks))}</p>
-          <Button type="button" variant="outline" className="w-full" disabled={pending} onClick={() => { void login(role); }}>{t(`demo/demo:${role}`)}</Button>
+          {/* Signing in as the owner is where most visitors start: the page's one primary action, unless the shared demo
+            offers a private copy, which is its primary. */}
+          <Button type="button" variant={role === 'owner' && !showcase ? 'default' : 'outline'} className="w-full" disabled={pending} onClick={() => { void login(role); }}>{t(`demo/demo:${role}`)}</Button>
         </Card>)}</div>
         {members.length > 0 && <Card className="space-y-3 p-4 sm:p-6">
           <h3 className="text-lg font-semibold">{t('demo/landing:joinedTitle')}</h3><p>{t('demo/landing:joinedHelp')}</p>
@@ -160,7 +163,10 @@ function LeaderboardCard({ showcase }: { showcase: boolean }) {
           <DemoMenuLink href={`${leaderboardPath}?style=${style}`}>{t(`displays/leaderboard:style.${style}`)}</DemoMenuLink>
         </li>)}</ul>
       </nav>
-      <p>{t(showcase ? 'demo/landing:leaderboardStudentShowcase' : 'demo/landing:leaderboardStudent')}</p>
+      <Disclosure summary={t('demo/landing:leaderboardPhotos')}>
+        <p>{t('demo/landing:leaderboardPhotosHelp')}</p>
+        <p>{t(showcase ? 'demo/landing:leaderboardStudentShowcase' : 'demo/landing:leaderboardStudent')}</p>
+      </Disclosure>
     </PageSection>
   </Card>;
 }
@@ -177,7 +183,7 @@ function GymScreens({ showcase }: { showcase: boolean }) {
     <span className="mb-4 inline-flex rounded-lg bg-secondary p-3 text-primary"><DemoIcon name="displays" /></span>
     <PageSection title={t('demo/landing:screensTitle')}>
       <p>{t(showcase ? 'demo/landing:screensHelpShowcase' : 'demo/landing:screensHelp')}</p>
-      <ul className="grid grid-cols-2 gap-4 lg:grid-cols-3">{screens.map(({ screen, key, path, code }) => {
+      <ul className="grid gap-4 sm:grid-cols-3">{screens.map(({ screen, key, path, code }) => {
         const name = t(`demo/landing:${key}`);
         return <li key={screen} className="flex min-w-0 flex-col justify-between gap-2">
           {/* The code draws its own white ground, so it scans in the dark theme too. */}
