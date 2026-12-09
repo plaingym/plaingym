@@ -76,6 +76,22 @@ and [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
   rolled back can stay open for staff to void. If you rolled back to a nightly release and disconnected and reconnected
   Stripe there, check in Stripe the card refunds of private lessons cancelled before that disconnect: the app can send
   one you already refunded in Stripe yourself.
+- How much of a payment a dispute is about is now kept with the dispute record. The previous minor release neither
+  reads nor writes it, so a dispute opened while you are rolled back has no amount after you upgrade again. One still
+  open then gets its amount from Stripe's next update of it, but one also lost while you were rolled back keeps none,
+  and the app counts the whole payment as repaid by the bank, though the dispute may have been for less. A staff refund
+  of what is left of that payment is then refused as exceeding it, and cancelling a private lesson paid by it neither
+  refunds the rest nor counts it as owed back. Check in Stripe the amount of any dispute that was opened and lost while
+  you were rolled back, and refund the rest of the payment there if it is owed.
+- A refund that staff record with **Already refunded in Stripe** is now matched to Stripe's own report of that refund,
+  so it counts once. The previous minor release doesn't know the difference: while you are rolled back to it, Stripe's
+  report of a refund recorded that way is saved as a second refund of the same money. The invoice then shows more
+  refunded than it was and can count as fully refunded, which takes back a class pack's credits. When the two together
+  exceed the payment, a refund the app started on that payment and has no answer from Stripe for yet is marked failed
+  to make room; when there is none, the report fails and shows as a failed Stripe webhook on the **Health** page, and
+  replaying it after you upgrade again (`gym-app replay`) records it once. Upgrading again doesn't merge the two
+  refunds. After a rollback, check in Stripe the refunds of
+  every payment on which staff recorded one that way, and compare them with the invoice's refunds.
 
 ## [1.2.0] - 2026-12-05
 
