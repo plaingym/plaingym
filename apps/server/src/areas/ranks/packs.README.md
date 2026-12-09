@@ -24,6 +24,10 @@ without it use their name. Every shipped definition has a summary. A pack may ca
 `translations` (a language tag listed in `locales/languages.json` to a non-empty
 `name` and `summary`); the catalog answers a pack's text in the language the wizard
 names in `X-Setup-Language`, else in English (`packText` in `packs.loader.ts`).
+When loading, the loader skips a translation whose tag isn't listed (or is English)
+and logs a warning naming the pack and tag, so one such pack never empties the
+catalog; the pack's other languages still load. The schema itself stays strict,
+and a test fails a shipped pack that names an unlisted tag.
 
 Each application runs in one gym transaction. A unique installation row and row
 lock serialize simultaneous applications of the same pack. Entity UUIDs retain

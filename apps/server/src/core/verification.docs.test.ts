@@ -12,6 +12,7 @@ const read = (path: string) => readFileSync(resolve(root, path), 'utf8');
 // These read recorded responses, locale expectations, or files written by the test itself.
 // A new source reader must be in verify's always-run list (or be a *.docs.test.ts).
 const fixtureReaders = new Set([
+  'apps/server/src/areas/ranks/packs.loader.test.ts',
   'apps/server/src/areas/billing/packs/ledger-writers.test.ts',
   'apps/server/src/areas/billing/runner/runner.collection.test.ts',
   'apps/server/src/areas/billing/signed-link-checkout.runtime.test.ts',

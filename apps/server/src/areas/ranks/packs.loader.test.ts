@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { execFile } from 'node:child_process';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { contentPackSchema } from '@plaingym/shared';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { setLogSink } from '../../core/log.js';
 import { loadContentPacks, packText } from './packs.loader.js';
 
 const directories: string[] = [];
@@ -126,11 +128,32 @@ describe('content pack disk loader', () => {
     { 'pt-BR': { name: 'Exemplo', summary: '  ' } },
     { 'pt-BR': { name: 'Exemplo' } },
     { 'pt-BR': { name: 'Exemplo', summary: 'Um exemplo.', extra: 'x' } },
-    { 'xx-YY': { name: 'Exemplo', summary: 'Um exemplo.' } },
-    { 'pt-br': { name: 'Exemplo', summary: 'Um exemplo.' } },
-    { en: { name: 'Example', summary: 'An example.' } },
-  ])('refuses a bad language tag or empty or missing text: %j', async (translations) => {
+  ])('refuses empty or missing text: %j', async (translations) => {
     await expect(loadContentPacks(await catalog({ 'invalid.json': { ...definition, translations } }))).rejects.toThrow();
+  });
+  it('skips a language tag that is not listed, with a warning naming the pack and tag, and loads the rest', async () => {
+    const lines: string[] = [];
+    const previous = setLogSink((line) => { lines.push(line); });
+    try {
+      const text = { name: 'Exemplo', summary: 'Um exemplo.' };
+      const [pack] = await loadContentPacks(await catalog({
+        'a.json': { ...definition, translations: { 'pt-BR': text, 'xx-YY': text, 'pt-br': text, en: text } },
+      }));
+      expect(pack!.translations).toEqual({ 'pt-BR': text });
+      const warnings = lines.map((line) => JSON.parse(line) as Record<string, unknown>);
+      expect(warnings.map((w) => [w.level, w.event, w.pack, w.language])).toEqual(
+        ['xx-YY', 'pt-br', 'en'].map((tag) => ['warn', 'packs.language_unlisted', 'example', tag]));
+    } finally { setLogSink(previous); }
+  });
+  it('still fails the strict schema for an unlisted tag, which is what keeps shipped packs honest', () => {
+    const text = { name: 'Exemplo', summary: 'Um exemplo.' };
+    expect(contentPackSchema.safeParse({ ...definition, translations: { 'xx-YY': text } }).success).toBe(false);
+    expect(contentPackSchema.safeParse({ ...definition, translations: { 'pt-BR': text } }).success).toBe(true);
+  });
+  it('lists only listed languages in every shipped pack', async () => {
+    const directory = fileURLToPath(new URL('../../../../../packs/', import.meta.url));
+    for (const name of (await readdir(directory)).filter((file) => file.endsWith('.json')))
+      expect(contentPackSchema.safeParse(JSON.parse(await readFile(join(directory, name), 'utf8'))).success, name).toBe(true);
   });
   it('rejects malformed JSON and duplicate pack identities', async () => {
     const directory = await catalog({ 'a.json': definition });
