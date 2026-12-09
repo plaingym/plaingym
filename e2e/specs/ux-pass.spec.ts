@@ -181,7 +181,7 @@ async function walkKiosk(page: Page, capture: Capture, origin: string, member?: 
 }
 
 /** The core public pages, the forms empty and then refused for missing fields, on any gym. */
-async function walkPublic(page: Page, capture: Capture, origin: string) {
+async function walkPublic(page: Page, capture: Capture, origin: string, populated: boolean) {
   for (const kind of ['trial', 'drop-in'] as const) {
     if (!await capture.step(page, kind, async () => { await visit(page, origin + '/' + kind); await expect(page.locator('h1').first()).toBeVisible(); })) continue;
     const submit = page.locator('main form button[type=submit]').first();
@@ -202,6 +202,15 @@ async function walkPublic(page: Page, capture: Capture, origin: string) {
     await capture.step(page, 'join-form-errors', async () => {
       await page.getByRole('button', { name: /^(Continue to payment|Join|Submit)/ }).first().click();
       await settle(page);
+    });
+  }
+  // Private lessons are off on a fresh gym, where /privates answers 404, so only the populated walk has the page.
+  if (populated) {
+    await capture.step(page, 'privates', async () => {
+      const response = await page.goto(origin + '/privates');
+      expect(response?.status(), 'the page answers').toBeLessThan(400);
+      await settle(page);
+      await expect(page.locator('h1').first()).toBeVisible();
     });
   }
   for (const site of ['home', 'programs', 'schedule', 'plans', 'coaches', 'contact']) {
@@ -229,7 +238,7 @@ test('a fresh gym: empty admin screens, kiosk, public pages and sign-in', async 
     await walkAdmin(page, new Capture('admin', 'empty'), gymOrigin, adminScreens({ populated: false }).filter(screen => screen.name === 'imports'));
     await captureUpdateBanner(page, new Capture('update-banner', 'empty'), gymOrigin);
     await context.clearCookies();
-    await walkPublic(page, new Capture('public-empty', 'empty'), gymOrigin);
+    await walkPublic(page, new Capture('public-empty', 'empty'), gymOrigin, false);
     // A staff invitation's own page, signed out, as the invited person sees it.
     const invite = await install.clients.owner.json<{ data: { invitationUrl: string } }>('/api/staff/invitations', 'POST',
       { email: `ux-${Date.now()}@example.invalid`, role: 'coach', delivery: 'print' });
@@ -274,6 +283,43 @@ test('a fresh gym: empty admin screens, kiosk, public pages and sign-in', async 
 
 const portalScreens = [['home', '/portal'], ['schedule', '/portal/schedule'], ['checkin', '/portal/checkin'], ['progress', '/portal/progress'],
   ['billing', '/portal/billing'], ['waivers', '/portal/waivers'], ['household', '/portal/household'], ['account', '/portal/account']] as const;
+/** Private lessons are off on a fresh gym, so these screens only exist in the populated walk. */
+const portalPrivateScreens = [['privates', '/portal/privates'], ['privates-packs', '/portal/privates/packs'], ['privates-book', '/portal/privates/book']] as const;
+
+/** The gym's display link, its documents (text, PDF, image) and up to two round timers, then each page they open and the leaderboard in each style, signed out. */
+async function walkDisplays(browser: Browser, owner: Client, origin: string, capture: Capture) {
+  const [context, page] = await openContext(browser);
+  try {
+    // Reuse what the demo seed holds: its link, its documents of every kind and its timers.
+    const state = (await owner.json<{ data: { revision: number; link: { token: string } | null } }>('/api/displays/link')).data;
+    const link = state.link ?? (await owner.json<{ data: { link: { token: string } | null } }>('/api/displays/link', 'POST', { revision: state.revision })).data.link;
+    const documents = (await owner.json<{ data: { id: string; title: string; kind: string }[] }>('/api/displays/documents')).data;
+    const timers = (await owner.json<{ data: { name: string; publicKey: string }[] }>('/api/timers')).data;
+    if (!link) throw new Error('The display link was not created');
+    const display = '/display/' + encodeURIComponent(link.token);
+    // Each page with the text it must show, so an error page cannot pass for the screen.
+    const pages: [string, string, string | null][] = [['hub', display, null]];
+    for (const kind of ['text', 'pdf', 'image']) {
+      const found = documents.find((item) => item.kind === kind);
+      if (found) pages.push([`document-${kind}`, `${display}/documents/${found.id}`, found.title]);
+      else await capture.gap(`document-${kind}`, `The seed has no ${kind} document`);
+    }
+    timers.slice(0, 2).forEach((timer, index) => {
+      pages.push([`timer-${index + 1}`, `${display}/timers/${encodeURIComponent(timer.publicKey)}`, timer.name]);
+      pages.push([`timer-public-${index + 1}`, '/timer/' + encodeURIComponent(timer.publicKey), timer.name]);
+    });
+    if (!timers.length) await capture.gap('timer','The seed has no timer');
+    // The style query is honoured only by demo gyms, so these shots carry the demo's style switcher.
+    for (const style of ['list', 'podium', 'pips', 'week_grid', 'race', 'pulse']) pages.push(['leaderboard-' + style, `${display}/leaderboard?style=${style}`, null]);
+    for (const [name, path, text] of pages) await capture.step(page, name, async () => {
+      const response = await page.goto(origin + path);
+      expect(response?.status(), 'the page answers').toBeLessThan(400);
+      await settle(page);
+      if (text) await expect(page.getByText(text, { exact: false }).first()).toBeVisible();
+      else await expect(page.locator('h1, h2').first()).toBeVisible();
+    });
+  } catch (error) { await capture.gap('displays', error instanceof Error ? error.message : String(error)); } finally { await context.close(); }
+}
 
 async function signedIn(browser: Browser, client: Client, viewport = sizes[0]): Promise<[BrowserContext, Page]> {
   const [context, page] = await openContext(browser, { viewport });
@@ -316,7 +362,7 @@ test('the demo sandbox: populated admin, portal, kiosk, signed links, public pag
     });
     await closeDialog(guest);
     await new Capture('sign-in').step(guest, 'login-demo', async () => { await visit(guest, origin + '/login'); });
-    await walkPublic(guest, new Capture('public'), origin);
+    await walkPublic(guest, new Capture('public'), origin, true);
   } finally { await guestContext.close(); }
 
   // Admin as the owner, every screen with its tabs and dialogs; then a coach's view.
@@ -337,11 +383,13 @@ test('the demo sandbox: populated admin, portal, kiosk, signed links, public pag
     });
   } finally { await coachContext.close(); }
 
+  await walkDisplays(browser, owner, origin, new Capture('displays'));
+
   // The member portal, as the demo's student.
   const [studentContext, portal] = await signedIn(browser, await demoClient(sandbox, 'student'));
   try {
     const capture = new Capture('portal');
-    for (const [name, path] of portalScreens) {
+    for (const [name, path] of [...portalScreens, ...portalPrivateScreens]) {
       await capture.step(portal, name, async () => { await visit(portal, origin + path); await expect(portal.locator('h1').first()).toBeVisible(); });
     }
     await capture.step(portal, 'schedule-class', async () => {

@@ -65,11 +65,21 @@ export function adminScreens({ populated, owner }: { populated: boolean; owner?:
       await page.getByRole('button', { name: 'Show token', exact: true }).click();
       await expect(page.getByRole('button', { name: 'Hide token', exact: true })).toBeVisible();
     } }] },
+    { name: 'privates', path: '/admin/privates' },
     { name: 'health', path: '/admin/health' },
     { name: 'account', path: '/admin/account' },
+    // After the other screens, so a form that leaves the page unusable cannot hide a later screen. A missing button (the section is off) is a recorded gap.
+    { name: 'settings-forms', path: '/admin/settings', dialogs: [{ name: 'new-lesson-type', button: 'New lesson type' },
+      { name: 'new-private-pack', button: 'Create private lesson pack' }, { name: 'add-document', button: 'Add a document' }] },
   ];
+  // On a fresh gym private lessons are off, and a form that fails to open there leaves the next screen unreachable: only the populated walk opens these.
+  const forms = screens.pop()!;
   if (!populated) return screens;
   return [...screens,
+    // Private lessons are off on a fresh gym, where these two show an error page, so only the populated walk has them.
+    { name: 'privates-availability', path: '/admin/privates/availability',
+      dialogs: [{ name: 'add-window', button: 'Add window' }, { name: 'add-time-off', button: 'Add time off' }] },
+    { name: 'privates-book', path: '/admin/privates/book' },
     { name: 'outbox', path: '/admin/outbox' },
     { name: 'member-profile', path: '', open: firstLink('/admin/members', '/admin/members/'), tabs: true },
     { name: 'lead-detail', path: '', open: firstLink('/admin/leads', '/admin/leads/') },
@@ -89,6 +99,8 @@ export function adminScreens({ populated, owner }: { populated: boolean; owner?:
       await page.goto(origin + '/admin/billing/invoices/' + held.id);
       await settle(page);
     }, dialogs: [{ name: 'release', button: 'Release review hold' }] },
+    forms,
+    // Last: its dialog stays open, which blocks the menu.
     { name: 'session', path: '', open: async (page, origin) => {
       const [response] = await Promise.all([
         page.waitForResponse(response => new URL(response.url()).pathname === '/api/schedule/sessions' && response.ok()),

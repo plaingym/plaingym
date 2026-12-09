@@ -41,7 +41,9 @@ Everything goes to the git-ignored `e2e/coverage/ux-pass/`; never commit the ima
 The surfaces: the setup wizard (each step, on the fresh install before anything else touches it), the admin screens
 with their tabs and main dialogs (fresh and populated), a coach's view, the update banner in each state it can show (the
 release check's answer is supplied by the browser), the member portal, the kiosk, the signed-link pages, `/join`,
-`/trial`, `/drop-in`, the public website, sign-in, the staff invitation page and the demo's own pages.
+`/trial`, `/drop-in`, `/privates`, the public website, sign-in, the staff invitation page, the demo's own pages and the
+gym's display pages (the hub, a document of each kind, the round timers and the leaderboard in each board style, signed out).
+The admin and portal private-lesson screens are part of the admin and portal walks.
 
 ## Projects
 
