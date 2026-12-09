@@ -259,15 +259,9 @@ export function createPaymentService(options: PaymentOptions = {}) {
       }
     },
     async releaseHold(context: MutationContext, invoiceId: string) {
-      return scope(context.gymId, async tx => {
-        const row = await loadInvoice(tx, invoiceId, true);
-        if (!['open', 'past_due'].includes(row.status)) paymentConflict('not_payable', 'Invoice is not available for review');
-        if (!row.needsReview) return presentInvoice(row);
-        const changed = (await tx.update(invoices).set({ needsReview: false }).where(eq(invoices.id, invoiceId)).returning())[0]!;
-        await catalogAudit(tx, context, clock, 'billing.invoice.review_released', 'invoice', invoiceId,
-          { needsReview: true }, { needsReview: false });
-        return presentInvoice(changed);
-      });
+      // The transition releases the hold and queues the failure notice a held erased-household debit skipped, in one transaction.
+      await transitions.releaseHold(context, { invoiceId: c.idSchema.parse(invoiceId) });
+      return scope(context.gymId, async tx => presentInvoice(await loadInvoice(tx, invoiceId)));
     },
     /**
      * Stops waiting for a Checkout bank debit the sweep flagged for checking. Stripe is read after the click, and only an

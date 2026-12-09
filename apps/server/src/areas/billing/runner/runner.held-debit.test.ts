@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import '@hono/zod-openapi';
+import { describe, expect, it } from 'vitest';
+import { eq } from 'drizzle-orm';
+import { invoices, uuidv7 } from '@plaingym/db';
+import { localDate } from '@plaingym/shared/time';
+import { FakeJobs } from '../../../infra/jobs/index.js';
+import { createMembersService } from '../../members/members.js';
+import { readEffects } from '../transitions/effects.test-helper.js';
+import { retryAt } from './eligibility.js';
+import { useRunnerFixture } from './runner.fixture.test-helper.js';
+
+const { db, factory, fixture, invoice } = useRunnerFixture();
+const day = 86_400_000;
+
+describe('releasing a held debit of an erased household', () => {
+  /** A bank debit that failed after its household's last member was erased, so the invoice is held and nothing was sent. */
+  async function held() {
+    const f = await fixture(), bill = await invoice(f), context = { gymId: f.gymId, actor: { kind: 'system' as const } };
+    const attempt = await factory('paymentAttempts', f.gymId, { invoiceId: bill.id, attemptNumber: 1, status: 'pending',
+      paymentIntentId: 'pi_debit', stripeCustomerId: 'cus_test', savedPaymentMethod: 'pm_test', amountCents: bill.amountCents, currency: bill.currency });
+    const request = { invoiceId: bill.id, paymentIntentId: 'pi_debit', attemptId: attempt.id };
+    await f.transitions.paymentProcessing(context, request);
+    f.clock.advance(3_600_000);
+    const members = createMembersService({ scope: db.forGym, clock: f.clock });
+    await members.eraseMember(context, f.member.id, { revision: 1 }, { jobs: new FakeJobs(f.clock), timezone: 'UTC' });
+    f.clock.advance(3_600_000);
+    await members.createMember(context, { householdId: f.home.id, firstName: 'New', lastName: 'Person' } as Parameters<typeof members.createMember>[1]);
+    await f.transitions.cardFailed(context, { ...request, outcome: 'insufficient_funds' });
+    const notices = () => readEffects(db.forGym, f.gymId, { invoiceId: bill.id, kind: 'dunning' });
+    const retries = () => readEffects(db.forGym, f.gymId, { invoiceId: bill.id, kind: 'retry' });
+    const release = () => f.transitions.releaseHold(context, { invoiceId: bill.id });
+    expect((await f.read()).invoices.find(row => row.id === bill.id)).toMatchObject({ needsReview: true, status: 'past_due' });
+    expect(await notices()).toHaveLength(0);
+    return { f, bill, context, attempt, notices, retries, release };
+  }
+  const unfinished = (rows: Awaited<ReturnType<Awaited<ReturnType<typeof held>>['retries']>>) => rows.filter(row => !row.dismissedAt && !row.completedAt);
+
+  it('queues the skipped failure notice once, for the failed attempt, and a second release queues none', async () => {
+    const { f, bill, attempt, notices, release } = await held();
+    f.clock.advance(3_600_000);
+    expect(await release()).toMatchObject({ outcome: 'applied' });
+    expect((await notices()).map(row => row.work)).toEqual([{ kind: 'dunning', invoiceId: bill.id, attemptId: attempt.id, bankCode: 'insufficient_funds' }]);
+    expect(await release()).toMatchObject({ outcome: 'ignored' });
+    expect(await notices()).toHaveLength(1);
+  });
+  it('queues nothing when the invoice already has a notice for that attempt, or was paid before the release', async () => {
+    const sent = await held();
+    await sent.f.transitions.releaseHold(sent.context, { invoiceId: sent.bill.id });
+    expect(await sent.notices()).toHaveLength(1);
+    // Held again, with the notice already queued for the same attempt: the release adds no second one.
+    await db.forGym(sent.f.gymId, tx => tx.update(invoices).set({ needsReview: true }).where(eq(invoices.id, sent.bill.id)));
+    await sent.release();
+    expect(await sent.notices()).toHaveLength(1);
+    const paid = await held();
+    await paid.f.transitions.manualPayment(paid.context, { invoiceId: paid.bill.id, paymentId: uuidv7(), amountCents: paid.bill.amountCents,
+      currency: paid.bill.currency, paidAt: paid.f.clock.now().toISOString(), method: 'cash', reference: 'receipt-1' });
+    await expect(paid.release()).rejects.toMatchObject({ code: 'conflict' });
+    expect(await paid.notices()).toHaveLength(0);
+  });
+  it('keeps a retry due later than a day after the release, and moves one due sooner to a day after it', async () => {
+    const quick = await held(), tz = (await quick.f.settings.get(quick.f.gymId)).timezone;
+    const before = unfinished(await quick.retries());
+    expect(before.length).toBeGreaterThan(1);
+    await quick.release();
+    expect(unfinished(await quick.retries()).map(row => row.id)).toEqual(before.map(row => row.id));
+    const soon = await held();
+    const [next, ...rest] = unfinished(await soon.retries());
+    const due = retryAt(localDate(next!.createdAt, tz), next!.work.retryDay!, tz);
+    soon.f.clock.advance(due.getTime() - soon.f.clock.now().getTime() - 2 * 3_600_000);
+    const releasedAt = soon.f.clock.now();
+    await soon.release();
+    const after = await soon.retries();
+    expect(after.find(row => row.id === next!.id)?.dismissedAt).not.toBeNull();
+    const moved = { ...next!.work, runAt: new Date(releasedAt.getTime() + day).toISOString() };
+    expect(unfinished(after).map(row => row.work)).toHaveLength(rest.length + 1);
+    expect(unfinished(after).map(row => row.work)).toEqual(expect.arrayContaining([moved, ...rest.map(row => row.work)]));
+  });
+});

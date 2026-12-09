@@ -156,8 +156,8 @@ export function createTransitionEffects(options: TransitionEffectOptions) {
       const canceled = work.kind === 'retry' && (await scope(gymId, tx => tx.select({ stoppedAt: invoices.retriesStoppedAt })
         .from(invoices).where(eq(invoices.id, work.invoiceId))))[0]?.stoppedAt;
       // A retry runs on its day counted from the transition.
-      const runAt = work.kind === 'retry' ? retryAt(localDate(row.createdAt, gym.timezone), work.retryDay!, gym.timezone)
-        : clock.now();
+      const runAt = work.kind !== 'retry' ? clock.now() : work.runAt ? new Date(work.runAt)
+        : retryAt(localDate(row.createdAt, gym.timezone), work.retryDay!, gym.timezone);
       // The effect ID is the job's idempotency key: publishing again after a lost acknowledgement enqueues nothing new.
       if (!canceled) await options.jobs.enqueue(effectJob, { effectId: row.id },
         { gymId, timezone: gym.timezone, runAt, idempotencyKey: row.id, maxAttempts: effectMaxAttempts });

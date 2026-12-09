@@ -17,6 +17,8 @@ export interface TransitionEffect {
   attemptId?: string;
   refundId?: string;
   retryDay?: number;
+  /** A retry moved off its day (an invoice released from a hold): run at this instant instead. Absent on older effects. */
+  runAt?: string;
   bankCode?: BankFailureCode;
   checkoutBankFailure?: true;
   /** A declined staff charge of a saved method on a one-off: send the failed-payment notice, no retries. Absent on older effects. */

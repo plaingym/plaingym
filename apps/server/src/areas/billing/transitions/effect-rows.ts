@@ -82,3 +82,19 @@ export async function findEffect(tx: Transaction, gymId: string, work: Transitio
     eq(effects.work, work), since ? gte(effects.createdAt, since) : undefined))
     .orderBy(asc(effects.createdAt), asc(effects.id)).limit(1))[0];
 }
+
+/**
+ * Whether a failure notice is already queued for a failed debit: any dunning effect naming its attempt, or, for a debit
+ * with no attempt row, one created at or after `since` (when the debit began).
+ */
+export async function hasFailureNotice(tx: Transaction, invoiceId: string, debit: { attemptId: string } | { since: Date }): Promise<boolean> {
+  const named = 'attemptId' in debit ? sql`${effects.work}->>'attemptId' = ${debit.attemptId}` : gte(effects.createdAt, debit.since);
+  return (await tx.select({ id: effects.id }).from(effects)
+    .where(and(eq(effects.invoiceId, invoiceId), eq(effects.kind, 'dunning'), named)).limit(1)).length > 0;
+}
+
+/** The invoice's retry instructions that have neither finished nor been dismissed, oldest first. */
+export function listUnfinishedRetries(tx: Transaction, invoiceId: string): Promise<EffectRow[]> {
+  return tx.select().from(effects).where(and(eq(effects.invoiceId, invoiceId), eq(effects.kind, 'retry'), unfinished()))
+    .orderBy(asc(effects.createdAt), asc(effects.id));
+}

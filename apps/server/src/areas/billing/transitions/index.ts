@@ -11,6 +11,8 @@ import type { ChargeOutcome } from '../../../infra/payments/index.js';
 import type { PaymentsResolver } from '../webhooks/inbox.js';
 import { isAssignmentInvoice } from '../assignment-invoices.js';
 import { bankAttemptsExhausted, holdErasedDebit, invoiceLateProcessing, invoiceProcessing, processingIntents, retriesStopped, revokeBankMethod } from './bank.js';
+import { queueHeldDebitNotice } from './held-debit.js';
+import { paymentConflict } from '../payments.errors.js';
 import { nextProcessingAudit } from './processing-audit.js';
 import { logError, logWarn } from '../../../core/log.js';
 import { checkoutReviewAction } from '../runner/reconciliation.js';
@@ -48,6 +50,8 @@ export type BillingInvoiceTransitions = Omit<InvoiceTransitions, 'processingFail
   processingFailed: (context: MutationContext, request: CheckoutProcessingFailure) => Promise<InvoiceTransitionResult>;
   releaseProcessing: (context: MutationContext, request: ProcessingRelease) => Promise<InvoiceTransitionResult>;
   recordFlaggedDebit: (context: MutationContext, request: FlaggedDebitRecord) => Promise<InvoiceTransitionResult>;
+  /** Staff release an invoice held for review; applied once, ignored when it isn't held, and queues the notice a held debit skipped. */
+  releaseHold: (context: MutationContext, request: { invoiceId: string }) => Promise<InvoiceTransitionResult>;
 };
 /**
  * Whether the owner may record this intent: the sweep flagged it for a customer mismatch, and any charge-runner attempt
@@ -255,6 +259,21 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
         return result('applied', next);
       });
     },
+    // Staff release an invoice held for review. The failure notice a held erased-household debit skipped is queued in
+    // this transaction (`queueHeldDebitNotice`); a release of an invoice no longer held changes nothing.
+    async releaseHold(context, request) {
+      idSchema.parse(request.invoiceId);
+      return scope(context.gymId, async tx => {
+        const invoice = await lockInvoice(tx, request.invoiceId);
+        if (!['open', 'past_due'].includes(invoice.status)) paymentConflict('not_payable', 'Invoice is not available for review');
+        if (!invoice.needsReview) return result('ignored', invoice);
+        const next = { ...invoice, needsReview: false };
+        await tx.update(invoices).set({ needsReview: false }).where(eq(invoices.id, invoice.id));
+        await audit(tx, context, clock, 'billing.invoice.review_released', 'invoice', invoice.id, { needsReview: false }, { needsReview: true });
+        await queueHeldDebitNotice(tx, context, clock, invoice);
+        return result('applied', next);
+      });
+    },
     // Records the payment as the webhook would have, once: a webhook or a repeat that recorded it first leaves the invoice
     // no longer processing, and this is ignored. The extra audit names the customer the owner accepted.
     async recordFlaggedDebit(context, request) {
@@ -449,6 +468,7 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
     paymentProcessing: (context, request) => published(context, service.paymentProcessing(context, request)),
     processingFailed: (context, request) => published(context, service.processingFailed(context, request)),
     releaseProcessing: (context, request) => published(context, service.releaseProcessing(context, request)),
+    releaseHold: (context, request) => published(context, service.releaseHold(context, request)),
     recordFlaggedDebit: (context, request) => published(context, service.recordFlaggedDebit(context, request)),
     settleZero: (context, request) => published(context, service.settleZero(context, request)),
     cardSucceeded: (context, request) => published(context, service.cardSucceeded(context, request)),
