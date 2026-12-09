@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { createTranslator } from '@plaingym/shared';
 import { placesOf, type Leaderboard } from './leaderboard.js';
 import { leaderboardPage } from './leaderboard.page.js';
-import { podiumBoard } from './leaderboard.podium.js';
+import { isLongName, podiumBoard } from './leaderboard.podium.js';
 import linkMessages from '../../../../../locales/en/displays/link.json' with { type: 'json' };
 import messages from '../../../../../locales/en/displays/leaderboard.json' with { type: 'json' };
 
@@ -95,7 +95,7 @@ describe('the Podium board', () => {
     }
   });
   it('gives a board with a long first name more width on a TV, and a step of three or more such names smaller text', () => {
-    /** The week of `counts` with the member at `index` given a twelve-letter first name. */
+    /** The week of `counts` with the member at `index` given a long (twelve-letter) first name. */
     const renamed = (index: number, ...counts: number[]) => {
       const board = week(...counts);
       return draw({ ...board, entries: board.entries.map((entry, at) => at === index ? { ...entry, firstName: 'Konstantinos' } : entry) });
@@ -103,7 +103,7 @@ describe('the Podium board', () => {
     const smaller = (body: Element, step: number) => [...body.querySelectorAll(`[data-step="${step}"] li`)]
       .map((member) => member.innerHTML.includes('lg:text-2xl'));
 
-    // Short names, up to eleven characters, keep the board as it is.
+    // Plain names of eleven letters or fewer keep the board as it is.
     const board = week(9, 8, 8, 8, 8, 8, 4);
     const body = draw({ ...board, entries: board.entries.map((entry) => ({ ...entry, firstName: 'Christopher' })) });
     expect(body.querySelector('[data-wide]')).toBeNull();
@@ -123,6 +123,16 @@ describe('the Podium board', () => {
     expect(smaller(long, 1)).toEqual([false]);
     expect(long.querySelector('[data-step="2"]')!.innerHTML).not.toMatch(/lg:(size|basis|text-lg)/);
     expect(long.querySelector('[data-crowded]')).toBeNull();
+  });
+  it('counts a wide name as long sooner than a narrow one, and never a name of eight characters or fewer', () => {
+    // Mixed names of nine to eleven letters with wide ones among them, and all-capital names of eleven.
+    for (const name of ['Maximiliano', 'Mwamwemban', 'McWilliams', 'ABCDEFGHIJK', 'KONSTANTIN', 'MWAMBAWAMBA']) {
+      expect(isLongName(name), name).toBe(true);
+    }
+    for (const name of ['Christopher', 'Alexander', 'Bartholome', 'Wilhelmina', 'Ada', 'MWMWMWMW', 'WWWWWWWW', 'Maximili', '']) {
+      expect(isLongName(name), name).toBe(false);
+    }
+    expect(isLongName('Konstantinos')).toBe(true);
   });
   it('measures each bar against the leader\'s count', () => {
     expect(bars(draw(week(4, 3, 2, 1)))).toEqual([['4', '25%']]);

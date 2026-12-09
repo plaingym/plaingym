@@ -24,8 +24,25 @@ const standings = {
 } as const;
 type Standing = { readonly [Key in keyof (typeof standings)['roomy']]: (typeof standings)[keyof typeof standings][Key] };
 
-/** Whether a first name is long enough to take extra lines on a step or in a bar: more than eleven characters. */
-const long = (entry: LeaderboardEntry) => [...entry.firstName].length > 11;
+/** How much room a letter takes against a plain lowercase one: `M` and `W` most, then `m`, `w` and the other capitals. */
+const letterWeight = (letter: string) => (letter === 'M' || letter === 'W' ? 1.7 : letter === 'm' || letter === 'w' ? 1.4
+  : letter !== letter.toLowerCase() ? 1.3 : 1);
+/** The most room a name takes before it counts as long: eleven plain lowercase letters. */
+const roomLimit = 11;
+/** A name this short or shorter is never long, whatever its letters. */
+const shortName = 8;
+/**
+ * Whether a first name is long enough to take extra lines on a step or in a bar: more than eleven letters' room, where
+ * capitals and the wide letters count for more, so a name in a wide font still fits a 1080p TV. A name of eight
+ * characters or fewer is never long.
+ */
+export function isLongName(firstName: string): boolean {
+  const letters = [...firstName];
+  // The first letter counts as plain: most names start with a capital, which the limit already allows for.
+  return letters.length > shortName
+    && letters.reduce((room, letter, index) => room + (index === 0 ? 1 : letterWeight(letter)), 0) > roomLimit;
+}
+const long = (entry: LeaderboardEntry) => isLongName(entry.firstName);
 /** The fewest members whose long names are drawn smaller on their step: fewer have room for them. */
 const squeeze = 3;
 /**
