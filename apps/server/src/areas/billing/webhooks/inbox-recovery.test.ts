@@ -254,6 +254,47 @@ it.each(['redelivery', 'saved key'] as const)('reopens an exhausted event whose 
   expect(await f.stored()).toMatchObject({ processedAt: f.clock.now(), error: null });
 });
 
+it.each([true, false])('a saved key whose requeue skips an event puts back its state (failed under the earlier key: %s)', async (tried) => {
+  const f = await fixture();
+  f.handler.mockRejectedValue(new Error('Unavailable'));
+  await f.deliver(); await f.exhaust();
+  const saved = await f.stored(), earlier = new Date(f.clock.now().getTime() - 3_600_000);
+  // An earlier save queued the event again; it has failed since (or not yet).
+  await db.forGym(f.gymId, async tx => {
+    await tx.update(stripeEvents).set({ error: 'handler_failed', failedAt: tried ? f.clock.now() : earlier }).where(eq(stripeEvents.id, saved.id));
+    await tx.insert(stripeEventRecovery).values({ gymId: f.gymId, eventId: saved.id, resets: 1, exhaustedAt: tried ? earlier : f.clock.now(), lastDispatchStamp: earlier });
+  });
+  const blocking = async () => (await db.forGym(f.gymId, tx => unfinishedEventRows(tx, f.gymId))).map(row => row.id);
+  expect(await blocking()).toEqual(tried ? [] : [saved.id]);
+  // The new key can't read the event's object (a gym with only imported customers), so the requeue skips the event.
+  await withJobTransaction(db.forGym, f.gymId, transaction => f.inbox.keySaved(transaction, { id: uuidv7(), timezone: 'UTC', sameAccount: false }));
+  expect(await blocking()).toEqual([saved.id]);
+  const queued = await f.queue.failedJobs(webhookDispatchJob, [saved.id], { gymId: f.gymId });
+  expect(await f.queue.runNext()).toBe(true);
+  expect(await f.queue.failedJobs(webhookDispatchJob, [saved.id], { gymId: f.gymId })).toEqual(queued);
+  expect(await blocking()).toEqual(tried ? [] : [saved.id]);
+  expect(await f.audits()).toEqual([]);
+});
+
+it('a saved key whose requeue finds the gym disconnected again puts back the events it restarted', async () => {
+  const f = await fixture();
+  f.handler.mockRejectedValue(new Error('Unavailable'));
+  await f.deliver(); await f.exhaust();
+  const saved = await f.stored(), earlier = new Date(f.clock.now().getTime() - 3_600_000);
+  await db.forGym(f.gymId, async tx => {
+    await tx.update(stripeEvents).set({ error: 'handler_failed', failedAt: f.clock.now() }).where(eq(stripeEvents.id, saved.id));
+    await tx.insert(stripeEventRecovery).values({ gymId: f.gymId, eventId: saved.id, resets: 1, exhaustedAt: earlier, lastDispatchStamp: earlier });
+  });
+  const blocking = async () => (await db.forGym(f.gymId, tx => unfinishedEventRows(tx, f.gymId))).map(row => row.id);
+  await withJobTransaction(db.forGym, f.gymId, transaction => f.inbox.keySaved(transaction, { id: uuidv7(), timezone: 'UTC', sameAccount: true }));
+  expect(await blocking()).toEqual([saved.id]);
+  // The gym is disconnected before the requeue job runs.
+  Object.assign(f.options, { paymentsFor: async () => null });
+  expect(await f.queue.runNext()).toBe(true);
+  expect(await blocking()).toEqual([]);
+  expect(await f.audits()).toEqual([]);
+});
+
 it('marks and recovers a terminal dispatch whose stored-event reads failed before the marker path', async () => {
   let failRead = false;
   const f = await fixture(async (gymId, fn) => {

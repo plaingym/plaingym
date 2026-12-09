@@ -13,7 +13,7 @@ import { PaymentWebhookError } from '../../../infra/payments/webhook-error.js';
 import { ensureCaughtUp } from '../../../core/ensure-caught-up.js';
 import { stripeDisconnected } from '../../settings/stripe-disconnected.js';
 import { recordExpiredSessions } from '../expired-sessions.js';
-import { createWebhookInboxRecovery, discountEarlierAttempt, recoveryStart, resetRedeliveredDispatch, restartTriedEvents } from './inbox-recovery.js';
+import { createWebhookInboxRecovery, discountEarlierAttempt, putBackTried, recoveryStart, resetRedeliveredDispatch, restartTriedEvents } from './inbox-recovery.js';
 import { closingEvent, unprocessedStripeEvents } from './inbox-unfinished.js';
 import { expiryFinishedAction, latestTestSwitch, stripeSwitchSnapshot, StripeTestModeSwitched, withProviderWrites } from '../stripe-writes.js';
 
@@ -88,7 +88,9 @@ export function handlerFailureFields(error: unknown): LogFields {
 }
 // Read from a stored job: unknown keys are ignored for the same reason.
 const dispatchSchema = z.object({ eventId: z.string().min(1), replay: z.boolean().optional() });
-const requeueSchema = z.object({ sameAccount: z.boolean(), eventId: z.string().min(1).optional() });
+/** `restarted`: the save's new start and the events it restarted that had failed since an earlier save (`restartTriedEvents`). */
+const requeueSchema = z.object({ sameAccount: z.boolean(), eventId: z.string().min(1).optional(),
+  restarted: z.object({ start: z.string(), tried: z.array(z.string()) }).optional() });
 
 export function createWebhookInbox(options: {
   paymentsFor: PaymentsResolver;
@@ -123,10 +125,14 @@ export function createWebhookInbox(options: {
   /**
    * Queues a stored event's one dispatch job, or recovers the one that used all its attempts; the reset counts toward the
    * sweep's limit. Only this gym's failed original job is reset, never queued or running work. Only a call that finds one
-   * waits for the catch-up; the reset checks again under the event's row lock. An exhausted event always has an error
-   * marker, so a first delivery never takes that lock. `savedKey` starts a failed event's count again.
+   * waits for the catch-up, and so does one that queues the job anew while the event has an error marker (the job was
+   * deleted, and a release that was rolled back may have audited its exhaustion); the reset checks again under the event's
+   * row lock. An exhausted event always has an error marker, so a first delivery never takes that lock. `savedKey` starts
+   * a failed event's count again.
    */
   async function queueDispatch(gymId: string, timezone: string, row: { id: string; eventId: string; error: string | null }, savedKey = false) {
+    if (options.recovery && row.error !== null
+      && !(await options.recovery.existingJobs?.(webhookDispatchJob, [row.id], { gymId }) ?? [row.id]).length) await caughtUp(gymId);
     const { jobId } = await options.jobs.enqueue(webhookDispatchJob, { eventId: row.eventId },
       { gymId, timezone, idempotencyKey: row.id, maxAttempts: 10 });
     if (!options.recovery) return;
@@ -165,8 +171,8 @@ export function createWebhookInbox(options: {
     async keySaved(transaction: JobTransaction, save: { id: string; timezone: string; sameAccount: boolean }): Promise<void> {
       const { tx, gymId } = transaction;
       if (!(await unprocessedStripeEvents(tx, gymId, undefined, 1)).length) return;
-      await restartTriedEvents(tx, gymId, clock.now());
-      await options.jobs.enqueue(webhookRequeueJob, { sameAccount: save.sameAccount },
+      const { start, tried } = await restartTriedEvents(tx, gymId, clock.now());
+      await options.jobs.enqueue(webhookRequeueJob, { sameAccount: save.sameAccount, restarted: { start: start.toISOString(), tried } },
         { gymId, timezone: save.timezone, idempotencyKey: save.id, maxAttempts: 10 }, transaction);
     },
     /**
@@ -175,9 +181,17 @@ export function createWebhookInbox(options: {
      * retrying that one gives the others no second fresh start.
      */
     async requeue(payload: unknown, { gymId, timezone, jobId }: JobContext): Promise<void> {
-      const { sameAccount, eventId } = requeueSchema.parse(payload), provider = await options.paymentsFor(gymId);
-      // Disconnected again: the next saved key queues them.
-      if (!provider) return;
+      const { sameAccount, eventId, restarted } = requeueSchema.parse(payload), provider = await options.paymentsFor(gymId);
+      // An event the job skips goes back to not blocking a disconnect, if the save had restarted it from there.
+      const tried = new Set(restarted?.tried);
+      const skip = async (row: { id: string }) => {
+        if (restarted && tried.has(row.id)) await putBackTried(scope, gymId, row.id, new Date(restarted.start));
+      };
+      // Disconnected again: the next saved key queues them, and every event the save restarted is skipped.
+      if (!provider) {
+        for (const id of tried) await skip({ id });
+        return;
+      }
       let cursor: string | undefined;
       for (;;) {
         let rows: (typeof stripeEvents.$inferSelect)[];
@@ -193,14 +207,18 @@ export function createWebhookInbox(options: {
             const event = storedEventSchema.parse(row.payload);
             // A test event never runs with a live key, whatever its account: dispatch finishes it unread.
             const unread = provider.keyMode === 'live' && await testMode(gymId, row, event);
-            if (provider.keyMode === 'test' && event.livemode === true) continue;
+            if (provider.keyMode === 'test' && event.livemode === true) { await skip(row); continue; }
             // The save had nothing of the gym's own to check the account with, so the event's own object decides.
-            if (!unread && !sameAccount && (await provider.readPaymentObject({ kind: event.objectKind, id: event.objectId })).status !== 'found') continue;
+            if (!unread && !sameAccount && (await provider.readPaymentObject({ kind: event.objectKind, id: event.objectId })).status !== 'found') {
+              await skip(row);
+              continue;
+            }
             await queueDispatch(gymId, timezone, row, true);
           } catch (error) {
             logError('billing.webhook.requeue_failed', { gymId, eventId: row.eventId, ...handlerFailureFields(error) });
             if (eventId !== undefined) throw error;
-            await options.jobs.enqueue(webhookRequeueJob, { sameAccount, eventId: row.eventId },
+            await options.jobs.enqueue(webhookRequeueJob, { sameAccount, eventId: row.eventId,
+              ...(restarted && tried.has(row.id) ? { restarted: { start: restarted.start, tried: [row.id] } } : {}) },
               { gymId, timezone, idempotencyKey: jobId + ':' + row.id, maxAttempts: 10 });
           }
         }

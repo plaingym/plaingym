@@ -98,6 +98,18 @@ it('counts the resets an earlier release made before a redelivery resets the eve
   expect(await marks()).toEqual(before);
 });
 
+it('catches up before a redelivery queues a deleted dispatch job anew, so an exhaustion only an earlier release audited is reopened', async () => {
+  const f = await fixture();
+  await db.forSystem(tx => tx.delete(jobs));
+  await oldMarks(db.forGym, f.gymId);
+  f.clock.advance(60_000);
+  await audit(f.gymId, f.eventId, exhausted, f.clock.now());
+  expect(await recovery(f.gymId)).toEqual([]);
+  f.clock.advance(1_000);
+  await f.deliver();
+  expect(await recovery(f.gymId)).toMatchObject([{ resets: 1, lastResetAt: f.clock.now(), exhaustedAt: null }]);
+});
+
 it('still resets a redelivered event when the step fails', async () => {
   const f = await fixture();
   await oldMarks(db.forGym, f.gymId);

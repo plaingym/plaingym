@@ -35,7 +35,10 @@ The runtime passes the queue's recovery capability as `recovery` to
 `createWebhookInbox` as well as `jobs`. A redelivery that finds the original dispatch
 job failed first runs the audit catch-up, at the process's first call for the gym or if
 it hasn't run for 20 minutes (and goes on if a step fails or is still running after 5
-seconds), so resets an earlier release only audited count. It then locks the
+seconds), so resets an earlier release only audited count. So does one that finds no
+dispatch job at all for an event with an error marker (the job was deleted): it runs the
+catch-up before it queues the job anew, since a release that was rolled back may have
+audited that event's exhaustion. It then locks the
 stored event's row and, while it is still unprocessed, resets an exhausted original dispatch job with `retryFailed`, and audits
 `billing.webhook.dispatch_retried` in the same transaction, keeping its ID, payload and key.
 Concurrent redeliveries reset it only once; pending and running jobs are unchanged.
@@ -173,7 +176,10 @@ old key, so its failure moves `exhausted_at` past itself and the event still blo
 tells by comparing `exhausted_at` with the value it read before it resolved the key, not by
 times, since processes' clocks can differ. The next save moves `exhausted_at` in its own
 transaction for the events an earlier save queued again, so they block until they fail under
-the new key.
+the new key. The save lists, in the requeue job's payload, the events that had failed since an
+earlier save; one the job then skips (another account's, or an object the key can't read, or
+every one when the gym has no key left by the time the job runs) goes back to not blocking, as
+it was before the save.
 An event that first fails after the save blocks as any other does.
 
 A failed handler records only `handler_failed` and the failure time as

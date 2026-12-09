@@ -57,10 +57,12 @@ export function leftForLaterKey(tx: Transaction, gymId: string): SQL {
  * In the transaction that saves a key: events an earlier saved key queued again count as untried until they fail under
  * this one, also when a try with the earlier key is still running. The new start is later than every failure so far,
  * even one a clock ahead recorded. The save holds the gym row, so it never waits for a recovery row another write
- * holds; the requeue job marks that one.
+ * holds; the requeue job marks that one. Returns the new start and the events that had failed since an earlier save,
+ * which the requeue job puts back (`putBackTried`) if it skips them.
  */
-export async function restartTriedEvents(tx: Transaction, gymId: string, now: Date): Promise<void> {
-  const rows = await tx.select({ id: stripeEventRecovery.id, failedAt: stripeEvents.failedAt }).from(stripeEventRecovery)
+export async function restartTriedEvents(tx: Transaction, gymId: string, now: Date): Promise<{ start: Date; tried: string[] }> {
+  const rows = await tx.select({ id: stripeEventRecovery.id, eventId: stripeEventRecovery.eventId, failedAt: stripeEvents.failedAt,
+    exhaustedAt: stripeEventRecovery.exhaustedAt }).from(stripeEventRecovery)
     .innerJoin(stripeEvents, and(eq(stripeEvents.gymId, gymId), eq(stripeEvents.id, stripeEventRecovery.eventId)))
     .where(and(eq(stripeEventRecovery.gymId, gymId), isNull(stripeEvents.processedAt), isNotNull(stripeEvents.error),
       isNotNull(stripeEventRecovery.exhaustedAt), gt(stripeEventRecovery.resets, 0)))
@@ -69,6 +71,22 @@ export async function restartTriedEvents(tx: Transaction, gymId: string, now: Da
   for (let index = 0; index < rows.length; index += 500)
     await tx.update(stripeEventRecovery).set({ exhaustedAt: start })
       .where(and(eq(stripeEventRecovery.gymId, gymId), inArray(stripeEventRecovery.id, rows.slice(index, index + 500).map(row => row.id))));
+  return { start, tried: rows.filter(row => row.failedAt && row.exhaustedAt && row.failedAt >= row.exhaustedAt).map(row => row.eventId) };
+}
+
+/**
+ * For an event the requeue skips: sets `exhaustedAt` back to the event's failure time, so an event that had failed
+ * under an earlier saved key counts as tried again and goes on not blocking a disconnect. `start` is the value the save
+ * wrote; a try or a reset since has moved it, and then the row is left as it is.
+ */
+export async function putBackTried(scope: typeof forGym, gymId: string, eventId: string, start: Date): Promise<void> {
+  await scope(gymId, async tx => {
+    const [row] = await tx.select({ failedAt: stripeEvents.failedAt }).from(stripeEvents)
+      .where(and(eq(stripeEvents.gymId, gymId), eq(stripeEvents.id, eventId), isNull(stripeEvents.processedAt))).for('update');
+    if (!row?.failedAt) return;
+    await tx.update(stripeEventRecovery).set({ exhaustedAt: row.failedAt })
+      .where(and(recoveryOf(gymId, eventId), gt(stripeEventRecovery.resets, 0), eq(stripeEventRecovery.exhaustedAt, start)));
+  });
 }
 
 /** The event's `exhaustedAt`, which a dispatch reads before it resolves the key (`discountEarlierAttempt`). */
