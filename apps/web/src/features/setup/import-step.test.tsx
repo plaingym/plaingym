@@ -54,14 +54,14 @@ describe('setup step 8: import or start fresh', () => {
     render(<ImportStep fetcher={fetcher as typeof fetch} pollMs={1}/>);
     expect(screen.getByText(/Billing and member emails stay off/)).toBeDefined();
     await user.click(screen.getByRole('button', { name: 'Start fresh' }));
-    expect(await screen.findByText(/Setup is complete/)).toBeDefined();
+    expect(await screen.findByText(/Your gym is ready/)).toBeDefined();
     expect(finishBody(fetcher)).toEqual({ choice: 'fresh', revision: 9 });
   });
   it('defers backups when the backup step was not completed', async () => {
     const fetcher = server({ deferredBackups: true }), user = userEvent.setup();
     render(<ImportStep fetcher={fetcher as typeof fetch} pollMs={1}/>);
     await user.click(screen.getByRole('button', { name: 'Start fresh' }));
-    expect(await screen.findByText(/Setup is complete/)).toBeDefined();
+    expect(await screen.findByText(/Your gym is ready/)).toBeDefined();
     expect(finishBody(fetcher)).toEqual({ choice: 'fresh', revision: 9, skipBackups: true });
   });
   it('uploads, checks with a dry run, commits, and finishes with the committed import', async () => {
@@ -84,7 +84,7 @@ describe('setup step 8: import or start fresh', () => {
     expect((screen.getByRole('button', { name: 'Back' }) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByLabelText(/CSV file/) as HTMLInputElement).disabled).toBe(true);
     await user.click(finish);
-    expect(await screen.findByText(/Setup is complete/)).toBeDefined();
+    expect(await screen.findByText(/Your gym is ready/)).toBeDefined();
     expect(finishBody(fetcher)).toEqual({ choice: 'import', revision: 9, importId: runId });
   });
   it('retries and pages row errors without starting another import', async () => {
@@ -151,7 +151,7 @@ describe('setup step 8: import or start fresh', () => {
     await waitFor(() => expect((screen.getByRole('button', { name: 'Commit import' }) as HTMLButtonElement).disabled).toBe(false));
     await user.click(screen.getByRole('button', { name: 'Commit import' }));
     await user.click(await screen.findByRole('button', { name: 'Finish with this import' }));
-    expect(await screen.findByText(/Setup is complete/)).toBeDefined();
+    expect(await screen.findByText(/Your gym is ready/)).toBeDefined();
     const starts = fetcher.mock.calls.filter(([path]) => path === '/api/imports').map(([, init]) => JSON.parse(String(init!.body)) as Record<string, unknown>);
     expect(starts.slice(-2)).toEqual([expect.objectContaining({ duplicatePolicy: policy, dryRun: true }), expect.objectContaining({ duplicatePolicy: policy, dryRun: false })]);
   });
@@ -160,7 +160,7 @@ describe('setup step 8: import or start fresh', () => {
     render(<ImportStep fetcher={fetcher as typeof fetch}/>);
     await user.click(screen.getByRole('button', { name: 'Start fresh' }));
     expect(await screen.findByText(/Setup changed elsewhere/)).toBeDefined();
-    expect(screen.queryByText(/Setup is complete/)).toBeNull();
+    expect(screen.queryByText(/Your gym is ready/)).toBeNull();
   });
   it('shows a safe message when the server rejects the import', async () => {
     const fetcher = server({ finish: 400 }), user = userEvent.setup();
@@ -172,6 +172,6 @@ describe('setup step 8: import or start fresh', () => {
     await user.click(screen.getByRole('button', { name: 'Commit import' }));
     await user.click(await screen.findByRole('button', { name: 'Finish with this import' }));
     expect((await screen.findByText(/Choose a finished, committed import/))).toBeDefined();
-    expect(screen.queryByText(/Setup is complete/)).toBeNull();
+    expect(screen.queryByText(/Your gym is ready/)).toBeNull();
   });
 });

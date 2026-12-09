@@ -36,15 +36,17 @@ export function UpdateBanner({ gymId }: { gymId: string }) {
     refetchInterval: (current) => current.state.data?.status === 'unavailable' && current.state.data.checkedAt === null ? 60_000 : 6 * 60 * 60_000 });
   const details = query.data?.details;
   if (!query.data || !details?.available) return null;
-  return <div role="status" data-testid="update-banner"
-    className="flex flex-col gap-2 border-b border-border bg-muted px-4 py-3 text-sm sm:flex-row sm:items-center sm:gap-4 sm:px-6">
-    <p className="min-w-0 flex-1">
+  // A release that can't install is a caution, in the warning colours; a newer release is a note.
+  const tone = details.releaseUrl === null ? 'border-warning/40 bg-warning/10' : 'border-border bg-muted';
+  return <div role="status" data-testid="update-banner" data-tone={details.releaseUrl === null ? 'warning' : 'info'}
+    className={'flex flex-col gap-2 border-b px-4 py-3 text-sm sm:flex-row sm:items-center sm:gap-4 sm:px-6 ' + tone}>
+    <p className="min-w-0 max-w-prose flex-1">
       <span className="font-semibold">{bannerTitle(details)}</span>
       <span aria-hidden="true"> — </span>
       {query.data.message}
       <span className="block text-muted-foreground">{label('channel', { channel: channelLabel(details.channel) })}</span>
     </p>
     {details.releaseUrl && <a href={details.releaseUrl} target="_blank" rel="noreferrer"
-      className="inline-flex min-h-11 items-center font-medium underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{label('changelog')}</a>}
+      className="inline-flex min-h-11 items-center font-medium underline sm:ms-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{label('changelog')}</a>}
   </div>;
 }

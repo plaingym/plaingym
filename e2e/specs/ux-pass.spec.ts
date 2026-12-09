@@ -49,7 +49,7 @@ test('setup wizard: every step of a fresh install', async ({ page }) => {
   });
   await capture.step(page, 'restore', async () => {
     await page.getByRole('button', { name: 'Restore a backup', exact: true }).click();
-    await expect(page.getByLabel('Snapshot ID or snapshots/ID/ prefix')).toBeVisible();
+    await expect(page.getByLabel('Snapshot ID', { exact: true })).toBeVisible();
   });
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await page.getByRole('button', { name: 'Start fresh', exact: true }).click();
@@ -60,7 +60,7 @@ test('setup wizard: every step of a fresh install', async ({ page }) => {
   });
   await page.getByLabel('Your name', { exact: true }).fill('QA Owner');
   await page.getByLabel('Email address', { exact: true }).fill('owner@example.invalid');
-  await page.getByLabel('Password (12–128 characters)', { exact: true }).fill(password);
+  await page.getByLabel('Password', { exact: true }).fill(password);
   await save();
   await capture.step(page, 'gym', async () => { await expect(heading(page, 'Gym details')).toBeVisible(); });
   await capture.step(page, 'gym-errors', async () => {
@@ -68,7 +68,7 @@ test('setup wizard: every step of a fresh install', async ({ page }) => {
     await expect(page.getByLabel('Gym name', { exact: true })).toBeFocused();
   });
   await page.getByLabel('Gym name', { exact: true }).fill('QA academy');
-  await page.getByLabel('Timezone', { exact: true }).fill('UTC');
+  await page.getByLabel('Time zone', { exact: true }).fill('UTC');
   await save();
   await capture.step(page, 'packs', async () => { await expect(page.getByRole('checkbox', { name: /Brazilian Jiu-Jitsu/ })).toBeVisible(); });
   await page.getByRole('checkbox', { name: /Brazilian Jiu-Jitsu/ }).check();
@@ -93,7 +93,7 @@ test('setup wizard: every step of a fresh install', async ({ page }) => {
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await page.getByRole('button', { name: 'Start fresh', exact: true }).click();
   await capture.step(page, 'complete', async () => {
-    await expect(page.getByText('Setup is complete. Billing and member emails are off until you turn them on.', { exact: true })).toBeVisible();
+    await expect(page.getByText('Your gym is ready. Billing and member emails stay off until you turn them on in Settings → Go-live.', { exact: true })).toBeVisible();
   });
   expect((await guest.request('/api/setup')).status, 'setup finished').toBe(404);
 });

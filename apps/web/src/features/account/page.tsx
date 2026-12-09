@@ -7,6 +7,7 @@ import { t } from '../../lib/i18n.js';
 import { instantLabel } from '../../lib/instant.js';
 import { Button } from '../../components/ui/button.js';
 import { Alert, FormMessage } from '../../components/ui/alert.js';
+import { Disclosure } from '../../components/ui/disclosure.js';
 import { Input } from '../../components/ui/input.js';
 import { Label } from '../../components/ui/label.js';
 import { Page, PageHeader, PageSection } from '../../components/ui/page.js';
@@ -71,6 +72,7 @@ function ChangeEmail({ account, client, userId }: { account: AccountSummary; cli
   };
   return <div className="space-y-3">
     <p className="text-sm text-muted-foreground">{text(withPassword ? 'changeHelp' : 'changeHelpCurrent')}</p>
+    <Disclosure summary={text('changeMore')}><p>{text(withPassword ? 'changeDetails' : 'changeDetailsCurrent')}</p></Disclosure>
     {account.googleLinked && <p className="text-sm text-muted-foreground">{text('changeGoogle')}</p>}
     {account.pendingEmail && message?.kind !== 'status' && <p role="status" className="rounded-md border border-border p-3 text-sm">
       {pendingText(account.pendingEmail)}</p>}

@@ -106,7 +106,9 @@ const switchPageStyle = 'body{margin:0;padding:1.5rem 1rem;font-family:system-ui
   + 'main{max-width:28rem;margin:0 auto}h1{font-size:1.5rem;line-height:1.25;margin:0 0 1rem}p{overflow-wrap:anywhere}'
   + '.action{display:block;box-sizing:border-box;width:100%;min-height:44px;margin-top:.75rem;padding:.625rem 1rem;border-radius:.5rem;'
   + 'font:inherit;text-align:center;overflow-wrap:anywhere;cursor:pointer}'
-  + 'button.action{border:0;background:#1d4ed8;color:#fff}a.action{border:1px solid;color:inherit;text-decoration:none}';
+  // The app's primary colours (`apps/web/src/app/styles.css`), light and dark: this page has no stylesheet of its own.
+  + 'button.action{border:0;background:#155e55;color:#fff}a.action{border:1px solid;color:inherit;text-decoration:none}'
+  + '@media (prefers-color-scheme:dark){button.action{background:#5ec9ba;color:#06201d}}';
 /**
  * The switch page's URL holds the token, so a request from it names only the origin. Not `no-referrer`: under that policy
  * a browser sends `Origin: null` with the form's POST (Fetch, "append a request Origin header"), which the origin check refuses.

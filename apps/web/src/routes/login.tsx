@@ -148,7 +148,7 @@ function LoginPage() {
           {login.isError && <Alert variant="error" focusOnReveal>{t(loginError(login.error, login.variables))}</Alert>}
           {methods.password && <Button type="submit" value="password" className="w-full" disabled={login.isPending || google.isPending || !password}>{t(login.isPending ? 'shell/shell:pending' : 'shell/shell:passwordSubmit')}</Button>}
           {methods.magicLink && <><p className="text-sm text-muted-foreground">{t('shell/shell:magicHint')}</p>
-            <Button type="submit" value="magic" variant="outline" className="w-full" disabled={login.isPending || google.isPending}>{t('shell/shell:magicSubmit')}</Button></>}
+            <Button type="submit" value="magic" variant={methods.password ? 'outline' : 'default'} className="w-full" disabled={login.isPending || google.isPending}>{t('shell/shell:magicSubmit')}</Button></>}
         </form> : !googleOn && <Alert>{t('shell/shell:unavailable')}</Alert>}
       </>}
       {/* A visitor chooses the language here; a member who signs in with none saved keeps it as their own. */}

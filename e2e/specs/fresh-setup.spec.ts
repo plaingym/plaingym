@@ -78,7 +78,7 @@ test('phone-first fresh wizard completes with disabled discovery, reachable acti
     await expect(page.getByRole('button', { name: 'Try again', exact: true })).toHaveCount(0);
     await capture('start', width);
     await page.getByRole('button', { name: 'Restore a backup', exact: true }).click();
-    await expect(page.getByLabel('Snapshot ID or snapshots/ID/ prefix')).toBeVisible();
+    await expect(page.getByLabel('Snapshot ID', { exact: true })).toBeVisible();
     await reachable(page.getByRole('button', { name: 'Restore a backup', exact: true }), page);
     await capture('restore', width);
     await page.getByRole('button', { name: 'Back', exact: true }).click();
@@ -103,7 +103,7 @@ test('phone-first fresh wizard completes with disabled discovery, reachable acti
   await checkStep('owner', 'Save and continue');
   await page.getByLabel('Your name', { exact: true }).fill('QA Owner');
   await page.getByLabel('Email address', { exact: true }).fill('owner@example.invalid');
-  await page.getByLabel('Password (12–128 characters)', { exact: true }).fill(password);
+  await page.getByLabel('Password', { exact: true }).fill(password);
   await page.getByRole('button', { name: 'Save and continue', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Gym details', exact: true })).toBeVisible();
   await checkStep('gym', 'Save and continue');
@@ -111,7 +111,7 @@ test('phone-first fresh wizard completes with disabled discovery, reachable acti
   await page.getByRole('button', { name: 'Save and continue', exact: true }).click();
   await expect(page.getByLabel('Gym name', { exact: true })).toBeFocused();
   await page.getByLabel('Gym name', { exact: true }).fill('QA academy');
-  await page.getByLabel('Timezone', { exact: true }).fill('UTC');
+  await page.getByLabel('Time zone', { exact: true }).fill('UTC');
   await page.getByRole('button', { name: 'Save and continue', exact: true }).click();
   await expect(page.getByRole('checkbox', { name: /Brazilian Jiu-Jitsu/ })).toBeVisible();
   await checkStep('packs', 'Save and continue');
@@ -122,8 +122,8 @@ test('phone-first fresh wizard completes with disabled discovery, reachable acti
   await page.getByRole('radio', { name: 'I already have a website', exact: true }).check();
   await page.getByRole('button', { name: 'Save and continue', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Email delivery', exact: true })).toBeVisible();
-  await expect(page.getByLabel('SMTP hostname', { exact: true })).toHaveAccessibleDescription(/Your sending service's SMTP server/);
-  await expect(page.getByLabel('Sender email address', { exact: true })).toHaveAccessibleDescription(/The From address, on a domain your sending service has verified/);
+  await expect(page.getByLabel('SMTP hostname', { exact: true })).toHaveAccessibleDescription(/Your sending service's server/);
+  await expect(page.getByLabel('Sender email address', { exact: true })).toHaveAccessibleDescription(/An address on a domain your sending service has verified/);
   await page.getByLabel('SMTP port', { exact: true }).fill('2525');
   await page.getByRole('checkbox', { name: /Use implicit TLS/ }).check();
   await expect(page.getByText(/Implicit TLS is on, but the port isn't 465/)).toBeVisible();
@@ -147,7 +147,7 @@ test('phone-first fresh wizard completes with disabled discovery, reachable acti
   await checkStep('import', 'Back');
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await page.getByRole('button', { name: 'Start fresh', exact: true }).click();
-  await expect(page.getByText('Setup is complete. Billing and member emails are off until you turn them on.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Your gym is ready. Billing and member emails stay off until you turn them on in Settings → Go-live.', { exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Setup complete', exact: true })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Open admin', exact: true })).toHaveAttribute('href', '/admin');
   // The shard's later fixtures must see a completed install rather than initialize it again.

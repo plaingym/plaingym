@@ -9,6 +9,7 @@ import { CheckboxField, Select } from '../../components/ui/select.js';
 import { LoadingState } from '../../components/ui/states.js';
 import { Card } from '../../components/ui/card.js';
 import { Alert, useRevealed } from '../../components/ui/alert.js';
+import { Disclosure } from '../../components/ui/disclosure.js';
 import { formattingLocale, listedLanguage } from '@plaingym/shared';
 import { displayLocale, pageLanguage, t } from '../../lib/i18n.js';
 import { ApiError } from '../../lib/api.js';
@@ -23,7 +24,7 @@ import { SetupActions, SetupSecondaryActions } from './actions.js';
 import { hostTimezone } from './host-timezone.js';
 import { DraftContext, Field } from './field.js';
 import { takeBucketAddress } from './checks.js';
-import { SetupFinishingContext, SetupHoldContext } from './hold.js';
+import { SetupDoneContext, SetupFinishingContext, SetupHoldContext } from './hold.js';
 import { SmtpPortHint } from './smtp-port-hint.js';
 import { BackupKeyPanel, ConfirmKeySection, confirmKeyLabels } from './backup-key.js';
 import { GoogleClientFields, GoogleRedirect } from '../settings/auth.js';
@@ -62,9 +63,9 @@ function Destination() {
     const bucket = takeBucketAddress(input);
     return bucket !== null ? t('setup/setup:check.bucketFromEndpoint', { bucket }) : null;
   };
-  return <><Field name="endpoint" type="url" hint={t('setup/setup:endpointHint')} onLeave={takeBucket} recheckWith={bucketRecheck} />
-    <Field name="region" value="auto" /><Field name="bucket" />
-    <Field name="accessKeyId" confirmOk={false} /><Field name="secretAccessKey" type="password" confirmOk={false} /></>;
+  return <><Field name="endpoint" type="url" hint={t('setup/setup:endpointHint')} help={t('setup/setup:endpointHelp')} onLeave={takeBucket} recheckWith={bucketRecheck} />
+    <Field name="region" value="auto" short /><Field name="bucket" />
+    <Field name="accessKeyId" confirmOk={false} /><Field name="secretAccessKey" type="password" help={t('setup/setup:secretAccessKeyHelp')} confirmOk={false} /></>;
 }
 
 /**
@@ -207,6 +208,8 @@ export function SetupWizard({ client = setupClient, registries = createRegistrie
   // The new key pair lives only in this component's state until the owner confirms it.
   const [backupKey, setBackupKey] = useState<{ privateKey: string; publicKey: string } | null>(null);
   const [done, setDone] = useState(false);
+  // The registered final step finished setup: the wizard's own completion screen replaces it.
+  const showDone = useCallback(() => setDone(true), []);
   const [finalFinishing, setFinalFinishing] = useState(false);
   // The Stripe step sends its own requests and keeps what is typed in it, so it says when a reload would take something.
   const [stripeOpen, setStripeOpen] = useState(false);
@@ -416,8 +419,8 @@ export function SetupWizard({ client = setupClient, registries = createRegistrie
   return <FormContext.Provider value={{ busy, error, run }}><main id="main-content" className="mx-auto w-full max-w-2xl min-w-0 flex-1 p-3 sm:p-6"><Card className="space-y-5 p-4 sm:space-y-6 sm:p-6">
     <h1 className="text-2xl font-semibold">{t('setup/setup:title')}</h1>
     {complete ? <><h2 className="text-xl font-semibold">{t('setup/setup:completeTitle')}</h2><p role="status">{t(restoreState === 'restored' ? 'setup/setup:restored' : 'setup/setup:finished')}</p>
-      {restoreState === 'restored' ? <Button asChild><a href="/login">{t('setup/setup:signIn')}</a></Button>
-        : <Button asChild><a href="/admin">{t('setup/setup:openAdmin')}</a></Button>}</>
+      {restoreState === 'restored' ? <Button asChild className="w-full sm:w-auto"><a href="/login">{t('setup/setup:signIn')}</a></Button>
+        : <Button asChild className="w-full sm:w-auto"><a href="/admin">{t('setup/setup:openAdmin')}</a></Button>}</>
     : unavailable ? <><Alert ref={unavailableBox} tabIndex={-1} className="focus:outline-none focus-visible:ring-2 focus-visible:ring-ring">{t('setup/setup:unavailable')}</Alert><div className="flex flex-wrap items-center gap-4">{retryStatus}
       <a href="/login" className="inline-flex min-h-11 items-center underline">{t('setup/setup:signIn')}</a></div></>
     : loadFailed ? reloadAlert
@@ -428,7 +431,7 @@ export function SetupWizard({ client = setupClient, registries = createRegistrie
       : <LoadingState label={t('setup/setup:restoring')} />
     : <>
       {reloadShown && reloadAlert}
-      {!countryScreen && <p className="text-sm text-muted-foreground">{t('setup/setup:step')} {googlePage ? t('setup/setup:googleStepNumber') : step + 1} / 9</p>}
+      {!countryScreen && <p className="text-sm text-muted-foreground">{t('setup/setup:stepOf', { step: googlePage ? t('setup/setup:googleStepNumber') : String(step + 1), total: '9' })}</p>}
       <h2 ref={heading} tabIndex={-1} className="scroll-mt-4 text-xl font-semibold focus:outline-none">{countryScreen ? t('setup/country:title')
         : googlePage ? t('setup/google-step:title') : t('setup/setup:step' + step)}</h2>
       {error && <Alert ref={errorBox} tabIndex={-1} variant="error">{say(error)}</Alert>}
@@ -493,7 +496,7 @@ export function SetupWizard({ client = setupClient, registries = createRegistrie
           // Only the form's own request can have gone unanswered: the choice screen mustn't say a restore may be running.
           setError((shown) => shown === 'restoreUnanswered' ? null : shown);
         }}>{t('setup/setup:back')}</Button>}>
-        <p>{t('setup/setup:restoreHint')}</p><Destination /><Field name="snapshotPrefix" /><Field name="privateKey" type="password" />
+        <p>{t('setup/setup:restoreHint')}</p><Destination /><Field name="snapshotPrefix" hint={t('setup/setup:snapshotPrefixHint')} /><Field name="privateKey" type="password" />
       </Form> : <SetupActions><Button disabled={busy} onClick={() => void run(async () => { await client.call('start', { choice: 'fresh' }); setOverride(1); })}>{t('setup/setup:fresh')}</Button>
         <Button variant="outline" onClick={() => { setRestore(true); setRestoreState(null); setRestoreFailure(null); setUnreachable(false); setThrottled(false); }}>{t('setup/setup:restore')}</Button></SetupActions>)}
       {step === 1 && <Form action={async (data) => {
@@ -513,7 +516,7 @@ export function SetupWizard({ client = setupClient, registries = createRegistrie
             ? failure : new OwnerSavedSignInError({ cause: failure });
         }
         await reload();
-      }}><Field name="ownerName" /><Field name="email" type="email" /><Field name="password" type="password" minLength={12} maxLength={128} /></Form>}
+      }}><Field name="ownerName" /><Field name="email" type="email" /><Field name="password" type="password" hint={t('setup/setup:passwordHint')} minLength={12} maxLength={128} /></Form>}
       {step >= 2 && session.isPending ? <LoadingState label={t('setup/setup:loading')} />
       : step >= 2 && session.isError && !session.data ? <><Alert variant="error">{t('setup/setup:sessionFailed')}</Alert>
         <SetupActions><Button type="button" disabled={session.isFetching} onClick={() => void session.refetch()}>{t('setup/setup:retry')}</Button></SetupActions></>
@@ -535,26 +538,30 @@ export function SetupWizard({ client = setupClient, registries = createRegistrie
         }}><Field name="gymName" /><Field name="timezone" value={hostZone.zone} hint={t('setup/setup:' + (hostZone.fallback && !zoneEdited ? 'timezoneFallback' : 'timezoneHint'))} onEdit={() => setZoneEdited(true)} />
           {/* The kept choice's currency, which its summary above shows, wins over a draft typed before the country changed. */}
           <DraftContext.Provider value={choice ? { ...draft.values, currency: choice.currency } : draft.values}>
-            <Field name="currency" value={choice?.currency ?? 'USD'} maxLength={3} /></DraftContext.Provider><Field name="address" required={false} /><Field name="primaryColor" type="color" value="#155e55" check={null} /></Form>}
+            <Field name="currency" value={choice?.currency ?? 'USD'} maxLength={3} short /></DraftContext.Provider><Field name="address" required={false} /><Field name="primaryColor" type="color" value="#155e55" check={null} /></Form>}
         {step === 3 && <Form action={async (data) => {
           const selected = data.getAll('packs').map(String);
           await client.call('packs', { revision, packs: (catalog.data ?? []).filter((pack) => selected.includes(pack.id)).map((pack) => ({ packId: pack.id, version: pack.version })) }); await refresh();
         }}><p>{t('setup/setup:packHint')}</p>{catalog.isPending ? <p>{t('setup/setup:loading')}</p>
           : catalog.isError ? <Alert variant="error"><p>{t('setup/setup:failed')}</p><Button type="button" onClick={() => void catalog.refetch()}>{t('setup/setup:retry')}</Button></Alert>
-          : catalog.data.map((pack) => <CheckboxField key={pack.id} name="packs" value={pack.id} label={<span>{pack.name}<span className="block text-sm font-normal">{pack.summary}</span></span>} />)}</Form>}
+          : catalog.data.map((pack) => <CheckboxField key={pack.id} name="packs" value={pack.id} className="items-start py-1"
+            label={<span><span className="font-semibold">{pack.name}</span><span className="block text-sm font-normal text-muted-foreground">{pack.summary}</span></span>} />)}</Form>}
         {step === 4 && <Form draft={draft} action={async (data) => {
           await client.call('website', text(data, 'website') === 'builtin' ? { websiteEnabled: true, existingSiteUrl: null, revision }
             : { websiteEnabled: false, existingSiteUrl: text(data, 'existingSiteUrl') || null, revision }); await refresh();
         }}>{/* A draft that kept a site address reopens on "I already have a website", so saving doesn't drop the address. */}
-          <Label className="flex min-h-11 items-center gap-3"><input type="radio" name="website" value="builtin" defaultChecked={!draft.values.existingSiteUrl} onChange={() => setSiteChoice('builtin')} />{t('setup/setup:builtin')}</Label>
-          <Label className="flex min-h-11 items-center gap-3"><input type="radio" name="website" value="existing" defaultChecked={Boolean(draft.values.existingSiteUrl)} onChange={() => setSiteChoice('existing')} />{t('setup/setup:existing')}</Label>
+          <div className="space-y-1">
+          <Label className="flex min-h-11 cursor-pointer items-center gap-3"><input type="radio" name="website" value="builtin" className="size-5 shrink-0 accent-primary" defaultChecked={!draft.values.existingSiteUrl} onChange={() => setSiteChoice('builtin')} />{t('setup/setup:builtin')}</Label>
+          <Label className="flex min-h-11 cursor-pointer items-center gap-3"><input type="radio" name="website" value="existing" className="size-5 shrink-0 accent-primary" defaultChecked={Boolean(draft.values.existingSiteUrl)} onChange={() => setSiteChoice('existing')} />{t('setup/setup:existing')}</Label>
+          </div>
           {/* The address and the paths to link matter only for a site of the gym's own. Hidden, the fieldset is also disabled, so a
               leftover address the browser would reject can't block saving the built-in website. */}
           <fieldset className="min-w-0 space-y-4" hidden={!ownSite} disabled={!ownSite}>
             <Field name="existingSiteUrl" type="url" required={false} />
             <p>{t('setup/setup:websiteHint')}</p><p className="font-mono text-sm">{appPaths}</p></fieldset></Form>}
         {step === 5 && (held?.kind === 'email' ? <><p role="status">{t('setup/setup:emailSent', { address: held.to })}</p>{continueHeld}</>
-          : <><p>{t('setup/setup:smtpHint')}</p><p>{t('setup/setup:dnsHint')}</p><p>{t('setup/setup:loginHint')}</p>
+          : <><p>{t('setup/setup:smtpHint')}</p>
+          <Disclosure summary={t('setup/setup:smtpMore')}><p>{t('setup/setup:dnsHint')}</p><p>{t('setup/setup:loginHint')}</p></Disclosure>
           <Form draft={draft} submit="testAndSave" secondary={<Button type="button" disabled={busy} variant="outline" onClick={() => void run(async () => { await client.call('smtp', { choice: 'skip', revision }); draft.clear(); await refresh(); })}>{t('setup/setup:skipEmail')}</Button>} action={async (data) => {
             const testTo = text(data, 'testTo');
             const result = await client.call('smtp', { choice: 'configure', revision, host: text(data, 'host'), port: Number(text(data, 'port')),
@@ -567,9 +574,9 @@ export function SetupWizard({ client = setupClient, registries = createRegistrie
             const host = form?.elements.namedItem('host');
             if (host instanceof HTMLInputElement) host.value = event.target.value;
           }}><option value="">{t('setup/setup:custom')}</option>{smtpPresets.map(([value, name]) => <option key={value} value={value}>{name}</option>)}</Select>
-            <Field name="host" hint={t('setup/setup:hostHint')} /><Field name="port" type="number" value="587" hint={t('setup/setup:portHint')} /><CheckboxField name="secure" label={t('setup/setup:secure')} />
+            <Field name="host" hint={t('setup/setup:hostHint')} help={t('setup/setup:hostHelp')} /><Field name="port" type="number" value="587" short help={t('setup/setup:portHint')} /><CheckboxField name="secure" label={t('setup/setup:secure')} />
             <SmtpPortHint text={(kind) => t('setup/setup:portMismatch.' + kind)} />
-            <Field name="username" /><Field name="smtpPassword" type="password" /><Field name="from" type="email" hint={t('setup/setup:fromHint')} /><Field name="testTo" type="email" /></Form>
+            <Field name="username" /><Field name="smtpPassword" type="password" /><Field name="from" type="email" hint={t('setup/setup:fromHint')} help={t('setup/setup:fromHelp')} /><Field name="testTo" type="email" /></Form>
           </>)}
         {googlePage && (held?.kind === 'google' ? <><p role="status">{t(held.check === 'unknown' ? 'setup/google-step:unchecked' : 'setup/google-step:saved')}</p>{continueHeld}</>
           : <Form submit="saveGoogle" secondary={<Button type="button" disabled={busy} variant="outline" onClick={() => void run(async () => {
@@ -577,7 +584,9 @@ export function SetupWizard({ client = setupClient, registries = createRegistrie
           })}>{t('setup/google-step:skip')}</Button>} action={async (data) => {
             const result = await client.call('google', { revision, clientId: text(data, 'clientId').trim(), clientSecret: text(data, 'clientSecret').trim() });
             setGoogleSaved(true); setHeld({ kind: 'google', check: result.check }); await queries.invalidateQueries({ queryKey: bootstrapKey }); await refresh();
-          }}><p>{t('setup/google-step:intro')}</p><GoogleRedirect /><p className="text-sm text-muted-foreground">{t('auth/google:setupHelp')}</p>
+          }}><p>{t('setup/google-step:intro')}</p>
+            <GoogleRedirect />
+            <Disclosure summary={t('setup/google-step:more')}><p>{t('auth/google:setupHelp')}</p><p>{t('setup/google-step:matching')}</p></Disclosure>
             <GoogleClientFields idPrefix="setup-google" rejected={error === 'googleRejected'} onEdit={() => { if (error === 'googleRejected') setError(null); }} /></Form>)}
         {step === 6 && !googlePage && (Stripe ? <SetupHoldContext.Provider value={{
           connected: held?.kind === 'stripe' ? { mode: held.mode, webhookRegistered: held.webhookRegistered } : null,
@@ -587,7 +596,8 @@ export function SetupWizard({ client = setupClient, registries = createRegistrie
           keep: setStripeOpen,
         }}><Stripe /></SetupHoldContext.Provider>
           : <><p>{t('setup/setup:stripeHint')}</p><SetupActions><Button disabled={busy} onClick={() => void run(async () => { await client.call('stripe', { choice: 'skip', revision }); await refresh(); })}>{t('setup/setup:continue')}</Button></SetupActions></>)}
-        {step === 7 && <><p>{t('setup/setup:backupHint')}</p><p>{t('setup/setup:retention')}</p>
+        {step === 7 && <><p>{t('setup/setup:backupHint')}</p>
+          <Disclosure summary={t('setup/setup:retentionSummary')}><p>{t('setup/setup:retention')}</p></Disclosure>
           {held?.kind === 'backups' ? <><p role="status">{t('setup/setup:backupsOn')}</p>{continueHeld}</>
           : backupKey ? <><BackupKeyPanel idPrefix="setup-backup" privateKey={backupKey.privateKey} publicKey={backupKey.publicKey} closingReplaces />
             <ConfirmKeySection idPrefix="setup-backup"><Form submitText={confirmKeyLabels.submit()} secondary={deferBackups} action={async (data) => {
@@ -602,7 +612,7 @@ export function SetupWizard({ client = setupClient, registries = createRegistrie
           {/* Step 8 sends `skipBackups` when the backup step was not completed. */}
           </>}
         {step === 8 && <SetupSecondaryActions.Provider value={!status.data?.completedSteps.includes(7) && <Button variant="outline" disabled={busy || finalFinishing} onClick={backToBackups}>{t('setup/setup:backToBackups')}</Button>}>
-          <SetupFinishingContext.Provider value={setFinalFinishing}>
+          <SetupFinishingContext.Provider value={setFinalFinishing}><SetupDoneContext.Provider value={showDone}>
             {Final ? <Final /> : <SetupActions><Button disabled={busy} onClick={() => void run(async () => {
               const deferred = status.data?.completedSteps.includes(7) ? {} : { skipBackups: true as const };
               setFinalFinishing(true);
@@ -610,7 +620,7 @@ export function SetupWizard({ client = setupClient, registries = createRegistrie
                 .catch((failure: unknown) => { setFinalFinishing(false); throw failure; });
               setDone(true);
             })}>{t('setup/setup:finish')}</Button></SetupActions>}
-          </SetupFinishingContext.Provider>
+          </SetupDoneContext.Provider></SetupFinishingContext.Provider>
         </SetupSecondaryActions.Provider>}
       </>}
       </>}

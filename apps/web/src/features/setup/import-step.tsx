@@ -14,7 +14,7 @@ import { t } from '../../lib/i18n.js';
 import { ApiError, createJsonTransport, refusalError } from '../../lib/api.js';
 import { createSetupClient } from './api.js';
 import { SetupActions, SetupSecondaryActions } from './actions.js';
-import { SetupFinishingContext } from './hold.js';
+import { SetupDoneContext, SetupFinishingContext } from './hold.js';
 
 const label = (key: string, values?: Record<string, string | number>) => t('setup/import-step:' + key, values);
 const pipeline = (key: string) => t('imports/pipeline:' + key);
@@ -26,7 +26,7 @@ type Failure = 'error' | 'changed' | 'invalidImport' | 'running';
  * billing and member emails stay off until the owner turns them on from go-live settings.
  */
 export function ImportStep({ fetcher = fetch, pollMs = 1500 }: { fetcher?: typeof fetch; pollMs?: number }) {
-  const setWizardFinishing = useContext(SetupFinishingContext);
+  const setWizardFinishing = useContext(SetupFinishingContext), wizardDone = useContext(SetupDoneContext);
   const [client] = useState(() => createSetupClient(fetcher)), [request] = useState(() => createJsonTransport(fetcher));
   const [importing, setImporting] = useState(false), [busy, setBusy] = useState(false), [done, setDone] = useState(false);
   const [failure, setFailure] = useState<Failure | null>(null);
@@ -61,7 +61,7 @@ export function ImportStep({ fetcher = fetch, pollMs = 1500 }: { fetcher?: typeo
       // Reaching this step without a confirmed backup step means the owner chose to set backups up later.
       const deferred = completedSteps.includes(7) ? {} : { skipBackups: true as const };
       await client.call('finish', importId ? { choice: 'import', revision, importId, ...deferred } : { choice: 'fresh', revision, ...deferred });
-      setDone(true);
+      setDone(true); wizardDone?.();
     } catch (error) {
       setWizardFinishing?.(false);
       throw error;
@@ -97,6 +97,7 @@ export function ImportStep({ fetcher = fetch, pollMs = 1500 }: { fetcher?: typeo
       <p>{label('importHelp')}</p>
       <div className="space-y-2"><Label htmlFor="setup-import-file">{pipeline('file')}</Label>
         <Input id="setup-import-file" type="file" accept=".csv,text/csv" disabled={active}
+          className="items-center py-1.5 file:me-3 file:h-full file:rounded file:border-0 file:bg-muted file:px-3 file:text-sm file:font-medium file:text-foreground"
           onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadFile(file); }}/></div>
       {upload && <fieldset disabled={active} className="min-w-0 space-y-3">
         <legend className="font-medium">{pipeline('mapping')}</legend>

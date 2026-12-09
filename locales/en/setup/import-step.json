@@ -1,11 +1,11 @@
 {
   "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
   "title": "Import or start fresh",
-  "help": "Bring your members, ranks, and attendance over from your old system, or start with an empty gym. You can import later from Import and export too.",
+  "help": "Bring members, ranks and attendance over from your old system, or start with an empty gym; you can also import later from Import and export.",
   "offNotice": "Billing and member emails stay off after setup. Turn them on from Settings → Go-live once you are ready to switch over.",
   "fresh": "Start fresh",
   "import": "Import a CSV",
-  "importHelp": "Upload, check, and commit a CSV export. Setup finishes with the import once it is complete.",
+  "importHelp": "Upload a CSV export, check it with a dry run, then commit it to finish setup.",
   "finishWithImport": "Finish with this import",
   "back": "Back",
   "status": "Import status: {status}",
@@ -26,5 +26,5 @@
   "retryProgress": "Try checking progress again",
   "retryErrors": "Try loading errors again",
   "partialImport": "Some rows were saved before this import failed. Review the errors and correct the CSV, then choose Skip to keep existing records or Update one match to apply corrections. Run another dry run before committing the remaining rows.",
-  "finished": "Setup is complete. Billing and member emails are off until you turn them on."
+  "finished": "Your gym is ready. Billing and member emails stay off until you turn them on in Settings → Go-live."
 }

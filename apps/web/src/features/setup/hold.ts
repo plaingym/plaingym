@@ -15,5 +15,8 @@ export const SetupHoldContext = createContext<{
   keep?(open: boolean): void;
 } | null>(null);
 
-/** Notifies the wizard while the registered final step is finishing setup or showing its completion screen. */
+/** Notifies the wizard while the registered final step is finishing setup; once it finishes, it calls `SetupDoneContext`. */
 export const SetupFinishingContext = createContext<((finishing: boolean) => void) | null>(null);
+
+/** Tells the wizard the registered final step finished setup, so the wizard shows its own completion screen in place of the step. */
+export const SetupDoneContext = createContext<(() => void) | null>(null);

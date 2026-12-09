@@ -1,7 +1,7 @@
 {
   "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
   "title": "Where is your gym?",
-  "intro": "Choose your gym's country. It sets the app's language, the billing currency and how dates and numbers look. You can change each one now, and later in Settings.",
+  "intro": "Your country sets the language, currency and date and number formats; you can change each one now or later in Settings.",
   "country": "Country",
   "language": "Language",
   "currency": "Billing currency (three letters)",

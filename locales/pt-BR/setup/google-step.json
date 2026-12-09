@@ -1,7 +1,9 @@
 {
   "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
   "title": "Entrada com o Google (opcional)",
-  "intro": "Permita que a equipe e os alunos também entrem com uma conta do Google. Isso só vale para acessos que já existem: o endereço do Google precisa ser o mesmo e-mail verificado do acesso. Você pode pular e configurar depois em Configurações → Entrada com o Google.",
+  "intro": "Permita que a equipe e os alunos também entrem com o Google, ou pule e configure depois em Configurações → Entrada com o Google.",
+  "more": "Como configurar",
+  "matching": "O Google só entra em acessos que já existem: o endereço do Google precisa ser o mesmo e-mail verificado do acesso.",
   "skip": "Pular a entrada com o Google",
   "saved": "Salvo. O Google aceitou este ID e esta chave secreta do cliente. O Google só confere o endereço de redirecionamento na hora de entrar: depois da configuração, saia e entre uma vez com o Google.",
   "unchecked": "Salvo, mas não foi possível pedir ao Google que conferisse este cliente agora, então ele pode estar errado. Depois da configuração, saia e entre uma vez com o Google; se falhar, informe o cliente de novo em Configurações → Entrada com o Google."

@@ -86,7 +86,7 @@ describe('the setup wizard\'s first screen', () => {
     expect(field('Billing currency (three letters)').value).toBe('USD');
     await userEvent.type(screen.getByLabelText('Gym name'), 'Mat Academy');
     await userEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
-    await screen.findByText('Step 4 / 9');
+    await screen.findByText('Step 4 of 9');
     expect(body(fetcher, '/api/setup/gym')).toMatchObject({ name: 'Mat Academy', language: 'en', region: 'CA', currency: 'USD' });
     // The gym holds the choice now.
     expect(readSetupChoice()).toBeNull();
@@ -139,7 +139,7 @@ describe('the setup wizard\'s first screen', () => {
     const { fetcher } = start();
     await userEvent.click(await screen.findByRole('button', { name: 'Restore a backup' }));
     for (const [label, value] of [['S3-compatible endpoint URL', 'https://s3.example.test'], ['Storage bucket', 'gym-backups'], ['S3 access key ID', 'access'],
-      ['S3 secret access key (not the Cloudflare API token value)', 'secret'], ['Snapshot ID or snapshots/ID/ prefix', 'snap'], ['Backup private key', 'AGE-SECRET-KEY-1QQ']] as const)
+      ['S3 secret access key', 'secret'], ['Snapshot ID', 'snap'], ['Backup private key', 'AGE-SECRET-KEY-1QQ']] as const)
       await userEvent.type(screen.getByLabelText(label), value);
     await userEvent.click(screen.getByRole('button', { name: 'Restore a backup' }));
     expect(await screen.findByRole('heading', { name: 'Setup complete' })).toBeDefined();

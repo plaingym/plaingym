@@ -6,6 +6,7 @@ import { Button } from '../../components/ui/button.js';
 import { Input } from '../../components/ui/input.js';
 import { Label } from '../../components/ui/label.js';
 import { Alert } from '../../components/ui/alert.js';
+import { Disclosure } from '../../components/ui/disclosure.js';
 import { t } from '../../lib/i18n.js';
 import { ApiError } from '../../lib/api.js';
 import { createSetupClient } from './api.js';
@@ -77,17 +78,19 @@ export function StripeStep({ fetcher = fetch, onComplete }: { fetcher?: typeof f
     </>
     : <>
       <p className="wrap-anywhere">{label('intro')}</p>
-      <h3 className="font-semibold">{label('permissions')}</h3>
-      <dl className="space-y-2 rounded-md border p-3 text-sm">
-        {permissions.map((resource) => <div key={resource} className="flex min-w-0 flex-wrap justify-between gap-x-4 gap-y-1">
-          <dt className="wrap-anywhere">{label(resource)}</dt><dd className="font-medium">{label(readPermissions.has(resource) ? 'read' : 'write')}</dd>
-        </div>)}
-      </dl><p className="text-sm">{label('other')}</p>
+      <Disclosure summary={label('permissions')}>
+        <dl className="max-w-sm space-y-2 rounded-md border border-border p-3 text-foreground">
+          {permissions.map((resource) => <div key={resource} className="flex min-w-0 flex-wrap justify-between gap-x-4 gap-y-1">
+            <dt className="wrap-anywhere">{label(resource)}</dt><dd className="font-medium">{label(readPermissions.has(resource) ? 'read' : 'write')}</dd>
+          </div>)}
+        </dl><p>{label('other')}</p><p>{label('cards')}</p>
+      </Disclosure>
       {failure && <Alert variant="error" focusOnReveal>{label(failure)}</Alert>}
-      <form id={formId} className="space-y-4" onSubmit={(event) => { event.preventDefault(); void save('configure'); }}>
+      <form id={formId} className="space-y-2" onSubmit={(event) => { event.preventDefault(); void save('configure'); }}>
         <Label htmlFor="stripe-restricted-key">{label('key')}</Label>
-        <Input id="stripe-restricted-key" name="restrictedKey" type="password" autoComplete="off" spellCheck={false}
+        <Input id="stripe-restricted-key" name="restrictedKey" type="password" autoComplete="off" spellCheck={false} aria-describedby="stripe-restricted-key-hint"
           value={restrictedKey} onChange={(event) => setKey(event.target.value)} disabled={busy} required />
+        <p id="stripe-restricted-key-hint" className="text-sm text-muted-foreground">{label('keyHint')}</p>
       </form>
         <SetupActions>
           <Button type="submit" form={formId} disabled={busy}>{label(busy ? 'busy' : 'configure')}</Button>

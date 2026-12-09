@@ -139,7 +139,7 @@ describe('setup wizard', () => {
     await userEvent.type(screen.getByLabelText('S3-compatible endpoint URL'), 'https://s3.example.test');
     await userEvent.type(screen.getByLabelText('Storage bucket'), 'backups');
     await userEvent.type(screen.getByLabelText('S3 access key ID'), 'access');
-    await userEvent.type(screen.getByLabelText('S3 secret access key (not the Cloudflare API token value)'), 'secret');
+    await userEvent.type(screen.getByLabelText('S3 secret access key'), 'secret');
     await userEvent.click(screen.getByRole('button', { name: 'Generate backup key' }));
     expect((await screen.findByRole('alert')).textContent).toContain('list, write, read and delete');
     expect(document.body.textContent).not.toContain('server detail');
@@ -158,7 +158,7 @@ describe('setup wizard', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Set up later' }));
     actions = screen.getByRole('group', { name: 'Setup actions' });
     await userEvent.click(within(actions).getByRole('button', { name: 'Start fresh' }));
-    await screen.findByText(/Setup is complete/);
+    await screen.findByText(/Your gym is ready/);
     expect(screen.queryByRole('button', { name: 'Back to backups' })).toBeNull();
     const call = fetcher.mock.calls.find(([path]) => path === '/api/setup/finish');
     // Set up later, Back to backups and Set up later again each recorded a decision.
@@ -170,7 +170,7 @@ describe('setup wizard', () => {
     start(1);
     await userEvent.type(await screen.findByLabelText('Your name'), 'Gym Owner');
     await userEvent.type(screen.getByLabelText('Email address'), 'owner@example.org');
-    await userEvent.type(screen.getByLabelText('Password (12–128 characters)'), 'owner-password-123');
+    await userEvent.type(screen.getByLabelText('Password'), 'owner-password-123');
     const submit = within(screen.getByRole('group', { name: 'Setup actions' })).getByRole('button', { name: 'Save and continue' });
     expect(submit.getAttribute('type')).toBe('submit');
     await userEvent.click(submit);
@@ -199,7 +199,7 @@ describe('setup wizard', () => {
   it('renders the registered Stripe step at step 6', async () => {
     start(6, undefined, undefined, { googleSkipped: true });
     expect(await screen.findByLabelText('Restricted Stripe key')).toBeDefined();
-    expect(screen.getByText('Step 7 / 9')).toBeDefined();
+    expect(screen.getByText('Step 7 of 9')).toBeDefined();
     expect(screen.getByRole('button', { name: 'Validate and connect' })).toBeDefined();
   });
   it('holds the Stripe confirmation across a status refetch until Continue to backups, while skip moves on at once', async () => {
@@ -256,7 +256,7 @@ describe('setup wizard', () => {
     const { fetcher, query } = start(6);
     await screen.findByLabelText('Client ID');
     expect(screen.getByRole('heading', { name: 'Google sign-in (optional)' })).toBeDefined();
-    expect(screen.getByText('Step 6a / 9')).toBeDefined();
+    expect(screen.getByText('Step 6a of 9')).toBeDefined();
     expect(screen.getByText(window.location.origin + '/api/auth/callback/google')).toBeDefined();
     expect(screen.queryByLabelText('Restricted Stripe key')).toBeNull();
     const secret = screen.getByLabelText('Client secret') as HTMLInputElement;
@@ -303,10 +303,10 @@ describe('setup wizard', () => {
   it('offers setup later and finishes from step 8 without asking for S3 credentials', async () => {
     const { fetcher } = start(7);
     await userEvent.click(await screen.findByRole('button', { name: 'Set up later' }));
-    expect(await screen.findByText('Step 9 / 9')).toBeDefined();
+    expect(await screen.findByText('Step 9 of 9')).toBeDefined();
     expect(fetcher.mock.calls.find(([path]) => path === '/api/setup/finish')).toBeUndefined();
     await userEvent.click(screen.getByRole('button', { name: 'Start fresh' }));
-    await screen.findByText(/Setup is complete/);
+    await screen.findByText(/Your gym is ready/);
     const call = fetcher.mock.calls.find(([path]) => path === '/api/setup/finish');
     expect(JSON.parse(String(call?.[1]?.body))).toEqual({ choice: 'fresh', revision: 2, skipBackups: true });
   });
@@ -315,14 +315,14 @@ describe('setup wizard', () => {
     await userEvent.type(await screen.findByLabelText('Gym name'), 'Mat Academy');
     await userEvent.type(screen.getByLabelText('Street address'), ' 123 Main ');
     await userEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
-    await screen.findByText('Step 4 / 9');
+    await screen.findByText('Step 4 of 9');
     const gym = (index: number) => JSON.parse(String(fetcher.mock.calls.filter(([path]) => path === '/api/setup/gym')[index]?.[1]?.body)) as { address: unknown };
     expect(gym(0).address).toEqual({ line1: '123 Main' });
     cleanup();
     const blank = start(2);
     await userEvent.type(await screen.findByLabelText('Gym name'), 'Mat Academy');
     await userEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
-    await screen.findByText('Step 4 / 9');
+    await screen.findByText('Step 4 of 9');
     const call = blank.fetcher.mock.calls.find(([path]) => path === '/api/setup/gym');
     expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({ address: {} });
   });
@@ -345,7 +345,7 @@ describe('setup wizard', () => {
       spy = stub;
     };
     afterEach(() => spy?.mockRestore());
-    const hint = /couldn't use your browser's timezone/;
+    const hint = /couldn't read your browser's time zone/;
     it.each([
       ['uses a valid host zone without a hint', 'America/Vancouver', 'America/Vancouver', false],
       ['falls back to UTC with a hint when the host reports no zone', undefined, 'UTC', true],
@@ -355,7 +355,7 @@ describe('setup wizard', () => {
     ])('%s', async (_name, zone, expected, hinted) => {
       hostZone(zone);
       start(2);
-      const input = (await screen.findByLabelText('Timezone')) as HTMLInputElement;
+      const input = (await screen.findByLabelText('Time zone')) as HTMLInputElement;
       expect(input.value).toBe(expected);
       expect(!!screen.queryByText(hint)).toBe(hinted);
       expect(input.getAttribute('aria-describedby')).not.toBeNull();
@@ -364,7 +364,7 @@ describe('setup wizard', () => {
     it('drops the fallback hint once the owner edits the field', async () => {
       hostZone(undefined);
       start(2);
-      const input = await screen.findByLabelText('Timezone');
+      const input = await screen.findByLabelText('Time zone');
       expect(screen.queryByText(hint)).not.toBeNull();
       await userEvent.type(input, '/Vancouver');
       expect(screen.queryByText(hint)).toBeNull();
@@ -372,7 +372,7 @@ describe('setup wizard', () => {
     it('reads the host zone once per wizard mount', async () => {
       hostZone('America/Vancouver');
       start(2);
-      const input = await screen.findByLabelText('Timezone');
+      const input = await screen.findByLabelText('Time zone');
       await userEvent.type(input, 'x');
       await userEvent.type(screen.getByLabelText('Gym name'), 'Academy');
       expect(hostReads).toBe(1);
@@ -390,12 +390,12 @@ describe('setup wizard', () => {
     expect(services.loadBootstrap).not.toHaveBeenCalled();
     await userEvent.type(await screen.findByLabelText('Your name'), 'Gym Owner');
     await userEvent.type(screen.getByLabelText('Email address'), 'owner@example.org');
-    await userEvent.type(screen.getByLabelText('Password (12–128 characters)'), 'owner-password-123');
+    await userEvent.type(screen.getByLabelText('Password'), 'owner-password-123');
     await userEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
     await screen.findByLabelText('Gym name');
     expect(services.signInWithPassword).toHaveBeenCalledWith('owner@example.org', 'owner-password-123');
     expect(fetcher).toHaveBeenCalledWith('/api/setup/owner', expect.objectContaining({ credentials: 'same-origin' }));
-    expect(screen.queryByLabelText('Password (12–128 characters)')).toBeNull();
+    expect(screen.queryByLabelText('Password')).toBeNull();
   });
   it('loads the shipped pack catalog and submits IDs with versions', async () => {
     const { fetcher } = start(3);
@@ -430,7 +430,7 @@ describe('setup wizard', () => {
     start(7);
     await screen.findByRole('button', { name: 'Generate backup key' });
     expect(screen.queryByRole('button', { name: 'Finish setup' })).toBeNull();
-    expect(screen.getByText(/Only your backup private key can open them/)).toBeDefined();
+    expect(screen.getByText(/only your backup private key can open them/)).toBeDefined();
   });
   it('sends a restored install to sign in, since the setup session is not in the restored database', async () => {
     sessionStorage.setItem('setup.restore', '019a0af0-9c00-7000-8000-0000000000aa');
@@ -446,7 +446,7 @@ describe('setup wizard', () => {
     expect(await screen.findByText('Import or start fresh')).toBeDefined();
     expect(screen.queryByRole('button', { name: 'Back to backups' })).toBeNull();
     await userEvent.click(await screen.findByRole('button', { name: 'Start fresh' }));
-    expect(await screen.findByText(/Setup is complete/)).toBeDefined();
+    expect(await screen.findByText(/Your gym is ready/)).toBeDefined();
     expect(screen.getByRole('link', { name: 'Open admin' }).getAttribute('href')).toBe('/admin');
     expect(screen.getByRole('heading', { name: 'Setup complete' })).toBeDefined();
     const call = fetcher.mock.calls.find(([path]) => path === '/api/setup/finish');
@@ -480,7 +480,7 @@ async function generateKey() {
   await userEvent.type(await screen.findByLabelText('S3-compatible endpoint URL'), 'https://s3.example.test');
   await userEvent.type(screen.getByLabelText('Storage bucket'), 'gym-backups');
   await userEvent.type(screen.getByLabelText('S3 access key ID'), 'access');
-  await userEvent.type(screen.getByLabelText('S3 secret access key (not the Cloudflare API token value)'), 'private-storage-secret');
+  await userEvent.type(screen.getByLabelText('S3 secret access key'), 'private-storage-secret');
   await userEvent.click(screen.getByRole('button', { name: 'Generate backup key' }));
   await screen.findByText(privateKey);
 }
@@ -509,8 +509,9 @@ describe('setup wizard confirmations', () => {
     expect((await screen.findByRole('alert')).textContent).toBe(message);
     expect(screen.getByRole('button', { name: 'Send test email and save' })).toBeDefined();
   });
-  it('mentions the alternative SMTP port in the email hint', async () => {
+  it('mentions the alternative SMTP port in the port field help', async () => {
     start(5);
+    await userEvent.click(await screen.findByRole('button', { name: 'More about SMTP port' }));
     expect(await screen.findByText(/block outgoing email on ports 25, 465 and 587.*such as 2525/)).toBeDefined();
   });
   it.each([
@@ -589,7 +590,7 @@ describe('setup wizard confirmations', () => {
     expect((await screen.findByText(/^Backups are on: the destination passed its check\./)).getAttribute('role')).toBe('status');
     expect(screen.queryByText(privateKey)).toBeNull();
     await userEvent.click(actionBar().getByRole('button', { name: 'Continue' }));
-    expect(await screen.findByText('Step 9 / 9')).toBeDefined();
+    expect(await screen.findByText('Step 9 of 9')).toBeDefined();
     expect(JSON.stringify({ ...sessionStorage, ...localStorage })).not.toMatch(/AGE-SECRET-KEY|private-storage-secret/);
   });
   it('says the pasted key doesn’t match, without sending a malformed one', async () => {
@@ -629,7 +630,7 @@ describe('setup wizard confirmations', () => {
     await userEvent.type(await screen.findByLabelText('S3-compatible endpoint URL'), 'https://s3.example.test');
     await userEvent.type(screen.getByLabelText('Storage bucket'), 'b');
     await userEvent.type(screen.getByLabelText('S3 access key ID'), 'a');
-    await userEvent.type(screen.getByLabelText('S3 secret access key (not the Cloudflare API token value)'), 's');
+    await userEvent.type(screen.getByLabelText('S3 secret access key'), 's');
     await userEvent.click(screen.getByRole('button', { name: 'Generate backup key' }));
     const alert = await screen.findByRole('alert');
     expect(alert.dataset.variant).toBe('error');
@@ -647,7 +648,7 @@ describe('setup wizard field checks', () => {
     expect(screen.queryByText('Looks right')).toBeNull();
     // The result's line is there, empty, before the field is visited, so a result never moves the buttons below it.
     expect(document.getElementById(from.id + '-check')?.textContent).toBe('');
-    expect(described(from)).toMatch(/The From address, on a domain your sending service has verified/);
+    expect(described(from)).toMatch(/An address on a domain your sending service has verified/);
     await userEvent.type(from, 'gym@');
     expect(from.getAttribute('aria-invalid')).toBeNull();
     await userEvent.tab();
@@ -658,7 +659,7 @@ describe('setup wizard field checks', () => {
     expect(described(from)).toContain('Looks right');
     // An empty required field says so once visited.
     const host = screen.getByLabelText('SMTP hostname');
-    expect(described(host)).toMatch(/Your sending service's SMTP server/);
+    expect(described(host)).toMatch(/Your sending service's server/);
     await userEvent.click(host); await userEvent.tab();
     expect(host.getAttribute('aria-invalid')).toBe('true');
     expect(described(host)).toContain('Fill in this field.');
@@ -673,10 +674,10 @@ describe('setup wizard field checks', () => {
     expect(described(currency)).toContain('Enter a three-letter currency code');
     await userEvent.type(currency, 'd');
     expect(described(currency)).toContain('Looks right');
-    const zone = screen.getByLabelText('Timezone');
+    const zone = screen.getByLabelText('Time zone');
     await userEvent.clear(zone); await userEvent.type(zone, 'CET'); await userEvent.tab();
     expect(zone.getAttribute('aria-invalid')).toBe('true');
-    expect(described(zone)).toContain('Enter an IANA timezone');
+    expect(described(zone)).toContain('Enter a time zone');
     // An optional field left blank shows nothing.
     const address = screen.getByLabelText('Street address');
     await userEvent.click(address); await userEvent.tab();
@@ -779,7 +780,7 @@ describe('splitBucketAddress', () => {
 describe('setup wizard storage fields', () => {
   const described = (input: HTMLElement) => (input.getAttribute('aria-describedby') ?? '').split(' ').map((id) => document.getElementById(id)?.textContent ?? '').join(' ');
   const r2 = 'https://account.r2.cloudflarestorage.com/o1test';
-  const storageLabels = ['S3-compatible endpoint URL', 'Storage region', 'Storage bucket', 'S3 access key ID', 'S3 secret access key (not the Cloudflare API token value)'];
+  const storageLabels = ['S3-compatible endpoint URL', 'Storage region', 'Storage bucket', 'S3 access key ID', 'S3 secret access key'];
   it('splits an R2 bucket address into the endpoint and the bucket', async () => {
     const { fetcher } = start(7);
     const url = await screen.findByLabelText('S3-compatible endpoint URL') as HTMLInputElement;
@@ -793,7 +794,7 @@ describe('setup wizard storage fields', () => {
     expect(url.getAttribute('aria-invalid')).toBeNull();
     expect(name.getAttribute('aria-invalid')).toBeNull();
     await userEvent.type(screen.getByLabelText('S3 access key ID'), 'access');
-    await userEvent.type(screen.getByLabelText('S3 secret access key (not the Cloudflare API token value)'), 'private-storage-secret');
+    await userEvent.type(screen.getByLabelText('S3 secret access key'), 'private-storage-secret');
     await userEvent.click(screen.getByRole('button', { name: 'Generate backup key' }));
     await screen.findByText(privateKey);
     const call = fetcher.mock.calls.find(([path]) => path === '/api/setup/backups');
@@ -870,7 +871,7 @@ describe('setup wizard storage fields', () => {
   it('labels the key fields as S3 keys and never says they look right', async () => {
     start(7);
     const id = await screen.findByLabelText('S3 access key ID') as HTMLInputElement;
-    const secret = screen.getByLabelText('S3 secret access key (not the Cloudflare API token value)') as HTMLInputElement;
+    const secret = screen.getByLabelText('S3 secret access key') as HTMLInputElement;
     await userEvent.type(id, 'access');
     await userEvent.tab();
     expect(described(id)).not.toContain('Looks right');
@@ -897,8 +898,8 @@ describe('setup wizard storage fields', () => {
     expect(name.value).toBe('o1test');
     expect(described(url)).toContain('Using bucket o1test from this address.');
     await userEvent.type(screen.getByLabelText('S3 access key ID'), 'access');
-    await userEvent.type(screen.getByLabelText('S3 secret access key (not the Cloudflare API token value)'), 'private-storage-secret');
-    await userEvent.type(screen.getByLabelText('Snapshot ID or snapshots/ID/ prefix'), 'snapshots/abc/');
+    await userEvent.type(screen.getByLabelText('S3 secret access key'), 'private-storage-secret');
+    await userEvent.type(screen.getByLabelText('Snapshot ID'), 'snapshots/abc/');
     await userEvent.type(screen.getByLabelText('Backup private key'), 'AGE-SECRET-KEY-1EXAMPLE');
     await userEvent.click(screen.getByRole('button', { name: 'Restore a backup' }));
     const call = fetcher.mock.calls.find(([path]) => path === '/api/setup/restore');
@@ -1205,7 +1206,7 @@ describe('setup wizard resume', () => {
     start(2);
     await userEvent.type(await screen.findByLabelText('Gym name'), 'Draft Academy');
     await userEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
-    await screen.findByText('Step 4 / 9');
+    await screen.findByText('Step 4 of 9');
     expect(localStorage.getItem('setup.draft.gym.2')).toBeNull();
   });
   it('asks for a site address only for a website of the gym\'s own', async () => {
@@ -1246,11 +1247,11 @@ describe('setup wizard resume', () => {
     // Reopened before confirming: the destination comes back, and a new key is made for it.
     start(7);
     expect((await screen.findByLabelText('S3-compatible endpoint URL') as HTMLInputElement).value).toBe('https://s3.example.test');
-    expect((screen.getByLabelText('S3 secret access key (not the Cloudflare API token value)') as HTMLInputElement).value).toBe('');
+    expect((screen.getByLabelText('S3 secret access key') as HTMLInputElement).value).toBe('');
   });
   it('resumes past backups set up later, at step 9 with a way back', async () => {
     const { fetcher } = start(7, [0, 1, 2, 3, 4, 5, 6], undefined, { backupsLater: true });
-    expect(await screen.findByText('Step 9 / 9')).toBeDefined();
+    expect(await screen.findByText('Step 9 of 9')).toBeDefined();
     await userEvent.click(await screen.findByRole('button', { name: 'Back to backups' }));
     expect(await screen.findByRole('button', { name: 'Generate backup key' })).toBeDefined();
     const decision = fetcher.mock.calls.find(([path]) => path === '/api/setup/decisions');
@@ -1274,8 +1275,8 @@ describe('setup wizard restore progress', () => {
     await userEvent.type(screen.getByLabelText('S3-compatible endpoint URL'), 'https://s3.example.test');
     await userEvent.type(screen.getByLabelText('Storage bucket'), 'backups');
     await userEvent.type(screen.getByLabelText('S3 access key ID'), 'access');
-    await userEvent.type(screen.getByLabelText('S3 secret access key (not the Cloudflare API token value)'), 'secret');
-    await userEvent.type(screen.getByLabelText('Snapshot ID or snapshots/ID/ prefix'), '019a0af0-9c00-7000-8000-0000000000cc');
+    await userEvent.type(screen.getByLabelText('S3 secret access key'), 'secret');
+    await userEvent.type(screen.getByLabelText('Snapshot ID'), '019a0af0-9c00-7000-8000-0000000000cc');
     await userEvent.click(screen.getByLabelText('Backup private key')); await userEvent.paste(privateKey);
   }
   /** Runs the next restore poll: one second while the server answers, five while it doesn't. */
@@ -1448,7 +1449,7 @@ describe('setup wizard restore progress', () => {
 
     await userEvent.type(await screen.findByLabelText('Your name'), 'Gym Owner');
     await userEvent.type(screen.getByLabelText('Email address'), 'owner@example.org');
-    await userEvent.type(screen.getByLabelText('Password (12–128 characters)'), 'owner-password-123');
+    await userEvent.type(screen.getByLabelText('Password'), 'owner-password-123');
     await userEvent.click(within(screen.getByRole('group', { name: 'Setup actions' })).getByRole('button', { name: 'Save and continue' }));
 
     expect(await screen.findByText(emailUnavailable)).toBeDefined();
@@ -1484,7 +1485,7 @@ describe('setup wizard restore progress', () => {
 
     await userEvent.type(await screen.findByLabelText('Your name'), 'Gym Owner');
     await userEvent.type(screen.getByLabelText('Email address'), 'owner@example.org');
-    await userEvent.type(screen.getByLabelText('Password (12–128 characters)'), 'owner-password-123');
+    await userEvent.type(screen.getByLabelText('Password'), 'owner-password-123');
     await userEvent.click(within(screen.getByRole('group', { name: 'Setup actions' })).getByRole('button', { name: 'Save and continue' }));
 
     expect(await screen.findByText(ownerSavedSignInFailed)).toBeDefined();
@@ -1511,7 +1512,7 @@ describe('setup wizard restore progress', () => {
 
     await userEvent.type(await screen.findByLabelText('Your name'), 'Gym Owner');
     await userEvent.type(screen.getByLabelText('Email address'), 'owner@example.org');
-    await userEvent.type(screen.getByLabelText('Password (12–128 characters)'), 'owner-password-123');
+    await userEvent.type(screen.getByLabelText('Password'), 'owner-password-123');
     await userEvent.click(within(screen.getByRole('group', { name: 'Setup actions' })).getByRole('button', { name: 'Save and continue' }));
 
     expect(await screen.findByText(ownerSavedSignInFailed)).toBeDefined();
@@ -1525,7 +1526,7 @@ describe('setup wizard restore progress', () => {
     start(1);
     await userEvent.type(await screen.findByLabelText('Your name'), 'Gym Owner');
     await userEvent.type(screen.getByLabelText('Email address'), 'owner@example.org');
-    await userEvent.type(screen.getByLabelText('Password (12–128 characters)'), 'owner-password-123');
+    await userEvent.type(screen.getByLabelText('Password'), 'owner-password-123');
     await userEvent.click(within(screen.getByRole('group', { name: 'Setup actions' })).getByRole('button', { name: 'Save and continue' }));
 
     expect(await screen.findByText(ownerSavedSignInFailed)).toBeDefined();
@@ -1545,7 +1546,7 @@ describe('setup wizard restore progress', () => {
 
     await userEvent.type(await screen.findByLabelText('Your name'), 'Gym Owner');
     await userEvent.type(screen.getByLabelText('Email address'), 'owner@example.org');
-    await userEvent.type(screen.getByLabelText('Password (12–128 characters)'), 'owner-password-123');
+    await userEvent.type(screen.getByLabelText('Password'), 'owner-password-123');
     await userEvent.click(within(screen.getByRole('group', { name: 'Setup actions' })).getByRole('button', { name: 'Save and continue' }));
 
     expect(await screen.findByText('Too many attempts. Please wait before trying again.')).toBeDefined();
@@ -1590,7 +1591,7 @@ describe('setup wizard restore progress', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Start fresh' }));
     await userEvent.type(await screen.findByLabelText('Your name'), 'Gym Owner');
     await userEvent.type(screen.getByLabelText('Email address'), 'owner@example.org');
-    await userEvent.type(screen.getByLabelText('Password (12–128 characters)'), 'owner-password-123');
+    await userEvent.type(screen.getByLabelText('Password'), 'owner-password-123');
     failStatus = true;
     await userEvent.click(within(screen.getByRole('group', { name: 'Setup actions' })).getByRole('button', { name: 'Save and continue' }));
     return fetcher;
@@ -1632,14 +1633,14 @@ describe('setup wizard restore progress', () => {
     const { fetcher } = start(1);
     await userEvent.type(await screen.findByLabelText('Your name'), 'Gym Owner');
     await userEvent.type(screen.getByLabelText('Email address'), 'owner@example.org');
-    await userEvent.type(screen.getByLabelText('Password (12–128 characters)'), 'owner-password-123');
+    await userEvent.type(screen.getByLabelText('Password'), 'owner-password-123');
     statusAnswer = serverError;
     await userEvent.click(within(screen.getByRole('group', { name: 'Setup actions' })).getByRole('button', { name: 'Save and continue' }));
 
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toContain(reloadText);
     expect(screen.getByRole('heading', { name: 'Gym details' })).toBeDefined();
-    expect(screen.getByText('Step 3 / 9')).toBeDefined();
+    expect(screen.getByText('Step 3 of 9')).toBeDefined();
     expect(screen.queryByLabelText('Your name')).toBeNull();
     await waitFor(() => expect(document.activeElement).toBe(alert));
 
@@ -1741,7 +1742,7 @@ describe('setup wizard restore progress', () => {
     start(1);
     await userEvent.type(await screen.findByLabelText('Your name'), 'Gym Owner');
     await userEvent.type(screen.getByLabelText('Email address'), 'owner@example.org');
-    await userEvent.type(screen.getByLabelText('Password (12–128 characters)'), 'owner-password-123');
+    await userEvent.type(screen.getByLabelText('Password'), 'owner-password-123');
     statusAnswer = serverError;
     await act(async () => { window.dispatchEvent(new Event('visibilitychange')); });
     await screen.findByRole('alert');
@@ -1750,9 +1751,9 @@ describe('setup wizard restore progress', () => {
     await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
 
     expect(screen.getByLabelText('Your name')).toBeDefined();
-    expect(screen.getByText('Step 2 / 9')).toBeDefined();
+    expect(screen.getByText('Step 2 of 9')).toBeDefined();
     await act(async () => { signedIn(); });
-    expect(await screen.findByText('Step 3 / 9')).toBeDefined();
+    expect(await screen.findByText('Step 3 of 9')).toBeDefined();
     expect(screen.queryByLabelText('Your name')).toBeNull();
   });
   it('focuses the new reload alert when Try again after a failed first read fails too', async () => {
@@ -1776,7 +1777,7 @@ describe('setup wizard restore progress', () => {
     statusAnswer = null;
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(await screen.findByRole('heading', { name: 'Start fresh or restore a backup' })).toBeDefined();
-    expect(screen.getByText('Step 1 / 9')).toBeDefined();
+    expect(screen.getByText('Step 1 of 9')).toBeDefined();
     expect(screen.queryByText(reloadText)).toBeNull();
   });
   it('offers Try again beside Sign in when the first status read answers 404, and shows the step a later answer names', async () => {
@@ -1849,7 +1850,7 @@ describe('setup wizard restore progress', () => {
 
     await userEvent.type(await screen.findByLabelText('Your name'), 'Gym Owner');
     await userEvent.type(screen.getByLabelText('Email address'), 'owner@example.org');
-    await userEvent.type(screen.getByLabelText('Password (12–128 characters)'), 'owner-password-123');
+    await userEvent.type(screen.getByLabelText('Password'), 'owner-password-123');
     await userEvent.click(within(screen.getByRole('group', { name: 'Setup actions' })).getByRole('button', { name: 'Save and continue' }));
 
     expect(await screen.findByText('Could not save this step. Check the details and try again.')).toBeDefined();
@@ -2053,8 +2054,8 @@ describe('setup wizard restore progress', () => {
     await userEvent.type(screen.getByLabelText('S3-compatible endpoint URL'), 'https://s3.example.test');
     await userEvent.type(screen.getByLabelText('Storage bucket'), 'backups');
     await userEvent.type(screen.getByLabelText('S3 access key ID'), 'access');
-    await userEvent.type(screen.getByLabelText('S3 secret access key (not the Cloudflare API token value)'), 'secret');
-    await userEvent.type(screen.getByLabelText('Snapshot ID or snapshots/ID/ prefix'), '019a0af0-9c00-7000-8000-0000000000cc');
+    await userEvent.type(screen.getByLabelText('S3 secret access key'), 'secret');
+    await userEvent.type(screen.getByLabelText('Snapshot ID'), '019a0af0-9c00-7000-8000-0000000000cc');
     await userEvent.click(screen.getByLabelText('Backup private key')); await userEvent.paste(privateKey);
     await userEvent.click(within(screen.getByRole('group', { name: 'Setup actions' })).getByRole('button', { name: 'Restore a backup' }));
     await waitFor(() => expect(fetcher.mock.calls.some(([path]) => String(path) === '/api/setup/restore')).toBe(true));
@@ -2356,7 +2357,7 @@ describe('setup wizard restore progress', () => {
     start(1);
     await userEvent.type(await screen.findByLabelText('Your name'), 'Gym Owner');
     await userEvent.type(screen.getByLabelText('Email address'), 'owner@example.org');
-    await userEvent.type(screen.getByLabelText('Password (12–128 characters)'), 'owner-password-123');
+    await userEvent.type(screen.getByLabelText('Password'), 'owner-password-123');
     await userEvent.click(within(screen.getByRole('group', { name: 'Setup actions' })).getByRole('button', { name: 'Save and continue' }));
 
     expect(await screen.findByRole('heading', { name: 'Gym details' })).toBeDefined();

@@ -29,6 +29,7 @@ describe('update banner', () => {
     const link = screen.getByRole('link', { name: 'Changelog' });
     expect(link.getAttribute('href')).toBe('https://github.com/plaingym/plaingym/releases/tag/v1.3.0');
     expect(link.getAttribute('rel')).toContain('noreferrer');
+    expect(banner.dataset.tone).toBe('info');
     expect(GET).toHaveBeenCalledWith('/api/health/update', expect.objectContaining({ cache: 'no-store' }));
   });
   it('names the channel: stable releases, also from an app that names none, or nightly prereleases', async () => {
@@ -84,6 +85,7 @@ describe('update banner', () => {
     start();
     const banner = await screen.findByTestId('update-banner');
     expect(banner.textContent).toContain("Updates can't install");
+    expect(banner.dataset.tone).toBe('warning');
     expect(banner.textContent).not.toContain('Update available');
     expect(screen.queryByRole('link', { name: 'Changelog' })).toBeNull();
   });

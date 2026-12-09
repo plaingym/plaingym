@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createContext, useContext, useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { Input } from '../../components/ui/input.js';
+import { HelpTip } from '../../components/ui/help-tip.js';
 import { Label } from '../../components/ui/label.js';
 import { t } from '../../lib/i18n.js';
 import { fieldChecks } from './checks.js';
@@ -27,9 +28,15 @@ function CheckMark() {
  * never colour or the icon alone. It checks the format only; the server's own checks (a test email, the storage
  * probe, Google's answer) still decide. A required field left empty says so once it has been visited.
  */
-export function Field({ name, type = 'text', value, required = true, maxLength, minLength, hint, onEdit, check: given, label, id, invalid, describedBy,
+export function Field({ name, type = 'text', value, required = true, maxLength, minLength, hint, help, short = false, onEdit, check: given, label, id, invalid, describedBy,
   confirmOk = true, onLeave, recheckWith }: {
-  name: string; type?: string; value?: string | undefined; required?: boolean; maxLength?: number | undefined; minLength?: number | undefined; hint?: string | undefined;
+  name: string; type?: string; value?: string | undefined; required?: boolean; maxLength?: number | undefined; minLength?: number | undefined;
+  /** One short sentence under the input; anything longer goes in `help`. */
+  hint?: string | undefined;
+  /** Longer help, in a `HelpTip` beside the label. */
+  help?: string | undefined;
+  /** A short value (a port, a region, a currency): a short input from 640 px. */
+  short?: boolean | undefined;
   onEdit?: (() => void) | undefined;
   /** The format check; by default the one `fieldChecks` has for this name, `null` for none. */
   check?: FieldCheck | null | undefined; label?: string | undefined; id?: string | undefined;
@@ -71,8 +78,12 @@ export function Field({ name, type = 'text', value, required = true, maxLength, 
   const visible = !invalid && Boolean(check) && result !== null && result !== 'empty' && (confirmOk || result !== 'ok');
   const problem = visible && result !== 'ok' ? result : null, bad = invalid || problem !== null;
   const describe = [hint ? hintId : null, note ? noteId : null, visible ? checkId : null, describedBy ?? null].filter(Boolean).join(' ') || undefined;
-  return <div className="min-w-0 space-y-2"><Label htmlFor={fieldId}>{label ?? t('setup/setup:' + name)}</Label>
-    <Input ref={inputRef} id={fieldId} name={name} type={type} defaultValue={draft[name] ?? value} required={required} maxLength={maxLength} minLength={minLength}
+  const labelText = label ?? t('setup/setup:' + name);
+  return <div className="min-w-0 space-y-2">{help
+    // The 44 px button overlaps the space around the label, so a field with help is as tall as one without.
+    ? <div className="flex items-center gap-1"><Label htmlFor={fieldId}>{labelText}</Label><HelpTip label={labelText} className="-my-3"><p>{help}</p></HelpTip></div>
+    : <Label htmlFor={fieldId}>{labelText}</Label>}
+    <Input ref={inputRef} className={type === 'color' ? 'w-24 p-1' : short ? 'sm:max-w-48' : undefined} id={fieldId} name={name} type={type} defaultValue={draft[name] ?? value} required={required} maxLength={maxLength} minLength={minLength}
       aria-invalid={bad || undefined} aria-describedby={describe} spellCheck={type === 'password' || name.toLowerCase().includes('id') ? false : undefined}
       autoComplete={type === 'password' ? 'new-password' : 'off'}
       onBlur={(event) => { const shown = onLeave?.(event.currentTarget) ?? null; if (shown !== null) setNote(shown); if (check) validate(event.currentTarget); }}
