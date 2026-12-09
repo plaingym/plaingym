@@ -4,7 +4,7 @@ import { removePrivateCreditsRequestSchema, type PrivateCreditLotView } from '@p
 import { formatCount } from '../../../lib/count.js';
 import { Alert } from '../../../components/ui/alert.js';
 import { Button } from '../../../components/ui/button.js';
-import { Dialog } from '../../../components/ui/dialog.js';
+import { Dialog, DialogActions, DialogCancel } from '../../../components/ui/dialog.js';
 import { Input } from '../../../components/ui/input.js';
 import { Label } from '../../../components/ui/label.js';
 import { Textarea } from '../../../components/ui/select.js';
@@ -45,8 +45,11 @@ export function RemoveCreditsDialog({ memberId, lot, lessonTypeName, client, clo
         <Label className="block min-w-0">{text('removeCount')}<Input name="credits" type="number" inputMode="numeric" min="1" max={lot.remaining} step="1"
           defaultValue="1" required/></Label>
         <Label className="block min-w-0">{text('reason')}<Textarea name="reason" required maxLength={500}/></Label>
-        <Button type="submit" variant="destructive" className="w-full sm:w-auto">{text(busy ? 'working' : 'remove')}</Button>
       </fieldset>
+      <DialogActions>
+        <Button type="submit" variant="destructive" disabled={busy}>{text(busy ? 'working' : 'remove')}</Button>
+        <DialogCancel variant="outline" disabled={busy}>{text('cancel')}</DialogCancel>
+      </DialogActions>
     </form>
   </Dialog>;
 }

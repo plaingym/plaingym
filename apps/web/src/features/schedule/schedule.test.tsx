@@ -556,7 +556,7 @@ describe('schedule calendar and session detail', () => {
     expect((await screen.findByRole('alert')).textContent).toBe('Choose at least one weekday.');
     expect(api.POST).not.toHaveBeenCalled();
   });
-  const noProgramLine = "With no program, visits to this class count toward no program's promotion criteria.";
+  const noProgramLine = 'With no program, visits count toward no promotion.';
   const programBox = () => screen.getByRole('checkbox', { name: 'Program A' }) as HTMLInputElement;
   const programGroup = () => screen.getByRole('group', { name: 'Programs' });
   it.each([['weekly class', false, '/api/schedule/templates'], ['one-off session', true, '/api/schedule/sessions']] as const)(

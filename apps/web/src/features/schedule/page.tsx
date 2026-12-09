@@ -9,6 +9,7 @@ import { useBootstrap } from '../../app/context.js';
 import { Alert } from '../../components/ui/alert.js';
 import { Button } from '../../components/ui/button.js';
 import { Dialog } from '../../components/ui/dialog.js';
+import { Disclosure } from '../../components/ui/disclosure.js';
 import { Input } from '../../components/ui/input.js';
 import { Page, PageHeader, PageSection } from '../../components/ui/page.js';
 import { Select } from '../../components/ui/select.js';
@@ -139,7 +140,7 @@ function ScheduleContent({ gymId, roles, enabledModules }: { gymId: string | und
         {busy ? <LoadingState label={text('loading')}/> : failed ? null : sessions.length === 0
           ? <EmptyState title={text(filtered ? 'emptyFiltered' : 'empty')} description={text(manage && !filtered ? 'emptyHelp' : 'emptyOtherWeek')}
             action={filtered ? <Button variant="outline" onClick={() => { setProgramId(''); setTagId(''); setCoachId(''); }}>{text('clearFilters')}</Button>
-              : manage ? <Button onClick={() => setEditor('new')}>{text('newTemplate')}</Button> : undefined}/>
+              : manage ? <Button variant="outline" onClick={() => setEditor('new')}>{text('newTemplate')}</Button> : undefined}/>
           : view === 'week' ? <WeekView week={week} today={today} sessions={sessions} options={options} tags={tags} onOpen={setSelected}/>
           : <AgendaView week={week} today={today} sessions={sessions} options={options} tags={tags} onOpen={setSelected}/>}
       </PageSection>
@@ -160,7 +161,8 @@ function ScheduleContent({ gymId, roles, enabledModules }: { gymId: string | und
             <Button variant="outline" disabled={busy} onClick={() => setRemoving(undefined)}>{text('close')}</Button>
           </div>
         </Dialog>}
-        <PageSection title={text('templates')} description={text('templateHelp')}>
+        <PageSection title={text('templates')}>
+          <Disclosure summary={text('templatesHow')}>{text('templateHelp')}</Disclosure>
           {templates.length === 0 ? <EmptyState title={text('noTemplates')} description={text('noTemplatesHelp')}/>
             : <StackedList>{templates.map((template) => <StackedItem key={template.id} className="sm:flex-row sm:items-center sm:justify-between">
               <div className="min-w-0"><p className="font-medium">{template.name}</p>
@@ -174,10 +176,10 @@ function ScheduleContent({ gymId, roles, enabledModules }: { gymId: string | und
         </PageSection>
         <PageSection title={text('tags')} description={text('tagsPublicHelp')}>
           <form onSubmit={(event) => saveTag(event)} className="flex flex-col gap-2 sm:flex-row sm:items-end">
-            <div className="flex-1"><Field label={text('newTag')}><Input name="name" required/></Field></div><Button type="submit" disabled={busy}>{text('create')}</Button></form>
+            <div className="flex-1"><Field label={text('newTag')}><Input name="name" required/></Field></div><Button type="submit" variant="outline" disabled={busy}>{text('create')}</Button></form>
           {tags.length > 0 && <StackedList>{tags.map((tag) => <StackedItem key={tag.id + ':' + tag.revision}>
-            <form onSubmit={(event) => saveTag(event, tag)} className="flex flex-col gap-2 sm:flex-row sm:items-end">
-              <div className="flex-1"><Field label={text('tagName')}><Input name="name" required defaultValue={tag.name}/></Field></div>
+            <form onSubmit={(event) => saveTag(event, tag)} className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <div className="flex-1"><Input name="name" required defaultValue={tag.name} aria-label={text('tagName') + ' ' + tag.name}/></div>
               <div className="grid grid-cols-2 gap-2 sm:flex">
                 <Button type="submit" variant="outline" disabled={busy}>{text('save')}</Button>
                 <Button variant="outline" disabled={busy} onClick={() => void run(() => api.DELETE('/api/schedule/tags/{id}', { params: { path: { id: tag.id } }, body: { revision: tag.revision } }))}>{text('delete')}</Button>

@@ -42,7 +42,7 @@ export function PrivatesCatalogSettings({ client = privatesCatalogClient }: { cl
           </div>
         </div>
         {!rows?.length && <EmptyState title={text('noTypes')} description={text('noTypesHelp')}/>}
-        <ul className="grid min-w-0 gap-3 lg:grid-cols-2">{rows?.map(type => <li key={type.id} className="min-w-0 space-y-2 rounded-lg border p-4">
+        <ul className="grid min-w-0 gap-3 lg:grid-cols-2">{rows?.map(type => <li key={type.id} className="min-w-0 space-y-2 rounded-lg border border-border p-4">
           <h4 className="font-semibold wrap-anywhere">{type.name}</h4>
           <p className="text-sm text-muted-foreground">{text(type.active ? 'active' : 'archived')} · {text('duration', { minutes: formatCount(type.durationMinutes) })}</p>
           {type.description && <p className="text-sm wrap-anywhere">{type.description}</p>}

@@ -11,7 +11,7 @@ import { instantLabel, wallTimeLabel } from '../../../lib/instant.js';
 import { formatCount } from '../../../lib/count.js';
 import { Alert } from '../../../components/ui/alert.js';
 import { Button } from '../../../components/ui/button.js';
-import { Dialog, DialogCancel } from '../../../components/ui/dialog.js';
+import { Dialog, DialogActions, DialogCancel } from '../../../components/ui/dialog.js';
 import { Input } from '../../../components/ui/input.js';
 import { Label } from '../../../components/ui/label.js';
 import { Page, PageHeader, PageSection } from '../../../components/ui/page.js';
@@ -91,11 +91,11 @@ function WindowDialog({ client, instructorId, window, initialWeekday, onClose, o
     {confirming && window ? <div className="min-w-0 space-y-4">
       {error && <Alert variant="error" focusOnReveal role="alert">{error}</Alert>}
       <p>{text('deleteWindowHelp', { day: text('weekday.' + window.weekday), range: windowRange(window) })}</p>
-      <div className="flex flex-wrap gap-2">
-        <Button variant="destructive" className="w-full sm:w-auto" disabled={saving}
+      <DialogActions>
+        <Button variant="destructive" disabled={saving}
           onClick={() => void run(() => client.deleteWindow(window.id, window.revision), text('deleted'))}>{text('delete')}</Button>
-        <Button variant="outline" className="w-full sm:w-auto" disabled={saving} onClick={() => { setConfirming(false); setError(''); }}>{text('cancel')}</Button>
-      </div>
+        <Button variant="outline" disabled={saving} onClick={() => { setConfirming(false); setError(''); }}>{text('cancel')}</Button>
+      </DialogActions>
     </div> : <form className="min-w-0 space-y-4" onSubmit={event => { event.preventDefault(); submit(); }}>
       {error && <Alert variant="error" focusOnReveal role="alert">{error}</Alert>}
       <div className="min-w-0 space-y-2"><Label htmlFor={id + '-day'}>{text('weekdayLabel')}</Label>
@@ -106,12 +106,12 @@ function WindowDialog({ client, instructorId, window, initialWeekday, onClose, o
         <TimeSelect id={id + '-start'} label={text('start')} value={start} options={startTimes} disabled={saving} onChange={setStart} />
         <TimeSelect id={id + '-end'} label={text('end')} value={end} options={endTimes} disabled={saving} onChange={setEnd} />
       </div>
-      <div className="flex flex-wrap gap-2">
-        <Button type="submit" className="w-full sm:w-auto" disabled={saving || !changed}>{text('save')}</Button>
-        {window && <Button type="button" variant="destructive" className="w-full sm:w-auto" disabled={saving}
+      <DialogActions>
+        <Button type="submit" disabled={saving || !changed}>{text('save')}</Button>
+        <DialogCancel variant="outline" disabled={saving}>{text('cancel')}</DialogCancel>
+        {window && <Button type="button" variant="destructive" disabled={saving}
           onClick={() => { setConfirming(true); setError(''); }}>{text('delete')}</Button>}
-        <DialogCancel variant="outline" className="w-full sm:w-auto" disabled={saving}>{text('cancel')}</DialogCancel>
-      </div>
+      </DialogActions>
     </form>}
   </Dialog>;
 }
@@ -144,10 +144,10 @@ function TimeOffDialog({ client, instructorId, timezone, onClose, onDone }: Dial
         <TimeSelect id={id + '-start'} label={text('start')} value={start} options={startTimes} disabled={saving} onChange={setStart} />
         <TimeSelect id={id + '-end'} label={text('end')} value={end} options={endTimes} disabled={saving} onChange={setEnd} />
       </div>}
-      <div className="flex flex-wrap gap-2">
-        <Button type="submit" className="w-full sm:w-auto" disabled={saving || !date}>{text('save')}</Button>
-        <DialogCancel variant="outline" className="w-full sm:w-auto" disabled={saving}>{text('cancel')}</DialogCancel>
-      </div>
+      <DialogActions>
+        <Button type="submit" disabled={saving || !date}>{text('save')}</Button>
+        <DialogCancel variant="outline" disabled={saving}>{text('cancel')}</DialogCancel>
+      </DialogActions>
     </form>
   </Dialog>;
 }
@@ -167,10 +167,10 @@ function DeleteTimeOffDialog({ client, row, timezone, onClose, onDone }: DialogP
     <div className="min-w-0 space-y-4">
       {error && <Alert variant="error" focusOnReveal role="alert">{error}</Alert>}
       <p>{text('deleteTimeOffHelp', { range: timeOffRange(row, timezone) })}</p>
-      <div className="flex flex-wrap gap-2">
-        <Button variant="destructive" className="w-full sm:w-auto" disabled={saving} onClick={() => void remove()}>{text('delete')}</Button>
-        <DialogCancel variant="outline" className="w-full sm:w-auto" disabled={saving}>{text('cancel')}</DialogCancel>
-      </div>
+      <DialogActions>
+        <Button variant="destructive" disabled={saving} onClick={() => void remove()}>{text('delete')}</Button>
+        <DialogCancel variant="outline" disabled={saving}>{text('cancel')}</DialogCancel>
+      </DialogActions>
     </div>
   </Dialog>;
 }
@@ -197,7 +197,7 @@ function InstructorAvailability({ instructorId, canChange, timezone, client }:
     <PageSection title={text('week')} actions={canChange
       ? <Button className="w-full sm:w-auto" onClick={() => { setNotice(null); setEditing({ kind: 'window', weekday: 1 }); }}>{text('addWindow')}</Button>
       : undefined}>
-      <ul className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-7">
+      <ul className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {weekOrder.map(day => {
           const windows = data.windows.filter(row => row.weekday === day);
           return <li key={day} className="min-w-0 space-y-2 rounded-xl border border-border p-3" aria-label={text('weekday.' + day)}>
@@ -212,7 +212,7 @@ function InstructorAvailability({ instructorId, canChange, timezone, client }:
       </ul>
     </PageSection>
     <PageSection title={text('timeOff')} actions={canChange
-      ? <Button className="w-full sm:w-auto" onClick={() => { setNotice(null); setEditing({ kind: 'timeOff' }); }}>{text('addTimeOff')}</Button>
+      ? <Button variant="outline" className="w-full sm:w-auto" onClick={() => { setNotice(null); setEditing({ kind: 'timeOff' }); }}>{text('addTimeOff')}</Button>
       : undefined}>
       {data.timeOff.length === 0 ? <p className="text-sm text-muted-foreground">{text('noTimeOff')}</p>
         : <StackedList>{data.timeOff.map(row => <StackedItem key={row.id} className="sm:flex-row sm:items-center sm:justify-between">

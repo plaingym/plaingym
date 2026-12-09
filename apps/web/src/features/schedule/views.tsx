@@ -31,9 +31,9 @@ function SessionButton({ session, options, onOpen, tags = [], compact = false }:
   const cancelled = session.status === 'cancelled';
   return <button type="button" {...nameWrapMarker} onClick={() => onOpen(session)}
     className={cn('group/session flex min-h-11 w-full flex-col items-start gap-1 rounded-lg border border-border bg-card p-3 text-left hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-      nameWrapClass, cancelled && 'bg-muted text-muted-foreground', compact && 'p-2')}>
+      nameWrapClass, cancelled && 'bg-muted text-muted-foreground', compact && 'p-1.5')}>
     <span className={cn('font-medium tabular-nums', compact ? 'text-xs' : 'text-sm')}>{sessionTimes(session, options.timezone)}</span>
-    <span className={cn('font-semibold', cancelled && 'line-through', compact && 'text-sm')}>{session.name}</span>
+    <span className={cn('font-semibold', cancelled && 'line-through', compact && 'text-xs')}>{session.name}</span>
     {coach && !compact && <span className="text-sm text-muted-foreground">{coach}</span>}
     <span className="flex max-w-full flex-wrap gap-1"><Badge tone={cancelled ? 'destructive' : 'muted'} className={cn(wrappingBadgeClass, !cancelled && mutedBadgeClass)}>{text(session.status)}</Badge>
       {session.coverRequest && session.status === 'scheduled' && <Badge tone="warning" className={wrappingBadgeClass}>{text('needsCover')}</Badge>}

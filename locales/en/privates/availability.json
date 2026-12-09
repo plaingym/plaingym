@@ -1,6 +1,6 @@
 {
   "title": "Availability",
-  "help": "The weekly times each instructor teaches private lessons, and their time off. Times are in {timezone}.",
+  "help": "Weekly times and time off for each instructor. Times are in {timezone}.",
   "notInstructor": "You don't teach private lessons.",
   "noInstructors": "No instructors teach private lessons yet.",
   "loadError": "Availability couldn't be loaded.",

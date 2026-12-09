@@ -1,7 +1,7 @@
 {
   "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
   "title": "Aulas particulares",
-  "help": "Aulas particulares por data e professor. Marque uma aula como presença ou falta depois que ela começar; aulas particulares nunca contam como presença em turma.",
+  "help": "Marque a aula como presença ou falta depois que ela começar. Aulas particulares nunca contam como presença em turma.",
   "noAccess": "Você não tem acesso às aulas particulares.",
   "from": "De",
   "to": "Até",

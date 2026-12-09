@@ -3,7 +3,7 @@ import { useId, useRef, useState, type FormEvent } from 'react';
 import { createPrivatePackRequestSchema, updatePrivatePackRequestSchema, type PrivateLessonType, type PrivatePack,
   type TaxRate } from '@plaingym/shared/contracts';
 import { amountInputStep, minorUnitsToInput, parseMinorUnits } from '@plaingym/shared/money';
-import { Dialog, DialogCancel } from '../../../components/ui/dialog.js';
+import { Dialog, DialogActions, DialogCancel } from '../../../components/ui/dialog.js';
 import { Alert } from '../../../components/ui/alert.js';
 import { Button } from '../../../components/ui/button.js';
 import { Input } from '../../../components/ui/input.js';
@@ -65,11 +65,11 @@ export function PrivatePackEditor({ record, currency, taxes, lessonTypes, client
           {!taxes.length && <p className="text-sm text-muted-foreground">{text('noTaxes')}</p>}
         </fieldset>
         <CheckboxField name="active" defaultChecked={record?.active ?? true} label={text('active')}/>
-        <div className="flex flex-col gap-2 sm:col-span-2 sm:flex-row">
-          <Button type="submit" disabled={stale || !options.length}>{text(busy ? 'working' : 'save')}</Button>
-          <DialogCancel variant="outline">{text(stale ? 'closeReload' : 'cancel')}</DialogCancel>
-        </div>
       </fieldset>
+      <DialogActions>
+        <Button type="submit" disabled={stale || busy || !options.length}>{text(busy ? 'working' : 'save')}</Button>
+        <DialogCancel variant="outline" disabled={busy}>{text(stale ? 'closeReload' : 'cancel')}</DialogCancel>
+      </DialogActions>
     </form>
   </Dialog>;
 }

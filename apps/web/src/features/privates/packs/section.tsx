@@ -36,7 +36,7 @@ export function PrivatePacksSettings({ client = privatePacksClient }: { client?:
         <Button onClick={() => setEditor('new')}>{text('createPack')}</Button>
       </div>
       {!rows?.length && <EmptyState title={text('noPacks')} description={text('noPacksHelp')}/>}
-      <ul className="grid min-w-0 gap-3 lg:grid-cols-2">{rows?.map(pack => <li key={pack.id} className="min-w-0 space-y-2 rounded-lg border p-4">
+      <ul className="grid min-w-0 gap-3 lg:grid-cols-2">{rows?.map(pack => <li key={pack.id} className="min-w-0 space-y-2 rounded-lg border border-border p-4">
         <h3 className="font-semibold wrap-anywhere">{pack.name}</h3>
         <p className="text-sm text-muted-foreground wrap-anywhere">{text(pack.active ? 'active' : 'archived')} · {pack.lessonTypeName}</p>
         <p>{formatMinorUnits(pack.amountCents, pack.currency, displayLocale())} · {text('lessonCount', { count: formatCount(pack.lessons) })}</p>

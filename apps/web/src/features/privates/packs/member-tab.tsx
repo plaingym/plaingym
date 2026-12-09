@@ -12,7 +12,7 @@ import { displayLocale } from '../../../lib/i18n.js';
 import { instantLabel } from '../../../lib/instant.js';
 import { Alert, useRevealed } from '../../../components/ui/alert.js';
 import { Button } from '../../../components/ui/button.js';
-import { Dialog } from '../../../components/ui/dialog.js';
+import { Dialog, DialogActions, DialogCancel } from '../../../components/ui/dialog.js';
 import { Input } from '../../../components/ui/input.js';
 import { Label } from '../../../components/ui/label.js';
 import { Pager } from '../../../components/ui/pager.js';
@@ -50,8 +50,11 @@ export function PrivatePackSaleForm({ memberId, packs, today, client, close, sol
           <option key={pack.id} value={pack.id}>{text('packOption', { name: pack.name, price: formatMinorUnits(pack.amountCents, pack.currency, displayLocale()),
             count: formatCount(pack.lessons), lessonType: pack.lessonTypeName })}</option>)}</Select></div>
         <Label className="block min-w-0">{text('dueOn')}<Input name="dueOn" type="date" required defaultValue={today}/></Label>
-        <Button type="submit" className="w-full sm:w-auto">{text(busy ? 'working' : 'sell')}</Button>
       </fieldset>}
+      <DialogActions>
+        <Button type="submit" disabled={busy || !active.length}>{text(busy ? 'working' : 'sell')}</Button>
+        <DialogCancel variant="outline" disabled={busy}>{text('cancel')}</DialogCancel>
+      </DialogActions>
     </form>
   </Dialog>;
 }
@@ -89,7 +92,7 @@ export function PrivateCreditsPanel({ gymId, memberId, timezone, access, enabled
       <div className="space-y-3"><h3 className="font-semibold">{text('lots')}</h3>
         {removed && <Alert ref={revealed} tabIndex={-1}>{text('removed')}</Alert>}
         {!credits.data.data.lots.length && <p className="text-muted-foreground">{text('noLots')}</p>}
-        <ul className="grid min-w-0 gap-3 lg:grid-cols-2">{credits.data.data.lots.map(lot => <li key={lot.id} className="min-w-0 space-y-2 rounded-lg border p-4">
+        <ul className="grid min-w-0 gap-3 lg:grid-cols-2">{credits.data.data.lots.map(lot => <li key={lot.id} className="min-w-0 space-y-2 rounded-lg border border-border p-4">
           <p className="font-medium wrap-anywhere">{text('remaining', { name: names.get(lot.lessonTypeId) ?? '', count: formatCount(lot.remaining) })}</p>
           <p>{lot.expiresAt ? text('expiresAt', { date: date(lot.expiresAt) }) : text('neverExpires')}</p>
           {lot.saleId === null && <p className="text-sm text-muted-foreground">{lotSource(lot)}</p>}
@@ -100,7 +103,7 @@ export function PrivateCreditsPanel({ gymId, memberId, timezone, access, enabled
       </div>
       <div className="space-y-3"><h3 className="font-semibold">{text('ledger')}</h3>
         {!credits.data.data.entries.length && <p className="text-muted-foreground">{text('noEntries')}</p>}
-        <ul className="space-y-3">{credits.data.data.entries.map(entry => <li key={entry.id} className="min-w-0 space-y-2 rounded-lg border p-4">
+        <ul className="space-y-3">{credits.data.data.entries.map(entry => <li key={entry.id} className="min-w-0 space-y-2 rounded-lg border border-border p-4">
           <div className="flex flex-col gap-2 sm:flex-row sm:justify-between">
             <p className="font-medium wrap-anywhere">{text(entry.kind === 'grant' && !entry.saleId ? 'kind.cancelGrant' : 'kind.' + entry.kind)} · {text('entryCount', { name: names.get(entry.lessonTypeId) ?? '',
               count: formatCount(entry.credits) })}</p>

@@ -97,7 +97,7 @@ export function RanksWorkspace({ gymId, configure, promote, client = ranksClient
     {systems.data.length ? <Field label={text('system')} className="sm:max-w-sm"><Select value={systemId} onChange={(event) => changeSystem(event.target.value)}>
       {systems.data.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}</Select></Field>
       : <EmptyState title={text('noSystemsTitle')} description={text(configure ? 'noSystems' : 'noSystemsReadOnly')}/>}
-    {system && <PageSection title={text('ranks')} actions={configure && <Button disabled={busy} onClick={() => setEditor('new')}>{text('addRank')}</Button>}>
+    {system && <PageSection title={text('ranks')} actions={configure && <Button variant="outline" disabled={busy} onClick={() => setEditor('new')}>{text('addRank')}</Button>}>
       {ranks.isPending ? <LoadingState label={text('loading')}/> : !ranks.data ? <ErrorState message={text('loadFailed')} onRetry={refresh}/>
         : !ranks.data.length ? <EmptyState title={text('noRanks')} description={configure ? text('noRanksHelp') : undefined}/>
         : <StackedList>{ranks.data.map((rank) => <StackedItem key={rank.id} className="flex-row items-center gap-3">
@@ -138,7 +138,7 @@ export function RanksWorkspace({ gymId, configure, promote, client = ranksClient
               label={`${memberName(row.memberId)} — ${text(row.eligible ? 'eligible' : 'notEligible')} (${text('subRank')} ${row.subRank})`}/>
             <Criteria criteria={row.criteria} name={memberName(row.memberId)}/>
           </li>)}</ul>
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid gap-4 lg:grid-cols-2">
             <Field label={text('promotedAt')}><Input name="promotedAt" type="datetime-local" required/></Field>
             <Field label={text('notes')}><Input name="notes"/></Field>
           </div>
@@ -158,12 +158,12 @@ export function RanksWorkspace({ gymId, configure, promote, client = ranksClient
       }))} className="grid gap-3 border-t border-border pt-4 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
         <Field label={text('newProgram')}><Input name="name" required/></Field>
         <Field label={text('system')}><Select name="system" key={systemId} defaultValue={systemId}><option value="">{text('unranked')}</option>{systems.data.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}</Select></Field>
-        <Button type="submit" disabled={busy}>{text('create')}</Button>
+        <Button type="submit" variant="outline" disabled={busy}>{text('create')}</Button>
       </form>}
     </div></PageSection>
     {configure && <PageSection title={text('configure')}><div className={card}>
       <form onSubmit={(event) => formAction(event, (form) => client.call('createRankSystem', { name: value(form, 'name') }))} className="flex flex-col gap-2 sm:flex-row sm:items-end">
-        <Field label={text('newSystem')} className="flex-1"><Input name="name" required/></Field><Button type="submit" disabled={busy}>{text('create')}</Button>
+        <Field label={text('newSystem')} className="flex-1"><Input name="name" required/></Field><Button type="submit" variant="outline" disabled={busy}>{text('create')}</Button>
       </form>
       {system && <form key={system.id + ':' + system.revision} onSubmit={(event) => formAction(event,
         (form) => client.call('updateRankSystem', { name: value(form, 'name'), revision: system.revision }, system.id))} className="flex flex-col gap-2 sm:flex-row sm:items-end">

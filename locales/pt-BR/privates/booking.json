@@ -2,7 +2,7 @@
   "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
   "navTitle": "Reservar aula particular",
   "title": "Reservar aula particular",
-  "description": "Reserve uma aula particular para qualquer aluno. Ela é paga com um dos créditos de aula particular dele ou na academia, com uma fatura em aberto.",
+  "description": "Pague com um crédito de aula do aluno ou na academia, com uma fatura em aberto.",
   "member": "Aluno",
   "noMembers": "Nenhum aluno encontrado.",
   "lessonType": "Tipo de aula",

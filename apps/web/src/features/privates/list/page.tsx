@@ -80,7 +80,7 @@ export function PrivateLessonsWorkspace({ timezone, roles, staffProfileId = null
   const at = now();
   return <Page>
     <PageHeader title={text('title')} description={text('help')} />
-    <div className="grid min-w-0 gap-3 sm:grid-cols-3 sm:items-end">
+    <div className="grid min-w-0 gap-3 sm:grid-cols-2 lg:grid-cols-3 sm:items-end">
       <div className="min-w-0 space-y-2"><Label htmlFor={id + '-from'}>{text('from')}</Label>
         <Input id={id + '-from'} type="date" value={from} onChange={event => setFrom(event.target.value)} /></div>
       <div className="min-w-0 space-y-2"><Label htmlFor={id + '-to'}>{text('to')}</Label>

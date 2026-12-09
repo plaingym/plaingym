@@ -14,10 +14,10 @@ const session = { id: id(3), name: 'Open training', startsAt: '2026-11-11T18:00:
   createdAt, revision: 1 };
 const copy = {
   en: { status: 'Scheduled', cover: 'Needs cover', newClass: 'New weekly class',
-    noProgram: "With no program, visits to this class count toward no program's promotion criteria.",
+    noProgram: 'With no program, visits count toward no promotion.',
     tagsPublic: 'Tag names show on your public website while the website is on.' },
   'pt-BR': { status: 'Agendada', cover: 'Precisa de substituto', newClass: 'Nova aula semanal',
-    noProgram: 'Sem programa, as visitas a esta aula não contam para os requisitos de graduação de nenhum programa.',
+    noProgram: 'Sem programa, as visitas não contam para nenhuma graduação.',
     tagsPublic: 'Os nomes das etiquetas aparecem no site público da academia enquanto o site está ativado.' },
 } as const;
 const list = (data: unknown[]) => ({ data, pagination: { offset: 0, limit: 100, total: data.length } });

@@ -14,7 +14,8 @@ import { Input } from '../../components/ui/input.js';
 import { Label } from '../../components/ui/label.js';
 import { CheckboxField, Select, Textarea } from '../../components/ui/select.js';
 import { Badge } from '../../components/ui/table.js';
-import { useDialogOperation, useDialogSaved } from '../../components/ui/dialog.js';
+import { DialogActions, useDialogOperation, useDialogSaved } from '../../components/ui/dialog.js';
+import { HelpTip } from '../../components/ui/help-tip.js';
 import { calendarDate, calendarInstant, localTime } from './calendar.js';
 import { useBootstrap } from '../../app/context.js';
 
@@ -67,6 +68,10 @@ export function SessionPanels({ sessionId, roles, enabledModules = [], registrie
 /** A label above its control, full width: one column on phones. */
 export function Field({ label, children }: { label: string; children: ReactNode }) {
   return <Label className="grid min-w-0 gap-2">{label}{children}</Label>;
+}
+/** The gym's time zone under a form's times, with the daylight-saving rules behind a help button. */
+export function ZoneNote({ zone }: { zone: string }) {
+  return <div className="flex items-center gap-1 text-sm text-muted-foreground">{zone}<HelpTip label={text('timesHelpLabel')}>{text('timeHelp')}</HelpTip></div>;
 }
 /**
  * Under a Coach select with no coaches to offer: where coaches come from, with a link to Staff for those who can
@@ -278,7 +283,7 @@ export function SessionDetail({ session, options, roles, enabledModules, onSaved
       </div>}
       {offerAsk && <form onSubmit={(event) => void changeCover('ask', event)} className="space-y-3">
         <Field label={text('coverNote')}><Textarea name="coverNote" maxLength={500} disabled={busy}/></Field>
-        <Button type="submit" className="w-full sm:w-auto" disabled={busy}>{text('askForCover')}</Button>
+        <Button type="submit" variant="outline" className="w-full sm:w-auto" disabled={busy}>{text('askForCover')}</Button>
       </form>}
       {(offerTake || offerWithdraw) && <div className="flex flex-col gap-2 sm:flex-row">
         {offerTake && <Button disabled={busy} onClick={() => void changeCover('take')}>{text('coverClass')}</Button>}
@@ -292,11 +297,11 @@ export function SessionDetail({ session, options, roles, enabledModules, onSaved
         <div className="flex-1"><Field label={text('coach')}><Select name="coachId" defaultValue={session.coachId ?? ''} disabled={busy}
           aria-describedby={options.coaches.length ? undefined : coachHintId}>
           <option value="">{text('unassigned')}</option>{options.coaches.map((coach) => <option key={coach.id} value={coach.id}>{coach.name}</option>)}</Select></Field></div>
-        <Button type="submit" disabled={busy}>{text('swapCoach')}</Button></form>
+        <Button type="submit" variant="outline" disabled={busy}>{text('swapCoach')}</Button></form>
       <CoachHint id={coachHintId} coaches={options.coaches}/>
       <form key={'capacity-' + session.revision} onSubmit={(event) => void change('capacity', event)} className="flex flex-col gap-2 sm:flex-row sm:items-end">
         <div className="flex-1"><Field label={text('capacity')}><Input name="capacity" type="number" min={1} step={1} defaultValue={session.capacity ?? ''} disabled={busy}/></Field></div>
-        <Button type="submit" disabled={busy}>{text('saveCapacity')}</Button></form>
+        <Button type="submit" variant="outline" disabled={busy}>{text('saveCapacity')}</Button></form>
       {!started && session.status !== 'cancelled' && <form onSubmit={(event) => void change('cancel', event)} className="space-y-3">
         {offerNotice && <>
           <CheckboxField name="notifyEmail" checked={emailing} disabled={busy || counts.stale || !reachable} onChange={event => setEmailMembers(event.target.checked)}
@@ -322,12 +327,12 @@ export function SessionDetail({ session, options, roles, enabledModules, onSaved
             <p id={restoreHintId} className="text-sm text-muted-foreground">{text('cancelTextHint')}</p>
           </div>
         </>}
-        <Button type="submit" className="w-full sm:w-auto" disabled={busy}>{text('restoreSession')}</Button>
+        <Button type="submit" variant="outline" className="w-full sm:w-auto" disabled={busy}>{text('restoreSession')}</Button>
       </form>}
     </div>}
     {notes && <form key={'notes-' + session.revision} onSubmit={(event) => void change('notes', event)} className="space-y-2">
       <Field label={text('notes')}><Textarea name="notes" defaultValue={session.notes ?? ''} disabled={busy}/></Field>
-      <Button type="submit" className="w-full sm:w-auto" disabled={busy}>{text('saveNotes')}</Button></form>}
+      <Button type="submit" variant="outline" className="w-full sm:w-auto" disabled={busy}>{text('saveNotes')}</Button></form>}
     <SessionCountsProvider publish={setCounts} counts={counts} changed={changed} notify={notify}><SessionPanels sessionId={session.id} roles={roles} enabledModules={enabledModules} {...(registries ? { registries } : {})}/></SessionCountsProvider>
   </div>;
 }
@@ -367,8 +372,8 @@ export function SessionForm({ session, options, tags, siblings, onSaved, onCance
     } catch (error) { setNotice(message(error)); } finally { setBusy(false); }
   }
   return <form onSubmit={(event) => void save(event)} className="space-y-4" aria-label={text('editSession')}>
-    <h3 className="text-base font-semibold">{text('editSession')}</h3>
-    <p className="text-sm text-muted-foreground">{text(session.templateId ? 'moveHelp' : 'editHelp')}</p>
+    <div className="flex items-center gap-1"><h3 className="text-base font-semibold">{text('editSession')}</h3>
+      <HelpTip label={text('editSession')}>{text(session.templateId ? 'moveHelp' : 'editHelp')}</HelpTip></div>
     {notice && <p role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm">{notice}</p>}
     <fieldset disabled={busy} className="grid gap-4 sm:grid-cols-2">
       <div className="sm:col-span-2"><Field label={text('name')}><Input name="name" required defaultValue={session.name}/></Field></div>
@@ -383,11 +388,11 @@ export function SessionForm({ session, options, tags, siblings, onSaved, onCance
       <Checkboxes legend={text('programs')} name="programIds" items={options.programs} checked={session.programIds} emptyNote={text('noProgramNote')}/>
       <Checkboxes legend={text('tags')} name="tagIds" items={tags} checked={session.tagIds}/>
     </fieldset>
-    <p className="text-sm text-muted-foreground">{zone} · {text('timeHelp')}</p>
-    <div className="flex flex-col gap-2 sm:flex-row">
+    <ZoneNote zone={zone}/>
+    <DialogActions>
       <Button type="submit" disabled={busy}>{text('saveSession')}</Button>
       <Button variant="outline" disabled={busy} onClick={onCancel}>{text('back')}</Button>
-    </div>
+    </DialogActions>
   </form>;
 }
 export function Checkboxes({ legend, name, items, checked = [], emptyNote }: { legend: string; name: string;

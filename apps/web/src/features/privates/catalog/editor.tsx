@@ -5,12 +5,12 @@ import {
   type PrivateInstructor, type PrivateLessonType, type TaxRate,
 } from '@plaingym/shared/contracts';
 import { amountInputStep, minorUnitsToInput, parseMinorUnits } from '@plaingym/shared/money';
-import { Dialog, DialogCancel } from '../../../components/ui/dialog.js';
+import { Dialog, DialogActions, DialogCancel } from '../../../components/ui/dialog.js';
 import { Alert } from '../../../components/ui/alert.js';
 import { Button } from '../../../components/ui/button.js';
 import { Input } from '../../../components/ui/input.js';
 import { Label } from '../../../components/ui/label.js';
-import { CheckboxField } from '../../../components/ui/select.js';
+import { CheckboxField, Textarea } from '../../../components/ui/select.js';
 import type { PrivatesCatalogClient } from './api.js';
 import { failure, revisionConflict, text } from './messages.js';
 
@@ -58,14 +58,13 @@ export function LessonTypeEditor({ record, currency, taxes, instructors, client,
       <fieldset disabled={busy} className="grid min-w-0 gap-4 sm:grid-cols-2">
         <Label className="block min-w-0 sm:col-span-2">{text('name')}<Input name="name" required maxLength={100} defaultValue={record?.name}/></Label>
         <Label className="block min-w-0 sm:col-span-2">{text('description')}
-          <textarea name="description" maxLength={2000} rows={3} defaultValue={record?.description ?? ''}
-            className="flex min-h-24 w-full rounded-md border border-input bg-background px-3 py-2 text-base shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"/>
+          <Textarea name="description" maxLength={2000} rows={3} defaultValue={record?.description ?? ''}/>
         </Label>
         <Label className="block min-w-0">{text('durationLabel')}<Input name="durationMinutes" type="number" inputMode="numeric" min="15" max="240" step="15" required defaultValue={record?.durationMinutes ?? 60}/></Label>
         <p className="text-sm text-muted-foreground sm:self-end">{text('durationHelp')}</p>
         <fieldset className="min-w-0 space-y-3 sm:col-span-2"><legend className="font-medium">{text('instructorsLegend')}</legend>
           {!choices.length && <p className="text-sm text-muted-foreground">{text('noInstructors')}</p>}
-          {choices.map(row => <div key={row.id} className="grid min-w-0 gap-2 rounded-md border p-3 sm:grid-cols-2 sm:items-end">
+          {choices.map(row => <div key={row.id} className="grid min-w-0 gap-2 rounded-md border border-border p-3 sm:grid-cols-2 sm:items-end">
             <CheckboxField checked={teaching.has(row.id)} onChange={event => toggle(row.id, event.target.checked)}
               label={text('teaches', { name: row.displayName }) + (row.active ? '' : ' · ' + text('inactiveInstructor'))}/>
             {teaching.has(row.id) && <Label className="block min-w-0">{text('priceFor', { name: row.displayName, currency: denomination })}
@@ -79,11 +78,11 @@ export function LessonTypeEditor({ record, currency, taxes, instructors, client,
           {!taxChoices.length && <p className="text-sm text-muted-foreground">{text('noTaxes')}</p>}
         </fieldset>
         <CheckboxField name="active" defaultChecked={record?.active ?? true} label={text('active')}/>
-        <div className="flex flex-col gap-2 sm:col-span-2 sm:flex-row">
-          <Button type="submit" disabled={stale}>{text(busy ? 'working' : 'save')}</Button>
-          <DialogCancel variant="outline">{text(stale ? 'closeReload' : 'cancel')}</DialogCancel>
-        </div>
       </fieldset>
+      <DialogActions>
+        <Button type="submit" disabled={stale || busy}>{text(busy ? 'working' : 'save')}</Button>
+        <DialogCancel variant="outline" disabled={busy}>{text(stale ? 'closeReload' : 'cancel')}</DialogCancel>
+      </DialogActions>
     </form>
   </Dialog>;
 }

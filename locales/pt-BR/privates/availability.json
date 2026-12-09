@@ -1,7 +1,7 @@
 {
   "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
   "title": "Disponibilidade",
-  "help": "Os horários semanais em que cada professor dá aulas particulares e suas folgas. Os horários estão em {timezone}.",
+  "help": "Horários semanais e folgas de cada professor. Os horários estão em {timezone}.",
   "notInstructor": "Você não dá aulas particulares.",
   "noInstructors": "Nenhum professor dá aulas particulares ainda.",
   "loadError": "Não foi possível carregar a disponibilidade.",

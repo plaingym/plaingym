@@ -2,7 +2,7 @@
   "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
   "navTitle": "Book a private lesson",
   "title": "Book a private lesson",
-  "description": "Book a private lesson for any member. It's paid with one of their private lesson credits, or at the gym with an open invoice.",
+  "description": "Pay with a member's lesson credit, or at the gym with an open invoice.",
   "member": "Member",
   "noMembers": "No members match.",
   "lessonType": "Lesson type",

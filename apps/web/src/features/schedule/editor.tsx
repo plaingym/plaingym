@@ -9,7 +9,7 @@ import { Dialog, DialogActions, DialogCancel } from '../../components/ui/dialog.
 import { Input } from '../../components/ui/input.js';
 import { CheckboxField, Select, Textarea } from '../../components/ui/select.js';
 import { calendarInstant } from './calendar.js';
-import { Checkboxes, CoachHint, Field, check, message, text, type ScheduleOptions } from './session.js';
+import { Checkboxes, CoachHint, Field, ZoneNote, check, message, text, type ScheduleOptions } from './session.js';
 
 /** Creates or edits a weekly class, or creates a one-off session (`standalone`), in a dialog. */
 export function ClassEditor({ template, options, tags, onSaved, onClose, standalone = false }:
@@ -80,7 +80,7 @@ export function ClassEditor({ template, options, tags, onSaved, onClose, standal
         <Checkboxes legend={text('tags')} name="tagIds" items={tags} {...(template ? { checked: template.tagIds } : {})}/>
         <div className="sm:col-span-2"><Field label={text('notes')}><Textarea name="notes" defaultValue={template?.notes ?? ''}/></Field></div>
       </fieldset>
-      <p className="text-sm text-muted-foreground">{options.timezone} · {text('timeHelp')}</p>
+      <ZoneNote zone={options.timezone}/>
       <DialogActions>
         <Button type="submit" disabled={busy}>{text('save')}</Button>
         <DialogCancel variant="outline" disabled={busy}>{text('close')}</DialogCancel>
