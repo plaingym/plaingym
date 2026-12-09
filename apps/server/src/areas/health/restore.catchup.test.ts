@@ -2,9 +2,10 @@
 import '@hono/zod-openapi';
 import { describe, expect, it, vi } from 'vitest';
 import { eq, sql } from 'drizzle-orm';
-import { auditCatchupMarks, auditEvents, gymRestores, uuidv7, writeAudit } from '@plaingym/db';
+import { auditCatchupMarks, auditEvents, gymRestores, gyms, uuidv7, writeAudit } from '@plaingym/db';
 import { createAuditCatchup, type AuditCatchupStep } from '../../core/audit-catchup.js';
 import { FakeJobs } from '../../infra/jobs/index.js';
+import { createChargeRunner } from '../billing/runner/index.js';
 import { configureChargeRunner, createRunnerJobs } from '../billing/runner/runner.jobs.js';
 import { useRunnerFixture, type Fixture } from '../billing/runner/runner.fixture.test-helper.js';
 import { createGoLiveService } from '../settings/go-live.js';
@@ -50,14 +51,31 @@ describe('restores an older release recorded only as audit rows', () => {
   });
 
   describe('the billing restore check', () => {
-    async function olderRestore(): Promise<{ f: Fixture; restoreId: string; snapshotAt: Date }> {
+    async function olderRestore(record = false): Promise<{ f: Fixture; restoreId: string; snapshotAt: Date }> {
       const f = await fixture({ enabled: false });
-      const snapshotAt = new Date(f.clock.now().getTime() - 60_000), restoreId = await restored(f.gymId, f.clock.now(), false);
+      const snapshotAt = new Date(f.clock.now().getTime() - 60_000), restoreId = await restored(f.gymId, f.clock.now(), record);
       return { f, restoreId, snapshotAt };
     }
-    const restoreJob = (f: Fixture, engine: typeof catchup) => createRunnerJobs(() => f.runner, f.settings,
+    const restoreJob = (f: Fixture, engine: typeof catchup, runner = f.runner) => createRunnerJobs(() => runner, f.settings,
       async (_gymId, run) => run(), gymId => engine.ensureCaughtUp(gymId)).find(item => item.id === 'billing.runner.restore')!;
     const startedChecks = async (f: Fixture) => (await f.read()).audits.filter(row => row.action === 'billing.runner.restore_check_started');
+    /** A catch-up whose `restores` step always fails. */
+    const stuck = () => createAuditCatchup({ scope: db.forGym,
+      steps: () => [{ ...restoresCatchup, async apply() { throw new Error('restores step failed'); } }] });
+
+    /** The restore job queued for one restore, with what each of its attempts did. */
+    async function queued(f: Fixture, job: ReturnType<typeof restoreJob>, restoreId: string, snapshotAt: Date) {
+      const queue = new FakeJobs(f.clock), runs: string[] = [];
+      queue.handle(job.id, async (payload, context) => {
+        try { await job.handler(payload, context); runs.push(`${context.attempt} done`); }
+        catch (error) { runs.push(`${context.attempt} ${(error as Error).message}`); throw error; }
+      });
+      await queue.enqueue(job.id, { snapshotAt: snapshotAt.toISOString(), restoreId }, { gymId: f.gymId, timezone: 'UTC' });
+      /** Runs the job `seconds` later, when the queue has it due. */
+      const after = async (seconds: number) => { f.clock.advance(seconds * 1000); expect(await queue.runNext()).toBe(true); };
+      return { queue, runs, after };
+    }
+    const unfinished = 'The restores catch-up is unfinished; the retry runs the check';
 
     /** The restore job in a queue, over a `restores` step that fails once. The engine's failure wait follows the clock. */
     async function failingOnce() {
@@ -68,26 +86,18 @@ describe('restores an older release recorded only as audit rows', () => {
         await restoresCatchup.apply(tx, gymId, rows);
       } };
       const engine = createAuditCatchup({ steps: () => [step], scope: db.forGym, now: () => f.clock.now().getTime() });
-      const job = restoreJob(f, engine), queue = new FakeJobs(f.clock), runs: string[] = [];
-      queue.handle(job.id, async (payload, context) => {
-        try { await job.handler(payload, context); runs.push(`${context.attempt} done`); }
-        catch (error) { runs.push(`${context.attempt} ${(error as Error).name}`); throw error; }
-      });
-      await queue.enqueue(job.id, { snapshotAt: snapshotAt.toISOString(), restoreId }, { gymId: f.gymId, timezone: 'UTC' });
-      /** Runs the job `seconds` later, when the queue has it due. */
-      const after = async (seconds: number) => { f.clock.advance(seconds * 1000); expect(await queue.runNext()).toBe(true); };
-      return { f, restoreId, snapshotAt, engine, queue, runs, after };
+      return { f, restoreId, snapshotAt, engine, ...await queued(f, restoreJob(f, engine), restoreId, snapshotAt) };
     }
 
     it('fails the restore job\'s first attempt while the restores step is unfinished, and the retry runs the check', async () => {
       const { f, restoreId, queue, runs, after } = await failingOnce();
       await after(0);
-      expect(runs).toEqual(['1 Error']);
+      expect(runs).toEqual([`1 ${unfinished}`]);
       expect(await startedChecks(f)).toEqual([]);
       // The queue's retry comes while the catch-up still leaves the failed step alone, so the check can't depend on it.
       await after(1);
       expect(await records(f.gymId)).toEqual([]);
-      expect(runs).toEqual(['1 Error', '2 done']);
+      expect(runs).toEqual([`1 ${unfinished}`, '2 done']);
       expect(await startedChecks(f)).toMatchObject([{ targetId: restoreId }]);
       expect(queue.jobs).toMatchObject([{ status: 'completed' }]);
     });
@@ -98,15 +108,64 @@ describe('restores an older release recorded only as audit rows', () => {
       await engine.run(f.gymId);
       expect(await f.runner.postRestore(f.gymId, snapshotAt, restoreId)).toMatchObject({ readyForOwnerReview: true });
       await after(1);
-      expect(runs).toEqual(['1 Error', '2 done']);
+      expect(runs).toEqual([`1 ${unfinished}`, '2 done']);
       expect(await startedChecks(f)).toHaveLength(1);
     });
 
+    it('runs on the first attempt when the restore has its record, and keeps three tries', async () => {
+      const { f, restoreId, snapshotAt } = await olderRestore(true);
+      const list = vi.spyOn(f.provider, 'listChangesSince').mockRejectedValueOnce(new Error('Stripe is unreachable'))
+        .mockRejectedValueOnce(new Error('Stripe is unreachable'));
+      const { queue, runs, after } = await queued(f, restoreJob(f, stuck()), restoreId, snapshotAt);
+      await after(0);
+      expect(runs).toEqual(['1 Stripe is unreachable']);
+      expect(await startedChecks(f)).toMatchObject([{ targetId: restoreId }]);
+      await after(1);
+      await after(2);
+      expect(runs).toEqual(['1 Stripe is unreachable', '2 Stripe is unreachable', '3 done']);
+      expect(list).toHaveBeenCalledTimes(3);
+      expect(await startedChecks(f)).toHaveLength(3);
+      expect(queue.jobs).toMatchObject([{ status: 'completed' }]);
+    });
+
+    it('leaves a restore unchecked when a newer one still has no record', async () => {
+      const { f, restoreId, snapshotAt } = await olderRestore(true);
+      await restored(f.gymId, f.clock.now(), false);
+      await restoreJob(f, stuck()).handler({ snapshotAt: snapshotAt.toISOString(), restoreId },
+        { jobId: uuidv7(), gymId: f.gymId, timezone: 'UTC', attempt: 1, clock: f.clock });
+      expect(await startedChecks(f)).toEqual([]);
+    });
+
+    it.each([['with', true], ['without', false]])(
+      'leaves an unresolved result and billing paused when the Stripe settings can\'t be read, for a restore %s its record',
+      async (_label, record) => {
+        const { f, restoreId, snapshotAt } = await olderRestore(record);
+        await db.forGym(f.gymId, async tx => {
+          await tx.update(gyms).set({ stripeConfig: 'opaque-encrypted-configuration' }).where(eq(gyms.id, f.gymId));
+          await writeAudit(tx, { gymId: f.gymId, actorKind: 'system', action: 'billing.runner.restore_requested',
+            targetType: 'restore', targetId: restoreId, after: { snapshotAt: snapshotAt.toISOString() }, occurredAt: f.clock.now() });
+        });
+        const runner = createChargeRunner({ ...f.serviceOptions, transitions: f.transitions,
+          async payments(): Promise<never> { throw new Error('Stripe settings are unreadable'); } });
+        const { queue, runs, after } = await queued(f, restoreJob(f, stuck(), runner), restoreId, snapshotAt);
+        await after(0);
+        await after(1);
+        await after(2);
+        const unreadable = (attempt: number) => `${attempt} Stripe settings are unreadable`;
+        expect(runs).toEqual([record ? unreadable(1) : `1 ${unfinished}`, unreadable(2), unreadable(3)]);
+        expect(queue.jobs).toMatchObject([{ status: 'failed' }]);
+        const goLive = createGoLiveService({ scope: db.forGym, clock: f.clock, smtpConfigured: async () => true,
+          paymentsConfigured: async () => true });
+        const checklist = await goLive.checklist(f.gymId);
+        expect(checklist.restoreReconciliation).toMatchObject({ restoreId, inspected: 0, unresolved: 1 });
+        expect(checklist.billingEnabled).toBe(false);
+        await expect(goLive.update({ gymId: f.gymId, actor: { kind: 'system' } }, { revision: checklist.revision, billingEnabled: true }))
+          .rejects.toMatchObject({ details: { billingEnabled: ['reconciliation_needed'] } });
+      });
+
     it('runs a busy check\'s follow-up at once while the restores step is unfinished', async () => {
       const { f, restoreId, snapshotAt } = await olderRestore();
-      const stuck: AuditCatchupStep = { ...restoresCatchup, async apply() { throw new Error('restores step failed'); } };
-      const engine = createAuditCatchup({ steps: () => [stuck], scope: db.forGym });
-      await restoreJob(f, engine).handler({ snapshotAt: snapshotAt.toISOString(), restoreId, after: uuidv7() },
+      await restoreJob(f, stuck()).handler({ snapshotAt: snapshotAt.toISOString(), restoreId, after: uuidv7() },
         { jobId: uuidv7(), gymId: f.gymId, timezone: 'UTC', attempt: 1, clock: f.clock });
       expect(await records(f.gymId)).toEqual([]);
       expect(await startedChecks(f)).toMatchObject([{ targetId: restoreId }]);

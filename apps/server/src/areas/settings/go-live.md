@@ -111,7 +111,9 @@ stands. A rerun whose check fails records
 check, outside the settings save queue, so another section can still save. Past that,
 it says the check may still be running. Its response does not overwrite shared settings.
 Provider failures record an unresolved
-result; managers can correct configuration or payment issues and rerun. The check
+result, as do stored Stripe settings that can't be read, whether the restore job, a
+follow-up or a rerun meets them; managers can correct configuration or payment issues
+and rerun. The check
 never enables billing. Existing runtime runner configuration serves this action
 without additional wiring.
 

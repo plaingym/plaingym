@@ -516,12 +516,13 @@ describe('a busy check’s follow-up with nothing to do', () => {
       expect([await g.starts(), await g.reports()]).toEqual([1, 1]);
     } finally { resolvers.delete(g.gymId); connected.delete(g.gymId); }
   });
-  it('still fails, with no start, when a follow-up that needs to run can’t read the Stripe settings', async () => {
+  it('still fails, leaving an unresolved report, when a follow-up that needs to run can’t read the Stripe settings', async () => {
     const g = await restoredGym(true, true), resolve = unreadable(g.gymId);
     try {
       await expect(runner.followUpRestore(g.gymId, new Date(snapshotAt), g.restoreId)).rejects.toThrow('Stripe settings are unreadable');
       expect(resolve).toHaveBeenCalledTimes(1);
-      expect([await g.starts(), await g.reports()]).toEqual([0, 0]);
+      expect([await g.starts(), await g.reports()]).toEqual([1, 1]);
+      await expect(g.enable()).rejects.toBeInstanceOf(AppError);
     } finally { resolvers.delete(g.gymId); connected.delete(g.gymId); }
   });
 });

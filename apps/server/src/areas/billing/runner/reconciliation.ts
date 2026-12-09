@@ -343,6 +343,11 @@ export function createReconciliation(options: Options) {
     }
     return { inspected: attempts.length + checkouts.length, issues };
   }
+  /** Whether the restore a restore job names, by its `restore.completed` audit row, has its `gym_restores` record. */
+  async function restoreRecorded(gymId: string, restoreId: string): Promise<boolean> {
+    return (await scope(gymId, tx => tx.select({ id: gymRestores.id }).from(gymRestores)
+      .where(eq(gymRestores.restoreAuditId, restoreId)).limit(1))).length > 0;
+  }
   /**
    * Never enables billing. The owner must review the report and explicitly resume it. A gym with no payments provider
    * is checked against what the database holds: with no Stripe references the check is clear; each reference it holds
@@ -370,14 +375,16 @@ export function createReconciliation(options: Options) {
    * committed since the snapshot throws there, with no start and no Stripe call, and the job queues a follow-up that
    * resolves the current key;
    * so do Stripe settings saved since the resolver found none. One seen during the check throws too, whatever the key
-   * mode, with no report and no further Stripe call (`restoreCheck`).
+   * mode, with no report and no further Stripe call (`restoreCheck`). Settings that can't be read, when there is a check
+   * to start, still start it: it records an unresolved report and throws, so go-live shows a result.
    */
   async function followUpRestore(gymId: string, snapshotAt: Date, restoreId?: string): Promise<RestoreCheck | null> {
     if (!Number.isFinite(snapshotAt.getTime()) || snapshotAt > clock.now()) throw new Error('Invalid snapshot time');
     const early = await scope(gymId, async tx => ({
       switched: await stripeSwitchSnapshot(tx, gymId), gate: await readRestoreCheckStart(tx, gymId, restoreId) }));
     if (!early.gate.start) return null;
-    const provider = await configuredProvider(gymId);
+    let provider: Payments | null = null, unreadable: { error: unknown } | undefined;
+    try { provider = await configuredProvider(gymId); } catch (error) { unreadable = { error }; }
     const check = await scope(gymId, async tx => {
       const gate = await holdRestoreCheckStart(tx, gymId, restoreId, !!provider);
       if (await stripeSwitchSnapshot(tx, gymId) !== early.switched) throw new StripeTestModeSwitched();
@@ -385,7 +392,8 @@ export function createReconciliation(options: Options) {
       if (!provider && !early.gate.stripeStored && gate.stripeStored) throw new StripeTestModeSwitched();
       return gate.start ? started(tx, gymId, snapshotAt, gate.restoreId) : null;
     });
-    return check && restoreCheck(gymId, snapshotAt, check.id, { provider, switched: early.switched, stored: early.gate.stripeStored });
+    return check && restoreCheck(gymId, snapshotAt, check.id,
+      { provider, switched: early.switched, stored: early.gate.stripeStored, unreadable });
   }
   function started(tx: Transaction, gymId: string, snapshotAt: Date, restoreId: string | undefined) {
     return writeAudit(tx, { gymId, actorKind: 'system',
@@ -398,12 +406,14 @@ export function createReconciliation(options: Options) {
    * key mode, the check compares the snapshot after each read that ends with no guarded transaction, before each Stripe
    * write and before its report. A switch seen during the check ends it with the incomplete report in the mode it ran
    * with, except in a follow-up: there it throws with no report, and the job queues a follow-up that resolves the current
-   * key.
+   * key. A follow-up that couldn't resolve the provider passes that failure, which fails the check like any other.
    */
   async function restoreCheck(gymId: string, snapshotAt: Date, checkId: string,
-    resolved?: { provider: Payments | null; switched: string | null; stored: boolean }): Promise<RestoreCheck> {
+    resolved?: { provider: Payments | null; switched: string | null; stored: boolean;
+      unreadable: { error: unknown } | undefined }): Promise<RestoreCheck> {
     let ranMode: 'test' | 'live' | undefined;
     try {
+      if (resolved?.unreadable) throw resolved.unreadable.error;
       const switched = resolved ? resolved.switched : await scope(gymId, tx => stripeSwitchSnapshot(tx, gymId));
       const provider = resolved ? resolved.provider : await configuredProvider(gymId);
       ranMode = provider?.keyMode;
@@ -517,5 +527,5 @@ export function createReconciliation(options: Options) {
       throw error;
     }
   }
-  return { apply, checkout, pending, postRestore, followUpRestore };
+  return { apply, checkout, pending, postRestore, followUpRestore, restoreRecorded };
 }

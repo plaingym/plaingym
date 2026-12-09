@@ -46,23 +46,27 @@ switch, the restore job handler queues one follow-up check a minute later
 (`queueRestoreCheck`, keyed by the job's ID and attempt) and succeeds, like a busy job, so a switch
 never uses up the job's last attempt.
 A start it records keeps billing off until its report, and a report with issues
-retries as a first check's does. A retried attempt of the original restore job
+retries as a first check's does. Credentials that can't be read, when there is a check
+to start, don't stop it from recording that start: it then records an unresolved
+report, so go-live shows a result, and the job's attempt fails. A retried attempt of the original restore job
 (an earlier attempt failed, or the queue reclaimed it after it may already have
 written a clear report) runs as a follow-up does, deciding under the gym row lock
 whether it still needs to run: it succeeds with no check when billing is on, the
 restore isn't the latest, or the latest check is already clear for the saved Stripe
-mode. Only the first attempt and the go-live rerun skip that decision and start a
-new check even after a clear report; they still refuse while billing is on and leave
+mode. Only the first attempt (but see the `restores` step below) and the go-live
+rerun skip that decision and start a new check even after a clear report; they still refuse while billing is on and leave
 a restore that isn't the latest unchecked (a job for a restore that is no longer the
 latest ends with no check and no failure). Those two find the latest restore as the newest `gym_restores`
 record (`completed_at`, then ID) and match it by the `restore.completed` audit row it keeps (`restore_audit_id`, also
 its ID), which the restore job payload and the rerun name. A restore an older release ran after a rollback has only its
 audit row; the audit catch-up (`areas/health/restore.catchup.ts`, every 15 minutes, and before the restore job and the
 rerun when `ensureCaughtUp` finds it due) gives it the record, under the audit row's ID, so a check after that runs
-for it. While that `restores` step isn't done, the rerun answers 503 and the restore job's first attempt fails without
-checking, so the queue's retry, which needs no record, runs the check; other retries and follow-ups don't wait for the
-step, and another unfinished step holds none of them back. Which restore is the latest stays decided by
-`completed_at`. Queueing the restore job, follow-ups, retried attempts and
+for it. While that `restores` step isn't done, the newest record may not be the latest restore. The rerun then answers
+503, and the restore job's first attempt runs as a retried one does (above) when its restore has its record
+(`restoreRecorded`), so the job keeps all its attempts. Without the record, or for a job that names no restore, that
+attempt fails without checking, and the queue's retry, which needs no record, runs the check. Other retries and
+follow-ups don't wait for the step, and another unfinished step holds none of them back. With the step done, which
+restore is the latest stays decided by `completed_at`. Queueing the restore job, follow-ups, retried attempts and
 the go-live page still find the latest restore from the `restore.completed` audit rows. A busy rerun answers 409. The lease has no elapsed-time takeover and is released when the call finishes or its
 process exits. Abandoned audit markers do not reserve a check.
 

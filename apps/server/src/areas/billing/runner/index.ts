@@ -458,7 +458,7 @@ export function createChargeRunner(options: RunnerOptions) {
       idempotencyKey: 'restore-check:' + gymId + ':after:' + payload.after + ':' + attempt });
   }
   return { daily, charge, collectAssigned, retry, reconcile, postRestore: reconciliation.postRestore,
-    followUpRestore: reconciliation.followUpRestore, queueRestoreCheck,
+    followUpRestore: reconciliation.followUpRestore, restoreRecorded: reconciliation.restoreRecorded, queueRestoreCheck,
     onAssigned: assignmentInvoices(clock), reportFailures,
     /** Stopped runs' failure reports, with only the invoices that still need staff. */
     chargeFailures: (gymId: string) => scope(gymId, tx => openChargeFailures(tx, clock.now())),
