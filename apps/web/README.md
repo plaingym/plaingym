@@ -34,6 +34,10 @@ exports no `Route`, so a component exported again or a helper file put there (a
 
 ## UI conventions
 
+The design rules (page anatomy, actions, text density, copy, states, forms, tables, dialogs, screen sizes,
+theme and color, and each surface) are in [UI and UX guidelines](../../docs/ui-guidelines.md); rule IDs such as
+T1 below point there. This section covers the shared components and how the code meets those rules.
+
 **Language and display locale.** `src/main.tsx` loads the page's language (`src/lib/page-language.ts`, from the
 shell bootstrap) before it imports the app, and `t` (`src/lib/i18n.ts`) then shows that language with English for
 anything its catalog lacks; a language change reloads the page (`reloadPage` in `src/lib/reload.ts`). `displayLocale()`
@@ -81,11 +85,27 @@ It doesn't follow aliases (`const I = Intl`), nested global paths
 `.call` / `.apply`. It allows every other spread, since lint can't see whether it carries a
 locale. CI also runs the suite with a German system locale.
 
-**Mobile-first.** Build every screen for a 360 px wide phone first, then scale
-up: Tailwind base classes are the phone layout, and `sm:` / `md:` / `lg:` add
-the larger layouts. No screen may scroll sideways, every control is at least
-44 px tall (and wide enough to tap), and text stays readable without zooming.
+**Mobile-first.** Tailwind base classes are the 360 px phone layout, and `sm:` / `md:` / `lg:` add
+the larger layouts; what each size must show is in the guide's [Screen sizes](../../docs/ui-guidelines.md#screen-sizes).
 Check each screen you build or change at 360 px and on desktop.
+
+**Help and longer explanations.** `HelpTip` and `Disclosure` keep a screen's text short (the guide's Text density,
+T1 to T4). Put a `HelpTip` right after the label, heading or summary it explains (beside it, never inside a
+`label`, `summary` or `p`) and pass that text as `label`;
+the button is named "More about <label>". Its popover renders in place, not in a portal, so it works inside a
+`Dialog`: the Escape that closes it doesn't reach the dialog, and focus stays in the dialog. `Disclosure` is a
+native `details`, closed by default. A server-rendered page writes its own `details` and `summary` markup, with
+the class names written out in its page source: the public stylesheet compiles only the classes it finds in
+the server's page files, so it can't use `disclosureClasses` from here. Neither is used on the kiosk, the
+displays or the timers. In this example the translation keys are placeholders:
+
+```tsx
+<div className="flex items-center gap-1">
+  <Label htmlFor="billing-day">{t('billing/plans:billingDay')}</Label>
+  <HelpTip label={t('billing/plans:billingDay')}>{t('billing/plans:billingDayHelp')}</HelpTip>
+</div>
+<Disclosure summary={t('billing/refunds:howTitle')}>{t('billing/refunds:how')}</Disclosure>
+```
 
 **Text.** Put application text in `locales/en/<area>/<part>.json` and render it
 through `t()`. ESLint rejects literal JSX text, text attributes (including
@@ -171,21 +191,17 @@ On name text outside `Page`, the portal shell and `Dialog` (the kiosk, the QR sc
 `Autocomplete` options set it themselves. A screen
 rendered outside a `Page` (the billing catalog) applies the exported `userNames` rule on its own root. Put a table in `TableContainer` so it scrolls instead of widening the page.
 
-**States.** Use the shared states so every screen reports progress the same way:
-`LoadingState` (announced to screen readers), `EmptyState` (with the next step as
-its action), and `ErrorState` (with `onRetry`; never show server error details).
+**States.** The guide's three states (S1 to S4) are `LoadingState` (announced to screen readers), `EmptyState`
+(the next step goes in its `action`) and `ErrorState` (pass `onRetry`).
 
-**Tables.** A wide table becomes stacked rows on phones (`StackedList` and
-`StackedItem`, then a table from `md`), or scrolls inside its own
-`TableContainer`, a labelled, keyboard-focusable region. The page itself never
-scrolls sideways.
+**Tables.** For the guide's phone layout (L1), use `StackedList` and `StackedItem` on phones and a table from `md`,
+or put the table in `TableContainer`, a labelled, keyboard-focusable region that scrolls on its own.
 
-**Dialogs.** Editors and confirmations open in a `Dialog` rather than inline below the page, so on a phone they take the whole screen and keep their actions in reach. Show a save error inside the dialog, not only on the page behind it. A `Dialog` has one scroll container, its body: the dialog element clips (`overflow-hidden`) and its header stays put, so don't add a second max height around the whole content; give only a bounded list inside it a `max-h-*` with `overflow-y-auto`.
+**Dialogs.** When to use a `Dialog` and what goes in it are the guide's D1 to D6. A `Dialog` has one scroll container, its body: the dialog element clips (`overflow-hidden`) and its header stays put, so don't add a second max height around the whole content; give only a bounded list inside it a `max-h-*` with `overflow-y-auto`.
 Tab and Shift+Tab wrap between its visible, enabled controls; closing restores the opener's focus.
 
-**Forms.** `Input`, `Select` and `Textarea` are 44 px tall with 16 px text, so
-phones don't zoom into fields. Wrap checkboxes in `CheckboxField` so the whole
-row is the touch target. Every control has a visible `Label`.
+**Forms.** `Input`, `Select` and `Textarea` already have the guide's size (F2). Give every control a `Label` (F1),
+and wrap a checkbox in `CheckboxField` so its whole row is the target (F3).
 
 **Components** live in `src/components/ui` and never take app data or call the
 API:
@@ -205,8 +221,11 @@ API:
 | `DialogCancel` | A Cancel or Close button inside a `Dialog`; its click uses the dialog's guarded dismissal, so it asks before discarding changed inputs like Escape and the close button. |
 | `DialogActions` | Sticky actions within a dialog's scrolling body. Keep them inside their form so native submission and validation still work. The bar takes over its own body's bottom padding when it ends the body, so its background reaches the bottom edge. It checks for visible content after it (ignoring hidden elements and nested dialogs) and bottom spacing on its wrappers, does nothing while the bar or a wrapper is hidden, and updates as the body changes or the window resizes. |
 | `Pager` | Previous/Next for a list, hidden on one page; supply offset, total, limit and onChange, plus disabled during an operation |
+| `HelpTip` | A 44 px "More about <label>" button that opens longer help in a popover (on click, tap, Enter or Space; never hover). Escape or a tap outside closes it, and focus returns to the button unless the tap moved it to another control. Works inside a `Dialog` |
+| `Disclosure` | A native `details`, closed by default, with a 44 px `summary`; `disclosureClasses` holds its parts' classes |
+| `MenuIcon`, `CloseIcon`, `HelpIcon`, `UserIcon`, … | Small inline icons, decorative unless labelled |
 
-Keep subviews inside the existing dialog. Reviewed flows: invoice receipt,
+A dialog never opens another dialog (the guide's D3). Reviewed flows: invoice receipt,
 cash/check, saved-card charge, refund, pay link, card removal/default and review
 hold; one-off invoice creation; member/household creation; schedule session edit
 and panels, class edit/delete; rank and staff edit; waiver templates/signing;
@@ -219,24 +238,19 @@ Fields from a finished or discarded subview stop counting as drafts when the
 subview unmounts. A form that stays mounted calls `useDialogSaved()(formElement)`
 after a successful save, clearing only that form's draft markers and preserving
 edits in other forms in the same dialog.
-| `MenuIcon`, `CloseIcon`, `UserIcon`, … | Small inline icons, decorative unless labelled |
 
-**Tokens.** Colors are design tokens in `src/app/styles.css` (`bg-primary`,
-`text-muted-foreground`, `border-border`, `bg-destructive`, `text-success`, …);
-never use raw hex colors or Tailwind palette colors in screens. Type uses
-Tailwind's scale: page titles `text-2xl font-semibold` (via `PageHeader`),
-section titles `text-lg font-semibold`, body `text-base`, secondary text
-`text-sm text-muted-foreground`. Spacing uses Tailwind's scale: `space-y-6`
-between page sections, `gap-3` within groups, cards `p-4 sm:p-6`.
+**Tokens.** The guide's colors, type and spacing (K1, P5, P6) are these classes. Colors are design tokens in
+`src/app/styles.css` (`bg-primary`, `text-muted-foreground`, `border-border`, `bg-destructive`, `text-success`, …).
+Page titles `text-2xl font-semibold` (via `PageHeader`), section titles `text-lg font-semibold`, body `text-base`,
+secondary text `text-sm text-muted-foreground`, badges `text-xs`. `space-y-6` between page sections, `gap-3`
+within groups, cards `p-4 sm:p-6`.
 
 **Theme.** `<html>` carries exactly one of `theme-system`, `light` or `dark`.
 `theme-system` follows `prefers-color-scheme` in CSS alone, so System follows a
 device change without a reload or script; the other two are explicit per-browser
 choices. Open **Account** in the admin or member portal to choose **System**,
-**Light**, or **Dark**. The server-rendered join, trial, drop-in, signed-link,
-staff invitation and sign-in email confirmation pages follow the device, as does
-the demo landing page. The public website, uploaded waiver documents and printed
-pages use the light palette. `src/lib/theme.ts` reads the stored choice, applies
+**Light**, or **Dark**. Which surfaces follow the device and which stay light is the guide's K2.
+`src/lib/theme.ts` reads the stored choice, applies
 the class and keeps both `theme-color` metas in step. On mount, the admin and
 portal shells read storage without writing to it. A failed local pick survives
 shell changes until a shell reads a valid choice different from the value left

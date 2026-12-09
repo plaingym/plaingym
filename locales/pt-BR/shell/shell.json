@@ -58,5 +58,6 @@
   "linkNoAccountSignedIn": "Este link de acesso não é de uma conta desta academia. Você continua conectado.",
   "linkFailedSignedIn": "Este link de acesso não funcionou. Você continua conectado.",
   "switchRefused": "Não foi possível concluir a troca. Você pode abrir o link de novo enquanto ele for válido.",
-  "continueTo": "Continuar"
+  "continueTo": "Continuar",
+  "moreAbout": "Mais sobre {label}"
 }

@@ -58,5 +58,6 @@
   "linkNoAccountSignedIn": "This sign-in link isn't for an account at this gym. You're still signed in.",
   "linkFailedSignedIn": "This sign-in link didn't work. You're still signed in.",
   "switchRefused": "The switch couldn't be completed. You can open the link again while it's valid.",
-  "continueTo": "Continue"
+  "continueTo": "Continue",
+  "moreAbout": "More about {label}"
 }
