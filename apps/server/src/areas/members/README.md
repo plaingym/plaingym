@@ -408,8 +408,10 @@ skip and larger reset count, and never writes a customer ID to a row that exists
 
 An earlier release also leaves what it doesn't know when it erases a member, who can't be erased again: the reasons on
 their removed private lesson credits, the language saved on them and on their lead, and their public request record
-(`public_requests`). The same catch-up step reads `member.anonymized` audits and, for each member they name who is erased
-now, blanks those reasons (leaving the entries' credits and dates), clears both languages and deletes that record.
+(`public_requests`). The audit catch-up reads `member.anonymized` audits and, for each member they name who is erased
+now, blanks those reasons (the `erasure` step, leaving the entries' credits and dates), clears both languages and deletes
+that record (the `erased_member_languages` step, with a mark of its own, so an install whose `erasure` step already read
+past those audits before it cleared languages still clears them).
 
 Customers erased before the redaction covered every field are handled by `members.erasure.redact_earlier`, a daily job
 (`erasure-redaction.ts`): per gym it reads the pending redactions above and queues one

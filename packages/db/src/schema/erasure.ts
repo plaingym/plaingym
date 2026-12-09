@@ -7,8 +7,11 @@ import { base, choice, instant, ref, scoped } from './common.js';
  * The Stripe customer an erasure cleared from its household, kept until its redaction at Stripe is confirmed. The ID is
  * the erasure's own (its `household.anonymized` audit row's), which its redaction jobs' keys name; `created_at` is the
  * erasure's time. `redacted_at` is set when a redaction of the customer succeeds, for every erasure of it recorded then;
- * the customer ID is dropped once no redaction job for it, and no card detach of the household's revoked methods, waits
- * or runs (the daily erasure check does that). No reference to the household: the erasure must outlive its row.
+ * the customer ID is dropped once no redaction job for it waits or runs, and none of the card detaches of the
+ * household's revoked methods waits, runs or has failed for good (the daily erasure check does that). A detach that
+ * failed for good holds the ID so staff can retry it, for as long as the queue keeps that job (90 days from the failure)
+ * and the card has no detached audit. The exception is a row with `link_ended_at` set: no detach reads its ID, so none
+ * holds it. No reference to the household: the erasure must outlive its row.
  * `link_ended_at` is set when the household's customer link moved on after the erasure (an unlink, or a later erasure of
  * the household), so a card detach no longer adopts the erased customer.
  */

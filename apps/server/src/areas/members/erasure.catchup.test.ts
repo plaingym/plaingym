@@ -6,12 +6,12 @@ import { auditCatchupMarks, auditEvents, erasureBillingEmailClears, erasureCusto
   privateCreditEntries, publicRequests, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
-import { createAuditCatchup } from '../../core/audit-catchup.js';
+import { createAuditCatchup, type AuditCatchupStep } from '../../core/audit-catchup.js';
 import { TestClock } from '../../core/clock.js';
 import { FakeJobs } from '../../infra/jobs/index.js';
 import { guardRedaction, queueEarlierRedactions, redactCustomerJob } from './erasure-redaction.js';
 import { erasedCustomerOf, recordBillingEmailEvent } from './erasure-redaction.query.js';
-import { erasureCatchup } from './erasure.catchup.js';
+import { erasedMemberLanguagesCatchup, erasureCatchup } from './erasure.catchup.js';
 import { createMembersService } from './members.js';
 
 const database = useTestDatabase(), factory = createFactories(database), clock = new TestClock('2026-12-01T12:00:00Z');
@@ -40,9 +40,9 @@ const queued = (householdId: string, stripeCustomerId: string, erasure: string, 
   audit('members.erasure.redaction_queued', 'household', householdId, { after: { stripeCustomerId, erasure, ...key ? { key } : {} } });
 const onMarker = (action: string, marker: string, after: object) => audit(`members.erasure.${action}`, 'audit_event', marker, { after });
 
-const run = async (pageSize = 500) => {
+const run = async (pageSize = 500, steps: readonly AuditCatchupStep[] = [erasureCatchup, erasedMemberLanguagesCatchup]) => {
   await database.forGym(gymId, tx => tx.update(auditCatchupMarks).set({ readCreatedAt: sql`now() - interval '1 day'` }));
-  await createAuditCatchup({ steps: () => [erasureCatchup], scope: database.forGym, pageSize }).run(gymId);
+  await createAuditCatchup({ steps: () => steps, scope: database.forGym, pageSize }).run(gymId);
 };
 const state = (gym = gymId) => database.forGym(gym, async tx => ({
   erasures: await tx.select().from(erasureCustomerRedactions).orderBy(asc(erasureCustomerRedactions.id)),
@@ -318,6 +318,35 @@ it.each([500, 1])('clears the languages and public request of members erased wit
   expect(await rows(otherGym)).toEqual(kept);
   await run(pageSize);
   expect(await rows()).toEqual(after);
+});
+
+it('clears the languages and public request of a member an earlier run of the erasure step already passed, once', async () => {
+  const person = await factory('members', gymId, { language: 'pt-BR', anonymizedAt: clock.now() });
+  await factory('leads', gymId, { memberId: person.id, language: 'pt-BR' });
+  await factory('publicRequests', gymId, { memberId: person.id });
+  await audit('member.anonymized', 'member', person.id);
+  const snapshot = () => database.forGym(gymId, async tx => ({
+    member: await tx.select({ language: members.language, version: sql<string>`xmin::text` }).from(members).where(eq(members.id, person.id)),
+    lead: await tx.select({ language: leads.language, version: sql<string>`xmin::text` }).from(leads).where(eq(leads.memberId, person.id)),
+    requests: await tx.select({ id: publicRequests.id }).from(publicRequests).where(eq(publicRequests.memberId, person.id)),
+  }));
+
+  // The erasure step alone, as a release that ran it before the languages were cleared: its mark moves past the row.
+  await run(500, [erasureCatchup]);
+  const marks = await database.forGym(gymId, tx => tx.select({ step: auditCatchupMarks.step, id: auditCatchupMarks.readId }).from(auditCatchupMarks));
+  expect(marks).toEqual([{ step: 'erasure', id: expect.any(String) as string }]);
+  expect((await snapshot()).requests).toHaveLength(1);
+  expect((await snapshot()).member[0]!.language).toBe('pt-BR');
+
+  const both = createAuditCatchup({ steps: () => [erasureCatchup, erasedMemberLanguagesCatchup], scope: database.forGym });
+  await both.run(gymId);
+  const after = await snapshot();
+  expect(after).toEqual({ member: [{ language: null, version: expect.any(String) }], lead: [{ language: null, version: expect.any(String) }], requests: [] });
+  expect((await database.forGym(gymId, tx => tx.select({ step: auditCatchupMarks.step }).from(auditCatchupMarks))).map(mark => mark.step).sort())
+    .toEqual(['erased_member_languages', 'erasure']);
+  // Both marks moved back a day, so the second run reads the row again.
+  await run();
+  expect(await snapshot()).toEqual(after);
 });
 
 it('skips a customer a household links, and queues its erasure once none does', async () => {

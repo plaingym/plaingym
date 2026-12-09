@@ -26,7 +26,7 @@ const gymId = uuidv7(), context = { gymId, jobId: uuidv7(), timezone: 'UTC', att
 it('runs the steps in a fixed order, each with a mark of its own', () => {
   expect(auditCatchupSteps().map(step => step.key)).toEqual(['stripe_state', 'stripe_customer_links', 'stripe_customer_creations',
     'unsaved_payment_methods', 'signed_link_sessions', 'webhook_recovery', 'dunning', 'restores', 'payment_intents', 'refunds',
-    'transition_effects', 'erasure', 'gym_markers', 'public_requests']);
+    'transition_effects', 'erasure', 'erased_member_languages', 'gym_markers', 'public_requests']);
 });
 
 it('schedules the catch-up every 15 minutes in the batch lane, for the job\'s gym', async () => {
