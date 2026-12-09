@@ -2,6 +2,7 @@
 import { dirname } from 'node:path';
 import type { forGym } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
+import { readableZone, timeZoneId } from '@plaingym/shared/time';
 import type { Command } from '../../cli/index.js';
 import { clock as defaultClock } from '../../core/clock.js';
 import { restoreStagingDirectory } from '../../core/maintenance-credentials.js';
@@ -31,11 +32,19 @@ const usage = 'Usage: gym-app auto-update check | gym-app auto-update record|not
 const flags = { '--at': 'attemptedAt', '--result': 'result', '--reason': 'reason', '--from': 'fromVersion', '--to': 'toVersion',
   '--failures': 'failures', '--down-at': 'downAt' } as const;
 /**
+ * The stored zone as the host's zone files name it (`PST` is `America/Los_Angeles`, `america/denver` is
+ * `America/Denver`); a name Temporal doesn't know goes out as `readableZone` gives it.
+ */
+function hostZone(timezone: string): string {
+  try { return timeZoneId(timezone); }
+  catch { return readableZone(timezone); }
+}
+/**
  * `gym-app auto-update`: the bridge between the host's nightly `update.sh --patch` and the app, which never holds the
  * Docker socket. The updater runs it in the app container (`docker compose exec`):
  *
  * * `check` prints `restore=…`, then (unless a restore holds the install) `setup=false` before the setup wizard has
- *   created the gym, or `enabled=…`, `backups=…`, the gym's `timezone=…` and `window_start=…` (the hour, 0 to 21, the
+ *   created the gym, or `enabled=…`, `backups=…`, the gym's `timezone=…` (named as the host's zone files are: an old three-letter name such as `PST` as the zone it stands for, and any other name in its canonical case) and `window_start=…` (the hour, 0 to 21, the
  *   owner's three-hour nightly window opens in that timezone), one `key=value` per line.
  * * `record` stores one attempt's result for the `automatic_updates` health tile. `--failures` is how many automatic
  *   attempts at the target release have failed so far, and `--down-at` when a recovered failed rollback's site went down.
@@ -59,7 +68,7 @@ export function createAutoUpdateCommand(options: AutoUpdateCommandOptions = {}):
         if (!await (options.hasGym ?? (async () => (await listGyms()).length > 0))()) { io.stdout('restore=false\nsetup=false'); return 0; }
         const backups = options.backups ?? (() => backupsConfigured(parseEncryptionKey(env.APP_ENCRYPTION_KEY ?? '')));
         const setting = await settings.get(await resolveGymId());
-        io.stdout(['restore=false', 'setup=true', `enabled=${setting.enabled}`, `backups=${await backups()}`, `timezone=${setting.timezone}`,
+        io.stdout(['restore=false', 'setup=true', `enabled=${setting.enabled}`, `backups=${await backups()}`, `timezone=${hostZone(setting.timezone)}`,
           `window_start=${setting.windowStart}`].join('\n'));
         return 0;
       }

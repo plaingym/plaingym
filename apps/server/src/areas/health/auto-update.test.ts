@@ -375,6 +375,19 @@ describe('gym-app auto-update', () => {
     expect(await f.command().run(['check'], out.io)).toBe(0);
     expect(out.out.join('\n').split('\n').slice(-2)).toEqual(['timezone=Australia/Sydney', 'window_start=21']);
   });
+  it('prints the zone an old three-letter timezone stands for, and any other zone in its canonical case', async () => {
+    const f = await fixture();
+    const zoneLine = async (timezone: string) => {
+      const out = f.io();
+      const settings = { ...f.settings, get: async (gymId: string) => ({ ...await f.settings.get(gymId), timezone }) };
+      expect(await f.command({ settings }).run(['check'], out.io)).toBe(0);
+      return out.out.join('\n').split('\n').find((line) => line.startsWith('timezone='));
+    };
+    expect(await zoneLine('PST')).toBe('timezone=America/Los_Angeles');
+    expect(await zoneLine('Europe/Berlin')).toBe('timezone=Europe/Berlin');
+    expect(await zoneLine('america/denver')).toBe('timezone=America/Denver');
+    expect(await zoneLine('Europe/Kyiv')).toBe('timezone=Europe/Kyiv');
+  });
   it('says setup=false, and nothing else, before the setup wizard has created the gym', async () => {
     const f = await fixture(), out = f.io();
     const command = f.command({ hasGym: async () => false, resolveGymId: async () => { throw new Error('Expected exactly one gym in this install'); } });

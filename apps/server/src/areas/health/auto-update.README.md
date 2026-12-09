@@ -22,7 +22,8 @@ The app never holds the Docker socket. This area reports update status and sends
   where no updater runs, and `PUT` answers 409 there.
 * **The host's command.** `gym-app auto-update check` prints `restore=…` and, unless a restore holds the install,
   `setup=false` before the setup wizard has created the gym, or `setup=true`, `enabled=…`, `backups=…` and
-  `timezone=…`, then `window_start=…`; the host asks every hour. `gym-app auto-update record --at --result [--reason] [--from] [--to]
+  `timezone=…` (named as the host's zone files are: an old three-letter name such as `PST` appears as the zone it
+  stands for, `America/Los_Angeles`, and any other name in its canonical case), then `window_start=…`; the host asks every hour. `gym-app auto-update record --at --result [--reason] [--from] [--to]
   [--failures] [--down-at]` stores one attempt as an audit row (`health.auto_update.attempted`, target type
   `auto_update`), refused during a restore; an attempt that updated, rolled back or failed gets a second row
   under `health.auto_update.changed`, so the last change is found however many checks follow it. A replayed
