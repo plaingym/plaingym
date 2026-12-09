@@ -181,7 +181,11 @@ for (const [width, pick, saved, shown] of [[360, 'pt-BR', 'pt-BR', 'pt-BR'], [36
     })).toBeGreaterThanOrEqual(0);
     await accessibleLayout(page, info, 'admin-kept-language-' + width);
     await info.attach('admin-kept-language-' + width, { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' });
+    // The save makes the app load the page again: wait for that load, so the reload below can't meet it. `lang` alone
+    // doesn't tell, as the page can show `shown` before the choice.
+    const reloaded = page.waitForEvent('load');
     await language.selectOption(pick);
+    await reloaded;
     await expect(page.locator('html')).toHaveAttribute('lang', shown);
     expect(saves).toEqual([{ language: saved }]);
     await page.reload();
