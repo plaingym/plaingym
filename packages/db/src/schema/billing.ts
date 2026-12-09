@@ -364,7 +364,8 @@ export const unsavedPaymentMethods = pgTable('unsaved_payment_methods', {
 /**
  * Webhook dispatch recovery for one of the gym's `stripe_events` rows (`event_id` is that row's ID): automatic resets
  * since the last exhaustion, the latest reset's own time and its commit stamp, the open exhaustion, and the stamp of
- * the latest dispatch audit (each stamp at least 1 ms after the one before, under the event's row lock).
+ * the latest dispatch audit (each stamp at least 1 ms after the one before, under the event's row lock). On an open row
+ * `exhausted_at` is instead when a saved Stripe key queued the event again.
  */
 export const stripeEventRecovery = pgTable('stripe_event_recovery', {
   ...base(), eventId: uuid('event_id').notNull(), resets: integer('resets').notNull().default(0),
