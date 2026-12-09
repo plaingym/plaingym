@@ -1,6 +1,54 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it, vi } from 'vitest';
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createHash } from 'node:crypto';
 import { createRuntimeUploads } from './runtime.js';
+
+const removal = vi.hoisted(() => ({ hook: undefined as undefined | ((target: string) => Promise<void>) }));
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>();
+  return { ...actual, rm: (async (target: string, options?: Parameters<typeof actual.rm>[1]) => {
+    await removal.hook?.(target); return actual.rm(target, options);
+  }) as typeof actual.rm };
+});
+
+describe('removing a gym twice at once on local disk', () => {
+  async function fixture() {
+    const root = await mkdtemp(join(tmpdir(), 'plaingym-removal-'));
+    const folder = join(root, createHash('sha256').update(gymId).digest('hex'));
+    await mkdir(join(folder, 'a', 'b'), { recursive: true });
+    await writeFile(join(folder, 'a', 'b', 'file'), 'x');
+    const uploads = createRuntimeUploads({ UPLOADS_DIR: root }, Buffer.alloc(32), async () => 'https://gym.test');
+    return { root, uploads, close: async () => { uploads.close(); await rm(root, { recursive: true, force: true }); } };
+  }
+  it('answers success to both calls and leaves nothing', async () => {
+    const { root, uploads, close } = await fixture();
+    try {
+      let seen = 0;
+      const meet = Promise.withResolvers<void>();
+      removal.hook = async () => { if (++seen === 2) meet.resolve(); await meet.promise; };
+      await expect(Promise.all([uploads.removeGym(gymId), uploads.removeGym(gymId)])).resolves.toEqual([undefined, undefined]);
+      expect(await readdir(root)).toEqual([]);
+    } finally { removal.hook = undefined; await close(); }
+  });
+  it('retries a removal that a concurrent one left half done, and still fails on another error or once retries run out', async () => {
+    const { uploads, close } = await fixture();
+    try {
+      let failures = 0;
+      removal.hook = async () => { if (failures++ < 2) throw Object.assign(new Error('not empty'), { code: 'ENOTEMPTY' }); };
+      await expect(uploads.removeGym(gymId)).resolves.toBeUndefined();
+      expect(failures).toBe(3);
+      removal.hook = async () => { throw Object.assign(new Error('denied'), { code: 'EACCES' }); };
+      await expect(uploads.removeGym(gymId)).rejects.toThrow('denied');
+      let refusals = 0;
+      removal.hook = async () => { refusals++; throw Object.assign(new Error('still busy'), { code: 'EPERM' }); };
+      await expect(uploads.removeGym(gymId)).rejects.toThrow('still busy');
+      expect(refusals).toBe(5);
+    } finally { removal.hook = undefined; await close(); }
+  });
+});
 
 const gymId = '01900000-0000-7000-8000-000000000001';
 it('uses local uploads when S3 environment values are empty', async () => {

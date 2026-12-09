@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto';
 import { rm } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { idSchema, installContracts } from '@plaingym/shared/contracts';
 import { assertNoTransaction } from '@plaingym/shared/transaction';
 import { LocalUploads, S3Uploads, S3BackupObjectStore, createS3Client } from './index.js';
@@ -11,6 +12,7 @@ import { demoUploads } from '../../demo/uploads.js';
 
 /** Local download links are served by `core/uploads-download.ts`. */
 export const uploadDownloadPath = installContracts.uploadDownload.path;
+const concurrentRemovalErrors = new Set(['EBUSY', 'ENOENT', 'ENOTEMPTY', 'EPERM']);
 
 export function createRuntimeUploads(env: NodeJS.ProcessEnv, key: Buffer, origin: (gymId: string) => Promise<string>) {
   const bucket = env.UPLOADS_S3_BUCKET;
@@ -55,7 +57,15 @@ export function createRuntimeUploads(env: NodeJS.ProcessEnv, key: Buffer, origin
       if (!env.UPLOADS_DIR) return;
       const root = resolve(env.UPLOADS_DIR), target = resolve(root, createHash('sha256').update(gymId).digest('hex'));
       if (dirname(target) !== root) throw new Error('Invalid upload directory');
-      await rm(target, { recursive: true, force: true });
+      // Another removal of the same gym may be deleting entries underneath this one: retry what it left half-done.
+      // Windows refuses a folder whose entries are still being deleted (EPERM, EBUSY), so pause before each retry.
+      for (let attempt = 1; ; attempt++) {
+        try { return await rm(target, { recursive: true, force: true }); } catch (error) {
+          const code = (error as NodeJS.ErrnoException).code;
+          if (attempt >= 5 || !concurrentRemovalErrors.has(code ?? '')) throw error;
+          await sleep(attempt * 20);
+        }
+      }
     },
     close() { stores.clear(); client?.destroy(); },
   };
