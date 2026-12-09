@@ -29,7 +29,11 @@ English; the word STOP stays in every language); the complete text must fit with
 recipients' current ones, so a reader who switches language before a deferred text
 goes out still gets one within the limit. Else preview and confirmation return
 `invalid_request` with `error.details.reason: ['sms_too_long']` and nothing is
-queued. Preview includes `smsRecipientCount` and `smsSegments`, the most segments
+queued. Delivery prefixes the gym's current name. If a rename since confirmation
+makes a text too long, that text goes out with the name it was checked with, which
+the text job's payload carries (`checkedGymName`). A job queued without it, by an
+earlier release, fails such a text as `not_accepted` without taking a daily slot.
+Preview includes `smsRecipientCount` and `smsSegments`, the most segments
 any of those recipients' texts takes (with none yet, the gym's language), using the
 shared GSM-7/UCS-2 counter, including escape characters and surrogate pairs.
 Preview also returns `smsLanguages`: for each language that has at least one text

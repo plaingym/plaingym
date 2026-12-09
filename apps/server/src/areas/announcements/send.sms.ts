@@ -55,21 +55,22 @@ export function createAnnouncementSmsDelivery(options: {
     await writeAudit(tx, { gymId, actorKind: 'system', action: 'announcement.sms_recipient_decided', targetType: 'announcement_sms_recipient',
       targetId: row.id, after: outcome, occurredAt: clock.now() });
   }
-  async function defer(gymId: string, id: string, timezone: string, runAt: Date) {
+  async function defer(gymId: string, id: string, timezone: string, runAt: Date, checkedGymName: string | undefined) {
     await withJobTransaction(scope, gymId, async transaction => {
       const [row] = await transaction.tx.select().from(announcements).where(eq(announcements.id, id)).for('update');
       if (!row || row.smsCompletedAt) return;
       // Writes the page's counts; with no pending row left the text send completes instead of deferring.
       if (await totals(transaction.tx, id)) return;
       await transaction.tx.update(announcements).set({ smsScheduledFor: runAt }).where(eq(announcements.id, id));
-      await options.jobs.enqueue(announcementSmsJob, { announcementId: id }, { gymId, timezone, runAt,
+      await options.jobs.enqueue(announcementSmsJob, { announcementId: id, checkedGymName }, { gymId, timezone, runAt,
         idempotencyKey: announcementSmsJobKey(id, runAt), maxAttempts: 12 }, transaction);
       await writeAudit(transaction.tx, { gymId, actorKind: 'system', action: 'announcement.sms_deferred', targetType: 'announcement',
         targetId: id, after: { runAt: runAt.toISOString() }, occurredAt: clock.now() });
     });
   }
   return {
-    async run(gymId: string, id: string) {
+    /** `checkedGymName` is the name confirmation checked the length with; a job queued without it has none. */
+    async run(gymId: string, id: string, checkedGymName?: string) {
       const [announcement] = await scope(gymId, tx => tx.select().from(announcements).where(eq(announcements.id, id)));
       if (!announcement) throw new AppError('not_found', 'Announcement not found');
       if (!announcement.smsBody || announcement.smsCompletedAt) return;
@@ -77,7 +78,7 @@ export function createAnnouncementSmsDelivery(options: {
       const sms = options.sms;
       for (;;) {
         const gym = await settings.get(gymId), runAt = nextAnnouncementSmsTime(clock.now(), gym.timezone);
-        if (runAt) { await defer(gymId, id, gym.timezone, runAt); return; }
+        if (runAt) { await defer(gymId, id, gym.timezone, runAt, checkedGymName); return; }
         const rows = await scope(gymId, tx => tx.select().from(recipients).where(and(eq(recipients.announcementId, id), eq(recipients.state, 'pending')))
           .orderBy(asc(recipients.id)).limit(25));
         if (!rows.length) {
@@ -102,7 +103,7 @@ export function createAnnouncementSmsDelivery(options: {
         try {
           for (const snapshot of rows) {
             const next = nextAnnouncementSmsTime(clock.now(), gym.timezone);
-            if (next) { await defer(gymId, id, gym.timezone, next); return; }
+            if (next) { await defer(gymId, id, gym.timezone, next, checkedGymName); return; }
             const reservation = await scope(gymId, async tx => {
               await tx.select({ id: announcements.id }).from(announcements).where(eq(announcements.id, id)).for('update');
               const [row] = await tx.select().from(recipients).where(eq(recipients.id, snapshot.id)).for('update');
@@ -129,13 +130,20 @@ export function createAnnouncementSmsDelivery(options: {
             if (!reservation) continue;
             let quiet: { runAt: Date; timezone: string } | undefined;
             let lockedTimezone = gym.timezone;
+            const smsBody = announcement.smsBody;
+            const body = withLocale(reservation.locale, () => readerSmsText(smsBody));
+            // `MemberSms` sends `name: body`. A rename that makes this too long falls back to the checked name.
+            const fits = (name: string) => `${name}: ${body}`.length <= 480;
+            let tooLong = false;
             // Check the clock at the final transport boundary too: the moment after the cap transaction commits can cross 21:00.
             const resolver: SmsResolver = { ...sms.resolver, async resolve() {
               const resolved = await resolveProvider();
-              return resolved && { ...resolved, sms: { verifyAccount: () => resolved.sms.verifyAccount(), async sendSms(message) {
+              if (!resolved) return resolved;
+              const name = fits(resolved.name) ? resolved.name : checkedGymName ?? resolved.name;
+              tooLong = !fits(name);
+              return { ...resolved, name, sms: { verifyAccount: () => resolved.sms.verifyAccount(), async sendSms(message) {
                 const at = nextAnnouncementSmsTime(clock.now(), lockedTimezone);
                 if (at) { quiet = { runAt: at, timezone: lockedTimezone }; throw new DeliveryError('not_accepted', 'Quiet hours'); }
-                if (message.body.length > 480) throw new DeliveryError('not_accepted', 'Announcement text is too long');
                 return resolved.sms.sendSms(message);
               } } };
             } };
@@ -148,17 +156,17 @@ export function createAnnouncementSmsDelivery(options: {
                 const at = nextAnnouncementSmsTime(clock.now(), locked.timezone);
                 if (at) { quiet = { runAt: at, timezone: locked.timezone }; throw new DeliveryError('not_accepted', 'Quiet hours'); }
                 lockedTimezone = locked.timezone;
+                // Refused here, before the daily slot is taken.
+                if (tooLong) throw new DeliveryError('not_accepted', 'Announcement text is too long');
                 return noticeCapSettings(locked);
               },
             });
             let outcome: Outcome;
             try {
-              const smsBody = announcement.smsBody;
-              const result = await deliveries.attempt(reservation.reserved, guarded,
-                { to: reservation.group.phone, body: withLocale(reservation.locale, () => readerSmsText(smsBody)) });
+              const result = await deliveries.attempt(reservation.reserved, guarded, { to: reservation.group.phone, body });
               outcome = result.status === 'sent' ? { state: 'sent', reason: null } : { state: 'skipped', reason: result.reason };
             } catch (error) { outcome = { state: 'failed', reason: deliveryAcceptance(error) }; }
-            if (quiet) { await defer(gymId, id, quiet.timezone, quiet.runAt); return; }
+            if (quiet) { await defer(gymId, id, quiet.timezone, quiet.runAt, checkedGymName); return; }
             await scope(gymId, async tx => {
               await tx.select({ id: announcements.id }).from(announcements).where(eq(announcements.id, id)).for('update');
               await decide(tx, gymId, reservation.row, outcome);

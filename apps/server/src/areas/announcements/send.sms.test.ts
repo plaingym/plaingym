@@ -434,3 +434,47 @@ it('builds the delivered body with the shared helper when spaces surround the bo
   await f.run(row.id);
   expect(f.sms.messages).toEqual([{ to: phone, body: announcementSmsBody('Cedar Gym', spaced.sms.body) }]);
 });
+
+const longerName = 'Cedar Gym and Community Training Centre of the Northern Valley';
+/**
+ * Confirms a text, renames the gym while it waits out quiet hours, and moves to 08:00 when it is due. A confirmation
+ * in open hours is deferred by its first run after 21:00; one at 22:00 is queued for the morning.
+ */
+async function renamedBeforeDelivery(body: string, confirmedAt = '2026-11-11T03:00:00Z') {
+  const f = await fixture(confirmedAt); await f.member();
+  const row = await f.service.send(f.actor, { ...draft, sms: { body }, confirm: true, sendGeneration: uuidv7() });
+  const drain = async () => { while (await f.jobs.runNext()); };
+  f.clock.set(new Date('2026-11-11T03:00:00Z'));
+  await drain();
+  await db.forGym(f.gymId, tx => tx.update(gyms).set({ name: longerName }).where(eq(gyms.id, f.gymId)));
+  f.resolver.resolve.mockImplementation(async id => ({ gymId: id, name: longerName, sms: f.sms }));
+  f.clock.set(new Date('2026-11-11T13:00:00Z'));
+  const usage = () => db.forGym(f.gymId, tx => tx.select().from(smsDailyUsage));
+  return { ...f, row, usage, drain };
+}
+const nearLimit = 'x'.repeat(480 - Math.max(...Object.values(locales).map(catalog =>
+  `Cedar Gym: \n${catalog['announcements/send']?.smsStopLine ?? announcementStopLine}`.length)));
+
+it.each([
+  ['queued for the morning', '2026-11-11T03:00:00Z'],
+  ['deferred by its first run', '2026-11-10T15:00:00Z'],
+])('sends a text %s that no longer fits after a rename with the name it was checked with', async (_, confirmedAt) => {
+  const f = await renamedBeforeDelivery(nearLimit, confirmedAt);
+  await f.drain();
+  expect(f.sms.messages).toEqual([{ to: phone, body: announcementSmsBody('Cedar Gym', nearLimit) }]);
+  expect(await f.usage()).toEqual([expect.objectContaining({ sent: 1, refused: 0 })]);
+  expect(await f.service.get(f.gymId, f.row.id)).toMatchObject({ smsSent: 1, smsFailed: 0 });
+});
+it('sends a text that still fits after a rename with the current name', async () => {
+  const f = await renamedBeforeDelivery(draft.sms!.body);
+  await f.drain();
+  expect(f.sms.messages).toEqual([{ to: phone, body: announcementSmsBody(longerName, draft.sms!.body) }]);
+});
+it('fails a text that no longer fits without taking a daily slot when its job carries no checked name', async () => {
+  const f = await renamedBeforeDelivery(nearLimit);
+  // The payload an earlier release queued.
+  await f.run(f.row.id);
+  expect(f.sms.messages).toEqual([]);
+  expect(await f.usage()).toEqual([]);
+  expect(await f.service.get(f.gymId, f.row.id)).toMatchObject({ smsSent: 0, smsFailed: 1 });
+});

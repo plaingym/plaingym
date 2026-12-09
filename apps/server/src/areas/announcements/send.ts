@@ -24,6 +24,8 @@ import { createAnnouncementHistory } from './send.history.js';
 
 export const announcementSendJob = 'announcements.send';
 export const announcementPayload = z.object({ announcementId: z.uuid() });
+/** The text job also carries the gym name the length was checked with, for a rename before a deferred text goes out. */
+const announcementSmsPayload = announcementPayload.extend({ checkedGymName: z.string().optional() });
 export interface AnnouncementActor { gymId: string; userId: string }
 export interface AnnouncementsOptions {
   scope?: typeof forGym; clock?: Clock; jobs: Jobs;
@@ -215,7 +217,7 @@ export function createAnnouncementsService(options: AnnouncementsOptions) {
           const runAt = groups.length ? nextAnnouncementSmsTime(clock.now(), gym.timezone) : null;
           await tx.update(announcements).set({ smsRecipientCount: groups.length, smsScheduledFor: runAt,
             smsCompletedAt: groups.length ? null : clock.now() }).where(eq(announcements.id, id));
-          if (groups.length) await options.jobs.enqueue(announcementSmsJob, { announcementId: id }, {
+          if (groups.length) await options.jobs.enqueue(announcementSmsJob, { announcementId: id, checkedGymName: text?.gymName }, {
             gymId: actor.gymId, timezone: gym.timezone, ...(runAt ? { runAt } : {}),
             idempotencyKey: announcementSmsJobKey(id, runAt), maxAttempts: 12,
           }, transaction);
@@ -227,7 +229,10 @@ export function createAnnouncementsService(options: AnnouncementsOptions) {
       return history.get(actor.gymId, id);
     },
     async run(payload: unknown, gymId: string) { await delivery.run(gymId, announcementPayload.parse(payload).announcementId); },
-    async runSms(payload: unknown, gymId: string) { await smsDelivery.run(gymId, announcementPayload.parse(payload).announcementId); },
+    async runSms(payload: unknown, gymId: string) {
+      const { announcementId, checkedGymName } = announcementSmsPayload.parse(payload);
+      await smsDelivery.run(gymId, announcementId, checkedGymName);
+    },
   };
 }
 export type AnnouncementsService = ReturnType<typeof createAnnouncementsService>;
