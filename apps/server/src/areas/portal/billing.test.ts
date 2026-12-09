@@ -302,6 +302,43 @@ describe('portal billing routes', () => {
     expect((await send(revoking, 'POST', path)).status).toBe(404);
     expect((await db.forGym(f.gymId, tx => tx.select().from(signedLinks).where(eq(signedLinks.id, older.link.id))))[0]!.revokedAt).toBeNull();
   });
+  it.each([
+    ['pay_invoice', 'made two minutes ago', 120_000, 404], ['pay_invoice', 'just made', 0, 409],
+    ['update_card', 'made two minutes ago', 120_000, 404], ['update_card', 'just made', 0, 409],
+  ] as const)('answers a revoked %s link’s start by the age of a newer one whose Checkout never opened: %s', async (purpose, _name, age, status) => {
+    const f = await fixture(), links = createSignedLinksService({ scope: db.forGym, clock: f.clock });
+    const server = withCheckout(f, { start: async (...args) => {
+      f.clock.advance(1_000);
+      const input = { householdId: f.household.id, expiresAt: new Date(f.clock.now().getTime() + 60 * 60 * 1000).toISOString() };
+      await links.create({ gymId: f.gymId, actor: { kind: 'user', userId: f.payerUser.id } },
+        purpose === 'pay_invoice' ? { ...input, purpose, invoiceId: f.open.id } : { ...input, purpose });
+      await links.revoke({ gymId: f.gymId, actor: { kind: 'system' } }, args[1]);
+      f.clock.advance(age);
+      return f.checkout.start(...args);
+    } });
+    const answer = await send(server, 'POST', purpose === 'pay_invoice' ? `/api/portal/invoices/${f.open.id}/checkout` : '/api/portal/payment-methods/checkout');
+    expect(answer.status).toBe(status);
+    const body = await answer.json() as { error: { details?: { reason?: string[] } } };
+    expect((body.error.details?.reason ?? []).includes('checkout_in_progress')).toBe(status === 409);
+  });
+  it.each([['an invoice', 'pay_invoice'], ['the card', 'update_card']] as const)(
+    'still answers 409 checkout_in_progress for %s when the newer start’s Checkout opened long ago', async (_label, purpose) => {
+      const f = await fixture(), gate = Promise.withResolvers<void>();
+      let calls = 0;
+      const server = withCheckout(f, { start: async (...args) => {
+        if (++calls === 1) await gate.promise;
+        return f.checkout.start(...args);
+      } });
+      const path = purpose === 'pay_invoice' ? `/api/portal/invoices/${f.open.id}/checkout` : '/api/portal/payment-methods/checkout';
+      const first = send(server, 'POST', path);
+      await vi.waitFor(() => expect(calls).toBe(1));
+      expect((await send(server, 'POST', path)).status).toBe(200);
+      f.clock.advance(60 * 60_000);
+      gate.resolve();
+      const answer = await first;
+      expect(answer.status).toBe(409);
+      expect(await answer.json()).toMatchObject({ error: { details: { reason: ['checkout_in_progress'] } } });
+    });
   /** More card links for the household than one page of its links holds, all sent by staff and newer than the portal's. */
   async function staffCardLinks(f: Fixture) {
     const expiresAt = new Date(f.clock.now().getTime() + 60 * 60 * 1000).toISOString();

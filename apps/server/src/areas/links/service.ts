@@ -24,6 +24,7 @@ import { createGymSettingsAccessor } from '../settings/settings.js';
 import { deliverSignedLink, householdBoundSmsResolver, signedLinkSmsRecipient, validateSignedLinkDelivery, validateSignedLinkOrigin,
   type SignedLinkDelivery, type SignedLinkSmsDelivery } from './service.delivery.js';
 import { completeCampaignIn } from './campaigns.model.js';
+import { checkoutInProgress } from './in-progress.js';
 import { recipientLocale } from './recipient-locale.js';
 import { withLocale } from '../../core/context-locale.js';
 import { personLocale, type Locale } from '../../core/language.js';
@@ -263,11 +264,13 @@ export function createSignedLinksService(options: {
         return { data: rows.map(metadata), pagination: { limit: query.limit, offset: query.offset, total: total!.count } };
       });
     },
-    /** This login's links of one purpose for a household (and invoice) that are neither used nor revoked, newest first. */
-    async unusedBy(gymId: string, input: { householdId: string; purpose: 'pay_invoice' | 'update_card'; createdBy: string; invoiceId?: string }) {
+    /** This login's links of one purpose for a household (and invoice) that are neither used nor revoked, newest first. With
+     * `inProgress`, only those `checkoutInProgress` counts. */
+    async unusedBy(gymId: string, input: { householdId: string; purpose: 'pay_invoice' | 'update_card'; createdBy: string; invoiceId?: string; inProgress?: boolean }) {
       return scope(gymId, async tx => (await tx.select().from(signedLinks).where(and(eq(signedLinks.gymId, gymId),
         eq(signedLinks.householdId, input.householdId), eq(signedLinks.purpose, input.purpose), eq(signedLinks.createdBy, input.createdBy),
-        isNull(signedLinks.usedAt), isNull(signedLinks.revokedAt), input.invoiceId ? eq(signedLinks.invoiceId, input.invoiceId) : undefined))
+        isNull(signedLinks.usedAt), isNull(signedLinks.revokedAt), input.invoiceId ? eq(signedLinks.invoiceId, input.invoiceId) : undefined,
+        input.inProgress ? checkoutInProgress(tx, clock.now()) : undefined))
         .orderBy(desc(signedLinks.createdAt), desc(signedLinks.id))).map(metadata));
     },
     /** With `withReader`, an active link's reader is read in the same transaction; any other link reads no one's language. */

@@ -217,15 +217,19 @@ one that finds the other's new session stored answers 409 with reason
 `checkout_in_progress` and leaves that session open. A start that comes to save its
 session and finds another start saved it first reads it from the provider again, and
 answers the same 409 when it has expired. If that read fails, it hands out the session
-it got. A start locks its link
+it got. A start that saves a session `signed_link_sessions` already holds reads it again
+too, since reconciliation clears an expired session from the invoice and keeps its
+reservation; then a failed read fails the start. A start locks its link
 `FOR NO KEY UPDATE` before the invoice, so another link's start can store the
 session both got from the provider, under the link that reserved it, without the
 two deadlocking. A member portal start never takes over the open session of a
-link the same login minted later for that invoice: it answers the same 409 and
-leaves that session open. It also answers that 409 when it comes to store its
-session, the reservation or stored session is no longer its own, and such a link made
-the current reservation or is still usable. Untagged sessions remain shared. Network or revocation
-errors never authorize a wider resource.
+link the same login minted later for that invoice while that link, or another one
+minted later, is still usable (not used, revoked or expired): it answers the same 409
+and leaves that session open.
+It also answers that 409 when it comes to store its session, the reservation or
+stored session is no longer its own, and such a link is still usable. A link that
+never got a Checkout counts only for 2 minutes after it was made. Untagged
+sessions remain shared. Network or revocation errors never authorize a wider resource.
 
 Starting Checkout does not use the link. The browser receives an authenticated,
 HTTP-only return receipt containing the session and link IDs. The provider sees

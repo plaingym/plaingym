@@ -36,10 +36,16 @@ Checkout and then finds that another tab's start stored its own also answers
 409 `checkout_in_progress`, and leaves that Checkout open. The card section
 words a `checkout_in_progress` answer as a card update, not a payment. A start
 never takes over the open Checkout of a newer start of the same login for that
-invoice: it answers 409 `checkout_in_progress` and leaves that Checkout open,
-while a newer start still takes over an older one's. An older start that comes to
+invoice while the newer start's link is still usable: it answers 409
+`checkout_in_progress` and leaves that Checkout open, while a newer start still
+takes over an older one's. A newer start that failed has its link revoked; from then
+on the older one opens its own page instead, unless the login has started again
+since: then the newest start gets the page. An older start that comes to
 store its Checkout once a newer one has closed or replaced it gets the same answer,
-also while the newer one has yet to reserve its own. Credit reads require no additional runtime wiring and offer no purchase or adjustment action.
+also while the newer one has yet to reserve its own. So does a start that comes to
+store a Checkout Stripe has since closed. A newer link whose Checkout never opened
+counts only for 2 minutes after it was made, for an invoice and for the card; after
+that its start has died, and an older start gets the plain refusal. Credit reads require no additional runtime wiring and offer no purchase or adjustment action.
 
 Refund totals use the household invoice grant and sum only successful refunds
 across that invoice's payments. Other invoices and households cannot contribute.

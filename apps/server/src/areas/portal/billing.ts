@@ -82,8 +82,8 @@ export function createPortalBillingService(options: PortalBillingOptions) {
     const created = request.purpose === 'update_card' ? await links.createCardLink(identity.gymId, identity.userId, { ...input, ...request })
       : await links.create({ gymId: identity.gymId, actor: { kind: 'user', userId: identity.userId } }, { ...input, ...request });
     const system = { gymId: identity.gymId, actor: { kind: 'system' as const } };
-    const mine = () => links.unusedBy(identity.gymId, { householdId: identity.householdId, purpose: request.purpose, createdBy: identity.userId,
-      ...(request.purpose === 'pay_invoice' ? { invoiceId: request.invoiceId } : {}) });
+    const mine = (inProgress = false) => links.unusedBy(identity.gymId, { householdId: identity.householdId, purpose: request.purpose,
+      createdBy: identity.userId, inProgress, ...(request.purpose === 'pay_invoice' ? { invoiceId: request.invoiceId } : {}) });
     let started: Awaited<ReturnType<PortalCheckout['start']>>;
     try { started = await options.checkout().start(identity.gymId, created.link.id, false, flow, true); }
     catch (error) {
@@ -92,7 +92,7 @@ export function createPortalBillingService(options: PortalBillingOptions) {
       if (error instanceof AppError && error.code === 'not_found') {
         const own = await links.get(identity.gymId, created.link.id).catch(() => null);
         if (own?.revokedAt) {
-          const others = await mine().catch(() => null);
+          const others = await mine(true).catch(() => null);
           if (others?.some(link => mintedBefore(created.link, link))) {
             answer = new AppError('conflict', 'Another Checkout was started at the same time', { reason: ['checkout_in_progress'] });
           }

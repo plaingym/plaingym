@@ -39,7 +39,10 @@ match one-by-one creation, except that every link and audit of a call shares one
 `createdAt` / `occurredAt`.
 `unusedBy(gymId, { householdId, purpose, createdBy, invoiceId? })` reads every link of
 one login and purpose for a household (and invoice) that is neither used nor revoked,
-newest first; the portal Checkout start uses it.
+newest first; the portal Checkout start uses it. With `inProgress`, it reads only links
+that are also unexpired and either have a Checkout or were made less than 2 minutes ago
+(`checkoutInProgress` in `in-progress.ts`): an older one without a Checkout belongs to a
+start that died.
 
 `resolve(gymId, token)` returns `active` with a `SignedLinkPrincipal`, or `not_found`,
 `used`, `revoked`, or `expired`. When multiple conditions apply, used takes precedence,
