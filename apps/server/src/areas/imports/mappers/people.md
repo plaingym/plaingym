@@ -59,7 +59,10 @@ when there are several, as a price change, a membership import and the billing
 catch-up do, so they wait for each other instead of deadlocking. For an update
 row that is the household its member is in at that moment, read just before the
 lock, since the member can have moved after the analysis. Each row then
-still locks the household it writes. These locks leave foreign-key checks free
+still locks the household it writes. A new member of an existing household is
+stamped with a time read after that lock, so the member counts as joining after
+an erasure that held the household first (a failing debit of that household is
+then held). These locks leave foreign-key checks free
 (`FOR NO KEY UPDATE`), so an announcement or a waiver link that holds a member
 while it adds a row for the household doesn't wait for the chunk. Filling a
 missing customer ID still takes the full lock, because that column is in a unique

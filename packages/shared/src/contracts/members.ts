@@ -260,7 +260,9 @@ export const membersContracts = {
     params: memberParamsSchema, body: anonymizeMemberRequestSchema, response: memberResponseSchema },
   /**
    * Deletes a member added by mistake, and their household with its last member. Refused with a conflict (reason
-   * `billing_records`) once the member has billing records; Cancel or Erase applies then.
+   * `billing_records`) once the member has billing records; Cancel or Erase applies then. Also refused with a conflict
+   * (reason `member_busy`), with nothing deleted, when other work holds the member or one of their links through every
+   * try; the same request can be sent again.
    */
   deleteMember: { method: 'delete', path: '/api/members/{memberId}', permission: { kind: 'staff', capability: 'members.delete' },
     params: memberParamsSchema, body: deleteMemberRecordRequestSchema, response: z.strictObject({ data: z.null() }) },

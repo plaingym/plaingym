@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { asc, eq } from 'drizzle-orm';
+// eslint-disable-next-line database/system-tables -- Reads backend PIDs to see the import wait for the erasure's household lock.
+import { asc, eq, sql } from 'drizzle-orm';
 // eslint-disable-next-line database/system-tables -- One test sets a gym's currency directly, past the settings lock, to check a saved bank row isn't validated again.
-import { auditEvents, gyms, households, householdStripeCustomers, members, memberTags, memberTagLinks, paymentMethodImports, paymentMethods,
+import { auditEvents, gyms, households, householdStripeCustomers, invoices, members, memberTags, memberTagLinks, paymentMethodImports, paymentMethods,
   uuidv7 } from '@plaingym/db';
 // eslint-disable-next-line no-restricted-imports, database/system-tables -- Extra app-role connections hold concurrent household row locks in this disposable test database.
 import { openConnection, scopedDatabase } from '@plaingym/db/client';
@@ -16,6 +17,7 @@ import { StripeFixtures } from '../../../infra/payments/stripe-fixtures.js';
 import { StripePayments } from '../../../infra/payments/stripe.js';
 import { FakeUploads } from '../../../infra/storage/index.js';
 import { issueUnsubscribeLink } from '../../announcements/unsubscribe.js';
+import { createInvoiceTransitions } from '../../billing/transitions/index.js';
 import { createSettingsService } from '../../settings/settings.js';
 import { autoMatch, csvLine, parseCsv } from '../pipeline.csv.js';
 import { createImportPipeline } from '../pipeline.js';
@@ -940,6 +942,52 @@ describe('people mapper through the real import pipeline', () => {
       lockMember.resolve();
       await holder.catch(() => undefined);
     }
+  });
+
+  it('stores a new member’s time after waiting for the household, so an erasure beside it still holds a failing debit', async () => {
+    const home = await factory('households', gymA);
+    const parent = await factory('members', gymA, { householdId: home.id, firstName: 'Jo', lastName: 'Fields', email: 'jo@example.test' });
+    const bill = await factory('invoices', gymA, { householdId: home.id, status: 'processing', number: 1 });
+    await factory('invoicePaymentIntents', gymA, { invoiceId: bill.id, paymentIntentId: 'pi_debit', recordedAt: clock.now() });
+    const source = await services().load('Member ID,First Name,Last Name,Email,Household External ID\nparent,Jo,Fields,jo@example.test,\nchild,Lee,Fields,,parent\n',
+      { duplicatePolicy: 'skip' });
+    // The erasure holds the household, and the import reads its time and then waits for it. The erasure stores a later time.
+    const locked = Promise.withResolvers<number>(), erase = Promise.withResolvers<void>();
+    const erasing = database.forGym(gymA, async tx => {
+      // eslint-disable-next-line database/system-tables -- The erasure's backend PID, for the lock-wait probe.
+      const { pid } = (await tx.execute<{ pid: number }>(sql`select pg_backend_pid() as pid`))[0]!;
+      await tx.select({ id: households.id }).from(households).where(eq(households.id, home.id)).for('update');
+      locked.resolve(pid);
+      await erase.promise;
+      await tx.update(members).set({ anonymizedAt: clock.now() }).where(eq(members.id, parent.id));
+    });
+    let importing: ReturnType<typeof source.run> | undefined;
+    try {
+      const pid = await locked.promise;
+      importing = source.run();
+      await expect.poll(async () => {
+        // eslint-disable-next-line database/system-tables -- The lock-wait probe.
+        const [waiting] = await database.system.db.execute<{ n: number }>(sql`select count(*)::int as n from pg_stat_activity where ${pid} = any(pg_blocking_pids(pid))`);
+        return waiting!.n;
+      }, { timeout: 5000, interval: 10 }).toBeGreaterThan(0);
+      clock.advance(1000);
+      erase.resolve();
+      await erasing;
+      expect((await importing).job).toMatchObject({ committedRows: 1, errorCount: 0 });
+    } finally {
+      erase.resolve();
+      await erasing.catch(() => undefined);
+      // A failed wait leaves no import running into the next test.
+      await importing?.catch(() => undefined);
+    }
+    const people = await database.forGym(gymA, tx => tx.select().from(members).where(eq(members.householdId, home.id)));
+    const child = people.find(person => person.firstName === 'Lee')!, erased = people.find(person => person.id === parent.id)!;
+    expect(child.createdAt.getTime()).toBeGreaterThanOrEqual(erased.anonymizedAt!.getTime());
+    clock.advance(1000);
+    await createInvoiceTransitions({ scope: database.forGym, clock }).processingFailed({ gymId: gymA, actor: { kind: 'system' } },
+      { invoiceId: bill.id, paymentIntentId: 'pi_debit', code: 'declined' });
+    const [after] = await database.forGym(gymA, tx => tx.select({ needsReview: invoices.needsReview }).from(invoices).where(eq(invoices.id, bill.id)));
+    expect(after).toEqual({ needsReview: true });
   });
 
   it.each([

@@ -84,6 +84,44 @@ describe('charge runner with PostgreSQL', () => {
       expect(create).not.toHaveBeenCalled();
       expect(await held()).toMatchObject({ invoice: { status: 'past_due', needsReview: true }, audits: [{ reason: 'household_anonymized' }] });
     });
+    it('sends no failure notice for the held invoice, while the same failure with another member staying does', async () => {
+      // A released debit never sends one.
+      const notices = source === 'a released debit' ? 0 : 1;
+      const dunning = (f: Fixture, invoiceId: string) => readEffects(db.forGym, f.gymId, { invoiceId, kind: 'dunning' });
+      const { f, bill, context, members, erase, fail, held } = await processing();
+      await erase();
+      f.clock.advance(3_600_000);
+      await members.createMember(context, { householdId: f.home.id, firstName: 'New', lastName: 'Person' } as Parameters<typeof members.createMember>[1]);
+      await fail();
+      expect(await held()).toMatchObject({ invoice: { status: 'past_due', needsReview: true } });
+      expect(await dunning(f, bill.id)).toHaveLength(0);
+      const stays = await processing();
+      await factory('members', stays.f.gymId, { householdId: stays.f.home.id });
+      await stays.erase();
+      await stays.fail();
+      expect(await stays.held()).toMatchObject({ invoice: { needsReview: false } });
+      expect(await dunning(stays.f, stays.bill.id)).toHaveLength(notices);
+    });
+    // A debit from before the intents table existed has no row there until the audit catch-up adds it: its attempt knows
+    // when it started.
+    it.runIf(source === 'a charge')('holds the invoice of a runner debit whose intent row is not recorded yet', async () => {
+      const { f, bill, context, members, erase, fail, held } = await processing();
+      await erase();
+      f.clock.advance(3_600_000);
+      await members.createMember(context, { householdId: f.home.id, firstName: 'New', lastName: 'Person' } as Parameters<typeof members.createMember>[1]);
+      await db.forGym(f.gymId, tx => tx.delete(invoicePaymentIntents).where(eq(invoicePaymentIntents.invoiceId, bill.id)));
+      expect(await fail()).toMatchObject({ outcome: 'applied', invoice: { status: 'past_due' } });
+      expect(await held()).toMatchObject({ invoice: { needsReview: true }, audits: [{ reason: 'household_anonymized' }] });
+      // Its attempt started after the erasure: nothing to hold.
+      const later = await processing();
+      await later.erase();
+      await db.forGym(later.f.gymId, async tx => {
+        await tx.delete(invoicePaymentIntents).where(eq(invoicePaymentIntents.invoiceId, later.bill.id));
+        await tx.update(paymentAttempts).set({ processingAt: new Date(later.f.clock.now().getTime() + 60_000) }).where(eq(paymentAttempts.invoiceId, later.bill.id));
+      });
+      await later.fail();
+      expect(await later.held()).toMatchObject({ invoice: { needsReview: false }, audits: [] });
+    });
     it('leaves the invoice collectible while another member stays, and one whose debit started after the erasure', async () => {
       const stays = await processing();
       await factory('members', stays.f.gymId, { householdId: stays.f.home.id });

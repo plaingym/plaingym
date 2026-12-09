@@ -436,9 +436,13 @@ async function commit(tx: Transaction, rows: readonly PlannedRow[], context: Map
         created.set(family, householdId);
       }
       memberId = uuidv7();
+      // A member added to an existing household is stamped after the wait for that household, which an erasure holds while
+      // it stores its own time: a time read before the wait would make the erased last member's erasure look like it came
+      // after this member joined, so a failing debit of that household would not be held. Same lock as below, taken earlier.
+      if (value.householdId) await tx.select({ id: households.id }).from(households).where(eq(households.id, householdId)).for('no key update');
       await tx.insert(members).values({ id: memberId, gymId: context.gymId, householdId, firstName: value.firstName, lastName: value.lastName,
         email: value.email, phone: value.phone, phoneE164: normalizePhone(value.phone, country), dateOfBirth: value.dateOfBirth, ...(value.status ? { status: value.status } : {}),
-        ...(value.emailOptOut !== null ? { emailOptOut: value.emailOptOut } : {}), createdAt: now });
+        ...(value.emailOptOut !== null ? { emailOptOut: value.emailOptOut } : {}), createdAt: value.householdId ? context.clock.now() : now });
       await audit('member.created', 'member', memberId);
     }
     // Existing households gain a missing Stripe customer; an update also applies the billing day and how the household

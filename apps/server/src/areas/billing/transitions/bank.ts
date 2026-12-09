@@ -28,21 +28,28 @@ export async function processingIntents(tx: Transaction, invoiceId: string) {
  * erased after the debit started: an erasure holds only the invoices unpaid at that moment, and someone added to the
  * household later must not be charged for this one. An erasure locks processing invoices too, so it either committed
  * first and is read here, or waits and then holds the invoice itself. Both times compared are read under the invoice's
- * lock, so a debit that started before the erasure reached the invoice is never the later one.
+ * lock, so a debit that started before the erasure reached the invoice is never the later one. Answers whether it held the
+ * invoice: the caller then queues no failure notice, which would tell a person added since of the erased person's invoice.
+ * A runner debit's `attemptId` stands in for an intent row the audit catch-up hasn't added yet (a debit that began before
+ * the table existed): the attempt's own processing time, set under the same invoice lock.
  */
-export async function holdErasedDebit(tx: Transaction, context: MutationContext, clock: Clock, invoice: InvoiceRow) {
+export async function holdErasedDebit(tx: Transaction, context: MutationContext, clock: Clock, invoice: InvoiceRow, attemptId?: string) {
   const people = await tx.select({ createdAt: members.createdAt, erasedAt: members.anonymizedAt }).from(members)
     .where(eq(members.householdId, invoice.householdId));
   // The last member's erasure: everyone else was erased by then or added later.
   const erasures = people.flatMap(({ erasedAt: at }) => at && people.every(other =>
     other.createdAt >= at || other.erasedAt && other.erasedAt <= at) ? [at] : []);
-  if (!erasures.length) return;
+  if (!erasures.length) return false;
   const [debit] = await tx.select({ startedAt: invoicePaymentIntents.recordedAt }).from(invoicePaymentIntents)
     .where(and(eq(invoicePaymentIntents.invoiceId, invoice.id), eq(invoicePaymentIntents.kind, 'processing')))
     .orderBy(desc(invoicePaymentIntents.sequence)).limit(1);
-  if (!debit || !erasures.some(at => at >= debit.startedAt)) return;
+  const [attempt] = debit || !attemptId ? [] : await tx.select({ startedAt: paymentAttempts.processingAt }).from(paymentAttempts)
+    .where(and(eq(paymentAttempts.id, attemptId), eq(paymentAttempts.invoiceId, invoice.id)));
+  const startedAt = debit?.startedAt ?? attempt?.startedAt;
+  if (!startedAt || !erasures.some(at => at >= startedAt)) return false;
   await tx.update(invoices).set({ needsReview: true }).where(eq(invoices.id, invoice.id));
   await audit(tx, context, clock, 'billing.invoice.held', 'invoice', invoice.id, { reason: 'household_anonymized' });
+  return true;
 }
 
 /** Three failed debits that reached the bank; an abandoned, cancelled-before-confirm or method_unusable attempt never did. */

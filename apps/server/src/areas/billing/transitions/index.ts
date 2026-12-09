@@ -407,7 +407,7 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
       await audit(tx, context, clock, 'billing.invoice.payment_failed', 'invoice', invoice.id,
         { ...snapshot(next), ...(checkoutFailureCode ? { failureCode: checkoutFailureCode } : {}) }, snapshot(invoice));
     }
-    if (invoice.status === 'processing') await holdErasedDebit(tx, context, clock, invoice);
+    const held = invoice.status === 'processing' && await holdErasedDebit(tx, context, clock, invoice, attemptId);
     if (bankCode === 'payment_method_unusable' && processorId) await revokeBankMethod(tx, context, clock, invoice, processorId);
     const stop = bankCode === 'payment_method_unusable' || bankCode === 'insufficient_funds' && await bankAttemptsExhausted(tx, invoice);
     // `invoice` was read under its lock, so its dunning fields are current: each is set once.
@@ -425,7 +425,8 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
     const chargedBy = !canceled && !recurring && !bankCode && attemptId ? await reservedMode(tx, attemptId) : null;
     const staffCharge = chargedBy === 'staff';
     const assignmentCharge = (chargedBy === 'automatic' || chargedBy === 'retry') && await isAssignmentInvoice(tx, invoice.id);
-    if (canceled !== 'action_needed' && (recurring || bankCode === 'payment_method_unusable' || staffCharge || assignmentCharge))
+    // A held invoice sends no notice: a person added to the household since would hear of the erased person's invoice.
+    if (!held && canceled !== 'action_needed' && (recurring || bankCode === 'payment_method_unusable' || staffCharge || assignmentCharge))
       await effect(tx, context, clock, { kind: 'dunning', invoiceId: invoice.id, ...source, ...(staffCharge ? { staffCharge: true as const } : {}),
         ...(assignmentCharge ? { assignmentCharge: true as const } : {}) });
     if (recurring && !stop && !invoice.dunningStartedAt && !invoice.retriesStoppedAt) {
