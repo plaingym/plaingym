@@ -145,6 +145,28 @@ describe('content pack disk loader', () => {
         ['xx-YY', 'pt-br', 'en'].map((tag) => ['warn', 'packs.language_unlisted', 'example', tag]));
     } finally { setLogSink(previous); }
   });
+  it('warns once per pack and tag however many times the packs load', async () => {
+    const lines: string[] = [];
+    const previous = setLogSink((line) => { lines.push(line); });
+    try {
+      const text = { name: 'Exemplo', summary: 'Um exemplo.' };
+      const directory = await catalog({ 'a.json': { ...definition, id: 'once-only', translations: { 'pt-BR': text, 'xx-YY': text } } });
+      await loadContentPacks(directory);
+      await loadContentPacks(directory);
+      const warnings = lines.map((line) => JSON.parse(line) as Record<string, unknown>).filter((w) => w.event === 'packs.language_unlisted');
+      expect(warnings.map((w) => [w.pack, w.language])).toEqual([['once-only', 'xx-YY']]);
+    } finally { setLogSink(previous); }
+  });
+  it('names the file in the warning when the definition has no string id', async () => {
+    const lines: string[] = [];
+    const previous = setLogSink((line) => { lines.push(line); });
+    try {
+      const text = { name: 'Exemplo', summary: 'Um exemplo.' };
+      await expect(loadContentPacks(await catalog({ 'no-id-pack.json': { ...definition, id: { nested: true }, translations: { 'xx-YY': text } } }))).rejects.toThrow();
+      const warnings = lines.map((line) => JSON.parse(line) as Record<string, unknown>).filter((w) => w.event === 'packs.language_unlisted');
+      expect(warnings.map((w) => [w.pack, w.language])).toEqual([['no-id-pack.json', 'xx-YY']]);
+    } finally { setLogSink(previous); }
+  });
   it('still fails the strict schema for an unlisted tag, which is what keeps shipped packs honest', () => {
     const text = { name: 'Exemplo', summary: 'Um exemplo.' };
     expect(contentPackSchema.safeParse({ ...definition, translations: { 'xx-YY': text } }).success).toBe(false);
