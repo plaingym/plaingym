@@ -28,7 +28,7 @@ export async function restoredBilling({ target, clock, gymId }: Pick<RestoreFixt
     payments: async id => id === gymId ? provider : new FakePayments(id, clock) });
   configureChargeRunner(runner);
   const lease = createRestoreCheckLease(() => target.appUrl);
-  for (const job of createRunnerJobs(() => runner, settings, lease)) queue.handle(job.id, job.handler);
+  for (const job of createRunnerJobs(() => runner, settings, lease, async () => [])) queue.handle(job.id, job.handler);
   const options = { scope: target.forGym, clock, smtpConfigured: async () => true, restoreCheckLease: lease };
   configureGoLive(options);
   const service = createGoLiveService(options), context = { gymId, actor: { kind: 'system' as const } };

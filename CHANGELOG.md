@@ -30,7 +30,8 @@ and [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 - Each restore is now also kept as a record of its own, which billing's check after a restore reads to find the latest
   restore. The upgrade fills the records from the earlier audit entries. A restore that the previous minor release runs
   after you roll back leaves no record; a background catch-up gives it one from its audit entry within 15 minutes of
-  upgrading again, and before billing's check for the restore, so the check runs.
+  upgrading again, and before billing's check for the restore, so the check runs. If that part of the catch-up fails,
+  a retry of the check runs it from the audit entry instead of the check ending without having run.
 - An invoice's payment retry schedule, and whether its retries stopped, are now kept on the invoice, and who charged a
   payment attempt on the attempt. The upgrade fills them from the earlier audit records. They are missing for failures
   and charges recorded while you are rolled back to the previous minor release. A background catch-up fills the

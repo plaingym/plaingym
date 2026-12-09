@@ -59,7 +59,9 @@ record (`completed_at`, then ID) and match it by the `restore.completed` audit r
 its ID), which the restore job payload and the rerun name. A restore an older release ran after a rollback has only its
 audit row; the audit catch-up (`areas/health/restore.catchup.ts`, every 15 minutes, and before the restore job and the
 rerun when `ensureCaughtUp` finds it due) gives it the record, under the audit row's ID, so a check after that runs
-for it. Which restore is the latest stays decided by
+for it. While that `restores` step isn't done, the rerun answers 503 and the restore job's first attempt fails without
+checking, so the queue's retry, which needs no record, runs the check; other retries and follow-ups don't wait for the
+step, and another unfinished step holds none of them back. Which restore is the latest stays decided by
 `completed_at`. Queueing the restore job, follow-ups, retried attempts and
 the go-live page still find the latest restore from the `restore.completed` audit rows. A busy rerun answers 409. The lease has no elapsed-time takeover and is released when the call finishes or its
 process exits. Abandoned audit markers do not reserve a check.

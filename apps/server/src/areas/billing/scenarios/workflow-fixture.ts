@@ -65,7 +65,7 @@ export async function workflowFixture(db: ReturnType<typeof useTestDatabase>, op
   const lifecycle = createMembershipService({ ...common, onAssigned: runner.onAssigned });
   const service = createPaymentService({ ...common, runner, paymentsFor, transitions: billing.transitions });
   for (const job of [...createWebhookInboxJobs(inbox), ...createTransitionJobs(() => billing.effects),
-    ...createRunnerJobs(() => runner, settings, createRestoreCheckLease(() => db.appUrl))])
+    ...createRunnerJobs(() => runner, settings, createRestoreCheckLease(() => db.appUrl), async () => [])])
     queue.handle(job.id, job.handler);
   const app = createApp({ clock, authorize, skipSetup: true, contributions: { routes: createWebhookInboxRoutes(inbox) },
     resolveGym: async (c, next) => { c.set('context', { ...c.get('context'), gym: { gymId, timezone, enabledModules: new Set() } }); await next(); },

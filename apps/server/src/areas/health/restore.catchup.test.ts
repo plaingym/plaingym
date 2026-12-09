@@ -3,7 +3,8 @@ import '@hono/zod-openapi';
 import { describe, expect, it, vi } from 'vitest';
 import { eq, sql } from 'drizzle-orm';
 import { auditCatchupMarks, auditEvents, gymRestores, uuidv7, writeAudit } from '@plaingym/db';
-import { createAuditCatchup } from '../../core/audit-catchup.js';
+import { createAuditCatchup, type AuditCatchupStep } from '../../core/audit-catchup.js';
+import { FakeJobs } from '../../infra/jobs/index.js';
 import { configureChargeRunner, createRunnerJobs } from '../billing/runner/runner.jobs.js';
 import { useRunnerFixture, type Fixture } from '../billing/runner/runner.fixture.test-helper.js';
 import { createGoLiveService } from '../settings/go-live.js';
@@ -54,10 +55,75 @@ describe('restores an older release recorded only as audit rows', () => {
       const snapshotAt = new Date(f.clock.now().getTime() - 60_000), restoreId = await restored(f.gymId, f.clock.now(), false);
       return { f, restoreId, snapshotAt };
     }
+    const restoreJob = (f: Fixture, engine: typeof catchup) => createRunnerJobs(() => f.runner, f.settings,
+      async (_gymId, run) => run(), gymId => engine.ensureCaughtUp(gymId)).find(item => item.id === 'billing.runner.restore')!;
+    const startedChecks = async (f: Fixture) => (await f.read()).audits.filter(row => row.action === 'billing.runner.restore_check_started');
+
+    /** The restore job in a queue, over a `restores` step that fails once. The engine's failure wait follows the clock. */
+    async function failingOnce() {
+      const { f, restoreId, snapshotAt } = await olderRestore();
+      let failed = false;
+      const step: AuditCatchupStep = { ...restoresCatchup, async apply(tx, gymId, rows) {
+        if (!failed) { failed = true; throw new Error('restores step failed'); }
+        await restoresCatchup.apply(tx, gymId, rows);
+      } };
+      const engine = createAuditCatchup({ steps: () => [step], scope: db.forGym, now: () => f.clock.now().getTime() });
+      const job = restoreJob(f, engine), queue = new FakeJobs(f.clock), runs: string[] = [];
+      queue.handle(job.id, async (payload, context) => {
+        try { await job.handler(payload, context); runs.push(`${context.attempt} done`); }
+        catch (error) { runs.push(`${context.attempt} ${(error as Error).name}`); throw error; }
+      });
+      await queue.enqueue(job.id, { snapshotAt: snapshotAt.toISOString(), restoreId }, { gymId: f.gymId, timezone: 'UTC' });
+      /** Runs the job `seconds` later, when the queue has it due. */
+      const after = async (seconds: number) => { f.clock.advance(seconds * 1000); expect(await queue.runNext()).toBe(true); };
+      return { f, restoreId, snapshotAt, engine, queue, runs, after };
+    }
+
+    it('fails the restore job\'s first attempt while the restores step is unfinished, and the retry runs the check', async () => {
+      const { f, restoreId, queue, runs, after } = await failingOnce();
+      await after(0);
+      expect(runs).toEqual(['1 Error']);
+      expect(await startedChecks(f)).toEqual([]);
+      // The queue's retry comes while the catch-up still leaves the failed step alone, so the check can't depend on it.
+      await after(1);
+      expect(await records(f.gymId)).toEqual([]);
+      expect(runs).toEqual(['1 Error', '2 done']);
+      expect(await startedChecks(f)).toMatchObject([{ targetId: restoreId }]);
+      expect(queue.jobs).toMatchObject([{ status: 'completed' }]);
+    });
+
+    it('leaves a check cleared between the two attempts', async () => {
+      const { f, restoreId, snapshotAt, engine, runs, after } = await failingOnce();
+      await after(0);
+      await engine.run(f.gymId);
+      expect(await f.runner.postRestore(f.gymId, snapshotAt, restoreId)).toMatchObject({ readyForOwnerReview: true });
+      await after(1);
+      expect(runs).toEqual(['1 Error', '2 done']);
+      expect(await startedChecks(f)).toHaveLength(1);
+    });
+
+    it('runs a busy check\'s follow-up at once while the restores step is unfinished', async () => {
+      const { f, restoreId, snapshotAt } = await olderRestore();
+      const stuck: AuditCatchupStep = { ...restoresCatchup, async apply() { throw new Error('restores step failed'); } };
+      const engine = createAuditCatchup({ steps: () => [stuck], scope: db.forGym });
+      await restoreJob(f, engine).handler({ snapshotAt: snapshotAt.toISOString(), restoreId, after: uuidv7() },
+        { jobId: uuidv7(), gymId: f.gymId, timezone: 'UTC', attempt: 1, clock: f.clock });
+      expect(await records(f.gymId)).toEqual([]);
+      expect(await startedChecks(f)).toMatchObject([{ targetId: restoreId }]);
+    });
+
+    it('runs at once when another step fails', async () => {
+      const { f, restoreId, snapshotAt } = await olderRestore();
+      const other: AuditCatchupStep = { key: 'refunds', actions: ['restore.completed'], async apply() { throw new Error('refunds step failed'); } };
+      const engine = createAuditCatchup({ steps: () => [restoresCatchup, other], scope: db.forGym });
+      await restoreJob(f, engine).handler({ snapshotAt: snapshotAt.toISOString(), restoreId },
+        { jobId: uuidv7(), gymId: f.gymId, timezone: 'UTC', attempt: 1, clock: f.clock });
+      expect(await startedChecks(f)).toMatchObject([{ targetId: restoreId }]);
+    });
+
     it('runs for the restore job instead of answering superseded', async () => {
       const { f, restoreId, snapshotAt } = await olderRestore();
-      const job = createRunnerJobs(() => f.runner, f.settings, async (_gymId, run) => run(), async gymId => caughtUp(gymId))
-        .find(item => item.id === 'billing.runner.restore')!;
+      const job = restoreJob(f, catchup);
       expect(await f.runner.postRestore(f.gymId, snapshotAt, restoreId)).toMatchObject({ superseded: true, inspected: 0 });
       await job.handler({ snapshotAt: snapshotAt.toISOString(), restoreId }, { jobId: uuidv7(), gymId: f.gymId, timezone: 'UTC', attempt: 1, clock: f.clock });
       const checked = await f.read();

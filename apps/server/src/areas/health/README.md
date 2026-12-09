@@ -108,6 +108,10 @@ loads each step and each caller first and checks that every action name is set.
   * Go-live's restore check: `restores`, since the check would end without running.
   * A Stripe disconnect: any step, since it could miss a debit or refund an earlier
     release recorded.
+
+  One job reads the keys too: billing's check after a restore fails its first attempt
+  while `restores` is among them, and the retry checks without the record
+  (`areas/billing/runner/README.md`).
 * **Gym row first.** The `gym_markers` step locks the gym row `for key share`
   (`lockGymForMarkers`) before it sets a marker, the order an operator's suspend and
   a gym deletion's start take them, so they can't deadlock.

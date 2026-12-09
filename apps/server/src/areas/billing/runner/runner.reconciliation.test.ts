@@ -636,7 +636,8 @@ describe('post-restore reconciliation', () => {
     f.clock.advance(16 * 60_000); await f.enable(false);
     const payments = vi.fn(async (): Promise<FakePayments> => { throw new AppError('unavailable', 'Stripe is not configured for this gym'); });
     const runner = createChargeRunner({ ...f.serviceOptions, transitions: f.transitions, payments });
-    const job = createRunnerJobs(() => runner, f.settings, createRestoreCheckLease(() => db.appUrl)).find(job => job.id === 'billing.runner.restore')!;
+    const job = createRunnerJobs(() => runner, f.settings, createRestoreCheckLease(() => db.appUrl), async () => [])
+      .find(job => job.id === 'billing.runner.restore')!;
     const list = vi.spyOn(f.provider, 'listChangesSince');
     expect(await runner.postRestore(f.gymId, new Date('2028-03-01T17:00:00Z'))).toMatchObject({ inspected: 1,
       readyForOwnerReview: false, stripeConfigured: false, issues: expect.arrayContaining([

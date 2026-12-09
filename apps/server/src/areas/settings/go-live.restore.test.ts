@@ -39,7 +39,7 @@ const scope = database.forGym, settings = createGymSettingsAccessor({ scope, clo
 const runner = createChargeRunner({ scope, clock, settings, jobs: new FakeJobs(clock), payments,
   transitions: createInvoiceTransitions({ scope, clock }) });
 const lease = createRestoreCheckLease(() => database.appUrl);
-const restoreJob = createRunnerJobs(() => runner, settings, lease).find((job) => job.id === 'billing.runner.restore')!;
+const restoreJob = createRunnerJobs(() => runner, settings, lease, async () => []).find((job) => job.id === 'billing.runner.restore')!;
 const service = createGoLiveService({ scope, clock, smtpConfigured: async () => true,
   restoreCheckLease: lease,
   paymentsConfigured: async (gymId) => connected.has(gymId),

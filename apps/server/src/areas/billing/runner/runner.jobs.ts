@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { caughtUpFirst, type EnsureCaughtUp } from '../../../core/audit-catchup.js';
+import { caughtUpFirst } from '../../../core/audit-catchup.js';
 import { ensureCaughtUp } from '../../../core/ensure-caught-up.js';
+import { restoresCatchup } from '../../health/restore.catchup.js';
 import type { JobRegistration } from '../../../core/registry.js';
 import { z } from 'zod';
 import { dateSchema, instantSchema, idSchema } from '@plaingym/shared/contracts';
@@ -20,14 +21,14 @@ export async function rerunRestoreReconciliation(gymId: string, snapshotAt: Date
 }
 export function createRunnerJobs(read: () => ChargeRunner | undefined = () => configured,
   settings: GymSettingsAccessor = gymSettingsAccessor, lease: RestoreCheckLease = restoreCheckLease,
-  caughtUp: EnsureCaughtUp = ensureCaughtUp): readonly JobRegistration[] {
+  caughtUp: (gymId: string) => Promise<readonly string[]> = ensureCaughtUp): readonly JobRegistration[] {
   const required = () => { const runner = read(); if (!runner) throw new Error('Charge runner is not configured'); return runner; };
   async function scheduled(gymId: string) {
     const runner = read();
     if (!runner && (await settings.get(gymId)).billingEnabled) throw new Error('Charge runner is not configured');
     return runner;
   }
-  return caughtUpFirst([
+  return [...caughtUpFirst([
     // Also runs a stopped collection's continuation, whose payload names the day it continues. In the batch lane, so
     // webhook dispatch and transition effects never wait behind a collection.
     { id: dailyRunJob, cron: '0 9 * * *', lane: 'batch', async handler(payload, context) {
@@ -58,13 +59,20 @@ export function createRunnerJobs(read: () => ChargeRunner | undefined = () => co
       const { invoiceId, owner } = z.object({ invoiceId: idSchema, owner: z.string().min(1).optional() }).parse(payload);
       await required().retry(invoiceId, context, owner);
     } },
+  ], caughtUp),
+    // Catches up itself rather than through `caughtUpFirst`, since it reads which steps are left behind.
     { id: 'billing.runner.restore', async handler(payload, context) {
+      const behind = await caughtUp(context.gymId);
       const snapshotAt = instantSchema.parse((payload as { snapshotAt?: unknown } | null)?.snapshotAt);
       const restoreId = idSchema.optional().parse((payload as { restoreId?: unknown } | null)?.restoreId);
       const after = z.string().min(1).max(200).optional().parse((payload as { after?: unknown } | null)?.after);
       // A follow-up for a busy check, or a retry of the original job (an earlier attempt may have written a clear report
       // before the queue reclaimed it), decides under the lease whether it still needs to run: see `followUpRestore`.
       const decides = after !== undefined || context.attempt > 1;
+      // Only `postRestore` needs the record the `restores` step gives a restore an earlier release ran: without it the
+      // check would end as superseded without running. Failing here makes the retry decide by the audit rows instead.
+      if (!decides && behind.includes(restoresCatchup.key))
+        throw new Error('The restores catch-up is unfinished; the retry runs the check');
       const result = await lease(context.gymId, () => decides
         ? required().followUpRestore(context.gymId, new Date(snapshotAt), restoreId)
         : required().postRestore(context.gymId, new Date(snapshotAt), restoreId)).catch(error => {
@@ -86,6 +94,6 @@ export function createRunnerJobs(read: () => ChargeRunner | undefined = () => co
       if (!result.readyForOwnerReview && result.stripeConfigured !== false)
         throw new Error('Restore reconciliation requires manual resolution');
     } },
-  ], caughtUp);
+  ];
 }
 export const jobs = createRunnerJobs();

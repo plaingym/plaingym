@@ -30,7 +30,7 @@ const runner = createChargeRunner({ scope, clock, settings, jobs, transitions: c
     return resolve();
   } });
 configureChargeRunner(runner);
-const restoreJob = createRunnerJobs(() => runner, settings, lease).find(job => job.id === 'billing.runner.restore')!;
+const restoreJob = createRunnerJobs(() => runner, settings, lease, async () => []).find(job => job.id === 'billing.runner.restore')!;
 
 /** A restored gym with no Stripe settings stored, and its original restore job payload. */
 async function restoredGym(billingEnabled = false) {

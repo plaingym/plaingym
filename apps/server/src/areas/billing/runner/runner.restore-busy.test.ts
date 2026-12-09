@@ -36,7 +36,7 @@ function spiedJob() {
   const followUpRestore = vi.fn(async (): Promise<RestoreCheck | null> => null);
   const queueRestoreCheck = vi.fn(async () => undefined);
   const runner = { postRestore, followUpRestore, queueRestoreCheck } as unknown as ChargeRunner;
-  const job = createRunnerJobs(() => runner, settings, lease).find(entry => entry.id === 'billing.runner.restore')!;
+  const job = createRunnerJobs(() => runner, settings, lease, async () => []).find(entry => entry.id === 'billing.runner.restore')!;
   const context = { jobId: uuidv7(), gymId, timezone: 'UTC', attempt: 1, clock };
   return { gymId, restoreId, clock, job, context, postRestore, followUpRestore, queueRestoreCheck };
 }
@@ -104,7 +104,7 @@ const payments = async (gymId: string) => {
 const jobs = new FakeJobs(clock);
 const runner = createChargeRunner({ scope, clock, settings, jobs, payments,
   transitions: createInvoiceTransitions({ scope, clock }) });
-const restoreJob = createRunnerJobs(() => runner, settings, lease).find(job => job.id === 'billing.runner.restore')!;
+const restoreJob = createRunnerJobs(() => runner, settings, lease, async () => []).find(job => job.id === 'billing.runner.restore')!;
 const goLive = createGoLiveService({ scope, clock, smtpConfigured: async () => true, restoreCheckLease: lease,
   paymentsConfigured: async gymId => connected.has(gymId), restoreCheck: (gymId, at, restoreId) => runner.postRestore(gymId, at, restoreId) });
 
@@ -605,7 +605,7 @@ describe('a reclaimed restore job’s follow-up on the PostgreSQL queue', () => 
     const pgSettings = createGymSettingsAccessor({ scope, clock: pgClock });
     const pgRunner = createChargeRunner({ scope, clock: pgClock, settings: pgSettings, jobs: queue, payments,
       transitions: createInvoiceTransitions({ scope, clock: pgClock }) });
-    const pgRestoreJob = createRunnerJobs(() => pgRunner, pgSettings, lease).find(job => job.id === 'billing.runner.restore')!;
+    const pgRestoreJob = createRunnerJobs(() => pgRunner, pgSettings, lease, async () => []).find(job => job.id === 'billing.runner.restore')!;
     queue.handle('billing.runner.restore', pgRestoreJob.handler);
     const queuedRows = (gymId: string) => scope(gymId, tx => tx.select({ id: jobsTable.id, status: jobsTable.status })
       .from(jobsTable).where(eq(jobsTable.name, 'billing.runner.restore')));
