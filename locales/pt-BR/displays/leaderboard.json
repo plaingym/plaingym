@@ -63,7 +63,7 @@
   "style.pulse": "Pulso da academia",
   "style.pulseHelp": "Os check-ins da academia em cada dia comparados com a semana passada, sem citar ninguém.",
   "switcher": "Estilos do quadro",
-  "switcherHelp": "Experimente cada estilo. Isto muda só a sua tela e não salva nada; a academia escolhe o estilo em Configurações.",
+  "switcherHelp": "Veja cada estilo. Isto muda só a sua tela.",
   "save": "Salvar",
   "saved": "Configurações do ranking salvas.",
   "conflict": "As configurações de exibição foram alteradas em outro lugar. Elas foram recarregadas.",

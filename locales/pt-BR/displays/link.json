@@ -1,7 +1,7 @@
 {
   "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
   "title": "Telas da academia",
-  "help": "Um link privado mostra o ranking, os documentos e os cronômetros da academia no tablet ou na TV, sem login. Quem tiver o link pode abrir essas páginas, então deixe-o só nas telas da academia.",
+  "help": "Um link privado mostra o ranking, os documentos e os cronômetros nas telas da academia. Quem tiver o link pode abrir tudo isso.",
   "linkTitle": "Link de exibição",
   "off": "O link de exibição está desativado. Crie-o para mostrar as páginas da academia em uma tela.",
   "create": "Criar link de exibição",

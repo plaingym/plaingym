@@ -206,7 +206,8 @@ can hold up to 50, each one of:
   always shown as text: markup in it shows as written.
 * **PDF**, up to 10 MiB and 20 pages, checked as a waiver template document is (no scripts, forms or
   attachments). It opens in the screen's own PDF viewer. Some TV browsers can't show PDFs: scan its QR code on a
-  phone, or add the words as text or an image instead.
+  phone, or add the words as text or an image instead. The **Documents** heading's help button, shown with the QR
+  codes, carries this note.
 * **Image**, a PNG or JPEG of up to 10 MiB, shown filling the screen. The admin redraws a chosen PNG, JPEG or
   WebP image in the browser as a JPEG of at most 3840 pixels on its long side, so no camera details are uploaded.
 

@@ -11,7 +11,7 @@ type Node = ReturnType<typeof h>;
 
 /** The page reads its board again this often, by script (`refresh.browser.ts`), without reloading the document. */
 export const leaderboardRefreshSeconds = 60;
-const tool = 'inline-flex min-h-11 items-center justify-center rounded-lg border border-border bg-background px-4 py-2 text-base font-semibold text-foreground hover:bg-muted outline-offset-2 focus-visible:outline-2 focus-visible:outline-ring';
+const tool = 'inline-flex min-h-11 items-center justify-center rounded-lg border border-border bg-background px-4 py-2 text-lg font-semibold text-foreground hover:bg-muted outline-offset-2 focus-visible:outline-2 focus-visible:outline-ring';
 
 /** What every board style draws from: the week's board, and the page's translator and locale. */
 export interface BoardInput {
@@ -87,7 +87,7 @@ export function placesText(t: Translator, board: Pick<Leaderboard, 'entries'>): 
 export function emptyBoard(t: Translator): Node {
   return h('section', { class: 'space-y-2 rounded-xl border border-border bg-card p-6 sm:p-10', 'data-empty': '' },
     h('h2', { class: 'text-2xl font-semibold sm:text-4xl' }, boardText(t, 'empty')),
-    h('p', { class: 'text-lg sm:text-2xl' }, boardText(t, 'emptyHelp')));
+    h('p', { class: 'text-xl sm:text-2xl' }, boardText(t, 'emptyHelp')));
 }
 
 /** The List board: each place with the member's avatar, first name, last initial and check-ins. */
@@ -113,7 +113,7 @@ export const styledPath = (path: string, style: LeaderboardStyle) => `${path}?st
  */
 function styleSwitcher(t: Translator, path: string, current: LeaderboardStyle): Node {
   return h('nav', { class: 'space-y-2 lg:flex lg:items-center lg:gap-4 lg:space-y-0', 'aria-label': boardText(t, 'switcher'), 'data-style-switcher': '' },
-    h('p', { class: 'text-base text-muted-foreground sm:text-xl lg:min-w-0 lg:flex-1 lg:text-sm lg:leading-snug' }, boardText(t, 'switcherHelp')),
+    h('p', { class: 'text-lg text-muted-foreground sm:text-xl lg:min-w-0 lg:flex-1 lg:leading-snug' }, boardText(t, 'switcherHelp')),
     h('ul', { class: 'm-0 flex list-none flex-wrap gap-2 p-0 sm:gap-3 lg:shrink-0 lg:gap-2' }, ...leaderboardStyles.map((style) => h('li', { key: style },
       h('a', { href: styledPath(path, style), 'data-style': style, ...(style === current ? { 'aria-current': 'page' } : {}),
         class: tool + (style === current ? ' border-primary bg-primary text-primary-foreground hover:bg-primary' : '') },
@@ -143,7 +143,7 @@ export function leaderboardPage(input: { gymName: string; board: Leaderboard; pa
       h('div', { class: 'min-w-0', 'data-board': input.style }, input.draw({ board, t, locale }))),
     h('div', { class: 'flex flex-wrap gap-3' },
       h('button', { type: 'button', 'data-refresh-toggle': '', hidden: true, class: tool }, t('displays/link:pauseUpdates'))),
-    h('noscript', null, h('p', { class: 'text-base text-muted-foreground' }, boardText(t, 'noScript'))),
+    h('noscript', null, h('p', { class: 'text-xl text-muted-foreground' }, boardText(t, 'noScript'))),
     h('div', { hidden: true, 'data-messages': '' },
       message('pause', 'pauseUpdates'), message('resume', 'resumeUpdates'), message('gone', 'pageGone'))),
     head: [h('script', { src: displayRefreshScriptPath, defer: true })] });

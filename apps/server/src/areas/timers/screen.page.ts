@@ -49,7 +49,7 @@ const shownClock = (state: TimerState, phase: TimerPhaseAt) => clockText(phase.p
 const control = 'inline-flex min-h-14 min-w-28 items-center justify-center rounded-xl px-6 py-3 text-xl font-semibold sm:text-2xl outline-offset-2 focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50';
 const primaryControl = `${control} bg-primary text-primary-foreground hover:not-disabled:bg-primary/90`;
 const secondaryControl = `${control} border border-border bg-background text-foreground hover:not-disabled:bg-muted`;
-const tool = 'inline-flex min-h-11 items-center justify-center rounded-lg border border-border bg-background px-4 py-2 text-base font-semibold text-foreground hover:bg-muted outline-offset-2 focus-visible:outline-2 focus-visible:outline-ring';
+const tool = 'inline-flex min-h-11 items-center justify-center rounded-lg border border-border bg-background px-4 py-2 text-lg font-semibold text-foreground hover:bg-muted outline-offset-2 sm:text-2xl focus-visible:outline-2 focus-visible:outline-ring';
 
 export interface TimerScreenPageInput {
   readonly gymName: string;
@@ -93,7 +93,7 @@ export function timerScreenPage(input: TimerScreenPageInput): string {
         class: 'group mx-auto flex min-h-screen w-full max-w-7xl flex-col gap-4 px-4 py-4 sm:gap-6 sm:px-8 sm:py-6' },
       h('header', { class: 'flex flex-wrap items-start justify-between gap-3' },
         h('div', { class: 'min-w-0 space-y-1' },
-          h('p', { class: 'break-words text-base font-semibold text-muted-foreground sm:text-xl' }, input.gymName),
+          h('p', { class: 'break-words text-lg font-semibold text-muted-foreground sm:text-2xl' }, input.gymName),
           h('h1', { class: 'break-words text-2xl font-bold sm:text-4xl' }, state.name)),
         h('div', { class: 'flex flex-wrap gap-2' },
           h('button', { type: 'button', 'data-timer-sound': '', hidden: true, class: tool }, t(key('enableSound'))),
@@ -108,10 +108,10 @@ export function timerScreenPage(input: TimerScreenPageInput): string {
         h('p', { 'data-timer-paused': '', hidden: !phase.paused, class: 'text-2xl font-semibold uppercase tracking-wide sm:text-4xl' }, t(key('paused'))),
         h('p', { 'data-timer-detail': '', class: 'break-words text-xl text-muted-foreground sm:text-3xl' }, detailLine(state, phase, t))),
       h('p', { 'data-timer-note': '', role: 'status', hidden: true,
-        class: 'mx-auto max-w-3xl rounded-xl border border-border bg-card px-4 py-3 text-center text-lg text-card-foreground sm:text-xl' }),
+        class: 'mx-auto max-w-3xl rounded-xl border border-border bg-card px-4 py-3 text-center text-xl text-card-foreground sm:text-2xl' }),
       controls,
       h('noscript', null, h('p', { class: 'text-center text-lg' }, t(key('noScript')))),
-      h('footer', { class: 'flex flex-wrap justify-center gap-4 text-sm' },
+      h('footer', { class: 'flex flex-wrap justify-center gap-4 text-lg' },
         input.hubPath ? h('a', { href: input.hubPath, class: 'inline-flex min-h-11 items-center underline' }, t(key('hub'))) : null,
         h('a', { href: '/source', class: 'inline-flex min-h-11 items-center underline', rel: 'noreferrer' }, t(key('source')))),
       h('div', { hidden: true, 'data-messages': '' }, ...messageKeys.map(message))))).toString();

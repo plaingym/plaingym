@@ -2,7 +2,7 @@
   "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
   "tab": "Links",
   "title": "Enviar um link",
-  "description": "Envie à família deste aluno um link para concluir o cadastro, atualizar o cartão salvo ou assinar documentos. Os links expiram depois de sete dias.",
+  "description": "Envie à família deste aluno um link que expira depois de sete dias.",
   "purpose": "Finalidade",
   "onboarding": "Concluir cadastro",
   "update_card": "Atualizar cartão",

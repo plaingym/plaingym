@@ -10,6 +10,7 @@ import { Label } from '../../components/ui/label.js';
 import { CheckboxField, Textarea } from '../../components/ui/select.js';
 import { Dialog, DialogActions } from '../../components/ui/dialog.js';
 import { Alert } from '../../components/ui/alert.js';
+import { HelpTip } from '../../components/ui/help-tip.js';
 import { t } from '../../lib/i18n.js';
 import type { Announcement, AnnouncementClient } from './api.js';
 import { definiteRefusal, Failure, text } from './messages.js';
@@ -116,12 +117,14 @@ export function AnnouncementEditor({ gymName, gymLanguage, programs, client, clo
               if (parsed?.sms) void run(async () => { await client.testSms({ ...parsed, sms: parsed.sms!, testTo }); setSmsTestSent(true); setTestSent(true); }, 'testError');
             }}>{text('testSms')}</Button>
           </div>}
-          <fieldset className="space-y-2"><legend className="font-medium">{text('statuses')}</legend>
-            <p className="text-sm text-muted-foreground">{text('statusHelp')}</p>
+          <fieldset className="space-y-2" aria-labelledby="announcement-statuses-title">
+            <div className="flex items-center gap-1"><span id="announcement-statuses-title" className="font-medium">{text('statuses')}</span>
+              <HelpTip label={text('statuses')}>{text('statusHelp')}</HelpTip></div>
             {statuses.map(status => <CheckboxField key={status} label={text(status)} checked={selectedStatuses.includes(status)}
               onChange={event => setStatuses(toggle(selectedStatuses, status, event.target.checked))} />)}</fieldset>
-          <fieldset className="min-w-0 space-y-2"><legend className="font-medium">{text('programs')}</legend>
-            <p className="text-sm text-muted-foreground">{text('programHelp')}</p>
+          <fieldset className="min-w-0 space-y-2" aria-labelledby="announcement-programs-title">
+            <div className="flex items-center gap-1"><span id="announcement-programs-title" className="font-medium">{text('programs')}</span>
+              <HelpTip label={text('programs')}>{text('programHelp')}</HelpTip></div>
             <div className="max-h-64 overflow-y-auto">{programs.map(program => <CheckboxField key={program.id}
               label={program.name} checked={programIds.includes(program.id)} disabled={programIds.length >= 100 && !programIds.includes(program.id)}
               onChange={event => setPrograms(toggle(programIds, program.id, event.target.checked))} />)}</div></fieldset>
@@ -134,7 +137,10 @@ export function AnnouncementEditor({ gymName, gymLanguage, programs, client, clo
           </DialogActions>
         </fieldset>
       </form> : <>
-        <p className="font-medium">{text(preview.draft.sms ? 'emailRecipients' : 'recipients', { count: preview.count, number: formatCount(preview.count) })}</p>
+        <div className="flex items-center gap-1">
+          <p className="font-medium">{text(preview.draft.sms ? 'emailRecipients' : 'recipients', { count: preview.count, number: formatCount(preview.count) })}</p>
+          <HelpTip label={text('previewTitle')}>{text('audienceHelp')}</HelpTip>
+        </div>
         {preview.draft.sms && <section className="min-w-0 space-y-2 rounded-xl border p-4">
           {/* The server counts each language's readers; with no text recipient yet the list is empty and the count is the largest. */}
           {(() => {
@@ -159,14 +165,14 @@ export function AnnouncementEditor({ gymName, gymLanguage, programs, client, clo
           <p className="whitespace-pre-wrap wrap-anywhere">{smsVersions(preview.draft.sms.body).main.text}</p>
           <p className="text-sm text-muted-foreground">{text('smsQuietHours')}</p>
         </section>}
-        <p className="text-sm text-muted-foreground">{text('audienceHelp')}</p>
+        <div className="flex items-center gap-1"><h3 className="font-medium">{text('messagePreview')}</h3>
+          <HelpTip label={text('messagePreview')}>{text('testHelp')}</HelpTip></div>
         <section aria-label={text('messagePreview')} className="min-w-0 space-y-4 rounded-xl border border-border p-4">
           <h3 className="font-semibold">{preview.draft.subject}</h3>
           <p>{gymName}</p>
           <p className="whitespace-pre-wrap">{preview.draft.body}</p>
           <p className="border-t border-border pt-4 text-sm text-muted-foreground">{t('announcements/send:unsubscribe')}</p>
         </section>
-        <p className="text-sm text-muted-foreground">{text('testHelp')}</p>
         {confirming && <Alert role="note">{text('confirmHelp')}</Alert>}
         {preview.count + (preview.smsCount ?? 0) === 0 && <Alert role="note">{text('noRecipients')}</Alert>}
         <DialogActions>

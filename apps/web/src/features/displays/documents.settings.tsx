@@ -12,6 +12,7 @@ import { Alert } from '../../components/ui/alert.js';
 import { Button } from '../../components/ui/button.js';
 import { Dialog, DialogActions, DialogCancel } from '../../components/ui/dialog.js';
 import { Input } from '../../components/ui/input.js';
+import { HelpTip } from '../../components/ui/help-tip.js';
 import { Label } from '../../components/ui/label.js';
 import { Select, Textarea } from '../../components/ui/select.js';
 import { useDemoDiscoveryStatus, useDemoMode } from '../demo/notice.js';
@@ -117,12 +118,13 @@ function DocumentForm({ document, onSaved, onClose }: { document: DisplayDocumen
         <Textarea id={ids.body} required rows={10} maxLength={10_000} value={body} disabled={busy} aria-describedby={ids.body + '-hint'} onChange={(event) => setBody(event.target.value)}/>
         <p id={ids.body + '-hint'} className="text-sm text-muted-foreground">{text('bodyHint')}</p>
       </div> : <div className="grid gap-2">
-        <Label htmlFor={ids.file}>{text('file')}</Label>
-        <Input id={ids.file} key={kind} type="file" className="py-2" disabled={busy} aria-describedby={ids.file + '-hint'}
+        <div className="flex items-center gap-1">
+          <Label htmlFor={ids.file}>{text('file')}</Label>
+          <HelpTip label={text('file')}>{text(kind === 'pdf' ? 'pdfFileHint' : 'imageFileHint')}</HelpTip>
+        </div>
+        <Input id={ids.file} key={kind} type="file" className="py-2" disabled={busy} aria-describedby={document ? ids.file + '-hint' : undefined}
           accept={kind === 'pdf' ? 'application/pdf,.pdf' : 'image/jpeg,image/png,image/webp'} onChange={(event) => setFile(event.target.files?.[0] ?? null)}/>
-        <p id={ids.file + '-hint'} className="text-sm text-muted-foreground">
-          {text(kind === 'pdf' ? 'pdfFileHint' : 'imageFileHint')}{document ? ' ' + text('replaceFile') : ''}
-        </p>
+        {document && <p id={ids.file + '-hint'} className="text-sm text-muted-foreground">{text('replaceFile')}</p>}
         {document && <p className="text-sm">{text('currentFile', { detail: detail(document) })}</p>}
       </div>}
       {busy && file && <p role="status">{text('uploading')}</p>}
@@ -209,10 +211,12 @@ export function DocumentsDisplaySettings({ token, onChanged }: DisplayPanelProps
   }
   const full = (documents?.length ?? 0) >= displayDocumentLimit;
   return <section className="min-w-0 space-y-3" aria-labelledby="display-documents-title">
-    <h3 id="display-documents-title" ref={heading} tabIndex={-1} className="font-semibold">{text('title')}</h3>
+    <div className="flex items-center gap-1">
+      <h3 id="display-documents-title" ref={heading} tabIndex={-1} className="font-semibold">{text('title')}</h3>
+      {/* The hint says to scan the PDF's code. */}
+      {codes && <HelpTip label={text('title')}>{text('pdfHint')}</HelpTip>}
+    </div>
     <p>{text('help')}</p>
-    {/* The hint says to scan the PDF's code. */}
-    {codes && <p className="text-sm text-muted-foreground">{text('pdfHint')}</p>}
     {!token && <p className="text-sm">{text('linkOff')}</p>}
     <DisplayAlert message={message} onRetry={retry}/>
     {!documents && !message && <p role="status">{text('loading')}</p>}
@@ -245,7 +249,7 @@ export function DocumentsDisplaySettings({ token, onChanged }: DisplayPanelProps
     {deleting && <Dialog title={text('deleteTitle', { title: deleting.title })} closeLabel={text('close')} onClose={() => setDeleting(null)}>
       <p>{text('deleteConfirm')}</p>
       <DialogActions>
-        <Button onClick={() => remove(deleting)}>{text('deleteButton')}</Button>
+        <Button variant="destructive" onClick={() => remove(deleting)}>{text('deleteButton')}</Button>
         <DialogCancel variant="outline">{text('cancel')}</DialogCancel>
       </DialogActions>
     </Dialog>}

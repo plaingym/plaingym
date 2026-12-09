@@ -148,7 +148,7 @@ export function TimersSettings() {
     {deleting && <Dialog title={text('deleteTitle')} closeLabel={text('close')} onClose={() => setDeleting(null)}>
       <p>{text('deleteConfirm', { name: deleting.name })}</p>
       <DialogActions>
-        <Button onClick={() => void remove(deleting)}>{text('deleteButton')}</Button>
+        <Button variant="destructive" onClick={() => void remove(deleting)}>{text('deleteButton')}</Button>
         <DialogCancel variant="outline">{text('cancel')}</DialogCancel>
       </DialogActions>
     </Dialog>}

@@ -150,12 +150,12 @@ describe('gym documents on the display link', () => {
     const g = await gym(), token = await linkOf(g);
     const pdf = await service.create(context(g), { kind: 'pdf', title: 'Rules', file: ref(await uploaded(g, await waiverDocumentFixture(1))) });
     const html = await (await server(g).request(displayPagePath(token, 'document', pdf.id))).text();
-    expect(html).toContain('a one-page PDF');
+    expect(html).toContain('One-page PDF');
     expect(html).not.toContain('1 pages');
   });
   it.each([
-    ['en', 'This document is a PDF of 3 pages. Open it in this screen&#39;s browser', 'QR code'],
-    ['pt-BR', 'Este documento é um PDF de 3 páginas. Abra-o no navegador desta tela', 'QR code'],
+    ['en', 'PDF of 3 pages', 'QR code'],
+    ['pt-BR', 'PDF de 3 páginas', 'QR code'],
   ])('name a PDF\'s QR code in %s on a gym and its private demo copy, not on the demo showcase', async (language, start, code) => {
     const g = await gym(), token = await linkOf(g);
     const pdf = await service.create(context(g), { kind: 'pdf', title: 'Rules', file: ref(await uploaded(g, await waiverDocumentFixture(3))) });

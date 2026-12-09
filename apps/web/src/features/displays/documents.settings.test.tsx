@@ -35,7 +35,11 @@ describe('the documents panel', () => {
     panel();
     expect(await screen.findByText('Our creed')).toBeDefined();
     expect(screen.getByText('PDF · 3 pages')).toBeDefined();
-    expect(screen.getByText(/Some TV browsers can't show PDFs/)).toBeDefined();
+    // The TV hint sits behind the heading's help button.
+    expect(screen.queryByText(/Some TV browsers can't show PDFs/)).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'More about Documents' }));
+    expect(await screen.findByText(/Some TV browsers can't show PDFs/)).toBeDefined();
+    await userEvent.keyboard('{Escape}');
     expect(screen.getByText(window.location.origin + '/display/' + token + '/documents/' + text.id)).toBeDefined();
     // A PDF's address opens its file, so the screen's own viewer shows it.
     const links = screen.getAllByRole('link', { name: 'Open' }).map((link) => link.getAttribute('href'));
@@ -194,6 +198,9 @@ describe('the documents panel', () => {
     const user = userEvent.setup(); panel();
     const first = await screen.findByRole('button', { name: 'Try again' });
     expect(document.activeElement).toBe(document.body);
+    // The heading's help button comes first in the tab order.
+    await user.tab();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'More about Documents' }));
     await user.tab();
     expect(document.activeElement).toBe(first);
     await user.keyboard('{Enter}');

@@ -27,7 +27,7 @@ export function displayLayout(input: { gymName: string; title: string; t: Transl
           h('p', { class: 'min-w-0 break-words text-lg font-semibold sm:text-2xl' }, input.gymName),
           h('h1', { class: 'min-w-0 break-words text-3xl font-bold sm:text-5xl lg:text-4xl' }, input.title)),
         input.content,
-        h('footer', { class: 'flex flex-wrap gap-3 pt-4 text-sm lg:pt-0' },
+        h('footer', { class: 'flex flex-wrap gap-3 pt-4 text-lg lg:pt-0' },
           h('a', { href: '/source', class: 'inline-flex min-h-11 items-center underline', rel: 'noreferrer' }, input.t('displays/link:source')))))).toString();
 }
 
@@ -37,13 +37,13 @@ export function hubPage(input: { gymName: string; tiles: readonly DisplayTile[];
   const content = input.tiles.length === 0
     ? h('section', { class: 'space-y-2 rounded-xl border border-border bg-card p-6 sm:p-10' },
       h('h2', { class: 'text-2xl font-semibold sm:text-4xl' }, t('displays/link:hubEmpty')),
-      h('p', { class: 'text-lg sm:text-2xl' }, t('displays/link:hubEmptyHelp')))
+      h('p', { class: 'text-xl sm:text-2xl' }, t('displays/link:hubEmptyHelp')))
     : h('nav', { 'aria-label': t('displays/link:hubTiles') },
       h('ul', { class: 'grid list-none grid-cols-1 gap-4 p-0 sm:grid-cols-2 lg:grid-cols-3' },
         ...input.tiles.map((tile) => h('li', { key: tile.id },
           h('a', { href: tile.href, 'data-kind': tile.kind,
             class: 'flex min-h-32 flex-col justify-center gap-2 rounded-xl border border-border bg-card p-6 text-card-foreground no-underline hover:bg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring' },
             h('span', { class: 'break-words text-2xl font-semibold sm:text-3xl' }, tile.title),
-            tile.detail ? h('span', { class: 'text-lg text-muted-foreground sm:text-xl' }, tile.detail) : null)))));
+            tile.detail ? h('span', { class: 'text-lg text-muted-foreground sm:text-2xl' }, tile.detail) : null)))));
   return displayLayout({ gymName: input.gymName, title: t('displays/link:hubTitle'), t, content });
 }

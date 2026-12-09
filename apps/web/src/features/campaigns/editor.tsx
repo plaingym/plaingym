@@ -8,6 +8,7 @@ import { Label } from '../../components/ui/label.js';
 import { Select, CheckboxField } from '../../components/ui/select.js';
 import { Dialog } from '../../components/ui/dialog.js';
 import { Alert } from '../../components/ui/alert.js';
+import { HelpTip } from '../../components/ui/help-tip.js';
 import { formatCount } from '../../lib/count.js';
 import { t } from '../../lib/i18n.js';
 import { campaignClient, type MemberNeedingWaiver } from './api.js';
@@ -87,8 +88,11 @@ export function CampaignEditor({ households, timezone, save, close, loadNeedsCar
           <option value="sign_waiver">{text('sign_waiver')}</option>
         </Select></div>
         <div><Label htmlFor="campaign-expiry">{text('expires')}</Label><Input id="campaign-expiry" type="date" value={expires} onChange={e => setExpires(e.target.value)} required /><p className="text-sm text-muted-foreground">{text('expiryHelp')} {timezone}</p></div>
-        <div><Label htmlFor="campaign-days">{text('days')}</Label><Input id="campaign-days" value={days} onChange={e => setDays(e.target.value)} aria-describedby="campaign-days-help" /><p id="campaign-days-help" className="text-sm text-muted-foreground">{text('daysHelp')}</p></div>
-        <fieldset className="min-w-0 space-y-2"><legend className="font-medium">{text(members ? 'members' : 'recipients')} ({selected.size})</legend>
+        <div><div className="flex items-center gap-1"><Label htmlFor="campaign-days">{text('days')}</Label><HelpTip label={text('days')}>{text('daysHelp')}</HelpTip></div>
+          <Input id="campaign-days" value={days} onChange={e => setDays(e.target.value)} /></div>
+        <fieldset className="min-w-0 space-y-2" aria-labelledby="campaign-recipients-title">
+          <div className="flex items-center gap-1"><span id="campaign-recipients-title" className="font-medium">{text(members ? 'members' : 'recipients')} ({selected.size})</span>
+            <HelpTip label={text(members ? 'members' : 'recipients')}>{text(members ? 'memberSelectionHelp' : 'selectionHelp')}</HelpTip></div>
           <Label htmlFor="campaign-search">{text(members ? 'searchMembers' : 'search')}</Label><Input id="campaign-search" value={search} onChange={e => setSearch(e.target.value)} />
           {!members && <CheckboxField label={text('needsCard')} checked={needsCard} onChange={e => void cardFilter(e.target.checked)} />}
           {loadingCards && !members && <p role="status">{text('loadingCards')}</p>}
@@ -96,14 +100,14 @@ export function CampaignEditor({ households, timezone, save, close, loadNeedsCar
           {membersFailed && members && <Alert variant="error" role="alert">{text('membersError')}
             <Button type="button" variant="outline" className="mt-2 block" onClick={() => void loadMembers()}>{text('retry')}</Button></Alert>}
           {members && waiverMembers?.length === 0 && <p>{text('noMembersNeedWaiver')}</p>}
-          <p className="text-sm text-muted-foreground">{text(members ? 'memberSelectionHelp' : 'selectionHelp')}</p>
           <Button type="button" variant="outline" disabled={loading} onClick={() => setSelected(previous => new Set([...previous, ...visible.filter(row => row.email).map(row => row.id)]))}>{text(members ? 'selectVisibleMembers' : 'selectVisible')}</Button>
           <Button type="button" variant="ghost" onClick={() => setSelected(new Set())}>{text('clear')}</Button>
           <div className="max-h-64 space-y-1 overflow-y-auto">{visible.map(row => <CheckboxField key={row.id} checked={selected.has(row.id)} disabled={!row.email}
             onChange={e => setSelected(previous => { const next = new Set(previous); if (e.target.checked) next.add(row.id); else next.delete(row.id); return next; })}
             label={<span className="min-w-0 break-all">{row.title}<span className="block text-sm text-muted-foreground">{row.email ?? text('noEmail')}</span></span>} />)}</div>
         </fieldset>
-        <p className="text-sm text-muted-foreground">{text('sendHelp')}</p>
+        <div className="flex items-center gap-1"><p className="text-sm text-muted-foreground">{text('sendHelp')}</p>
+          <HelpTip label={text('stripeLabel')}>{text('stripeHelp')}</HelpTip></div>
         {error && <Alert variant="error" focusOnReveal role="alert">{error}</Alert>}
         <Button type="submit" className="w-full sm:w-auto" disabled={!selected.size || loading}>{text(busy ? 'saving' : 'send')}</Button>
       </fieldset>

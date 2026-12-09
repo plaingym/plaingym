@@ -56,8 +56,8 @@ address settings links. SMTP credentials are
 owner-managed. History refreshes every five seconds while a
 shown announcement is still delivering, shows
 newest announcements first and includes the gym-local date, sender and sent,
-failed and skipped counts. Senders without a staff profile display their
-account ID. History uses stacked cards on phones.
+failed and skipped counts. Senders without a staff profile display
+"Unknown sender". History uses stacked cards on phones.
 
 `page.test.tsx` and `api.test.ts` cover interactions, role gating and transport.
 `e2e/specs/announcements.spec.ts` checks the production dialog's compose tests,

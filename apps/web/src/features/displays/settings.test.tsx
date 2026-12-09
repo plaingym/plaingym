@@ -95,8 +95,9 @@ describe('the QR codes in a demo', () => {
     for (const name of ['Open display', 'Open leaderboard', 'Open']) expect(screen.getByRole('link', { name })).toBeDefined();
     const codes = offered ? ['QR code of the display link', 'QR code of the leaderboard page', 'QR code of Our creed'] : [];
     expect(screen.queryAllByRole('img').map((image) => image.getAttribute('alt'))).toEqual(codes);
-    // Nothing tells of a code that isn't there.
-    expect(screen.queryAllByText(/QR code/)).toHaveLength(offered ? 1 : 0);
+    // Nothing tells of a code that isn't there: the help that names the PDF's QR code is offered only with the codes.
+    expect(screen.queryAllByRole('button', { name: 'More about Documents' })).toHaveLength(offered ? 1 : 0);
+    expect(screen.queryAllByText(/QR code/)).toHaveLength(0);
   });
 });
 

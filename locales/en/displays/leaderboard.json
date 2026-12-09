@@ -63,7 +63,7 @@
   "style.pulse": "Gym pulse",
   "style.pulseHelp": "The gym's check-ins each day against last week, naming no one.",
   "switcher": "Board styles",
-  "switcherHelp": "Try each board style. This changes only your screen and saves nothing; the gym picks its style in Settings.",
+  "switcherHelp": "Preview a style. It changes only your screen.",
   "save": "Save",
   "saved": "Leaderboard settings saved.",
   "conflict": "The display settings were changed somewhere else. They have been reloaded.",

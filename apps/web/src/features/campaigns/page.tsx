@@ -14,6 +14,7 @@ import { Card } from '../../components/ui/card.js';
 import { Alert } from '../../components/ui/alert.js';
 import { Select } from '../../components/ui/select.js';
 import { Label } from '../../components/ui/label.js';
+import { HelpTip } from '../../components/ui/help-tip.js';
 import { api } from '../../lib/api.js';
 import { campaignClient, type CampaignClient } from './api.js';
 import { CampaignEditor, text } from './editor.js';
@@ -50,7 +51,7 @@ export function CampaignWorkspace({ gymId, timezone, client = campaignClient }: 
       {list.isPending && <LoadingState />}
       {list.isError && <ErrorState onRetry={() => void list.refetch()} />}
       {list.data && <>
-        {!list.data.data.length && <EmptyState title={text('empty')} description={text('help')} />}
+        {!list.data.data.length && <EmptyState title={text('empty')} />}
         <ul className="space-y-3">{list.data.data.map(item => <li key={item.campaign.id}><Card className="min-w-0 space-y-3">
           <h2 className="text-lg font-medium">{item.campaign.name}</h2><p>{text(item.campaign.purpose)}</p><Progress detail={item} />
           <Button wrap variant="outline" onClick={() => { setSelected(item.campaign.id); setRecipientOffset(0); setFilter('pending'); setMessage(''); }}>{text('view')} {item.campaign.name}</Button>
@@ -60,8 +61,10 @@ export function CampaignWorkspace({ gymId, timezone, client = campaignClient }: 
       {detail.isPending && <LoadingState />}
       {detail.isError && <ErrorState onRetry={() => void detail.refetch()} />}
       {detail.data && <Card className="space-y-4"><Progress detail={detail.data} />
-        <p className="text-sm text-muted-foreground">{text('remindHelp')}</p>
-        <Button disabled={busy || !detail.data.progress.pending} onClick={() => void remind()}>{text('remind')}</Button>
+        <div className="flex items-center gap-1">
+          <Button disabled={busy || !detail.data.progress.pending} onClick={() => void remind()}>{text('remind')}</Button>
+          <HelpTip label={text('remindLabel')}>{text('remindHelp')}</HelpTip>
+        </div>
       </Card>}
       <div><Label htmlFor="recipient-state">{text('whoLeft')}</Label><Select id="recipient-state" value={filter} onChange={e => { setFilter(e.target.value as typeof filter); setRecipientOffset(0); }}>
         {(['pending', 'completed', 'expired', 'revoked', 'all'] as const).map(state => <option key={state} value={state}>{text(state)}</option>)}
@@ -71,7 +74,7 @@ export function CampaignWorkspace({ gymId, timezone, client = campaignClient }: 
       {recipients.data && <>
         {!recipients.data.data.length && <EmptyState title={text('noRecipients')} />}
         <ul className="space-y-3">{recipients.data.data.map(r => <li key={r.link.id} className="min-w-0 space-y-2 rounded-xl border p-4">
-          <h2 className="break-all font-medium">{names.get(r.link.householdId) ?? r.link.householdId}</h2><p>{text(r.state)}</p>
+          <h2 className="break-all font-medium">{names.get(r.link.householdId) ?? text('unknownHousehold')}</h2><p>{text(r.state)}</p>
           {r.customerMatchHeld && <Alert role="note">{text('customerMatchHeld')}</Alert>}
           {r.smsState && <p className="text-sm">{text('sms.' + r.smsState)}</p>}
           <p className="text-sm text-muted-foreground">{text('expires')}: {instantLabel(r.link.expiresAt, timezone)}</p>

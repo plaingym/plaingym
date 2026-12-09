@@ -407,11 +407,12 @@ describe('announcement screens', () => {
     expect(screen.getByText('Delivery complete')).toBeDefined();
   });
 
-  it('shows an empty history and uses the sender account ID when no profile exists', async () => {
+  it('shows an empty history and an unknown sender, never an account ID, when no profile exists', async () => {
     const service = client(); vi.mocked(service.list).mockResolvedValueOnce({ data: [], pagination: { total: 0, limit: 20, offset: 0 } });
     mount(service); expect(await screen.findByText('No announcements yet')).toBeDefined();
     cleanup(); vi.mocked(service.senders).mockResolvedValue([]); mount(service);
-    expect(await screen.findByText('Account ' + senderId)).toBeDefined();
+    expect(await screen.findByText('Unknown sender')).toBeDefined();
+    expect(screen.queryByText(senderId, { exact: false })).toBeNull();
   });
 
   it('polls history only while a shown announcement is still delivering', async () => {

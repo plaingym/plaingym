@@ -38,7 +38,7 @@ export const pulseBoard: BoardRenderer = ({ board, t, locale }) => {
   const { thisWeek, lastWeek, lastWeekToDate } = board.totals, today = todayIndex(board);
   const soFar = sum(thisWeek), compared = sum(lastWeek) > 0, tallest = Math.max(1, ...thisWeek, ...lastWeek);
   const summary = h('div', { class: 'space-y-3', 'data-summary': '' },
-    h('div', { class: 'grid gap-3 sm:grid-cols-2' },
+    h('div', { class: 'grid gap-3 lg:grid-cols-2' },
       figure('data-this-week', boardText(t, 'pulse.thisWeek'), checkinsText(t, soFar)),
       compared ? figure('data-last-week-to-date', boardText(t, 'pulse.lastWeekPoint'), checkinsText(t, lastWeekToDate)) : null),
     h('p', { class: 'text-xl font-semibold sm:text-3xl', 'data-comparison': '' },
