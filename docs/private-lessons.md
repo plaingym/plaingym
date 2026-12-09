@@ -298,7 +298,7 @@ already refunded part of the card or bank payments before the cancellation, only
 cash, check or other payment owed back the student's email says "What's left of your payment will be refunded."; when
 they had refunded all of them, the email says
 the payment has already been refunded, or "A refund of your payment is already under way." while that refund is still
-pending. The admin and portal screens say "Any payment for it comes back." rather than how. A cash, check or other payment recorded by staff
+pending. What the bank gave back through a lost dispute counts as refunded too, so the app never refunds it again. The admin and portal screens say "Any payment for it comes back." rather than how. A cash, check or other payment recorded by staff
 can't be refunded automatically, so it stays recorded as paid: the student's email says the gym will refund it in
 person (unless staff recorded that refund before the email went: then, with no card or bank part left to refund, it
 says the payment has already been refunded), and
@@ -319,9 +319,11 @@ One it gives up on after the disconnect is tried again once a day.
 The app never sends that refund later, not even once Stripe is connected again, since the gym may already have made it.
 Check the Stripe Dashboard before refunding one. If the app had asked Stripe for the refund and got no answer before the
 disconnect, the email says so: the refund may already have been made. If the payment is disputed, the email says to check
-the dispute in Stripe first. Don't refund a payment the bank gives back to the payer: when the dispute is lost, choose
-**Already refunded in Stripe** to take the lesson off the dashboard. A payment whose dispute the app already knows is lost
-isn't asked for, and the student's email says it has already been refunded. Once it's refunded there, an owner or admin opens the lesson's invoice,
+the dispute in Stripe first. Don't refund what the bank gives back to the payer: when a dispute over the whole payment is
+lost, choose **Already refunded in Stripe** to take the lesson off the dashboard. When the app already knows that a dispute
+is lost, it asks only for the part the bank didn't give back, and the student's email promises only that part; with
+nothing left, it says the payment has already been refunded. A lost dispute recorded before the app kept disputed amounts
+counts as the whole payment. Once it's refunded there, an owner or admin opens the lesson's invoice,
 chooses **Already refunded in Stripe** and confirms the amount. That records the refund of the whole card and bank part
 and takes it off the billing dashboard; it sends no money and no email, and works with Stripe connected or not. A cash part
 stays owed until its own refund is recorded. If Stripe later reports the same refund, it isn't counted twice; if Stripe

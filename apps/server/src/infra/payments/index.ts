@@ -152,6 +152,8 @@ export interface Dispute {
   readonly id: string;
   readonly chargeId: string;
   readonly amount: number;
+  /** The currency of `amount`, when the processor names one: it may differ from the charge's. */
+  readonly currency?: string;
   readonly status: 'open' | 'won' | 'lost' | 'closed';
 }
 export type PaymentMethodType = 'card' | 'us_bank_account' | 'acss_debit';

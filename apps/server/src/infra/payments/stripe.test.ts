@@ -412,9 +412,9 @@ it('reconciles untagged dashboard refunds and disputes through Charge -> Payment
   await payments.confirmCharge(intent.id, { idempotencyKey: 'confirm' });
   const chargeId = transport.objects.get(intent.id)!.latest_charge;
   transport.objects.set('re_dashboard', { id: 're_dashboard', object: 'refund', created: transport.now, charge: chargeId, amount: 10, currency: 'usd', status: 'succeeded', metadata: {} });
-  transport.objects.set('dp_dashboard', { id: 'dp_dashboard', object: 'dispute', created: transport.now, charge: chargeId, amount: 100, status: 'needs_response', metadata: {} });
+  transport.objects.set('dp_dashboard', { id: 'dp_dashboard', object: 'dispute', created: transport.now, charge: chargeId, amount: 100, currency: 'eur', status: 'needs_response', metadata: {} });
   expect(await payments.readPaymentObject({ kind: 'refund', id: 're_dashboard' })).toMatchObject({ status: 'found', value: { object: { chargeId: intent.id, metadata: { gymId } } } });
-  expect(await payments.readPaymentObject({ kind: 'dispute', id: 'dp_dashboard' })).toMatchObject({ status: 'found', value: { object: { chargeId: intent.id, status: 'open' } } });
+  expect(await payments.readPaymentObject({ kind: 'dispute', id: 'dp_dashboard' })).toMatchObject({ status: 'found', value: { object: { chargeId: intent.id, amount: 100, currency: 'eur', status: 'open' } } });
   const changes = await payments.listChangesSince(new Date('2026-10-01'));
   expect(changes.changes).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'refund' }), expect.objectContaining({ kind: 'dispute' })]));
 });

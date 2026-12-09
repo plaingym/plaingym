@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, asc, eq, gt, inArray, isNotNull, isNull, lte, ne, or } from 'drizzle-orm';
 import { auditEvents, forGym, households, invoices, paymentMethods, payments, refunds, writeAudit, type Transaction } from '@plaingym/db';
-import type { Clock } from '@plaingym/shared';
+import { AppError, type Clock } from '@plaingym/shared';
 import { idSchema, stripeTestPaymentReference } from '@plaingym/shared/contracts';
 import { caughtUpFirst, type EnsureCaughtUp } from '../../core/audit-catchup.js';
 import { notFound } from '../../core/interfaces/common.js';
@@ -14,7 +14,7 @@ import { createDisputeRefundWriter } from './disputes-refunds.js';
 import { stripeSwitchSnapshot, withProviderWrites } from './stripe-writes.js';
 import type { TransitionNotifications } from './transitions/notifications.js';
 import { snapshot } from './transitions/store.js';
-import { PaymentMethodCustomerDeleted, type DetachOptions, type Payments } from '../../infra/payments/index.js';
+import { isProviderOutage, PaymentMethodCustomerDeleted, type DetachOptions, type Payments } from '../../infra/payments/index.js';
 import type { InvoiceTransitions } from '../../core/interfaces/invoice-transitions.js';
 import { cardDetachedAction, detachJob, receiptJob, recordCardDetached, transientFailure } from './payments.mutations.js';
 import { erasedCustomerOf } from '../members/erasure-redaction.query.js';
@@ -33,6 +33,12 @@ async function refundsBeforeDisconnect(tx: Transaction, disconnectedAt: Date, af
     .orderBy(asc(refunds.id)).limit(refundPage);
 }
 const refundPage = 100;
+/** Whether Stripe can't be reached, refuses the gym's key or its permissions, or the gym has no provider: no refund can be read. */
+const stripeUnusable = (error: unknown) => {
+  const { code, statusCode, type } = (error ?? {}) as { code?: unknown; statusCode?: unknown; type?: unknown };
+  return isProviderOutage(error) || statusCode === 401 || statusCode === 403 || type === 'StripePermissionError'
+    || (error instanceof AppError && code === 'unavailable');
+};
 
 export const lapsedRefundJob = 'billing.payments.settle_lapsed';
 /** The ordinary per-gym job lane serializes this sweep with duplicate-refund workers. A staff retry still sending a row
@@ -59,26 +65,31 @@ export function createLapsedRefundJobs(options: { scope?: typeof forGym; clock: 
       group.reservations.push(reservation); byPayment.set(payment.id, group);
     }
     const failures: unknown[] = [];
+    // Once Stripe can't be reached or refuses the key, every other call would fail too, after up to 20 seconds each while
+    // the gym's other jobs wait. The next run tries again.
+    let stripeFailed = false;
+    const failed = (error: unknown) => { failures.push(error); stripeFailed ||= stripeUnusable(error); };
     const { disconnected, disconnectedAt, switched } = await scope(context.gymId, async tx => ({ disconnected: await stripeDisconnected(tx, context.gymId),
       disconnectedAt: await lastStripeDisconnect(tx, context.gymId), switched: await stripeSwitchSnapshot(tx, context.gymId) }));
     for (const { payment, reservations } of byPayment.values()) {
       // A disconnect with a refused key leaves refunds pending: they wait for the account to be connected again.
-      if (disconnected && payment.reference !== stripeTestPaymentReference) continue;
+      if ((disconnected || stripeFailed) && payment.reference !== stripeTestPaymentReference) continue;
       await settleLapsed({ scope, clock: options.clock, transitions: options.transitions }, { gymId: context.gymId, actor: { kind: 'system' } },
-        providerFor, payment, reservations).catch((error: unknown) => { failures.push(error); });
+        providerFor, payment, reservations).catch(failed);
     }
     // Stripe answered for these as pending before a disconnect, which removed the webhook that would have told how they
     // ended. Read each again, as its event would have.
     let after: string | undefined, more = !disconnected && disconnectedAt !== undefined;
-    while (more) {
+    while (more && !stripeFailed) {
       const answered = await scope(context.gymId, tx => refundsBeforeDisconnect(tx, disconnectedAt!, after));
       for (const { refund, payment } of answered) {
+        if (stripeFailed) break;
         try {
           const current = await providerFor(), read = await current.readPaymentObject({ kind: 'refund', id: refund.processorId! });
           if (read.status !== 'found' || read.value.kind !== 'refund') { logWarn('billing.refunds.unverified', { gymId: context.gymId, invoiceId: payment.invoiceId, refundId: refund.id }); continue; }
           const { object } = read.value;
           if (object.status !== 'pending') await withProviderWrites(current, context.gymId, switched, () => writer.refund(context.gymId, payment, object, current));
-        } catch (error) { failures.push(error); }
+        } catch (error) { failed(error); }
       }
       after = answered.at(-1)?.refund.id;
       more = answered.length === refundPage;

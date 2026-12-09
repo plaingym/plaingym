@@ -42,8 +42,8 @@ Definitions, also explained on each widget:
   because it includes household estimates. This is a preview and
   never generates invoices, advances billing dates or calls a payment processor.
 * Open disputes count flagged invoices until `won`, `lost`, `closed` or
-  `warning_closed`. Amounts are invoice totals; the locked schema has no separate
-  disputed amount. This widget and the independent `billing.disputes` alert are
+  `warning_closed`. Amounts are invoice totals, not the
+  disputed amounts. This widget and the independent `billing.disputes` alert are
   omitted when there are no open disputes.
 * Owed back (`refundsOwed`, beside the widgets, omitted while nothing is owed) counts the cancelled private
   lessons the cancellation audited as `privates.booking.refund_owed` (the lesson came back and was paid by cash,
@@ -52,7 +52,7 @@ Definitions, also explained on each widget:
   owed per currency, since a lesson paid before a currency change keeps its own. It is the lasting record of that
   money beside the `private_refund_owed` email alert, which a gym without email settings never receives. Recording
   the refund on the lesson's invoice removes the lesson. A lesson whose audit has `stripeDisconnected: true` also
-  counts what its card and bank-debit payments still hold (not test-mode ones, nor one whose dispute was lost). Those leave the count when their refund
+  counts what its card and bank-debit payments still hold (not test-mode ones, and less what a lost dispute took). Those leave the count when their refund
   is recorded here: one made in the app or reported by Stripe's webhook, both only with Stripe connected again, or one
   staff record as already refunded in Stripe, connected or not (`areas/billing/payments.README.md`). The answer names up to 20 of those invoices (`invoices`,
   by invoice number), each with what it still owes back, and the panel links each one; `invoiceCount` counts every

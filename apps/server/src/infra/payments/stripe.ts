@@ -506,6 +506,7 @@ export class StripePayments implements Payments {
       case 'dispute': {
         const object = await this.#get(this.#path('disputes', reference.id)), parent = await this.#parentIntent(object);
         value = { kind: 'dispute', object: { id: id(object.id), chargeId: id(parent.id), amount: Number(object.amount),
+          ...(typeof object.currency === 'string' ? { currency: object.currency } : {}),
           status: object.status === 'won' || object.status === 'lost' ? object.status
             : ['warning_closed', 'charge_refunded', 'prevented'].includes(String(object.status)) ? 'closed' : 'open' } }; break;
       }

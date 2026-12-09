@@ -6,6 +6,7 @@ import { auditEvents, gyms, invoices, paymentAttempts, payments, refunds, stripe
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { AppError } from '@plaingym/shared';
+import { stripeTestPaymentReference } from '@plaingym/shared/contracts';
 import { assertNoTransaction } from '@plaingym/shared/transaction';
 import { TestClock } from '../../core/clock.js';
 import { setLogSink } from '../../core/log.js';
@@ -191,6 +192,65 @@ it('settles a pending refund behind 100 older ones Stripe can’t find, after a 
   expect(rows).toHaveLength(101);
   // Each is read once a run.
   expect(new Set(read.mock.calls.map(([reference]) => reference.id)).size).toBe(read.mock.calls.length);
+});
+
+describe('the hourly refund check while Stripe fails', () => {
+  /** Connected again after a disconnect that left two refunds Stripe holds as pending and two it never answered for. */
+  async function stuck() {
+    const f = await connected(), made: string[] = [];
+    for (const answered of [true, true, false, false]) {
+      const { bill, intentId, payment: row } = await f.paid(), id = uuidv7();
+      const refund = await f.provider.refund({ chargeId: intentId, amount: bill.amountCents, idempotencyKey: 'refund:' + id, reservationId: id });
+      await factory('refunds', f.gymId, { id, paymentId: row.id, amountCents: bill.amountCents, currency: bill.currency, status: 'pending',
+        processorId: answered ? refund.id : null, taggedAt: f.clock.now(), createdAt: f.clock.now() });
+      made.push(id);
+    }
+    f.later(60_000);
+    f.stripe.fails = { statusCode: 401 };
+    await f.disconnect(true);
+    f.stripe.fails = null;
+    await f.connect();
+    return { f, made, read: vi.spyOn(f.provider, 'readPaymentObject'), listed: vi.spyOn(f.provider, 'listRefunds') };
+  }
+  const statuses = async (f: Connected) => new Map((await f.read.refunds()).map(row => [row.id, row.status]));
+
+  it.each([['an outage', { type: 'StripeConnectionError' }], ['a refused key', { statusCode: 401 }], ['a missing permission', { statusCode: 403 }]])(
+    'stops at the first failure in %s, and settles everything once Stripe answers', async (_name, failure) => {
+      const { f, made, read, listed } = await stuck(), error = Object.assign(new Error('Stripe failed'), failure);
+      read.mockRejectedValue(error);
+      listed.mockRejectedValue(error);
+      await expect(f.settleRefunds()).rejects.toBe(error);
+      expect(read.mock.calls.length + listed.mock.calls.length).toBe(1);
+      // Past the window, the reservations come first: the failure there ends the run too.
+      f.later(day);
+      read.mockClear();
+      await expect(f.settleRefunds()).rejects.toBe(error);
+      expect(listed).toHaveBeenCalledTimes(1);
+      expect(read).not.toHaveBeenCalled();
+      read.mockRestore();
+      listed.mockRestore();
+      await f.settleRefunds();
+      expect(await statuses(f)).toEqual(new Map(made.map(id => [id, 'succeeded'])));
+    });
+  it('goes on past a refund Stripe can’t find, and past one that fails by itself', async () => {
+    for (const first of ['missing', 'failing']) {
+      const { f, made, read } = await stuck(), [oldest, next] = made;
+      if (first === 'missing') read.mockImplementationOnce(async reference => ({ status: 'unknown', reference, missing: true }));
+      else read.mockRejectedValueOnce(Object.assign(new Error('Invalid request'), { statusCode: 400 }));
+      await (first === 'missing' ? f.settleRefunds() : expect(f.settleRefunds()).rejects.toThrow('Invalid request'));
+      const now = await statuses(f);
+      expect([now.get(oldest!), now.get(next!)]).toEqual(['pending', 'succeeded']);
+    }
+  });
+  it('still releases a reservation on a payment marked as test, which needs no Stripe', async () => {
+    const { f, made, listed } = await stuck(), last = (await f.read.refunds()).find(row => row.id === made[3])!;
+    await db.forGym(f.gymId, tx => tx.update(payments).set({ reference: stripeTestPaymentReference }).where(eq(payments.id, last.paymentId)));
+    listed.mockRejectedValue(Object.assign(new Error('Stripe failed'), { statusCode: 503 }));
+    f.later(day);
+    await expect(f.settleRefunds()).rejects.toThrow('Stripe failed');
+    const now = await statuses(f);
+    expect(made.map(id => now.get(id))).toEqual(['pending', 'pending', 'pending', 'failed']);
+  });
 });
 
 describe.each(cases)('disconnecting Stripe with %s in progress', (_name, prepare) => {

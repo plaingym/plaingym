@@ -12,17 +12,17 @@ import { createDisputeRefundWriter } from './disputes-refunds.js';
 
 const db = useTestDatabase(), factory = createFactories(db);
 
-async function fixture() {
+async function fixture(currency = 'CAD') {
   const gymId = uuidv7(), clock = new TestClock('2028-03-01T17:00:00Z');
-  await factory('gyms', gymId, { currency: 'CAD' });
+  await factory('gyms', gymId, { currency });
   const home = await factory('households', gymId);
-  const invoice = await factory('invoices', gymId, { householdId: home.id, status: 'paid', number: 1, currency: 'CAD' });
-  const payment = (intent: string) => factory('payments', gymId, { invoiceId: invoice.id, currency: 'CAD', method: 'card',
+  const invoice = await factory('invoices', gymId, { householdId: home.id, status: 'paid', number: 1, currency });
+  const payment = (intent: string) => factory('payments', gymId, { invoiceId: invoice.id, currency, method: 'card',
     paymentIntentId: intent, chargeId: 'ch_' + intent });
   const card = await payment('pi_card');
   const writer = createDisputeRefundWriter({ scope: db.forGym, clock, transitions: { processorRefund: vi.fn() } });
-  const dispute = (id: string, status: 'open' | 'won' | 'lost' | 'closed', on = card) =>
-    writer.dispute(gymId, on, { id, chargeId: on.paymentIntentId!, amount: 1000, status });
+  const dispute = (id: string, status: 'open' | 'won' | 'lost' | 'closed', on = card, amount = 1000, reported?: string) =>
+    writer.dispute(gymId, on, { id, chargeId: on.paymentIntentId!, amount, status, ...(reported ? { currency: reported } : {}) });
   const records = () => db.forGym(gymId, tx => tx.select().from(invoiceDisputeRecords));
   const testMode = async () => (await db.forGym(gymId, tx => tx.select({ id: invoices.id }).from(invoices)
     .where(testModeDispute(tx, gymId)))).length === 1;
@@ -40,6 +40,27 @@ it('records a dispute and its payment beside its audit, once per dispute across 
   expect(audits.map(audit => (audit.after as { paymentId: string }).paymentId)).toEqual([f.card.id, f.card.id]);
   // A live payment's dispute is a live one.
   expect(await f.testMode()).toBe(false);
+});
+
+it('keeps the latest disputed amount, at most the payment, and none when Stripe gives no usable one', async () => {
+  const f = await fixture(), amounts = async () => (await f.records()).map(record => record.disputedAmountCents);
+  await f.dispute('dp_part', 'open', f.card, 300);
+  expect(await amounts()).toEqual([300]);
+  await f.dispute('dp_part', 'lost', f.card, 400);
+  expect(await amounts()).toEqual([400]);
+  for (const [amount, stored] of [[f.card.amountCents + 5, f.card.amountCents], [0, null], [Number.NaN, null]] as const) {
+    const other = await fixture();
+    await other.dispute('dp_other', 'lost', other.card, amount);
+    expect(await other.records()).toMatchObject([{ disputedAmountCents: stored }]);
+  }
+});
+
+it('keeps no amount in another currency than the payment’s, and a whole step of its own', async () => {
+  for (const [currency, reported, stored] of [['CAD', 'cad', 301], ['CAD', 'usd', null], ['ISK', 'isk', 400]] as const) {
+    const f = await fixture(currency);
+    await f.dispute('dp_currency', 'lost', f.card, 301, reported);
+    expect(await f.records()).toMatchObject([{ disputedAmountCents: stored }]);
+  }
 });
 
 it('records nothing for a second dispute on the invoice or a dispute on a payment marked as test', async () => {

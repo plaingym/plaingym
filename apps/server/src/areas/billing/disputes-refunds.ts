@@ -4,6 +4,7 @@ import { eq, or } from 'drizzle-orm';
 import { forGym, invoiceDisputeRecords, invoices, payments, refunds } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
 import { refundReleased, stripeTestPaymentReference, terminalDisputeStatuses } from '@plaingym/shared/contracts';
+import { minorUnitStep } from '@plaingym/shared/money';
 import { clock as defaultClock } from '../../core/clock.js';
 import { logError } from '../../core/log.js';
 import type { MutationContext } from '../../core/interfaces/common.js';
@@ -146,9 +147,16 @@ export function createDisputeRefundWriter(options: DisputeRefundOptions) {
       // The disputed payment is recorded with the dispute: restore skips one on a payment a switch to live marked as test.
       await audit(tx, system(gymId), clock, 'billing.invoice.disputed', 'invoice', invoice.id, { ...after, paymentId: payment.id },
         { disputeId: invoice.disputeId, disputeStatus: invoice.disputeStatus });
-      await tx.insert(invoiceDisputeRecords).values({ gymId, invoiceId: invoice.id, disputeId: value.id, paymentId: payment.id })
+      // A dispute can be over part of the payment, or, through exchange rates, over slightly more than it. An amount in
+      // another currency says nothing about the part. Rounded up to the currency's step, so the rest can be refunded.
+      const usable = Number.isSafeInteger(value.amount) && value.amount > 0
+        && (value.currency === undefined || value.currency.toUpperCase() === payment.currency);
+      const step = minorUnitStep(payment.currency);
+      const disputed = { paymentId: payment.id,
+        disputedAmountCents: usable ? Math.min(Math.ceil(value.amount / step) * step, payment.amountCents) : null };
+      await tx.insert(invoiceDisputeRecords).values({ gymId, invoiceId: invoice.id, disputeId: value.id, ...disputed })
         .onConflictDoUpdate({ target: [invoiceDisputeRecords.gymId, invoiceDisputeRecords.invoiceId, invoiceDisputeRecords.disputeId],
-          set: { paymentId: payment.id } });
+          set: disputed });
       attached = invoice.disputeId === null;
       return 'recorded' as const;
     });

@@ -99,7 +99,9 @@ describe('Stripe state keys and values', () => {
       .rejects.toMatchObject(duplicate);
     const payment = await factory('payments', gymA, { invoiceId: dispute.invoiceId });
     expect(await factory('invoiceDisputeRecords', gymA, { invoiceId: dispute.invoiceId, paymentId: payment.id }))
-      .toMatchObject({ paymentId: payment.id, testClosedAt: null });
+      .toMatchObject({ paymentId: payment.id, testClosedAt: null, disputedAmountCents: null });
+    expect(await factory('invoiceDisputeRecords', gymA, { disputedAmountCents: 3000 })).toMatchObject({ disputedAmountCents: 3000 });
+    await expect(factory('invoiceDisputeRecords', gymA, { disputedAmountCents: 0 })).rejects.toMatchObject(check);
 
     const imported = await factory('paymentMethodImports', gymA);
     await expect(factory('paymentMethodImports', gymA, { paymentMethodId: imported.paymentMethodId })).rejects.toMatchObject(duplicate);

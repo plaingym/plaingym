@@ -563,6 +563,11 @@ blocks reads and writes of `invoices` until the migration is done.
 * `invoice_dispute_records_payment_idx` on `(gym_id, payment_id)` serves the payment foreign key. The database doesn't
   check that the payment belongs to the record's invoice; tests of each writer do.
 
+Migration `0080_disputed_amount.sql` adds the nullable `invoice_dispute_records.disputed_amount_cents`: how much of the
+payment the dispute is about, in the payment's currency and at most the payment, positive when set
+(`invoice_dispute_records_disputed_amount_check`). Existing rows keep null, as does a dispute Stripe reports in another
+currency; null counts as the whole payment once the dispute is lost. The previous minor release neither reads nor writes it.
+
 Keep the SQL file name, journal tag, index and snapshot name aligned.
 
 `databaseCode(error)` returns a database error's SQLSTATE code, also when Drizzle wraps the driver
@@ -935,7 +940,7 @@ guaranteed order either.
 | gym_stripe_states | The gym's latest Stripe save modes, its latest switch snapshot and its latest test-mode switch |
 | household_stripe_customers | Every Stripe customer a household was linked to, how, and when it was adopted |
 | stripe_customer_creations | Per-household state of creating its Stripe customer: reservation, attempt and hold |
-| invoice_dispute_records | Stripe disputes seen on an invoice, the disputed payment, and when clearing test data closed them |
+| invoice_dispute_records | Stripe disputes seen on an invoice, the disputed payment and amount, and when clearing test data closed them |
 | payment_method_imports | Saved payment methods imported from Stripe, and when |
 | erasure_customer_redactions | Each erasure that cleared a Stripe customer, keeping the customer ID until its redaction is confirmed and no redaction job for it, or card detach of the household's revoked methods, is pending or running |
 | erasure_redaction_jobs | The daily erasure check's queued redaction jobs, with their keys, ends, releases and resets |

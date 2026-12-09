@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { index, pgTable, text, unique, uuid } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
+import { check, index, integer, pgTable, text, unique, uuid } from 'drizzle-orm/pg-core';
 import { invoices, paymentMethods, payments } from './billing.js';
 import { base, choice, instant, ref, scoped } from './common.js';
 import { households } from './members.js';
@@ -58,11 +59,15 @@ export const stripeCustomerCreations = pgTable('stripe_customer_creations', {
   unique('stripe_customer_creations_household_key').on(t.gymId, t.householdId),
 ]).enableRLS();
 
-/** Each Stripe dispute seen on an invoice, the payment it disputed, and when clearing test data closed it. */
+/**
+ * Each Stripe dispute seen on an invoice, the payment it disputed and how much of it (in the payment's currency, null when
+ * unknown, as for a dispute an earlier release recorded), and when clearing test data closed it.
+ */
 export const invoiceDisputeRecords = pgTable('invoice_dispute_records', {
   ...base(), invoiceId: uuid('invoice_id').notNull(), disputeId: text('dispute_id').notNull(),
-  paymentId: uuid('payment_id'), testClosedAt: instant('test_closed_at'),
-}, (t) => [...scoped('invoice_dispute_records', t),
+  paymentId: uuid('payment_id'), testClosedAt: instant('test_closed_at'), disputedAmountCents: integer('disputed_amount_cents'),
+}, (t) => [check('invoice_dispute_records_disputed_amount_check', sql`${t.disputedAmountCents} > 0`),
+...scoped('invoice_dispute_records', t),
   ref('invoice_dispute_records_invoice_fk', t.gymId, t.invoiceId, invoices),
   ref('invoice_dispute_records_payment_fk', t.gymId, t.paymentId, payments),
   unique('invoice_dispute_records_dispute_key').on(t.gymId, t.invoiceId, t.disputeId),

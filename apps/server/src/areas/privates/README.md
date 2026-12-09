@@ -226,7 +226,10 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   invoice was paid meanwhile); a paid one gets its `private_booking_refunds` row and job `privates.booking.refund`
   (`refunded`), which refunds each card or bank-debit payment's still unrefunded amount through the payment service
   (resending a refund of its own still pending under the same key) and then sets `completed_at`, so a retry refunds only
-  what's left. A payment marked as made in Stripe test mode (`isTestPayment`) moved no money and is skipped, so it never
+  what's left. What the bank repaid through a lost dispute (`lostToDispute`) isn't refunded again: the job sends only the
+  rest, and nothing of a payment lost whole. A refund of its own still unanswered from before the dispute was lost, for
+  more than the dispute left, isn't sent again: the job retries until the hourly check has settled it
+  (`areas/billing/payments.README.md`). A payment marked as made in Stripe test mode (`isTestPayment`) moved no money and is skipped, so it never
   holds up the rest. A cash, check or other manual payment is left as paid (no money would move): the transaction that sets
   `completed_at` audits `privates.booking.refund_owed` (invoice, amount still owed back, currency) and queues one
   `private_refund_owed` billing alert (`billing.alerts.send`, `areas/billing/alerts/README.md`) for staff; the billing
@@ -240,13 +243,14 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   Stripe reports later is still recorded; the audit adds `unansweredCents`, and the alert says to look in Stripe before
   paying anything back. While a request may still be sending that refund, the job fails and tries again. One Stripe
   answered for is never handed over, and a duplicate payment's reservation stays with its own worker. A payment with an
-  open dispute is handed over with a warning in the alert; one whose dispute was lost isn't (`lostDisputePayment`), since
-  the bank repaid its payer: the cancellation, or the job when the disconnect came later, completes the command without
-  sending anything, so a reconnect changes nothing, and the booker's email counts that payment as handed back. A job that used up
+  open dispute is handed over with a warning in the alert. What a lost dispute took of a payment isn't handed over
+  (`lostToDispute`), since the bank repaid its payer; the rest is. With nothing left, the cancellation, or the job when
+  the disconnect came later, completes the command without sending anything, so a reconnect changes nothing. The booker's
+  email counts what the dispute took as handed back. A job that used up
   its 25 attempts before the disconnect has no next run, so the hourly `privates.booking.refund_resume`
   (`resumeRefunds`) queues the job of each such unfinished refund again; while Stripe stayed connected, it leaves a
   failed job alone, unless every card and bank-debit payment of the invoice is a test-mode one, where an older release gave
-  up before reporting the cash beside it. Queueing a job again also takes its acknowledgement out of System health, so a
+  up before reporting the cash beside it, or was lost whole in a dispute: finishing the job then sends nothing. Queueing a job again also takes its acknowledgement out of System health, so a
   job whose invoice is still `processing` is left alone, and one that failed after the latest disconnect is queued again
   at most once a day. An outage or a refused key is retried as before. The booker's email then says the gym refunds the
   payment itself (`refunded_by_gym`, or `refunded_rest_by_gym` when part was already refunded). Otherwise `kept`. The booking becomes `cancelled` with `cancelled_by_kind` and `cancel_returned`, audited
