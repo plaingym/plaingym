@@ -119,6 +119,13 @@ finish. A transition that did commit (its answer was lost) is logged
 (`demo.allocation_failed`) and the visitor gets that copy.
 Failures finishing older visitors' claims
 are logged and left for refill to recover, so they do not fail the new request.
+A visitor with no ready gym gets a queued reservation, and their ticket is stored on
+it. If storing it fails, the request looks again: a ticket that was stored (its answer
+was lost) is logged (`demo.ticket_store_failed`) and given to the visitor; otherwise
+the empty reservation is deleted at once, freeing its slot, and the visitor gets an
+error. If that fails too (`demo.release_failed`), or the process ends in between,
+refill retires a queued reservation that is still without a ticket five minutes after
+it was made, and a request that stalled past that is refused rather than reviving it.
 Once a visitor's ticket is stored on a finished copy or a queued reservation, a
 later failure doesn't fail the request: if building the answer fails
 (`demo.copy_answer_failed`), the visitor gets the ticket and polls it. A failure to

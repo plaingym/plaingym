@@ -194,6 +194,29 @@ export function createDemoPool(options: {
       return demo.kind === 'private' && demo.ticketHash === ticketHash ? demo : undefined;
     } catch (error) { logError('demo.release_failed', { gymId }, error); return undefined; }
   }
+  /** A queued reservation with no ticket on it: nobody can open it, and refill never seeds it. */
+  const unticketed = (demo: SandboxSettings | null) => demo?.kind === 'queued' && !demo.ticketHash;
+  /** Looks again under the row lock, so a reservation that has a ticket by now is left alone. */
+  const retireUnticketed = (gymId: string, now: Date) => update(gymId, demo => unticketed(demo)
+    ? { ...demo, kind: 'retired', expiresAt: now.toISOString() } : demo);
+  const gone = (error: unknown) => error instanceof AppError && error.code === 'not_found';
+  const copyUnavailable = () => new AppError('unavailable', 'Demo copy unavailable');
+  /**
+   * For a request whose ticket store failed. True when the ticket is stored all the same (only the answer was lost): on the
+   * reservation, or on a ready gym it has moved to since. Otherwise the empty reservation is deleted, which frees its slot;
+   * if that fails too, refill does it.
+   */
+  async function storedAfterAll(gymId: string, ticket: string): Promise<boolean> {
+    try {
+      // First, so that a store still committing is waited for. A reservation refill has deleted already leaves nothing
+      // to release.
+      const demo = await retireUnticketed(gymId, options.clock.now())
+        .catch((error: unknown) => { if (gone(error)) return undefined; throw error; });
+      if (demo?.ticketHash === hash(ticket) || await ticketRow(ticket)) return true;
+      if (demo?.kind === 'retired') await options.service.expire(gymId);
+    } catch (error) { logError('demo.release_failed', { gymId }, error); }
+    return false;
+  }
   /** All allocators lock the same pool/queue rows in ID order, and select tickets in arrival order.
    * `exclude` names gyms with live jobs: refill must not claim them or jump an older ticket blocked by one.
    * Only system lifecycle metadata moves between gyms; seeded gym-owned data never moves.
@@ -385,8 +408,18 @@ export function createDemoPool(options: {
         if (keptBack && error instanceof AppError && error.code === 'rate_limited') await nudge();
         throw error;
       }
-      await update(reservation.gymId, (demo, gym) => ({ ...demo, kind: 'queued', ticketHash: hash(ticket), copy: input, ticketOrder: queueOrder(gym),
-        ticketExpiresAt: new Date(now.getTime() + 3_600_000).toISOString(), handoffHash: hash(copyToken(ticket)) }));
+      try {
+        await update(reservation.gymId, (demo, gym) => {
+          // A request stalled long enough finds its reservation retired by refill: never revive it. (`pool` is a
+          // reservation refill recovered before its settings were written.)
+          if (demo.ticketHash || (demo.kind !== 'queued' && demo.kind !== 'pool')) throw copyUnavailable();
+          return { ...demo, kind: 'queued', ticketHash: hash(ticket), copy: input, ticketOrder: queueOrder(gym),
+            ticketExpiresAt: new Date(now.getTime() + 3_600_000).toISOString(), handoffHash: hash(copyToken(ticket)) };
+        });
+      } catch (error) {
+        if (!await storedAfterAll(reservation.gymId, ticket)) throw gone(error) ? copyUnavailable() : error;
+        logError('demo.ticket_store_failed', { gymId: reservation.gymId }, error);
+      }
       return answer(ticket, reservation.gymId, () => progress(ticket));
     },
     /** Called only by an install job: the job worker serializes the null-gym lane across processes and renews its lease. */
@@ -413,6 +446,15 @@ export function createDemoPool(options: {
             if (await options.service.expire(stale.id) === 'deferred') cleanupFailed.add(stale.id);
           }
           catch (error) { cleanupFailed.add(stale.id); logError('demo.cleanup_failed', { gymId: stale.id }, error); }
+          continue;
+        }
+        // A request stores its ticket right after reserving. A reservation still without one minutes later was left by a
+        // request that failed or ended in between: retire it, and the pass above deletes it.
+        const abandoned = rows.find(gym => !cleanupFailed.has(gym.id) && unticketed(sandboxSettings(gym.settings))
+          && now.getTime() - gym.createdAt.getTime() >= 300_000);
+        if (abandoned) {
+          try { await retireUnticketed(abandoned.id, now); }
+          catch (error) { cleanupFailed.add(abandoned.id); logError('demo.cleanup_failed', { gymId: abandoned.id }, error); }
           continue;
         }
         // A gym of a flavour the install no longer runs, or that no code knows, is retired: a pool gym or showcase

@@ -563,6 +563,81 @@ it('gives a waiting visitor the ticket when waking the refill or reading their p
   expect(await pool.progress(unread.result.ticket)).toMatchObject({ flavour: 'judo' });
 });
 
+/** A pool whose first gym transaction is `first`: with no ready gym, that is the one storing a visitor's ticket. */
+function poolStoring(f: ReturnType<typeof fixture>, first: typeof db.forGym) {
+  let calls = 0;
+  const scope: typeof db.forGym = (gymId, fn) => calls++ === 0 ? first(gymId, fn) : db.forGym(gymId, fn);
+  return createDemoPool({ config: f.config, key: Buffer.alloc(32, 17), clock: f.clock, service: f.service, scope, system: db.forSystem, topUp: async () => {} });
+}
+
+it('frees the slot at once when storing a waiting visitor\'s ticket fails', async () => {
+  const f = fixture();
+  f.config.maxSandboxes = 1;
+  const pool = poolStoring(f, () => Promise.reject(new Error('Database unavailable')));
+  await expect(pool.request({ flavour: 'judo' })).rejects.toThrow('Database unavailable');
+  expect(await rows()).toEqual([]);
+  expect(await pool.request({ flavour: 'judo' })).toMatchObject({ pending: true, position: 1 });
+});
+
+it('gives a waiting visitor the ticket that was stored though the answer to storing it was lost', async () => {
+  const f = fixture();
+  const pool = poolStoring(f, async (gymId, fn) => {
+    await db.forGym(gymId, fn);
+    throw new Error('Connection lost');
+  });
+  const { result: waiting, lines } = await logged(() => pool.request({ flavour: 'judo' }));
+  if (!('pending' in waiting)) throw new Error('Expected a ticket');
+  const [reservation] = await rows();
+  expect(lines).toEqual([expect.objectContaining({ event: 'demo.ticket_store_failed', gymId: reservation!.id })]);
+  await f.pool.refill();
+  const copy = await pool.progress(waiting.ticket);
+  if ('pending' in copy) throw new Error('Expected the copy');
+  expect(copy.gymId).toBe(reservation!.id);
+  expect((await pool.handoff(copy.gymId, copy.handoffToken, '192.0.2.1')).response.status).toBe(303);
+});
+
+it('gives the visitor the ticket when it moved to a ready gym before the lost answer was noticed', async () => {
+  const f = fixture();
+  let spareId = '';
+  const pool = poolStoring(f, async (gymId, fn) => {
+    await db.forGym(gymId, fn);
+    spareId = (await f.service.reserve('pool', undefined, 'judo')).gymId;
+    await f.service.prepare(spareId);
+    await f.pool.refill();
+    throw new Error('Connection lost');
+  });
+  const { result: waiting } = await logged(() => pool.request({ flavour: 'judo' }));
+  expect(waiting).toMatchObject({ flavour: 'judo', gymId: spareId });
+});
+
+it.each([['retired', false], ['retired and deleted', true]])('does not revive a reservation that was %s before the visitor\'s ticket was stored', async (_state, deleted) => {
+  const f = fixture();
+  const pool = poolStoring(f, async (gymId, fn) => {
+    await db.forGym(gymId, async tx => {
+      const [gym] = await tx.select().from(gyms).where(eq(gyms.id, gymId));
+      await tx.update(gyms).set({ settings: { ...gym!.settings as object,
+        demo: { ...sandboxSettings(gym!.settings)!, kind: 'retired', expiresAt: f.clock.now().toISOString() } } }).where(eq(gyms.id, gymId));
+    });
+    if (deleted) await f.service.expire(gymId);
+    return db.forGym(gymId, fn);
+  });
+  const { lines } = await logged(() => expect(pool.request({ flavour: 'judo' })).rejects.toThrow('Demo copy unavailable'));
+  expect(lines.map(line => line.event)).not.toContain('demo.release_failed');
+  expect(await rows()).toEqual([]);
+});
+
+it('retires a queued reservation left without a ticket after five minutes, not before', async () => {
+  const f = fixture();
+  const empty = await f.service.reserve('queued', undefined, 'judo');
+  const find = async () => (await rows()).find(gym => gym.id === empty.gymId);
+  f.clock.advance(5 * 60_000 - 1);
+  await f.pool.refill();
+  expect(kindOf((await find())!)).toBe('queued');
+  f.clock.advance(1);
+  await f.pool.refill();
+  expect(await find()).toBeUndefined();
+});
+
 /** Every slot taken just after the default changes, so the new default's one ready gym is kept back for its showcase. */
 async function fullWithGymKeptBack() {
   const f = fixture();
