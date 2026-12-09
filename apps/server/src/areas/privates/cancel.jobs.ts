@@ -84,6 +84,9 @@ export function createPrivateCancelNotices(options: PrivateCancelNoticesOptions)
       const lost = await lostToDispute(tx, invoiceId);
       const repaid = (row: typeof cards[number]) => made.some(refund => refund.paymentId === row.id && refund.reason === privateCancelReason
         && refund.processorId !== null) ? 0 : lost(row);
+      // Stripe took this cancellation's refund of the whole payment: a dispute lost since then isn't left out of what was refunded.
+      const covered = (row: typeof cards[number]) => made.filter(refund => refund.paymentId === row.id && refund.reason === privateCancelReason
+        && refund.processorId !== null).reduce((sum, refund) => sum + refund.amountCents, 0) >= row.amountCents;
       const processor = cards.filter(row => repaid(row) < row.amountCents);
       const byStaff = processor.length > 0 && await refundLeftToStaff(tx, gymId, booking.id);
       // Left to staff, every refund counts: the cancellation makes none after it.
@@ -93,7 +96,7 @@ export function createPrivateCancelNotices(options: PrivateCancelNoticesOptions)
         + earlier.filter(refund => refund.paymentId === row.id).reduce((sum, refund) => sum + refund.amountCents, 0));
       const owed = (await manualPaymentsOwed(tx, invoiceId)).amountCents;
       return { owed, processorLeft: left.length > 0,
-        partlyRefunded: earlier.some(refund => refund.amountCents > 0) || cards.some(row => lost(row) > 0),
+        partlyRefunded: earlier.some(refund => refund.amountCents > 0) || cards.some(row => lost(row) > 0 && !covered(row)),
         pending: earlier.some(refund => refund.status === 'pending'),
         paid: all.some(row => row.amountCents > 0), tested: all.length < recorded.length, byStaff,
         manualRefunded: owed < all.filter(row => isManualPayment(row.method)).reduce((sum, row) => sum + row.amountCents, 0) };

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, asc, eq, isNull, ne } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, ne } from 'drizzle-orm';
 import {
   auditActor, forGym, invoices, payments, privateBookingRefunds, privateBookings, refunds, RevisionConflictError, uuidv7, writeAudit,
   type Transaction,
@@ -115,12 +115,20 @@ export const isTestPayment = (payment: Pick<typeof payments.$inferSelect, 'metho
 
 /**
  * Whether the invoice has card or bank-debit payments and the app refunds none of them: each was made in Stripe test mode,
- * or the bank repaid all of it through a lost dispute.
+ * or the bank repaid all of it through a lost dispute, or its refunds and what a lost dispute took leave none of it and no
+ * refund of it is pending (staff refunded the rest of a payment a dispute took part of).
  */
 async function nothingToSend(tx: Transaction, invoiceId: string) {
   const processor = (await tx.select().from(payments).where(eq(payments.invoiceId, invoiceId))).filter(row => !isManualPayment(row.method));
   const lost = await lostToDispute(tx, invoiceId);
-  return processor.length > 0 && processor.every(row => isTestPayment(row) || lost(row) >= row.amountCents);
+  const made = processor.length ? (await tx.select().from(refunds).where(inArray(refunds.paymentId, processor.map(row => row.id))))
+    .filter(refund => !refundReleased(refund)) : [];
+  const settled = (row: typeof processor[number]) => {
+    const own = made.filter(refund => refund.paymentId === row.id);
+    return !own.some(refund => refund.status === 'pending')
+      && row.amountCents - lost(row) - own.reduce((sum, refund) => sum + refund.amountCents, 0) <= 0;
+  };
+  return processor.length > 0 && processor.every(row => isTestPayment(row) || lost(row) >= row.amountCents || settled(row));
 }
 
 type RefundCommand = typeof privateBookingRefunds.$inferSelect;
@@ -348,9 +356,9 @@ export function createPrivateCancellation(options: PrivateCancelOptions = {}) {
    * Queues again the job of each refund not finished although Stripe is disconnected, or was since the cancellation: one
    * that used up its attempts before the disconnect would never run, and so never hand its refund to staff. A job still
    * waiting or running is left alone. While Stripe stayed connected, a used-up job stays failed, except where every card
-   * and bank-debit payment was made in Stripe test mode, which an older release gave up on, or was lost whole in a dispute,
-   * perhaps after Stripe had refused its refund until then: the cash beside them was never reported, and finishing the job
-   * sends nothing.
+   * and bank-debit payment was made in Stripe test mode, which an older release gave up on, or has nothing left to refund
+   * (`nothingToSend`: lost whole in a dispute, perhaps after Stripe had refused its refund until then, or refunded, with what a
+   * lost dispute took, in full and with no refund pending): the cash beside them was never reported, and finishing the job sends nothing.
    *
    * Queueing a failed job again takes it, and its acknowledgement, out of System health. So one whose invoice still waits
    * for a bank debit, which can't finish, is left alone, and one that failed after the latest disconnect waits a day.

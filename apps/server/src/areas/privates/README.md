@@ -250,7 +250,9 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   its 25 attempts before the disconnect has no next run, so the hourly `privates.booking.refund_resume`
   (`resumeRefunds`) queues the job of each such unfinished refund again; while Stripe stayed connected, it leaves a
   failed job alone, unless every card and bank-debit payment of the invoice is a test-mode one, where an older release gave
-  up before reporting the cash beside it, or was lost whole in a dispute: finishing the job then sends nothing. Queueing a job again also takes its acknowledgement out of System health, so a
+  up before reporting the cash beside it, or has nothing left to refund: a dispute took all of it, or its refunds and
+  what a lost dispute took leave none of it and no refund of it is pending (staff refunded the rest). Finishing the job
+  then sends nothing and reports the cash beside it. Queueing a job again also takes its acknowledgement out of System health, so a
   job whose invoice is still `processing` is left alone, and one that failed after the latest disconnect is queued again
   at most once a day. An outage or a refused key is retried as before. The booker's email then says the gym refunds the
   payment itself (`refunded_by_gym`, or `refunded_rest_by_gym` when part was already refunded). Otherwise `kept`. The booking becomes `cancelled` with `cancelled_by_kind` and `cancel_returned`, audited

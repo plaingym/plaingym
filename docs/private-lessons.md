@@ -293,7 +293,7 @@ cancellation (or without expiry when the pack had none); a later refund of the o
 student's erasure, which cancels their lessons as the gym, gives them no new credit. An unpaid
 invoice is voided; a paid invoice's card and bank payments are refunded in full,
 once, to the payments that paid them, and a refund that fails is tried again, up to 25 times over several days. After
-that the app gives up and **System health** counts a failed job, so check the lesson's invoice. When staff had
+that the app gives up and **System health** counts a failed job, so check the lesson's invoice (a job that gave up is finished by the app once nothing is left to refund: a lost dispute took all of each payment, or staff refunded what the dispute and earlier refunds left, with no refund pending). When staff had
 already refunded part of the card or bank payments before the cancellation, only what's left is refunded, and with no
 cash, check or other payment owed back the student's email says "What's left of your payment will be refunded."; when
 they had refunded all of them, the email says

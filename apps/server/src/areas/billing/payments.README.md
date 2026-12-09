@@ -175,7 +175,10 @@ the recorded payment confirms and clears the hold with an audit linked to that
 payment. The transitions handle a card outcome that races another payment.
 
 Refunds reserve their balance through the transitions before calling Stripe;
-pending refunds count against the refundable balance. A new Stripe refund reservation is
+pending refunds count against the refundable balance. A new reservation the app makes
+also counts what a lost dispute took of the payment (`lostToDispute`; a lost dispute
+recorded without its amount counts as the whole payment), so it answers
+`Refund exceeds payment` for more than is left. A new Stripe refund reservation is
 tagged (`refunds.tagged_at`) and its Stripe refund names the row in
 `reservation_id` metadata, so a refund made in Stripe's dashboard during the
 reservation can't take it (see the webhook handlers' README). A retry reads
