@@ -1288,19 +1288,21 @@ describe('billing webhook handlers with PostgreSQL and Stripe adapter fixtures',
     expect(rows.refunds).toHaveLength(2); expect(rows.invoice.status).toBe('refunded');
   });
   /** A Checkout bank debit under customer `cus_payer` that the sweep flagged and the owner recorded; the household's is `cus_fixture`. */
-  async function flaggedDebitRecorded(f: Fixture) {
-    f.transport.objects.set('pi_flag', { id: 'pi_flag', object: 'payment_intent', amount: 10000, currency: 'usd', customer: 'cus_payer',
-      payment_method: 'pm_usbank_6789', status: 'succeeded', latest_charge: 'ch_flag', metadata: { gym_id: f.gymId, invoice_id: f.invoice.id } });
-    f.transport.objects.set('ch_flag', { id: 'ch_flag', object: 'charge', payment_intent: 'pi_flag', metadata: {}, created: f.transport.now });
-    await f.composed.transitions.paymentProcessing({ gymId: f.gymId, actor: { kind: 'system' } }, { invoiceId: f.invoice.id, paymentIntentId: 'pi_flag' });
+  async function flaggedDebitRecorded(f: Fixture, intentId = 'pi_flag', chargeId = 'ch_flag') {
+    if (intentId === 'pi_flag') {
+      f.transport.objects.set('pi_flag', { id: 'pi_flag', object: 'payment_intent', amount: 10000, currency: 'usd', customer: 'cus_payer',
+        payment_method: 'pm_usbank_6789', status: 'succeeded', latest_charge: 'ch_flag', metadata: { gym_id: f.gymId, invoice_id: f.invoice.id } });
+      f.transport.objects.set('ch_flag', { id: 'ch_flag', object: 'charge', payment_intent: 'pi_flag', metadata: {}, created: f.transport.now });
+    }
+    await f.composed.transitions.paymentProcessing({ gymId: f.gymId, actor: { kind: 'system' } }, { invoiceId: f.invoice.id, paymentIntentId: intentId });
     await factory('auditEvents', f.gymId, { action: checkoutReviewAction, targetType: 'invoice', targetId: f.invoice.id,
-      after: { reason: 'customer_mismatch', paymentIntentId: 'pi_flag' } });
+      after: { reason: 'customer_mismatch', paymentIntentId: intentId } });
     const user = await factory('authUser', f.gymId);
     expect(await f.composed.transitions.recordFlaggedDebit({ gymId: f.gymId, actor: { kind: 'user', userId: user.id } }, {
-      invoiceId: f.invoice.id, paymentId: uuidv7(), paymentIntentId: 'pi_flag', chargeId: 'ch_flag', amountCents: 10000, currency: 'USD',
+      invoiceId: f.invoice.id, paymentId: uuidv7(), paymentIntentId: intentId, chargeId, amountCents: 10000, currency: 'USD',
       paidAt: f.clock.now().toISOString(), method: 'bank_debit', stripeCustomerId: 'cus_payer' })).toMatchObject({ outcome: 'applied' });
     const [payment] = (await f.read()).payments;
-    expect(payment).toMatchObject({ paymentIntentId: 'pi_flag', chargeId: 'ch_flag' });
+    expect(payment).toMatchObject({ paymentIntentId: intentId, chargeId });
     return payment!;
   }
   it('records a dispute of a debit the owner recorded as flagged for its customer', async () => {
@@ -1326,6 +1328,56 @@ describe('billing webhook handlers with PostgreSQL and Stripe adapter fixtures',
     expect(rows.refunds).toHaveLength(2);
     expect(rows.refunds.find(row => row.processorId === 're_flag')).toMatchObject({ status: 'succeeded', amountCents: 2500 });
     expect(rows.invoice.status).toBe('refunded');
+  });
+  const everyRow = async (f: Fixture) => ({ ...await f.read(),
+    households: await db.forGym(f.gymId, tx => tx.select().from(households)) });
+  it('accepts a late payment_intent.succeeded for a debit the owner recorded as flagged, and changes nothing', async () => {
+    const f = await fixture(); await flaggedDebitRecorded(f);
+    const before = await everyRow(f);
+    await f.run('payment_intent.succeeded', { kind: 'charge', id: 'pi_flag' });
+    await f.run('payment_intent.succeeded', { kind: 'charge', id: 'pi_flag' });
+    expect(await everyRow(f)).toEqual(before);
+  });
+  it('accepts a late checkout.session.completed for a debit the owner recorded as flagged, and changes nothing', async () => {
+    const f = await fixture('one_off');
+    const session = await f.provider.createCheckout({ mode: 'payment', amount: 10000, currency: 'usd', invoiceId: f.invoice.id,
+      customerId: 'cus_fixture', successUrl: 'https://gym.example.invalid/ok', cancelUrl: 'https://gym.example.invalid/cancel',
+      saveForOffSession: false, idempotencyKey: 'checkout-flag' });
+    const intent = f.transport.completeCheckout(session.id);
+    // The payer paid under their own Stripe customer, not the household's.
+    Object.assign(f.transport.objects.get(session.id)!, { customer: 'cus_payer' });
+    Object.assign(intent, { amount: 10000, currency: 'usd', customer: 'cus_payer' });
+    await flaggedDebitRecorded(f, String(intent.id), String(intent.latest_charge));
+    const before = await everyRow(f);
+    await f.run('checkout.session.completed', { kind: 'checkout', id: session.id });
+    await f.run('checkout.session.completed', { kind: 'checkout', id: session.id });
+    expect(await everyRow(f)).toEqual(before);
+  });
+  it('still refuses a late checkout.session.completed that saves a card for a debit the owner recorded as flagged', async () => {
+    const f = await fixture('one_off');
+    const session = await f.provider.createCheckout({ mode: 'payment', amount: 10000, currency: 'usd', invoiceId: f.invoice.id,
+      customerId: 'cus_fixture', successUrl: 'https://gym.example.invalid/ok', cancelUrl: 'https://gym.example.invalid/cancel',
+      saveForOffSession: true, idempotencyKey: 'checkout-flag-saves' });
+    const intent = f.transport.completeCheckout(session.id);
+    Object.assign(f.transport.objects.get(session.id)!, { customer: 'cus_payer' });
+    Object.assign(intent, { amount: 10000, currency: 'usd', customer: 'cus_payer' });
+    await flaggedDebitRecorded(f, String(intent.id), String(intent.latest_charge));
+    const before = await everyRow(f);
+    // Saving the card would put the other customer's payment method on the household.
+    await expect(f.run('checkout.session.completed', { kind: 'checkout', id: session.id })).rejects.toThrow('customer mismatch');
+    expect(await everyRow(f)).toEqual(before);
+  });
+  it('still refuses a payment_intent.succeeded and a checkout.session.completed under another Stripe customer that have no stored payment', async () => {
+    const f = await fixture();
+    await db.forGym(f.gymId, tx => tx.update(households).set({ stripeCustomerId: 'cus_household' }).where(eq(households.id, f.household.id)));
+    await expect(f.run('payment_intent.succeeded')).rejects.toThrow('customer mismatch');
+    const session = await f.provider.createCheckout({ mode: 'payment', amount: 10000, currency: 'usd', invoiceId: f.invoice.id,
+      customerId: 'cus_fixture', successUrl: 'https://gym.example.invalid/ok', cancelUrl: 'https://gym.example.invalid/cancel',
+      saveForOffSession: false, idempotencyKey: 'checkout-unrecorded' });
+    f.transport.completeCheckout(session.id);
+    await expect(f.run('checkout.session.completed', { kind: 'checkout', id: session.id })).rejects.toThrow('customer mismatch');
+    const rows = await f.read();
+    expect(rows.payments).toEqual([]); expect(rows.invoice.status).toBe('open');
   });
   it('still refuses a refund or dispute of an intent under another Stripe customer that has no recorded payment', async () => {
     const f = await fixture();

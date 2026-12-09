@@ -28,11 +28,16 @@ an attempt ID. Charge IDs come from `latestChargeId`. Both paths request
 `succeededAt` for payment and invoice timestamps, including delayed delivery and
 replay. A missing success timestamp is retryable, never replaced by processing
 time. Matching checks the gym, invoice, stored attempt/payment identities and
-household customer, except on the refund and dispute paths for an intent whose
-payment is already stored on that invoice (the owner may have recorded a bank debit
-made under another Stripe customer): there the stored payment stands and the customer
-is not compared. An intent with no stored payment is still refused wherever a payment
-would be recorded. Missing invoice metadata can be recovered from the stored
+household customer, except for an intent whose payment is already stored on that
+invoice (the owner may have recorded a bank debit made under another Stripe
+customer): on the refund and dispute paths the stored payment stands and the customer
+is not compared, and a late or retried `payment_intent.succeeded` or
+`checkout.session.completed` for it succeeds without recording or changing the
+payment or invoice again; only the completion of a signed link it paid for still
+runs (a Checkout that also saves a card keeps the comparison, since it would record
+the card). The stored
+payment row decides, never the audit log. An intent with no stored payment is still
+refused wherever a payment would be recorded. Missing invoice metadata can be recovered from the stored
 payment or attempt. A settling Checkout debit can enter processing and then
 fail without a runner attempt. If the intent already failed when Checkout
 completion arrives, the handler records processing and applies the normalized

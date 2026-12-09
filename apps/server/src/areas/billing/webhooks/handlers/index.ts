@@ -97,11 +97,12 @@ export function registerBillingWebhookHandlers(inbox: Pick<WebhookInbox, 'regist
     }
   }
   /**
-   * `returns` is set on the refund and dispute paths only: a payment already stored on the matched invoice (which the
-   * single-invoice check below ties to the intent) stands without the customer check, since the owner may have recorded
-   * a debit under another customer. Wherever a payment would be recorded the customer must be the household's.
+   * `skip` names the paths where a payment already stored on the matched invoice (which the single-invoice check below
+   * ties to the intent) stands without the customer check, since the owner may have recorded a debit under another
+   * customer: `returns` on the refund and dispute paths, `replay` for a succeeded intent whose payment is stored, which
+   * records nothing again. Wherever a payment would be recorded the customer must be the household's.
    */
-  async function match(gymId: string, outcome: ChargeOutcome, returns = false) {
+  async function match(gymId: string, outcome: ChargeOutcome, skip?: 'returns' | 'replay') {
     if (outcome.status === 'unknown') throw new Error('Webhook PaymentIntent is unresolved');
     if (outcome.metadata.gymId !== gymId) throw new Error('Webhook payment gym mismatch');
     return scope(gymId, async tx => {
@@ -113,17 +114,19 @@ export function registerBillingWebhookHandlers(inbox: Pick<WebhookInbox, 'regist
       const invoice = (await tx.select().from(invoices).where(eq(invoices.id, [...ids][0]!)))[0];
       if (!invoice) throw new Error('Webhook invoice is unresolved');
       const household = (await tx.select().from(households).where(eq(households.id, invoice.householdId)))[0];
-      const recorded = returns && payment?.invoiceId === invoice.id;
+      const recorded = payment?.invoiceId === invoice.id && (skip === 'returns' || (skip === 'replay' && outcome.status === 'succeeded'));
       if (!household || (household.stripeCustomerId !== outcome.customerId && !recorded))
         throw new Error('Webhook payment customer mismatch');
       if (outcome.metadata.attemptId && outcome.metadata.attemptId !== attempt?.id)
         throw new Error('Webhook attempt is unresolved');
-      return { invoice, attempt, payment };
+      // A stored payment under another customer is already complete: the stored row stands and nothing is applied again.
+      return { invoice, attempt, payment, standing: !!household && household.stripeCustomerId !== outcome.customerId && recorded };
     });
   }
   async function applyIntent(gymId: string, outcome: ChargeOutcome) {
-    const matched = await match(gymId, outcome);
+    const matched = await match(gymId, outcome, 'replay');
     if (outcome.status === 'unknown') throw new Error('Webhook PaymentIntent is unresolved');
+    if (matched.standing) return;
     if (matched.invoice.amountCents !== outcome.amount || matched.invoice.currency !== outcome.currency.toUpperCase())
       throw new Error('Webhook payment amount mismatch');
     if (matched.attempt && outcome.paymentMethodType && outcome.paymentMethodType !== 'card' && outcome.paymentMethodId
@@ -139,7 +142,7 @@ export function registerBillingWebhookHandlers(inbox: Pick<WebhookInbox, 'regist
   async function parentPayment(gymId: string, provider: Payments, intentId: string, kind: 'Refund' | 'Dispute') {
     // The adapter's chargeId on refunds/disputes is their parent PaymentIntent, including dashboard objects.
     const { outcome, payment } = await writer.parentPayment(gymId, provider, intentId, success => applyIntent(gymId, success));
-    await match(gymId, outcome, true);
+    await match(gymId, outcome, 'returns');
     if (!payment) throw new Error(`${kind} payment is unresolved`);
     return payment;
   }
@@ -187,7 +190,7 @@ export function registerBillingWebhookHandlers(inbox: Pick<WebhookInbox, 'regist
     const current = await readCurrent(provider, { kind: expected, id: event.objectId });
     if (event.type === 'charge.refunded') {
       if (current.kind !== 'charge') throw new Error('Expected PaymentIntent');
-      await match(gymId, current.object, true);
+      await match(gymId, current.object, 'returns');
       const listed = await provider.listRefunds(event.objectId);
       if (!listed.length) throw new Error('Refunded charge has no resolved refunds');
       for (const id of new Set(listed.map(refund => refund.id))) {
@@ -239,7 +242,8 @@ export function registerBillingWebhookHandlers(inbox: Pick<WebhookInbox, 'regist
       if (session.metadata.gymId !== gymId) throw new Error('Checkout gym mismatch');
       if (session.mode === 'payment') {
         const outcome = await provider.findCharge({ kind: 'checkout', id: session.id }, { includeSuccessTime: true });
-        const { invoice, payment } = await match(gymId, outcome);
+        // A Checkout that saves a card would record it under this customer, so only one that doesn't may replay.
+        const { invoice, payment, standing } = await match(gymId, outcome, session.savesCard ? undefined : 'replay');
         if (session.metadata.invoiceId !== invoice.id || session.customerId !== (outcome.status === 'unknown' ? '' : outcome.customerId)
           || (invoice.checkoutSessionId && invoice.checkoutSessionId !== session.id)) throw new Error('Checkout invoice mismatch');
         if (outcome.status === 'unknown' || outcome.amount !== invoice.amountCents || outcome.currency.toUpperCase() !== invoice.currency)
@@ -256,7 +260,7 @@ export function registerBillingWebhookHandlers(inbox: Pick<WebhookInbox, 'regist
         }
         if (outcome.status !== 'succeeded' && !(outcome.status === 'processing' && session.paymentStatus === 'unpaid'))
           throw new Error('Completed Checkout payment is unresolved');
-        await applyChargeOutcome(options.transitions, system(gymId), { invoiceId: invoice.id, paymentId: payment?.id ?? uuidv7(),
+        if (!standing) await applyChargeOutcome(options.transitions, system(gymId), { invoiceId: invoice.id, paymentId: payment?.id ?? uuidv7(),
           paidAt: outcome.status === 'succeeded' ? successTime(outcome) : clock.now().toISOString() }, outcome);
         if (session.savesCard) {
           if (!session.paymentMethodId) throw new Error('Collected payment method is unresolved');
