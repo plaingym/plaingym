@@ -12,6 +12,7 @@ import type { Command, CommandIO } from './index.js';
 import { subcommands as hostnameSubcommands } from './gyms-hostnames.js';
 import { subcommands as statusSubcommands } from './gyms-status.js';
 import { subcommands as deleteSubcommands } from './gyms-delete.js';
+import { subcommands as qrKeySubcommands } from './gyms-qr-key.js';
 export interface CreateGymInput { name: string; slug: string; hostname: string; ownerEmail: string; timezone: string; currency: string; }
 export type CreateGymResult = { gymId: string } & OwnerBootstrapResult;
 const demoRefusal = () => new AppError('forbidden', 'Create demo gyms through the sandbox entry page');
@@ -78,7 +79,7 @@ function createSubcommand(provision?: (input: CreateGymInput) => Promise<CreateG
 }
 /** `gyms create` and every other `gyms` subcommand; an unknown or missing one prints every usage line. */
 export function createGymsCommand(provision?: (input: CreateGymInput) => Promise<CreateGymResult>,
-  others: readonly GymsSubcommand[] = [...hostnameSubcommands, ...statusSubcommands, ...deleteSubcommands]): Command {
+  others: readonly GymsSubcommand[] = [...hostnameSubcommands, ...statusSubcommands, ...deleteSubcommands, ...qrKeySubcommands]): Command {
   const subcommands = [createSubcommand(provision), ...others];
   if (new Set(subcommands.map((entry) => entry.name)).size !== subcommands.length) throw new Error('Duplicate gyms subcommand');
   return { id: 'gyms', description: 'Create and run the gyms of a multi-gym install', async run(args, io) {

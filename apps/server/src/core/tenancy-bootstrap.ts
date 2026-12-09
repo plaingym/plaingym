@@ -50,6 +50,12 @@ export async function provisionedOwners(tx: Transaction, gymId: string): Promise
   return rows.map((row) => row.userId);
 }
 
+/** A gym's random 32-byte QR check-in key, `sealed` under the install key for `gyms.qr_key_encrypted`. */
+export function newGymKey(key: Buffer, gymId: string): { sealed: string; value: Buffer } {
+  const value = randomBytes(32);
+  return { sealed: encryptSecret(key, { secretClass: 'qr_key', owner: gymId }, value.toString('base64url')), value };
+}
+
 /**
  * The slug and normalized owner email identify a retry of this bootstrap only, until `finishGymBootstrap` marks it
  * finished: a repeat of a finished bootstrap is a conflict. A hostname another gym holds is a conflict, and the
@@ -86,7 +92,7 @@ async function reserve(input: Parameters<typeof reserveGym>[0], options: Paramet
     const id = uuidv7();
     const [created] = await tx.insert(gyms).values({ id, name: input.name, slug: input.slug, timezone: input.timezone, currency: input.currency,
       settings: { bootstrapOwnerEmail: input.ownerEmail },
-      qrKey: encryptSecret(options.key, { secretClass: 'qr_key', owner: id }, randomBytes(32).toString('base64url')),
+      qrKey: newGymKey(options.key, id).sealed,
       createdAt: options.clock.now(), updatedAt: options.clock.now(),
     }).onConflictDoNothing({ target: gyms.slug }).returning({ id: gyms.id });
     if (created) {

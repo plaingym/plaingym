@@ -276,3 +276,34 @@ does the same with the install's own database and uploads settings. It prints
 `{"deleted":true}` and exits 0, or prints the error and exits 1 (2 for wrong
 arguments); after a failure partway, the same command finishes the deletion. It
 refuses a single-gym install.
+
+## Replace a gym's QR check-in key
+
+Each gym has its own random QR check-in key, stored encrypted with
+`APP_ENCRYPTION_KEY`. Its members' check-in codes and its household PINs are
+derived from it. There is no API action; from the command line:
+
+```
+gym-app gyms qr-key <gym-id> --confirm
+```
+
+gives that gym a new key, made and stored as gym creation does, also when its key
+was removed from the database. In one transaction it:
+
+* stores the new key, encrypted with the current `APP_ENCRYPTION_KEY`;
+* gives every member's active check-in code a new value: the old QR code is
+  refused from then on, and the member's portal shows the new one. A revoked code
+  stays revoked;
+* clears every household's PIN, since a PIN can't be checked against the new key
+  without being set again. Staff set each household's PIN again;
+* gives every member and household a new revision, so a code regenerate or PIN
+  save already under way answers a conflict rather than use the old key;
+* writes a `gym.qr_key.replaced` audit row with the `operator` actor and the two
+  counts.
+
+Only that gym changes. The app reads the key from the database on every check-in,
+so running app processes use the new key at once, without a restart. The command
+prints `{"gymId","checkinCodes","pinsCleared"}` (the number of codes changed and
+PINs cleared) and exits 0, or prints the error and exits 1 (2 for wrong
+arguments). It never prints the key. Without `--confirm` it changes nothing, says
+what would change and exits 2. It refuses a single-gym install.

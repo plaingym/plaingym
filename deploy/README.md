@@ -965,8 +965,14 @@ classes) and the column, and running the `migrate` step again lists what is left
 * **Backup credentials and keys, a Google client, sign-in tokens (`oauth_*`):**
   remove the value from the database. A multi-gym install uses none of them.
 * **The QR check-in key (`qr_key`):** leave it in place only if you know it is
-  that gym's own. Nothing generates a new one, and without it the gym's check-in
-  codes and PINs don't work, as they don't while it is refused.
+  that gym's own. Otherwise replace it with a new key, stored as `v2`, with
+  `gym-app gyms qr-key <gym-id> --confirm`
+  ([operator-api.md](../docs/operator-api.md#replace-a-gyms-qr-check-in-key)),
+  before or after the rotation; a gym whose key you removed gets one the same way.
+  Without a key the gym's check-in codes and PINs don't work, as they don't while
+  it is refused. The new key changes every member's check-in code (the portal shows
+  the new one) and clears every household PIN; running app processes use it
+  without a restart.
 
 Then stop every app process and run `node /app/maintenance.mjs rotate-key` in a
 one-off container of the `migrate` service, with `node` as its entrypoint, the

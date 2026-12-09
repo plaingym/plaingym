@@ -23,6 +23,8 @@ in [`docs/security-model.md`](../../../../../docs/security-model.md#operator-api
 
 The matching `gym-app gyms` commands are in `cli/gyms.ts` (the `gyms` dispatcher and
 `gyms create`), `cli/gyms-hostnames.ts`, `cli/gyms-status.ts` and `cli/gyms-delete.ts`.
+`cli/gyms-qr-key.ts` (`gyms qr-key`) has no API action; its service is `createGymKeyReplacer` in
+`areas/settings/gym-keys.ts`.
 
 ## The app
 
