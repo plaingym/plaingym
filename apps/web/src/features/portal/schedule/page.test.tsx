@@ -70,7 +70,7 @@ describe('portal schedule actions', () => {
   });
 });
 describe('portal schedule page', () => {
-  it('shows seven day columns with today highlighted and one compact card per class', async () => {
+  it('lists the days with classes, today marked, and one compact card per class', async () => {
     screenWidth(true);
     const fixtures: [Partial<PortalScheduleSession> & { name: string }, string][] = [
       [{ name: 'Bookable' }, 'Places left: 4'],
@@ -86,11 +86,9 @@ describe('portal schedule page', () => {
     ];
     client.schedule.mockResolvedValue(answer(fixtures.map(([overrides], index) => ({ ...session, id: String(index), ...overrides }))));
     page();
-    const today = await screen.findByRole('region', { name: 'Thursday, October 29' });
-    expect(today.classList.contains('border-primary')).toBe(true);
-    expect(screen.getAllByRole('region')).toHaveLength(7);
-    expect(screen.getAllByText('No classes')).toHaveLength(5);
-    const cards = screen.getAllByRole('region').flatMap(day => within(day).queryAllByRole('button'));
+    const agenda = await screen.findByRole('list', { name: 'Class schedule' });
+    expect(within(agenda).getAllByRole('heading').map(heading => heading.textContent)).toEqual(['Thursday, October 29Today', 'Friday, October 30']);
+    const cards = within(agenda).getAllByRole('button');
     expect(cards).toHaveLength(fixtures.length);
     for (const [{ name }, badge] of fixtures) {
       const card = screen.getByRole('button', cardName(name));
@@ -263,7 +261,7 @@ describe('portal schedule page', () => {
       expect(await fullClass.findByText('Pat Parent is on the waitlist at position 3,600.')).toBeDefined();
     } finally { numbers.mockRestore(); }
   });
-  it('shows the wide column headings in the app language in a German browser', async () => {
+  it('shows the day headings in the app language in a German browser', async () => {
     screenWidth(true);
     const NativeDateTimeFormat = Intl.DateTimeFormat;
     const dates = vi.spyOn(Intl, 'DateTimeFormat').mockImplementation(function (locale, options) {
@@ -273,8 +271,8 @@ describe('portal schedule page', () => {
       client.schedule.mockResolvedValue(answer([session]));
       page();
       await screen.findByRole('button', cardName(session.name));
-      expect(screen.getByRole('heading', { name: 'Mon, Oct 26' })).toBeDefined();
-      expect(screen.queryByRole('heading', { name: /Mo\./ })).toBeNull();
+      expect(screen.getByRole('heading', { name: 'Friday, October 30' })).toBeDefined();
+      expect(screen.queryByRole('heading', { name: /Freitag/ })).toBeNull();
     } finally { dates.mockRestore(); }
   });
   it('leaves focus on the opener card after a refused booking in the dialog is dismissed', async () => {

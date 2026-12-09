@@ -160,8 +160,8 @@ export function PortalCheckinPage({ client = portalClient }: { client?: PortalCl
               : <><CodeImage code={active} name={member?.name ?? ''} /><p className="text-center text-sm text-muted-foreground">{text('help')}</p></>
               : <Alert>{text(waiting ? 'createRereading' : 'inactive')}</Alert>}
             {error && confirming !== memberId && <Alert ref={errorBox} variant="error" focusOnReveal role="alert">{errorText}</Alert>}
-            <Button ref={action} variant={active ? 'outline' : 'default'} className="w-full sm:w-auto" disabled={busy || waiting} onClick={() => { setError(''); if (active) setConfirming(memberId); else void regenerate(); }}>
-              {text(active ? 'regenerate' : 'create')}</Button>
+            <div className="flex sm:justify-center"><Button ref={action} variant={active ? 'outline' : 'default'} className="w-full sm:w-auto" disabled={busy || waiting} onClick={() => { setError(''); if (active) setConfirming(memberId); else void regenerate(); }}>
+              {text(active ? 'regenerate' : 'create')}</Button></div>
           </section>}
     </div>
     {confirming !== null && confirming === memberId && <Dialog title={text('confirmTitle')} closeLabel={text('keep')} onClose={dismiss} dismissible={!busy}>

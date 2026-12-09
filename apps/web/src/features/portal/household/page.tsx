@@ -10,6 +10,7 @@ import { t } from '../../../lib/i18n.js';
 import { Button } from '../../../components/ui/button.js';
 import { Alert } from '../../../components/ui/alert.js';
 import { Dialog, DialogCancel } from '../../../components/ui/dialog.js';
+import { Disclosure } from '../../../components/ui/disclosure.js';
 import { Input } from '../../../components/ui/input.js';
 import { Label } from '../../../components/ui/label.js';
 import { PhoneInput } from '../../../components/ui/phone-input.js';
@@ -125,7 +126,7 @@ function PortalHouseholdPage({ context, scope }: { context: PortalContext; scope
           {editable(member) && <div><Button variant="outline" disabled={pending} onClick={() => setEditingId(member.id)}>{text('edit')}</Button></div>}
         </StackedItem>;
       })}</StackedList>}
-      <p className="text-sm text-muted-foreground">{text(payer ? 'adultNote' : 'memberNote')}</p>
+      <Disclosure summary={text('editRules')}><p>{text(payer ? 'adultNote' : 'memberNote')}</p></Disclosure>
     </PageSection>
     {editing && <EditMember key={editing.id} member={editing} scope={scope} pending={pendingMembers.has(editing.id)}
       start={() => startMemberAction(editing.id)} finish={() => finishMemberAction(editing.id)} close={() => setEditingId(null)} />}
@@ -279,7 +280,8 @@ function HouseholdForm({ household, scope, gymName, timezone, samePhone, saved, 
     <div className="grid gap-4 sm:grid-cols-2">
       <Field name="name" label={text('householdName')} value={draft.values.name} onChange={event => draft.set('name', event.target.value)} required />
       <Field name="email" label={text('email')} value={draft.values.email ?? ''} onChange={event => draft.set('email', event.target.value)} type="email" autoComplete="email" />
-      <PhoneInput id="household-phone" label={text('phone')} value={draft.values.phone ?? ''} onChange={value => { phoneInputs.current += 1; draft.set('phone', value); }} defaultCountry={country} resetKey={resets} />
+      {/* The phone field is two controls tall, so it takes a row of its own rather than leaving a gap beside it. */}
+      <div className="min-w-0 sm:col-span-2 sm:max-w-sm"><PhoneInput id="household-phone" label={text('phone')} value={draft.values.phone ?? ''} onChange={value => { phoneInputs.current += 1; draft.set('phone', value); }} defaultCountry={country} resetKey={resets} /></div>
       {addressFields.map(field => <Field key={field} name={field} label={text('address_' + field)} value={draft.values.address[field] ?? ''}
         onChange={event => draft.set('address', { ...draft.values.address, [field]: event.target.value })}
         {...(field === 'countryCode' ? { maxLength: 2, pattern: '[A-Za-z]{2}' } : {})} />)}

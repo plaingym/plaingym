@@ -19,7 +19,7 @@ import { Page, PageHeader } from '../../../components/ui/page.js';
 import { BookingConflictError, portalClient, type PortalClient } from './client.js';
 import { MemberPicker, usePortalMembers } from './members.js';
 import { weekStart } from '../../schedule/calendar.js';
-import { useWideScreen, WeekLayout } from '../../schedule/week-layout.js';
+import { WeekLayout } from '../../schedule/week-layout.js';
 
 const text = (key: string, values?: Record<string, string | number>) => t('portal/schedule:' + key, values);
 const currentTime = () => new Date();
@@ -112,7 +112,6 @@ export function PortalSchedulePage({ client = portalClient, now = currentTime }:
     restoreFocusTo.current = null;
   }, [selection, cardPrefix]);
   const [tick, setTick] = useState(0);
-  const wide = useWideScreen();
   const current = now(), instant = current.getTime();
   const today = localDate(current, timezone);
   const range = weekRange(today, week, timezone);
@@ -209,7 +208,7 @@ export function PortalSchedulePage({ client = portalClient, now = currentTime }:
     restoreFocusTo.current = [cardId(id)];
     setSelection(undefined);
   }
-  return <Page className="max-w-3xl lg:max-w-6xl"><PortalRecovery moving={scope.moving}>
+  return <Page className="max-w-3xl"><PortalRecovery moving={scope.moving}>
     <PageHeader title={text('title')} description={text('description')} />
     <MemberPicker label={text('member')} members={members.data} value={memberId} onChange={id => { setSelection(undefined); setMessage(undefined); choose(id); }} />
     <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
@@ -222,10 +221,9 @@ export function PortalSchedulePage({ client = portalClient, now = currentTime }:
     {schedule.isPending || (!schedule.data && scope.settling) ? <LoadingState label={text('loading')} />
       : !schedule.data ? <div id={`${cardPrefix}-error`}><ErrorState message={text('error')} onRetry={() => void schedule.refetch()} /></div>
         : !days.some(day => day.items.length) ? <EmptyState title={text('empty')} description={text('emptyDescription')} />
-          : <WeekLayout days={days} today={today} wide={wide} hideEmptyDays
+          : <WeekLayout days={days} today={today} wide={false} hideEmptyDays
             agendaLabel={text('title')} todayLabel={t('schedule/schedule:today')} emptyDayLabel={text('noClassesDay')}
             formatDay={date => dateLabel.format(localMidnight(date, timezone))}
-            formatShortDay={date => dateFormatter('dayShort', timezone).format(localMidnight(date, timezone))}
             itemKey={item => item.id} renderItem={item => {
               const badge = classBadge(actionFor(item), item, whenLabel), time = timeRange(item);
               return <button type="button" id={cardId(item.id)} aria-haspopup="dialog" {...nameWrapMarker}

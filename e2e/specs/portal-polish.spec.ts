@@ -62,8 +62,7 @@ for (const width of [360, 1280]) {
       await expect(content.getByRole('alert')).toHaveCount(0);
       const measured = (await content.boundingBox())!.width;
       contentWidth ??= measured;
-      if (path === '/schedule' && width >= 1024) expect(measured).toBeGreaterThan(contentWidth);
-      else expect(measured).toBe(contentWidth);
+      expect(measured).toBe(contentWidth);
       if (path === '/schedule') await expect(content.getByText('Cancelled', { exact: true })).toHaveCount(1);
       if (path === '/billing') {
         await expect(content.getByRole('button', { name: 'Use a card instead' })).toBeEnabled();

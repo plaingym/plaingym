@@ -2,7 +2,7 @@
   "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
   "title": "Waivers",
   "description": "Documents your gym asks you to sign, and the copies you have signed.",
-  "descriptionPayer": "Documents your gym asks your household to sign, and the copies already signed. You sign for children as their parent or guardian.",
+  "descriptionPayer": "Documents your gym asks your household to sign, and the copies already signed.",
   "pending": "Waiting for a signature",
   "allSigned": "Everything is signed",
   "signed": "Signed copies",

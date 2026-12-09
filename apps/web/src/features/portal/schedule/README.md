@@ -9,9 +9,9 @@ The server decides every permission; the pages only choose which allowed path to
 call (the payer uses the household-member booking paths, an adult member the
 self paths).
 
-The schedule shows one gym-local week at a time, starting on Monday. It displays
-seven day columns from the `lg` breakpoint and a list of days with classes on
-phones. Each class card shows the time, name and one status badge for the
+The schedule shows one gym-local week at a time, starting on Monday. It lists
+the days that have classes, at every screen size, in the same page width as the
+other portal pages. Each class card shows the time, name and one status badge for the
 selected member. Open the card to see household places and booking actions. A class offers
 Book or Join the waitlist once its booking window opens, and Cancel or Leave the
 waitlist only until its `cancelBefore` instant; after that it says the cutoff has

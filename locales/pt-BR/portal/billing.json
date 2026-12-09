@@ -32,7 +32,7 @@
   "useCardInstead": "Usar um cartão",
   "useCardInsteadNote": "Os pagamentos automáticos vão usar este cartão em vez da sua conta bancária.",
   "redirecting": "Abrindo o pagamento seguro…",
-  "checkoutNote": "Você conclui em uma página segura do Stripe e depois vê uma confirmação da sua academia. Volte aqui em seguida; as atualizações podem demorar um pouco para aparecer.",
+  "checkoutNote": "Você conclui em uma página segura do Stripe. As mudanças podem demorar um pouco para aparecer aqui.",
   "unavailable": "O pagamento online não está disponível agora. Fale com a sua academia.",
   "receiptUnavailable": "Os recibos não estão disponíveis agora. Fale com a sua academia.",
   "failed": "Não deu certo. Tente de novo.",

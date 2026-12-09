@@ -2,7 +2,7 @@
   "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
   "title": "Termos",
   "description": "Documentos que a sua academia pede para você assinar e as cópias que você assinou.",
-  "descriptionPayer": "Documentos que a sua academia pede para a sua família assinar e as cópias já assinadas. Você assina pelas crianças como pai, mãe ou responsável.",
+  "descriptionPayer": "Documentos que a sua academia pede para a sua família assinar e as cópias já assinadas.",
   "pending": "Aguardando assinatura",
   "allSigned": "Está tudo assinado",
   "signed": "Cópias assinadas",

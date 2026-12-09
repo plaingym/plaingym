@@ -83,11 +83,12 @@ export function PortalHome({ client = portalClient }: { client?: PortalClient })
         {(waiting(context) || (!!context.data && waiting(pending))) && <LoadingState />}
         {pending.data !== undefined ? <p>{text(pending.data ? 'pendingWaivers' : 'noPendingWaivers', { count: formatCount(pending.data) })}</p>
           : !waiting(pending) && <ErrorState onRetry={() => void pending.refetch()} />}
-        <Button asChild variant="outline"><Link to="/portal/waivers">{text('viewWaivers')}</Link></Button>
+        {/* A link to a list with nothing to do in it is left out; the menu still reaches it. */}
+        {!!pending.data && <Button asChild variant="outline"><Link to="/portal/waivers">{text('viewWaivers')}</Link></Button>}
         {payer && <>
           {waiting(invoices) ? <LoadingState /> : invoices.data === undefined ? <ErrorState onRetry={() => void invoices.refetch()} />
             : <p>{text(invoices.data ? 'unpaidInvoices' : 'noUnpaidInvoices', { count: formatCount(invoices.data) })}</p>}
-          <Button asChild variant="outline"><Link to="/portal/billing">{text('viewInvoices')}</Link></Button>
+          {!!invoices.data && <Button asChild variant="outline"><Link to="/portal/billing">{text('viewInvoices')}</Link></Button>}
         </>}
       </PageSection>
       {/* A member with no program that has ranks, as in a gym without ranks, is offered their progress page only. */}

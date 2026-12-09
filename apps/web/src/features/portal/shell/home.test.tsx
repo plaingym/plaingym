@@ -45,6 +45,8 @@ it('shows the next booked class, check-in shortcut, pending work and selected me
   expect(screen.queryByText('Waitlisted class')).toBeNull(); expect(screen.queryByText('Cancelled class')).toBeNull();
   expect(await screen.findByText('Unsigned waivers: 2,400')).toBeDefined();
   expect(await screen.findByText('Unpaid invoices: 2,400')).toBeDefined();
+  expect(screen.getByRole('link', { name: 'View waivers' }).getAttribute('href')).toBe('/portal/waivers');
+  expect(screen.getByRole('link', { name: 'View invoices' }).getAttribute('href')).toBe('/portal/billing');
   expect(await screen.findByText('Current: First')).toBeDefined(); expect(screen.getByText('Next: Second')).toBeDefined();
   expect(screen.getByRole('link', { name: 'Show check-in code' }).getAttribute('href')).toBe('/portal/checkin');
   expect(f.client.schedule).toHaveBeenCalledTimes(1);
@@ -92,6 +94,9 @@ it('shows explicit empty summaries without a misleading pending task', async () 
   const f = fixture('payer', true); f.view();
   await screen.findByText('No booked classes in the next 30 days.');
   await screen.findByText('Your waivers are up to date.'); await screen.findByText('No unpaid invoices.'); await screen.findByText('See your attendance history on the progress page.');
+  // With nothing to sign or pay, the card offers no links to the empty lists.
+  expect(screen.queryByRole('link', { name: 'View waivers' })).toBeNull();
+  expect(screen.queryByRole('link', { name: 'View invoices' })).toBeNull();
 });
 it('offers a member without any ranked program their progress page, with no word of ranks', async () => {
   const f = fixture('payer', true); f.view();
