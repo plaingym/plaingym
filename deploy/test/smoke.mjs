@@ -276,6 +276,8 @@ try {
       [`/privates/cancel/${unanswered.cancelToken}`, '/privates/cancel/', {}],
       [`/api/demo/creations/${unanswered.demoTicket}`, '/api/demo/creations/'],
       [`/%74imer/${unanswered.timerKey}/state?v=${unanswered.query}`, '/'],
+      [`/privates/%63ancel/${unanswered.cancelToken}`, '/'],
+      [`/a/../timer/${unanswered.timerKey}?v=${unanswered.query}`, '/'],
       [`/privates/return?v=${unanswered.query}`, '/privates/return'],
       [`/healthz?v=${unanswered.query}`, '/healthz'],
     ];
@@ -363,7 +365,8 @@ try {
       sent.push({ agent, scheme, kept, status });
     }
   }
-  // Absolute-form request lines and a percent-encoded first segment, over HTTPS only (the redirect's address is Caddy's).
+  // Absolute-form request lines (also with an upper-case or other scheme, or no host), percent-encoded and dot segments,
+  // over HTTPS only (the redirect's address is Caddy's).
   const host = 'https://gym.localhost';
   for (const [path, kept] of [
     [`${host}/timer/${timerKey}/state?v=${query}`, `${host}/timer//state`],
@@ -373,6 +376,15 @@ try {
     [`/%74imer/${timerKey}/state?v=${query}`, '/'],
     [`/%6C/${linkToken}?v=${query}`, '/'],
     [`/l%2F${linkToken}`, '/'],
+    [`/privates/%63ancel/${cancelToken}`, '/'],
+    [`/display/${linkToken}/%74imers/${timerKey}/run`, '/'],
+    [`/a/../timer/${timerKey}`, '/'],
+    [`/l/./${linkToken}`, '/'],
+    [`/l/%2e/${linkToken}`, '/'],
+    [`HTTPS://gym.localhost/timer/${timerKey}`, `HTTPS://gym.localhost/timer/`],
+    [`https:/timer/${timerKey}`, 'https:/timer/'],
+    [`ws://gym.localhost/timer/${timerKey}`, 'ws://gym.localhost/timer/'],
+    [`${host}/a/../timer/${timerKey}`, `${host}/`],
   ]) {
     const agent = 'access-log-' + sent.length;
     const { status } = await get(https, loggedPorts.https, ca, path, 'application/json', undefined,

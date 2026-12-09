@@ -4,12 +4,13 @@
 	admin off
 	# Caddy's own log, always on. The error line for a request the app didn't answer (a 502 while it restarts) and the
 	# warning for a response that broke off carry the request, and the access log's filter below doesn't see them, so
-	# they get the same cuts here.
+	# they get the same cuts here: the address cut to "/" when it holds a "%" or a "." or ".." segment, the token cuts
+	# (after any scheme and host) and the query string cut.
 	log default {
 		format filter {
 			wrap json
 			fields {
-				request>uri regexp "^((?:https?://[^/?]*)?(?:/l/|/display/|/timer/|/privates/cancel/|/api/demo/creations/))[^/?]*(?:(/timers/|/leaderboard/photos/)[^/?]*)?|^((?:https?://[^/?]*)?/)[^/?]*%[^?]*|\?.*$" "$1$2$3"
+				request>uri regexp "^((?:[A-Za-z][A-Za-z0-9+.-]*:(?://[^/?]*)?)?/)(?:[^?]*%[^?]*|(?:[^?/]*/)*\.\.?(?:/[^?]*)?(?:\?.*)?$)|^((?:[A-Za-z][A-Za-z0-9+.-]*:(?://[^/?]*)?)?(?:/l/|/display/|/timer/|/privates/cancel/|/api/demo/creations/))[^/?]*(?:(/timers/|/leaderboard/photos/)[^/?]*)?|\?.*$" "$1$2$3"
 				request>headers>Referer regexp "\?.*$" ""
 				request>headers>X-Setup-Token delete
 				request>headers>X-Origin-Secret delete
@@ -23,7 +24,9 @@
 	# string, the token in a signed-link, display link or private lesson cancel link path, a round timer's key in its
 	# public or display link path, a leaderboard photo's reference, a demo creation ticket, the setup token header and
 	# the origin secret header (Caddy itself masks Cookie and Authorization). The cuts also apply to an absolute-form
-	# request line, a path whose first segment is percent-encoded is cut to "/", and the Referer loses its query string.
+	# request line (any scheme, in any case, with or without a host), a path holding a "%" or a "." or ".." segment is
+	# cut to "/" (the app decodes and resolves those to the same routes), and the Referer loses its query string. The
+	# expression has three alternatives: that cut to "/", the token cuts, and the query string cut.
 	# The redirect from plain HTTP is logged too, and its Location header repeats the address, so that header gets the
 	# same cuts.
 	log {
@@ -31,9 +34,9 @@
 		format filter {
 			wrap json
 			fields {
-				request>uri regexp "^((?:https?://[^/?]*)?(?:/l/|/display/|/timer/|/privates/cancel/|/api/demo/creations/))[^/?]*(?:(/timers/|/leaderboard/photos/)[^/?]*)?|^((?:https?://[^/?]*)?/)[^/?]*%[^?]*|\?.*$" "$1$2$3"
+				request>uri regexp "^((?:[A-Za-z][A-Za-z0-9+.-]*:(?://[^/?]*)?)?/)(?:[^?]*%[^?]*|(?:[^?/]*/)*\.\.?(?:/[^?]*)?(?:\?.*)?$)|^((?:[A-Za-z][A-Za-z0-9+.-]*:(?://[^/?]*)?)?(?:/l/|/display/|/timer/|/privates/cancel/|/api/demo/creations/))[^/?]*(?:(/timers/|/leaderboard/photos/)[^/?]*)?|\?.*$" "$1$2$3"
 				request>headers>Referer regexp "\?.*$" ""
-				resp_headers>Location regexp "^((?:https?://[^/?]*)?(?:/l/|/display/|/timer/|/privates/cancel/|/api/demo/creations/))[^/?]*(?:(/timers/|/leaderboard/photos/)[^/?]*)?|^((?:https?://[^/?]*)?/)[^/?]*%[^?]*|\?.*$" "$1$2$3"
+				resp_headers>Location regexp "^((?:[A-Za-z][A-Za-z0-9+.-]*:(?://[^/?]*)?)?/)(?:[^?]*%[^?]*|(?:[^?/]*/)*\.\.?(?:/[^?]*)?(?:\?.*)?$)|^((?:[A-Za-z][A-Za-z0-9+.-]*:(?://[^/?]*)?)?(?:/l/|/display/|/timer/|/privates/cancel/|/api/demo/creations/))[^/?]*(?:(/timers/|/leaderboard/photos/)[^/?]*)?|\?.*$" "$1$2$3"
 				request>headers>X-Setup-Token delete
 				request>headers>X-Origin-Secret delete
 			}
