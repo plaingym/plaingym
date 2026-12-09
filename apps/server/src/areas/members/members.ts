@@ -350,7 +350,7 @@ export function createMembersService(options: MembersOptions = {}) {
         await lockWithoutWaiting(tx, members, eq(members.id, id), 'update');
         const before = missing((await tx.select({ ...memberFields, emailAddress: members.emailAddress }).from(members).where(eq(members.id, id)).for('update'))[0]);
         editable(before); const guard = revisionGuard(members.revision, revision), now = clock.now();
-        const row = assertRevised(await tx.update(members).set({ firstName: 'Anonymized', lastName: 'Member', email: null, phone: null, dateOfBirth: null,
+        let row = assertRevised(await tx.update(members).set({ firstName: 'Anonymized', lastName: 'Member', email: null, phone: null, dateOfBirth: null,
           phoneE164: null, smsNoticesConsentAt: null, smsNoticesConsentSource: null, smsAnnouncementsConsentAt: null, smsAnnouncementsConsentSource: null,
           photoKey: null, emergencyContacts: [], medicalNotes: null, language: null, emailOptOut: true, emailDeliverable: false, status: 'cancelled',
           checkinCodeHash: null, anonymizedAt: now, revision: guard.next })
@@ -413,10 +413,14 @@ export function createMembersService(options: MembersOptions = {}) {
             .where(and(eq(paymentMethods.householdId, home.id), isNull(paymentMethods.revokedAt)))
             .returning({ id: paymentMethods.id, processorId: paymentMethods.processorId }));
           for (const card of revokedCards) await audit(tx, context, 'billing.card.revoked', 'payment_method', card.id);
-          // A pay link or a bank account's removal locks the invoice, then the household held here.
-          const payable = await lockWithoutWaiting(tx, invoices, and(eq(invoices.householdId, home.id), inArray(invoices.status, ['open', 'past_due'])), 'no key update');
+          // A pay link or a bank account's removal locks the invoice, then the household held here. A processing invoice is
+          // locked but not held: if its debit fails after this commits, the failure holds it (`holdErasedDebit`).
+          const unpaid = await lockWithoutWaiting(tx, invoices, and(eq(invoices.householdId, home.id), inArray(invoices.status, ['open', 'past_due', 'processing'])), 'no key update');
+          // `holdErasedDebit` compares the erasure's time with the debit's, which is read under the invoice lock. A debit may
+          // have started while this waited for a lock above, so the time stored is one read with the invoices locked.
+          row = missing((await tx.update(members).set({ anonymizedAt: clock.now() }).where(eq(members.id, id)).returning(memberFields))[0]);
           // Record erasure's hold even if the runner already held the invoice, so join cleanup keeps it.
-          const held = await tx.update(invoices).set({ needsReview: true }).where(inArray(invoices.id, payable)).returning({ id: invoices.id, checkoutSessionId: invoices.checkoutSessionId });
+          const held = await tx.update(invoices).set({ needsReview: true }).where(and(inArray(invoices.id, unpaid), ne(invoices.status, 'processing'))).returning({ id: invoices.id, checkoutSessionId: invoices.checkoutSessionId });
           for (const invoice of held) await audit(tx, context, 'billing.invoice.held', 'invoice', invoice.id,
             undefined, { reason: 'household_anonymized' });
           for (const invoice of held) if (invoice.checkoutSessionId) releases.push({ invoiceId: invoice.id, sessionId: invoice.checkoutSessionId });
@@ -463,17 +467,22 @@ export function createMembersService(options: MembersOptions = {}) {
     /**
      * Deletes a member added by mistake, with everything that is theirs alone, and their household with its last member.
      * Refused (`conflict`, reason `billing_records`) once the member has any billing record: Cancel or Erase stay for those.
-     * The household, member and membership rows are locked first, so a charge, sale or card that starts at the same moment
-     * either commits first and refuses the delete, or waits and then fails its own reference to the deleted rows.
-     * The released files are queued in the same transaction, like an erasure's.
+     * The household, link, member and membership rows are locked first, so a charge, sale or card that starts at the same
+     * moment either commits first and refuses the delete, or waits and then fails its own reference to the deleted rows.
+     * Starts over while another transaction holds the member or a link, then refuses (`conflict`, reason `member_busy`)
+     * with nothing deleted, as an erasure does. The released files are queued in the same transaction, like an erasure's.
      */
     async deleteMember(context: MutationContext, id: string, revision: number, cleanup: ErasureQueue) {
       c.revisionSchema.parse(revision);
       try {
-        return await withJobTransaction(scope, context.gymId, async (transaction) => {
+        return await restartWhileBusy(scope, context.gymId, () => withJobTransaction(scope, context.gymId, async (transaction) => {
           const { tx } = transaction;
           const found = missing((await tx.select({ householdId: members.householdId }).from(members).where(eq(members.id, id)))[0]);
           const home = await getHouseholdRow(tx, found.householdId);
+          const last = !(await tx.select({ id: members.id }).from(members).where(and(eq(members.householdId, home.id), ne(members.id, id))).limit(1)).length;
+          // Every link deleted below, then the member, in an erasure's order and for its reasons.
+          await lockWithoutWaiting(tx, signedLinks, or(eq(signedLinks.memberId, id), last ? eq(signedLinks.householdId, home.id) : undefined), 'update');
+          await lockWithoutWaiting(tx, members, eq(members.id, id), 'update');
           const before = missing((await tx.select({ householdId: members.householdId, email: members.emailAddress, phoneE164: members.phoneE164, photoKey: members.photoKey, revision: members.revision })
             .from(members).where(eq(members.id, id)).for('update'))[0]);
           if (before.householdId !== home.id) throw new AppError('conflict', 'The member changed households while waiting to delete');
@@ -481,7 +490,6 @@ export function createMembersService(options: MembersOptions = {}) {
           const now = clock.now();
           const owned = await tx.select({ id: memberships.id }).from(memberships).where(eq(memberships.memberId, id)).orderBy(asc(memberships.id)).for('update');
           const membershipIds = owned.map((row) => row.id);
-          const last = !(await tx.select({ id: members.id }).from(members).where(and(eq(members.householdId, home.id), ne(members.id, id))).limit(1)).length;
           const any = async (query: Promise<unknown[]>) => (await query).length > 0;
           const billed = await any(tx.select({ id: classPackSales.id }).from(classPackSales).where(eq(classPackSales.memberId, id)).limit(1))
             || await any(tx.select({ id: classCreditEntries.id }).from(classCreditEntries).where(eq(classCreditEntries.memberId, id)).limit(1))
@@ -533,7 +541,7 @@ export function createMembersService(options: MembersOptions = {}) {
           const files = [...(before.photoKey ? [before.photoKey] : []), ...waivers.map((waiver) => waiver.key)];
           await queueReleasedFiles(transaction, cleanup, files, `release-deleted:${id}`, now);
           return { householdId: home.id, householdDeleted: last, freedSessionIds, files };
-        });
+        }));
       } catch (error) {
         // A booking, sale or charge that took its own lock first and then raced the delete: the caller can look again.
         if (databaseCode(error) === '23503') logError('members.delete.foreign_key', { gymId: context.gymId, memberId: id }, error);

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
-import { households, invoicePaymentIntents, paymentAttempts, paymentMethods, unsavedPaymentMethods, uuidv7, type Transaction } from '@plaingym/db';
+import { and, asc, desc, eq, inArray, isNull } from 'drizzle-orm';
+import { households, invoicePaymentIntents, invoices, members, paymentAttempts, paymentMethods, unsavedPaymentMethods, uuidv7, type Transaction } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
 import type { MutationContext } from '../../../core/interfaces/common.js';
 import { holdGymSettings, readGymSettings } from '../../settings/settings.js';
@@ -21,6 +21,28 @@ export async function processingIntents(tx: Transaction, invoiceId: string) {
     .where(and(eq(invoicePaymentIntents.invoiceId, invoiceId), eq(invoicePaymentIntents.kind, 'processing')))
     .orderBy(asc(invoicePaymentIntents.sequence));
   return rows.map(row => row.paymentIntentId);
+}
+
+/**
+ * Caller holds the invoice, just moved out of processing by its failed debit. Holds it for review when the household was
+ * erased after the debit started: an erasure holds only the invoices unpaid at that moment, and someone added to the
+ * household later must not be charged for this one. An erasure locks processing invoices too, so it either committed
+ * first and is read here, or waits and then holds the invoice itself. Both times compared are read under the invoice's
+ * lock, so a debit that started before the erasure reached the invoice is never the later one.
+ */
+export async function holdErasedDebit(tx: Transaction, context: MutationContext, clock: Clock, invoice: InvoiceRow) {
+  const people = await tx.select({ createdAt: members.createdAt, erasedAt: members.anonymizedAt }).from(members)
+    .where(eq(members.householdId, invoice.householdId));
+  // The last member's erasure: everyone else was erased by then or added later.
+  const erasures = people.flatMap(({ erasedAt: at }) => at && people.every(other =>
+    other.createdAt >= at || other.erasedAt && other.erasedAt <= at) ? [at] : []);
+  if (!erasures.length) return;
+  const [debit] = await tx.select({ startedAt: invoicePaymentIntents.recordedAt }).from(invoicePaymentIntents)
+    .where(and(eq(invoicePaymentIntents.invoiceId, invoice.id), eq(invoicePaymentIntents.kind, 'processing')))
+    .orderBy(desc(invoicePaymentIntents.sequence)).limit(1);
+  if (!debit || !erasures.some(at => at >= debit.startedAt)) return;
+  await tx.update(invoices).set({ needsReview: true }).where(eq(invoices.id, invoice.id));
+  await audit(tx, context, clock, 'billing.invoice.held', 'invoice', invoice.id, { reason: 'household_anonymized' });
 }
 
 /** Three failed debits that reached the bank; an abandoned, cancelled-before-confirm or method_unusable attempt never did. */

@@ -749,7 +749,7 @@ describe('member admin UI', () => {
     view(<MemberProfile memberId={memberId}/>);
     fireEvent.click(await screen.findByRole('checkbox', { name: /permanently erases/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Erase personal data' }));
-    expect((await screen.findByRole('alert')).textContent).toContain('nothing was erased. Try again in a moment.');
+    expect((await screen.findByRole('alert')).textContent).toContain('nothing was changed. Try again in a moment.');
   });
   it('keeps the delete confirmation open while pending and explains a refusal for billing records', async () => {
     bootstrap(['owner']);

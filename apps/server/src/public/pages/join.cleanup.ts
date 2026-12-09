@@ -7,7 +7,7 @@ import { z } from 'zod';
 import type { Clock } from '@plaingym/shared';
 import { dateSchema, idSchema } from '@plaingym/shared/contracts';
 import { addDays, localDate } from '@plaingym/shared/time';
-import { checkSubmittedJoin, joinFollowedUp, lockJoinInvoices, recordedExpiredSessions, submittedJoinSessions, voidAbandonedJoinInvoice,
+import { checkSubmittedJoin, joinFollowedUp, lockJoinInvoices, lockJoinLinks, recordedExpiredSessions, submittedJoinSessions, voidAbandonedJoinInvoice,
   voidSubmittedJoin, type SubmittedJoin } from '../../areas/billing/transitions/join-cleanup.js';
 import { endDiscount, liveDiscounts, releaseDiscountUses } from '../../areas/billing/discounts/apply.js';
 import { createMembershipService } from '../../areas/billing/memberships.js';
@@ -17,7 +17,7 @@ import type { Payments } from '../../infra/payments/index.js';
 import type { Uploads } from '../../infra/storage/index.js';
 import { logError, logInfo } from '../../core/log.js';
 import { joinAdmissionExpired, unpaidJoinExpired } from './join.expiry.js';
-import { createAdmissionCleanup } from './admission.cleanup.js';
+import { createAdmissionCleanup, lockAdmittedMembers } from './admission.cleanup.js';
 
 export const joinCleanupJob = 'public.join.cleanup';
 const dayMs = 86_400_000;
@@ -29,20 +29,6 @@ const settledActions = ['public.join.completed', 'public.join.voided', 'public.j
 /** The parts of `public.join.received` and `public.join.discounted` (join.service.ts) the void reads. */
 const submitted = z.object({ invoiceId: idSchema, linkId: idSchema, membershipIds: z.array(idSchema).min(1).max(6) });
 const discountedRecord = z.object({ discountId: idSchema, uses: z.int32().positive() });
-/** Rolls back an admission's removal while another transaction holds its invoice or a member: it isn't retained, and the next run tries again. */
-class JoinBusy extends Error {
-  constructor(readonly event: 'public.join.invoice_busy' | 'public.join.member_busy') { super('A join is in use'); }
-}
-/**
- * Caller holds the household lock, so no member can be added meanwhile. Locks the household's members by ID without
- * waiting, or returns null when another transaction holds one: a new waiver link locks the member first and then the
- * household, so waiting here could deadlock with it.
- */
-async function lockJoinMembers(tx: Transaction, householdId: string) {
-  const own = eq(members.householdId, householdId);
-  const people = await tx.select().from(members).where(own).orderBy(asc(members.id)).for('update', { skipLocked: true });
-  return people.length === (await tx.select({ id: members.id }).from(members).where(own)).length ? people : null;
-}
 export interface JoinCleanupOptions {
   scope?: typeof forGym;
   clock: Clock;
@@ -95,17 +81,17 @@ export function createJoinCleanup(options: JoinCleanupOptions) {
     claim: async (tx, gymId, householdId, home, event) => {
       const parsed = record.parse(event.after);
       if (!home || home.revision !== 1) return false;
-      // Staff may have adopted an abandoned prospect. Read before any lock too: an adopted join is kept without waiting for
-      // a link in use, and an onboarding claim holds its link while it waits for the household.
+      // Staff may have adopted an abandoned prospect. Read before any lock too: an adopted join is kept right away, even
+      // while a link is in use.
       const adopted = (rows: (typeof members.$inferSelect)[]) =>
         rows.some(p => !parsed.memberIds.includes(p.id) || p.status !== 'prospect' || p.anonymizedAt || p.revision !== 1);
       if (adopted(await tx.select().from(members).where(eq(members.householdId, householdId)))) return false;
       // Locked as `checkSubmittedJoin` locks them, and before the members, as opening or signing a waiver link does.
       // No link is deleted here: a household that has one is kept, with its invoice.
-      const links = await tx.select({ id: signedLinks.id }).from(signedLinks).where(eq(signedLinks.householdId, householdId))
-        .orderBy(asc(signedLinks.id)).for('no key update');
-      const people = await lockJoinMembers(tx, householdId);
-      if (!people) throw new JoinBusy('public.join.member_busy');
+      const links = await lockJoinLinks(tx, householdId);
+      if (!links) return 'link_busy';
+      const people = await lockAdmittedMembers(tx, householdId);
+      if (!people) return 'member_busy';
       // Staff may have adopted the prospect meanwhile or attached records. Keep that work.
       if (adopted(people)) return false;
       if ((await tx.select({ id: waiverSignatures.id }).from(waiverSignatures).where(inArray(waiverSignatures.memberId, parsed.memberIds)).limit(1)).length) return false;
@@ -127,7 +113,7 @@ export function createJoinCleanup(options: JoinCleanupOptions) {
           inArray(privateLessonPackSales.memberId, parsed.memberIds))).limit(1)).length
         || (await tx.select({ id: privateCreditEntries.id }).from(privateCreditEntries).where(inArray(privateCreditEntries.memberId, parsed.memberIds)).limit(1)).length) return false;
       const bills = await lockJoinInvoices(tx, householdId);
-      if (!bills) throw new JoinBusy('public.join.invoice_busy');
+      if (!bills) return 'invoice_busy';
       // A join creates exactly one invoice. Additional staff billing makes this household ineligible.
       if (bills.length > 1 || bills[0] && !await voidAbandonedJoinInvoice(tx, gymId, householdId, bills[0].id, clock)) return false;
       if (links.length && !bills.length) return false;
@@ -147,17 +133,10 @@ export function createJoinCleanup(options: JoinCleanupOptions) {
       return true;
     },
   });
-  const remove: typeof removal.remove = async (gymId, householdId, uploads) => {
-    try { return await removal.remove(gymId, householdId, uploads); }
-    catch (error) {
-      if (!(error instanceof JoinBusy)) throw error;
-      logInfo(error.event, { gymId, householdId });
-      return false;
-    }
-  };
+  const remove = removal.remove;
   /** Before a void cancels memberships, which locks each one's member. A busy join waits for the next run, whatever the day. */
   async function membersBusy(tx: Transaction, gymId: string, householdId: string) {
-    if (await lockJoinMembers(tx, householdId)) return false;
+    if (await lockAdmittedMembers(tx, householdId)) return false;
     logInfo('public.join.member_busy', { gymId, householdId });
     return true;
   }
@@ -250,7 +229,10 @@ export function createJoinCleanup(options: JoinCleanupOptions) {
       const check = await checkSubmittedJoin(tx, join, closed, clock);
       const retain = async () => { await audit(tx, gymId, 'public.join.retained', householdId); return false; };
       // Never stalled for being busy, whatever the day: the next run tries again.
-      if (check.outcome === 'busy') { logInfo('public.join.invoice_busy', { gymId, householdId }); return false; }
+      if (check.outcome === 'link_busy' || check.outcome === 'invoice_busy') {
+        logInfo(`public.join.${check.outcome}`, { gymId, householdId });
+        return false;
+      }
       if (check.outcome !== 'ready') return check.outcome === 'keep' ? retain() : stall(tx, join);
       const rows = await tx.select().from(memberships).where(eq(memberships.householdId, householdId)).for('update');
       // Staff added or started a membership, or linked a login: the household is theirs to follow up.

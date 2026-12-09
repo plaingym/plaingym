@@ -234,7 +234,10 @@ admission/byte allowance, so a flood cannot close an admitted visitor's form.
 Drop-in and join cleanup share the durable claim/storage/completion helper in
 `admission.cleanup.ts`, reusing a successful storage lookup for the rest of the run
 (the next candidate retries a failed one) and retaining staff work
-under the same household/member locks as the eligibility checks.
+under the same household/member locks as the eligibility checks. Neither waits for a
+member another transaction holds, such as a waiver link being created: that drop-in or
+join is left for the next run (logged as `public.drop_in.member_busy` or
+`public.join.member_busy`).
 
 `/privates` (`privates.ts`, `privates.page.ts`, `privates.routes.ts`,
 `privates.browser.ts`) books a private lesson for anyone, member or not, and

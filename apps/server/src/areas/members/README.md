@@ -307,6 +307,8 @@ also revokes active cards, clears the local Stripe customer ID and holds open an
 past-due invoices for review. It records `billing.invoice.held` with reason
 `household_anonymized` for each, including invoices already held, so unpaid join
 cleanup keeps the join regardless of whether the runner held its invoice first.
+An invoice whose bank debit is still processing is locked but not held: a debit that fails later
+holds it then (`holdErasedDebit`, `../billing/transitions/README.md`).
 For each held invoice that stores a Checkout session it queues
 `members.erasure.release_checkout` (key
 `release-checkout:<household erasure audit ID>:<invoice ID>`, 12 attempts, no
@@ -475,7 +477,7 @@ history and promotion notes, signed waivers, tag links, the lead and its contact
 (the delivery records lose their address digests, as on erasure), member logins and member links; a staff profile
 linked to the member is unlinked and its revision advances. With the household's last member the household goes too, with its portal logins,
 signed links (with the Checkout session rows each started), Stripe customer link rows (a customer a test-to-live switch cleared; one still linked refuses the
-delete) and Stripe customer creation state. The household is locked first, then the member (`FOR UPDATE`) and the member's memberships, before
+delete) and Stripe customer creation state. The household is locked first, then the links the delete removes, the member (`FOR UPDATE`) and the member's memberships, before
 the checks, so a charge, sale or card that starts at the same moment either commits first and the delete is refused,
 or waits and then fails its own reference to the deleted rows. Bookings, check-ins, tags, promotions, pack sales
 and staff profile links report a conflicting reference as 409 and log the constraint name. In bookings, tags, promotions,
@@ -492,7 +494,8 @@ Checkout and voiding an invoice do. While it holds the household it never waits 
 since others lock one of those first and then the household: a staff pay link or a bank account's removal the invoice, a
 new waiver link the member, an onboarding claim its link. When another transaction holds one, the erasure rolls back,
 waits for it while holding nothing, and starts over, up to three times (`erasure-locks.ts`), so it also revokes a link
-created meanwhile. If one is still busy it answers 409 with reason `member_busy`, and nothing is erased.
+created meanwhile. If one is still busy it answers 409 with reason `member_busy`, and nothing is erased. A delete takes its
+links and the member the same way, with the same conflict and nothing deleted, so a link created meanwhile goes with the member.
 The release of the photo and signature images commits with the delete as a `members.erasure.release_files` job (key
 `release-deleted:<member ID>`), so the route needs the job queue like erasure does, and the route marks the files
 deleted after commit as a head start. The `member.deleted` and `household.deleted` audit events carry IDs only.

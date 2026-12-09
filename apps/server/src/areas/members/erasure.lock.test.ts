@@ -13,6 +13,7 @@ import { demoSignaturePng } from '../../demo/seed/waivers-image.js';
 import { FakeJobs } from '../../infra/jobs/index.js';
 import { FakeUploads } from '../../infra/storage/index.js';
 import { revokeBankMethod } from '../billing/transitions/bank.js';
+import { createInvoiceTransitions } from '../billing/transitions/index.js';
 import { paymentIntentsCatchup } from '../billing/transitions/intents.catchup.js';
 import { createInvoiceVoid } from '../billing/transitions/void.js';
 import { createSignedLinksIn } from '../links/service.js';
@@ -29,10 +30,15 @@ const storedOrder: typeof database.forGym = (gymId, fn) => database.forGym(gymId
 });
 const service = createMembersService({ scope: storedOrder, clock, pinSecret: async () => new Uint8Array(32).fill(7) });
 
-/** Erases the member while backend `pid` runs `other`, which goes on once the erasure waits for it. Both must finish. */
-async function erasedBeside(gymId: string, memberId: string, pid: number, goOn: () => void, other: Promise<unknown>) {
-  const erasing = service.eraseMember({ gymId, actor: { kind: 'system' } }, memberId, { revision: 1 }, { jobs: new FakeJobs(clock), timezone: 'UTC' });
-  const settled = Promise.allSettled([other, erasing]);
+type Removal = 'erase' | 'delete';
+const removeWith = (members: typeof service, kind: Removal, gymId: string, memberId: string): Promise<unknown> => {
+  const context = { gymId, actor: { kind: 'system' as const } }, queue = { jobs: new FakeJobs(clock), timezone: 'UTC' };
+  return kind === 'erase' ? members.eraseMember(context, memberId, { revision: 1 }, queue) : members.deleteMember(context, memberId, 1, queue);
+};
+
+/** Erases or deletes the member while backend `pid` runs `other`, which goes on once the removal waits for it. Both must finish. */
+async function erasedBeside(gymId: string, memberId: string, pid: number, goOn: () => void, other: Promise<unknown>, kind: Removal = 'erase') {
+  const settled = Promise.allSettled([other, removeWith(service, kind, gymId, memberId)]);
   try {
     await expect.poll(async () => {
       // eslint-disable-next-line database/system-tables -- The lock-wait probe.
@@ -118,7 +124,7 @@ async function fixture(purpose?: 'sign_waiver' | 'onboarding') {
     signatures: await tx.select().from(waiverSignatures), audits: await tx.select().from(auditEvents) }));
   return { gymId, home, person, bill, linkId: link?.id as string, context, read };
 }
-/** A scope whose transactions take `lock` first and then pause, until the erasure waits for them. */
+/** A scope whose transactions take `lock` first and then pause, until the erasure or deletion waits for them. */
 function paused(lock: (tx: Transaction) => Promise<unknown>) {
   const locked = Promise.withResolvers<number>(), goOn = Promise.withResolvers<void>();
   const scope: typeof database.forGym = (gymId, work) => database.forGym(gymId, async tx => {
@@ -129,8 +135,8 @@ function paused(lock: (tx: Transaction) => Promise<unknown>) {
     await goOn.promise;
     return work(tx);
   });
-  return { scope, beside: async (gymId: string, memberId: string, other: Promise<unknown>) =>
-    erasedBeside(gymId, memberId, await Promise.race([locked.promise, other.then(() => { throw new Error('Finished without its lock'); })]), goOn.resolve, other) };
+  return { scope, beside: async (gymId: string, memberId: string, other: Promise<unknown>, kind?: Removal) =>
+    erasedBeside(gymId, memberId, await Promise.race([locked.promise, other.then(() => { throw new Error('Finished without its lock'); })]), goOn.resolve, other, kind) };
 }
 const expiresAt = '2026-12-08T00:00:00.000Z';
 
@@ -157,26 +163,88 @@ it('finishes beside the removal of a bank account whose debit holds the invoice'
   expect(after.audits.map(row => row.action)).not.toContain('billing.card.revoked');
 });
 
-it('answers a conflict and erases nothing while an invoice is busy at every try', async () => {
-  const f = await fixture('onboarding'), holder = openConnection(database.appUrl, 1), before = await f.read(), jobs = new FakeJobs(clock);
+it('holds an invoice whose bank debit fails while its household is erased', async () => {
+  const f = await fixture(), debit = { invoiceId: f.bill.id, paymentIntentId: 'pi_debit' };
+  await createInvoiceTransitions({ scope: database.forGym, clock }).paymentProcessing(f.context, debit);
+  const { scope, beside } = paused(tx => tx.select().from(invoices).where(eq(invoices.id, f.bill.id)).for('update'));
+  await beside(f.gymId, f.person.id, createInvoiceTransitions({ scope, clock }).processingFailed(f.context, { ...debit, code: 'declined' }));
+  expect(await f.read()).toMatchObject({ people: [{ anonymizedAt: clock.now() }], bills: [{ status: 'open', needsReview: true }] });
+});
+
+it('holds an invoice whose bank debit started while the erasure waited for another lock, once that debit fails', async () => {
+  const f = await fixture(), debit = { invoiceId: f.bill.id, paymentIntentId: 'pi_debit' }, transitions = createInvoiceTransitions({ scope: database.forGym, clock });
+  const lead = await factory('leads', f.gymId, { memberId: f.person.id }), holder = openConnection(database.appUrl, 1);
+  try {
+    const erasing = await holder.sql.begin(async tx => {
+      await tx`select set_config('app.gym_id', ${f.gymId}, true)`;
+      expect(await tx`select id from leads where id = ${lead.id as string} for update`).toHaveLength(1);
+      const { pid } = (await tx<{ pid: number }[]>`select pg_backend_pid() as pid`)[0]!;
+      const removal = Promise.allSettled([removeWith(service, 'erase', f.gymId, f.person.id)]);
+      await expect.poll(async () => {
+        // eslint-disable-next-line database/system-tables -- The lock-wait probe.
+        const [waiting] = await database.system.db.execute<{ n: number }>(sql`select count(*)::int as n from pg_stat_activity where ${pid} = any(pg_blocking_pids(pid))`);
+        return waiting!.n;
+      }, { timeout: 5000, interval: 10 }).toBeGreaterThan(0);
+      clock.advance(1000);
+      expect(await transitions.paymentProcessing(f.context, debit)).toMatchObject({ outcome: 'applied' });
+      return { removal };
+    });
+    expect(await erasing.removal).toMatchObject([{ status: 'fulfilled' }]);
+  } finally { await holder.close(); }
+  expect(await f.read()).toMatchObject({ bills: [{ status: 'processing', needsReview: false }] });
+  clock.advance(1000);
+  await transitions.processingFailed(f.context, { ...debit, code: 'declined' });
+  expect(await f.read()).toMatchObject({ bills: [{ status: 'open', needsReview: true }] });
+});
+
+it.each([['erase', 'invoice'], ['delete', 'member']] as const)('answers a conflict and changes nothing when an attempt to %s a member finds the %s busy at every try', async (kind, busy) => {
+  const f = await fixture('onboarding'), holder = openConnection(database.appUrl, 1);
+  // Only a member without billing records can be deleted.
+  if (kind === 'delete') await database.forGym(f.gymId, tx => tx.delete(invoices));
+  const before = await f.read();
   let calls = 0;
-  // Every other transaction is a try. The invoice is let go between them, so each wait for it ends.
+  // Every other transaction is a try. The row is let go between them, so each wait for it ends.
   const scope: typeof database.forGym = async (gymId, work) => {
     if (calls++ % 2) return database.forGym(gymId, work);
     return await holder.sql.begin(async tx => {
       await tx`select set_config('app.gym_id', ${gymId}, true)`;
-      expect(await tx`select id from invoices where id = ${f.bill.id} for share`).toHaveLength(1);
+      expect(await (busy === 'invoice' ? tx`select id from invoices where id = ${f.bill.id} for share`
+        : tx`select id from members where id = ${f.person.id} for share`)).toHaveLength(1);
       return { result: await database.forGym(gymId, work) };
     }).then(held => held.result as Awaited<ReturnType<typeof work>>);
   };
   try {
-    await expect(createMembersService({ scope, clock }).eraseMember(f.context, f.person.id, { revision: 1 }, { jobs, timezone: 'UTC' }))
-      .rejects.toMatchObject({ code: 'conflict', details: { reason: ['member_busy'] } });
+    await expect(removeWith(createMembersService({ scope, clock }), kind, f.gymId, f.person.id)).rejects.toMatchObject({ code: 'conflict', details: { reason: ['member_busy'] } });
   } finally { await holder.close(); }
   // Four tries with a wait after each but the last.
   expect(calls).toBe(7);
   expect(await f.read()).toEqual(before);
-  await expect(service.eraseMember(f.context, f.person.id, { revision: 1 }, { jobs, timezone: 'UTC' })).resolves.toMatchObject({ householdErased: true });
+  await expect(removeWith(service, kind, f.gymId, f.person.id)).resolves.toMatchObject(kind === 'erase' ? { householdErased: true } : { householdDeleted: true });
+});
+
+// Each holds its first row and then needs the household or the member, which a deletion waiting for that row would hold.
+it.each([['being created', true], ['being created', false], ['being opened', true], ['being opened', false]] as const)(
+  'deletes a member beside their waiver link %s (last member: %s), and the link with them', async (step, last) => {
+    const f = await fixture(step === 'being opened' ? 'sign_waiver' : undefined);
+    await database.forGym(f.gymId, tx => tx.delete(invoices));
+    if (!last) await factory('members', f.gymId, { householdId: f.home.id });
+    const { scope, beside } = paused(tx => step === 'being opened' ? tx.select().from(signedLinks).where(eq(signedLinks.id, f.linkId)).for('update')
+      : tx.select().from(members).where(eq(members.id, f.person.id)).for('update'));
+    const other = step === 'being opened'
+      ? createWaiversService({ scope, clock, uploadsFor: async () => new FakeUploads(f.gymId, clock) }).completeSignedLink(f.gymId, f.linkId, f.person.id)
+      : scope(f.gymId, tx => createSignedLinksIn(tx, f.context, [{ purpose: 'sign_waiver', householdId: f.home.id, memberId: f.person.id, expiresAt }], clock.now()));
+    await beside(f.gymId, f.person.id, other, 'delete');
+    const after = await f.read();
+    expect(after.people.map(row => row.id)).not.toContain(f.person.id);
+    expect(after.homes).toHaveLength(last ? 0 : 1);
+    expect(after.links).toEqual([]);
+  });
+
+it('deletes the last member beside an onboarding link claimed for a portal login, and the link with them', async () => {
+  const f = await fixture('onboarding'), { scope, beside } = paused(tx => tx.select().from(signedLinks).where(eq(signedLinks.id, f.linkId)).for('update'));
+  await database.forGym(f.gymId, tx => tx.delete(invoices));
+  await beside(f.gymId, f.person.id, scope(f.gymId, tx => assertPortalLoginTarget(tx, f.home.id, null, 'payer', clock)), 'delete');
+  expect(await f.read()).toMatchObject({ people: [], homes: [], links: [] });
 });
 
 it('finishes beside a waiver being signed through its link, and deletes the signature', async () => {

@@ -99,7 +99,11 @@ and any other open, clears the Checkout session fields and records
 settings lock before the invoice lock (the order of `processingFailed`) and, after
 the release, revokes that method with `revokeBankMethod`; an ignored release
 revokes nothing. It sends no notice, starts no dunning or retries and changes no
-payment, attempt or other saved method. `recordFlaggedDebit` is the owner's record
+payment, attempt or other saved method. When a processing debit fails or is released
+and the household's last member was erased after it started, `holdErasedDebit` also
+puts the invoice on review hold (`billing.invoice.held`, reason `household_anonymized`),
+as the erasure did for the household's other unpaid invoices, so nobody added to the
+household later is charged for it. `recordFlaggedDebit` is the owner's record
 of a settled Checkout debit the sweep flagged for a `customer_mismatch`, called
 after the payments service read the intent from Stripe as succeeded with the
 invoice's amount and currency. In one transaction under the invoice lock it is
@@ -161,9 +165,9 @@ submitted. For a submitted join unpaid after seven days, `submittedJoinSessions`
 the Checkout sessions the household's links started for the caller to confirm expired
 with the provider (or, with Stripe disconnected, to find in `recordedExpiredSessions`:
 those in `expired_checkout_sessions`), `checkSubmittedJoin` (under the caller's household lock) locks the
-household's links, then its invoices, and answers `ready`, `busy` (another transaction
-holds an invoice: `lockJoinInvoices` never waits for one, since a pay link locks the
-invoice before the household), `wait` (a paid invoice, a
+household's links, then its invoices, and answers `ready`, `link_busy` or `invoice_busy`
+(another transaction holds one: `lockJoinLinks` and `lockJoinInvoices` never wait, since an
+onboarding claim locks its link, and a pay link the invoice, before the household), `wait` (a paid invoice, a
 link that can still start Checkout, an unended reservation or a session not confirmed
 expired) or `keep` (another link but a spare revoked before use, which `joinFollowedUp`
 also reports before any provider call, or another invoice, a used link, a payment, attempt or saved

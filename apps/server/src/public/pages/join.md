@@ -166,9 +166,10 @@ Then, in one transaction under the household lock, it locks the household's link
 then its invoices, its memberships and its members, and checks again. The cleanup of
 unsubmitted admissions locks the links before the members too, as signing a waiver link does,
 and keeps a join whose prospect staff already changed without locking either.
-Neither cleanup waits for an invoice or a member another transaction holds, such as a staff
-pay link being sent or a waiver link being created: that join is left as it is for the next
-run, and is never retained or stalled for it (logged as `public.join.invoice_busy` or
+Neither cleanup waits for a link, an invoice or a member another transaction holds, such as an
+onboarding link being claimed, a staff pay link being sent or a waiver link being created: that
+join is left as it is for the next run, and is never retained or stalled for it (logged as
+`public.join.link_busy`, `public.join.invoice_busy` or
 `public.join.member_busy`). A paid invoice is never
 voided: its join completes through the paid-invoice effect. The join is kept for good
 (`public.join.retained`, so later runs skip it) when staff or the visitor did more than

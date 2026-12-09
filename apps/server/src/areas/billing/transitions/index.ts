@@ -10,7 +10,7 @@ import type { CardSuccess, CardFailure, ManualPayment, ProcessingFailure, Refund
 import type { ChargeOutcome } from '../../../infra/payments/index.js';
 import type { PaymentsResolver } from '../webhooks/inbox.js';
 import { isAssignmentInvoice } from '../assignment-invoices.js';
-import { bankAttemptsExhausted, invoiceLateProcessing, invoiceProcessing, processingIntents, retriesStopped, revokeBankMethod } from './bank.js';
+import { bankAttemptsExhausted, holdErasedDebit, invoiceLateProcessing, invoiceProcessing, processingIntents, retriesStopped, revokeBankMethod } from './bank.js';
 import { nextProcessingAudit } from './processing-audit.js';
 import { logError, logWarn } from '../../../core/log.js';
 import { checkoutReviewAction } from '../runner/reconciliation.js';
@@ -245,6 +245,7 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
           .where(eq(invoices.id, invoice.id));
         await audit(tx, context, clock, processingReleased, 'invoice', invoice.id,
           { ...snapshot(next), paymentIntentId: request.paymentIntentId, code: request.code }, snapshot(invoice));
+        await holdErasedDebit(tx, context, clock, invoice);
         if (unusable !== undefined) await revokeBankMethod(tx, context, clock, invoice, unusable);
         return result('applied', next);
       });
@@ -401,6 +402,7 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
       await audit(tx, context, clock, 'billing.invoice.payment_failed', 'invoice', invoice.id,
         { ...snapshot(next), ...(checkoutFailureCode ? { failureCode: checkoutFailureCode } : {}) }, snapshot(invoice));
     }
+    if (invoice.status === 'processing') await holdErasedDebit(tx, context, clock, invoice);
     if (bankCode === 'payment_method_unusable' && processorId) await revokeBankMethod(tx, context, clock, invoice, processorId);
     const stop = bankCode === 'payment_method_unusable' || bankCode === 'insufficient_funds' && await bankAttemptsExhausted(tx, invoice);
     // `invoice` was read under its lock, so its dunning fields are current: each is set once.

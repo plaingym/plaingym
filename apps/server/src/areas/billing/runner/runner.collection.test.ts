@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { readFile, writeFile } from 'node:fs/promises';
 import { eq } from 'drizzle-orm';
 // eslint-disable-next-line database/system-tables -- Tests turn billing off on the gym row, which the failure transition reads under its lock.
-import { allocateInvoiceNumber, gyms, households, invoices, paymentAttempts, paymentMethods, uuidv7 } from '@plaingym/db';
+import { allocateInvoiceNumber, gyms, households, invoicePaymentIntents, invoices, paymentAttempts, paymentMethods, uuidv7 } from '@plaingym/db';
 import { StripePayments } from '../../../infra/payments/stripe.js';
 import { replayTransport, recordingTransport } from '../../../infra/payments/transport.js';
 import { FixtureRecorder, type Tape } from '../../../infra/payments/recording.js';
@@ -46,6 +46,56 @@ describe('charge runner with PostgreSQL', () => {
     expect(await f.runner.charge(f.gymId, pastDue.id, { mode: 'retry' })).toEqual({ status: 'skipped', reason: 'no_saved_card' });
     expect((await f.read()).attempts).toEqual([]);
     expect((await other.read()).invoices).toEqual([]);
+  });
+  describe.each(['a charge', 'a Checkout', 'a released debit'] as const)('a bank debit that fails after its household was erased (%s)', source => {
+    /** An invoice whose debit started an hour ago. `fail` fails the debit. */
+    async function processing() {
+      const f = await fixture(), bill = await invoice(f), context = { gymId: f.gymId, actor: { kind: 'system' as const } }, paymentIntentId = 'pi_debit';
+      const attempt = source === 'a charge' ? await factory('paymentAttempts', f.gymId, { invoiceId: bill.id, attemptNumber: 1, status: 'pending',
+        paymentIntentId, stripeCustomerId: 'cus_test', savedPaymentMethod: 'pm_test', amountCents: bill.amountCents, currency: bill.currency }) : undefined;
+      const request = { invoiceId: bill.id, paymentIntentId, ...(attempt ? { attemptId: attempt.id } : {}) };
+      expect(await f.transitions.paymentProcessing(context, request)).toMatchObject({ outcome: 'applied', invoice: { status: 'processing' } });
+      f.clock.advance(3_600_000);
+      const members = createMembersService({ scope: db.forGym, clock: f.clock });
+      const erase = () => members.eraseMember(context, f.member.id, { revision: 1 }, { jobs: new FakeJobs(f.clock), timezone: 'UTC' });
+      const fail = () => attempt ? f.transitions.cardFailed(context, { ...request, attemptId: attempt.id, outcome: 'insufficient_funds' })
+        : source === 'a Checkout' ? f.transitions.processingFailed(context, { ...request, code: 'insufficient_funds' })
+          : f.transitions.releaseProcessing(context, { ...request, code: 'insufficient_funds' });
+      const held = async () => {
+        const rows = await f.read();
+        return { invoice: rows.invoices.find(row => row.id === bill.id)!,
+          audits: rows.audits.filter(row => row.action === 'billing.invoice.held' && row.targetId === bill.id).map(row => row.after) };
+      };
+      return { f, bill, context, members, erase, fail, held };
+    }
+    it('holds the invoice for review, so a person added to the household later is never charged for it', async () => {
+      const { f, bill, context, members, erase, fail, held } = await processing();
+      await erase();
+      // The debit may still succeed: the erasure itself holds nothing.
+      expect(await held()).toMatchObject({ invoice: { status: 'processing', needsReview: false }, audits: [] });
+      f.clock.advance(3_600_000);
+      await members.createMember(context, { householdId: f.home.id, firstName: 'New', lastName: 'Person' } as Parameters<typeof members.createMember>[1]);
+      await db.forGym(f.gymId, tx => tx.update(households).set({ stripeCustomerId: 'cus_test' }).where(eq(households.id, f.home.id)));
+      await factory('paymentMethods', f.gymId, { householdId: f.home.id, processorId: 'pm_new', isDefault: true });
+      expect(await fail()).toMatchObject({ outcome: 'applied', invoice: { status: 'past_due' } });
+      f.clock.advance(4 * 86_400_000);
+      const create = vi.spyOn(f.provider, 'createCharge');
+      expect(await f.runner.charge(f.gymId, bill.id, { mode: 'retry' })).toEqual({ status: 'skipped', reason: 'needs_review' });
+      expect(create).not.toHaveBeenCalled();
+      expect(await held()).toMatchObject({ invoice: { status: 'past_due', needsReview: true }, audits: [{ reason: 'household_anonymized' }] });
+    });
+    it('leaves the invoice collectible while another member stays, and one whose debit started after the erasure', async () => {
+      const stays = await processing();
+      await factory('members', stays.f.gymId, { householdId: stays.f.home.id });
+      await stays.erase();
+      await stays.fail();
+      expect(await stays.held()).toMatchObject({ invoice: { status: 'past_due', needsReview: false }, audits: [] });
+      const later = await processing();
+      await later.erase();
+      await db.forGym(later.f.gymId, tx => tx.update(invoicePaymentIntents).set({ recordedAt: new Date(later.f.clock.now().getTime() + 60_000) }));
+      await later.fail();
+      expect(await later.held()).toMatchObject({ invoice: { status: 'past_due', needsReview: false }, audits: [] });
+    });
   });
   it.each([
     ['4242', 'direct'], ['0341', 'direct'], ['3184', 'direct'], ['4242', 'pending'], ['4242', 'restore'],

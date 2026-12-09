@@ -12,10 +12,11 @@ export interface SubmittedJoin { readonly householdId: string; readonly invoiceI
  * `ready`: nothing was paid or can still be paid, so the invoice may be voided. `wait`: a payment may still arrive or be
  * recorded (a Checkout not confirmed closed, a paid invoice whose join is completing), so a later run checks again.
  * `keep`: staff or the visitor did more than the join (another link or invoice, a used link, a payment, an attempt, a saved
- * card, a review hold staff released), so the join is left as it is. `busy`: another transaction holds an invoice, so
- * nothing was decided and a later run checks again.
+ * card, a review hold staff released), so the join is left as it is. `link_busy` and `invoice_busy`: another transaction
+ * holds a link or an invoice, so nothing was decided and a later run checks again.
  */
-export type SubmittedJoinCheck = { readonly outcome: 'wait' | 'keep' | 'busy' } | { readonly outcome: 'ready'; readonly invoice: InvoiceRow };
+export type SubmittedJoinCheck = { readonly outcome: 'wait' | 'keep' | 'link_busy' | 'invoice_busy' }
+  | { readonly outcome: 'ready'; readonly invoice: InvoiceRow };
 const checkoutStarts = ['billing.checkout.started', 'billing.card_setup.started'];
 type LinkState = { readonly id: string; readonly revokedAt: Date | null; readonly usedAt: Date | null };
 /** Any link but a spare revoked before use (a concurrent submission's, or one whose delivery failed) is staff following
@@ -52,6 +53,18 @@ export async function recordedExpiredSessions(tx: Transaction, join: SubmittedJo
 }
 
 /**
+ * Caller holds the household lock, so no link can be added meanwhile. Locks the household's links by ID without waiting,
+ * or returns null when another transaction holds one: an onboarding claim locks its link first and then the household,
+ * so waiting here could deadlock with it. `for no key update`, so a Checkout start holding the invoice can still write a
+ * row naming one of them.
+ */
+export async function lockJoinLinks(tx: Transaction, householdId: string) {
+  const own = eq(signedLinks.householdId, householdId);
+  const links = await tx.select().from(signedLinks).where(own).orderBy(asc(signedLinks.id)).for('no key update', { skipLocked: true });
+  return links.length === (await tx.select({ id: signedLinks.id }).from(signedLinks).where(own)).length ? links : null;
+}
+
+/**
  * Caller holds the household lock, so no invoice can be added meanwhile. Locks the household's invoices by ID without
  * waiting, or returns null when another transaction holds one: a pay link or a bank method's revocation locks the invoice
  * first and then the household, so waiting here could deadlock with it.
@@ -66,20 +79,19 @@ export async function lockJoinInvoices(tx: Transaction, householdId: string): Pr
  * Caller holds the household lock. Locks the household's links, then its invoices (Checkout's order), and decides whether
  * the join's invoice may be voided. `closed` holds the sessions known to have expired: the provider confirmed each since they
  * were read, or, with no provider, {@link recordedExpiredSessions} has it.
- * Writes nothing. Links and invoices are each locked by ID, as the audit catch-up steps lock them, and the links
- * `for no key update`, so a Checkout start holding the invoice can still write a row naming one of them.
+ * Writes nothing, and waits for neither a link nor an invoice.
  */
 export async function checkSubmittedJoin(tx: Transaction, join: SubmittedJoin, closed: ReadonlySet<string>, clock: Clock): Promise<SubmittedJoinCheck> {
   const now = clock.now(), wait = { outcome: 'wait' } as const, keep = { outcome: 'keep' } as const;
-  const links = await tx.select().from(signedLinks).where(eq(signedLinks.householdId, join.householdId))
-    .orderBy(asc(signedLinks.id)).for('no key update');
+  const links = await lockJoinLinks(tx, join.householdId);
+  if (!links) return { outcome: 'link_busy' };
   // The join's own link is the only one it keeps. Any other but a spare is staff following up; a used one finished its Checkout.
   const link = links.find(l => l.id === join.linkId);
   if (!link || links.some(followUp(join)) || link.usedAt) return keep;
   // While the link can start a Checkout, a session could open after the provider's answer.
   if (!link.revokedAt && link.expiresAt > now) return wait;
   const bills = await lockJoinInvoices(tx, join.householdId);
-  if (!bills) return { outcome: 'busy' };
+  if (!bills) return { outcome: 'invoice_busy' };
   const invoice = bills.length === 1 && bills[0]!.id === join.invoiceId ? bills[0]! : undefined;
   if (!invoice) return keep;
   // Paid: the join completes through the paid-invoice effect. Never void a paid invoice.

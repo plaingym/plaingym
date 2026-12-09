@@ -9,7 +9,7 @@ import { forgetUnheldSmsOptOut } from '../../areas/members/sms-opt-out.js';
 import { forgetHouseholdCustomers } from '../../areas/billing/customer-adoption.js';
 import type { Uploads } from '../../infra/storage/index.js';
 import { logError } from '../../core/log.js';
-import { createAdmissionCleanup } from './admission.cleanup.js';
+import { createAdmissionCleanup, lockAdmittedMembers } from './admission.cleanup.js';
 
 export const dropInCleanupJob = 'public.drop_in.cleanup';
 export const dropInAdmissionWindowMs = 24 * 60 * 60 * 1000;
@@ -23,10 +23,10 @@ export function createDropInCleanup(options: { scope?: typeof forGym; clock: Clo
     lock: async (tx, memberId) => {
       const [person] = await tx.select().from(members).where(eq(members.id, memberId));
       const [home] = person ? await tx.select().from(households).where(eq(households.id, person.householdId)).for('update') : [];
-      const people = home ? await tx.select().from(members).where(eq(members.householdId, home.id)).for('update') : [];
-      return { home, people };
+      return { home, people: home ? await lockAdmittedMembers(tx, home.id) : [] };
     },
     claim: async (tx, _gymId, memberId, { home, people }) => {
+      if (!people) return 'member_busy';
       const fresh = people.find(p => p.id === memberId);
       // Any signed waiver, including a partially submitted visit, must keep its immutable images.
       if (!home || home.revision !== 1 || people.length !== 1 || !fresh || fresh.status !== 'prospect'

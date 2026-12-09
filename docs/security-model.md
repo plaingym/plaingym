@@ -1134,7 +1134,8 @@ or signed copies.
   is rethrown for retry after cleanup. The household's open and past-due invoices
   are held for review, and the Checkout session a held invoice still stores is
   expired at Stripe by a retrying job after commit, unless by then the invoice
-  stores another session or can't be paid. Every retry job of an erasure (each revoked card's detach, each held
+  stores another session or can't be paid. An invoice whose bank debit was still
+  processing is held if that debit later fails. Every retry job of an erasure (each revoked card's detach, each held
   invoice's stored Checkout, the release of the erased photo and signature images,
   and the customer redaction) commits in the same transaction as the erasure, so a
   crash or a later failure cannot lose a retry between clearing the local data and

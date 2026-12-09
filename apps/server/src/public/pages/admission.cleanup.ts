@@ -1,10 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, eq, inArray } from 'drizzle-orm';
-import { auditEvents, forGym, writeAudit, type Transaction } from '@plaingym/db';
+import { and, asc, eq, inArray } from 'drizzle-orm';
+import { auditEvents, forGym, members, writeAudit, type Transaction } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
+import { logInfo } from '../../core/log.js';
 import type { Uploads } from '../../infra/storage/index.js';
 
 type Admission = typeof auditEvents.$inferSelect;
+/** What another transaction holds: the admission isn't retained, and the next run tries again. */
+type AdmissionBusy = 'link_busy' | 'member_busy' | 'invoice_busy';
+/**
+ * Caller holds the household lock, so no member can be added meanwhile. Locks the household's members by ID without
+ * waiting, or returns null when another transaction holds one: a new waiver link locks the member first and then the
+ * household, so waiting here could deadlock with it.
+ */
+export async function lockAdmittedMembers(tx: Transaction, householdId: string) {
+  const own = eq(members.householdId, householdId);
+  const people = await tx.select().from(members).where(own).orderBy(asc(members.id)).for('update', { skipLocked: true });
+  return people.length === (await tx.select({ id: members.id }).from(members).where(own)).length ? people : null;
+}
 /** Shared durable claim, storage deletion and completion markers. Eligibility and row deletion stay with each intake. */
 export function createAdmissionCleanup<State>(options: {
   scope: typeof forGym; clock: Clock; uploadsFor(gymId: string): Promise<Uploads>;
@@ -12,7 +25,8 @@ export function createAdmissionCleanup<State>(options: {
   lock(tx: Transaction, targetId: string): Promise<State>;
   memberIds(admission: Admission): string[];
   ready?(admission: Admission): boolean;
-  claim(tx: Transaction, gymId: string, targetId: string, state: State, admission: Admission): Promise<boolean>;
+  /** Removes the admission's rows, or answers false to keep them for good. Answers busy only before it writes anything. */
+  claim(tx: Transaction, gymId: string, targetId: string, state: State, admission: Admission): Promise<boolean | AdmissionBusy>;
 }) {
   const { scope, clock, prefix } = options;
   const admitted = `${prefix}.admitted`, started = `${prefix}.cleanup.started`, cleaned = `${prefix}.cleaned`, retained = `${prefix}.retained`;
@@ -38,7 +52,12 @@ export function createAdmissionCleanup<State>(options: {
       const memberIds = options.memberIds(admission);
       // A committed claim has already removed the eligible rows. Repeat only idempotent storage work.
       if (records.some(row => row.action === started)) return memberIds;
-      if (!await options.claim(tx, gymId, targetId, state, admission)) {
+      const claimed = await options.claim(tx, gymId, targetId, state, admission);
+      if (typeof claimed === 'string') {
+        logInfo(`${prefix}.${claimed}`, { gymId, ...(options.targetType === 'member' ? { memberId: targetId } : { householdId: targetId }) });
+        return null;
+      }
+      if (!claimed) {
         await audit(tx, gymId, targetId, retained);
         return null;
       }

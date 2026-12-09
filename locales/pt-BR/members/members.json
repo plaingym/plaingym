@@ -4,7 +4,7 @@
   "title": "Alunos", "loading": "Carregando…", "noAccess": "Você não tem acesso aos alunos.",
   "failed": "Não foi possível salvar ou carregar estes dados. Confira os campos e tente de novo.",
   "conflict": "Estes dados mudaram. Atualize e revise antes de salvar de novo.",
-  "memberBusy": "Os registros desta pessoa estão em uso agora, então nada foi apagado. Tente de novo em instantes.",
+  "memberBusy": "Os registros desta pessoa estão em uso agora, então nada foi alterado. Tente de novo em instantes.",
   "firstName": "Nome", "lastName": "Sobrenome", "name": "Nome", "email": "E-mail", "phone": "Telefone",
   "dateOfBirth": "Data de nascimento", "dateOfBirthRefused": "Confira a data de nascimento: use uma data de 1900 até hoje.", "dateOfBirthHint": "Necessária para o responsável financeiro da família assinar termos de responsabilidade e consentir com SMS por um aluno menor de 18 anos.", "status": "Situação", "status.prospect": "Interessado", "status.trial": "Experimental", "status.active": "Ativo",
   "status.frozen": "Trancado", "status.cancelled": "Cancelado", "status.visitor": "Visitante", "emailOptOut": "Não enviar e-mails de aluno",
