@@ -179,7 +179,7 @@ function CheckIn({ token, onUnauthorized }: { token: string; onUnauthorized: () 
   return <main ref={root} id="main-content" className="mx-auto flex w-full max-w-3xl min-w-0 flex-1 flex-col gap-4 p-4 sm:gap-6 sm:p-6" aria-busy={busy}
     onPointerDown={() => setActivity((value) => value + 1)} onKeyDown={() => setActivity((value) => value + 1)}>
     <div className="flex flex-wrap items-center justify-between gap-3"><h1 className="text-2xl font-semibold sm:text-3xl [@media(max-height:500px)]:text-xl">{text('title')}</h1>
-      <Button variant="outline" onClick={() => void document.documentElement.requestFullscreen?.().catch(() => undefined)}>{text('fullscreen')}</Button></div>
+      <Button variant="outline" className="min-h-12 px-4 text-lg sm:min-h-16 sm:text-xl" onClick={() => void document.documentElement.requestFullscreen?.().catch(() => undefined)}>{text('fullscreen')}</Button></div>
     {stale && <Alert variant="info" role="status">{text('staleVersion')}</Alert>}
     {screen.kind === 'search' && flow === 'choose' && <Choose onQr={() => setFlow('qr')} onPin={openNamePin}/>}
     {screen.kind === 'search' && flow === 'qr' && <QrCheckin token={token} onUnauthorized={onUnauthorized} onClose={reset} onNamePin={openNamePin} onProgress={qrProgress}/>}
@@ -239,7 +239,7 @@ function Search({ busy, message, onSearch }: { busy: boolean; message?: 'not_fou
   useEffect(() => { if (message && document.activeElement === nameRef.current) scrollName(); }, [message, scrollName]);
   function submit(event: FormEvent) { event.preventDefault(); if (name.trim() && pin.length >= 4 && !busy) { onSearch(name.trim(), pin); setPin(''); } }
   return <form ref={form} className="space-y-4 sm:space-y-6" onSubmit={submit}>
-    {message && <Alert variant={message === 'error' ? 'error' : 'info'} focusOnReveal>{text(message === 'error' ? 'error' : 'notFound')}</Alert>}
+    {message && <Alert className="text-lg sm:text-xl" variant={message === 'error' ? 'error' : 'info'} focusOnReveal>{text(message === 'error' ? 'error' : 'notFound')}</Alert>}
     <Label className="grid gap-2 text-lg sm:text-xl [@media(max-height:500px)]:text-base">{text('name')}<Input ref={nameRef} data-kiosk-focus onFocus={scrollName}
       className="h-12 text-lg sm:h-16 sm:text-2xl [@media(max-height:500px)]:h-12 [@media(max-height:500px)]:text-lg" value={name} onChange={(event) => setName(event.target.value)} autoComplete="off" autoCapitalize="words" required/></Label>
     <div className="space-y-3"><Label className="grid gap-2 text-lg sm:text-xl">{text('pin')}
@@ -285,12 +285,12 @@ function Results({ screen, busy, onChoose, onDone, onMembers }: { screen: Extrac
       + (result?.status === 'checked_in' || result?.status === 'already_checked_in' ? 'border-success bg-success/10' : 'border-border')}>
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4"><Person member={member}/>
         <span className="text-xl font-medium">{text(!result ? 'error' : result.status === 'select_session' ? 'chooseClass' : result.status)}</span></div>
-      {result?.status === 'see_front_desk' && <p className="mt-2 text-sm">{text('frontDeskHelp')}</p>}
       {result?.status === 'select_session' && <div className="grid gap-3 sm:grid-cols-2">
         {result.sessions.map((session) => <Button wrap key={session.id} className={big} disabled={busy} onClick={() => onChoose(member.id, session.id)}>{text('session', { name: session.name, time: timeLabel(session.startsAt) })}</Button>)}
         <Button variant="outline" className={big} disabled={busy} onClick={() => onChoose(member.id, null)}>{text('openMat')}</Button></div>}
     </li>)}</ul>
+    {screen.rows.some(({ result }) => result?.status === 'see_front_desk') && <p className="text-lg sm:text-xl">{text('frontDeskHelp')}</p>}
     <div className="grid gap-3 sm:grid-cols-2"><Button variant="outline" className={big} disabled={busy} onClick={onMembers}>{text('changeMembers')}</Button>
-      <Button variant="outline" className={big} onClick={onDone}>{text('done')}</Button></div>
+      <Button variant={settled(screen.rows) ? 'default' : 'outline'} className={big} onClick={onDone}>{text('done')}</Button></div>
   </section>;
 }

@@ -383,6 +383,7 @@ describe('kiosk check-in screen', () => {
     render(<KioskApp/>);
     await submit();
     expect(screen.getAllByText('Please see the front desk')).toHaveLength(2);
+    expect(screen.getAllByText(/Ask staff for help checking in/)).toHaveLength(1);
     expect(playTone).toHaveBeenCalledWith('attention');
     expect(document.body.textContent).not.toMatch(/past due|amount|billing|waiver/i);
   });

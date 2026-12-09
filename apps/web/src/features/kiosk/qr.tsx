@@ -66,13 +66,13 @@ export function QrCheckin({ token, onUnauthorized, onClose, onNamePin, onProgres
     <h2 tabIndex={-1} data-kiosk-focus className="text-xl font-semibold sm:text-2xl">{text('scan')}</h2>
     {scanning && <><p>{text('cameraHelp')}</p><video ref={video} aria-label={text('camera')} muted playsInline className="aspect-[4/3] w-full rounded-lg bg-muted object-cover"/></>}
     {!scanning && !result && !message && <p role="status">{text('checking')}</p>}
-    {message && <><Alert variant={message === 'noCamera' ? 'info' : 'error'} focusOnReveal={message !== 'noCamera'} role={message === 'noCamera' ? 'status' : 'alert'}>{text(message)}</Alert>
+    {message && <><Alert className="text-lg sm:text-xl" variant={message === 'noCamera' ? 'info' : 'error'} focusOnReveal={message !== 'noCamera'} role={message === 'noCamera' ? 'status' : 'alert'}>{text(message)}</Alert>
       {(message === 'requestError' || message === 'cameraError') && <Button className={big + ' w-full'} onClick={() => { reset(); setScanning(true); }}>{text('retry')}</Button>}
-      {(message === 'cameraError' || message === 'noCamera' || message === 'requestError') && <Button className={big + ' w-full'} onClick={() => { reset(); onNamePin(); }}>{text('usePin')}</Button>}</>}
+      {(message === 'cameraError' || message === 'noCamera' || message === 'requestError') && <Button variant={message === 'noCamera' ? 'default' : 'outline'} className={big + ' w-full'} onClick={() => { reset(); onNamePin(); }}>{text('usePin')}</Button>}</>}
     {result && <div aria-live="polite" className="space-y-4">
       {result.status !== 'see_front_desk' && <p className="wrap-anywhere text-2xl">{result.member.firstName} {result.member.lastInitial}.</p>}
       <p className="text-xl font-semibold">{text(result.status)}</p>
-      {result.status === 'see_front_desk' && <p className="text-sm">{t('kiosk/kiosk:frontDeskHelp')}</p>}
+      {result.status === 'see_front_desk' && <p className="text-lg sm:text-xl">{t('kiosk/kiosk:frontDeskHelp')}</p>}
       {result.status === 'select_session' && <div className="grid gap-3 sm:grid-cols-2">{result.sessions.map((session) =>
         <Button wrap className={big} disabled={busy} key={session.id} onClick={() => { if (code.current) void submit(code.current, session.id); }}>{session.name} · {timeLabel(session.startsAt)}</Button>)}
         <Button variant="outline" className={big} disabled={busy} onClick={() => { if (code.current) void submit(code.current, null); }}>{text('openMat')}</Button>
