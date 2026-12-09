@@ -70,7 +70,7 @@ try {
   await server.listen();
   const address = server.httpServer.address();
   const origin = 'http://' + address.address + ':' + address.port;
-  browser = await chromium.launch({ channel: process.env.E2E_BROWSER_CHANNEL ?? 'msedge', headless: true });
+  browser = await chromium.launch({ channel: process.env.E2E_BROWSER_CHANNEL, headless: true });
   const errors = [], results = [];
   for (const width of [360, 1280]) for (const member of [false, true]) {
     const context = await browser.newContext({ viewport: { width, height: 900 } });

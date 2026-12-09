@@ -58,7 +58,7 @@ const server = createServer(async (req, res) => {
 await new Promise(done => server.listen(0, process.env.E2E_LOOPBACK ?? '127.0.0.1', done));
 let browser;
 try {
-  browser = await chromium.launch({ channel: process.env.E2E_BROWSER_CHANNEL ?? 'msedge', headless: true });
+  browser = await chromium.launch({ channel: process.env.E2E_BROWSER_CHANNEL, headless: true });
   const context = await browser.newContext();
   const page = await context.newPage();
   const errors = []; page.on('pageerror', error => errors.push(error.message));

@@ -69,7 +69,7 @@ const server = createServer(async (req, res) => {
 await new Promise<void>(done => server.listen(0, '127.0.0.1', done)); const address = server.address(); if (!address || typeof address === 'string') throw new Error('Missing port');
 const profile = await mkdtemp(resolve(output, 'profile-'));
 if (!profile.startsWith(output + sep)) throw new Error('Unexpected profile directory');
-const origin = `http://127.0.0.1:${address.port}`, browser = await chromium.launchPersistentContext(profile, { channel: 'msedge', headless: true });
+const origin = `http://127.0.0.1:${address.port}`, browser = await chromium.launchPersistentContext(profile, { channel: process.env.E2E_BROWSER_CHANNEL, headless: true });
 const errors: string[] = [];
 type FixtureRoute = { request(): { method(): string }; continue(): Promise<void>; fulfill(options: { status?: number; headers?: Record<string, string>; json: unknown }): Promise<void> };
 try {

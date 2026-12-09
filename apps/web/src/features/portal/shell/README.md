@@ -116,7 +116,7 @@ the pinned `e2e/` dependencies, run from the repository root:
 node apps/server/node_modules/tsx/dist/cli.mjs apps/web/src/features/portal/shell/tests/browser-check.ts
 ```
 
-The check uses headless Edge with an isolated temporary profile, checks 360 px and
+The check uses headless Chromium (or `E2E_BROWSER_CHANNEL`) with an isolated temporary profile, checks 360 px and
 1280 px, axe A/AA, touch targets, the household picker and header switcher,
 invitations and resets, and Chromium's manifest
 and installability checks. Screenshots are saved under `coverage/portal/browser`.

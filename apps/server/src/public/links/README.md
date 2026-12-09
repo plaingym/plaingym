@@ -371,7 +371,7 @@ the real waiver and invoice-transition services, the existing webhook handler,
 and fake storage/payments. It covers permission denials, cross-purpose/gym and
 household isolation, replay, concurrent operations, expiry and revocation races.
 
-With the separate `e2e` dependencies installed and Edge available, run:
+With the separate `e2e` dependencies and their Chromium installed, run:
 
 ```sh
 pnpm --filter @plaingym/server exec tsx src/public/links/tests/browser-check.ts

@@ -55,7 +55,7 @@ dependencies, run from the repository root:
 node apps/server/node_modules/tsx/dist/cli.mjs apps/web/src/features/portal/schedule/tests/browser-check.ts
 ```
 
-It serves the built app with fixture API replies, uses headless Edge (or
+It serves the built app with fixture API replies, uses headless Chromium (or
 `E2E_BROWSER_CHANNEL`) at 360 px and 1280 px, books, waitlists and cancels for a
 child in the class dialog, creates and replaces a check-in code, pages attendance, and checks
 overflow, 44 px touch targets and axe WCAG A/AA. Screenshots are saved under

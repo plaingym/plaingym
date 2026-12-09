@@ -105,7 +105,7 @@ outbox sign-in link and a new QR code at the kiosk; `portal.runtime.limit.test.t
 checks the signature-image limit. Each file seeds its own sandboxes, so they stay
 well under a minute when the whole suite runs together.
 
-With the separate `e2e` dependencies installed and Edge available,
+With the separate `e2e` dependencies and their Chromium installed,
 `node apps/web/src/features/demo/landing.browser-check.mjs` checks the sandbox
 start page, the floating demo controls and the demo menu (a bottom sheet at 360 px, a side
 panel at 1280 px) at both widths (no horizontal scroll, 44 px targets, axe WCAG

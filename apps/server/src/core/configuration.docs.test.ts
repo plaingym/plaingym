@@ -165,7 +165,7 @@ function serverVariables(): Set<string> {
   if (cachedServerVariables) return cachedServerVariables;
   const files = globSync(['apps/server/src/**/*.{ts,tsx,mjs}', 'packages/db/src/**/*.{ts,tsx,mjs}'], { cwd: root })
     .map((file) => file.replaceAll('\\', '/'))
-    .filter((file) => !/\.test\.[^/]+$|\.test-helper\.[^/]+$|\.mobile-check\.mjs$|\/mobile-check\.mjs$|\/testing\/|\/scenarios\/|vitest\.[^/]*config\.ts$/.test(file));
+    .filter((file) => !/\.test\.[^/]+$|\.test-helper\.[^/]+$|\.mobile-check\.mjs$|\/mobile-check\.mjs$|browser-check\.[^/]+$|\/testing\/|\/scenarios\/|vitest\.[^/]*config\.ts$/.test(file));
   cachedServerVariables = scanVariables(new Map(files.map((file) => [resolve(root, file), read(file)])));
   return cachedServerVariables;
 }

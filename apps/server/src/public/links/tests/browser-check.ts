@@ -96,7 +96,7 @@ const server = createServer(async (req, res) => {
 await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
 const address = server.address(); if (!address || typeof address === 'string') throw new Error('No fixture port');
 const origin = 'http://127.0.0.1:' + address.port;
-const browser = await chromium.launch({ channel: 'msedge', headless: true });
+const browser = await chromium.launch({ channel: process.env.E2E_BROWSER_CHANNEL, headless: true });
 try {
   const page = await browser.newPage();
   page.on('pageerror', (error: Error) => errors.push(error.message));

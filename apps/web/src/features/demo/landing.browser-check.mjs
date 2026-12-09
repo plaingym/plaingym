@@ -56,7 +56,7 @@ const timer = setTimeout(() => { console.error('Demo browser check timed out'); 
 try {
   await server.listen();
   const address = server.httpServer.address();
-  browser = await chromium.launch({ channel: process.env.E2E_BROWSER_CHANNEL ?? 'msedge', headless: true });
+  browser = await chromium.launch({ channel: process.env.E2E_BROWSER_CHANNEL, headless: true });
   const errors = [], results = [];
   // English in both themes; Brazilian Portuguese in the light theme. The gym without online joining also has no ranks.
   const runs = [];

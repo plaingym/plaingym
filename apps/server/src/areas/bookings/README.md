@@ -381,6 +381,6 @@ node apps/web/src/features/bookings/browser-check.mjs
 It exercises booking/cancellation, dialog stale-count recovery and membership
 price labels at 360 and 1280 px, checks overflow and 44 px panel targets, runs
 axe WCAG A/AA, and writes screenshots/results under
-`coverage/bookings/browser`. It defaults to installed Edge; set
-`E2E_BROWSER_CHANNEL` for another installed Playwright channel, and
+`coverage/bookings/browser`. It defaults to Playwright's bundled headless
+Chromium; set `E2E_BROWSER_CHANNEL` for an installed browser channel, and
 `E2E_LOOPBACK` to bind another IPv4 loopback address.

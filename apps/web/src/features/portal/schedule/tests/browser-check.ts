@@ -78,7 +78,7 @@ await new Promise<void>(done => server.listen(0, loopback, done)); const address
 const profile = await mkdtemp(resolve(output, 'profile-'));
 if (!profile.startsWith(output + sep)) throw new Error('Unexpected profile directory');
 const origin = `http://${loopback}:${address.port}`;
-const browser = await chromium.launchPersistentContext(profile, { channel: process.env.E2E_BROWSER_CHANNEL ?? 'msedge', headless: true });
+const browser = await chromium.launchPersistentContext(profile, { channel: process.env.E2E_BROWSER_CHANNEL, headless: true });
 const errors: string[] = [];
 try {
   const page = await browser.newPage(); page.on('pageerror', (error: Error) => errors.push(error.message));

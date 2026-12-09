@@ -111,7 +111,7 @@ dependencies, run from the repository root:
 node apps/server/node_modules/tsx/dist/cli.mjs apps/web/src/features/portal/household/tests/browser-check.ts
 ```
 
-The check serves the built portal with API fixtures in headless Edge and opens
+The check serves the built portal with API fixtures in headless Chromium and opens
 the billing (with its class credits), waivers and household pages as a payer, and
 the billing, waivers and household pages as an adult member, at 360 px and
 1280 px, including the signing and edit dialogs, the phone menu, a failed

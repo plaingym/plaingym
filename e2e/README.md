@@ -38,7 +38,10 @@ during recovery. The hosted Ubuntu runner already has Chromium's system librarie
 installs only the browser (`playwright install chromium`), skipping the `apt-get` step of
 `--with-deps`, which can stall for many minutes on a slow package mirror. On Windows use
 `pnpm.cmd` if PowerShell blocks unsigned command shims. Set `E2E_BROWSER_CHANNEL=msedge` to
-use an installed Edge instead of bundled Chromium.
+use an installed Edge instead of bundled Chromium. The browser checks next to the app code
+(`*browser-check*` files) use the same bundled Chromium and the same variable. Bundled
+headless Chromium opens no desktop window; installed Edge in headless mode can leave stale
+entries in the Windows task switcher if it is killed.
 
 After its specs, shard 1 also installs the workspace and runs the public pages' three browser
 checks (`apps/server/src/public/pages/README.md`) and the `mobile-check.mjs` of the campaigns,

@@ -48,7 +48,7 @@ const address = server.address();
 if (!address || typeof address === 'string') throw new Error('Missing server address');
 const profile = await mkdtemp(resolve(output, 'profile-'));
 if (!profile.startsWith(output + sep)) throw new Error('Unexpected profile directory');
-const origin = `http://127.0.0.1:${address.port}`, browser = await chromium.launchPersistentContext(profile, { channel: 'msedge', headless: true });
+const origin = `http://127.0.0.1:${address.port}`, browser = await chromium.launchPersistentContext(profile, { channel: process.env.E2E_BROWSER_CHANNEL, headless: true });
 const errors = [];
 try {
   const page = await browser.newPage(); page.on('pageerror', (error) => errors.push(error.message));

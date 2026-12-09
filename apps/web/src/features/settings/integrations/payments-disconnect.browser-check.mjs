@@ -39,7 +39,7 @@ await new Promise((done) => server.listen(0, '127.0.0.1', done));
 const origin = 'http://127.0.0.1:' + server.address().port;
 const words = { en: { disconnect: 'Disconnect Stripe', title: 'Disconnect Stripe?', open: 'Payment pages may still be open', unfinished: 'Payments may still be in progress' },
   'pt-BR': { disconnect: 'Desconectar a Stripe', title: 'Desconectar a Stripe?', open: 'Páginas de pagamento podem continuar abertas', unfinished: 'Pode haver pagamentos em andamento' } };
-const browser = await chromium.launch({ channel: process.env.E2E_BROWSER_CHANNEL ?? 'msedge', headless: true }), errors = [];
+const browser = await chromium.launch({ channel: process.env.E2E_BROWSER_CHANNEL, headless: true }), errors = [];
 const timer = setTimeout(() => { console.error('Disconnect Stripe browser check timed out'); process.exit(1); }, 180_000);
 try {
   for (const lang of ['en', 'pt-BR']) for (const width of [360, 1280]) {
