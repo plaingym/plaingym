@@ -11,9 +11,12 @@ unknown or ambiguous dependencies remain retryable.
 A Checkout session the provider now reports expired clears `checkoutSessionId`
 and `checkoutExpiresAt` of the open or past-due invoice that stores that exact
 session, under its lock, and audits `billing.webhook.checkout_expired`. A newer
-stored session, a paid invoice, a session still open, or a replay changes nothing.
-An expired card setup session is audited once, with the same action, on the signed link
-that started it (`signed_link_sessions`).
+stored session, a paid invoice, a session still open, or a replay changes no invoice.
+An expired card setup session a signed link started (`signed_link_sessions`) is audited
+once, with the same action, on that link, unless a disconnect or a skipped test-mode event
+already recorded it. Both kinds are recorded once in
+`expired_checkout_sessions` (`recordExpiredSessions`, `../../expired-sessions.ts`), a payment
+session also when no invoice stores it any more.
 
 Intents use `applyChargeOutcome`; payment Checkout uses `cardSucceeded` without
 an attempt ID. Charge IDs come from `latestChargeId`. Both paths request

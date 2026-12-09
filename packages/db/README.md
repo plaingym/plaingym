@@ -568,6 +568,17 @@ payment the dispute is about, in the payment's currency and at most the payment,
 (`invoice_dispute_records_disputed_amount_check`). Existing rows keep null, as does a dispute Stripe reports in another
 currency; null counts as the whole payment once the dispute is lost. The previous minor release neither reads nor writes it.
 
+Migration `0081_stripe_disconnects.sql` adds two gym-owned tables with forced row-level security
+(`src/schema/stripe-state.ts`) and fills them from the audit rows the app read before, which stay unchanged. Neither is
+in gym exports, and what an earlier release audits after a rollback is not caught up.
+
+* `stripe_disconnects`: one row per `integrations.stripe_removed` audit, under its ID, with its time as
+  `disconnected_at`, indexed by `(gym_id, disconnected_at)`.
+* `expired_checkout_sessions`: one row per gym and Checkout `session_id` known to have expired at Stripe, with the first
+  time it was recorded (`recorded_at`). The sessions come from the disconnect audits' `expiredSessions`, the
+  `expiredSessionId` of `billing.webhook.checkout_expired`, `billing.runner.checkout_released` and
+  `billing.webhook.expiry_finished`, and the `sessionId` of `billing.checkout.expired`.
+
 Keep the SQL file name, journal tag, index and snapshot name aligned.
 
 `databaseCode(error)` returns a database error's SQLSTATE code, also when Drizzle wraps the driver
@@ -938,6 +949,8 @@ guaranteed order either.
 | display_documents | Text, PDF and image documents for the gym's displays, in order |
 | round_timers | Round timers, their public keys and their shared run state |
 | gym_stripe_states | The gym's latest Stripe save modes, its latest switch snapshot and its latest test-mode switch |
+| stripe_disconnects | Each time the gym's owner disconnected Stripe |
+| expired_checkout_sessions | Checkout sessions known to have expired at Stripe, which can never be paid |
 | household_stripe_customers | Every Stripe customer a household was linked to, how, and when it was adopted |
 | stripe_customer_creations | Per-household state of creating its Stripe customer: reservation, attempt and hold |
 | invoice_dispute_records | Stripe disputes seen on an invoice, the disputed payment and amount, and when clearing test data closed them |

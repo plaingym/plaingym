@@ -12,6 +12,7 @@ import type { PaymentEvent, Payments } from '../../../infra/payments/index.js';
 import { PaymentWebhookError } from '../../../infra/payments/webhook-error.js';
 import { ensureCaughtUp } from '../../../core/ensure-caught-up.js';
 import { stripeDisconnected } from '../../settings/stripe-disconnected.js';
+import { recordExpiredSessions } from '../expired-sessions.js';
 import { createWebhookInboxRecovery, resetRedeliveredDispatch } from './inbox-recovery.js';
 import { closingEvent, unprocessedStripeEvents } from './inbox-unfinished.js';
 import { expiryFinishedAction, latestTestSwitch, stripeSwitchSnapshot, StripeTestModeSwitched, withProviderWrites } from '../stripe-writes.js';
@@ -241,9 +242,13 @@ export function createWebhookInbox(options: {
           await tx.update(stripeEvents).set({ processedAt: clock.now(), error: null, failedAt: null }).where(match(context.gymId, input.eventId));
           if (skipped) await writeAudit(tx, { gymId: context.gymId, actorKind: 'system', action: testEventSkippedAction,
             targetType: 'stripe_event', targetId: row.id, before: null, after: { eventId: event.id, type: event.type }, occurredAt: clock.now() });
-          // The disconnect may have left this page open, and an unpaid join's cleanup can't ask Stripe about it without a key.
-          if (handler && !payments && event.type === 'checkout.session.expired') await writeAudit(tx, { gymId: context.gymId, actorKind: 'system',
-            action: expiryFinishedAction, targetType: 'stripe_event', targetId: row.id, after: { expiredSessionId: event.objectId }, occurredAt: clock.now() });
+          // An expiry finished without its handler: a disconnect may have left the page open, and an unpaid join's cleanup
+          // can't ask Stripe about it without a key.
+          if (handler && (skipped || !payments) && event.type === 'checkout.session.expired') {
+            await recordExpiredSessions(tx, context.gymId, [event.objectId], clock.now());
+            if (!payments) await writeAudit(tx, { gymId: context.gymId, actorKind: 'system',
+              action: expiryFinishedAction, targetType: 'stripe_event', targetId: row.id, after: { expiredSessionId: event.objectId }, occurredAt: clock.now() });
+          }
         });
       } catch (error) {
         try {

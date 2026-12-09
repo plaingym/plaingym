@@ -70,6 +70,12 @@ and [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 - Staff can now remove a member's unused private lesson credits, with a reason. While you are rolled back to the previous
   minor release, removed credits stay removed, but the **Private lessons** tab of a member whose latest credit history
   has a removal doesn't load.
+- When Stripe was disconnected and which Stripe payment pages expired are now kept in tables of their own, filled by the
+  upgrade from the earlier audit records. What an earlier release records while you are rolled back to it is not caught
+  up. If you disconnect Stripe after upgrading again, an unpaid online join whose payment page expired while you were
+  rolled back can stay open for staff to void. If you rolled back to a nightly release and disconnected and reconnected
+  Stripe there, check in Stripe the card refunds of private lessons cancelled before that disconnect: the app can send
+  one you already refunded in Stripe yourself.
 
 ## [1.2.0] - 2026-12-05
 

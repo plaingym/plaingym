@@ -13,6 +13,7 @@ import { ensureCaughtUp } from '../../core/ensure-caught-up.js';
 import { signedLinkWaiversComplete } from '../waivers/waivers.js';
 import { createCustomersService, customerUnlinkedAction, CustomerUnavailable } from './customers.js';
 import { isAssignmentInvoice } from './assignment-invoices.js';
+import { recordExpiredSessions } from './expired-sessions.js';
 import { readGymSettings } from '../settings/settings.js';
 import { stripeSwitchSnapshot, stripeWriteCurrent } from './stripe-writes.js';
 import { createCardHandlers } from './webhooks/handlers/methods.js';
@@ -414,6 +415,7 @@ export function createSignedLinkCheckout(options: SignedCheckoutOptions) {
           await tx.update(invoices).set({ checkoutSessionId: null,
             checkoutExpiresAt,
           }).where(eq(invoices.id, invoice.id));
+          await recordExpiredSessions(tx, gymId, [session.id], clock.now());
           await audit(tx, gymId, 'billing.checkout.expired', linkId, { sessionId: session.id });
           await audit(tx, gymId, 'billing.checkout.reservation_renewed', linkId, { expiresAt: checkoutExpiresAt.toISOString() });
         });

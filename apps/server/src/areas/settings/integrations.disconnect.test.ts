@@ -3,7 +3,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 // eslint-disable-next-line database/system-tables -- Fixtures store received Stripe events and read whether they were finished.
-import { auditEvents, gymStripeStates, gyms, households, householdStripeCustomers, invoices, memberships, paymentAttempts, paymentMethods, payments, stripeEvents, uuidv7, type Transaction } from '@plaingym/db';
+import { auditEvents, expiredCheckoutSessions, gymStripeStates, gyms, households, householdStripeCustomers, invoices, memberships, paymentAttempts, paymentMethods, payments, stripeDisconnects, stripeEvents, uuidv7, type Transaction } from '@plaingym/db';
+// eslint-disable-next-line no-restricted-imports, database/system-tables -- Removing audit rows needs the maintenance role on the disposable database.
+import { openConnection } from '@plaingym/db/client';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { AppError, staffRoles, type StaffRole } from '@plaingym/shared';
@@ -187,6 +189,9 @@ describe('disconnecting Stripe', () => {
       after: { mode: null, endpointId: null, pagesClosed: 3, pagesLeftOpen: 0, actionNeeded: 1 } });
     expect(JSON.stringify(audit)).not.toContain(f.apiKey);
     expect(after.state).toMatchObject([{ savedMode: null, lastSavedMode: mode, switchSnapshotId: audit!.id, switchSnapshotReason: 'stripe_removed' }]);
+    const disconnects = (gymId: string) => database.forGym(gymId, tx => tx.select({ id: stripeDisconnects.id, at: stripeDisconnects.disconnectedAt }).from(stripeDisconnects));
+    expect(await disconnects(f.gymId)).toEqual([{ id: audit!.id, at: audit!.occurredAt }]);
+    expect(await disconnects(other.gymId)).toEqual([]);
     // The other gym keeps its key, its page and its endpoint.
     expect(await snapshot(other.gymId)).toEqual(otherBefore);
     expect(other.status(otherPay.session.id)).toBe('open');
@@ -499,6 +504,14 @@ describe('a key Stripe refuses, or settings that can’t be read', () => {
 });
 
 describe('an unpaid online join whose payer had opened a Stripe page', () => {
+  /** The audits of disconnects and expired pages are history: the cleanup decides the same without them. */
+  async function dropExpiryAudits(gymId: string) {
+    const maintenance = openConnection(database.maintenanceUrl, 1);
+    try {
+      await maintenance.sql`delete from audit_events where gym_id = ${gymId} and action in ('integrations.stripe_removed', 'billing.webhook.expiry_finished',
+        'billing.webhook.checkout_expired', 'billing.runner.checkout_released', 'billing.checkout.expired')`;
+    } finally { await maintenance.close(); }
+  }
   /** Submitted the day before the disconnect. The cleanup runs after it, with no provider. */
   async function unpaidJoin(f: Connected) {
     const home = await factory('households', f.gymId), person = await factory('members', f.gymId, { householdId: home.id, status: 'prospect' });
@@ -511,8 +524,8 @@ describe('an unpaid online join whose payer had opened a Stripe page', () => {
     await audit('billing.checkout.started', 'signed_link', link.id, { sessionId: session.id });
     await audit('public.join.submitting', 'household', home.id);
     await audit('public.join.received', 'household', home.id, { invoiceId: bill.id, linkId: link.id, membershipIds: [membership.id] });
-    const clean = (at: string) => createJoinCleanup({ scope: database.forGym, clock: new TestClock(at), uploadsFor: async () => { throw new Error('No uploads'); },
-      paymentsFor: createPaymentsResolver({ key, scope: database.forGym }) }).run(f.gymId, 'UTC');
+    const clean = async (at: string) => { await dropExpiryAudits(f.gymId); return createJoinCleanup({ scope: database.forGym, clock: new TestClock(at), uploadsFor: async () => { throw new Error('No uploads'); },
+      paymentsFor: createPaymentsResolver({ key, scope: database.forGym }) }).run(f.gymId, 'UTC'); };
     const read = () => database.forGym(f.gymId, async tx => ({
       invoice: (await tx.select().from(invoices).where(eq(invoices.id, bill.id)))[0]!.status,
       membership: (await tx.select().from(memberships).where(eq(memberships.id, membership.id)))[0]!.status,
@@ -523,9 +536,9 @@ describe('an unpaid online join whose payer had opened a Stripe page', () => {
   const voided = { invoice: 'void', membership: 'cancelled', settled: ['public.join.voided'] };
   const waiting = { invoice: 'open', membership: 'pending', settled: [] };
   /** Stripe's stored expiry event for a page, not dispatched yet. */
-  const expiryEvent = (f: Connected, objectId: string) => {
+  const expiryEvent = (f: Connected, objectId: string, livemode = true) => {
     const id = 'evt_expired_' + uuidv7(), type = 'checkout.session.expired';
-    return factory('stripeEvents', f.gymId, { eventId: id, type, payload: { id, type, gymId: f.gymId, objectId, objectKind: 'checkout', livemode: true } });
+    return factory('stripeEvents', f.gymId, { eventId: id, type, payload: { id, type, gymId: f.gymId, objectId, objectKind: 'checkout', livemode } });
   };
   const dispatch = (f: Connected, paymentsFor: PaymentsResolver, eventId: string, replay = false) => inboxFor(paymentsFor).inbox
     .dispatch({ eventId, replay }, { gymId: f.gymId, timezone: 'UTC', clock, jobId: uuidv7(), attempt: 1 });
@@ -545,7 +558,9 @@ describe('an unpaid online join whose payer had opened a Stripe page', () => {
         await dispatch(f, async () => f.provider, event.eventId);
         await dispatch(f, async () => f.provider, event.eventId, true);
       }
+      // A replay adds neither an audit nor a record.
       expect(await recorded()).toEqual(reported ? [{ expiredSessionId: setup.id }] : []);
+      expect((await database.forGym(f.gymId, tx => tx.select().from(expiredCheckoutSessions))).map(item => item.sessionId)).toEqual(reported ? [setup.id] : []);
       expect((await f.disconnect()).status).toBe(200);
       expect((await removals(f.gymId))[0]).toMatchObject({ after: { expiredSessions: [join.session.id] } });
       expect(await join.clean('2026-11-10T12:00:00Z')).toBe(reported ? 1 : 0);
@@ -564,8 +579,6 @@ describe('an unpaid online join whose payer had opened a Stripe page', () => {
     const { session } = await checkout.start(f.gymId, join.link.id);
     expect(session.id).not.toBe(join.session.id);
     await billing(false);
-    // The invoice holds the new page by now, so the old one's webhook records nothing.
-    await dispatch(f, async () => f.provider, (await expiryEvent(f, join.session.id)).eventId);
     expect((await f.disconnect()).status).toBe(200);
     expect((await removals(f.gymId))[0]).toMatchObject({ after: { expiredSessions: [session.id] } });
     expect(await join.clean('2026-11-10T12:00:00Z')).toBe(1);
@@ -586,6 +599,66 @@ describe('an unpaid online join whose payer had opened a Stripe page', () => {
     expect(await join.read()).toEqual(voided);
     expect(await elsewhere.clean('2026-11-10T12:00:00Z')).toBe(0);
     expect(await elsewhere.read()).toEqual(waiting);
+  });
+
+  /** Stripe refuses every call about a Checkout page, so a disconnect leaves them open. */
+  const refusePages = (f: Connected) => {
+    f.stripe.before = (_method, path) => { if (path.includes('/checkout/sessions/')) throw Object.assign(new Error('Not permitted'), { statusCode: 403 }); };
+  };
+  const expiredIds = (gymId: string) => database.forGym(gymId, tx => tx.select().from(expiredCheckoutSessions)).then(rows => rows.map(item => item.sessionId));
+
+  it('is voided when the retries of its page’s expiry event ran out before the disconnect; one with no expiry waits', async () => {
+    const f = await connected(), other = await connected(), join = await unpaidJoin(f), open = await unpaidJoin(f), elsewhere = await unpaidJoin(other);
+    const event = await expiryEvent(f, join.session.id);
+    await factory('stripeEventRecovery', f.gymId, { eventId: event.id, resets: 0, exhaustedAt: clock.now() } as never);
+    // An event that reports no expiry doesn't count.
+    const paid = await factory('stripeEvents', f.gymId, { type: 'checkout.session.completed', payload: { objectId: open.session.id } });
+    await factory('stripeEventRecovery', f.gymId, { eventId: paid.id, resets: 0, exhaustedAt: clock.now() } as never);
+    for (const gym of [f, other]) {
+      refusePages(gym);
+      expect((await gym.disconnect({ leavePagesOpen: true })).status).toBe(200);
+    }
+    expect((await removals(f.gymId))[0]).toMatchObject({ after: { pagesLeftOpen: 2, expiredSessions: [join.session.id] } });
+    expect(await expiredIds(f.gymId)).toEqual([join.session.id]);
+    expect(await expiredIds(other.gymId)).toEqual([]);
+    expect(await join.clean('2026-11-10T12:00:00Z')).toBe(1);
+    expect(await join.read()).toEqual(voided);
+    expect(await open.read()).toEqual(waiting);
+    expect(await elsewhere.clean('2026-11-10T12:00:00Z')).toBe(0);
+    expect(await elsewhere.read()).toEqual(waiting);
+  });
+
+  it.each([true, false])('is voided when the handler of a test-mode expiry event runs during the disconnect (event stored in time for it: %s)', async (inTime) => {
+    const f = await connected('test'), join = await unpaidJoin(f);
+    await f.provider.expireCheckout(join.session.id);
+    const event = await expiryEvent(f, join.session.id, false);
+    await factory('stripeEventRecovery', f.gymId, { eventId: event.id, resets: 0, exhaustedAt: clock.now() } as never);
+    f.stripe.before = async () => {
+      refusePages(f);
+      expect((await f.disconnect({ leavePagesOpen: true })).status).toBe(200);
+      f.stripe.before = undefined;
+      expect(await expiredIds(f.gymId)).toEqual([join.session.id]);
+      // What an event stored after the disconnect read the others leaves.
+      if (!inTime) await database.forGym(f.gymId, tx => tx.delete(expiredCheckoutSessions));
+    };
+    await dispatch(f, async () => f.provider, event.eventId);
+    expect(await expiredIds(f.gymId)).toEqual([join.session.id]);
+    expect(await join.clean('2026-11-10T12:00:00Z')).toBe(1);
+    expect(await join.read()).toEqual(voided);
+  });
+
+  it('is voided when a page one disconnect left open expired before the next one', async () => {
+    const f = await connected(), join = await unpaidJoin(f);
+    refusePages(f);
+    expect((await f.disconnect({ leavePagesOpen: true })).status).toBe(200);
+    f.stripe.before = undefined;
+    expect((await f.saveKey()).status).toBe(200);
+    // No invoice stores the page any more.
+    await f.provider.expireCheckout(join.session.id);
+    await dispatch(f, async () => f.provider, (await expiryEvent(f, join.session.id)).eventId);
+    expect((await f.disconnect()).status).toBe(200);
+    expect(await join.clean('2026-11-10T12:00:00Z')).toBe(1);
+    expect(await join.read()).toEqual(voided);
   });
 
   it('is voided when the disconnect closed the page', async () => {

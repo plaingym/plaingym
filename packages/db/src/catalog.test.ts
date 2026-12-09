@@ -40,12 +40,12 @@ it('creates independent template clones with restricted app connections', async 
     await first('households', gym);
     expect(await database.forGym(gym, (tx) => tx.select().from(households))).toHaveLength(1);
     expect(await other.forGym(gym, (tx) => tx.select().from(households))).toEqual([]);
-    expect(await assertCatalog(other.app.sql)).toEqual({ tableCount: 107, tenantTableCount: 95 });
+    expect(await assertCatalog(other.app.sql)).toEqual({ tableCount: 109, tenantTableCount: 97 });
   } finally { await other.cleanup(); }
 });
 it('serializes concurrent migration runners and keeps security setup idempotent', async () => {
   await Promise.all([migrateDatabase(database.maintenanceUrl), migrateDatabase(database.maintenanceUrl)]);
-  expect(await assertCatalog(database.app.sql)).toEqual({ tableCount: 107, tenantTableCount: 95 });
+  expect(await assertCatalog(database.app.sql)).toEqual({ tableCount: 109, tenantTableCount: 97 });
 });
 // The image smoke test runs only where an image is built, so its copies of these values are checked here.
 it('keeps the image smoke test in step with the schema and the app restore settings', async () => {

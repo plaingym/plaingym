@@ -2,7 +2,7 @@
 import '@hono/zod-openapi';
 import { eq } from 'drizzle-orm';
 import { describe, expect, it, vi } from 'vitest';
-import { billingTransitionEffects, payments as paymentRows, refunds, writeAudit } from '@plaingym/db';
+import { billingTransitionEffects, payments as paymentRows, refunds, uuidv7 } from '@plaingym/db';
 // eslint-disable-next-line database/system-tables -- Test-only: stores and clears the gym's Stripe settings directly.
 import { gyms } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
@@ -15,11 +15,12 @@ import { createBillingDashboardService } from '../dashboard/billing.js';
 import { cancelFixture, fixtureNow, type CancelFixture } from '../privates/cancel.test-helper.js';
 import { createRevenueReportService } from '../reports/revenue.js';
 import { createGymSettingsAccessor } from '../settings/settings.js';
+import { recordStripeDisconnect } from '../settings/stripe-disconnected.js';
 import { authorize } from '../staff/auth.permissions.js';
 import { createDisputeRefundWriter } from './disputes-refunds.js';
 import { createPaymentRoutes } from './payments.routes.js';
 import { stripeRefundRecorded } from './stripe-refund-record.js';
-import { recordStripeSave, stripeRemovedAction } from './stripe-writes.js';
+import { recordStripeSave } from './stripe-writes.js';
 import { createInvoiceTransitions } from './transitions/index.js';
 
 const db = useTestDatabase(), origin = 'https://gym.example.test';
@@ -27,13 +28,13 @@ const settings = createGymSettingsAccessor({ scope: db.forGym });
 const usd = (amountCents: number) => ({ amountCents, currency: 'USD' as const });
 const refused = (reason: string) => ({ code: 'conflict', details: { reason: [reason] } });
 
-/** Stores what a Stripe save (`live`) or the owner's disconnect (null) leaves behind, and gives or takes the provider. */
+/** Stores what a Stripe save (`live`) or the owner's disconnect (null) leaves behind but its audit row, and gives or takes the provider. */
 async function saveStripe(f: CancelFixture, mode: 'live' | null) {
   await db.forGym(f.gymId, async tx => {
     await tx.update(gyms).set({ stripeConfig: mode && 'stored' }).where(eq(gyms.id, f.gymId));
-    const audit = await writeAudit(tx, { gymId: f.gymId, actorKind: 'user', actorUserId: f.staffUser.id, targetType: 'gym', targetId: f.gymId,
-      action: mode ? 'integrations.stripe_updated' : stripeRemovedAction, occurredAt: f.clock.now() });
+    const audit = { id: uuidv7(), occurredAt: f.clock.now() };
     await recordStripeSave(tx, f.gymId, { auditId: audit.id, before: mode ? null : 'live', after: mode });
+    if (!mode) await recordStripeDisconnect(tx, f.gymId, audit);
   });
   f.stripe.connected = mode !== null;
   f.clock.set(new Date(f.clock.now().getTime() + 60_000));

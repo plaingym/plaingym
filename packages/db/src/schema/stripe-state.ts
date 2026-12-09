@@ -29,6 +29,17 @@ export const gymStripeStates = pgTable('gym_stripe_states', {
     ['stripe_test_cleared', 'stripe_removed', 'stripe_mode_changed']),
 ]).enableRLS();
 
+/** Each time the gym's owner disconnected Stripe. A row's ID is that of the disconnect's audit row. */
+export const stripeDisconnects = pgTable('stripe_disconnects', {
+  ...base(), disconnectedAt: instant('disconnected_at').notNull(),
+}, (t) => [...scoped('stripe_disconnects', t), index('stripe_disconnects_at_idx').on(t.gymId, t.disconnectedAt)]).enableRLS();
+
+/** Checkout sessions known to have expired at Stripe, one row each: an expired session can never be paid. */
+export const expiredCheckoutSessions = pgTable('expired_checkout_sessions', {
+  ...base(), sessionId: text('session_id').notNull(), recordedAt: instant('recorded_at').notNull(),
+}, (t) => [...scoped('expired_checkout_sessions', t),
+  unique('expired_checkout_sessions_session_key').on(t.gymId, t.sessionId)]).enableRLS();
+
 /**
  * Every Stripe customer a household has been linked to, whether the app created it or matched an existing one, and
  * when the household adopted it. Rows go only with their household, so a past link stays known after the household

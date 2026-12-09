@@ -2,8 +2,8 @@
 import { eq } from 'drizzle-orm';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { uuidv7 } from './id.js';
-import { gymStripeStates, householdStripeCustomers, invoiceDisputeRecords, paymentMethodImports, stripeCustomerCreations }
-  from './schema/stripe-state.js';
+import { expiredCheckoutSessions, gymStripeStates, householdStripeCustomers, invoiceDisputeRecords, paymentMethodImports,
+  stripeCustomerCreations, stripeDisconnects } from './schema/stripe-state.js';
 import { assertCatalog } from './security/catalog.js';
 import { useTestDatabase } from './testing/database.js';
 import { createFactories } from './testing/factories.js';
@@ -18,12 +18,13 @@ beforeAll(async () => { await factory('gyms', gymA); await factory('gyms', gymB)
 const tables = [
   ['gymStripeStates', gymStripeStates], ['householdStripeCustomers', householdStripeCustomers],
   ['stripeCustomerCreations', stripeCustomerCreations], ['invoiceDisputeRecords', invoiceDisputeRecords],
-  ['paymentMethodImports', paymentMethodImports],
+  ['paymentMethodImports', paymentMethodImports], ['stripeDisconnects', stripeDisconnects],
+  ['expiredCheckoutSessions', expiredCheckoutSessions],
 ] as const;
 
 describe('Stripe state storage boundaries', () => {
   it('passes the live forced-RLS and composite-reference catalog check', async () => {
-    expect(await assertCatalog(database.app.sql)).toEqual({ tableCount: 107, tenantTableCount: 95 });
+    expect(await assertCatalog(database.app.sql)).toEqual({ tableCount: 109, tenantTableCount: 97 });
   });
 
   it.each(tables)('keeps %s rows to their own gym', async (name, table) => {
@@ -74,6 +75,12 @@ describe('Stripe state keys and values', () => {
     await expect(factory('gymStripeStates', other, { lastSavedMode: 'sandbox' })).rejects.toMatchObject(check);
     await expect(factory('gymStripeStates', other, { switchSnapshotReason: 'stripe_paused' })).rejects.toMatchObject(check);
     expect(await factory('gymStripeStates', other)).toMatchObject({ savedMode: null, lastSavedMode: null, switchSnapshotId: null });
+  });
+
+  it('record an expired session once per gym', async () => {
+    const { sessionId } = await factory('expiredCheckoutSessions', gymA);
+    await expect(factory('expiredCheckoutSessions', gymA, { sessionId })).rejects.toMatchObject(duplicate);
+    expect(await factory('expiredCheckoutSessions', gymB, { sessionId })).toMatchObject({ sessionId });
   });
 
   it('link a household to each customer once, from a known source', async () => {

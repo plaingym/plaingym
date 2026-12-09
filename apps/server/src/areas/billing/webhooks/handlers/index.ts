@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, eq, or } from 'drizzle-orm';
-import { auditEvents, forGym, households, invoices, paymentAttempts, payments, signedLinkSessions, uuidv7 } from '@plaingym/db';
+import { forGym, households, invoices, paymentAttempts, payments, signedLinkSessions, uuidv7 } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
 import { clock as defaultClock } from '../../../../core/clock.js';
 import { logWarn } from '../../../../core/log.js';
@@ -10,6 +10,7 @@ import type { WebhookHandler, WebhookInbox } from '../inbox.js';
 import { applyChargeOutcome } from '../../transitions/outcomes.js';
 import { audit } from '../../transitions/store.js';
 import { createDisputeRefundWriter, type DisputeRefundOptions } from '../../disputes-refunds.js';
+import { recordExpiredSessions } from '../../expired-sessions.js';
 import { createCardHandlers } from './methods.js';
 import { stripeWriteScope } from '../../stripe-writes.js';
 
@@ -207,9 +208,7 @@ export function registerBillingWebhookHandlers(inbox: Pick<WebhookInbox, 'regist
             const [start] = await tx.select({ linkId: signedLinkSessions.linkId }).from(signedLinkSessions)
               .where(and(eq(signedLinkSessions.gymId, gymId), eq(signedLinkSessions.sessionId, session.id)));
             if (!start) return;
-            const expiries = await tx.select({ after: auditEvents.after }).from(auditEvents)
-              .where(and(eq(auditEvents.targetId, start.linkId), eq(auditEvents.action, 'billing.webhook.checkout_expired')));
-            if (expiries.some(({ after }) => (after as { expiredSessionId?: unknown } | null)?.expiredSessionId === session.id)) return;
+            if (!(await recordExpiredSessions(tx, gymId, [session.id], clock.now())).length) return;
             await audit(tx, system(gymId), clock, 'billing.webhook.checkout_expired', 'signed_link', start.linkId, { expiredSessionId: session.id });
           });
           return;
@@ -217,6 +216,8 @@ export function registerBillingWebhookHandlers(inbox: Pick<WebhookInbox, 'regist
         // Only the invoice still storing this exact session loses its reservation; a newer session keeps its own.
         await scope(gymId, async tx => {
           const [invoice] = await tx.select().from(invoices).where(eq(invoices.checkoutSessionId, session.id)).for('update');
+          // Also when no invoice stores it any more: a disconnect may have dropped the page without closing it.
+          await recordExpiredSessions(tx, gymId, [session.id], clock.now());
           if (!invoice || !['open', 'past_due'].includes(invoice.status)) return;
           await tx.update(invoices).set({ checkoutSessionId: null, checkoutExpiresAt: null }).where(eq(invoices.id, invoice.id));
           await audit(tx, system(gymId), clock, 'billing.webhook.checkout_expired', 'invoice', invoice.id,

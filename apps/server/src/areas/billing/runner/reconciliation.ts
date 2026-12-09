@@ -10,6 +10,7 @@ import { applyChargeOutcome } from '../transitions/outcomes.js';
 import { knownRefundRelease, recordRefundProvenance, refundEffectSearch } from '../transitions/refunds.js';
 import { createAbandoned, lockInvoice, terminal, terminalInvoiceStatuses } from '../transitions/store.js';
 import { createDisputeRefundWriter } from '../disputes-refunds.js';
+import { recordExpiredSessions } from '../expired-sessions.js';
 import { testModeDispute } from '../alerts/disputes.query.js';
 import { assertStripeSnapshot, latestTestSwitchId, stripeSwitchSnapshot, stripeWriteScope, StripeTestModeSwitched,
   withProviderWrites } from '../stripe-writes.js';
@@ -243,6 +244,7 @@ export function createReconciliation(options: Options) {
       const current = (await tx.select().from(invoices).where(eq(invoices.id, invoice.id)).for('update'))[0];
       if (!current || current.checkoutSessionId !== id) return false;
       await tx.update(invoices).set({ checkoutSessionId: null }).where(eq(invoices.id, current.id));
+      await recordExpiredSessions(tx, gymId, [id], clock.now());
       await audit(tx, context, clock, 'billing.runner.checkout_released', 'invoice', current.id, { checkoutSessionId: null, expiredSessionId: id });
       return true;
     });

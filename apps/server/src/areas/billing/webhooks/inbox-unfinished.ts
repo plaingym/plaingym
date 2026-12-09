@@ -22,6 +22,16 @@ export async function unfinishedStripeEvents(tx: Transaction, gymId: string): Pr
   });
 }
 
+/**
+ * The Checkout sessions of the gym's expiry events that were never processed, those whose retries ran out included:
+ * Stripe reported each one expired. Called inside forGym.
+ */
+export async function unprocessedExpiredSessions(tx: Transaction, gymId: string): Promise<string[]> {
+  const rows = await tx.select({ payload: stripeEvents.payload }).from(stripeEvents).where(and(eq(stripeEvents.gymId, gymId),
+    eq(stripeEvents.type, 'checkout.session.expired'), isNull(stripeEvents.processedAt)));
+  return rows.map(({ payload }) => (payload as { objectId?: unknown } | null)?.objectId).filter(id => typeof id === 'string');
+}
+
 /** A page of the gym's unprocessed events by ID, those whose retries ran out included. Called inside forGym. */
 export function unprocessedStripeEvents(tx: Transaction, gymId: string, after: string | undefined, limit: number) {
   return tx.select().from(stripeEvents).where(and(eq(stripeEvents.gymId, gymId), isNull(stripeEvents.processedAt),

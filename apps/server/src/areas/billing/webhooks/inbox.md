@@ -133,8 +133,11 @@ and cancellation events its own page closings cause don't count: the disconnect
 records those outcomes itself and marks the events processed (`finishStripeEvents`).
 One verified before the disconnect commits and stored just after it is finished by
 dispatch without its handler while Stripe is disconnected; a page's expiry is audited
-(`billing.webhook.expiry_finished`, with the session ID), which the unpaid joins' cleanup
-reads (`public/pages/join.md`). Any other event stored then
+(`billing.webhook.expiry_finished`, with the session ID). Dispatch records the session of
+every expiry event it finishes without its handler, a skipped test-mode one included, in
+`expired_checkout_sessions`, and the disconnect those of the expiry events still
+unprocessed (`unprocessedExpiredSessions`): the unpaid joins' cleanup reads them
+(`public/pages/join.md`). Any other event stored then
 fails as unavailable and is kept, so a reconnect can still process it. In a gym that
 never saved a key, every event with a handler fails that way.
 

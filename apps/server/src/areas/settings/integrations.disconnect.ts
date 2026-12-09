@@ -7,11 +7,13 @@ import type { MutationContext } from '../../core/interfaces/common.js';
 import { logError } from '../../core/log.js';
 import { StripePayments } from '../../infra/payments/stripe.js';
 import type { PaymentTransport } from '../../infra/payments/transport.js';
+import { recordExpiredSessions } from '../billing/expired-sessions.js';
 import { countLateDebits } from '../billing/runner/reconciliation.js';
 import { recordStripeSave, stripeRemovedAction } from '../billing/stripe-writes.js';
-import { finishStripeEvents, unfinishedStripeEvents } from '../billing/webhooks/inbox-unfinished.js';
+import { finishStripeEvents, unfinishedStripeEvents, unprocessedExpiredSessions } from '../billing/webhooks/inbox-unfinished.js';
 import { readStripeConfig, type StripeConfig, type createStripeConnection } from '../setup/stripe-step.js';
 import type { IntegrationSave } from './integrations.js';
+import { recordStripeDisconnect } from './stripe-disconnected.js';
 
 type Gym = typeof gyms.$inferSelect;
 /** What a payer could still complete at Stripe: payment pages, card setup pages and action-needed PaymentIntents. */
@@ -234,15 +236,21 @@ export function createStripeDisconnect(options: DisconnectOptions) {
           const left = await readUnfinished(tx, gymId, closed);
           if (!refusedKey) assertQuiet(left);
           const dropped = await dropPages(tx, gymId, userId, closed, !reachable);
+          // With the pages it closed, those whose expiry Stripe reported in an event no handler finished.
+          const expiredSessions = [...new Set([...expired, ...await unprocessedExpiredSessions(tx, gymId)])].sort();
           // Only the events of its own closings: any other stays for a reconnect.
           await finishStripeEvents(tx, gymId, left.closings, clock.now());
           removed = readStripeConfig(options.key, before.stripeConfig, gymId);
           const mode = removed?.mode ?? null;
           return { set: { stripeConfig: null }, action: stripeRemovedAction, before: { mode, endpointId: removed?.endpointId ?? null },
-            // The unpaid joins' cleanup reads the expired sessions: with no key, it can't ask Stripe about them.
-            after: () => ({ mode: null, endpointId: null, ...dropped, expiredSessions: [...expired].sort(),
+            after: () => ({ mode: null, endpointId: null, ...dropped, expiredSessions,
               paymentsInProgress: left.payments, refundsInProgress: left.refunds, eventsUnprocessed: left.events }),
-            recorded: (tx, audit) => recordStripeSave(tx, gymId, { auditId: audit.id, before: mode, after: null }) };
+            recorded: async (tx, audit) => {
+              await recordStripeSave(tx, gymId, { auditId: audit.id, before: mode, after: null });
+              await recordStripeDisconnect(tx, gymId, audit);
+              // The unpaid joins' cleanup reads these: with no key, it can't ask Stripe about them.
+              await recordExpiredSessions(tx, gymId, expiredSessions, audit.occurredAt);
+            } };
         });
       } catch (error) {
         if (error instanceof PagesOpened && round < maxRounds) continue;

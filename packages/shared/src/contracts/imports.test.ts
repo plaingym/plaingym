@@ -88,7 +88,7 @@ describe('import and export contracts', () => {
     // catch-up's marks are operational state, not portable gym datasets.
     const runState = new Set(['import_runs', 'import_chunks', 'export_runs', 'email_deliveries', 'sms_deliveries', 'sms_daily_usage', 'sms_opted_out_numbers', 'announcement_recipients', 'announcement_sms_recipients',
       'billing_transition_effects', 'public_requests', 'invoice_payment_intents', 'unsaved_payment_methods', 'stripe_event_recovery', 'signed_link_sessions', 'gym_restores',
-      'gym_stripe_states', 'household_stripe_customers', 'stripe_customer_creations', 'invoice_dispute_records', 'payment_method_imports',
+      'gym_stripe_states', 'stripe_disconnects', 'expired_checkout_sessions', 'household_stripe_customers', 'stripe_customer_creations', 'invoice_dispute_records', 'payment_method_imports',
       'erasure_customer_redactions', 'erasure_redaction_jobs', 'erasure_billing_email_clears', 'gym_markers', 'audit_catchup_marks']);
     expect([...exportDatasets].sort()).toEqual(tableNames.filter((name) => !systemNames.has(name) && !runState.has(name)).sort());
     for (const name of [...systemNames, ...runState]) expect(exportDatasetSchema.safeParse(name).success).toBe(false);

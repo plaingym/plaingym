@@ -108,6 +108,8 @@ const defaults = {
   roundTimers: () => ({ name: 'Test rounds', publicKey: createHash('sha256').update(uuidv7()).digest('base64url').slice(0, 22),
     rounds: 3, roundSeconds: 180, restSeconds: 60 }),
   gymStripeStates: () => ({}),
+  stripeDisconnects: () => ({ disconnectedAt: date }),
+  expiredCheckoutSessions: () => ({ sessionId: 'cs_' + uuidv7(), recordedAt: date }),
   householdStripeCustomers: () => ({ customerId: 'cus_' + uuidv7() }),
   stripeCustomerCreations: () => ({}),
   invoiceDisputeRecords: () => ({ disputeId: 'dp_' + uuidv7() }),

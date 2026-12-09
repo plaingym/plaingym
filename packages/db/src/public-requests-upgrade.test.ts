@@ -49,6 +49,6 @@ it('fills public_requests from the intake audits of members that still exist and
     // Deleting a member takes its row with it.
     await maintenance.sql`delete from members where id = ${later}`;
     expect(await maintenance.sql`select member_id from public_requests where gym_id = ${gymId}`).toEqual([{ member_id: live }]);
-    expect(await assertCatalog(maintenance.sql)).toEqual({ tableCount: 107, tenantTableCount: 95 });
+    expect(await assertCatalog(maintenance.sql)).toEqual({ tableCount: 109, tenantTableCount: 97 });
   } finally { await maintenance.close(); }
 });

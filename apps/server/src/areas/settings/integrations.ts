@@ -56,7 +56,7 @@ type Gym = typeof gyms.$inferSelect;
 export type IntegrationSave = (context: MutationContext, revision: number,
   change: (gym: Gym, tx: Transaction) => Promise<{ set: Partial<Gym>; action: string; before: Record<string, unknown>; after: (gym: Gym) => Record<string, unknown>;
     /** Records state kept beside the save's audit row, in the save's transaction under the gym row lock. */
-    recorded?: (tx: Transaction, audit: { id: string }, transaction: JobTransaction) => Promise<void> }>,
+    recorded?: (tx: Transaction, audit: { id: string; occurredAt: Date }, transaction: JobTransaction) => Promise<void> }>,
   options?: { emailTestSent?: boolean }) => Promise<Gym>;
 /** A new destination and key waiting for the owner to prove they saved the private key. Kept in the gym's opaque settings. */
 // Read from the gym's settings: a newer release may store more keys, which this one ignores after a rollback.

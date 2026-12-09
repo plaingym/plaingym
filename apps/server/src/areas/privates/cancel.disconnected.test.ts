@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { eq } from 'drizzle-orm';
 import { describe, expect, it, vi } from 'vitest';
-import { invoiceDisputeRecords, invoices, members, payments as paymentRows, refunds as refundRows, writeAudit } from '@plaingym/db';
+import { invoiceDisputeRecords, invoices, members, payments as paymentRows, refunds as refundRows, uuidv7 } from '@plaingym/db';
 // eslint-disable-next-line database/system-tables -- Test-only: stores and clears the gym's Stripe settings directly.
 import { gyms } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
@@ -9,12 +9,13 @@ import { stripeTestPaymentReference } from '@plaingym/shared/contracts';
 import { FakePayments, type Dispute } from '../../infra/payments/index.js';
 import { createBillingAlerts, sendAlertJob } from '../billing/alerts/index.js';
 import { createDisputeRefundWriter } from '../billing/disputes-refunds.js';
-import { recordStripeSave, stripeRemovedAction } from '../billing/stripe-writes.js';
+import { recordStripeSave } from '../billing/stripe-writes.js';
 import { readEffectWork } from '../billing/transitions/effects.test-helper.js';
 import { createInvoiceTransitions } from '../billing/transitions/index.js';
 import { markRefundSending, markRefundSent } from '../billing/transitions/lapsed-refunds.js';
 import { createBillingDashboardService } from '../dashboard/billing.js';
 import { createGymSettingsAccessor } from '../settings/settings.js';
+import { recordStripeDisconnect } from '../settings/stripe-disconnected.js';
 import { privateCancelNoticeJob, privateRefundJob, privateRefundOwedAction } from './cancel.js';
 import { createPrivateCancelJobs } from './cancel.jobs.js';
 import { cancelFixture, fixtureNow, hours, type CancelFixture } from './cancel.test-helper.js';
@@ -41,13 +42,13 @@ const writer = (f: CancelFixture) => createDisputeRefundWriter({ scope: db.forGy
 const alertsQueued = (f:CancelFixture) => f.jobs.jobs.filter(job => job.name === sendAlertJob);
 const texts = (f: CancelFixture, to: string) => f.email.messages.filter(message => message.to === to).map(message => flat(message.text));
 
-/** Stores what a Stripe save (`live`) or the owner's disconnect (null) leaves behind, and gives or takes the provider. */
+/** Stores what a Stripe save (`live`) or the owner's disconnect (null) leaves behind but its audit row, and gives or takes the provider. */
 async function saveStripe(f: CancelFixture, mode: 'live' | null) {
   await db.forGym(f.gymId, async tx => {
     await tx.update(gyms).set({ stripeConfig: mode && 'stored' }).where(eq(gyms.id, f.gymId));
-    const audit = await writeAudit(tx, { gymId: f.gymId, actorKind: 'user', actorUserId: f.staffUser.id, targetType: 'gym', targetId: f.gymId,
-      action: mode ? 'integrations.stripe_updated' : stripeRemovedAction, occurredAt: f.clock.now() });
+    const audit = { id: uuidv7(), occurredAt: f.clock.now() };
     await recordStripeSave(tx, f.gymId, { auditId: audit.id, before: mode ? null : 'live', after: mode });
+    if (!mode) await recordStripeDisconnect(tx, f.gymId, audit);
   });
   f.stripe.connected = mode !== null;
 }

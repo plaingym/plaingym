@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, desc, eq, gte } from 'drizzle-orm';
-import { auditEvents, type forGym, type Transaction } from '@plaingym/db';
+import { stripeDisconnects, type forGym, type Transaction } from '@plaingym/db';
 import { AppError } from '@plaingym/shared';
 import { JobDeferred } from '../../infra/jobs/index.js';
-import { lastSavedStripeMode, stripeRemovedAction } from '../billing/stripe-writes.js';
+import { lastSavedStripeMode } from '../billing/stripe-writes.js';
 import { stripeConfigStored } from './go-live.restore.js';
 
 /** Whether the gym had a Stripe key and has none now. Stored settings that can't be read or that Stripe refuses still count as connected. */
@@ -14,14 +14,19 @@ export const stripeDisconnected = async (tx: Transaction, gymId: string) =>
 export async function stripeDisconnectedSince(tx: Transaction, gymId: string, since: Date | undefined) {
   if (await stripeDisconnected(tx, gymId)) return true;
   if (!since) return false;
-  return (await tx.select({ id: auditEvents.id }).from(auditEvents).where(and(eq(auditEvents.gymId, gymId),
-    eq(auditEvents.action, stripeRemovedAction), gte(auditEvents.occurredAt, since))).limit(1)).length > 0;
+  return (await tx.select({ id: stripeDisconnects.id }).from(stripeDisconnects).where(and(eq(stripeDisconnects.gymId, gymId),
+    gte(stripeDisconnects.disconnectedAt, since))).limit(1)).length > 0;
 }
 
 /** When the gym last disconnected Stripe, also if it has been connected again; undefined when it never did. */
 export async function lastStripeDisconnect(tx: Transaction, gymId: string) {
-  return (await tx.select({ at: auditEvents.occurredAt }).from(auditEvents).where(and(eq(auditEvents.gymId, gymId),
-    eq(auditEvents.action, stripeRemovedAction))).orderBy(desc(auditEvents.occurredAt)).limit(1))[0]?.at;
+  return (await tx.select({ at: stripeDisconnects.disconnectedAt }).from(stripeDisconnects).where(eq(stripeDisconnects.gymId, gymId))
+    .orderBy(desc(stripeDisconnects.disconnectedAt)).limit(1))[0]?.at;
+}
+
+/** Records a disconnect beside its audit row, in the disconnect's transaction. */
+export async function recordStripeDisconnect(tx: Transaction, gymId: string, audit: { id: string; occurredAt: Date }) {
+  await tx.insert(stripeDisconnects).values({ id: audit.id, gymId, disconnectedAt: audit.occurredAt });
 }
 
 /**

@@ -33,7 +33,8 @@ and a second upgrade, or its process still running during an update) writes only
 the audit rows. The catch-up reads those rows and fills in what is missing. A step
 may also correct a stored value where its own README describes the correction, as
 long as running it again changes nothing more. The erasure step also clears what
-that release left of an erased member (`areas/members/README.md`).
+that release left of an erased member (`areas/members/README.md`). No step fills
+`stripe_disconnects` or `expired_checkout_sessions` (`packages/db/README.md`).
 
 `core/audit-catchup.ts` is the engine and `audit-catchup.steps.ts` the ordered list
 of steps; each step lives beside the state it fills, in a `*.catchup.ts` file. A
