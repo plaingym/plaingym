@@ -9,6 +9,7 @@ import { api } from '../../lib/api.js';
 import { t } from '../../lib/i18n.js';
 import { useGymSettings } from '../settings/gym-settings.js';
 import { Button } from '../../components/ui/button.js';
+import { Disclosure } from '../../components/ui/disclosure.js';
 import { Input } from '../../components/ui/input.js';
 import { Label } from '../../components/ui/label.js';
 import { Textarea } from '../../components/ui/select.js';
@@ -147,6 +148,7 @@ export function WebsiteSettings() {
     </div>
     <p className="text-sm text-muted-foreground">{text('help')}</p>
     {gym.settings?.websiteEnabled === false && <p className="text-sm text-muted-foreground">{text('unpublished')}</p>}
+    <Disclosure summary={text('helpMore')}><p>{text('helpBody')}</p></Disclosure>
     <FormMessage message={shown}/>
     {(failed || gym.failed) && <ErrorState message={text('error')} onRetry={() => { if (gym.failed) gym.reload(); if (failed) void load(); }} retryLabel={text('reload')}/>}
     <section className="space-y-3" aria-label={text('logo')}>

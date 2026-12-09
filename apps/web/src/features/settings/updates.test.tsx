@@ -44,7 +44,11 @@ describe('Settings → Updates', () => {
     stored = { ...stored, ...channel ? { channel } : {} };
     section();
     expect(await screen.findByText('Update channel: ' + name)).toBeDefined();
-    if (channel === 'nightly') expect(screen.getByText(/not for a gym's live data/).textContent).toContain('UPDATE_CHANNEL=stable');
+    // The warning stays visible; how to leave the channel sits in a closed disclosure.
+    if (channel === 'nightly') {
+      expect(screen.getByText(/not for a gym's live data/).textContent).toContain('UPDATE_CHANNEL=nightly');
+      expect(screen.getByText(/To leave the channel, set UPDATE_CHANNEL=stable/).closest('details')?.open).toBe(false);
+    }
     else expect(screen.getByText('This server follows stable releases.')).toBeDefined();
     // The switch, its summary and the window's help say what the channel installs by itself.
     const nightly = channel === 'nightly';

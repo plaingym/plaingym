@@ -45,6 +45,14 @@ describe('drop-in fee settings', () => {
     expect([...select.options].map(option => option.textContent)).toEqual(['No drop-in fee listed', 'Mat fee · CA$25.00', 'Towel · CA$3.00']);
     expect(screen.getByText(contactGym)).toBeDefined();
   });
+  it('keeps the field hint to one sentence and puts the rest of the explanation in a help popover', async () => {
+    const user = userEvent.setup(); start();
+    await field();
+    expect(screen.getByText('Visitors pay this charge type’s current price at the front desk.')).toBeDefined();
+    expect(screen.queryByText(/edit the charge type in the billing catalog/)).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'More about Drop-in charge type' }));
+    expect(screen.getByText(/edit the charge type in the billing catalog/)).toBeDefined();
+  });
   it('saves a chosen charge type with its revision, previews its price and refreshes the shell summary', async () => {
     const invalidate = vi.spyOn(cache, 'invalidateQueries');
     client.PATCH.mockResolvedValue(reply(200, { data: { ...settings, revision: 4, dropInChargeTypeId: mat.id } }));

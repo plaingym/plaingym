@@ -1,7 +1,8 @@
 {
   "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
   "title": "Language and region",
-  "help": "The country sets how dates, numbers and money look. Staff, members and visitors see the gym's language unless they choose their own.",
+  "help": "The country sets how dates, numbers and money look.",
+  "languageHelp": "Staff, members and visitors see the gym's language unless they choose their own.",
   "country": "Country",
   "language": "Language",
   "currency": "Billing currency",

@@ -1,7 +1,8 @@
 {
   "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
   "title": "Idioma e região",
-  "help": "O país define o formato de datas, números e valores. A equipe, os alunos e os visitantes veem o idioma da academia, a menos que escolham o próprio.",
+  "help": "O país define o formato de datas, números e valores.",
+  "languageHelp": "A equipe, os alunos e os visitantes veem o idioma da academia, a menos que escolham o próprio.",
   "country": "País",
   "language": "Idioma",
   "currency": "Moeda de cobrança",

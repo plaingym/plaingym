@@ -1,6 +1,7 @@
 {
   "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
-  "title": "Exportar dados da academia", "description": "Baixe um arquivo ZIP com um CSV para cada conjunto de dados da academia. Credenciais, hashes de segredos, conteúdos de auditoria e corpos de e-mails ficam de fora. Os links expiram em uma hora.",
+  "title": "Exportar dados da academia", "description": "Baixe um arquivo ZIP com um CSV para cada conjunto de dados da academia.",
+  "details": "O que a exportação deixa de fora", "detailsBody": "Credenciais, hashes de segredos, conteúdos de auditoria e corpos de e-mails ficam de fora. Os links expiram em uma hora.",
   "create": "Criar exportação", "download": "Baixar arquivos CSV", "expired": "O link de download da exportação expirou. Crie uma nova exportação.",
   "empty": "Esta exportação não lista dados que esta versão consiga exportar."
 }

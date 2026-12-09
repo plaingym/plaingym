@@ -12,6 +12,7 @@ import { healthReadSignal } from './read-limit.js';
 import { Alert } from '../../components/ui/alert.js';
 import { Button } from '../../components/ui/button.js';
 import { Card } from '../../components/ui/card.js';
+import { Badge } from '../../components/ui/table.js';
 import { Page, PageHeader } from '../../components/ui/page.js';
 import { ErrorState } from '../../components/ui/states.js';
 import { ChargeFailures } from './charge-failures.js';
@@ -20,6 +21,9 @@ import { BackupActions } from './backups.js';
 import { FailedJobsActions, parseHealthResponse, type ShownHealthTile } from './failed-jobs.js';
 
 const label = (key: string) => t('health/status:' + key);
+/** A tile's status is a badge: its word with a tone, never color alone. */
+const statusTone: Record<HealthTile['status'], 'success' | 'warning' | 'destructive' | 'muted'> = {
+  healthy: 'success', warning: 'warning', error: 'destructive', not_configured: 'muted', unavailable: 'muted' };
 /** A size in bytes in the largest unit that keeps it at 1 or more (decimal units, as disks are sold). */
 export function bytesLabel(bytes: number) {
   const units = ['B', 'kB', 'MB', 'GB', 'TB'];
@@ -82,6 +86,8 @@ function detailRows(tile: ShownHealthTile): [key: string, label: string, value: 
   return Object.entries(tile.details).filter(([key, value]) => key !== 'keyReminder' && key !== 'noneUnderCurrentKey' && key !== 'pruningHeld' && key !== 'damagedGuardSnapshot' && key !== 'missingGuardSnapshot'
     // The tile's message already names a destination failure's cause.
     && key !== 'destinationFailure'
+    // The version tile's message already says which version runs; saying it again in a row repeats it.
+    && !(tile.id === 'version' && key === 'version' && typeof value === 'string' && tile.message.split(/[\s(),;]+|\.(?=\s|$)/).includes(value))
     && !(tile.id === 'failed_jobs' && key === 'failedVersion')
     && !(versions && (key === 'fromVersion' || key === 'toVersion') && value === null)
     && !(tile.id === 'failed_jobs' && key === 'oldestFailureAt' && value === null))
@@ -91,12 +97,12 @@ function detailRows(tile: ShownHealthTile): [key: string, label: string, value: 
 /** Every tile uses the same presentation, including tiles supplied by other providers. */
 export function HealthTiles({ tiles, extras = {}, timezone }: { tiles: readonly ShownHealthTile[]; extras?: Partial<Record<HealthTile['id'], ReactNode>>; timezone?: string }) {
   const byId = new Map(tiles.map((tile) => [tile.id, tile]));
-  return <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{healthTileIds.map((id) => {
+  return <div className="grid items-start gap-4 md:grid-cols-2 xl:grid-cols-3">{healthTileIds.map((id) => {
     const tile = byId.get(id);
     if (!tile) return null;
     return <Card key={id} aria-labelledby={'health-' + id} className={tile.status === 'error' ? 'border-destructive' : ''}>
       <h2 id={'health-' + id} className="text-lg font-semibold">{label('tile.' + id)}</h2>
-      <p className="mt-2 font-medium">{label('status.' + tile.status)}</p>
+      <p className="mt-2"><Badge tone={statusTone[tile.status]}>{label('status.' + tile.status)}</Badge></p>
       <p className="mt-2 text-sm">{tile.message}</p>
       {tile.details && <dl className="mt-4 space-y-2 text-sm">{detailRows(tile).map(([key, name, value]) =>
         <div key={key} className="flex flex-wrap justify-between gap-2"><dt className="text-muted-foreground">{name}</dt><dd className="break-all">{detailValue(key, value, timezone)}</dd></div>)}</dl>}

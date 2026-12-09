@@ -4,7 +4,7 @@
   "title": "Go-live",
   "help": "Run alongside your old system until you are ready. Billing, member emails and member texts stay off until you turn them on here.",
   "memberSmsEnabled": "Member texts",
-  "memberSmsHelp": "Allow texts to members who have consented. Save an SMS provider first. The daily cap in SMS settings limits send attempts; owner test texts are exempt.",
+  "memberSmsHelp": "Allow texts to members who have consented. Save an SMS provider first.",
   "smsProviderRequired": "Save a working SMS provider in Settings before turning member texts on.",
   "smsProviderReadFailed": "The SMS provider could not be checked. Try turning member texts on again.",
   "paymentsReadFailed": "Stripe could not be checked. Try turning billing on again.",

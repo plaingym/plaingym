@@ -7,6 +7,7 @@ import { bootstrapKey } from '../../../app/context.js';
 import { CountrySearch } from '../../../components/country-search.js';
 import { FormMessage } from '../../../components/ui/alert.js';
 import { Button } from '../../../components/ui/button.js';
+import { HelpTip } from '../../../components/ui/help-tip.js';
 import { Input } from '../../../components/ui/input.js';
 import { Label } from '../../../components/ui/label.js';
 import { CheckboxField, Select } from '../../../components/ui/select.js';
@@ -95,7 +96,14 @@ function LanguageRegionFields({ settings, message, setMessage, onSaved }: {
     <fieldset disabled={busy} className="grid min-w-0 gap-4 sm:grid-cols-2">
       <div className="min-w-0 sm:col-span-2"><CountrySearch label={say('country')} value={region} onChange={choose} required={!!settings.region} disabled={busy} /></div>
       <div className="grid min-w-0 gap-2">
-        <Label htmlFor={id + '-language'}>{say('language')}</Label>
+        <div className="flex items-center gap-1">
+          <Label htmlFor={id + '-language'}>{say('language')}</Label>
+          <HelpTip label={say('language')}>
+            <p>{say('languageHelp')}</p>
+            <p>{say('machineTranslated')}{' '}
+              <a className="inline-flex min-h-11 items-center underline underline-offset-4" href={translationGuideUrl} target="_blank" rel="noreferrer">{say('guide')}</a></p>
+          </HelpTip>
+        </div>
         <Select id={id + '-language'} value={language} onChange={(event) => setLanguage(event.target.value)}>
           <LanguageOptions stored={settings.language} />
         </Select>
@@ -108,8 +116,6 @@ function LanguageRegionFields({ settings, message, setMessage, onSaved }: {
       <p id={id + '-currency-help'} className="text-sm text-muted-foreground sm:col-span-2">
         {proposedUsd && region ? say('proposedUsd', { currency: countries[region]?.currency ?? '' }) + ' ' : ''}{say('currencyHelp')}</p>
       <CheckboxField className="sm:col-span-2" name="languageSwitcher" defaultChecked={settings.languageSwitcher ?? true} label={say('switcher')} />
-      <p className="text-sm text-muted-foreground sm:col-span-2">{say('machineTranslated')}{' '}
-        <a className="inline-flex min-h-11 items-center underline underline-offset-4" href={translationGuideUrl} target="_blank" rel="noreferrer">{say('guide')}</a></p>
       <div className="sm:col-span-2"><Button type="submit" className="w-full sm:w-auto" disabled={gym.failed}>{common('save')}</Button></div>
     </fieldset>
   </form>;

@@ -19,7 +19,8 @@ const invalidPhone = 'Enter a valid phone number. Start it with + and its countr
 const noCountryHint = 'Your gym has no country code set in Settings → Gym details, so a test number without + uses the From number\'s country code.';
 const unsupportedCountryHint = (country: string) => `Your gym's country code in Settings → Gym details (${country}) isn't recognized (the United Kingdom is GB), so a test number without + uses the From number's country code.`;
 const serviceNoCountryHint = 'Your gym has no recognized country code in Settings → Gym details, so start the test number with + and its country code (for example +1 604 555 0123).';
-const setupHint = 'Use your gym’s own upgraded Twilio account and an SMS-capable number it owns. Register your sender with the provider before sending. Each text, including this test, costs your gym.';
+const setupHint = 'Each text, including the test, costs your gym.';
+const setupRequirements = 'Use your gym’s own upgraded Twilio account and an SMS-capable number it owns. Register your sender with the provider before sending.';
 const removalBody = 'Member texts stop: booking and billing notices, announcements and texted links aren\'t sent until you connect a provider again.';
 const removalSecret = 'The stored credentials are deleted and can\'t be shown again. To undo this, enter them again.';
 let current: Integrations;
@@ -148,6 +149,7 @@ describe('SMS integration form', () => {
   it('shows the whole setup hint when the section is editable', async () => {
     renderSection();
     expect(await screen.findByText(setupHint)).toBeDefined();
+    expect(screen.getByText(setupRequirements)).toBeDefined();
   });
   it('names both ways to fix a refused phone number', async () => {
     const user = userEvent.setup(); renderSection(); const form = await fill(user);
@@ -167,7 +169,7 @@ describe('SMS integration form', () => {
   it('does not demand a country code in the test number hint', async () => {
     const user = userEvent.setup(); renderSection();
     await user.click(await screen.findByRole('button', { name: 'Connect SMS provider' }));
-    expect(await screen.findByText('Enter the number you want to test. Only that number receives this test. Settings are saved after the account check and test both succeed.')).toBeDefined();
+    expect(await screen.findByText('Only this number gets the test. Settings save once the test succeeds.')).toBeDefined();
   });
   it('explains the assumed calling code when the stored gym country is unsupported', async () => {
     const base = client.GET.getMockImplementation()!;

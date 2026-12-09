@@ -4,7 +4,7 @@
   "title": "Entrada no ar",
   "help": "Rode junto com seu sistema antigo até você estar pronto. A cobrança, os e-mails e os SMS para alunos continuam desligados até você ligá-los aqui.",
   "memberSmsEnabled": "SMS para alunos",
-  "memberSmsHelp": "Permitir SMS para alunos que deram consentimento. Salve um provedor de SMS antes. O limite diário nas configurações de SMS limita as tentativas de envio; os SMS de teste do proprietário não contam.",
+  "memberSmsHelp": "Permitir SMS para alunos que deram consentimento. Salve um provedor de SMS antes.",
   "smsProviderRequired": "Salve um provedor de SMS funcionando em Configurações antes de ligar os SMS para alunos.",
   "smsProviderReadFailed": "Não foi possível verificar o provedor de SMS. Tente ligar os SMS para alunos de novo.",
   "paymentsReadFailed": "Não foi possível verificar a Stripe. Tente ligar a cobrança de novo.",

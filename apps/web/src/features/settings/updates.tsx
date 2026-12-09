@@ -6,6 +6,7 @@ import { autoUpdateContracts, autoUpdateSettingsResponseSchema, type AutoUpdateS
 import { api } from '../../lib/api.js';
 import { t } from '../../lib/i18n.js';
 import { Alert } from '../../components/ui/alert.js';
+import { Disclosure } from '../../components/ui/disclosure.js';
 import { Label } from '../../components/ui/label.js';
 import { CheckboxField, Select } from '../../components/ui/select.js';
 import { ErrorState, LoadingState } from '../../components/ui/states.js';
@@ -71,6 +72,9 @@ export function AutoUpdateSettings() {
             <p className="font-medium">{text('section.channel', { channel: channelLabel(query.data.channel) })}</p>
             <p className="text-muted-foreground">{text(query.data.channel === 'nightly' ? 'section.channelNightly' : 'section.channelStable')}</p>
           </div>
+          {query.data.channel === 'nightly'
+            ? <Disclosure summary={text('section.nightlyAbout')}><p>{text('section.nightlyBody')}</p></Disclosure>
+            : <Disclosure summary={text('section.how')}><p>{text('section.howBody')}</p></Disclosure>}
           <CheckboxField label={channelText('section.label')} checked={query.data.enabled}
             disabled={notice === 'saving' || notice === 'changedUnread' || query.isFetching || !query.data.available}
             onChange={(event) => void save(query.data, { enabled: event.target.checked })}/>

@@ -6,6 +6,7 @@ import { api } from '../../lib/api.js';
 import { t } from '../../lib/i18n.js';
 import { FormMessage } from '../../components/ui/alert.js';
 import { Button } from '../../components/ui/button.js';
+import { Disclosure } from '../../components/ui/disclosure.js';
 import { Input } from '../../components/ui/input.js';
 import { Label } from '../../components/ui/label.js';
 import { ErrorState, LoadingState } from '../../components/ui/states.js';
@@ -49,8 +50,10 @@ export function BillingSettings() {
           <p id={id + '-help'} className="text-sm text-muted-foreground">{text('formatHelp')}</p>
           {fieldError && <p id={id + '-error'} role="alert" className="text-sm text-destructive">{text('invalidRetryDays')}</p>}
         </div>
-        <p className="text-sm text-muted-foreground">{text('scheduleHelp')}</p>
-        <p className="text-sm text-muted-foreground">{text('emailsHelp')}</p>
+        <Disclosure summary={text('howRetriesWork')}>
+          <p>{text('scheduleHelp')}</p>
+          <p>{text('emailsHelp')}</p>
+        </Disclosure>
         {rules.success && <p className="text-sm text-muted-foreground">{t('settings/billing:emailCount', { count: formatCount(rules.data.retryDays.length + 1) })}</p>}
         <div className="flex flex-col gap-3 sm:flex-row">
           <Button type="submit" disabled={gym.failed}>{text('save')}</Button>

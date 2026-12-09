@@ -43,7 +43,7 @@ for (const width of [360, 1280]) {
     await page.getByRole('button', { name: 'Use your own SMTP service', exact: true }).click();
     const email = page.getByRole('form', { name: 'Use your own SMTP service', exact: true });
     await expect(email.getByLabel('SMTP host', { exact: true })).toHaveAccessibleDescription(/Your sending service's SMTP server/);
-    await expect(email.getByLabel('Sender address', { exact: true })).toHaveAccessibleDescription(/The From address, on a domain your sending service has verified/);
+    await expect(email.getByLabel('Sender address', { exact: true })).toHaveAccessibleDescription(/An address on a domain your sending service has verified/);
     await email.getByLabel('Port', { exact: true }).fill('465');
     await expect(email.getByText(/Port 465 usually needs implicit TLS/)).toBeVisible();
     await accessibleLayout(page, info, 'settings-email-form-' + width);

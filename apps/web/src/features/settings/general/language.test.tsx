@@ -57,6 +57,8 @@ describe('Settings → General → Language and region', () => {
     expect((form.getByLabelText('Language') as HTMLSelectElement).value).toBe('en');
     expect(form.getByLabelText('Billing currency')).toHaveProperty('value', 'USD');
     expect(form.getByRole('checkbox', { name: 'Let visitors and members choose their language' })).toHaveProperty('checked', true);
+    expect(form.queryByText(/machine translated/)).toBeNull();
+    await userEvent.click(form.getByRole('button', { name: 'More about Language' }));
     expect(form.getByText(/machine translated/)).toBeDefined();
     expect(form.getByRole('link', { name: 'read the translation guide' }).getAttribute('href')).toBe(translationGuideUrl);
   });

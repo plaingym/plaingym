@@ -144,7 +144,7 @@ describe('Settings → Email', () => {
   ] as const)('shows advice for port %i with implicit TLS %s and still sends the test', async (port, secure, hint) => {
     const user = userEvent.setup(); renderSection();
     const form = within(await fill(user));
-    for (const [name, text] of [['SMTP host', /Your sending service's SMTP server/], ['Sender address', /The From address, on a domain your sending service has verified/]] as const) {
+    for (const [name, text] of [['SMTP host', /Your sending service's SMTP server/], ['Sender address', /An address on a domain your sending service has verified/]] as const) {
       const id = form.getByLabelText(name).getAttribute('aria-describedby');
       expect(document.getElementById(id ?? '')?.textContent).toMatch(text);
     }

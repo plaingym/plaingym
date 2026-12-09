@@ -9,6 +9,7 @@ import { useGymTime } from '../../../lib/instant.js';
 import { Button } from '../../../components/ui/button.js';
 import { Dialog, DialogActions, DialogCancel } from '../../../components/ui/dialog.js';
 import { FormMessage } from '../../../components/ui/alert.js';
+import { HelpTip } from '../../../components/ui/help-tip.js';
 import { Input } from '../../../components/ui/input.js';
 import { Label } from '../../../components/ui/label.js';
 import { CheckboxField, Select } from '../../../components/ui/select.js';
@@ -22,10 +23,13 @@ export const methods = (signIn: SignInMethods) =>
 const same = (a: SignInMethods, b: SignInMethods) => a.magicLink === b.magicLink && a.password === b.password;
 type Message = { kind: 'status' | 'alert'; text: string };
 
-function Field({ name, type = 'text', value, required = true, onChange, hint }: { name: string; type?: string; value?: string; required?: boolean; onChange?: (value: string) => void; hint?: string }) {
+function Field({ name, type = 'text', value, required = true, onChange, hint, more }: { name: string; type?: string; value?: string; required?: boolean; onChange?: (value: string) => void; hint?: string; more?: string }) {
   const id = 'integrations-email-' + name, hintId = id + '-hint';
   return <div className="grid min-w-0 gap-2">
-    <Label htmlFor={id}>{label(name)}</Label>
+    <div className="flex items-center gap-1">
+      <Label htmlFor={id}>{label(name)}</Label>
+      {more && <HelpTip label={label(name)}><p>{more}</p></HelpTip>}
+    </div>
     <Input id={id} name={name} type={type} required={required} autoComplete={type === 'password' ? 'new-password' : 'off'} aria-describedby={hint ? hintId : undefined}
       {...(value === undefined ? {} : { value, onChange: (event) => onChange?.(event.target.value) })}/>
     {hint && <p id={hintId} className="text-sm text-muted-foreground">{hint}</p>}
@@ -116,7 +120,7 @@ export function EmailIntegrationSection({ email, editable, singleGym, state }: {
               {smtpPresets.map(([value, name]) => <option key={value} value={value}>{name}</option>)}
             </Select>
           </div>
-          <Field name="host" value={host} onChange={setHost} hint={label('hostHint')}/>
+          <Field name="host" value={host} onChange={setHost} hint={label('hostHint')} more={label('hostMore')}/>
           <div className="grid min-w-0 gap-2">
             <Label htmlFor="integrations-email-port">{label('port')}</Label>
             <Input id="integrations-email-port" name="port" type="number" inputMode="numeric" min={1} max={65535} required defaultValue={email.source === 'gym' ? email.port ?? 587 : 587}/>
@@ -126,7 +130,10 @@ export function EmailIntegrationSection({ email, editable, singleGym, state }: {
           <Field name="username"/>
           <Field name="password" type="password"/>
           <div className="grid min-w-0 gap-2">
-            <Label htmlFor="integrations-email-from">{label('from')}</Label>
+            <div className="flex items-center gap-1">
+              <Label htmlFor="integrations-email-from">{label('from')}</Label>
+              <HelpTip label={label('from')}><p>{label('fromMore')}</p></HelpTip>
+            </div>
             <Input id="integrations-email-from" name="from" type="email" required defaultValue={email.source === 'gym' ? email.from ?? '' : ''} aria-describedby="integrations-email-from-hint"/>
             <p id="integrations-email-from-hint" className="text-sm text-muted-foreground">{label('fromHint')}</p>
           </div>

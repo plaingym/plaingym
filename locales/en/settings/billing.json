@@ -1,7 +1,8 @@
 {
   "title": "Billing retry schedule",
   "retryDays": "Retry days",
-  "formatHelp": "Enter up to 4 whole days from 1 to 28, separated by commas, in increasing order (for example, 3, 7). Leave blank for no automatic retries.",
+  "formatHelp": "Up to 4 days, 1 to 28, in increasing order (for example, 3, 7). Blank means no retries.",
+  "howRetriesWork": "How retries work",
   "invalidRetryDays": "Use up to 4 different whole days from 1 to 28 in increasing order, or leave blank.",
   "scheduleHelp": "Retries count from the invoice’s first failed payment and run at 09:00 in the gym’s timezone. Changes apply at the next first failure. Invoices already in dunning keep their original schedule and queued retries.",
   "emailsHelp": "Every failed attempt sends one dunning email when member emails are enabled, up to 5 emails with 4 retries. With no automatic retries, the first failure sends one email and the invoice stays past due.",

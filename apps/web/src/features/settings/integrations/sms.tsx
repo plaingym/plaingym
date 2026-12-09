@@ -7,7 +7,9 @@ import { t } from '../../../lib/i18n.js';
 import { parseResponse } from '../../../lib/response.js';
 import { Button } from '../../../components/ui/button.js';
 import { Dialog, DialogActions, DialogCancel } from '../../../components/ui/dialog.js';
+import { Disclosure } from '../../../components/ui/disclosure.js';
 import { FormMessage } from '../../../components/ui/alert.js';
+import { HelpTip } from '../../../components/ui/help-tip.js';
 import { Input } from '../../../components/ui/input.js';
 import { Label } from '../../../components/ui/label.js';
 import { Select } from '../../../components/ui/select.js';
@@ -86,7 +88,10 @@ export function SmsIntegrationSection({ sms, editable, state }: { sms: SmsIntegr
     <FormMessage message={message}/>
     {gym.settings && <form aria-label={label('capForm')} onSubmit={event => void saveCap(event)}>
         <fieldset disabled={busy || gym.failed} className="grid min-w-0 gap-3">
-          <Label htmlFor="integrations-sms-cap">{label('dailyCap')}</Label>
+          <div className="flex items-center gap-1">
+            <Label htmlFor="integrations-sms-cap">{label('dailyCap')}</Label>
+            <HelpTip label={label('dailyCap')}><p>{label('capMore')}</p></HelpTip>
+          </div>
           {/* Starts over only when the settings are read from the server again, never after a save from this page. */}
           <Input key={gym.epoch} id="integrations-sms-cap" name="smsDailyCap" type="number" min={1} max={100000} step={1}
             required defaultValue={gym.settings.smsDailyCap} aria-describedby="integrations-sms-cap-help"/>
@@ -96,6 +101,7 @@ export function SmsIntegrationSection({ sms, editable, state }: { sms: SmsIntegr
       </form>}
     {editable && <>
       <p className="text-sm text-muted-foreground">{label('hint')}</p>
+      <Disclosure summary={label('requirements')}><p>{label('requirementsBody')}</p></Disclosure>
       <div className="flex flex-col items-start gap-3 sm:flex-row">
         {!open && <Button variant="outline" onClick={() => { setOpen(true); setMessage(null); }}>{label(sms.configured ? 'change' : 'connect')}</Button>}
         {(sms.configured || sms.unreadable) && <Button variant="outline" disabled={busy || state.gymFailed} onClick={() => { setMessage(null); setConfirming(true); }}>{label('remove')}</Button>}

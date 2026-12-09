@@ -10,6 +10,7 @@ import { formatMinorUnits } from '@plaingym/shared/money';
 import { billingClient } from '../billing/catalog/api.js';
 import { FormMessage } from '../../components/ui/alert.js';
 import { Button } from '../../components/ui/button.js';
+import { HelpTip } from '../../components/ui/help-tip.js';
 import { Label } from '../../components/ui/label.js';
 import { Select } from '../../components/ui/select.js';
 import { ErrorState, LoadingState } from '../../components/ui/states.js';
@@ -69,14 +70,17 @@ export function DropInSettings() {
     <form onSubmit={(event) => void save(event)} aria-label={text('title')}>
       <fieldset disabled={busy} className="grid min-w-0 gap-4">
         <div className="grid min-w-0 gap-2">
-          <Label htmlFor={id}>{text('chargeType')}</Label>
+          <div className="flex items-center gap-1">
+            <Label htmlFor={id}>{text('chargeType')}</Label>
+            <HelpTip label={text('chargeType')}><p>{text('noneHelp')}</p></HelpTip>
+          </div>
           <Select id={id} name="dropInChargeTypeId" value={choice} onChange={(event) => { setChoice(event.target.value); setMessage(''); }}
             aria-describedby={id + '-help ' + id + '-preview'}>
             <option value="">{text('none')}</option>
             {options.map((charge) => <option key={charge.id} value={charge.id} disabled={!charge.active}>
               {(charge.active ? charge.name : text('archived', { name: charge.name })) + ' · ' + money(charge.amountCents, charge.currency)}</option>)}
           </Select>
-          <p id={id + '-help'} className="text-sm text-muted-foreground">{text('help')} {text('noneHelp')}</p>
+          <p id={id + '-help'} className="text-sm text-muted-foreground">{text('help')}</p>
           <p id={id + '-preview'} className="text-sm font-medium">
             {chosen?.active ? text('preview', { fee: money(chosen.amountCents, chosen.currency) }) : text('previewNone')}</p>
           {!charges.some((charge) => charge.active) && <p className="text-sm text-muted-foreground">{text('noCharges')}</p>}

@@ -11,7 +11,9 @@ import { useGymSettings } from '../gym-settings.js';
 import { hasRestoreModeNote } from '../restore-mode-note.js';
 import { useGoLiveChecklist } from '../go-live-query.js';
 import { Button } from '../../../components/ui/button.js';
+import { Disclosure } from '../../../components/ui/disclosure.js';
 import { FormMessage } from '../../../components/ui/alert.js';
+import { HelpTip } from '../../../components/ui/help-tip.js';
 import { Input } from '../../../components/ui/input.js';
 import { Label } from '../../../components/ui/label.js';
 import { CheckboxField } from '../../../components/ui/select.js';
@@ -94,14 +96,19 @@ export function PaymentsIntegrationSection({ payments, editable, lastEventAt, st
     {payments.configured && lastEventAt !== undefined && <p className="text-sm text-muted-foreground">
       {lastEventAt ? text('payments.lastEvent', { time: instantLabel(lastEventAt) }) : label('noEvent')}</p>}
     {editable && payments.accountLocked && <p className="text-sm text-muted-foreground">{label(payments.mode === 'test' ? 'lockedTest' : 'locked')}</p>}
-    {editable && payments.importedCustomersOnly && <p className="text-sm text-muted-foreground">{label('importedOnly')}</p>}
+    {editable && payments.importedCustomersOnly && <>
+      <p className="text-sm text-muted-foreground">{label('importedOnly')}</p>
+      <Disclosure summary={label('importedOnlySummary')}><p>{label('importedOnlyWhy')}</p></Disclosure></>}
     {editable && payments.configured && restore?.stripeConfigured === false && <p className="text-sm" role="note">
       {t('settings/go-live:reconcileStripeConnected')}</p>}
     {editable && payments.configured && reconciliation && hasRestoreModeNote(reconciliation) && <p className="text-sm" role="note">{reconciliation.message}</p>}
     {gym.settings && <div className="grid min-w-0 gap-1">
       <CheckboxField role="switch" label={text('bankDebitsLabel')} checked={gym.settings.bankDebitsEnabled && eligible}
         disabled={!editable || !eligible || busy || gym.failed} aria-describedby="bank-debits-help" onChange={event => void toggleBankDebits(event.target.checked)}/>
-      <p id="bank-debits-help" className="text-sm text-muted-foreground">{text(eligible ? 'bankDebitsHelp' : 'bankDebitsCurrency')}</p>
+      <div className="flex items-center gap-1">
+        <p id="bank-debits-help" className="text-sm text-muted-foreground">{text(eligible ? 'bankDebitsHelp' : 'bankDebitsCurrency')}</p>
+        {eligible && <HelpTip label={text('bankDebitsLabel')}><p>{text('bankDebitsMore')}</p></HelpTip>}
+      </div>
       {bankStatus.data && <p role="alert" className="text-sm">{text('bankDebitsWarning', { date: dateLabel(bankStatus.data) })}</p>}
     </div>}
     <FormMessage message={message}/>
@@ -139,7 +146,10 @@ export function PaymentsIntegrationSection({ payments, editable, lastEventAt, st
       <fieldset disabled={busy} className="grid min-w-0 gap-4">
         <p className="text-sm text-muted-foreground">{label('hint')}</p>
         <div className="grid min-w-0 gap-2">
-          <Label htmlFor="integrations-stripe-key">{label('key')}</Label>
+          <div className="flex items-center gap-1">
+            <Label htmlFor="integrations-stripe-key">{label('key')}</Label>
+            <HelpTip label={label('key')}><p>{label('hintMore')}</p></HelpTip>
+          </div>
           <Input id="integrations-stripe-key" name="restrictedKey" type="password" autoComplete="off" spellCheck={false} required
             value={key} onChange={(event) => setKey(event.target.value)}/>
         </div>

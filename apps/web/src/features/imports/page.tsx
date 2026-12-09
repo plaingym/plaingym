@@ -12,6 +12,7 @@ import { useDemoSandbox } from '../demo/notice.js';
 import { ApiError, createJsonTransport, readRefusal } from '../../lib/api.js';
 import { t } from '../../lib/i18n.js';
 import { Button } from '../../components/ui/button.js';
+import { Disclosure } from '../../components/ui/disclosure.js';
 import { Pager } from '../../components/ui/pager.js';
 import { Input } from '../../components/ui/input.js';
 import { Label } from '../../components/ui/label.js';
@@ -103,7 +104,7 @@ function ImportPanel({ gymId }: { gymId: string }) {
   const previewPending = previewRows.isPending || !!ticket && !previewProgress.isError;
   const columns = [...new Set(preview?.data.flatMap(row => Object.keys(row.values)) ?? [])];
   return <PageSection title={label('import')} description={label('mapperNotice')}><div className={card}>
-    <ol className="grid gap-1 text-sm text-muted-foreground sm:grid-cols-4" aria-label={label('steps')}>
+    <ol className="grid gap-1 text-sm text-muted-foreground sm:grid-cols-2 lg:grid-cols-4" aria-label={label('steps')}>
       {(['stepUpload', 'stepMatch', 'stepCheck', 'stepCommit'] as const).map((step, index) => <li key={step}>{index + 1}. {label(step)}</li>)}</ol>
     <div className="grid gap-2"><Label htmlFor="csv-file">{label('file')}</Label>
       <Input id="csv-file" type="file" accept=".csv,text/csv" className="py-2" disabled={demo || !!busy || previewPending} onChange={(event) => { const file = event.target.files?.[0]; if (file) uploadFile.mutate(file); }}/></div>
@@ -174,6 +175,7 @@ function ExportPanel({ gymId }: { gymId: string }) {
     queryFn: async () => parseResponse(exportJobSchema, (await request<{ data: unknown }>('/api/exports/' + id)).data),
     refetchInterval: (query) => query.state.status === 'error' || (query.state.data && ['succeeded', 'failed'].includes(query.state.data.status)) ? false : 1500 });
   return <PageSection title={t('imports/export:title')} description={t('imports/export:description')}><div className={card}>
+    <Disclosure summary={t('imports/export:details')}><p>{t('imports/export:detailsBody')}</p></Disclosure>
     <Button className="w-full sm:w-auto" disabled={create.isPending || (!progress.isError && (progress.data?.status === 'pending' || progress.data?.status === 'running'))} onClick={() => create.mutate()}>{t('imports/export:create')}</Button>
     {(create.isError || progress.isError) && <Alert variant="error" focusOnReveal>{create.isError ? label('requestFailed') : exportFailure(progress.error)}</Alert>}
     {progress.data && !progress.isError && <p role="status" className="text-sm">{label('status.' + progress.data.status)}</p>}
@@ -186,7 +188,7 @@ export function ImportsPage() {
   if (bootstrap.isError && !bootstrap.data) return <Page><ErrorState message={label('requestFailed')} onRetry={() => void bootstrap.refetch()}/></Page>;
   const roles = bootstrap.data.session?.roles ?? [], gymId = bootstrap.data.gym.id;
   if (!canStaff(roles, 'data.export') && !canStaff(roles, 'settings.manage')) return <Page><Alert variant="error">{label('noAccess')}</Alert></Page>;
-  return <Page className="max-w-4xl"><PageHeader title={label('title')}/>
+  return <Page><PageHeader title={label('title')}/>
     {canStaff(roles, 'settings.manage') && <ImportPanel key={gymId} gymId={gymId}/>}
     {canStaff(roles, 'data.export') && <ExportPanel key={'export-' + gymId} gymId={gymId}/>}
   </Page>;

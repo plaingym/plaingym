@@ -32,6 +32,15 @@ describe('billing retry settings', () => {
     expect(screen.getByText(/up to 5 emails/)).toBeDefined();
     expect(screen.getByText(/Maximum dunning emails.*3\./)).toBeDefined();
   });
+  it('keeps the field hint to one line and the longer explanation in a disclosure closed by default', async () => {
+    start();
+    await screen.findByRole('textbox', { name: 'Retry days' });
+    expect(screen.getByText('Up to 4 days, 1 to 28, in increasing order (for example, 3, 7). Blank means no retries.')).toBeDefined();
+    const details = screen.getByText('How retries work').closest('details')!;
+    expect(details.open).toBe(false);
+    expect(details.textContent).toMatch(/09:00/);
+    expect(screen.getByText(/Maximum dunning emails/).closest('details')).toBeNull();
+  });
   it.each(['7, 3', '3, 3', '0', '29', '1.5', '1, 2, 3, 4, 5', '3,', 'word'])('shows an accessible field error for %s without saving', async days => {
     const user = userEvent.setup(); start();
     const field = await screen.findByRole('textbox', { name: 'Retry days' });

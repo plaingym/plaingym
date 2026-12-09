@@ -26,7 +26,8 @@ describe('Settings → Email and payments managed by the operator', () => {
     expect(await screen.findByRole('form', { name: 'SMS daily cap' })).toBeDefined();
     expect(screen.getAllByRole('form')).toHaveLength(1);
     expect(screen.queryByRole('textbox')).toBeNull();
-    expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Save daily text cap', 'Reload']);
+    // The help button beside the cap's label has no text of its own.
+    expect(screen.getAllByRole('button').map((button) => button.textContent || button.getAttribute('aria-label'))).toEqual(['More about Daily text cap', 'Save daily text cap', 'More about Accept bank payments', 'Reload']);
     expect(client.PUT).not.toHaveBeenCalled();
   });
   it('shows a gym on the install’s email and without Stripe the same way', async () => {
