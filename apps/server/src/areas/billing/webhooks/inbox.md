@@ -58,7 +58,8 @@ the stored event's row ID), written under the event's row lock in the same
 transaction as each reset or exhaustion audit; the audits stay as history and
 the sweep and redeliveries never read them. The row holds the resets since the latest exhaustion
 (all of them before the first one), the latest of those resets' own time and its
-stamp, the latest exhaustion's stamp, and the latest dispatch audit's stamp. The
+stamp, the exhaustion's stamp (`exhausted_at`) until a reset reopens the event, and the
+latest dispatch audit's stamp. A saved key's fresh start also sets `exhausted_at` (below). The
 latest reset is the last one written, since every writer holds the row lock. A
 reset's time is the resetting process's own clock read, the run time it set, which
 its audit also records as `after.at`. A reset's `occurred_at` can be raised past
@@ -94,7 +95,9 @@ A redelivery after exhaustion reopens automatic recovery. The sweep counts
 only resets since the latest exhaustion, and the redelivery's own reset is the
 first of them, so the sweep resets the event up to four more times,
 after 30, 60, 120 and 240 minutes, before the next terminal failure records a new
-exhaustion audit. Every dispatch audit (a reset from a redelivery or the sweep, or
+exhaustion audit. When the exhausted event's dispatch job was already deleted, the
+redelivery queues a new one, which counts as that first reset and is audited the same
+way. Every dispatch audit (a reset from a redelivery or the sweep, or
 an exhaustion) is written under the event's `stripe_events` row lock and stamped
 strictly after the event's latest dispatch audit (by its own clock, or at least 1 ms
 after that audit), so their timestamp order is the order they committed even when
@@ -128,7 +131,8 @@ and finishes the event with the same skipped-event audit. Live events keep their
 normal write path.
 
 Disconnecting Stripe is refused while an event is unprocessed and its automatic
-retries haven't run out (`unfinishedStripeEvents` in `inbox-unfinished.ts`). The expiry
+retries haven't run out (`unfinishedStripeEvents` in `inbox-unfinished.ts`), unless a
+saved key queued it again and it has failed since (below). The expiry
 and cancellation events its own page closings cause don't count: the disconnect
 records those outcomes itself and marks the events processed (`finishStripeEvents`).
 One verified before the disconnect commits and stored just after it is finished by
@@ -145,7 +149,7 @@ With a key Stripe refuses, or one that can't be read, an owner can confirm the d
 anyway: events not processed yet are kept for a reconnect to the same account, except
 that dispatch finishes an expiry or cancellation event without its handler, as above.
 
-Saving a Stripe key in Settings → Payments queues `billing.webhooks.requeue` in the
+Saving a Stripe key in Settings → Payments or the setup wizard queues `billing.webhooks.requeue` in the
 save's own transaction when the gym has unprocessed events (`keySaved`). Their retries may have
 run out while no key worked, whether Stripe was disconnected or only refused the key. The
 job queues each unprocessed event of the key's mode again, as a redelivery does: a failed
@@ -154,7 +158,23 @@ anew. A key for another account queues none. Usually the save has read, with the
 key, a Stripe object the app made or linked, which proves the account. A gym with only
 imported customers and cards has none, and those may be another account's, so there the
 job queues an event only if the key can read the event's own object. Until then the events
-stay counted in Health.
+stay counted in Health. Under a live key the job also queues the leftover test events,
+whatever the account: no live key can read them, and dispatch finishes them without
+their handler, as above. An event the job can't queue is logged and gets a requeue job of
+its own, so its retries don't queue the others again.
+
+An event that had already failed may fail for another reason than the key, and would then
+block a disconnect until its retries run out again. So the job gives each such event a
+fresh start, also while its dispatch is still queued or running: its recovery row counts
+from one reset again, with `exhausted_at` set to that moment and no exhaustion audit. Once
+the event fails after it, the event no longer blocks a disconnect, though its retries go on
+and Health still counts it. An attempt that began before the fresh start may have used the
+old key, so its failure moves `exhausted_at` past itself and the event still blocks. Dispatch
+tells by comparing `exhausted_at` with the value it read before it resolved the key, not by
+times, since processes' clocks can differ. The next save moves `exhausted_at` in its own
+transaction for the events an earlier save queued again, so they block until they fail under
+the new key.
+An event that first fails after the save blocks as any other does.
 
 A failed handler records only `handler_failed` and the failure time as
 `failed_at`, preserves any existing `processed_at` (a failed replay cannot erase

@@ -7,10 +7,12 @@ import type { MutationContext } from '../../core/interfaces/common.js';
 import { clock as systemClock } from '../../core/clock.js';
 import { encryptSecret, decryptSecret } from '../../core/secrets.js';
 import { logError, logInfo } from '../../core/log.js';
+import { withJobTransaction } from '../../infra/jobs/index.js';
 import { StripePayments, stripeTransport } from '../../infra/payments/stripe.js';
 import { StripePermissionError, stripeProvisioner } from '../../infra/payments/setup.js';
 import type { PaymentTransport } from '../../infra/payments/transport.js';
 import { recordStripeSave } from '../billing/stripe-writes.js';
+import { configuredWebhookInbox } from '../billing/webhooks/inbox.jobs.js';
 import { pauseRestoredBillingForStripe } from '../settings/go-live.restore.js';
 import { importedOnly, readsStripeReference, savedStripeMode, stripeReference } from '../settings/integrations.query.js';
 import { setupError } from './setup.language.js';
@@ -119,7 +121,7 @@ export function createStripeStep(options: { key: Buffer; origin: string; clock?:
     async configure(context: MutationContext, input: SetupStripeRequest) {
       const { gym: before, reference, saved: savedMode } = await current(context, input.revision, input.choice === 'configure');
       const previous = readStripeConfig(options.key, before.stripeConfig, context.gymId);
-      let config: StripeConfig | null = null, reused = false, checked: { paths: string[] } | null = null;
+      let config: StripeConfig | null = null, reused = false, checked: typeof reference = null;
       if (input.choice === 'configure') {
         const mode = restrictedKeyMode(input.restrictedKey, options.demoMode);
         const locked = previous?.mode ?? (reference?.own ? savedMode : null);
@@ -136,7 +138,8 @@ export function createStripeStep(options: { key: Buffer; origin: string; clock?:
       }
       // Registration is idempotent. A failed CAS leaves an unreferenced endpoint, never active credentials; the next
       // successful save deletes it with the gym's other stale endpoints.
-      const saved = await scope(context.gymId, async (tx) => {
+      const saved = await withJobTransaction(scope, context.gymId, async (transaction) => {
+        const { tx } = transaction;
         const [gym] = await tx.select().from(gyms).where(eq(gyms.id, context.gymId)).for('update');
         const state = gym?.settings as { setup?: { completed?: boolean; ownerId?: string; completedSteps?: number[] } } | undefined;
         if (!gym || state?.setup?.completed || context.actor.kind !== 'user' || state?.setup?.ownerId !== context.actor.userId)
@@ -162,6 +165,8 @@ export function createStripeStep(options: { key: Buffer; origin: string; clock?:
           action: 'setup.stripe_configured', targetType: 'gym', targetId: context.gymId, before: { mode: was?.mode ?? null },
           after: { configured: !!config, mode: config?.mode ?? null, endpointId: config?.endpointId ?? null, endpointReused: reused }, occurredAt: clock.now() });
         await recordStripeSave(tx, context.gymId, { auditId: audit.id, before: was?.mode ?? null, after: config?.mode ?? null });
+        // As the Payments save does: only the app's own references prove the events' account.
+        if (config) await configuredWebhookInbox()?.keySaved(transaction, { id: audit.id, timezone: gym.timezone, sameAccount: checked?.own === true });
         return { configured: !!config, mode: config?.mode ?? null, webhookRegistered: !!config, revision: updated.revision };
       });
       await connection.retireStale(context.gymId, options.origin, previous, config, reused);

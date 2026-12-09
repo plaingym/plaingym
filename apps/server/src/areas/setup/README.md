@@ -76,6 +76,8 @@ save: billing work that read the snapshot before it writes nothing with the old 
 A first save, a same-mode key rotation and a setup audit without `before` don't count.
 Each save records its mode, and the snapshot when it moves, in the gym's
 `gym_stripe_states` row beside its audit (`recordStripeSave`), in the same transaction.
+A saved key also queues the gym's unprocessed Stripe events again, as a Payments save
+does (`keySaved`, `areas/billing/webhooks/inbox.md`).
 
 A restore can bring Stripe customers, cards and card payments into an unfinished
 wizard, so while the gym holds them the step checks a new key as the Payments save

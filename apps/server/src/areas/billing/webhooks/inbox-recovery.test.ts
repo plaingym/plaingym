@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 // eslint-disable-next-line database/system-tables -- EXPLAIN inspects the production query on the disposable database.
 import { sql } from 'drizzle-orm';
-import { auditEvents, stripeEventRecovery, stripeEvents, uuidv7 } from '@plaingym/db';
+import { auditEvents, stripeEventRecovery, stripeEvents, uuidv7, type Transaction } from '@plaingym/db';
 // eslint-disable-next-line database/system-tables -- Each test owns this isolated database's queue rows.
 import { jobs } from '@plaingym/db';
 // eslint-disable-next-line no-restricted-imports, database/system-tables -- ANALYZE needs the table owner on the disposable database.
@@ -13,7 +13,7 @@ import { createFactories } from '@plaingym/db/testing/factories';
 import { isInTransaction } from '@plaingym/shared/transaction';
 import { TestClock } from '../../../core/clock.js';
 import { setLogSink } from '../../../core/log.js';
-import { FakeJobs, PostgresJobs } from '../../../infra/jobs/index.js';
+import { FakeJobs, PostgresJobs, withJobTransaction } from '../../../infra/jobs/index.js';
 import { FakePayments, type PaymentEvent } from '../../../infra/payments/index.js';
 import { jobs as billingJobs } from '../jobs.js';
 import { configureWebhookInboxJobs, createWebhookInboxJobs } from './inbox.jobs.js';
@@ -21,6 +21,7 @@ import { createWebhookHealthQuery, createWebhookInbox, webhookDispatchJob } from
 import { closedEvent, openEvents, resetRedeliveredDispatch, webhookDispatchRecoveryExhausted, webhookDispatchRetried, webhookRecoveryDelayMs,
   webhookRecoveryLimit, webhookRecoveryPage } from './inbox-recovery.js';
 import { webhookRecoveryJob } from './inbox-recovery.jobs.js';
+import { unfinishedEventRows, unprocessedStripeEvents } from './inbox-unfinished.js';
 
 const db = useTestDatabase(), factory = createFactories(db);
 beforeEach(async () => { await db.forSystem(tx => tx.delete(jobs)); });
@@ -223,6 +224,34 @@ it('keeps an exhausted event closed until a redelivery resets it, counting and t
     .map(audit => audit.occurredAt.getTime());
   expect(stamps).toHaveLength(2 * webhookRecoveryLimit - 2);
   expect(stamps.every((stamp, index) => index === 0 || stamp > stamps[index - 1]!)).toBe(true);
+});
+
+it.each(['redelivery', 'saved key'] as const)('reopens an exhausted event whose dispatch job was deleted when a %s queues it anew', async (by) => {
+  const f = await fixture();
+  f.handler.mockRejectedValue(new Error('Unavailable'));
+  await f.deliver();
+  const saved = await f.stored(), before = new Date(f.clock.now().getTime() - 91 * 86_400_000);
+  await db.forSystem(tx => tx.delete(jobs));
+  await db.forGym(f.gymId, async tx => {
+    await tx.update(stripeEvents).set({ error: 'handler_failed', failedAt: before }).where(eq(stripeEvents.id, saved.id));
+    await tx.insert(stripeEventRecovery).values({ gymId: f.gymId, eventId: saved.id, resets: 0, exhaustedAt: before, lastDispatchStamp: before });
+  });
+  if (by === 'redelivery') await Promise.all([f.deliver(), f.deliver()]);
+  else {
+    await withJobTransaction(db.forGym, f.gymId, transaction => f.inbox.keySaved(transaction, { id: uuidv7(), timezone: 'UTC', sameAccount: true }));
+    expect(await f.queue.runNext()).toBe(true);
+  }
+  // Counted once, as a reset of the old job would be, and open again while it runs.
+  expect(await f.audits()).toMatchObject([{ targetId: saved.id, after: { at: f.clock.now().toISOString() } }]);
+  expect(await db.forGym(f.gymId, tx => unfinishedEventRows(tx, f.gymId))).toMatchObject([{ id: saved.id }]);
+  await f.exhaust();
+  const [failed] = await f.queue.failedJobs(webhookDispatchJob, [saved.id], { gymId: f.gymId });
+  expect((await f.audits())[0]!.after).toMatchObject({ jobId: failed!.jobId });
+  f.clock.advance(2 * webhookRecoveryDelayMs);
+  expect(await f.inbox.recoverFailed(f.gymId)).toEqual({ recovered: 1, exhausted: 0 });
+  f.handler.mockResolvedValue(undefined);
+  expect(await f.queue.runNext()).toBe(true);
+  expect(await f.stored()).toMatchObject({ processedAt: f.clock.now(), error: null });
 });
 
 it('marks and recovers a terminal dispatch whose stored-event reads failed before the marker path', async () => {
@@ -673,10 +702,14 @@ it('uses both partial indexes when paging the inbox as the app role', async () =
   }
   const maintenance = openConnection(db.maintenanceUrl, 1);
   try { await maintenance.sql`analyze stripe_events`; } finally { await maintenance.close(); }
-  for (const after of [undefined, cursor]) {
+  const reads = [undefined, cursor].flatMap(after => [(tx: Transaction) => webhookRecoveryPage(tx, gymId, after).getSQL(),
+    (tx: Transaction) => unprocessedStripeEvents(tx, gymId, after, 100).getSQL()]);
+  // A saved key's first look, and the disconnect's count.
+  reads.push(tx => unprocessedStripeEvents(tx, gymId, undefined, 1).getSQL(), tx => unfinishedEventRows(tx, gymId).getSQL());
+  for (const read of reads) {
     const plan = await db.forGym(gymId, tx =>
       // eslint-disable-next-line database/system-tables -- Explain the gym-scoped production query under forced RLS.
-      tx.execute(sql`explain (analyze, buffers) ${webhookRecoveryPage(tx, gymId, after).getSQL()}`));
+      tx.execute(sql`explain (analyze, buffers) ${read(tx)}`));
     const text = plan.map(row => row['QUERY PLAN']).join('\n');
     expect(text).toContain('stripe_events_recovery_error_idx');
     expect(text).toContain('stripe_events_recovery_no_error_idx');

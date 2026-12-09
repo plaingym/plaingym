@@ -124,7 +124,8 @@ Stripe stays connected. It is refused while billing is on (`billing_on`), while 
 debit or refund is in progress (`payments_in_progress`: a pending or processing attempt,
 a processing invoice, a pending refund, a Checkout debit still settling on an invoice paid
 another way, or a cancelled private lesson's card refund queued within the last day), and
-while a received Stripe event is still to be processed (`events_pending`). A key that no
+while a received Stripe event is still to be processed (`events_pending`; one that a saved
+key queued again and that has failed since doesn't count). A key that no
 longer works would never finish these. So while something is unfinished, and before any
 page is closed, it lists one PaymentIntent with the stored key. When Stripe refuses that
 (401 or 403), or the settings can't be read, the refusal keeps its reason and adds the

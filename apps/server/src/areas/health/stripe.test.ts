@@ -156,6 +156,18 @@ describe('Stripe health', () => {
     expect(portuguese).toContain('1 evento de webhook do Stripe não foi processado');
     expect(grouped).toContain('1.200 eventos de webhook do Stripe não foram processados');
   });
+  it.each([['en', 'If the Stripe key was the cause, saving it again in Settings → Integrations → Payments also retries'],
+    ['pt-BR', 'Se a causa foi a chave do Stripe, salvá-la de novo em Configurações → Integrações → Pagamentos também reprocessa']])(
+  'says that saving the Stripe key again also retries failed events (%s)', async (language, text) => {
+    for (const failure of ['recentFailedCount', 'failedCount'] as const) for (const total of [1, 2]) {
+      const webhooks = { get: async () => ({ lastReceivedAt: null, lastProcessedAt: null, pendingCount: 0, failedCount: total,
+        recentFailedCount: failure === 'recentFailedCount' ? total : 0, firstChargeAttemptAt: null }) };
+      const tile = await withLocale({ language, formattingLocale: language }, () =>
+        createStripeHealthProvider({ webhooks, configured: async () => true }).read({ gymId: uuidv7(), roles: ['owner'], clock }));
+      expect(tile.message).toContain(text);
+      expect(tile.message).toContain(language === 'en' ? 'replay command' : 'comando de reprocessamento');
+    }
+  });
   it('does not ask silenceCheck when there is no silence to warn about', async () => {
     const gymId = uuidv7();
     const hoursAgo = (hours: number) => new Date(clock.now().getTime() - hours * 3_600_000).toISOString();

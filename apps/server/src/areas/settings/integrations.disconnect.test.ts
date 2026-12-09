@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { OpenAPIHono } from '@hono/zod-openapi';
-import { and, asc, eq, inArray } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
 // eslint-disable-next-line database/system-tables -- Fixtures store received Stripe events and read whether they were finished.
 import { auditEvents, expiredCheckoutSessions, gymStripeStates, gyms, households, householdStripeCustomers, invoices, memberships, paymentAttempts, paymentMethods, payments, stripeDisconnects, stripeEvents, uuidv7, type Transaction } from '@plaingym/db';
 // eslint-disable-next-line no-restricted-imports, database/system-tables -- Removing audit rows needs the maintenance role on the disposable database.
@@ -32,9 +32,10 @@ import { createSignedLinkCheckout } from '../billing/signed-link-checkout.js';
 import { createInvoiceTransitions } from '../billing/transitions/index.js';
 import { registerBillingWebhookHandlers } from '../billing/webhooks/handlers/index.js';
 import { configureWebhookInboxJobs, createWebhookInboxJobs } from '../billing/webhooks/inbox.jobs.js';
-import { createWebhookInbox, webhookDispatchJob, webhookRequeueJob, type PaymentsResolver } from '../billing/webhooks/inbox.js';
+import { createWebhookHealthQuery, createWebhookInbox, testEventSkippedAction, webhookDispatchJob, webhookRequeueJob, type PaymentsResolver } from '../billing/webhooks/inbox.js';
+import { unfinishedStripeEvents } from '../billing/webhooks/inbox-unfinished.js';
 import { createErasureJobs, redactCustomerJob } from '../members/members.routes.js';
-import { createPaymentsResolver, readStripeConfig } from '../setup/stripe-step.js';
+import { createPaymentsResolver, createStripeStep, readStripeConfig } from '../setup/stripe-step.js';
 import { createJoinCleanup } from '../../public/pages/join.cleanup.js';
 import { createIntegrationsService, type IntegrationsOptions } from './integrations.js';
 import { createIntegrationsRoutes } from './integrations.routes.js';
@@ -136,6 +137,11 @@ async function connected(mode: 'test' | 'live' = 'live') {
   return { gymId, apiKey, stripe, owner, app, saveKey, provider, customer, payer, card, invoice, payPage, cardLink, cardPage, actionNeeded, config, disconnect, status };
 }
 type Connected = Awaited<ReturnType<typeof connected>>;
+/** Stripe with the key the gym has stored. */
+const storedKey: PaymentsResolver = async gymId => {
+  const config = readStripeConfig(key, (await row(gymId)).stripeConfig, gymId);
+  return config && new StripePayments(gymId, { transport: account(config.apiKey), webhookSecret: 'fixture', mode: config.mode, clock });
+};
 /** The webhook inbox with the billing handlers, and its queue. */
 function inboxFor(paymentsFor: PaymentsResolver) {
   const queue = new FakeJobs(clock), scope = database.forGym;
@@ -718,10 +724,7 @@ describe('a Checkout payment whose event used up its retries without a working k
   async function paidUnrecorded() {
     const f = await connected(), { bill, session } = await f.payPage();
     f.stripe.completeCheckout(session.id);
-    const { inbox, queue } = inboxFor(async gymId => {
-      const config = readStripeConfig(key, (await row(gymId)).stripeConfig, gymId);
-      return config && new StripePayments(gymId, { transport: account(config.apiKey), webhookSecret: 'fixture', mode: config.mode, clock });
-    });
+    const { inbox, queue } = inboxFor(storedKey);
     configureWebhookInboxJobs(inbox);
     const id = 'evt_paid_' + uuidv7(), type = 'checkout.session.completed';
     const event = await factory('stripeEvents', f.gymId, { eventId: id, type, payload: { id, type, gymId: f.gymId, objectId: session.id, objectKind: 'checkout', livemode: true } });
@@ -762,6 +765,36 @@ describe('a Checkout payment whose event used up its retries without a working k
     expect({ ...await f.read(), requeues: f.requeues() }).toEqual({ ...recorded, requeues: 1 });
     // Nothing is left to queue for a later save.
     expect((await f.saveKey(newKey)).status).toBe(200);
+    await f.run();
+    expect({ ...await f.read(), requeues: f.requeues() }).toEqual({ ...recorded, requeues: 1 });
+  });
+
+  it('is recorded once after the same account’s key is saved in the setup wizard', async () => {
+    const f = await paidUnrecorded();
+    await f.useUp();
+    f.stripe.before = undefined;
+    await database.forGym(f.gymId, tx => tx.update(gyms).set({ settings: { setup: { ownerId: f.owner, completed: false, completedSteps: [0, 1, 2, 3, 4, 5] } } }).where(eq(gyms.id, f.gymId)));
+    const options = { key, origin, clock, scope: database.forGym, provisioner: base.provisioner!, transport: account };
+    const save = async (choice: 'configure' | 'skip', restrictedKey = f.apiKey, step = createStripeStep(options)) => {
+      const revision = (await row(f.gymId)).revision;
+      return step.configure({ gymId: f.gymId, actor: { kind: 'user', userId: f.owner } }, choice === 'skip' ? { choice, revision } : { choice, revision, restrictedKey });
+    };
+    // Neither another account's key, a save that rolls back nor a skip queues anything.
+    account('rk_live_gymforeign' + keys).objects.delete('pm_4242');
+    await expect(save('configure', 'rk_live_gymforeign' + keys)).rejects.toMatchObject({ details: { restrictedKey: ['account_locked'] } });
+    const failing = createStripeStep({ ...options, scope: (gymId, work) => database.forGym(gymId, async tx => {
+      const result = await work(tx);
+      if ((await tx.select().from(auditEvents).where(eq(auditEvents.action, 'setup.stripe_configured'))).length) throw new Error('Commit failed');
+      return result;
+    }) });
+    await expect(save('configure', f.apiKey, failing)).rejects.toThrow('Commit failed');
+    await save('skip');
+    await f.run();
+    expect({ ...await f.read(), requeues: f.requeues() }).toEqual({ ...lost, requeues: 0 });
+    await save('configure');
+    await f.run();
+    expect({ ...await f.read(), requeues: f.requeues() }).toEqual({ ...recorded, requeues: 1 });
+    await save('configure');
     await f.run();
     expect({ ...await f.read(), requeues: f.requeues() }).toEqual({ ...recorded, requeues: 1 });
   });
@@ -808,6 +841,138 @@ describe('a Checkout payment whose event used up its retries without a working k
     while (await queue.runNext());
     expect(queue.jobs.map(job => [job.name, job.status])).toEqual([[webhookRequeueJob, 'completed'], [webhookDispatchJob, 'completed']]);
     expect(await f.read()).toEqual(recorded);
+  });
+});
+
+it('finishes leftover test events, unread, after the switch to live', async () => {
+  const f = await connected('test'), { inbox, queue } = inboxFor(storedKey);
+  configureWebhookInboxJobs(inbox);
+  const received = new Date(clock.now().getTime() - 60_000), type = 'payment_intent.succeeded';
+  const store = async (payload: Record<string, unknown>) => {
+    const id = 'evt_leftover_' + uuidv7();
+    const event = await factory('stripeEvents', f.gymId, { eventId: id, type, receivedAt: received, error: 'handler_failed', failedAt: received,
+      payload: { id, type, gymId: f.gymId, objectId: 'pi_missing', objectKind: 'charge', ...payload } });
+    await factory('stripeEventRecovery', f.gymId, { eventId: event.id, resets: 0, exhaustedAt: received } as never);
+    return event.id;
+  };
+  // One stored before the mode was recorded too. The live account has no such live event's object, so that one waits.
+  const test = [await store({ livemode: false }), await store({})], live = await store({ livemode: true, objectId: 'cs_missing', objectKind: 'checkout' });
+  expect((await call(f.app, 'PUT', '/stripe', { revision: (await row(f.gymId)).revision, restrictedKey: 'rk_live_leftover' + keys, clearTestData: true })).status).toBe(200);
+  const requests: string[] = [];
+  account('rk_live_leftover' + keys).before = (_method, path) => { requests.push(path); };
+  while (await queue.runNext());
+  const left = await database.forGym(f.gymId, tx => tx.select().from(stripeEvents).where(isNull(stripeEvents.processedAt)));
+  expect(left.map(event => event.id)).toEqual([live]);
+  expect(requests.every(path => path.includes('cs_missing'))).toBe(true);
+  const skipped = await database.forGym(f.gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, testEventSkippedAction)));
+  expect(skipped.map(audit => audit.targetId).sort()).toEqual([...test].sort());
+});
+
+describe('an event that fails with a working key too', () => {
+  const start = clock.now(), pending = { status: 409, details: { stripe: ['events_pending'] } };
+  afterEach(() => { clock.advance(start.getTime() - clock.now().getTime()); });
+  /** A payment event whose object Stripe doesn't have, so every try fails. */
+  async function failing(maxAttempts = 10) {
+    const f = await connected();
+    const { inbox, queue } = inboxFor(async () => f.provider);
+    configureWebhookInboxJobs(inbox);
+    const store = async (payload: Record<string, unknown> = {}) => {
+      const id = 'evt_failing_' + uuidv7(), type = 'payment_intent.succeeded';
+      const event = await factory('stripeEvents', f.gymId, { eventId: id, type,
+        payload: { id, type, gymId: f.gymId, objectId: 'pi_missing', objectKind: 'charge', livemode: true, ...payload } });
+      await queue.enqueue(webhookDispatchJob, { eventId: id }, { gymId: f.gymId, timezone: 'UTC', idempotencyKey: event.id, maxAttempts });
+      return event;
+    };
+    /** Every job due within the hour. */
+    const run = async () => { for (let runs = 0; runs < 60; runs++) { while (await queue.runNext()); clock.advance(60_000); } };
+    const resets = () => database.forGym(f.gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, 'billing.webhook.dispatch_retried')));
+    const failed = async () => (await createWebhookHealthQuery(database.forGym, clock).get(f.gymId)).failedCount;
+    return { ...f, inbox, queue, event: await store(), store, run, resets, failed };
+  }
+
+  it.each([['ran out', true], ['are left', false]] as const)('blocks the disconnect after a save only until its next try (retries %s)', async (_name, ranOut) => {
+    const f = await failing();
+    await f.run();
+    if (ranOut) await factory('stripeEventRecovery', f.gymId, { eventId: f.event.id, resets: 0, exhaustedAt: clock.now() } as never);
+    else expect(await f.disconnect()).toMatchObject(pending);
+    clock.advance(60_000);
+    expect((await f.saveKey()).status).toBe(200);
+    expect(await f.queue.runNext()).toBe(true);
+    expect(await f.disconnect()).toMatchObject(pending);
+    expect(await f.queue.runNext()).toBe(true);
+    const blocking = () => database.forGym(f.gymId, tx => unfinishedStripeEvents(tx, f.gymId));
+    expect(await blocking()).toEqual([]);
+    expect(await f.resets()).toHaveLength(1);
+    // Its later tries, and the sweep's resets, don't block it again.
+    await f.run();
+    expect(await f.inbox.recoverFailed(f.gymId)).toEqual({ recovered: 1, exhausted: 0 });
+    expect(await blocking()).toEqual([]);
+    expect(await f.failed()).toBe(1);
+    // The next save queues it again, and it blocks from the moment that save commits.
+    expect((await f.saveKey()).status).toBe(200);
+    expect(await f.disconnect()).toMatchObject(pending);
+    await f.run();
+    expect((await f.disconnect()).status).toBe(200);
+    expect(await f.failed()).toBe(1);
+  });
+
+  it.each([['the same clock', 1000], ['a clock behind the try’s', -1000]] as const)(
+  'still blocks the disconnect when the try that failed began before the save, and gets its retries (saved by %s)', async (_name, offset) => {
+    const f = await failing(1), earlier = new Date(clock.now().getTime() - 60_000);
+    await factory('stripeEventRecovery', f.gymId, { eventId: f.event.id, resets: 5, lastResetAt: earlier, lastResetStamp: earlier, lastDispatchStamp: earlier } as never);
+    await database.forGym(f.gymId, tx => tx.update(stripeEvents).set({ error: 'handler_failed', failedAt: earlier }).where(eq(stripeEvents.id, f.event.id)));
+    f.stripe.before = async () => {
+      f.stripe.before = undefined;
+      clock.advance(offset);
+      expect((await f.saveKey()).status).toBe(200);
+      const job = f.queue.jobs.find(item => item.name === webhookRequeueJob)!;
+      await f.inbox.requeue(job.payload, { jobId: job.id, gymId: f.gymId, timezone: 'UTC', attempt: 1, clock });
+      clock.advance(2000 - offset);
+    };
+    expect(await f.queue.runNext()).toBe(true);
+    expect(f.queue.jobs[0]).toMatchObject({ name: webhookDispatchJob, status: 'failed' });
+    expect(await f.disconnect()).toMatchObject(pending);
+    // It had used its five resets, but the saved key starts the count again.
+    clock.advance(4 * 3600_000);
+    expect(await f.inbox.recoverFailed(f.gymId)).toEqual({ recovered: 1, exhausted: 0 });
+    expect(await f.queue.runNext()).toBe(true);
+    expect((await f.disconnect()).status).toBe(200);
+  });
+
+  it('still blocks the disconnect when its first try under one saved key fails after the next save', async () => {
+    const f = await failing(1), start = clock.now(), earlier = new Date(start.getTime() - 60_000);
+    await factory('stripeEventRecovery', f.gymId, { eventId: f.event.id, resets: 1, exhaustedAt: start } as never);
+    await database.forGym(f.gymId, tx => tx.update(stripeEvents).set({ error: 'handler_failed', failedAt: earlier }).where(eq(stripeEvents.id, f.event.id)));
+    f.stripe.before = async () => {
+      f.stripe.before = undefined;
+      clock.advance(1000);
+      expect((await f.saveKey()).status).toBe(200);
+      clock.advance(1000);
+    };
+    expect(await f.queue.runNext()).toBe(true);
+    expect(await f.failed()).toBe(1);
+    expect(await f.disconnect()).toMatchObject(pending);
+    clock.advance(1000);
+    await f.run();
+    expect((await f.disconnect()).status).toBe(200);
+  });
+
+  it('isn’t queued again because another event can’t be', async () => {
+    const f = await failing(1), broken = await f.store({ objectKind: 'unknown' });
+    await f.run();
+    await factory('stripeEventRecovery', f.gymId, { eventId: broken.id, resets: 0, exhaustedAt: clock.now() } as never);
+    expect((await f.saveKey()).status).toBe(200);
+    await f.run();
+    expect((await f.resets()).map(audit => audit.targetId)).toEqual([f.event.id]);
+    expect((await f.disconnect()).status).toBe(200);
+  });
+
+  it('blocks the disconnect as before when it first failed after the save', async () => {
+    const f = await failing();
+    expect((await f.saveKey()).status).toBe(200);
+    while (await f.queue.runNext());
+    expect(await f.failed()).toBe(1);
+    expect(await f.disconnect()).toMatchObject(pending);
   });
 });
 

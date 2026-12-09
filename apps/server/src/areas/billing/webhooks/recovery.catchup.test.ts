@@ -70,7 +70,7 @@ it('leaves an event an earlier release exhausted closed, until a redelivery reop
 
   await f.deliver();
   const reopened = await recovery(f.gymId);
-  expect(reopened).toMatchObject([{ resets: 1, lastResetAt: f.clock.now(), exhaustedAt: closedAt }]);
+  expect(reopened).toMatchObject([{ resets: 1, lastResetAt: f.clock.now(), exhaustedAt: null }]);
   // The new release's own audits are found applied.
   await catchUp(f.gymId);
   expect(await recovery(f.gymId)).toEqual(reopened);

@@ -470,7 +470,9 @@ source of truth; Stripe is the processor. In outline:
   on unprocessed events to find failed original dispatches with or without an error
   marker. It audits an exhausted retry budget once and skips the event in later
   sweeps until its dispatch is reset, which reopens recovery. A redelivery resets
-  it, and so does saving a Stripe key of the event's account and mode.
+  it, and so does saving a Stripe key of the event's account and mode, in Settings or
+  the setup wizard. An event that fails again after such a save no longer blocks a
+  Stripe disconnect.
 * **Signed links and campaigns** (`areas/links/`): pay, update-card, waiver and
   onboarding links, sent one at a time or as a campaign.
   Announcement unsubscribe links (`areas/announcements/unsubscribe.ts`) are

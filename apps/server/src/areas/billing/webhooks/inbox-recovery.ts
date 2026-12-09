@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, asc, eq, exists, gt, inArray, isNotNull, isNull, not, type SQL, type SQLWrapper } from 'drizzle-orm';
+import { and, asc, eq, exists, gt, gte, inArray, isNotNull, isNull, ne, not, or, type SQL, type SQLWrapper } from 'drizzle-orm';
 import { forGym, stripeEventRecovery, stripeEvents, writeAudit, type Transaction } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
 import { clock as defaultClock } from '../../../core/clock.js';
@@ -19,6 +19,10 @@ type EventId = string | SQLWrapper;
  * them before the first one. `lastResetAt` is the latest of those resets' own time: the run time the resetting process
  * set by its own clock, which its stamp can follow a skewed earlier audit past. `lastDispatchStamp` is the latest
  * dispatch audit's stamp.
+ *
+ * A reset that reopens an exhausted event clears `exhaustedAt`. A saved Stripe key starts a failed event's count again
+ * and sets it on the open row to when the key queued the event, with no exhaustion audit, so a later failure is one under
+ * that key (`triedSinceSave`). An open row an earlier release wrote can still hold its latest exhaustion.
  */
 type RecoveryState = Pick<typeof stripeEventRecovery.$inferSelect,
   'resets' | 'lastResetAt' | 'lastResetStamp' | 'exhaustedAt' | 'lastDispatchStamp'>;
@@ -36,6 +40,51 @@ const isClosed = (state: RecoveryState) => state.exhaustedAt !== null && state.r
 export function closedEvent(tx: Transaction, gymId: string, eventId: EventId): SQL {
   return exists(tx.select({ id: stripeEventRecovery.id }).from(stripeEventRecovery)
     .where(and(recoveryOf(gymId, eventId), closedRecovery)));
+}
+
+const justAfter = (time: Date) => new Date(time.getTime() + 1);
+/** An open event that a saved key queued again and that has failed since. */
+const triedSinceSave = and(isNotNull(stripeEventRecovery.exhaustedAt), gt(stripeEventRecovery.resets, 0),
+  gte(stripeEvents.failedAt, stripeEventRecovery.exhaustedAt))!;
+
+/** Whether a disconnect can leave the event (a `stripe_events` row of the outer query) for a later key: closed, or failed again since a key was saved. */
+export function leftForLaterKey(tx: Transaction, gymId: string): SQL {
+  return exists(tx.select({ id: stripeEventRecovery.id }).from(stripeEventRecovery)
+    .where(and(recoveryOf(gymId, stripeEvents.id), or(closedRecovery, triedSinceSave))));
+}
+
+/**
+ * In the transaction that saves a key: events an earlier saved key queued again count as untried until they fail under
+ * this one, also when a try with the earlier key is still running. The new start is later than every failure so far,
+ * even one a clock ahead recorded. The save holds the gym row, so it never waits for a recovery row another write
+ * holds; the requeue job marks that one.
+ */
+export async function restartTriedEvents(tx: Transaction, gymId: string, now: Date): Promise<void> {
+  const rows = await tx.select({ id: stripeEventRecovery.id, failedAt: stripeEvents.failedAt }).from(stripeEventRecovery)
+    .innerJoin(stripeEvents, and(eq(stripeEvents.gymId, gymId), eq(stripeEvents.id, stripeEventRecovery.eventId)))
+    .where(and(eq(stripeEventRecovery.gymId, gymId), isNull(stripeEvents.processedAt), isNotNull(stripeEvents.error),
+      isNotNull(stripeEventRecovery.exhaustedAt), gt(stripeEventRecovery.resets, 0)))
+    .for('update', { of: stripeEventRecovery, skipLocked: true });
+  const start = justAfter(rows.reduce((latest, row) => row.failedAt && row.failedAt > latest ? row.failedAt : latest, now));
+  for (let index = 0; index < rows.length; index += 500)
+    await tx.update(stripeEventRecovery).set({ exhaustedAt: start })
+      .where(and(eq(stripeEventRecovery.gymId, gymId), inArray(stripeEventRecovery.id, rows.slice(index, index + 500).map(row => row.id))));
+}
+
+/** The event's `exhaustedAt`, which a dispatch reads before it resolves the key (`discountEarlierAttempt`). */
+export async function recoveryStart(tx: Transaction, gymId: string, eventId: string): Promise<Date | null> {
+  return (await recoveryState(tx, gymId, eventId)).exhaustedAt;
+}
+
+/**
+ * Beside the failure marker of a dispatch that read `began` (`recoveryStart`): when a saved key has started the event
+ * again since, the attempt may have used the key before it, so it doesn't count as a try. Comparing the stored value,
+ * not times, keeps this right when processes' clocks differ.
+ */
+export async function discountEarlierAttempt(tx: Transaction, gymId: string, eventId: string, began: Date | null, failedAt: Date): Promise<void> {
+  await tx.update(stripeEventRecovery).set({ exhaustedAt: justAfter(failedAt) })
+    .where(and(recoveryOf(gymId, eventId), gt(stripeEventRecovery.resets, 0), isNotNull(stripeEventRecovery.exhaustedAt),
+      began ? ne(stripeEventRecovery.exhaustedAt, began) : undefined));
 }
 
 export function webhookRecoveryPage(tx: Transaction, gymId: string, cursor?: string) {
@@ -105,33 +154,49 @@ async function recordDispatch(
     targetType: 'stripe_event', targetId: eventId, after, occurredAt: stamp,
   });
   const next: RecoveryState = kind === 'reset'
-    ? { ...state, resets: state.resets + 1, lastResetAt: now, lastResetStamp: stamp, lastDispatchStamp: stamp }
+    ? { ...state, resets: state.resets + 1, exhaustedAt: isClosed(state) ? null : state.exhaustedAt, lastResetAt: now, lastResetStamp: stamp, lastDispatchStamp: stamp }
     : { resets: 0, lastResetAt: null, lastResetStamp: null, exhaustedAt: stamp, lastDispatchStamp: stamp };
-  await tx.insert(stripeEventRecovery).values({ gymId, eventId, ...next })
-    .onConflictDoUpdate({ target: [stripeEventRecovery.gymId, stripeEventRecovery.eventId], set: next });
+  await saveRecovery(tx, gymId, eventId, next);
   return next;
 }
+async function saveRecovery(tx: Transaction, gymId: string, eventId: string, state: RecoveryState): Promise<void> {
+  await tx.insert(stripeEventRecovery).values({ gymId, eventId, ...state })
+    .onConflictDoUpdate({ target: [stripeEventRecovery.gymId, stripeEventRecovery.eventId], set: state });
+}
 
-/** Resets failed original dispatch jobs for a redelivered event and audits each reset under the event's row lock. */
+/**
+ * Resets failed original dispatch jobs for a redelivered event and audits each reset under the event's row lock.
+ * `queued` is the event's dispatch job: when an exhausted event has no failed one, that job was queued anew in place of a
+ * deleted one, so it counts as a reset too and the sweep follows the event again. `savedKey` starts a failed event's
+ * count again, also while its job is still queued or running.
+ */
 export function resetRedeliveredDispatch(
   options: { job: string; scope: typeof forGym; clock: Clock; recovery: JobRecovery },
   gymId: string,
   eventId: string,
+  queued?: string,
+  savedKey = false,
 ): Promise<number> {
   return withJobTransaction(options.scope, gymId, async transaction => {
     const { tx } = transaction;
-    const [row] = await tx.select({ id: stripeEvents.id }).from(stripeEvents)
+    const [row] = await tx.select({ error: stripeEvents.error, failedAt: stripeEvents.failedAt }).from(stripeEvents)
       .where(and(eq(stripeEvents.gymId, gymId), eq(stripeEvents.id, eventId), isNull(stripeEvents.processedAt))).for('update');
     // A replay that processed the event before this lock leaves its failed original job alone, as the sweep does.
     if (!row) return 0;
     const now = options.clock.now();
-    let reset = 0, state: RecoveryState | undefined;
-    for (const failed of await options.recovery.failedJobs(options.job, [eventId], { gymId }, transaction)) {
+    let reset = 0, state = await recoveryState(tx, gymId, eventId);
+    const failures = await options.recovery.failedJobs(options.job, [eventId], { gymId }, transaction);
+    for (const failed of failures) {
       if (!await options.recovery.retryFailed(failed.jobId, { gymId, runAt: now }, transaction)) continue;
-      state = await recordDispatch(tx, gymId, eventId, state ?? await recoveryState(tx, gymId, eventId), now, 'reset',
-        { jobId: failed.jobId, at: now.toISOString() });
+      state = await recordDispatch(tx, gymId, eventId, state, now, 'reset', { jobId: failed.jobId, at: now.toISOString() });
       reset++;
     }
+    if (queued && !failures.length && isClosed(state))
+      state = await recordDispatch(tx, gymId, eventId, state, now, 'reset', { jobId: queued, at: now.toISOString() });
+    // An event that never failed keeps blocking a disconnect until it is processed. The start is later than the last
+    // failure even when a clock ahead recorded that one.
+    if (savedKey && (reset || row.error !== null)) await saveRecovery(tx, gymId, eventId,
+      { ...state, resets: 1, exhaustedAt: row.failedAt && row.failedAt >= now ? justAfter(row.failedAt) : now });
     return reset;
   });
 }

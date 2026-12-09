@@ -13,7 +13,7 @@ import { PaymentWebhookError } from '../../../infra/payments/webhook-error.js';
 import { ensureCaughtUp } from '../../../core/ensure-caught-up.js';
 import { stripeDisconnected } from '../../settings/stripe-disconnected.js';
 import { recordExpiredSessions } from '../expired-sessions.js';
-import { createWebhookInboxRecovery, resetRedeliveredDispatch } from './inbox-recovery.js';
+import { createWebhookInboxRecovery, discountEarlierAttempt, recoveryStart, resetRedeliveredDispatch, restartTriedEvents } from './inbox-recovery.js';
 import { closingEvent, unprocessedStripeEvents } from './inbox-unfinished.js';
 import { expiryFinishedAction, latestTestSwitch, stripeSwitchSnapshot, StripeTestModeSwitched, withProviderWrites } from '../stripe-writes.js';
 
@@ -88,7 +88,7 @@ export function handlerFailureFields(error: unknown): LogFields {
 }
 // Read from a stored job: unknown keys are ignored for the same reason.
 const dispatchSchema = z.object({ eventId: z.string().min(1), replay: z.boolean().optional() });
-const requeueSchema = z.object({ sameAccount: z.boolean() });
+const requeueSchema = z.object({ sameAccount: z.boolean(), eventId: z.string().min(1).optional() });
 
 export function createWebhookInbox(options: {
   paymentsFor: PaymentsResolver;
@@ -123,14 +123,17 @@ export function createWebhookInbox(options: {
   /**
    * Queues a stored event's one dispatch job, or recovers the one that used all its attempts; the reset counts toward the
    * sweep's limit. Only this gym's failed original job is reset, never queued or running work. Only a call that finds one
-   * waits for the catch-up; the reset checks again under the event's row lock.
+   * waits for the catch-up; the reset checks again under the event's row lock. An exhausted event always has an error
+   * marker, so a first delivery never takes that lock. `savedKey` starts a failed event's count again.
    */
-  async function queueDispatch(gymId: string, timezone: string, row: { id: string; eventId: string }) {
-    await options.jobs.enqueue(webhookDispatchJob, { eventId: row.eventId }, { gymId, timezone, idempotencyKey: row.id, maxAttempts: 10 });
-    if (options.recovery && (await options.recovery.failedJobs(webhookDispatchJob, [row.id], { gymId })).length) {
-      await caughtUp(gymId);
-      await resetRedeliveredDispatch({ job: webhookDispatchJob, scope, clock, recovery: options.recovery }, gymId, row.id);
-    }
+  async function queueDispatch(gymId: string, timezone: string, row: { id: string; eventId: string; error: string | null }, savedKey = false) {
+    const { jobId } = await options.jobs.enqueue(webhookDispatchJob, { eventId: row.eventId },
+      { gymId, timezone, idempotencyKey: row.id, maxAttempts: 10 });
+    if (!options.recovery) return;
+    const failed = (await options.recovery.failedJobs(webhookDispatchJob, [row.id], { gymId })).length > 0;
+    if (failed) await caughtUp(gymId);
+    if (failed || row.error !== null)
+      await resetRedeliveredDispatch({ job: webhookDispatchJob, scope, clock, recovery: options.recovery }, gymId, row.id, jobId, savedKey);
   }
   return {
     recoverFailed: createWebhookInboxRecovery({ job: webhookDispatchJob, scope, clock, ...(options.recovery ? { recovery: options.recovery } : {}) }),
@@ -162,35 +165,46 @@ export function createWebhookInbox(options: {
     async keySaved(transaction: JobTransaction, save: { id: string; timezone: string; sameAccount: boolean }): Promise<void> {
       const { tx, gymId } = transaction;
       if (!(await unprocessedStripeEvents(tx, gymId, undefined, 1)).length) return;
+      await restartTriedEvents(tx, gymId, clock.now());
       await options.jobs.enqueue(webhookRequeueJob, { sameAccount: save.sameAccount },
         { gymId, timezone: save.timezone, idempotencyKey: save.id, maxAttempts: 10 }, transaction);
     },
-    /** Queues the unprocessed events of the saved key's account and mode, as a redelivery would. */
-    async requeue(payload: unknown, { gymId, timezone }: JobContext): Promise<void> {
-      const { sameAccount } = requeueSchema.parse(payload), provider = await options.paymentsFor(gymId);
+    /**
+     * Queues the unprocessed events of the saved key's account and mode, as a redelivery would, and under a live key the
+     * leftover test events, which dispatch finishes unread. One it can't queue gets a job of its own (`eventId`), so
+     * retrying that one gives the others no second fresh start.
+     */
+    async requeue(payload: unknown, { gymId, timezone, jobId }: JobContext): Promise<void> {
+      const { sameAccount, eventId } = requeueSchema.parse(payload), provider = await options.paymentsFor(gymId);
       // Disconnected again: the next saved key queues them.
       if (!provider) return;
-      let cursor: string | undefined, failure: { error: unknown } | undefined;
+      let cursor: string | undefined;
       for (;;) {
-        const rows = await scope(gymId, tx => unprocessedStripeEvents(tx, gymId, cursor, 100));
+        let rows: (typeof stripeEvents.$inferSelect)[];
+        if (eventId === undefined) rows = await scope(gymId, tx => unprocessedStripeEvents(tx, gymId, cursor, 100));
+        else {
+          const row = cursor === undefined ? await stored(gymId, eventId) : undefined;
+          rows = row && !row.processedAt ? [row] : [];
+        }
         if (!rows.length) break;
         cursor = rows.at(-1)!.id;
         for (const row of rows) {
           try {
             const event = storedEventSchema.parse(row.payload);
-            if (event.livemode === undefined ? provider.keyMode === 'live' && await testMode(gymId, row, event)
-              : provider.keyMode !== undefined && event.livemode !== (provider.keyMode === 'live')) continue;
+            // A test event never runs with a live key, whatever its account: dispatch finishes it unread.
+            const unread = provider.keyMode === 'live' && await testMode(gymId, row, event);
+            if (provider.keyMode === 'test' && event.livemode === true) continue;
             // The save had nothing of the gym's own to check the account with, so the event's own object decides.
-            if (!sameAccount && (await provider.readPaymentObject({ kind: event.objectKind, id: event.objectId })).status !== 'found') continue;
-            await queueDispatch(gymId, timezone, row);
+            if (!unread && !sameAccount && (await provider.readPaymentObject({ kind: event.objectKind, id: event.objectId })).status !== 'found') continue;
+            await queueDispatch(gymId, timezone, row, true);
           } catch (error) {
             logError('billing.webhook.requeue_failed', { gymId, eventId: row.eventId, ...handlerFailureFields(error) });
-            failure ??= { error };
+            if (eventId !== undefined) throw error;
+            await options.jobs.enqueue(webhookRequeueJob, { sameAccount, eventId: row.eventId },
+              { gymId, timezone, idempotencyKey: jobId + ':' + row.id, maxAttempts: 10 });
           }
         }
       }
-      // The other events are queued; the job's retry tries the failed ones again.
-      if (failure) throw failure.error;
     },
     async dispatch(payload: unknown, context: JobContext): Promise<void> {
       const input = dispatchSchema.parse(payload);
@@ -199,9 +213,12 @@ export function createWebhookInbox(options: {
         logError('billing.webhooks.handler_failed', { gymId: context.gymId, eventId: input.eventId,
           ...(type ? { type } : {}), ...(reason ? { reason } : {}), ...handlerFailureFields(error) });
       };
-      let row: Awaited<ReturnType<typeof stored>>;
+      let row: Awaited<ReturnType<typeof stored>>, began: Date | null;
       try {
-        row = await stored(context.gymId, input.eventId);
+        ({ row, began } = await scope(context.gymId, async (tx) => {
+          const [event] = await tx.select().from(stripeEvents).where(match(context.gymId, input.eventId));
+          return { row: event, began: event ? await recoveryStart(tx, context.gymId, event.id) : null };
+        }));
       } catch (error) {
         if (input.replay === true) {
           try {
@@ -252,8 +269,11 @@ export function createWebhookInbox(options: {
         });
       } catch (error) {
         try {
-          await scope(context.gymId, (tx) => tx.update(stripeEvents).set({ error: 'handler_failed', failedAt: clock.now() })
-            .where(match(context.gymId, input.eventId)));
+          await scope(context.gymId, async (tx) => {
+            const failedAt = clock.now();
+            await tx.update(stripeEvents).set({ error: 'handler_failed', failedAt }).where(match(context.gymId, input.eventId));
+            await discountEarlierAttempt(tx, context.gymId, row.id, began, failedAt);
+          });
         } catch (writeError) {
           logError('billing.webhooks.marker_write_failed', { gymId: context.gymId, eventId: input.eventId }, writeError);
         }

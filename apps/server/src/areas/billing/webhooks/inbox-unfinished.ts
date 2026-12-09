@@ -1,22 +1,28 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, asc, eq, gt, inArray, isNull, not } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, isNotNull, isNull, not, type SQL } from 'drizzle-orm';
 import { stripeEvents, type Transaction } from '@plaingym/db';
-import { closedEvent } from './inbox-recovery.js';
+import { leftForLaterKey } from './inbox-recovery.js';
 
 /** The events Stripe sends when a Checkout page is expired or a PaymentIntent cancelled. */
 const closings = new Set(['checkout.session.expired', 'payment_intent.canceled']);
 /** Whether an event of this type reports only that a page or PaymentIntent closed, never money. */
 export const closingEvent = (type: string) => closings.has(type);
 
+/** The query of `unfinishedStripeEvents`: a branch for events with and without an error marker, each with its own partial index. */
+export function unfinishedEventRows(tx: Transaction, gymId: string) {
+  const events = (marker: SQL) => tx.select({ id: stripeEvents.id, type: stripeEvents.type, payload: stripeEvents.payload }).from(stripeEvents)
+    .where(and(eq(stripeEvents.gymId, gymId), isNull(stripeEvents.processedAt), marker, not(leftForLaterKey(tx, gymId))));
+  return events(isNotNull(stripeEvents.error)).unionAll(events(isNull(stripeEvents.error)));
+}
+
 /**
  * The gym's received events still to be processed: waiting, running, or failed with automatic retries left. An event
- * whose retries ran out waits for a saved key, a redelivery or a replay and isn't listed. `closing` names the Stripe object an expiry or
- * cancellation event is about, null for every other event. Called inside forGym.
+ * whose retries ran out waits for a saved key, a redelivery or a replay and isn't listed, nor is one that a saved key
+ * queued again and that has failed since. `closing` names the Stripe object an expiry or cancellation event is about,
+ * null for every other event. Called inside forGym.
  */
 export async function unfinishedStripeEvents(tx: Transaction, gymId: string): Promise<{ id: string; closing: string | null }[]> {
-  const rows = await tx.select({ id: stripeEvents.id, type: stripeEvents.type, payload: stripeEvents.payload }).from(stripeEvents)
-    .where(and(eq(stripeEvents.gymId, gymId), isNull(stripeEvents.processedAt), not(closedEvent(tx, gymId, stripeEvents.id))));
-  return rows.map(({ id, type, payload }) => {
+  return (await unfinishedEventRows(tx, gymId)).map(({ id, type, payload }) => {
     const objectId = (payload as { objectId?: unknown } | null)?.objectId;
     return { id, closing: closingEvent(type) && typeof objectId === 'string' ? objectId : null };
   });
@@ -34,8 +40,9 @@ export async function unprocessedExpiredSessions(tx: Transaction, gymId: string)
 
 /** A page of the gym's unprocessed events by ID, those whose retries ran out included. Called inside forGym. */
 export function unprocessedStripeEvents(tx: Transaction, gymId: string, after: string | undefined, limit: number) {
-  return tx.select().from(stripeEvents).where(and(eq(stripeEvents.gymId, gymId), isNull(stripeEvents.processedAt),
-    after ? gt(stripeEvents.id, after) : undefined)).orderBy(asc(stripeEvents.id)).limit(limit);
+  const events = (marker: SQL) => tx.select().from(stripeEvents).where(and(eq(stripeEvents.gymId, gymId), isNull(stripeEvents.processedAt),
+    marker, after ? gt(stripeEvents.id, after) : undefined));
+  return events(isNotNull(stripeEvents.error)).unionAll(events(isNull(stripeEvents.error))).orderBy(asc(stripeEvents.id)).limit(limit);
 }
 
 /**
