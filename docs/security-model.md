@@ -309,11 +309,14 @@ with the invoice's amount and currency.
 
 Disconnecting Stripe deletes the gym's encrypted key and signing secret. It is refused
 while billing is on, a payment or refund is in progress or a received Stripe event is
-unprocessed. The app first closes, at Stripe, the payment and card pages it opened, and
-checks all of it again in the transaction that deletes the key. It closes only pages
-tagged with this gym, and removes only the endpoint stored with the key. Only when Stripe refuses the key, or it can't be
-read, can an owner leave pages open, or disconnect with payments, refunds or events
-unfinished, with a second confirmation. The audit (`integrations.stripe_removed`, no
+still to be processed (waiting, running, or failed with automatic retries left). Two kinds
+of unprocessed event don't block it: one whose automatic retries have run out, and one that
+a saved key queued again and that has failed since. The Checkout sessions
+that Stripe reported expired in such events still count as closed. The app first closes, at Stripe, the payment and card pages it
+opened, and checks all of it again in the transaction that deletes the key. It closes only
+pages tagged with this gym, and removes only the endpoint stored with the key. Only when
+Stripe refuses the key, or it can't be read, can an owner leave pages open, or disconnect
+with payments, refunds or events unfinished, with a second confirmation. The audit (`integrations.stripe_removed`, no
 secrets) counts what was left. The disconnect decides none of it: a reconnect to the same
 account settles it. The exception is a cancelled private lesson's refund Stripe never
 answered for, which is handed to staff and never sent again.
