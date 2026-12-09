@@ -224,7 +224,7 @@
   "debitSettledAt": "Concluído em",
   "debitCheckFailed": "Não foi possível mostrar o pagamento do Stripe",
   "debitRecorded": "O débito bancário foi registrado e a fatura está paga.",
-  "errors.debit_not_flagged": "Este débito bancário não foi marcado por um cliente do Stripe que não corresponde à família, então não pode ser registrado aqui. Recarregue a fatura para ver seu status.",
+  "errors.debit_not_flagged": "Este débito bancário não pode ser registrado aqui: ele não foi marcado por um cliente do Stripe que não corresponde à família, ou a cobrança automática ainda está cuidando dele. Recarregue a fatura para ver seu status.",
   "errors.debit_failed": "O Stripe informa este débito como falho ou cancelado, então não há pagamento para registrar. Pare de esperar por ele.",
   "errors.debit_amount_mismatch": "O valor ou a moeda deste débito no Stripe não é o da fatura, então ele não pode ser registrado aqui. Confira o pagamento no painel do Stripe.",
   "errors.debit_changed": "O Stripe agora informa um débito ou cliente diferente do mostrado. Confira o pagamento de novo antes de registrá-lo.",

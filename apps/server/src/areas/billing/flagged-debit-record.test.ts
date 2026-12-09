@@ -2,7 +2,7 @@
 import '@hono/zod-openapi';
 import { describe, expect, it, vi } from 'vitest';
 import { and, eq } from 'drizzle-orm';
-import { auditEvents, invoices, payments, uuidv7 } from '@plaingym/db';
+import { auditEvents, invoices, paymentAttempts, payments, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { type StaffRole } from '@plaingym/shared';
@@ -201,19 +201,53 @@ describe("recording a settled Checkout bank debit flagged for its customer", () 
     expect(await f.audits(flaggedDebitRecorded)).toEqual([]);
   });
 
-  const runnerAttempt = (f: Fixture) => factory('paymentAttempts', f.gymId,
-    { invoiceId: f.bill.id, paymentIntentId: 'pi_1', amountCents: 2500, currency: 'USD' });
+  const runnerAttempt = (f: Fixture, values: { status?: string; declineCode?: string; invoiceId?: string } = {}) =>
+    factory('paymentAttempts', f.gymId, { invoiceId: f.bill.id, paymentIntentId: 'pi_1', amountCents: 2500, currency: 'USD',
+      ...(values.status === 'processing' ? { processingAt: f.clock.now() } : {}), ...values });
 
-  it("neither offers nor checks a mismatched debit that has a charge-runner attempt: it is the runner's", async () => {
+  it.each([
+    ['failed', null], ['canceled', 'intent_canceled'], ['abandoned before its confirm', 'confirm_abandoned'],
+  ])('offers and records once a mismatched debit whose charge-runner attempt ended as %s', async (_, declineCode) => {
     const f = await fixture();
+    const attempt = await runnerAttempt(f, { status: 'failed', ...(declineCode ? { declineCode } : {}) });
+    const attemptNow = async () => (await db.forGym(f.gymId, tx => tx.select().from(paymentAttempts)
+      .where(eq(paymentAttempts.id, attempt.id))))[0]!;
     expect(await f.service.getInvoice(f.gymId, f.bill.id)).toMatchObject({ debitFlagged: true, debitMismatch: true });
-    await runnerAttempt(f);
+    expect(await f.service.recordFlaggedDebit(f.context, f.bill.id, {})).toEqual({ debit, invoice: null });
+    expect(await f.service.recordFlaggedDebit(f.context, f.bill.id, { confirm: f.confirm }))
+      .toMatchObject({ invoice: { id: f.bill.id, status: 'paid' } });
+    expect(await attemptNow()).toMatchObject({ status: 'succeeded', declineCode: null });
+    // The webhook for the settled debit, replayed: it names the attempt it finds on the intent.
+    for (let replay = 0; replay < 2; replay++)
+      expect(await f.transitions.cardSucceeded(f.system, { invoiceId: f.bill.id, attemptId: attempt.id, paymentId: uuidv7(),
+        paymentIntentId: 'pi_1', chargeId: 'py_1', amountCents: 2500, currency: 'USD', paidAt: settledAt.toISOString(),
+        method: 'bank_debit' })).toMatchObject({ outcome: 'ignored' });
+    expect(await f.paid()).toHaveLength(1);
+    expect(await f.audits(flaggedDebitRecorded)).toHaveLength(1);
+    expect(await f.audits('billing.invoice.paid')).toHaveLength(1);
+    expect((await f.row()).status).toBe('paid');
+  });
+
+  const stillHandled = { ...refused('debit_not_flagged'), message: expect.stringContaining('billing run is still handling it') };
+
+  it.each(['pending', 'processing', 'succeeded', 'requires_action'])(
+    "neither offers nor checks a mismatched debit with a %s charge-runner attempt: it is the runner's", async status => {
+      const f = await fixture();
+      await runnerAttempt(f, { status });
+      expect(await f.service.getInvoice(f.gymId, f.bill.id)).toMatchObject({ debitFlagged: true, debitMismatch: false });
+      for (const body of [{}, { confirm: f.confirm }])
+        await expect(f.service.recordFlaggedDebit(f.context, f.bill.id, body)).rejects.toMatchObject(stillHandled);
+      expect(f.findCharge).not.toHaveBeenCalled();
+      expect(await f.paid()).toEqual([]);
+      expect((await f.row()).status).toBe('processing');
+    });
+
+  it("doesn't offer a debit whose failed attempt is another invoice's", async () => {
+    const f = await fixture();
+    const other = await factory('invoices', f.gymId, { householdId: f.home.id, number: 8, status: 'open', currency: 'USD', amountCents: 2500 });
+    await runnerAttempt(f, { status: 'failed', invoiceId: other.id });
     expect(await f.service.getInvoice(f.gymId, f.bill.id)).toMatchObject({ debitFlagged: true, debitMismatch: false });
-    for (const body of [{}, { confirm: f.confirm }])
-      await expect(f.service.recordFlaggedDebit(f.context, f.bill.id, body)).rejects.toMatchObject(refused('debit_not_flagged'));
-    expect(f.findCharge).not.toHaveBeenCalled();
-    expect(await f.paid()).toEqual([]);
-    expect((await f.row()).status).toBe('processing');
+    await expect(f.service.recordFlaggedDebit(f.context, f.bill.id, {})).rejects.toMatchObject(refused('debit_not_flagged'));
   });
 
   it('records nothing when the debit gains a charge-runner attempt while Stripe is read', async () => {

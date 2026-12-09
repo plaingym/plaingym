@@ -224,7 +224,7 @@
   "debitSettledAt": "Settled",
   "debitCheckFailed": "Stripe's payment couldn't be shown",
   "debitRecorded": "The bank debit is recorded and the invoice is paid.",
-  "errors.debit_not_flagged": "This bank debit wasn't flagged for a Stripe customer that doesn't match the household, so it can't be recorded here. Reload the invoice to see its status.",
+  "errors.debit_not_flagged": "This bank debit can't be recorded here: it wasn't flagged for a Stripe customer that doesn't match the household, or the billing run is still handling it. Reload the invoice to see its status.",
   "errors.debit_failed": "Stripe reports this debit as failed or cancelled, so there is no payment to record. Stop waiting for it instead.",
   "errors.debit_amount_mismatch": "Stripe's amount or currency for this debit isn't the invoice's, so it can't be recorded here. Check the payment in the Stripe Dashboard.",
   "errors.debit_changed": "Stripe now reports a different debit or customer than the one shown. Check the payment again before recording it.",

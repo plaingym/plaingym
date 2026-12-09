@@ -343,9 +343,9 @@ payment count. A restore still counts an unsettled invoice as unresolved.
 Owners and admins can stop waiting for a flagged debit (`release-processing`,
 `payments.README.md`) once Stripe reports it failed or cancelled; the invoice is then
 no longer processing, so the sweep and the count skip it. A `customer_mismatch` debit
-that settled stays unrecorded by the sweep; when it has no charge-runner attempt, the
-owner can record it after checking it (`record-flagged-debit`, `payments.README.md`),
-which pays the invoice.
+that settled stays unrecorded by the sweep; when it has no charge-runner attempt, or
+one that ended as failed or canceled, the owner can record it after checking it
+(`record-flagged-debit`, `payments.README.md`), which pays the invoice.
 
 When a Checkout debit starts processing on an already closed invoice, the
 transition records the intent as a `late` row in `invoice_payment_intents`, once per

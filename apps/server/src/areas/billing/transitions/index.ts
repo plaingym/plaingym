@@ -50,8 +50,10 @@ export type BillingInvoiceTransitions = Omit<InvoiceTransitions, 'processingFail
   recordFlaggedDebit: (context: MutationContext, request: FlaggedDebitRecord) => Promise<InvoiceTransitionResult>;
 };
 /**
- * Whether the owner may record this intent: the sweep flagged it for a customer mismatch and it has no charge-runner
- * attempt. One flagged for another reason is not offered, and one with an attempt belongs to the runner.
+ * Whether the owner may record this intent: the sweep flagged it for a customer mismatch, and any charge-runner attempt
+ * on it is this invoice's and ended as failed or canceled (both stored as `failed`), which nothing else finishes. One
+ * flagged for another reason is not offered, and one with a pending, processing, action-needed or succeeded attempt
+ * belongs to the runner.
  */
 export async function recordableMismatch(tx: Transaction, invoiceId: string, paymentIntentId: string) {
   const findings = await tx.select({ after: auditEvents.after }).from(auditEvents).where(and(
@@ -60,9 +62,9 @@ export async function recordableMismatch(tx: Transaction, invoiceId: string, pay
     const after = event.after as { reason?: unknown; paymentIntentId?: unknown } | null;
     return after?.reason === 'customer_mismatch' && after.paymentIntentId === paymentIntentId;
   })) return false;
-  const attempts = await tx.select({ id: paymentAttempts.id }).from(paymentAttempts)
+  const attempts = await tx.select({ invoiceId: paymentAttempts.invoiceId, status: paymentAttempts.status }).from(paymentAttempts)
     .where(eq(paymentAttempts.paymentIntentId, paymentIntentId));
-  return attempts.length === 0;
+  return attempts.every(row => row.invoiceId === invoiceId && row.status === 'failed');
 }
 export function createInvoiceTransitions(options: TransitionOptions = {}): BillingInvoiceTransitions {
   const scope = stripeWriteScope(options.scope ?? forGym), clock = options.clock ?? defaultClock;
@@ -78,8 +80,11 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
     if (row && (row.invoiceId !== invoice.id || row.paymentIntentId !== intentId)) notFound();
     return row;
   }
-  /** `outer` records the payment in the caller's transaction, which may already hold the invoice lock. */
-  async function pay(context: MutationContext, request: CardSuccess | ManualPayment, outer?: Transaction) {
+  /**
+   * `flaggedTx` is `recordFlaggedDebit`'s transaction, which already holds the invoice lock. Its caller has just read the
+   * intent from Stripe as succeeded, so there an attempt recorded as canceled doesn't ignore the payment.
+   */
+  async function pay(context: MutationContext, request: CardSuccess | ManualPayment, flaggedTx?: Transaction) {
     idSchema.parse(request.paymentId); idSchema.parse(request.invoiceId); instant(request.paidAt);
     const run = async (tx: Transaction) => {
       const invoice = await lockInvoice(tx, request.invoiceId);
@@ -88,7 +93,7 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
       const card = 'paymentIntentId' in request;
       if (card && (!request.paymentIntentId || !request.chargeId)) conflict('Processor payment IDs are required');
       const linkedAttempt = card ? await attempt(tx, invoice, request.paymentIntentId, request.attemptId) : undefined;
-      if (linkedAttempt && canceledAttempt(linkedAttempt) && invoice.status !== 'void') return result('ignored', invoice);
+      if (!flaggedTx && linkedAttempt && canceledAttempt(linkedAttempt) && invoice.status !== 'void') return result('ignored', invoice);
       const method = request.method;
       if (!card && invoice.status === 'processing') conflict('Payment is processing');
       const previous = await tx.select().from(payments).where(or(eq(payments.id, request.paymentId),
@@ -131,7 +136,7 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
       await effect(tx, context, clock, { kind: 'receipt', invoiceId: invoice.id, paymentId: request.paymentId });
       return result('applied', paid);
     };
-    return outer ? run(outer) : scope(context.gymId, run);
+    return flaggedTx ? run(flaggedTx) : scope(context.gymId, run);
   }
   /**
    * The invoice no longer collects with this attempt's customer and saved method: it needs review, a Checkout is open,

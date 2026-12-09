@@ -427,9 +427,9 @@ source of truth; Stripe is the processor. In outline:
   When the debit failed on an unusable bank account, its saved bank method is
   removed. A debit flagged because its Stripe customer isn't the household's
   that settles stays unrecorded by the sweep; when it has no charge-runner attempt,
-  the owner can record it from the invoice after checking Stripe's payment, which
-  the server reads again and records once, audited, only if it succeeded with the
-  invoice's amount and currency.
+  or one that ended as failed or canceled, the owner can record it from the invoice
+  after checking Stripe's payment, which the server reads again and records once,
+  audited, only if it succeeded with the invoice's amount and currency.
   The sweep also checks debits that began processing on terminal invoices. A settled
   debit on one of those invoices is recorded as a duplicate and reserved for refund
   once the customer matches. A late debit Stripe reports as failed is marked

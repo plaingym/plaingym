@@ -100,15 +100,18 @@ carries `debitFlagged`, true only for a `processing` invoice whose latest
 processing intent the sweep flagged, and the admin invoice page offers **Stop
 waiting for this bank debit** only then. It also carries `debitMismatch`, true only
 when that intent has a `customer_mismatch` finding and no charge-runner attempt
-(below). After a release, the page says so when
+still open or succeeded (below). After a release, the page says so when
 the household has no active default payment method left that the billing run can charge.
 
 A debit the sweep flagged because its Stripe customer isn't the household's
 (`customer_mismatch`) can't be released once it settles, so the owner may record
 it instead through `POST /api/billing/invoices/{invoiceId}/record-flagged-debit`
 (`integrations.manage`, owners only). It applies only to a `processing` invoice
-whose latest processing intent has a `customer_mismatch` finding and no
-charge-runner attempt (a debit with one belongs to the runner); otherwise it
+whose latest processing intent has a `customer_mismatch` finding and either no
+charge-runner attempt or one of this invoice's that ended as failed or canceled:
+the sweep records nothing for such an attempt, and a webhook refuses the
+mismatched customer. A debit with a pending, processing, action-needed or
+succeeded attempt belongs to the runner. Otherwise it
 refuses `already_paid` (the invoice is paid or refunded), `not_processing` or
 `debit_not_flagged` without calling Stripe. Every call reads the intent from
 Stripe outside any transaction, with its settled time, and refuses as the release
@@ -124,14 +127,15 @@ and the settled time) with `invoice: null` and records nothing. A body with
 `confirm: { paymentIntentId, stripeCustomerId }` records the debit only when
 Stripe still names that intent and customer (else `debit_changed`): under the
 invoice lock the `recordFlaggedDebit` transition rechecks the invoice is still
-processing that flagged intent with no charge-runner attempt, records the payment
+processing that flagged intent under the same attempt rule, records the payment
 as the webhook would (`billing.payment.recorded`, `billing.invoice.paid`, the
-membership activation and the receipt) and writes one
+membership activation and the receipt; an ended attempt becomes succeeded, a
+canceled one too, since Stripe has just reported the success) and writes one
 `billing.invoice.flagged_debit_recorded` audit naming the intent, payment, amount,
 the accepted `customer_mismatch` and both customers. A payment recorded meanwhile
 by the webhook, a repeat or a concurrent record leaves the transition ignored and
-the request refused `already_paid`; a new bank debit or a charge-runner attempt
-that appeared meanwhile refuses `debit_not_flagged`. The admin invoice page offers owners **Record this settled
+the request refused `already_paid`; a new bank debit, or a charge-runner attempt
+that is open or succeeded by then, refuses `debit_not_flagged`. The admin invoice page offers owners **Record this settled
 bank debit** on an invoice with `debitMismatch`, so not on a debit flagged only for
 another reason; its dialog shows the check's answer and confirms exactly that intent
 and customer. The sweep itself still records nothing for a mismatched customer.

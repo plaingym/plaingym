@@ -311,14 +311,16 @@ export function createPaymentService(options: PaymentOptions = {}) {
      * Every call reads the debit from Stripe after the click; a call without `confirm` only returns it, and one with
      * `confirm` records it once, only when Stripe still names the payment and customer the owner checked. Refusals beyond
      * `readDebit`'s: an invoice already paid is `already_paid`, one not processing is `not_processing`; a latest debit not
-     * flagged for a customer mismatch, or with a charge-runner attempt, is `debit_not_flagged`; one Stripe reports still processing is `debit_processing`,
+     * flagged for a customer mismatch, or with a charge-runner attempt that hasn't ended as failed or canceled
+     * (`recordableMismatch`), is `debit_not_flagged`; one Stripe reports still processing is `debit_processing`,
      * open `debit_open`, failed or cancelled `debit_failed`; an amount or currency other than the invoice's is
      * `debit_amount_mismatch`; a debit or customer other than the confirmed ones is `debit_changed`.
      */
     async recordFlaggedDebit(context: MutationContext, invoiceId: string, input: c.RecordFlaggedDebitRequest) {
       const { confirm } = c.recordFlaggedDebitRequestSchema.parse(input);
       await caughtUp(context.gymId);
-      const notFlagged = () => paymentConflict('debit_not_flagged', 'This bank debit has not been flagged for a customer mismatch');
+      const notFlagged = () => paymentConflict('debit_not_flagged',
+        'This bank debit has not been flagged for a customer mismatch, or the billing run is still handling it');
       const flagged = () => scope(context.gymId, async tx => {
         const row = await loadInvoice(tx, invoiceId);
         if (['paid', 'partially_refunded', 'refunded'].includes(row.status)) paymentConflict('already_paid', 'Invoice is already paid');

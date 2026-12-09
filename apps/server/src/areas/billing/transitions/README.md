@@ -108,8 +108,9 @@ of a settled Checkout debit the sweep flagged for a `customer_mismatch`, called
 after the payments service read the intent from Stripe as succeeded with the
 invoice's amount and currency. In one transaction under the invoice lock it is
 ignored unless the invoice is still processing that intent, the intent has a
-`customer_mismatch` finding and no charge-runner attempt; otherwise it records the
-payment as `cardSucceeded` does (in the same transaction) and adds one
+`customer_mismatch` finding and any charge-runner attempt on it is this invoice's
+and `failed`; otherwise it records the payment as `cardSucceeded` does (in the same
+transaction), except that a canceled attempt doesn't ignore it, and adds one
 `billing.invoice.flagged_debit_recorded` audit naming the customer Stripe reports
 and the household's. A webhook for the intent that arrives later finds its payment
 and is ignored; one that recorded it first leaves this transition ignored.
@@ -123,7 +124,8 @@ deduplicate commands. Reusing an identity with different money or ownership is
 a conflict. Payment timestamps can differ between a runner result and a webhook;
 the first accepted timestamp is retained. A missing attempt ID on a Checkout or
 webhook does not bypass a stored intent cancellation, except that a void invoice
-records a late success as a duplicate to refund it.
+records a late success as a duplicate to refund it. Only `recordFlaggedDebit`
+(above) pays an invoice whose attempt on the intent was canceled.
 
 `voidInvoice(context, { invoiceId, reason })` voids an open or past-due invoice.
 Owners and admins use the payments area's `POST /api/billing/invoices/{invoiceId}/void`
@@ -193,7 +195,8 @@ and changes nothing else: no invoice status, dunning or retry effects (on the la
 retry day the runner queues one more retry itself; `../runner/README.md`). Cancelling an
 action-needed attempt records `intent_canceled` and moves the invoice as a failure, but
 queues no new failed-payment notice, for both one-off and recurring invoices. Neither
-cancelled intent can later record a success or another outcome. `method_unusable`
+cancelled intent can later record a success or another outcome, except a success on a
+void invoice or through `recordFlaggedDebit` (both above). `method_unusable`
 (the processor no longer has the saved method for the customer, reported before any
 intent exists) is the only outcome that takes a `null` intent ID; any other outcome
 with one is refused. It reads `billingEnabled` with the gym row share-locked before
