@@ -58,7 +58,7 @@ try {
   const requestCuts = (file) => readFileSync(join(root, file), 'utf8').split('\n').map((line) => line.trim())
     .filter((line) => line.startsWith('request>'));
   const cuts = requestCuts('demo/Caddyfile');
-  assert.equal(cuts.length, 2, 'the demo log cuts the address and the setup token header');
+  assert.equal(cuts.length, 3, 'the demo log cuts the address, the Referer query and the setup token header');
   assert.deepEqual(requestCuts('demo/Caddyfile.local.conf'), cuts, 'the local demo log cuts requests alike');
   // The origin secret header exists only in this Caddyfile, and both of its logs drop it.
   const originCut = 'request>headers>X-Origin-Secret delete';
@@ -275,6 +275,7 @@ try {
       [`/privates/cancel/${unanswered.cancelToken}?v=${unanswered.query}`, '/privates/cancel/'],
       [`/privates/cancel/${unanswered.cancelToken}`, '/privates/cancel/', {}],
       [`/api/demo/creations/${unanswered.demoTicket}`, '/api/demo/creations/'],
+      [`/%74imer/${unanswered.timerKey}/state?v=${unanswered.query}`, '/'],
       [`/privates/return?v=${unanswered.query}`, '/privates/return'],
       [`/healthz?v=${unanswered.query}`, '/healthz'],
     ];
@@ -284,6 +285,7 @@ try {
         const agent = `app-down-${state}-${refused.length}`;
         const { status } = await get(protocol, ports[scheme], ca, path, 'application/json', payload, {
           'user-agent': agent, 'x-setup-token': unanswered.setupToken, cookie: 'session=' + unanswered.cookie,
+          referer: `https://gym.localhost/portal?v=${unanswered.query}`,
           authorization: 'Bearer ' + unanswered.authorization,
         });
         // Plain HTTP is redirected by Caddy itself, so only HTTPS reaches for the app.
@@ -354,12 +356,28 @@ try {
   const sent = [];
   for (const [path, kept, payload] of addresses) {
     for (const [scheme, protocol] of [['https', https], ['http', http]]) {
-      // The user agent, which the log keeps, tells the entries apart.
+      // The user agent, which the log keeps, tells the entries apart. The Referer carries a query string to be cut.
       const agent = 'access-log-' + sent.length;
       const { status } = await get(protocol, loggedPorts[scheme], ca, path, 'application/json', payload,
-        { 'user-agent': agent, 'x-setup-token': secrets.setupToken });
+        { 'user-agent': agent, 'x-setup-token': secrets.setupToken, referer: `https://gym.localhost/portal?v=${query}` });
       sent.push({ agent, scheme, kept, status });
     }
+  }
+  // Absolute-form request lines and a percent-encoded first segment, over HTTPS only (the redirect's address is Caddy's).
+  const host = 'https://gym.localhost';
+  for (const [path, kept] of [
+    [`${host}/timer/${timerKey}/state?v=${query}`, `${host}/timer//state`],
+    [`${host}/l/${linkToken}?v=${query}`, `${host}/l/`],
+    [`${host}/display/${linkToken}/timers/${timerKey}/run`, `${host}/display//timers//run`],
+    [`${host}/privates/cancel/${cancelToken}`, `${host}/privates/cancel/`],
+    [`/%74imer/${timerKey}/state?v=${query}`, '/'],
+    [`/%6C/${linkToken}?v=${query}`, '/'],
+    [`/l%2F${linkToken}`, '/'],
+  ]) {
+    const agent = 'access-log-' + sent.length;
+    const { status } = await get(https, loggedPorts.https, ca, path, 'application/json', undefined,
+      { 'user-agent': agent, referer: `https://gym.localhost/portal?v=${query}` });
+    sent.push({ agent, scheme: 'https', kept, status });
   }
   const loggedBy = Date.now() + 30_000;
   let entries;

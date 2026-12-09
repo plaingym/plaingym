@@ -534,6 +534,16 @@ leaderboard photo's reference (`/display/<token>/leaderboard/photos/<reference>`
 the token of the cancel link emailed for a private lesson booking
 (`/privates/cancel/<token>`) and, in demo mode, the ticket a visitor waiting for
 a private copy polls with (`/api/demo/creations/<ticket>`).
+The cuts apply to a request line in absolute form too
+(`GET https://<host>/timer/<key>`), and a path whose first segment is
+percent-encoded (`/%74imer/<key>`) is logged as `/` alone, since the cut can't
+tell what the app will decode it to. The query string of the `Referer` header is
+cut as well. Some other spellings the app also accepts aren't recognized and
+keep the key or token in the logged path: a percent-encoded later segment
+(`/privates/%63ancel/<token>`), a `.` or `..` segment (`/a/../timer/<key>`) and
+an upper-case scheme (`GET HTTPS://<host>/timer/<key>`). No browser or display
+screen sends them, so only a client that already holds the key or token can
+put it in the log that way.
 The redirect from plain HTTP to HTTPS is logged too; the address in its
 `Location` response header is cut the same way. Client addresses are personal
 data in many places; keep the log only as long as you need it. Remove the line
@@ -547,8 +557,10 @@ request headers. A warning about a response that broke off carries the request
 too. The `log default` block in the `Caddyfile` cuts the address in those lines
 as in the access log (no query string, no signed link token, display link token,
 round timer key, leaderboard photo reference, private lesson cancel link token or
-demo creation ticket) and removes the setup token and origin secret headers;
-Caddy masks `Cookie` and `Authorization` there too.
+demo creation ticket, in an absolute-form request line and a path whose first
+segment is percent-encoded too, and no `Referer` query string) and removes the
+setup token and origin secret headers; Caddy masks `Cookie` and `Authorization`
+there too.
 
 **Existing installs:** updates don't replace an install's `Caddyfile`. Merge the
 `log default` block and the site's `log` block from the new release's

@@ -9,7 +9,8 @@
 		format filter {
 			wrap json
 			fields {
-				request>uri regexp "^(/l/|/display/|/timer/|/privates/cancel/|/api/demo/creations/)[^/?]*(?:(/timers/|/leaderboard/photos/)[^/?]*)?|\?.*$" "$1$2"
+				request>uri regexp "^((?:https?://[^/?]*)?(?:/l/|/display/|/timer/|/privates/cancel/|/api/demo/creations/))[^/?]*(?:(/timers/|/leaderboard/photos/)[^/?]*)?|^((?:https?://[^/?]*)?/)[^/?]*%[^?]*|\?.*$" "$1$2$3"
+				request>headers>Referer regexp "\?.*$" ""
 				request>headers>X-Setup-Token delete
 				request>headers>X-Origin-Secret delete
 			}
@@ -21,15 +22,18 @@
 	# Access log: off unless CADDY_ACCESS_LOG=stderr (see "Access log" in deploy/README.md). The filter drops every query
 	# string, the token in a signed-link, display link or private lesson cancel link path, a round timer's key in its
 	# public or display link path, a leaderboard photo's reference, a demo creation ticket, the setup token header and
-	# the origin secret header (Caddy itself masks Cookie and Authorization). The redirect from plain HTTP is logged too,
-	# and its Location header repeats the address, so that header gets the same cuts.
+	# the origin secret header (Caddy itself masks Cookie and Authorization). The cuts also apply to an absolute-form
+	# request line, a path whose first segment is percent-encoded is cut to "/", and the Referer loses its query string.
+	# The redirect from plain HTTP is logged too, and its Location header repeats the address, so that header gets the
+	# same cuts.
 	log {
 		output {$CADDY_ACCESS_LOG:discard}
 		format filter {
 			wrap json
 			fields {
-				request>uri regexp "^(/l/|/display/|/timer/|/privates/cancel/|/api/demo/creations/)[^/?]*(?:(/timers/|/leaderboard/photos/)[^/?]*)?|\?.*$" "$1$2"
-				resp_headers>Location regexp "^((?:https?://[^/?]*)?(?:/l/|/display/|/timer/|/privates/cancel/|/api/demo/creations/))[^/?]*(?:(/timers/|/leaderboard/photos/)[^/?]*)?|\?.*$" "$1$2"
+				request>uri regexp "^((?:https?://[^/?]*)?(?:/l/|/display/|/timer/|/privates/cancel/|/api/demo/creations/))[^/?]*(?:(/timers/|/leaderboard/photos/)[^/?]*)?|^((?:https?://[^/?]*)?/)[^/?]*%[^?]*|\?.*$" "$1$2$3"
+				request>headers>Referer regexp "\?.*$" ""
+				resp_headers>Location regexp "^((?:https?://[^/?]*)?(?:/l/|/display/|/timer/|/privates/cancel/|/api/demo/creations/))[^/?]*(?:(/timers/|/leaderboard/photos/)[^/?]*)?|^((?:https?://[^/?]*)?/)[^/?]*%[^?]*|\?.*$" "$1$2$3"
 				request>headers>X-Setup-Token delete
 				request>headers>X-Origin-Secret delete
 			}
