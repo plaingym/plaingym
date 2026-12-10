@@ -24,11 +24,12 @@ const noticeDirectives = ["default-src 'none'", `style-src 'sha256-${styleHash}'
 /**
  * A browser opening a page: a GET or HEAD that accepts HTML, outside the JSON API and the webhooks, whose last path
  * segment has no file extension. Every other request goes on to tenant resolution, which refuses a suspended gym.
+ * The last segment is read by position, not by a pattern over the whole path, so any path costs one linear scan.
  */
 export function isPageNavigation(request: Request): boolean {
   if (request.method !== 'GET' && request.method !== 'HEAD') return false;
   const path = new URL(request.url).pathname;
-  if (/^\/(?:api|webhooks)(?:\/|$)/.test(path) || /\.[^/]*$/.test(path)) return false;
+  if (/^\/(?:api|webhooks)(?:\/|$)/.test(path) || path.slice(path.lastIndexOf('/') + 1).includes('.')) return false;
   return (request.headers.get('accept') ?? '').toLowerCase().includes('text/html');
 }
 
