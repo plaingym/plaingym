@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { calendarDateLabel as date } from '../../../lib/instant.js';
 import { PortalRecovery } from './recovery.js';
-import { useEffect, useRef, useState, type ComponentProps, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type ComponentProps, type FormEvent, type ReactNode } from 'react';
 import { useDraft } from '../../../lib/use-draft.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { birthDateSchema, portalContracts as contracts, portalLeaderboardContracts, type PortalContext, type PortalEmergencyContact, type PortalHousehold, type PortalMember } from '@plaingym/shared/contracts';
@@ -10,7 +10,8 @@ import { t } from '../../../lib/i18n.js';
 import { Button } from '../../../components/ui/button.js';
 import { Alert } from '../../../components/ui/alert.js';
 import { Dialog, DialogCancel } from '../../../components/ui/dialog.js';
-import { Disclosure } from '../../../components/ui/disclosure.js';
+import { Disclosure, disclosureClasses } from '../../../components/ui/disclosure.js';
+import { ChevronDownIcon } from '../../../components/ui/icons.js';
 import { Input } from '../../../components/ui/input.js';
 import { Label } from '../../../components/ui/label.js';
 import { PhoneInput } from '../../../components/ui/phone-input.js';
@@ -88,23 +89,22 @@ function PortalHouseholdPage({ context, scope }: { context: PortalContext; scope
       {members.isPending || (!members.data && scope.settling) ? <LoadingState /> : !members.data && <ErrorState onRetry={() => void members.refetch()} />}
       {members.data?.length === 0 && <EmptyState title={text('noMembers')} />}
       {!!members.data?.length && <StackedList>{members.data.map(member => {
-        const pending = pendingMembers.has(member.id);
+        const pending = pendingMembers.has(member.id), self = member.id === context.memberId, name = `${member.firstName} ${member.lastName}`;
+        const role = self ? (payer ? 'role_payer' : 'role_you') : knownMinor(member.dateOfBirth, today) ? 'role_child' : member.dateOfBirth ? 'role_adult' : 'role_member';
+        // A phone shows each person as their name and role, the one action and their SMS consent (consent text is never
+        // in a closed disclosure), and the rest behind a disclosure.
         return <StackedItem key={member.id} className="gap-3">
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div className="min-w-0">
-              <p className="font-semibold">{member.firstName} {member.lastName}{member.id === context.memberId && <span className="font-normal text-muted-foreground"> · {text('you')}</span>}</p>
-              {member.dateOfBirth && <p className="text-sm text-muted-foreground">{text('born', { date: date(member.dateOfBirth) })}</p>}
-              {(member.email || member.phone) && <p className="break-all text-sm">{[member.email, member.phone].filter(Boolean).join(' · ')}</p>}
+          <div className="flex items-center gap-3">
+            {member.photoKey && <img className="size-12 shrink-0 rounded-full object-cover" alt={text('photoAlt', { name })} src={`/api/portal/members/${member.id}/photo?revision=${member.revision}`} />}
+            <div className="min-w-0 flex-1">
+              <p className="font-semibold">{name}</p>
+              <p className="text-sm text-muted-foreground">{text(role)}</p>
             </div>
-            <Badge tone={member.status === 'active' ? 'success' : 'muted'}>{text('status_' + member.status)}</Badge>
+            <Badge className="shrink-0" tone={member.status === 'active' ? 'success' : 'muted'}>{text('status_' + member.status)}</Badge>
           </div>
-          <MemberPhoto member={member} scope={scope} self={member.id === context.memberId} pending={pending}
-            start={() => startMemberAction(member.id)} finish={() => finishMemberAction(member.id)} />
-          {member.emergencyContacts.length > 0 && <div className="text-sm"><p className="font-medium">{text('contacts')}</p>
-            <ul className="space-y-1">{member.emergencyContacts.map((item, index) => <li key={index}>{item.name}
-              {item.relationship && <span className="text-muted-foreground"> · {item.relationship}</span>} · {item.phone}{item.email && ` · ${item.email}`}</li>)}</ul></div>}
-          <Memberships memberId={member.id} scope={scope} />
-          {(member.id === context.memberId || editable(member)) && <SmsConsentControls sms={member.sms} gymName={gymName} disabled={pending}
+          {payer && !self && member.dateOfBirth === null && <p className="text-sm text-muted-foreground">{text('smsNeedsBirthDate', { name })}</p>}
+          {editable(member) && <Button variant="outline" className="w-full sm:w-auto sm:self-start" disabled={pending} onClick={() => setEditingId(member.id)}>{text('edit')}</Button>}
+          {(self || editable(member)) && <SmsConsentControls sms={member.sms} gymName={gymName} disabled={pending}
             timezone={timezone} samePhone={samePhoneAs(member, household.data, { other: 'household' })}
             onChange={async (kind, consent) => {
               if (!startMemberAction(member.id)) return;
@@ -113,17 +113,24 @@ function PortalHouseholdPage({ context, scope }: { context: PortalContext; scope
                 await cache.invalidateQueries({ queryKey: [...scope.key, 'household'] });
               } finally { finishMemberAction(member.id); }
             }}/>}
-          {/* An adult decides their own choices, the payer each child's; another adult's show without switches. Offered only while the gym shows its leaderboard. */}
-          {leaderboardOn && <LeaderboardChoices hidden={member.leaderboardHidden ?? false} showPhoto={member.leaderboardPhoto ?? false}
-            readOnly={member.manageable !== true} disabled={pending}
-            name={member.id === context.memberId ? undefined : `${member.firstName} ${member.lastName}`}
-            onHiddenChange={hidden => changeLeaderboard(member, portalLeaderboardContracts.changeMemberHidden, { hidden, revision: member.revision })}
-            onPhotoChange={showPhoto => changeLeaderboard(member, portalLeaderboardContracts.changeMemberPhoto, { showPhoto, revision: member.revision })}/>}
-          {/* The same rule picks who sets a language: an adult their own, the payer each child's. Hidden while the gym has the switcher off. */}
-          {switcher && member.manageable === true && <MemberLanguage member={member} scope={scope} self={member.id === context.memberId}
-            pending={pending} start={() => startMemberAction(member.id)} finish={() => finishMemberAction(member.id)} />}
-          {payer && member.id !== context.memberId && member.dateOfBirth === null && <p className="text-sm text-muted-foreground">{text('smsNeedsBirthDate', { name: `${member.firstName} ${member.lastName}` })}</p>}
-          {editable(member) && <div><Button variant="outline" disabled={pending} onClick={() => setEditingId(member.id)}>{text('edit')}</Button></div>}
+          <PersonDetails name={name} startOpen={members.data.length === 1} pending={pending}>
+            {member.dateOfBirth && <p className="text-sm text-muted-foreground">{text('born', { date: date(member.dateOfBirth) })}</p>}
+            {(member.email || member.phone) && <p className="break-all text-sm">{[member.email, member.phone].filter(Boolean).join(' · ')}</p>}
+            <MemberPhoto member={member} scope={scope} self={self} pending={pending}
+              start={() => startMemberAction(member.id)} finish={() => finishMemberAction(member.id)} />
+            {member.emergencyContacts.length > 0 && <div className="text-sm"><p className="font-medium">{text('contacts')}</p>
+              <ul className="space-y-1">{member.emergencyContacts.map((item, index) => <li key={index}>{item.name}
+                {item.relationship && <span className="text-muted-foreground"> · {item.relationship}</span>} · {item.phone}{item.email && ` · ${item.email}`}</li>)}</ul></div>}
+            <Memberships memberId={member.id} scope={scope} />
+            {/* An adult decides their own choices, the payer each child's; another adult's show without switches. Offered only while the gym shows its leaderboard. */}
+            {leaderboardOn && <LeaderboardChoices hidden={member.leaderboardHidden ?? false} showPhoto={member.leaderboardPhoto ?? false}
+              readOnly={member.manageable !== true} disabled={pending} name={self ? undefined : name}
+              onHiddenChange={hidden => changeLeaderboard(member, portalLeaderboardContracts.changeMemberHidden, { hidden, revision: member.revision })}
+              onPhotoChange={showPhoto => changeLeaderboard(member, portalLeaderboardContracts.changeMemberPhoto, { showPhoto, revision: member.revision })}/>}
+            {/* The same rule picks who sets a language: an adult their own, the payer each child's. Hidden while the gym has the switcher off. */}
+            {switcher && member.manageable === true && <MemberLanguage member={member} scope={scope} self={self}
+              pending={pending} start={() => startMemberAction(member.id)} finish={() => finishMemberAction(member.id)} />}
+          </PersonDetails>
         </StackedItem>;
       })}</StackedList>}
       <Disclosure summary={text('editRules')}><p>{text(payer ? 'adultNote' : 'memberNote')}</p></Disclosure>
@@ -132,12 +139,28 @@ function PortalHouseholdPage({ context, scope }: { context: PortalContext; scope
       start={() => startMemberAction(editing.id)} finish={() => finishMemberAction(editing.id)} close={() => setEditingId(null)} />}
   </PortalRecovery></Page>;
 }
+/**
+ * A person's details and choices, below their name, role and edit action. Closed by default, so a household's cards
+ * stay short on a phone; open from the start when the page lists one person. It stays open while the person has a
+ * save running, so the save's error never lands in a closed card.
+ */
+function PersonDetails({ name, startOpen, pending, children }: { name: string; startOpen: boolean; pending: boolean; children: ReactNode }) {
+  // Only the first render decides, so a refetch that changes the list never closes what a person opened.
+  const [open] = useState(startOpen);
+  return <details className={disclosureClasses.root} open={open || undefined}>
+    <summary className={disclosureClasses.summary} aria-label={text('detailsFor', { name })} onClick={event => {
+      if (pending && (event.currentTarget.parentElement as HTMLDetailsElement).open) event.preventDefault();
+    }}>
+      <ChevronDownIcon className={disclosureClasses.icon} />{text('details')}</summary>
+    <div className="space-y-3 pt-1">{children}</div>
+  </details>;
+}
 type PhotoStatus = 'photoSaved' | 'photoRemoved' | 'photoInvalid' | 'photoChanged' | 'photoFailed';
 /** Thrown in place of the resize's own error, so a file the browser can't read isn't mistaken for a failed request. */
 const unreadablePhoto = new Error('Unreadable photo');
 /**
- * The member's photo and, for a member this login decides for (an adult themselves, the payer each child), a control to
- * choose or remove it. The demo shows the control disabled; the server refuses there too.
+ * For a member this login decides for (an adult themselves, the payer each child), the controls to choose or remove
+ * their photo; a child's own login reads who manages theirs. The demo shows the control disabled; the server refuses there too.
  */
 function MemberPhoto({ member, scope, self, pending, start, finish }: {
   member: PortalMember; scope: PortalScope; self: boolean; pending: boolean; start(): boolean; finish(): void;
@@ -145,7 +168,8 @@ function MemberPhoto({ member, scope, self, pending, start, finish }: {
   const cache = useQueryClient(), demo = useDemoSandbox();
   const [status, setStatus] = useState<PhotoStatus | null>(null);
   const name = `${member.firstName} ${member.lastName}`, manageable = member.manageable === true;
-  if (!member.photoKey && !manageable) return null;
+  // The photo itself shows beside the name, at the top of the person's card.
+  if (!manageable && !(self && member.photoKey)) return null;
   async function change(action: () => Promise<unknown>, done: PhotoStatus) {
     if (!start()) return;
     setStatus(null);
@@ -160,14 +184,10 @@ function MemberPhoto({ member, scope, self, pending, start, finish }: {
   }
   const disabled = pending || demo;
   return <div className="space-y-2">
-    <div className="flex flex-wrap items-center gap-3">
-      {member.photoKey ? <img className="size-16 shrink-0 rounded-full object-cover" alt={text('photoAlt', { name })}
-        src={`/api/portal/members/${member.id}/photo?revision=${member.revision}`} />
-        : <p className="text-sm text-muted-foreground">{text('photoNone')}</p>}
-      {manageable && member.photoKey && <Button variant="outline" disabled={disabled}
-        onClick={() => void change(async () => scope.own(await scope.call(contracts.removeMemberPhoto, { revision: member.revision }, { memberId: member.id })), 'photoRemoved')}>
-        {text(self ? 'photoRemove' : 'photoRemoveFor', { name })}</Button>}
-    </div>
+    {manageable && (member.photoKey ? <Button variant="outline" className="w-full sm:w-auto" disabled={disabled}
+      onClick={() => void change(async () => scope.own(await scope.call(contracts.removeMemberPhoto, { revision: member.revision }, { memberId: member.id })), 'photoRemoved')}>
+      {text(self ? 'photoRemove' : 'photoRemoveFor', { name })}</Button>
+      : <p className="text-sm text-muted-foreground">{text('photoNone')}</p>)}
     {manageable && <Label className="grid min-w-0 gap-2">{text(self ? 'photoUpload' : 'photoUploadFor', { name })}
       <Input type="file" accept="image/jpeg,image/png,image/webp" className="min-w-0 py-2" disabled={disabled} onChange={event => {
         const file = event.target.files?.[0];

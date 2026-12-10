@@ -280,6 +280,10 @@ test('in a private copy at 360px, the student turns their photo off and the boar
     await (await demoClient(sandbox, 'student')).browser(page.context());
     const photo = async (from: string, to: string) => {
       await page.goto(sandbox.origin + '/portal/household');
+      // Each person's choices sit behind their card's disclosure, open from the start only when the page lists one person.
+      await page.getByText('Details and settings', { exact: true }).first().waitFor();
+      const closed = page.locator('details:not([open]) > summary', { hasText: 'Details and settings' });
+      while (await closed.count()) await closed.first().click();
       await page.getByRole('button', { name: from, exact: true }).click();
       await expect(page.getByRole('button', { name: to, exact: true })).toBeVisible();
     };

@@ -26,6 +26,19 @@ as their parent or guardian; an adult member sees only their own documents.
 
 `/portal/household` lets payers edit the household's contact details, their own
 profile and children's profiles, and shows each member's memberships read-only.
+Each member row leads with the member's photo, name, their role (the login's own
+row, with "account holder" for the payer; a child; an adult; or a household
+member whose birth date the gym hasn't recorded), their status and, where the
+login may edit them, **Edit details**. Below that come the SMS consent controls
+of a member the login decides for (consent text is never hidden), and for the
+payer, the note that an adult with no birth date needs one before they can
+manage that adult's consent. Everything else in the row (birth date, contact,
+photo controls, emergency contacts, memberships, leaderboard choices and
+language) sits in that row's closed **Details and settings** disclosure, so a
+household stays short on a phone. The disclosure starts open when the page lists
+one person, as on an adult member's own profile, keeps what a person opened
+through a refetch, and can't be closed while that person has a save running, so
+a save's result never lands in a closed card.
 An adult member sees their own profile and can give or withdraw their own notices
 and announcements SMS consent through `sms_consent.manage`. Payers can do the same
 for themselves and children they manage, but cannot consent for another adult.
@@ -113,8 +126,8 @@ node apps/server/node_modules/tsx/dist/cli.mjs apps/web/src/features/portal/hous
 
 The check serves the built portal with API fixtures in headless Chromium and opens
 the billing (with its class credits), waivers and household pages as a payer, and
-the billing, waivers and household pages as an adult member, at 360 px and
-1280 px, including the signing and edit dialogs, the phone menu, a failed
+the billing, waivers and household pages as an adult member, at 360 px, 768 px
+and 1280 px, including the household's people closed and open, the signing and edit dialogs, the phone menu, a failed
 recovery from a refused save, and a failed recovery with an open dialog and no
 save error, which must return the dialog's focus and scroll. It
 checks horizontal overflow, 44 px touch targets and axe A/AA, and saves

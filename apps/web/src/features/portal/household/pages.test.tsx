@@ -1094,6 +1094,77 @@ describe('portal household page', () => {
     expect((dialog.getByLabelText('First name') as HTMLInputElement).value).toBe('Kimberly');
     expect(screen.getByRole('dialog')).toBeDefined();
   });
+  it('leads each person with their name, role and one action, and keeps the rest in a closed disclosure', async () => {
+    const view = mount(<PortalHousehold />, path => path === '/api/portal/household' ? { data: household }
+      : path.startsWith('/api/portal/members?') ? page([contactable(people[0]!), { ...contactable(people[1]!), manageable: true, photoKey: 'gym/members/kim/1' }, people[2], people[3]]) : undefined,
+    { context: payer, leaderboard: true }), user = userEvent.setup();
+    await screen.findByText('Kim Rivera');
+    const roles = { Pat: 'You · account holder', Kim: 'Child', Alex: 'Adult', Jordan: 'Household member' };
+    for (const [name, role] of Object.entries(roles)) {
+      const row = memberRow(name), details = row.querySelector('details')!;
+      expect(within(row).getByText(role)).toBeDefined();
+      // Closed by default, and named for its person.
+      expect(details.open).toBe(false);
+      expect(details.querySelector('summary')!.getAttribute('aria-label')).toBe(`Details and settings for ${name} Rivera`);
+      // Outside the disclosure: the name, the role, at most one action, and the SMS consent of those this login decides for,
+      // whose text is never in a closed disclosure.
+      const outside = within(row).queryAllByRole('button').filter(button => !details.contains(button));
+      const consent = row.querySelector('section[aria-label="Text message consent"]');
+      expect(!!consent).toBe(name === 'Pat' || name === 'Kim');
+      if (consent) expect(details.contains(consent)).toBe(false);
+      expect(outside.filter(button => !consent?.contains(button)).map(button => button.textContent)).toEqual(name === 'Pat' || name === 'Kim' ? ['Edit details'] : []);
+    }
+    // The payer reads why an adult with no birth date on file has no consent controls, without opening anything.
+    const note = within(memberRow('Jordan')).getByText(/^Ask the gym to add Jordan Rivera's date of birth/);
+    expect(memberRow('Jordan').querySelector('details')!.contains(note)).toBe(false);
+    const kim = memberRow('Kim'), details = kim.querySelector('details')!;
+    expect(details.contains(within(kim).getByRole('button', { name: 'Agree to notices' }))).toBe(false);
+    for (const inside of [within(kim).getByText(/^Born /), within(kim).getByText('Emergency contacts'), within(kim).getByRole('button', { name: 'Show memberships' }),
+      within(kim).getByLabelText('Choose a photo for Kim Rivera'), within(kim).getByRole('button', { name: 'Remove Kim Rivera\'s photo' })])
+      expect(details.contains(inside)).toBe(true);
+    // The photo shows once, beside the name.
+    expect(within(kim).getAllByRole('img', { name: 'Photo of Kim Rivera' })).toHaveLength(1);
+    expect(details.contains(within(kim).getByRole('img', { name: 'Photo of Kim Rivera' }))).toBe(false);
+    await user.click(within(kim).getByText('Details and settings'));
+    expect(details.open).toBe(true);
+    // A refetch keeps what the person opened, and the others closed.
+    await act(async () => { await view.cache.invalidateQueries(); });
+    expect(memberRow('Kim').querySelector('details')!.open).toBe(true);
+    expect(memberRow('Alex').querySelector('details')!.open).toBe(false);
+    await user.click(within(kim).getByText('Details and settings'));
+    expect(details.open).toBe(false);
+  });
+  it('opens the disclosure from the start when the page lists one person', async () => {
+    mount(<PortalHousehold />, path => path === `/api/portal/members/${ids.adult}` ? { data: contactable(people[2]!) } : undefined, { context: adult });
+    await screen.findByText('Alex Rivera');
+    const row = memberRow('Alex');
+    expect(within(row).getByText('You')).toBeDefined();
+    expect(row.querySelector('details')!.open).toBe(true);
+    expect(within(row).getByRole('button', { name: 'Agree to notices' })).toBeDefined();
+  });
+  it('keeps a person\'s details open while their save runs, so its error shows', async () => {
+    const endpoint = `/api/portal/members/${ids.child}/photo`;
+    let fail!: (response: Response) => void;
+    mount(<PortalHousehold />, (path, init) => {
+      if (path === '/api/portal/household') return { data: household };
+      if (path.startsWith('/api/portal/members?')) return page([{ ...people[0]!, manageable: true }, { ...people[1]!, manageable: true }]);
+      if (path === endpoint && init?.method === 'POST') return new Promise<Response>(resolve => { fail = resolve; });
+      return undefined;
+    }, { context: payer });
+    await screen.findByText('Kim Rivera');
+    const user = userEvent.setup(), kim = memberRow('Kim'), details = kim.querySelector('details')!;
+    await user.click(within(kim).getByText('Details and settings'));
+    await user.upload(within(kim).getByLabelText('Choose a photo for Kim Rivera'), new File(['x'], 'kim.png', { type: 'image/png' }));
+    await waitFor(() => expect(fail).toBeDefined());
+    await user.click(within(kim).getByText('Details and settings'));
+    expect(details.open).toBe(true);
+    await act(async () => { fail(new Response(null, { status: 500 })); });
+    expect(await within(kim).findByText('We couldn\'t change the photo. Try again.')).toBeDefined();
+    expect(details.open).toBe(true);
+    // Once the save has finished, the person can close it again.
+    await user.click(within(kim).getByText('Details and settings'));
+    expect(details.open).toBe(false);
+  });
   it('shows an adult member only their own profile and consent controls', async () => {
     const view = mount(<PortalHousehold />, path => path === `/api/portal/members/${ids.adult}` ? { data: people[2] } : undefined, { context: adult });
     expect(await screen.findByText(/^Alex Rivera/)).toBeDefined();

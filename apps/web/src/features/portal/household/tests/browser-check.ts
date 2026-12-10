@@ -4,7 +4,7 @@ import { readFile, mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-// Billing, waiver and household pages in the built portal at 360 px and 1280 px, as a payer and as an adult member.
+// Billing, waiver and household pages in the built portal at 360 px, 768 px and 1280 px, as a payer and as an adult member.
 const { chromium, expect } = await import(pathToFileURL(resolve('e2e/node_modules/@playwright/test/index.mjs')).href);
 const { default: AxeBuilder } = await import(pathToFileURL(resolve('e2e/node_modules/@axe-core/playwright/dist/index.mjs')).href);
 const output = resolve('coverage/portal/household-browser'), dist = resolve('apps/web/dist'); await mkdir(output, { recursive: true });
@@ -74,7 +74,7 @@ const errors: string[] = [];
 type FixtureRoute = { request(): { method(): string }; continue(): Promise<void>; fulfill(options: { status?: number; headers?: Record<string, string>; json: unknown }): Promise<void> };
 try {
   const page = await browser.newPage(); page.on('pageerror', (error: Error) => errors.push(error.message));
-  for (const width of [360, 1280]) {
+  for (const width of [360, 768, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     const check = async (name: string) => {
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), name).toBe(true);
@@ -109,8 +109,15 @@ try {
     await expect(page.getByLabel('Relationship to the member')).toBeVisible(); await check('sign-dialog');
     await page.getByRole('button', { name: 'Close' }).last().click();
     await page.goto(origin + '/portal/household'); await expect(page.getByRole('heading', { name: 'Household contact details' })).toBeVisible();
-    await page.getByRole('button', { name: 'Show memberships' }).nth(1).click(); await expect(page.getByText('Monthly membership')).toBeVisible();
+    // Each person shows their name, role, edit action and SMS consent, with the rest closed.
+    await expect(page.getByText('Child', { exact: true })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Text message consent' }).first()).toBeVisible();
     await expect(page.getByRole('button', { name: 'Edit details' })).toHaveCount(2);
+    await expect(page.getByRole('button', { name: 'Show memberships' }).first()).toBeHidden();
+    await check('household-payer-people');
+    const closed = page.locator('details:not([open]) > summary', { hasText: 'Details and settings' });
+    while (await closed.count()) await closed.first().click();
+    await page.getByRole('button', { name: 'Show memberships' }).nth(1).click(); await expect(page.getByText('Monthly membership')).toBeVisible();
     // Photo pickers for the payer, Kim and Jordan; Alex's photo shows without one.
     await expect(page.getByLabel(/^Choose a photo/)).toHaveCount(3);
     await expect(page.getByRole('img', { name: 'Photo of Alex Rivera-Montgomery' })).toBeVisible();

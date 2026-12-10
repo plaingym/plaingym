@@ -41,7 +41,8 @@ for (const width of [360, 1280]) {
       return route.fulfill(notFound);
     });
     await page.goto(gymOrigin + '/portal/household');
-    // The payer sets a child's language on the household page; the portal stays as it is.
+    // The payer sets a child's language on the household page, in the child's closed details; the portal stays as it is.
+    await page.locator('summary[aria-label="Details and settings for Kim Rivera"]').click();
     const childLanguage = page.getByLabel('Language for Kim Rivera');
     await expect(childLanguage).toHaveValue('');
     await expect(childLanguage.locator('option').first()).toHaveText('Gym default (English)');

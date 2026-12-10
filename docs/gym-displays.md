@@ -183,7 +183,7 @@ unnamed totals the **Gym pulse** style draws.
 * **Staff** who manage members (`members.manage`) use **Hide from the leaderboard** on the member page, which
   saves at once through the member update (`leaderboardHidden`). The member read shows the flag.
 * **In the portal**, while the gym's leaderboard is on, each member row on the household page has the same switch
-  (`PUT /api/portal/members/{memberId}/leaderboard`, member permission `leaderboard.self`), under the same rule as
+  in its **Details and settings** (`PUT /api/portal/members/{memberId}/leaderboard`, member permission `leaderboard.self`), under the same rule as
   the photo opt-in: each adult decides their own, both ways, and the payer decides for the household's children. The
   payer sees another adult's choices without the switches, and changing them answers forbidden, so an adult's own
   hide sticks; a child's own login sees its choices without the switches too. An adult with no portal login of their
