@@ -9,6 +9,8 @@ export interface AuthConfig {
   readonly smtpConfigured: boolean;
   readonly passwordMode?: 'auto' | 'on' | 'off';
   readonly production: boolean;
+  /** `DEMO_MODE=true`: logins in another sandbox's seeded form are refused (`isOtherSandboxLogin`). */
+  readonly demo?: boolean;
 }
 /** `auto` enables password login only for a gym that has no SMTP, its own or the install's. */
 export function passwordLogin(config: AuthConfig, smtpConfigured: boolean): boolean {
@@ -40,5 +42,5 @@ export function authConfig(env: NodeJS.ProcessEnv = process.env, smtpConfigured 
   if (tenancy === 'multi' && mode !== 'off') throw new Error('TENANCY=multi requires AUTH_PASSWORD_LOGIN=off');
   if (tenancy === 'multi' && !smtpConfigured) throw new Error('TENANCY=multi requires SMTP');
   return { secret, tenancy, passwordEnabled: mode === 'on' || (mode === 'auto' && !smtpConfigured), smtpConfigured,
-    passwordMode: mode as 'auto' | 'on' | 'off', production: env.NODE_ENV === 'production' };
+    passwordMode: mode as 'auto' | 'on' | 'off', production: env.NODE_ENV === 'production', demo: env.DEMO_MODE === 'true' };
 }

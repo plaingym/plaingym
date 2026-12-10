@@ -37,6 +37,7 @@ let state = 'pending', passwordMode = false, cardOnly = false;
 const service = {
   async branding() { return gym; },
   async ready() { return templates; },
+  refusesEmail() { return () => false; },
   async plans() { return { data: plans, pagination: { limit: 100, offset: 0, total: plans.length } }; },
   async joinablePlan(_gym, id) { const plan = plans.find(p => p.id === id); if (!plan) throw Object.assign(new Error('missing'), { code: 'not_found' }); return plan; },
   async admit(_gym, body) {

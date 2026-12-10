@@ -147,7 +147,8 @@ export function createJoinRoutes(supplied?: JoinRouteOptions): readonly RouteReg
         const submitted = await ctx.req.raw.formData().catch(() => { throw new AppError('invalid_request', 'Invalid form submission'); });
         fields = submitted;
         templates = await service.ready(gymId);
-        const admission = await readJoinForm(submitted, templates, options().t ?? translator, context.clock.now(), context.gym.timezone);
+        const admission = await readJoinForm(submitted, templates, options().t ?? translator, context.clock.now(), context.gym.timezone,
+          service.refusesEmail(gymId));
         const images = await service.admit(gymId, admission, context.gym.timezone, templates, visitorLanguage(ctx));
         admitted = true;
         const { members, ...common } = admission;

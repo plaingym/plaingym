@@ -7,6 +7,7 @@ import { deleteDemoIdentities } from '../../infra/auth/demo-cleanup.js';
 import { removeGymInvitees } from '../../infra/auth/portal-invitations.js';
 import { earliestLiveGymJobLease, waitForGymJobs } from '../../infra/jobs/postgres.js';
 import { sandboxSettings } from '../../demo/config.js';
+import { logInfo } from '../../core/log.js';
 
 export function createGymDeleteService(options: {
   clock: Clock; removeUploads(gymId: string): Promise<void>; scope?: typeof forGym; system?: typeof forSystem;
@@ -48,13 +49,15 @@ export function createGymDeleteService(options: {
       if (await earliestLiveGymJobLease(gymId, options.clock.now(), scope)) return 'deferred';
     } else await waitForGymJobs(gymId, { clock: options.clock, scope });
     await options.removeUploads(gymId);
-    await system(async (tx) => {
+    const keptLogins = await system(async (tx) => {
       // Before the gym row, whose cascade would take its invitation rows without removing the identities they provisioned.
       await removeGymInvitees(tx, gymId);
       const removed = await tx.delete(gyms).where(and(eq(gyms.id, gymId), eq(gyms.revision, deletingRevision.revision), eq(gyms.status, 'deleting'))).returning({ id: gyms.id });
       if (removed.length !== 1) throw new RevisionConflictError();
-      if (deletingRevision.sandbox) await deleteDemoIdentities(tx, gymId);
+      // After the gym's rows, each seeded login in its own savepoint: one another gym still references stays, and the gym still goes.
+      return deletingRevision.sandbox ? deleteDemoIdentities(tx, gymId) : null;
     });
+    if (keptLogins) logInfo('demo.sandbox_deleted', { gymId, keptLogins: keptLogins.join(',') });
     return 'removed';
   } };
 }

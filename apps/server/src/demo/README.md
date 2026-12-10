@@ -278,8 +278,16 @@ retry. Scheduled expiry skips gyms with live leases. If a lease starts during a
 sweep, cleanup checks again after that mark and leaves the gym and uploads for
 the next run. A single gym deletion cascades all rows carrying its `gym_id`, including jobs,
 sessions and audits. Deleting a sandbox also removes its three deterministic
-`owner/coach/student.<gym-id>@example.invalid` identities in the same transaction.
-Ordinary install-wide identities remain shared.
+`owner/coach/student.<gym-id>@example.invalid` identities in the same transaction,
+after the gym's rows and each in its own savepoint: an identity that another gym
+still references (a staff role, a household login or a portal invitation) stays,
+so it never blocks or rolls back the deletion. The `demo.sandbox_deleted` log line
+names the kept ones (`keptLogins`, e.g. `owner,student`). Ordinary install-wide
+identities remain shared. So that no gym comes to reference another sandbox's
+identity, demo mode refuses an address in another sandbox's seeded form wherever a
+visitor names a login's address (staff invitations, household logins and `/join`),
+with that form's usual invalid-address error; the sandbox's own seeded addresses
+and ordinary ones are accepted.
 
 ## Running the demo
 

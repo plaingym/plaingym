@@ -11,7 +11,8 @@ export class JoinFormError extends Error {
 }
 
 /** Decode and validate once; redisplay uses these problems rather than checking the form again. */
-export async function readJoinForm(fields: FormData, templates: readonly WaiverTemplate[], t: Translator, now: Date, timezone: string) {
+export async function readJoinForm(fields: FormData, templates: readonly WaiverTemplate[], t: Translator, now: Date, timezone: string,
+  refusesEmail?: (email: string) => boolean) {
   const value = (name: string) => { const field = fields.get(name); return typeof field === 'string' ? field : ''; };
   const text = (key: string, args?: Record<string, string | number>) => t('public/join:' + key, args);
   const count = Number(value('members'));
@@ -67,7 +68,7 @@ export async function readJoinForm(fields: FormData, templates: readonly WaiverT
     return label ? text('checkField', { field: (path[0] === 'members' ? text('member', { number: Number(path[1]) + 1 }) + ': ' : '') + label }) : text('checkApplicants');
   };
   const birthDates = new Set<string>();
-  for (const problem of joinFieldProblems(contact, members, now, timezone)) {
+  for (const problem of joinFieldProblems(contact, members, now, timezone, refusesEmail)) {
     if (problem.kind === 'birthDate') birthDates.add(problem.path.join('.'));
     const person = text('member', { number: Number(problem.path[1]) + 1 });
     const signature = members[Number(problem.path[1])]?.signatures[Number(problem.path[3])];

@@ -88,7 +88,8 @@ export interface JoinOptions {
   paymentsConfigured(gymId: string): Promise<boolean>;
   /** The runtime's portal invitation service: its login-link sender and password-mode rule. */
   invitations: Pick<PortalInvitationService, 'accept' | 'passwordRequired'>;
-  accounts: Pick<AccountService, 'provisionUser'>;
+  /** `refusesAddress` is checked with the applicant fields, so a refused address is refused before anything is written. */
+  accounts: Pick<AccountService, 'provisionUser' | 'refusesAddress'>;
   /** The queue for the passwordless sign-in job, which sends the link after the request answers. */
   jobs: Pick<Jobs, 'enqueue'>;
   invitationStore?: Pick<ReturnType<typeof createPortalInvitationStore>, 'issue'>;
@@ -143,14 +144,22 @@ async function completedStatus(tx: Transaction, householdId: string, record: { m
 }
 
 export interface JoinFieldProblem { path: (string | number)[]; kind: 'field' | 'birthDate' | 'guardian' }
-/** The service and native form use the same applicant and signer rules, including field locations. */
+/**
+ * The service and native form use the same applicant and signer rules, including field locations. `refusesEmail` is the
+ * gym's rule for a login's address (`AccountService.refusesAddress`): a refused contact address is an invalid one.
+ */
 export function joinFieldProblems(contact: c.PublicContact,
-  people: readonly { member: c.PublicApplicant; signatures: readonly { signer: c.WaiverSigner }[] }[], now: Date, timezone: string): JoinFieldProblem[] {
+  people: readonly { member: c.PublicApplicant; signatures: readonly { signer: c.WaiverSigner }[] }[], now: Date, timezone: string,
+  refusesEmail?: (email: string) => boolean): JoinFieldProblem[] {
   const problems: JoinFieldProblem[] = [], today = localDate(now, timezone);
   const bound = (value: string | undefined, max: number, path: (string | number)[]) => {
     if ((value?.trim().length ?? 0) > max || hasControlCharacter(value ?? '')) problems.push({ path, kind: 'field' });
   };
-  bound(contact.name, 200, ['contact', 'name']); bound(contact.email, 254, ['contact', 'email']); bound(contact.phone, 100, ['contact', 'phone']);
+  bound(contact.name, 200, ['contact', 'name']);
+  const before = problems.length;
+  bound(contact.email, 254, ['contact', 'email']);
+  if (problems.length === before && refusesEmail?.(contact.email)) problems.push({ path: ['contact', 'email'], kind: 'field' });
+  bound(contact.phone, 100, ['contact', 'phone']);
   people.forEach(({ member, signatures }, i) => {
     const prefix = ['members', i];
     bound(member.firstName, 200, [...prefix, 'member', 'firstName']); bound(member.lastName, 200, [...prefix, 'member', 'lastName']);
@@ -185,8 +194,9 @@ export function createJoinService(options: JoinOptions) {
     writeAudit(tx, { gymId, actorKind: 'system', action, targetType, targetId, occurredAt: clock.now(),
       ...(after === undefined ? {} : { after }), ...(before === undefined ? {} : { before }) });
 
-  function validateFields(contact: c.PublicContact, people: Parameters<typeof joinFieldProblems>[1], timezone: string) {
-    const problems = joinFieldProblems(contact, people, clock.now(), timezone);
+  const refusesEmail = (gymId: string) => (email: string) => options.accounts.refusesAddress(gymId, email);
+  function validateFields(gymId: string, contact: c.PublicContact, people: Parameters<typeof joinFieldProblems>[1], timezone: string) {
+    const problems = joinFieldProblems(contact, people, clock.now(), timezone, refusesEmail(gymId));
     if (problems.length) throw new AppError('invalid_request', 'Invalid applicant or signer', { fields: problems.map(p => p.path.join('.')) });
   }
   /** The plan row when it can be paid for online; a submission needs no tax lookup. */
@@ -356,6 +366,8 @@ export function createJoinService(options: JoinOptions) {
   /** A payer invitation for the household's own address. It grants nothing until accepted with that account's proof. */
   async function invite(gymId: string, householdId: string, email: string, name: string) {
     let result = { status: 'refused' } as { status: 'invited'; token: string } | { status: 'linked' | 'refused' };
+    // An address the gym refuses for a login (changed on the household since the join) gets no login: nothing is invited.
+    if (options.accounts.refusesAddress(gymId, email)) return result;
     await options.accounts.provisionUser(gymId, email, name, clock, async (tx, userId) => {
       // Staff identities are never claimed through a member invitation.
       if ((await tx.select({ id: staffRoles.id }).from(staffRoles).where(eq(staffRoles.userId, userId)).limit(1)).length) {
@@ -487,6 +499,8 @@ export function createJoinService(options: JoinOptions) {
         return c.publicPlanListResponseSchema.parse({ data: rows.map(row => plan(row, taxed.has(row.id))), pagination: { ...query, total } });
       });
     },
+    /** The applicant fields' rule for the contact address, for the native form's own check (`readJoinForm`). */
+    refusesEmail,
     async branding(gymId: string) {
       return scope(gymId, tx => readPublicBranding(tx, gymId));
     },
@@ -494,7 +508,7 @@ export function createJoinService(options: JoinOptions) {
      * `language` is the one the visitor chose, saved on each new member; none follows the gym's. */
     async admit(gymId: string, body: unknown, timezone: string, preparedTemplates?: readonly c.WaiverTemplate[], language: string | null = null) {
       const input = c.joinAdmissionSchema.parse(body);
-      validateFields(input.contact, input.members, timezone);
+      validateFields(gymId, input.contact, input.members, timezone);
       const country = await readPhoneCountry([input.contact.phone], async () => (await settings(gymId)).address.country);
       const phoneE164 = normalizePhone(input.contact.phone, country);
       if ((input.smsNoticesConsent || input.smsAnnouncementsConsent) && !phoneE164)
@@ -570,7 +584,7 @@ export function createJoinService(options: JoinOptions) {
     async join(gymId: string, body: unknown, timezone: string, ipAddress: string) {
       const input = c.publicJoinRequestSchema.parse(body);
       if (input.members.length > c.maxJoinMembers) invalid('Too many members');
-      validateFields(input.contact, input.members.map(m => ({ member: m.member, signatures: m.waivers })), timezone);
+      validateFields(gymId, input.contact, input.members.map(m => ({ member: m.member, signatures: m.waivers })), timezone);
       const selectedPlan = await joinableRow(gymId, input.planId);
       const templates = await ready(gymId);
       input.members.forEach(m => current(templates, m.waivers));

@@ -7,6 +7,7 @@ import { assertNoTransaction } from '@plaingym/shared/transaction';
 import { passwordAdapter } from './password.js';
 import { releaseAccountAttempt, reserveAccountAttempt, signInLimits } from './account-limit.js';
 import type { AuthConfig } from './config.js';
+import { isOtherSandboxLogin } from './demo-cleanup.js';
 
 export interface PasswordReset {
   readonly gymId: string;
@@ -63,8 +64,17 @@ export function createAccountService(config: AuthConfig, database = systemDataba
       const [user] = await database().select({ id: authUser.id }).from(authUser).where(eq(authUser.email, email.trim().toLowerCase()));
       return user ?? null;
     },
+    /**
+     * Whether the gym refuses `email` as a login's address: in demo mode, an address in another sandbox's seeded form. A form
+     * checks it with its other field rules, so the visitor sees its usual invalid-address error; `provisionUser` refuses it too.
+     */
+    refusesAddress(gymId: string, email: string): boolean {
+      return config.demo === true && isOtherSandboxLogin(gymId, email);
+    },
     /** `actor` names who created a new login in its `auth.user_created` audit row: the system unless an operator did. */
     async provisionUser(gymId: string, email: string, name: string, clock: Clock, provision?: ProvisionAccount, actor: ProvisionActor = { kind: 'system' }) {
+      // The schema's own refusal of an invalid address, before anything is written.
+      if (config.demo === true && isOtherSandboxLogin(gymId, email)) throw new AppError('invalid_request', 'The request is invalid.');
       return forGym(gymId, async (tx) => {
         const normalized = email.trim().toLowerCase();
         const [created] = await tx.insert(authUser).values({ email: normalized, name, createdAt: clock.now(), updatedAt: clock.now() }).onConflictDoNothing({ target: authUser.email }).returning({ id: authUser.id });

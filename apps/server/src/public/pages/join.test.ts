@@ -244,6 +244,20 @@ describe('join lead intake', () => {
     expect(response.status).toBe(400); expect(await response.text()).toContain('enter a valid contact phone number');
     expect(await f.joined()).toHaveLength(0);
   });
+  it('refuses an address the gym refuses for a login as an invalid email, on the form and through the API, before admission', async () => {
+    const f = await fixture(), refused = `owner.${uuidv7()}@example.invalid`;
+    // A demo install refuses another sandbox's seeded address; this gym's account service is not in demo mode.
+    vi.spyOn(f.accounts, 'refusesAddress').mockImplementation((_gymId, email) => email === refused);
+    const form = nativeForm(f, f.plan.id, refused);
+    const page = await f.server.request(await requestWithLength(origin + '/join', { method: 'POST', headers: { origin }, body: form }));
+    expect(page.status).toBe(400); expect(await page.text()).toContain('Check Email.');
+    const api = await f.post('/join/signatures', { planId: f.plan.id, contact: { name: 'Pat Payer', email: refused }, honeypot: '',
+      members: [{ member: adult(), signatures: f.templates.map(t => ({ templateId: t.id, templateVersion: t.version, pngBase64,
+        signer: { kind: 'self' as const, name: 'Avery Joiner' } })) }] });
+    expect(api.status).toBe(400);
+    expect(await api.json()).toMatchObject({ error: { code: 'invalid_request', details: { fields: ['contact.email'] } } });
+    expect(await f.joined()).toHaveLength(0);
+  });
   it('uses the same field rules in admission and submission before persisting anything further', async () => {
     const f = await fixture(), people = [adult()], email = 'rules@example.invalid';
     const images = await f.admit(people, email, f.plan.id), original = f.body(people, images, email, f.plan.id);

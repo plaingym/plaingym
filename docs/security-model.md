@@ -1371,6 +1371,13 @@ allowlisted local pages. The ticket a waiting visitor polls with
 Caddy cuts it from the path in its logs. Private copies expire after two idle
 hours by default and at most 24 hours after allocation; discovery polls do not
 extend that deadline.
+A sandbox's one-click logins (`owner|coach|student.<gym-id>@example.invalid`) are
+its own: wherever a visitor names a login's address (a staff invitation, a household
+login, `/join`), an address in another sandbox's seeded form is refused as an invalid
+address. Deleting a sandbox deletes its gym rows all or nothing, then each seeded
+login in its own savepoint; a login another gym still references (a staff role,
+household login or portal invitation) stays, is named in the deletion's
+`demo.sandbox_deleted` log line, and never blocks the deletion.
 The showcase stays available until its replacement is ready. It sends no email (an in-app outbox instead), disables
 visitor uploads apart from bounded waiver signatures, refuses live Stripe keys,
 and turns password sign-in off.

@@ -312,7 +312,10 @@ describe('a refused post', () => {
 
   // The join service checks the applicant and signers before it uses anything else, so its own refusal needs no database
   // and none of its other collaborators.
-  const joins = createJoinService({ clock: new TestClock('2026-12-01T12:00:00Z'), scope: async () => { throw new Error('no database'); } } as unknown as Parameters<typeof createJoinService>[0]);
+  // The address a demo install refuses for a login: another sandbox's seeded one.
+  const refusedAddress = 'owner.00000000-0000-7000-8000-000000000002@example.invalid';
+  const joins = createJoinService({ clock: new TestClock('2026-12-01T12:00:00Z'), scope: async () => { throw new Error('no database'); },
+    accounts: { refusesAddress: (_gymId: string, email: string) => email === refusedAddress } } as unknown as Parameters<typeof createJoinService>[0]);
   const admitted = { data: [[{ templateId: template.id, templateVersion: 1, signatureImageKey: 'key', signatureImageHash: 'a'.repeat(64) }]] };
 
   it.each<[string, Record<string, string>, string, string, string]>([
@@ -322,6 +325,9 @@ describe('a refused post', () => {
     ['a relationship with a direction override', { 'waiver-0-0-kind': 'guardian', 'waiver-0-0-relationship': 'Mo\u{202E}ther' }, 'waiver-0-0-relationship',
       'fieldInvalid', '/join/signatures'],
     ['an applicant name with a tab, and no signer field', { contactName: 'Ann\tLee' }, 'contactName', 'fieldInvalid', '/join/signatures'],
+    // The email field's own invalid-address message, as for any other address it can't take.
+    ['an address the gym refuses for a login', { email: refusedAddress }, 'email', 'fieldEmail', '/join/signatures'],
+    ['an address the gym refuses for a login, at the submission', { email: refusedAddress }, 'email', 'fieldEmail', '/api/public/join'],
   ])('names the field of the join service\'s refusal of %s', async (_case, values, name, key, refusedAt) => {
     const page = load(joinHtml(), joinBrowserScript, async (path, body) => {
       if (path !== refusedAt) return { status: 200, body: admitted };
