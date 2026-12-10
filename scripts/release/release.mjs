@@ -50,6 +50,27 @@ export function unreleasedNotes(text) {
   const section = text.split(/(?=^## \[)/m).find((part) => part.startsWith('## [Unreleased]'));
   return section?.replace('## [Unreleased]', '').trim() ?? '';
 }
+const upgradeHeading = /^### Upgrade notes[ \t]*$/m;
+/** Unreleased notes in two parts: `lead` starts the release's notes, and `upgrade` is the text of every
+ * `### Upgrade notes` section, which belongs in the release's own Upgrade notes, after its change lists. */
+export function splitUpgradeNotes(text) {
+  const isUpgrade = (part) => upgradeHeading.test(part.split('\n')[0]);
+  const parts = text.split(/(?=^### )/m);
+  return {
+    lead: parts.filter((part) => !isUpgrade(part)).join('').trim(),
+    upgrade: parts.filter(isUpgrade).map((part) => part.slice(part.split('\n')[0].length).trim()).filter(Boolean).join('\n'),
+  };
+}
+/** Adds lines at the end of the notes' `### Upgrade notes` section, creating the section at the end when there is none. */
+export function addUpgradeNotes(notes, upgrade) {
+  const heading = upgradeHeading.exec(notes);
+  if (!heading) return `${notes.trimEnd()}\n\n### Upgrade notes\n\n${upgrade}\n`;
+  const start = heading.index + heading[0].length;
+  const following = notes.slice(start).search(/^### /m);
+  const end = following < 0 ? notes.length : start + following;
+  const before = notes.slice(0, end).trimEnd();
+  return `${before}${before.length > start ? '\n' : '\n\n'}${upgrade}\n${following < 0 ? '' : '\n' + notes.slice(end)}`;
+}
 /** The path filters of a workflow's `push` trigger. */
 export function pushPathFilter(workflow) {
   const list = (key) => {
@@ -196,13 +217,20 @@ export function release({ cwd = process.cwd(), version: explicit, notesFile, rol
   const changelogPath = join(cwd, 'CHANGELOG.md');
   // The release empties Unreleased, so what was written there goes into its notes.
   const unreleased = unreleasedNotes(readFileSync(changelogPath, 'utf8'));
-  const template = `${unreleased ? unreleased + '\n\n' : ''}${changes}\n\n### Upgrade notes\n\n- Migrations: ${migrationNote}\n- Rollback floor: ${floor}.\n- Manual steps: ${hostFiles.length ? `review and copy the changed host files before updating: ${hostFiles.join(', ')}. Reload systemd if a unit changed. See deploy/README.md.` : 'none.'}\n`;
+  // Its upgrade notes join the release's own section: the notes must open with the change lists, and one section
+  // holds every upgrade note.
+  const { lead, upgrade } = splitUpgradeNotes(unreleased);
+  const generated = `${lead ? lead + '\n\n' : ''}${changes}\n\n### Upgrade notes\n\n- Migrations: ${migrationNote}\n- Rollback floor: ${floor}.\n- Manual steps: ${hostFiles.length ? `review and copy the changed host files before updating: ${hostFiles.join(', ')}. Reload systemd if a unit changed. See deploy/README.md.` : 'none.'}\n`;
+  const template = upgrade ? addUpgradeNotes(generated, upgrade) : generated;
   const temporary = mkdtempSync(join(tmpdir(), 'plaingym-release-notes-'));
   let notes;
   try {
     if (notesFile) {
       notes = readFileSync(resolve(notesFile), 'utf8');
-      if (!notes.includes(unreleased)) notes = `${unreleased}\n\n${notes}`;
+      if (!notes.includes(unreleased)) {
+        if (lead && !notes.includes(lead)) notes = `${lead}\n\n${notes}`;
+        if (upgrade && !notes.includes(upgrade)) notes = addUpgradeNotes(notes, upgrade);
+      }
     } else {
       const path = join(temporary, 'notes.md');
       writeFileSync(path, template); edit(path, cwd); notes = readFileSync(path, 'utf8');

@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { git, root } from './version.mjs';
-import { assertWorkflowsPassed, compare, release, proposal, changelogSection, insertSection, pushPathFilter, skippedByFilter, unreleasedNotes, WorkflowNotPassedError } from './release.mjs';
+import { addUpgradeNotes, assertWorkflowsPassed, compare, release, proposal, changelogSection, insertSection, pushPathFilter, skippedByFilter, splitUpgradeNotes, unreleasedNotes, WorkflowNotPassedError } from './release.mjs';
 import { expectedSourceLocation, repositoryRoot } from '../../deploy/test/source-link.mjs';
 
 const pinnedNodeImage = /(?<![\w-])node:[^\s"'`@]+-bookworm-slim@sha256:[0-9a-f]{64}/g;
@@ -182,6 +182,46 @@ test('notes under Unreleased reach the release, with and without a notes file, a
     const second = readFileSync(join(f.cwd, 'CHANGELOG.md'), 'utf8');
     assert.match(changelogSection(second, '1.1.0'), /Another note[\s\S]*From the file/);
     assert.equal(unreleasedNotes(second), '');
+  } finally { f.close(); }
+});
+
+test('upgrade notes under Unreleased join the release\'s one Upgrade notes section, after the change lists', () => {
+  assert.deepEqual(splitUpgradeNotes('### Fixed\n\n- By hand.\n\n### Upgrade notes\n\n- A caution.\n- Another.\n\n### Added\n\n- More.'),
+    { lead: '### Fixed\n\n- By hand.\n\n### Added\n\n- More.', upgrade: '- A caution.\n- Another.' });
+  assert.deepEqual(splitUpgradeNotes('### Upgrade notes\n\n- Only this.'), { lead: '', upgrade: '- Only this.' });
+  // A heading that only starts the same way is not the section.
+  assert.deepEqual(splitUpgradeNotes('### Upgrade notes for hosts\n\n- Kept.'), { lead: '### Upgrade notes for hosts\n\n- Kept.', upgrade: '' });
+  assert.equal(addUpgradeNotes('### Added\n\n- One.\n\n### Upgrade notes\n\n- Floor.\n', '- A caution.'), '### Added\n\n- One.\n\n### Upgrade notes\n\n- Floor.\n- A caution.\n');
+  assert.equal(addUpgradeNotes('### Upgrade notes\n\n- Floor.\n\n### Security\n\n- Last.\n', '- A caution.'), '### Upgrade notes\n\n- Floor.\n- A caution.\n\n### Security\n\n- Last.\n');
+  assert.equal(addUpgradeNotes('### Upgrade notes\n', '- A caution.'), '### Upgrade notes\n\n- A caution.\n');
+  assert.equal(addUpgradeNotes('### Added\n\n- One.\n', '- A caution.'), '### Added\n\n- One.\n\n### Upgrade notes\n\n- A caution.\n');
+  const f = fixture();
+  try {
+    release({ ...f.options, version: '1.0.0' }); f.publishFixture();
+    const caution = '## [Unreleased]\n\n### Upgrade notes\n\n- A rollback loses the new records.\n';
+    const one = (section) => assert.equal(section.match(/^### Upgrade notes$/gm)?.length, 1);
+    // The notes as generated, saved without a change: Unreleased holds only upgrade notes, which must not open them.
+    f.write('CHANGELOG.md', readFileSync(join(f.cwd, 'CHANGELOG.md'), 'utf8').replace('## [Unreleased]\n', caution));
+    f.write('feature', 'new\n'); f.commit('feat: feature'); f.publishFixture();
+    release({ ...f.options, edit: () => {} }); f.publishFixture();
+    const first = readFileSync(join(f.cwd, 'CHANGELOG.md'), 'utf8');
+    const minor = changelogSection(first, '1.1.0');
+    one(minor);
+    assert.match(minor, /### Added\n\n- feature\n\n### Upgrade notes\n\n- Migrations: none\.\n- Rollback floor: 1\.0\.0\.\n- Manual steps: none\.\n- A rollback loses the new records\.\n$/);
+    assert.equal(unreleasedNotes(first), '');
+    // A notes file that leaves them out gets them in its own section, and one that holds them is left as written.
+    const notes = join(f.temporary, 'notes.md');
+    const body = '### Added\n\n- From the file.\n\n### Upgrade notes\n\n- Migrations: none.\n- Rollback floor: 1.1.0.\n- Manual steps: none.\n';
+    for (const [version, text] of [['1.2.0', body], ['1.3.0', body.replace('1.1.0', '1.2.0').replace('- Migrations', '- A rollback loses the new records.\n- Migrations')]]) {
+      f.write('CHANGELOG.md', readFileSync(join(f.cwd, 'CHANGELOG.md'), 'utf8').replace('## [Unreleased]\n', caution));
+      f.write('feature', `${version}\n`); f.commit('feat: feature again'); f.publishFixture();
+      writeFileSync(notes, text);
+      release({ ...f.options, notesFile: notes }); f.publishFixture();
+      const section = changelogSection(readFileSync(join(f.cwd, 'CHANGELOG.md'), 'utf8'), version);
+      one(section);
+      assert.equal(section.match(/A rollback loses the new records/g)?.length, 1);
+      assert.match(section, /^## \[[^\]]+\] - [0-9-]+\n\n### Added\n\n- From the file\.\n\n### Upgrade notes\n/);
+    }
   } finally { f.close(); }
 });
 

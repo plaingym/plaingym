@@ -263,7 +263,10 @@ short summary written by the maintainer; an empty summary is refused. For an
 existing notes file, use `--notes-file FILE`; `--rollback-floor X.Y.Z` explicitly
 sets a compatible boundary. Anything written under **Unreleased** starts the notes
 (a notes file that doesn't already contain it gets it added), because the release
-leaves that section empty. Notes become a dated section of `CHANGELOG.md` under
+leaves that section empty. The exception is an `### Upgrade notes` section written
+there: its lines go into the release's own **Upgrade notes**, after the generated
+migration, rollback floor and manual-step lines, so the notes open with the change
+lists and have one such section. Notes become a dated section of `CHANGELOG.md` under
 **Unreleased**, ordered by version.
 
 The command bumps all five manifests in `chore(release): vX.Y.Z`, creates a signed
