@@ -75,7 +75,10 @@ export async function readPages({ loopback, port, ids, password, signatureHash, 
         await pageExpect(page.locator('main')).toContainText('Upgrade Member');
         await pageExpect(page.locator('main')).toContainText(signatureHash);
       });
-      await page.locator('li').filter({ hasText: signatureHash }).scrollIntoViewIfNeeded();
+      const signed = page.locator('li').filter({ hasText: signatureHash });
+      await signed.scrollIntoViewIfNeeded();
+      // The hash is inside the signed copy's "Signature record" section, which starts closed on every load.
+      await signed.locator('summary').filter({ hasText: 'Signature record' }).click();
       await pageExpect(page.getByText(signatureHash, { exact: true })).toBeVisible();
       await page.screenshot({ path: `${output}/${gate}-${width}-waiver.png` });
     }
