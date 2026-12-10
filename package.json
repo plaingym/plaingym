@@ -11,6 +11,7 @@
   "packageManager": "pnpm@10.34.7",
   "scripts": {
     "release": "node scripts/release/release.mjs",
+    "release:sign": "node scripts/release/sign.mjs",
     "compliance": "pnpm generate && pnpm compliance:run",
     "compliance:run": "node --test scripts/compliance/compliance.test.mjs && node scripts/compliance/cli.mjs",
     "check-types": "pnpm generate && tsc --noEmit -p tsconfig.json && tsc --noEmit -p apps/server/tsconfig.json && tsc --noEmit -p apps/web/tsconfig.json",

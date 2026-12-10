@@ -265,8 +265,8 @@ curl -fsSL https://github.com/plaingym/plaingym/releases/latest/download/bootstr
   | sudo sh -s -- --hostname gym.example.org --email owner@example.org
 ```
 
-GitHub's `releases/latest` address serves the release marked latest, which the release
-workflow sets only on the newest stable version (`scripts/release/latest.mjs`);
+GitHub's `releases/latest` address serves the release marked latest, which
+`pnpm release:sign` sets only on the newest stable version (`scripts/release/latest.mjs`);
 prereleases are never marked latest and publish no `bootstrap.sh`. Use
 `releases/download/vX.Y.Z/bootstrap.sh` to install a particular release.
 
@@ -1110,7 +1110,10 @@ the version bump, reviewed changelog section, and signed annotated tag. It check
 the branch, origin, CI and signing configuration first and never pushes. Minors are
 made on `next`; patches come from `release/X.Y`, and their changelog section is also
 committed on `next` without bumping its version. A minor's tag is pushed after `next`
-is promoted to `main`. See [the versioning guide](../docs/versioning.md).
+is promoted to `main`. The Release workflow then builds the release from the tag and
+leaves it as a draft, which `pnpm release:sign vX.Y.Z` signs and publishes on the
+maintainer's machine ([Signing a release](#signing-a-release)). See
+[the versioning guide](../docs/versioning.md).
 
 The installer starts `version-history.tsv`; the updater appends tab-separated UTC
 time, version, immutable local image digest, outcome, rollback floor and snapshot
@@ -1175,11 +1178,14 @@ branch's minor version, so a new migration fails before tagging. The workflow th
 builds the image natively on amd64 and arm64 without the build cache, labelled
 with the version and commit, runs the smoke test on each, and `release/publish.sh`
 pushes `ghcr.io/OWNER/app:vX.Y.Z-amd64` and `-arm64`, then the multi-arch
-`ghcr.io/OWNER/app:vX.Y.Z` over exactly those two. It signs the release manifest
-with the `RELEASE_SIGNING_KEY` secret of the `release` environment, after
-checking it against `release-signing.pem`, and creates the GitHub release with
-four assets: `release-manifest.txt`, `release-manifest.txt.sig`,
-`plaingym-deploy-vX.Y.Z.tar.gz` and `bootstrap.sh`. Before any push,
+`ghcr.io/OWNER/app:vX.Y.Z` over exactly those two. The release signing key never
+reaches CI: the workflow holds no key and uses no environment, and it creates a
+**draft** GitHub release with the unsigned `release-manifest.txt` (`publish.sh
+--unsigned`), `plaingym-deploy-vX.Y.Z.tar.gz` and `bootstrap.sh`. It refuses a tag
+that already has a release or a draft. The maintainer then signs the manifest on
+their own machine and publishes the draft with `pnpm release:sign vX.Y.Z`
+([Signing a release](#signing-a-release), below), which adds the fourth asset,
+`release-manifest.txt.sig`. Installs never see a draft. Before any push,
 `release/deploy-assets.sh` builds the last two from the tagged commit: the archive
 is its `deploy/` folder, read from Git with sorted names, the commit's time, root
 ownership and plain modes, so rebuilding it from the tag gives the same bytes, with
@@ -1201,7 +1207,8 @@ already carries its tag (`version-cli.mjs --dry-run`): the images go to a regist
 on the runner, and a throwaway key signs the manifest and goes into the archive. It
 publishes nothing. `deploy/test/release.sh` tests both scripts, with a scratch Git
 repository and dry releases of two small images to a local registry, and checks the
-archive against the manifest; `deploy/test/install.sh` installs from a local
+archive against the manifest and the unsigned draft against `pnpm release:sign`'s
+draft check; `deploy/test/install.sh` installs from a local
 release with a release `bootstrap.sh`, and checks that it refuses a tampered
 archive, a tampered manifest and another key:
 
@@ -1277,6 +1284,51 @@ released=2026-11-03T12:00:00Z
   `channel` line.
 * GitHub release notes come from the matching `CHANGELOG.md` section.
 
+### Signing a release
+
+The release signing key (the private half of `release-signing.pem`) stays with the
+maintainer, never in CI. Once the Release run for a pushed `vX.Y.Z` tag has finished and
+left its draft, sign and publish it from a clone of the repository, with `git`, an
+authenticated `gh` (2.48 or later) and Node.js:
+
+```sh
+pnpm release:sign vX.Y.Z
+```
+
+`scripts/release/sign.mjs` runs entirely on this machine. Before it asks for the key, it:
+
+* takes origin's `vX.Y.Z` tag, which must be the clone's own tag (it fetches the tag when
+  the clone has none), annotated, verified as signed by GitHub, on `main` for `vX.Y.0` or
+  `release/X.Y` for a patch, and at the root `package.json` version;
+* finds the one draft release for the tag with exactly its three assets (a signature an
+  interrupted earlier run left is replaced), and refuses a tag that is already published;
+* recomputes from the tagged commit what the draft must hold, and refuses on any
+  difference: the deploy archive's files, modes, owners and times (the tag's `deploy/`
+  folder with the committed public key and the `updater_version` stamp, as
+  `release/deploy-assets.sh` builds it), `bootstrap.sh`'s exact bytes, and every manifest
+  line except those only the build knows: the version, image name, rollback floor
+  (`release/rollback-floor.txt`), archive name and SHA-256, host-file digests, PostgreSQL
+  and Caddy images, revision and migrations digest;
+* prints the image digests, which it can't rebuild, with the Release run that pushed them,
+  and asks for `yes`.
+
+Then it asks for the key at a hidden prompt: paste its PEM (`-----BEGIN ...`) or the one
+base64 line inside it; nothing is shown. It reads the key only from the terminal, never
+from a file, an argument or the environment, and keeps it in the process: no file, log or
+command line ever holds it. It refuses a key whose public half isn't the tag's
+`release-signing.pem`, signs the manifest's exact bytes with Ed25519, checks the
+signature as installs do, and uploads `release-manifest.txt.sig`. It downloads all four
+assets again and compares them with what it checked, then publishes the draft, marked as
+GitHub's latest release unless a newer stable release exists (`scripts/release/latest.mjs`),
+and checks the published assets once more.
+
+Anything refused or abandoned (an answer other than `yes`, or Ctrl+C at the key prompt)
+leaves the draft as it was, and the command can run again. If publishing fails after the
+upload, it removes the signature from the draft again. When the draft check fails, the
+draft doesn't match its tag: don't sign it. Delete the draft in the repository's Releases,
+then re-run all jobs of the tag's Release run, which builds and pushes the images again
+from the same tag and creates a new draft.
+
 ### Prereleases
 
 The **Prerelease** workflow (`.github/workflows/prerelease.yml`) publishes the head of
@@ -1315,8 +1367,8 @@ changes, not for a gym's live data.
   `deploy/prerelease-signing.pem`. It refuses the release key for a prerelease and the
   prerelease key for a release, and writes `channel=prerelease` into the signed manifest;
   the installs' manifest check accepts a nightly version or rollback floor only with that
-  channel. `RELEASE_SIGNING_KEY` stays in the `release` environment, which only release
-  tags can use. A stable install trusts only `release-signing.pem` and refuses every
+  channel. The release key isn't in CI at all: the maintainer signs each stable release
+  on their own machine ([Signing a release](#signing-a-release)). A stable install trusts only `release-signing.pem` and refuses every
   nightly; an install on the nightly channel
   ([Following nightly prereleases](#following-nightly-prereleases)) also has
   `prerelease-signing.pem` and checks a nightly's manifest only with it. The prerelease's

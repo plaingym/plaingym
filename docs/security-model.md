@@ -1295,7 +1295,10 @@ the running image's. The same signed manifest names the PostgreSQL and Caddy ima
 the update moves to, pulled by digest and limited to PostgreSQL 18 and Caddy 2
 (`docs/update-reference.md`, "PostgreSQL and Caddy images"). It reads only tag names from GitHub's list of releases; the
 signed manifest decides what is installed (`deploy/README.md`, "Automatic patch
-updates" and "Releases"). Nightly prereleases of `next` are signed with a separate
+updates" and "Releases"). The release key never reaches CI: a stable release's
+Release run leaves a draft with the unsigned manifest, and the maintainer checks the
+draft against its tag, signs the manifest and publishes it on their own machine
+(`pnpm release:sign`, `deploy/README.md`, "Signing a release"). Nightly prereleases of `next` are signed with a separate
 prerelease key that only the prerelease job of the run on `main` can use. That job runs
 `main`'s publishing scripts, the code the maintainer promoted, and takes from the `next`
 commit it publishes only the deploy files, the migrations and the commit list, so a

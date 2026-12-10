@@ -6,8 +6,9 @@
 # isn't a prerelease, the release key for a prerelease and the prerelease key for a release, then runs a dry
 # release against a throwaway registry on this machine: two small single-file images (amd64 and arm64, no
 # emulation needed), a multi-arch index, and a manifest signed with a throwaway key, which update.sh's own
-# checks then accept, listing the deploy archive (built from this repository's HEAD) with its SHA-256; then a
-# dry nightly prerelease, whose signed manifest says channel=prerelease and whose installer takes it only with
+# checks then accept, listing the deploy archive (built from this repository's HEAD) with its SHA-256; then the
+# unsigned draft a release tag's run leaves, which pnpm release:sign's draft check accepts and a changed copy of
+# fails; then a dry nightly prerelease, whose signed manifest says channel=prerelease and whose installer takes it only with
 # --channel nightly, and a dry run with the build-metadata version a
 # tagged commit gets. Needs git, Node.js, GNU tar, OpenSSL 3 and
 # Docker; it removes the registry, keys and images it made.
@@ -310,6 +311,45 @@ grep -qx 'release_repository=release-test/plaingym' "$bootstrap"
 grep -qx "release_key=$(sed '/^-----/d' "$temporary/public.pem" | tr -d '\n')" "$bootstrap"
 [ "$(diff "$temporary/archive/deploy/bootstrap.sh" "$bootstrap" | grep -c '^>')" = 3 ]
 
+# A release tag's run leaves a draft: publish.sh --unsigned writes the manifest, the archive and bootstrap.sh and no
+# signature (never for a prerelease, and never with a key too). pnpm release:sign's draft check (sign.mjs
+# --check-draft) accepts that draft for this commit, with the rollback floor the commit records, and refuses a changed
+# one; the manifest signed with the throwaway key then verifies the way installs check it.
+draft_version="v$(cat "$source_dir/release/rollback-floor.txt")"
+for arch in amd64 arm64; do
+  docker import --platform "linux/$arch" --change "LABEL org.opencontainers.image.version=$draft_version" \
+    --change "LABEL org.opencontainers.image.revision=$revision" "$temporary/rootfs.tar" "$run_id:draft-$arch" > /dev/null
+  docker save "$run_id:draft-$arch" -o "$temporary/draft-$arch.tar"
+done
+publish_draft() { sh "$source_dir/release/publish.sh" --rollback-floor "$draft_version" --registry "$registry" --name release-test/app --insecure \
+  --version "$draft_version" --revision "$revision" --migrations "$source_dir/../packages/db/src/migrations" --archive "amd64=$temporary/draft-amd64.tar" \
+  --archive "arm64=$temporary/draft-arm64.tar" --public-key "$temporary/public.pem" --repository release-test/plaingym "$@" > "$temporary/output" 2>&1; }
+if publish_draft --unsigned --key "$temporary/key.pem" --out "$temporary/draft-both"; then echo 'Published with both --unsigned and --key.' >&2; exit 1; fi
+grep -q 'Give --key or --unsigned, not both' "$temporary/output"
+if publish_draft --unsigned --prerelease --version v1.1.0-nightly.1 --rollback-floor v1.1.0-nightly.1 --out "$temporary/draft-prerelease"; then
+  echo 'Left a prerelease unsigned.' >&2; exit 1
+fi
+grep -q 'A prerelease is always signed' "$temporary/output"
+publish_draft --unsigned --out "$temporary/draft"
+draft="$temporary/draft"
+[ ! -e "$draft/release-manifest.txt.sig" ] || { echo 'publish.sh --unsigned signed the manifest.' >&2; exit 1; }
+manifest_check "$draft/release-manifest.txt" "$draft_version"
+[ "$(manifest_value "$draft/release-manifest.txt" rollback_floor)" = "$draft_version" ]
+check_draft() { node "$source_dir/../scripts/release/sign.mjs" "$draft_version" --check-draft "$1" --revision "$revision" \
+  --repository release-test/plaingym --image "$registry/release-test/app" --public-key "$temporary/public.pem" > "$temporary/output" 2>&1; }
+check_draft "$draft" || { echo 'The draft check refused the draft publish.sh left.' >&2; exit 1; }
+mkdir "$temporary/changed-draft"
+for file in release-manifest.txt "plaingym-deploy-$draft_version.tar.gz" bootstrap.sh; do cp "$draft/$file" "$temporary/changed-draft/$file"; done
+printf '# changed\n' >> "$temporary/changed-draft/bootstrap.sh"
+if check_draft "$temporary/changed-draft"; then echo 'The draft check accepted a changed bootstrap.sh.' >&2; exit 1; fi
+grep -q "bootstrap.sh differs from the tag's" "$temporary/output"
+cp "$draft/bootstrap.sh" "$temporary/changed-draft/bootstrap.sh"
+sed 's/^migrations=.*/migrations=sha256:0000000000000000000000000000000000000000000000000000000000000000/' "$draft/release-manifest.txt" > "$temporary/changed-draft/release-manifest.txt"
+if check_draft "$temporary/changed-draft"; then echo 'The draft check accepted a changed manifest.' >&2; exit 1; fi
+grep -q "manifest differs from the tag's" "$temporary/output"
+openssl pkeyutl -sign -inkey "$temporary/key.pem" -rawin -in "$draft/release-manifest.txt" -out "$draft/release-manifest.txt.sig"
+manifest_verify "$temporary/public.pem" "$draft/release-manifest.txt" "$draft/release-manifest.txt.sig"
+
 # A release's manifest names no channel; a nightly prerelease's says channel=prerelease, signed, and installs' checks
 # accept its nightly version and floor only with that channel.
 [ -z "$(manifest_value "$manifest" channel)" ]
@@ -360,4 +400,4 @@ sh "$source_dir/release/publish.sh" --rollback-floor v1.1.0 --registry "$registr
   --repository release-test/plaingym --out "$temporary/dry" > "$temporary/output" 2>&1
 [ "$(manifest_value "$temporary/dry/release-manifest.txt" version)" = "$dry_version" ]
 [ -f "$temporary/dry/plaingym-deploy-$dry_version.tar.gz" ]
-echo 'PASS: version order, check-tag.sh (releases and nightly prereleases), the release and prerelease version and key choice, the dry run version on a tagged commit, and dry releases and nightly prereleases to a local registry that update.sh accepts, with the deploy archive in the signed manifest and the nightly installer only on its channel.'
+echo 'PASS: version order, check-tag.sh (releases and nightly prereleases), the release and prerelease version and key choice, the dry run version on a tagged commit, and dry releases and nightly prereleases to a local registry that update.sh accepts, with the deploy archive in the signed manifest and the nightly installer only on its channel, and the unsigned draft a release leaves for pnpm release:sign.'

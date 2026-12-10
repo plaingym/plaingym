@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 name: Release
 # A signed vX.Y.Z tag builds the image natively for amd64 and arm64, smoke-tests both, pushes one multi-arch image
-# to GHCR and creates the GitHub release with its signed release manifest, the deploy archive that manifest lists, and
-# the release's bootstrap.sh (deploy/README.md, "Releases"). The Prerelease workflow (prerelease.yml) calls this one
+# to GHCR and creates a draft GitHub release with its unsigned release manifest, the deploy archive that manifest lists,
+# and the release's bootstrap.sh; the maintainer signs the manifest on their own machine and publishes the draft with
+# `pnpm release:sign vX.Y.Z` (deploy/README.md, "Releases"). The Prerelease workflow (prerelease.yml) calls this one
 # with `prerelease: true`; its run on main publishes next's head as a vX.Y.0-nightly.N prerelease with the same steps,
 # signed with the prerelease key (deploy/README.md, "Prereleases"). Every other run is a dry run of the same steps that
 # publishes nothing: the images go to a registry on the runner and the manifest is signed with a throwaway key.
@@ -273,8 +274,8 @@ jobs:
     if: needs.prepare.outputs.publish == 'true' && github.ref_type == 'tag' && !inputs.prerelease
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    # The environment holds RELEASE_SIGNING_KEY and limits it to release tags (deploy/README.md, "Releases").
-    environment: release
+    # It holds no signing key and names no environment. The release stays a draft until the maintainer signs its
+    # manifest on their own machine and publishes it with `pnpm release:sign vX.Y.Z` (deploy/README.md, "Signing a release").
     permissions:
       contents: write
       packages: write
@@ -288,35 +289,34 @@ jobs:
           pattern: release-image-*
           merge-multiple: true
           path: ${{ runner.temp }}/images
-      - name: Publish the image and the signed release manifest
+      - name: Publish the image and create the draft release with the unsigned manifest
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
-          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
           umask 077
           [ -f deploy/release-signing.pem ] || { echo '::error::deploy/release-signing.pem is missing.'; exit 1; }
-          [ -n "$RELEASE_SIGNING_KEY" ] || { echo '::error::The RELEASE_SIGNING_KEY secret is not set.'; exit 1; }
-          printf '%s\n' "$RELEASE_SIGNING_KEY" > "$RUNNER_TEMP/key.pem"
-          trap 'rm -f "$RUNNER_TEMP/key.pem"; docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
-          # The secret must match the committed public key before anything is pushed.
-          printf 'key check\n' > "$RUNNER_TEMP/probe"
-          openssl pkeyutl -sign -inkey "$RUNNER_TEMP/key.pem" -rawin -in "$RUNNER_TEMP/probe" -out "$RUNNER_TEMP/probe.sig"
-          openssl pkeyutl -verify -pubin -inkey deploy/release-signing.pem -rawin -in "$RUNNER_TEMP/probe" -sigfile "$RUNNER_TEMP/probe.sig"
+          # One draft per tag, which pnpm release:sign signs: refuse an existing release or draft, and fail closed on lookup errors.
+          if release_error=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$VERSION" --silent 2>&1); then echo "::error::$VERSION is already released."; exit 1; fi
+          case "$release_error" in *"(HTTP 404)"*) ;; *) echo "::error::Could not check whether $VERSION is released."; exit 1 ;; esac
+          drafts=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate --jq '.[] | select(.tag_name == env.VERSION) | .id') || { echo "::error::Could not check whether $VERSION has a draft release."; exit 1; }
+          if [ -n "$drafts" ]; then echo "::error::A draft release for $VERSION exists. Sign it with pnpm release:sign $VERSION, or delete it in the repository's Releases and run this job again."; exit 1; fi
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
           printf '%s\n' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           owner=$(printf '%s' "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')
-          sh deploy/release/publish.sh --registry ghcr.io --name "$owner/app" \
+          sh deploy/release/publish.sh --registry ghcr.io --name "$owner/app" --unsigned \
             --version "$VERSION" --revision "$GITHUB_SHA" --migrations packages/db/src/migrations \
             --rollback-floor "$(cat deploy/release/rollback-floor.txt)" \
             --archive "amd64=$RUNNER_TEMP/images/release-image-amd64.tar" --archive "arm64=$RUNNER_TEMP/images/release-image-arm64.tar" \
-            --key "$RUNNER_TEMP/key.pem" --public-key deploy/release-signing.pem --repository "$GITHUB_REPOSITORY" --out "$RUNNER_TEMP/release"
+            --public-key deploy/release-signing.pem --repository "$GITHUB_REPOSITORY" --out "$RUNNER_TEMP/release"
           node scripts/release/notes.mjs "$VERSION" > "$RUNNER_TEMP/release/notes.md"
-          latest=$(node scripts/release/latest.mjs "$VERSION")
-          gh release create "$VERSION" -R "$GITHUB_REPOSITORY" --verify-tag --latest="$latest" --title "$VERSION" --notes-file "$RUNNER_TEMP/release/notes.md" \
-            "$RUNNER_TEMP/release/release-manifest.txt" "$RUNNER_TEMP/release/release-manifest.txt.sig" \
+          # A draft until the signature is on it: pnpm release:sign uploads the signature and publishes it.
+          gh release create "$VERSION" -R "$GITHUB_REPOSITORY" --verify-tag --draft --title "$VERSION" --notes-file "$RUNNER_TEMP/release/notes.md" \
+            "$RUNNER_TEMP/release/release-manifest.txt" \
             "$RUNNER_TEMP/release/plaingym-deploy-$VERSION.tar.gz" "$RUNNER_TEMP/release/bootstrap.sh"
+          echo "::notice::$VERSION is a draft release. Sign and publish it with: pnpm release:sign $VERSION"
   publish-prerelease:
     needs: [prepare, build]
     # Only prerelease.yml's run on main, never a tag or another branch.

@@ -185,11 +185,15 @@ test('each signing key is reachable only from its own job, and no workflow write
   const release = readFileSync(join(root, '.github/workflows/release.yml'), 'utf8');
   const prerelease = readFileSync(join(root, '.github/workflows/prerelease.yml'), 'utf8');
   const stable = job(release, 'publish'), nightly = job(release, 'publish-prerelease');
-  // RELEASE_SIGNING_KEY: only a release tag's own run, in the release environment.
-  assert.equal([...release.matchAll(/secrets\.RELEASE_SIGNING_KEY/g)].length, 1);
-  assert.match(stable, /secrets\.RELEASE_SIGNING_KEY/);
-  assert.match(stable, /^ {4}environment: release$/m);
+  // The release key never reaches CI: a release tag's own run names no environment and no signing secret, and leaves
+  // a draft with the unsigned manifest for the maintainer's pnpm release:sign.
+  assert.doesNotMatch(release, /(?<!PRE)RELEASE_SIGNING_KEY|environment: release$/m);
+  assert.doesNotMatch(stable, /environment:|secrets\.|--key |key\.pem|pkeyutl/);
   assert.match(stable, /^ {4}if: .*github\.ref_type == 'tag'.*!inputs\.prerelease/m);
+  assert.match(stable, /publish\.sh --registry ghcr\.io --name "\$owner\/app" --unsigned /);
+  assert.match(stable, /--public-key deploy\/release-signing\.pem/);
+  assert.match(stable, /gh release create "\$VERSION" -R "\$GITHUB_REPOSITORY" --verify-tag --draft /);
+  assert.doesNotMatch(stable, /release-manifest\.txt\.sig|--latest/);
   // PRERELEASE_SIGNING_KEY: only prerelease.yml's run on main, in the prerelease-main environment.
   assert.equal([...release.matchAll(/secrets\.PRERELEASE_SIGNING_KEY/g)].length, 1);
   assert.match(nightly, /secrets\.PRERELEASE_SIGNING_KEY/);

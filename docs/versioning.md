@@ -249,8 +249,9 @@ version that has reached a removal date in `scripts/release/removal-deadlines.js
 while the file named there still holds that code.
 
 A minor or major release is made on `next`: push `next`, promote it to `main` once
-every check passed on that commit, then push the tag (the Release workflow publishes
-a minor only from a commit on `main`). A patch's changelog section is committed on
+every check passed on that commit, then push the tag (the Release workflow builds
+a minor only from a commit on `main`), and sign and publish its draft
+([below](#signing-and-publishing-the-release)). A patch's changelog section is committed on
 `next` and reaches `main` with the next promotion.
 
 For a patch, first get that exact commit checked on an `integration/**` branch,
@@ -282,10 +283,37 @@ It needs `origin/next` (a clone whose fetch settings leave `next` out gets it wi
 the tag, then push the refs printed by the command. The Release workflow takes its
 GitHub release notes from that exact changelog section.
 
-The Release workflow explicitly marks a backport below a newer stable release with
-`--latest=false`, keeping GitHub's latest release on the newest stable version.
 If signing and cleanup both fail, the original signing error is preserved with
 the cleanup errors attached.
+
+### Signing and publishing the release
+
+The pushed tag's Release run builds and tests the images, pushes them, and leaves a
+**draft** GitHub release with the unsigned release manifest, the deploy archive and
+`bootstrap.sh`. The release signing key is never in CI, so nothing is published until
+the maintainer signs the manifest on their own machine. Once that run has finished,
+from a clone of the repository (with `git`, an authenticated `gh` and Node.js):
+
+```sh
+pnpm release:sign vX.Y.Z
+```
+
+1. It checks the tag (origin's must be the clone's, annotated, verified by GitHub, on
+   its branch and at the package version) and that the draft's manifest, deploy archive
+   and `bootstrap.sh` are exactly what the tagged commit gives, then prints the image
+   digests and the Release run that pushed them. Compare them with that run, and type
+   `yes`.
+2. At the hidden prompt, paste the release signing key: its PEM, or the one base64 line
+   inside it. Nothing is shown, and the key is never written anywhere.
+3. It refuses a key that isn't `deploy/release-signing.pem`'s, signs the manifest,
+   checks the signature as installs do, uploads `release-manifest.txt.sig`, and publishes
+   the release. A backport below a newer stable release is published with GitHub's latest
+   release left on the newest stable version.
+
+Any other answer, Ctrl+C or a refusal leaves the draft as it was; run the command
+again. A draft that doesn't match its tag is never signed: delete it and re-run all jobs
+of the tag's Release run. [deploy/README.md](../deploy/README.md#signing-a-release) lists
+every check.
 
 See [update by hand](update-by-hand.md) and [what happens each night](updating.md) for owner updates and rollback, and
 [deploy/README.md](../deploy/README.md#releases) for manifests and release infrastructure.

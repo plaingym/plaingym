@@ -2,15 +2,17 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # publish.sh: push tested per-architecture image archives as one multi-arch image, then write the release manifest,
 # sign it, and check it the way installs do (deploy/README.md, "Releases"). The release workflow runs it against
-# GHCR for a tag, and against a registry on the runner with a throwaway key for a dry run.
+# GHCR for a tag with --unsigned, and against a registry on the runner with a throwaway key for a dry run.
 #
 #   publish.sh --registry HOST[:PORT] --name OWNER/app --version VERSION --revision COMMIT --migrations DIR
-#              --archive amd64=FILE [--archive arm64=FILE] --key PRIVATE.pem --public-key PUBLIC.pem --repository OWNER/REPO
-#              --out DIR --rollback-floor VERSION [--insecure] [--prerelease]
+#              --archive amd64=FILE [--archive arm64=FILE] (--key PRIVATE.pem | --unsigned) --public-key PUBLIC.pem
+#              --repository OWNER/REPO --out DIR --rollback-floor VERSION [--insecure] [--prerelease]
 #
 # Each archive is a `docker save` of an image labelled with the version and revision. The output directory gets
 # the four assets of the GitHub release: release-manifest.txt, release-manifest.txt.sig, and from deploy-assets.sh the
 # deploy archive the manifest lists with its SHA-256 (plaingym-deploy-VERSION.tar.gz) and the release's bootstrap.sh.
+# --unsigned, for a release only, writes everything but the signature: the release key never reaches CI, and the
+# maintainer signs the manifest on their own machine (scripts/release/sign.mjs, `pnpm release:sign`).
 #
 # A release is vX.Y.Z. --prerelease publishes a nightly prerelease of next (deploy/README.md, "Prereleases"): a
 # vX.Y.0-nightly.N version whose signed manifest says channel=prerelease. It refuses the release key
@@ -34,10 +36,12 @@ archives=
 rollback_floor=
 repository=
 prerelease=
+unsigned=
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --insecure) insecure=--insecure; shift ;;
     --prerelease) prerelease=true; shift ;;
+    --unsigned) unsigned=true; shift ;;
     --registry|--name|--version|--revision|--migrations|--archive|--key|--public-key|--out|--rollback-floor|--repository)
       [ "$#" -ge 2 ] || fail "Missing value for $1"
       case "$1" in
@@ -70,7 +74,14 @@ floor_valid=valid_version
 [ -z "$prerelease" ] || floor_valid=valid_published_version
 if ! "$floor_valid" "$rollback_floor" || ! version_at_least "v${version_base#v}" "$rollback_floor"; then fail 'Invalid --rollback-floor.'; fi
 printf '%s\n' "$revision" | grep -Eq '^[a-f0-9]{40}$' || fail 'Use --revision with a full commit SHA.'
-for path in "$migrations" "$key" "$public"; do [ -e "$path" ] || fail "Missing --migrations, --key or --public-key: $path"; done
+# Only a release is left unsigned for its maintainer; a prerelease is always signed here.
+if [ -n "$unsigned" ]; then
+  [ -z "$prerelease" ] || fail 'A prerelease is always signed: give --key, not --unsigned.'
+  [ -z "$key" ] || fail 'Give --key or --unsigned, not both.'
+elif [ ! -e "$key" ]; then
+  fail "Missing --key: $key"
+fi
+for path in "$migrations" "$public"; do [ -e "$path" ] || fail "Missing --migrations or --public-key: $path"; done
 if [ -z "$out" ] || [ -z "$archives" ]; then fail 'Give --out and at least one --archive.'; fi
 image="$registry/$name"
 valid_image_name "$image" || fail "Invalid image name: $image"
@@ -130,10 +141,14 @@ manifest="$out/release-manifest.txt"
   cat "$out/infrastructure-images.txt"
   printf 'revision=%s\nmigrations=sha256:%s\nreleased=%s\n' "$revision" "$migrations_hash" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 } > "$manifest"
-openssl pkeyutl -sign -inkey "$key" -rawin -in "$manifest" -out "$manifest.sig"
-manifest_verify "$public" "$manifest" "$manifest.sig" || fail 'The signed manifest does not verify with the public key.'
-if [ -n "$prerelease" ] && manifest_verify "$ROOT/release-signing.pem" "$manifest" "$manifest.sig"; then fail 'The prerelease manifest verifies with the release key.'; fi
+rm -f "$manifest.sig"
+if [ -z "$unsigned" ]; then
+  openssl pkeyutl -sign -inkey "$key" -rawin -in "$manifest" -out "$manifest.sig"
+  manifest_verify "$public" "$manifest" "$manifest.sig" || fail 'The signed manifest does not verify with the public key.'
+  if [ -n "$prerelease" ] && manifest_verify "$ROOT/release-signing.pem" "$manifest" "$manifest.sig"; then fail 'The prerelease manifest verifies with the release key.'; fi
+fi
 manifest_check "$manifest" "$version" || fail 'The manifest is malformed.'
 [ "$(manifest_value "$manifest" deploy_archive_sha256)" = "sha256:$(sha256sum "$out/$deploy_archive" | cut -d' ' -f1)" ] || fail 'The manifest does not list the deploy archive it was written for.'
-chmod 0644 "$manifest" "$manifest.sig"
+chmod 0644 "$manifest"
+[ -n "$unsigned" ] || chmod 0644 "$manifest.sig"
 cat "$manifest"
