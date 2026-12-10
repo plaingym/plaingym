@@ -51,6 +51,8 @@ export function createDemoPool(options: {
   let wake: () => Promise<void> = async () => {};
   let checkpoint: (recovery: SeedRecovery) => Promise<void> = async () => {};
   let recoveryFor: (ticketHash: string) => Promise<SeedRecovery | undefined> = async () => undefined;
+  /** Set when the process shuts down: a running refill finishes its current step and then returns. */
+  let stopped = false;
   /** Starts a refill now. A failure never fails the caller: the scheduled refill does the same work. */
   async function nudge() {
     try { await wake(); }
@@ -409,6 +411,13 @@ export function createDemoPool(options: {
   return {
     showcaseHostname, showcaseHostnames, flavours, defaultFlavour, progress, recoverSeed,
     setWake(callback: () => Promise<void>) { wake = callback; },
+    /**
+     * Called when the process shuts down, before the job worker is stopped. A running refill returns after the seed or
+     * cleanup step under way, instead of seeding the rest of the pool first; its job hands the rest to another process
+     * (`demo.jobs.ts`), or the next process's refill carries on.
+     */
+    stop() { stopped = true; },
+    isStopped() { return stopped; },
     setRecoveryCheckpoint(callback: (recovery: SeedRecovery) => Promise<void>) { checkpoint = callback; },
     setRecoveryLookup(callback: (ticketHash: string) => Promise<SeedRecovery | undefined>) { recoveryFor = callback; },
     /** The flavour's showcase address (the install's default flavour without one), or none while it is starting. */
@@ -467,6 +476,8 @@ export function createDemoPool(options: {
       const busy = await gymsWithLiveJobs({ clock: options.clock, system });
       let noRoom = false;
       for (let count = 0; count < options.config.maxSandboxes * 4 + 4; count++) {
+        // Each pass does at most one step; a shutdown waits for that step only.
+        if (stopped) return;
         // Keep the full inventory for showcase and pool-size decisions: a busy gym still counts,
         // and only the filtered rows below skip work beneath a running job.
         const inventory = await all(), now = options.clock.now();

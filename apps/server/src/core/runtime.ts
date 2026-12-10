@@ -686,6 +686,8 @@ export async function startRuntime(env: NodeJS.ProcessEnv = process.env, composi
     stopping = true;
     if (backupTimer) clearInterval(backupTimer);
     if (demoTimer) clearInterval(demoTimer);
+    // A running pool refill would otherwise seed gym after gym while the worker waits for it to end.
+    demo?.pool.stop();
     clearInterval(sweepTimer);
     hostnamesStopped = true;
     if (hostnameTimer) clearInterval(hostnameTimer);

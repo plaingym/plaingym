@@ -16,7 +16,13 @@ export function registerDemoCleanup(queue: Pick<PostgresJobs, 'handleSystem' | '
   const wake = async () => { await queue.enqueueSystem('demo.pool', {}, { timezone: 'UTC',
     idempotencyKey: String(Math.floor(options.clock.now().getTime() / 2_000)), maxAttempts: 20 }); };
   if (options.config.enabled && options.pool) {
-    queue.handleSystem('demo.pool', async () => { await options.pool!.refill(); });
+    queue.handleSystem('demo.pool', async () => {
+      await options.pool!.refill();
+      // A refill this process's shutdown cut short hands the rest to another process now, not at its next scheduled
+      // wake. Its own key: the job just finishing holds this moment's wake key.
+      if (options.pool!.isStopped()) await queue.enqueueSystem('demo.pool', {}, { timezone: 'UTC',
+        idempotencyKey: `handover:${Math.floor(options.clock.now().getTime() / 2_000)}`, maxAttempts: 20 });
+    });
     queue.handleSystem('demo.replace-seed', async payload => { await options.pool!.recoverSeed(payload); });
     options.pool.setWake(wake);
     options.pool.setRecoveryCheckpoint(async recovery => {

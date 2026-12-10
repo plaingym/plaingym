@@ -105,6 +105,10 @@ app process on one release, or each treats the other's gyms as outdated.
 Startup reserves three slots for the showcase, its replacement and a private copy
 (with several flavours, every flavour's pool and two slots each, see **Flavours**).
 One install job seeds at a time across processes using the worker's renewed lease.
+On shutdown (SIGTERM or SIGINT) the pool stops before the worker: a running refill
+finishes the step under way (a seed, or a cleanup that can wait up to a minute for
+a gym's jobs) and returns, rather than refilling the whole pool first. Its job then
+queues a new refill, which another process runs at once, or the next process does.
 Reservations and creation tickets live in gym settings; claims and handoffs use
 row locks. Ready pool gyms go to the oldest live ticket before a new visitor
 (except while the default flavour changes, see **Flavours**).

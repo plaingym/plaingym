@@ -249,6 +249,20 @@ it('keeps a polled ticket waiting up to its hour, writing its lapse at most once
   await expect(f.pool.progress(pending.ticket)).rejects.toMatchObject({ code: 'not_found' });
 });
 
+it('returns from a running refill after the seed under way once the pool is stopped', async () => {
+  // Without a stop, one refill seeds the showcase and the pool gym.
+  const full = fixture(); await full.pool.refill();
+  expect(full.seed.mock.calls.length).toBeGreaterThan(1);
+  await db.forSystem(tx => tx.delete(gyms));
+  const f = fixture();
+  f.seed.mockImplementationOnce(async () => { f.pool.stop(); });
+  await f.pool.refill();
+  expect(f.seed).toHaveBeenCalledTimes(1);
+  // A stopped pool starts no further seed.
+  await f.pool.refill();
+  expect(f.seed).toHaveBeenCalledTimes(1);
+});
+
 it('does not enqueue a pool wake on progress polls while a seed is in progress', async () => {
   const f = fixture(), pending = await f.pool.request({});
   if (!('pending' in pending)) throw new Error('Expected ticket');
@@ -813,6 +827,21 @@ it('swaps the fixed one-level showcase hostname daily and excludes pooled and sh
   const domains = await db.forSystem(tx => tx.select().from(gymDomains).where(eq(gymDomains.hostname, f.pool.showcaseHostname)));
   expect(domains).toHaveLength(1); expect(domains[0]!.gymId).not.toBe(first.id);
   expect((await rows()).some(gym => gym.id === first.id)).toBe(false);
+});
+
+it('hands a refill its shutdown cut short to another process at once', async () => {
+  const f = fixture(); const database = { forGym: db.forGym, forSystem: db.forSystem };
+  const a = new PostgresJobs({ database, clock: f.clock, eligibleGym: f.pool.eligible });
+  const b = new PostgresJobs({ database, clock: f.clock, eligibleGym: f.pool.eligible });
+  registerDemoCleanup(a, { ...f, pool: f.pool, system: db.forSystem });
+  registerDemoCleanup(b, { ...f, pool: f.makePool(), system: db.forSystem });
+  f.seed.mockImplementationOnce(async () => { f.pool.stop(); });
+  await a.enqueueSystem('demo.pool', {}, { timezone: 'UTC' });
+  expect(await a.runNext()).toBe(true);
+  expect(f.seed).toHaveBeenCalledTimes(1);
+  // The other process takes the rest without waiting for a scheduled wake.
+  expect(await b.runNext()).toBe(true);
+  expect(f.seed.mock.calls.length).toBeGreaterThan(1);
 });
 
 it('the install job lane runs only one seed across workers and skips queued showcase jobs', async () => {
