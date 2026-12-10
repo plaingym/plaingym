@@ -44,7 +44,8 @@ try {
         session: { userId: id(998), displayName: 'Staff', roles: ['front_desk'], member: false }, login: { password: true, magicLink: false },
       } } });
       if (path === '/api/leads') {
-        const rows = leads.filter(row => row.stage === query.get('stage'));
+        const search = query.get('search')?.toLowerCase();
+        const rows = leads.filter(row => row.stage === query.get('stage') && (!search || (row.firstName + ' ' + row.lastName).toLowerCase().includes(search)));
         return route.fulfill({ json: { data: rows, pagination: { limit: 25, offset: 0, total: rows.length },
           counts: { new: 0, contacted: 0, trial_booked: 0, trial_attended: 0, won: 0, lost: 0 } } });
       }
@@ -74,17 +75,27 @@ try {
     await page.getByRole('checkbox', { name: 'Show lost' }).check();
     await page.getByRole('heading', { name: 'Lost (1)' }).waitFor();
     await check('lost');
-    await page.getByRole('button', { name: /^Mark lost: Lead No2$/ }).click();
+    const more = page.getByRole('button', { name: 'More actions for Lead No2' });
+    await more.click();
+    await page.getByRole('menu').waitFor();
+    await check('row-menu');
+    await page.getByRole('menuitem', { name: /^Mark lost: Lead No2$/ }).click();
     await page.getByRole('dialog').getByLabel('Reason').waitFor();
     await check('lost-dialog');
     await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
-    await page.getByRole('button', { name: /^Book a trial class for Lead No2$/ }).click();
+    await more.click();
+    await page.getByRole('menuitem', { name: /^Book a trial class for Lead No2$/ }).click();
     await page.getByRole('dialog').getByText('No upcoming bookable classes on this date.').waitFor();
     await check('book-dialog');
     await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
     await page.getByRole('button', { name: /^Log contact with Lead No2$/ }).click();
     await page.getByRole('dialog').getByLabel('How you reached them').waitFor();
     await check('contact-dialog');
+    await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+    await page.getByLabel('Search leads', { exact: true }).fill('No3');
+    await page.getByRole('heading', { name: 'New (0)' }).waitFor();
+    await page.getByText('Lead No3').waitFor();
+    await check('search');
     await page.goto(url + '?view=lead&memberId=' + id(1));
     await page.getByRole('heading', { name: 'Contact log' }).waitFor();
     await page.getByText(contacts[0].note).waitFor();

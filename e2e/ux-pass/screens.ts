@@ -47,7 +47,17 @@ export function adminScreens({ populated, owner }: { populated: boolean; owner?:
         await page.getByLabel('Search members', { exact: true }).fill('Zz no such person');
         await settle(page);
       } }] },
-    { name: 'leads', path: '/admin/leads', tabs: true },
+    { name: 'leads', path: '/admin/leads', tabs: true,
+      extras: [{ name: 'search-no-match', reach: async (page) => {
+        await page.getByLabel('Search leads', { exact: true }).fill('Zz no such person');
+        await expect(page.getByText('No matching leads in this stage').first()).toBeVisible({ timeout: 5_000 });
+        await settle(page);
+      } }, ...(populated ? [{ name: 'row-menu', reach: async (page: Page) => {
+        // A fresh gym has no leads, so only the populated walk has a card whose menu can open.
+        await page.getByRole('button', { name: /^More actions for / }).first().click();
+        await expect(page.getByRole('menu')).toBeVisible();
+        await settle(page);
+      } }] : [])] },
     { name: 'schedule', path: '/admin/schedule', dialogs: [{ name: 'new-weekly-class', button: 'New weekly class' }, { name: 'new-session', button: 'New one-off session' }] },
     { name: 'ranks', path: '/admin/ranks', dialogs: [{ name: 'add-rank', button: 'Add rank' }, { name: 'edit-rank', button: /^Edit / }] },
     { name: 'staff', path: '/admin/staff', dialogs: [{ name: 'invite', button: 'Invite staff' }, { name: 'add-profile', button: 'Add profile' }] },

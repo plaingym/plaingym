@@ -21,7 +21,8 @@ for (const width of [360, 1280]) test(`lead actions and Unicode limits at ${widt
   await expect(page.getByRole('status').filter({ hasText: 'Lead saved.' })).toBeVisible();
   await expect(page.locator(':focus')).toHaveText('Lead saved.');
   await capture('leads-board');
-  await page.getByRole('button', { name: 'Mark lost: ' + name, exact: true }).click();
+  await page.getByRole('button', { name: 'More actions for ' + name, exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Mark lost: ' + name, exact: true }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('Reason', { exact: true }).fill('\u{1F600}'.repeat(501));
   await dialog.getByRole('button', { name: 'Mark lost', exact: true }).click();

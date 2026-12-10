@@ -23,6 +23,24 @@ function item(person: Person, lead: Lead | null | undefined) {
 export function detail(person: Person, lead: Lead | null | undefined) {
   return c.leadDetailSchema.parse({ ...item(person, lead), lostReason: lead?.lostReason ?? null });
 }
+const contains = (value: string) => '%' + escapeLike(value) + '%';
+const digitsOf = (value: string) => value.replace(/\D/g, '');
+/**
+ * Every word of the search matches a lead's first name, last name, email or phone as typed. A word made only of phone
+ * characters with three or more digits also matches the normalised (E.164) phone number, and so does a whole search
+ * made only of phone characters, so "202-555-0143" finds a lead whose phone was typed as "(202) 555 0143". Digits
+ * inside a name or an email ("bo2025@example.org") don't match a phone.
+ */
+function searchMatches(search: string) {
+  const digitMatch = (value: string) => {
+    const digits = digitsOf(value);
+    return digits.length >= 3 ? ilike(members.phoneE164, contains(digits)) : undefined;
+  };
+  const words = search.split(/\s+/).filter(Boolean).map(word => or(ilike(members.firstName, contains(word)),
+    ilike(members.lastName, contains(word)), ilike(members.email, contains(word)), ilike(members.phone, contains(word)),
+    /^[\d()+.-]+$/.test(word) ? digitMatch(word) : undefined));
+  return or(and(...words), /^[\d\s()+.-]+$/.test(search) ? digitMatch(search) : undefined);
+}
 export function missing(): never { throw new AppError('not_found', 'Lead not found'); }
 function conflict(): never { throw new AppError('conflict', 'This lead stage cannot be changed this way'); }
 
@@ -63,13 +81,12 @@ export function createLeadsService(options: { scope?: typeof forGym; clock?: Clo
       const query = c.leadListQuerySchema.parse(input);
       const stages = query.stage ? (Array.isArray(query.stage) ? query.stage : [query.stage])
         : c.leadStageSchema.options.filter(stage => query.includeLost || stage !== 'lost');
-      const pattern = query.search ? '%' + escapeLike(query.search) + '%' : undefined;
       const where = and(eligible,
         or(inArray(leads.stage, stages), stages.includes('new') ? isNull(leads.id) : undefined),
         query.source === 'unknown' ? isNull(leads.source) : query.source ? eq(leads.source, query.source) : undefined,
         query.due ? and(inArray(leads.stage, openLeadStages),
           lte(leads.nextFollowUpOn, localDate(clock.now(), gym.timezone))) : undefined,
-        pattern ? or(ilike(members.firstName, pattern), ilike(members.lastName, pattern)) : undefined);
+        query.search ? searchMatches(query.search) : undefined);
       return scope(gym.gymId, async tx => {
         const groups = await tx.select({ stage: leads.stage, count: count() }).from(members).leftJoin(leads, join)
           .where(where).groupBy(leads.stage);

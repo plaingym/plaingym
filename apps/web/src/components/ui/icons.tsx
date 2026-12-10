@@ -9,6 +9,9 @@ function Icon({ className, children, ...props }: ComponentProps<'svg'>) {
 export function MenuIcon(props: ComponentProps<'svg'>) {
   return <Icon {...props}><path d="M4 6h16M4 12h16M4 18h16" /></Icon>;
 }
+export function MoreIcon(props: ComponentProps<'svg'>) {
+  return <Icon {...props}><path d="M5 12h.01M12 12h.01M19 12h.01" strokeWidth={3} /></Icon>;
+}
 export function CloseIcon(props: ComponentProps<'svg'>) {
   return <Icon {...props}><path d="M6 6l12 12M18 6L6 18" /></Icon>;
 }

@@ -6,6 +6,7 @@ import { ApiError } from '../../lib/api.js';
 import { Alert } from '../../components/ui/alert.js';
 import { Button } from '../../components/ui/button.js';
 import { Input } from '../../components/ui/input.js';
+import { RowMenu } from '../../components/ui/row-menu.js';
 import { Select } from '../../components/ui/select.js';
 import { userNames } from '../../components/ui/page.js';
 import { LoadingState } from '../../components/ui/states.js';
@@ -16,7 +17,8 @@ import { text } from './text.js';
 
 /** The stages staff can set by hand; won and lost have their own paths. */
 export const openStages = ['new', 'contacted', 'trial_booked', 'trial_attended'] as const satisfies readonly LeadStage[];
-export interface Filters { source: LeadSource | 'unknown' | ''; due: boolean }
+/** `search` is already trimmed: a name, email or phone, empty for none. */
+export interface Filters { source: LeadSource | 'unknown' | ''; due: boolean; search: string }
 const pageSize = 25;
 
 interface ColumnProps { stage: LeadStage; filters: Filters; version: number; client: LeadClient; timezone: string; onDone(outcome: Outcome): void }
@@ -24,7 +26,9 @@ interface ColumnProps { stage: LeadStage; filters: Filters; version: number; cli
 export function StageColumn({ stage, filters, version, client, timezone, onDone }: ColumnProps) {
   const [rows, setRows] = useState<Lead[]>([]), [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true), [more, setMore] = useState(false), [failed, setFailed] = useState(false);
-  const query = useMemo(() => ({ stage, ...(filters.source ? { source: filters.source } : {}), ...(filters.due ? { due: true } : {}) }), [stage, filters.source, filters.due]);
+  const query = useMemo(() => ({ stage, ...(filters.source ? { source: filters.source } : {}), ...(filters.due ? { due: true } : {}),
+    ...(filters.search ? { search: filters.search } : {}) }), [stage, filters.source, filters.due, filters.search]);
+  const filtered = !!(filters.source || filters.due || filters.search);
   const loaded = useRef(pageSize), previousQuery = useRef(query);
   // Bumped by every first-page load, so a "Show more" page from an earlier filter or reload is dropped.
   const generation = useRef(0);
@@ -66,7 +70,7 @@ export function StageColumn({ stage, filters, version, client, timezone, onDone 
     <h2 className="text-base font-semibold">{loading ? text('stage.' + stage) : text('count', { stage: text('stage.' + stage), count: formatCount(total) })}</h2>
     {failed && <Alert variant="error" role="alert">{text('loadError')}</Alert>}
     {loading && <LoadingState />}
-    {!loading && rows.length === 0 && !failed && <p className="text-sm text-muted-foreground">{text('empty')}</p>}
+    {!loading && rows.length === 0 && !failed && <p className="text-sm text-muted-foreground">{text(filtered ? 'emptyFiltered' : 'empty')}</p>}
     <fieldset disabled={loading} className="min-w-0"><ul className="space-y-3">{rows.map(lead => <li key={lead.memberId} className="min-w-0">
       <LeadCard lead={lead} client={client} timezone={timezone} onDone={result => onDone({ ...result,
         stages: result.lead ? [lead.stage, result.lead.stage] : result.error ? undefined : [lead.stage] })} /></li>)}</ul></fieldset>
@@ -90,8 +94,12 @@ function LeadCard(props: ActionProps) {
 }
 export const leadHref = (memberId: string) => '/admin/leads/' + encodeURIComponent(memberId);
 
-/** The lead's quick actions, on the board and on the lead page; `logContact` adds the log-a-contact dialog. */
-export function LeadActions({ lead, client, timezone, onDone, logContact = true }: ActionProps & { logContact?: boolean }) {
+/**
+ * The lead's quick actions, on the board and on the lead page. On a board card (`row`), Log contact and Convert stay
+ * visible and Book a trial class and Mark lost sit in the row's menu (`docs/ui-guidelines.md`, L3). The lead page has
+ * its own contact log, so there the other actions are buttons.
+ */
+export function LeadActions({ lead, client, timezone, onDone, row = true }: ActionProps & { row?: boolean }) {
   const [busy, setBusy] = useState(false), [dialog, setDialog] = useState<'book' | 'lost' | 'contact' | null>(null);
   const name = leadName(lead), lost = lead.stage === 'lost';
   async function run(action: () => Promise<Lead>, message: string) {
@@ -123,11 +131,14 @@ export function LeadActions({ lead, client, timezone, onDone, logContact = true 
         onChange={event => setFollowUp(event.target.value)} onBlur={event => saveFollowUp(event.currentTarget)} />
     </div>}
     <div className="flex flex-wrap gap-2">
-      {logContact && <Button variant="outline" disabled={busy} aria-label={text('logContactFor', { name })} onClick={() => setDialog('contact')}>{text('logContact')}</Button>}
+      {row && <Button variant="outline" disabled={busy} aria-label={text('logContactFor', { name })} onClick={() => setDialog('contact')}>{text('logContact')}</Button>}
       {lost ? <Button variant="outline" disabled={busy} aria-label={text('reopenFor', { name })} onClick={() => void run(() => client.reopen(lead), text('reopened'))}>{text('reopen')}</Button> : !won && <>
-        <Button variant="outline" disabled={busy} aria-label={text('bookFor', { name })} onClick={() => setDialog('book')}>{text('book')}</Button>
+        {!row && <Button variant="outline" disabled={busy} aria-label={text('bookFor', { name })} onClick={() => setDialog('book')}>{text('book')}</Button>}
         <Button asChild variant="outline"><a aria-label={text('convertFor', { name })} href={'/admin/members/' + encodeURIComponent(lead.memberId) + '#memberTabs.membership'}>{text('convert')}</a></Button>
-        <Button variant="outline" disabled={busy} aria-label={text('lostFor', { name })} onClick={() => setDialog('lost')}>{text('lost')}</Button>
+        {row ? <RowMenu label={text('moreFor', { name })} disabled={busy} items={[
+          { label: text('book'), ariaLabel: text('bookFor', { name }), onSelect: () => setDialog('book') },
+          { label: text('lost'), ariaLabel: text('lostFor', { name }), onSelect: () => setDialog('lost'), destructive: true },
+        ]} /> : <Button variant="outline" disabled={busy} aria-label={text('lostFor', { name })} onClick={() => setDialog('lost')}>{text('lost')}</Button>}
       </>}
     </div>
     {dialog === 'book' && <BookDialog lead={lead} client={client} timezone={timezone} onClose={() => setDialog(null)} onDone={finished} />}

@@ -158,7 +158,8 @@ is wrong.
   its own box. The page never scrolls sideways (P8).
 * **L2.** A row leads with its name, which opens its detail. Status is a badge (S8); amounts align right in a
   table; dates are formatted (C6).
-* **L3.** At most two buttons on a row; more go in the row's detail screen or dialog.
+* **L3.** At most two buttons on a row; more go in the row's "More actions" menu (`RowMenu`), its detail screen
+  or a dialog.
 * **L4.** A list longer than a page has a pager (S6). Search and filters sit above the list.
 * **L5.** Column headings are sentence case and name the value ("Due date", "Amount"); no ID columns.
 * **L6.** Never raw JSON or a code in a cell: show the value a person would recognise.

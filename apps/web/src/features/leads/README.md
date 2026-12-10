@@ -12,11 +12,18 @@ One section per open stage (new, contacted, trial booked, trial attended), each
 with its own total and its own pages of 25 ("Show more"), so a long stage never
 hides another. Sections stack on phones, two across on tablets and four across
 on wide screens. Lost leads stay hidden until **Show lost** adds a Lost
-section. The source filter and **Follow-up due** (due today or earlier in the
-gym's time zone, open leads only) apply to every section.
+section. **Search leads**, the source filter and **Follow-up due** (due today
+or earlier in the gym's time zone, open leads only) apply to every section.
+Search matches every word against the lead's first name, last name, email or
+phone as typed; digits also match the normalised phone number, so
+`202-555-0143` finds a phone saved as `(202) 555 0143`. The board searches
+300 ms after the last key, and a section with no match says so.
 
 Each lead shows its name (a link to its lead page), source, member status and
-next follow-up, with:
+next follow-up, with these actions. On a card, **Log contact** and **Convert to
+member** are buttons and **Book a trial class** and **Mark lost** sit in the
+card's **More actions** menu (`components/ui/row-menu.tsx`); the lead page
+shows them all as buttons.
 
 * **Log contact**: a dialog with the channel, an optional note and an optional
   next follow-up date (empty keeps the current one); a new lead becomes
@@ -76,7 +83,7 @@ reuses the booking client. Strings live in `locales/en/leads/screens.json`.
 `node apps/web/src/features/leads/mobile-check.mjs` builds a standalone fixture of
 the page with mocked API responses and checks it at 360 px and 1280 px: no
 horizontal page scroll, 44 px touch targets, axe (WCAG 2 A/AA) on the board, with
-lost leads shown, in the lost, booking and log-contact dialogs, on an open and a
+lost leads shown, with a card's row menu open, in the lost, booking and log-contact dialogs, on an open and a
 lost lead page, and on the follow-ups due tile with 20 leads. It needs `pnpm generate`
 and the `e2e` dependencies with Playwright Chromium
 (`pnpm --dir e2e install --frozen-lockfile`, `pnpm --dir e2e exec playwright install chromium`),

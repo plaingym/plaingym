@@ -223,7 +223,8 @@ API:
 | `Pager` | Previous/Next for a list, hidden on one page; supply offset, total, limit and onChange, plus disabled during an operation |
 | `HelpTip` | A 44 px "More about <label>" button that opens longer help in a popover (on click, tap, Enter or Space; never hover). Escape or a tap outside closes it, and focus returns to the button unless the tap moved it to another control. Works inside a `Dialog` |
 | `Disclosure` | A native `details`, closed by default, with a 44 px `summary`; `disclosureClasses` holds its parts' classes |
-| `MenuIcon`, `CloseIcon`, `HelpIcon`, `UserIcon`, … | Small inline icons, decorative unless labelled |
+| `RowMenu` | A row's 44 px "More actions" button for the actions beyond its two visible buttons (the guide's L3): a menu of 44 px items that opens on click, tap, Enter, Space or the arrows; arrows, Home and End move, Escape or Tab closes with focus back on the button, and choosing an item returns focus to the button before the item runs, so a dialog it opens hands focus back there. Name it after the row ("More actions for Ada Alpha"); give an item `ariaLabel` when its visible verb leaves out the row, and `destructive` for one that removes or ends something |
+| `MenuIcon`, `MoreIcon`, `CloseIcon`, `HelpIcon`, `UserIcon`, … | Small inline icons, decorative unless labelled |
 
 A dialog never opens another dialog (the guide's D3). Reviewed flows: invoice receipt,
 cash/check, saved-card charge, refund, pay link, card removal/default and review

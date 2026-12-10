@@ -37,11 +37,14 @@ All five routes below require `leads.manage` and return `Cache-Control: no-store
   `contacted`, and clears the reason and lost time.
 
 The list accepts repeatable `stage`, `includeLost=true|false`, a known `source`
-or `source=unknown`, `due=true|false`, literal case-insensitive name `search`,
+or `source=unknown`, `due=true|false`, a literal case-insensitive `search`,
 `limit` (default 50, maximum 100) and `offset` (default 0). With no explicit stage,
 lost leads are hidden unless `includeLost=true`; an explicit stage takes precedence.
 Due means an open stage with follow-up on or before today in the gym's timezone;
-won and lost leads never count as due. Results sort by last name, first name and
+won and lost leads never count as due. Every word of `search` must match the
+first name, last name, email or phone as typed; a word made only of digits and
+`()+.-`, with three or more digits, also matches the normalised phone number, as
+does a search made only of digits, spaces and `()+.-`. Results sort by last name, first name and
 member ID. `counts` contains all six stage totals for the same filters, before
 paging; `pagination.total` is their sum. The list performs two query-builder
 statements in one gym scope, regardless of page size or cohort size.

@@ -103,7 +103,7 @@ through Checkout. Failed payments can be retried through a payment link.
 
 ### Leads and reports
 
-A leads board with sources and conversion, member activity, revenue by plan,
+A leads board with sources, conversion and search by name, email or phone, member activity, revenue by plan,
 attendance by program and class tag, classes taught by each coach, and member emails.
 
 <p align="center">

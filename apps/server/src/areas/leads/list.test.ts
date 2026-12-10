@@ -75,6 +75,27 @@ describe('leads list and edits against PostgreSQL and forced RLS', () => {
     expect((await f.service.list(f, { search: 'Ada' })).data.map(row => row.memberId)).toEqual([a.id]);
     expect((await f.service.list(f, { search: '%' })).data).toEqual([]);
   });
+  it('searches by name, email or phone, every word matching', async () => {
+    const f = await fixture();
+    const ada = await person(f, undefined, { firstName: 'Ada', lastName: 'Alpha', email: 'ada@example.test',
+      phone: '(202) 555 0143', phoneE164: '+12025550143' });
+    const bo = await person(f, 'contacted', { firstName: 'Bo', lastName: 'Alpha', email: 'bo2025@example.org', phone: null, phoneE164: null });
+    await person(f, 'lost', { firstName: 'Cy', lastName: 'Alpha', email: 'cy@example.test' });
+    const found = async (search: string) => (await f.service.list(f, { search })).data.map(row => row.memberId).sort();
+    expect(await found('alpha')).toEqual([ada.id, bo.id].sort());
+    expect(await found('Ada Alpha')).toEqual([ada.id]);
+    expect(await found('example.org')).toEqual([bo.id]);
+    expect(await found('555 0143')).toEqual([ada.id]);
+    expect(await found('202-555-0143')).toEqual([ada.id]);
+    expect(await found('Bo 0143')).toEqual([]);
+    // Digits inside an email are no phone search: Ada's +12025550143 holds 2025 too.
+    expect(await found('bo2025@example.org')).toEqual([bo.id]);
+    expect(await found('2025')).toEqual([ada.id, bo.id].sort());
+    expect(await found('_')).toEqual([]);
+    const response = await app(f).request('/api/leads?stage=contacted&search=' + encodeURIComponent('bo2025@'));
+    expect(response.status).toBe(200);
+    expect(leadListResponseSchema.parse(await response.json()).data.map(row => row.memberId)).toEqual([bo.id]);
+  });
   it('filters repeatable stages and unknown source over HTTP without losing a repeated parameter', async () => {
     const f = await fixture();
     await person(f); await person(f, 'contacted'); await person(f, 'trial_booked');

@@ -66,7 +66,7 @@ function LeadView({ memberId, timezone, client }: { memberId: string; timezone: 
         </Card>
         <Card aria-labelledby="lead-actions" className="min-w-0 space-y-4 p-4 sm:p-6">
           <h2 id="lead-actions" className="text-lg font-semibold">{text('lead.actions')}</h2>
-          <fieldset disabled={state !== 'ready'} className="min-w-0"><LeadActions lead={lead} client={client} timezone={timezone} onDone={done} logContact={false} /></fieldset>
+          <fieldset disabled={state !== 'ready'} className="min-w-0"><LeadActions lead={lead} client={client} timezone={timezone} onDone={done} row={false} /></fieldset>
         </Card>
       </div>
       <PageSection title={text('contacts.heading')} description={text('contacts.help', { timezone })}>
