@@ -21,12 +21,17 @@ export function OneOffEditor({ gymId, householdId, custom, catalog, client, clos
   const bootstrap = useBootstrap();
   const gym = bootstrap.data?.gym;
   const [search, setSearch] = useState(''), [chosen, setChosen] = useState(householdId ?? '');
-  const [chosenSource, setSource] = useState('charge_type'), [busy, setBusy] = useState(false), [error, setError] = useState('');
-  // Without payments.custom the editor offers (and posts) only catalog charge types, even if the role changes mid-edit.
-  const source = custom ? chosenSource : 'charge_type';
+  const [chosenSource, setSource] = useState<string | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const setup = useQuery({ queryKey: ['billing', gymId, 'invoice-editor'], queryFn: async () => {
     const [charges, taxes] = await Promise.all([client.charges(), client.taxes()]); return { charges, taxes };
   } });
+  // The form starts on a custom amount when the user may bill one and the gym has no active charge type, else on a charge
+  // type. The choice is made once, from charge types read for this editor or still fresh (a stale cached copy waits for its
+  // refetch, so a charge type added since doesn't open on the wrong source), and a later background read never switches it.
+  const current = setup.data && (setup.isFetchedAfterMount || !setup.isStale) ? setup.data : undefined;
+  if (chosenSource === null && current) setSource(custom && !current.charges.some(c => c.active) ? 'custom' : 'charge_type');
+  // Without payments.custom the editor offers (and posts) only catalog charge types, even if the role changes mid-edit.
+  const source = custom ? chosenSource ?? 'charge_type' : 'charge_type';
   const homes = useQuery({ queryKey: ['billing', gymId, 'household-search', search], queryFn: () => client.households(search), enabled: !householdId });
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); if (!setup.data || !gym || !chosen || busy) return;
@@ -39,10 +44,10 @@ export function OneOffEditor({ gymId, householdId, custom, catalog, client, clos
     } catch (error) { setError(invoiceError(error)); } finally { setBusy(false); }
   }
   return <Dialog title={text('create')} closeLabel={text('close')} dismissible={!busy} onClose={close}>
-    {(setup.isPending || bootstrap.isPending) && <LoadingState/>}{setup.isError && !setup.data && <ErrorState onRetry={() => void setup.refetch()}/>}
+    {(setup.isPending || bootstrap.isPending || (setup.data && chosenSource === null)) && <LoadingState/>}{setup.isError && !setup.data && <ErrorState onRetry={() => void setup.refetch()}/>}
     {bootstrap.isError && !bootstrap.data && <ErrorState onRetry={() => void bootstrap.refetch()}/>}
     {error && <Alert variant="error" focusOnReveal role="alert">{error}</Alert>}
-    {setup.data && gym && <form className="space-y-4" onSubmit={event => void submit(event)}>
+    {setup.data && gym && chosenSource !== null && <form className="space-y-4" onSubmit={event => void submit(event)}>
       <fieldset disabled={busy} className="min-w-0 space-y-4">
         {!householdId && <>
           <Autocomplete label={text('searchHousehold')} query={search} value={chosen} onQueryChange={setSearch} onChange={setChosen}

@@ -54,7 +54,9 @@ export function InvoiceList({ gymId, householdId, access, custom, catalog, refun
     {rows.data?.data.length === 0 && <EmptyState title={text(status || refundOwed ? 'empty' : 'emptyAll')} description={status || refundOwed ? text('emptyHelp') : undefined}/>}
     <StackedList>{rows.data?.data.map(invoice => <StackedItem key={invoice.id} className="md:flex-row md:items-center md:justify-between md:gap-4">
       <div className="min-w-0 space-y-1">
-        <div className="flex min-w-0 flex-wrap items-center gap-2"><span className="font-semibold">{invoice.number === null ? text('draftInvoice') : text('invoiceNumbered', { number: invoice.number })}</span><Badge tone={statusTone(invoice.status)}>{text(invoice.status)}</Badge></div>
+        <div className="flex min-w-0 flex-wrap items-center gap-2"><span className="font-semibold">{invoice.number === null ? text('draftInvoice') : text('invoiceNumbered', { number: invoice.number })}</span><Badge tone={statusTone(invoice.status)}>{text(invoice.status)}</Badge>
+          {/* A held invoice won't charge until staff release it: the same badge as its detail, so the list shows which. */}
+          {invoice.needsReview && <Badge tone="warning">{text('reviewHold')}</Badge>}</div>
         {!householdId && <HouseholdName gymId={gymId} householdId={invoice.householdId} client={client}/>}
         <p>{money(invoice.amountCents, invoice.currency)} · {text('dueDate', { date: calendarDateLabel(invoice.dueOn) })}</p>
       </div>

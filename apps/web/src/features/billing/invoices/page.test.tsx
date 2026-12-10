@@ -43,6 +43,21 @@ it('shows a muted Processing badge in the invoice list and detail', async () => 
   const dialog = await screen.findByRole('dialog');
   expect((await within(dialog).findByText('Processing')).classList.contains('bg-muted')).toBe(true);
 });
+it('marks a held invoice in the list with the review hold badge, and no other row', async () => {
+  const f = transport({ invoice: { ...invoice, needsReview: true } }), other = { ...invoice, id: id(30), number: 43 };
+  const client = createInvoiceClient(async (path, options) => {
+    const url = new URL(String(path), 'http://gym.test');
+    if (url.pathname === '/api/billing/invoices' && (options?.method ?? 'GET') === 'GET') {
+      return Response.json({ data: [f.detail.invoice, other], pagination: { limit: 25, offset: 0, total: 2 } });
+    }
+    return f.fetcher(path, options);
+  });
+  start(<InvoiceList gymId={gymId} householdId={home} access={desk} custom catalog client={client}/>);
+  const [held, plain] = await screen.findAllByRole('listitem');
+  expect(within(held!).getByText('Review hold').classList.contains('bg-warning/10')).toBe(true);
+  expect(within(held!).getByText('Open')).toBeDefined();
+  expect(within(plain!).queryByText('Review hold')).toBeNull();
+});
 it('requests Processing invoices when staff select that status', async () => {
   const f = transport();
   start(<InvoiceList gymId={gymId} householdId={home} access={desk} custom catalog client={f.client}/>);
@@ -430,11 +445,44 @@ describe('invoice and household payment UI', () => {
     const f = transport(); start(<InvoiceList gymId={gymId} householdId={home} access={admin} custom={true} catalog={true} client={f.client}/>);
     fireEvent.click(screen.getByRole('button', { name: 'Add one-off charge' }));
     const dialog = screen.getByRole('dialog');
-    await within(dialog).findByLabelText('Charge type');
+    // With no charge type the form starts on a custom amount, so the hint shows only once the user picks a charge type.
+    fireEvent.change(await within(dialog).findByLabelText('Amount from'), { target: { value: 'charge_type' } });
     expect(within(dialog).getByText('No charge types are set up. Add one in the billing catalog, or use a custom amount.')).toBeDefined();
     expect(within(dialog).queryByText('No charge types are set up. Ask an owner or admin to add one.')).toBeNull();
     fireEvent.change(within(dialog).getByLabelText('Amount from'), { target: { value: 'custom' } });
     expect(within(dialog).queryByText('No charge types are set up. Add one in the billing catalog, or use a custom amount.')).toBeNull();
+  });
+  it('starts the one-off editor on a custom amount when no charge type is active', async () => {
+    const f = transport(), inactive = { id: id(21), createdAt, name: 'Old fee', amountCents: 500, currency: 'USD', active: false, revision: 1, taxRateIds: [] };
+    const client = createInvoiceClient(async (path, options) => String(path).startsWith('/api/billing/charge-types')
+      ? Response.json({ data: [inactive], pagination: { limit: 100, offset: 0, total: 1 } }) : f.fetcher(path, options));
+    start(<OneOffEditor gymId={gymId} householdId={home} custom catalog client={client} close={() => {}} created={() => {}}/>);
+    const dialog = screen.getByRole('dialog');
+    expect((await within(dialog).findByLabelText('Amount from') as HTMLSelectElement).value).toBe('custom');
+    expect(within(dialog).getByLabelText('Amount (USD)')).toBeDefined();
+    expect(within(dialog).queryByLabelText('Charge type')).toBeNull();
+    expect(within(dialog).queryByRole('status')).toBeNull();
+  });
+  it('starts the one-off editor on a charge type when one is active', async () => {
+    const f = transport(), charge = { id: id(20), createdAt, name: 'Mat fee', amountCents: 1000, currency: 'USD', active: true, revision: 1, taxRateIds: [] };
+    const client = createInvoiceClient(async (path, options) => String(path).startsWith('/api/billing/charge-types')
+      ? Response.json({ data: [charge], pagination: { limit: 100, offset: 0, total: 1 } }) : f.fetcher(path, options));
+    start(<OneOffEditor gymId={gymId} householdId={home} custom catalog client={client} close={() => {}} created={() => {}}/>);
+    const dialog = screen.getByRole('dialog');
+    expect((await within(dialog).findByLabelText('Amount from') as HTMLSelectElement).value).toBe('charge_type');
+    expect(within(dialog).getByLabelText('Charge type')).toBeDefined();
+    expect(within(dialog).queryByLabelText('Amount (USD)')).toBeNull();
+  });
+  it('picks the one-off editor start from fresh charge types, not a stale cached copy without one', async () => {
+    const f = transport(), charge = { id: id(20), createdAt, name: 'Mat fee', amountCents: 1000, currency: 'USD', active: true, revision: 1, taxRateIds: [] };
+    const cache = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    cache.setQueryData(['billing', gymId, 'invoice-editor'], { charges: [], taxes: [] });
+    const client = createInvoiceClient(async (path, options) => String(path).startsWith('/api/billing/charge-types')
+      ? Response.json({ data: [charge], pagination: { limit: 100, offset: 0, total: 1 } }) : f.fetcher(path, options));
+    start(<OneOffEditor gymId={gymId} householdId={home} custom catalog client={client} close={() => {}} created={() => {}}/>, cache);
+    const dialog = screen.getByRole('dialog');
+    expect((await within(dialog).findByLabelText('Amount from') as HTMLSelectElement).value).toBe('charge_type');
+    expect(within(dialog).getByRole('option', { name: /Mat fee/ })).toBeDefined();
   });
   it.each([
     { name: 'the right to add a charge type, with a custom amount', custom: true, catalog: true,
@@ -448,6 +496,8 @@ describe('invoice and household payment UI', () => {
     const f = transport(); start(<InvoiceList gymId={gymId} householdId={home} access={admin} custom={custom} catalog={catalog} client={f.client}/>);
     fireEvent.click(screen.getByRole('button', { name: 'Add one-off charge' }));
     const dialog = screen.getByRole('dialog');
+    // With a custom amount allowed the form starts there, so the hint needs the charge type picked first.
+    if (custom) fireEvent.change(await within(dialog).findByLabelText('Amount from'), { target: { value: 'charge_type' } });
     await within(dialog).findByLabelText('Charge type');
     expect(within(dialog).getAllByRole('status').map(alert => alert.textContent)).toEqual([hint]);
   });
