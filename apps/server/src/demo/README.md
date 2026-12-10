@@ -108,8 +108,8 @@ One install job seeds at a time across processes using the worker's renewed leas
 Reservations and creation tickets live in gym settings; claims and handoffs use
 row locks. Ready pool gyms go to the oldest live ticket before a new visitor
 (except while the default flavour changes, see **Flavours**).
-Position includes unready pool seeds ahead of the ticket; expired tickets release
-their reservations without seeding them. Allocation first records a durable claim,
+Position includes unready pool seeds ahead of the ticket; lapsed and expired tickets
+release their reservations without seeding them. Allocation first records a durable claim,
 then commits the private transition and its audit in that gym's transaction. A
 request finishes its own claim first and still finishes the other committed claims
 if its own transition fails. Its own unfinished claim then goes back to the pool in
@@ -146,8 +146,14 @@ Creation returns completed fields or a pending result (`ticket`, `position`,
 showcase host. Completed copies carry a handoff token; the browser removes it
 from the destination fragment and exchanges it through `POST /api/demo/handoff`
 on that sandbox. The ten-minute, single-use token is bound to its gym, seeded role
-and allowlisted local page. Detail URLs fall back to the role's home. Tickets
-expire after an hour.
+and allowlisted local page. Detail URLs fall back to the role's home. A waiting
+ticket lapses when nobody polls it for five minutes: it then answers as ended
+(404), the tickets behind it move up, and refill frees its reservation without
+seeding it. Each poll moves the lapse on (written at most once a minute, five to
+six minutes ahead, without revising the gym), and nothing moves it past an hour
+after the ticket was issued. The copy controls poll every `retryAfterSeconds` (2),
+so an open page keeps its place; the copy dialog says the place ended when a poll
+finds it so. A served ticket answers with its copy until its hour ends.
 If login fails, the handoff bearer is restored for a retry. Only a successful
 login consumes it permanently.
 
@@ -232,7 +238,8 @@ The cap uses unique `sandbox-1` through `sandbox-N` slugs, so it holds across ap
 processes and concurrent requests. Failed or unfinished allocations occupy a slot
 until deletion. Their temporary reservation marker lets expiry recover a crash
 between audited gym reservation and seeding. Creation is limited to three requests
-per client address per hour, refusing with `details.reason: ['demo_copy_limit']`
+per client address per hour (an IPv4 address, or an IPv6 /56, the block a home
+connection is commonly given, so its /64s share one count), refusing with `details.reason: ['demo_copy_limit']`
 (the copy controls show the hourly-limit wait only for that reason with a whole
 `Retry-After`, and capacity text for other 429 refusals); login is limited to 20
 per minute per gym/address. Both are counted in PostgreSQL, so every app process

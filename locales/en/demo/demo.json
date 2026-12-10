@@ -25,6 +25,7 @@
   "creationProgress": "Preparing sample members, billing and waivers. This can take a few minutes. Keep this page open; you will enter your gym automatically.",
   "creationError": "We could not create your demo gym. Retry below. If this continues, the demo operator needs to check payment and storage access.",
   "capacityError": "Demo capacity is temporarily full. Please try again later.",
+  "queueLapsed": "Your place in line has ended. Please try again.",
   "copyLimitError": "You've reached the hourly limit on new demo copies from this network. Please try again in {minutes} min.",
   "retryCreation": "Retry creating demo",
   "inactiveTitle": "PlainGym demo",

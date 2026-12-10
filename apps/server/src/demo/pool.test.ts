@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { beforeEach, expect, it, vi } from 'vitest';
-import { createHmac } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { asc, eq } from 'drizzle-orm';
 import { gyms, gymDomains, kioskDevices, uuidv7 } from '@plaingym/db';
 // eslint-disable-next-line database/system-tables -- verify the composed demo policy preserves queued rows and attempt counts
@@ -196,6 +196,56 @@ it('counts unready pool seeds ahead of a ticket and reclaims an expired reservat
   f.clock.advance(3_600_000); await f.pool.refill();
   expect((await rows()).some(gym => gym.id === abandoned.id)).toBe(false);
   expect(f.seed.mock.calls.some(([context]) => context.gymId === abandoned.id)).toBe(false);
+  await expect(f.pool.progress(pending.ticket)).rejects.toMatchObject({ code: 'not_found' });
+});
+
+it('lets a ticket nobody polls for five minutes lapse, moves the next one up and never serves the lapsed one', async () => {
+  const f = fixture();
+  const first = await f.pool.request({}), second = await f.pool.request({});
+  if (!('pending' in first) || !('pending' in second)) throw new Error('Expected tickets');
+  expect(second.position).toBe(2);
+  const reservationOf = async (ticket: string) => (await rows())
+    .find(row => sandboxSettings(row.settings)?.ticketHash === createHash('sha256').update(ticket).digest('hex'));
+  const lapsed = (await reservationOf(first.ticket))!;
+  // Polled within five minutes, the second keeps its place behind the first.
+  f.clock.advance(299_999);
+  expect(await f.pool.progress(second.ticket)).toMatchObject({ pending: true, position: 2 });
+  // The first was never polled: at five minutes it has lapsed, answers as ended and the second moves up.
+  f.clock.advance(1);
+  await expect(f.pool.progress(first.ticket)).rejects.toMatchObject({ code: 'not_found' });
+  expect(await f.pool.progress(second.ticket)).toMatchObject({ pending: true, position: 1 });
+  // Refill frees the lapsed ticket's place without seeding it and serves the second.
+  await f.pool.refill();
+  expect(await reservationOf(first.ticket)).toBeUndefined();
+  expect((await rows()).some(row => row.id === lapsed.id)).toBe(false);
+  expect(f.seed.mock.calls.some(([context]) => context.gymId === lapsed.id)).toBe(false);
+  expect(await f.pool.progress(second.ticket)).toHaveProperty('gymId');
+  await expect(f.pool.progress(first.ticket)).rejects.toMatchObject({ code: 'not_found' });
+});
+
+it('keeps a polled ticket waiting up to its hour, writing its lapse at most once a minute without revising the gym', async () => {
+  const f = fixture(), pending = await f.pool.request({});
+  if (!('pending' in pending)) throw new Error('Expected ticket');
+  const reservation = async () => (await rows()).find(row => sandboxSettings(row.settings)?.kind === 'queued')!;
+  const issued = f.clock.now().getTime(), before = await reservation();
+  expect(sandboxSettings(before.settings)).toMatchObject({ ticketExpiresAt: new Date(issued + 300_000).toISOString(),
+    ticketEndsAt: new Date(issued + 3_600_000).toISOString() });
+  // Each poll comes just inside five minutes of the last; nothing seeds without a refill, so the ticket keeps waiting.
+  for (let poll = 0; poll < 12; poll++) {
+    f.clock.advance(299_000);
+    expect(await f.pool.progress(pending.ticket)).toMatchObject({ pending: true, position: 1 });
+    if (poll > 0) continue;
+    // The poll moved the lapse six minutes on, so a poll right after it leaves the row alone.
+    const written = sandboxSettings((await reservation()).settings)!.ticketExpiresAt;
+    expect(written).toBe(new Date(f.clock.now().getTime() + 360_000).toISOString());
+    await f.pool.progress(pending.ticket);
+    expect(sandboxSettings((await reservation()).settings)!.ticketExpiresAt).toBe(written);
+  }
+  const kept = await reservation();
+  expect(kept.revision).toBe(before.revision);
+  // Polls never carry it past the hour it was issued for.
+  expect(sandboxSettings(kept.settings)!.ticketExpiresAt).toBe(new Date(issued + 3_600_000).toISOString());
+  f.clock.advance(issued + 3_600_000 - f.clock.now().getTime());
   await expect(f.pool.progress(pending.ticket)).rejects.toMatchObject({ code: 'not_found' });
 });
 

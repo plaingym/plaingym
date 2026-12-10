@@ -46,7 +46,7 @@ export function CopyPrompt({ showcase }: { showcase: boolean }) {
   </Dialog> : null;
 }
 type CopyError = { key: 'demo/demo:copyLimitError'; minutes: number } |
-  { key: 'demo/demo:capacityError' | 'demo/demo:creationError'; minutes?: never };
+  { key: 'demo/demo:capacityError' | 'demo/demo:creationError' | 'demo/demo:queueLapsed'; minutes?: never };
 
 export function CreateCopyButton({ navigate = (url: string) => window.location.assign(url) }: { navigate?: (url: string) => void } = {}) {
   const [pending, setPending] = useState(false), [position, setPosition] = useState<number>();
@@ -57,7 +57,7 @@ export function CreateCopyButton({ navigate = (url: string) => window.location.a
     if (controller.current) return;
     const abort = new AbortController(); controller.current = abort;
     setPending(true); setError(undefined);
-    let retryAfter = '', copyLimited = false;
+    let retryAfter = '', copyLimited = false, polling = false;
     const createCopy = createJsonTransport(async (input, init) => {
       const response = await fetch(input, init);
       if (response.status === 429) {
@@ -75,8 +75,10 @@ export function CreateCopyButton({ navigate = (url: string) => window.location.a
     try {
       const target = await copyTarget(abort.signal);
       let data = parseResponse(demoCreationResponse, await createCopy('/api/demo/sandboxes', target, abort.signal)).data;
-      // A queue ticket remains on this origin. Polling never consumes the client creation budget.
+      // A queue ticket remains on this origin. Polling never consumes the client creation budget. The server lets a
+      // ticket nobody polls for five minutes lapse; polling every `retryAfterSeconds` (2) keeps its place.
       const deadline = Date.now() + 3_600_000;
+      polling = true;
       while ('pending' in data) {
         const queued = data;
         if (Date.now() >= deadline) throw new Error('Creation timed out');
@@ -98,6 +100,9 @@ export function CreateCopyButton({ navigate = (url: string) => window.location.a
         setError(copyLimited && Number.isSafeInteger(seconds) && seconds >= 1
           ? { key: 'demo/demo:copyLimitError', minutes: Math.max(1, Math.ceil(seconds / 60)) }
           : { key: 'demo/demo:capacityError' });
+      } else if (polling && failure instanceof ApiError && failure.status === 404) {
+        // The ticket ended: it lapsed while this page wasn't checking it (a sleeping device, say), or its hour ran out.
+        setError({ key: 'demo/demo:queueLapsed' });
       } else {
         setError({ key: 'demo/demo:creationError' });
       }

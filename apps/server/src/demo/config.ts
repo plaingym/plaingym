@@ -92,7 +92,11 @@ export interface SandboxSettings {
   /** The release whose seed filled the gym (`DemoService.seedRevision` when it was ready). */
   seedRevision?: string;
   replacementFor?: string;
-  ticketHash?: string; ticketExpiresAt?: string; ticketOrder?: string;
+  ticketHash?: string; ticketOrder?: string;
+  /** When the ticket lapses: a waiting ticket's moves on with each poll (`pool.ts`), a served one's is its end. */
+  ticketExpiresAt?: string;
+  /** The end of a waiting ticket's hour, which polls never move its lapse past. */
+  ticketEndsAt?: string;
   copy?: { role: 'owner' | 'coach' | 'student'; page: string };
   handoffHash?: string; handoffExpiresAt?: string;
   allocationPending?: boolean;

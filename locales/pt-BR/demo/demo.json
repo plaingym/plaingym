@@ -25,6 +25,7 @@
   "creationProgress": "Preparando alunos, cobranças e termos de exemplo. Pode levar alguns minutos. Deixe esta página aberta; você entra na sua academia automaticamente.",
   "creationError": "Não conseguimos criar sua academia de demonstração. Tente de novo abaixo. Se continuar, quem opera a demonstração precisa verificar o acesso a pagamentos e armazenamento.",
   "capacityError": "A demonstração está lotada no momento. Tente de novo mais tarde.",
+  "queueLapsed": "Seu lugar na fila acabou. Tente de novo.",
   "copyLimitError": "Você atingiu o limite por hora de novas cópias da demonstração a partir desta rede. Tente de novo em {minutes} min.",
   "retryCreation": "Tentar criar de novo",
   "inactiveTitle": "Demonstração do PlainGym",

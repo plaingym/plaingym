@@ -151,6 +151,23 @@ describe('demo boundaries and sandbox lifecycle', () => {
     expect(await limited.json()).toMatchObject({ error: { code: 'rate_limited', details: { reason: ['demo_copy_limit'] } } });
     expect(create).toHaveBeenCalledTimes(3);
   });
+  it('counts creation once for an IPv6 /56, apart for another /56, and per IPv4 address', async () => {
+    const f = fixture();
+    vi.spyOn(f.service, 'create').mockResolvedValue({ gymId: infraContractGyms.a, origin: 'https://one.demo.example.test', expiresAt: '2026-10-23T16:00:00.000Z', kioskToken: 'once' });
+    let peer = '2001:db8:1:100::1';
+    const routes = createDemoRoutes(f.service, { installOrigin: 'https://demo.example.test', clientIp: { peerAddress: () => peer } });
+    const { app } = appFor(routes, infraContractGyms.a, 'anonymous');
+    const status = async (address: string) => { peer = address; return (await post(app, '/api/demo/sandboxes')).status; };
+    // Three /64s of one home network's /56 share its three creations.
+    expect([await status('2001:db8:1:100::1'), await status('2001:db8:1:1a0::2'), await status('2001:db8:1:1ff::3')]).toEqual([201, 201, 201]);
+    expect(await status('2001:db8:1:150::4')).toBe(429);
+    // The next /56 is another network.
+    expect(await status('2001:db8:1:200::1')).toBe(201);
+    // IPv4 still counts each address, so one address's refusal leaves its neighbour alone.
+    for (let i = 0; i < 3; i++) expect(await status('192.0.2.20')).toBe(201);
+    expect(await status('192.0.2.20')).toBe(429);
+    expect(await status('192.0.2.21')).toBe(201);
+  });
   it('does not expire a fresh sandbox or an ordinary gym; expires a sandbox at exactly 24 hours', async () => {
     const f = fixture(), sandbox = await f.service.create();
     await f.service.expire(infraContractGyms.a); await f.service.expire(sandbox.gymId); expect(f.cleaned).not.toHaveBeenCalled();

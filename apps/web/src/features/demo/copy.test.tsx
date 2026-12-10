@@ -45,6 +45,21 @@ it('shows the bounded queue position and polls without creating a second request
   expect(fetcher).toHaveBeenCalledTimes(3);
   expect(fetcher.mock.calls[2]![0]).toBe('/api/demo/creations/' + 'b'.repeat(43));
 });
+it('says the place in line ended when a polled ticket answers as ended, and a refused creation stays an error', async () => {
+  const ended = () => Response.json({ error: { code: 'not_found', message: 'Not found' } }, { status: 404 });
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(bootstrap())
+    .mockResolvedValueOnce(Response.json({ data: { pending: true, ticket: 'b'.repeat(43), position: 1, retryAfterSeconds: 2 } }))
+    .mockResolvedValueOnce(ended()).mockResolvedValueOnce(bootstrap()).mockResolvedValueOnce(ended());
+  vi.stubGlobal('fetch', fetcher);
+  render(<CreateCopyButton />);
+  const button = screen.getByRole('button') as HTMLButtonElement;
+  fireEvent.click(button);
+  expect((await screen.findByRole('alert', undefined, { timeout: 4000 })).textContent)
+    .toBe('Your place in line has ended. Please try again.');
+  expect(button.disabled).toBe(false);
+  fireEvent.click(button);
+  await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/^We could not create your demo gym/));
+});
 it('names the page\'s language in a Portuguese visitor\'s copy address', async () => {
   await loadLanguage('pt-BR');
   try {

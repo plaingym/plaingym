@@ -107,8 +107,9 @@ use a test Stripe key ([going-live.md](going-live.md#1-try-it-in-test-mode-optio
   showcase, its replacement and a private copy (with several flavours, below, every
   flavour's pool and two slots per flavour). Empty-pool visitors see their
   place in line, including unfinished pool seeds ahead of them. The oldest live
-  ticket receives the next ready pool gym; abandoned tickets expire after an hour
-  and release their reservations. `DEMO_MAX_SANDBOXES` (default 50) includes the
+  ticket receives the next ready pool gym. A ticket nobody polls for five minutes
+  (the open page polls every two seconds) lapses, and every ticket ends an hour
+  after it was issued; either way its reservation is released. `DEMO_MAX_SANDBOXES` (default 50) includes the
   showcase, pool and queued reservations.
 
 The showcase uses `showcase.<DEMO_DOMAIN>` (another flavour's, `showcase-<id>.<DEMO_DOMAIN>`), one level below the demo domain, and

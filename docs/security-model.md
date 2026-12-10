@@ -793,8 +793,8 @@ Details: `apps/server/src/infra/auth/README.md`.
   header").
   Public intake routes name stable budgets for the PostgreSQL counter store;
   runtime startup enables it with `registerIntakeRateLimits`. These limits run
-  before route body parsing and validation. Join, trial and drop-in budgets group
-  IPv6 clients by /56; other budgets keep /64. IPv4 (including mapped IPv4) is
+  before route body parsing and validation. Join, trial and drop-in budgets, and
+  demo copy creation, group IPv6 clients by /56; other budgets keep /64. IPv4 (including mapped IPv4) is
   unchanged. All use
   fixed windows shared across processes and restarts. The public token routes
   (portal invitation acceptance, portal claim completion and staff invitation
@@ -1367,8 +1367,11 @@ excluded from gym jobs and payment webhooks. One-click role sign-in and sign-out
 still work; magic-link requests are refused to keep its outbox read-only.
 Copy handoffs are gym-bound, single-use, expire after ten minutes and accept only
 allowlisted local pages. The ticket a waiting visitor polls with
-(`/api/demo/creations/<ticket>`) leads to the handoff and expires after an hour;
-Caddy cuts it from the path in its logs. Private copies expire after two idle
+(`/api/demo/creations/<ticket>`) leads to the handoff. While it waits it lapses
+when nobody polls it for five minutes, freeing its place, so a script can't hold
+the queue without polling; it never lasts more than an hour. Caddy cuts it from
+the path in its logs. Creating a copy is limited to three an hour per IPv4
+address or IPv6 /56, so a home connection's many /64s count once. Private copies expire after two idle
 hours by default and at most 24 hours after allocation; discovery polls do not
 extend that deadline.
 A sandbox's one-click logins (`owner|coach|student.<gym-id>@example.invalid`) are

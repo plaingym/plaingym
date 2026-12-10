@@ -15,6 +15,12 @@ import { topUpBoardCheckIns } from './seed/displays.js';
 import { defaultFlavourId, demoFlavours } from './seed/flavours/index.js';
 
 const day = 86_400_000;
+/** A waiting ticket that nobody polls for this long lapses and frees its place in line. */
+export const ticketLapseMs = 300_000;
+/** A poll moves a waiting ticket's lapse this far past the lapse period, so the row is written at most once a minute. */
+const ticketKeepStepMs = 60_000;
+/** A waiting ticket ends this long after it was issued, polled or not. */
+export const ticketLifetimeMs = 3_600_000;
 const hash = (token: string) => createHash('sha256').update(token).digest('hex');
 type Gym = typeof gyms.$inferSelect;
 const settingsOf = (gym: Gym) => gym.settings as Record<string, unknown>;
@@ -172,8 +178,9 @@ export function createDemoPool(options: {
       if (!demo.allocationPending || demo.kind !== 'queued' || !demo.ready || !demo.ticketHash || !demo.copy) return demo;
       if (!liveTicket(demo, options.clock.now())) return demo;
       const next = assigned(demo, demo.ticketHash, demo.copy, options.clock.now());
-      next.ticketExpiresAt = demo.ticketExpiresAt!;
-      delete next.allocationPending;
+      // A served ticket no longer lapses unpolled: it answers with its copy until the ticket's hour ends.
+      next.ticketExpiresAt = demo.ticketEndsAt ?? demo.ticketExpiresAt!;
+      delete next.allocationPending; delete next.ticketEndsAt;
       return next;
     }, 'demo.allocated');
     gym.settings = { ...settingsOf(gym), demo: completed };
@@ -188,7 +195,7 @@ export function createDemoPool(options: {
       const demo = await update(gymId, demo => {
         if (!demo.allocationPending || demo.kind !== 'queued' || demo.ticketHash !== ticketHash) return demo;
         const next: SandboxSettings = { ...demo, kind: 'pool' };
-        delete next.allocationPending; delete next.ticketHash; delete next.ticketExpiresAt; delete next.copy; delete next.handoffHash;
+        delete next.allocationPending; delete next.ticketHash; delete next.ticketExpiresAt; delete next.ticketEndsAt; delete next.copy; delete next.handoffHash;
         return next;
       }, 'demo.allocation_released');
       return demo.kind === 'private' && demo.ticketHash === ticketHash ? demo : undefined;
@@ -260,14 +267,14 @@ export function createDemoPool(options: {
         const ticket = sandboxSettings(reservation.settings)!;
         if (candidate.id !== reservation.id) {
           const cleared = { ...ticket, kind: 'pool' as const };
-          delete cleared.ticketHash; delete cleared.ticketExpiresAt; delete cleared.copy;
+          delete cleared.ticketHash; delete cleared.ticketExpiresAt; delete cleared.ticketEndsAt; delete cleared.copy;
           delete cleared.ticketOrder;
           delete cleared.handoffHash; delete cleared.handoffExpiresAt;
           await save(reservation, cleared);
         }
         const demo = { ...sandboxSettings(candidate.settings)!, kind: 'queued' as const, allocationPending: true,
           ticketHash: ticket.ticketHash!, ticketExpiresAt: ticket.ticketExpiresAt!, ticketOrder: ticket.ticketOrder ?? queueOrder(reservation),
-          copy: ticket.copy!, handoffHash: ticket.handoffHash! };
+          ...(ticket.ticketEndsAt ? { ticketEndsAt: ticket.ticketEndsAt } : {}), copy: ticket.copy!, handoffHash: ticket.handoffHash! };
         await save(candidate, demo);
         changes.push(candidate);
       }
@@ -303,6 +310,29 @@ export function createDemoPool(options: {
     }
     return { gym: allocated.own, count: allocated.changes.length, keptBack: allocated.keptBack };
   }
+  /**
+   * A ticket still waiting for its copy: on a queued reservation or claim, or on one a seed recovery retired, whose
+   * replacement takes the ticket over. Tickets issued before they had an end keep their hour and are never moved.
+   */
+  const waitingTicket = (demo: SandboxSettings) => (demo.kind === 'queued' || demo.kind === 'retired')
+    && Boolean(demo.ticketHash && demo.ticketExpiresAt && demo.ticketEndsAt);
+  /**
+   * A poll keeps a waiting ticket's place: its lapse moves past the lapse period from now, but never past the end of the
+   * ticket's hour. A ticket nobody polls lapses, and refill frees its reservation. The gym's revision is left alone:
+   * this is the queue's own bookkeeping, and a seed running on the reservation revises the gym itself.
+   */
+  async function keepPlace(gymId: string, ticketHash: string) {
+    await scope(gymId, async tx => {
+      const [gym] = await tx.select().from(gyms).where(eq(gyms.id, gymId)).for('update');
+      const demo = sandboxSettings(gym?.settings), now = options.clock.now();
+      if (!gym || !demo || demo.ticketHash !== ticketHash || !waitingTicket(demo)) return;
+      const lapses = Date.parse(demo.ticketExpiresAt!), ends = Date.parse(demo.ticketEndsAt!);
+      if (lapses <= now.getTime() || lapses - now.getTime() >= ticketLapseMs || lapses >= ends) return;
+      const ticketExpiresAt = new Date(Math.min(now.getTime() + ticketLapseMs + ticketKeepStepMs, ends)).toISOString();
+      await tx.update(gyms).set({ settings: { ...settingsOf(gym), demo: { ...demo, ticketExpiresAt } }, updatedAt: now }).where(eq(gyms.id, gymId));
+      await writeAudit(tx, { gymId, actorKind: 'system', action: 'demo.ticket_kept', targetType: 'gym', targetId: gymId, occurredAt: now });
+    });
+  }
   async function progress(ticket: string) {
     requireDemo(options.config);
     const now = options.clock.now().getTime();
@@ -316,6 +346,11 @@ export function createDemoPool(options: {
     const demo = sandboxSettings(row?.settings);
     if (!row || !demo || !demo.ticketExpiresAt || Date.parse(demo.ticketExpiresAt) <= now) throw new AppError('not_found', 'Not found');
     if (demo.ready && demo.kind === 'private') return completed(row, ticket);
+    if (waitingTicket(demo) && Date.parse(demo.ticketExpiresAt) - now < ticketLapseMs && Date.parse(demo.ticketExpiresAt) < Date.parse(demo.ticketEndsAt!)) {
+      // A failed write doesn't fail the poll: the ticket is still live, and the next poll tries again.
+      try { await keepPlace(row.id, demo.ticketHash!); }
+      catch (error) { logError('demo.ticket_keep_failed', { gymId: row.id }, error); }
+    }
     const waiting = await system(tx => tx.select({ id: gyms.id, createdAt: gyms.createdAt, order: demoText('ticketOrder'),
       ready: demoText('ready'), started: demoText('seedStartedAt'), flavour: demoText('flavour') }).from(gyms)
       .where(and(eq(gyms.status, 'active'), gt(demoText('expiresAt'), new Date(now).toISOString()), or(
@@ -414,7 +449,8 @@ export function createDemoPool(options: {
           // reservation refill recovered before its settings were written.)
           if (demo.ticketHash || (demo.kind !== 'queued' && demo.kind !== 'pool')) throw copyUnavailable();
           return { ...demo, kind: 'queued', ticketHash: hash(ticket), copy: input, ticketOrder: queueOrder(gym),
-            ticketExpiresAt: new Date(now.getTime() + 3_600_000).toISOString(), handoffHash: hash(copyToken(ticket)) };
+            ticketExpiresAt: new Date(now.getTime() + ticketLapseMs).toISOString(),
+            ticketEndsAt: new Date(now.getTime() + ticketLifetimeMs).toISOString(), handoffHash: hash(copyToken(ticket)) };
         });
       } catch (error) {
         if (!await storedAfterAll(reservation.gymId, ticket)) throw gone(error) ? copyUnavailable() : error;

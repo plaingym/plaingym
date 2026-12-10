@@ -55,7 +55,8 @@ export function createDemoRoutes(service: DemoService, options: {
   outbox?: ReturnType<typeof createOutboxQuery>; scope?: typeof forGym; readAsset?: typeof readLandingAsset;
 }) {
   const assets = options.readAsset ? createLandingAssets(options.readAsset) : landingAssets;
-  const limiter = rateLimit({ ...options.clientIp, sharedKey: 'demo.create', limit: 3, windowMs: 60 * 60 * 1000, reason: 'demo_copy_limit' });
+  // A home connection is commonly given a /56 of IPv6 addresses: creation counts it once, not once for each of its /64s.
+  const limiter = rateLimit({ ...options.clientIp, sharedKey: 'demo.create', ipv6Prefix: 56, limit: 3, windowMs: 60 * 60 * 1000, reason: 'demo_copy_limit' });
   const loginLimiter = rateLimit({ ...options.clientIp, sharedKey: 'demo.login', limit: demoLoginRateLimit.max, windowMs: demoLoginRateLimit.window * 1000 });
   const hostOf = (c: Context) => c.req.header('host') ?? new URL(c.req.url).host;
   /** The flavour whose showcase this host is, if it is one. */
