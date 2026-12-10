@@ -116,7 +116,7 @@ async function fixture(tenancy: 'single' | 'multi' = 'multi') {
   const [row] = await db.forGym(gymId, tx => tx.select().from(signedLinks));
   const links = createSignedLinksService({ scope: db.forGym, clock });
   const payments = new FakePayments(gymId, clock), uploads = new FakeUploads(gymId, clock);
-  const brandingFor = vi.fn(async () => ({ name: 'Example Academy', branding: { logoKey: gymId + '/logo.png' } }));
+  const brandingFor = vi.fn(async () => ({ name: 'Example Academy', logoKey: gymId + '/logo.png' }));
   configureLinkPages({ brandingFor, scope: db.forHousehold, links, receiptKey: new Uint8Array(32).fill(7),
     stylesheet: async () => '', browserScript: async () => '',
     waivers: createWaiversService({ scope: db.forGym, clock, uploadsFor: async () => uploads }),

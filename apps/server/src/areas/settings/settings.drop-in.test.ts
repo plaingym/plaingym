@@ -68,7 +68,7 @@ describe('drop-in fee setting through real PostgreSQL and the settings and publi
     expect(await f.dropInFeeFor(f.gymId)).toBeNull();
     expect(await f.config()).toBeNull();
     const html = await f.page();
-    expect(html).toContain('Contact the gym to confirm the mat fee');
+    expect(html).toContain('The mat fee is not listed online');
     expect(html).not.toMatch(/\$99\.00|\$0\.00/);
   });
 
@@ -94,7 +94,7 @@ describe('drop-in fee setting through real PostgreSQL and the settings and publi
     await f.choose(f.mat.id);
     expect(await f.choose(null)).toMatchObject({ dropInChargeTypeId: null, revision: 3 });
     expect(await f.dropInFeeFor(f.gymId)).toBeNull();
-    expect(await f.page()).toContain('Contact the gym to confirm the mat fee');
+    expect(await f.page()).toContain('The mat fee is not listed online');
   });
 
   it('shows no fee while the chosen charge type is archived, and refuses choosing an archived one', async () => {
@@ -104,7 +104,7 @@ describe('drop-in fee setting through real PostgreSQL and the settings and publi
     expect((await f.service.get(f.gymId)).dropInChargeTypeId).toBe(f.mat.id);
     expect(await f.config()).toBeNull();
     const html = await f.page();
-    expect(html).toContain('Contact the gym to confirm the mat fee');
+    expect(html).toContain('The mat fee is not listed online');
     expect(html).not.toContain('CA$25.00');
     const refused = await f.patch({ revision: await f.revision(), dropInChargeTypeId: f.mat.id });
     expect(refused.status).toBe(409);
@@ -132,7 +132,7 @@ describe('drop-in fee setting through real PostgreSQL and the settings and publi
     expect(await f.service.get(f.gymId)).toMatchObject({ dropInChargeTypeId: null });
     expect(await f.dropInFeeFor(f.gymId)).toBeNull();
     const html = await f.page();
-    expect(html).toContain('Contact the gym to confirm the mat fee');
+    expect(html).toContain('The mat fee is not listed online');
     expect(html).not.toContain('CA$15.00');
   });
 

@@ -11,6 +11,12 @@ pages) shows the gym's address, public phone and public email when configured.
 The address comes from Settings → Gym details; phone and email come from
 Settings → Website and remain public with the website switched off. Missing
 channels are omitted; with no contact details at all, the page has no contact card.
+Messages that send visitors to the gym (an unknown mat fee, trial and drop-in requests
+or online joining unavailable, no private lessons to book) say to contact the gym only
+while it published a phone number or email address; without either they say to ask
+at the gym instead (`contactKey` in `page.ts`, the `…InPerson` messages).
+`publicBrandingReader(scope)` is the same read in its own short transaction; the
+signed-link pages use it.
 Its footer links `/join`, `/trial`, `/drop-in`, the portal and the source code,
 and `/privates` while the gym has private lessons on (the request's enabled
 modules, passed to `publicLayout` as `privates`).
@@ -37,8 +43,8 @@ an ended page and sends no sign-in link.
 notifier and an optional `dropInFeeFor(gymId, tx)` projection: `createDropInFee()`
 (`areas/settings/drop-in-fee.ts`) reads the gym's chosen drop-in charge type at its
 current price on each page load, inside the config read's transaction (`tx`; a
-provider must use it, since opening its own gym scope there fails as nested), and gives null (so the page asks visitors to contact
-the gym) when none is chosen or the charge type is archived. `createPublicStaffNotices`
+provider must use it, since opening its own gym scope there fails as nested), and gives null (so the page asks visitors to check
+the fee with the gym) when none is chosen or the charge type is archived. `createPublicStaffNotices`
 queues trial and drop-in staff notices: pass its `publish` as `notifyStaff` and give
 its `send` to the `public.pages.staff_notice` job through `configurePublicStaffNotices`.
 `publish` runs after the intake commits and enqueues only the kind and member ID,

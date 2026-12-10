@@ -57,6 +57,7 @@ Work down the **Readiness checklist** on **Settings → Go live**. Each line say
 | Saved cards | Every household with a paid membership has a usable default payment method ([card-recollection.md](card-recollection.md)), except households that pay at the gym ([Taking cash and checks](#taking-cash-and-checks)). |
 | Waivers | Active members have signed every current waiver. After a switch, send a **Sign waivers** campaign ([card-recollection.md](card-recollection.md#re-signing-waivers-after-a-switch)). |
 | Online joining | Billing is on, Stripe is connected, one to eight waivers or agreements are current, and at least one active plan is priced in the gym's currency, so /join can take members. It stays *Needs attention* while billing is off, so it clears only when you switch billing on in §3. |
+| Public contact details | A public phone number or email address is saved in **Settings → Website** (the website doesn't need to be on). Your join, trial, drop-in and private lesson pages and the links you send members show them, so people who can't do something online know how to reach you. Without either, those pages say to ask at the gym instead. |
 | Email delivery | Email is set up and a test message arrived. |
 | Backups | Backups are set up and the key is stored safely. |
 | Payment notifications | At least one Stripe notification was processed, and none are waiting or failed. |

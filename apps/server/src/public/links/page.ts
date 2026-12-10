@@ -7,7 +7,8 @@ import { cardChargeIssue } from '@plaingym/shared/money';
 import { needsGuardian } from '../../areas/waivers/snapshot.js';
 import { formatMoney } from '../../core/money.js';
 import { buildLabel, buildLabelItem } from '../../areas/health/build-label.js';
-import { button, gymLogo, secondaryButton, waiverDocumentView } from '../pages/page.js';
+import { button, contactBlock, contactKey, gymLogo, secondaryButton, waiverDocumentView } from '../pages/page.js';
+import type { PublicContact } from '../pages/contact.js';
 import { signerRefusals } from '../pages/browser.js';
 import { currentFormattingLocale, currentLanguage, withLocale } from '../../core/context-locale.js';
 
@@ -17,6 +18,8 @@ const h = jsx;
 export interface PageInput {
   gymName?: string;
   logoKey?: string | null;
+  /** The phone number and email address the gym published for visitors, shown under the page's content. */
+  contact?: PublicContact;
   documentBase?: string;
   portalClaim?: { password: boolean } | undefined;
   data?: PortalSignedLinkData;
@@ -39,8 +42,10 @@ export function linkPage(input: PageInput) {
   const { language } = input;
   return language ? withLocale({ language, formattingLocale: input.locale ?? language }, () => linkDocument(input)) : linkDocument(input);
 }
-function linkDocument({ data, state, portalClaim, keepCard, processing = false, tablet = false, now, timezone, language, locale: formats, t, documentBase, gymName, logoKey }: PageInput) {
+function linkDocument({ data, state, portalClaim, keepCard, processing = false, tablet = false, now, timezone, language, locale: formats, t, documentBase, gymName, logoKey, contact: published = {} }: PageInput) {
   const locale = formats ?? currentFormattingLocale(), lang = language ?? formats ?? currentLanguage();
+  // A shared tablet waits for the next person at the gym, so it shows no contact card and its messages say to ask at the gym.
+  const contact: PublicContact = tablet || state === 'cleared' ? {} : published;
   const text = (key: string, values?: Record<string, string | number>) => t('public/links:' + key, values);
   const unsigned = data && (data.purpose === 'onboarding' || data.purpose === 'sign_waiver')
     && (data.purpose === 'onboarding' ? data.members : [data.member]).some(member => data.templates.some(template =>
@@ -73,7 +78,7 @@ function linkDocument({ data, state, portalClaim, keepCard, processing = false, 
   const notice = state === 'paid' ? h('section', { class: panel },
     h('h1', { class: 'text-2xl font-bold' }, title), h('p', null, text('completed_pay_invoice')),
     h('a', { class: button, href: '/portal' }, text('portalSignIn')))
-    : state ? h('section', { class: panel }, h('h1', { class: 'text-2xl font-bold' }, title), h('p', null, text(settling ? 'bankProcessing' : state + 'Body'))) : null;
+    : state ? h('section', { class: panel }, h('h1', { class: 'text-2xl font-bold' }, title), h('p', null, text(settling ? 'bankProcessing' : state === 'unavailable' || state === 'replaced' ? contactKey(state + 'Body', contact) : state + 'Body'))) : null;
   const card = data && (data.purpose === 'update_card' || data.purpose === 'onboarding')
     ? h('section', { class: panel, 'data-card-panel': true }, h('h2', { class: 'text-xl font-semibold' }, text('card')),
       h('p', null, text(kept ? 'keepCardHelp' : 'cardHelp')),
@@ -95,7 +100,7 @@ function linkDocument({ data, state, portalClaim, keepCard, processing = false, 
       ? data.invoice.invoice.amountCents === 0
         ? h('p', { role: 'status' }, text('zeroInvoice'))
         : cardChargeIssue(data.invoice.invoice.amountCents, data.invoice.invoice.currency)
-        ? h('p', { role: 'status' }, text('manualPayment'))
+        ? h('p', { role: 'status' }, text(contactKey('manualPayment', contact)))
         : h('button', { type: 'button', class: button, 'data-checkout': true }, text('pay'))
       : h('p', null, text(settling ? 'bankProcessing' : ['paid', 'partially_refunded', 'refunded'].includes(data.invoice.invoice.status) ? 'alreadyDoneBody' : 'paymentPending'))) : null;
   const previewed = new Set<string>();
@@ -159,6 +164,8 @@ function linkDocument({ data, state, portalClaim, keepCard, processing = false, 
             portalClaim.password ? h('label', { for: 'portal-password', class: 'block space-y-1' }, text('portalPassword'), h('input', { id: 'portal-password', name: 'password', type: 'password', required: true, minlength: 12, maxlength: 128, autocomplete: 'new-password', class: input })) : null,
             h('button', { type: 'submit', class: secondaryButton }, text('portalClaim')))) : null,
         invoice, card, waivers, unsubscribe,
+        // Every page but a shared tablet's shows how to reach the gym.
+        contactBlock(contact, t),
         data && data.purpose !== 'sign_waiver' && data.purpose !== 'unsubscribe' ? h('button', { type: 'button', class: primaryAction === 'complete' ? button : secondaryButton, 'data-complete': true }, text('checkCompletion')) : null,
         data ? h('noscript', null, text('javascript')) : null,
         h('footer', { class: 'flex flex-wrap gap-x-4' }, h('a', { href: '/source', rel: 'noreferrer', class: 'inline-flex min-h-11 items-center underline' }, text('source')), buildLabelItem(undefined, buildLabel(undefined, undefined, t)))),
@@ -167,7 +174,8 @@ function linkDocument({ data, state, portalClaim, keepCard, processing = false, 
         h('h1', { class: 'text-2xl font-bold' }, text('completedTitle')),
         h('p', null, text(settling ? 'bankProcessing' : 'completed_' + (data?.purpose ?? 'onboarding'))),
         h('a', { class: button, href: '/portal' }, text('portalSignIn')))) : null,
-      ...['failed', 'conflict', 'retry', 'limited', 'customerMissing', 'busy', 'confirming', 'signatureRequired', 'signerRequired', 'signerRefused', 'guardianRequired', 'incomplete', ...(kept ? ['keepUnsigned', 'keepGone'] : []), 'done', 'doneBody', 'portalReady', 'portalEmailSent'].map(key => h('span', { hidden: true, 'data-message': key }, text(key))),
+      ...['failed', 'conflict', 'retry', 'limited', 'customerMissing', 'busy', 'confirming', 'signatureRequired', 'signerRequired', 'signerRefused', 'guardianRequired', 'incomplete', ...(kept ? ['keepUnsigned', 'keepGone'] : []), 'done', 'doneBody', 'portalReady', 'portalEmailSent'].map(key => h('span', { hidden: true, 'data-message': key },
+        text(key === 'customerMissing' ? contactKey(key, contact) : key))),
       // How the server words each refused signer, so the script can tell those refusals from any other.
       ...(waiverData ? Object.entries(signerRefusals).flatMap(([key, texts]) => texts.map(said => h('span', { hidden: true, 'data-refusal': key }, said))) : []))).toString();
 }

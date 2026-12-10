@@ -7,7 +7,7 @@ import { formatMoney } from '../../core/money.js';
 import { currentFormattingLocale } from '../../core/context-locale.js';
 import type { LanguageChoice } from '../language.page.js';
 import { button, secondaryButton, publicLayout, phoneField, checkboxClass, fieldErrorClass, fieldMessages, inputClass, optionalLabel,
-  requiredLabel, signatureFileLabel } from './page.js';
+  requiredLabel, signatureFileLabel, contactKey } from './page.js';
 import { maxJoinMembers } from '@plaingym/shared/contracts';
 import type { JoinInvoice } from './join.service.js';
 
@@ -45,7 +45,7 @@ export function joinPlansPage(input: JoinPageInput & { plans: readonly PublicPla
     h('ul', { class: 'space-y-4' }, ...input.plans.map(plan => h('li', { class: panel }, h('h2', { class: 'text-xl font-semibold' }, plan.name),
       // One button per plan, none of them the page's single primary: choosing is the same weight for each.
       ...price(input, plan), h('a', { href: '/join?plan=' + plan.id, class: secondaryButton }, text('choose', { plan: plan.name }))))))
-    : h('section', { class: panel, role: 'status' }, h('p', null, text('noPlans')), h('a', { href: '/portal', class: link }, text('portal')));
+    : h('section', { class: panel, role: 'status' }, h('p', null, text(contactKey('noPlans', input.gym))), h('a', { href: '/portal', class: link }, text('portal')));
   return layout(input, text('title'), content);
 }
 /**
@@ -109,7 +109,8 @@ export function joinFormPage(input: JoinPageInput & { plan: PublicPlan; count: n
     h('p', { id: 'feedback', role: 'status', 'aria-live': 'polite', class: 'break-words' }),
     h('button', { type: 'submit', class: button }, plan.signupFeeCents === 0 && (plan.trialDays > 0 || plan.amountCents === 0)
       ? text(plan.amountCents > 0 ? 'submitCard' : 'submitFree') : text('submit')),
-    ...['failed', 'conflict', 'signatureRequired', 'busy', 'unavailable', 'tooLarge', 'retry', 'limited', 'intakeLimited', 'codeRefused', 'smsPhoneRequired'].map(key => h('span', { hidden: true, 'data-message': key }, text(key))),
+    ...['failed', 'conflict', 'signatureRequired', 'busy', 'unavailable', 'tooLarge', 'retry', 'limited', 'intakeLimited', 'codeRefused', 'smsPhoneRequired'].map(key => h('span', { hidden: true, 'data-message': key },
+      text(key === 'unavailable' ? contactKey(key, input.gym) : key))),
     h('span', { hidden: true, 'data-message': 'signerRefused' }, input.t('public/pages:signerRefused')),
     ...fieldMessages(input.t));
   // What is due stays in sight; how the form works waits behind a disclosure.
@@ -157,7 +158,7 @@ export function joinStatusPage(input: JoinPageInput & { state: JoinPageState; pr
     closed: ['closedTitle', 'closedBody', h('a', { href: '/portal', class: link }, text('portal'))],
     ended: ['endedTitle', 'endedBody', h('a', { href: '/portal', class: link }, text('portal'))],
     missing: ['missingTitle', 'missingBody', start],
-    unavailable: ['title', 'unavailable', start],
+    unavailable: ['title', contactKey('unavailable', input.gym), start],
     failed: ['title', 'failed', start],
     admittedFailed: ['title', 'admittedFailed'],
     admittedUnavailable: ['title', 'admittedUnavailable'],

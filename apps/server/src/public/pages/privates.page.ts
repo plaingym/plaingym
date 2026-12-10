@@ -5,7 +5,7 @@ import type { PrivateCancelOutcome, PublicBranding, PublicPrivateOptions, Waiver
 import { readableZone } from '@plaingym/shared/time';
 import { currentFormattingLocale } from '../../core/context-locale.js';
 import type { LanguageChoice } from '../language.page.js';
-import { button, disclosure, fieldErrorClass, fieldMessages, inputClass, panel, phoneField, publicLayout, requiredLabel, secondaryButton, waiverForm } from './page.js';
+import { button, contactKey, disclosure, fieldErrorClass, fieldMessages, inputClass, panel, phoneField, publicLayout, requiredLabel, secondaryButton, waiverForm } from './page.js';
 import type { PublicPrivateView } from './privates.js';
 
 /**
@@ -50,7 +50,7 @@ export function privatesPage(input: PrivatesPageInput) {
     return layout(input, title, h('section', { class: panel, role: 'status' }, h('p', null, text('membersOnly')),
       h('a', { href: '/portal', class: button }, text('signIn'))));
   if (options.state === 'unavailable')
-    return layout(input, title, h('section', { class: panel, role: 'status' }, h('p', null, text('unavailable'))));
+    return layout(input, title, h('section', { class: panel, role: 'status' }, h('p', null, text(contactKey('unavailable', input.gym)))));
   const field = (name: string, label: string, type = 'text', autocomplete = 'off', max = 200) =>
     h('label', { for: name, class: 'block space-y-1' }, requiredLabel(input.t, label),
       h('input', { id: name, name, type, required: true, autocomplete, maxlength: max, 'data-label': label, class: inputClass }));

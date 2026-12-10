@@ -4,9 +4,18 @@
 Every signed-link page shows the resolved gym's name and its configured logo,
 including unavailable, replaced, already-completed, return and cleared states.
 The logo uses the same versioned public image route as the core public pages;
-its storage key is never put in the HTML. `brandingFor` optionally supplies these
-settings to `configureLinkPages` or `createLinkRoutes`; by default the routes read
-them through the gym settings service, with no additional runtime wiring.
+its storage key is never put in the HTML. Below the page's content, every page but
+a shared tablet's and the cleared one shows the gym's public phone number and email
+address from Settings → Website (shown with the website switched off too), the
+contact card of the core public pages without the address. A gym that published
+neither gets no card, and the messages that send people to the gym (unavailable or
+replaced link, manual payment, card setup not available) say to ask at the gym
+instead of to contact it, as they do on a shared tablet. The details change nothing
+a link can do.
+`brandingFor` optionally supplies these settings to `configureLinkPages` or
+`createLinkRoutes`; by default the routes read them with the core public pages'
+read (`publicBrandingReader` in `public/pages/service.ts`), with no additional
+runtime wiring.
 
 ## Language
 
@@ -319,8 +328,9 @@ The public-area barrel includes these routes. The runtime calls
   the same per-gym provider as the webhook inbox and a trusted canonical origin;
 - `receiptKey`: a stable secret of at least 32 bytes, derived from the install's
   encryption key with a distinct context, never generated per process;
-- optional `brandingFor(gymId)` for the gym name and logo on every page, including
-  announcements; by default the existing gym settings service reads both once.
+- optional `brandingFor(gymId)` for the gym name, logo, public phone and public email
+  on every page, including announcements; by default the core public pages' read
+  gives all four once.
   Branding, password requirements and locale reads run concurrently;
 - optional `links`, the signed-link service that resolves tokens and reads their
   readers' languages; `createSignedLinksService()` by default;

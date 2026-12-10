@@ -91,14 +91,17 @@ const server = createServer(async (req, res) => {
   if (url.pathname === '/l/sign_waiver' && fixtures.sign_waiver?.purpose === 'sign_waiver' && fixtures.sign_waiver.signatures.length === templates.length) {
     res.end(linkPage({ state: 'alreadyDone', now, timezone: 'UTC', t, tablet: url.searchParams.has('tablet') })); return;
   }
-  res.end(linkPage({ data: fixtures[url.pathname.split('/')[2] ?? ''] ?? fixtures.onboarding!, gymName: 'Example Academy', now, timezone: 'UTC', t, tablet: url.searchParams.has('tablet'), portalClaim: { password: true } }));
+  res.end(linkPage({ data: fixtures[url.pathname.split('/')[2] ?? ''] ?? fixtures.onboarding!, gymName: 'Example Academy', now, timezone: 'UTC', t, tablet: url.searchParams.has('tablet'), portalClaim: { password: true },
+    // A long address checks that the gym's contact card wraps at 360 px.
+    contact: { phone: '+1 (604) 555-0100', email: 'front-desk-and-memberships@example-academy.test' } }));
 });
 await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
 const address = server.address(); if (!address || typeof address === 'string') throw new Error('No fixture port');
 const origin = 'http://127.0.0.1:' + address.port;
 const browser = await chromium.launch({ channel: process.env.E2E_BROWSER_CHANNEL, headless: true });
 try {
-  const page = await browser.newPage();
+  // Axe opens its own page in the page's context, which `browser.newPage()` doesn't allow.
+  const page = await (await browser.newContext()).newPage();
   page.on('pageerror', (error: Error) => errors.push(error.message));
   for (const width of [360, 1280]) for (const name of [...Object.keys(fixtures), 'replaced']) {
     await page.setViewportSize({ width, height: 900 });
@@ -119,6 +122,9 @@ try {
       await expect(page.locator('[data-checkout]')).toHaveCount(0);
       await expect(page.getByText('Contact the gym to arrange a manual payment', { exact: false })).toHaveCount(0);
     }
+    // The gym's published phone and email under every link but the replaced one, which this fixture renders without them.
+    await expect(page.getByRole('link', { name: 'front-desk-and-memberships@example-academy.test' })).toHaveCount(name === 'replaced' ? 0 : 1);
+    if (name === 'replaced') await expect(page.getByText('ask at the gym for help', { exact: false })).toBeVisible();
     if (errors.length) throw new Error(errors.join('\n'));
     const metrics = await page.evaluate(() => ({
       overflow: document.documentElement.scrollWidth > innerWidth,

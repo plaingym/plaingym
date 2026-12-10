@@ -18,6 +18,8 @@ import { restoreCheckLease, RestoreCheckBusyError, type RestoreCheckLease } from
 import { restoresCatchup } from '../health/restore.catchup.js';
 import { readRestoreCheck, readSavedStripeMode, restoreCheckCoversStripe } from './go-live.restore.js';
 import type { SmsResolver } from './sms.js';
+import { readModuleSettings } from './module-settings.js';
+import { hasPublicContact, publicContact } from '../../public/pages/contact.js';
 
 const t = createContextTranslator();
 type WireChecklist = ReturnType<typeof goLiveChecklistResponseSchema.parse>['data'];
@@ -157,6 +159,8 @@ export function createGoLiveService(options: {
       const today = localDate(clock.now(), gym.timezone), thisMonth = today.slice(0, 7);
       const pastDueMemberships = await pastDue(tx, today);
       const setup = (gym.settings as { setup?: { completed?: boolean } }).setup;
+      // The same phone and email the public pages and signed links show; advice only, it blocks no switch.
+      const contact = publicContact((await readModuleSettings(tx, gymId, 'website')).value);
       const result = goLiveChecklistResponseSchema.shape.data.parse({ revision: gym.revision, ...switches(gym), pastDueMemberships,
         restoreReconciliation: recovery.detail, items: [
         item('gym_details', ready(!setup || setup.completed)),
@@ -171,6 +175,7 @@ export function createGoLiveService(options: {
         item('waivers_signed', !people.length || !currentWaivers.some(w => !w.retiredAt) ? 'not_applicable'
           : ready(await signedLinkWaiversComplete(tx, people.map(p => p.id)))),
         joining,
+        item('public_contact', ready(hasPublicContact(contact))),
         item('smtp_ready', ready(smtp)),
         smsCheck ?? item('sms_ready', gym.memberSmsEnabled ? 'needs_attention' : 'not_applicable'),
         item('backup_ready', ready(gym.backupPublicKey && gym.backupDestination)),

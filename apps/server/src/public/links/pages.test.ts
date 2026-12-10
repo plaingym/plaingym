@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it, vi } from 'vitest';
 import { createTranslator } from '@plaingym/shared';
+import { locales } from '@plaingym/shared/locales';
 import { linkPage } from './page.js';
 import { checkoutReceipts } from './receipt.js';
 import { setLogSink } from '../../core/log.js';
@@ -109,11 +110,12 @@ describe('signed-link presentation and return receipts', () => {
     expect(page).not.toContain('data-checkout');
   });
   it.each([[32, 'USD'], [1255, 'KWD']] as const)('shows manual payment instead of Checkout for %s %s', (amountCents, currency) => {
-    const page = linkPage({ now, timezone: 'UTC', t, data: { purpose: 'pay_invoice', invoice: { lines: [], invoice: {
+    const page = (contact?: { phone: string }) => linkPage({ now, timezone: 'UTC', t, ...(contact ? { contact } : {}), data: { purpose: 'pay_invoice', invoice: { lines: [], invoice: {
       id: 'invoice', number: 1, kind: 'one_off', status: 'open', dueOn: '2026-10-25', amountCents, currency, paidAt: null,
     } } } });
-    expect(page).toContain('Contact the gym to arrange a manual payment');
-    expect(page).not.toContain('data-checkout');
+    expect(page({ phone: '+1 604 555 0100' })).toContain('Contact the gym to arrange a manual payment');
+    expect(page()).toContain('Ask at the gym to arrange a manual payment');
+    expect(page()).not.toContain('data-checkout');
   });
   it('escapes member names and template content and renders guardian consent', () => {
     const page = linkPage({ now, timezone: 'UTC', t, tablet: true, data: { purpose: 'sign_waiver',
@@ -186,5 +188,43 @@ describe('signed-link presentation and return receipts', () => {
       expect(JSON.parse(line)).toMatchObject({ level: 'error', event: 'public.asset_unavailable', asset: 'links.js', error: { name: 'Error' } });
       expect(line).not.toMatch(/SECRETPATH|postgres:|DBPASSWORD|rk_test_SECRETKEY/);
     } finally { setLogSink(previous); }
+  });
+});
+describe("the gym's published contact details on signed links", () => {
+  const full = createTranslator(locales.en ?? {});
+  const contact = { phone: '+1 (604) 555-0100', email: 'public@example.test' };
+  const card = { purpose: 'update_card' as const, paymentMethods: [] };
+  const render = (input: Partial<Parameters<typeof linkPage>[0]>) => linkPage({ now, timezone: 'UTC', t: full, gymName: 'North Gym', ...input });
+  it.each([['an active link', { data: card }], ['an unavailable link', { state: 'unavailable' as const }],
+    ['a replaced link', { state: 'replaced' as const }], ['a done link', { state: 'alreadyDone' as const }]])('shows the phone and email on %s', (_, input) => {
+    const page = render({ ...input, contact });
+    expect(page).toContain('Contact the gym'); expect(page).toContain('href="tel:+16045550100"'); expect(page).toContain('href="mailto:public@example.test"');
+    expect(page).toContain('break-all'); expect(page).toContain('min-h-11');
+    expect(render({ ...input, contact: { email: contact.email } })).not.toContain('href="tel:');
+  });
+  it('words the links that send people to the gym for the details shown, or to ask at the gym without them', () => {
+    const cases = [[{ state: 'unavailable' as const }, 'or ask the gym for a new link.', 'or ask at the gym for a new link.'],
+      [{ state: 'replaced' as const }, 'contact the gym for help.', 'ask at the gym for help.'],
+      [{ data: card }, 'Card setup isn&#39;t available yet. Please contact the gym.', 'Card setup isn&#39;t available yet. Ask at the gym for help.']] as const;
+    for (const [input, withContact, without] of cases) {
+      const shown = render({ ...input, contact });
+      expect(shown).toContain(withContact); expect(shown).not.toContain(without);
+      for (const none of [undefined, {}, { phone: null, email: null }]) {
+        const page = render({ ...input, ...(none ? { contact: none } : {}) });
+        expect(page).toContain(without); expect(page).not.toContain(withContact);
+        expect(page).not.toContain('Contact the gym'); expect(page).not.toContain('href="tel:'); expect(page).not.toContain('href="mailto:');
+      }
+    }
+  });
+  it('leaves the details off a shared tablet and a cleared tablet page', () => {
+    for (const input of [{ data: card, tablet: true }, { state: 'alreadyDone' as const, tablet: true }, { state: 'cleared' as const }])
+      expect(render({ ...input, contact })).not.toContain('href="mailto:');
+    // With no card in sight, the tablet's messages send people to the desk rather than to details it doesn't show.
+    const tablet = render({ data: card, tablet: true, contact });
+    expect(tablet).toContain('Card setup isn&#39;t available yet. Ask at the gym for help.'); expect(tablet).not.toContain('Please contact the gym.');
+  });
+  it('changes nothing a link can do: the same actions with and without the details', () => {
+    const actions = (page: string) => page.match(/data-(checkout|complete|waiver|keep-card|portal-claim)\b/g);
+    expect(actions(render({ data: card, contact }))).toEqual(actions(render({ data: card })));
   });
 });

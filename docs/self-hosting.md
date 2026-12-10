@@ -440,7 +440,10 @@ the website uses its light tint for the footer and clears legacy accent colors o
 primary color also brand `/join`, `/trial` and `/drop-in`, and the gym's name and
 logo head every signed-link page (`/l/*`). `/join`, `/trial` and `/drop-in` also
 show the address from **Settings → Gym details** and the public phone number and
-email from **Settings → Website**, even with the website off. With the website off,
+email from **Settings → Website**, even with the website off, and signed-link pages
+show that phone number and email. Without either, these pages tell people to ask at
+the gym rather than to contact it, and **Settings → Go live** flags the missing
+public contact details as needing attention. With the website off,
 `/` sends visitors to the member portal and the website's other pages answer 404;
 `/join`, `/trial`, `/drop-in` and the portal work either way.
 

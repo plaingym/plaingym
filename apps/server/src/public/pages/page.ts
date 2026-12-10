@@ -7,6 +7,7 @@ import { buildLabel, buildLabelItem } from '../../areas/health/build-label.js';
 import { logoVersion } from '../short-hash.js';
 import { currentFormattingLocale, currentLanguage } from '../../core/context-locale.js';
 import { languageSwitcher, type LanguageChoice } from '../language.page.js';
+import { hasPublicContact, type PublicContact } from './contact.js';
 import { callingCode, internationalPrefixList, keepsInternationalPrefix, phoneCountryOptions } from '@plaingym/shared/phone-countries';
 /** Native browser preview and a separate link also work without JavaScript. */
 export function waiverDocumentView(template: WaiverTemplate, t: Translator, href = `/api/public/waivers/${template.id}/document?view=1`, preview = true) {
@@ -62,9 +63,9 @@ export function disclosure(summary: string, ...children: (ReturnType<typeof h> |
 }
 /**
  * Public contact details also remain available with the website turned off. A gym that published none gets no card: a
- * "Contact the gym" heading over nothing to contact helps no visitor.
+ * "Contact the gym" heading over nothing to contact helps no visitor. Signed links pass the phone and email only.
  */
-export function contactBlock(gym: PublicBranding, t: Translator) {
+export function contactBlock(gym: Pick<PublicBranding, 'address'> & PublicContact, t: Translator) {
   const text = pageText(t), lines = addressLines(gym.address);
   if (!lines.length && !gym.phone && !gym.email) return null;
   return h('section', { class: 'min-w-0 space-y-2 rounded-xl border border-border bg-card p-4 sm:p-6', 'aria-label': text('contactGym') },
@@ -73,6 +74,11 @@ export function contactBlock(gym: PublicBranding, t: Translator) {
     gym.phone ? h('p', null, h('a', { href: telephoneHref(gym.phone), class: 'inline-flex min-h-11 items-center break-all underline' }, gym.phone)) : null,
     gym.email ? h('p', null, h('a', { href: 'mailto:' + gym.email, class: 'inline-flex min-h-11 items-center break-all underline' }, gym.email)) : null);
 }
+/**
+ * The key of a message that sends visitors to the gym: its own while the gym published a phone number or email address,
+ * which the page shows; otherwise its `InPerson` wording, so no page says to contact the gym and then offers no way to.
+ */
+export const contactKey = (key: string, contact: PublicContact) => hasPublicContact(contact) ? key : key + 'InPerson';
 /** Whether the request's gym has private lessons on, so its public pages' footer links `/privates`. */
 export const privatesOn = (context: { readonly gym: { readonly enabledModules: ReadonlySet<string> } }) => context.gym.enabledModules.has('privates');
 /**
@@ -168,7 +174,7 @@ export function intakePage(input: IntakePageInput) {
         ...(redisplay ? { value: redisplay.values[name] ?? '' } : {}), ...mark.attributes, class: inputClass })), mark.note];
   };
   const fee = input.kind === 'drop-in' ? h('p', { class: 'font-semibold' }, input.dropInFee
-    ? text(input.dropInFee.plusTax ? 'feePlusTax' : 'fee', { amount: formatMoney(input.dropInFee.amountCents, input.dropInFee.currency, currentFormattingLocale()) }) : text('feeUnknown')) : null;
+    ? text(input.dropInFee.plusTax ? 'feePlusTax' : 'fee', { amount: formatMoney(input.dropInFee.amountCents, input.dropInFee.currency, currentFormattingLocale()) }) : text(contactKey('feeUnknown', input.gym))) : null;
   const form = () => {
     const fields = [
       ...field('firstName', 'firstName', 'text', 'given-name'), ...field('lastName', 'lastName', 'text', 'family-name'),
@@ -195,7 +201,8 @@ export function intakePage(input: IntakePageInput) {
       ...fieldMessages(input.t));
   };
   const content = h('section', { class: 'space-y-4' }, fee,
-    input.state ? h('section', { class: panel, role: 'status' }, h('p', null, text(input.state === 'received' ? 'receivedBody' : input.state === 'limited' ? 'intakeLimited' : input.state)))
+    input.state ? h('section', { class: panel, role: 'status' }, h('p', null, text(input.state === 'received' ? 'receivedBody' : input.state === 'limited' ? 'intakeLimited'
+      : input.state === 'unavailable' ? contactKey('unavailable', input.gym) : input.state)))
       : form());
   return publicLayout({ gym: input.gym, title, t: input.t, content, script: !input.state, privates: input.privates, languages: input.languages });
 }

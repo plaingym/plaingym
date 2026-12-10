@@ -40,6 +40,11 @@ plan in the gym's currency (the plans the join page lists), and otherwise needs
 attention. Its message lists each missing reason in order: billing off, no payment
 provider, no current document, more than eight current documents, and no active
 plan in the gym's currency. It advises and blocks nothing.
+The `public_contact` item is ready while the gym published a public phone number or
+email address in Settings → Website (the details the core public pages and signed
+links show, with the website on or off; a saved value those pages wouldn't show
+counts as none), and otherwise needs attention. An address alone doesn't count. It
+advises and blocks nothing.
 Payment configuration comes from the runtime's payments resolver
 (`paymentsConfigured`), so demo sandboxes on the shared test account count as
 configured; without it, the gym's stored Stripe settings decide. Turning billing

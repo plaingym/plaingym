@@ -2,7 +2,8 @@
 import type { Context, MiddlewareHandler } from 'hono';
 import { z } from 'zod';
 import { AppError, type Translator } from '@plaingym/shared';
-import { portalSignedLinkContracts as contracts, signedLinkActionContracts as actions, signedLinkCardUnavailableSchema, portalAccessContracts, waiverDocumentReadContracts } from '@plaingym/shared/contracts';
+import { portalSignedLinkContracts as contracts, signedLinkActionContracts as actions, signedLinkCardUnavailableSchema, portalAccessContracts, waiverDocumentReadContracts,
+  type PublicBranding } from '@plaingym/shared/contracts';
 import type { PortalInvitationService } from '../../areas/members/household-users.invitations.js';
 import { failureBudget, rateLimit } from '../../core/rate-limit.js';
 import { previewOrigin } from '../../areas/waivers/document-delivery.js';
@@ -13,7 +14,7 @@ import { route, type RouteRegistration } from '../../core/registry.js';
 import type { RequestEnvironment } from '../../core/context.js';
 import { createSignedLinksService } from '../../areas/links/service.js';
 import { CustomerNotLinked } from '../../areas/billing/signed-link-checkout.js';
-import { createSettingsService } from '../../areas/settings/settings.js';
+import { publicBrandingReader } from '../pages/service.js';
 import { createLinkPageService, linkPrincipal, type LinkPageOptions, type LinkPageService } from './service.js';
 import { checkoutReceipts } from './receipt.js';
 import { linkPage } from './page.js';
@@ -23,7 +24,7 @@ import type { Locale } from '../../core/context-locale.js';
 import { visitorLanguage } from '../language.page.js';
 
 const t = createContextTranslator();
-const settings = createSettingsService();
+const publicBranding = publicBrandingReader();
 export const receiptCookie = 'plaingym_link_checkout';
 /** One-click POSTs with unknown or malformed tokens, per client and gym each minute. */
 export const oneClickGuessBudget = 300;
@@ -32,7 +33,8 @@ const browserScript = cachedLinkAsset('./public/links.js');
 const linkPageDirectives = ["default-src 'none'", "script-src 'self'", "style-src 'self'", "connect-src 'self'", "img-src 'self' data:", "base-uri 'none'",
   "form-action 'self'", "frame-src 'self'", "frame-ancestors 'none'"];
 interface PageRoutesOptions {
-  brandingFor?: (gymId: string) => Promise<{ name: string; branding: { logoKey?: string | null | undefined } }>;
+  /** Whose page it is and how to reach the gym: the read the core public pages use, by default. */
+  brandingFor?: (gymId: string) => Promise<Pick<PublicBranding, 'name' | 'logoKey' | 'phone' | 'email'>>;
   portalInvitations?: PortalInvitationService;
   service: LinkPageService;
   links: Pick<ReturnType<typeof createSignedLinksService>, 'resolve'>;
@@ -59,12 +61,13 @@ export function createLinkRoutes(supplied?: PageRoutesOptions): readonly RouteRe
   async function presentation(c: Context<RequestEnvironment>, token?: string) {
     const ctx = c.get('context'), config = options();
     const [gym, password, locale, reader] = await Promise.all([
-      (config.brandingFor ?? (gymId => settings.get(gymId)))(ctx.gym.gymId),
+      (config.brandingFor ?? publicBranding)(ctx.gym.gymId),
       config.portalInvitations?.passwordRequired(ctx.gym.gymId),
       config.localeFor?.(ctx.gym.gymId),
       token && !visitorLanguage(c) ? config.readerLocale?.(ctx.gym.gymId, token) : undefined,
     ]);
-    return { now: ctx.clock.now(), timezone: ctx.gym.timezone, t: config.t ?? t, gymName: gym.name, logoKey: gym.branding.logoKey ?? null,
+    return { now: ctx.clock.now(), timezone: ctx.gym.timezone, t: config.t ?? t, gymName: gym.name, logoKey: gym.logoKey,
+      contact: { phone: gym.phone ?? null, email: gym.email ?? null },
       portalClaim: config.portalInvitations ? { password: password! } : undefined,
       ...(locale ? { locale } : reader ? { locale: reader.formattingLocale, language: reader.language } : {}) };
   }

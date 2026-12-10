@@ -5,6 +5,7 @@
   "membersOnly": "Sign in to the member portal to book a private lesson.",
   "signIn": "Sign in to the member portal",
   "unavailable": "Contact the gym to book a private lesson.",
+  "unavailableInPerson": "Private lessons cannot be booked online right now. Ask at the gym to book one.",
   "lessons": "Lessons and prices",
   "typeTitle_one": "{name} ({count} minute)",
   "typeTitle_other": "{name} ({count} minutes)",

@@ -20,6 +20,7 @@ import { waiverValidation } from '../../areas/waivers/messages.js';
 import type { Uploads } from '../../infra/storage/index.js';
 import { reservePublicIntake } from '../../core/rate-limit-intake.js';
 import { createDropInCleanup, dropInAdmissionWindowMs } from './pages.cleanup.js';
+import { publicContact } from './contact.js';
 
 export interface PublicPagesOptions {
   scope?: typeof forGym;
@@ -42,10 +43,11 @@ const imageMissing = (): never => { throw new AppError('not_found', 'Image not f
 /** The core public pages share the gym's public contacts without depending on the website module. */
 export async function readPublicBranding(tx: Transaction, gymId: string) {
   const { gym, module } = await readGymAndModuleSettings(tx, gymId, 'website');
-  const contact = c.publicBrandingSchema.pick({ phone: true, email: true }).strip().safeParse(module.value);
   return c.publicBrandingSchema.parse({ name: gym.name, revision: gym.revision, logoKey: gym.branding.logoKey ?? null,
-    primaryColor: gym.branding.primaryColor ?? null, address: gym.address, ...(contact.success ? contact.data : {}) });
+    primaryColor: gym.branding.primaryColor ?? null, address: gym.address, ...publicContact(module.value) });
 }
+/** The same read in its own short transaction, for pages outside the core public routes (signed links). */
+export const publicBrandingReader = (scope: typeof forGym = forGym) => (gymId: string) => scope(gymId, tx => readPublicBranding(tx, gymId));
 /**
  * One of the gym's own uploads as a public image: not found for a key outside `prefix` (the gym's ID by default), a
  * missing or deleted file, a type that isn't a served image type or a file over the size cap.

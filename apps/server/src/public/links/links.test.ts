@@ -29,7 +29,8 @@ import { demoUploads } from '../../demo/uploads.js';
 import { demoSignaturePng } from '../../demo/seed/waivers-image.js';
 import { configureLinkPages, receiptCookie } from './links.routes.js';
 import { checkoutReceipts } from './receipt.js';
-import { createSettingsService } from '../../areas/settings/settings.js';
+import { publicBrandingReader } from '../pages/service.js';
+import { createModuleSettings } from '../../areas/settings/module-settings.js';
 import { createLinkPageService } from './service.js';
 import { cachedLinkAsset } from './assets.js';
 import type { Principal, RequestContext } from '../../core/context.js';
@@ -68,7 +69,7 @@ async function fixture(purpose: SignedLinkPurposeName = 'pay_invoice', customer 
   const config = authConfig({ AUTH_SECRET: 'onboarding-test-secret-at-least-32-characters', AUTH_PASSWORD_LOGIN: 'on' }, false);
   const portalInvitations = createPortalInvitationService({ config, database: () => db.system.db, scope: db.forGym, householdScope: db.forHousehold, smtpConfigured: async () => false, mailer: async () => null, loginLink: async () => undefined });
   const accounts = createAccountService(config, () => db.system.db);
-  const service = configureLinkPages({ brandingFor: gymId => createSettingsService({ scope: db.forGym }).get(gymId), portalInvitations, scope: db.forHousehold, waivers, checkout, links, receiptKey: new Uint8Array(32).fill(7), stylesheet: async () => '' });
+  const service = configureLinkPages({ brandingFor: publicBrandingReader(db.forGym), portalInvitations, scope: db.forHousehold, waivers, checkout, links, receiptKey: new Uint8Array(32).fill(7), stylesheet: async () => '' });
   const app = (resolvedGym = gymId, principal: Principal = { kind: 'anonymous' }) => createApp({ clock, skipSetup: true, authorize,
     origin: 'https://gym.example.test', contributions: areaContributions,
     resolveGym: async (c, next) => { c.set('context', { ...c.get('context'), gym: { gymId: resolvedGym, timezone: 'UTC', enabledModules: new Set(), ...spoken } }); await next(); },
@@ -143,7 +144,7 @@ describe('signed-link pages through production registrations', () => {
     });
     const brandingFor = vi.fn(async () => {
       started.add('branding'); await gate;
-      return { name: 'One branded gym', branding: { logoKey: f.gymId + '/logo.png' } };
+      return { name: 'One branded gym', logoKey: f.gymId + '/logo.png' };
     });
     configureLinkPages({ brandingFor, portalInvitations: f.portalInvitations, scope: db.forHousehold,
       waivers: f.waivers, checkout: f.checkout, links: f.links, receiptKey: new Uint8Array(32).fill(7),
@@ -162,6 +163,24 @@ describe('signed-link pages through production registrations', () => {
     const otherGym = uuidv7(); await factory('gyms', otherGym, { name: 'Other Academy' });
     const foreign = await f.app(otherGym).request('/l/' + f.link.token), html = await foreign.text();
     expect(foreign.status).toBe(404); expect(html).toContain('Other Academy'); expect(html).not.toContain('North &lt;Gym&gt;');
+  });
+  it("shows the request gym's published phone and email, the same read as the public pages, and words the page without them", async () => {
+    const f = await fixture('update_card'), otherGym = uuidv7();
+    const unset = await (await f.app().request('/l/' + f.link.token)).text();
+    expect(unset).not.toContain('href="tel:'); expect(unset).not.toContain('href="mailto:'); expect(unset).toContain('Ask at the gym for help.');
+    const missing = await (await f.app().request('/l/' + 'x'.repeat(43))).text();
+    expect(missing).toContain('or ask at the gym for a new link.'); expect(missing).not.toContain('href="mailto:');
+    const store = createModuleSettings({ scope: db.forGym });
+    await store.save({ gymId: f.gymId, actor: { kind: 'system' } }, 'website', (await store.get(f.gymId, 'website')).revision,
+      () => ({ value: { phone: '+1 (604) 555-0100', email: 'north@example.test', secret: 'Not public' } }));
+    await factory('gyms', otherGym, { name: 'Other Academy', settings: { modules: { website: { email: 'other@example.test' } } } });
+    for (const path of ['/l/' + f.link.token, '/l/' + 'x'.repeat(43)]) {
+      const page = await (await f.app().request(path)).text();
+      expect(page).toContain('href="tel:+16045550100"'); expect(page).toContain('href="mailto:north@example.test"');
+      expect(page).not.toContain('Not public'); expect(page).not.toContain('other@example.test');
+    }
+    const foreign = await (await f.app(otherGym).request('/l/' + f.link.token)).text();
+    expect(foreign).toContain('href="mailto:other@example.test"'); expect(foreign).not.toContain('north@example.test'); expect(foreign).not.toContain('href="tel:');
   });
   it('claims onboarding access only for the verified household, rejecting cross-gym and forged household requests', async () => {
     const f = await fixture('onboarding'), otherGym = uuidv7(); await factory('gyms', otherGym);
@@ -289,7 +308,7 @@ describe('signed-link pages through production registrations', () => {
   });
   it('uses the configured translation and gym locale on resource, cleared and return pages', async () => {
     const f = await fixture();
-    configureLinkPages({ brandingFor: gymId => createSettingsService({ scope: db.forGym }).get(gymId), scope: db.forHousehold, waivers: f.waivers, checkout: f.checkout, links: f.links, receiptKey: new Uint8Array(32).fill(7),
+    configureLinkPages({ brandingFor: publicBrandingReader(db.forGym), scope: db.forHousehold, waivers: f.waivers, checkout: f.checkout, links: f.links, receiptKey: new Uint8Array(32).fill(7),
       t: createTranslator({ 'public/links': { cleared: 'Effacé', unavailable: 'Indisponible', pay_invoice: 'Payer' } }), localeFor: gymId => { expect(gymId).toBe(f.gymId); return 'fr-CA'; } });
     for (const [path, title] of [['/l/cleared', 'Effacé'], ['/l/return', 'Indisponible'], ['/l/' + f.link.token, 'Payer']]) {
       const page = await (await f.app().request(path!)).text(); expect(page).toContain(title); expect(page).toContain('lang="fr-CA"');
@@ -299,7 +318,7 @@ describe('signed-link pages through production registrations', () => {
     const f = await fixture(), log = vi.fn(), previous = setLogSink(log);
     const read = vi.fn(async (): Promise<string> => { throw new Error('ENOENT'); });
     try {
-      configureLinkPages({ brandingFor: gymId => createSettingsService({ scope: db.forGym }).get(gymId), scope: db.forHousehold, waivers: f.waivers, checkout: f.checkout, links: f.links, receiptKey: new Uint8Array(32).fill(7),
+      configureLinkPages({ brandingFor: publicBrandingReader(db.forGym), scope: db.forHousehold, waivers: f.waivers, checkout: f.checkout, links: f.links, receiptKey: new Uint8Array(32).fill(7),
         stylesheet: cachedLinkAsset('links.css', read), browserScript: cachedLinkAsset('links.js', read) });
       for (const path of ['/l/styles.css', '/l/client.js']) for (let i = 0; i < 2; i++) {
         const response = await f.app().request(path); expect(response.status).toBe(503);

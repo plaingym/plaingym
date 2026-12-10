@@ -28,7 +28,8 @@ beforeAll(async () => {
   const key = parseEncryptionKey('aa'.repeat(32));
   await factory('gyms', gymA, { name: 'Gym A', stripeConfig: encryptSecret(key, { secretClass: 'stripe_config', owner: gymA }, 'rk_test_private'),
     backupPublicKey: 'age1publickey', backupDestination: { endpoint: 'https://s3.example.test', region: 'auto', bucket: 'backups' },
-    settings: { setup: { completedSteps: [0, 1, 2, 3, 4, 5, 6, 7, 8], completed: true }, privateConfig: 'secret' } });
+    settings: { setup: { completedSteps: [0, 1, 2, 3, 4, 5, 6, 7, 8], completed: true }, privateConfig: 'secret',
+      modules: { website: { email: 'hello@gym-a.example.test' } } } });
   await factory('gyms', gymB, { name: 'Gym B', settings: { setup: { completedSteps: [0, 1], completed: false } } });
   userId = (await factory('authUser', gymA)).id;
   await factory('members', gymA, { firstName: 'Ana', lastName: 'Silva' });
@@ -61,11 +62,11 @@ describe('go-live switches and checklist', () => {
   it('reports readiness from this gym only and never exposes credentials', async () => {
     const a = await service.checklist(gymA), b = await service.checklist(gymB);
     expect(status(a)).toEqual({ gym_details: 'ready', members_imported: 'ready', schedule_ready: 'ready', stripe_ready: 'ready',
-      cards_collected: 'not_applicable', waivers_signed: 'not_applicable', online_joining: 'needs_attention', smtp_ready: 'ready', sms_ready: 'not_applicable', backup_ready: 'ready',
+      cards_collected: 'not_applicable', waivers_signed: 'not_applicable', online_joining: 'needs_attention', public_contact: 'ready', smtp_ready: 'ready', sms_ready: 'not_applicable', backup_ready: 'ready',
       webhook_ready: 'needs_attention', reconciliation_complete: 'ready', past_due_dates: 'ready' });
     // Gym B has an unfinished wizard, only an erased member, and nothing configured; gym A's rows never count.
     expect(status(b)).toMatchObject({ gym_details: 'needs_attention', members_imported: 'needs_attention', schedule_ready: 'needs_attention',
-      stripe_ready: 'needs_attention', smtp_ready: 'needs_attention', backup_ready: 'needs_attention' });
+      stripe_ready: 'needs_attention', public_contact: 'needs_attention', smtp_ready: 'needs_attention', backup_ready: 'needs_attention' });
     expect(a.items.every((item) => item.message && !item.message.includes(':'))).toBe(true);
     expect(JSON.stringify(a)).not.toMatch(/rk_test|privateConfig|secret|age1/);
     expect(a).toMatchObject({ billingEnabled: false, memberEmailsEnabled: false });

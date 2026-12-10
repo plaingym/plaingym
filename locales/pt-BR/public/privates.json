@@ -5,6 +5,7 @@
   "membersOnly": "Entre no portal do aluno para reservar uma aula particular.",
   "signIn": "Entrar no portal do aluno",
   "unavailable": "Fale com a academia para reservar uma aula particular.",
+  "unavailableInPerson": "As aulas particulares não podem ser reservadas online agora. Pergunte na academia para reservar uma.",
   "lessons": "Aulas e preços",
   "typeTitle_one": "{name} ({count} minuto)",
   "typeTitle_other": "{name} ({count} minutos)",

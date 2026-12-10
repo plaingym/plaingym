@@ -148,10 +148,12 @@ describe('the page and its open times', () => {
     expect(state.leads.map(lead => lead.language)).toEqual(['pt-BR']);
   });
 
-  it('says "Contact the gym to book a private lesson." with no lesson type that has an instructor with availability', async () => {
+  it('says to ask at the gym with no lesson type that has an instructor with availability and no published contact', async () => {
     const f = await publicFixture();
     await db.forGym(f.gymId, tx => tx.delete(privateAvailabilityWindows));
-    expect(await (await f.call('/privates')).text()).toContain('Contact the gym to book a private lesson.');
+    const html = await (await f.call('/privates')).text();
+    expect(html).toContain('Private lessons cannot be booked online right now. Ask at the gym to book one.');
+    expect(html).not.toContain('Contact the gym');
     expect((await (await f.call('/api/public/privates/options')).json() as { data: unknown }).data).toMatchObject({ state: 'unavailable', lessonTypes: [], pay: [] });
   });
 

@@ -856,10 +856,12 @@ describe('core public pages through the production registrations', () => {
     const f = await fixture();
     await db.forGym(f.otherGym, tx => tx.delete(waiverSignatures));
     // The other gym has no fee but still has a waiver.
-    const html = await (await f.app(f.otherGym).request(origin + '/drop-in')).text(); expect(html).toContain('confirm the mat fee');
+    const html = await (await f.app(f.otherGym).request(origin + '/drop-in')).text(); expect(html).toContain('The mat fee is not listed online');
     await f.waivers.retireTemplate({ gymId: f.otherGym, actor: { kind: 'system' } }, f.foreignTemplate.id, { expectedVersion: 1 });
     const unavailable = await (await f.app(f.otherGym).request(origin + '/drop-in')).text();
-    expect(unavailable).toContain('contact the gym to arrange'); expect(unavailable).not.toContain('data-public-form');
+    // The other gym published no contact details, so the page sends visitors to the gym in person.
+    expect(unavailable).toContain('Ask at the gym to arrange your visit'); expect(unavailable).not.toContain('data-public-form');
+    expect(unavailable).not.toContain('Contact the gym');
   });
   it('refuses foreign logo keys and active content instead of redirecting to arbitrary branding URLs', async () => {
     const f = await fixture();
