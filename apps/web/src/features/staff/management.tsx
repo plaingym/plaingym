@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useState, type ComponentType, type FormEvent, type ReactNode } from 'react';
 import { canStaff, type StaffRole } from '@plaingym/shared';
 import type { StaffProfile, StaffRoleRecord, StaffProfileListResponse, AssignableStaffRole } from '@plaingym/shared/contracts';
 import { Input } from '../../components/ui/input.js';
@@ -36,7 +36,9 @@ function Notice({ message }: { message: string }) {
 export function canResetStaffPassword(actorRoles: readonly StaffRole[], target: StaffRole) {
   return target !== 'owner' && (actorRoles.includes('owner') || (actorRoles.includes('admin') && ['coach', 'front_desk'].includes(target)));
 }
-export function StaffManagement({ roles: actorRoles, passwordEnabled, services = client }: { roles: readonly StaffRole[]; passwordEnabled: boolean; services?: StaffClient }) {
+/** Shown below a saved profile's form, such as the profile's credentials. */
+export type StaffProfileSection = ComponentType<{ staffProfileId: string }>;
+export function StaffManagement({ roles: actorRoles, passwordEnabled, services = client, profileSection: ProfileSection }: { roles: readonly StaffRole[]; passwordEnabled: boolean; services?: StaffClient; profileSection?: StaffProfileSection }) {
   const [profiles, setProfiles] = useState<StaffProfileListResponse | null>(null), [roles, setRoles] = useState<StaffRoleRecord[]>([]);
   const [totalRoles, setTotalRoles] = useState(0), [offset, setOffset] = useState(0), [roleOffset, setRoleOffset] = useState(0), [search, setSearch] = useState('');
   const [editing, setEditing] = useState<StaffProfile | null>(null), [creating, setCreating] = useState(false);
@@ -135,6 +137,7 @@ export function StaffManagement({ roles: actorRoles, passwordEnabled, services =
         </fieldset>
         <div className="flex flex-col gap-2 sm:flex-row"><Button type="submit" disabled={busy}>{label('save')}</Button><Button variant="outline" disabled={busy} onClick={closeEditor}>{label('cancel')}</Button></div>
       </form>
+      {editing && ProfileSection && <div className="mt-6"><ProfileSection staffProfileId={editing.id}/></div>}
     </Dialog>}
     <PageSection className="print:hidden" title={label('access')}>
       <div className="flex items-center gap-1"><p className="text-sm text-muted-foreground">{label('accessHelp')}</p>

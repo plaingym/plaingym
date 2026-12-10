@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// One batch read of every holder's standing per credential type on a day: the record that decides it and its state.
+import { and, eq, inArray, or, type SQL } from 'drizzle-orm';
+import { credentialRecords, credentialTypes, staffProfiles, type Transaction } from '@plaingym/db';
+import type { CredentialState } from '@plaingym/shared/contracts';
+import { bestRecord, expiringWindow, expiringWindowDays } from './state.js';
+
+export type CredentialRecordRow = typeof credentialRecords.$inferSelect;
+export type CredentialHolderKey = { readonly kind: 'member'; readonly id: string } | { readonly kind: 'staff'; readonly id: string };
+export interface HolderStanding {
+  readonly holder: CredentialHolderKey;
+  readonly typeId: string;
+  readonly state: CredentialState;
+  /** The record that decides the state; null when `missing`. */
+  readonly record: CredentialRecordRow | null;
+}
+export interface HolderQuery {
+  /** The gym-zone calendar day to judge on (`credentialDay`). */
+  readonly today: string;
+  readonly memberIds?: readonly string[];
+  readonly staffProfileIds?: readonly string[];
+  /** Only these types; all of the gym's when absent. */
+  readonly typeIds?: readonly string[];
+  /** Restricted types count only for a reader with `credentials.restricted`; every caller says which. */
+  readonly includeRestricted: boolean;
+}
+export interface HolderStandings {
+  /** Every requested holder and type with at least one record. */
+  readonly entries: readonly HolderStanding[];
+  /** One holder's standing for one type: `missing` without a record. */
+  get(holder: CredentialHolderKey, typeId: string): HolderStanding;
+}
+/** The rows a holder's records sit on: a member and the staff profiles linked to it are one holder. */
+export interface HolderIdentity { readonly memberId: string | null; readonly staffProfileIds: readonly string[] }
+
+const chunk = 1000;
+const key = (holder: CredentialHolderKey, typeId: string) => `${holder.kind}:${holder.id}:${typeId}`;
+function pieces<T>(values: Iterable<T>): T[][] {
+  const all = [...new Set(values)], out: T[][] = [];
+  for (let start = 0; start < all.length; start += chunk) out.push(all.slice(start, start + chunk));
+  return out;
+}
+
+/** A member with the profiles linked to it, and a profile with the member it is linked to, read in batches. */
+async function identities(tx: Transaction, memberIds: readonly string[], profileIds: readonly string[]) {
+  const out: { holder: CredentialHolderKey; identity: HolderIdentity }[] = [];
+  const profilesOf = new Map<string, string[]>(), memberOf = new Map<string, string | null>();
+  for (const ids of pieces(memberIds)) for (const row of await tx.select({ id: staffProfiles.id, memberId: staffProfiles.memberId })
+    .from(staffProfiles).where(inArray(staffProfiles.memberId, ids))) profilesOf.set(row.memberId!, [...profilesOf.get(row.memberId!) ?? [], row.id]);
+  for (const ids of pieces(profileIds)) for (const row of await tx.select({ id: staffProfiles.id, memberId: staffProfiles.memberId })
+    .from(staffProfiles).where(inArray(staffProfiles.id, ids))) memberOf.set(row.id, row.memberId);
+  for (const id of new Set(memberIds)) out.push({ holder: { kind: 'member', id }, identity: { memberId: id, staffProfileIds: profilesOf.get(id) ?? [] } });
+  for (const id of new Set(profileIds)) if (memberOf.has(id))
+    out.push({ holder: { kind: 'staff', id }, identity: { memberId: memberOf.get(id) ?? null, staffProfileIds: [id] } });
+  return out;
+}
+
+/** Reads inside the caller's `forGym` transaction, so the gym's row-level security bounds it. */
+export async function readHolderStandings(tx: Transaction, query: HolderQuery): Promise<HolderStandings> {
+  if (query.typeIds && !query.typeIds.length) return standings([]);
+  const holders = await identities(tx, query.memberIds ?? [], query.staffProfileIds ?? []);
+  const byMember = new Map<string, CredentialHolderKey[]>(), byProfile = new Map<string, CredentialHolderKey[]>();
+  for (const { holder, identity } of holders) {
+    if (identity.memberId) byMember.set(identity.memberId, [...byMember.get(identity.memberId) ?? [], holder]);
+    for (const profile of identity.staffProfileIds) byProfile.set(profile, [...byProfile.get(profile) ?? [], holder]);
+  }
+  const filters: SQL[] = [];
+  if (query.typeIds) filters.push(inArray(credentialRecords.typeId, [...new Set(query.typeIds)]));
+  if (!query.includeRestricted) filters.push(eq(credentialTypes.restricted, false));
+  const holderFilters = [...pieces(byMember.keys()).map(ids => inArray(credentialRecords.memberId, ids)),
+    ...pieces(byProfile.keys()).map(ids => inArray(credentialRecords.staffProfileId, ids))];
+  const windows = new Map<string, number>(), grouped = new Map<string, { holder: CredentialHolderKey; typeId: string; records: CredentialRecordRow[] }>();
+  for (const holderFilter of holderFilters) {
+    const rows = await tx.select({ record: credentialRecords, reminderDays: credentialTypes.reminderDays }).from(credentialRecords)
+      .innerJoin(credentialTypes, and(eq(credentialTypes.gymId, credentialRecords.gymId), eq(credentialTypes.id, credentialRecords.typeId)))
+      .where(and(holderFilter, ...filters));
+    for (const { record, reminderDays } of rows) {
+      windows.set(record.typeId, expiringWindow({ reminderDays }));
+      const targets = new Set([...record.memberId ? byMember.get(record.memberId) ?? [] : [],
+        ...record.staffProfileId ? byProfile.get(record.staffProfileId) ?? [] : []]);
+      for (const holder of targets) {
+        const id = key(holder, record.typeId), group = grouped.get(id) ?? { holder, typeId: record.typeId, records: [] };
+        if (!group.records.some(existing => existing.id === record.id)) group.records.push(record);
+        grouped.set(id, group);
+      }
+    }
+  }
+  return standings([...grouped.values()].map(group => ({ holder: group.holder, typeId: group.typeId,
+    ...bestRecord(group.records, query.today, windows.get(group.typeId) ?? expiringWindowDays) })));
+}
+
+function standings(entries: HolderStanding[]): HolderStandings {
+  const index = new Map(entries.map(entry => [key(entry.holder, entry.typeId), entry]));
+  return { entries, get: (holder, typeId) => index.get(key(holder, typeId)) ?? { holder, typeId, state: 'missing', record: null } };
+}
+
+/** Every record on one holder's rows, for a full history read that matches the batch. */
+export function holderRecordFilter(identity: HolderIdentity): SQL {
+  const filters = [identity.memberId ? eq(credentialRecords.memberId, identity.memberId) : undefined,
+    identity.staffProfileIds.length ? inArray(credentialRecords.staffProfileId, [...identity.staffProfileIds]) : undefined]
+    .filter((value): value is SQL => !!value);
+  if (!filters.length) throw new Error('A holder needs a member or a staff profile');
+  return filters.length === 1 ? filters[0]! : or(...filters)!;
+}

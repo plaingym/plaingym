@@ -43,6 +43,6 @@ it('reads Podium with photos on for a gym\'s settings, and every member\'s photo
     }
     await expect(maintenance.sql`update display_settings set leaderboard_style = 'carousel' where id = ${settingsId}`)
       .rejects.toMatchObject({ constraint_name: 'display_settings_leaderboard_style_check' });
-    expect(await assertCatalog(maintenance.sql)).toEqual({ tableCount: 109, tenantTableCount: 97 });
+    expect(await assertCatalog(maintenance.sql)).toEqual({ tableCount: 114, tenantTableCount: 102 });
   } finally { await maintenance.close(); }
 });

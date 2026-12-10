@@ -118,6 +118,11 @@ const defaults = {
   erasureRedactionJobs: () => ({ jobKey: `redact-earlier:${uuidv7()}` }),
   erasureBillingEmailClears: () => ({ erasureId: uuidv7(), householdId: uuidv7() }),
   gymMarkers: () => ({ key: 'waiver.signature_image.deleted', subjectId: uuidv7(), setAt: date }),
+  credentialTypes: () => ({ name: uuidv7() }),
+  credentialTypeClassTags: () => ({}),
+  credentialRecords: () => ({ status: 'current' }),
+  credentialReminderSends: () => ({ step: 30, sentAt: date }),
+  credentialSettings: () => ({}),
 } satisfies { [K in TableName]: () => Partial<Insert<K>> };
 export const factoryTableNames = Object.keys(defaults) as TableName[];
 const bySqlName = new Map<string, TableName>(Object.entries(schema).map(([key, table]) => [getTableName(table), key as TableName]));
@@ -137,6 +142,9 @@ export function createFactories(database: Pick<ReturnType<typeof scopedDatabase>
     }
     const values: Record<string, unknown> = { ...defaults[name](), ...inherited, ...(name === 'gyms' ? { id: gymId } : {}),
       ...('gymId' in columns ? { gymId } : {}), ...overrides };
+    // A credential record has exactly one holder, both optional columns: with neither given, it gets a new member.
+    if (name === 'credentialRecords' && values.memberId === undefined && values.staffProfileId === undefined)
+      values.memberId = (await build(tx, 'members', gymId, {})).id;
     const property = (table: PgTable, columnName: string) => {
       const entry = Object.entries(getTableColumns(table)).find(([, column]) => column.name === columnName);
       if (!entry) throw new Error('Unknown factory column');

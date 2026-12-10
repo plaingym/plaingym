@@ -29,7 +29,7 @@ it('adds the audit read order and an empty mark table a gym sees only its own ro
       .toEqual([{ indexdef: 'CREATE INDEX audit_events_gym_created_idx ON public.audit_events USING btree (gym_id, created_at, id)' }]);
     // No mark yet, so each step first reads the whole history.
     expect(Array.from(await maintenance.sql`select id from audit_catchup_marks`)).toEqual([]);
-    expect(await assertCatalog(maintenance.sql)).toEqual({ tableCount: 109, tenantTableCount: 97 });
+    expect(await assertCatalog(maintenance.sql)).toEqual({ tableCount: 114, tenantTableCount: 102 });
 
     await inGym(gymA, sql => sql`insert into audit_catchup_marks (id, gym_id, step, read_created_at, read_id) values (${markId}, ${gymA}, 'step', now(), ${uuidv7()})`);
     expect(Array.from(await inGym(gymA, sql => sql`select id from audit_catchup_marks`))).toEqual([{ id: markId }]);

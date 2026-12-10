@@ -124,6 +124,11 @@ The section menu uses the same availability hooks, wraps on phones, and links to
 each section. Gym details comes first; go-live comes after the configuration sections.
 The page scrolls to and focuses a section named in the URL hash once that section
 renders, including links from the dashboard and sections whose availability loads later.
+
+Member-tab registrations may supply a `listed` hook the same way. The profile calls it in a
+component of its own for each permitted tab and shows the tab only once the hook returns true,
+so a tab whose availability is still loading never appears and then vanishes. The credentials
+tab uses it to stay out until the gym has a credential type.
 The Language and region panel inside Gym details is a target of its own
 (`/admin/settings#language-and-region`), followed once the gym's settings are read.
 It follows layout changes while the other sections load, then yields on the first

@@ -214,6 +214,9 @@ keeps these tables in step with it.
 | `links.send` | yes | yes | | yes |
 | `announcements.send` | yes | yes | | |
 | `leads.manage` | yes | yes | | yes |
+| `credentials.read` | yes | yes | yes | yes |
+| `credentials.manage` | yes | yes | | yes |
+| `credentials.restricted` | yes | yes | | |
 | `reports.read` | yes | yes | yes | |
 | `reports.revenue` | yes | yes | | |
 | `payments.record` | yes | yes | | yes |
@@ -277,6 +280,19 @@ staff user; its `lead.contacted` audit holds the channel, stage, follow-up and
 revision, never the note. An erased member's contacts are deleted and their
 routes return 404. The dashboard's "Follow-ups due" tile also needs
 `leads.manage`, so a coach's dashboard runs none of its reads.
+
+The `credentials.*` capabilities cover members' and staff's credentials ([credentials.md](credentials.md)).
+`credentials.read` lets every staff role read credential types and the records on a member or a staff profile;
+`credentials.manage` lets owners, admins and front desk add, renew, edit and revoke records; setting types up in
+**Settings → Credentials** needs `settings.manage`. A **restricted** type (a background check, say) is fixed as
+restricted when it is created and holds only a status, the provider, a reference and dates: the server refuses a number,
+and no record route takes a file. Its type and records need `credentials.restricted` (owners and admins) as well, on every
+route: the type list, a holder's credentials and history, and a record's edit and revoke leave them out or answer 404
+without it, so a coach or front desk user never learns that one exists. Restricted records are in the owner's full data
+export (`data.export`). Credential rows have forced gym RLS and composite references, every change writes an audit row in
+its transaction with the record's type, holder, status and dates (never its number, provider or reference), and erasing
+or deleting a member deletes their records and releases their proof files after commit. Every credential route answers
+with `Cache-Control: no-store`.
 
 `reports.read` allows owners, admins and coaches to read `GET /api/reports/attendance`
 and `GET /api/reports/coaching`. The coaching answer depends on the viewer: owners

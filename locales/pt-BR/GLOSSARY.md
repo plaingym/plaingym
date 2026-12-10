@@ -30,6 +30,8 @@ it: **Cancelar reserva** → "Cancelar reserva de {name}", **Presente** → "Mar
 | drop-in | aula avulsa |
 | private lesson | aula particular |
 | waiver | termo de responsabilidade |
+| credential / renew / revoke | credencial / renovar / revogar |
+| governing body | entidade esportiva |
 | invoice / charge / payment / refund | fatura / cobrança / pagamento / reembolso |
 | discount / join code | desconto / código de matrícula |
 | card / bank debit | cartão / débito bancário |

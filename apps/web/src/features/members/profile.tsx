@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { canStaff, listedLanguage, type StaffRole } from '@plaingym/shared';
@@ -30,9 +30,25 @@ function tabFromHash() {
   try { return decodeURIComponent(window.location.hash.slice(1)) || undefined; } catch { return undefined; }
 }
 
+/** Calls a tab's `listed` hook in a component of its own, so the hooks called never depend on which tabs are permitted. */
+function ListedProbe({ id, useListed, report }: { id: string; useListed: () => boolean; report(id: string, listed: boolean): void }) {
+  const listed = useListed();
+  useEffect(() => { report(id, listed); }, [id, listed, report]);
+  return null;
+}
 export function MemberTabs({ memberId, roles, enabledModules, overview, registries = createRegistries() }: { memberId: string; roles: readonly StaffRole[]; enabledModules: ReadonlySet<string>; overview?: ReactNode; registries?: ReturnType<typeof createRegistries> }) {
+  // A tab with a `listed` hook shows once the hook says so; until then it stays out, so nothing appears and then vanishes.
+  const [listed, setListed] = useState<ReadonlySet<string>>(() => new Set());
+  const report = useCallback((id: string, shown: boolean) => setListed((current) => {
+    if (current.has(id) === shown) return current;
+    const next = new Set(current);
+    if (shown) next.add(id); else next.delete(id);
+    return next;
+  }), []);
+  const permitted = registries.memberTabs.forModules(enabledModules).filter((entry) => entry.enabled && entry.permission.kind === 'staff' && canStaff(roles, entry.permission.capability));
+  const probes = permitted.flatMap((entry) => entry.listed ? [<ListedProbe key={entry.id} id={entry.id} useListed={entry.listed} report={report}/>] : []);
   const entries = [...(overview ? [{ id: 'memberTabs.profile', labelKey: 'members/members:profile', component: () => null }] : []),
-    ...registries.memberTabs.forModules(enabledModules).filter((entry) => entry.enabled && entry.permission.kind === 'staff' && canStaff(roles, entry.permission.capability))];
+    ...permitted.filter((entry) => !entry.listed || listed.has(entry.id))];
   // A link may name the tab to open (`#memberTabs.portal-access`), such as the dashboard's confirmation shortlist.
   const [activeId, setActive] = useState<string | undefined>(tabFromHash);
   useEffect(() => {
@@ -42,8 +58,8 @@ export function MemberTabs({ memberId, roles, enabledModules, overview, registri
     return () => window.removeEventListener('hashchange', followHash);
   }, []);
   const active = entries.some((entry) => entry.id === activeId) ? activeId : entries[0]?.id;
-  if (!entries.length) return null;
-  return <div className="space-y-4"><div role="tablist" aria-label={text('profileTabs')} className="flex flex-wrap gap-2 border-b border-border pb-3">{entries.map((entry) => <Button type="button" key={entry.id} role="tab" id={'tab-' + entry.id} aria-controls={'panel-' + entry.id} aria-selected={active === entry.id} variant={active === entry.id ? 'default' : 'outline'} onClick={() => setActive(entry.id)}>{t(entry.labelKey)}</Button>)}</div>
+  if (!entries.length) return probes.length ? <>{probes}</> : null;
+  return <div className="space-y-4">{probes}<div role="tablist" aria-label={text('profileTabs')} className="flex flex-wrap gap-2 border-b border-border pb-3">{entries.map((entry) => <Button type="button" key={entry.id} role="tab" id={'tab-' + entry.id} aria-controls={'panel-' + entry.id} aria-selected={active === entry.id} variant={active === entry.id ? 'default' : 'outline'} onClick={() => setActive(entry.id)}>{t(entry.labelKey)}</Button>)}</div>
     {entries.map((entry) => { const Component = entry.component; return <section role="tabpanel" id={'panel-' + entry.id} aria-labelledby={'tab-' + entry.id} hidden={active !== entry.id} key={entry.id} className="min-w-0"><MemberTabActivity value={active === entry.id}>{entry.id === 'memberTabs.profile' ? overview : <Component memberId={memberId}/>}</MemberTabActivity></section>; })}</div>;
 }
 export function MemberProfile({ memberId }: { memberId: string }) {

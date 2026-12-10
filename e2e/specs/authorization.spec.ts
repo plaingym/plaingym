@@ -33,6 +33,7 @@ const matrix: Record<string, Role[]> = {
   'payments.custom': managers, 'emergency_contacts.read': all,
   'privates.manage': managers, 'privates.book': desk, 'privates.teach': all,
   'timers.manage': coaches, 'displays.manage': managers,
+  'credentials.read': all, 'credentials.manage': desk, 'credentials.restricted': managers,
 };
 const key = (entry: Pick<Entry, 'method' | 'path'>) => `${entry.method} ${entry.path}`;
 // Each intake form and its API route share ten attempts per gym/IP per fifteen minutes, before validation.

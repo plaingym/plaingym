@@ -25,6 +25,7 @@ import { forgetHouseholdCustomers } from '../billing/customer-adoption.js';
 import { promoteWaitlistForMember, type PromotionNoticeOptions } from '../bookings/bookings.js';
 import { portalMayBook } from '../bookings/bookings.rules.js';
 import { queueErasedMemberCancellations } from '../privates/erasure.js';
+import { eraseMemberCredentials } from '../credentials/erasure.js';
 import type { PhotoSource } from './photos.js';
 import { lockMemberForWrite, memberWriteScope, smsState, smsPhoneChange, readPhoneCountry, withoutSmsColumns, clearedMemberSms, clearedHouseholdSms, auditSmsCleared, auditSmsConsent, type SmsSource } from './member-write.js';
 import { readGymSettings, readGymTimezone } from '../settings/settings.js';
@@ -386,6 +387,8 @@ export function createMembersService(options: MembersOptions = {}) {
         await tx.update(memberRanks).set({ notes: null }).where(eq(memberRanks.memberId, id));
         // Erasure on request removes signed waivers too: their snapshot, signature image and IP address.
         const waivers = await tx.delete(waiverSignatures).where(eq(waiverSignatures.memberId, id)).returning({ key: waiverSignatures.signatureImageKey });
+        // And every credential record, with its proof file: numbers and dates that identify the person.
+        const credentials = await eraseMemberCredentials(tx, id);
         await tx.delete(householdUsers).where(eq(householdUsers.memberId, id));
         await tx.update(signedLinks).set({ revokedAt: now }).where(and(eq(signedLinks.memberId, id), isNull(signedLinks.revokedAt)));
         // No delivery record keeps a value derived from the member's address (`infra/email/README.md`).
@@ -428,6 +431,7 @@ export function createMembersService(options: MembersOptions = {}) {
         }
         await audit(tx, context, 'member.anonymized', 'member', id);
         if (waivers.length) await audit(tx, context, 'member.waivers.deleted', 'member', id);
+        if (credentials.count) await audit(tx, context, 'member.credentials.deleted', 'member', id);
         // The cleared provider customer ID (not personal data) stays on record until its redaction is confirmed.
         const erasure = await audit(tx, context, last ? 'household.anonymized' : 'household.pin.cleared', 'household', home.id,
           last && billing?.customerId ? { stripeCustomerId: billing.customerId } : undefined,
@@ -459,7 +463,7 @@ export function createMembersService(options: MembersOptions = {}) {
         // The payload's erasure time bounds how long a failing job waits before it uses its attempts.
         for (const release of releases) await cleanup.jobs.enqueue(releaseErasedCheckoutJob, { ...release, erasedAt: now.toISOString() },
           { ...queued, idempotencyKey: `release-checkout:${erasure.id}:${release.invoiceId}` }, transaction);
-        const files = [...(before.photoKey ? [before.photoKey] : []), ...waivers.map((waiver) => waiver.key)];
+        const files = [...(before.photoKey ? [before.photoKey] : []), ...waivers.map((waiver) => waiver.key), ...credentials.files];
         await queueReleasedFiles(transaction, cleanup, files, `release:${id}`, now);
         return { member: member(row), householdId: home.id, householdErased: last, freedSessionIds, revokedCards, erasedCustomerId: last ? billing?.customerId ?? null : null, files };
       }));
@@ -513,6 +517,7 @@ export function createMembersService(options: MembersOptions = {}) {
           await tx.delete(memberTagLinks).where(eq(memberTagLinks.memberId, id));
           await tx.delete(memberRanks).where(eq(memberRanks.memberId, id));
           const waivers = await tx.delete(waiverSignatures).where(eq(waiverSignatures.memberId, id)).returning({ key: waiverSignatures.signatureImageKey });
+          const credentials = await eraseMemberCredentials(tx, id);
           const lead = await tx.select({ id: leads.id }).from(leads).where(eq(leads.memberId, id));
           if (lead.length) await tx.delete(leadContacts).where(inArray(leadContacts.leadId, lead.map((row) => row.id)));
           await tx.delete(leads).where(eq(leads.memberId, id));
@@ -538,7 +543,7 @@ export function createMembersService(options: MembersOptions = {}) {
             await forgetUnheldSmsOptOut(tx, home.phoneE164);
             await audit(tx, context, 'household.deleted', 'household', home.id);
           }
-          const files = [...(before.photoKey ? [before.photoKey] : []), ...waivers.map((waiver) => waiver.key)];
+          const files = [...(before.photoKey ? [before.photoKey] : []), ...waivers.map((waiver) => waiver.key), ...credentials.files];
           await queueReleasedFiles(transaction, cleanup, files, `release-deleted:${id}`, now);
           return { householdId: home.id, householdDeleted: last, freedSessionIds, files };
         }));

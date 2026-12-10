@@ -53,6 +53,7 @@ import { registration as part48 } from '../features/portal/privates/book/registr
 import { registration as part49 } from '../features/portal/privates/packs/registrations.js';
 import { registration as part50 } from '../features/displays/registrations.js';
 import { registration as part51 } from '../features/timers/registrations.js';
+import { registration as part52 } from '../features/credentials/registrations.js';
 
 export interface ExtensionViewProps {
   memberId?: string;
@@ -63,8 +64,13 @@ export interface SettingsSection extends ViewEntry<ExtensionView> {
   /** Optional React hook, called in the section's own component after permission/module filtering. */
   readonly listed?: () => boolean;
 }
-export type WebRegistration = Omit<WebContribution<ExtensionView>, 'settingsSections'> & {
+export interface MemberTab extends ViewEntry<ExtensionView> {
+  /** Optional React hook, called in the tab's own component after permission/module filtering; the tab shows only while it returns true. */
+  readonly listed?: () => boolean;
+}
+export type WebRegistration = Omit<WebContribution<ExtensionView>, 'settingsSections' | 'memberTabs'> & {
   readonly settingsSections?: readonly SettingsSection[];
+  readonly memberTabs?: readonly MemberTab[];
 };
 export const webContributions: readonly WebRegistration[] = [
   part0,
@@ -119,10 +125,14 @@ export const webContributions: readonly WebRegistration[] = [
   part49,
   part50,
   part51,
+  part52,
 ];
 export function createRegistries(additional: readonly WebRegistration[] = []) {
   const contributions = [...webContributions, ...additional];
-  const settingsSections = new Registry<SettingsSection>();
-  for (const contribution of contributions) settingsSections.registerAll(contribution.settingsSections ?? []);
-  return { ...createWebRegistries(contributions), settingsSections };
+  const settingsSections = new Registry<SettingsSection>(), memberTabs = new Registry<MemberTab>();
+  for (const contribution of contributions) {
+    settingsSections.registerAll(contribution.settingsSections ?? []);
+    memberTabs.registerAll(contribution.memberTabs ?? []);
+  }
+  return { ...createWebRegistries(contributions), settingsSections, memberTabs };
 }

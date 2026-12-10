@@ -96,7 +96,9 @@ export async function targetOf(gym: Context): Promise<Target> {
     paymentMethodId: gym.paymentMethodId, linkId: gym.linkId, campaignId: gym.campaignId, announcementId: gym.announcementId, attendanceId: gym.attendanceId, scheduleTemplateId: gym.scheduleTemplateId, classTagId: gym.classTagId,
     exportId: gym.exportId, importId: gym.importId, uploadId: gym.uploadId, previewId: gym.previewId, paidInvoiceId: gym.paidInvoiceId, photoId: photo.id,
     instructorId: gym.instructorId, windowId: gym.windowId, timeOffId: gym.timeOffId, lessonTypeId: gym.lessonTypeId, privateBookingId: gym.privateBookingId,
-    timerId: gym.timerId, coverSessionId: cover.sessionId, coverRequestId: cover.requestId, displayDocumentId: displayDocument.id };
+    timerId: gym.timerId, coverSessionId: cover.sessionId, coverRequestId: cover.requestId, displayDocumentId: displayDocument.id,
+    // The credential routes name a credential type `typeId` and a credential record `recordId`.
+    typeId: gym.credentialTypeId, recordId: gym.credentialRecordId };
   // Every kind of record exists in the gym's fixtures: an ID nothing holds would make a refusal prove nothing.
   for (const [name, id] of Object.entries(ids)) expect(id, `${gym.slug} fixture holds a ${name}`).toBeTruthy();
   const secrets = [...new Set([...Object.values(ids).filter((value) => value !== missingId), gym.gymId, gym.name, gym.student.lastName, gym.sessionName,

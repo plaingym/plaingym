@@ -596,6 +596,18 @@ scan of a few buffers.
 
 Keep the SQL file name, journal tag, index and snapshot name aligned.
 
+Migration `0084_credentials.sql` adds five empty gym-owned tables with forced row-level security and composite gym
+references (`src/schema/credentials.ts`): `credential_types`, `credential_type_class_tags`, `credential_records`,
+`credential_reminder_sends` and `credential_settings`. A type's name is unique among the gym's types that aren't
+archived (`credential_types_name_key`, partial on `archived_at is null`); `credential_types_restricted_check` keeps a
+restricted type without a number, proof or self-submission. A record belongs to exactly one holder, a member or a
+staff profile (`credential_records_holder_check`), and carries a rejection reason only while rejected
+(`credential_records_rejection_check`). A member, staff profile or type with records can't be deleted: member erasure
+and deletion delete the member's records first, and a type with records is archived. Class tag links go with their
+type or tag, and reminder sends with their record (`on delete cascade`); a reminder send is unique per record and step.
+`credential_types` holds every per-type option column with its default. The rules are in
+`apps/server/src/areas/credentials/README.md`.
+
 `databaseCode(error)` returns a database error's SQLSTATE code, also when Drizzle wraps the driver
 error as a cause. `isConnectionError(error)` says whether an error, or one of its causes, means the
 database itself is unusable: a lost, refused or timed-out connection (SQLSTATE class `08`, the

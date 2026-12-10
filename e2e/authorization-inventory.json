@@ -1406,5 +1406,17 @@
   {"method": "GET", "path": "/display/{token}/leaderboard/photos/{photo}", "permission": {"kind": "public"}},
   {"method": "GET", "path": "/public/displays/refresh.js", "permission": {"kind": "public"}},
   {"method": "GET", "path": "/display/{token}/documents/{id}", "permission": {"kind": "public"}},
-  {"method": "GET", "path": "/display/{token}/documents/{id}/file", "permission": {"kind": "public"}}
+  {"method": "GET", "path": "/display/{token}/documents/{id}/file", "permission": {"kind": "public"}},
+  {"method": "GET", "path": "/api/credentials/types", "permission": {"kind": "staff", "capability": "credentials.read"}},
+  {"method": "POST", "path": "/api/credentials/types", "permission": {"kind": "staff", "capability": "settings.manage"}},
+  {"method": "PATCH", "path": "/api/credentials/types/{typeId}", "permission": {"kind": "staff", "capability": "settings.manage"}},
+  {"method": "POST", "path": "/api/credentials/types/{typeId}/archive", "permission": {"kind": "staff", "capability": "settings.manage"}},
+  {"method": "POST", "path": "/api/credentials/types/{typeId}/restore", "permission": {"kind": "staff", "capability": "settings.manage"}},
+  {"method": "DELETE", "path": "/api/credentials/types/{typeId}", "permission": {"kind": "staff", "capability": "settings.manage"}},
+  {"method": "GET", "path": "/api/credentials/settings", "permission": {"kind": "staff", "capability": "settings.manage"}},
+  {"method": "GET", "path": "/api/credentials/members/{memberId}", "permission": {"kind": "staff", "capability": "credentials.read"}},
+  {"method": "GET", "path": "/api/credentials/staff/{staffProfileId}", "permission": {"kind": "staff", "capability": "credentials.read"}},
+  {"method": "POST", "path": "/api/credentials/records", "permission": {"kind": "staff", "capability": "credentials.manage"}},
+  {"method": "PATCH", "path": "/api/credentials/records/{recordId}", "permission": {"kind": "staff", "capability": "credentials.manage"}},
+  {"method": "POST", "path": "/api/credentials/records/{recordId}/revoke", "permission": {"kind": "staff", "capability": "credentials.manage"}}
 ]

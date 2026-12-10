@@ -95,6 +95,8 @@ export interface GymFixture {
   instructorId: string; windowId: string; timeOffId: string; lessonTypeId: string; privateBookingId: string;
   /** A round timer. */
   timerId: string;
+  /** A credential type, and the student's record of it. */
+  credentialTypeId: string; credentialRecordId: string;
 }
 export interface Context extends GymFixture {
   owner: Client; coach: Client; household: Client; device: Client;
@@ -346,7 +348,21 @@ export async function createGym(gym: (typeof gyms)[number], afterWrite: (step: '
       { name, rounds: 3, roundSeconds: 120, restSeconds: 30, prepSeconds: 5, warningSeconds: 10 })).data;
   });
 
-  return { slug: gym.slug, name: gym.name, origin: gym.origin, gymId: opened.gymId, ownerEmail: gym.ownerEmail, coachEmail, stripeKey, ...privates, timerId: timer.id,
+  // A credential type and the student's record of it, found by the type's name and on the student when an earlier run made them.
+  const credentials = await step('credentials', async () => {
+    const name = gym.name + ' license';
+    const types = (await owner.json<{ data: (RecordId & { name: string })[] }>('/api/credentials/types?includeArchived=true')).data;
+    const type = types.find((row) => row.name === name) ?? (await write<{ data: RecordId }>(owner, 'credentials-type', '/api/credentials/types', 'POST',
+      { name, holders: 'both', hasNumber: true, expires: true, validityMonths: 12, restricted: false })).data;
+    const held = (await owner.json<{ data: { credentials: { type: RecordId; record: RecordId | null }[] } }>(`/api/credentials/members/${student.id}`)).data
+      .credentials.find((row) => row.type.id === type.id)?.record;
+    const day = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+    const record = held ?? (await write<{ data: RecordId }>(owner, 'credentials-record', '/api/credentials/records', 'POST',
+      { typeId: type.id, memberId: student.id, number: 'L-' + gym.slug, issuedOn: day(-30), expiresOn: day(335) })).data;
+    return { credentialTypeId: type.id, credentialRecordId: record.id };
+  });
+
+  return { slug: gym.slug, name: gym.name, origin: gym.origin, gymId: opened.gymId, ownerEmail: gym.ownerEmail, coachEmail, stripeKey, ...privates, timerId: timer.id, ...credentials,
     cookies: { owner: ownerCookie, coach: coachCookie, household: portalCookie }, program: ranks.program, rankSystemId: ranks.systemId, rankId: ranks.rankId,
     student: { ...student, fullName: `${student.firstName} ${student.lastName}` }, householdId, pin, session: klass.session, sessionId: klass.session.id,
     sessionName: klass.session.name, bookingId: klass.bookingId, invoiceId: billing.invoiceId, signatureId, deviceId: device.device.id, kioskToken: device.token,

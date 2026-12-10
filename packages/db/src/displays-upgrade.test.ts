@@ -32,6 +32,6 @@ it('keeps every member\'s data, shows every member on the leaderboard, and adds 
     for (const table of ['display_settings', 'display_documents', 'round_timers']) {
       expect(Array.from(await maintenance.sql`select count(*)::int as count from ${maintenance.sql(table)}`)).toEqual([{ count: 0 }]);
     }
-    expect(await assertCatalog(maintenance.sql)).toEqual({ tableCount: 109, tenantTableCount: 97 });
+    expect(await assertCatalog(maintenance.sql)).toEqual({ tableCount: 114, tenantTableCount: 102 });
   } finally { await maintenance.close(); }
 });

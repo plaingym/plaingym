@@ -54,6 +54,15 @@ it('labels a profile link that no longer resolves instead of a placeholder', asy
   await user.click(await screen.findByRole('button', { name: 'Edit Alex Coach' }));
   expect(await within(screen.getByRole('dialog')).findByText(/Linked person unavailable/)).toBeDefined();
 });
+it('shows the profile section, such as its credentials, only for a saved profile', async () => {
+  const service = services(), user = userEvent.setup();
+  render(<StaffManagement roles={['owner']} passwordEnabled services={service} profileSection={({ staffProfileId }) => <p>Section for {staffProfileId}</p>}/>);
+  await user.click(await screen.findByRole('button', { name: 'Edit Alex Coach' }));
+  expect(within(screen.getByRole('dialog')).getByText('Section for ' + profile.id)).toBeDefined();
+  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+  await user.click(screen.getByRole('button', { name: 'Add profile' }));
+  expect(within(screen.getByRole('dialog')).queryByText(/Section for/)).toBeNull();
+});
 it('searches profile links by person and preserves an existing link until explicitly cleared', async () => {
   const service = services(), user = userEvent.setup();
   render(<StaffManagement roles={['owner']} passwordEnabled services={service}/>);

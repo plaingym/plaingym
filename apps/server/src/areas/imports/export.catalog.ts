@@ -7,6 +7,7 @@ import { classPacks, classPackTaxRates, classPackSales, classCreditEntries } fro
 import { discounts, discountPlans, membershipDiscounts } from '@plaingym/db';
 import { classCoverRequests } from '@plaingym/db';
 import { displayDocuments, displaySettings, roundTimers } from '@plaingym/db';
+import { credentialRecords, credentialReminderSends, credentialSettings, credentialTypeClassTags, credentialTypes } from '@plaingym/db';
 import {
   privateAvailabilityWindows, privateBookingRefunds, privateBookings, privateCreditEntries, privateInstructorRates, privateInstructors,
   privateLessonPackSales, privateLessonPackTaxRates, privateLessonPacks, privateLessonTypeTaxRates, privateLessonTypes, privateTimeOff,
@@ -141,4 +142,27 @@ export const exportCatalog = {
     prep_seconds: roundTimers.prepSeconds, warning_seconds: roundTimers.warningSeconds, run_status: roundTimers.runStatus,
     run_started_at: roundTimers.runStartedAt, run_elapsed_ms: roundTimers.runElapsedMs, run_revision: roundTimers.runRevision,
     revision: roundTimers.revision }),
+  // The full export is the gym's own copy for owners and admins (`data.export`), so restricted types' records are in it.
+  credential_types: dataset(credentialTypes, { id: credentialTypes.id, gym_id: credentialTypes.gymId, created_at: credentialTypes.createdAt,
+    name: credentialTypes.name, holders: credentialTypes.holders, has_number: credentialTypes.hasNumber, expires: credentialTypes.expires,
+    validity_months: credentialTypes.validityMonths, restricted: credentialTypes.restricted, allows_proof: credentialTypes.allowsProof,
+    allows_self_submission: credentialTypes.allowsSelfSubmission, proof_retention: credentialTypes.proofRetention,
+    reminder_days: credentialTypes.reminderDays, remind_on_day: credentialTypes.remindOnDay, warn: credentialTypes.warn,
+    required_to_check_in: credentialTypes.requiredToCheckIn, check_in_grace_days: credentialTypes.checkInGraceDays,
+    check_in_required_since: credentialTypes.checkInRequiredSince, required_for_promotion: credentialTypes.requiredForPromotion,
+    required_to_coach: credentialTypes.requiredToCoach, archived_at: credentialTypes.archivedAt, revision: credentialTypes.revision }),
+  credential_type_class_tags: dataset(credentialTypeClassTags, { id: credentialTypeClassTags.id, gym_id: credentialTypeClassTags.gymId,
+    created_at: credentialTypeClassTags.createdAt, type_id: credentialTypeClassTags.typeId, tag_id: credentialTypeClassTags.tagId }),
+  credential_records: dataset(credentialRecords, { id: credentialRecords.id, gym_id: credentialRecords.gymId, created_at: credentialRecords.createdAt,
+    type_id: credentialRecords.typeId, member_id: credentialRecords.memberId, staff_profile_id: credentialRecords.staffProfileId,
+    number: credentialRecords.number, issued_on: credentialRecords.issuedOn, expires_on: credentialRecords.expiresOn,
+    provider: credentialRecords.provider, reference: credentialRecords.reference, status: credentialRecords.status,
+    proof_key: credentialRecords.proofKey, submitted_by: credentialRecords.submittedBy, verified_by: credentialRecords.verifiedBy,
+    verified_at: credentialRecords.verifiedAt, rejection_reason: credentialRecords.rejectionReason, revision: credentialRecords.revision }),
+  credential_reminder_sends: dataset(credentialReminderSends, { id: credentialReminderSends.id, gym_id: credentialReminderSends.gymId,
+    created_at: credentialReminderSends.createdAt, record_id: credentialReminderSends.recordId, step: credentialReminderSends.step,
+    sent_at: credentialReminderSends.sentAt }),
+  credential_settings: dataset(credentialSettings, { id: credentialSettings.id, gym_id: credentialSettings.gymId,
+    created_at: credentialSettings.createdAt, dashboard_tile: credentialSettings.dashboardTile, staff_digest: credentialSettings.staffDigest,
+    revision: credentialSettings.revision }),
 } satisfies Record<ExportDataset, ReturnType<typeof dataset>>;

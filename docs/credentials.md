@@ -1,0 +1,86 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+# Credentials
+
+A credential is something a gym keeps on record about a person: a governing body membership, a coaching
+license, a first aid certificate, a background check. The gym defines its own credential types, and staff
+record each person's credentials on their profile, with a number, dates, the provider and a reference.
+
+Nothing shows until a gym adds its first type: no member tab, no staff profile section. Nothing about a
+credential is specific to a sport or a style of training.
+
+## Types
+
+An owner or admin adds types in **Settings → Credentials**. A type has:
+
+| Field | Meaning |
+| :--- | :--- |
+| Name | Unique among the gym's types that aren't archived. |
+| Who holds it | Members, staff, or both. A staff type shows on staff profiles; a member type on member profiles. |
+| Has a number | Whether a record carries a number, such as a membership or license number. |
+| Expires | Whether a record has an expiry date. An expiring type needs one on every record. |
+| Usually valid for | Optional, 1 to 600 months. Suggests an expiry date when staff add a record. |
+| Restricted | Chosen once, when the type is added, and never changed. See below. |
+
+A type with no records can be deleted. A type with records is archived instead: its records stay and keep
+their history, it takes no new records, and it can be restored.
+
+## Records
+
+Staff add a record on a member's **Credentials** tab, or on a staff profile (**Staff**, then edit the
+profile). A record has a number (when the type has one), an issue date, an expiry date (when the type
+expires), the provider and a reference. Staff who add a record have checked it: it is current, and the
+record shows who checked it and when.
+
+**Renew** adds a new record for the same type; the earlier one stays unchanged in the history. **Edit**
+corrects a record's details. **Revoke** keeps a record in the history and stops it counting. A revoked
+record doesn't change again.
+
+A coach or other staff member whose staff profile is linked to a member profile keeps their records on that
+member, so the same records count for both. A staff profile with no linked member keeps its own.
+
+## States
+
+A person's standing for a type comes from their best record, computed for today in the gym's time zone
+and never stored:
+
+| State | When |
+| :--- | :--- |
+| Current | A record that doesn't expire, or whose expiry date is more than 30 days away. A record stays current through its expiry date until the gym's midnight. |
+| Expiring | A record expiring within the next 30 days, today included. |
+| Expired | The best record's expiry date has passed. |
+| Waiting for review | The only record is waiting for staff to check it. |
+| Missing | No record, or only revoked ones. |
+
+When a person has several records of a type, a current or expiring one wins over one waiting for review,
+which wins over an expired one; among equals, the latest expiry wins.
+
+## Restricted types
+
+A restricted type is for something like a background check, whose details a gym keeps private. Its records
+hold only a status, the provider, a reference and dates: never a number and never a file. Only owners and
+admins see a restricted type or its records. A coach or front desk user never learns that one exists: the
+type list, the profile tabs, the record routes and the history all leave it out for them, and asking for a
+restricted record by its ID answers "not found".
+
+## Who sees and changes what
+
+| Action | Roles |
+| :--- | :--- |
+| See credential types and records | Every staff role (restricted ones: owner and admin) |
+| Add, renew, edit and revoke records | Owner, admin, front desk (restricted ones: owner and admin) |
+| Add, edit, archive, restore and delete types | Owner, admin |
+
+Every change to a type or a record writes an audit row in the same transaction. A record's audit row names
+its type, holder, status and dates, never its number, provider or reference.
+
+## Erasure and export
+
+Erasing a member's personal details deletes their credential records; deleting a member deletes them too.
+The owner's full data export includes every credential table, restricted records included.
+
+## For contributors
+
+The server side lives in `apps/server/src/areas/credentials/` (its README lists the files) and the screens
+in `apps/web/src/features/credentials/`. The routes are in the OpenAPI document under `/api/credentials`.
+`holders.query.ts` reads each holder's best record and state for many holders and types in one batch, for
+any screen or job that needs standings.

@@ -26,6 +26,10 @@ export const staffPermissions = {
   'links.send': desk,
   'announcements.send': managers,
   'leads.manage': desk,
+  /** Credential types and records that aren't restricted; a restricted type's records need `credentials.restricted` too. */
+  'credentials.read': staffRoles,
+  'credentials.manage': desk,
+  'credentials.restricted': managers,
   'reports.read': coaches,
   'reports.revenue': managers,
   'payments.record': desk,

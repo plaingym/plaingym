@@ -24,6 +24,12 @@ describe('docs/security-model.md', () => {
     expect(table('Staff capabilities')['leads.manage']).toEqual([true, true, false, true]);
     expect(page).toContain('Coaches cannot access leads or contact notes');
   });
+  it('lets every role read credentials, front desk record them, and only owners and admins reach restricted ones', () => {
+    expect(table('Staff capabilities')['credentials.read']).toEqual([true, true, true, true]);
+    expect(table('Staff capabilities')['credentials.manage']).toEqual([true, true, false, true]);
+    expect(table('Staff capabilities')['credentials.restricted']).toEqual([true, true, false, false]);
+    expect(page).toContain('a coach or front desk user never learns that one exists');
+  });
   it('restricts reports to owners, admins and coaches', () => {
     expect(table('Staff capabilities')['reports.read']).toEqual([true, true, true, false]);
     expect(page).toContain('`GET /api/reports/attendance`');
