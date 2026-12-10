@@ -6,8 +6,291 @@ and [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-### Upgrade notes
+## [1.3.0] - 2026-12-10
 
+### Added
+
+- shorten the setup, sign-in, account and update banner screens
+- show less text at first glance on the settings, health and import screens
+- tidy the billing catalog, invoice and report screens
+- give one gym of a multi-gym install a new QR check-in key
+- let an owner disconnect a Stripe key that no longer works
+- let staff record a lesson already refunded in Stripe
+- let an owner disconnect Stripe in Settings
+- show private lessons, gym packs and languages on the demo page
+- record the app server's memory figures in the capped memory check
+- check the billing state tables' values and index their lookups
+- let regenerating the display link also change every timer's address
+- let staff remove a member's unused private lesson credits
+- catch up erasures, once-only markers and public requests an older release recorded
+- catch up the Stripe saves, switches and disputes an older release recorded
+- catch up Stripe customer links, imported cards and creations
+- catch up webhook recovery, unsaved bank methods and link sessions
+- catch up the bank debits an older release recorded, in their order
+- catch up retry schedules and restores an older release recorded
+- catch up refund markers and duplicate payments an older release recorded
+- catch up billing follow-ups an earlier release recorded
+- add the audit catch-up job, its marks and its place before billing's jobs
+- keep refund provenance and once-only markers in fields
+- keep an invoice's processing, late and review payment intents in a table
+- find open card setups in the link sessions table
+- keep the Stripe write fence, saved mode and test-mode disputes in tables
+- keep an invoice dunning schedule and an attempt reservation in fields
+- keep each restore in a record the billing restore check reads
+- keep a refund's release correction and a pack sale's ungranted credits as fields
+- keep unsaved bank methods' revoke, skip and collection state in a table
+- keep billing follow-up recovery and dismissal in the effect table
+- create, publish and complete billing's follow-up work in its own table
+- keep Stripe customer creation state in a table
+- read app-linked Stripe customers and imported cards from their tables
+- keep each payment link's Checkout sessions in a table
+- keep webhook dispatch recovery state in stripe_event_recovery
+- keep once-only security markers outside the audit log
+- keep member erasure's Stripe cleanup state in its own tables
+- add Stripe switch and customer state tables
+- add billing state columns and tables
+- optional secret header for installs behind Cloudflare's proxy
+- find a repeated public request in a table of its own
+- add billing's follow-up table and payment acceptance field, with their backfill
+- ship an adult and a kids program in each martial arts pack
+- send one digest when a burst of trial and drop-in requests passes 20 notices an hour
+- count a rank in every program on the same rank system
+- let an owner record a checked settlement of a flagged bank debit
+- let content packs carry their name and summary in each language
+- give back a credit whose pack has expired when the gym cancels a private lesson
+- name the language a member's notices use and keep language tags out of member audits
+- ship the Unicode CLDR notice in the third-party licences
+- count an announcement's text segments for each language of its readers
+- save a class with no program and wrap the week view badges
+- break the attendance report down by class tag
+- show the demo page's screenshots in the page's language
+- send billing notices to staff in each staff member's language
+- capture the product screenshots of another demo flavour
+- Muay Thai and functional fitness demo flavours
+- run the demo as several kinds of gym
+- judo club and karate dojo demo flavours
+- demo seed flavours, with the jiu-jitsu academy as the first
+- show members, staff, ranks, leads, announcements and the demo in Portuguese
+- show settings, setup and the dashboard in Brazilian Portuguese
+- show the portal, kiosk, sign-in, attendance and bookings in Portuguese
+- give the runtime's senders a translator that follows the current language
+- schedule, private lessons, gym displays and timers in Portuguese
+- billing in Brazilian Portuguese, with notices in each recipient's language
+- show public pages, website, links, waivers and PDFs in Portuguese
+- let each person choose their own language
+- choose the gym's country, language and currency in setup and settings
+- mount the request language middleware in the runtime
+- show health, imports and reports in Brazilian Portuguese
+- languages base with a translator, a request language and formats by locale
+
+### Changed
+
+- shorten the dashboard, member, lead, staff and waiver screens
+- walk private lessons, gym displays, round timers and the privates pages in the UX pass
+- add a UI and UX guide, with help popovers and disclosures
+- index the booking-time lookup by gym and session
+- add rollback notes for lost dispute amounts and refunds recorded by hand
+- correct the Stripe disconnect refusal and the zone formatting rule
+- update the comments on debit mismatches and event recovery
+- say how a dispute in another currency counts for a cancelled lesson
+- say what now resets a Stripe event and offers a flagged debit
+- say lessons owed back can hold card payments
+- say a catch-up step may correct a stored value
+- say that a card detach also keeps an erased customer ID
+- read accepted payments once and make billing follow-up tests check stored state
+- say which order the customer creations catch-up step compares
+- correct comments and README text the payment intent and refund fields made stale
+- name the card setup readers of the link sessions table
+- read a payment's acceptance from its own field
+- set the table counts the four new migrations bring
+- say how a password login can start using Google
+- read billing's follow-up work through one test helper
+- cover class credits, the member's billing page and dialog recovery in the household browser check
+- stop a server test run started from the package folder at once
+- note that a rollback can repeat or skip a cover request email
+- write no class kind in the attendance tag report's fixture
+- let programs decide what counts toward promotion
+- carry a signed-in person's language with the session's principal read
+- wait for the page before the phone menu scroll and the board refresh
+- describe the country-only dashboard card and the language panel's anchor
+- describe how a household's notice language is chosen where it differs
+- wait for what a timer settings request leads to
+- say what a change of demo default and a sandbox reseed allow
+- hold a translated control's spoken name to its visible words
+- name the judo and karate flavours in the demo guide
+- accept further flavours in the refused-flavour list
+- hold every maintained language pack to the whole of English
+- say a multi-gym rewrite opens no v1 value where secrets are configured
+- follow the complete Portuguese catalogs and the staff link's markup
+- say class cancellation and restore notices follow their reader
+- note that billing notices to all staff use the gym's language
+- read a gym's locale for billing notices with the shared reader
+
+### Fixed
+
+- tidy the public pages, signed links, website and demo start page
+- shorten text on announcements, campaigns, gym displays and timers
+- tidy the schedule, bookings, ranks and private lesson screens
+- give the member portal one width and less text at first glance
+- make the kiosk's text and actions easier to read at a glance
+- count capitals and wide letters toward a podium name being long
+- keep a saved Stripe key's restart on the event's recovery row
+- accept a late payment event for a bank debit recorded under another customer
+- cut keys and tokens from encoded, dotted and any-scheme paths in Caddy's logs
+- queue the skipped failure notice when staff release a held erased-household debit
+- say when a lost dispute refuses a staff refund, and offer only what it left
+- print an old three-letter timezone as its zone in the update window check
+- warn once per pack and language about an unlisted language
+- clear an erased member's languages and public requests in a catch-up step of its own
+- load a content pack that names a language that isn't listed
+- finish lesson refund jobs, reserve refunds and word the email after a partly lost dispute
+- send no failure notice for a held debit of an erased household, and hold late imports and intents
+- let a key save's requeue leave a skipped event as it was, and make a redelivery wait for the catch-up
+- run the browser checks on bundled headless Chromium
+- let two removals of one gym's local uploads run at once
+- cut keys from absolute-form and encoded paths and the Referer query in Caddy's logs
+- record returns of a debit under another Stripe customer and every expired page
+- let the language test wait for the app's own reload
+- keep a display document's file when app processes' clocks differ
+- keep the restore check's three tries and always record a result
+- let the owner record a flagged bank debit whose charge attempt failed
+- remove people without deadlocking with a link, and hold erased debits
+- recover every Stripe event a saved key can, and say so in System health
+- keep Stripe disconnects and expired payment pages in tables
+- settle the rare cases of two payment pages opened at once
+- refund or ask for what a lost dispute left of a lesson's payment
+- keep a refund staff record while Stripe reports a failed one
+- send a deferred announcement text after the gym gets a longer name
+- don't lose one of two quick changes to gym displays
+- free a demo slot when storing a visitor's ticket fails
+- don't end the check after a restore without running it
+- never hand out a Checkout that another tab has just closed
+- keep erasures and join cleanup from deadlocking with links
+- ask staff to repay only what a Stripe disconnect left owed
+- offer recording a flagged bank debit only when it can be recorded
+- lose no join or payment event after a Stripe disconnect
+- keep a lesson refunded by hand from showing too much owed
+- offer recording a settled bank debit only for a customer mismatch
+- give a disconnect's unfinished catch-up the shared reason
+- give the right answer while an upgrade's catch-up is unfinished
+- save the browser's language and keep work through a language reload
+- list members for promotion by name and run the phone-width checks
+- refuse what can't work on a multi-gym install
+- refuse future birth dates and read old timezone names everywhere
+- give a demo visitor a copy when one is ready
+- leave no stalled join or failed event after a Stripe disconnect
+- show the right amount owed after a large Stripe refund fails
+- recover health tiles and two screens after a failed read
+- take locks in order in billing catch-up, erasure and imports
+- always hand staff a cancelled lesson's refund after a disconnect
+- tell a retry from a refund recorded by hand
+- keep idle proxy connections open longer than the proxy does
+- leave a cancelled lesson's card refund to staff after a Stripe disconnect
+- keep import loops from leaving a catch-up step doing nothing
+- keep closing an erased household's payment page through a long outage
+- keep a repeated gym create from handing ownership back
+- keep staff languages right on login, health tiles and signed links
+- read old three-letter timezone names as the zones they stand for
+- keep a people import to its preview and free of household deadlocks
+- rebuild refunds, bank debits and Stripe state correctly in the catch-up
+- catch a gym up before refunds, card returns and Stripe changes
+- run the upgrade catch-up after a quick second upgrade
+- refuse mistyped birth years and keep what a refused form held
+- run the public page checks and keep captures and the image cache steady
+- read catch-up step actions when used, not when their modules load
+- keep a multi-gym migrate without a mode from adopting v1 secrets
+- keep the demo pool right through a flavour change or failed hand-out
+- catch a gym up before more staff, operator and job actions
+- keep the demo leaderboard up with the week
+- keep language changes from dropping what someone typed
+- finish what an erasure left behind for cards, languages and the daily check
+- keep voids, reminders and join cleanups from deadlocking with a payment
+- keep Checkout starts from closing or misreporting another tab's page
+- correct display and timer messages and codes after changes
+- say what happened on staff screens after a failed read or save
+- except three reviewed advisories in the PostgreSQL and Caddy images
+- fit the podium on a 1080p screen when first names are long
+- fit the podium on a 1080p screen when many members tie
+- audit every accepted cover email and send none after class
+- stop tests failing by chance or missing a fault
+- make the demo's check-ins, invoices and pictures believable
+- keep signed-link and setup pages' language and messages
+- keep the portal's lessons, visits and languages right
+- make staff screens say what the server answered
+- keep new timer keys from an old display link
+- keep System health's charge run and lists readable
+- keep two Checkout starts for one invoice from deadlocking
+- store every image build stage from the scan only on main
+- clear removal reasons of a member erased while rolled back
+- never apply a retried class credit adjustment twice
+- run the two unused-upload sweeps daily instead of hourly
+- don't offer a rank below the one a member holds on the system
+- follow the requested language on signed-link and setup pages
+- keep System health from hanging on a silent read or warning too early
+- say when portal lists can't be read again and hide their actions
+- name the cause of refusals on staff screens and fix two layouts
+- clear small development and test snags
+- say which signer fields a refused signature needs and show the message
+- keep end-to-end specs independent of the weekday and compare whole lists
+- offer retries in gym display settings and tidy the leaderboard
+- keep timer settings errors, wait when rate limited and translate packs
+- don't promote sample members twice when an older demo gym is seeded again
+- keep an erased customer ID while a card detach still needs it
+- deleting a mistaken member removes the Checkout session rows of its links
+- account for the unsaved payment methods household key in the member deletion test
+- review the rollback of the billing state check constraints
+- let a household's one adult decide the shared address's language when no payer login is linked
+- frame the ready member in full in the product page's ranks pictures
+- say when ranks, portal access and member pages couldn't be read again after a save
+- keep a ?lang= page's language for its life and mark the currency refusal
+- keep the demo's default showcase host served when the default flavour changes
+- show a member ready for promotion in the demo's ranks pictures
+- keep cancelled-class tags and profile fields in shape and recapture the demo screenshots
+- recapture the demo page's screenshots with US English date fields
+- name an imported visit without a class in the portal progress list
+- abandon no customer redaction while another job for its customer waits
+- make a suspended gym's notice readable in dark mode
+- find a promotion's notice job by its payload in the runtime test
+- wire the booking delivery into the services that promote a member
+- word a check-in without a class for any kind of gym
+- send waitlist promotion notices at once when a member can book again
+- close a scheduled failure issue only on a pass that proves a fix
+- count a health tile's unsettled reads across languages
+- compare a release with the updater's own version when it updates itself
+- keep portal screens and health failure lists after a failed background read
+- write an import run in the language its starter saw
+- leave a newer portal Checkout start's link alone
+- give billing staff notices each staff member's language
+- answer core's setup refusals in the wizard's language
+- keep a settings link on its panel when a later panel fails to load
+- an announcement text fits the limit in every shipped language
+- word price change refusals in the reader's language
+- answer sign-in routes in the request's language
+- cut a leaderboard photo's reference from Caddy's logs
+- show the date of birth as a date on the view-only member page
+- write the invoice lines the app adds in the gym's language
+- the setup wizard forgets a country choice setup has used
+- write sign-in email change mails in the reader's language
+- give demo gyms a country and fit the country card to an established gym
+- choose one language for a household's notices
+- let a saved language win after sign-in and keep unlisted ones
+- say which sign-up field is wrong on the public forms
+- match the hour format across a time range and keep churn plain in the CSV
+- erasure clears a member's language, and the member page shows it
+- cover request emails read addresses once and count what they sent
+- tell a gym without ranks from a member with none yet
+- flavour captures show a ready member and the sample student's week across days
+- demo sample text fits the schedule and beginners' classes sit in beginners' programs
+- keep the demo refill going across flavours, and a sandbox its flavour
+- answer a signed link in its reader's language
+- follow the sandbox's flavour in the demo's start page and screen links
+- show a message's numeric count formatted for its reader
+- open no v1 value in a multi-gym install's migrate step
+- translate the first charge run messages into Brazilian Portuguese
+- give a new gym's first charge run a day before warning
+- clear code scanning alerts on the operator token and two tests
+
+### Upgrade notes
 - Billing now records its follow-up work in a table of its own. Rolling back to the previous minor release after this
   upgrade can lose the billing follow-ups recorded since the upgrade and not yet run: receipts, membership activations,
   failed-payment notices, payment retries, duplicate-payment refunds and staff notices. Once you upgrade again, the
@@ -92,6 +375,10 @@ and [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
   replaying it after you upgrade again (`gym-app replay`) records it once. Upgrading again doesn't merge the two
   refunds. After a rollback, check in Stripe the refunds of
   every payment on which staff recorded one that way, and compare them with the invoice's refunds.
+
+- Migrations: yes; take a pre-upgrade snapshot.
+- Rollback floor: 1.2.0.
+- Manual steps: review and copy the changed host files before updating: deploy/Caddyfile, deploy/compose.yaml, deploy/install.sh, deploy/lib.sh, deploy/rotate-key.sh, deploy/update.sh. Reload systemd if a unit changed. See deploy/README.md.
 
 ## [1.2.0] - 2026-12-05
 
