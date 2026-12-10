@@ -398,9 +398,11 @@ sudo /opt/plaingym/update.sh --patch --now
 Once a day the app reads the newest release from GitHub's public releases list (no
 token, nothing about your install is sent) for the repository in `RELEASE_REPOSITORY`,
 the one the updater follows (`plaingym/plaingym` unless you set another). When a newer minor or
-major version is out, owners and admins see an "Update available" banner with a link to the
+major version is out (on the nightly channel too, where that includes a nightly of the next
+minor: the nightly update installs it only if it doesn't change the database), owners and admins see an "Update available" banner with a link to the
 changelog, and the Health page's **Available update** tile shows the running and latest
-versions. A newer patch release raises a banner ("Patch release not installed") only when the
+versions. A newer patch release raises a banner ("Patch release not installed"; on the nightly
+channel, a newer nightly of the running minor raises "Update not installed") only when the
 nightly update won't install it; the banner says why ([updating.md](updating.md#when-a-patch-doesnt-install-by-itself)).
 A fresh start shows nothing until the first answer has arrived, a moment later; if GitHub can't
 be reached the last answer is kept and the check retries within the hour. A development build

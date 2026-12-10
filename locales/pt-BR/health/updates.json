@@ -13,6 +13,7 @@
   "noReleaseCustom": "Nenhuma versão estável foi encontrada no repositório de versões que esta instalação segue (RELEASE_REPOSITORY). Confira se ele aponta para um repositório público com uma versão publicada. A verificação tenta de novo a cada hora.",
   "badRepository": "RELEASE_REPOSITORY não está no formato owner/name, então não é possível ler as versões.",
   "nightly.update": "A versão {latest} é mais nova. Ela se instala automaticamente, a menos que mude o banco de dados; esta instalação roda a {current}.",
+  "nightly.minor": "A versão {latest} é uma versão secundária mais nova; esta instalação roda a {current}. A atualização noturna só a instala se ela não mudar o banco de dados. Se mudar, instale-a manualmente no servidor com o update.sh e a imagem v{latest}, como o guia de atualização descreve.",
   "nightly.held": "A versão {latest} não se instalou sozinha. {why} Esta instalação roda a {current}.",
   "nightly.current": "Esta instalação roda a {current}, o pré-lançamento noturno ou versão mais recente da sua versão principal.",
   "nightly.ahead": "Esta instalação roda a {current}, mais nova que qualquer pré-lançamento noturno ou versão publicada da sua versão principal, sendo a mais recente a {latest}.",

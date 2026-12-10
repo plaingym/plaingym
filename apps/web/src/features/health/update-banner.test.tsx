@@ -39,15 +39,22 @@ describe('update banner', () => {
       expect((await screen.findByTestId('update-banner')).textContent).toContain('Update channel: Stable releases');
       view.unmount(); GET.mockReset();
     }
-    const message = 'Version 1.2.0-nightly.3 has not installed by itself. It changes the database, so it doesn\'t install by itself. This install runs 1.1.0.';
-    serve(tile({ message, details: { currentVersion: '1.1.0', latestVersion: '1.2.0-nightly.3', available: true, channel: 'nightly',
+    const message = 'Version 1.2.0-nightly.3 has not installed by itself. It changes the database, so it doesn\'t install by itself. This install runs 1.2.0-nightly.2.';
+    serve(tile({ message, details: { currentVersion: '1.2.0-nightly.2', latestVersion: '1.2.0-nightly.3', available: true, channel: 'nightly',
       releaseUrl: 'https://github.com/plaingym/plaingym/releases/tag/v1.2.0-nightly.3' } }));
-    start();
+    const view = start();
     const banner = await screen.findByTestId('update-banner');
     expect(banner.textContent).toContain('Update not installed');
     expect(banner.textContent).toContain('Update channel: Nightly prereleases');
     expect(banner.textContent).not.toContain('Stable releases');
     expect(screen.getByRole('link', { name: 'Changelog' }).getAttribute('href')).toBe('https://github.com/plaingym/plaingym/releases/tag/v1.2.0-nightly.3');
+    view.unmount(); GET.mockReset();
+    // A newer minor on the nightly channel may need the owner's update, as on the stable channel.
+    serve(tile({ message: 'Version 1.3.0 is a newer minor version; this install runs 1.2.0-nightly.9. The nightly update installs it only if it doesn\'t change the database.',
+      details: { currentVersion: '1.2.0-nightly.9', latestVersion: '1.3.0', available: true, channel: 'nightly',
+        releaseUrl: 'https://github.com/plaingym/plaingym/releases/tag/v1.3.0' } }));
+    start();
+    expect((await screen.findByTestId('update-banner')).textContent).toContain('Update available');
   });
   it('shows nothing when current, for a patch release, when unavailable or when the request fails', async () => {
     const quiet = [

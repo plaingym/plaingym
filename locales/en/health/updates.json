@@ -13,6 +13,7 @@
   "noReleaseCustom": "No stable release was found for the release repository this install follows (RELEASE_REPOSITORY). Check that it names a public repository with a published release. The check tries again each hour.",
   "badRepository": "RELEASE_REPOSITORY is not in the form owner/name, so releases cannot be read.",
   "nightly.update": "Version {latest} is newer. It installs automatically unless it changes the database; this install runs {current}.",
+  "nightly.minor": "Version {latest} is a newer minor version; this install runs {current}. The nightly update installs it only if it doesn't change the database. If it does, install it by hand on the server with update.sh and the v{latest} image, as the updating guide describes.",
   "nightly.held": "Version {latest} has not installed by itself. {why} This install runs {current}.",
   "nightly.current": "This install runs {current}, the newest nightly prerelease or release of its major version.",
   "nightly.ahead": "This install runs {current}, newer than any published nightly prerelease or release of its major version, the newest being {latest}.",

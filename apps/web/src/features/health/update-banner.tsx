@@ -11,13 +11,15 @@ export const channelLabel = (channel: UpdateChannel | undefined) => t('health/up
 /**
  * The heading says what the banner is about. A release the check couldn't read has no changelog link (an invalid
  * `RELEASE_REPOSITORY`); a newer patch that shows at all is one that didn't install by itself; anything else is a newer
- * minor or major release. An install on the nightly channel takes every newer version by itself, so one that shows didn't.
+ * minor or major release. An install on the nightly channel takes every newer version of its major by itself unless it
+ * changes the database: a newer one of its own minor that shows didn't, and a newer minor shows until it installs, since
+ * it may need an update by hand.
  */
 export function bannerTitle(details: { currentVersion: string; latestVersion: string; releaseUrl: string | null; channel?: UpdateChannel | undefined }) {
   if (details.releaseUrl === null) return label('titleBlocked');
-  if (details.channel === 'nightly') return label('titleNightlyHeld');
   const series = (version: string) => version.split('.').slice(0, 2).join('.');
-  return label(series(details.currentVersion) === series(details.latestVersion) ? 'titlePatchHeld' : 'title');
+  if (series(details.currentVersion) !== series(details.latestVersion)) return label('title');
+  return label(details.channel === 'nightly' ? 'titleNightlyHeld' : 'titlePatchHeld');
 }
 /**
  * "Update available — changelog" for staff who manage settings, when the latest release is a newer minor or major, or a

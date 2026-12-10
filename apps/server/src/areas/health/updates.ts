@@ -273,9 +273,11 @@ export function createUpdateAvailableProvider(options: UpdateProviderOptions = {
     }
     const newest = parseVersion(latest.version)!, kind = updateKind(current, newest), ahead = compareVersions(current, newest) > 0;
     // A newer patch installs itself, unless the owner turned that off or the nightly updater isn't getting it done. On the
-    // nightly channel that updater takes any newer version of the major, unless it changes the database. Not knowing (the
-    // database didn't answer) keeps the quiet answer.
-    const automatic = nightly ? kind !== 'none' && kind !== 'major' : kind === 'patch';
+    // nightly channel that updater takes any newer version of the major, unless it changes the database, so a newer minor
+    // there still names what holds it back. A newer minor may need the owner's update.sh (always on the stable channel; on
+    // the nightly channel when it changes the database), so the tile asks for attention. A newer major always waits for
+    // the owner. For a newer patch, not knowing (the database didn't answer) keeps the quiet answer.
+    const manual = kind === 'minor' || kind === 'major', automatic = nightly ? kind === 'patch' || kind === 'minor' : kind === 'patch';
     const isOlder = (version: string) => { const target = parseVersion(version); return target !== null && compareVersions(target, newest) < 0; };
     const held = automatic && state ? patchHoldReason(state, now, isOlder) : null;
     // On the nightly channel a newer major waits for the owner, as on the stable channel. What holds back the running
@@ -286,9 +288,10 @@ export function createUpdateAvailableProvider(options: UpdateProviderOptions = {
         details: { currentVersion: values.current, latestVersion: values.latest, available: true, releaseUrl: latest.newerMajor.url, channel } };
     }
     const details: UpdateAvailableHealthDetails = { currentVersion: formatVersion(current),
-      latestVersion: latest.version, available: (!nightly && (kind === 'minor' || kind === 'major')) || held !== null, releaseUrl: latest.url, channel };
+      latestVersion: latest.version, available: manual || held !== null, releaseUrl: latest.url, channel };
     const values = { current: details.currentVersion, latest: latest.version, why: held ?? '' };
-    const key = nightly ? 'nightly.' + (held !== null ? 'held' : automatic ? 'update' : ahead ? 'ahead' : 'current')
+    const key = nightly ? (held !== null ? 'nightly.held' : kind === 'major' ? 'available' : kind === 'minor' ? 'nightly.minor'
+      : 'nightly.' + (automatic ? 'update' : ahead ? 'ahead' : 'current'))
       : held !== null ? 'patchHeld' : details.available ? 'available' : kind === 'patch' ? 'patch' : ahead ? 'ahead' : 'current';
     return { id: 'update_available' as const, checkedAt: latest.checkedAt.toISOString(), details,
       status: details.available ? 'warning' as const : 'healthy' as const, message: message(key, values) };
