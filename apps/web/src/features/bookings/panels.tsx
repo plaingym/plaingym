@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { formatCount } from '../../lib/count.js';
 import { instantLabel } from '../../lib/instant.js';
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { localDate } from '@plaingym/shared/time';
-import type { BookingRosterEntry, BookingSessionCounts, ClassBooking, ClassSession, Member } from '@plaingym/shared/contracts';
+import type { ClassBooking, ClassSession, Member } from '@plaingym/shared/contracts';
 import type { ExtensionViewProps } from '../../lib/registries.js';
 import { useBootstrap } from '../../app/context.js';
 import { ApiError } from '../../lib/api.js';
@@ -17,58 +17,35 @@ import { Label } from '../../components/ui/label.js';
 import { CheckboxField, Select, Textarea } from '../../components/ui/select.js';
 import { useDialogOperation } from '../../components/ui/dialog.js';
 import { EmptyState, LoadingState } from '../../components/ui/states.js';
-import { usePublishSessionCounts, useSessionChanged } from '../../lib/session-summary.js';
 import { bookingClient, type BookingCancelNotice } from './client.js';
 
-const REFETCH_MS = 45_000;
 const text = (key: string, values?: Record<string, string | number>) => t('bookings/bookings:' + key, values);
 const status = (booking: ClassBooking) => text(booking.status, { rank: formatCount(booking.queueRank ?? 0) });
 const errorText = (error: unknown) => text(error instanceof ApiError && error.status === 409 ? 'conflict' : 'error');
 const sessionLabel = (session: ClassSession, timezone: string) => `${session.name} · ${instantLabel(session.startsAt, timezone)}`;
 
-export function BookingRosterPanel({ sessionId }: ExtensionViewProps) { return sessionId ? <Bookings key={sessionId} sessionId={sessionId}/> : null; }
 export function MemberBookingsPanel({ memberId }: ExtensionViewProps) { return memberId ? <Bookings key={memberId} memberId={memberId}/> : null; }
-function Bookings({ memberId, sessionId }: ExtensionViewProps) {
+/** A member's bookings on their profile tab: each one cancels straight away. The session dialog's list is the attendance feature's. */
+function Bookings({ memberId }: { memberId: string }) {
   const bootstrap = useBootstrap(), timezone = bootstrap.data?.gym?.timezone;
   const [reload, setReload] = useState(0), [offset, setOffset] = useState(0);
   // A quiet step back may fail. Keep the pager with the rows until its replacement arrives.
   const [shownOffset, setShownOffset] = useState(0);
-  const [rows, setRows] = useState<{ key: string; name: string; booking: ClassBooking | null; checked?: boolean }[]>([]);
-  const [total, setTotal] = useState(0), [counts, setCounts] = useState<BookingSessionCounts | null>(null), [loading, setLoading] = useState(true), [saving, setSaving] = useState(false);
+  const [rows, setRows] = useState<{ key: string; name: string; booking: ClassBooking }[]>([]);
+  const [total, setTotal] = useState(0), [loading, setLoading] = useState(true), [saving, setSaving] = useState(false);
   const [actionError, setActionError] = useState(''), [loadError, setLoadError] = useState(''), [notice, setNotice] = useState('');
-  const changed = useSessionChanged();
-  const [tick, setTick] = useState(0), [refreshing, setRefreshing] = useState(false), seenScope = useRef(''), quietStep = useRef(false), fullLoad = useRef(false);
-  // An open dialog follows changes made elsewhere while the tab is visible.
-  useEffect(() => {
-    if (!sessionId) return;
-    let lastBump = -Infinity;
-    const bump = () => { if (!document.hidden && performance.now() - lastBump >= 1000) { lastBump = performance.now(); setTick(value => value + 1); } };
-    const timer = setInterval(bump, REFETCH_MS);
-    window.addEventListener('focus', bump);
-    document.addEventListener('visibilitychange', bump);
-    return () => { clearInterval(timer); window.removeEventListener('focus', bump); document.removeEventListener('visibilitychange', bump); };
-  }, [sessionId]);
+  const [refreshing, setRefreshing] = useState(false), quietStep = useRef(false);
   useEffect(() => {
     if (!timezone) return;
-    // A same-page roster reload keeps the last result on screen. A page change, a booking change, a Refresh with
-    // nothing to keep and every member tab load start over, so a cancelled booking never stays actionable.
-    const scope = [sessionId, memberId, offset].join('|');
-    const quiet = !fullLoad.current && ((!!sessionId && seenScope.current === scope) || quietStep.current);
-    quietStep.current = false; fullLoad.current = false; seenScope.current = scope;
+    // Every load starts over, so a cancelled booking never stays actionable; only a step back to the last page with rows is quiet.
+    const quiet = quietStep.current;
+    quietStep.current = false;
     let active = true;
     if (!quiet) { setLoading(true); setActionError(''); setLoadError(''); setRows([]); }
     async function load() {
-      if (sessionId) {
-        const page = await bookingClient.roster(sessionId, offset);
-        const rows = page.data.map((row: BookingRosterEntry) => {
-          const id = row.booking?.memberId ?? row.attendance!.memberId;
-          return { key: id, name: row.displayName, booking: row.booking, checked: !!row.attendance };
-        });
-        return { rows, total: page.pagination.total, counts: page.counts };
-      }
-      const page = await bookingClient.list(memberId!, offset);
+      const page = await bookingClient.list(memberId, offset);
       const sessions = await Promise.all([...new Set(page.data.map(row => row.sessionId))].map(id => bookingClient.session(id)));
-      return { rows: page.data.map(booking => ({ key: booking.id, name: sessionLabel(sessions.find(row => row.id === booking.sessionId)!, timezone!), booking })), total: page.pagination.total, counts: null };
+      return { rows: page.data.map(booking => ({ key: booking.id, name: sessionLabel(sessions.find(row => row.id === booking.sessionId)!, timezone!), booking })), total: page.pagination.total };
     }
     void load().then(value => { if (active) {
       if (offset > 0 && value.rows.length === 0 && value.total <= offset) {
@@ -76,70 +53,45 @@ function Bookings({ memberId, sessionId }: ExtensionViewProps) {
         setOffset(Math.max(0, Math.floor((value.total - 1) / 50) * 50));
         return;
       }
-      setLoadError(''); setRows(value.rows); setTotal(value.total); setCounts(value.counts); setShownOffset(offset);
+      setLoadError(''); setRows(value.rows); setTotal(value.total); setShownOffset(offset);
     } })
-      .catch(error => { if (active) { setLoadError(errorText(error)); if (!quiet) setCounts(null); } }).finally(() => { if (active) { setLoading(false); setRefreshing(false); } });
+      .catch(error => { if (active) setLoadError(errorText(error)); }).finally(() => { if (active) { setLoading(false); setRefreshing(false); } });
     return () => { active = false; };
-  }, [sessionId, memberId, timezone, offset, reload, changed, tick]);
-  // The session roster asks first, in place of the roster (a session dialog keeps one dialog), with the notice
-  // choices; the member profile tab cancels straight away. A refused confirmation stays open with its choices and
-  // shows the action error; after Keep booking the roster shows it, as for any refused action.
-  const [confirming, setConfirming] = useState<{ id: string; name: string } | null>(null);
-  // Where focus goes when the confirmation closes: a kept booking's row button, or '' for the roster heading.
-  const section = useRef<HTMLElement>(null), heading = useRef<HTMLHeadingElement>(null), returnTo = useRef<string | null>(null);
-  async function cancel(id: string, notice?: BookingCancelNotice, confirmed = false) {
+  }, [memberId, timezone, offset, reload]);
+  async function cancel(id: string) {
     if (saving) return; setSaving(true); setActionError(''); setNotice('');
     try {
-      await bookingClient.cancel(id, notice);
-      // The cancelled row leaves with the reload, so focus goes to the heading.
-      if (confirmed) returnTo.current = '';
-      setConfirming(null); setNotice(text('cancelledSaved')); fullLoad.current = true; setReload(value => value + 1);
+      await bookingClient.cancel(id);
+      setNotice(text('cancelledSaved')); setReload(value => value + 1);
     } catch (error) { setActionError(errorText(error)); } finally { setSaving(false); }
   }
-  useEffect(() => {
-    if (confirming || returnTo.current === null) return;
-    const id = returnTo.current;
-    returnTo.current = null;
-    const target = id ? [...section.current?.querySelectorAll<HTMLElement>('[data-cancel-booking]') ?? []].find(element => element.dataset.cancelBooking === id) : undefined;
-    (target ?? heading.current)?.focus();
-  }, [confirming]);
-  const busy = loading || saving, stale = !!loadError && (rows.length > 0 || counts !== null);
-  const publishedCounts = useMemo(() => sessionId && counts ? { ...counts, stale } : null, [sessionId, counts, stale]);
-  usePublishSessionCounts(publishedCounts);
-  const roster = <section hidden={!!confirming} ref={section} className="min-w-0 space-y-4" aria-label={text(sessionId ? 'roster' : 'title')}>
-    <div className="flex flex-wrap items-center justify-between gap-2"><div className="min-w-0">
-      <h3 ref={heading} tabIndex={-1} className="text-lg font-semibold focus:outline-none">{text(sessionId ? 'roster' : 'title')}</h3>
-      {sessionId && counts && <p className="text-sm text-muted-foreground" data-testid="roster-counts">{text('counts', {
-        booked: formatCount(counts.booked), waitlisted: formatCount(counts.waitlisted), checkedIn: formatCount(counts.checkedIn) })}</p>}</div>
-      <Button variant="outline" disabled={busy || refreshing} onClick={() => { fullLoad.current = rows.length === 0 && counts === null; setActionError(''); setRefreshing(true); setReload(value => value + 1); }}>{text('refresh')}</Button></div>
-    {!confirming && actionError && <Alert variant="error" focusOnReveal>{actionError}</Alert>}
+  const busy = loading || saving;
+  return <section className="min-w-0 space-y-4" aria-label={text('title')}>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h3 className="min-w-0 text-lg font-semibold">{text('title')}</h3>
+      <Button variant="outline" disabled={busy || refreshing} onClick={() => { setActionError(''); setRefreshing(true); setReload(value => value + 1); }}>{text('refresh')}</Button></div>
+    {actionError && <Alert variant="error" focusOnReveal>{actionError}</Alert>}
     {(loadError || (bootstrap.isError && !bootstrap.data)) && <Alert variant="error">{loadError || text('error')}</Alert>}
-    {stale && <p role="status" className="text-sm text-muted-foreground">{text('stale')}</p>}
     {notice && <p role="status">{notice}</p>}
     {(loading || bootstrap.isPending) && <LoadingState label={text('loading')}/>}
-    {!loading && !loadError && rows.length === 0 && <EmptyState title={text(sessionId ? 'emptyRoster' : 'empty')}/>}
+    {!loading && !loadError && rows.length === 0 && <EmptyState title={text('empty')}/>}
     <ul className="divide-y divide-border rounded-xl border border-border">{rows.map(row => <li key={row.key} className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
       <div className="min-w-0 space-y-1"><p className="font-medium">{row.name}</p>
-        <p className="text-sm">{row.booking ? status(row.booking) : text('walkIn')}</p>
-        {row.checked !== undefined && <p className="text-sm text-muted-foreground">{text(row.checked ? 'checkedIn' : 'notCheckedIn')}</p>}</div>
-      {row.booking && row.booking.status !== 'cancelled' && <Button variant="outline" className="shrink-0" disabled={busy} aria-label={text('cancelNamed', { name: row.name })}
-        data-cancel-booking={row.booking.id}
-        onClick={() => { if (sessionId) { setActionError(''); setNotice(''); setConfirming({ id: row.booking!.id, name: row.name }); } else void cancel(row.booking!.id); }}>{text('cancel')}</Button>}
+        <p className="text-sm">{status(row.booking)}</p></div>
+      {row.booking.status !== 'cancelled' && <Button variant="outline" className="shrink-0" disabled={busy} aria-label={text('cancelNamed', { name: row.name })}
+        onClick={() => void cancel(row.booking.id)}>{text('cancel')}</Button>}
     </li>)}</ul>
-    <Pager offset={shownOffset} total={total} limit={50} disabled={busy} onChange={value => { fullLoad.current = true; setOffset(value); setReload(value => value + 1); }} previousLabel={text('previous')} nextLabel={text('next')}/>
-    {timezone && <BookingForm {...(memberId ? { memberId } : {})} {...(sessionId ? { sessionId } : {})} timezone={timezone} disabled={busy}
-      onSaved={booking => { setNotice(booking.status === 'waitlisted' ? text('waitlistSaved', { rank: formatCount(booking.queueRank!) }) : text('bookingSaved')); fullLoad.current = true; setOffset(0); setReload(value => value + 1); }}/ >}
+    <Pager offset={shownOffset} total={total} limit={50} disabled={busy} onChange={value => { setOffset(value); setReload(value => value + 1); }} previousLabel={text('previous')} nextLabel={text('next')}/>
+    {timezone && <BookingForm memberId={memberId} timezone={timezone} disabled={busy}
+      onSaved={booking => { setNotice(booking.status === 'waitlisted' ? text('waitlistSaved', { rank: formatCount(booking.queueRank!) }) : text('bookingSaved')); setOffset(0); setReload(value => value + 1); }}/ >}
   </section>;
-  return <>
-    {confirming && <CancelBookingForm name={confirming.name} busy={saving} error={actionError}
-      onKeep={() => { if (!saving) { returnTo.current = confirming.id; setConfirming(null); } }}
-      onConfirm={notice => void cancel(confirming.id, notice, true)}/>}
-    {roster}
-  </>;
 }
 
-/** Both notice boxes start unticked; with neither ticked, the member is not told. The note goes in the email only. */
-function CancelBookingForm({ name, busy, error, onKeep, onConfirm }:
+/**
+ * Asks before staff cancel a booking from a session's list, in place of that list. Both notice boxes start unticked;
+ * with neither ticked, the member is not told. The note goes in the email only.
+ */
+export function CancelBookingForm({ name, busy, error, onKeep, onConfirm }:
   { name: string; busy: boolean; error: string; onKeep(): void; onConfirm(notice?: BookingCancelNotice): void }) {
   const [email, setEmail] = useState(false), [sms, setSms] = useState(false), [note, setNote] = useState('');
   const noteId = useId(), titleId = useId(), bodyId = useId(), title = useRef<HTMLHeadingElement>(null);
@@ -166,7 +118,8 @@ function CancelBookingForm({ name, busy, error, onKeep, onConfirm }:
   </form>;
 }
 
-function BookingForm({ memberId, sessionId, timezone, disabled, onSaved }: ExtensionViewProps & { timezone: string; disabled: boolean; onSaved(booking: ClassBooking): void }) {
+/** Books a member into a class: on a member's tab it picks the class, in a session's list it picks the member. */
+export function BookingForm({ memberId, sessionId, timezone, disabled, onSaved }: ExtensionViewProps & { timezone: string; disabled: boolean; onSaved(booking: ClassBooking): void }) {
   const id = useId(), [member, setMember] = useState(memberId ?? ''), [session, setSession] = useState(sessionId ?? '');
   const [query, setQuery] = useState(''), [lookup, setLookup] = useState<{ query: string; members: Member[]; failed?: string } | null>(null), [searching, setSearching] = useState(false);
   const lookupSeq = useRef(0), chosenLabel = useRef('');

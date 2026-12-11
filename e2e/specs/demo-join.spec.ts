@@ -291,8 +291,9 @@ test('a joined visitor books, is promoted from the waitlist, checks in by QR cod
       await showWeek(coachPage, bootstrap.data.gym.timezone, start);
       await coachPage.getByRole('button').filter({ has: coachPage.getByText(soon.name, { exact: true }) }).first().click();
       const bookings = coachPage.getByRole('region', { name: 'Bookings and check-ins', exact: true });
-      await expect(bookings.getByText(visitor.fullName)).toBeVisible();
-      await expect(bookings.getByText('Checked in', { exact: true }).first()).toBeVisible();
+      // One row per person: the visitor's booking and check-in together.
+      await expect(bookings.getByText(visitor.fullName)).toHaveCount(1);
+      await expect(bookings.getByRole('button', { name: visitor.fullName + ' is checked in', exact: true })).toBeVisible();
       await bothWidths(coachPage, info, 'coach-roster');
     } finally { await coachContext.close(); }
   } catch (error) {

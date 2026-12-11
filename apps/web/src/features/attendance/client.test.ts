@@ -20,17 +20,79 @@ describe('attendance HTTP client', () => {
   });
   it('reads the eligible session roster page and validates the session ID and response', async () => {
     const counts = { booked: 0, waitlisted: 0, checkedIn: 1 };
-    const fetcher = vi.fn().mockResolvedValue(Response.json({ data: [{ displayName: 'River Lee', booking: null, attendance: entry(10) }],
+    const fetcher = vi.fn().mockImplementation(async () => Response.json({ data: [{ displayName: 'River Lee', booking: null, attendance: entry(10) }],
       pagination: { limit: 50, offset: 50, total: 51 }, counts }));
     vi.stubGlobal('fetch', fetcher);
-    expect((await attendanceClient.roster(id(2), 50)).counts).toEqual(counts);
-    const url = new URL(String(fetcher.mock.calls[0]![0]), 'https://gym.test');
-    expect(url.pathname).toBe(`/api/bookings/sessions/${id(2)}/roster`);
-    expect(Object.fromEntries(url.searchParams)).toEqual({ checkInEligible: 'true', limit: '50', offset: '50' });
+    const read = await attendanceClient.roster(id(2), 50);
+    expect(read.counts).toEqual(counts); expect(read.unlisted).toEqual([]);
+    // The eligible page, and the first unflagged page, whose total shows nobody is left out.
+    const urls = fetcher.mock.calls.map(call => new URL(String(call[0]), 'https://gym.test'));
+    expect(urls.map(url => url.pathname)).toEqual([`/api/bookings/sessions/${id(2)}/roster`, `/api/bookings/sessions/${id(2)}/roster`]);
+    expect(urls.map(url => Object.fromEntries(url.searchParams))).toEqual([
+      { checkInEligible: 'true', limit: '50', offset: '50' }, { limit: '50', offset: '0' }]);
     expect(fetcher.mock.calls[0]![1]).toMatchObject({ credentials: 'same-origin', redirect: 'error' });
-    await expect(attendanceClient.roster('../members', 0)).rejects.toThrow(); expect(fetcher).toHaveBeenCalledTimes(1);
+    await expect(attendanceClient.roster('../members', 0)).rejects.toThrow(); expect(fetcher).toHaveBeenCalledTimes(2);
     fetcher.mockResolvedValueOnce(Response.json({ data: [], pagination: { limit: 50, offset: 0, total: 0 } }));
     await expect(attendanceClient.roster(id(2), 0)).rejects.toThrow();
+  });
+  it('adds the active bookings the eligible roster leaves out, booked first and then by place in line', async () => {
+    const booking = (n: number, status: 'booked' | 'waitlisted', rank: number | null = null) => ({ id: id(100 + n), memberId: id(n), sessionId: id(2),
+      createdAt: '2026-10-22T12:00:00Z', bookedBy: id(n), bookedByKind: 'member', status, waitlistPosition: rank, queueRank: rank, cancelledAt: null });
+    const row = (n: number, status: 'booked' | 'waitlisted', rank: number | null = null, attendance: ReturnType<typeof entry> | null = null) =>
+      ({ displayName: `Member ${n}`, booking: booking(n, status, rank), attendance: attendance && { ...attendance, memberId: id(n) } });
+    // Eligible: 60 booked members on two pages. Everyone: those, a checked-in Cancelled member who is listed, and three
+    // bookings held by Cancelled members who haven't checked in, on the unflagged roster's two pages by member ID.
+    const eligible = Array.from({ length: 60 }, (_, n) => row(200 + n, 'booked'));
+    const cancelled = [row(10, 'waitlisted', 2), row(11, 'booked'), row(12, 'waitlisted', 1)];
+    const checkedIn = row(13, 'booked', null, entry(30));
+    eligible.push(checkedIn);
+    const everyone = [...cancelled, checkedIn, ...eligible.slice(0, 60)];
+    const counts = { booked: 61, waitlisted: 0, checkedIn: 1 };
+    const fetcher = vi.fn().mockImplementation(async (input: string) => {
+      const url = new URL(input, 'https://gym.test'), offset = Number(url.searchParams.get('offset'));
+      const rows = url.searchParams.has('checkInEligible') ? eligible : everyone;
+      return Response.json({ data: rows.slice(offset, offset + 50), pagination: { limit: 50, offset, total: rows.length }, counts });
+    });
+    vi.stubGlobal('fetch', fetcher);
+    const read = await attendanceClient.roster(id(2), 50);
+    expect(read.data).toEqual(eligible.slice(50));
+    expect(read.unlisted.map(entry => entry.displayName)).toEqual(['Member 11', 'Member 12', 'Member 10']);
+    // The page and the first unflagged page, then the rest of both rosters (the eligible one from its first page).
+    const reads = fetcher.mock.calls.map(call => new URL(String(call[0]), 'https://gym.test').search);
+    expect(reads.sort()).toEqual(['?checkInEligible=true&limit=50&offset=0', '?checkInEligible=true&limit=50&offset=50',
+      '?checkInEligible=true&limit=50&offset=50', '?limit=50&offset=0', '?limit=50&offset=50'].sort());
+  });
+  it('reads again when a roster changes during its scan, and never lists a listed member as left out', async () => {
+    const booking = (n: number) => ({ id: id(100 + n), memberId: id(n), sessionId: id(2), createdAt: '2026-10-22T12:00:00Z',
+      bookedBy: id(n), bookedByKind: 'member', status: 'booked', waitlistPosition: null, queueRank: null, cancelledAt: null });
+    const row = (n: number) => ({ displayName: `Member ${n}`, booking: booking(n), attendance: null });
+    const eligible = Array.from({ length: 60 }, (_, n) => row(200 + n));
+    const everyone = [row(10), ...eligible];
+    const counts = { booked: 60, waitlisted: 0, checkedIn: 0 };
+    // `shift` reads of the eligible roster's second page come back from a reordered roster: one member read twice, one skipped.
+    let shift = 0;
+    const fetcher = vi.fn().mockImplementation(async (input: string) => {
+      const url = new URL(input, 'https://gym.test'), offset = Number(url.searchParams.get('offset'));
+      let rows = url.searchParams.has('checkInEligible') ? eligible : everyone;
+      if (rows === eligible && offset === 50 && shift > 0) { shift--; rows = [...eligible.slice(0, 51), ...eligible.slice(52)]; rows.push(eligible[49]!); }
+      return Response.json({ data: rows.slice(offset, offset + 50), pagination: { limit: 50, offset, total: rows.length }, counts });
+    });
+    vi.stubGlobal('fetch', fetcher);
+    // The first scan reads a reordered second page, so the read starts again and finds only the Cancelled member's booking.
+    shift = 1;
+    let read = await attendanceClient.roster(id(2), 0);
+    expect(read.unlisted.map(entry => entry.displayName)).toEqual(['Member 10']);
+    expect(fetcher.mock.calls.filter(call => String(call[0]).includes('checkInEligible')).length).toBe(4);
+    // Reordered on both tries: nobody is offered as left out rather than an eligible member.
+    shift = 2;
+    read = await attendanceClient.roster(id(2), 0);
+    expect(read.unlisted).toEqual([]);
+    // A page read before a member left the eligible roster still lists them: they aren't listed again as left out.
+    fetcher.mockClear();
+    const page = [...eligible.slice(50), row(10)];
+    fetcher.mockImplementationOnce(async () => Response.json({ data: page, pagination: { limit: 50, offset: 50, total: 60 }, counts }));
+    read = await attendanceClient.roster(id(2), 50);
+    expect(read.data).toEqual(page); expect(read.unlisted).toEqual([]);
   });
   it('looks up walk-ins among eligible members only and supports paging', async () => {
     const fetcher = vi.fn().mockResolvedValue(Response.json({ data: [], pagination: { limit: 50, offset: 0, total: 0 } }));

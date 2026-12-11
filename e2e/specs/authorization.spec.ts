@@ -431,7 +431,7 @@ for (const width of [360, 1280]) test('coach undoes a credit check-in from the s
   await showWeek(page, await gymTimezone(owner), began);
   await page.getByRole('button', { name: new RegExp(name) }).click();
   // A walk-in already checked in is listed without a search, so the check-in can be undone.
-  const roster = page.getByRole('region', { name: 'Coach check-in roster', exact: true });
+  const roster = page.getByRole('region', { name: 'Bookings and check-ins', exact: true });
   const action = roster.getByRole('button', { name: 'Undo check-in for Undo' + width + ' Credit', exact: true });
   await expect(action).toBeVisible();
   await action.scrollIntoViewIfNeeded();

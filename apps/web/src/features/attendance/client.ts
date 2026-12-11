@@ -4,7 +4,7 @@ import { readRefusal } from '../../lib/api.js';
 import {
   attendanceContracts, attendanceCredentialRefusalDetailsSchema, attendanceTotalsResponseSchema, bookingsContracts,
   memberListResponseSchema, ranksContracts, classTagListResponseSchema,
-  type RecordAttendanceRequest, type Member,
+  type BookingRosterEntry, type RecordAttendanceRequest, type Member,
 } from '@plaingym/shared/contracts';
 
 /**
@@ -35,6 +35,27 @@ async function catalog<T>(path: string, parse: (value: unknown) => { data: T[]; 
     if (offset + 100 >= page.pagination.total) return data;
   }
 }
+type RosterResponse = ReturnType<typeof bookingsContracts.roster.response.parse>;
+/** The most roster pages a scan for left-out bookings reads: a class holds far fewer people. */
+const ROSTER_SCAN_PAGES = 40;
+const rosterMember = (entry: BookingRosterEntry) => entry.booking?.memberId ?? entry.attendance?.memberId;
+/**
+ * Every entry of a session roster, from its first page (read here when not given) on; `null` when the scan can't be
+ * trusted to list each person once: the roster changed between its page reads (a total moved, or the order shifted so
+ * someone was skipped or read twice), or it is longer than the scan reads.
+ */
+async function readAll(first: RosterResponse | null, read: (offset: number) => Promise<RosterResponse>) {
+  const start = first ?? await read(0), data = [...start.data], total = start.pagination.total;
+  for (let pages = 1, offset = 50; offset < total; pages++, offset += 50) {
+    if (pages >= ROSTER_SCAN_PAGES) return null;
+    const next = await read(offset);
+    if (next.pagination.total !== total) return null;
+    data.push(...next.data);
+  }
+  return new Set(data.map(rosterMember)).size === total && data.length === total ? data : null;
+}
+/** Booked first, then the waitlist by its place in line. */
+const rosterOrder = (entry: BookingRosterEntry) => entry.booking?.status === 'waitlisted' ? entry.booking.queueRank : 0;
 export const attendanceClient = {
   /** Walk-in suggestions: members who can be checked in, never erased or Cancelled ones. */
   async members(search: string, offset = 0): Promise<Member[]> {
@@ -46,11 +67,36 @@ export const attendanceClient = {
     return parseResponse(attendanceContracts.list.response,
       await get(attendanceContracts.list.path, { memberId, sessionId, limit: 1, offset: 0 })).data.some(row => row.id === attendanceId);
   },
-  /** The session's eligible roster: booked members, then the waitlist in queue order, then walk-ins. */
+  /**
+   * A page of the session's eligible roster (booked members, then the waitlist in queue order, then walk-ins), and in
+   * `unlisted` the whole session's active bookings it leaves out: those of erased or Cancelled members who haven't checked
+   * in, booked first and then the waitlist in queue order. Those can't be checked in, but staff can still cancel them.
+   * The rosters are read page by page, so when they keep changing during the read (or are too long to scan), `unlisted` stays
+   * empty until a later read: never an eligible member marked as one who can't check in, or anyone listed twice.
+   */
   async roster(sessionId: string, offset: number) {
     const params = bookingsContracts.roster.params.parse({ sessionId });
-    return parseResponse(bookingsContracts.roster.response,
-      await get(bookingsContracts.roster.path.replace('{sessionId}', params.sessionId), { checkInEligible: 'true', limit: 50, offset }));
+    const path = bookingsContracts.roster.path.replace('{sessionId}', params.sessionId);
+    const read = async (eligible: boolean, at: number) => parseResponse(bookingsContracts.roster.response,
+      await get(path, { ...eligible ? { checkInEligible: 'true' } : {}, limit: 50, offset: at }));
+    for (let attempt = 1; ; attempt++) {
+      // Every member is on the unflagged roster: when it lists more than the eligible one, some bookings are left out.
+      const [page, everyone] = await Promise.all([read(true, offset), read(false, 0)]);
+      if (everyone.pagination.total <= page.pagination.total) return { ...page, unlisted: [] as BookingRosterEntry[] };
+      const [eligible, all] = await Promise.all([
+        readAll(offset === 0 ? page : null, at => read(true, at)),
+        readAll(everyone, at => read(false, at)),
+      ]);
+      if (!eligible || !all) {
+        if (attempt < 2) continue;
+        return { ...page, unlisted: [] as BookingRosterEntry[] };
+      }
+      // The page may have been read apart from the scan: whoever it shows is listed.
+      const listed = new Set([...page.data, ...eligible].map(rosterMember));
+      const unlisted = all.filter(entry => entry.booking && !entry.attendance && !listed.has(entry.booking.memberId))
+        .sort((a, b) => rosterOrder(a) - rosterOrder(b));
+      return { ...page, unlisted };
+    }
   },
   async totals(memberId: string) {
     return parseResponse(attendanceTotalsResponseSchema, await get('/api/attendance/totals', { memberId })).data;

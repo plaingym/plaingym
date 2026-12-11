@@ -179,7 +179,7 @@ export async function adminScreens(browser: Browser, install: Install, info: Tes
       await coachPage.goto(gymOrigin + '/admin/schedule');
       await showWeek(coachPage, zone, Date.parse(first.startsAt));
       await sessionButton(coachPage, size).click();
-      const roster = coachPage.getByRole('region', { name: 'Coach check-in roster', exact: true });
+      const roster = coachPage.getByRole('region', { name: 'Bookings and check-ins', exact: true });
       await roster.getByRole('combobox', { name: 'Check in someone else', exact: true }).fill(last);
       await roster.getByRole('option', { name: `Casey ${last}`, exact: true }).click();
       await expect(roster.getByRole('button', { name: `Casey ${last} is checked in`, exact: true })).toBeDisabled();

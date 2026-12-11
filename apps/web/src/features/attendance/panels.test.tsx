@@ -1,22 +1,35 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { AttendanceRosterPanel, MemberAttendancePanel } from './panels.js';
+import { SessionListPanel as AttendanceRosterPanel, MemberAttendancePanel } from './panels.js';
 import { ApiError } from '../../lib/api.js';
 import { registration } from './registrations.js';
-import { SessionCountsProvider, usePublishSessionCounts, useSessionChanged, type SessionCounts } from '../../lib/session-summary.js';
+import { SessionCountsProvider, type SessionCounts } from '../../lib/session-summary.js';
 import { Dialog } from '../../components/ui/dialog.js';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { stubWarnings, warning } from '../credentials/warnings.test-helper.js';
 import { CredentialCheckinRefused } from './client.js';
 const client = vi.hoisted(() => ({ members: vi.fn(), roster: vi.fn(), record: vi.fn(), undo: vi.fn(), totals: vi.fn(), labels: vi.fn(), visitExists: vi.fn() }));
-vi.mock('./client.js', async (original) => ({ ...await original<typeof import('./client.js')>(), attendanceClient: client }));
-// Without a signed-in session (or the app's query client) the panels read no credential warnings.
+// A roster read that names no left-out bookings has none.
+vi.mock('./client.js', async (original) => ({ ...await original<typeof import('./client.js')>(), attendanceClient: { ...client,
+  roster: async (id: string, offset: number) => ({ unlisted: [], ...await client.roster(id, offset) }) } }));
+// The session list's booking side: its form reads the class, and a cancellation or a booking goes through this client.
+const bookings = vi.hoisted(() => ({ roster: vi.fn(), list: vi.fn(), members: vi.fn(), session: vi.fn(), sessions: vi.fn(), book: vi.fn(), cancel: vi.fn() }));
+vi.mock('../bookings/client.js', () => ({ bookingClient: bookings }));
+// Without the app's query client the panels read no credential warnings. A coach signs in unless a test says otherwise.
+const coach = () => ({ gym: { timezone: 'America/New_York' }, session: { roles: ['coach'] } });
 const shell = vi.hoisted(() => ({ data: { gym: { timezone: 'America/New_York' } } as { gym: { id?: string; timezone: string }; session?: { roles: string[] } } }));
 vi.mock('../../app/context.js', () => ({ useBootstrap: () => shell }));
+// Capabilities a test takes away from every role, to show what a role without them sees.
+const withheld = vi.hoisted(() => new Set<string>());
+vi.mock('@plaingym/shared', async (original) => {
+  const shared = await original<typeof import('@plaingym/shared')>();
+  return { ...shared, canStaff: (roles: Parameters<typeof shared.canStaff>[0], capability: Parameters<typeof shared.canStaff>[1]) =>
+    !withheld.has(capability) && shared.canStaff(roles, capability) };
+});
 const memberId = '00000000-0000-7000-8000-000000000001';
 const sessionId = '00000000-0000-7000-8000-000000000002';
 const programId = '00000000-0000-7000-8000-000000000003';
@@ -27,12 +40,15 @@ const walkInId = '00000000-0000-7000-8000-000000000005';
 type Row = { memberId: string; displayName: string; booking: { status: 'booked' | 'waitlisted'; queueRank: number | null } | null;
   attendance: { id: string; source: string } | null };
 let rows: Row[] = [], total: number | null = null;
+/** Active bookings the eligible roster leaves out: Cancelled members who hold a place and haven't checked in. */
+let unlisted: Row[] = [];
 const booked = (id: string, displayName: string): Row => ({ memberId: id, displayName, booking: { status: 'booked', queueRank: null }, attendance: null });
 const waitlisted = (id: string, displayName: string, queueRank: number): Row => ({ memberId: id, displayName, booking: { status: 'waitlisted', queueRank }, attendance: null });
+const entries = (list: Row[]) => list.map(row => ({ displayName: row.displayName, booking: row.booking && { ...row.booking, id: 'booking-' + row.memberId, memberId: row.memberId },
+  attendance: row.attendance && { ...row.attendance, memberId: row.memberId } }));
 function page() {
-  return { data: rows.map(row => ({ displayName: row.displayName, booking: row.booking && { ...row.booking, memberId: row.memberId },
-    attendance: row.attendance && { ...row.attendance, memberId: row.memberId } })),
-  pagination: { total: total ?? rows.length }, counts: { booked: 0, waitlisted: 0, checkedIn: rows.filter(row => row.attendance).length } };
+  return { data: entries(rows), pagination: { total: total ?? rows.length },
+    counts: { booked: 0, waitlisted: 0, checkedIn: rows.filter(row => row.attendance).length }, ...unlisted.length ? { unlisted: entries(unlisted) } : {} };
 }
 /** Records a coach visit at 6:05 PM in the gym's zone and puts it on the roster. */
 async function recordVisit({ memberId: id }: { memberId: string }) {
@@ -44,7 +60,11 @@ async function recordVisit({ memberId: id }: { memberId: string }) {
 }
 beforeEach(() => {
   for (const mock of Object.values(client)) mock.mockReset();
-  rows = [booked(memberId, 'River Lee')]; total = null;
+  for (const mock of Object.values(bookings)) mock.mockReset();
+  shell.data = coach(); withheld.clear();
+  bookings.session.mockResolvedValue({ id: sessionId, name: 'Fundamentals', startsAt: '2099-11-02T18:00:00Z', cancelBefore: '2099-11-02T17:00:00Z', capacity: 2 });
+  bookings.members.mockResolvedValue([]);
+  rows = [booked(memberId, 'River Lee')]; total = null; unlisted = [];
   client.roster.mockImplementation(async () => page());
   client.members.mockResolvedValue([{ id: walkInId, firstName: 'Sam', lastName: 'Ng' }]);
   client.record.mockImplementation(recordVisit);
@@ -81,44 +101,25 @@ describe('registered attendance panels', () => {
     const user = userEvent.setup(); render(<AttendanceRosterPanel sessionId={sessionId}/>);
     await user.click(await screen.findByRole('button', { name: 'Check in Ada One' }));
     await screen.findByRole('button', { name: 'Ada One is checked in' });
+    // A screen reader hears the new checked-in count from the polite live line, as it did from the old roster.
+    const live = screen.getByTestId('checked-in-live');
+    expect(live.getAttribute('aria-live')).toBe('polite'); expect(live.textContent).toBe('1 checked in');
     expect(client.record).toHaveBeenCalledWith({ memberId: 'w1', sessionId, programId: null });
     expect(client.roster).toHaveBeenCalledTimes(2);
     expect(screen.getByText('Waitlisted · #1')).toBeDefined();
-    expect(screen.getByText('1 checked in')).toBeDefined();
+    expect(screen.getByText(/ 1 checked in$/)).toBeDefined();
   });
   /**
-   * Stands in for the session dialog and its bookings panel. Like the real panel, each successful bookings read (after a
-   * booking change, and after a check-in the dialog hears of) publishes a new counts object; a failed read with nothing on
-   * screen publishes nothing, and a failed read after a success marks the shown counts stale.
+   * Stands in for the session dialog: `dialog.change` makes a change elsewhere (a capacity change in the dialog, a booking
+   * from another device) and has the dialog report it, as the real one does; `dialog.published` holds what the list published.
    */
-  function bookingsDialog(firstReadFails = false) {
-    let nextChangedOutcome: 'ok' | 'stale' | null = null;
-    const dialog = {
-      change: (_change: () => void, _outcome?: 'ok' | 'stale') => undefined as void,
-      failNextChange: () => { nextChangedOutcome = 'stale'; },
-    };
-    const Bookings = () => {
-      const changed = useSessionChanged(), [read, setRead] = useState({ seq: 0, outcome: firstReadFails ? 'failed' : 'ok' });
-      const [counts, setCounts] = useState<SessionCounts | null>(null);
-      const seenChanged = useRef(changed);
-      dialog.change = (change, outcome = 'ok') => { change(); setRead(value => ({ seq: value.seq + 1, outcome })); };
-      useEffect(() => {
-        const fromChanged = changed !== seenChanged.current;
-        seenChanged.current = changed;
-        const outcome = fromChanged && nextChangedOutcome ? nextChangedOutcome : read.outcome;
-        if (fromChanged) nextChangedOutcome = null;
-        if (outcome === 'failed') return;
-        if (outcome === 'stale') { setCounts(value => value && { ...value, stale: true }); return; }
-        setCounts({ booked: rows.filter(row => row.booking?.status === 'booked').length, waitlisted: rows.filter(row => row.booking?.status === 'waitlisted').length,
-          checkedIn: rows.filter(row => row.attendance).length });
-      }, [read, changed]);
-      usePublishSessionCounts(counts);
-      return null;
-    };
+  function bookingsDialog() {
+    const dialog = { change: (_change: () => void) => undefined as void, published: [] as (SessionCounts | null)[] };
     const Session = () => {
-      const [counts, setCounts] = useState<SessionCounts | null>(null), [changed, setChanged] = useState(0);
-      const notify = useCallback(() => setChanged(value => value + 1), []);
-      return <SessionCountsProvider publish={setCounts} counts={counts} changed={changed} notify={notify}><Bookings/><AttendanceRosterPanel sessionId={sessionId}/></SessionCountsProvider>;
+      const [changed, setChanged] = useState(0);
+      const publish = useCallback((counts: SessionCounts | null) => { dialog.published.push(counts); }, []);
+      dialog.change = change => { change(); setChanged(value => value + 1); };
+      return <SessionCountsProvider publish={publish} changed={changed}><AttendanceRosterPanel sessionId={sessionId}/></SessionCountsProvider>;
     };
     return { dialog, Session };
   }
@@ -126,7 +127,7 @@ describe('registered attendance panels', () => {
   async function settledReads(expected: number) {
     await waitFor(() => {
       expect(client.roster).toHaveBeenCalledTimes(expected);
-      expect(screen.queryByText('Loading attendance…')).toBeNull();
+      expect(screen.queryByText('Loading bookings and check-ins…')).toBeNull();
     });
     await act(() => new Promise(resolve => setTimeout(resolve, 200)));
     expect(client.roster).toHaveBeenCalledTimes(expected);
@@ -137,9 +138,9 @@ describe('registered attendance panels', () => {
     const { dialog, Session } = bookingsDialog();
     const user = userEvent.setup(); render(<Session/>);
     await screen.findByText('River Lee');
-    // The roster's own read, and one that follows the bookings panel's first read.
-    let reads = await settledReads(2);
-    // Each successful bookings read is followed by exactly one roster read.
+    // One read when the list opens.
+    let reads = await settledReads(1);
+    // Each change the dialog reports is followed by exactly one read.
     const after = async (change: () => void, shown: () => void) => {
       act(() => dialog.change(change));
       await waitFor(shown);
@@ -162,27 +163,27 @@ describe('registered attendance panels', () => {
     // Raising the capacity promotes the last waitlisted member.
     await after(() => { rows.find(row => row.memberId === 'w2')!.booking = { status: 'booked', queueRank: null }; },
       () => expect(screen.queryByText(/Waitlisted/)).toBeNull());
-    // A check-in: one roster read from its own refresh; the bookings reload it triggered does not cause a second one.
+    // A check-in: one read from its own refresh, and the dialog's summary gets the new count from it.
     await user.click(screen.getByRole('button', { name: 'Check in River Lee' }));
     await screen.findByRole('button', { name: 'River Lee is checked in' });
     reads = await settledReads(reads + 1);
-    // A bookings read that fails is not followed.
-    act(() => dialog.change(() => rows.push(booked('b4', 'Eve Five')), 'stale'));
-    await settledReads(reads);
-    expect(screen.queryByText('Eve Five')).toBeNull();
-    // Its next successful read is.
-    await after(() => undefined, () => expect(screen.getByText('Eve Five')).toBeDefined());
+    expect(dialog.published.at(-1)).toEqual({ booked: 0, waitlisted: 0, checkedIn: 2, stale: false });
   });
-  it('follows a staff booking made after the bookings panel first failed to load', async () => {
+  it('publishes whole-session counts to the dialog, marks them stale while a read fails, and clears them on close', async () => {
     rows = [booked(memberId, 'River Lee')];
-    const { dialog, Session } = bookingsDialog(true);
-    render(<Session/>);
+    const { dialog, Session } = bookingsDialog();
+    const view = render(<Session/>);
     await screen.findByText('River Lee');
-    // Nothing was published, so nothing is followed.
-    await settledReads(1);
+    await waitFor(() => expect(dialog.published.at(-1)).toEqual({ booked: 0, waitlisted: 0, checkedIn: 0, stale: false }));
+    expect(screen.getByTestId('roster-counts').textContent).toBe('Booked 0 · 0 waitlisted · 0 checked in');
+    client.roster.mockRejectedValueOnce(new Error('offline'));
+    act(() => dialog.change(() => undefined));
+    await waitFor(() => expect(dialog.published.at(-1)).toEqual({ booked: 0, waitlisted: 0, checkedIn: 0, stale: true }));
     act(() => dialog.change(() => rows.push(booked('b2', 'Cy Three'))));
     await screen.findByRole('button', { name: 'Check in Cy Three' });
-    await settledReads(2);
+    await waitFor(() => expect(dialog.published.at(-1)).toEqual({ booked: 0, waitlisted: 0, checkedIn: 0, stale: false }));
+    view.unmount();
+    expect(dialog.published.at(-1)).toBeNull();
   });
   it('keeps the rows on screen when a failed check-in\'s roster reload also fails, and Refresh recovers', async () => {
     const user = userEvent.setup(); render(<AttendanceRosterPanel sessionId={sessionId}/>);
@@ -192,11 +193,11 @@ describe('registered attendance panels', () => {
     await user.click(screen.getByRole('button', { name: 'Check in River Lee' }));
     await waitFor(() => expect(screen.getAllByRole('alert')).toHaveLength(2));
     expect(screen.getByText(/Please try again\./)).toBeDefined();
-    expect(screen.getByText('The roster could not be loaded. Refresh attendance to try again.')).toBeDefined();
+    expect(screen.getByText('Bookings and check-ins could not be loaded. Refresh to try again.')).toBeDefined();
     expect(listed()).toEqual([expect.stringContaining('River Lee')]);
     expect(screen.getByRole('button', { name: 'Check in River Lee' })).toBeDefined();
-    await user.click(screen.getByRole('button', { name: 'Refresh attendance' }));
-    await waitFor(() => expect(screen.queryByText('The roster could not be loaded. Refresh attendance to try again.')).toBeNull());
+    await user.click(screen.getByRole('button', { name: 'Refresh' }));
+    await waitFor(() => expect(screen.queryByText('Bookings and check-ins could not be loaded. Refresh to try again.')).toBeNull());
     expect(listed()).toEqual([expect.stringContaining('River Lee')]);
     await user.click(screen.getByRole('button', { name: 'Check in River Lee' }));
     await screen.findByRole('button', { name: 'River Lee is checked in' });
@@ -205,10 +206,10 @@ describe('registered attendance panels', () => {
   it('shows no rows and the load alert when the first roster read fails, and Refresh recovers', async () => {
     client.roster.mockRejectedValueOnce(new Error('offline'));
     const user = userEvent.setup(); render(<AttendanceRosterPanel sessionId={sessionId}/>);
-    expect((await screen.findByRole('alert')).textContent).toContain('The roster could not be loaded. Refresh attendance to try again.');
+    expect((await screen.findByRole('alert')).textContent).toContain('Bookings and check-ins could not be loaded. Refresh to try again.');
     expect(screen.queryByRole('list')).toBeNull();
     expect(screen.queryByText('River Lee')).toBeNull();
-    await user.click(screen.getByRole('button', { name: 'Refresh attendance' }));
+    await user.click(screen.getByRole('button', { name: 'Refresh' }));
     await screen.findByRole('button', { name: 'Check in River Lee' });
     expect(screen.queryByRole('alert')).toBeNull();
   });
@@ -232,7 +233,7 @@ describe('registered attendance panels', () => {
     const user = userEvent.setup(); render(<AttendanceRosterPanel sessionId={sessionId}/>);
     await screen.findByText('Waitlisted · #2');
     rows = [waitlisted('w2', 'Bo Two', 1)];
-    await user.click(screen.getByRole('button', { name: 'Refresh attendance' }));
+    await user.click(screen.getByRole('button', { name: 'Refresh' }));
     await waitFor(() => expect(screen.queryByText('Ada One')).toBeNull());
     expect(listed()).toEqual([expect.stringContaining('Bo TwoWaitlisted · #1')]);
   });
@@ -301,10 +302,10 @@ describe('registered attendance panels', () => {
     await user.click(screen.getByRole('button', { name: 'Close session' }));
     expect(close).toHaveBeenCalledOnce();
   });
-  /** The roster in a session dialog whose bookings panel reads again on `reread()`, so the roster follows with a read of its own. */
+  /** The list in a session dialog that reports a change on `reread()`, so the list follows with a read of its own. */
   function countsDialog() {
     let reads = 0;
-    const dialog = () => <SessionCountsProvider publish={vi.fn()} counts={{ booked: ++reads, waitlisted: 0, checkedIn: 0 }}>
+    const dialog = () => <SessionCountsProvider publish={vi.fn()} changed={++reads}>
       <AttendanceRosterPanel sessionId={sessionId}/>
     </SessionCountsProvider>;
     const view = render(dialog());
@@ -337,7 +338,7 @@ describe('registered attendance panels', () => {
     const user = userEvent.setup(), { reread } = countsDialog();
     await screen.findByText('Booked 0');
     await chooseWalkIn(user);
-    await screen.findByText('1 checked in');
+    await screen.findByText(/ 1 checked in$/);
     const acknowledged = /^Checked in Sam Ng at 6:05\sPM\.$/;
     await screen.findByText(acknowledged);
     expect(screen.queryByRole('button', { name: 'Sam Ng is checked in' })).toBeNull();
@@ -361,7 +362,7 @@ describe('registered attendance panels', () => {
     await waitFor(() => expect(screen.queryByText('Sam Ng is checked in.')).toBeNull());
     expect(screen.queryByText(/Sam Ng/)).toBeNull();
     expect(screen.queryByText(/needs more credits/)).toBeNull();
-    expect(screen.getByText('0 checked in')).toBeDefined();
+    expect(screen.getByText(/ 0 checked in$/)).toBeDefined();
   });
   it('gives a replacement visit for the same member only its own feedback', async () => {
     needingCredits();
@@ -425,8 +426,9 @@ describe('registered attendance panels', () => {
   });
   it('confirms an undo, removes the checked state, and refreshes session counts', async () => {
     rows[0]!.attendance = { id: 'visit', source: 'kiosk' };
-    const notify = vi.fn(), user = userEvent.setup();
-    render(<SessionCountsProvider publish={vi.fn()} notify={notify}><AttendanceRosterPanel sessionId={sessionId}/></SessionCountsProvider>);
+    const publish = vi.fn(), user = userEvent.setup();
+    render(<SessionCountsProvider publish={publish}><AttendanceRosterPanel sessionId={sessionId}/></SessionCountsProvider>);
+    await waitFor(() => expect(publish).toHaveBeenLastCalledWith({ booked: 0, waitlisted: 0, checkedIn: 1, stale: false }));
     await user.click(await screen.findByRole('button', { name: 'Undo check-in for River Lee' }));
     expect(client.undo).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: 'Keep check-in' }));
@@ -434,7 +436,8 @@ describe('registered attendance panels', () => {
     await user.click(screen.getByRole('button', { name: 'Undo check-in for River Lee' }));
     await user.click(screen.getByRole('button', { name: 'Undo check-in' }));
     await screen.findByRole('button', { name: 'Check in River Lee' });
-    expect(client.undo).toHaveBeenCalledWith('visit'); expect(notify).toHaveBeenCalledTimes(1);
+    expect(client.undo).toHaveBeenCalledWith('visit');
+    expect(publish).toHaveBeenLastCalledWith({ booked: 0, waitlisted: 0, checkedIn: 0, stale: false });
     expect(screen.queryByRole('dialog')).toBeNull();
   });
   it('keeps a failed undo retryable and never offers undo for imported visits', async () => {
@@ -458,10 +461,10 @@ describe('registered attendance panels', () => {
     await screen.findByRole('button', { name: 'River Lee is checked in' });
     expect(screen.queryByRole('button', { name: 'Undo check-in for River Lee' })).toBeNull();
   });
-  it('enables the staff member tab and session panel, and safely ignores missing extension IDs', () => {
+  it('enables the staff member tab, leaves the session dialog to the one list, and safely ignores missing extension IDs', () => {
     expect(registration.memberTabs?.[0]).toMatchObject({ enabled: true, component: MemberAttendancePanel,
       permission: { kind: 'staff', capability: 'attendance.manage' } });
-    expect(registration.sessionPanels?.[0]).toMatchObject({ enabled: true, component: AttendanceRosterPanel });
+    expect(registration.sessionPanels).toBeUndefined();
     const view = render(<><MemberAttendancePanel/><AttendanceRosterPanel/></>);
     expect(view.container.textContent).toBe(''); expect(client.roster).not.toHaveBeenCalled(); expect(client.members).not.toHaveBeenCalled();
   });
@@ -479,16 +482,6 @@ describe('registered attendance panels', () => {
     render(<AttendanceRosterPanel sessionId={sessionId}/>);
     expect((await screen.findByRole('button', { name: 'River Lee is checked in' }) as HTMLButtonElement).disabled).toBe(true);
   });
-  it('tells the session dialog after a check-in so booking counts reload', async () => {
-    const notify = vi.fn(), user = userEvent.setup();
-    render(<SessionCountsProvider publish={vi.fn()} notify={notify}><AttendanceRosterPanel sessionId={sessionId}/></SessionCountsProvider>);
-    await user.click(await screen.findByRole('button', { name: 'Check in River Lee' }));
-    await screen.findByRole('button', { name: 'River Lee is checked in' });
-    expect(notify).toHaveBeenCalledTimes(1);
-    client.record.mockRejectedValue(new Error('no')); rows.push(booked('other', 'Sam Ng'));
-    await user.click(screen.getByRole('button', { name: 'Refresh attendance' })); await user.click(await screen.findByRole('button', { name: 'Check in Sam Ng' }));
-    await waitFor(() => expect(client.record).toHaveBeenCalledTimes(2)); expect(notify).toHaveBeenCalledTimes(1);
-  });
   it('pages the eligible roster without dropping the session scope', async () => {
     total = 51;
     const user = userEvent.setup(); render(<AttendanceRosterPanel sessionId={sessionId}/>);
@@ -502,7 +495,7 @@ describe('registered attendance panels', () => {
     await screen.findByText('River Lee');
     client.roster.mockRejectedValueOnce(new Error('Roster unavailable'));
     await user.click(screen.getByRole('button', { name: 'Next page' }));
-    expect((await screen.findByRole('alert')).textContent).toContain('The roster could not be loaded. Refresh attendance to try again.');
+    expect((await screen.findByRole('alert')).textContent).toContain('Bookings and check-ins could not be loaded. Refresh to try again.');
     expect(screen.queryByRole('list')).toBeNull();
     expect(screen.queryByText('River Lee')).toBeNull();
   });
@@ -511,45 +504,40 @@ describe('registered attendance panels', () => {
     const { dialog, Session } = bookingsDialog();
     const user = userEvent.setup(); render(<Session/>);
     await screen.findByText('River Lee');
-    let reads = await settledReads(2);
+    let reads = await settledReads(1);
     client.roster.mockRejectedValueOnce(new Error('offline'));
     act(() => dialog.change(() => rows.push(booked('b2', 'Cy Three'))));
-    const staleNote = await screen.findByText('This roster may be out of date. Refresh attendance to try again.');
+    const staleNote = await screen.findByText('This list may be out of date. Refresh to try again.');
     expect(staleNote.getAttribute('role')).toBe('status');
     expect(listed()).toEqual([expect.stringContaining('River Lee')]);
     expect(screen.queryByRole('alert')).toBeNull();
-    expect(screen.queryByText('The roster could not be loaded. Refresh attendance to try again.')).toBeNull();
+    expect(screen.queryByText('Bookings and check-ins could not be loaded. Refresh to try again.')).toBeNull();
     expect(document.activeElement?.getAttribute('role')).not.toBe('alert');
     reads = await settledReads(reads + 1);
     act(() => dialog.change(() => undefined));
     await screen.findByText('Cy Three');
-    expect(screen.queryByText('This roster may be out of date. Refresh attendance to try again.')).toBeNull();
+    expect(screen.queryByText('This list may be out of date. Refresh to try again.')).toBeNull();
     reads = await settledReads(reads + 1);
-    // Refresh attendance also clears the stale note.
+    // Refresh also clears the stale note.
     client.roster.mockRejectedValueOnce(new Error('offline'));
     act(() => dialog.change(() => undefined));
-    await screen.findByText('This roster may be out of date. Refresh attendance to try again.');
-    await user.click(screen.getByRole('button', { name: 'Refresh attendance' }));
-    await waitFor(() => expect(screen.queryByText('This roster may be out of date. Refresh attendance to try again.')).toBeNull());
+    await screen.findByText('This list may be out of date. Refresh to try again.');
+    await user.click(screen.getByRole('button', { name: 'Refresh' }));
+    await waitFor(() => expect(screen.queryByText('This list may be out of date. Refresh to try again.')).toBeNull());
     await settledReads(reads + 2);
   });
-  it('reads once per check-in and undo, and does not let a failed bookings read swallow the next follow-up', async () => {
+  it('reads once per check-in and undo, and once per change the dialog reports', async () => {
     rows = [booked(memberId, 'River Lee')];
     const { dialog, Session } = bookingsDialog();
     const user = userEvent.setup(); render(<Session/>);
     await screen.findByText('River Lee');
-    let reads = await settledReads(2);
+    let reads = await settledReads(1);
     await user.click(screen.getByRole('button', { name: 'Check in River Lee' }));
     await screen.findByRole('button', { name: 'River Lee is checked in' });
     reads = await settledReads(reads + 1);
     await user.click(screen.getByRole('button', { name: 'Undo check-in for River Lee' }));
     await user.click(screen.getByRole('button', { name: 'Undo check-in' }));
     await screen.findByRole('button', { name: 'Check in River Lee' });
-    reads = await settledReads(reads + 1);
-    // When the bookings read triggered by the check-in fails, the roster still reads once and follows the next real bookings read.
-    dialog.failNextChange();
-    await user.click(screen.getByRole('button', { name: 'Check in River Lee' }));
-    await screen.findByRole('button', { name: 'River Lee is checked in' });
     reads = await settledReads(reads + 1);
     act(() => dialog.change(() => rows.push(booked('b2', 'Cy Three'))));
     await screen.findByText('Cy Three');
@@ -569,7 +557,7 @@ describe('registered attendance panels', () => {
     await waitFor(() => expect(resolvePageTwo).not.toBeNull());
     expect(screen.queryByText('Booked 0')).toBeNull();
     expect(screen.queryByRole('list')).toBeNull();
-    expect(screen.getByText('0 checked in')).toBeDefined();
+    expect(screen.getByText(/ 0 checked in$/)).toBeDefined();
     expect(screen.getByRole('button', { name: 'Previous page' })).toBeDefined();
     act(() => { resolvePageTwo!(); });
     await screen.findByText('Booked 50');
@@ -642,11 +630,11 @@ describe('registered attendance panels', () => {
     await user.click(await screen.findByRole('button', { name: 'Undo check-in for River Lee' }));
     client.roster.mockRejectedValueOnce(new Error('offline'));
     await user.click(screen.getByRole('button', { name: 'Undo check-in' }));
-    expect((await screen.findByRole('alert')).textContent).toContain('Refresh attendance to try again.');
+    expect((await screen.findByRole('alert')).textContent).toContain('Refresh to try again.');
     expect(screen.getByText('River Lee')).toBeDefined();
     expect((screen.getByRole('button', { name: 'Check in River Lee' }) as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByText('0 checked in')).toBeDefined();
-    await user.click(screen.getByRole('button', { name: 'Refresh attendance' }));
+    expect(screen.getByText(/ 0 checked in$/)).toBeDefined();
+    await user.click(screen.getByRole('button', { name: 'Refresh' }));
     await waitFor(() => expect((screen.getByRole('button', { name: 'Check in River Lee' }) as HTMLButtonElement).disabled).toBe(false));
     view.unmount();
 
@@ -661,9 +649,9 @@ describe('registered attendance panels', () => {
     await user.click(screen.getByRole('button', { name: 'Undo check-in for Sam Ng' }));
     client.roster.mockRejectedValueOnce(new Error('offline'));
     await user.click(screen.getByRole('button', { name: 'Undo check-in' }));
-    expect((await screen.findByRole('alert')).textContent).toContain('Refresh attendance to try again.');
+    expect((await screen.findByRole('alert')).textContent).toContain('Refresh to try again.');
     expect(screen.queryByText('Sam Ng')).toBeNull();
-    expect(screen.getByText('0 checked in')).toBeDefined();
+    expect(screen.getByText(/ 0 checked in$/)).toBeDefined();
     expect(screen.queryByRole('button', { name: 'Next page' })).toBeNull();
   });
   it('ignores a walk-in choice while another save is running without re-searching', async () => {
@@ -734,37 +722,18 @@ describe('registered attendance panels', () => {
     await waitFor(() => expect(screen.queryByText(acknowledged)).toBeNull());
     expect(screen.queryByText(/needs more credits/)).toBeNull();
   });
-  it('expires the own-change follow-up skip after 10 seconds when Bookings stays stale', async () => {
-    let now = 1_000_000;
-    vi.spyOn(Date, 'now').mockImplementation(() => now);
-    rows = [booked(memberId, 'River Lee')];
-    const { dialog, Session } = bookingsDialog();
-    const user = userEvent.setup(); render(<Session/>);
-    await screen.findByText('River Lee');
-    let reads = await settledReads(2);
-    dialog.failNextChange();
-    await user.click(screen.getByRole('button', { name: 'Check in River Lee' }));
-    await screen.findByRole('button', { name: 'River Lee is checked in' });
-    reads = await settledReads(reads + 1);
-    act(() => dialog.change(() => undefined, 'stale'));
-    await settledReads(reads);
-    now += 11_000;
-    act(() => dialog.change(() => rows.push(booked('b2', 'Cy Three'))));
-    await screen.findByText('Cy Three');
-    await settledReads(reads + 1);
-  });
   it('shows the load-failed alert when a follow-up interrupts a pending Refresh and fails', async () => {
     rows = [booked(memberId, 'River Lee')];
     const { dialog, Session } = bookingsDialog();
     const user = userEvent.setup(); render(<Session/>);
     await screen.findByText('River Lee');
-    await settledReads(2);
+    await settledReads(1);
     client.roster.mockImplementationOnce(() => new Promise(() => undefined));
-    await user.click(screen.getByRole('button', { name: 'Refresh attendance' }));
+    await user.click(screen.getByRole('button', { name: 'Refresh' }));
     client.roster.mockRejectedValueOnce(new Error('offline'));
     act(() => dialog.change(() => undefined));
-    expect((await screen.findByRole('alert')).textContent).toContain('The roster could not be loaded. Refresh attendance to try again.');
-    expect(screen.queryByText('This roster may be out of date. Refresh attendance to try again.')).toBeNull();
+    expect((await screen.findByRole('alert')).textContent).toContain('Bookings and check-ins could not be loaded. Refresh to try again.');
+    expect(screen.queryByText('This list may be out of date. Refresh to try again.')).toBeNull();
   });
   it('reads additional walk-in pages when the first page is full of listed members, and stops at one under 50', async () => {
     rows = Array.from({ length: 50 }, (_, index) => booked('m-' + index, 'Member ' + index));
@@ -793,10 +762,10 @@ describe('registered attendance panels', () => {
     await screen.findByText('Booked 0');
     client.roster.mockRejectedValueOnce(new Error('offline'));
     await user.click(screen.getByRole('button', { name: 'Next page' }));
-    expect((await screen.findByRole('alert')).textContent).toContain('The roster could not be loaded. Refresh attendance to try again.');
+    expect((await screen.findByRole('alert')).textContent).toContain('Bookings and check-ins could not be loaded. Refresh to try again.');
     expect(screen.queryByRole('list')).toBeNull();
     expect(screen.queryByText('Booked 0')).toBeNull();
-    expect(screen.getByText('0 checked in')).toBeDefined();
+    expect(screen.getByText(/ 0 checked in$/)).toBeDefined();
     const prev = screen.getByRole('button', { name: 'Previous page' }) as HTMLButtonElement;
     expect(prev.disabled).toBe(false);
     await user.click(prev);
@@ -838,9 +807,9 @@ describe('registered attendance panels', () => {
     await user.click(await screen.findByRole('button', { name: 'Undo check-in for River Lee' }));
     client.roster.mockRejectedValueOnce(new Error('Roster unavailable'));
     await user.click(screen.getByRole('button', { name: 'Undo check-in' }));
-    expect((await screen.findByRole('alert')).textContent).toContain('Refresh attendance to try again.');
+    expect((await screen.findByRole('alert')).textContent).toContain('Refresh to try again.');
     expect(screen.queryByRole('button', { name: 'Undo check-in for River Lee' })).toBeNull();
-    await user.click(screen.getByRole('button', { name: 'Refresh attendance' }));
+    await user.click(screen.getByRole('button', { name: 'Refresh' }));
     await screen.findByRole('button', { name: 'Check in River Lee' });
     expect(screen.queryByRole('alert')).toBeNull();
   });
@@ -876,7 +845,7 @@ describe('registered attendance panels', () => {
     rows[0]!.attendance = { id: 'visit', source: 'coach' };
     client.undo.mockRejectedValueOnce(new Error('Undo failed'));
     const publish = vi.fn(), user = userEvent.setup();
-    const dialog = (booked: number) => <SessionCountsProvider publish={publish} counts={{ booked, waitlisted: 0, checkedIn: 1 }}>
+    const dialog = (booked: number) => <SessionCountsProvider publish={publish} changed={booked}>
       <AttendanceRosterPanel sessionId={sessionId}/>
     </SessionCountsProvider>;
     const view = render(dialog(1));
@@ -1002,6 +971,8 @@ it('also warns for an open-mat credit override in the member tab', async () => {
   expect(await screen.findByText('Checked in without spending a credit. This member needs more credits.')).toBeDefined();
 });
 
+/** Each render of a test's stand-in session dialog reports one change, as the dialog does after a change elsewhere. */
+let dialogChanges = 0;
 function deferred<T>() {
   let resolve!: (value: T) => void, reject!: (reason: unknown) => void;
   const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail; });
@@ -1020,7 +991,7 @@ describe('coach roster recheck, undo read ordering, and busy walk-in notice', ()
       client.record.mockImplementation(async (input: { memberId: string }) => ({ ...await recordVisit(input), needsCredits: true }));
       client.visitExists.mockResolvedValueOnce(true);
       let reads = 0;
-      const dialog = () => <SessionCountsProvider publish={vi.fn()} counts={{ booked: ++reads, waitlisted: 0, checkedIn: 0 }}>
+      const dialog = () => <SessionCountsProvider publish={vi.fn()} changed={++reads}>
         <AttendanceRosterPanel sessionId={sessionId}/>
       </SessionCountsProvider>;
       const view = render(dialog());
@@ -1038,7 +1009,7 @@ describe('coach roster recheck, undo read ordering, and busy walk-in notice', ()
       await screen.findByText(acknowledged);
       await waitFor(() => expect(client.visitExists).toHaveBeenCalledTimes(1));
       await act(() => new Promise(resolve => setTimeout(resolve, 20)));
-      expect(screen.getByText('3 checked in')).toBeDefined();
+      expect(screen.getByText(/ 3 checked in$/)).toBeDefined();
       return { view, reread, acknowledged };
     };
 
@@ -1109,7 +1080,7 @@ describe('coach roster recheck, undo read ordering, and busy walk-in notice', ()
     client.record.mockResolvedValueOnce({ id: 'visit-sam', memberId: walkInId, source: 'kiosk', occurredAt: '2026-11-20T23:05:00.000Z', needsCredits: true });
     client.visitExists.mockResolvedValueOnce(true);
     let reads = 0;
-    const dialog = () => <SessionCountsProvider publish={vi.fn()} counts={{ booked: ++reads, waitlisted: 0, checkedIn: 1 }}>
+    const dialog = () => <SessionCountsProvider publish={vi.fn()} changed={++reads}>
       <AttendanceRosterPanel sessionId={sessionId}/>
     </SessionCountsProvider>;
     const secondView = render(dialog());
@@ -1138,7 +1109,7 @@ describe('coach roster recheck, undo read ordering, and busy walk-in notice', ()
     const pendingFollowUp = deferred<ReturnType<typeof page>>();
     const pendingUndo = deferred<{ id: string; memberId: string; source: string }>();
     const Session = ({ counts }: { counts: SessionCounts | null }) => (
-      <SessionCountsProvider publish={vi.fn()} counts={counts} changed={0} notify={vi.fn()}>
+      <SessionCountsProvider publish={vi.fn()} changed={counts ? ++dialogChanges : 0}>
         <AttendanceRosterPanel sessionId={sessionId}/>
       </SessionCountsProvider>
     );
@@ -1163,11 +1134,11 @@ describe('coach roster recheck, undo read ordering, and busy walk-in notice', ()
       pendingFollowUp.resolve(staleRoster);
     });
 
-    expect((await screen.findByRole('alert')).textContent).toContain('Refresh attendance to try again.');
+    expect((await screen.findByRole('alert')).textContent).toContain('Refresh to try again.');
     expect(screen.getByText('River Lee')).toBeDefined();
     expect(screen.queryByRole('button', { name: 'Undo check-in for River Lee' })).toBeNull();
     expect((screen.getByRole('button', { name: 'Check in River Lee' }) as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByText('0 checked in')).toBeDefined();
+    expect(screen.getByText(/ 0 checked in$/)).toBeDefined();
   });
 
   it('shows a busy notice when a walk-in is chosen during another save, keeps the query, and clears when the save ends', async () => {
@@ -1259,7 +1230,7 @@ describe('coach roster recheck, undo read ordering, and busy walk-in notice', ()
     const pendingRefresh = deferred<ReturnType<typeof page>>();
     const pendingUndo = deferred<{ id: string; memberId: string; source: string }>();
     const Session = ({ counts }: { counts: SessionCounts | null }) => (
-      <SessionCountsProvider publish={vi.fn()} counts={counts} changed={0} notify={vi.fn()}>
+      <SessionCountsProvider publish={vi.fn()} changed={counts ? ++dialogChanges : 0}>
         <AttendanceRosterPanel sessionId={sessionId}/>
       </SessionCountsProvider>
     );
@@ -1297,7 +1268,7 @@ describe('coach roster recheck, undo read ordering, and busy walk-in notice', ()
     expect((screen.getByRole('button', { name: 'Check in River Lee' }) as HTMLButtonElement).disabled).toBe(false);
     expect(screen.queryByText(/out of date/)).toBeNull();
     expect(screen.queryByRole('alert')).toBeNull();
-    expect(screen.getByText('0 checked in')).toBeDefined();
+    expect(screen.getByText(/ 0 checked in$/)).toBeDefined();
   });
 
   it.each(['succeeds', 'fails'])('ignores a quiet follow-up read that %s after a check-in resolved and applies the refresh read', async outcome => {
@@ -1309,7 +1280,7 @@ describe('coach roster recheck, undo read ordering, and busy walk-in notice', ()
     const pendingRecord = deferred<Awaited<ReturnType<typeof recordVisit>>>();
     const pendingRefresh = deferred<ReturnType<typeof page>>();
     const Session = ({ counts }: { counts: SessionCounts | null }) => (
-      <SessionCountsProvider publish={vi.fn()} counts={counts} changed={0} notify={vi.fn()}>
+      <SessionCountsProvider publish={vi.fn()} changed={counts ? ++dialogChanges : 0}>
         <AttendanceRosterPanel sessionId={sessionId}/>
       </SessionCountsProvider>
     );
@@ -1342,13 +1313,13 @@ describe('coach roster recheck, undo read ordering, and busy walk-in notice', ()
     expect(screen.queryByText(/out of date/)).toBeNull();
     expect(screen.queryByRole('alert')).toBeNull();
     expect((screen.getByRole('button', { name: 'River Lee is checked in' }) as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByText('1 checked in')).toBeDefined();
+    expect(screen.getByText(/ 1 checked in$/)).toBeDefined();
     await act(async () => {
       pendingRefresh.resolve(page());
     });
     const checkedBtn = await screen.findByRole('button', { name: 'River Lee is checked in' }) as HTMLButtonElement;
     expect(checkedBtn.disabled).toBe(true);
-    expect(screen.getByText('1 checked in')).toBeDefined();
+    expect(screen.getByText(/ 1 checked in$/)).toBeDefined();
   });
 
   it('shows a row check-in and updated count at once when the follow-up reload fails, and allows undo', async () => {
@@ -1356,16 +1327,16 @@ describe('coach roster recheck, undo read ordering, and busy walk-in notice', ()
     const user = userEvent.setup();
     render(<AttendanceRosterPanel sessionId={sessionId}/>);
     await screen.findByRole('button', { name: 'Check in River Lee' });
-    expect(screen.getByText('0 checked in')).toBeDefined();
+    expect(screen.getByText(/ 0 checked in$/)).toBeDefined();
 
     client.roster.mockRejectedValueOnce(new Error('offline'));
     await user.click(screen.getByRole('button', { name: 'Check in River Lee' }));
 
-    expect((await screen.findByRole('alert')).textContent).toContain('The roster could not be loaded. Refresh attendance to try again.');
+    expect((await screen.findByRole('alert')).textContent).toContain('Bookings and check-ins could not be loaded. Refresh to try again.');
     const checkedBtn = screen.getByRole('button', { name: 'River Lee is checked in' }) as HTMLButtonElement;
     expect(checkedBtn.disabled).toBe(true);
     expect(screen.getByRole('button', { name: 'Undo check-in for River Lee' })).toBeDefined();
-    expect(screen.getByText('1 checked in')).toBeDefined();
+    expect(screen.getByText(/ 1 checked in$/)).toBeDefined();
 
     await user.click(screen.getByRole('button', { name: 'Undo check-in for River Lee' }));
     await user.click(screen.getByRole('button', { name: 'Undo check-in' }));
@@ -1377,7 +1348,7 @@ describe('coach roster recheck, undo read ordering, and busy walk-in notice', ()
     const pendingFollowUp = deferred<ReturnType<typeof page>>();
     const pendingRecord = deferred<Awaited<ReturnType<typeof recordVisit>>>();
     const Session = ({ counts }: { counts: SessionCounts | null }) => (
-      <SessionCountsProvider publish={vi.fn()} counts={counts} changed={0} notify={vi.fn()}>
+      <SessionCountsProvider publish={vi.fn()} changed={counts ? ++dialogChanges : 0}>
         <AttendanceRosterPanel sessionId={sessionId}/>
       </SessionCountsProvider>
     );
@@ -1399,15 +1370,15 @@ describe('coach roster recheck, undo read ordering, and busy walk-in notice', ()
       pendingFollowUp.resolve(page());
       await Promise.resolve();
     });
-    expect(screen.getByText('1 checked in')).toBeDefined();
+    expect(screen.getByText(/ 1 checked in$/)).toBeDefined();
 
     client.roster.mockRejectedValueOnce(new Error('offline'));
     await act(async () => {
       pendingRecord.resolve({ id: 'visit-kiosk', source: 'kiosk', occurredAt: '2026-11-20T23:05:00.000Z', memberId });
     });
 
-    expect((await screen.findByRole('alert')).textContent).toContain('The roster could not be loaded. Refresh attendance to try again.');
-    expect(screen.getByText('1 checked in')).toBeDefined();
+    expect((await screen.findByRole('alert')).textContent).toContain('Bookings and check-ins could not be loaded. Refresh to try again.');
+    expect(screen.getByText(/ 1 checked in$/)).toBeDefined();
     expect((screen.getByRole('button', { name: 'River Lee is checked in' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
@@ -1416,7 +1387,7 @@ describe('coach roster recheck, undo read ordering, and busy walk-in notice', ()
     const user = userEvent.setup();
     render(<AttendanceRosterPanel sessionId={sessionId}/>);
     await screen.findByRole('button', { name: 'Check in River Lee' });
-    expect(screen.getByText('0 checked in')).toBeDefined();
+    expect(screen.getByText(/ 0 checked in$/)).toBeDefined();
 
     const picker = screen.getByRole('combobox', { name: 'Check in someone else' });
     await user.type(picker, 'Sam');
@@ -1424,10 +1395,209 @@ describe('coach roster recheck, undo read ordering, and busy walk-in notice', ()
     client.roster.mockRejectedValueOnce(new Error('offline'));
     await user.click(screen.getByRole('option', { name: 'Sam Ng' }));
 
-    expect((await screen.findByRole('alert')).textContent).toContain('The roster could not be loaded. Refresh attendance to try again.');
+    expect((await screen.findByRole('alert')).textContent).toContain('Bookings and check-ins could not be loaded. Refresh to try again.');
     expect(screen.getByText('Sam Ng is checked in.')).toBeDefined();
     expect(listed()).toEqual([expect.stringContaining('River Lee')]);
     expect((screen.getByRole('button', { name: 'Check in River Lee' }) as HTMLButtonElement).disabled).toBe(false);
-    expect(screen.getByText('0 checked in')).toBeDefined();
+    expect(screen.getByText(/ 0 checked in$/)).toBeDefined();
+  });
+});
+
+describe('one session list of bookings and check-ins', () => {
+  /** A booked member, one booked and checked in, a waitlisted one, and a walk-in checked in without a booking. */
+  function everyKind() {
+    rows = [booked(memberId, 'River Lee'), { ...booked('both', 'Bo Both'), attendance: { id: 'visit-both', source: 'coach' } },
+      waitlisted('w1', 'Ada One', 1), { memberId: walkInId, displayName: 'Sam Ng', booking: null, attendance: { id: 'visit-walk', source: 'coach' } }];
+  }
+  const row = (name: string) => within(screen.getByRole('list')).getAllByRole('listitem').find(item => item.querySelector('p')?.textContent === name)!;
+  /** Cancelling drops the booking: a member who checked in stays as a walk-in, anyone else leaves the list. */
+  function cancelling() {
+    bookings.cancel.mockImplementation(async (id: string) => {
+      const entry = rows.find(item => item.booking && 'booking-' + item.memberId === id)!;
+      if (entry.attendance) entry.booking = null; else rows = rows.filter(item => item !== entry);
+      return { id, status: 'cancelled' };
+    });
+  }
+  it('shows each person once, with their booking state and check-in together and only their own actions', async () => {
+    everyKind();
+    render(<AttendanceRosterPanel sessionId={sessionId}/>);
+    await screen.findByText('River Lee');
+    expect(listed()).toHaveLength(4);
+    for (const name of ['River Lee', 'Bo Both', 'Ada One', 'Sam Ng']) expect(screen.getAllByText(name)).toHaveLength(1);
+    expect(screen.getAllByRole('region', { name: 'Bookings and check-ins' })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: 'Refresh' })).toHaveLength(1);
+    const names = (name: string) => within(row(name)).getAllByRole('button').map(button => button.getAttribute('aria-label'));
+    expect(row('River Lee').textContent).toContain('Booked');
+    expect(names('River Lee')).toEqual(['Check in River Lee', 'Cancel booking for River Lee']);
+    expect(row('Bo Both').textContent).toContain('Booked');
+    expect(names('Bo Both')).toEqual(['Bo Both is checked in', 'Undo check-in for Bo Both', 'Cancel booking for Bo Both']);
+    expect(row('Ada One').textContent).toContain('Waitlisted · #1');
+    expect(names('Ada One')).toEqual(['Check in Ada One', 'Cancel booking for Ada One']);
+    expect(row('Sam Ng').textContent).toContain('Walk-in');
+    expect(names('Sam Ng')).toEqual(['Sam Ng is checked in', 'Undo check-in for Sam Ng']);
+  });
+  it('cancels a booking after its confirmation, with the chosen notice, keeping a checked-in member as a walk-in', async () => {
+    everyKind(); cancelling();
+    const user = userEvent.setup(); render(<AttendanceRosterPanel sessionId={sessionId}/>);
+    await user.click(await screen.findByRole('button', { name: 'Cancel booking for Bo Both' }));
+    // The confirmation takes the list's place, so the session dialog never opens a second dialog.
+    const form = await screen.findByRole('form', { name: 'Cancel this booking?' });
+    expect(screen.queryByRole('region', { name: 'Bookings and check-ins' })).toBeNull();
+    await user.click(within(form).getByRole('checkbox', { name: 'Email' }));
+    await user.type(within(form).getByLabelText('Note for the email (optional)'), 'See you next week');
+    await user.click(within(form).getByRole('button', { name: 'Cancel booking' }));
+    expect(bookings.cancel).toHaveBeenCalledWith('booking-both', { channels: ['email'], note: 'See you next week' });
+    expect((await screen.findByText('Booking cancelled.')).getAttribute('role')).toBe('status');
+    await waitFor(() => expect(row('Bo Both').textContent).toContain('Walk-in'));
+    expect(within(row('Bo Both')).queryByRole('button', { name: 'Cancel booking for Bo Both' })).toBeNull();
+    expect(within(row('Bo Both')).getByRole('button', { name: 'Bo Both is checked in' })).toBeDefined();
+    expect(document.activeElement?.textContent).toBe('Bookings and check-ins');
+    // Without a check-in the row leaves; Keep booking leaves a booking alone and returns focus to its button.
+    await user.click(screen.getByRole('button', { name: 'Cancel booking for River Lee' }));
+    await user.click(within(await screen.findByRole('form', { name: 'Cancel this booking?' })).getByRole('button', { name: 'Keep booking' }));
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Cancel booking for River Lee' }));
+    await user.click(screen.getByRole('button', { name: 'Cancel booking for Ada One' }));
+    await user.click(within(await screen.findByRole('form', { name: 'Cancel this booking?' })).getByRole('button', { name: 'Cancel booking' }));
+    expect(bookings.cancel).toHaveBeenLastCalledWith('booking-w1', undefined);
+    await waitFor(() => expect(screen.queryByText('Ada One')).toBeNull());
+    expect(bookings.cancel).toHaveBeenCalledTimes(2);
+  });
+  it('drops a cancelled booking at once, so a failed reload never offers it again', async () => {
+    everyKind(); cancelling();
+    const user = userEvent.setup(); render(<AttendanceRosterPanel sessionId={sessionId}/>);
+    await user.click(await screen.findByRole('button', { name: 'Cancel booking for Ada One' }));
+    client.roster.mockRejectedValueOnce(new Error('offline'));
+    await user.click(within(await screen.findByRole('form', { name: 'Cancel this booking?' })).getByRole('button', { name: 'Cancel booking' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('Bookings and check-ins could not be loaded.');
+    expect(screen.queryByText('Ada One')).toBeNull();
+    expect(screen.getByTestId('roster-counts').textContent).toBe('Booked 0 · 0 waitlisted · 2 checked in');
+  });
+  it('lists the bookings Cancelled members still hold, counted, with Cancel booking and no check-in', async () => {
+    unlisted = [booked('gone', 'Cy Gone'), waitlisted('late', 'Di Late', 2)];
+    bookings.cancel.mockImplementation(async (id: string) => { unlisted = unlisted.filter(row => 'booking-' + row.memberId !== id); return { id, status: 'cancelled' }; });
+    client.roster.mockImplementation(async () => ({ ...page(), counts: { booked: 1, waitlisted: 1, checkedIn: 0 } }));
+    const user = userEvent.setup(); render(<AttendanceRosterPanel sessionId={sessionId}/>);
+    await screen.findByText('Cy Gone');
+    // After the eligible roster: booked, then the waitlist; each shown once, counted in the heading and the summary.
+    expect(listed().map(text => text?.split(/Booked|Waitlisted/)[0])).toEqual(['River Lee', 'Cy Gone', 'Di Late']);
+    expect(screen.getByTestId('roster-counts').textContent).toBe('Booked 2 · 2 waitlisted · 0 checked in');
+    expect(screen.getByTestId('roster-counts').hasAttribute('aria-live')).toBe(false);
+    for (const name of ['Cy Gone', 'Di Late']) {
+      expect(row(name).textContent).toContain('Can’t check in: Cancelled or personal data erased');
+      expect(within(row(name)).getAllByRole('button').map(button => button.getAttribute('aria-label'))).toEqual([`Cancel booking for ${name}`]);
+    }
+    expect(row('Di Late').textContent).toContain('Waitlisted · #2');
+    await user.click(screen.getByRole('button', { name: 'Cancel booking for Cy Gone' }));
+    await user.click(within(await screen.findByRole('form', { name: 'Cancel this booking?' })).getByRole('button', { name: 'Cancel booking' }));
+    expect(bookings.cancel).toHaveBeenCalledWith('booking-gone', undefined);
+    await waitFor(() => expect(screen.queryByText('Cy Gone')).toBeNull());
+    expect(screen.getByTestId('roster-counts').textContent).toBe('Booked 1 · 2 waitlisted · 0 checked in');
+    // Only such bookings: the list shows them, not the empty state, and a role without bookings.manage sees no action.
+    cleanup(); rows = []; withheld.add('bookings.manage');
+    client.roster.mockImplementation(async () => page());
+    render(<AttendanceRosterPanel sessionId={sessionId}/>);
+    await screen.findByText('Di Late');
+    expect(screen.queryByText('No one is booked yet')).toBeNull();
+    expect(within(row('Di Late')).queryAllByRole('button')).toEqual([]);
+  });
+  it('drops the count of the state a cancelled booking was listed in, after a read moved it off the waitlist', async () => {
+    rows = [waitlisted('w1', 'Ada One', 1)]; cancelling();
+    const counted = () => ({ ...page(), counts: { booked: rows.filter(row => row.booking?.status === 'booked').length,
+      waitlisted: rows.filter(row => row.booking?.status === 'waitlisted').length, checkedIn: 0 } });
+    client.roster.mockImplementation(async () => counted());
+    const user = userEvent.setup(); render(<AttendanceRosterPanel sessionId={sessionId}/>);
+    await user.click(await screen.findByRole('button', { name: 'Cancel booking for Ada One' }));
+    // A place opens while the confirmation is open: a quiet read lists the booking as booked.
+    rows = [booked('w1', 'Ada One')];
+    const before = client.roster.mock.calls.length;
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    await waitFor(() => expect(client.roster.mock.calls.length).toBe(before + 1));
+    await waitFor(() => expect(screen.getByTestId('roster-counts').textContent).toBe('Booked 1 · 0 waitlisted · 0 checked in'));
+    client.roster.mockRejectedValueOnce(new Error('offline'));
+    await user.click(within(screen.getByRole('form', { name: 'Cancel this booking?' })).getByRole('button', { name: 'Cancel booking' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('Bookings and check-ins could not be loaded.');
+    expect(screen.getByTestId('roster-counts').textContent).toBe('Booked 0 · 0 waitlisted · 0 checked in');
+  });
+  it('shows a refused cancellation in its confirmation, and above the list after Keep booking', async () => {
+    everyKind();
+    bookings.cancel.mockRejectedValueOnce(new ApiError(409, 'conflict'));
+    const user = userEvent.setup(); render(<AttendanceRosterPanel sessionId={sessionId}/>);
+    await user.click(await screen.findByRole('button', { name: 'Cancel booking for River Lee' }));
+    const form = await screen.findByRole('form', { name: 'Cancel this booking?' });
+    await user.click(within(form).getByRole('button', { name: 'Cancel booking' }));
+    expect((await within(form).findByRole('alert')).textContent).toContain('The booking window, cancellation cutoff or capacity may have changed.');
+    await user.click(within(form).getByRole('button', { name: 'Keep booking' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('The booking window, cancellation cutoff or capacity may have changed.');
+    expect(screen.getByText('River Lee')).toBeDefined();
+    // Refresh clears it.
+    await user.click(screen.getByRole('button', { name: 'Refresh' }));
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  });
+  it('books a member from the list, reports their waitlist place and starts again from the first page', async () => {
+    total = 51;
+    bookings.members.mockResolvedValue([{ id: 'cy', firstName: 'Cy', lastName: 'Three' }]);
+    bookings.book.mockImplementation(async (input: { memberId: string }) => {
+      rows.push(waitlisted(input.memberId, 'Cy Three', 2));
+      return { id: 'booking-cy', memberId: input.memberId, sessionId, status: 'waitlisted', waitlistPosition: 2, queueRank: 2 };
+    });
+    const user = userEvent.setup(); render(<AttendanceRosterPanel sessionId={sessionId}/>);
+    await screen.findByText('River Lee');
+    await user.click(screen.getByRole('button', { name: 'Next page' }));
+    await waitFor(() => expect(client.roster).toHaveBeenLastCalledWith(sessionId, 50));
+    await user.type(screen.getByRole('combobox', { name: 'Member' }), 'Cy');
+    await user.click(await screen.findByRole('option', { name: 'Cy Three' }));
+    await user.click(screen.getByRole('button', { name: 'Book a place' }));
+    expect(bookings.book).toHaveBeenCalledWith({ memberId: 'cy', sessionId, allowWaitlist: true });
+    expect(await screen.findByText('Added to the waitlist at position 2.')).toBeDefined();
+    await waitFor(() => expect(client.roster).toHaveBeenLastCalledWith(sessionId, 0));
+    expect(await screen.findByText('Cy Three')).toBeDefined();
+    expect(row('Cy Three').textContent).toContain('Waitlisted · #2');
+  });
+  it('shows a role without check-in permission each check-in state, but no check-in action', async () => {
+    everyKind(); withheld.add('attendance.manage');
+    render(<AttendanceRosterPanel sessionId={sessionId}/>);
+    await screen.findByText('River Lee');
+    expect(screen.queryByRole('button', { name: /^Check in|is checked in$|^Undo/ })).toBeNull();
+    expect(screen.queryByRole('combobox', { name: 'Check in someone else' })).toBeNull();
+    expect(row('River Lee').textContent).toContain('Not checked in');
+    expect(row('Bo Both').textContent).toContain('Checked in');
+    expect(row('Sam Ng').textContent).toContain('Checked in');
+    expect(screen.getAllByRole('button', { name: /^Cancel booking for/ })).toHaveLength(3);
+    expect(screen.getByRole('button', { name: 'Book a place' })).toBeDefined();
+  });
+  it('shows a role without booking permission no booking action', async () => {
+    everyKind(); withheld.add('bookings.manage');
+    render(<AttendanceRosterPanel sessionId={sessionId}/>);
+    await screen.findByText('River Lee');
+    expect(screen.queryByRole('button', { name: /^Cancel booking/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Book a place' })).toBeNull();
+    expect(bookings.session).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Check in River Lee' })).toBeDefined();
+  });
+  it('reads again every 45 seconds and on focus while the tab is visible, coalescing a tab return, and never while hidden', async () => {
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const view = render(<AttendanceRosterPanel sessionId={sessionId}/>);
+      await screen.findByText('River Lee');
+      expect(client.roster).toHaveBeenCalledTimes(1);
+      act(() => { document.dispatchEvent(new Event('visibilitychange')); window.dispatchEvent(new Event('focus')); });
+      await waitFor(() => expect(client.roster).toHaveBeenCalledTimes(2));
+      await act(async () => { await vi.advanceTimersByTimeAsync(45_000); });
+      await waitFor(() => expect(client.roster).toHaveBeenCalledTimes(3));
+      hidden.mockReturnValue(true);
+      act(() => { document.dispatchEvent(new Event('visibilitychange')); window.dispatchEvent(new Event('focus')); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(90_000); });
+      expect(client.roster).toHaveBeenCalledTimes(3);
+      hidden.mockReturnValue(false);
+      act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+      await waitFor(() => expect(client.roster).toHaveBeenCalledTimes(4));
+      // A quiet read keeps the rows and their actions on screen.
+      expect(screen.queryByText('Loading bookings and check-ins…')).toBeNull();
+      view.unmount();
+      act(() => { document.dispatchEvent(new Event('visibilitychange')); window.dispatchEvent(new Event('focus')); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(45_000); });
+      expect(client.roster).toHaveBeenCalledTimes(4);
+    } finally { vi.useRealTimers(); }
   });
 });

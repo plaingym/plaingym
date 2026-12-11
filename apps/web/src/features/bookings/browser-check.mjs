@@ -20,7 +20,8 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ShellServicesContext } from '${modulePath('apps/web/src/app/context.tsx')}';
-import { BookingRosterPanel, MemberBookingsPanel } from '${modulePath('apps/web/src/features/bookings/panels.tsx')}';
+import { MemberBookingsPanel } from '${modulePath('apps/web/src/features/bookings/panels.tsx')}';
+import { SessionListPanel } from '${modulePath('apps/web/src/features/attendance/panels.tsx')}';
 import { bookingClient } from '${modulePath('apps/web/src/features/bookings/client.ts')}';
 import { attendanceClient } from '${modulePath('apps/web/src/features/attendance/client.ts')}';
 import { SessionDetail } from '${modulePath('apps/web/src/features/schedule/session.tsx')}';
@@ -34,15 +35,16 @@ let booking={id:'booking',memberId,sessionId,status:'booked',queueRank:null,wait
 Object.assign(bookingClient, {
   members:async()=>[member],session:async()=>session,sessions:async()=>[session],
   list:async()=>({data:[booking],pagination:{total:1}}),
-  roster:async()=>{if(window.failRoster)throw new Error('Unavailable');const gone=booking.status==='cancelled',waiting=booking.status==='waitlisted';
-    return {data:gone?[]:[{displayName:member.firstName+' '+member.lastName,booking,attendance:null}],pagination:{total:gone?0:1},counts:{booked:gone||waiting?0:1,waitlisted:waiting?1:0,checkedIn:2}};},
   book:async()=>{booking={...booking,status:'waitlisted',queueRank:2,waitlistPosition:3};return booking;},
   cancel:async(id,notice)=>{(window.cancelCalls??=[]).push(notice??null);if(window.failCancel){window.failCancel=false;throw new Error('Unavailable');}booking={...booking,status:'cancelled',queueRank:null,waitlistPosition:null};return booking;}
 });
-// The coach check-in roster reads its own eligible roster, unaffected by the simulated bookings failure.
+// The session list reads the class's people, each with their booking and check-in. Once a walk-in is recorded the list
+// spans more than one page, so that walk-in is on another page.
 Object.assign(attendanceClient, { members:async()=>[member],
-  roster:async()=>{const gone=booking.status==='cancelled',waiting=booking.status==='waitlisted';
-    return {data:gone?[]:[{displayName:member.firstName+' '+member.lastName,booking,attendance:null}],pagination:{limit:50,offset:0,total:window.visitRecorded?51:gone?0:1},counts:{booked:gone||waiting?0:1,waitlisted:waiting?1:0,checkedIn:window.visitRecorded?1:0}};},
+  roster:async()=>{if(window.failRoster)throw new Error('Unavailable');const gone=booking.status==='cancelled',waiting=booking.status==='waitlisted';
+    return {data:gone?[]:[{displayName:member.firstName+' '+member.lastName,booking,attendance:null}],pagination:{limit:50,offset:0,total:window.visitRecorded?51:gone?0:1},counts:{booked:gone||waiting?0:1,waitlisted:waiting?1:0,checkedIn:2},
+      // A Cancelled member's waitlist place, which the eligible roster leaves out: listed after its last page.
+      unlisted:[{displayName:'Jordan Okonkwo-Fitzgerald',booking:{id:'held',memberId:'held',sessionId,status:'waitlisted',queueRank:1,waitlistPosition:1,createdAt:'2026-10-30T12:00:00Z',bookedBy:'held',bookedByKind:'member',cancelledAt:null},attendance:null}]};},
   record:async()=>(window.visitRecorded=true,{id:'visit',memberId,sessionId,programId:null,source:'coach',kind:'class',occurredAt:'2026-11-02T18:00:00Z',createdAt:'2026-11-02T18:00:00Z',needsCredits:true}) });
 const dialogSession={id:sessionId,name:'Fundamentals',startsAt:'2026-11-02T18:00:00Z',endsAt:'2026-11-02T19:00:00Z',coachId:null,status:'scheduled',capacity:5,notes:null,kind:'class',programIds:[],tagIds:[],revision:1};
 const options={timezone:'America/New_York',programs:[],coaches:[]};
@@ -53,7 +55,7 @@ const billing={plans:async()=>[plan],memberships:async()=>[membership]};
 const memberView=new URL(location.href).searchParams.has('member'), dialogView=new URL(location.href).searchParams.has('dialog'), membershipView=new URL(location.href).searchParams.has('membership');
 createRoot(document.getElementById('root')).render(<QueryClientProvider client={new QueryClient()}><ShellServicesContext.Provider value={services}>
   <main className="mx-auto max-w-5xl p-4 sm:p-8"><h1 className="mb-6 text-2xl font-bold">Class reservations</h1>
-  {dialogView?<Dialog title="Class details" closeLabel="Close" onClose={()=>{window.dialogClosed=true;}}><SessionDetail session={dialogSession} options={options} roles={['owner']} enabledModules={[]} onSaved={() => undefined}/></Dialog>:membershipView?<MembershipPanel gymId="gym" memberId={memberId} manage={false} client={billing}/>:memberView?<MemberBookingsPanel memberId={memberId}/>:<BookingRosterPanel sessionId={sessionId}/>}</main>
+  {dialogView?<Dialog title="Class details" closeLabel="Close" onClose={()=>{window.dialogClosed=true;}}><SessionDetail session={dialogSession} options={options} roles={['owner']} enabledModules={[]} onSaved={() => undefined}/></Dialog>:membershipView?<MembershipPanel gymId="gym" memberId={memberId} manage={false} client={billing}/>:memberView?<MemberBookingsPanel memberId={memberId}/>:<SessionListPanel sessionId={sessionId}/>}</main>
 </ShellServicesContext.Provider></QueryClientProvider>);
 `);
 const server = await createServer({ configFile: false, appType: 'custom', root: resolve(root, 'apps/web'), plugins: [react(), tailwindcss()],
@@ -95,7 +97,7 @@ try {
     const accessibility = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
     expect(accessibility.violations).toEqual([]);
     await page.screenshot({ path: resolve(output, (member ? 'member-' : 'session-') + width + '.png'), fullPage: true });
-    await page.getByRole('button', { name: /^Cancel booking for/ }).click();
+    await page.getByRole('button', { name: /^Cancel booking for/ }).first().click();
     // The session roster confirms first; the member tab cancels straight away.
     if (!member) await page.getByRole('form', { name: 'Cancel this booking?' }).getByRole('button', { name: 'Cancel booking', exact: true }).click();
     await expect(page.getByText('Booking cancelled.')).toBeVisible();
@@ -108,31 +110,38 @@ try {
     const page = await context.newPage(); page.setDefaultTimeout(12_000);
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(origin + '/bookings-fixture?dialog');
-    await expect(page.getByTestId('session-counts')).toHaveText('Booked 1 of 5 · 0 waitlisted · 2 checked in');
-    await expect(page.getByTestId('roster-counts')).toHaveText('Booked 1 · 0 waitlisted · 2 checked in');
+    await expect(page.getByTestId('session-counts')).toHaveText('Booked 1 of 5 · 1 waitlisted · 2 checked in');
+    await expect(page.getByTestId('roster-counts')).toHaveText('Booked 1 · 1 waitlisted · 2 checked in');
+    // The Cancelled member's place is listed once, with Cancel booking and no check-in.
+    await expect(page.getByText('Can’t check in: Cancelled or personal data erased', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Cancel booking for Jordan Okonkwo-Fitzgerald', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Check in Jordan Okonkwo-Fitzgerald', exact: true })).toHaveCount(0);
     for (const id of ['session-counts', 'roster-counts']) {
       const box = await page.getByTestId(id).boundingBox();
       expect(box.x >= 0 && box.x + box.width <= width).toBe(true);
     }
     expect(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth)).toBe(true);
     await page.evaluate(() => { globalThis.failRoster = true; globalThis.dispatchEvent(new Event('focus')); });
-    await expect(page.getByText(/These bookings and counts may be out of date/)).toBeVisible();
-    await expect(page.getByTestId('session-counts')).toHaveText('Booked 1 of 5 · 0 waitlisted · 2 checked in');
+    await expect(page.getByText(/This list may be out of date/)).toBeVisible();
+    await expect(page.getByTestId('session-counts')).toHaveText('Booked 1 of 5 · 1 waitlisted · 2 checked in');
     await expect(page.getByText(/These counts may be out of date/)).toBeVisible();
     expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations).toEqual([]);
     await page.locator('[data-dialog-body]').evaluate(element => { element.scrollTop = 0; });
     await page.screenshot({ path: resolve(output, 'dialog-stale-summary-' + width + '.png'), fullPage: true });
-    await page.getByText(/These bookings and counts may be out of date/).scrollIntoViewIfNeeded();
+    await page.getByText(/This list may be out of date/).scrollIntoViewIfNeeded();
     await page.screenshot({ path: resolve(output, 'dialog-stale-' + width + '.png'), fullPage: true });
     await page.evaluate(() => { globalThis.failRoster = false; });
     await page.getByRole('button', { name: 'Refresh', exact: true }).click();
-    await expect(page.getByText(/These bookings and counts may be out of date/)).toHaveCount(0);
+    await expect(page.getByText(/This list may be out of date/)).toHaveCount(0);
     await expect(page.getByRole('alert')).toHaveCount(0);
-    // The coach check-in roster beside it loaded its own roster, and follows the cancellation.
+    // One list in the dialog: the member's booking and check-in on one row, with one Refresh.
+    await expect(page.getByRole('region', { name: 'Bookings and check-ins', exact: true })).toHaveCount(1);
+    await expect(page.getByRole('button', { name: 'Refresh', exact: true })).toHaveCount(1);
+    await expect(page.getByText('Alexandria Rivera-Martinez', { exact: true })).toHaveCount(1);
     await expect(page.getByRole('button', { name: 'Check in Alexandria Rivera-Martinez', exact: true })).toBeVisible();
     // The confirmation replaces the roster inside the one session dialog. Escape guards its draft, and a refused
     // request keeps the choices and note for a retry.
-    await page.getByRole('button', { name: /^Cancel booking for/ }).click();
+    await page.getByRole('button', { name: /^Cancel booking for/ }).first().click();
     const inDialog = page.getByRole('form', { name: 'Cancel this booking?' });
     await expect(page.getByRole('dialog')).toHaveCount(1);
     await inDialog.getByRole('checkbox', { name: 'Email', exact: true }).check();
@@ -148,7 +157,7 @@ try {
     expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations).toEqual([]);
     await page.screenshot({ path: resolve(output, 'dialog-cancel-retry-' + width + '.png'), fullPage: true });
     await inDialog.getByRole('button', { name: 'Cancel booking', exact: true }).click();
-    await expect(page.getByTestId('session-counts')).toHaveText('Booked 0 of 5 · 0 waitlisted · 2 checked in');
+    await expect(page.getByTestId('session-counts')).toHaveText('Booked 0 of 5 · 1 waitlisted · 2 checked in');
     const sent = { channels: ['email'], note: 'Class moved to Monday' };
     expect(await page.evaluate(() => [globalThis.cancelCalls, globalThis.dialogClosed ?? false])).toEqual([[sent, sent], false]);
     await expect(page.getByRole('button', { name: 'Check in Alexandria Rivera-Martinez', exact: true })).toHaveCount(0);
@@ -161,7 +170,7 @@ try {
     await expect(acknowledged).toBeVisible();
     await expect(page.getByText('Checked in without spending a credit. This member needs more credits.')).toBeVisible();
     await page.evaluate(() => globalThis.dispatchEvent(new Event('focus')));
-    await expect(page.getByTestId('session-counts')).toHaveText('Booked 0 of 5 · 0 waitlisted · 2 checked in');
+    await expect(page.getByTestId('session-counts')).toHaveText('Booked 0 of 5 · 1 waitlisted · 2 checked in');
     await expect(acknowledged).toBeVisible();
     await expect(page.getByText(/is checked in\./)).toHaveCount(0);
     expect(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth)).toBe(true);
@@ -181,7 +190,7 @@ try {
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(origin + '/bookings-fixture');
     await expect(page.getByText('Booked', { exact: true })).toBeVisible();
-    await page.getByRole('button', { name: /^Cancel booking for/ }).click();
+    await page.getByRole('button', { name: /^Cancel booking for/ }).first().click();
     const dialog = page.getByRole('form', { name: 'Cancel this booking?' });
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(dialog).toContainText('Alexandria Rivera-Martinez');

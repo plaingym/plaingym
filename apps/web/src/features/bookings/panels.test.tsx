@@ -3,7 +3,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { BookingRosterPanel, MemberBookingsPanel } from './panels.js';
+import { MemberBookingsPanel } from './panels.js';
+import { SessionListPanel as BookingRosterPanel } from '../attendance/panels.js';
 import { registration } from './registrations.js';
 import { ApiError } from '../../lib/api.js';
 import { Dialog } from '../../components/ui/dialog.js';
@@ -12,7 +13,12 @@ import { memo, useState } from 'react';
 
 const client = vi.hoisted(() => ({ roster: vi.fn(), list: vi.fn(), members: vi.fn(), session: vi.fn(), sessions: vi.fn(), book: vi.fn(), cancel: vi.fn() }));
 vi.mock('./client.js', () => ({ bookingClient: client }));
-const boot = vi.hoisted(() => ({ data: undefined as { gym: { timezone: string } } | undefined, isPending: false, isError: false }));
+// The session dialog's one list reads its rows through the attendance client: here that read answers from `client.roster`,
+// with no bookings left out of the eligible roster.
+vi.mock('../attendance/client.js', async (original) => ({ ...await original<typeof import('../attendance/client.js')>(),
+  attendanceClient: { roster: async (sessionId: string, offset: number) => ({ unlisted: [], ...await client.roster(sessionId, offset) }), members: vi.fn(async () => []),
+    record: vi.fn(), undo: vi.fn(), visitExists: vi.fn(async () => true), totals: vi.fn(), labels: vi.fn() } }));
+const boot = vi.hoisted(() => ({ data: undefined as { gym: { timezone: string }; session?: { roles: string[] } } | undefined, isPending: false, isError: false }));
 vi.mock('../../app/context.js', () => ({ useBootstrap: () => boot }));
 const memberId = '00000000-0000-7000-8000-000000000001', sessionId = '00000000-0000-7000-8000-000000000002';
 const booking = { id: 'booking', memberId, sessionId, status: 'booked', waitlistPosition: null, queueRank: null };
@@ -20,7 +26,7 @@ const member = { id: memberId, firstName: 'River', lastName: 'Lee' };
 const session = { id: sessionId, name: 'Fundamentals', startsAt: '2026-11-02T18:00:00Z', cancelBefore: '2026-11-02T17:00:00Z', capacity: 2 };
 beforeEach(() => {
   vi.setSystemTime(new Date('2026-11-02T16:00:00Z'));
-  Object.assign(boot, { data: { gym: { timezone: 'America/New_York' } }, isPending: false, isError: false });
+  Object.assign(boot, { data: { gym: { timezone: 'America/New_York' }, session: { roles: ['front_desk'] } }, isPending: false, isError: false });
   for (const mock of Object.values(client)) mock.mockReset();
   client.roster.mockResolvedValue({ data: [{ displayName: 'River Lee', booking, attendance: { memberId } }], pagination: { total: 1 }, counts: { booked: 1, waitlisted: 0, checkedIn: 1 } });
   client.list.mockResolvedValue({ data: [booking], pagination: { total: 1 } });
@@ -91,9 +97,9 @@ describe('staff booking panels', () => {
     expect(await screen.findByText('River Lee')).toBeDefined();
     expect(screen.queryByText('Could not update bookings. Please try again.')).toBeNull();
   });
-  it('shows the load error when the summary read fails with no summary held', async () => {
+  it('shows the load error on the member tab when the summary read fails with no summary held', async () => {
     Object.assign(boot, { data: undefined, isError: true });
-    render(<BookingRosterPanel sessionId={sessionId}/>);
+    render(<MemberBookingsPanel memberId={memberId}/>);
     expect(await screen.findByText('Could not update bookings. Please try again.')).toBeDefined();
   });
   it('loads a 50-person roster page with one request and no member lookups', async () => {
@@ -118,58 +124,12 @@ describe('staff booking panels', () => {
     await user.click(screen.getByRole('button', { name: 'Refresh' }));
     expect(screen.getByText('River Lee')).toBeDefined();
     expect(screen.getByTestId('roster-counts')).toBeDefined();
-    expect(screen.queryByText('Loading bookings…')).toBeNull();
+    // The kept rows stay under the progress note, their actions disabled until the read ends.
+    expect(screen.getByText('Loading bookings and check-ins…')).toBeDefined();
+    expect((screen.getByRole('button', { name: 'Cancel booking for River Lee' }) as HTMLButtonElement).disabled).toBe(true);
     await act(async () => { reject(new Error('still offline')); });
     expect(screen.getByText('River Lee')).toBeDefined();
     await waitFor(() => expect(publish).toHaveBeenLastCalledWith({ booked: 1, waitlisted: 0, checkedIn: 1, stale: true }));
-  });
-  it('keeps the previous page and enabled form when a quiet step back fails', async () => {
-    const counts = { booked: 51, waitlisted: 0, checkedIn: 0 };
-    client.roster.mockResolvedValue({ data: [{ displayName: 'River Lee', booking, attendance: null }], pagination: { total: 51 }, counts });
-    const publish = vi.fn(), tree = (changed: number) => <SessionCountsProvider publish={publish} changed={changed}><BookingRosterPanel sessionId={sessionId}/></SessionCountsProvider>;
-    const user = userEvent.setup(), view = render(tree(0));
-    await screen.findByText('River Lee');
-    await user.click(screen.getByRole('button', { name: 'Next page' }));
-    await screen.findByText('River Lee');
-    let reject!: (error: Error) => void;
-    client.roster.mockResolvedValueOnce({ data: [], pagination: { total: 50 }, counts: { ...counts, booked: 50 } })
-      .mockReturnValueOnce(new Promise((_resolve, fail) => { reject = fail; }));
-    view.rerender(tree(1));
-    await waitFor(() => expect(client.roster).toHaveBeenLastCalledWith(sessionId, 0));
-    expect(screen.getByText('River Lee')).toBeDefined();
-    expect(screen.queryByText('No bookings or check-ins yet')).toBeNull();
-    expect((screen.getByRole('combobox', { name: 'Member' }) as HTMLInputElement).disabled).toBe(false);
-    await act(async () => { reject(new Error('offline')); });
-    expect(screen.getByText('River Lee')).toBeDefined();
-    await waitFor(() => expect(publish).toHaveBeenLastCalledWith({ ...counts, stale: true }));
-    expect((screen.getByRole('button', { name: 'Previous page' }) as HTMLButtonElement).disabled).toBe(false);
-    expect((screen.getByRole('button', { name: 'Next page' }) as HTMLButtonElement).disabled).toBe(true);
-    client.roster.mockResolvedValue({ data: [{ displayName: 'First page', booking, attendance: null }], pagination: { total: 50 }, counts: { ...counts, booked: 50 } });
-    await user.click(screen.getByRole('button', { name: 'Previous page' }));
-    await screen.findByText('First page');
-    expect(client.roster).toHaveBeenLastCalledWith(sessionId, 0);
-    expect(screen.queryByText('River Lee')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Previous page' })).toBeNull();
-  });
-  it('shows loading again when the pager retries a page that failed to load', async () => {
-    const counts = { booked: 51, waitlisted: 0, checkedIn: 0 };
-    client.roster.mockResolvedValue({ data: [{ displayName: 'River Lee', booking, attendance: null }], pagination: { total: 51 }, counts });
-    const user = userEvent.setup();
-    render(<SessionCountsProvider publish={vi.fn()} changed={0}><BookingRosterPanel sessionId={sessionId}/></SessionCountsProvider>);
-    await screen.findByText('River Lee');
-    client.roster.mockRejectedValueOnce(new Error('offline'));
-    await user.click(screen.getByRole('button', { name: 'Next page' }));
-    await screen.findByRole('alert');
-    expect(screen.queryByText('River Lee')).toBeNull();
-    let resolve!: (value: unknown) => void;
-    client.roster.mockReturnValueOnce(new Promise(done => { resolve = done; }));
-    await user.click(screen.getByRole('button', { name: 'Next page' }));
-    expect(client.roster).toHaveBeenLastCalledWith(sessionId, 50);
-    expect(screen.getByText('Loading bookings…')).toBeDefined();
-    expect(screen.queryByRole('alert')).toBeNull();
-    await act(async () => { resolve({ data: [{ displayName: 'Second page', booking, attendance: null }], pagination: { total: 51 }, counts }); });
-    await screen.findByText('Second page');
-    expect((screen.getByRole('button', { name: 'Previous page' }) as HTMLButtonElement).disabled).toBe(false);
   });
   it('coalesces visibility and focus events on a single tab return', async () => {
     vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
@@ -185,18 +145,6 @@ describe('staff booking panels', () => {
     expect(registration.memberTabs?.[0]).toMatchObject({ enabled: true, component: MemberBookingsPanel, permission: { kind: 'staff', capability: 'bookings.manage' } });
     expect(registration.sessionPanels?.[0]).toMatchObject({ enabled: true, component: BookingRosterPanel });
     expect(render(<><BookingRosterPanel/><MemberBookingsPanel/></>).container.textContent).toBe('');
-  });
-  it('distinguishes checked-in bookings, waitlisted members and walk-ins', async () => {
-    client.roster.mockResolvedValue({ data: [
-      { displayName: 'River Lee', booking, attendance: { memberId } },
-      { displayName: 'River Lee', booking: { ...booking, id: 'waiting', memberId: 'waiting', status: 'waitlisted', queueRank: 1 }, attendance: null },
-      { displayName: 'Walk In', booking: null, attendance: { memberId: 'walk-in' } },
-    ], pagination: { total: 3 } });
-    render(<BookingRosterPanel sessionId={sessionId}/>);
-    await screen.findByText('Waitlisted — position 1');
-    expect(screen.getByText('Walk-in')).toBeDefined();
-    expect(screen.getAllByText('Checked in')).toHaveLength(2);
-    expect(screen.getByText('Not checked in')).toBeDefined();
   });
   it('shows whole-session counts in the heading, publishes them, and refreshes them after a booking change', async () => {
     const counts = (booked: number, waitlisted: number, checkedIn: number) => ({ booked, waitlisted, checkedIn });
@@ -214,7 +162,7 @@ describe('staff booking panels', () => {
     await waitFor(() => expect(screen.getByTestId('roster-counts').textContent).toBe('Booked 3 · 1 waitlisted · 3 checked in'));
     await waitFor(() => expect(screen.getByTestId('top').textContent).toBe('3/1/3'));
   });
-  it('keeps rows and published counts stale after a quiet failure and clears the load error on recovery', async () => {
+  it('keeps rows and published counts stale after a quiet failure and clears the stale note on recovery', async () => {
     const row = { displayName: 'River Lee', booking, attendance: null }, publish = vi.fn();
     client.roster.mockResolvedValueOnce({ data: [row], pagination: { total: 1 }, counts: { booked: 1, waitlisted: 0, checkedIn: 0 } })
       .mockResolvedValueOnce({ data: [row], pagination: { total: 1 }, counts: { booked: 1, waitlisted: 0, checkedIn: 1 } })
@@ -228,13 +176,12 @@ describe('staff booking panels', () => {
     await waitFor(() => expect(screen.getByTestId('roster-counts').textContent).toBe('Booked 1 · 0 waitlisted · 1 checked in'));
     await waitFor(() => expect(publish).toHaveBeenCalledWith({ booked: 1, waitlisted: 0, checkedIn: 1, stale: false }));
     view.rerender(<SessionCountsProvider publish={publish} changed={2}><BookingRosterPanel sessionId={sessionId}/></SessionCountsProvider>);
-    await screen.findByRole('alert');
+    await screen.findByText('This list may be out of date. Refresh to try again.');
     expect(screen.getByText('River Lee')).toBeDefined();
-    expect(screen.getByText('These bookings and counts may be out of date. Refresh to try again.')).toBeDefined();
     expect(screen.getByTestId('roster-counts').textContent).toBe('Booked 1 · 0 waitlisted · 1 checked in');
     await waitFor(() => expect(publish).toHaveBeenLastCalledWith({ booked: 1, waitlisted: 0, checkedIn: 1, stale: true }));
     view.rerender(<SessionCountsProvider publish={publish} changed={3}><BookingRosterPanel sessionId={sessionId}/></SessionCountsProvider>);
-    await screen.findByText('No bookings or check-ins yet');
+    await screen.findByText('No one is booked yet');
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.queryByText(/may be out of date/)).toBeNull();
     await waitFor(() => expect(publish).toHaveBeenLastCalledWith({ booked: 0, waitlisted: 0, checkedIn: 0, stale: false }));
@@ -250,11 +197,12 @@ describe('staff booking panels', () => {
     await cancelFromRoster(user);
     await keepAfterRefusal(user);
     view.rerender(tree(1));
-    await waitFor(() => expect(screen.getAllByRole('alert')).toHaveLength(2));
+    await screen.findByText('This list may be out of date. Refresh to try again.');
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
     view.rerender(tree(2));
     await screen.findByText('Sam Ng');
     expect(screen.getByRole('alert').textContent).toContain('cancellation cutoff');
-    expect(screen.queryByText('Loading bookings…')).toBeNull();
+    expect(screen.queryByText('Loading bookings and check-ins…')).toBeNull();
   });
   it('clears an action error on a manual Refresh', async () => {
     client.cancel.mockRejectedValueOnce(new ApiError(409, 'conflict'));
@@ -274,7 +222,7 @@ describe('staff booking panels', () => {
     let resolve!: (value: typeof page) => void;
     client.roster.mockReturnValueOnce(new Promise(done => { resolve = done; }));
     await user.click(screen.getByRole('button', { name: 'Refresh' }));
-    expect(screen.getByText('Loading bookings…')).toBeDefined();
+    expect(screen.getByText('Loading bookings and check-ins…')).toBeDefined();
     expect(screen.queryByRole('alert')).toBeNull();
     await act(async () => { resolve(page); });
     await screen.findByText('River Lee');
@@ -292,7 +240,7 @@ describe('staff booking panels', () => {
     await cancelFromRoster(user);
     await screen.findByText('Booking cancelled.');
     expect(screen.queryByRole('button', { name: 'Cancel booking for River Lee' })).toBeNull();
-    expect(screen.getByText('Loading bookings…')).toBeDefined();
+    expect(screen.getByText('Loading bookings and check-ins…')).toBeDefined();
   });
   it('clears an action error when a booking saves on the first page', async () => {
     client.cancel.mockRejectedValueOnce(new ApiError(409, 'conflict'));
@@ -330,7 +278,7 @@ describe('staff booking panels', () => {
     await cancelFromRoster(user);
     await keepAfterRefusal(user);
     view.rerender(tree(1));
-    await screen.findByText('No bookings or check-ins yet');
+    await screen.findByText('No one is booked yet');
     expect(screen.getByRole('alert').textContent).toContain('cancellation cutoff');
   });
   it('marks a quiet failure stale only when it kept something to show', async () => {
@@ -347,7 +295,7 @@ describe('staff booking panels', () => {
     client.roster.mockReset();
     client.roster.mockResolvedValueOnce({ data: [], pagination: { total: 0 }, counts: { booked: 0, waitlisted: 0, checkedIn: 0 } }).mockRejectedValue(new Error('down'));
     const next = render(tree(0));
-    await screen.findByText('No bookings or check-ins yet');
+    await screen.findByText('No one is booked yet');
     next.rerender(tree(1));
     await screen.findByText(/may be out of date/);
     expect(screen.getByTestId('roster-counts').textContent).toBe('Booked 0 · 0 waitlisted · 0 checked in');
@@ -373,7 +321,7 @@ describe('staff booking panels', () => {
       await waitFor(() => expect(client.roster).toHaveBeenCalledTimes(2));
       await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
       await waitFor(() => expect(client.roster.mock.calls.length).toBeGreaterThanOrEqual(3));
-      expect(screen.queryByText('Loading bookings…')).toBeNull();
+      expect(screen.queryByText('Loading bookings and check-ins…')).toBeNull();
     } finally { vi.useRealTimers(); }
   });
   it('skips polling and focus while hidden, refreshes on becoming visible, and removes its listeners', async () => {
@@ -409,7 +357,7 @@ describe('staff booking panels', () => {
     client.roster.mockResolvedValueOnce(page(total, true)).mockResolvedValue(page(total, total === 0));
     view.rerender(tree(1));
     await waitFor(() => expect(client.roster).toHaveBeenLastCalledWith(sessionId, total > 50 ? 50 : 0));
-    if (total === 0) await screen.findByText('No bookings or check-ins yet');
+    if (total === 0) await screen.findByText('No one is booked yet');
     else await screen.findByText('River Lee');
   });
   it('shows updated server names on manual Refresh', async () => {
@@ -693,7 +641,7 @@ describe('staff booking panels', () => {
     await user.click(await screen.findByRole('button', { name: /^Cancel booking for Fundamentals/ }));
     await screen.findByText('Booking cancelled.');
     expect(screen.queryByRole('dialog')).toBeNull();
-    expect(client.cancel).toHaveBeenCalledWith('booking', undefined);
+    expect(client.cancel).toHaveBeenCalledWith('booking');
   });
   it('does not show server details, and refresh recovers from a failed list request', async () => {
     client.roster.mockRejectedValueOnce(new Error('private SQL details'));
@@ -701,12 +649,17 @@ describe('staff booking panels', () => {
     await screen.findByRole('alert'); expect(document.body.textContent).not.toContain('private SQL');
     await user.click(screen.getByRole('button', { name: 'Refresh' })); await screen.findByText('River Lee');
   });
-  it('paginates without losing the session scope and renders empty states', async () => {
-    client.roster.mockResolvedValueOnce({ data: [{ displayName: 'River Lee', booking, attendance: null }], pagination: { total: 51 } })
-      .mockResolvedValue({ data: [], pagination: { total: 51 } });
+  it('paginates without losing the session scope, and empties to the first page', async () => {
+    const counts = { booked: 51, waitlisted: 0, checkedIn: 0 };
+    client.roster.mockResolvedValueOnce({ data: [{ displayName: 'River Lee', booking, attendance: null }], pagination: { total: 51 }, counts })
+      .mockResolvedValueOnce({ data: [{ displayName: 'Sam Ng', booking: { ...booking, id: 'other', memberId: 'other' }, attendance: null }], pagination: { total: 51 }, counts })
+      .mockResolvedValue({ data: [], pagination: { total: 0 }, counts: { ...counts, booked: 0 } });
     const user = userEvent.setup(); render(<BookingRosterPanel sessionId={sessionId}/>);
     await screen.findByText('River Lee'); await user.click(screen.getByRole('button', { name: 'Next page' }));
-    await waitFor(() => expect(client.roster).toHaveBeenLastCalledWith(sessionId, 50));
-    await screen.findByText('No bookings or check-ins yet');
+    await screen.findByText('Sam Ng');
+    expect(client.roster).toHaveBeenLastCalledWith(sessionId, 50);
+    await user.click(screen.getByRole('button', { name: 'Refresh' }));
+    await screen.findByText('No one is booked yet');
+    expect(client.roster).toHaveBeenLastCalledWith(sessionId, 0);
   });
 });

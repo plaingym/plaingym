@@ -120,15 +120,28 @@ program and tag links only to apply those filters. Adult members see only themse
 payers see their household. A missing or revoked grant returns not found.
 
 The prewired attendance route barrel imports `attendance.routes.ts`. The web contribution
-registers the coach roster under `sessionPanels` and the totals/open-mat panel under
-`memberTabs`.
+registers the totals/open-mat panel under `memberTabs`. The session dialog's one list,
+**Bookings and check-ins** (`SessionListPanel` in `features/attendance/panels.tsx`), is
+registered under `sessionPanels` by the bookings feature, behind `bookings.manage`.
 
-The coach check-in roster lists the session's people, not the whole gym: it reads
-the bookings session roster with `checkInEligible=true` (see the bookings README),
-so it shows booked members, then waitlisted members with a `Waitlisted · #<rank>`
-badge for their current place in line, then walk-ins already checked in, and
-erased or Cancelled members only when they are already checked in at the session,
-so their visit can still be undone. When a booked row's check-in is undone, its
+The session list shows each of the session's people once, with their booking and
+their check-in on one row, not the whole gym: it reads the bookings session roster
+with `checkInEligible=true` (see the bookings README), so it shows booked members
+(**Booked**), then waitlisted members with a `Waitlisted · #<rank>` badge for their
+current place in line, then walk-ins already checked in (**Walk-in**). An erased or
+Cancelled member who has checked in is listed there too, so their visit can still be
+undone. Setting a member to Cancelled leaves their bookings and waitlist places
+active, so when the unflagged roster lists more people than the eligible one, the
+list reads both rosters whole and adds the active bookings the eligible one leaves out
+after its last page (booked, then the waitlist): such a row says the member can't
+check in and offers only **Cancel booking**, and the heading's booked and waitlisted
+counts include them. Each action keeps its own permission: **Check
+in**, **Undo** and **Check in someone else** need `attendance.manage` (without it a
+row says **Checked in** or **Not checked in**), and **Cancel booking** and the **Book
+for a member** form need `bookings.manage`. The heading shows the whole-session counts
+(`Booked <n> · <n> waitlisted · <n> checked in`), which the list also publishes to the
+session dialog's summary (marked stale while a read fails), and one **Refresh**
+reloads the list. When a booked row's check-in is undone, its
 **Check in** action stays disabled until a successful roster read confirms the
 member is still eligible. A successful row check-in shows the member as checked
 in on their row and raises the checked-in count at once, so a failed reload
@@ -146,25 +159,27 @@ page; choosing a member records their check-in, and they then appear as a walk-i
 until the check-in is undone. Choosing a walk-in while another save is still running
 shows a notice under the picker and leaves the chosen member's name in it, so nothing
 is recorded until the coach chooses again; the notice clears when the roster's
-controls enable again. The roster reloads once
-after every check-in and undo and skips the follow-up read that its own session-change
-notification to the bookings panel would otherwise cause (for up to 10 seconds, or
-until that bookings read fails, so the next real bookings read is still followed). Any
-roster read started before a check-in is recorded or an undo finishes is ignored,
-whether it succeeds or fails, so older rows cannot replace what the next read shows or
-restore an undone visit, and its failure raises no out-of-date line or load error. It
-also follows each other
-successful read by the session dialog's bookings panel (after a booking or
-cancellation in that panel, a promotion after a capacity change, and that panel's
-periodic, focus and visibility reloads) with one quiet read of its own page, and
-shows the new page when its participants changed: who is on it, their booking's ID,
-status and place, and their check-in. A replacement booking or a kiosk walk-in
-therefore appears even when every count stays the same. If a quiet follow-up read
-fails, the rows on screen stay and a quiet status line notes that the roster may
-be out of date until a later read succeeds or the coach refreshes; a page change
-hides the previous page's rows while loading and keeps the pager and checked-in
-count with a load error if it fails. A failed bookings read is not followed, and
-the roster's own reads trigger nothing further.
+controls enable again. The list reloads once
+after every check-in, undo, cancellation and booking. Any read started before one of
+those changes is recorded is ignored, whether it succeeds or fails, so older rows
+cannot replace what the next read shows or restore an undone visit or a cancelled
+booking, and its failure raises no out-of-date line or load error. Cancelling asks
+first, in place of the list, with the same notice choices as the bookings README
+describes; once it succeeds the row loses its booking at once (a member who checked
+in stays as a walk-in, anyone else leaves the list), so a failed reload never offers
+the cancelled booking again. A refused cancellation stays open with its choices and
+error, and after **Keep booking** the error stays above the list until a Refresh, a
+booking or another cancellation. A booking from the form returns the list to its first
+page. The list also follows changes made elsewhere with one quiet read of its own page:
+each change the session dialog reports (such as a capacity change that promotes the
+waitlist) and, while the tab is visible, every 45 seconds, on window focus and when
+the tab becomes visible again (events within a second count once). It shows the new
+page when its participants changed: who is on it, their booking's ID, status and
+place, and their check-in. A replacement booking or a kiosk walk-in therefore appears
+even when every count stays the same. If a quiet follow-up read fails, the rows on
+screen stay and a quiet status line notes that the list may be out of date until a
+later read succeeds or the coach refreshes; a page change hides the previous page's
+rows while loading and keeps the pager and counts with a load error if it fails.
 
 A walk-in's confirmation, and the credit warning a check-in may carry, belong to
 the attendance that check-in recorded, not to the member. While the roster page

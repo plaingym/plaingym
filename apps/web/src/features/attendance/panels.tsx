@@ -3,7 +3,8 @@ import { formatCount } from '../../lib/count.js';
 import { useBootstrap } from '../../app/context.js';
 import { timeLabel } from '../../lib/instant.js';
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
-import { attendanceOverrideReasonLimit, type Attendance, type AttendanceTotals, type Member } from '@plaingym/shared/contracts';
+import { canStaff } from '@plaingym/shared';
+import { attendanceOverrideReasonLimit, type Attendance, type AttendanceTotals, type ClassBooking, type Member } from '@plaingym/shared/contracts';
 import type { ExtensionViewProps } from '../../lib/registries.js';
 import { displayLocale, t } from '../../lib/i18n.js';
 import { Alert } from '../../components/ui/alert.js';
@@ -15,11 +16,18 @@ import { Label } from '../../components/ui/label.js';
 import { Select, Textarea } from '../../components/ui/select.js';
 import { Badge, TableContainer } from '../../components/ui/table.js';
 import { EmptyState, LoadingState } from '../../components/ui/states.js';
-import { useNotifySessionChanged, useSessionChanged, useSessionCounts } from '../../lib/session-summary.js';
+import { usePublishSessionCounts, useSessionChanged } from '../../lib/session-summary.js';
+import { ApiError } from '../../lib/api.js';
 import { MemberCredentialWarnings } from '../credentials/warning-badge.js';
+import { BookingForm, CancelBookingForm } from '../bookings/panels.js';
+import { bookingClient, type BookingCancelNotice } from '../bookings/client.js';
 import { attendanceClient, CredentialCheckinRefused } from './client.js';
 
 const text = (key: string, values?: Record<string, string | number>) => t('attendance/attendance:' + key, values);
+const bookingText = (key: string, values?: Record<string, string | number>) => t('bookings/bookings:' + key, values);
+const bookingError = (error: unknown) => bookingText(error instanceof ApiError && error.status === 409 ? 'conflict' : 'error');
+/** How often an open session list reads again while its tab is visible, so it follows changes made elsewhere. */
+const REFETCH_MS = 45_000;
 /** A check-in a credential requirement refused, waiting for the reason staff give to record it anyway. */
 type Override = { member: { id: string; name: string }; walkIn: boolean; types: readonly string[] };
 /** Asks for the reason staff check in a member a credential check-in requirement refuses; the server audits it with the visit. */
@@ -40,8 +48,12 @@ function OverrideDialog({ description, types, saving, failed, onConfirm, onClose
     </form>
   </Dialog>;
 }
-export function AttendanceRosterPanel({ sessionId }: ExtensionViewProps) {
-  return sessionId ? <Roster key={sessionId} sessionId={sessionId}/> : null;
+/**
+ * The session dialog's one list of the people at a class: each person's booking and check-in on one row, with the
+ * booking actions for staff who manage bookings and the check-in actions for staff who manage attendance.
+ */
+export function SessionListPanel({ sessionId }: ExtensionViewProps) {
+  return sessionId ? <SessionList key={sessionId} sessionId={sessionId}/> : null;
 }
 /** Suggestions for a walk-in check-in: eligible members not already listed on the current page, looked up after a short pause in typing. */
 function WalkIn({ disabled, listedIds, onChoose }: { disabled: boolean; listedIds: ReadonlySet<string>; onChoose(member: { id: string; name: string }): Promise<'saved' | 'skipped' | 'failed'> }) {
@@ -111,9 +123,10 @@ function WalkIn({ disabled, listedIds, onChoose }: { disabled: boolean; listedId
 }
 type RosterPage = Awaited<ReturnType<typeof attendanceClient.roster>>;
 /** Who is on the page and in what state: each member with their booking's ID, status and place, and their check-in. */
-const participants = (page: RosterPage) => JSON.stringify([page.pagination.total, page.counts, page.data.map(row => [
-  row.booking?.memberId ?? row.attendance?.memberId, row.displayName, row.booking?.id, row.booking?.status, row.booking?.queueRank, row.attendance?.id])]);
+const participants = (page: RosterPage) => JSON.stringify([page.pagination.total, page.counts, ...[page.data, page.unlisted].map(rows => rows.map(row => [
+  row.booking?.memberId ?? row.attendance?.memberId, row.displayName, row.booking?.id, row.booking?.status, row.booking?.queueRank, row.attendance?.id]))]);
 const sameParticipants = (a: RosterPage, b: RosterPage) => participants(a) === participants(b);
+const noEntries: RosterPage['unlisted'] = [];
 /**
  * Feedback for the check-in this roster last recorded, tied to that attendance rather than to the member. `since` is the
  * number of roster reads started before it was recorded: only later reads say anything about it. `checkedIn` takes its
@@ -143,8 +156,31 @@ function observe(recorded: Recorded | null, page: RosterPage, read: number, offs
     ? recorded
     : { ...recorded, seen: 'offPage', checkedIn: page.counts.checkedIn };
 }
-function Roster({ sessionId }: { sessionId: string }) {
-  const notifyChanged = useNotifySessionChanged(), timezone = useBootstrap().data?.gym?.timezone;
+/**
+ * The whole session's counts: the eligible roster's, plus the bookings it leaves out (those of members who can't check
+ * in and haven't), so a booking held by a Cancelled member still counts against the class.
+ */
+function sessionCounts(page: RosterPage) {
+  const unlisted = (status: string) => page.unlisted.filter(entry => entry.booking?.status === status).length;
+  return { ...page.counts, booked: page.counts.booked + unlisted('booked'), waitlisted: page.counts.waitlisted + unlisted('waitlisted') };
+}
+/** A cancelled booking leaves its row: a walk-in who checked in keeps the row without the booking. */
+function withoutBooking(page: RosterPage, booking: ClassBooking): RosterPage {
+  if (page.unlisted.some(item => item.booking?.id === booking.id))
+    return { ...page, unlisted: page.unlisted.filter(item => item.booking?.id !== booking.id) };
+  const entry = page.data.find(item => item.booking?.id === booking.id);
+  if (!entry?.booking) return page;
+  const data = entry.attendance ? page.data.map(item => item === entry ? { ...item, booking: null } : item) : page.data.filter(item => item !== entry);
+  // The listed status, not the one confirmed: a read since then may have moved the booking off the waitlist.
+  const counts = { ...page.counts }, status = entry.booking.status;
+  if (status === 'booked') counts.booked = Math.max(0, counts.booked - 1);
+  if (status === 'waitlisted') counts.waitlisted = Math.max(0, counts.waitlisted - 1);
+  return { ...page, data, counts, pagination: { ...page.pagination, total: Math.max(0, page.pagination.total - (entry.attendance ? 0 : 1)) } };
+}
+function SessionList({ sessionId }: { sessionId: string }) {
+  const bootstrap = useBootstrap(), timezone = bootstrap.data?.gym?.timezone, roles = bootstrap.data?.session?.roles ?? [];
+  // Each action stays behind the permission its route needs: booking actions behind bookings, check-ins behind attendance.
+  const mayCheckIn = canStaff(roles, 'attendance.manage'), mayBook = canStaff(roles, 'bookings.manage');
   const markSaved = useDialogSaved(), walkInForm = useRef<HTMLFormElement>(null);
   const [offset, setOffset] = useState(0), [reload, setReload] = useState(0), [follow, setFollow] = useState(0);
   // Keep the page's offset alongside its rows so a page change hides the old rows until the new page arrives.
@@ -157,9 +193,16 @@ function Roster({ sessionId }: { sessionId: string }) {
   const [override, setOverride] = useState<Override | null>(null);
   // A walk-in recorded from the reason dialog starts the picker afresh, as a walk-in saved from the picker clears it.
   const [walkInRound, setWalkInRound] = useState(0);
-  const [recorded, setRecorded] = useState<Recorded | null>(null), readsStarted = useRef(0), undoneAt = useRef(0), checkedInAt = useRef(0);
+  // `changedAt` is the number of reads started before this list's last change: their answers predate it and are dropped.
+  const [recorded, setRecorded] = useState<Recorded | null>(null), readsStarted = useRef(0), changedAt = useRef(0);
   const [loading, setLoading] = useState(true), [saving, setSaving] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false), [stale, setStale] = useState(false), [saveFailed, setSaveFailed] = useState(false);
+  // A booking change's outcome: its refusal, or what it saved.
+  const [bookingFailure, setBookingFailure] = useState(''), [notice, setNotice] = useState('');
+  // Cancelling asks first, in place of the list (a session dialog keeps one dialog), with the notice choices.
+  const [confirming, setConfirming] = useState<{ booking: ClassBooking; name: string } | null>(null);
+  // Where focus goes when the confirmation closes: a kept booking's row button, or '' for the heading.
+  const section = useRef<HTMLElement>(null), heading = useRef<HTMLHeadingElement>(null), returnTo = useRef<string | null>(null);
   const savingRef = useRef(false);
   useDialogOperation(saving);
   // The page and reload a read last started for: same offset and reload is a quiet follow-up; changed offset is a page change.
@@ -179,7 +222,7 @@ function Roster({ sessionId }: { sessionId: string }) {
     if (!quiet) setLoading(true);
     const read = ++readsStarted.current;
     void attendanceClient.roster(sessionId, offset).then(page => {
-      if (!active || read <= undoneAt.current || read <= checkedInAt.current) return;
+      if (!active || read <= changedAt.current) return;
       loudPending.current = false;
       // A page emptied by an undo falls back to the last page that still has rows.
       if (page.data.length === 0 && offset > 0) setOffset(Math.max(0, Math.floor((page.pagination.total - 1) / 50) * 50));
@@ -191,7 +234,7 @@ function Roster({ sessionId }: { sessionId: string }) {
         setRecorded(current => observe(current, page, read, offset));
       }
     }).catch(() => {
-      if (!active || read <= undoneAt.current || read <= checkedInAt.current) return;
+      if (!active || read <= changedAt.current) return;
       loudPending.current = false;
       if (quiet && shownOffset.current === offset) { setStale(true); return; }
       // A failed page change keeps the previous pager and checked-in count while hiding rows via shownOffset/currentPage.
@@ -227,47 +270,46 @@ function Roster({ sessionId }: { sessionId: string }) {
     return () => { active = false; };
   }, [verifyId, verifyMemberId, verifyDrops, sessionId]);
   const refresh = () => setReload(value => value + 1);
-  // Each successful read by the dialog's bookings panel publishes a new counts object: after a booking, a cancellation or a
-  // promotion, on its 45-second, focus and visibility reloads, and after a check-in reported to the dialog. The roster
-  // follows each other read with one quiet read of its own page and shows it when the page's participants changed, while
-  // skipping the follow-up triggered by its own check-in or undo notification (for up to 10 seconds). Any failed or
-  // cleared publish resets that skip so a failed bookings read never swallows the next real follow-up.
-  const changed = useSessionChanged(), published = useSessionCounts();
-  const seenChanged = useRef(changed), seenRead = useRef(published && !published.stale ? published : null);
-  const ownNotify = useRef(false), skipFollowUntil = useRef(0);
+  // Changes made elsewhere arrive by quiet reads of the current page, shown when the page's participants changed: each
+  // change the session dialog reports (a capacity change can move the waitlist), and while the tab is visible every
+  // 45 seconds, on window focus and when the tab becomes visible again (events within a second count once).
+  const changed = useSessionChanged(), seenChanged = useRef(changed);
   useEffect(() => {
-    if (changed !== seenChanged.current) {
-      seenChanged.current = changed;
-      if (ownNotify.current) { ownNotify.current = false; skipFollowUntil.current = Date.now() + 10_000; }
-    } else if (ownNotify.current) {
-      ownNotify.current = false;
-    }
-  }, [changed, reload]);
-  useEffect(() => {
-    const bookingsRead = published && !published.stale ? published : null;
-    if (bookingsRead === null || bookingsRead === seenRead.current) { skipFollowUntil.current = 0; return; }
-    seenRead.current = bookingsRead;
-    const skip = Date.now() < skipFollowUntil.current;
-    skipFollowUntil.current = 0;
-    if (skip) return;
+    if (changed === seenChanged.current) return;
+    seenChanged.current = changed;
     setFollow(value => value + 1);
-  }, [published]);
+  }, [changed]);
+  useEffect(() => {
+    let lastBump = -Infinity;
+    const bump = () => { if (!document.hidden && performance.now() - lastBump >= 1000) { lastBump = performance.now(); setFollow(value => value + 1); } };
+    const timer = setInterval(bump, REFETCH_MS);
+    window.addEventListener('focus', bump);
+    document.addEventListener('visibilitychange', bump);
+    return () => { clearInterval(timer); window.removeEventListener('focus', bump); document.removeEventListener('visibilitychange', bump); };
+  }, []);
   const roster = shown?.page ?? null, currentPage = shown?.offset === offset ? shown.page : null;
+  // The session dialog's summary shows the whole-session counts this list last read, marked stale while a read fails.
+  const stalePublished = stale || loadFailed;
+  const counts = useMemo(() => roster ? sessionCounts(roster) : null, [roster]);
+  const publishedCounts = useMemo(() => counts ? { ...counts, stale: stalePublished } : null, [counts, stalePublished]);
+  usePublishSessionCounts(publishedCounts);
+  // Bookings the eligible roster leaves out follow it, on its last page.
+  const unlisted = currentPage && offset + 50 >= currentPage.pagination.total ? currentPage.unlisted : noEntries;
   const listedIds = useMemo(
-    () => new Set(currentPage?.data.map(entry => entry.booking?.memberId ?? entry.attendance!.memberId) ?? []),
-    [currentPage],
+    () => new Set([...currentPage?.data ?? [], ...unlisted].map(entry => entry.booking?.memberId ?? entry.attendance!.memberId)),
+    [currentPage, unlisted],
   );
   // One credential warnings read for the page's rows and the check-in just recorded.
   const warningBatch = useMemo(() => [...new Set([...listedIds, ...recorded ? [recorded.memberId] : []])], [listedIds, recorded]);
   async function checkIn(member: { id: string; name: string }, walkIn = false, overrideReason?: string): Promise<'saved' | 'skipped' | 'failed'> {
     if (saving || savingRef.current) return 'skipped';
     savingRef.current = true;
-    setSaving(true); setSaveFailed(false); setRecorded(null);
+    setSaving(true); setSaveFailed(false); setRecorded(null); setNotice('');
     try {
       const attendance = await attendanceClient.record({ memberId: member.id, sessionId, programId: null, ...overrideReason ? { overrideReason } : {} });
       setOverride(null);
       if (walkIn && overrideReason) setWalkInRound(value => value + 1);
-      checkedInAt.current = readsStarted.current;
+      changedAt.current = readsStarted.current;
       // Show a row check-in at once: a failed reload below keeps these rows, so the row must not offer Check in again.
       setShown(current => {
         if (!current) return current;
@@ -284,8 +326,7 @@ function Roster({ sessionId }: { sessionId: string }) {
       if (walkIn || credits) setRecorded({ attendanceId: attendance.id, memberId: member.id, name: member.name, at: attendance.occurredAt, walkIn,
         needsCredits: credits, since: readsStarted.current, checkedIn: null, seen: 'pending', verify: false, drops: 0 });
       if (walkIn && walkInForm.current) markSaved(walkInForm.current);
-      ownNotify.current = true;
-      notifyChanged(); refresh();
+      refresh();
       return 'saved';
     } catch (error) {
       // A credential requirement asks for a reason first: nothing was recorded, so the roster stays as it is.
@@ -301,10 +342,10 @@ function Roster({ sessionId }: { sessionId: string }) {
     if (saving || savingRef.current || !undoing) return;
     const attendance = undoing.attendance;
     savingRef.current = true;
-    setSaving(true); setSaveFailed(false); setRecorded(null);
+    setSaving(true); setSaveFailed(false); setRecorded(null); setNotice('');
     try {
       await attendanceClient.undo(attendance.id);
-      undoneAt.current = readsStarted.current;
+      changedAt.current = readsStarted.current;
       // Show the undone visit at once: a failed reload below keeps these rows, so the stale check-in and its action must go.
       if (shown?.page.data.some(entry => entry.attendance?.id === attendance.id && entry.booking !== null))
         setUnconfirmed(previous => new Set(previous).add(attendance.memberId));
@@ -320,24 +361,59 @@ function Roster({ sessionId }: { sessionId: string }) {
         },
       });
       setNeedsCredits(previous => { const next = new Set(previous); next.delete(attendance.id); return next; });
-      setUndoing(null); ownNotify.current = true; notifyChanged(); refresh();
+      setUndoing(null); refresh();
     } catch { setSaveFailed(true); }
     finally { savingRef.current = false; setSaving(false); }
+  }
+  /** Cancels a booking after its confirmation; the row loses the booking at once, so a failed reload never offers it again. */
+  async function cancelBooking(booking: ClassBooking, cancelNotice?: BookingCancelNotice) {
+    if (saving || savingRef.current) return;
+    savingRef.current = true;
+    setSaving(true); setBookingFailure(''); setNotice(''); setSaveFailed(false);
+    try {
+      await bookingClient.cancel(booking.id, cancelNotice);
+      changedAt.current = readsStarted.current;
+      // The cancelled row may leave the list, so focus goes to the heading.
+      returnTo.current = '';
+      setShown(current => current && { ...current, page: withoutBooking(current.page, booking) });
+      setConfirming(null); setNotice(bookingText('cancelledSaved')); refresh();
+    } catch (error) { setBookingFailure(bookingError(error)); }
+    finally { savingRef.current = false; setSaving(false); }
+  }
+  useEffect(() => {
+    if (confirming || returnTo.current === null) return;
+    const id = returnTo.current;
+    returnTo.current = null;
+    const target = id ? [...section.current?.querySelectorAll<HTMLElement>('[data-cancel-booking]') ?? []].find(element => element.dataset.cancelBooking === id) : undefined;
+    (target ?? heading.current)?.focus();
+  }, [confirming]);
+  /** A booking made from the form: the list starts again from its first page, where booked members and the waitlist begin. */
+  function booked(booking: ClassBooking) {
+    setBookingFailure(''); setRecorded(null);
+    setNotice(booking.status === 'waitlisted' ? bookingText('waitlistSaved', { rank: formatCount(booking.queueRank!) }) : bookingText('bookingSaved'));
+    changedAt.current = readsStarted.current;
+    setOffset(0); refresh();
   }
   const busy = loading || saving;
   // A listed check-in from a roster row speaks for itself; a walk-in keeps its banner while the page lists it.
   const showConfirmation = recorded && (recorded.walkIn || recorded.seen !== 'listed') ? recorded : null;
-  return <section className="space-y-4" aria-label={text('roster')}>
-    <div className="flex flex-wrap items-baseline justify-between gap-2">
-      <h3 className="text-lg font-semibold">{text('roster')}</h3>
-      {roster && <p className="text-sm text-muted-foreground" aria-live="polite">{text('checkedCount', { count: roster.counts.checkedIn, number: formatCount(roster.counts.checkedIn) })}</p>}
+  const list = <section hidden={!!confirming} ref={section} className="min-w-0 space-y-4" aria-label={bookingText('roster')}>
+    <div className="flex flex-wrap items-center justify-between gap-2"><div className="min-w-0">
+      <h3 ref={heading} tabIndex={-1} className="text-lg font-semibold focus:outline-none">{bookingText('roster')}</h3>
+      {counts && <p className="text-sm text-muted-foreground" data-testid="roster-counts">{bookingText('counts', {
+        booked: formatCount(counts.booked), waitlisted: formatCount(counts.waitlisted), checkedIn: formatCount(counts.checkedIn) })}</p>}
+      {/* A screen reader hears the checked-in count change (a row check-in or undo), not every booking count a read moves. */}
+      {counts && <p className="sr-only" aria-live="polite" data-testid="checked-in-live">{text('checkedCount', {
+        count: counts.checkedIn, number: formatCount(counts.checkedIn) })}</p>}</div>
+      <Button type="button" variant="outline" disabled={busy} onClick={() => {
+        setLoadFailed(false); setStale(false); setRecorded(null); setBookingFailure(''); refresh();
+      }}>{bookingText('refresh')}</Button>
     </div>
-    <div className="grid items-end gap-2 sm:grid-cols-[1fr_auto]">
-      <form ref={walkInForm} onSubmit={event => event.preventDefault()}>
-        <WalkIn key={walkInRound} disabled={busy} listedIds={listedIds} onChoose={member => checkIn(member, true)}/>
-      </form>
-      <Button type="button" variant="outline" disabled={busy} onClick={() => { setLoadFailed(false); setStale(false); setRecorded(null); refresh(); }}>{text('refresh')}</Button>
-    </div>
+    {mayCheckIn && <form ref={walkInForm} onSubmit={event => event.preventDefault()}>
+      <WalkIn key={walkInRound} disabled={busy} listedIds={listedIds} onChoose={member => checkIn(member, true)}/>
+    </form>}
+    {!confirming && bookingFailure && <Alert variant="error" focusOnReveal>{bookingFailure}</Alert>}
+    {notice && <p role="status" className="text-sm">{notice}</p>}
     {showConfirmation && <div role="status" className="text-sm">
       <p>{showConfirmation.seen === 'offPage' ? text('checkInRecordedAt', { name: showConfirmation.name, time: timeLabel(showConfirmation.at, timezone) })
         : text('walkInRecorded', { name: showConfirmation.name })}</p>
@@ -347,26 +423,35 @@ function Roster({ sessionId }: { sessionId: string }) {
     {loadFailed && <Alert variant="error" focusOnReveal>{text('rosterLoadError')}</Alert>}
     {stale && !loadFailed && currentPage && <p role="status" className="text-sm text-muted-foreground">{text('stale')}</p>}
     {saveFailed && !undoing && !override && <Alert variant="error" focusOnReveal>{text('error')}</Alert>}
-    {loading && <LoadingState label={text('loading')}/>}
-    {currentPage && currentPage.data.length > 0 && <ul className="divide-y divide-border rounded-xl border border-border">{currentPage.data.map((entry) => {
+    {loading && <LoadingState label={text('listLoading')}/>}
+    {currentPage && currentPage.data.length + unlisted.length > 0 && <ul className="divide-y divide-border rounded-xl border border-border">{[
+      ...currentPage.data.map(entry => ({ entry, eligible: true })), ...unlisted.map(entry => ({ entry, eligible: false })),
+    ].map(({ entry, eligible }) => {
       const memberId = entry.booking?.memberId ?? entry.attendance!.memberId, name = entry.displayName, attendance = entry.attendance, done = !!attendance;
-      const rank = entry.booking?.status === 'waitlisted' ? entry.booking.queueRank : null;
-      return <li key={memberId} className="flex flex-wrap items-center justify-between gap-3 px-4 py-2">
-        <div className="min-w-0"><span className="font-medium">{name}</span>
-          {rank !== null && <Badge className="ml-2">{text('waitlisted', { rank: formatCount(rank) })}</Badge>}
-          <MemberCredentialWarnings memberId={memberId} batch={warningBatch} className="mt-1 flex"/>
+      const booking = entry.booking;
+      return <li key={memberId} className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0 space-y-1"><p className="font-medium">{name}</p>
+          {booking?.status === 'waitlisted' ? <Badge>{text('waitlisted', { rank: formatCount(booking.queueRank) })}</Badge>
+            : <p className="text-sm">{bookingText(booking ? booking.status : 'walkIn')}</p>}
+          {/* A booking the eligible roster leaves out belongs to an erased or Cancelled member: it can only be cancelled. */}
+          {!eligible ? <p className="text-sm text-muted-foreground">{text('notEligible')}</p>
+            : !mayCheckIn && <p className="text-sm text-muted-foreground">{bookingText(done ? 'checkedIn' : 'notCheckedIn')}</p>}
+          <MemberCredentialWarnings memberId={memberId} batch={warningBatch} className="flex"/>
           {attendance && showConfirmation?.attendanceId !== attendance.id && needsCredits.has(attendance.id) &&<p role="status" className="text-sm text-warning">{text('needsCredits')}</p>}</div>
         <div className="flex flex-wrap items-center gap-2">
-        <Button variant={done ? 'secondary' : 'default'} className={done ? 'shrink-0 bg-success/10 text-success disabled:opacity-100' : 'shrink-0'} disabled={busy || done || unconfirmed.has(memberId)}
+        {mayCheckIn && eligible && <Button variant={done ? 'secondary' : 'default'} className={done ? 'shrink-0 bg-success/10 text-success disabled:opacity-100' : 'shrink-0'} disabled={busy || done || unconfirmed.has(memberId)}
           onClick={() => void checkIn({ id: memberId, name })} aria-label={text(done ? 'checkedNamed' : 'checkInNamed', { name })}>
-          {done && <span aria-hidden="true">✓</span>}{text(done ? 'checked' : 'checkIn')}</Button>
-        {attendance && attendance.source !== 'import' && <Button variant="outline" disabled={busy} onClick={() => { setSaveFailed(false); setUndoing({ attendance, name }); }}
+          {done && <span aria-hidden="true">✓</span>}{text(done ? 'checked' : 'checkIn')}</Button>}
+        {mayCheckIn && attendance && attendance.source !== 'import' && <Button variant="outline" disabled={busy} onClick={() => { setSaveFailed(false); setUndoing({ attendance, name }); }}
           aria-label={text('undoNamed', { name })}>{text('undo')}</Button>}
+        {mayBook && booking && booking.status !== 'cancelled' && <Button variant="outline" className="shrink-0" disabled={busy} aria-label={bookingText('cancelNamed', { name })} data-cancel-booking={booking.id}
+          onClick={() => { setBookingFailure(''); setNotice(''); setConfirming({ booking, name }); }}>{bookingText('cancel')}</Button>}
         </div>
       </li>;
     })}</ul>}
-    {currentPage?.data.length === 0 && <EmptyState title={text('noRoster')} description={text('noRosterHelp')}/>}
+    {currentPage?.data.length === 0 && unlisted.length === 0 && <EmptyState title={text('noRoster')} description={text(mayCheckIn ? 'noRosterHelp' : 'noRosterBookHelp')}/>}
     {roster && <Pager offset={offset} total={roster.pagination.total} limit={50} onChange={setOffset} disabled={busy} previousLabel={text('previous')} nextLabel={text('next')}/>}
+    {mayBook && timezone && <BookingForm sessionId={sessionId} timezone={timezone} disabled={busy} onSaved={booked}/>}
     {override && <OverrideDialog key={override.member.id} description={text('overrideHelp', { name: override.member.name })} types={override.types}
       saving={saving} failed={saveFailed} onClose={closeOverride} onConfirm={reason => void checkIn(override.member, override.walkIn, reason)}/>}
     {undoing && <Dialog title={text('undoTitle')} description={text('undoHelp', { name: undoing.name })}
@@ -378,6 +463,13 @@ function Roster({ sessionId }: { sessionId: string }) {
       </div>
     </Dialog>}
   </section>;
+  // A refused cancellation stays open with its choices and error; after Keep booking the list shows the error.
+  return <>
+    {confirming && <CancelBookingForm name={confirming.name} busy={saving} error={bookingFailure}
+      onKeep={() => { if (!saving) { returnTo.current = confirming.booking.id; setConfirming(null); } }}
+      onConfirm={cancelNotice => void cancelBooking(confirming.booking, cancelNotice)}/>}
+    {list}
+  </>;
 }
 
 export function MemberAttendancePanel({ memberId }: ExtensionViewProps) {

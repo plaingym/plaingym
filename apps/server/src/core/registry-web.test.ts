@@ -31,7 +31,10 @@ it('registers web slots with feature translation namespaces', async () => {
       'memberTabs.waivers',
     ]),
   );
-  expect(registries.sessionPanels.all().length).toBeGreaterThanOrEqual(2);
+  // One session list holds the class's bookings and check-ins; attendance registers no panel of its own.
+  const sessionPanels = registries.sessionPanels.all().map((entry) => entry.id);
+  expect(sessionPanels).toContain('sessionPanels.bookings');
+  expect(sessionPanels).not.toContain('sessionPanels.attendance');
   expect(registries.settingsSections.all().length).toBeGreaterThanOrEqual(6);
   expect(registries.portalPages.all().length).toBeGreaterThanOrEqual(6);
   expect(registries.portalNav.all().length).toBeGreaterThanOrEqual(6);

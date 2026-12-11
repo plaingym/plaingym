@@ -254,9 +254,10 @@ The area's route barrel loads `schedule.routes.ts`, and its job barrel loads
 cancellation and restore notices, which the runtime configures (see its README); ordinary
 cancellation and restoring without a notice don't need them. The admin calendar
 renders enabled, permitted `sessionPanels` contributions without importing
-their components directly. A panel can publish booking counts for the session
-dialog's summary (`lib/session-summary.tsx`); the dialog shows them beside the
-capacity when a panel has published any, and hands them to the other panels, so the
-coach check-in roster can follow booking changes. The dialog also tells its panels when a
-capacity change, session cancellation or restore may have changed bookings, and a panel can tell
-the dialog about its own changes (a check-in), so a panel that shows counts reloads.
+their components directly; today that is one list, **Bookings and check-ins**, with
+each person's booking and check-in on one row. A panel can publish booking counts for
+the session dialog's summary (`lib/session-summary.tsx`); the dialog shows them beside
+the capacity when a panel has published any, and hands them to the other panels. The
+dialog also tells its panels when a capacity change, session cancellation or restore
+may have changed bookings, and a panel can tell the dialog about its own changes, so
+a panel that shows counts reloads.

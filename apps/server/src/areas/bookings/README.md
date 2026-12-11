@@ -320,21 +320,25 @@ whose address is marked undeliverable still receives this member's notice.
 
 ## Staff panels and checks
 
-`features/bookings/registrations.ts` registers a session roster and a member
-profile tab. Both let staff book or cancel places; the roster includes walk-ins.
-The roster's **Cancel booking** asks first, in place of the roster (inside the
-session dialog this stays one dialog, whose dismissal guards a ticked box or a typed
-note): separate **Email** and **Text** boxes, both unticked, and a note for the
+`features/bookings/registrations.ts` registers a member profile tab and the
+session dialog's one list, **Bookings and check-ins** (`SessionListPanel`, built in
+`features/attendance/panels.tsx` and described in the attendance README), behind
+`bookings.manage`. That list shows each person once, with their booking and check-in
+on one row, and gives each booking its **Cancel booking** action and the session its
+**Book for a member** form; the member tab lists one member's bookings and books them
+into a class. The list's **Cancel booking** asks first, in place of the list (inside
+the session dialog this stays one dialog, whose dismissal guards a ticked box or a
+typed note): separate **Email** and **Text** boxes, both unticked, and a note for the
 email while **Email** is ticked. With neither ticked the request carries no notice
-fields; **Keep booking** sends nothing. The roster retains the selected member
-and waitlist choice in its add-booking form while staff confirm a cancellation.
+fields; **Keep booking** sends nothing. The list retains the selected member
+and waitlist choice in its booking form while staff confirm a cancellation.
 A refused request shows its error beside the
 kept choices and note, ready to retry. The member tab cancels straight away,
 without a notice.
 The member tab chooses classes by a gym-local date. Views use paginated booking
 contracts: the roster includes `displayName` (first and last name) from a
 gym-scoped query; the member tab uses the schedule projection for class names.
-No additional member profile fields are exposed. A roster page needs one request;
+No additional member profile fields are exposed. A list page needs one request;
 its booking form separately reads the session detail for the cancellation cutoff.
 
 The roster response carries `counts` for the whole session, not the page:
@@ -351,22 +355,22 @@ one statement (`bookings.roster.query.ts`), so its rows, places in line, total a
 counts describe one moment even while check-ins and booking changes commit, and
 its work follows the session's size rather than the gym's membership. The
 statement orders, ranks and counts the whole session in the database and returns
-names and full booking and attendance records for the requested page only. The coach check-in roster uses
-the flag; the staff bookings roster does not. The
-roster panel shows them in its heading and publishes them to the session dialog
-(`lib/session-summary.tsx`), which shows them beside the capacity; the schedule
-feature does not import the bookings feature. The panel reloads its counts after
-a booking or cancellation, after a capacity change in the dialog (which can
-promote or move bookings), and after a check-in in the dialog's attendance panel (which tells the
-dialog through the same module). While the tab is visible, it also reloads every
-45 seconds, on window focus, and when the tab becomes visible again. A failed
-background reload or manual Refresh keeps the last rows and counts with stale
-notices beside both the roster and the dialog summary; the next
-successful load clears that notice and its load error, preserving any action
-error until a manual Refresh, a page change or the next booking or cancellation.
-A shrinking roster returns to its last available page without clearing retained
-rows during an automatic reload. Every reload gets current member names from
-the roster response. Focus and visibility events within a second are coalesced.
+names and full booking and attendance records for the requested page only. The session
+dialog's list uses the flag, and reads the first unflagged page beside it: when that
+total is larger, it reads both rosters whole and lists the active bookings the flag
+left out (a Cancelled member's places stay active) after its last page, with only
+**Cancel booking**, adding them to the booked and waitlisted counts. It shows the counts in its heading and publishes them to
+the session dialog (`lib/session-summary.tsx`), which shows them beside the capacity;
+the schedule feature does not import the bookings feature. The list reloads them
+after a booking, a cancellation, a check-in or an undo, after a capacity change in
+the dialog (which can promote or move bookings), and, while the tab is visible,
+every 45 seconds, on window focus, and when the tab becomes visible again (events
+within a second count once). A failed reload keeps the last rows and counts, with a
+stale or load notice beside the list and a stale notice beside the dialog summary;
+the next successful load clears them, while a refused booking change's error stays
+until a manual Refresh, the next booking or another cancellation. A shrinking list
+returns to its last page that still has rows. Every reload gets current member names
+from the roster response.
 
 The Postgres tests cover concurrency, queue gaps, cutoff/window boundaries,
 capacity revision rollback, erasure, route permissions and household/gym
@@ -378,7 +382,8 @@ pnpm --dir e2e install --frozen-lockfile
 node apps/web/src/features/bookings/browser-check.mjs
 ```
 
-It exercises booking/cancellation, dialog stale-count recovery and membership
+It exercises booking/cancellation in the session list and the member tab, the
+one list in the session dialog, dialog stale-count recovery and membership
 price labels at 360 and 1280 px, checks overflow and 44 px panel targets, runs
 axe WCAG A/AA, and writes screenshots/results under
 `coverage/bookings/browser`. It defaults to Playwright's bundled headless

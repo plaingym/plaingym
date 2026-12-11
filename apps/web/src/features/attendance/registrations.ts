@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { WebRegistration } from '../../lib/registries.js';
-import { AttendanceRosterPanel, MemberAttendancePanel } from './panels.js';
+import { MemberAttendancePanel } from './panels.js';
 
+// The session dialog's check-ins share one list with its bookings, registered by the bookings feature.
 export const registration: WebRegistration = {
   memberTabs: [
     {
@@ -10,15 +11,6 @@ export const registration: WebRegistration = {
       permission: { kind: 'staff', capability: 'attendance.manage' },
       enabled: true,
       component: MemberAttendancePanel,
-    },
-  ],
-  sessionPanels: [
-    {
-      id: 'sessionPanels.attendance',
-      labelKey: 'attendance/attendance:title',
-      permission: { kind: 'staff', capability: 'attendance.manage' },
-      enabled: true,
-      component: AttendanceRosterPanel,
     },
   ],
 };
