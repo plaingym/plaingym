@@ -99,6 +99,11 @@ export function createGoLiveService(options: {
   restoreCheckLease?: RestoreCheckLease;
   /** Run before a restore check is rerun; returns the keys of the catch-up steps that aren't done. */
   caughtUp?: (gymId: string) => Promise<readonly string[]>;
+  /**
+   * A local test install (`LOCAL_TEST_MODE`): billing, member emails and member texts are refused as `test_install`
+   * when turned on, and the checklist says why. Turning one off is still allowed.
+   */
+  testInstall?: boolean;
 }) {
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
   const caughtUp = options.caughtUp ?? (gymId => ensureCaughtUp(gymId, scope));
@@ -163,6 +168,8 @@ export function createGoLiveService(options: {
       const contact = publicContact((await readModuleSettings(tx, gymId, 'website')).value);
       const result = goLiveChecklistResponseSchema.shape.data.parse({ revision: gym.revision, ...switches(gym), pastDueMemberships,
         restoreReconciliation: recovery.detail, items: [
+        // First, since it decides the switches: a test install keeps them off whatever else is ready.
+        ...options.testInstall ? [item('test_install', 'needs_attention')] : [],
         item('gym_details', ready(!setup || setup.completed)),
         item('members_imported', ready(member)),
         item('schedule_ready', ready(template)),
@@ -240,6 +247,13 @@ export function createGoLiveService(options: {
         const guard = revisionGuard(gyms.revision, revision);
         // Check revisions first, even if the stale request also needs a date confirmation.
         if (before.revision !== revision) assertRevised([]);
+        // A test install takes no real payment and reaches no member: each switch the request turns on is refused.
+        if (options.testInstall) {
+          const refused = { ...changes.billingEnabled && !before.billingEnabled ? { billingEnabled: ['test_install'] } : {},
+            ...changes.memberEmailsEnabled && !before.memberEmailsEnabled ? { memberEmailsEnabled: ['test_install'] } : {},
+            ...changes.memberSmsEnabled && !before.memberSmsEnabled ? { memberSmsEnabled: ['test_install'] } : {} };
+          if (Object.keys(refused).length) throw new AppError('conflict', t('settings/go-live:testInstall'), refused);
+        }
         if (sms === null)
           throw new AppError('unavailable', t('settings/go-live:smsProviderReadFailed'), { memberSmsEnabled: ['read_failed'] });
         if (sms === false)

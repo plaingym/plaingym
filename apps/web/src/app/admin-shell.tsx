@@ -7,6 +7,7 @@ import { t } from '../lib/i18n.js';
 import { Button } from '../components/ui/button.js';
 import { CloseIcon, MenuIcon } from '../components/ui/icons.js';
 import { lockPageScroll } from '../components/ui/dialog.js';
+import { TestInstallBanner } from '../components/test-install-banner.js';
 import type { ShellBootstrap, ShellSession } from './services.js';
 import { sessionName } from './identity.js';
 import { useDemoSandbox } from '../features/demo/notice.js';
@@ -71,7 +72,7 @@ export function AdminShell({ state, entries = createRegistries().adminNav.all(),
     desktop?.addEventListener('change', closeOnDesktop);
     return () => desktop?.removeEventListener('change', closeOnDesktop);
   }, [open]);
-  // Anchor the menu below whatever chrome is above the content: the header, the demo row and the update banner.
+  // Anchor the menu below whatever chrome is above the content: the header, the demo row, the test install row and the update banner.
   // The menu is fixed, so convert the content's document top to viewport coordinates with the scroll at measure time.
   // The content container is observed too: showing or hiding a banner above it moves the menu without resizing the header.
   // So is the page: content above the shell moves the menu without resizing anything in it.
@@ -147,7 +148,7 @@ export function AdminShell({ state, entries = createRegistries().adminNav.all(),
           </p>} />
       </div>
     </header>
-    <div ref={bannerRef} inert={open}>{banner}</div>
+    <div ref={bannerRef} inert={open}><TestInstallBanner shown={state.testInstall} />{banner}</div>
     <div ref={content} className="relative flex flex-1">
       {open && <div ref={backdrop} aria-hidden="true" onClick={close} style={menuTop === undefined ? undefined : { top: menuTop }} className="fixed inset-x-0 bottom-0 z-10 bg-foreground/20 md:hidden" />}
       {/* Takes the presses above the menu, under the header: the banner and demo rows there are inert, so a tap would close the menu on the press and then click them. */}

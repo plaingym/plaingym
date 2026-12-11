@@ -21,7 +21,7 @@ export function StripeStep({ fetcher = fetch, onComplete }: { fetcher?: typeof f
   const [client] = useState(() => createSetupClient(fetcher));
   const [restrictedKey, setKey] = useState(''), [busy, setBusy] = useState(false), [done, setDone] = useState(false);
   const [connected, setConnected] = useState<{ mode: 'test' | 'live' | null; webhookRegistered: boolean } | null>(null);
-  const [failure, setFailure] = useState<'failed' | 'changed' | 'invalid' | null>(null);
+  const [failure, setFailure] = useState<'failed' | 'changed' | 'invalid' | 'testInstall' | null>(null);
   const queries = useQueryClient();
   const hold = useContext(SetupHoldContext);
   // The wizard's own reload waits while this step has a request out, a typed key or a failure to show.
@@ -49,7 +49,9 @@ export function StripeStep({ fetcher = fetch, onComplete }: { fetcher?: typeof f
         onComplete?.();
       }
     } catch (error) {
-      setKey(''); setFailure(error instanceof ApiError && error.status === 409 ? 'changed' : 'failed');
+      setKey(''); setFailure(error instanceof ApiError && error.status === 409 ? 'changed'
+        // A local test install takes test-mode keys only.
+        : error instanceof ApiError && error.reason.includes('test_install') ? 'testInstall' : 'failed');
     } finally { setBusy(false); }
   }
   async function continueToBackups() {

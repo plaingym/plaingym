@@ -47,7 +47,7 @@ export function GoLiveSettings() {
   const [ownRead, setOwnRead] = useState<'pending' | 'failed' | null>(null);
   const [saving, setBusy] = useState(false);
   const [message, setMessage] = useState<'error' | 'timeout' | 'changed' | 'justSaved' | 'smsProviderRequired'
-    | 'smsProviderReadFailed' | 'paymentsReadFailed' | 'reconciliationNeeded' | null>(null);
+    | 'smsProviderReadFailed' | 'paymentsReadFailed' | 'reconciliationNeeded' | 'testInstall' | null>(null);
   // The shared settings revision a refusal was answered at: a later revision may have changed what it says.
   const [messageRevision, setMessageRevision] = useState<number | null>(null);
   // The tick is kept as the past-due list it was given for, so it never counts for a list that has since changed.
@@ -108,7 +108,7 @@ export function GoLiveSettings() {
   // failure's own alert.
   const refusedUnread = readFailed && (message === 'changed' || message === 'justSaved' || message === 'timeout'
     || message === 'paymentsReadFailed' || message === 'smsProviderRequired' || message === 'smsProviderReadFailed'
-    || message === 'reconciliationNeeded') ? message : null;
+    || message === 'reconciliationNeeded' || message === 'testInstall') ? message : null;
   // Read while rendering, before the read alert is replaced, so it tells whether that alert held the focus.
   if (shownRead !== readFailed) {
     setShownRead(readFailed);
@@ -196,6 +196,11 @@ export function GoLiveSettings() {
       } }), { adopt, readAt: checklist.revision });
       const details = (result.error as { error?: { details?: { memberSmsEnabled?: unknown; billingEnabled?: unknown } } } | undefined)?.error?.details;
       const smsReasons = details?.memberSmsEnabled, billingReasons = details?.billingEnabled;
+      // A local test install keeps every switch off: say why, not that settings changed.
+      if (result.status === 409 && details && Object.values(details).some(reasons => Array.isArray(reasons) && reasons.includes('test_install'))) {
+        setConfirmBilling(false); setConfirmedKey(null);
+        setMessage('testInstall'); setQuietMessage(false); setMessageRevision(result.settings.revision); reloadChecklist(); return;
+      }
       if (result.status === 409 && Array.isArray(smsReasons) && smsReasons.includes('no_provider')) {
         setMessage('smsProviderRequired'); setQuietMessage(false); setMessageRevision(result.settings.revision); reloadChecklist(); return;
       }
@@ -249,10 +254,12 @@ export function GoLiveSettings() {
     {!checklist || !settings ? (busy || gym.loading) && <LoadingState label={label('loading')}/> : <>
       <ul className="space-y-3">{switchNames.map((name) => {
         const on = checklist[name], action = label(on ? 'turnOff' : 'turnOn');
+        // A local test install refuses to turn a switch on (the checklist's first item says why); turning one off still works.
+        const held = !on && checklist.items.some(item => item.id === 'test_install');
         return <li key={name} className="flex flex-col gap-3 rounded-lg border border-border p-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="min-w-0"><p className="font-medium">{label(name)}: <span>{label(on ? 'on' : 'off')}</span></p>
             <p className="text-sm text-muted-foreground">{label(name === 'billingEnabled' ? 'billingHelp' : name === 'memberEmailsEnabled' ? 'memberEmailsHelp' : 'memberSmsHelp')}</p></div>
-          <Button ref={(element) => { switches.current[name] = element; }} className="shrink-0" variant={on ? 'outline' : 'default'} disabled={locked} aria-pressed={on}
+          <Button ref={(element) => { switches.current[name] = element; }} className="shrink-0" variant={on ? 'outline' : 'default'} disabled={locked || held} aria-pressed={on}
             aria-label={label('toggleNamed', { action, name: label(name) })} onClick={() => void toggle(name)}>{action}</Button>
         </li>;
       })}</ul>

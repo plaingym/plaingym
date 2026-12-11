@@ -114,7 +114,7 @@ export function HealthTiles({ tiles, extras = {}, timezone }: { tiles: readonly 
     </Card>;
   })}</div>;
 }
-function HealthPanel({ gymId, owner, timezone }: { gymId: string; owner: boolean; timezone: string }) {
+function HealthPanel({ gymId, owner, timezone, testInstall = false }: { gymId: string; owner: boolean; timezone: string; testInstall?: boolean | undefined }) {
   // Refresh reads the tiles and the charge failure list together: both sit under this key.
   const cache = useQueryClient();
   const query = useQuery({ queryKey: ['health', gymId], queryFn: async ({ signal }) => {
@@ -143,6 +143,9 @@ function HealthPanel({ gymId, owner, timezone }: { gymId: string; owner: boolean
     {/* Off through `aria-disabled` while a read runs: a disabled button would drop the keyboard focus, even on a 60 second poll. */}
     <PageHeader title={label('title')} actions={<Button ref={refresh} variant="outline" className="aria-disabled:cursor-default aria-disabled:opacity-50" aria-disabled={query.isFetching}
       onClick={() => { if (!query.isFetching) void cache.invalidateQueries({ queryKey: ['health', gymId] }); }}>{label('refresh')}</Button>}/>
+    {/* A local test install: what it holds back, and what ends it. */}
+    {testInstall && <Alert variant="warning" data-testid="test-install-notice"><p className="font-semibold">{t('shell/test-install:healthTitle')}</p>
+      <p>{t('shell/test-install:health')}</p></Alert>}
     {/* An exception to the rule that a failed background read shows nothing: this page says whether the server answers. */}
     {query.isError && query.data && <div ref={failure} onFocus={() => { retryHeld.current = true; }}><ErrorState title={label('readFailed')} message={label('readFailedHelp')} retryDisabled={query.isFetching} onRetry={() => void cache.invalidateQueries({ queryKey: ['health', gymId] })}/></div>}
     {query.isPending ? <p role="status" data-loading>{label('loading')}</p> : !query.data ? <Alert variant="error">{label('loadFailed')}</Alert> : <HealthTiles tiles={query.data.tiles} timezone={timezone} extras={{
@@ -158,5 +161,5 @@ export function HealthPage() {
   if (bootstrap.isError && !bootstrap.data) return <Alert variant="error">{label('loadFailed')}</Alert>;
   if (!bootstrap.data.session || !canStaff(bootstrap.data.session.roles, 'settings.manage')) return <Alert variant="error">{label('noAccess')}</Alert>;
   return <HealthPanel gymId={bootstrap.data.gym.id} owner={canStaff(bootstrap.data.session.roles, 'integrations.manage')}
-    timezone={bootstrap.data.gym.timezone}/>;
+    timezone={bootstrap.data.gym.timezone} testInstall={bootstrap.data.testInstall}/>;
 }

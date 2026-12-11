@@ -19,10 +19,12 @@ import { setupError } from './setup.language.js';
 
 export interface StripeConfig { apiKey: string; endpointId: string; webhookSecret: string; mode: 'test' | 'live' }
 export type StripeProvisioner = ReturnType<typeof stripeProvisioner>;
-/** The provisioner for one Stripe key: tests supply fakes, production talks to Stripe. */
-export function provisionerFor(factory: ((key: string) => StripeProvisioner) | undefined, apiKey: string, mode: 'test' | 'live'): StripeProvisioner {
-  return factory?.(apiKey) ?? stripeProvisioner(stripeTransport(apiKey), mode);
+/** The provisioner for one Stripe key: tests supply fakes, production talks to Stripe (test-mode keys only with `testOnly`). */
+export function provisionerFor(factory: ((key: string) => StripeProvisioner) | undefined, apiKey: string, mode: 'test' | 'live', testOnly = false): StripeProvisioner {
+  return factory?.(apiKey) ?? stripeProvisioner(stripeTransport(apiKey, { testOnly }), mode);
 }
+/** What refuses a live key: a sandbox, and a local test install (`LOCAL_TEST_MODE`). */
+export interface LiveKeyRefusal { demoMode?: boolean | undefined; testInstall?: boolean | undefined }
 /** A gym's stored Stripe settings, or null when none are saved or they cannot be read. */
 export function readStripeConfig(key: Buffer, encrypted: string | null, gymId: string): StripeConfig | null {
   if (!encrypted) return null;
@@ -32,11 +34,16 @@ export function readStripeConfig(key: Buffer, encrypted: string | null, gymId: s
     return config;
   } catch (error) { logError('payments.stored_config_unreadable', { gymId }, error); return null; }
 }
-/** The mode a restricted key belongs to, or a 400 for anything but a restricted key (a sandbox accepts test mode only). */
-export function restrictedKeyMode(restrictedKey: string, demoMode = false): 'test' | 'live' {
+/**
+ * The mode a restricted key belongs to, or a 400 for anything but a restricted key. A sandbox and a local test install
+ * accept test mode only; the test install's refusal says `test_install`, so no real payment can be taken from it.
+ */
+export function restrictedKeyMode(restrictedKey: string, refuse: LiveKeyRefusal = {}): 'test' | 'live' {
   if (!restrictedKeyPattern.test(restrictedKey)) throw new AppError('invalid_request', setupError('setup/errors:stripeKeyRequired'));
   const mode = restrictedKey.startsWith('rk_test_') ? 'test' : 'live';
-  if (mode === 'live' && demoMode) throw new AppError('invalid_request', setupError('setup/errors:stripeDemoTestKey'));
+  if (mode === 'live' && refuse.demoMode) throw new AppError('invalid_request', setupError('setup/errors:stripeDemoTestKey'));
+  if (mode === 'live' && refuse.testInstall)
+    throw new AppError('invalid_request', setupError('setup/errors:stripeTestInstall'), { restrictedKey: ['test_install'] });
   return mode;
 }
 /**
@@ -44,13 +51,15 @@ export function restrictedKeyMode(restrictedKey: string, demoMode = false): 'tes
  * permissions and registers (or reuses) the gym's webhook endpoint, all outside any transaction; the caller saves the
  * result, then calls `retireStale`.
  */
-export function createStripeConnection(options: { provisioner?: ((key: string) => StripeProvisioner) | undefined; demoMode?: boolean | undefined }) {
+export function createStripeConnection(options: { provisioner?: ((key: string) => StripeProvisioner) | undefined } & LiveKeyRefusal) {
+  // A local test install talks to Stripe with test-mode keys only: its transport refuses any other, whatever the caller checked.
+  const testOnly = options.testInstall === true;
   return {
     /** `checked` runs after the permission probe and before any endpoint is registered (Settings checks the account there). */
     async connect(gymId: string, origin: string, revision: number, restrictedKey: string, previous: StripeConfig | null,
       checked?: () => Promise<void>): Promise<{ config: StripeConfig; reused: boolean }> {
-      const mode = restrictedKeyMode(restrictedKey, options.demoMode);
-      const provisioner = provisionerFor(options.provisioner, restrictedKey, mode);
+      const mode = restrictedKeyMode(restrictedKey, options);
+      const provisioner = provisionerFor(options.provisioner, restrictedKey, mode, testOnly);
       await provisioner.validate();
       await checked?.();
       // The signing secret exists only at creation, so a stored endpoint the new key can still see is kept (and its events
@@ -63,7 +72,7 @@ export function createStripeConnection(options: { provisioner?: ((key: string) =
     async retireStale(gymId: string, origin: string, previous: StripeConfig | null, config: StripeConfig | null, kept: boolean): Promise<void> {
       if (config) {
         try {
-          const retired = await provisionerFor(options.provisioner, config.apiKey, config.mode).retire(gymId, origin, config.endpointId);
+          const retired = await provisionerFor(options.provisioner, config.apiKey, config.mode, testOnly).retire(gymId, origin, config.endpointId);
           if (retired.deleted.length) logInfo('payments.webhook_endpoints_retired', { gymId, count: retired.deleted.length });
           for (const failure of retired.failures) logError('payments.webhook_endpoint_retire_failed', { gymId }, failure);
         } catch (error) { logError('payments.webhook_endpoint_retire_failed', { gymId }, error); }
@@ -71,7 +80,7 @@ export function createStripeConnection(options: { provisioner?: ((key: string) =
       if (previous && !kept) {
         try {
           // The previous key may belong to another account, or no longer be accepted.
-          if (await provisionerFor(options.provisioner, previous.apiKey, previous.mode).remove(gymId, origin, previous.endpointId))
+          if (await provisionerFor(options.provisioner, previous.apiKey, previous.mode, testOnly).remove(gymId, origin, previous.endpointId))
             logInfo('payments.webhook_endpoints_retired', { gymId, count: 1 });
         } catch (error) { logError('payments.webhook_endpoint_remove_failed', { gymId }, error); }
       }
@@ -90,13 +99,14 @@ export function stripeFailure(gymId: string, error: unknown, event: string): App
   return new AppError('unavailable', setupError('setup/errors:stripeUnavailable'));
 }
 export function createStripeStep(options: { key: Buffer; origin: string; clock?: Clock; scope?: typeof forGym;
-  /** A sandbox accepts test-mode keys only. */
-  demoMode?: boolean; provisioner?: (key: string) => StripeProvisioner;
+  /** A sandbox, and a local test install (refused as `test_install`), accept test-mode keys only. */
+  demoMode?: boolean; testInstall?: boolean; provisioner?: (key: string) => StripeProvisioner;
   /** The transport that reads the gym's Stripe references with a new key: tests supply fakes, production talks to Stripe. */
   transport?: (key: string) => PaymentTransport }) {
   const scope = options.scope ?? forGym, clock = options.clock ?? systemClock;
-  const transportFor = options.transport ?? ((apiKey: string) => stripeTransport(apiKey));
-  const connection = createStripeConnection({ provisioner: options.provisioner, demoMode: options.demoMode });
+  const refuse = { demoMode: options.demoMode, testInstall: options.testInstall };
+  const transportFor = options.transport ?? ((apiKey: string) => stripeTransport(apiKey, { testOnly: options.testInstall === true }));
+  const connection = createStripeConnection({ provisioner: options.provisioner, ...refuse });
   async function current(context: MutationContext, revision: number, references: boolean) {
     return scope(context.gymId, async (tx) => {
       const [gym] = await tx.select().from(gyms).where(eq(gyms.id, context.gymId));
@@ -123,7 +133,7 @@ export function createStripeStep(options: { key: Buffer; origin: string; clock?:
       const previous = readStripeConfig(options.key, before.stripeConfig, context.gymId);
       let config: StripeConfig | null = null, reused = false, checked: typeof reference = null;
       if (input.choice === 'configure') {
-        const mode = restrictedKeyMode(input.restrictedKey, options.demoMode);
+        const mode = restrictedKeyMode(input.restrictedKey, refuse);
         const locked = previous?.mode ?? (reference?.own ? savedMode : null);
         if (reference && locked && locked !== mode)
           throw new AppError('invalid_request', setupError('setup/errors:stripeModeLocked_' + locked), { restrictedKey: ['mode_locked'] });
@@ -174,14 +184,15 @@ export function createStripeStep(options: { key: Buffer; origin: string; clock?:
     },
   };
 }
-export function createPaymentsResolver(options: { key: Buffer; scope?: typeof forGym; clock?: Clock }) {
+/** Each gym's payments from its stored Stripe settings. A local test install (`testOnly`) never uses a stored live key. */
+export function createPaymentsResolver(options: { key: Buffer; scope?: typeof forGym; clock?: Clock; testOnly?: boolean }) {
   const scope = options.scope ?? forGym;
   return async (gymId: string) => {
     const encrypted = await scope(gymId, async (tx) => (await tx.select({ config: gyms.stripeConfig }).from(gyms).where(eq(gyms.id, gymId)))[0]?.config);
     if (!encrypted) return null;
     const config = JSON.parse(decryptSecret(options.key, { secretClass: 'stripe_config', owner: gymId }, encrypted)) as StripeConfig;
     if (!['test', 'live'].includes(config.mode) || !new RegExp('^rk_' + config.mode + '_[A-Za-z0-9]+$').test(config.apiKey)) throw new Error('Invalid Stripe configuration');
-    return new StripePayments(gymId, { transport: stripeTransport(config.apiKey), webhookSecret: config.webhookSecret, mode: config.mode,
+    return new StripePayments(gymId, { transport: stripeTransport(config.apiKey, { testOnly: options.testOnly === true }), webhookSecret: config.webhookSecret, mode: config.mode,
       ...(options.clock ? { clock: options.clock } : {}) });
   };
 }

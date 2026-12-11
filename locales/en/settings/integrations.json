@@ -143,6 +143,7 @@
   "payments.missingPermission": "Stripe refused one of the key’s permissions. Check them against the list in setup and try again.",
   "payments.accountLocked": "This key is for another Stripe account, so it wasn’t saved. The gym’s Stripe customers, saved cards and card payments were made in the current account, and another account can’t charge or refund them. Use a key from the current account.",
   "payments.modeLocked": "Customers, cards and payments exist in the current mode, so the key can’t switch between test and live.",
+  "payments.testInstall": "This is a test install, so it takes test-mode keys only (rk_test_). Set up a Cloudflare Tunnel or router ports before taking payments.",
   "payments.modeLockedLive": "Live Stripe customers, cards or payments exist, so a test key can’t replace the live one.",
   "payments.inProgress": "A payment or refund is still being processed. A refund reservation that never reached Stripe clears automatically after 23 hours, within the next hourly check. If still blocked after 24 hours, ask an owner or admin to check Stripe and payment reconciliation.",
   "payments.busy": "Another change for this gym was being saved, so the key wasn’t switched. Try again in a moment.",

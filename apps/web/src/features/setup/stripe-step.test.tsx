@@ -16,10 +16,10 @@ type StripeResponse = { configured: boolean; mode: 'test' | 'live' | null; webho
 const connected = (overrides: Partial<StripeResponse> = {}): StripeResponse => ({
   configured: true, mode: 'test', webhookRegistered: true, revision: 8, ...overrides,
 });
-function setup({ failure = 0, stripe = connected() }: { failure?: number; stripe?: StripeResponse } = {}) {
+function setup({ failure = 0, stripe = connected(), details }: { failure?: number; stripe?: StripeResponse; details?: Record<string, string[]> } = {}) {
   const fetcher = vi.fn(async (path: RequestInfo | URL, _init?: RequestInit) => String(path) === '/api/setup'
     ? Response.json({ data: { currentStep: 6, completedSteps: [0, 1, 2, 3, 4, 5], completed: false, revision: 7 } })
-    : failure ? Response.json({ error: { code: 'conflict', message: 'Private error' } }, { status: failure })
+    : failure ? Response.json({ error: { code: failure === 400 ? 'invalid_request' : 'conflict', message: 'Private error', ...(details ? { details } : {}) } }, { status: failure })
       : Response.json({ data: stripe }));
   const queries = new QueryClient();
   const invalidate = vi.spyOn(queries, 'invalidateQueries');
@@ -77,6 +77,13 @@ it('refuses unrestricted keys without making a request', async () => {
   await user.click(screen.getByRole('button', { name: 'Validate and connect' }));
   expect(await screen.findByText(/beginning with rk_test_/)).toBeDefined();
   expect(fetcher).not.toHaveBeenCalled();
+});
+it('says a test install takes test-mode keys only when the server refuses a live key', async () => {
+  const { user, onComplete } = setup({ failure: 400, details: { restrictedKey: ['test_install'] } });
+  await user.type(screen.getByLabelText('Restricted Stripe key'), 'rk_live_SYNTHETIC');
+  await user.click(screen.getByRole('button', { name: 'Validate and connect' }));
+  expect(await screen.findByText(/This is a test install, so it takes test-mode keys only/)).toBeDefined();
+  expect(onComplete).not.toHaveBeenCalled();
 });
 it('clears the credential after a conflict and allows skipping', async () => {
   const { user, invalidate, onComplete } = setup({ failure: 409 });

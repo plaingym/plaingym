@@ -143,6 +143,7 @@
   "payments.missingPermission": "A Stripe recusou uma das permissões da chave. Compare-as com a lista da configuração e tente de novo.",
   "payments.accountLocked": "Esta chave é de outra conta Stripe, então não foi salva. Os clientes, cartões salvos e pagamentos com cartão da academia na Stripe foram feitos na conta atual, e outra conta não consegue cobrá-los nem reembolsá-los. Use uma chave da conta atual.",
   "payments.modeLocked": "Há clientes, cartões e pagamentos no modo atual, então a chave não pode alternar entre teste e produção.",
+  "payments.testInstall": "Esta é uma instalação de teste, então ela aceita só chaves de teste (rk_test_). Configure um Cloudflare Tunnel ou as portas do roteador antes de receber pagamentos.",
   "payments.modeLockedLive": "Há clientes, cartões ou pagamentos de produção na Stripe, então uma chave de teste não pode substituir a de produção.",
   "payments.inProgress": "Um pagamento ou reembolso ainda está sendo processado. Uma reserva de reembolso que nunca chegou à Stripe é liberada sozinha depois de 23 horas, na próxima verificação de hora em hora. Se continuar bloqueado depois de 24 horas, peça a um proprietário ou administrador para conferir a Stripe e a conciliação de pagamentos.",
   "payments.busy": "Outra alteração desta academia estava sendo salva, então a chave não foi trocada. Tente de novo em instantes.",

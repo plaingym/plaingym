@@ -23,6 +23,7 @@ import { withJobTransaction, type JobTransaction } from '../../infra/jobs/index.
 import { StripePayments, stripeTransport } from '../../infra/payments/stripe.js';
 import type { PaymentTransport } from '../../infra/payments/transport.js';
 import { setupTestMessage } from '../../emails/setup/setup.js';
+import { localTestMode } from '../../core/local-test-mode.js';
 import { createStripeConnection, readStripeConfig, restrictedKeyMode, stripeFailure, type StripeConfig, type StripeProvisioner } from '../setup/stripe-step.js';
 import { ensureCaughtUp } from '../../core/ensure-caught-up.js';
 import { pauseRestoredBillingForStripe } from './go-live.restore.js';
@@ -120,8 +121,10 @@ export function createIntegrationsService(options: IntegrationsOptions) {
   // A sandbox mails through the demo outbox and never reads the install's SMTP settings (as the runtime doesn't).
   const installSmtp = !sandbox && smtpFromEnvironment(options.env) !== null;
   const google = createGoogleClientResolver({ key: options.key, env: options.env, tenancy: options.config.tenancy, scope });
-  const stripe = createStripeConnection({ provisioner: options.provisioner });
-  const transportFor = options.transport ?? ((apiKey: string) => stripeTransport(apiKey));
+  // A local test install (`LOCAL_TEST_MODE`, read from the runtime's environment) takes test-mode Stripe keys only.
+  const testInstall = localTestMode(options.env);
+  const stripe = createStripeConnection({ provisioner: options.provisioner, testInstall });
+  const transportFor = options.transport ?? ((apiKey: string) => stripeTransport(apiKey, { testOnly: testInstall }));
 
   const readGym = (tx: Transaction, gymId: string) => tx.select().from(gyms).where(eq(gyms.id, gymId));
   async function gymRow(gymId: string): Promise<Gym> {
@@ -600,7 +603,7 @@ export function createIntegrationsService(options: IntegrationsOptions) {
     async saveStripe(context: MutationContext, input: SaveStripeIntegrationRequest): Promise<Integrations> {
       assertChangeable('payments');
       const userId = userOf(context), gymId = context.gymId;
-      const mode = restrictedKeyMode(input.restrictedKey);
+      const mode = restrictedKeyMode(input.restrictedKey, { testInstall });
       // Before the reads below: an earlier release may have left a switch, a saved mode or an imported card only in its audit row.
       const behind = mode === 'live' ? await caughtUp(gymId) : [];
       const { gym, previous, reference, saved, switching } = await scope(gymId, async (tx) => {

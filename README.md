@@ -178,6 +178,9 @@ updates with rollback, health checks, CSV import and export, and an optional gym
 Where the updater container installs updates (`UPDATER=sidecar`), an owner can also ask for
 a newer release from **Settings → Updates** with "Update now", and see how it went on the
 Health page.
+A test install (`LOCAL_TEST_MODE=true`) lets you try the app on your own network first: every
+screen says so, and it takes no real payment and keeps member emails and texts off until the full setup
+([configuration](docs/configuration.md#address-and-network)).
 
 <p align="center">
 <a href="apps/server/src/demo/screenshots/server-light-2x-29a011bc96503bd5.webp">

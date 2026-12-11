@@ -14,8 +14,9 @@ vi.mock('../../app/context.js', () => ({ useBootstrap: vi.fn() }));
 vi.mock('../../lib/api.js', () => ({ api: { GET: vi.fn(), POST: vi.fn() } }));
 const checkedAt = '2026-10-22T12:00:00Z';
 const tiles = (failing = false): HealthTile[] => healthTileIds.map((id) => ({ id, status: failing && id === 'last_charge_run' ? 'error' : 'not_configured', details: null, checkedAt: null, message: 'Not set up' }));
-function bootstrap(roles: StaffRole[] = ['owner'], gymId = 'gym-a') {
-  const data: ShellBootstrap = { gym: { id: gymId, name: 'Academy', timezone: 'UTC', currency: 'USD', enabledModules: [] }, session: { userId: 'owner', displayName: 'Test User', roles, member: false }, login: { password: true, magicLink: false } };
+function bootstrap(roles: StaffRole[] = ['owner'], gymId = 'gym-a', testInstall = false) {
+  const data: ShellBootstrap = { gym: { id: gymId, name: 'Academy', timezone: 'UTC', currency: 'USD', enabledModules: [] }, session: { userId: 'owner', displayName: 'Test User', roles, member: false }, login: { password: true, magicLink: false },
+    ...(testInstall ? { testInstall } : {}) };
   vi.mocked(useBootstrap).mockReturnValue(new QueryObserver(new QueryClient(), { queryKey: ['bootstrap'], queryFn: async () => data, initialData: data }).getCurrentResult());
 }
 function start() {
@@ -306,6 +307,20 @@ const report = (n: number, day: string, failures: { number: number | null; cause
   ({ runId: uuid(n), day, reportedAt: day + 'T12:00:00.000Z', failures: failures.map((failure, index) => ({ invoiceId: uuid(n * 10 + index), ...failure })) });
 const failuresRegion = () => screen.findByRole('region', { name: 'Failed charges' });
 const dismissed = (...ids: string[]) => ok({ data: { dismissed: ids } });
+describe('local test install', () => {
+  it('says what a test install holds back, and what ends it', async () => {
+    bootstrap(['owner'], 'gym-a', true); start();
+    const notice = await screen.findByTestId('test-install-notice');
+    expect(notice.textContent).toContain('Test install');
+    expect(notice.textContent).toContain('Stripe takes test-mode keys only, and billing, member emails and member texts stay off.');
+    expect(notice.textContent).toContain('Set up a Cloudflare Tunnel or router ports');
+  });
+  it('says nothing with the flag off', async () => {
+    start();
+    await screen.findByRole('heading', { name: 'System health' });
+    expect(screen.queryByTestId('test-install-notice')).toBeNull();
+  });
+});
 describe('disk sizes', () => {
   const tile = (backupStaging: { totalBytes: number; availableBytes: number } | null, sameFilesystem = false,
     uploads = { totalBytes: 20_000_000_000, availableBytes: 10_000_000_000 }) => healthTileSchema.parse({

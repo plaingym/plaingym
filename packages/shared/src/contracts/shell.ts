@@ -39,6 +39,11 @@ export const shellBootstrapSchema = z.strictObject({
   session: shellSessionSchema.nullable(),
   // `google` is present when Google sign-in is available on this install; absent means it isn't.
   login: z.strictObject({ password: z.boolean(), magicLink: z.boolean(), google: z.boolean().optional() }),
+  /**
+   * True on a local test install (`LOCAL_TEST_MODE=true`), for trying the app on the owner's network: every admin, portal
+   * and kiosk screen says so, and the server refuses live Stripe keys and keeps the go-live switches off. Absent reads as off.
+   */
+  testInstall: z.boolean().optional(),
 });
 export const shellBootstrapResponseSchema = z.strictObject({ data: shellBootstrapSchema });
 export const shellContracts = {

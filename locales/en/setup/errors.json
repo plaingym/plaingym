@@ -23,6 +23,7 @@
   "restoreInterrupted": "Restore verification was interrupted. Start again.",
   "stripeKeyRequired": "A restricted Stripe key is required",
   "stripeDemoTestKey": "Demo mode requires a test-mode key",
+  "stripeTestInstall": "This is a test install, so it takes Stripe test-mode keys only. Set up a Cloudflare Tunnel or router ports before taking payments.",
   "stripePermission": "Check the Stripe permission for {resource}",
   "stripeUnavailable": "Stripe could not be reached or refused the key",
   "stripeModeLocked_test": "Stripe customers and payments exist in test mode",

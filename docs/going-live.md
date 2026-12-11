@@ -43,6 +43,10 @@ payment starts the membership. A later failure enters the usual billing follow-u
 3. Check the **System health** page: webhooks processed, charge runs, no failed jobs.
 4. Switch **Billing** off again before the real members are in.
 
+A test install (`LOCAL_TEST_MODE=true`, [configuration](configuration.md#address-and-network)) takes a
+test-mode key but keeps **Billing**, **Member emails** and **Member texts** off, so the test charges above wait
+for the full setup: a Cloudflare Tunnel or router ports, then the variable removed.
+
 ## 2. Prepare
 
 Work down the **Readiness checklist** on **Settings → Go live**. Each line says

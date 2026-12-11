@@ -14,6 +14,7 @@ import { forgetToken, kioskApi, KioskAuthError, readToken, saveToken, tokenKey }
 import { QrCheckin } from './qr.js';
 import { playTone } from './feedback.js';
 import { DemoKioskHint, useDemoDiscoveryStatus, useDemoMode } from '../demo/notice.js';
+import { TestInstallBanner } from '../../components/test-install-banner.js';
 
 const text = (key: string, values?: Record<string, string | number>) => t('kiosk/kiosk:' + key, values);
 /** Results stay on screen briefly; an unfinished selection resets after inactivity so the next member starts clean. */
@@ -58,18 +59,20 @@ export function KioskApp() {
   }, []);
   // A staff or member sign-in left in this browser would open the admin or portal to anyone at the kiosk. A demo visitor
   // is signed in by design, and until a demo answer is read the kiosk stays as it is.
-  const session = useBootstrap().data?.session;
+  const bootstrap = useBootstrap().data, session = bootstrap?.session;
   const demo = useDemoMode(), demoStatus = useDemoDiscoveryStatus();
   // The demo answer is read again from time to time, and a failed read has none: the last one read still applies.
   const [notDemo, setNotDemo] = useState(false);
   const answersNotDemo = demo === undefined || demo === 'disabled';
   if (demoStatus === 'ready' && notDemo !== answersNotDemo) setNotDemo(answersNotDemo);
-  if (session && notDemo) return <SignedInNotice/>;
-  if (!token) return <DeviceSetup saveFailed={saveFailed} onSaved={(value) => {
+  // A local test install says so above every kiosk screen, as the admin and portal do.
+  const banner = <TestInstallBanner shown={bootstrap?.testInstall} />;
+  if (session && notDemo) return <>{banner}<SignedInNotice/></>;
+  if (!token) return <>{banner}<DeviceSetup saveFailed={saveFailed} onSaved={(value) => {
     const saved = saveToken(value);
     setDevice({ token: saved ? value : null, saveFailed: !saved });
-  }}/>;
-  return <CheckIn key={token} token={token} onUnauthorized={() => { forgetToken(token); setDevice(readDevice()); }}/>;
+  }}/></>;
+  return <>{banner}<CheckIn key={token} token={token} onUnauthorized={() => { forgetToken(token); setDevice(readDevice()); }}/></>;
 }
 
 function DeviceSetup({ saveFailed, onSaved }: { saveFailed: boolean; onSaved: (token: string) => void }) {

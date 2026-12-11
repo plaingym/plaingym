@@ -14,7 +14,9 @@ import { provisionerFor, readStripeConfig, type StripeConfig, type StripeProvisi
  */
 export function createStripeEndpointCheck(options: { key: Buffer; gyms: () => Promise<readonly { gymId: string }[]>;
   origin: (gymId: string) => Promise<string>; clock?: Clock; scope?: typeof forGym; provisioner?: (key: string) => StripeProvisioner;
-  stopped?: () => boolean }) {
+  stopped?: () => boolean;
+  /** A local test install (`LOCAL_TEST_MODE`): the check talks to Stripe with test-mode keys only, so a stored live key is skipped and logged. */
+  testOnly?: boolean }) {
   const scope = options.scope ?? forGym, clock = options.clock ?? systemClock;
   const stored = (gymId: string) => scope(gymId, async (tx) => (await tx.select({ config: gyms.stripeConfig }).from(gyms).where(eq(gyms.id, gymId)))[0]?.config ?? null);
 
@@ -42,7 +44,7 @@ export function createStripeEndpointCheck(options: { key: Buffer; gyms: () => Pr
   async function checkGym(gymId: string): Promise<string> {
     const encrypted = await stored(gymId), config = readStripeConfig(options.key, encrypted, gymId);
     if (!encrypted || !config) return 'none';
-    const origin = await options.origin(gymId), provisioner = provisionerFor(options.provisioner, config.apiKey, config.mode);
+    const origin = await options.origin(gymId), provisioner = provisionerFor(options.provisioner, config.apiKey, config.mode, options.testOnly === true);
     const result = await provisioner.check(gymId, origin, { endpointId: config.endpointId, webhookSecret: config.webhookSecret });
     if (result.status === 'replaced' || result.status === 'recreated') await replace(gymId, origin, encrypted, config, provisioner, result.registration, result.status);
     return result.status;

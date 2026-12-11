@@ -25,6 +25,7 @@
   "failed": "Não foi possível conectar. Confira a chave, as permissões dela e sua conexão e tente de novo.",
   "changed": "A configuração mudou. Sua chave foi apagada do campo. Tente de novo com a configuração atual.",
   "invalid": "Informe uma chave restrita que comece com rk_test_ ou rk_live_.",
+  "testInstall": "Esta é uma instalação de teste, então ela aceita só chaves de teste (rk_test_). Configure um Cloudflare Tunnel ou as portas do roteador antes de receber pagamentos.",
   "done": "Etapa da Stripe salva. Continue para os backups.",
   "connected": "Conectado à Stripe.",
   "connectedMode": "Conectado em modo de {mode}.",

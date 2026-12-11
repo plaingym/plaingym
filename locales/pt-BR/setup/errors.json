@@ -23,6 +23,7 @@
   "restoreInterrupted": "A verificação da restauração foi interrompida. Comece de novo.",
   "stripeKeyRequired": "É necessária uma chave restrita da Stripe",
   "stripeDemoTestKey": "O modo de demonstração exige uma chave de teste",
+  "stripeTestInstall": "Esta é uma instalação de teste, então ela aceita só chaves de teste da Stripe. Configure um Cloudflare Tunnel ou as portas do roteador antes de receber pagamentos.",
   "stripePermission": "Confira a permissão da Stripe para {resource}",
   "stripeUnavailable": "Não foi possível alcançar a Stripe, ou ela recusou a chave",
   "stripeModeLocked_test": "Há clientes e pagamentos da Stripe em modo de teste",

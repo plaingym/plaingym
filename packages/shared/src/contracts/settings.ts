@@ -107,11 +107,15 @@ export const updateLanguageSettingsRequestSchema = z.strictObject({
 });
 /** A confirmation binds the reviewed dates to the membership revisions the owner saw. */
 export const goLivePastDueDateSchema = z.strictObject({ id: idSchema, revision: revisionSchema, nextDueOn: z.iso.date() });
+/**
+ * A local test install (`LOCAL_TEST_MODE=true`) refuses to turn any switch on: a 409 whose details name each refused
+ * switch with `test_install`. Its checklist then leads with the `test_install` item, which says why.
+ */
 export const updateGoLiveRequestSchema = goLiveSwitchesSchema.partial().extend({
   revision: revisionSchema, confirmedPastDueDates: z.array(goLivePastDueDateSchema).optional(),
 }).refine((value) => value.billingEnabled !== undefined || value.memberEmailsEnabled !== undefined || value.memberSmsEnabled !== undefined, 'Supply at least one change');
 export const goLiveChecklistItemSchema = z.strictObject({
-  id: z.enum(['gym_details', 'members_imported', 'schedule_ready', 'stripe_ready', 'cards_collected', 'waivers_signed', 'online_joining', 'public_contact', 'smtp_ready', 'sms_ready', 'backup_ready', 'webhook_ready', 'reconciliation_complete', 'past_due_dates']),
+  id: z.enum(['test_install', 'gym_details', 'members_imported', 'schedule_ready', 'stripe_ready', 'cards_collected', 'waivers_signed', 'online_joining', 'public_contact', 'smtp_ready', 'sms_ready', 'backup_ready', 'webhook_ready', 'reconciliation_complete', 'past_due_dates']),
   status: z.enum(['ready', 'needs_attention', 'not_applicable']), message: z.string(),
   modeChanged: z.boolean().optional(),
 });

@@ -20,7 +20,8 @@ const reply = (status: number, data?: unknown) => ({ response: { ok: status < 30
 let gym: GymSettings;
 const checklist = () => ({ data: { revision: gym.revision, billingEnabled: gym.billingEnabled, memberEmailsEnabled: gym.memberEmailsEnabled,
   memberSmsEnabled: gym.memberSmsEnabled,
-  items: goLiveChecklistItemSchema.shape.id.options.map((item) => ({ id: item, status: 'ready', message: 'Message for ' + item })) } });
+  // A local test install's item comes only from such an install, and holds every switch off.
+  items: goLiveChecklistItemSchema.shape.id.options.filter(item => item !== 'test_install').map((item) => ({ id: item, status: 'ready', message: 'Message for ' + item })) } });
 /** The server's rule for every save: the revision sent must be the gym's current one, and each save moves it on. */
 const fakeServer = () => {
   server.GET.mockImplementation(async (path: string) => reply(200, path === '/api/settings/go-live' ? checklist() : { data: gym }));

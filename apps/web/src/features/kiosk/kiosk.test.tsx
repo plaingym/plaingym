@@ -13,13 +13,14 @@ import { breaksAnywhere } from '../../components/ui/wrap.test-helper.js';
 import { isStaleVersion } from '../../app/version.js';
 
 vi.mock('../../app/version.js', async original => ({ ...await original<typeof import('../../app/version.js')>(), isStaleVersion: vi.fn(() => false) }));
-const bootstrap = vi.hoisted(() => ({ calls: 0, pending: false, session: null as null | { displayName: string } }));
+const bootstrap = vi.hoisted(() => ({ calls: 0, pending: false, session: null as null | { displayName: string }, testInstall: false }));
 const shell = vi.hoisted(() => ({ signOut: vi.fn<() => Promise<void>>() }));
 const demo = vi.hoisted(() => ({ mode: undefined as undefined | string, status: 'ready' }));
 vi.mock('../../app/context.js', () => ({
   useBootstrap: () => {
     bootstrap.calls += 1;
-    return { data: bootstrap.pending ? undefined : { gym: { timezone: 'America/Los_Angeles' }, session: bootstrap.session } };
+    return { data: bootstrap.pending ? undefined : { gym: { timezone: 'America/Los_Angeles' }, session: bootstrap.session,
+      ...(bootstrap.testInstall ? { testInstall: true } : {}) } };
   },
   useShellServices: () => shell,
 }));
@@ -36,7 +37,7 @@ const session = { id: '00000000-0000-7000-8000-000000000003', name: 'Fundamental
 const credentials = { name: 'Rivera', pin: '0042' };
 const setCamera = (value: unknown) => Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value });
 beforeEach(() => {
-  Object.assign(bootstrap, { pending: false, session: null });
+  Object.assign(bootstrap, { pending: false, session: null, testInstall: false });
   Object.assign(demo, { mode: undefined, status: 'ready' });
   vi.mocked(isStaleVersion).mockReturnValue(false);
   setCamera({ getUserMedia: vi.fn(), enumerateDevices: vi.fn().mockResolvedValue([{ kind: 'videoinput' }]) });
@@ -801,5 +802,25 @@ describe('kiosk in a signed-in browser', () => {
     signedIn(); bootstrap.pending = true; open();
     expect(screen.getByText('How would you like to check in?')).toBeDefined();
     expect(screen.queryByRole('heading', { name: heading })).toBeNull();
+  });
+});
+
+describe.each([360, 1024])('kiosk on a local test install at %i px', (width) => {
+  const banner = () => screen.queryByTestId('test-install-banner');
+  const atWidth = () => { Object.defineProperty(window, 'innerWidth', { configurable: true, value: width }); };
+  it('says so above check-in, above the device setup, and not when the flag is off', () => {
+    atWidth(); bootstrap.testInstall = true;
+    render(<KioskApp/>);
+    expect(banner()?.textContent).toContain('Set up a Cloudflare Tunnel or router ports before taking payments or inviting members.');
+    expect(banner()!.compareDocumentPosition(screen.getByText('How would you like to check in?')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    cleanup();
+    vi.mocked(readToken).mockReturnValue(null);
+    render(<KioskApp/>);
+    expect(screen.getByRole('heading', { name: 'Set up this check-in device' })).toBeDefined();
+    expect(banner()).not.toBeNull();
+    cleanup();
+    bootstrap.testInstall = false;
+    render(<KioskApp/>);
+    expect(banner()).toBeNull();
   });
 });

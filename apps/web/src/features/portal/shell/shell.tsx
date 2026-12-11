@@ -24,6 +24,7 @@ import { Alert } from '../../../components/ui/alert.js';
 import { Select } from '../../../components/ui/select.js';
 import { lockPageScroll } from '../../../components/ui/dialog.js';
 import { ErrorState, LoadingState } from '../../../components/ui/states.js';
+import { TestInstallBanner } from '../../../components/test-install-banner.js';
 import { Page, PageHeader } from '../../../components/ui/page.js';
 
 const text = (key: string) => t('portal/shell:' + key);
@@ -130,8 +131,10 @@ export function HouseholdPicker({ households, onChoose, pending = false, failed 
       </Button></li>)}</ul>
   </Page>;
 }
-export function PortalLayout({ name, person, scope, entries, children, notices, failure, onSignOut, signingOut = false, switcher, language, account = false, onElementsChange }:
+export function PortalLayout({ name, person, scope, entries, children, notices, failure, onSignOut, signingOut = false, switcher, language, account = false, onElementsChange, testInstall = false }:
   { name: string; person?: string; scope?: PortalContext['role']; entries: readonly NavigationEntry[]; children: ReactNode; onSignOut(): void; signingOut?: boolean; switcher?: ReactNode;
+    /** A local test install (the bootstrap's `testInstall`): a row under the header says so. */
+    testInstall?: boolean | undefined;
     /** The language choice in the account menu. */
     language?: ReactNode;
     /** Told when elements come or go anywhere in the layout, a render of a child alone included. Pass a stable function. */
@@ -241,6 +244,8 @@ export function PortalLayout({ name, person, scope, entries, children, notices, 
       {switcher && <div className="order-last flex w-full min-w-0 sm:order-none sm:w-auto">{switcher}</div>}
       <AccountMenu accountPath={account ? '/portal/account' : undefined} onSignOut={onSignOut} signingOut={signingOut} language={language} />
     </header>
+    {/* The phone menu opens over it, from the header's lower edge, as it does over the page. */}
+    <div inert={open}><TestInstallBanner shown={testInstall} /></div>
     <div className="flex min-w-0 flex-1 flex-col md:flex-row">
       {open && <div ref={backdrop} aria-hidden="true" className="fixed inset-x-0 bottom-0 z-10 bg-foreground/20 md:hidden" style={{ top: menuTop }} onClick={close} />}
       {/* Takes the presses above the menu, under the header: the demo rows there are inert, so a tap would close the menu on the press and then click them. */}
@@ -417,14 +422,14 @@ function AuthenticatedPortal() {
   // A loading step keeps the portal layout while a sign-out is being sent or after it failed, so the account menu and its status
   // stay mounted and the failure is told above the loading state.
   const loading = () => signOut.isPending || signOut.isError
-    ? <PortalLayout name={bootstrap.data!.gym.name} person={person} entries={[]} onSignOut={() => signOut.mutate()} signingOut={signOut.isPending} account={!!current} failure={signOutError} onElementsChange={refocus}><LoadingState /></PortalLayout>
+    ? <PortalLayout name={bootstrap.data!.gym.name} testInstall={bootstrap.data!.testInstall} person={person} entries={[]} onSignOut={() => signOut.mutate()} signingOut={signOut.isPending} account={!!current} failure={signOutError} onElementsChange={refocus}><LoadingState /></PortalLayout>
     : <PortalLoading />;
   if (households.isPending || choose.isPending) return loading();
   // A list load that fails while the portal has lists to show keeps it up, like the bootstrap: every key follows the lists.
   if (households.isError && !households.data) return failed(() => void households.refetch());
   if (!current) {
     if (!households.data.households.length) return failed(() => void households.refetch());
-    return <PortalLayout name={bootstrap.data.gym.name} person={person} entries={[]} onSignOut={() => signOut.mutate()} signingOut={signOut.isPending} notices={<PortalRecoveryNotice />} failure={signOutError} onElementsChange={refocus}>
+    return <PortalLayout name={bootstrap.data.gym.name} testInstall={bootstrap.data.testInstall} person={person} entries={[]} onSignOut={() => signOut.mutate()} signingOut={signOut.isPending} notices={<PortalRecoveryNotice />} failure={signOutError} onElementsChange={refocus}>
       <HouseholdPicker households={households.data.households} onChoose={id => { clearSignOutError(); choose.mutate(id); }} pending={choose.isPending || signOut.isPending} failed={choose.isError} />
     </PortalLayout>;
   }
@@ -438,7 +443,7 @@ function AuthenticatedPortal() {
     ? <HouseholdSwitcher households={households.data.households} current={current} onChoose={id => { if (id !== current) { clearSignOutError(); choose.mutate(id); } }} disabled={choose.isPending || signOut.isPending} /> : undefined;
   // A context read that fails from here on keeps what it held, without a word: the shell's load error is only for having
   // nothing to show (above), and a page whose own reads fail says so itself.
-  return <PortalLayout name={bootstrap.data.gym.name} person={person} scope={context.data.role} entries={portalNavigation(createRegistries().portalNav.all(), context.data.role, bootstrap.data.gym.enabledModules)} onSignOut={() => signOut.mutate()} signingOut={signOut.isPending} switcher={switcher} notices={<PortalRecoveryNotice />} failure={signOutError} account onElementsChange={refocus}
+  return <PortalLayout name={bootstrap.data.gym.name} testInstall={bootstrap.data.testInstall} person={person} scope={context.data.role} entries={portalNavigation(createRegistries().portalNav.all(), context.data.role, bootstrap.data.gym.enabledModules)} onSignOut={() => signOut.mutate()} signingOut={signOut.isPending} switcher={switcher} notices={<PortalRecoveryNotice />} failure={signOutError} account onElementsChange={refocus}
     language={<PortalLanguageChoice memberId={context.data.memberId} />}>
     {choose.isError && <Alert variant="error">{text('chooseFailed')}</Alert>}<Outlet key={current} />
   </PortalLayout>;

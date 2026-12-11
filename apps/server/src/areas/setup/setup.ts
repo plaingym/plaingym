@@ -23,6 +23,7 @@ import { setupTestMessage } from '../../emails/setup/setup.js';
 import { processAlive, processStart, type ProcessLease } from './setup.process.js';
 import { setupError } from './setup.language.js';
 import { createStripeStep } from './stripe-step.js';
+import { localTestMode } from '../../core/local-test-mode.js';
 
 /** `googleSkipped` and `backupsLater` record the owner's decisions so a reopened wizard resumes past them. */
 interface Progress { completedSteps: number[]; completed: boolean; ownerId?: string; backupRecipient?: string; googleSkipped?: boolean; backupsLater?: boolean; }
@@ -58,6 +59,7 @@ export function createSetupService(options: {
   const scope = options.scope ?? forGym, system = options.system ?? forSystem, clock = options.clock ?? defaultClock;
   const env = options.env;
   const stripeStep = createStripeStep({ key: options.key, origin: options.origin, clock, scope, demoMode: env.DEMO_MODE === 'true',
+    testInstall: localTestMode(env),
     ...(options.stripeProvisioner ? { provisioner: options.stripeProvisioner } : {}) });
   async function install() {
     if ((env.TENANCY ?? 'single') !== 'single' || env.DEMO_MODE === 'true') throw missing();

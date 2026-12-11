@@ -418,6 +418,8 @@ export function SetupWizard({ client = setupClient, registries = createRegistrie
   const continueHeld = <SetupActions><Button onClick={proceed}>{t('setup/setup:next')}</Button></SetupActions>;
   return <FormContext.Provider value={{ busy, error, run }}><main id="main-content" className="mx-auto w-full max-w-2xl min-w-0 flex-1 p-3 sm:p-6"><Card className="space-y-5 p-4 sm:space-y-6 sm:p-6">
     <h1 className="text-2xl font-semibold">{t('setup/setup:title')}</h1>
+    {/* A local test install says so from the first step the bootstrap is read (after the owner's account), the Stripe step included. */}
+    {session.data?.testInstall && <Alert variant="warning" data-testid="test-install-line">{t('shell/test-install:wizard')}</Alert>}
     {complete ? <><h2 className="text-xl font-semibold">{t('setup/setup:completeTitle')}</h2><p role="status">{t(restoreState === 'restored' ? 'setup/setup:restored' : 'setup/setup:finished')}</p>
       {restoreState === 'restored' ? <Button asChild className="w-full sm:w-auto"><a href="/login">{t('setup/setup:signIn')}</a></Button>
         : <Button asChild className="w-full sm:w-auto"><a href="/admin">{t('setup/setup:openAdmin')}</a></Button>}</>

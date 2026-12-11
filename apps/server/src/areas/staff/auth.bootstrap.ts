@@ -13,6 +13,9 @@ type LoginMethods = (gymId: string) => ShellBootstrap['login'] | Promise<ShellBo
 let configuredLogin: LoginMethods | undefined;
 /** Runtime wiring supplies each gym's login methods; without it, the install's settings apply. */
 export function configureLoginMethods(login: LoginMethods): void { configuredLogin = login; }
+let configuredTestInstall = false;
+/** Runtime wiring passes local test mode (`LOCAL_TEST_MODE`, read at start), so every shell shows the test install banner. */
+export function configureTestInstall(testInstall: boolean): void { configuredTestInstall = testInstall; }
 function installLogin(): ShellBootstrap['login'] {
   const config = authConfig();
   return { password: config.passwordEnabled, magicLink: config.smtpConfigured };
@@ -23,6 +26,8 @@ export function createAuthBootstrapRoutes(options: {
   settings?: Pick<ReturnType<typeof createSettingsService>, 'get'>;
   login?: LoginMethods;
   ownLanguage?: OwnLanguage;
+  /** Whether this is a local test install; defaults to what the runtime configured. */
+  testInstall?: boolean;
 } = {}) {
   const scope = options.scope ?? forGym;
   const settings = options.settings ?? createSettingsService();
@@ -73,6 +78,8 @@ export function createAuthBootstrapRoutes(options: {
       ...(gym.language ? { language: gym.language } : {}), ...(gym.region ? { region: gym.region } : {}),
       // Only a gym that turned the switcher off says so; absent reads as on.
       ...(gym.languageSwitcher === false ? { languageSwitcher: false } : {}) },
-      ...(shown ? { language: shown } : {}), session, login } }, 200);
+      ...(shown ? { language: shown } : {}), session, login,
+      // Told to everyone, signed in or not: the kiosk has no session, and the setup wizard reads it too.
+      ...((options.testInstall ?? configuredTestInstall) ? { testInstall: true } : {}) } }, 200);
   })];
 }

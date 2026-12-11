@@ -25,6 +25,7 @@
   "failed": "Could not connect. Check the key, its permissions, and your connection, then try again.",
   "changed": "Setup changed. Your key has been cleared. Try again with the current setup.",
   "invalid": "Enter a restricted key beginning with rk_test_ or rk_live_.",
+  "testInstall": "This is a test install, so it takes test-mode keys only (rk_test_). Set up a Cloudflare Tunnel or router ports before taking payments.",
   "done": "Stripe step saved. Continue to backups.",
   "connected": "Connected to Stripe.",
   "connectedMode": "Connected in {mode} mode.",

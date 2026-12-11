@@ -1,0 +1,8 @@
+{
+  "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
+  "title": "Test install:",
+  "body": "for trying the app on your network. Set up a Cloudflare Tunnel or router ports before taking payments or inviting members.",
+  "wizard": "This is a test install, for trying the app on your network. Stripe takes test-mode keys only, and billing, member emails and member texts stay off. Set up a Cloudflare Tunnel or router ports before taking payments or inviting members.",
+  "healthTitle": "Test install",
+  "health": "This install is for trying the app on your network. Stripe takes test-mode keys only, and billing, member emails and member texts stay off. Set up a Cloudflare Tunnel or router ports before taking payments or inviting members."
+}

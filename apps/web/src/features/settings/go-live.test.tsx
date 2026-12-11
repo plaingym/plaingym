@@ -17,7 +17,8 @@ const client = vi.hoisted(() => ({ GET: vi.fn(), PATCH: vi.fn(), POST: vi.fn() }
 const live = vi.hoisted(() => vi.fn());
 const settingsReads = vi.hoisted(() => vi.fn());
 vi.mock('../../lib/api.js', () => ({ api: client }));
-const ids = goLiveChecklistItemSchema.shape.id.options;
+// A local test install's item comes only from such an install; its own tests add it.
+const ids = goLiveChecklistItemSchema.shape.id.options.filter(id => id !== 'test_install');
 const checklist = (revision = 3, billingEnabled = false, memberEmailsEnabled = false) => ({ data: { revision, billingEnabled, memberEmailsEnabled,
   memberSmsEnabled: false,
   items: ids.map((id) => ({ id, status: id === 'smtp_ready' ? 'needs_attention' : id.startsWith('cards') ? 'not_applicable' : 'ready', message: 'Message for ' + id })) } });
@@ -75,6 +76,24 @@ describe('go-live settings', () => {
     expect(within(billing.closest('li')!).getByText('Off')).toBeDefined();
     expect(screen.getByRole('button', { name: 'Turn on: Member emails' })).toBeDefined();
     expect(screen.getByRole('button', { name: 'Turn on: Member texts' })).toBeDefined();
+  });
+  it('holds every switch off on a test install, with the checklist saying why, and still turns one off', async () => {
+    const testInstall = { data: { ...checklist(3, false, true).data, items: [{ id: 'test_install', status: 'needs_attention', message: 'Message for test_install' },
+      ...checklist().data.items] } };
+    live.mockResolvedValue(reply(200, testInstall)); start();
+    for (const name of ['Billing', 'Member texts'])
+      expect((await screen.findByRole('button', { name: 'Turn on: ' + name }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Turn off: Member emails' }) as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByText('Test install')).toBeDefined();
+    expect(screen.getByText('Message for test_install')).toBeDefined();
+  });
+  it('says a test install keeps the switches off when the server refuses one', async () => {
+    const user = userEvent.setup(); start();
+    client.PATCH.mockResolvedValue({ response: { ok: false, status: 409 }, error: { error: { code: 'conflict', details: { memberEmailsEnabled: ['test_install'] } } } });
+    await user.click(await screen.findByRole('button', { name: 'Turn on: Member emails' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('This is a test install, so billing, member emails and member texts stay off.');
+    expect(alert.textContent).not.toContain('changed elsewhere');
   });
   it('explains a missing SMS provider instead of reporting a revision change', async () => {
     const user = userEvent.setup(); start();

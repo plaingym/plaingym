@@ -1,0 +1,8 @@
+{
+  "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
+  "title": "Instalação de teste:",
+  "body": "para testar o app na sua rede. Configure um Cloudflare Tunnel ou as portas do roteador antes de receber pagamentos ou convidar alunos.",
+  "wizard": "Esta é uma instalação de teste, para testar o app na sua rede. A Stripe aceita só chaves de teste, e a cobrança, os e-mails e os SMS para alunos continuam desligados. Configure um Cloudflare Tunnel ou as portas do roteador antes de receber pagamentos ou convidar alunos.",
+  "healthTitle": "Instalação de teste",
+  "health": "Esta instalação é para testar o app na sua rede. A Stripe aceita só chaves de teste, e a cobrança, os e-mails e os SMS para alunos continuam desligados. Configure um Cloudflare Tunnel ou as portas do roteador antes de receber pagamentos ou convidar alunos."
+}
