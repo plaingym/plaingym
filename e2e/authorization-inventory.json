@@ -1429,5 +1429,7 @@
   {"method": "GET", "path": "/api/reports/credentials", "permission": {"kind": "staff", "capability": "reports.read"}, "additionalPermissions": [{"kind": "staff", "capability": "credentials.read"}]},
   {"method": "PUT", "path": "/api/credentials/settings/dashboard-tile", "permission": {"kind": "staff", "capability": "settings.manage"}},
   {"method": "PUT", "path": "/api/credentials/types/{typeId}/warn", "permission": {"kind": "staff", "capability": "settings.manage"}},
-  {"method": "POST", "path": "/api/credentials/warnings", "permission": {"kind": "staff", "capability": "credentials.read"}}
+  {"method": "POST", "path": "/api/credentials/warnings", "permission": {"kind": "staff", "capability": "credentials.read"}},
+  {"method": "PATCH", "path": "/api/credentials/types/{typeId}/reminders", "permission": {"kind": "staff", "capability": "settings.manage"}},
+  {"method": "PATCH", "path": "/api/credentials/settings/digest", "permission": {"kind": "staff", "capability": "settings.manage"}}
 ]

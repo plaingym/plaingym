@@ -39,3 +39,4 @@ export * from './credentials.js';
 export * from './credentials.proofs.js';
 export * from './reports/credentials.js';
 export * from './credentials.warnings.js';
+export * from './credentials.reminders.js';

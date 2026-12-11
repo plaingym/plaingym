@@ -13,8 +13,8 @@ All five have forced gym RLS and composite gym references, and are in the owner'
   `expires`, `validity_months`, `restricted` (fixed at creation; a restricted type has no number, no proof and no
   self-submission, enforced by a check), `archived_at` and `revision`. The table also holds the per-type option
   columns with their defaults (proof, self-submission, reminder days, warnings, check-in, promotion and coaching
-  requirements); of these, only the proof columns (**Proof files**) and `warn` (`warnings.ts`) have routes that set
-  them so far.
+  requirements); of these, only the proof columns (**Proof files**), `warn` (`warnings.ts`) and the reminder days and
+  the reminder on the day have routes that set them so far.
 * `credential_type_class_tags`: class tags a type names, deleted with the type or the tag.
 * `credential_records`: one record of one type on exactly one holder, a member or a staff profile; number, issue and
   expiry dates, provider, reference, status (`pending`, `current`, `rejected`, `revoked`), proof key, who submitted
@@ -84,6 +84,42 @@ only through the staff route, never a public or signed address.
   object under the gym's prefix that no record names and that is over an hour old. That retries a delete that failed
   after commit and removes an upload whose save failed. Erasure keeps its own release job (`members`).
 
+## Reminders and the staff digest
+
+Both are off until a gym turns them on, and neither ever names a restricted type.
+
+* `reminders.steps.ts` (pure): a type's steps, largest first (its reminder days, and 0 for the day itself; none for
+  a restricted, archived or non-expiring type), and the step a record is due on a gym-zone day: the smallest one it
+  has reached, none before the first or after the expiry date.
+* `reminders.ts`: the daily scan (`remind`) reads each reminding type's current records up to its longest step,
+  keeps those that still decide their holder's standing (`holders.query.ts`, so a recorded renewal cancels the
+  rest), and takes each due step in one transaction: it locks the record, refuses a step already taken and an
+  earlier (larger) step after a later one, checks that someone can get it, inserts the `credential_reminder_sends`
+  row, writes the `credential.reminder.queued` audit row and enqueues the send job with the same transaction. A
+  taken row whose step couldn't have been due for the record's current expiry (the date now falls more than that
+  many days after the gym day it was taken) was taken for an earlier date that staff moved in place, so the same
+  transaction deletes it and the new date's steps go once each. The send job (`credentials.reminders.send`, notices
+  lane) carries the expiry date its step was taken for and rereads the record (a different date drops it), its
+  type's steps and its standing, resolves the recipient (an adult member's own address else the household's, a
+  minor's household address, a staff profile's login), renders in their language and sends through
+  `createEmailDeliveries` under the key `credentials.reminder:<record>:<expiry date>:<step>`, so each date's step
+  goes at most once (a job stored without the date keeps `credentials.reminder:<record>:<step>`). Audit rows are never read to decide.
+* `digest.ts`: `composeDigest` reads the four sections for a day in one transaction (expiring in 30 days, lapsed in
+  the last 30, pending, and coaches of scheduled classes in the next 14 days who won't hold a credential the class's
+  type requires, from `required_to_coach` and `credential_type_class_tags` against `class_session_tags`). The run
+  emails each staff login with `credentials.manage`, one message per address under
+  `credentials.digest:<monday>:<address digest>`, and sends nothing while it is off or every section is empty.
+* `reminders.jobs.ts` registers the scan (`credentials.reminders.scan`, daily `20 8 * * *`, batch lane), the send
+  job and the digest (`credentials.digest`, `0 8 * * 1`, notices lane). Both schedules are per-gym cron jobs, so the
+  jobs table's schedule cursors catch up a missed run. The runtime passes the email pieces once with
+  `configureCredentialNotices({ jobs, settings, accounts, prepare })` (`prepare` gives the gym's mailer, origin and
+  name, or null without email settings). Until then the scan and the digest do nothing while nothing is turned on,
+  and fail while something is, so a missing wiring shows in the failed jobs.
+* `reminders.routes.ts` and `digest.routes.ts`: the two option routes. Saving reminders on a restricted type or one
+  that never expires is refused (`restricted`, `not_expiring`); turning them off is always allowed. The digest
+  switch creates the gym's `credential_settings` row at revision 0. Each writes its audit row
+  (`credential.type.reminders_updated`, `credential.settings.updated`).
+
 ## Routes
 
 | Route | Permission |
@@ -97,7 +133,9 @@ only through the staff route, never a public or signed address.
 | `PUT /api/credentials/types/{typeId}/proofs` | `settings.manage` |
 | `PUT /api/credentials/types/{typeId}/warn` | `settings.manage` (a restricted type also needs `credentials.restricted`) |
 | `POST /api/credentials/warnings` (a read) | `credentials.read` |
+| `PATCH /api/credentials/types/{typeId}/reminders`, `PATCH /api/credentials/settings/digest` | `settings.manage` (a restricted type also needs `credentials.restricted`) |
 
 Every JSON route returns `Cache-Control: no-store`, the file `private, no-store`. `jobs.ts` registers the proof sweep,
-which uses the storage passed to `configureCredentialProofs` and does nothing before the runtime passes one.
-`emails/credentials/` registers nothing yet.
+which uses the storage passed to `configureCredentialProofs` and does nothing before the runtime passes one, and the
+reminder and digest jobs. The reminder and digest emails are rendered by `emails/credentials/reminders.ts`;
+`emails/credentials/index.ts` registers no template.

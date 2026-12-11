@@ -3,6 +3,7 @@ import { expect, it } from 'vitest';
 import { uuidv7 } from '@plaingym/db';
 import { alertPayloadSchema } from '../src/areas/billing/alerts/index.js';
 import { noticePayload, promotionPayload } from '../src/areas/bookings/bookings.delivery.js';
+import { credentialReminderPayload } from '../src/areas/credentials/reminders.js';
 import { backupPayload } from '../src/areas/health/backups.jobs.js';
 import { exportPayloadSchema } from '../src/areas/imports/export.jobs.js';
 import { importPayloadSchema } from '../src/areas/imports/pipeline.jobs.js';
@@ -17,6 +18,7 @@ it.each([
   ['a waitlist promotion', promotionPayload, { sessionId: id }],
   ['a booking notice', noticePayload, { bookingId: id }],
   ['a backup', backupPayload, { kind: 'hourly' }],
+  ['a credential reminder', credentialReminderPayload, { recordId: id, step: 7, expiresOn: '2026-06-10' }],
   ['an export', exportPayloadSchema, { id }],
   ['an import', importPayloadSchema, { id }],
   ['a campaign publication', campaignPublishPayload, { campaignId: id }],

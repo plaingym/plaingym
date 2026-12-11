@@ -44,3 +44,6 @@ Options today:
   `PUT /api/credentials/settings/dashboard-tile` against the options' revision; off by default. A conflict says the
   options changed and reloads them. The tile and the Credentials report it links to live in `features/dashboard/` and
   `features/reports/`.
+* `options/reminders.type.tsx`: **Expiry reminders**, the days before expiry (up to five, typed as `30, 7`) and the
+  reminder on the day; a restricted type and one that never expires show why they have none.
+* `options/digest.gym.tsx`: **Weekly staff digest**, one switch.

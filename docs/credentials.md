@@ -70,8 +70,8 @@ and never stored:
 
 | State | When |
 | :--- | :--- |
-| Current | A record that doesn't expire, or whose expiry date is more than 30 days away. A record stays current through its expiry date until the gym's midnight. |
-| Expiring | A record expiring within the next 30 days, today included. |
+| Current | A record that doesn't expire, or whose expiry date is further away than the expiring window. A record stays current through its expiry date until the gym's midnight. |
+| Expiring | A record expiring within the expiring window, today included: the type's longest reminder day when it sets reminders, else 30 days. |
 | Expired | The best record's expiry date has passed. |
 | Waiting for review | The only record is waiting for staff to check it. |
 | Missing | No record, or only revoked ones. |
@@ -85,7 +85,58 @@ A restricted type is for something like a background check, whose details a gym 
 hold only a status, the provider, a reference and dates: never a number and never a file. Only owners and
 admins see a restricted type or its records. A coach or front desk user never learns that one exists: the
 type list, the profile tabs, the record routes and the history all leave it out for them, and asking for a
-restricted record by its ID answers "not found".
+restricted record by its ID answers "not found". A restricted type is in no email: it sends no reminders and
+is never in the staff digest.
+
+## Expiry reminders
+
+Reminders are off until a gym turns them on for a type. In **Settings → Credentials**, an owner or admin opens
+an expiring type's editor and sets, under **Expiry reminders**, up to five days before expiry (such as 30 and
+7) and whether to remind on the expiry date itself. A restricted type and a type that doesn't expire have none.
+
+Every morning (08:20 in the gym's time zone) a job looks at the gym's calendar day: a current record that is
+the holder's best record for its type and has reached a reminder day gets one email for that day. Each step
+goes once per record, whatever happens to the job: the step is recorded in the same transaction that queues
+the email, so a retried job or a restart finds it taken, and the email itself goes at most once. A record
+added or turned on late gets only the nearest step it has reached, not every earlier one; a record past its
+expiry date gets none. The day turns at midnight in the gym's time zone.
+
+Recording a renewal stops the rest: once a newer record is the holder's best, the old one gets no further
+reminder, and one already queued is dropped before it goes. Turning a type's reminders off, archiving the
+type or revoking the record drops queued ones too. Editing a record's expiry date in place drops a reminder
+still queued for the old date. Moving the date later starts the reminder days again for the new date, each
+once; a reminder already sent that still fits an earlier date counts for it.
+
+The email goes to:
+
+| Holder | Address |
+| :--- | :--- |
+| An adult member (or one without a birth date) | Their own address, else their household's billing address. |
+| A member under 18 | The household's billing address, read by its payers. |
+| A staff profile | The address of its staff login; a profile without a login gets none. |
+
+It is in the reader's own language, else the gym's. Like other member notices, it skips an address that opted
+out of email or bounced, a cancelled or erased member, and every member while the gym has member emails off.
+When the morning job finds no address it can use, it leaves the step open, so the reminder can still go on a
+later day before the expiry date.
+Nothing is sent, and no step is taken, while the gym has no email settings. When the type lets holders send
+their own records, the email links to the member portal (or the admin, for staff).
+
+## Weekly staff digest
+
+The digest is off until an owner or admin turns on **Weekly staff digest** in **Settings → Credentials**. On
+Monday at 08:00 in the gym's time zone it emails each owner, admin and front desk user, in their own language:
+
+* records expiring in the next 30 days;
+* records that lapsed in the last 30 days and weren't renewed;
+* records waiting for review;
+* coaches assigned in the next 14 days to a class whose type requires a credential to coach (all classes, or
+  classes with the type's tags) that they won't hold on the class's day.
+
+Restricted types are never in it, since front desk gets it too, and neither is a cancelled or erased member's
+record. A week with nothing in any section sends
+nothing. Each address gets one digest per week: a job that retries, or a schedule catching up after a
+restart, doesn't send a second.
 
 ## Warnings
 
@@ -121,6 +172,8 @@ Turning warnings on or off is a change to the type: it needs the type's current 
 | Add, edit, archive, restore and delete types, set their proof files, and turn a type's warnings on or off | Owner, admin |
 | Open the Credentials report and see the dashboard tile | Owner, admin, coach (restricted ones: owner and admin) |
 | Turn the dashboard tile on or off | Owner, admin |
+| Set a type's reminders and turn the staff digest on or off | Owner, admin |
+| Get the staff digest | Owner, admin, front desk |
 
 Every change to a type or a record writes an audit row in the same transaction. A record's audit row names
 its type, holder, status and dates, never its number, provider or reference.
