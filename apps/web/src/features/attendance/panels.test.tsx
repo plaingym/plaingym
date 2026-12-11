@@ -1462,6 +1462,45 @@ describe('one session list of bookings and check-ins', () => {
     await waitFor(() => expect(screen.queryByText('Ada One')).toBeNull());
     expect(bookings.cancel).toHaveBeenCalledTimes(2);
   });
+  it('steps back a page when cancelling the only booking of the last page, instead of showing the empty state', async () => {
+    const first = Array.from({ length: 50 }, (_, index) => booked('p' + index, 'Person ' + index));
+    const last = booked('last', 'Last One');
+    let cancelled = false;
+    client.roster.mockImplementation(async (_id: string, offset = 0) => {
+      if (offset === 0) return { data: entries(first), pagination: { total: cancelled ? 50 : 51 }, counts: { booked: 0, waitlisted: 0, checkedIn: 0 } };
+      if (cancelled) throw new Error('offline');
+      return { data: entries([last]), pagination: { total: 51 }, counts: { booked: 0, waitlisted: 0, checkedIn: 0 } };
+    });
+    bookings.cancel.mockImplementation(async (id: string) => { cancelled = true; return { id, status: 'cancelled' }; });
+    const user = userEvent.setup(); render(<AttendanceRosterPanel sessionId={sessionId}/>);
+    await screen.findByText('Person 0');
+    await user.click(screen.getByRole('button', { name: 'Next page' }));
+    await user.click(await screen.findByRole('button', { name: 'Cancel booking for Last One' }));
+    await user.click(within(await screen.findByRole('form', { name: 'Cancel this booking?' })).getByRole('button', { name: 'Cancel booking' }));
+    expect(await screen.findByText('Person 0')).toBeDefined();
+    expect(screen.queryByText('No one is booked yet')).toBeNull();
+  });
+  it('holds the dialog and the row actions while a booking saves', async () => {
+    everyKind();
+    let finish!: (value: unknown) => void;
+    bookings.book.mockReturnValue(new Promise(resolve => { finish = resolve; }));
+    bookings.members.mockResolvedValue([{ id: memberId, firstName: 'Kai', lastName: 'Fox' }]);
+    const close = vi.fn(), user = userEvent.setup();
+    render(<Dialog title="Session" closeLabel="Close session" onClose={close}><AttendanceRosterPanel sessionId={sessionId}/></Dialog>);
+    await screen.findByText('River Lee');
+    await user.type(screen.getByRole('combobox', { name: 'Member' }), 'Kai');
+    await user.click(await screen.findByRole('option', { name: 'Kai Fox' }));
+    const submit = screen.getAllByRole('button').find(button => button.closest('form')?.querySelector('h4') && (button as HTMLButtonElement).type === 'submit')!;
+    await user.click(submit);
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Check in River Lee' }) as HTMLButtonElement).disabled).toBe(true));
+    for (const name of ['Undo check-in for Bo Both', 'Cancel booking for River Lee']) expect((screen.getByRole('button', { name })as HTMLButtonElement).disabled).toBe(true);
+    // The dialog ignores a close request while the booking is in flight: no close, and no discard prompt for the typed draft either.
+    await user.click(screen.getByRole('button', { name: 'Close session' }));
+    expect(close).not.toHaveBeenCalled();
+    expect(screen.queryByRole('alert')).toBeNull();
+    finish({ id: 'new', status: 'booked', queueRank: null });
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Check in River Lee' }) as HTMLButtonElement).disabled).toBe(false));
+  });
   it('drops a cancelled booking at once, so a failed reload never offers it again', async () => {
     everyKind(); cancelling();
     const user = userEvent.setup(); render(<AttendanceRosterPanel sessionId={sessionId}/>);

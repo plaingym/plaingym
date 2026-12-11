@@ -119,12 +119,16 @@ export function CancelBookingForm({ name, busy, error, onKeep, onConfirm }:
 }
 
 /** Books a member into a class: on a member's tab it picks the class, in a session's list it picks the member. */
-export function BookingForm({ memberId, sessionId, timezone, disabled, onSaved }: ExtensionViewProps & { timezone: string; disabled: boolean; onSaved(booking: ClassBooking): void }) {
+export function BookingForm({ memberId, sessionId, timezone, disabled, onSaved, onSaving }: ExtensionViewProps & { timezone: string; disabled: boolean; onSaved(booking: ClassBooking): void; onSaving?(saving: boolean): void }) {
   const id = useId(), [member, setMember] = useState(memberId ?? ''), [session, setSession] = useState(sessionId ?? '');
   const [query, setQuery] = useState(''), [lookup, setLookup] = useState<{ query: string; members: Member[]; failed?: string } | null>(null), [searching, setSearching] = useState(false);
   const lookupSeq = useRef(0), chosenLabel = useRef('');
   const [date, setDate] = useState(() => localDate(new Date(), timezone)), [sessions, setSessions] = useState<ClassSession[]>([]);
   const [allowWaitlist, setAllowWaitlist] = useState(true), [saving, setSaving] = useState(false), [loading, setLoading] = useState(false), [error, setError] = useState('');
+  useDialogOperation(saving);
+  // The list around the form keeps its own actions off while a booking saves.
+  useEffect(() => { onSaving?.(saving); }, [saving, onSaving]);
+  useEffect(() => () => onSaving?.(false), [onSaving]);
   const selected = sessions.find(row => row.id === session);
   const [now, setNow] = useState(Date.now);
   const waitlistOpen = !!selected && now <= Date.parse(selected.cancelBefore);

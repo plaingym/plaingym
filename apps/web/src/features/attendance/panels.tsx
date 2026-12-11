@@ -376,6 +376,10 @@ function SessionList({ sessionId }: { sessionId: string }) {
       // The cancelled row may leave the list, so focus goes to the heading.
       returnTo.current = '';
       setShown(current => current && { ...current, page: withoutBooking(current.page, booking) });
+      // A page the removal empties has nothing to show: step back to the last page that still has rows, as a read does.
+      const emptied = shown && shown.offset === offset && offset > 0 ? withoutBooking(shown.page, booking) : null;
+      if (emptied && emptied.data.length === 0 && emptied.unlisted.length === 0)
+        setOffset(Math.max(0, Math.floor((emptied.pagination.total - 1) / 50) * 50));
       setConfirming(null); setNotice(bookingText('cancelledSaved')); refresh();
     } catch (error) { setBookingFailure(bookingError(error)); }
     finally { savingRef.current = false; setSaving(false); }
@@ -394,7 +398,8 @@ function SessionList({ sessionId }: { sessionId: string }) {
     changedAt.current = readsStarted.current;
     setOffset(0); refresh();
   }
-  const busy = loading || saving;
+  const [bookingSaving, setBookingSaving] = useState(false);
+  const busy = loading || saving || bookingSaving;
   // A listed check-in from a roster row speaks for itself; a walk-in keeps its banner while the page lists it.
   const showConfirmation = recorded && (recorded.walkIn || recorded.seen !== 'listed') ? recorded : null;
   const list = <section hidden={!!confirming} ref={section} className="min-w-0 space-y-4" aria-label={bookingText('roster')}>
@@ -451,7 +456,7 @@ function SessionList({ sessionId }: { sessionId: string }) {
     })}</ul>}
     {currentPage?.data.length === 0 && unlisted.length === 0 && <EmptyState title={text('noRoster')} description={text(mayCheckIn ? 'noRosterHelp' : 'noRosterBookHelp')}/>}
     {roster && <Pager offset={offset} total={roster.pagination.total} limit={50} onChange={setOffset} disabled={busy} previousLabel={text('previous')} nextLabel={text('next')}/>}
-    {mayBook && timezone && <BookingForm sessionId={sessionId} timezone={timezone} disabled={busy} onSaved={booked}/>}
+    {mayBook && timezone && <BookingForm sessionId={sessionId} timezone={timezone} disabled={busy} onSaved={booked} onSaving={setBookingSaving}/>}
     {override && <OverrideDialog key={override.member.id} description={text('overrideHelp', { name: override.member.name })} types={override.types}
       saving={saving} failed={saveFailed} onClose={closeOverride} onConfirm={reason => void checkIn(override.member, override.walkIn, reason)}/>}
     {undoing && <Dialog title={text('undoTitle')} description={text('undoHelp', { name: undoing.name })}
