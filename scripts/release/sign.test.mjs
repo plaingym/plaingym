@@ -11,6 +11,7 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 import { AbandonedError, checkDraft, checkDraftFolder, checkTag, defaultRun, draftAssetNames, expectedRelease, keyComplete, parseKey,
   readTar, readTerminal, signRelease } from './sign.mjs';
 import { git, root } from './version.mjs';
+import { isOtherReleaseAsset } from '../../deploy/release/nas-assets.mjs';
 
 const version = 'v1.2.3', repository = 'release-test/plaingym', image = 'ghcr.io/release-test/app';
 const head = git(['rev-parse', 'HEAD']);
@@ -195,6 +196,25 @@ test('a draft passes only when its manifest, deploy archive and bootstrap.sh are
   const library = gunzipSync(draft.archive).includes(Buffer.from(`\nupdater_version=${version}\n`));
   assert.ok(library);
   assert.match(draft.bootstrap.toString('utf8'), new RegExp(`^release_key=${release.publicKey.split('\n')[1].replace(/[\\^$.*+?()[\]{}|/-]/g, '\\$&')}$`, 'm'));
+});
+
+test('--check-draft refuses a folder without one of the Compose install assets as it refuses a changed one', { skip: !nasListed && 'the tag lists no Compose install assets' }, () => {
+  const folder = mkdtempSync(join(tmpdir(), 'release-sign-folder-'));
+  try {
+    const draft = draftFor(expected);
+    const [manifestName, archiveName, bootstrapName] = draftAssetNames(version);
+    for (const [name, bytes] of [[manifestName, draft.manifest], [archiveName, draft.archive], [bootstrapName, draft.bootstrap], ...Object.entries(draft.nas)])
+      writeFileSync(join(folder, name), bytes);
+    const check = () => checkDraftFolder({ version, folder, revision: head, repository, image, publicKeyPem: release.publicKey });
+    assert.deepEqual(check(), imagesOf(expected));
+    const [first] = expected.nasNames;
+    rmSync(join(folder, first));
+    assert.throws(check, { message: `The draft's ${first} differs from the tag's.` });
+  } finally { rmSync(folder, { recursive: true, force: true }); }
+});
+
+test('the Compose install assets may not take the name of any other asset a draft holds', () => {
+  for (const name of [...draftAssetNames(version), 'release-manifest.txt.sig']) assert.ok(isOtherReleaseAsset(name), name);
 });
 
 test('a tag from before the Compose install assets expects none, as its own publish.sh left none', () => {

@@ -8,7 +8,8 @@ name: Release
 # with `prerelease: true`; its run on main publishes next's head as a vX.Y.0-nightly.N prerelease with the same steps,
 # signed with the prerelease key (deploy/README.md, "Prereleases"). Every other run is a dry run of the same steps that
 # publishes nothing: the images go to a registry on the runner and the manifest is signed with a throwaway key, and
-# the dry run's own compose.yaml and compose-files.zip are installed on the runner from that registry.
+# the dry run's own compose.yaml and compose-files.zip are installed on the runner from that registry, by hand and by
+# its own synology-install.sh.
 on:
   push:
     tags: ['v[0-9]+.[0-9]+.[0-9]+']
@@ -290,6 +291,10 @@ jobs:
           # The dry run's own compose.yaml and compose-files.zip, each image pinned to what this registry holds, on this
           # plain runner with only the two values an owner fills in (deploy/test/nas-install.mjs).
           node deploy/test/nas-install.mjs --assets "$RUNNER_TEMP/release/nas"
+          # The Synology install script the release publishes, with the dry run's own compose.yaml and compose-files.zip,
+          # as root from a stand-in for the release downloads (deploy/test/synology-install.mjs). The registry is still up;
+          # the usual umask again, as the Image checks run it, now the key is written.
+          (umask 022 && node deploy/test/synology-install.mjs --assets "$RUNNER_TEMP/release/nas")
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dry-run-release-manifest

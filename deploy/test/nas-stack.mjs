@@ -178,7 +178,8 @@ export function certificateOverride(caddyImage, hostname) {
 export async function buildAssets(args, usage) {
   if (args[0] === '--assets' && args[1]) return resolve(args[1]);
   if (args.length !== 2 || args.some((arg) => arg.startsWith('-'))) throw new Error(usage);
-  const port = 20000 + (process.pid % 20000);
+  // Below 32768, where Linux's ephemeral ports start, so no outgoing connection holds it.
+  const port = 20000 + (process.pid % 12000);
   const registry = `plaingym-nas-registry-${run}`;
   cleanups.push(() => spawnSync('docker', ['rm', '-f', '-v', registry], options));
   docker(['run', '-d', '--name', registry, '--network', 'host', '-e', `REGISTRY_HTTP_ADDR=127.0.0.1:${port}`,

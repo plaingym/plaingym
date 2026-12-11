@@ -11,7 +11,7 @@
 // manifest lines, `nas.NAME=sha256:HEX`, in that order. A --pin replaces each `image: ${NAME:?...}` of a source with
 // `${NAME:-REFERENCE}`: the release's image unless the install's .env names another, as the updater sidecar does for
 // the version it installed. Every image of every asset must then be pinned by digest, or nothing is written.
-import { execFileSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -42,6 +42,11 @@ const digestReference = /^[^\s'"$@]+@sha256:[a-f0-9]{64}$/;
 const placeholder = /^\$\{([A-Z][A-Z0-9_]*)(?::?[?-][^}]*)?\}$/;
 const assetName = /^[a-z0-9][a-z0-9._-]*$/;
 const sourcePath = /^[A-Za-z0-9_-][A-Za-z0-9._-]*(?:\/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$/;
+
+/** The release's other assets (publish.sh, deploy-assets.sh), whose names no asset of the list may take. */
+const otherReleaseAssets = new Set(['release-manifest.txt', 'release-manifest.txt.sig', 'bootstrap.sh']);
+/** @param {string} name */
+export const isOtherReleaseAsset = (name) => otherReleaseAssets.has(name) || name.startsWith('plaingym-deploy-');
 
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 /** No carriage return and no NUL. @param {string} text */
@@ -226,6 +231,7 @@ export function buildNasAssets({ read, pins, time }) {
   const built = new Map();
   for (const asset of readNasList(listed.toString('utf8'))) {
     if (!assetName.test(asset.name) || built.has(asset.name)) throw new Error(`Invalid or repeated asset name: ${asset.name}`);
+    if (isOtherReleaseAsset(asset.name)) throw new Error(`The asset name ${asset.name} is another release asset's.`);
     if (!sourcePath.test(asset.source)) throw new Error(`Invalid asset source: ${asset.source}`);
     const source = read(asset.source);
     if (!source) throw new Error(`deploy/${asset.source} is missing.`);
@@ -256,13 +262,33 @@ export const nasManifestLines = (assets) => [...assets].map(([name, bytes]) => `
 
 // --- Command --------------------------------------------------------------------------------------------------
 
-const repository = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
-/** @param {string[]} args @param {{ binary?: boolean }} [options] */
-function git(args, { binary = false } = {}) {
-  // The repository may belong to another user than the one running this (a root test on a runner's checkout).
-  const output = execFileSync('git', ['-c', `safe.directory=${repository}`, '-C', repository, ...args],
-    { maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
-  return binary ? output : output.toString('utf8');
+/**
+ * A commit's deploy/ files and time, read with git. `read` gives nothing only for a path the commit's tree lacks; any
+ * other git failure (a commit or object a shallow clone lacks, a repository git refuses) throws with git's own message,
+ * so it never reads as a missing file.
+ * @param {string} repository @param {string} revision
+ */
+export function gitDeployFiles(repository, revision) {
+  /** @param {string[]} args */
+  const git = (args) => {
+    // The repository may belong to another user than the one running this (a root test on a runner's checkout).
+    const result = spawnSync('git', ['-c', `safe.directory=${repository}`, '-C', repository, ...args],
+      { maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
+    if (result.error) throw result.error;
+    if (result.status !== 0) throw new Error(`git ${args.join(' ')} failed: ${result.stderr.toString('utf8').trim()}`);
+    return result.stdout;
+  };
+  return {
+    time: Number(git(['show', '-s', '--format=%ct', revision]).toString('utf8').trim()),
+    /** @param {string} path */
+    read: (path) => {
+      // `MODE TYPE OBJECT\tPATH`, or nothing for a path the tree lacks. A folder or a submodule is no file to read.
+      const entry = git(['--literal-pathspecs', 'ls-tree', revision, '--', `deploy/${path}`]).toString('utf8');
+      if (!entry) return undefined;
+      if (entry.split(' ')[1] !== 'blob') throw new Error(`deploy/${path} is not a file.`);
+      return git(['show', `${revision}:deploy/${path}`]);
+    },
+  };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -284,11 +310,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     }
     if (!/^[a-f0-9]{40}$/.test(revision)) throw new Error('Use --revision with a full commit SHA.');
     if (!out) throw new Error('Give --out.');
-    const time = Number(git(['show', '-s', '--format=%ct', revision]).trim());
-    const read = (path) => {
-      try { return git(['show', `${revision}:deploy/${path}`], { binary: true }); }
-      catch { return undefined; }
-    };
+    const { read, time } = gitDeployFiles(resolve(dirname(fileURLToPath(import.meta.url)), '../..'), revision);
     const assets = buildNasAssets({ read, pins, time });
     mkdirSync(out, { recursive: true });
     for (const [name, bytes] of assets) {

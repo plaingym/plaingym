@@ -513,9 +513,14 @@ export function checkDraftFolder({ version, folder, revision, repository, image,
   if (!stablePattern.test(version ?? '')) throw new Error('--check-draft takes a vX.Y.Z version.');
   const expected = expectedRelease({ commit: revision, version, repository, image, publicKeyPem, run });
   const [manifestName, archiveName, bootstrapName] = draftAssetNames(version);
+  // A Compose install asset the folder lacks is refused as different from the tag's, as a draft without it is.
+  const optional = (name) => {
+    try { return readFileSync(join(folder, name)); }
+    catch (error) { if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT') return undefined; throw error; }
+  };
   return checkDraft({ manifest: readFileSync(join(folder, manifestName)), archive: readFileSync(join(folder, archiveName)),
     bootstrap: readFileSync(join(folder, bootstrapName)),
-    nas: Object.fromEntries(expected.nasNames.map((name) => [name, readFileSync(join(folder, name))])) }, expected);
+    nas: Object.fromEntries(expected.nasNames.map((name) => [name, optional(name)])) }, expected);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

@@ -6,12 +6,12 @@
 // the Docker CLI they are skipped.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { buildNasAssets, configFiles, nasListPath, nasManifestLines, pinImages, readNasList, readZip, writeZip } from './nas-assets.mjs';
+import { buildNasAssets, configFiles, gitDeployFiles, nasListPath, nasManifestLines, pinImages, readNasList, readZip, writeZip } from './nas-assets.mjs';
 
 const deploy = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const repository = resolve(deploy, '..');
@@ -446,6 +446,43 @@ test('an image without a digest, an unused pin or an unusable config file builds
   assert.ok(listed.get('synology-install.sh').equals(read('synology-install.sh')));
   assert.match(nasManifestLines(listed)[3], /^nas\.setup\.sh=sha256:[a-f0-9]{64}$/);
   assert.throws(() => writeZip([{ name: '../x', data: Buffer.from('x') }], 1_765_000_000), /Invalid zip entry name/);
+  // No asset may take the name of another asset of the release, which would fail only when the release is created.
+  for (const name of ['bootstrap.sh', 'release-manifest.txt', 'release-manifest.txt.sig', 'plaingym-deploy-v1.2.3.tar.gz']) {
+    const clashing = `${read(nasListPath).toString('utf8')}${name} file postgres/01-roles.sh\n`;
+    assert.throws(() => buildNasAssets({ read: (path) => (path === nasListPath ? Buffer.from(clashing) : read(path)), pins, time: 1_765_000_000 }),
+      { message: `The asset name ${name} is another release asset's.` });
+  }
+});
+
+test('the command reads nothing only for a path the commit lacks, and stops with git\'s message on any other failure', () => {
+  const temporary = mkdtempSync(join(tmpdir(), 'plaingym-nas-git-'));
+  const git = (...args) => execFileSync('git', ['-C', temporary, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  try {
+    git('init', '--quiet');
+    mkdirSync(join(temporary, 'deploy/release'), { recursive: true });
+    writeFileSync(join(temporary, 'deploy/release/nas-assets.txt'), 'compose.yaml compose compose.nas.yaml\n');
+    writeFileSync(join(temporary, 'deploy/kept.txt'), 'kept\n');
+    writeFileSync(join(temporary, 'deploy/lost.txt'), 'lost\n');
+    git('add', 'deploy');
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.org', 'commit', '--quiet', '--no-gpg-sign', '-m', 'deploy', '--date', '2026-01-02T03:04:05Z');
+    const revision = git('rev-parse', 'HEAD');
+    const files = gitDeployFiles(temporary, revision);
+    assert.equal(files.time, Number(git('show', '-s', '--format=%ct', revision)));
+    assert.equal(files.read('kept.txt')?.toString('utf8'), 'kept\n');
+    assert.equal(files.read('release/nas-assets.txt')?.toString('utf8'), 'compose.yaml compose compose.nas.yaml\n');
+    assert.equal(files.read('compose.nas.yaml'), undefined);
+    assert.throws(() => buildNasAssets({ read: files.read, pins, time: files.time }), { message: 'deploy/compose.nas.yaml is missing.' });
+    // A folder is no file: it is refused, not read as git's listing of it.
+    assert.throws(() => files.read('release'), { message: 'deploy/release is not a file.' });
+    // An object the repository lacks, as in a partial clone: git's own error, not a missing file.
+    const lost = git('rev-parse', `${revision}:deploy/lost.txt`);
+    const object = join(temporary, '.git/objects', lost.slice(0, 2), lost.slice(2));
+    chmodSync(object, 0o644);
+    rmSync(object);
+    assert.throws(() => files.read('lost.txt'), /^Error: git show \S+ failed: \S/);
+    // A commit the repository lacks, as in a shallow clone.
+    assert.throws(() => gitDeployFiles(temporary, '0'.repeat(40)), /^Error: git show -s --format=%ct 0{40} failed: \S/);
+  } finally { rmSync(temporary, { recursive: true, force: true }); }
 });
 
 test('the command builds the committed source, the same bytes as the module, and prints the manifest lines', () => {

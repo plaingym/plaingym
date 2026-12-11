@@ -683,7 +683,10 @@ release's commit:
 then again with the pushed indexes' digests into `OUT/nas/`, and lists each one's SHA-256
 in the manifest as `nas.NAME=sha256:…`. The Release workflow publishes them with the
 other assets, on nightly prereleases too; `pnpm release:sign` rebuilds them from the tag
-and refuses a draft whose copy differs. An asset added to the list joins all of this with
+and refuses a draft whose copy differs, or lacks one. A name may not be another release
+asset's (`release-manifest.txt`, its `.sig`, `bootstrap.sh`, `plaingym-deploy-*`). Read
+from Git, a path the commit lacks is missing and a folder is refused; any other Git failure (a shallow clone, say)
+stops with Git's message. An asset added to the list joins all of this with
 no new release code; the tests that name the current assets (`test/release.sh`,
 `release/nas-assets.test.mjs`, `test/synology-install.mjs`, `scripts/release/sign.test.mjs`)
 change with it.
@@ -710,8 +713,8 @@ fix until the way in exists and then prints the link, setup answers, the access 
 its cuts, requests that forge `X-Forwarded-For`, `X-Real-IP` and `CF-Connecting-IP` still
 meet their own address's rate limit while another address gets through, and only local
 test mode reports a test install. It also pulls the pinned `cloudflared` image and runs
-it. The Release workflow's dry run runs `node test/nas-install.mjs --assets DIR` on the
-assets it built. The updater's own updates have their test in
+it. The Release workflow's dry run runs `node test/nas-install.mjs --assets DIR` and
+`node test/synology-install.mjs --assets DIR` on the assets it built. The updater's own updates have their test in
 [The updater sidecar](#the-updater-sidecar).
 
 ### The updater sidecar
@@ -895,7 +898,8 @@ reports the link from the restarted setup-link container. With wrappers that rep
 Compose 2.20.1 and an OpenSSL without `-rawin`, a nightly signed with the release key is
 refused; a run killed by a `cp` wrapper between the zip's files leaves only its staging
 folder and starts nothing; signed with the prerelease key, the rerun installs from
-`compose-files.zip`, its signature checked in the pinned container.
+`compose-files.zip`, its signature checked in the pinned container. The Release workflow's
+dry run runs it with `--assets DIR` on the assets it published to its own registry.
 
 ### Which process holds the maintenance role
 
@@ -1748,7 +1752,8 @@ changes the workflow, `release/` or `bootstrap.sh`, or a manual run) is a dry ru
 already carries its tag (`version-cli.mjs --dry-run`): the images go to a registry
 on the runner, and a throwaway key signs the manifest and goes into the archive. It
 publishes nothing; it then installs its own `compose.yaml` and `compose-files.zip` on
-the runner (`deploy/test/nas-install.mjs --assets`). `deploy/test/release.sh` tests both scripts, with a scratch Git
+the runner (`deploy/test/nas-install.mjs --assets`) and runs the Synology install script on them
+(`deploy/test/synology-install.mjs --assets`). `deploy/test/release.sh` tests both scripts, with a scratch Git
 repository and dry releases of two small images to a local registry, and checks the
 archive and the Compose install's assets (every image by digest, built again to the
 same bytes) against the manifest and the unsigned draft against `pnpm release:sign`'s
