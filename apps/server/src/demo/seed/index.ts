@@ -15,9 +15,11 @@ import { smsSeed } from './sms.js';
 import { privatesSeed } from './privates.js';
 import { coverSeed } from './cover.js';
 import { privateBookingsSeed } from './private-bookings.js';
+import { credentialsSeed } from './credentials.js';
 import { displayContentSeed, displaySettingsSeed } from './displays.js';
 import { flavourOf, type DemoFlavour } from './flavours/index.js';
 import type { WaiverOptions } from '../../areas/waivers/waivers.js';
+import { proofRetentionFromEnv, type ProofInstallRetention } from '../../areas/credentials/proofs.js';
 import { createRuntimeUploads } from '../../infra/storage/runtime.js';
 import { parseEncryptionKey } from '../../core/secrets.js';
 import { demoBootCheck } from '../config.js';
@@ -35,6 +37,8 @@ export interface SeedStep { readonly id: string; readonly kind?: SeedKind; run(c
 type SeedOptions = WaiverOptions & Pick<NonNullable<Parameters<typeof membersSeed>[0]>, 'pinSecret'> & {
   billingPaymentsFor?: (gymId: string) => Promise<BillingSeedProvider>;
   log?: (line: string) => void;
+  /** The install's `CREDENTIAL_PROOF_RETENTION`, which the seed command reads from its environment as the runtime does. */
+  proofRetention?: ProofInstallRetention;
 };
 /** Every step, the shared ones first. */
 export function createSeeds(options: SeedOptions): readonly SeedStep[] {
@@ -46,7 +50,7 @@ export function createSeeds(options: SeedOptions): readonly SeedStep[] {
   };
   return [householdsSeed(options), billing, waiversSeed(options), studentSeed(options), smsSeed(options), displaySettingsSeed(options),
     foundationSeed(options), staffSeed(options), matSeed(options), studentTrainingSeed(options), websiteSeed(options),
-    privatesSeed(options), coverSeed(options), privateBookingsSeed(options), displayContentSeed(options)];
+    privatesSeed(options), coverSeed(options), privateBookingsSeed(options), credentialsSeed(options), displayContentSeed(options)];
 }
 type RunOptions = Partial<SeedOptions> & {
   env?: NodeJS.ProcessEnv;
@@ -64,6 +68,7 @@ export async function runSeeds(context: SeedContext, steps?: readonly SeedStep[]
     const uploads = options.uploadsFor ? undefined : createRuntimeUploads(env, parseEncryptionKey(env.APP_ENCRYPTION_KEY ?? ''), async () => 'http://localhost');
     const { billingPaymentsFor, ...seedOptions } = options;
     try { await runSeeds(context, createSeeds({ ...seedOptions, uploadsFor: options.uploadsFor ?? uploads!.forSeed,
+      proofRetention: options.proofRetention ?? proofRetentionFromEnv(env),
       ...(config.stripe ? { billingPaymentsFor: billingPaymentsFor ?? payments.forSeed } : {}) }), options); }
     finally { uploads?.close(); }
     return;

@@ -27,7 +27,7 @@ describe('root README and development guide', () => {
   it('links each screenshot to its full-size light image and includes a dark source when it differs', () => {
     const markdown = readFileSync(resolve(root, 'README.md'), 'utf8');
     const pictures = [...markdown.matchAll(/<picture>[\s\S]*?<\/picture>/g)];
-    const screens = ['members', 'members', 'ranks', 'schedule', 'billing', 'reports', 'join', 'portal', 'waivers', 'kiosk', 'server'] as const;
+    const screens = ['members', 'members', 'credentials', 'ranks', 'schedule', 'billing', 'reports', 'join', 'portal', 'waivers', 'kiosk', 'server'] as const;
     const directory = 'apps/server/src/demo/screenshots/';
     expect(pictures).toHaveLength(screens.length);
     for (const [index, key] of screens.entries()) {
@@ -48,7 +48,7 @@ describe('root README and development guide', () => {
     const features = markdown.split('## Features\n')[1]!.split('\n## Get started')[0]!;
     expect(features).not.toMatch(/<t(?:able|r|d)\b/);
     const sections = features.split('### ').slice(1);
-    expect(sections).toHaveLength(10);
+    expect(sections).toHaveLength(11);
     for (const section of sections) {
       expect(section).toMatch(/^[^\n]+\n\n[^<]+\n\n<p align="center">\n<a href=/);
       const phone = section.startsWith('Member portal\n') || section.startsWith('Waivers and onboarding\n');

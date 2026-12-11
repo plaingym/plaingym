@@ -62,14 +62,15 @@ didn't change.
 `--flavour` and `--language` options, the date fields' US wording and the overlay without
 Docker; Repo compliance runs it on every push.
 
-The fourteen screens go to `apps/server/src/demo/screenshots/` as WebP at 1x and 2x,
+The fifteen screens go to `apps/server/src/demo/screenshots/` as WebP at 1x and 2x,
 in light and dark. Portal, private lesson, languages and waiver screens are 390×844, kiosk 768×900, the gym
 displays' weekly leaderboard 1280×720, and admin/public join screens 1280×900. The Health
 overview is 1280×490, excluding variable disk and version details below the first
 row. The gym displays screen is the leaderboard in the Podium style with the seeded
 avatars: the capture waits for them and leaves out the demo's style switcher, so it shows
 the board as a gym's screen does. The start page shows the same images as its
-leaderboard picture. The packs screen is the ranks page of a judo club, a private copy of
+leaderboard picture. The credentials screen is the owner's **Credentials** report (`/admin/reports?report=credentials`)
+with the seeded types and records. The packs screen is the ranks page of a judo club, a private copy of
 the `judo` flavour, which the capture's demo runs beside `bjj`. The private lesson screen
 is the portal's booking form with tomorrow's open times. The languages screen is the
 portal's class schedule: in the English set it reads in the next maintained language, and
@@ -112,7 +113,7 @@ node e2e/ux-pass/product.mjs --flavour judo
 This captures the same screens from a sample gym of that demo flavour (the flavours are
 described in `apps/server/src/demo/README.md`). The capture's demo runs only that flavour
 (`DEMO_FLAVOURS`), and the pictures come from a private copy of it, seeded as its
-showcase is. The `packs` screen is left out, so a set has thirteen screens, or twelve for a
+showcase is. The `packs` screen is left out, so a set has fourteen screens, or thirteen for a
 flavour without ranks, which has no `ranks` screen either. In the others, the `ranks` screen is opened and checked as in the product page's own set.
 
 Everything goes to the git-ignored `e2e/coverage/product/<id>/`: the images,

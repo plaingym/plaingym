@@ -107,4 +107,6 @@ export const flavour: DemoFlavour = {
       'Respect every partner. Stop as soon as they tap or call out.',
     ],
   },
+  // Clubs here often hold their members in more than one governing body.
+  credentials: { governingBodies: ['National governing body', 'Regional governing body'], kidsTag: 'Tachi-waza' },
 };

@@ -80,4 +80,5 @@ export const flavour: DemoFlavour = {
       'Wipe down shared equipment and take your things home.',
     ],
   },
+  credentials: { governingBodies: ['National governing body'], kidsTag: 'Pad Work' },
 };

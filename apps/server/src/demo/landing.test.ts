@@ -96,18 +96,18 @@ it('renders without a mounted source link and uses a non-GitHub source URL as pr
   expect(html).toMatch(/<a href="\/source"[^>]*>Self-hosting guide<\/a>/);
   expect(html).not.toContain('/blob/main/');
 });
-it('leads with what is new: private lessons, packs and languages, each linking to its section', () => {
+it('leads with what is new: credentials, private lessons and packs, each linking to its section', () => {
   const html = demoLandingPage('/demo', source), escaped = (value: string) => String(htmlTemplate`${value}`);
   const section = html.match(/<section[^>]*aria-labelledby="new".*?<\/section>/s)?.[0] ?? '';
   expect(section).toContain('<h2 id="new"');
   expect(html.indexOf(section)).toBeLessThan(html.indexOf('id="strengths"'));
-  expect([...section.matchAll(/<a href="([^"]+)"/g)].map(match => match[1])).toEqual(['#feature-privates', '#feature-packs', '#feature-languages']);
+  expect([...section.matchAll(/<a href="([^"]+)"/g)].map(match => match[1])).toEqual(['#feature-credentials', '#feature-privates', '#feature-packs']);
   for (const key of newKeys) {
     expect(html).toContain(`id="feature-${key}"`);
     for (const text of [messages[`${key}Title`], messages[`${key}Lead`]]) expect(section).toContain(escaped(text));
   }
 });
-it('has fourteen linked feature sections, responsive screenshots and native lightboxes with fallbacks', () => {
+it('has fifteen linked feature sections, responsive screenshots and native lightboxes with fallbacks', () => {
   const html = demoLandingPage('/demo', source);
   const pictures = [...html.matchAll(/<picture>.*?<\/picture>/gs)].map(([picture]) => picture);
   for (const key of featureKeys) {

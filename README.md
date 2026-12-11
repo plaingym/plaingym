@@ -16,10 +16,10 @@ Run your gym on your terms, with your data on your own server.</p>
 </div>
 
 <p align="center">
-<a href="apps/server/src/demo/screenshots/members-light-2x-fdcbd04034aa6e74.webp">
+<a href="apps/server/src/demo/screenshots/members-light-2x-61df464679d30359.webp">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/members-dark-2x-c25525814129b0a1.webp">
-  <img src="apps/server/src/demo/screenshots/members-light-2x-fdcbd04034aa6e74.webp" alt="A member profile in the PlainGym admin, with household details and membership tabs" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/members-dark-2x-78351c50a425c91f.webp">
+  <img src="apps/server/src/demo/screenshots/members-light-2x-61df464679d30359.webp" alt="A member profile in the PlainGym admin, with household details and membership tabs" width="100%">
 </picture>
 </a>
 </p>
@@ -49,10 +49,29 @@ Families, contact details and member records in one place. One payer per househo
 statuses, tags, photos, emergency contacts and staff-only medical notes.
 
 <p align="center">
-<a href="apps/server/src/demo/screenshots/members-light-2x-fdcbd04034aa6e74.webp">
+<a href="apps/server/src/demo/screenshots/members-light-2x-61df464679d30359.webp">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/members-dark-2x-c25525814129b0a1.webp">
-  <img src="apps/server/src/demo/screenshots/members-light-2x-fdcbd04034aa6e74.webp" alt="A member profile with household details" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/members-dark-2x-78351c50a425c91f.webp">
+  <img src="apps/server/src/demo/screenshots/members-light-2x-61df464679d30359.webp" alt="A member profile with household details" width="100%">
+</picture>
+</a>
+</p>
+
+### Credentials
+
+Governing body memberships, background checks, safeguarding courses, first aid: each gym names the
+types it keeps, for members, coaches or both, with numbers, expiry dates and history. Warnings,
+reminder emails, a weekly staff digest and a dashboard tile show what is about to lapse, and
+optional rules can require a credential to check in, be promoted or coach a class. Members and staff
+send in renewals with a photo or PDF for staff to approve, a CSV import brings in existing records,
+and background checks stay with owners and admins. `CREDENTIAL_PROOF_RETENTION` decides whether a
+proof file is kept or deleted once its record is approved ([docs/credentials.md](docs/credentials.md)).
+
+<p align="center">
+<a href="apps/server/src/demo/screenshots/credentials-light-2x-b431bc9bbd35d7c0.webp">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/credentials-dark-2x-5da577e66a4e5ebb.webp">
+  <img src="apps/server/src/demo/screenshots/credentials-light-2x-b431bc9bbd35d7c0.webp" alt="The credentials report: governing body memberships, first aid, safeguarding and background checks, the lapsed and expiring first" width="100%">
 </picture>
 </a>
 </p>
@@ -63,10 +82,10 @@ Belts and stripes, or kyu and dan. Set criteria for classes, time at rank and ag
 see who is ready, and promote several members together.
 
 <p align="center">
-<a href="apps/server/src/demo/screenshots/ranks-light-2x-94a28d428b8e53a5.webp">
+<a href="apps/server/src/demo/screenshots/ranks-light-2x-820ccb57fcd23e09.webp">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/ranks-dark-2x-754f27d17d224aaf.webp">
-  <img src="apps/server/src/demo/screenshots/ranks-light-2x-94a28d428b8e53a5.webp" alt="Rank settings and promotion readiness" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/ranks-dark-2x-4a9d2d586d9723e8.webp">
+  <img src="apps/server/src/demo/screenshots/ranks-light-2x-820ccb57fcd23e09.webp" alt="Rank settings and promotion readiness" width="100%">
 </picture>
 </a>
 </p>
@@ -78,10 +97,10 @@ own, a cancellation cutoff, and attendance taken by coaches. Coaches can ask for
 and take each other's classes.
 
 <p align="center">
-<a href="apps/server/src/demo/screenshots/schedule-light-2x-2fc86e73c3dd02df.webp">
+<a href="apps/server/src/demo/screenshots/schedule-light-2x-9cb2ab6d4a22dd8b.webp">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/schedule-dark-2x-4e3cc7c8e3bc9a41.webp">
-  <img src="apps/server/src/demo/screenshots/schedule-light-2x-2fc86e73c3dd02df.webp" alt="A weekly class schedule" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/schedule-dark-2x-e17258ebe8e34779.webp">
+  <img src="apps/server/src/demo/screenshots/schedule-light-2x-9cb2ab6d4a22dd8b.webp" alt="A weekly class schedule" width="100%">
 </picture>
 </a>
 </p>
@@ -93,10 +112,10 @@ collects card details and, when enabled, US or Canadian bank account details
 through Checkout. Failed payments can be retried through a payment link.
 
 <p align="center">
-<a href="apps/server/src/demo/screenshots/billing-light-2x-49c1924d1896e325.webp">
+<a href="apps/server/src/demo/screenshots/billing-light-2x-41330870e360d311.webp">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/billing-dark-2x-ed29b8af1a6af240.webp">
-  <img src="apps/server/src/demo/screenshots/billing-light-2x-49c1924d1896e325.webp" alt="Membership plans with prices and billing periods" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/billing-dark-2x-7c9b92091ea6671f.webp">
+  <img src="apps/server/src/demo/screenshots/billing-light-2x-41330870e360d311.webp" alt="Membership plans with prices and billing periods" width="100%">
 </picture>
 </a>
 </p>
@@ -107,10 +126,10 @@ A leads board with sources, conversion and search by name, email or phone, membe
 attendance by program and class tag, classes taught by each coach, and member emails.
 
 <p align="center">
-<a href="apps/server/src/demo/screenshots/reports-light-2x-094325756fe873b8.webp">
+<a href="apps/server/src/demo/screenshots/reports-light-2x-77d4ed84f2363697.webp">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/reports-dark-2x-5ba9777e9775dd3e.webp">
-  <img src="apps/server/src/demo/screenshots/reports-light-2x-094325756fe873b8.webp" alt="Membership and attendance reports" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/reports-dark-2x-8de243135cb3bfed.webp">
+  <img src="apps/server/src/demo/screenshots/reports-light-2x-77d4ed84f2363697.webp" alt="Membership and attendance reports" width="100%">
 </picture>
 </a>
 </p>
@@ -121,10 +140,10 @@ Public sign-up straight through to the member portal, trial requests sent to sta
 and drop-in waivers signed before class.
 
 <p align="center">
-<a href="apps/server/src/demo/screenshots/join-light-2x-916852a6dcae42ec.webp">
+<a href="apps/server/src/demo/screenshots/join-light-2x-fc0169b78947e84f.webp">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/join-dark-2x-ced274c0240fd53f.webp">
-  <img src="apps/server/src/demo/screenshots/join-light-2x-916852a6dcae42ec.webp" alt="The public join page with membership plans" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/join-dark-2x-d75e641f15953f2e.webp">
+  <img src="apps/server/src/demo/screenshots/join-light-2x-fc0169b78947e84f.webp" alt="The public join page with membership plans" width="100%">
 </picture>
 </a>
 </p>
@@ -135,10 +154,10 @@ An installable app for members: book classes, show a check-in QR code, follow ra
 progress, pay invoices and manage the household.
 
 <p align="center">
-<a href="apps/server/src/demo/screenshots/portal-light-2x-bc5f2d80ec2f9223.webp">
+<a href="apps/server/src/demo/screenshots/portal-light-2x-468eb53bd16d96d7.webp">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/portal-dark-2x-8c01fe44265c09de.webp">
-  <img src="apps/server/src/demo/screenshots/portal-light-2x-bc5f2d80ec2f9223.webp" alt="Rank progress in the phone-sized member portal" width="55%">
+  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/portal-dark-2x-1b6f04fbc146eef9.webp">
+  <img src="apps/server/src/demo/screenshots/portal-light-2x-468eb53bd16d96d7.webp" alt="Rank progress in the phone-sized member portal" width="55%">
 </picture>
 </a>
 </p>
@@ -149,10 +168,10 @@ Waiver templates with guardian signing for minors and a PDF of each signed copy.
 One link collects a payment method and a waiver, and offers a portal invite.
 
 <p align="center">
-<a href="apps/server/src/demo/screenshots/waivers-light-2x-271f7f171557ca3f.webp">
+<a href="apps/server/src/demo/screenshots/waivers-light-2x-b2490f69b32b6fbe.webp">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/waivers-dark-2x-b3f94c66bc43402c.webp">
-  <img src="apps/server/src/demo/screenshots/waivers-light-2x-271f7f171557ca3f.webp" alt="A waiver signing page" width="55%">
+  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/waivers-dark-2x-69213834238609bd.webp">
+  <img src="apps/server/src/demo/screenshots/waivers-light-2x-b2490f69b32b6fbe.webp" alt="A waiver signing page" width="55%">
 </picture>
 </a>
 </p>
@@ -163,10 +182,10 @@ A tablet at the front desk. Members check in with a name and PIN or a QR code,
 families together. Payment issues stay off the shared screen.
 
 <p align="center">
-<a href="apps/server/src/demo/screenshots/kiosk-light-2x-90ea6a697bdc3efe.webp">
+<a href="apps/server/src/demo/screenshots/kiosk-light-2x-f7d5dda8c78be825.webp">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/kiosk-dark-2x-88bd803d377896df.webp">
-  <img src="apps/server/src/demo/screenshots/kiosk-light-2x-90ea6a697bdc3efe.webp" alt="The tablet check-in screen" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/kiosk-dark-2x-9b89c90b3e98ad0c.webp">
+  <img src="apps/server/src/demo/screenshots/kiosk-light-2x-f7d5dda8c78be825.webp" alt="The tablet check-in screen" width="100%">
 </picture>
 </a>
 </p>
@@ -187,10 +206,10 @@ screen says so, and it takes no real payment and keeps member emails and texts o
 ([configuration](docs/configuration.md#address-and-network)).
 
 <p align="center">
-<a href="apps/server/src/demo/screenshots/server-light-2x-29a011bc96503bd5.webp">
+<a href="apps/server/src/demo/screenshots/server-light-2x-43c50482a5b59bfe.webp">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/server-dark-2x-b2d9fab46a3c23fb.webp">
-  <img src="apps/server/src/demo/screenshots/server-light-2x-29a011bc96503bd5.webp" alt="The Health page with service checks" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/server-dark-2x-625cb2d4ef754590.webp">
+  <img src="apps/server/src/demo/screenshots/server-light-2x-43c50482a5b59bfe.webp" alt="The Health page with service checks" width="100%">
 </picture>
 </a>
 </p>

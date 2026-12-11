@@ -113,4 +113,5 @@ export const flavour: DemoFlavour = {
   timers: demoTimers,
   creed: demoCreed,
   rules: demoRules,
+  credentials: { governingBodies: ['National governing body'], kidsTag: 'Gi' },
 };

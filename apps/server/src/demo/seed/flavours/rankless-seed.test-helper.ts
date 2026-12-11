@@ -4,6 +4,7 @@ import { asc } from 'drizzle-orm';
 import { attendances, classBookings, classCoverRequests, classSessions, classTemplatePrograms, classTemplates, displayDocuments, gyms,
   installedPacks, memberRanks, members, programs, ranks, rankSystems, roundTimers, staffProfiles } from '@plaingym/db';
 import { loadContentPacks } from '../../../areas/ranks/packs.loader.js';
+import { expectDemoCredentials } from '../credentials.test-helper.js';
 import { demoPoster } from '../displays.js';
 import { demoHouseholds, memberKey } from '../members.js';
 import { portalFixture, studentRows } from '../portal.fixture.test-helper.js';
@@ -97,5 +98,6 @@ export async function expectRanklessSandbox(db: TestDatabase, flavour: DemoFlavo
   expect(rows.covers).toHaveLength(flavour.covers.length);
   expect(rows.timers.map((row) => row.name)).toEqual(flavour.timers.map((timer) => timer.name));
   expect(rows.documents.map((row) => row.title).sort()).toEqual([flavour.creed.title, flavour.rules.title, demoPoster.title].sort());
+  await expectDemoCredentials(db, gymId, flavour, f.clock);
   return { f, gymId };
 }

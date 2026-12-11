@@ -29,7 +29,7 @@ test('capture the seeded product screens in both themes and densities, in each l
   expect(languages, 'the languages to picture').not.toHaveLength(0);
   await mkdir(destination, { recursive: true });
   const sandbox = sandboxes[0]!, owner = await demoClient(sandbox, 'owner'), student = await demoClient(sandbox, 'student');
-  let keys = ['members', 'ranks', 'packs', 'schedule', 'privates', 'kiosk', 'displays', 'portal', 'billing', 'waivers', 'join', 'reports', 'languages', 'server'];
+  let keys = ['members', 'credentials', 'ranks', 'packs', 'schedule', 'privates', 'kiosk', 'displays', 'portal', 'billing', 'waivers', 'join', 'reports', 'languages', 'server'];
   if (flavour) {
     // The packs picture shows a second kind of gym, which a named flavour's demo doesn't run.
     keys = keys.filter(key => key !== 'packs');
@@ -105,7 +105,9 @@ test('capture the seeded product screens in both themes and densities, in each l
               await owner.browser(context);
               // The plan catalog avoids sequence numbers assigned by concurrent invoice seed work.
               const name = key === 'billing' ? 'plans' : key === 'server' ? 'health' : key;
-              await page.goto(sandbox.origin + (key === 'members' ? '/admin/members/' + member!.id : screens.find(screen => screen.name === name)!.path));
+              // The credentials picture is the Credentials report, the reports screen's own tab.
+              await page.goto(sandbox.origin + (key === 'members' ? '/admin/members/' + member!.id
+                : key === 'credentials' ? '/admin/reports?report=credentials' : screens.find(screen => screen.name === name)!.path));
             }
             await expect(page.locator('main h1, #main-content h1').first()).toBeVisible();
             await page.waitForLoadState('networkidle');
@@ -116,6 +118,14 @@ test('capture the seeded product screens in both themes and densities, in each l
               // The board as a gym's screen shows it: the demo's own style switcher is left out of the picture.
               await expect(page.locator('[data-board="podium"] [data-avatar] img').first()).toBeVisible();
               await page.locator('[data-style-switcher]').evaluate(element => element.remove());
+            }
+            if (key === 'credentials') {
+              // The report's rows, from its first, rather than its filters: the lapsed and expiring come first.
+              const table = page.locator('main table').first();
+              await expect(table.locator('tbody tr').first()).toBeVisible();
+              await table.evaluate(element => element.scrollIntoView({ block: 'start' }));
+              await page.evaluate(() => scrollBy(0, -96));
+              await settle(page);
             }
             if (key === 'ranks') {
               const text = (name: string) => message(language, 'ranks/ranks', name);

@@ -86,4 +86,10 @@ interface DemoFlavourContent {
   /** The display's text document and its rules sheet (a PDF). */
   readonly creed: { readonly title: string; readonly body: string };
   readonly rules: { readonly title: string; readonly rules: readonly string[] };
+  /**
+   * The credentials only this kind of gym keeps (`credentials.ts`): its governing body memberships, the first needed to
+   * check in (none in a gym whose members join none), and a class tag of a kids class: the coaches of classes with it
+   * must hold the safeguarding course every flavour keeps.
+   */
+  readonly credentials: { readonly governingBodies: readonly string[]; readonly kidsTag: string };
 }

@@ -67,6 +67,11 @@ export async function expectValidFlavour(flavour: DemoFlavour, file: string) {
     expect(flavour.student.promotions.length).toBeGreaterThan(0);
   }
 
+  // The safeguarding requirement covers a tag of a kids class; no governing body is named twice or after a real one.
+  expect(flavour.templates.some((row) => row.track === 'kids' && row.tags.includes(flavour.credentials.kidsTag)), flavour.credentials.kidsTag).toBe(true);
+  expect(new Set(flavour.credentials.governingBodies).size).toBe(flavour.credentials.governingBodies.length);
+  for (const name of flavour.credentials.governingBodies) expect(name).toMatch(/ governing body$/);
+
   for (const timer of flavour.timers) expect(createRoundTimerRequestSchema.safeParse(timer).success, timer.name).toBe(true);
   expect(new Set(flavour.timers.map((timer) => timer.name)).size).toBe(flavour.timers.length);
   for (const text of [flavour.gymName, flavour.website.tagline, flavour.website.about, flavour.website.photoAlt, flavour.creed.title,

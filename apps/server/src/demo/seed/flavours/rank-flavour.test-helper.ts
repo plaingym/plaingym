@@ -12,6 +12,7 @@ import { loadContentPacks } from '../../../areas/ranks/packs.loader.js';
 import { createRanksService } from '../../../areas/ranks/ranks.service.js';
 import { TestClock } from '../../../core/clock.js';
 import { day, matHarness, widget } from '../mat.fixture.test-helper.js';
+import { expectDemoCredentials } from '../credentials.test-helper.js';
 import { memberKey } from '../members.js';
 import { portalFixture, studentRows } from '../portal.fixture.test-helper.js';
 import { demoStudent, studentClassesPerWeek, waitlistFillers } from '../portal.js';
@@ -132,6 +133,9 @@ export function rankFlavourTests(flavour: DemoFlavour, file: string, beginners: 
     await expectBeginnersAttendance(db, gymId, beginners.name);
     const [waiting] = own.bookings.filter((row) => row.booking.status === 'waitlisted');
     expect(waiting).toMatchObject({ booking: { waitlistPosition: 1 }, session: { name: flavour.student.waitlistClass, capacity: waitlistFillers.length } });
+
+    // Its credentials: the governing body memberships it names, and what every flavour's coaches hold.
+    await expectDemoCredentials(db, gymId, flavour, f.clock);
 
     const timers = [...rows.timers].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
     expect(timers.map(({ name, rounds, roundSeconds, restSeconds, prepSeconds, warningSeconds }) =>

@@ -15,9 +15,9 @@ Each private copy keeps its start page at `/demo`, ending with the current delet
 time and a reminder that using the copy moves that time later, up to 24 hours
 after it was created. The read-only showcase has no deletion notice. The product
 page explains the private copy's lifetime without showing a specific deletion time.
-**What's new** links to its sections on [private lessons](private-lessons.md), packs for
-each kind of gym, and languages.
-Its fourteen feature sections, [gym displays](gym-displays.md) among them, include
+**What's new** links to its sections on [credentials](credentials.md), [private lessons](private-lessons.md)
+and packs for each kind of gym.
+Its fifteen feature sections, [gym displays](gym-displays.md) among them, include
 seeded screenshots in both color schemes and densities, with native popovers and
 full-size links. The screenshots are in the page's language, or in English in a
 language that has no set of its own. After them, the page shows
@@ -52,6 +52,17 @@ use a test Stripe key ([going-live.md](going-live.md#1-try-it-in-test-mode-optio
   Coaches have asked for cover: three past classes were covered (two taken by another coach, one
   swapped by the owner), so the coaching report counts covers. Upcoming, one of Sam's classes and one of
   the coach login's own still need cover, and another coach already took one of the owner's classes.
+* **Credentials are kept** ([credentials.md](credentials.md)). Every coach has a **Background check**
+  (restricted: only the owner and admins see it), a **Safeguarding course** and **First aid**; one coach's
+  first aid has lapsed and a few records expire within 30 days. The safeguarding course is needed to coach
+  classes with one of the kids classes' tags, and every coach holds it. In the martial arts flavours members
+  hold a **National governing body** membership (the judo club also a **Regional governing body**), needed to
+  check in after two weeks' grace: a few expire soon, and Owen Murphy's lapsed weeks ago, so the kiosk
+  refuses him. Warnings, reminders 30 and 7 days ahead, the weekly staff digest and the dashboard tile are on,
+  and the **Credentials** report lists it all. The coach login's first aid record holds a sample certificate,
+  and the student has sent in first aid with one, waiting under **Settings → Credentials → Review credentials sent in**; the student
+  sees their own credentials in the portal. A sandbox takes no CSV uploads, so the credentials import
+  (**Imports**) is described in [credentials.md](credentials.md) only.
 * **Gym displays are set up.** The display link is on, with three sample documents (a student creed,
   gym rules as a PDF and a poster image), two round timers (**BJJ rounds**: five 5-minute rounds with a
   minute's rest; **Tabata**: eight of 20 seconds with 10 seconds' rest) and the weekly leaderboard,

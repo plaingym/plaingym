@@ -27,7 +27,7 @@ dark, and colour transitions stop under reduced motion.
 Below the hero, **What's new** has a card for each feature in `newKeys` (`landing.page.ts`),
 with that feature's title and lead, linking to its section; it isn't in the header's links.
 With several flavours, the `packs` section repeats the hero's links to the other showcases.
-Fourteen feature sections have inline SVG icons and seeded screenshots; each lists the
+Fifteen feature sections have inline SVG icons and seeded screenshots; each lists the
 `<key>BulletN` entries the locale file has. A feature with no bullets in the
 supplied catalogue lists its English bullets. Images use light/dark sources,
 responsive densities and lazy loading (the hero's loads first). Native popovers
@@ -452,8 +452,9 @@ file. A flavour holds the content pack, the gym's name, whether the pack has ran
 sets no promotion criteria and records no promotions), the adult and kids (or teen) programs, the weekly classes with their
 tags, coaches and capacities, the class whose next session is cancelled, the criteria targets (a flavour with ranks only),
 each sample member's promotions, the student's promotions and waitlist class, the coaches' ranks and bios, the cover
-requests, the website text and contact details, the private lesson descriptions, the round timers and the display's
-creed and rules sheet. Members, households, ages, attendance patterns, billing, waivers, SMS and the coaches' names are
+requests, the website text and contact details, the private lesson descriptions, the round timers, the display's
+creed and rules sheet, and its credentials (`credentials`: its governing bodies, none in `functional-fitness` and two in
+`judo`, and the class tag of a kids class whose coaches need the safeguarding course). Members, households, ages, attendance patterns, billing, waivers, SMS and the coaches' names are
 the same in every flavour.
 
 A class belongs to its track's program unless its template names others (`programs`; the open session names none).
@@ -538,7 +539,7 @@ runs before every flavour step, so `runSeeds(context, steps, { part: 'shared' })
 households and members, billing, waivers, the student's PIN, waiver, check-in code and billing (`portal`), SMS and the
 display settings and avatars (`displays`). Flavour: the content pack (`foundation`), the staff profiles (`staff`),
 the schedule, promotions and attendance history (`mat`), the student's promotions, visits and bookings
-(`portal-training`), the website, private lessons, cover requests, private lesson bookings and the display's timers,
+(`portal-training`), the website, private lessons, cover requests, private lesson bookings, the credentials and the display's timers,
 documents and week of check-ins (`display-content`). A module's whole factory (`membersSeed`, `portalSeed`,
 `displaysSeed`) still runs both of its parts as one step for its own tests; a split run refuses a step without a kind.
 
@@ -577,7 +578,21 @@ Runtime and shared composition use these exports:
 - `createSeedCommand()` for the CLI registry and a root `pnpm seed <gym-uuid> [--flavour <id>]` script.
   `runSeeds(context)` applies the shared steps (members, billing, waivers, the student's portal setup, SMS, display
   settings), then the flavour steps (foundation, staff, mat, the student's training, website, private lesson, cover,
-  private lesson booking and display content seeds); see **Flavours**.
+  private lesson booking, credentials and display content seeds); see **Flavours**.
+  The credentials seed (`seed/credentials.ts`) writes its rows directly in one transaction, only in a gym with no
+  credential type yet: a restricted **Background check** (provider and reference only), a **Safeguarding course**
+  (needed to coach classes with the flavour's kids tag, `required_to_coach` `tags`) and **First aid** (members and
+  staff, a number, proof files and self-submission) for the four sample coaches, with dates around the seed's day
+  (`demoStaffExpiry`: Sam's first aid lapsed, a few expiring within 30 days, Priya's safeguarding current); and the
+  flavour's governing body memberships for every active sample member, the first needed to check in with 14 days'
+  grace (Owen Murphy's lapsed 45 days ago, so check-in refuses him; Sofia, Tom and Kemi expire within 30 days), the
+  second (`judo`) on six members. Every type warns, the ones that can remind do so 30 and 7 days ahead, and the gym's
+  staff digest and dashboard tile are on. The one-click student holds the first governing body (never refused at
+  check-in) and has a first aid submission waiting for review. Two sample certificates, PDFs rendered at seed time,
+  are stored first through the seed upload resolver and checked as an upload is: on Jordan's first aid record (left
+  out when `CREDENTIAL_PROOF_RETENTION` deletes files on approval) and on the student's submission. A run that finds
+  types already there, or fails, releases them. Its tests (`credentials.test.ts`, and every flavour's sandbox test
+  through `credentials.test-helper.ts`) read the seed as the owner, coach and student logins do.
   The private lesson seed turns private lessons on and adds a 30-minute and a 1-hour lesson type with the flavour's
   descriptions, taught by two sample coaches at their own prices, with weekday availability (rows written directly, once).
   The cover seed (`seed/cover.ts`) asks for cover through the schedule service as the owner or the class's coach

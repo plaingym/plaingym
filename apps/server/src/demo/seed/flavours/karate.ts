@@ -107,4 +107,5 @@ export const flavour: DemoFlavour = {
       'Control every strike and kick, and wear the protective gear your coach asks for.',
     ],
   },
+  credentials: { governingBodies: ['National governing body'], kidsTag: 'Kihon' },
 };

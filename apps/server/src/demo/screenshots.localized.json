@@ -4,59 +4,71 @@
       "width": 1280,
       "height": 900,
       "light": [
-        "members-pt-br-light-1x-d22c1b5828339418.webp",
-        "members-pt-br-light-2x-980771e29dd34a38.webp"
+        "members-pt-br-light-1x-e8dc57fba0cfd3b6.webp",
+        "members-pt-br-light-2x-cb640e9b88186691.webp"
       ],
       "dark": [
-        "members-pt-br-dark-1x-a97e825c5466f1e3.webp",
-        "members-pt-br-dark-2x-b2086e5e69794278.webp"
+        "members-pt-br-dark-1x-0a6d802fe7462a74.webp",
+        "members-pt-br-dark-2x-324d4887402bab89.webp"
+      ]
+    },
+    "credentials": {
+      "width": 1280,
+      "height": 900,
+      "light": [
+        "credentials-pt-br-light-1x-16ebf602ae0ec272.webp",
+        "credentials-pt-br-light-2x-1b4751d6fbc7c069.webp"
+      ],
+      "dark": [
+        "credentials-pt-br-dark-1x-ee37ace7ddfe3e31.webp",
+        "credentials-pt-br-dark-2x-2b74bf36f99f8957.webp"
       ]
     },
     "ranks": {
       "width": 1280,
       "height": 900,
       "light": [
-        "ranks-pt-br-light-1x-311df067ee13661e.webp",
-        "ranks-pt-br-light-2x-d514238b2226950a.webp"
+        "ranks-pt-br-light-1x-663a6130148c620c.webp",
+        "ranks-pt-br-light-2x-75d1102813e77797.webp"
       ],
       "dark": [
-        "ranks-pt-br-dark-1x-c69849565d65ecf5.webp",
-        "ranks-pt-br-dark-2x-aaac9348b15c318b.webp"
+        "ranks-pt-br-dark-1x-9349e53b0fb8cdf2.webp",
+        "ranks-pt-br-dark-2x-9d4911f2a5436d11.webp"
       ]
     },
     "packs": {
       "width": 1280,
       "height": 900,
       "light": [
-        "packs-pt-br-light-1x-bbbf9d27adefafbb.webp",
-        "packs-pt-br-light-2x-bdc7c1c375ff61d0.webp"
+        "packs-pt-br-light-1x-4f687d61e958749f.webp",
+        "packs-pt-br-light-2x-fc97f58393f69f7b.webp"
       ],
       "dark": [
-        "packs-pt-br-dark-1x-6e2d8cf7dd6d0659.webp",
-        "packs-pt-br-dark-2x-76b2240778686343.webp"
+        "packs-pt-br-dark-1x-7cbadf20e89806b2.webp",
+        "packs-pt-br-dark-2x-6ca20e25c907fb17.webp"
       ]
     },
     "schedule": {
       "width": 1280,
       "height": 900,
       "light": [
-        "schedule-pt-br-light-1x-6d57a1840b00e872.webp",
-        "schedule-pt-br-light-2x-218288e1f3c0fd02.webp"
+        "schedule-pt-br-light-1x-e64af046d9470355.webp",
+        "schedule-pt-br-light-2x-b5b94c16c5ce4dd6.webp"
       ],
       "dark": [
-        "schedule-pt-br-dark-1x-319adb813e9c6f71.webp",
-        "schedule-pt-br-dark-2x-21ed585e7eac0020.webp"
+        "schedule-pt-br-dark-1x-ee139771e854a17c.webp",
+        "schedule-pt-br-dark-2x-751fc950f063b878.webp"
       ]
     },
     "privates": {
       "width": 390,
       "height": 844,
       "light": [
-        "privates-pt-br-light-1x-b134548b0808aff2.webp",
+        "privates-pt-br-light-1x-9d162a6df07686bf.webp",
         "privates-pt-br-light-2x-74af813cc63f023e.webp"
       ],
       "dark": [
-        "privates-pt-br-dark-1x-d439d1f1e30a3112.webp",
+        "privates-pt-br-dark-1x-d0e1eb06e1c7e560.webp",
         "privates-pt-br-dark-2x-77d5679daf9ed217.webp"
       ]
     },
@@ -64,84 +76,84 @@
       "width": 768,
       "height": 900,
       "light": [
-        "kiosk-pt-br-light-1x-f259e75ba1a139ff.webp",
-        "kiosk-pt-br-light-2x-994218e3b5c6de15.webp"
+        "kiosk-pt-br-light-1x-434436e6425c1a7c.webp",
+        "kiosk-pt-br-light-2x-04c4a09152519fed.webp"
       ],
       "dark": [
-        "kiosk-pt-br-dark-1x-98ed51f55cae9d0b.webp",
-        "kiosk-pt-br-dark-2x-a27b0a6c13b82dc4.webp"
+        "kiosk-pt-br-dark-1x-933dfc4f8336b919.webp",
+        "kiosk-pt-br-dark-2x-b6d92a49454a4902.webp"
       ]
     },
     "displays": {
       "width": 1280,
       "height": 720,
       "light": [
-        "displays-pt-br-light-1x-ffd8b7be9703bda4.webp",
-        "displays-pt-br-light-2x-55c5fe23cda88776.webp"
+        "displays-pt-br-light-1x-42285709875d2d48.webp",
+        "displays-pt-br-light-2x-ad5aa593c2c33e88.webp"
       ],
       "dark": [
-        "displays-pt-br-dark-1x-083e18577a49d783.webp",
-        "displays-pt-br-dark-2x-1acc1458f6b06752.webp"
+        "displays-pt-br-dark-1x-456912864c0f4ec9.webp",
+        "displays-pt-br-dark-2x-306fe758a4f394b7.webp"
       ]
     },
     "portal": {
       "width": 390,
       "height": 844,
       "light": [
-        "portal-pt-br-light-1x-679d48020ac7b634.webp",
-        "portal-pt-br-light-2x-9eb4e0a2d54c3cdb.webp"
+        "portal-pt-br-light-1x-0a1bbd270cec2cd5.webp",
+        "portal-pt-br-light-2x-f67bc2f69ae19710.webp"
       ],
       "dark": [
-        "portal-pt-br-dark-1x-e9b68ba7332b0007.webp",
-        "portal-pt-br-dark-2x-5f46475928070801.webp"
+        "portal-pt-br-dark-1x-c815b065dc2a886b.webp",
+        "portal-pt-br-dark-2x-dd28caa9d8f019b1.webp"
       ]
     },
     "billing": {
       "width": 1280,
       "height": 900,
       "light": [
-        "billing-pt-br-light-1x-74bb9efa15fe4e7f.webp",
-        "billing-pt-br-light-2x-6cdb7d0d1f980c35.webp"
+        "billing-pt-br-light-1x-6c21a1c50e6bb5a4.webp",
+        "billing-pt-br-light-2x-acac071795a79ade.webp"
       ],
       "dark": [
-        "billing-pt-br-dark-1x-301dee938cded332.webp",
-        "billing-pt-br-dark-2x-a102f114c5543fcd.webp"
+        "billing-pt-br-dark-1x-578babeac5630ef9.webp",
+        "billing-pt-br-dark-2x-90b65905708fe944.webp"
       ]
     },
     "waivers": {
       "width": 390,
       "height": 844,
       "light": [
-        "waivers-pt-br-light-1x-7811de9413033179.webp",
-        "waivers-pt-br-light-2x-dc12c0ae4b3ece43.webp"
+        "waivers-pt-br-light-1x-dea76c78b066588b.webp",
+        "waivers-pt-br-light-2x-e90c38298666f683.webp"
       ],
       "dark": [
-        "waivers-pt-br-dark-1x-f771380d4aa75336.webp",
-        "waivers-pt-br-dark-2x-6f7e1368ba4387d3.webp"
+        "waivers-pt-br-dark-1x-4bcbf830eed24dc6.webp",
+        "waivers-pt-br-dark-2x-37ae860d1c430701.webp"
       ]
     },
     "join": {
       "width": 1280,
       "height": 900,
       "light": [
-        "join-pt-br-light-1x-cc70dde153818cb0.webp",
-        "join-pt-br-light-2x-e4beedec2e6a09f6.webp"
+        "join-pt-br-light-1x-b0c754eb3717c3b9.webp",
+        "join-pt-br-light-2x-b5a0ce74eec1cc66.webp"
       ],
       "dark": [
-        "join-pt-br-dark-1x-3fa3a0fae4df418d.webp",
-        "join-pt-br-dark-2x-665579ce098682bb.webp"
+        "join-pt-br-dark-1x-58e5dac7886d173c.webp",
+        "join-pt-br-dark-2x-dfa6625cbc5b5b93.webp"
       ]
     },
     "reports": {
       "width": 1280,
       "height": 900,
       "light": [
-        "reports-pt-br-light-1x-70a0edec65aba274.webp",
-        "reports-pt-br-light-2x-95267ee87f15f5c9.webp"
+        "reports-pt-br-light-1x-06310a4cfee11e57.webp",
+        "reports-pt-br-light-2x-c2a40e8eaae74faa.webp"
       ],
       "dark": [
-        "reports-pt-br-dark-1x-dfa7359ec65d231d.webp",
-        "reports-pt-br-dark-2x-0728128011677c7d.webp"
+        "reports-pt-br-dark-1x-1dfdece6accc50fe.webp",
+        "reports-pt-br-dark-2x-ff2611379ebe7333.webp"
       ]
     },
     "languages": {
@@ -160,12 +172,12 @@
       "width": 1280,
       "height": 490,
       "light": [
-        "server-pt-br-light-1x-86e5e85f92eaf3ad.webp",
-        "server-pt-br-light-2x-2c2d23fcc5d23817.webp"
+        "server-pt-br-light-1x-7ca226912c38317d.webp",
+        "server-pt-br-light-2x-c38c941673561f81.webp"
       ],
       "dark": [
-        "server-pt-br-dark-1x-559f2c8b8366679f.webp",
-        "server-pt-br-dark-2x-0a9c7f10540f69fa.webp"
+        "server-pt-br-dark-1x-e9bcad52e13b76fd.webp",
+        "server-pt-br-dark-2x-68c5195a5645c29d.webp"
       ]
     }
   }

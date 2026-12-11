@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import {
   attendances, auditEvents, classBookings, classCoverRequests, classPacks, classSessionPrograms, classSessions, classSessionTags, classTags,
-  classTemplatePrograms, classTemplates, classTemplateTags, displayDocuments, displaySettings, gyms, householdUsers, households, installedPacks,
+  classTemplatePrograms, classTemplates, classTemplateTags, credentialRecords, credentialSettings, credentialTypeClassTags, credentialTypes, displayDocuments, displaySettings, gyms, householdUsers, households, installedPacks,
   invoiceLineItems, invoices, kioskDevices, leads, memberRanks, members, memberships, memberTagLinks, memberTags, paymentAttempts, paymentMethods,
   payments, plans, privateAvailabilityWindows, privateBookings, privateCreditEntries, privateInstructorRates, privateInstructors,
   privateLessonPackSales, privateLessonPacks, privateLessonTypes, programs, ranks, rankSystems, roundTimers, smsOutbox, staffProfiles, staffRoles,
@@ -29,6 +29,7 @@ import { privatesSeed } from './privates.js';
 import { coverSeed } from './cover.js';
 import { privateBookingsSeed } from './private-bookings.js';
 import { displaysSeed } from './displays.js';
+import { credentialsSeed } from './credentials.js';
 
 const db = useTestDatabase();
 const env = { ...baseEnv, DEMO_STRIPE_TEST_KEY: 'rk_test_SYNTHETIC', DEMO_STRIPE_WEBHOOK_SECRET: 'whsec_SYNTHETIC' };
@@ -39,7 +40,7 @@ const sandboxes = (options: Pick<Fixture, 'seedPart' | 'seedSteps'> = {}) => dem
 const unsplit: NonNullable<Fixture['seedSteps']> = (options) => [foundationSeed(options), membersSeed(options),
   billingSeed({ ...options, paymentsFor: options.billingPaymentsFor! }), waiversSeed(options),
   matSeed(options), portalSeed(options), websiteSeed(options), smsSeed(options), privatesSeed(options), coverSeed(options),
-  privateBookingsSeed(options), displaysSeed(options)];
+  privateBookingsSeed(options), credentialsSeed(options), displaysSeed(options)];
 
 /** Every gym-owned table the seed writes, read row by row. */
 const tables: Readonly<Record<string, (tx: Transaction) => Promise<readonly object[]>>> = {
@@ -65,6 +66,8 @@ const tables: Readonly<Record<string, (tx: Transaction) => Promise<readonly obje
   displaySettings: tx => tx.select().from(displaySettings), displayDocuments: tx => tx.select().from(displayDocuments),
   roundTimers: tx => tx.select().from(roundTimers), smsOutbox: tx => tx.select().from(smsOutbox), kioskDevices: tx => tx.select().from(kioskDevices),
   leads: tx => tx.select().from(leads),
+  credentialTypes: tx => tx.select().from(credentialTypes), credentialTypeClassTags: tx => tx.select().from(credentialTypeClassTags),
+  credentialRecords: tx => tx.select().from(credentialRecords), credentialSettings: tx => tx.select().from(credentialSettings),
   // An audit row's `createdAt` is the database's own time of writing; its `occurredAt` is the seed's clock.
   auditEvents: async tx => (await tx.select().from(auditEvents)).map(row => ({ ...row, createdAt: null })),
 };

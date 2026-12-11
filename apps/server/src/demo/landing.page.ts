@@ -40,10 +40,10 @@ export function demoLandingDirectives(menuScriptSource?: string): readonly strin
   return ["default-src 'none'", `script-src ${menuScriptSource ?? "'none'"}`, "style-src 'self'", "img-src 'self'",
     "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'"];
 }
-export const featureKeys = ['members', 'ranks', 'packs', 'schedule', 'privates', 'kiosk', 'displays', 'portal', 'billing', 'waivers', 'join', 'reports', 'languages', 'server'] as const;
+export const featureKeys = ['members', 'credentials', 'ranks', 'packs', 'schedule', 'privates', 'kiosk', 'displays', 'portal', 'billing', 'waivers', 'join', 'reports', 'languages', 'server'] as const;
 type FeatureKey = typeof featureKeys[number];
 /** The features What's new leads with, each linking to its section. */
-export const newKeys = ['privates', 'packs', 'languages'] as const satisfies readonly FeatureKey[];
+export const newKeys = ['credentials', 'privates', 'packs'] as const satisfies readonly FeatureKey[];
 export const costKeys = ['cardFees', 'sms'] as const;
 type CostKey = typeof costKeys[number];
 export const securityKeys = ['Cards', 'Encrypted', 'Backups', 'Households', 'Roles', 'Audit', 'Erasure', 'Server'] as const;

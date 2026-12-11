@@ -82,4 +82,6 @@ export const flavour: DemoFlavour = {
       'Lower weights under control unless your coach says to drop them.',
     ],
   },
+  // Its members join no governing body; its staff keep the credentials every flavour does.
+  credentials: { governingBodies: [], kidsTag: 'Strength' },
 };
