@@ -4,9 +4,9 @@ on:
   push:
     branches: [main, next, 'task/**', 'integration/**']
     tags: ['v*']
-    paths: ['e2e/upgrade/**', 'packages/db/**', 'deploy/container/**', 'deploy/compose.yaml', 'apps/server/src/core/secrets*', 'apps/server/src/cli/restore*', 'deploy/postgres/**', 'deploy/Dockerfile', 'apps/server/src/areas/health/**', '.github/workflows/upgrade.yml']
+    paths: ['e2e/upgrade/**', 'packages/db/**', 'deploy/container/**', 'deploy/compose.yaml', 'apps/server/src/core/secrets*', 'apps/server/src/cli/restore*', 'apps/server/src/core/secret-files*', 'apps/server/src/cli/init*', 'deploy/postgres/**', 'deploy/Dockerfile', 'apps/server/src/areas/health/**', 'deploy/install.sh', 'deploy/host.sh', 'deploy/lib.sh', 'deploy/update.sh', 'deploy/rotate-key.sh', 'deploy/restore.sh', '.github/workflows/upgrade.yml']
   pull_request:
-    paths: ['e2e/upgrade/**', 'packages/db/**', 'deploy/container/**', 'deploy/compose.yaml', 'apps/server/src/core/secrets*', 'apps/server/src/cli/restore*', 'deploy/postgres/**', 'deploy/Dockerfile', 'apps/server/src/areas/health/**', '.github/workflows/upgrade.yml']
+    paths: ['e2e/upgrade/**', 'packages/db/**', 'deploy/container/**', 'deploy/compose.yaml', 'apps/server/src/core/secrets*', 'apps/server/src/cli/restore*', 'apps/server/src/core/secret-files*', 'apps/server/src/cli/init*', 'deploy/postgres/**', 'deploy/Dockerfile', 'apps/server/src/areas/health/**', 'deploy/install.sh', 'deploy/host.sh', 'deploy/lib.sh', 'deploy/update.sh', 'deploy/rotate-key.sh', 'deploy/restore.sh', '.github/workflows/upgrade.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -41,6 +41,25 @@ jobs:
           name: upgrade-report
           path: e2e/coverage/upgrade/
           retention-days: 7
+      - name: Remove the throwaway image
+        if: ${{ always() }}
+        run: timeout 120 docker image rm "$IMAGE"
+  # The previous release's installer install, moved to this image, rolled back and moved again (e2e/upgrade/README.md,
+  # "Installer installs").
+  installer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      IMAGE: plaingym:installer-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24.22.1
+      - run: node scripts/release/build-image.mjs "$IMAGE"
+      - run: node e2e/upgrade/installer.mjs "$IMAGE"
       - name: Remove the throwaway image
         if: ${{ always() }}
         run: timeout 120 docker image rm "$IMAGE"

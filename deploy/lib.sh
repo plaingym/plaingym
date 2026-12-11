@@ -69,6 +69,121 @@ update_channel_file() {
   printf '%s\n' "# Written by update.sh; don't edit. The app reads the update channel .env names (UPDATE_CHANNEL)." \
     'services:' '  app:' '    environment:' "      UPDATE_CHANNEL: '\${UPDATE_CHANNEL:-stable}'"
 }
+# --- Secret files (deploy/README.md, "Secret files") ----------------------------------------------------------------
+# The six bootstrap secrets stay in .env, which the previous minor release reads after a rollback, and are also written
+# as files in the secrets volume by the init service of compose.yaml (or of secret-files.yaml, for a compose.yaml from
+# before it). Once the files are checked equal to .env, secret-files.yaml points the app at them; every Compose call
+# these scripts make adds it (compose_exec), and it is never listed in COMPOSE_FILE, so an older release's scripts never
+# load it. Only rotate-key.sh changes a secret, in .env and in its file.
+secret_names='POSTGRES_PASSWORD APP_PASSWORD MAINTENANCE_PASSWORD APP_ENCRYPTION_KEY AUTH_SECRET SETUP_TOKEN'
+secret_directory=/run/secrets/plaingym
+# Whether .env holds every bootstrap secret, as an installer install's does. An install that keeps them elsewhere gets
+# no files from these scripts.
+secret_files_apply() {
+  for secret_name in $secret_names; do [ -n "$(read_env "$secret_name")" ] || return 1; done
+}
+# The file name of a secret in the volume: its variable in lower case.
+secret_file() { printf '%s/%s\n' "$secret_directory" "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"; }
+# The init service, exactly as compose.yaml defines it (deploy/test/update.sh compares the two). It runs as root to
+# give each file its owner and mode, with no network; its profile keeps `docker compose up` from starting it. An image
+# from before the files has no init and exits 3. The setup link the init prints last stays out of the output, and its
+# status is the init's own, never grep's.
+# shellcheck disable=SC2016 # Compose and the container expand these, not this shell.
+secret_files_init() {
+  printf '%s\n' '  init:' '    image: ${APP_IMAGE:?set an explicit version or digest}' '    profiles: [init]' '    user: "0"' \
+    '    network_mode: none' '    read_only: true' '    cap_drop: [ALL]' '    cap_add: [CHOWN, DAC_OVERRIDE]' \
+    '    security_opt: [no-new-privileges:true]' '    entrypoint:' '      - sh' '      - -c' '      - >-' \
+    '        [ -f /app/deploy/secret-files.sh ] || exit 3;' '        out=$$(gym-app init) || exit;' \
+    '        printf "%s\n" "$$out" | grep -v "^Setup link: " || true' '    environment:' '      GYM_HOSTNAME: ${GYM_HOSTNAME:?required}'
+  for secret_name in $secret_names; do printf '      %s: ${%s:?required}\n' "$secret_name" "$secret_name"; done
+  for secret_name in $secret_names; do printf '      %s_FILE: %s\n' "$secret_name" "$(secret_file "$secret_name")"; done
+  printf '%s\n' '    volumes:' "      - secrets:$secret_directory"
+}
+# The text of secret-files.yaml: the app reads the five files it uses (never POSTGRES_PASSWORD's, which its user can't
+# read), beside the .env values they equal. For a compose.yaml from before the files, also the init and its volume.
+secret_files_text() {
+  printf '%s\n' "# Written by the host scripts; don't edit. The app reads its bootstrap secrets from the files the init wrote" \
+    '# from .env, which keeps them too (deploy/README.md, "Secret files"). Delete it to have the app read .env alone.' 'services:'
+  secret_files_own=false
+  grep -q '^  init:[[:space:]]*$' "$ROOT/compose.yaml" || { secret_files_own=true; secret_files_init; }
+  printf '%s\n' '  app:' '    environment:'
+  for secret_name in $secret_names; do
+    [ "$secret_name" = POSTGRES_PASSWORD ] || printf '      %s_FILE: %s\n' "$secret_name" "$(secret_file "$secret_name")"
+  done
+  printf '%s\n' '    volumes:' "      - secrets:$secret_directory:ro"
+  [ "$secret_files_own" = false ] || printf '%s\n' 'volumes:' '  secrets:'
+}
+# secret_compose IMAGE ARGS...: Compose with the candidate secret-files.yaml (.secret-files.next) and IMAGE as the app's
+# and the init's image, both confined to this call.
+secret_compose() (
+  secret_compose_image=$1
+  shift
+  # The exec replaces only this subshell, so the calling script can continue.
+  compose_exec_with "$ROOT/.secret-files.next" "$secret_compose_image" --profile init "$@"
+)
+# secret_files_sync IMAGE: write the bootstrap secrets in .env as files through IMAGE's init, which keeps a file that
+# exists and refuses one that differs from .env, then point the app at them (secret-files.yaml). Returns 0 once every
+# file equals .env; 3 when nothing applies (.env lacks a secret, the app runs multi-gym, or IMAGE predates the files),
+# which leaves secret-files.yaml as it was; and 1 when the files can't be written, one differs from .env, or the app's
+# Compose settings can't be read, which
+# removes secret-files.yaml so the app reads .env alone, as before the files. The init's lines go to the output; it
+# prints no value.
+secret_files_sync() {
+  secret_files_apply || return 3
+  # A multi-gym app never holds the maintenance role, nor its file (deploy/README.md, "Which process holds the
+  # maintenance role"); this directory's compose.yaml runs one gym, so only an install's own Compose files change it.
+  # Settings that can't be read could be a multi-gym app's, so the app reads .env alone.
+  if ! secret_app_config=$(compose config app 2>/dev/null); then
+    rm -f "$ROOT/secret-files.yaml"
+    echo "Could not read the app service's settings (docker compose config app), so the app reads its bootstrap secrets from .env alone." >&2
+    return 1
+  fi
+  if printf '%s\n' "$secret_app_config" | grep -Eq '^[[:space:]]+TENANCY: ["'\'']?multi["'\'']?[[:space:]]*$'; then
+    if [ -f "$ROOT/secret-files.yaml" ]; then
+      rm -f "$ROOT/secret-files.yaml"
+      echo 'The app runs TENANCY=multi, so it reads its bootstrap secrets from .env alone again.'
+    fi
+    return 3
+  fi
+  if ! secret_files_text > "$ROOT/.secret-files.next"; then
+    rm -f "$ROOT/.secret-files.next" "$ROOT/secret-files.yaml"
+    echo 'Could not write secret-files.yaml (is the disk full?), so the app reads its bootstrap secrets from .env alone.' >&2
+    return 1
+  fi
+  secret_status=0
+  secret_compose "$1" run --rm --no-deps -T init </dev/null || secret_status=$?
+  case "$secret_status" in
+    0) if mv -f "$ROOT/.secret-files.next" "$ROOT/secret-files.yaml"; then return 0; fi ;;
+    3) rm -f "$ROOT/.secret-files.next"; return 3 ;;
+  esac
+  rm -f "$ROOT/.secret-files.next" "$ROOT/secret-files.yaml"
+  echo 'The bootstrap secrets in .env could not be checked against their files (reason above), so the app reads them from .env alone, as it did before the files. See deploy/README.md, "Secret files".' >&2
+  return 1
+}
+# secret_key_file KEY: replace APP_ENCRYPTION_KEY's file with KEY, written whole beside it and renamed into place with
+# the init's owner and mode, then read back. rotate-key.sh calls it once .env names KEY. The key reaches the one-off
+# container through its environment, never a command line, and the partial file is root's alone until its chown.
+secret_key_file() {
+  secret_files_text > "$ROOT/.secret-files.next" || { rm -f "$ROOT/.secret-files.next"; return 1; }
+  secret_status=0
+  export SECRET_FILES_KEY="$1"
+  # shellcheck disable=SC2016 # Expanded in the container.
+  secret_compose "$(read_env APP_IMAGE)" run --rm --no-deps -T --entrypoint sh -e SECRET_FILES_KEY init -c '
+    set -eu
+    umask 077
+    file=$APP_ENCRYPTION_KEY_FILE
+    printf %s "$SECRET_FILES_KEY" > "$file.rotate"
+    chmod 0600 "$file.rotate"
+    chown 1000:1000 "$file.rotate"
+    sync "$file.rotate"
+    mv -f "$file.rotate" "$file"
+    sync "$(dirname "$file")"
+    [ "$(cat "$file")" = "$SECRET_FILES_KEY" ]
+  ' </dev/null || secret_status=$?
+  unset SECRET_FILES_KEY
+  rm -f "$ROOT/.secret-files.next"
+  return "$secret_status"
+}
 valid_repository() {
   printf '%s\n' "$1" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' || return 1
   # Dot-only path segments normalize outside the requested repository.
@@ -102,14 +217,21 @@ owner_compose_files() {
       path = $i; sub(/^\.\//, "", path)
       if (path == "") continue
       if (path !~ /^\//) path = root "/" path
-      if (path == root "/compose.yaml" || path == root "/schema-compatibility.yaml" || path == root "/infrastructure-images.yaml" || path == root "/update-channel.yaml") continue
+      if (path == root "/compose.yaml" || path == root "/schema-compatibility.yaml" || path == root "/infrastructure-images.yaml" || path == root "/update-channel.yaml" || path == root "/secret-files.yaml") continue
       print path
     } }' | while IFS= read -r owner_path; do [ ! -e "$owner_path" ] || printf '%s\n' "$owner_path"; done
 }
 compose_exec() {
-  # Files listed later win: compose.yaml, the install's own files, then the schema guard, then the images and the update
-  # channel update.sh manages. Loading the owner's files keeps their settings (a mount, a limit) through every update
-  # and rollback.
+  compose_exec_with "$ROOT/secret-files.yaml" '' "$@"
+}
+# compose_exec_with SECRET_FILES IMAGE ARGS...: compose_exec with SECRET_FILES as the secret files' file when it exists
+# (secret_compose passes its candidate), and IMAGE, when not empty, as APP_IMAGE for this one call.
+compose_exec_with() {
+  compose_secret_file=$1 compose_app_image=$2
+  shift 2
+  # Files listed later win: compose.yaml, the secret files' (secret_files_text), the install's own files, then the
+  # schema guard, then the images and the update channel update.sh manages. Loading the owner's files keeps their
+  # settings (a mount, a limit) through every update and rollback.
   if [ -f "$ROOT/update-channel.yaml" ]; then set -- -f "$ROOT/update-channel.yaml" "$@"; fi
   if [ -f "$ROOT/infrastructure-images.yaml" ]; then set -- -f "$ROOT/infrastructure-images.yaml" "$@"; fi
   if [ -f "$ROOT/schema-compatibility.yaml" ]; then
@@ -121,7 +243,10 @@ compose_exec() {
 '
   set -f
   for owner_file in $owner_files; do set -- -f "$owner_file" "$@"; done
-  exec docker compose --project-directory "$ROOT" --env-file "$ROOT/.env" -f "$ROOT/compose.yaml" "$@"
+  if [ -f "$compose_secret_file" ]; then set -- -f "$compose_secret_file" "$@"; fi
+  set -- docker compose --project-directory "$ROOT" --env-file "$ROOT/.env" -f "$ROOT/compose.yaml" "$@"
+  if [ -n "$compose_app_image" ]; then set -- env APP_IMAGE="$compose_app_image" "$@"; fi
+  exec "$@"
 }
 # A release version: vX.Y.Z without leading zeros or a suffix.
 valid_version() {

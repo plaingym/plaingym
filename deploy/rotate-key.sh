@@ -1,8 +1,9 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
 # ./rotate-key.sh   Replace APP_ENCRYPTION_KEY (deploy/README.md, "Rotating the encryption key"): stop the app,
-#                   re-encrypt every stored secret with a new key, write that key to .env and start the app with it.
-#                   Until it finishes, both keys stay in .rotate-key.inflight; run it again to finish an interrupted one.
+#                   re-encrypt every stored secret with a new key, write that key to .env and then to its file in the
+#                   secrets volume, and start the app with it. Until it finishes, both keys stay in
+#                   .rotate-key.inflight; run it again to finish an interrupted one.
 # The exit trap calls cleanup and what it uses, which shellcheck reads as unreachable.
 # shellcheck disable=SC2317
 set -eu
@@ -85,10 +86,11 @@ require_single_gym() {
   # environment file, and the app may be stopped. Exit 10 is this check's own.
   install_status=0
   # shellcheck disable=SC2016
-  compose run --rm --no-deps -T --entrypoint sh app -c 'if [ "${TENANCY:-}" = multi ] || [ -z "${MAINTENANCE_DATABASE_URL:-}" ]; then exit 10; fi' </dev/null || install_status=$?
+  # The maintenance URL may also come from MAINTENANCE_PASSWORD_FILE, which the image builds it from (secret files).
+  compose run --rm --no-deps -T --entrypoint sh app -c 'if [ "${TENANCY:-}" = multi ] || { [ -z "${MAINTENANCE_DATABASE_URL:-}" ] && [ -z "${MAINTENANCE_PASSWORD_FILE:-}" ]; }; then exit 10; fi' </dev/null || install_status=$?
   case "$install_status" in
     0) ;;
-    10) fail 'rotate-key.sh is for single-gym installs, and the app service here runs TENANCY=multi or has no MAINTENANCE_DATABASE_URL. This run changed nothing; deploy/README.md, "Rotating the encryption key", has the commands to run instead.' ;;
+    10) fail 'rotate-key.sh is for single-gym installs, and the app service here runs TENANCY=multi or has neither MAINTENANCE_DATABASE_URL nor MAINTENANCE_PASSWORD_FILE. This run changed nothing; deploy/README.md, "Rotating the encryption key", has the commands to run instead.' ;;
     *) fail 'Could not check the app service in a one-off container (reason above). This run changed nothing; run this again once that is fixed.' ;;
   esac
 }
@@ -152,6 +154,13 @@ else
 fi
 
 wait_for_database || fail 'PostgreSQL is not accepting connections (see docker compose ps postgres). This run changed nothing; run this again once it is.'
+# The secret files (deploy/README.md, "Secret files"): checked against .env before the app stops, so every container
+# below reads its key from .env alone unless the key's file equals it. A run cut short after .env named the new key
+# left the old key in the file, so that check fails until the file is written below.
+key_file=true
+files_status=0
+secret_files_sync "$(read_env APP_IMAGE)" || files_status=$?
+[ "$files_status" -ne 3 ] || key_file=false
 if [ "$current" = "$old" ]; then
   stopped=true
   compose stop app
@@ -185,6 +194,14 @@ if [ "$current" = "$old" ]; then
     || { rm -f "$ROOT/.env.next"; fail 'Could not write the new key to .env (is the disk full?); rerun with the same keys in .rotate-key.inflight.'; }
   sync
   switched=true
+fi
+# The key's file follows .env, inside the same recovery: until it names the new key, .rotate-key.inflight keeps both
+# keys, the app stays stopped, and the next run writes it again. Then the files are checked again, and the app reads
+# them from its start below.
+if [ "$key_file" = true ]; then
+  secret_key_file "$new" \
+    || fail 'The stored secrets and .env use the new key, but its file in the secrets volume could not be written (reason above). The app stays stopped; run ./rotate-key.sh again.'
+  secret_files_sync "$(read_env APP_IMAGE)" || true
 fi
 # Idempotent even after a crash between the .env rename and this grant.
 restore_connect || fail 'CONNECT could not be restored. Run ./rotate-key.sh again.'

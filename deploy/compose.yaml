@@ -145,6 +145,41 @@ services:
       app: {condition: service_healthy}
     logging: *logging
     networks: [web]
+  # Writes the bootstrap secrets in .env as files in the secrets volume, keeps a file that exists and refuses a value
+  # that differs from its file (deploy/README.md, "Secret files"). install.sh, update.sh and rotate-key.sh run it with
+  # `docker compose run --rm init`, then point the app at the files with secret-files.yaml; .env keeps every value.
+  init:
+    image: ${APP_IMAGE:?set an explicit version or digest}
+    profiles: [init]
+    user: "0"
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE]
+    security_opt: [no-new-privileges:true]
+    entrypoint:
+      - sh
+      - -c
+      - >-
+        [ -f /app/deploy/secret-files.sh ] || exit 3;
+        out=$$(gym-app init) || exit;
+        printf "%s\n" "$$out" | grep -v "^Setup link: " || true
+    environment:
+      GYM_HOSTNAME: ${GYM_HOSTNAME:?required}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?required}
+      APP_PASSWORD: ${APP_PASSWORD:?required}
+      MAINTENANCE_PASSWORD: ${MAINTENANCE_PASSWORD:?required}
+      APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:?required}
+      AUTH_SECRET: ${AUTH_SECRET:?required}
+      SETUP_TOKEN: ${SETUP_TOKEN:?required}
+      POSTGRES_PASSWORD_FILE: /run/secrets/plaingym/postgres_password
+      APP_PASSWORD_FILE: /run/secrets/plaingym/app_password
+      MAINTENANCE_PASSWORD_FILE: /run/secrets/plaingym/maintenance_password
+      APP_ENCRYPTION_KEY_FILE: /run/secrets/plaingym/app_encryption_key
+      AUTH_SECRET_FILE: /run/secrets/plaingym/auth_secret
+      SETUP_TOKEN_FILE: /run/secrets/plaingym/setup_token
+    volumes:
+      - secrets:/run/secrets/plaingym
 networks:
   database:
     internal: true
@@ -154,3 +189,4 @@ volumes:
   appdata:
   caddy_data:
   caddy_config:
+  secrets:

@@ -186,6 +186,10 @@ fi
 if [ "$existing" = false ] && [ "$channel" != nightly ] && nightly_version "$(installed_version "$image" || true)"; then
   fail "$image is a nightly prerelease, which needs --channel nightly (UPDATE_CHANNEL=nightly). Nothing was started: remove $ROOT, then run install.sh again with --channel nightly."
 fi
+# The bootstrap secrets as files too (deploy/README.md, "Secret files"): the init writes each from .env, or keeps the
+# one an earlier run wrote, and the app reads them beside .env, which keeps every value. When they can't be checked,
+# the app reads .env alone, as before them. The init's lines name only files; a failure's reason goes to stderr.
+secret_files_sync "$image" >/dev/null || true
 compose up -d --pull missing --wait --wait-timeout 180
 compose exec -T app /app/deploy/database.sh migrate
 compose exec -T app node /app/deploy/healthcheck.mjs

@@ -114,6 +114,11 @@ differs from its file, or a file that can't be read or is empty, refuses the sta
 When `DATABASE_URL` or `MAINTENANCE_DATABASE_URL` is unset, it is built from the role password's file, `PGHOST`,
 `PGPORT` and `POSTGRES_DB`.
 
+An installer's install keeps all six values in `.env` and has them as files too: `install.sh`, `update.sh` and
+`rotate-key.sh` write the files from `.env` and pass the app its five through `secret-files.yaml`, which they add to
+their own Compose commands and no `COMPOSE_FILE` lists, so a plain `docker compose` command runs the app on `.env`
+alone ([installs made by the installer](../deploy/README.md#secret-files)).
+
 | Variable | Default | Meaning |
 | :--- | :--- | :--- |
 | `POSTGRES_PASSWORD_FILE` | unset | A file holding `POSTGRES_PASSWORD`. The PostgreSQL image reads it itself, and refuses it beside `POSTGRES_PASSWORD`. |

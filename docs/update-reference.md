@@ -104,7 +104,10 @@ next run uses the new one. The updater never rewrites `compose.yaml`, the `Caddy
 `postgres/01-roles.sh`, and changes `.env` only for the image pins and `COMPOSE_FILE`; the
 first `COMPOSE_FILE` line it writes lists the override file Compose would load by default
 (the first that exists of `compose.override.yml`, `compose.override.yaml`,
-`docker-compose.override.yml` and `docker-compose.override.yaml`). A
+`docker-compose.override.yml` and `docker-compose.override.yaml`). Beside them it writes
+`secret-files.yaml`, which points the app at the bootstrap secrets' files once they equal
+`.env`, and which no `COMPOSE_FILE` lists; `.env` keeps every secret, so a rollback to the
+previous release starts on it ([Secret files](../deploy/README.md#secret-files)). A
 release changing those configuration files still names the required manual steps in its
 upgrade notes. The PostgreSQL and Caddy images themselves do move with releases; see
 [PostgreSQL and Caddy images](#postgresql-and-caddy-images). Signed releases without
@@ -367,6 +370,9 @@ delete the marker.
   partial or uncertain attempt keeps the fence and app stopped.
 * A refusal that finds a value neither key opens and none under the new key (exit 4) proves
   no attempt committed anything, so it restarts the app too.
+* On an install with secret files, the key's file follows `.env` inside the same recovery: a
+  run stopped between the two keeps the app stopped and the marker, and the next run writes
+  the file before starting the app ([Rotating the encryption key](../deploy/README.md#rotating-the-encryption-key)).
 
 The marker records this distinction durably before each attempt. The one-off command bypasses
 the image's normal entrypoint so a retained fence can't block the maintenance connection

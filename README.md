@@ -175,6 +175,8 @@ families together. Payment issues stay off the shared screen.
 
 A one-command install and setup wizard, encrypted backups with restore, nightly patch
 updates with rollback, health checks, CSV import and export, and an optional gym website.
+The installer keeps the server's passwords and encryption key in its private `.env` and
+in a secrets volume, where the app reads them from files ([secret files](deploy/README.md#secret-files)).
 A NAS runs it from one Compose file with two values filled in.
 Where the updater container installs updates (`UPDATER=sidecar`), an owner can also ask for
 a newer release from **Settings → Updates** with "Update now", and see how it went on the

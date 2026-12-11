@@ -350,6 +350,9 @@ swap_image() { # TARGET
     stage=pull
     APP_IMAGE="$1" compose pull app
   fi
+  # The secret files, checked against .env by the target's own init before anything stops (lib.sh, secret_files_sync):
+  # the target reads them, or .env alone when they can't be checked. An image from before them reads .env anyway.
+  secret_files_sync "$1" || true
   stage=snapshot
   # From here on a run killed outright leaves the marker, and the next run starts the pinned image first. It holds the
   # versions, when the app stopped, and why it was left (- while the swap runs; see inflight_mark).
@@ -501,7 +504,8 @@ own_app_image() {
   own_compose_files || return 1
   own_probe=plaingym-update-probe
   own_images=$(APP_IMAGE=$own_probe compose config --images app 2>/dev/null) || return 1
-  [ -n "$own_images" ] && [ "$own_images" != "$own_probe" ]
+  # Compose lists the images of the services the app depends on too, in no fixed order.
+  [ -n "$own_images" ] && ! printf '%s\n' "$own_images" | grep -qxF -- "$own_probe"
 }
 # Sets infra_postgres and infra_caddy to the images to move to, and pulls and checks them before anything stops.
 # Returns 2 when an image can't be pulled, and 1 when one fails its check or the Compose files can't be written.
@@ -1214,6 +1218,11 @@ if [ -f "$INFLIGHT" ]; then
   count_failure
   finish rolled_back interrupted 1
 fi
+
+# The expand step of the secret files (deploy/README.md, "Secret files"): an install whose files this updater hasn't
+# written yet, such as one an older updater moved to this release, gets them now from .env through the running image's
+# init. The app reads them from its next start; .env keeps every value, and a failure only leaves the app on .env.
+if [ ! -f "$ROOT/secret-files.yaml" ] && secret_files_apply; then secret_files_sync "$current" || true; fi
 
 if [ "$requested_rollback" = true ]; then
   [ -s "$ROOT/version-history.tsv" ] || fail 'No version history exists. Restore the pre-upgrade snapshot; see docs/restoring.md.'

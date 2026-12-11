@@ -14,29 +14,85 @@ cat > "$temporary/bin/docker" <<'MOCK'
 #!/bin/sh
 set -eu
 printf '%s\n' "$*" >> "$CALLS"
+arguments="$*"
+env_value() { awk -v key="$1" 'index($0, key "=") == 1 { value = substr($0, length(key) + 2) } END { print value }' "$INSTALL/.env"; }
+# The secrets volume of an install with secret files: one file per secret, named in lower case.
+volume_file() { printf '%s/.volume/%s\n' "$INSTALL" "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"; }
+# What the image does when the app or a maintenance one-off starts: with secret-files.yaml loaded, a key file that
+# differs from .env refuses the start.
+app_reads() {
+  case "$arguments" in
+    *"-f $INSTALL/secret-files.yaml "*)
+      [ "$(cat "$(volume_file APP_ENCRYPTION_KEY)")" = "$(env_value APP_ENCRYPTION_KEY)" ] \
+        || { echo 'APP_ENCRYPTION_KEY is set and differs from the file APP_ENCRYPTION_KEY_FILE names; remove one of the two. Refusing to start.' >&2; exit 1; } ;;
+  esac
+}
+# The app itself: only the key the stored secrets use opens them (the rotation's one-off is given both keys).
+app_starts() {
+  app_reads
+  [ "$(cat "$INSTALL/.stored")" = "$(env_value APP_ENCRYPTION_KEY)" ] || { echo 'The stored secrets do not open with this key.' >&2; exit 1; }
+}
+# Runs of the init so far in this case; FAIL_AT=init-signal and resync-signal stop the script during the first and second.
+init_run() {
+  runs=$(($(cat "$INSTALL/.init-runs" 2>/dev/null || echo 0) + 1))
+  echo "$runs" > "$INSTALL/.init-runs"
+  case "${FAIL_AT:-}:$runs" in init-signal:1|resync-signal:2) kill -TERM "$PPID"; exit 1 ;; esac
+}
 case "$*" in
   *' ps --status running --services') [ "${APP_DOWN:-}" = true ] || echo app ;;
   *' run --rm --no-deps -T --entrypoint node -e NEW_APP_ENCRYPTION_KEY app /app/maintenance.mjs rotate-key')
     # The entrypoint checks app connectivity and cannot run while CONNECT is fenced.
     grep -qx 'may_have_committed=true' "$INSTALL/.rotate-key.inflight" || exit 99
     printf '%s\n' "${NEW_APP_ENCRYPTION_KEY:-}" > "$RECEIVED"
+    app_reads
     [ "${FAIL_AT:-}" != partial ] || exit 2
     [ "${FAIL_AT:-}" != killed ] || exit 137
     [ "${FAIL_AT:-}" != unexpected ] || exit 1
     [ "${FAIL_AT:-}" != signal ] || { kill -TERM "$PPID"; exit 1; }
     case "${FAIL_AT:-}" in rotate|preflight-connect) echo 'Stored secrets open with neither key, so this run changed nothing.' >&2; exit 3 ;; esac
-    [ "${FAIL_AT:-}" != unstarted ] || { echo 'No stored secret uses the new key yet.' >&2; exit 4; } ;;
+    [ "${FAIL_AT:-}" != unstarted ] || { echo 'No stored secret uses the new key yet.' >&2; exit 4; }
+    printf '%s\n' "$NEW_APP_ENCRYPTION_KEY" > "$INSTALL/.stored" ;;
   *' run --rm --no-deps -T --entrypoint node app /app/maintenance.mjs restore-connect')
     # A one-off like the rotation: the key never reaches it, and the host decides when the fence lifts.
     [ -z "${NEW_APP_ENCRYPTION_KEY:-}" ] || exit 98
-    case "${FAIL_AT:-}" in connect|preflight-connect) exit 1 ;; esac ;;
+    case "${FAIL_AT:-}" in connect|preflight-connect) exit 1 ;; esac
+    app_reads ;;
+  *' --profile init run --rm --no-deps -T init')
+    # The init, as gym-app init does it: every value checked against its file before any file is written. It runs with
+    # the candidate secret-files.yaml only, and never with a key in its environment.
+    case "$*" in *"-f $INSTALL/.secret-files.next "*) [ -f "$INSTALL/.secret-files.next" ] ;; *) exit 97 ;; esac
+    [ -z "${SECRET_FILES_KEY:-}" ] || exit 98
+    init_run
+    [ "${INIT_STATUS:-0}" -eq 0 ] || exit "$INIT_STATUS"
+    for name in POSTGRES_PASSWORD APP_PASSWORD MAINTENANCE_PASSWORD APP_ENCRYPTION_KEY AUTH_SECRET SETUP_TOKEN; do
+      if [ -f "$(volume_file "$name")" ] && [ "$(cat "$(volume_file "$name")")" != "$(env_value "$name")" ]; then
+        echo "$name is set and differs from the file ${name}_FILE names; remove one of the two. Refusing to start." >&2
+        exit 1
+      fi
+    done
+    mkdir -p "$INSTALL/.volume"
+    for name in POSTGRES_PASSWORD APP_PASSWORD MAINTENANCE_PASSWORD APP_ENCRYPTION_KEY AUTH_SECRET SETUP_TOKEN; do
+      if [ -f "$(volume_file "$name")" ]; then echo "kept ${name}_FILE"
+      else printf '%s' "$(env_value "$name")" > "$(volume_file "$name")"; echo "seeded ${name}_FILE"; fi
+    done ;;
+  *' --profile init run --rm --no-deps -T --entrypoint sh -e SECRET_FILES_KEY init -c '*)
+    # The key file's own write runs for real, on the test's volume; the key arrives only in the environment.
+    case "$*" in *"-f $INSTALL/.secret-files.next "*) [ -f "$INSTALL/.secret-files.next" ] ;; *) exit 97 ;; esac
+    [ -n "${SECRET_FILES_KEY:-}" ] || exit 96
+    key_file=$(volume_file APP_ENCRYPTION_KEY)
+    case "${FAIL_AT:-}" in
+      key-file) echo 'sh: 1: cannot create the file: No space left on device' >&2; exit 2 ;;
+      key-file-signal) printf '%s' "${SECRET_FILES_KEY%????????????????}" > "$key_file.rotate"; kill -TERM "$PPID"; exit 1 ;;
+    esac
+    for script do :; done
+    APP_ENCRYPTION_KEY_FILE=$key_file sh -c "$script" ;;
   *' run --rm --no-deps -T --entrypoint sh app -c '*)
     # The install check runs for real, with the app service's settings: a single-gym install's unless a case sets others.
     [ "${FAIL_AT:-}" != check ] || exit 125
     for check do :; done
     TENANCY=${APP_TENANCY-single} MAINTENANCE_DATABASE_URL=${APP_MAINTENANCE_URL-postgres://maintenance} sh -c "$check" ;;
   *' run '*) echo 'Unexpected rotation command' >&2; exit 99 ;;
-  *'up -d '*) [ "${FAIL_AT:-}" != startup ] ;;
+  *'up -d '*) [ "${FAIL_AT:-}" != startup ]; app_starts ;;
   *' exec -T postgres sh -c exec pg_isready '*)
     # The database answers after STARTING_CHECKS failed checks, or never with FAIL_AT=database.
     [ "${FAIL_AT:-}" != database ] || exit 2
@@ -72,13 +128,20 @@ MOCK
 chmod 0700 "$temporary/bin/docker" "$temporary/bin/awk"
 [ "$(id -u)" -eq 0 ] || { echo 'Run this test as root in a disposable environment.' >&2; exit 1; }
 original=$(printf 'a%.0s' $(seq 64))
-make_install() {
+make_install() { # NAME [files]: with files, an installer's .env holding every bootstrap secret, and its compose.yaml
   case_dir="$temporary/$1"
   export INSTALL="$case_dir"
   mkdir "$case_dir"
   cp "$source_dir/rotate-key.sh" "$source_dir/lib.sh" "$case_dir/"
   : > "$case_dir/compose.yaml"
   printf 'APP_IMAGE=example:v1.0.0\nAPP_ENCRYPTION_KEY=%s\nFAKE_SECRET=private-test-value\n' "$original" > "$case_dir/.env"
+  if [ "${2:-}" = files ]; then
+    cp "$source_dir/compose.yaml" "$case_dir/compose.yaml"
+    printf 'GYM_HOSTNAME=gym.example.com\nPOSTGRES_PASSWORD=%s\nAPP_PASSWORD=%s\nMAINTENANCE_PASSWORD=%s\nAUTH_SECRET=%s\nSETUP_TOKEN=%s\n' \
+      private-postgres-password private-app-password private-maintenance-password private-auth-secret private-setup-token >> "$case_dir/.env"
+  fi
+  # The key the stored secrets open with (the fixture's rotation moves it).
+  printf '%s\n' "$original" > "$case_dir/.stored"
   : > "$CALLS"
   rm -f "$RECEIVED"
 }
@@ -356,4 +419,94 @@ if sh "$case_dir/rotate-key.sh" > "$temporary/output" 2>&1; then exit 1; fi
 grep -q 'neither key' "$temporary/output"
 [ "$(key_of)" = "$original" ]
 [ ! -s "$CALLS" ]
-echo 'PASS: key rotation order, fenced entrypoint bypass, database wait, durable retry state, definite refusals, exit 4 clearing uncertainty, uncertain failures, resume, no key on a command line.'
+
+# --- Secret files (deploy/README.md, "Secret files") ------------------------------------------------------------------
+# no_leaks with the other bootstrap secrets of an installer's .env.
+files_leaks() { no_leaks "$@" private-postgres-password private-app-password private-maintenance-password private-auth-secret private-setup-token; }
+volume_of() { cat "$case_dir/.volume/$1"; }
+# Every file equals its .env value, the app reads them, and .env's key opens the stored secrets.
+files_equal() {
+  for name in POSTGRES_PASSWORD APP_PASSWORD MAINTENANCE_PASSWORD APP_ENCRYPTION_KEY AUTH_SECRET SETUP_TOKEN; do
+    [ "$(volume_of "$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]')")" = "$(read_value "$name")" ] \
+      || { echo "The file of $name differs from .env" >&2; exit 1; }
+  done
+  [ -f "$case_dir/secret-files.yaml" ]
+  [ ! -e "$case_dir/.secret-files.next" ]
+  [ ! -e "$case_dir/.volume/app_encryption_key.rotate" ]
+  [ "$(cat "$case_dir/.stored")" = "$(key_of)" ]
+}
+read_value() { awk -v key="$1" 'index($0, key "=") == 1 { value = substr($0, length(key) + 2) } END { print value }' "$case_dir/.env"; }
+inflight_key() { awk -F= -v key="$1" '$1 == key { print $2 }' "$case_dir/.rotate-key.inflight"; }
+
+# An installer install: the files are checked against .env before the app stops, and the key's file follows .env once
+# the stored secrets use the new key, before the app starts with it.
+make_install files files
+sh "$case_dir/rotate-key.sh" > "$temporary/output" 2>&1
+new=$(cat "$RECEIVED")
+[ "$(key_of)" = "$new" ]
+files_equal
+[ "$(stat -c '%u:%g %a' "$case_dir/.volume/app_encryption_key")" = '1000:1000 600' ]
+[ ! -e "$case_dir/.rotate-key.inflight" ]
+[ "$(line_of ' -T init$')" -lt "$(line_of ' stop app')" ]
+[ "$(line_of ' rotate-key$')" -lt "$(line_of ' SECRET_FILES_KEY init ')" ]
+[ "$(line_of ' SECRET_FILES_KEY init ')" -lt "$(line_of ' up -d ')" ]
+grep -q -- "-f $case_dir/secret-files.yaml up -d " "$CALLS"
+grep -q 'runs with the new key' "$temporary/output"
+files_leaks "$original" "$new"
+
+# A crash or a failure at each step: .env names the key the stored secrets open with, the key's file names it or the
+# old key beside it in .rotate-key.inflight, the app never starts on a file that differs from .env, and the next run
+# leaves .env, the file and the stored secrets on the same new key.
+for failure in init-signal signal key-file key-file-signal resync-signal startup; do
+  make_install "files-$failure" files
+  if FAIL_AT="$failure" sh "$case_dir/rotate-key.sh" > "$temporary/output" 2>&1; then echo "Expected $failure to stop the rotation" >&2; exit 1; fi
+  [ -f "$case_dir/.rotate-key.inflight" ]
+  [ "$(inflight_key old)" = "$original" ]
+  new=$(inflight_key new)
+  [ "$(key_of)" = "$(cat "$case_dir/.stored")" ]
+  if [ -f "$case_dir/.volume/app_encryption_key" ]; then
+    case "$(volume_of app_encryption_key)" in "$original"|"$new") ;; *) echo "The key's file names neither key after $failure" >&2; exit 1 ;; esac
+  fi
+  case "$failure" in
+    init-signal|startup) ;;
+    *) if grep -q ' up -d ' "$CALLS"; then echo "Started the app after $failure" >&2; exit 1; fi ;;
+  esac
+  [ "$failure" != key-file ] || grep -qF 'its file in the secrets volume could not be written' "$temporary/output"
+  files_leaks "$original" "$new"
+  : > "$CALLS"
+  APP_DOWN=true sh "$case_dir/rotate-key.sh" > "$temporary/output" 2>&1
+  [ "$(key_of)" = "$new" ]
+  files_equal
+  [ ! -e "$case_dir/.rotate-key.inflight" ]
+  case "$failure" in
+    init-signal|signal) ;;
+    *) if grep -q ' rotate-key$' "$CALLS"; then echo "Rotated twice after $failure" >&2; exit 1; fi ;;
+  esac
+  files_leaks "$original" "$new"
+done
+
+# A key file an older rotate-key.sh left behind (it changed .env alone, after a rollback): the app reads .env alone
+# until this script writes the file again, then the files once more.
+make_install files-stale files
+sh "$case_dir/rotate-key.sh" > "$temporary/output" 2>&1
+stale=$(printf 'c%.0s' $(seq 64))
+awk -v key="$stale" '/^APP_ENCRYPTION_KEY=/ { print "APP_ENCRYPTION_KEY=" key; next } { print }' "$case_dir/.env" > "$case_dir/.env.stale"
+mv "$case_dir/.env.stale" "$case_dir/.env"
+printf '%s\n' "$stale" > "$case_dir/.stored"
+: > "$CALLS"
+sh "$case_dir/rotate-key.sh" > "$temporary/output" 2>&1
+grep -qF 'could not be checked against their files (reason above), so the app reads them from .env alone' "$temporary/output"
+new=$(cat "$RECEIVED")
+[ "$(key_of)" = "$new" ]
+files_equal
+files_leaks "$original" "$stale" "$new"
+
+# An image from before the files: no file is written, and the app reads .env as before.
+make_install files-old-image files
+INIT_STATUS=3 sh "$case_dir/rotate-key.sh" > "$temporary/output" 2>&1
+[ "$(key_of)" = "$(cat "$RECEIVED")" ]
+[ ! -e "$case_dir/secret-files.yaml" ]
+[ ! -e "$case_dir/.volume" ]
+if grep -q ' SECRET_FILES_KEY init ' "$CALLS"; then echo 'Wrote a key file the image never reads' >&2; exit 1; fi
+files_leaks "$original" "$(cat "$RECEIVED")"
+echo 'PASS: key rotation order, fenced entrypoint bypass, database wait, durable retry state, definite refusals, exit 4 clearing uncertainty, uncertain failures, resume, no key on a command line; the key file follows .env through a crash at each step.'

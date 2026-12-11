@@ -15,7 +15,8 @@ docker image rm plaingym:upgrade-check
 
 The Upgrade workflow runs on release tags, manually, and when this suite, database
 code, the migrate command (`apps/server/src/cli/restore*`), container scripts, the
-Dockerfile, Postgres role setup, production Compose configuration, secret reader, or
+Dockerfile, Postgres role setup, production Compose configuration, secret reader, the
+secret files' reader and init (`gym-app init`), the installer and host scripts, or
 health providers change. Results, dump sizes, per-table counts and SHA-256 checksums,
 timings, and phone/desktop screenshots are in `e2e/coverage/upgrade/`.
 
@@ -120,3 +121,48 @@ An HTTP error, timeout, another transport error, or an unrecovered request fails
 The runner removes its containers, volumes and networks on success or failure and
 reports anything left. The caller owns the image passed to it; the workflow removes
 the image it builds. Never point this harness at an existing installation.
+
+## Installer installs
+
+`installer.mjs IMAGE` checks that an install made by the previous release's own
+installer moves to the new image and back
+([Secret files](../../deploy/README.md#secret-files)). The previous release is the
+newest `vX.Y.Z` tag merged into HEAD other than one HEAD carries (`PREVIOUS_RELEASE`
+names another); its image is `ghcr.io/plaingym/app:vX.Y.Z`. The Upgrade workflow runs
+it as its own job, on Ubuntu 24.04 with passwordless sudo:
+
+```sh
+node scripts/release/build-image.mjs plaingym:installer-check
+node e2e/upgrade/installer.mjs plaingym:installer-check
+docker image rm plaingym:installer-check
+```
+
+It runs that release's `install.sh` from `git archive`, as root, with real Docker.
+Stubs on `PATH` stand in for only what would change the machine or needs public DNS:
+`apt-get`, `ufw`, `systemctl`, the swap commands, `getent` for `gym.localhost`
+(answered with `E2E_LOOPBACK`, where Caddy publishes ports 80 and 443) and `curl`,
+which trusts Caddy's local CA for the installer's public checks. Host setup still
+writes `/etc/apt/apt.conf.d/20auto-upgrades`, so run it only on a disposable
+machine. An S3 stand-in (versitygw) runs beside the install on its `database`
+network, as `s3`. It isn't an own Compose file: the previous release's updater
+refuses to update an install that has one. Then it:
+
+1. completes setup through the API, with backups to the stand-in, and takes a backup;
+2. moves the install to IMAGE with that release's `update.sh --unsigned`, and
+   installs this checkout's host files, as a signed release's update does. The
+   updater pulls the image it is given by a semver tag, so IMAGE is pushed to a
+   throwaway registry on the daemon's loopback as `v0.0.0-installer-ID`;
+3. runs this release's `update.sh`, whose expand step writes the secret files from
+   `.env`, and restarts the app: each file equals its `.env` value with the init's
+   owner and mode, the app gets the five files read-only and never PostgreSQL's,
+   and the newest backup passes `snapshot-check`, which opens the backup settings
+   with the key the app reads (only the newest: retention keeps one snapshot an
+   hour, so each new one prunes the one before);
+4. rotates the key with `rotate-key.sh`, checks the files and the backup taken
+   before it again, and takes a backup under the new key;
+5. rolls back with `update.sh --rollback`: the previous release starts and opens
+   that backup;
+6. updates to IMAGE again and checks the files and the newest backup once more.
+
+It removes the stand-in, the registry, its Compose project's containers, volumes and
+networks, its files, the tag, and the previous image unless it was already there.

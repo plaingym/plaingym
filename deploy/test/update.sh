@@ -188,7 +188,7 @@ case "$*" in
   'image inspect '*RepoDigests*) echo "ghcr.io/example/app@$DIGEST" ;;
   *' ps --status running --services') echo app ;;
   *' exec -T postgres '*) echo '20|1000' ;;
-  *' config --images app') echo "${APP_IMAGE:-}" ;;
+  *' config --images app') printf '%s\n' postgres:18 "${APP_IMAGE:-}" ;;
 esac
 MOCK
 cat > "$temporary/bin/curl" <<'MOCK'
@@ -343,4 +343,129 @@ for channel_value in nightlyx '"nightly' 'night ly' "'nightly\"" '"nightly # x"'
   [ ! -s "$CALLS" ]
   rm -rf "$case_dir"
 done
-echo 'PASS: coordinated snapshot, pull before capture, publication, startup/health failures, rollback, lock, version pinning, unlabelled images only with --unsigned, nightly manifests and schema guards only on the prerelease channel, and which key and channel take each release.'
+
+# --- Secret files (deploy/README.md, "Secret files") ------------------------------------------------------------------
+# The init block update.sh, install.sh and rotate-key.sh add for a compose.yaml from before it is compose.yaml's own.
+awk '/^  init:/ { inside = 1 } inside && /^[^ ]/ { exit } inside' "$source_dir/compose.yaml" > "$temporary/compose-init"
+in_lib "$temporary" secret_files_init > "$temporary/lib-init"
+diff "$temporary/compose-init" "$temporary/lib-init" || { echo "lib.sh's init differs from compose.yaml's." >&2; exit 1; }
+# The init emulated on the case's own volume, as gym-app init does it: every value checked against its file before any
+# file is written; the app refuses to start on a file that differs from .env.
+cat > "$temporary/bin/docker" <<'MOCK'
+#!/bin/sh
+set -eu
+printf '%s IMAGE=%s\n' "$*" "${APP_IMAGE:-configured}" >> "$CALLS"
+names='POSTGRES_PASSWORD APP_PASSWORD MAINTENANCE_PASSWORD APP_ENCRYPTION_KEY AUTH_SECRET SETUP_TOKEN'
+env_value() { awk -v key="$1" 'index($0, key "=") == 1 { value = substr($0, length(key) + 2) } END { print value }' "$INSTALL/.env"; }
+volume_file() { printf '%s/.volume/%s\n' "$INSTALL" "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"; }
+case "$*" in
+  'image inspect example:v1.0.1-local --format {{.Id}}') echo sha256:next ;;
+  'image inspect '*) echo sha256:previous ;;
+  *' ps --status running --services') echo app ;;
+  *' config app') [ "${CONFIG_STATUS:-0}" -eq 0 ] || exit "$CONFIG_STATUS"; printf '    environment:\n      TENANCY: %s\n' "${APP_TENANCY:-single}" ;;
+  *' --profile init run --rm --no-deps -T init')
+    case "$*" in *"-f $INSTALL/.secret-files.next "*) [ -f "$INSTALL/.secret-files.next" ] ;; *) exit 97 ;; esac
+    [ "${INIT_STATUS:-0}" -eq 0 ] || exit "$INIT_STATUS"
+    for name in $names; do
+      if [ -f "$(volume_file "$name")" ] && [ "$(cat "$(volume_file "$name")")" != "$(env_value "$name")" ]; then
+        echo "$name is set and differs from the file ${name}_FILE names; remove one of the two. Refusing to start." >&2
+        exit 1
+      fi
+    done
+    mkdir -p "$INSTALL/.volume"
+    for name in $names; do
+      if [ -f "$(volume_file "$name")" ]; then echo "kept ${name}_FILE"
+      else printf '%s' "$(env_value "$name")" > "$(volume_file "$name")"; echo "seeded ${name}_FILE"; fi
+    done ;;
+  *'up -d '*)
+    case "$*" in
+      *"-f $INSTALL/secret-files.yaml "*)
+        for name in $names; do [ "$(cat "$(volume_file "$name")")" = "$(env_value "$name")" ] || { echo "$name differs from its file" >&2; exit 1; }; done ;;
+    esac ;;
+esac
+MOCK
+files_install() { # NAME [files]: an installer install on example:v1.0.0 whose .env holds every bootstrap secret; with
+  # files, its compose.yaml defines the init (one installed by this release), else it predates it
+  make_install "$1"
+  export INSTALL="$case_dir"
+  [ "${2:-}" != files ] || cp "$source_dir/compose.yaml" "$case_dir/compose.yaml"
+  printf 'GYM_HOSTNAME=gym.example.com\nPOSTGRES_PASSWORD=%s\nAPP_PASSWORD=%s\nMAINTENANCE_PASSWORD=%s\nAPP_ENCRYPTION_KEY=%s\nAUTH_SECRET=%s\nSETUP_TOKEN=%s\n' \
+    private-postgres-password private-app-password private-maintenance-password private-encryption-key private-auth-secret \
+    private-setup-token >> "$case_dir/.env"
+}
+# Each file holds its .env value, the app's Compose files point it at them, and no value reached a command or the output.
+files_adopted() {
+  for name in POSTGRES_PASSWORD APP_PASSWORD MAINTENANCE_PASSWORD APP_ENCRYPTION_KEY AUTH_SECRET SETUP_TOKEN; do
+    [ "$(cat "$case_dir/.volume/$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]')")" = "$(env_of "$name")" ]
+  done
+  grep -qx '      APP_ENCRYPTION_KEY_FILE: /run/secrets/plaingym/app_encryption_key' "$case_dir/secret-files.yaml"
+  grep -qx '      - secrets:/run/secrets/plaingym:ro' "$case_dir/secret-files.yaml"
+  # PostgreSQL's own password file is never the app's.
+  if awk '/^  app:/ { app = 1 } app' "$case_dir/secret-files.yaml" | grep -q POSTGRES_PASSWORD_FILE; then echo 'The app reads POSTGRES_PASSWORD_FILE.' >&2; exit 1; fi
+  grep -q -- "-f $case_dir/secret-files.yaml up -d " "$CALLS"
+}
+no_secret() { if grep -q private- "$CALLS" "$temporary/output"; then echo 'A secret reached a command line or the output.' >&2; exit 1; fi; }
+env_of() { awk -v key="$1" 'index($0, key "=") == 1 { value = substr($0, length(key) + 2) } END { print value }' "$case_dir/.env"; }
+secret_lines() { grep -E '^(POSTGRES_PASSWORD|APP_PASSWORD|MAINTENANCE_PASSWORD|APP_ENCRYPTION_KEY|AUTH_SECRET|SETUP_TOKEN)=' "$case_dir/.env" || true; }
+updated() { # NAME=VALUE...: update.sh moves the case's install to example:v1.0.1-local; .env keeps every secret
+  secrets_before=$(secret_lines)
+  env "$@" sh "$case_dir/update.sh" --unsigned example:v1.0.1-local > "$temporary/output" 2>&1 \
+    || { echo 'The update failed:' >&2; cat "$temporary/output" >&2; exit 1; }
+  grep -qx APP_IMAGE=example:v1.0.1-local "$case_dir/.env"
+  [ "$(secret_lines)" = "$secrets_before" ]
+  [ ! -e "$case_dir/.secret-files.next" ]
+  no_secret
+}
+# The expand step: an install an older updater moved here gets the files from .env through the running image's init,
+# then the target's own init checks them before anything stops. Its compose.yaml predates the init, so secret-files.yaml
+# brings the init and its volume.
+files_install expand
+updated
+[ "$(grep -c ' -T init IMAGE=' "$CALLS")" -eq 2 ]
+grep ' -T init IMAGE=' "$CALLS" | head -n 1 | grep -q ' IMAGE=example:v1.0.0$'
+grep ' -T init IMAGE=' "$CALLS" | tail -n 1 | grep -q ' IMAGE=example:v1.0.1-local$'
+[ "$(grep -n ' -T init IMAGE=' "$CALLS" | tail -n 1 | cut -d: -f1)" -lt "$(grep -n ' stop app' "$CALLS" | cut -d: -f1)" ]
+files_adopted
+grep -qx '  init:' "$case_dir/secret-files.yaml"
+grep -qx '  secrets:' "$case_dir/secret-files.yaml"
+# Its own compose.yaml's init: secret-files.yaml only points the app at the files.
+files_install current files
+updated
+files_adopted
+if grep -q -e '^  init:' -e '^volumes:' "$case_dir/secret-files.yaml"; then echo 'secret-files.yaml repeats compose.yaml.' >&2; exit 1; fi
+# A file that differs from .env (a key an older rotate-key.sh changed in .env alone): the update goes on, and the app
+# reads .env alone, without the warning naming a value.
+files_install differs files
+mkdir "$case_dir/.volume"
+printf '%s' private-other-secret > "$case_dir/.volume/auth_secret"
+in_lib "$case_dir" secret_files_text > "$case_dir/secret-files.yaml"
+updated
+[ ! -e "$case_dir/secret-files.yaml" ]
+grep -q 'AUTH_SECRET is set and differs from the file AUTH_SECRET_FILE names' "$temporary/output"
+grep -qF 'could not be checked against their files (reason above), so the app reads them from .env alone' "$temporary/output"
+if grep -q 'secret-files.yaml up -d ' "$CALLS"; then echo 'Started the app on files that differ from .env.' >&2; exit 1; fi
+[ "$(cat "$case_dir/.volume/auth_secret")" = private-other-secret ]
+# An image from before the files changes nothing; nor does an install whose .env lacks them, nor a multi-gym app, which
+# stops reading the files.
+files_install old-image files
+updated INIT_STATUS=3
+[ ! -e "$case_dir/secret-files.yaml" ]
+[ ! -e "$case_dir/.volume" ]
+make_install no-secrets
+export INSTALL="$case_dir"
+updated
+if grep -q -e ' config app' -e ' -T init' "$CALLS"; then echo 'Ran the init for an install without the secrets in .env.' >&2; exit 1; fi
+files_install multi-gym files
+in_lib "$case_dir" secret_files_text > "$case_dir/secret-files.yaml"
+updated APP_TENANCY=multi
+[ ! -e "$case_dir/secret-files.yaml" ]
+grep -q 'TENANCY=multi, so it reads its bootstrap secrets from .env alone again' "$temporary/output"
+if grep -q ' -T init' "$CALLS"; then echo 'Ran the init for a multi-gym app.' >&2; exit 1; fi
+# Settings that can't be read could be a multi-gym app's: no init, and the app reads .env alone.
+files_install unreadable files
+in_lib "$case_dir" secret_files_text > "$case_dir/secret-files.yaml"
+updated CONFIG_STATUS=1
+[ ! -e "$case_dir/secret-files.yaml" ]
+grep -qF "Could not read the app service's settings" "$temporary/output"
+if grep -q ' -T init' "$CALLS"; then echo 'Ran the init without reading the app service.' >&2; exit 1; fi
+echo 'PASS: coordinated snapshot, pull before capture, publication, startup/health failures, rollback, lock, version pinning, unlabelled images only with --unsigned, nightly manifests and schema guards only on the prerelease channel, and which key and channel take each release; secret files from .env, checked before anything stops.'

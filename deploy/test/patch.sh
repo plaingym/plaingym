@@ -146,8 +146,9 @@ case "$*" in
     # snapshot_killed: update.sh is killed outright, so its exit handler never runs.
     [ "${FAIL_AT:-}" != snapshot_killed ] || { kill -KILL "$PPID"; exit 137; }
     [ "${FAIL_AT:-}" != snapshot ] || { echo 'S3 refused the upload' >&2; exit 1; } ;;
-  # The app's image as the loaded files give it: OWN_APP_IMAGE stands for an own Compose file naming one.
-  *' config --images app') echo "${OWN_APP_IMAGE:-${APP_IMAGE:-}}" ;;
+  # The app's image as the loaded files give it: OWN_APP_IMAGE stands for an own Compose file naming one. Compose lists
+  # the image of each service the app depends on too.
+  *' config --images app') printf '%s\n' postgres:18 "${OWN_APP_IMAGE:-${APP_IMAGE:-}}" ;;
   *'up -d '*)
     # own_files: an own Compose file that broke, so any start that loads it fails.
     case "${FAIL_AT:-}:$*" in own_files:*compose.override.yaml*) : > "$FIXTURES/down"; exit 1 ;; esac

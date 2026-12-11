@@ -383,8 +383,9 @@ anything, refuses a bundle for another CPU architecture, and runs
 
 The installer configures Docker, firewall rules, unattended OS security
 updates, swap, and the automatic patch update timer (**Automatic patch
-updates**, below). It generates six independent secrets, then starts the
-stack in `/opt/plaingym`. Its `.env` is mode 0600 in a mode-0700 directory;
+updates**, below). It generates six independent secrets into `.env`, writes
+them as files too (**Secret files**, below), then starts the stack in
+`/opt/plaingym`. Its `.env` is mode 0600 in a mode-0700 directory;
 public bootstrap/configuration files are readable by their containers.
 Re-running the same command is safe: it keeps `.env` and its secrets, leaves
 the installed files and the running image alone, starts anything that stopped,
@@ -517,6 +518,45 @@ Never delete a file the init made: a new one would hold a new value. The roles
 keep the passwords they were created with, and a new `APP_ENCRYPTION_KEY` can't
 read the stored secrets the old one encrypted (only a restore from a backup
 recovers them).
+
+**Installs made by the installer.** `install.sh` writes the six secrets to `.env`
+and as files, and `update.sh` writes the files for an install made before them.
+`.env` keeps every value, so the previous release still starts and decrypts after
+a rollback; only `rotate-key.sh` changes a secret, in `.env` and in its file.
+
+* `compose.yaml` defines the init as its `init` service, under the `init` profile
+  so `docker compose up` never starts it: the app image as root with no network,
+  a read-only root filesystem and only `CHOWN` and `DAC_OVERRIDE`, the six values
+  from `.env` with their `<NAME>_FILE` paths, and the `secrets` volume. It exits
+  `3` and writes nothing when the image predates the files, and leaves the setup
+  link out of its output.
+* The host scripts run it with `docker compose run --rm init`, which seeds each
+  missing file from `.env` and keeps one that exists. Once every file equals
+  `.env`, they write `secret-files.yaml` beside `compose.yaml`. It gives the app
+  the five files it reads (all but `POSTGRES_PASSWORD_FILE`) and the volume,
+  read-only, beside the `.env` values; for a `compose.yaml` from before the init,
+  it brings the init and the volume too. PostgreSQL reads its passwords from
+  `.env`, as before. No `COMPOSE_FILE` lists `secret-files.yaml`: the host scripts
+  add it to each of their Compose calls, after `compose.yaml` and before the
+  install's own files, so the previous release's scripts never load it, and an
+  app a plain `docker compose up` recreates reads `.env` alone.
+* `install.sh` runs the init before the stack first starts, and on each re-run.
+  `update.sh` runs it under its lock at the start of every run while
+  `secret-files.yaml` is missing, with the running image: an install an older
+  updater moved to this release gets its files on the updater's next run (the
+  hourly timer), and the app reads them from its next start. Each update and
+  rollback runs it again with the target image before stopping the app.
+* A file that differs from `.env`, one that can't be written, or app settings
+  `docker compose config` can't read make the scripts delete `secret-files.yaml`
+  and say so: the app then reads `.env` alone, as
+  before the files, and the update, rollback or install goes on. An earlier
+  release's `rotate-key.sh`, run after a rollback, leaves the key's file behind
+  this way, as it changes `.env` alone; run this release's `./rotate-key.sh`
+  once, which writes the file again. Nothing changes when `.env` lacks one of
+  the six values, when the image predates the files, or when the app runs
+  `TENANCY=multi`, whose app reads `.env` alone.
+* Never edit a file in the volume. Deleting `secret-files.yaml` has the app read
+  `.env` alone; the next host script writes it again after checking the files.
 
 ### The one-file Compose install
 
@@ -845,7 +885,10 @@ compatibility before opening the database and points to this availability check.
 `restore.sh SNAPSHOT_ID CONFIG_JSON KEY_FILE` takes host file paths, streams them
 to the maintenance CLI, and removes its app-owned 0600 copies after the restore
 (in a 0700 directory on the data volume). The installer copies the helper for new
-installs, and each release's update refreshes it with the other host files.
+installs, and each release's update refreshes it with the other host files. The
+maintenance CLI runs in the app container, so a restore, like a backup, reads the
+install's key and passwords from the secret files once the app reads them
+([Secret files](#secret-files)).
 See [the restore guide](../docs/restoring.md#restore-from-the-command-line).
 Restore leaves billing, member emails and member texts off. Backups continue with retention
 pruning held until an owner confirms in Settings or Health that the old server is gone.
@@ -1128,8 +1171,8 @@ sudo ./rotate-key.sh
 `rotate-key.sh` is for single-gym installs. It runs the rotation in the `app`
 service, which doesn't hold the `maintenance` role on a multi-gym install. So it
 first reads that service's settings in a one-off container, and refuses when they
-have `TENANCY=multi` or no `MAINTENANCE_DATABASE_URL`: it doesn't stop the app, and
-writes nothing. On a multi-gym install, run the commands below instead; on a
+have `TENANCY=multi` or neither `MAINTENANCE_DATABASE_URL` nor
+`MAINTENANCE_PASSWORD_FILE`: it doesn't stop the app, and writes nothing. On a multi-gym install, run the commands below instead; on a
 single-gym one, give the `app` service its `MAINTENANCE_DATABASE_URL` back (as in
 `compose.yaml`) and run the script again. Earlier versions of the script didn't
 refuse a multi-gym install; they failed, left the app stopped and left a
@@ -1178,7 +1221,9 @@ install, it:
 2. waits up to 30 seconds for `pg_isready` in the `postgres` service, and
    otherwise stops with nothing changed: the one-off below skips the
    entrypoint's database wait, and a database still starting would otherwise
-   count as an uncertain failure;
+   count as an uncertain failure. Then it checks the secret files against `.env`
+   with the init (**Secret files**, above), so the containers below read the key
+   from `.env` alone unless its file equals it;
 3. stops the app and runs `node /app/maintenance.mjs rotate-key` in a one-off
    app container, with the current key from `.env` and the new one in the
    container's environment (`NEW_APP_ENCRYPTION_KEY`, never on a command line).
@@ -1200,10 +1245,13 @@ install, it:
    reporting success it verifies every value opens as `v2` with the new key and
    checks for app sessions again, still under the backup lock; a failed check
    requires a rerun with the same keys;
-4. writes the new key into `.env`, restores CONNECT to `app` with
-   `node /app/maintenance.mjs restore-connect` in another one-off app container
-   (`PUBLIC` stays revoked), recreates the app from it, runs the health check,
-   and removes `.rotate-key.inflight`.
+4. writes the new key into `.env`; then, on an install with secret files, into
+   the key's file: written whole beside it in a one-off of the `init` service
+   (the key in its environment, never on a command line), given the init's owner
+   and mode, renamed into place and read back, and the files checked once more.
+   It restores CONNECT to `app` with `node /app/maintenance.mjs restore-connect`
+   in another one-off app container (`PUBLIC` stays revoked), recreates the app
+   from them, runs the health check, and removes `.rotate-key.inflight`.
 
 A definite preflight refusal (maintenance exit code 3) restores CONNECT and
 restarts the app with the current key if no earlier attempt may have committed
@@ -1224,7 +1272,14 @@ rotation: values that already open with the new key are done. Keep the file
 until a run finishes, because it holds the only copy of the new key until then.
 If the app doesn't start after step 4, `.env` already holds the new key; the
 next run restores CONNECT again before starting the app. This also recovers a
-crash between switching `.env` and granting CONNECT.
+crash between switching `.env` and granting CONNECT. The key's file follows
+`.env` inside the same recovery: a run stopped after `.env` names the new key but
+before its file does leaves the app stopped and `.rotate-key.inflight` in place,
+and the next run, finding the file still on the old key, has the app read `.env`
+alone until it writes the file. So after a stop at any step, `.env` names a key
+the stored secrets open with (or `.rotate-key.inflight` holds both), the file names
+that key or the old one beside it in `.rotate-key.inflight`, and the app never
+starts on a file that differs from `.env`.
 
 The app also derives the signatures of local download links and the cookies of
 a join or Checkout return in progress from `APP_ENCRYPTION_KEY`, so those stop
@@ -1267,7 +1322,20 @@ an uncertain or older marker, waiting for a database that is still starting and
 changing nothing when it never answers,
 finishing with the same new key and restoring CONNECT on the next run,
 the refusals (a multi-gym install's among them, with the app left running), and
-that no key reaches a command line or the output. The separate
+that no key reaches a command line or the output. On an install with secret
+files, its fixture runs the init and the key file's own write on a test volume
+and refuses an app start on a file that differs from `.env`: the key's file
+follows `.env` through a stop at each step (the first check, the rotation, the
+file's write cut short or failing, the second check, the start), the next run
+leaves `.env`, the file and the stored secrets on the same key, a file an older
+script left behind is written again, and an image from before the files gets
+none. The updater test checks that `compose.yaml`'s init is the one `lib.sh`
+adds for an older `compose.yaml`, the expand step with the running image and the
+target's check before the app stops, and that a file differing from `.env`, an
+image from before the files, an install without the secrets in `.env` and a
+multi-gym app leave the app on `.env`. The installer test checks that a new
+install has the six values in `.env` and runs the init before the stack starts.
+The separate
 image smoke test uses actual PostgreSQL, app, and Caddy containers:
 
 ```sh
@@ -1289,6 +1357,14 @@ variable; the roles, migrations and app start from the files; `gym-app`,
 `run --entrypoint node`; and a differing `APP_ENCRYPTION_KEY` refuses each of
 them without printing either value. Image checks runs it after the smoke test,
 then `nas-install.mjs` ([The one-file Compose install](#the-one-file-compose-install)).
+
+The Upgrade workflow's installer check (`e2e/upgrade/installer.mjs`) installs the
+previous release with its own `install.sh`, with real Docker and only the host
+commands stubbed, sets up the gym with backups, moves it to the new image with
+that release's `update.sh`, and then runs this release's: the files equal `.env`
+with their owners and modes, the app reads them, the newest backup opens with the
+settings it decrypts, `rotate-key.sh` rotates the key in both, `--rollback` starts
+the previous release, and the update runs again ([e2e/upgrade/README.md](../e2e/upgrade/README.md)).
 
 Image checks runs the shell tests in `deploy/test/` on both CPU architectures
 (the release and rollback tests on amd64 only) where it builds the image. A push

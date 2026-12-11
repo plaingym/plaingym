@@ -256,6 +256,17 @@ if grep '^apt-get' "$CALLS" | grep -qv '^apt-get -o DPkg::Lock::Timeout=600 '; t
 grep -q 'Installing system packages' "$temporary/output"
 grep -q '^docker load -i' "$CALLS"
 grep -q 'setup#token=fixture' "$temporary/output"
+# The bootstrap secrets stay in .env, and the image's init writes them as files before the stack starts; the app then
+# reads them through secret-files.yaml (deploy/README.md, "Secret files").
+for name in POSTGRES_PASSWORD APP_PASSWORD MAINTENANCE_PASSWORD APP_ENCRYPTION_KEY AUTH_SECRET SETUP_TOKEN; do
+  grep -qx "$name=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" "$root/.env"
+done
+init_call=$(grep -n -- "-f $root/.secret-files.next --profile init run --rm --no-deps -T init$" "$CALLS" | cut -d: -f1)
+[ -n "$init_call" ] && [ "$init_call" -lt "$(grep -n ' up -d ' "$CALLS" | head -n 1 | cut -d: -f1)" ]
+grep -qx '      APP_ENCRYPTION_KEY_FILE: /run/secrets/plaingym/app_encryption_key' "$root/secret-files.yaml"
+if grep -q '^  init:' "$root/secret-files.yaml"; then echo "secret-files.yaml repeats compose.yaml's init." >&2; exit 1; fi
+grep -q -- "-f $root/secret-files.yaml up -d " "$CALLS"
+if grep '^docker' "$CALLS" | grep -q 0123456789abcdef; then echo 'A bootstrap secret reached a command line.' >&2; exit 1; fi
 # The nightly patch update timer runs this install's update.sh.
 grep -qx "ExecStart=/bin/sh $root/update.sh --patch" "$SYSTEMD_UNIT_DIR/plaingym-update.service"
 grep -qx "ConditionPathExists=$root/.env" "$SYSTEMD_UNIT_DIR/plaingym-update.service"
