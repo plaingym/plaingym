@@ -768,6 +768,33 @@ describe('member admin UI', () => {
     dialog = within(screen.getByRole('dialog', { name: title }));
     expect(dialog.getByRole<HTMLInputElement>('textbox').value).toBe('');
   });
+  it.each([
+    ['en', /Use this only when/, 'credential records and their proof files'],
+    ['pt-BR', /Use só quando/, 'registros de credenciais deste aluno e seus comprovantes'],
+  ])('names credential records in the %s erasure warning only when the gym has a credential type', async (language, opening, named) => {
+    const base = vi.mocked(memberRequest).getMockImplementation()!;
+    const warning = async (types: unknown[]) => {
+      vi.mocked(memberRequest).mockImplementation(async (schema, path, ...rest) => path.startsWith('/api/credentials/types') ? { data: types } as never
+        : path.startsWith('/api/credentials/members/') ? { data: { holder: { kind: 'member', id: memberId, name: 'Alex Smith', staffProfileId: null }, today: '2026-03-09', credentials: [] } } as never
+          : base(schema, path, ...rest));
+      view(<MemberProfile memberId={memberId}/>);
+      await screen.findByText(opening);
+      await waitFor(() => expect(memberRequest).toHaveBeenCalledWith(expect.anything(), expect.stringContaining('/api/credentials/types'), 'GET', undefined, expect.anything()));
+      // Let the answer reach the cache, so a "not named" check can't pass before the types have loaded.
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+      return screen.getByText(opening).textContent!;
+    };
+    try {
+      await loadLanguage(language);
+      bootstrap(['owner']);
+      expect(await warning([])).not.toContain(named);
+      expect(screen.getByText(opening).textContent).not.toContain(named);
+      cleanup();
+      // An archived type still counts: its records are still there to erase.
+      await warning([{ id: homeId, warn: false, archivedAt: '2026-03-01T00:00:00Z' }]);
+      await waitFor(() => expect(screen.getByText(opening).textContent).toContain(named));
+    } finally { await loadLanguage('en'); }
+  });
   it('says to try again when an erasure finds the member busy', async () => {
     bootstrap(['owner']);
     const loaded = vi.mocked(memberRequest).getMockImplementation()!;

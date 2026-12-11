@@ -30,6 +30,7 @@
   "tags": "Etiquetas", "allTags": "Todas as etiquetas", "manageTags": "Gerenciar etiquetas", "tagName": "Nome da etiqueta", "color": "Cor", "newTag": "Nova etiqueta", "chooseTag": "Escolha uma etiqueta", "addTag": "Adicionar etiqueta",
   "photo": "Foto do aluno", "uploadPhoto": "Enviar foto", "removePhoto": "Remover foto",
   "anonymize": "Apagar dados pessoais", "anonymized": "Os dados pessoais desta pessoa foram apagados.", "confirmAnonymize": "Entendo que isto apaga para sempre os dados e os termos assinados desta pessoa.",
+  "anonymizeWarningCredentials": "Apagar remove também os registros de credenciais deste aluno e seus comprovantes.",
   "anonymizeWarning": "Use só quando alguém pedir a exclusão dos próprios dados. Para impedir alguém de treinar aqui, mude a situação para Cancelado. Apagar remove os dados pessoais, a foto, as observações médicas, as anotações de graduação, os termos assinados e o acesso de check-in deste aluno, e apaga o PIN da família. Quando não resta nenhum membro da família, remove também os contatos da família e o acesso ao portal. Faturas, pagamentos e presenças ficam, sem dados pessoais, para os registros da academia.",
   "empty": "Nenhum aluno corresponde a estes filtros", "profileTabs": "Dados do aluno",
   "manageHouseholds": "Gerenciar famílias", "deleteHousehold": "Excluir família sem uso", "deleteHouseholdWarning": "Só famílias sem uso podem ser excluídas. Famílias com alunos, faturas ou outros registros são mantidas.",

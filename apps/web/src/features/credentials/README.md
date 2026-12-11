@@ -21,7 +21,9 @@
   mode the choice shows fixed; a restricted type shows that it takes none.
 * `warning-badge.tsx`: credential warnings where staff act on a person. `useCredentialWarnings` reads every holder a
   screen lists in one `POST /api/credentials/warnings` (under `['credentials', gymId, 'warnings', …]`), and only once
-  the cached types list (`credentialKeys.types`) shows a type with warnings on; until then no screen asks.
+  the cached types list (`credentialKeys.types`) shows a type with warnings on; until then no screen asks. The member
+  profile's erasure panel reads the same list (archived types included) and adds the credential records and proof
+  files to its warning once the gym has any type.
   `MemberCredentialWarnings` and `StaffCredentialWarnings` badge one holder, and rows that pass the same `batch` share
   that one read: a screen builds its batch once per render with `warningBatch(ids)` (deduplicated and sorted) and hands
   it to every row. The server refuses a batch naming a holder no longer in the gym (404), so the read then asks for

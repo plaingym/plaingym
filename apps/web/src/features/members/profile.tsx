@@ -26,6 +26,7 @@ import { samePhoneAs, StaffSmsConsent } from './sms-consent.js';
 import { StaffLeaderboardChoices } from './leaderboard.js';
 import { defaultLanguageLabel, languageName, useGymLanguage } from '../account/language.js';
 import { MemberCredentialWarnings, refreshCredentials } from '../credentials/warning-badge.js';
+import { credentialClient, credentialKeys } from '../credentials/api.js';
 
 function tabFromHash() {
   try { return decodeURIComponent(window.location.hash.slice(1)) || undefined; } catch { return undefined; }
@@ -173,9 +174,13 @@ function MemberTags({ gymId, memberId, manage }: { gymId: string; memberId: stri
 }
 function Anonymize({ gymId, member }: { gymId: string; member: c.Member }) {
   const [confirmed, setConfirmed] = useState(false), state = useMemberSave(), client = useQueryClient();
+  // Credential records go with the member, so the warning names them once the gym has a type (archived ones count).
+  const types = useQuery({ queryKey: credentialKeys.types(gymId, true), retry: false, staleTime: 60_000,
+    queryFn: ({ signal }) => credentialClient.types(true, signal) });
+  const hasTypes = (types.data?.length ?? 0) > 0;
   // An erased member holds no credentials: every cached warning of theirs, and of a coach linked to them, goes.
   const anonymize = async () => { await memberRequest(c.memberResponseSchema, `/api/members/${member.id}/anonymize`, 'POST', { revision: member.revision }); refreshCredentials(client, gymId); };
-  return <Panel title={text('anonymize')}><p className="text-sm">{text('anonymizeWarning')}</p><CheckboxField label={text('confirmAnonymize')} checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)}/>
+  return <Panel title={text('anonymize')}><p className="text-sm">{text('anonymizeWarning')}{hasTypes && ' ' + text('anonymizeWarningCredentials')}</p><CheckboxField label={text('confirmAnonymize')} checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)}/>
     <Button variant="outline" className="w-full border-destructive text-destructive sm:w-auto" disabled={!confirmed || state.busy} onClick={() => void state.save(anonymize)}>{text('anonymize')}</Button><ErrorMessage error={state.error}/></Panel>;
 }
 /** Compares names the way a person types them: case, and spaces between or around words, don't matter. */
