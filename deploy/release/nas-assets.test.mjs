@@ -120,9 +120,9 @@ test('the NAS compose keeps compose.yaml\'s postgres, app and caddy settings but
   for (const [service, names] of Object.entries(fromFiles))
     for (const name of names) assert.equal(installer.services[service].environment[name], values[name]);
   assert.deepEqual(Object.keys(nas.configs).sort(), ['caddyfile', 'roles']);
-  // Top level: the same networks, and the volumes plus the secrets volume.
+  // Top level: the same networks, and the volumes plus the secrets volume (compose.yaml's own init declares it too).
   assert.ok(same(installer.networks, nas.networks));
-  assert.deepEqual(Object.keys(nas.volumes).sort(), [...Object.keys(installer.volumes), 'secrets'].sort());
+  assert.deepEqual(Object.keys(nas.volumes).sort(), [...new Set([...Object.keys(installer.volumes), 'secrets'])].sort());
 });
 
 test('a shared setting that drifts fails the comparison', { skip: noCompose }, () => {

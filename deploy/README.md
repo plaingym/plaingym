@@ -578,7 +578,8 @@ message, and either can still come from the environment. Apart from these, the f
 differs from `compose.yaml` only where an install without `.env` needs it:
 
 * an `init` service runs `gym-app init` ([Secret files](#secret-files)) in the app's
-  image before PostgreSQL and the app start, every time, as root with only `CHOWN` and
+  image before PostgreSQL and the app start, every time (`compose.yaml`'s own `init`
+  runs only when the host scripts call it, from `.env`), as root with only `CHOWN` and
   `DAC_OVERRIDE`, no network, a read-only root filesystem and the secrets volume
   writable; it keeps every file it finds and prints the setup link to its log;
 * the six secrets are files in the `secrets` volume, mounted read-only at
