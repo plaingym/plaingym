@@ -17,6 +17,7 @@ export async function buildFullReportGym(database: { forGym: typeof forGym }, cu
   const plan = await factory('plans', gymId, { name: `${currency} monthly`, amountCents: 10000 });
   const tax = await factory('taxRates', gymId, { name: `${currency} tax`, rateMillionths: 100000 });
   const coachUser = await factory('authUser', gymId);
+  await factory('staffRoles', gymId, { userId: coachUser.id, role: 'coach' });
   const coachA = await factory('staffProfiles', gymId, { displayName: `${currency} Coach A`, userId: coachUser.id });
   const coachB = await factory('staffProfiles', gymId, { displayName: `${currency} Coach B` });
   const people = Array.from({ length: 300 }, (_, index) => ({ index, householdId: uuidv7(), memberId: uuidv7(), membershipId: uuidv7() }));

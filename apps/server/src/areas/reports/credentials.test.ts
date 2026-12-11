@@ -19,7 +19,7 @@ import { createCredentialTileService } from './credentials.tile.js';
 const db = useTestDatabase();
 let gyms: CredentialGyms;
 // Today is 2026-03-09 in New York.
-const ids = {} as Record<'check' | 'national' | 'regional' | 'archived' | 'otherType' | 'ana' | 'ben' | 'cy' | 'dee' | 'sam' | 'other', string>;
+const ids = {} as Record<'check' | 'national' | 'regional' | 'archived' | 'otherType' | 'ana' | 'ben' | 'cy' | 'dee' | 'fay' | 'sam' | 'other', string>;
 beforeAll(async () => {
   gyms = await credentialGyms(db);
   const { factory } = gyms, a = gyms.a.gymId;
@@ -33,6 +33,10 @@ beforeAll(async () => {
     factory('members', gymId, { firstName, lastName: 'Lee', status }).then(row => row.id);
   ids.ana = await member('Ana'); ids.ben = await member('Ben'); ids.cy = await member('Cy'); ids.dee = await member('Dee', 'cancelled');
   ids.other = await member('Other', 'active', gyms.b.gymId);
+  ids.fay = await member('Fay', 'frozen');
+  // A former coach (login without a staff role) and a coach with no login.
+  const former = await factory('staffProfiles', a, { displayName: 'Former Coach', userId: (await factory('authUser', a)).id });
+  await factory('staffProfiles', a, { displayName: 'Guest Coach' });
   ids.sam = (await factory('staffProfiles', a, { displayName: 'Sam Coach', memberId: ids.ben })).id;
   const [ownerProfile] = await db.forGym(a, tx => tx.select({ id: staffProfiles.id }).from(staffProfiles)
     .where(eq(staffProfiles.userId, gyms.a.users.owner)));
@@ -41,6 +45,9 @@ beforeAll(async () => {
   await record({ typeId: ids.national, memberId: ids.ben, number: 'N-2', issuedOn: '2025-02-01', expiresOn: '2026-01-31' });
   await record({ typeId: ids.national, memberId: ids.cy, status: 'pending', expiresOn: '2027-01-01' });
   await record({ typeId: ids.national, memberId: ids.dee, expiresOn: '2026-01-31' });
+  await record({ typeId: ids.national, memberId: ids.fay, expiresOn: '2026-01-31' });
+  // A lapsed record on the former coach's profile stays out of the expired filter and the tile.
+  await record({ typeId: ids.check, staffProfileId: former.id, provider: 'Screening provider', reference: 'REF-2', expiresOn: '2026-01-31' });
   await record({ typeId: ids.regional, memberId: ids.ana, number: 'R-1', expiresOn: '2026-12-31' });
   await record({ typeId: ids.regional, memberId: ids.ben, number: 'R-2', expiresOn: '2026-04-15' });
   await record({ typeId: ids.check, staffProfileId: ownerProfile!.id, provider: 'Screening provider', reference: 'REF-1', expiresOn: '2026-03-25' });
@@ -82,10 +89,13 @@ describe('credentials report against PostgreSQL and forced RLS', () => {
       'Ben Lee|National governing body|expired', 'Ben Lee|Regional association|expiring',
       'Cy Lee|National governing body|pending', 'Cy Lee|Regional association|missing',
       ...staffNames.map(name => `${name}|Background check|${name === 'owner user' ? 'expiring' : 'missing'}`),
-      'Sam Coach|Background check|missing',
+      'Sam Coach|Background check|missing', 'Guest Coach|Background check|missing', 'Guest Coach|Regional association|missing',
+      // A frozen member is listed; a cancelled one and a former coach (login without a staff role) are not.
+      'Fay Lee|National governing body|expired', 'Fay Lee|Regional association|missing',
       // A linked coach shares the listed member's records, so a type for both lists Sam once, as Ben.
       ...staffNames.map(name => `${name}|Regional association|missing`),
     ].sort());
+    expect(JSON.stringify(owner)).not.toContain('Former Coach');
     expect(owner.rows.find(row => row.holder.id === ids.ben && row.typeId === ids.national))
       .toMatchObject({ number: 'N-2', issuedOn: '2025-02-01', expiresOn: '2026-01-31', holder: { kind: 'member' } });
     for (const role of ['admin'] as const) expect((await report({}, role)).rows).toHaveLength(owner.rows.length);
@@ -93,7 +103,7 @@ describe('credentials report against PostgreSQL and forced RLS', () => {
       const limited = await report({}, role);
       expect(limited.types.map(type => type.id)).not.toContain(ids.check);
       expect(limited.rows.some(row => row.typeId === ids.check)).toBe(false);
-      expect(limited.rows).toHaveLength(owner.rows.length - 5);
+      expect(limited.rows).toHaveLength(owner.rows.length - 6);
       expect(JSON.stringify(limited)).not.toContain('Background check');
     }
   });
@@ -104,27 +114,30 @@ describe('credentials report against PostgreSQL and forced RLS', () => {
     expect(names(await report({ state: 'expiring', withinDays: '14' }))).toEqual(['Ana Lee|National governing body|expiring']);
     expect(names(await report({ state: 'current', withinDays: '14' }))).toEqual(['owner user|Background check|current',
       'Ben Lee|Regional association|current', 'Ana Lee|Regional association|current']);
-    expect(names(await report({ state: 'expired' }))).toEqual(['Ben Lee|National governing body|expired']);
+    expect(names(await report({ state: 'expired' })).sort()).toEqual(['Ben Lee|National governing body|expired',
+      'Fay Lee|National governing body|expired']);
     expect(names(await report({ state: 'pending' }))).toEqual(['Cy Lee|National governing body|pending']);
-    expect(await report({ state: 'missing' }).then(data => data.rows.length)).toBe(9);
+    expect(await report({ state: 'missing' }).then(data => data.rows.length)).toBe(12);
     // Undated rows sort by name.
-    expect(names(await report({ state: 'missing' }, 'coach'))).toEqual(['admin user', 'coach user', 'Cy Lee', 'front_desk user', 'owner user']
+    expect(names(await report({ state: 'missing' }, 'coach'))).toEqual(['admin user', 'coach user', 'Cy Lee', 'Fay Lee', 'front_desk user', 'Guest Coach', 'owner user']
       .map(name => `${name}|Regional association|missing`));
   });
   it('filters by holder and type, and sorts', async () => {
-    expect(names(await report({ holder: 'members', state: 'missing' }))).toEqual(['Cy Lee|Regional association|missing']);
+    expect(names(await report({ holder: 'members', state: 'missing' }))).toEqual(['Cy Lee|Regional association|missing', 'Fay Lee|Regional association|missing']);
     const staff = await report({ holder: 'staff', typeId: ids.regional });
     // Listing staff alone, Sam shows with Ben's record.
-    expect(names(staff)).toEqual(['Sam Coach|Regional association|expiring', ...staffNames.map(name => `${name}|Regional association|missing`)]);
+    expect(names(staff).sort()).toEqual(['Sam Coach|Regional association|expiring', 'Guest Coach|Regional association|missing',
+      ...staffNames.map(name => `${name}|Regional association|missing`)].sort());
     const national = await report({ typeId: ids.national, sort: 'name', direction: 'desc' });
     expect(national.types).toHaveLength(3);
-    expect(names(national)).toEqual(['Cy Lee|National governing body|pending', 'Ben Lee|National governing body|expired',
+    expect(names(national)).toEqual(['Fay Lee|National governing body|expired', 'Cy Lee|National governing body|pending', 'Ben Lee|National governing body|expired',
       'Ana Lee|National governing body|expiring']);
     expect(names(await report({ typeId: ids.national, sort: 'state' }))).toEqual(['Ben Lee|National governing body|expired',
-      'Ana Lee|National governing body|expiring', 'Cy Lee|National governing body|pending']);
+      'Fay Lee|National governing body|expired', 'Ana Lee|National governing body|expiring', 'Cy Lee|National governing body|pending']);
     // Dated rows first in either direction.
     expect(names(await report({ typeId: ids.regional, holder: 'members', sort: 'expiresOn', direction: 'desc' })))
-      .toEqual(['Ana Lee|Regional association|current', 'Ben Lee|Regional association|expiring', 'Cy Lee|Regional association|missing']);
+      .toEqual(['Ana Lee|Regional association|current', 'Ben Lee|Regional association|expiring', 'Cy Lee|Regional association|missing',
+        'Fay Lee|Regional association|missing']);
   });
   it('refuses a restricted, archived or other gym\'s type, and bad filters', async () => {
     const status = async (query: Record<string, string>, role: StaffRole = 'owner') =>
@@ -169,10 +182,10 @@ describe('the dashboard tile setting and provider', () => {
     const [saved] = await db.forGym(gyms.a.gymId, tx => tx.select().from(credentialSettings));
     expect(saved).toMatchObject({ dashboardTile: true, staffDigest: false, revision: 1 });
     const owner = c.matDashboardWidgetSchema.parse(await read(['owner']));
-    expect(owner).toEqual({ id: 'credentials', titleKey: 'reports/credentials:tile.title', status: 'ready', count: 14,
-      states: { expiring: 3, expired: 1, missing: 9, pending: 1 } });
-    // Coaches count no restricted type: four missing and one expiring background check fewer.
-    expect(await read(['coach'])).toMatchObject({ count: 9, states: { expiring: 2, expired: 1, missing: 5, pending: 1 } });
+    expect(owner).toEqual({ id: 'credentials', titleKey: 'reports/credentials:tile.title', status: 'ready', count: 18,
+      states: { expiring: 3, expired: 2, missing: 12, pending: 1 } });
+    // Coaches count no restricted type: five missing and one expiring background check fewer.
+    expect(await read(['coach'])).toMatchObject({ count: 12, states: { expiring: 2, expired: 2, missing: 7, pending: 1 } });
     // Front desk can't open reports, so it gets no tile.
     await expect(read(['front_desk'])).rejects.toMatchObject({ code: 'forbidden' });
     expect(await read(['owner'], gyms.b)).toBeNull();

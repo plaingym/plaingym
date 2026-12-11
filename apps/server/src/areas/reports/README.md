@@ -217,9 +217,9 @@ or `state` (expired, expiring, pending, missing, current), with `direction`;
 ties go by holder name, then type name.
 
 `credentials.query.ts` reads, inside one `forGym` transaction, the gym's live
-types (restricted ones only for `credentials.restricted`), its active members
-(status `active`, not erased) for member types and every staff profile for
-staff types, then their standings through the credentials area's batch
+types (restricted ones only for `credentials.restricted`), its active and frozen
+members (not erased) for member types and its current staff profiles (the
+login still holds a staff role, or there is no login) for staff types, then their standings through the credentials area's batch
 `readHolderStandings` and `state.ts`. A type for both lists a staff profile
 linked to a listed member once, as the member, since they share records.
 Expiring and expired filters first find the holders with a current record

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// The credentials report's reads: the gym's live types, its active members and staff profiles, and their standings through
+// The credentials report's reads: the gym's live types, its active or frozen members and current staff profiles, and their standings through
 // the credentials area's holders query. Reads inside the caller's `forGym` transaction.
 import { and, asc, eq, gte, inArray, isNull, lt, lte, type SQL } from 'drizzle-orm';
-import { credentialRecords, credentialTypes, members, staffProfiles, type Transaction } from '@plaingym/db';
+import { credentialRecords, credentialTypes, members, staffProfiles, staffRoles, type Transaction } from '@plaingym/db';
 import type { CredentialState } from '@plaingym/shared/contracts';
 import { addDays } from '@plaingym/shared/time';
 import { readHolderStandings, type CredentialRecordRow } from '../credentials/holders.query.js';
@@ -35,7 +35,7 @@ const forMembers = (type: CredentialStandingType) => type.holders !== 'staff';
 const forStaff = (type: CredentialStandingType) => type.holders !== 'members';
 
 /**
- * Every active member (for member types) and staff profile (for staff types) with their standing for each live type the
+ * Every active or frozen member (for member types) and current staff profile (for staff types) with their standing for each live type the
  * reader may see, or only `typeId`'s; null when `typeId` names no such type. `types` is every live type the reader may
  * see, whatever the filter. A type for both lists a staff profile linked to a listed member once, as the member: they
  * share their records. Expiring and expired filters first narrow the holders through the records' expiry index.
@@ -70,18 +70,21 @@ Promise<{ types: CredentialStandingType[]; rows: CredentialStandingRow[] } | nul
     if (!narrowed.memberIds.size && !narrowed.profileIds.size) return result([]);
   }
 
-  // Every staff profile, as a holder of staff types and as a link from a member to records kept on the profile.
+  // Every staff profile, as a holder of staff types and as a link from a member to records kept on the profile. A profile
+  // holds staff types while its login still has a staff role or it has no login; a former staff member's stays a link only.
   const profiles = wantStaff || narrowed ? await tx.select({ id: staffProfiles.id, name: staffProfiles.displayName,
-    memberId: staffProfiles.memberId }).from(staffProfiles).orderBy(asc(staffProfiles.id)) : [];
+    memberId: staffProfiles.memberId, userId: staffProfiles.userId, roleId: staffRoles.id })
+    .from(staffProfiles).leftJoin(staffRoles, and(eq(staffRoles.gymId, staffProfiles.gymId), eq(staffRoles.userId, staffProfiles.userId)))
+    .orderBy(asc(staffProfiles.id)) : [];
   const memberHits = narrowed ? new Set([...narrowed.memberIds,
     ...profiles.filter(profile => profile.memberId && narrowed.profileIds.has(profile.id)).map(profile => profile.memberId!)]) : undefined;
   // Narrowed holders are picked here rather than in SQL, so no statement carries one parameter per holder.
   const memberRows = wantMembers && (!memberHits || memberHits.size) ? (await tx.select({ id: members.id,
     firstName: members.firstName, lastName: members.lastName }).from(members)
-    .where(and(eq(members.status, 'active'), isNull(members.anonymizedAt))).orderBy(asc(members.id)))
+    .where(and(inArray(members.status, ['active', 'frozen']), isNull(members.anonymizedAt))).orderBy(asc(members.id)))
     .filter(member => !memberHits || memberHits.has(member.id)) : [];
-  const staffRows = wantStaff ? profiles.filter(profile => !narrowed || narrowed.profileIds.has(profile.id)
-    || (profile.memberId !== null && narrowed.memberIds.has(profile.memberId))) : [];
+  const staffRows = wantStaff ? profiles.filter(profile => (profile.userId === null || profile.roleId !== null) && (!narrowed || narrowed.profileIds.has(profile.id)
+    || (profile.memberId !== null && narrowed.memberIds.has(profile.memberId)))) : [];
 
   const standings = await readHolderStandings(tx, { today: query.today, memberIds: memberRows.map(row => row.id),
     staffProfileIds: staffRows.map(row => row.id), typeIds: types.map(type => type.id), includeRestricted: query.includeRestricted });

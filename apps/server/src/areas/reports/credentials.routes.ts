@@ -7,7 +7,7 @@ import { createCredentialTileService } from './credentials.tile.js';
 
 export function createCredentialReportRoutes(service = createCredentialReportService(), tile = createCredentialTileService()) {
   return [
-    reportRoute(credentialReportContracts.credentials, 'Credential standings of active members and staff', service),
+    reportRoute(credentialReportContracts.credentials, 'Credential standings of active or frozen members and current staff', service),
     credentialRoute(credentialReportContracts.credentialTile, (actor, _params, _query, body) =>
       tile.set(actor, body as Parameters<typeof tile.set>[1])),
   ];

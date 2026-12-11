@@ -289,10 +289,13 @@ its type, holder, status and dates, never its number, provider or reference.
 
 ## The Credentials report and the dashboard tile
 
-**Reports → Credentials** lists, for each live credential type, every active member (member types) and every
-staff profile (staff types) with their state today: who holds it, who lapses next, and who is missing one. A
+**Reports → Credentials** lists, for each live credential type, every active or frozen member (member types)
+and every current staff profile (staff types) with their state today: who holds it, who lapses next, and who is
+missing one. A frozen member stays in, so a credential that lapses during the freeze shows. A current staff profile
+is one whose login still holds a staff role, or that has no login (a guest or imported coach); a former staff
+member's profile, whose role was revoked, is left out. A
 staff profile linked to a member shares the member's records and, for a type both can hold, is listed once,
-as the member. Archived types are left out. Filter by type, by holders (active members or staff) and by state
+as the member. Archived types are left out. Filter by type, by holders (members or staff) and by state
 (current, expiring, expired, missing or waiting for review), set **Expiring within** to a number of days in
 place of each type's own warning period, and sort by expiry date (dated rows first), name, credential or
 needs-action-first. The CSV download holds the rows shown, except restricted types: owners and admins see

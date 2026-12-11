@@ -13,7 +13,7 @@ export const credentialsWidgetId = 'credentials';
 
 /**
  * The credentials tile, shown only while the gym has turned it on: how many holders and types need action (expiring,
- * expired, missing among active members or staff, waiting for review), each state linking to the filtered Credentials
+ * expired, missing among active or frozen members or current staff, waiting for review), each state linking to the filtered Credentials
  * report. It counts what that report lists for the reader, so restricted types count only with `credentials.restricted`.
  * Staff who can't open reports get no tile and run no reads.
  */
