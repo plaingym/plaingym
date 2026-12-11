@@ -4,7 +4,8 @@ name: Memory
 # without limits, while concurrent API traffic, 20-page waiver PDFs, an encrypted backup and the job worker run. It fails
 # when the memory budget (deploy/test/memory/budget.mjs) is exceeded or anything is killed for memory
 # (app and Postgres PSS, Caddy RSS; the app includes its backup subprocesses)
-# (deploy/test/memory/README.md). A push that changes Markdown files only skips it; the nightly run still covers main.
+# (deploy/test/memory/README.md). Each measurement runs for both shipped Compose files: compose.yaml and the NAS
+# compose, whose Caddy runs without the TCP buffer sysctls under its own limit. A push that changes Markdown files only skips it; the nightly run still covers main.
 on:
   push:
     branches: [main, next, 'task/**', 'integration/**']
@@ -108,7 +109,7 @@ jobs:
     needs: [reuse, changes]
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.needed == 'true' && needs.reuse.outputs.passed != 'true' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 70
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -121,11 +122,12 @@ jobs:
       - run: node --test e2e/vm/harness.test.mjs
       - name: Check Caddy download throughput at 100 ms RTT
         run: node deploy/test/memory/tcp-throughput.mjs
-      # Builds committed HEAD once, then measures the shipped Compose stack capped and uncapped, sampling real
-      # cgroups every 500 ms. On demand, capped measurements may repeat; every failure is retained.
+      # Builds committed HEAD once, then measures the shipped Compose stack capped and uncapped, and the NAS compose
+      # the same way, sampling real cgroups every 500 ms. On demand, capped measurements may repeat; every failure is
+      # retained.
       - env:
           CAPPED_RUNS: ${{ inputs.capped-runs || '1' }}
-        run: node deploy/test/memory/run.mjs --mode both --capped-runs "$CAPPED_RUNS" --out "$RUNNER_TEMP/memory"
+        run: node deploy/test/memory/run.mjs --mode both --compose both --capped-runs "$CAPPED_RUNS" --out "$RUNNER_TEMP/memory"
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

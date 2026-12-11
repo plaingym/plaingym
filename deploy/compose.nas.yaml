@@ -11,8 +11,9 @@ x-acme-email: &acme_email "${ACME_EMAIL:?Fill in your email on the x-acme-email 
 # with every image pinned by digest and the config files written inline, and as compose-files.zip, the same with
 # the config files beside it (deploy/README.md, "The one-file Compose install"). The init service makes the six
 # bootstrap secrets once, as files in the secrets volume, and prints the setup link to its log; every later start
-# keeps them. Apart from the init, the secrets as files, the configs and Caddy without sysctls, every setting of the
-# postgres, app and caddy services equals deploy/compose.yaml's (deploy/release/nas-assets.test.mjs checks it).
+# keeps them. Apart from the init, the secrets as files, the configs and Caddy without sysctls (with a larger memory
+# limit instead), every setting of the postgres, app and caddy services equals deploy/compose.yaml's
+# (deploy/release/nas-assets.test.mjs checks it).
 name: ${COMPOSE_PROJECT_NAME:-plaingym}
 x-logging: &logging
   driver: json-file
@@ -177,8 +178,9 @@ services:
   caddy:
     image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
     restart: unless-stopped
-    # Without compose.yaml's TCP buffer sysctls, which some NAS kernels refuse to set in a container.
-    mem_limit: ${CADDY_MEMORY_LIMIT:-128m}
+    # Without compose.yaml's TCP buffer sysctls, which some NAS kernels refuse to set in a container, slow readers'
+    # socket buffers count against this limit instead: sized from the memory check's peak (deploy/README.md).
+    mem_limit: ${CADDY_MEMORY_LIMIT:-384m}
     environment:
       GYM_HOSTNAME: *gym_hostname
       ACME_EMAIL: *acme_email

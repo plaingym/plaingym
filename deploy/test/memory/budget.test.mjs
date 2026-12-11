@@ -6,7 +6,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { assessRun, budget, evaluate, resolveMarks, summarize } from './budget.mjs';
+import { assessRun, budget, evaluate, limitsOf, resolveMarks, summarize } from './budget.mjs';
 import { parseSamples, removeContainers, run as command, withCleanup } from './run.mjs';
 import { processMemory, processRole } from './process-memory.mjs';
 
@@ -287,6 +287,21 @@ test('an out-of-memory kill fails whatever the figures', () => {
   assert.ok(flagged.some((line) => line.includes('OOM killed')) && flagged.some((line) => line.includes('restarted')));
 });
 
+test('each shipped Compose file is held to its own container limits', () => {
+  const facts = { containers: {}, nodeOptions: '--max-old-space-size=256' };
+  const nasCaddy = (samples) => samples.map((sample) => {
+    const caddy = { ...sample.services.caddy, max: String(limitsOf('nas').caddy * MiB) };
+    return { ...sample, services: { ...sample.services, caddy } };
+  });
+  const nas = summarize(nasCaddy(run({ shape: healthy })), marks), ubuntu = summarize(run({ shape: healthy }), marks);
+  assert.deepEqual(evaluate(nas, { mode: 'capped', facts, compose: 'nas' }), []);
+  assert.deepEqual(evaluate(ubuntu, { mode: 'capped', facts }), []);
+  assert.ok(evaluate(nas, { mode: 'capped', facts }).some((line) => line.includes('caddy memory limit is 384 MiB, expected 128 MiB')));
+  assert.ok(evaluate(ubuntu, { mode: 'capped', facts, compose: 'nas' }).some((line) => line.includes('caddy memory limit is 128 MiB, expected 384 MiB')));
+  assert.equal(assessRun(nas, { mode: 'capped', facts, compose: 'nas' }).exitCode, 0);
+  assert.equal(assessRun(nas, { mode: 'capped', facts }).exitCode, 2);
+});
+
 test('a changed memory limit or heap flag fails the capped run', () => {
   assert.ok(judge(run({ shape: healthy, capped: false })).some((line) => line.includes('memory limit is unset')));
   assert.ok(judge(run({ shape: healthy }), 'capped', { containers: {}, nodeOptions: '--max-old-space-size=1024' }).some((line) => line.includes('old-space')));
@@ -309,8 +324,26 @@ test('sampling after the settle neither fails a run nor makes up for a thin one,
   assert.ok(judge(killed).some((line) => line.includes('app hit its memory limit')));
 });
 
-test('the budget agrees with the shipped policy', () => {
+/** The default memory limit, in MiB, of each service in one shipped Compose file. */
+async function shippedLimits(file) {
+  const limits = [];
+  let service;
+  for (const line of (await readFile(new URL('../../' + file, import.meta.url), 'utf8')).split('\n')) {
+    const name = /^ {2}([a-z]+):$/.exec(line), limit = /^ {4}mem_limit: \$\{[A-Z_]+:-(\d+)m\}$/.exec(line);
+    if (/^\S/.test(line)) service = undefined;
+    if (name) service = name[1];
+    else if (limit && ['app', 'postgres', 'caddy'].includes(service)) limits.push([service, Number(limit[1])]);
+  }
+  return Object.fromEntries(limits);
+}
+
+test('the budget agrees with the shipped policy', async () => {
   assert.deepEqual(budget.limits, { app: 512, postgres: 384, caddy: 128 });
+  assert.deepEqual(await shippedLimits('compose.yaml'), budget.limits);
+  // The NAS compose differs only in Caddy's limit, which stands in for compose.yaml's TCP buffer sysctls.
+  assert.deepEqual(limitsOf('nas'), { ...budget.limits, caddy: 384 });
+  assert.deepEqual(await shippedLimits('compose.nas.yaml'), limitsOf('nas'));
+  assert.throws(() => limitsOf('other'), /Unknown compose/);
   assert.equal(budget.nodeOldSpaceMiB, 256);
   // Ceilings below the container limits catch growth before the hard limit kills a process.
   assert.ok(budget.capped.appPeakMiB < budget.limits.app);

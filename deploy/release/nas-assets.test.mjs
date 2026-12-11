@@ -61,6 +61,8 @@ const fromFiles = {
 const builtFromFiles = { app: ['DATABASE_URL', 'MAINTENANCE_DATABASE_URL'] };
 /** Keys the NAS compose drops: Caddy's TCP buffer sysctls, which some NAS kernels refuse in a container. */
 const dropped = { caddy: ['sysctls'] };
+/** Keys the NAS compose sets to its own value: Caddy's memory limit, which bounds what the sysctls bounded. */
+const ownValue = { caddy: ['mem_limit'] };
 /** Keys compared on their own below: the configs replace the bind-mounted files, the secrets volume, the init. */
 const structural = ['environment', 'volumes', 'configs', 'depends_on'];
 
@@ -75,7 +77,7 @@ function drift(installer, nas) {
     if (!left || !right) { found.push(`${service} is missing`); continue; }
     const keys = new Set([...Object.keys(left), ...Object.keys(right)]);
     for (const key of keys) {
-      if (structural.includes(key)) continue;
+      if (structural.includes(key) || (ownValue[service] ?? []).includes(key)) continue;
       if ((dropped[service] ?? []).includes(key)) { if (key in right) found.push(`${service}.${key} is still set`); continue; }
       if (!same(left[key], right[key])) found.push(`${service}.${key}`);
     }
@@ -113,6 +115,7 @@ test('the NAS compose keeps compose.yaml\'s postgres, app and caddy settings but
   assert.deepEqual(drift(installer, nas), []);
   // The listed differences are real ones, so the list never outgrows the file.
   assert.ok(installer.services.caddy.sysctls, 'compose.yaml keeps Caddy\'s sysctls');
+  assert.ok(Number(nas.services.caddy.mem_limit) > Number(installer.services.caddy.mem_limit), 'the NAS compose gives Caddy a larger limit');
   assert.equal(installer.services.app.environment.DATABASE_URL, `postgres://app:${values.APP_PASSWORD}@postgres:5432/plaingym`);
   for (const [service, names] of Object.entries(fromFiles))
     for (const name of names) assert.equal(installer.services[service].environment[name], values[name]);

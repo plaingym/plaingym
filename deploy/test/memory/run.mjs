@@ -2,10 +2,12 @@
 // The memory check (deploy/test/memory/README.md): the shipped Compose stack under its shipped limits, then again without
 // limits, each sampled while a representative workload runs, judged against budget.mjs.
 //
-//   node deploy/test/memory/run.mjs [--mode capped|uncapped|both] [--capped-runs 1..5] [--image TAG]
-//     [--inject-leak [--leak-mib N]] [--out DIR]
+//   node deploy/test/memory/run.mjs [--mode capped|uncapped|both] [--capped-runs 1..5] [--compose ubuntu|nas|both]
+//     [--image TAG] [--inject-leak [--leak-mib N]] [--out DIR]
 //   node deploy/test/memory/run.mjs --attribute [--image TAG] [--out DIR]
 //
+// --compose picks the shipped file: ubuntu (deploy/compose.yaml, the default), nas (deploy/compose.nas.yaml, whose
+// Caddy runs without the TCP buffer sysctls), or both, each with the same modes and workload.
 // --attribute replaces the check with capped runs that repeat the load and run its parts apart (README).
 //
 // Exit codes: 0 within the budget, 2 the budget was exceeded or something was killed, 1 the harness itself failed
@@ -24,7 +26,9 @@ import { buildInfo } from '../../../scripts/release/version.mjs';
 
 const here = fileURLToPath(new URL('./', import.meta.url)), deploy = resolve(here, '../..'), root = resolve(deploy, '..');
 const nodeImage = 'node:24.22.1-bookworm-slim@sha256:be8204d4bd327363357f532187b752ff62759c31bedf98e9e18fc08c9cbd605c';
-const options = { mode: 'both', cappedRuns: 1, image: process.env.MEMORY_IMAGE ?? '', leak: false, leakMiB: 160, out: join(here, 'out'), attribute: false };
+const options = { mode: 'both', cappedRuns: 1, compose: 'ubuntu', image: process.env.MEMORY_IMAGE ?? '', leak: false, leakMiB: 160, out: join(here, 'out'), attribute: false };
+// compose.yaml's Caddy TCP buffer bounds; the NAS compose has none (deploy/README.md).
+const caddyBuffers = { tcp_wmem: '4096 16384 524288', tcp_rmem: '4096 131072 524288' };
 // The check runs the whole load once. The capped run then records the server's memory after a longer rest.
 const wholeLoad = { parts: ['api', 'pdf', 'documents', 'backup'], cycles: 1 };
 const shortSettleMs = 12_000, longerSettleMs = 30_000;
@@ -34,6 +38,7 @@ for (let index = 2; import.meta.main && index < process.argv.length; index++) {
   const flag = process.argv[index];
   if (flag === '--mode') options.mode = process.argv[++index];
   else if (flag === '--capped-runs') options.cappedRuns = Number(process.argv[++index]);
+  else if (flag === '--compose') options.compose = process.argv[++index];
   else if (flag === '--image') options.image = process.argv[++index];
   else if (flag === '--out') options.out = resolve(process.argv[++index]);
   else if (flag === '--inject-leak') options.leak = true;
@@ -42,6 +47,8 @@ for (let index = 2; import.meta.main && index < process.argv.length; index++) {
   else throw new Error('Unknown option ' + flag);
 }
 if (!['capped', 'uncapped', 'both'].includes(options.mode)) throw new Error('--mode is capped, uncapped or both');
+if (!['ubuntu', 'nas', 'both'].includes(options.compose)) throw new Error('--compose is ubuntu, nas or both');
+if (options.attribute && options.compose !== 'ubuntu') throw new Error('--attribute measures deploy/compose.yaml only');
 if (!Number.isSafeInteger(options.cappedRuns) || options.cappedRuns < 1 || options.cappedRuns > 5) throw new Error('--capped-runs must be an integer from 1 to 5');
 if (!Number.isSafeInteger(options.leakMiB) || options.leakMiB < 1 || options.leakMiB > 4096) throw new Error('--leak-mib must be an integer from 1 to 4096');
 if (options.attribute && options.leak) throw new Error('--attribute and --inject-leak cannot be combined');
@@ -156,26 +163,29 @@ async function buildImage(tag) {
   });
 }
 
-async function oneRun(mode, image, runNumber, scenario = wholeLoad) {
+async function oneRun(mode, image, runNumber, scenario = wholeLoad, shipped = 'ubuntu') {
   const id = randomBytes(4).toString('hex'), project = 'plaingym-memory-' + id, sampler = project + '-sampler';
-  const loaders = new Set(), probed = mode === 'capped';
-  const label = scenario.name ? 'attribute-' + scenario.name : mode + (runNumber ? '-' + runNumber : '');
+  const loaders = new Set(), probed = mode === 'capped', nas = shipped === 'nas';
+  const label = scenario.name ? 'attribute-' + scenario.name : (nas ? 'nas-' : '') + mode + (runNumber ? '-' + runNumber : '');
   const work = await mkdtemp(join(tmpdir(), project + '-')), out = join(options.out, label);
   await rm(out, { recursive: true, force: true });
   await mkdir(out, { recursive: true });
   const token = () => randomBytes(24).toString('hex');
   const secrets = { setupToken: token(), s3Access: 'memory' + token().slice(0, 8), s3Secret: token() };
   const limit = mode === 'capped' ? {} : { APP_MEMORY_LIMIT: '16g', POSTGRES_MEMORY_LIMIT: '16g', CADDY_MEMORY_LIMIT: '16g', NODE_OPTIONS: '--no-deprecation' };
-  const envFile = join(work, '.env'), caFile = join(work, 'caddy-root.crt');
-  await writeFile(envFile, Object.entries({
-    APP_IMAGE: image, GYM_HOSTNAME: 'gym.localhost', ACME_EMAIL: 'memory@example.invalid',
+  // The NAS compose's init makes the bootstrap secrets as files; the setup token is read back once the stack is up.
+  const bootstrap = nas ? {} : {
     POSTGRES_PASSWORD: token(), APP_PASSWORD: token(), MAINTENANCE_PASSWORD: token(),
     APP_ENCRYPTION_KEY: randomBytes(32).toString('hex'), AUTH_SECRET: token() + token(), SETUP_TOKEN: secrets.setupToken,
+  };
+  const envFile = join(work, '.env'), caFile = join(work, 'caddy-root.crt');
+  await writeFile(envFile, Object.entries({
+    APP_IMAGE: image, GYM_HOSTNAME: 'gym.localhost', ACME_EMAIL: 'memory@example.invalid', ...bootstrap,
     // The traffic comes from one address; the default 300 a minute per gym and address would turn most of it into 429s.
     RATE_LIMIT_PER_MINUTE: '100000', MEMORY_S3_ACCESS_KEY: secrets.s3Access, MEMORY_S3_SECRET_KEY: secrets.s3Secret, ...limit,
   }).map(([key, value]) => `${key}=${value}`).join('\n') + '\n', { mode: 0o600 });
   const compose = ['compose', '--project-name', project, '--project-directory', deploy, '--env-file', envFile,
-    '-f', join(deploy, 'compose.yaml'), '-f', join(here, 'compose.memory.yaml'),
+    '-f', join(deploy, nas ? 'compose.nas.yaml' : 'compose.yaml'), '-f', join(here, 'compose.memory.yaml'),
     ...(probed ? ['-f', join(here, 'compose.heap.yaml')] : [])];
   const saveSummary = (result) => writeFile(join(out, 'summary.json'), JSON.stringify(result, null, 2));
   const phaseTimes = {};
@@ -198,19 +208,26 @@ async function oneRun(mode, image, runNumber, scenario = wholeLoad) {
   };
   const psql = (sql) => run('docker', [...compose, 'exec', '-T', 'postgres', 'psql', '-U', 'postgres', '-d', 'plaingym', '-v', 'ON_ERROR_STOP=1', '-At', '-c', sql]);
   const result = await withCleanup(async () => {
-    log(`${scenario.name ? label : mode}${runNumber ? ' measurement ' + runNumber : ''}: starting ${project}`);
+    log(`${scenario.name ? label : mode}${nas ? ' (NAS compose)' : ''}${runNumber ? ' measurement ' + runNumber : ''}: starting ${project}`);
     await run('docker', [...compose, 'up', '-d', '--wait', '--wait-timeout', '240'], { quiet: false });
     const ids = {}, short = {};
     for (const service of ['app', 'postgres', 'caddy']) {
       short[service] = (await run('docker', [...compose, 'ps', '-q', service])).out.trim();
       ids[service] = (await docker('inspect', '--format', '{{.Id}}', short[service])).out.trim();
     }
-    const tcpWmem = (await docker('exec', short.caddy, 'cat', '/proc/sys/net/ipv4/tcp_wmem')).out.trim().replace(/\s+/g, ' ');
-    if (tcpWmem !== '4096 16384 524288') throw new Error('Caddy TCP send-buffer policy differs from the shipped setting: ' + tcpWmem);
-    log('Caddy TCP send buffers: ' + tcpWmem);
-    const tcpRmem = (await docker('exec', short.caddy, 'cat', '/proc/sys/net/ipv4/tcp_rmem')).out.trim().replace(/\s+/g, ' ');
-    if (tcpRmem !== '4096 131072 524288') throw new Error('Caddy TCP receive-buffer policy differs from the shipped setting: ' + tcpRmem);
-    log('Caddy TCP receive buffers: ' + tcpRmem);
+    // compose.yaml's Caddy must run with its buffer bounds, and the NAS compose's without them (the kernel's own).
+    for (const [setting, bound] of Object.entries(caddyBuffers)) {
+      const live = (await docker('exec', short.caddy, 'cat', '/proc/sys/net/ipv4/' + setting)).out.trim().replace(/\s+/g, ' ');
+      if (nas ? live === bound : live !== bound) throw new Error(`Caddy ${setting} is ${live}, ${nas ? 'the bound the NAS compose leaves out' : 'not the shipped ' + bound}`);
+      log(`Caddy ${setting}: ${live}`);
+    }
+    if (nas) {
+      // The init's setup token, as the owner would read it from its log.
+      const link = (await run('docker', [...compose, 'exec', '-T', 'app', 'gym-app', 'setup-link'])).out.trim();
+      const setupToken = /#token=([0-9a-f]{64})$/.exec(link)?.[1];
+      if (!setupToken) throw new Error('The NAS compose gave no setup link');
+      secrets.setupToken = setupToken;
+    }
     await run('docker', ['run', '-d', '--name', sampler, '--label', 'com.docker.compose.project=' + project, '--privileged', '--pid=host', '--cgroupns=host', '--cpus', '0.25',
       '-v', `${out}:/out`, '-v', `${here}:/harness:ro`, '-e', 'SERVICES=' + JSON.stringify(ids), '-e', 'SAMPLES_OUT=/out/samples.jsonl',
       nodeImage, 'nice', '-n', '10', 'timeout', '3000', 'node', '/harness/sampler.mjs']);
@@ -328,7 +345,8 @@ async function oneRun(mode, image, runNumber, scenario = wholeLoad) {
       samples = parseSamples(await readFile(join(out, 'samples.jsonl'), 'utf8'));
       summary = summarize(samples, marks);
     });
-    finished = { mode, scenario: scenario.name ?? null, image, budget, summary, heap: null, facts, marks, clock, ...assessRun(summary, { mode, facts, failures, bookkeepingFailures }),
+    finished = { mode, compose: shipped, scenario: scenario.name ?? null, image, budget, summary, heap: null, facts, marks, clock,
+      ...assessRun(summary, { mode, facts, compose: shipped, failures, bookkeepingFailures }),
       failures, bookkeepingFailures, cleanupFailures: [], leakInjected: options.leak, leakMiB: options.leak ? options.leakMiB : 0 };
     // Written before cleanup so a hung teardown can't lose the result, and again afterwards for its failures.
     await saveSummary(finished);
@@ -357,7 +375,7 @@ async function oneRun(mode, image, runNumber, scenario = wholeLoad) {
   ]);
   await saveSummary(result);
   if (result.exitCode && diagnostics) console.error(formatDiagnostics(diagnostics));
-  if (result.summary) console.log(report(result.summary, [...result.violations, ...result.cleanupFailures], scenario.name ? label : mode));
+  if (result.summary) console.log(report(result.summary, [...result.violations, ...result.cleanupFailures], scenario.name ? label : (nas ? 'NAS compose, ' : '') + mode));
   else console.error('No memory summary: ' + result.violations.join('; '));
   if (result.heap) console.log(formatHeap(result.heap));
   console.log('jobs: ' + (result.facts.jobs.join(', ') || 'none'));
@@ -384,14 +402,19 @@ async function main() {
     // A fixed series, never retries: every measurement is kept and any failure fails the workflow.
     const capped = Array(options.cappedRuns).fill('capped');
     const modes = options.mode === 'both' ? [...capped, 'uncapped'] : options.mode === 'capped' ? capped : ['uncapped'];
+    const files = options.compose === 'both' ? ['ubuntu', 'nas'] : [options.compose];
     const violations = [];
-    let cappedRun = 0;
-    const runs = options.attribute ? attribution.map((scenario) => ['capped', scenario]) : modes.map((mode) => [mode, undefined]);
-    for (const [mode, scenario] of runs) {
+    const runs = options.attribute ? attribution.map((scenario) => ['capped', scenario, 'ubuntu'])
+      : files.flatMap((shipped) => modes.map((mode) => [mode, undefined, shipped]));
+    const cappedRuns = new Map();
+    for (const [mode, scenario, shipped] of runs) {
       controller.signal.throwIfAborted();
-      const result = await oneRun(mode, image, !scenario && mode === 'capped' && options.cappedRuns > 1 ? ++cappedRun : undefined, scenario);
+      let runNumber;
+      if (!scenario && mode === 'capped' && options.cappedRuns > 1) cappedRuns.set(shipped, runNumber = (cappedRuns.get(shipped) ?? 0) + 1);
+      const result = await oneRun(mode, image, runNumber, scenario, shipped);
       controller.signal.throwIfAborted();
-      violations.push(...[...result.violations, ...result.cleanupFailures].map((line) => `${scenario?.name ?? mode}: ${line}`));
+      const name = scenario?.name ?? (shipped === 'nas' ? 'nas ' : '') + mode;
+      violations.push(...[...result.violations, ...result.cleanupFailures].map((line) => `${name}: ${line}`));
       process.exitCode = Math.max(process.exitCode ?? 0, result.exitCode);
     }
     if (violations.length) console.error('\nMemory check FAILED:\n  - ' + violations.join('\n  - '));

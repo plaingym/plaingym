@@ -141,7 +141,8 @@ beside it. Unpack it into the project's folder on the NAS, fill in the two value
 
 The project runs the same containers as the [one-command install](install.md) (Caddy, the
 app and PostgreSQL, with the same settings and memory limits, apart from two network buffer
-settings for Caddy that some NAS systems refuse), plus the `init`. What it
+settings for Caddy that some NAS systems refuse, and a larger memory limit for Caddy in their
+place), plus the `init`. What it
 lacks is the installer's host setup: its DNS check, firewall, swap and the nightly update
 timer. The technical details, and how the release builds the file, are in
 [the deploy README](../deploy/README.md#the-one-file-compose-install).

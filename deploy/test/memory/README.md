@@ -42,9 +42,10 @@ images in a PDF comparison must use them. The image's start scripts also pass `P
 old-space limits stay unchanged.
 
 `run.mjs` needs Docker with Compose v2.24 or later and cgroup v2. Options: `--mode capped|uncapped|both`, `--capped-runs N` (1–5, default 1),
+`--compose ubuntu|nas|both` (default `ubuntu`; the workflow passes `both`, see [The NAS compose](#the-nas-compose)),
 `--image TAG` (skip the build; `MEMORY_IMAGE` works too), `--out DIR` (default `deploy/test/memory/out`,
 ignored by Git), `--inject-leak` and `--leak-mib N` (1–4096, default 160; used with `--inject-leak`),
-`--attribute` (in place of the two runs; `--mode` and `--capped-runs` then do nothing, and `--inject-leak` is refused). Exit code 0 means within budget, 2 the budget was exceeded or
+`--attribute` (in place of the two runs; `--mode` and `--capped-runs` then do nothing, `--inject-leak` is refused, and so is `--compose` other than `ubuntu`). Exit code 0 means within budget, 2 the budget was exceeded or
 something was killed, 1 the harness could not run (never a pass).
 If the load or backup fails, the runner still stops sampling, reads Docker's kill/restart facts,
 evaluates the samples and writes `summary.json`, including the workload failures and exit code.
@@ -128,6 +129,29 @@ checks for remaining sampler and loader containers, for up to 10 seconds while a
 in progress finishes. An unterminated final sample line is dropped; malformed complete lines
 still fail parsing.
 
+## The NAS compose
+
+`--compose nas` runs the same workload, overlays and budget against `deploy/compose.nas.yaml` (the
+one-file Compose install) instead; `--compose both` runs every selected mode for each file, and the
+workflow passes `both`. Its init makes the bootstrap secrets, and the runner reads the setup token
+back with `gym-app setup-link`. That file's Caddy has no TCP buffer sysctls, because some NAS kernels
+refuse them in a container, so the runner checks that its live `tcp_wmem` and `tcp_rmem` are not the
+bounds above and logs them: the kernel's own, since `deploy/release/nas-assets.test.mjs` keeps
+the file's Caddy free of `sysctls`. Without the bounds, the forty paused readers' socket queues are
+charged to Caddy's cgroup with nothing but its container limit to stop them, so the NAS compose gives
+Caddy **384 MiB** (`CADDY_MEMORY_LIMIT`) instead of 128, and its capped run is held to that limit
+(`budget.nasLimits`); the process ceilings are the same as for `compose.yaml`.
+
+The limit comes from the uncapped NAS run, where nothing bounds the queues. On the CI runner
+(kernel maxima `4096 16384 4194304` and `4096 131072 33554432`), Memory run `48694345453` measured
+Caddy at **306.8 MiB cgroup peak, 279.2 MiB of it socket memory**, with 65.0 MiB RSS; 384 MiB is
+about 25% above that. Under a trial 256 MiB limit the capped run peaked at 224.4 MiB (186.8 MiB
+socket) without an OOM event: the kernel shrinks a cgroup's socket buffers as it nears its limit, but
+the check doesn't rely on that. With the sysctls, `compose.yaml`'s Caddy peaked at 63.1 MiB (37.7 MiB
+socket) in the same run. The runner's receive maximum is above Linux's default of 6 MiB, so a host
+that keeps the kernel defaults should need less for the same traffic; a host tuned higher may need
+more.
+
 ## What is measured
 
 `sampler.mjs` runs in a privileged container sharing the host's process and cgroup namespaces (so it
@@ -164,8 +188,8 @@ If a mark or the marks file is missing, the runner uses its host-clock fallback 
 `summary.json` records `clock.samples`, the clock for each entry in `clock.marks`, and a note
 that host and container clocks can differ on Docker Desktop.
 
-Two runs: **capped** (the shipped limits: 512 MiB app, 384 MiB Postgres, 128 MiB Caddy, V8 old space
-256 MiB) and **uncapped** (no limits and no heap flag, as on a big host). The capped run is held to the
+Two runs per Compose file: **capped** (the shipped limits: 512 MiB app, 384 MiB Postgres, 128 MiB Caddy
+(384 MiB in the NAS compose), V8 old space 256 MiB) and **uncapped** (no limits and no heap flag, as on a big host). The capped run is held to the
 budget. The uncapped run is held to its own measured ceilings (table below), and comparing it with the
 capped run shows whether the limits are doing the work of keeping the stack small.
 

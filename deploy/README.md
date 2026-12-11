@@ -49,9 +49,16 @@ killed it, despite only about 57 MiB of process RSS. Limiting sends alone still
 failed four of five capped measurements: a reverse proxy also receives from the
 app while its downstream reader is paused. Forty connections on each proxy leg
 at 512 KiB account for about 40 MiB, leaving room for the process and kernel
-overhead. These are autotuning bounds, not a total socket-memory limit. They apply to Caddy in both shipped stacks;
+overhead. These are autotuning bounds, not a total socket-memory limit. They apply to Caddy in `compose.yaml` and the demo stack;
 the host and other containers keep their own settings. Docker applies the
 namespaced sysctl on the supported Ubuntu kernels without extra capabilities.
+The [one-file Compose install](#the-one-file-compose-install) leaves both sysctls
+out, because some NAS kernels refuse to set them in a container. Its Caddy gets a
+384 MiB limit (`CADDY_MEMORY_LIMIT`) instead: with the kernel's own buffer sizes
+the same forty readers took Caddy's cgroup to a peak of 306.8 MiB in CI, 279.2 MiB
+of it socket memory, and 384 MiB leaves about 25% over that. The Memory workflow
+runs its workload against both Compose files and holds each to its own limit
+([memory check](test/memory/README.md#the-nas-compose)).
 The send bound sustained 4.57 MB/s in a 32 MiB download over an emulated 100 ms
 round-trip link; the Memory workflow checks at least 3 MB/s with both bounds.
 
@@ -543,6 +550,8 @@ differs from `compose.yaml` only where an install without `.env` needs it:
   mounts;
 * Caddy has no `sysctls`: some NAS kernels refuse to set the TCP buffer bounds in a
   container (the Caddy memory note at the top of this page explains what they guard).
+  Its memory limit is 384 MiB instead of 128 (`CADDY_MEMORY_LIMIT`), sized by the
+  memory check so the socket buffers the bounds kept small still fit.
 
 It has no updater: an owner updates by replacing the file with
 a newer release's. Every other setting of the `postgres`, `app` and `caddy` services

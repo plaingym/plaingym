@@ -15,6 +15,9 @@ export const sampleIntervalMs = 500;
  */
 export const budget = {
   limits: { app: 512, postgres: 384, caddy: 128 },
+  // deploy/compose.nas.yaml's Caddy runs without compose.yaml's TCP buffer sysctls, so its kernel socket queues are
+  // bounded only by its container limit, sized from the measured peak (README, "The NAS compose").
+  nasLimits: { app: 512, postgres: 384, caddy: 384 },
   nodeOldSpaceMiB: 256,
   // Largest of the baseline and two branch CI runs: app PSS peak 369.3, warm idle 244.3;
   // stack peak 620.2, warm idle 499.6 MiB. Postgres PSS peak 228.8, Caddy RSS peak 64.0 MiB.
@@ -30,6 +33,13 @@ export const budget = {
   maxGapMs: 3000,
   minSamples: 60,
 };
+
+/** The shipped container limits of one Compose file: `ubuntu` (deploy/compose.yaml) or `nas` (deploy/compose.nas.yaml). */
+export function limitsOf(compose) {
+  if (compose === 'ubuntu') return budget.limits;
+  if (compose === 'nas') return budget.nasLimits;
+  throw new Error('Unknown compose ' + compose);
+}
 
 const sum = (values) => values.reduce((total, value) => total + value, 0);
 const mean = (values) => (values.length ? sum(values) / values.length : null);
@@ -140,8 +150,9 @@ function evidenceViolations({ coverage }) {
  * The reasons a run fails the budget, empty when it passes.
  * `mode` is capped (the shipped compose limits) or uncapped (no memory limits and no V8 heap flag, to see what the
  * stack would use on a big host); `facts` is what Docker reported about the containers once the run was over.
+ * `compose` is the shipped file the run used: `ubuntu` (compose.yaml) or `nas` (compose.nas.yaml, its own limits).
  */
-export function evaluate(summary, { mode, facts = {} }) {
+export function evaluate(summary, { mode, facts = {}, compose = 'ubuntu' }) {
   // Evidence first: without enough samples nothing below means anything.
   const bad = evidenceViolations(summary);
   const { services, stack } = summary;
@@ -155,7 +166,7 @@ export function evaluate(summary, { mode, facts = {} }) {
   bad.push(...containerViolations(facts));
 
   if (mode === 'capped') {
-    for (const [name, mibLimit] of Object.entries(budget.limits)) {
+    for (const [name, mibLimit] of Object.entries(limitsOf(compose))) {
       if (services[name].maxBytes !== mibLimit * MiB) bad.push(`${name} memory limit is ${services[name].maxBytes === null ? 'unset' : mib(services[name].maxBytes) + ' MiB'}, expected ${mibLimit} MiB`);
     }
     if (facts.nodeOptions !== undefined && !String(facts.nodeOptions).includes(`--max-old-space-size=${budget.nodeOldSpaceMiB}`)) bad.push('V8 old-space cap is not the shipped 256 MiB');
@@ -192,11 +203,11 @@ function containerViolations(facts) {
  * exits 2, otherwise 1. Bookkeeping failures cannot hide a budget violation from a completed workload's summary, but
  * the thin evidence one can leave behind (a dead sampler) is not a budget violation: that run exits 1.
  */
-export function assessRun(summary, { mode, facts, failures = [], bookkeepingFailures = [] }) {
+export function assessRun(summary, { mode, facts, compose = 'ubuntu', failures = [], bookkeepingFailures = [] }) {
   const killed = Object.values(facts.containers).some((state) => state.oomKilled || state.restarts > 0 || state.exitCode === 137)
     || (summary && (summary.hostOomKills > 0 || Object.values(summary.services).some((service) => service.oomEvents > 0 || service.oomKills > 0)));
   // evaluate() reports the container facts itself; without samples, report them here so an exit 2 always says why.
-  const violations = summary ? evaluate(summary, { mode, facts }) : containerViolations(facts);
+  const violations = summary ? evaluate(summary, { mode, facts, compose }) : containerViolations(facts);
   for (const [name, state] of Object.entries(facts.containers)) if (state.exitCode === 137) violations.push(`${name} container exited 137 (killed)`);
   const unproven = summary && bookkeepingFailures.length ? evidenceViolations(summary).length : 0;
   const exitCode = killed ? 2 : failures.length ? 1 : summary && violations.length > unproven ? 2 : !summary || bookkeepingFailures.length ? 1 : 0;
