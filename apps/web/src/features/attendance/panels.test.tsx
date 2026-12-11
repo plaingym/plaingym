@@ -9,9 +9,13 @@ import { ApiError } from '../../lib/api.js';
 import { registration } from './registrations.js';
 import { SessionCountsProvider, usePublishSessionCounts, useSessionChanged, type SessionCounts } from '../../lib/session-summary.js';
 import { Dialog } from '../../components/ui/dialog.js';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { stubWarnings, warning } from '../credentials/warnings.test-helper.js';
 const client = vi.hoisted(() => ({ members: vi.fn(), roster: vi.fn(), record: vi.fn(), undo: vi.fn(), totals: vi.fn(), labels: vi.fn(), visitExists: vi.fn() }));
 vi.mock('./client.js', () => ({ attendanceClient: client }));
-vi.mock('../../app/context.js', () => ({ useBootstrap: () => ({ data: { gym: { timezone: 'America/New_York' } } }) }));
+// Without a signed-in session (or the app's query client) the panels read no credential warnings.
+const shell = vi.hoisted(() => ({ data: { gym: { timezone: 'America/New_York' } } as { gym: { id?: string; timezone: string }; session?: { roles: string[] } } }));
+vi.mock('../../app/context.js', () => ({ useBootstrap: () => shell }));
 const memberId = '00000000-0000-7000-8000-000000000001';
 const sessionId = '00000000-0000-7000-8000-000000000002';
 const programId = '00000000-0000-7000-8000-000000000003';
@@ -230,6 +234,32 @@ describe('registered attendance panels', () => {
     await user.click(screen.getByRole('button', { name: 'Refresh attendance' }));
     await waitFor(() => expect(screen.queryByText('Ada One')).toBeNull());
     expect(listed()).toEqual([expect.stringContaining('Bo TwoWaitlisted · #1')]);
+  });
+  it('badges lapsed credentials on the roster and in the check-in result, from one read per roster page, at 360 px', async () => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 360 });
+    shell.data = { gym: { id: '00000000-0000-7000-8000-000000000009', timezone: 'America/New_York' }, session: { roles: ['coach'] } };
+    rows = [booked(memberId, 'River Lee'), booked('00000000-0000-7000-8000-000000000006', 'Ada One')];
+    const { requests } = stubWarnings([warning('member', memberId, { typeName: 'Governing body membership', state: 'expiring', expiresOn: '2026-03-20' }),
+      warning('member', walkInId, { typeName: 'Governing body membership', state: 'expired' })]);
+    try {
+      const user = userEvent.setup();
+      render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><AttendanceRosterPanel sessionId={sessionId}/></QueryClientProvider>);
+      const badge = await screen.findByText('Governing body membership: expires Mar 20, 2026');
+      expect(badge.closest('li')?.textContent).toContain('River Lee');
+      expect(badge.parentElement?.className).toContain('flex-wrap');
+      expect(listed()[1]).not.toContain('Governing body');
+      expect(requests).toEqual([{ memberIds: [memberId, '00000000-0000-7000-8000-000000000006'].sort(), staffProfileIds: [] }]);
+      // A warning never blocks: the lapsed member checks in as usual.
+      await user.click(screen.getByRole('button', { name: 'Check in River Lee' }));
+      await screen.findByRole('button', { name: 'River Lee is checked in' });
+      // The staff-facing result of a walk-in check-in names its lapse too.
+      await user.type(screen.getByRole('combobox', { name: 'Check in someone else' }), 'Sam');
+      await user.click(await screen.findByRole('option', { name: 'Sam Ng' }));
+      const result = (await screen.findByText('Sam Ng is checked in.')).closest('[role="status"]')!;
+      expect(await within(result as HTMLElement).findByText('Governing body membership: expired')).toBeDefined();
+    } finally {
+      shell.data = { gym: { timezone: 'America/New_York' } }; vi.unstubAllGlobals();
+    }
   });
   it('checks in a walk-in chosen from the eligible picker, lists them, and undo removes them', async () => {
     const user = userEvent.setup(); render(<AttendanceRosterPanel sessionId={sessionId}/>);

@@ -7,6 +7,10 @@ import type { StaffProfile } from '@plaingym/shared/contracts';
 import { StaffManagement } from './management.js';
 import { StaffRequestError, type StaffClient } from './client.js';
 import { resizeStaffPhoto } from './photo.js';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { ShellServicesContext } from '../../app/context.js';
+import { createShellServices, type ShellBootstrap } from '../../app/services.js';
+import { stubWarnings, warning } from '../credentials/warnings.test-helper.js';
 vi.mock('./photo.js', () => ({ resizeStaffPhoto: vi.fn() }));
 
 const profile: StaffProfile = { id: '01900000-0000-7000-8000-000000000001', userId: '01900000-0000-7000-8000-000000000002', memberId: null, displayName: 'Alex Coach', bio: 'Coach bio', rank: 'Level 2', photoKey: null, isPublic: false, revision: 7, createdAt: '2026-10-22T12:00:00Z' };
@@ -214,4 +218,25 @@ it('shows a later failure after an uncertain invitation', async () => {
   await screen.findByText(/Unable to save or load staff/);
   expect(screen.queryByText(/may have been delivered/)).toBeNull();
   view.unmount(); sessionStorage.clear();
+});
+it('badges each listed profile with its credential warnings from one read, and none without the app around it', async () => {
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 360 });
+  const second: StaffProfile = { ...profile, id: '01900000-0000-7000-8000-000000000009', userId: null, displayName: 'Sam Coach' };
+  const service = services();
+  vi.mocked(service.profiles).mockResolvedValue({ data: [profile, second], pagination: { limit: 25, offset: 0, total: 2 } });
+  const { requests } = stubWarnings([warning('staff', second.id, { typeName: 'First aid', state: 'expired', expiresOn: '2026-02-01' })]);
+  const bootstrap: ShellBootstrap = { gym: { id: '01900000-0000-7000-8000-000000000003', name: 'Gym', timezone: 'UTC', currency: 'USD', enabledModules: [] },
+    session: { userId: 'owner', displayName: 'Morgan Owner', roles: ['owner'], member: false }, login: { password: true, magicLink: false } };
+  const view = render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <ShellServicesContext.Provider value={createShellServices(async () => bootstrap)}>
+      <StaffManagement roles={['owner']} passwordEnabled services={service}/></ShellServicesContext.Provider></QueryClientProvider>);
+  const badge = await screen.findByText('First aid: expired Feb 1, 2026');
+  expect(badge.closest('li')?.textContent).toContain('Sam Coach');
+  expect(screen.getAllByText(/First aid/)).toHaveLength(1);
+  expect(requests).toEqual([{ memberIds: [], staffProfileIds: [profile.id, second.id].sort() }]);
+  view.unmount(); vi.unstubAllGlobals();
+  // Without the app's query client (as in the tests above) the page renders without warnings.
+  render(<StaffManagement roles={['owner']} passwordEnabled services={service}/>);
+  await screen.findByText('Sam Coach');
+  expect(screen.queryByText(/First aid/)).toBeNull();
 });

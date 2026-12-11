@@ -2,7 +2,7 @@
 import { formatCount } from '../../lib/count.js';
 import { dateFormatter, timeLabel } from '../../lib/instant.js';
 import { parseResponse } from '../../lib/response.js';
-import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { canStaff, type StaffRole } from '@plaingym/shared';
 import { classSessionResponseSchema, restoreSessionResponseSchema, updateClassSessionRequestSchema, type ClassSession, type ClassTag } from '@plaingym/shared/contracts';
 import { api } from '../../lib/api.js';
@@ -18,6 +18,7 @@ import { DialogActions, useDialogOperation, useDialogSaved } from '../../compone
 import { HelpTip } from '../../components/ui/help-tip.js';
 import { calendarDate, calendarInstant, localTime } from './calendar.js';
 import { useBootstrap } from '../../app/context.js';
+import { StaffCredentialWarnings } from '../credentials/warning-badge.js';
 
 export const text = (key: string) => t('schedule/schedule:' + key);
 /** A badge that shrinks and wraps like a name: any badge of a narrow week-view card, and a long tag in the session dialog. */
@@ -90,6 +91,12 @@ export function CoachHint({ id, coaches }: { id: string; coaches: readonly unkno
       className="inline-flex min-h-11 items-center font-medium text-foreground underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-ring">{text('coachesLink')}</a>}
   </div>;
 }
+/** The credential warnings of a coach, such as the one a Coach select picks; every coach on offer shares one read. */
+export function CoachWarnings({ coachId, coaches }: { coachId: string | null | undefined; coaches: readonly { id: string }[] }) {
+  const batch = useMemo(() => coaches.map((coach) => coach.id), [coaches]);
+  return <StaffCredentialWarnings staffProfileId={coachId} batch={batch}/>;
+}
+
 /** Session detail with its staff actions. `siblings` are the loaded sessions, used to warn before a move collides. */
 export function SessionDetail({ session, options, roles, enabledModules, onSaved, tags = [], siblings = [], registries }:
   { session: ClassSession; options: ScheduleOptions; roles: readonly StaffRole[]; enabledModules: readonly string[]; onSaved: (session: ClassSession) => void;
@@ -105,6 +112,9 @@ export function SessionDetail({ session, options, roles, enabledModules, onSaved
   const startsAt = Date.parse(session.startsAt);
   const started = serverStartedAt === session.startsAt || startsAt <= now;
   const staffProfileId = useBootstrap().data?.session?.staffProfileId;
+  // The coach the swap form's select picks, for this revision of the session; the saved coach otherwise.
+  const [picked, setPicked] = useState<{ revision: number; coachId: string } | null>(null);
+  const pickedCoach = picked?.revision === session.revision ? picked.coachId : session.coachId;
   // Booking numbers come from whichever session panel publishes them (the bookings panel), not from an import.
   const [counts, setCounts] = useState<SessionCounts | null>(null), [changed, setChanged] = useState(0);
   useDialogOperation(busy);
@@ -268,7 +278,8 @@ export function SessionDetail({ session, options, roles, enabledModules, onSaved
         <Badge tone={session.status === 'cancelled' ? 'destructive' : 'success'}>{text(session.status)}</Badge>
         {tags.filter((tag) => session.tagIds.includes(tag.id)).map((tag) => <Badge key={tag.id} tone="muted" className={wrappingBadgeClass}>{tag.name}</Badge>)}
         {cover && <Badge tone="warning">{text('needsCover')}</Badge>}</dd></div>
-      <div><dt className="text-sm text-muted-foreground">{text('coach')}</dt><dd>{options.coaches.find((coach) => coach.id === session.coachId)?.name ?? text('unassigned')}</dd></div>
+      <div><dt className="text-sm text-muted-foreground">{text('coach')}</dt><dd className="flex flex-wrap items-center gap-2">{options.coaches.find((coach) => coach.id === session.coachId)?.name ?? text('unassigned')}
+        <CoachWarnings coachId={session.coachId} coaches={options.coaches}/></dd></div>
       <div><dt className="text-sm text-muted-foreground">{text('capacity')}</dt><dd>{session.capacity ?? text('unlimited')}</dd></div>
       {counts && <div className="sm:col-span-2"><dt className="text-sm text-muted-foreground">{text('bookings')}</dt>
         <dd className="font-medium" data-testid="session-counts">{countsSummary(counts, session.capacity)}</dd>
@@ -289,15 +300,19 @@ export function SessionDetail({ session, options, roles, enabledModules, onSaved
         {offerTake && <Button disabled={busy} onClick={() => void changeCover('take')}>{text('coverClass')}</Button>}
         {offerWithdraw && <Button variant="outline" disabled={busy} onClick={() => void changeCover('withdraw')}>{text('withdrawCover')}</Button>}
       </div>}
+      {offerTake && <CoachWarnings coachId={staffProfileId} coaches={options.coaches}/>}
     </div>}
     {notice && <p role="status" className="rounded-md border border-border bg-muted p-3 text-sm">{notice}</p>}
     {manage && <div className="space-y-4">
       <Button variant="outline" className="w-full sm:w-auto" disabled={busy} onClick={() => { setNotice(''); setEditing(true); }}>{text('editSession')}</Button>
       <form key={'coach-' + session.revision} onSubmit={(event) => void change('coach', event)} className="flex flex-col gap-2 sm:flex-row sm:items-end">
         <div className="flex-1"><Field label={text('coach')}><Select name="coachId" defaultValue={session.coachId ?? ''} disabled={busy}
+          onChange={(event) => setPicked({ revision: session.revision, coachId: event.target.value })}
           aria-describedby={options.coaches.length ? undefined : coachHintId}>
           <option value="">{text('unassigned')}</option>{options.coaches.map((coach) => <option key={coach.id} value={coach.id}>{coach.name}</option>)}</Select></Field></div>
         <Button type="submit" variant="outline" disabled={busy}>{text('swapCoach')}</Button></form>
+      {/* The saved coach's warnings show beside their name above; a different pick shows its own here. */}
+      {pickedCoach !== session.coachId && <CoachWarnings coachId={pickedCoach} coaches={options.coaches}/>}
       <CoachHint id={coachHintId} coaches={options.coaches}/>
       <form key={'capacity-' + session.revision} onSubmit={(event) => void change('capacity', event)} className="flex flex-col gap-2 sm:flex-row sm:items-end">
         <div className="flex-1"><Field label={text('capacity')}><Input name="capacity" type="number" min={1} step={1} defaultValue={session.capacity ?? ''} disabled={busy}/></Field></div>
@@ -341,6 +356,7 @@ export function SessionForm({ session, options, tags, siblings, onSaved, onCance
   { session: ClassSession; options: ScheduleOptions; tags: readonly ClassTag[]; siblings: readonly ClassSession[];
     onSaved: (session: ClassSession) => void; onCancel: () => void }) {
   const [busy, setBusy] = useState(false), [notice, setNotice] = useState(''), coachHintId = useId();
+  const [coachId, setCoachId] = useState(session.coachId ?? '');
   useDialogOperation(busy);
   const zone = options.timezone, start = new Date(session.startsAt);
   const duration = Math.max(1, Math.round((Date.parse(session.endsAt) - Date.parse(session.startsAt)) / 60_000));
@@ -381,8 +397,10 @@ export function SessionForm({ session, options, tags, siblings, onSaved, onCance
       <Field label={text('localStartTime')}><Input name="time" type="time" required defaultValue={localTime(start, zone)}/></Field>
       <Field label={text('duration')}><Input name="durationMinutes" type="number" min={1} step={1} required defaultValue={duration}/></Field>
       <div className="grid min-w-0 gap-2"><Field label={text('coach')}><Select name="coachId" defaultValue={session.coachId ?? ''}
+        onChange={(event) => setCoachId(event.target.value)}
         aria-describedby={options.coaches.length ? undefined : coachHintId}><option value="">{text('unassigned')}</option>
         {options.coaches.map((coach) => <option key={coach.id} value={coach.id}>{coach.name}</option>)}</Select></Field>
+        <CoachWarnings coachId={coachId} coaches={options.coaches}/>
         <CoachHint id={coachHintId} coaches={options.coaches}/></div>
       <Field label={text('capacity')}><Input name="capacity" type="number" min={1} step={1} defaultValue={session.capacity ?? ''}/></Field>
       <Checkboxes legend={text('programs')} name="programIds" items={options.programs} checked={session.programIds} emptyNote={text('noProgramNote')}/>

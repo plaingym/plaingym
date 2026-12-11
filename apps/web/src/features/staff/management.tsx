@@ -19,6 +19,7 @@ import { ApiError } from '../../lib/api.js';
 import { createStaffClient, StaffRequestError, type StaffClient } from './client.js';
 import { resizeStaffPhoto } from './photo.js';
 import { PersonPicker } from './person-picker.js';
+import { StaffCredentialWarnings } from '../credentials/warning-badge.js';
 const client = createStaffClient();
 const label = (key: string) => t('staff/profiles:' + key);
 const value = (form: FormData, key: string) => String(form.get(key) ?? '').trim();
@@ -105,7 +106,8 @@ export function StaffManagement({ roles: actorRoles, passwordEnabled, services =
         ? <EmptyState title={label(search.trim() ? 'empty' : 'noProfiles')} description={label(search.trim() ? 'emptyHelp' : 'noProfilesHelp')}/>
         : <StackedList>{profiles.data.map((profile) => <StackedItem key={profile.id} className="flex-row items-center justify-between gap-3">
           <div className="min-w-0"><p className="font-medium">{profile.displayName}</p>
-            <p className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">{profile.rank}{profile.isPublic && <Badge tone="muted">{label('public')}</Badge>}</p></div>
+            <p className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">{profile.rank}{profile.isPublic && <Badge tone="muted">{label('public')}</Badge>}
+              <StaffCredentialWarnings staffProfileId={profile.id} batch={profiles.data.map((item) => item.id)}/></p></div>
           <Button variant="outline" disabled={busy} aria-label={label('edit') + ' ' + profile.displayName} onClick={() => { setMessage(''); setEditing(profile); setCreating(false); }}>{label('edit')}</Button>
         </StackedItem>)}</StackedList>}
       {profiles && <Pager offset={offset} total={profiles.pagination.total} limit={25} disabled={busy} onChange={setOffset} previousLabel={label('previous')} nextLabel={label('next')}/>}

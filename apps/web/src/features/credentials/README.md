@@ -19,6 +19,13 @@
 * `options/retention.type.tsx`: the type editor's **Proof files** panel (whether staff attach a file, and keep or
   delete it once approved). A type that takes no file yet starts from the install's choice; under the install's forced
   mode the choice shows fixed; a restricted type shows that it takes none.
+* `warning-badge.tsx`: credential warnings where staff act on a person. `useCredentialWarnings` reads every holder a
+  screen lists in one `POST /api/credentials/warnings` (under `['credentials', gymId, 'warnings', …]`);
+  `MemberCredentialWarnings` and `StaffCredentialWarnings` badge one holder, and rows that pass the same `batch` share
+  that one read. A failed read, or a tree without the app's query client, shows nothing: warnings never block.
+  Used on the member profile, the staff list, a class roster and its check-in result, the ranks ready list and
+  promotion form, and the schedule's coach selects and cover. The kiosk never shows them.
+* `options/warn.type.tsx`: the type editor's **Warnings** panel, which turns a type's `warn` on or off.
 
 ## Option slots
 

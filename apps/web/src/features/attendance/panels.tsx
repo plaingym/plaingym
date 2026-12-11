@@ -16,6 +16,7 @@ import { Select } from '../../components/ui/select.js';
 import { Badge, TableContainer } from '../../components/ui/table.js';
 import { EmptyState, LoadingState } from '../../components/ui/states.js';
 import { useNotifySessionChanged, useSessionChanged, useSessionCounts } from '../../lib/session-summary.js';
+import { MemberCredentialWarnings } from '../credentials/warning-badge.js';
 import { attendanceClient } from './client.js';
 
 const text = (key: string, values?: Record<string, string | number>) => t('attendance/attendance:' + key, values);
@@ -233,6 +234,8 @@ function Roster({ sessionId }: { sessionId: string }) {
     () => new Set(currentPage?.data.map(entry => entry.booking?.memberId ?? entry.attendance!.memberId) ?? []),
     [currentPage],
   );
+  // One credential warnings read for the page's rows and the check-in just recorded.
+  const warningBatch = useMemo(() => [...new Set([...listedIds, ...recorded ? [recorded.memberId] : []])], [listedIds, recorded]);
   async function checkIn(member: { id: string; name: string }, walkIn = false): Promise<'saved' | 'skipped' | 'failed'> {
     if (saving || savingRef.current) return 'skipped';
     savingRef.current = true;
@@ -308,6 +311,7 @@ function Roster({ sessionId }: { sessionId: string }) {
     {showConfirmation && <div role="status" className="text-sm">
       <p>{showConfirmation.seen === 'offPage' ? text('checkInRecordedAt', { name: showConfirmation.name, time: timeLabel(showConfirmation.at, timezone) })
         : text('walkInRecorded', { name: showConfirmation.name })}</p>
+      <MemberCredentialWarnings memberId={showConfirmation.memberId} batch={warningBatch}/>
       {showConfirmation.needsCredits && <p className="text-warning">{text('needsCredits')}</p>}
     </div>}
     {loadFailed && <Alert variant="error" focusOnReveal>{text('rosterLoadError')}</Alert>}
@@ -320,6 +324,7 @@ function Roster({ sessionId }: { sessionId: string }) {
       return <li key={memberId} className="flex flex-wrap items-center justify-between gap-3 px-4 py-2">
         <div className="min-w-0"><span className="font-medium">{name}</span>
           {rank !== null && <Badge className="ml-2">{text('waitlisted', { rank: formatCount(rank) })}</Badge>}
+          <MemberCredentialWarnings memberId={memberId} batch={warningBatch} className="mt-1 flex"/>
           {attendance && showConfirmation?.attendanceId !== attendance.id && needsCredits.has(attendance.id) &&<p role="status" className="text-sm text-warning">{text('needsCredits')}</p>}</div>
         <div className="flex flex-wrap items-center gap-2">
         <Button variant={done ? 'secondary' : 'default'} className={done ? 'shrink-0 bg-success/10 text-success disabled:opacity-100' : 'shrink-0'} disabled={busy || done || unconfirmed.has(memberId)}

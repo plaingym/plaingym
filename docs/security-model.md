@@ -287,8 +287,8 @@ The `credentials.*` capabilities cover members' and staff's credentials ([creden
 **Settings → Credentials** needs `settings.manage`. A **restricted** type (a background check, say) is fixed as
 restricted when it is created and holds only a status, the provider, a reference and dates: the server refuses a number,
 and no record route takes a file. Its type and records need `credentials.restricted` (owners and admins) as well, on every
-route: the type list, a holder's credentials and history, and a record's edit and revoke leave them out or answer 404
-without it, so a coach or front desk user never learns that one exists. Restricted records are in the owner's full data
+route: the type list, a holder's credentials and history, a record's edit and revoke, and the warnings read
+(`POST /api/credentials/warnings`, every staff role) leave them out or answer 404 without it, so a coach or front desk user never learns that one exists. Restricted records are in the owner's full data
 export (`data.export`). Credential rows have forced gym RLS and composite references, every change writes an audit row in
 its transaction with the record's type, holder, status and dates (never its number, provider or reference), and erasing
 or deleting a member deletes their records and releases their proof files after commit. Every credential route answers

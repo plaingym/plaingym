@@ -14,6 +14,7 @@ import { Badge } from '../../components/ui/table.js';
 import { ranksClient, type RanksClient } from './api.js';
 import { Criteria, Field } from './page.js';
 import { text } from './rank-editor.js';
+import { MemberCredentialWarnings } from '../credentials/warning-badge.js';
 
 export function MemberRanksPanel({ gymId, memberId, promote, client = ranksClient, timezone }: {
   timezone: string; gymId: string; memberId: string; promote: boolean; client?: RanksClient;
@@ -80,6 +81,7 @@ export function MemberRanksPanel({ gymId, memberId, promote, client = ranksClien
     </div>
     {!programs.length ? noRankedPrograms : promote ? <form onSubmit={(event) => void submit(event)} className="min-w-0 space-y-4 rounded-xl border border-border bg-card p-4 sm:p-6">
       <h3 className="text-lg font-semibold">{text('promote')}</h3><p className="text-sm text-muted-foreground">{text('manualHelp')}</p>
+      <MemberCredentialWarnings memberId={memberId}/>
       {message && <p role="status" className="rounded-md border border-border bg-muted p-3 text-sm">{message}</p>}
       <fieldset disabled={busy} className="min-w-0 space-y-4">
         <Field label={text('program')}><Select value={programId} onChange={(event) => { setProgram(event.target.value); setRank(''); setSubChoice(null); }}>

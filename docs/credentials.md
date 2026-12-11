@@ -84,15 +84,38 @@ admins see a restricted type or its records. A coach or front desk user never le
 type list, the profile tabs, the record routes and the history all leave it out for them, and asking for a
 restricted record by its ID answers "not found".
 
+## Warnings
+
+A type can warn staff where they act on a person. Warnings are off for every type until an owner or admin
+ticks **Warn staff** in the type's editor (**Settings → Credentials**, then edit the type) and saves it.
+
+With warnings on, a person who can hold the type and whose state for it is expiring, expired, waiting for
+review or missing gets a badge naming the type and the state (with the expiry date when there is one):
+
+* beside the status on the member's profile, and on their staff profile in the **Staff** list;
+* on each row of a class's roster, and in the result of a check-in staff record there (a walk-in included);
+* on the ranks page's list of members ready to grade, and in the member profile's promotion form;
+* beside the coach of a class, under the **Coach** select of a weekly class, a session's coach swap and its edit
+  form (for the coach picked), and beside **Cover this class** for the coach about to take the cover.
+
+A warning never blocks anything: staff still check in, promote and assign as before. The check-in kiosk's own
+screen never shows a warning, since others can see it. A type applies to the people who can hold it: a member
+type to members, a staff type to staff profiles, both to both, and a member and a staff profile linked to each
+other count for both. An archived type warns of nothing. A restricted type's warnings show only to owners and
+admins; a coach or front desk user never sees one.
+
+Turning warnings on or off is a change to the type: it needs the type's current revision and writes an audit row.
+
 ## Who sees and changes what
 
 | Action | Roles |
 | :--- | :--- |
 | See credential types and records | Every staff role (restricted ones: owner and admin) |
+| See warnings | Every staff role (restricted types: owner and admin) |
 | Add, renew, edit and revoke records | Owner, admin, front desk (restricted ones: owner and admin) |
 | Open a record's proof file | Every staff role |
 | Attach and remove proof files | Owner, admin, front desk |
-| Add, edit, archive, restore and delete types, and set their proof files | Owner, admin |
+| Add, edit, archive, restore and delete types, set their proof files, and turn a type's warnings on or off | Owner, admin |
 | Open the Credentials report and see the dashboard tile | Owner, admin, coach (restricted ones: owner and admin) |
 | Turn the dashboard tile on or off | Owner, admin |
 
@@ -127,4 +150,5 @@ The owner's full data export includes every credential table, restricted records
 The server side lives in `apps/server/src/areas/credentials/` (its README lists the files) and the screens
 in `apps/web/src/features/credentials/`. The routes are in the OpenAPI document under `/api/credentials`.
 `holders.query.ts` reads each holder's best record and state for many holders and types in one batch, for
-any screen or job that needs standings.
+any screen or job that needs standings. Screens show warnings through `warning-badge.tsx`, which reads every
+holder a screen lists with one `POST /api/credentials/warnings`; no screen computes a state itself.

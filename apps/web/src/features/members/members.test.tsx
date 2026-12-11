@@ -114,6 +114,24 @@ describe('member admin UI', () => {
     expect(within(danger).getByRole('button', { name: 'Delete member' })).toBeDefined();
     expect(danger.parentElement?.lastElementChild).toBe(danger);
   });
+  it('shows a lapsed credential beside the member status, wrapping at 360 px, and nothing once none warns', async () => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 360 });
+    const base = vi.mocked(memberRequest).getMockImplementation()!;
+    let warnings = [{ holder: 'member', holderId: memberId, typeId: homeId, typeName: 'Governing body membership', state: 'expired', expiresOn: '2026-03-01' }];
+    vi.mocked(memberRequest).mockImplementation(async (schema, path, method, body, signal) => path === '/api/credentials/warnings'
+      ? { data: { today: '2026-03-09', warnings: (body as { memberIds: string[] }).memberIds.includes(memberId) ? warnings : [] } } as never
+      : base(schema, path, method, body, signal));
+    bootstrap(['coach']); const { unmount } = view(<MemberProfile memberId={memberId}/>);
+    const badge = await screen.findByText('Governing body membership: expired Mar 1, 2026');
+    expect(badge.parentElement?.className).toContain('flex-wrap');
+    expect(vi.mocked(memberRequest).mock.calls.filter(([, path]) => path === '/api/credentials/warnings').map(([, , method, body]) => [method, body]))
+      .toEqual([['POST', { memberIds: [memberId], staffProfileIds: [] }]]);
+    unmount(); warnings = [];
+    view(<MemberProfile memberId={memberId}/>);
+    expect(await screen.findByRole('heading', { name: 'Alex Smith' })).toBeDefined();
+    await waitFor(() => expect(vi.mocked(memberRequest).mock.calls.filter(([, path]) => path === '/api/credentials/warnings')).toHaveLength(2));
+    expect(screen.queryByText(/Governing body membership/)).toBeNull();
+  });
   it('renders and switches all registered member tabs and supplies the member ID', () => {
     const registries = createWebRegistries<ExtensionView>([{ memberTabs: [
       { id: 'test.one', labelKey: 'members/members:profile', enabled: true, permission: { kind: 'staff', capability: 'members.read' }, component: ({ memberId }) => <p>One {memberId}</p> },

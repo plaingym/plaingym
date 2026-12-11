@@ -1427,5 +1427,7 @@
   {"method": "DELETE", "path": "/api/credentials/proofs/{recordId}", "permission": {"kind": "staff", "capability": "credentials.manage"}},
   {"method": "GET", "path": "/api/credentials/proofs/{recordId}", "permission": {"kind": "staff", "capability": "credentials.read"}},
   {"method": "GET", "path": "/api/reports/credentials", "permission": {"kind": "staff", "capability": "reports.read"}, "additionalPermissions": [{"kind": "staff", "capability": "credentials.read"}]},
-  {"method": "PUT", "path": "/api/credentials/settings/dashboard-tile", "permission": {"kind": "staff", "capability": "settings.manage"}}
+  {"method": "PUT", "path": "/api/credentials/settings/dashboard-tile", "permission": {"kind": "staff", "capability": "settings.manage"}},
+  {"method": "PUT", "path": "/api/credentials/types/{typeId}/warn", "permission": {"kind": "staff", "capability": "settings.manage"}},
+  {"method": "POST", "path": "/api/credentials/warnings", "permission": {"kind": "staff", "capability": "credentials.read"}}
 ]

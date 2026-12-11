@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createWebRegistries } from '@plaingym/shared';
 import { rankReadSchema, type Member, type Rank, type RankSystem, type Program, type PromotionEligibility, type Promotion } from '@plaingym/shared/contracts';
 import { ApiError } from '../../lib/api.js';
+import { ShellServicesContext } from '../../app/context.js';
+import { createShellServices, type ShellBootstrap } from '../../app/services.js';
+import { stubWarnings, warning } from '../credentials/warnings.test-helper.js';
 import type { RanksClient } from './api.js';
 import { Criteria, RanksWorkspace } from './page.js';
 import { RankEditor } from './rank-editor.js';
@@ -41,9 +44,13 @@ function makeClient() {
     history: vi.fn(async (): Promise<Promotion[]> => []), call: vi.fn(async () => ({ data: {} })) as unknown as RanksClient['call'],
   } satisfies RanksClient;
 }
+// The screens read credential warnings for the gym the shell names; with none on, the read finds nothing.
+const shell: ShellBootstrap = { gym: { id: gymId, name: 'Gym', currency: 'USD', timezone: 'UTC', enabledModules: [] },
+  session: { userId: id(8), displayName: 'Staff', roles: ['owner'], member: false }, login: { password: true, magicLink: false } };
 function start(view: React.ReactNode) {
   const cache = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-  return { cache, ...render(<QueryClientProvider client={cache}>{view}</QueryClientProvider>) };
+  return { cache, ...render(<QueryClientProvider client={cache}>
+    <ShellServicesContext.Provider value={createShellServices(async () => shell)}>{view}</ShellServicesContext.Provider></QueryClientProvider>) };
 }
 afterEach(cleanup);
 
@@ -205,6 +212,27 @@ describe('rank management', () => {
     expect(screen.getByText('Excellent work')).toBeDefined();
     expect(client.history).toHaveBeenCalledWith(memberId);
     expect(client.eligibility).not.toHaveBeenCalled();
+  });
+  it('badges lapsed credentials on the ready list from one read and in the promotion form, and still promotes, at 360 px', async () => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 360 });
+    const { requests } = stubWarnings([warning('member', secondMemberId, { typeName: 'Governing body membership', state: 'expired', expiresOn: '2026-01-31' }),
+      warning('member', memberId, { typeName: 'Safeguarding course', state: 'missing' })]);
+    try {
+      const client = makeClient(), ready = start(<RanksWorkspace gymId={gymId} configure promote client={client}/>);
+      const badge = await screen.findByText('Governing body membership: expired Jan 31, 2026');
+      expect(badge.closest('li')?.textContent).toContain('Bo Student');
+      expect(badge.parentElement?.className).toContain('flex-wrap');
+      expect(screen.getByText('Safeguarding course: missing').closest('li')?.textContent).toContain('Ada Student');
+      expect(requests).toEqual([{ memberIds: [memberId, secondMemberId].sort(), staffProfileIds: [] }]);
+      ready.unmount();
+      start(<MemberRanksPanel timezone="UTC" gymId={gymId} memberId={memberId} promote client={client}/>);
+      const form = (await screen.findByRole('heading', { name: 'Record promotion' })).closest('form')!;
+      expect(await within(form).findByText('Safeguarding course: missing')).toBeDefined();
+      fireEvent.change(screen.getByLabelText('Promotion date and time'), { target: { value: '2026-10-22T12:00' } });
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Record promotion' }).hasAttribute('disabled')).toBe(false));
+      fireEvent.click(screen.getByRole('button', { name: 'Record promotion' }));
+      await waitFor(() => expect(client.call).toHaveBeenCalledWith('promote', expect.objectContaining({ memberId })));
+    } finally { vi.unstubAllGlobals(); }
   });
   it('records a single promotion from the member profile with the selected sub-rank', async () => {
     const client = makeClient(); start(<MemberRanksPanel timezone="UTC" gymId={gymId} memberId={memberId} promote client={client}/>);

@@ -15,6 +15,8 @@ import { createRegistries, type ExtensionView } from '../../lib/registries.js';
 import { usePublishSessionCounts, useSessionChanged, useSessionCounts } from '../../lib/session-summary.js';
 import { SchedulePage, SessionDetail, SessionForm, SessionPanels } from './page.js';
 import { ClassEditor } from './editor.js';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { stubWarnings, warning } from '../credentials/warnings.test-helper.js';
 import { AgendaView, WeekView } from './views.js';
 import { calendarDate, calendarInstant, localTime, shiftDate, weekStart } from './calendar.js';
 vi.mock('../../app/context.js', () => ({ useBootstrap: vi.fn() }));
@@ -872,6 +874,24 @@ describe('weekly class capacity and the coach hint', () => {
     expect(screen.queryByRole('link', { name: 'Open Staff' })).toBeNull();
     expect(screen.getAllByLabelText('Coach').find(element => element.tagName === 'SELECT')!.hasAttribute('aria-describedby')).toBe(false);
   });
+  it.each(coachSelects)('badges the coach the %s picks with their credential warnings, from one read for every coach, at 360 px', async (_name, view) => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 360 });
+    const sam = '00000000-0000-7000-8000-000000000003', kim = '00000000-0000-7000-8000-000000000004';
+    const { requests } = stubWarnings([warning('staff', kim, { typeName: 'First aid', state: 'expired', expiresOn: '2026-02-01' })]);
+    try {
+      bootstrap(['owner']);
+      render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        {view([{ id: sam, name: 'Sam Coach' }, { id: kim, name: 'Kim Coach' }], ['owner'])}</QueryClientProvider>);
+      const select = screen.getAllByLabelText('Coach').find(element => element.tagName === 'SELECT')!;
+      fireEvent.change(select, { target: { value: sam } });
+      await waitFor(() => expect(requests).toHaveLength(1));
+      expect(screen.queryByText(/First aid/)).toBeNull();
+      fireEvent.change(select, { target: { value: kim } });
+      const badge = await screen.findByText('First aid: expired Feb 1, 2026');
+      expect(badge.parentElement?.className).toContain('flex-wrap');
+      expect(requests).toEqual([{ memberIds: [], staffProfileIds: [sam, kim].sort() }]);
+    } finally { vi.unstubAllGlobals(); }
+  });
 });
 describe('class cover', () => {
   const coachId = '00000000-0000-7000-8000-000000000003', otherId = '00000000-0000-7000-8000-000000000004';
@@ -918,6 +938,22 @@ describe('class cover', () => {
     const shown = screen.getByText((_, element) => element?.tagName === 'P' && element.textContent === request.note);
     expect(shown.className).toContain('whitespace-pre-wrap');
     expect(offered()).toEqual(['Withdraw request']);
+  });
+  it('badges the session coach, and the coach about to take the cover, with their credential warnings', async () => {
+    const { requests } = stubWarnings([warning('staff', coachId, { typeName: 'First aid', state: 'expiring', expiresOn: '2026-03-20' }),
+      warning('staff', otherId, { typeName: 'Safeguarding course', state: 'missing' })]);
+    try {
+      cleanup(); bootstrap(['coach'], id, otherId);
+      const coaches = [{ id: coachId, name: 'Sam Coach' }, { id: otherId, name: 'Alex Coach' }];
+      render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <SessionDetail session={asked} options={{ ...options, coaches }} roles={['coach']} enabledModules={[]} registries={createRegistries()} onSaved={vi.fn()}/>
+      </QueryClientProvider>);
+      expect((await screen.findByText('First aid: expires Mar 20, 2026')).closest('dd')?.textContent).toContain('Sam Coach');
+      expect(await screen.findByText('Safeguarding course: missing')).toBeDefined();
+      // A warning never blocks: the cover is still offered.
+      expect(offered()).toEqual(['Cover this class']);
+      expect(requests).toEqual([{ memberIds: [], staffProfileIds: [coachId, otherId].sort() }]);
+    } finally { vi.unstubAllGlobals(); }
   });
   it('asks without a note when the box is blank', async () => {
     answers({ ...asked, coverRequest: { ...request, note: null } });

@@ -25,6 +25,7 @@ import { MemberTabActivity } from './tab-activity.js';
 import { samePhoneAs, StaffSmsConsent } from './sms-consent.js';
 import { StaffLeaderboardChoices } from './leaderboard.js';
 import { defaultLanguageLabel, languageName, useGymLanguage } from '../account/language.js';
+import { MemberCredentialWarnings } from '../credentials/warning-badge.js';
 
 function tabFromHash() {
   try { return decodeURIComponent(window.location.hash.slice(1)) || undefined; } catch { return undefined; }
@@ -92,7 +93,8 @@ function Profile({ memberId, gymId, roles, enabledModules }: { memberId: string;
   return <MemberReadNotice.Provider value={() => setUnread(readFailed())}><Page>
     <Link to="/admin/members" className="-my-2 inline-flex min-h-11 items-center gap-1 text-sm font-medium underline underline-offset-4"><span aria-hidden="true">‹</span>{text('backToMembers')}</Link>
     {query.isPending ? <LoadingState label={text('loading')}/> : !query.data ? <ErrorState message={text('loadFailed')} onRetry={() => void query.refetch()}/> : member && <>
-      <PageHeader title={`${member.firstName} ${member.lastName}`} description={member.anonymizedAt ? undefined : <StatusBadge status={member.status}/>}
+      <PageHeader title={`${member.firstName} ${member.lastName}`} description={member.anonymizedAt ? undefined : <span className="flex flex-wrap items-center gap-1"><StatusBadge status={member.status}/>
+        <MemberCredentialWarnings memberId={member.id}/></span>}
         actions={<Button variant="outline" onClick={() => void client.invalidateQueries({ queryKey: ['members', gymId] })}>{text('refresh')}</Button>}/>
       {unread && <ErrorState title={text('savedUnread')} message={text('savedUnreadHelp')} onRetry={() => void reread()}/>}
       {member.anonymizedAt && <Alert>{text('anonymized')}</Alert>}

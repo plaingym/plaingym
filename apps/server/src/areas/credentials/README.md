@@ -13,7 +13,8 @@ All five have forced gym RLS and composite gym references, and are in the owner'
   `expires`, `validity_months`, `restricted` (fixed at creation; a restricted type has no number, no proof and no
   self-submission, enforced by a check), `archived_at` and `revision`. The table also holds the per-type option
   columns with their defaults (proof, self-submission, reminder days, warnings, check-in, promotion and coaching
-  requirements); of these only the proof columns have a route so far (**Proof files**).
+  requirements); of these, only the proof columns (**Proof files**) and `warn` (`warnings.ts`) have routes that set
+  them so far.
 * `credential_type_class_tags`: class tags a type names, deleted with the type or the tag.
 * `credential_records`: one record of one type on exactly one holder, a member or a staff profile; number, issue and
   expiry dates, provider, reference, status (`pending`, `current`, `rejected`, `revoked`), proof key, who submitted
@@ -42,6 +43,13 @@ member's records first.
   Record audit rows hold type, holder, status, dates and revision, never the number, provider or reference.
 * A type with records is archived, not deleted (`in_use`). An archived type takes no new records.
 * `erasure.ts` deletes a member's records and returns their proof keys; member erasure and deletion call it.
+* `warnings.ts` sets a type's `warn` option (revision-guarded, audited as `credential.type.updated` with `warn` in
+  the before and after) and reads warnings for the members and staff profiles a screen lists, up to 500 of each per
+  request, in one `forGym` transaction through `readHolderStandings`. A warning is a holder's standing other than
+  `current` on a type with `warn` on that isn't archived and that the holder can hold (`typeApplies`: as adding a
+  record decides, a member and a staff profile linked to each other count for both). A holder not in the gym answers
+  404, like any route naming another gym's ID; an erased member has none; restricted types count only for
+  `credentials.restricted`. Warnings never block.
 
 ## Proof files
 
@@ -84,6 +92,8 @@ only through the staff route, never a public or signed address.
 | `GET /api/credentials/proof-options`, `GET /api/credentials/proofs/{recordId}` (the file) | `credentials.read` |
 | `PUT /api/credentials/proofs/{recordId}` (upload), `DELETE /api/credentials/proofs/{recordId}` | `credentials.manage` |
 | `PUT /api/credentials/types/{typeId}/proofs` | `settings.manage` |
+| `PUT /api/credentials/types/{typeId}/warn` | `settings.manage` (a restricted type also needs `credentials.restricted`) |
+| `POST /api/credentials/warnings` (a read) | `credentials.read` |
 
 Every JSON route returns `Cache-Control: no-store`, the file `private, no-store`. `jobs.ts` registers the proof sweep,
 which uses the storage passed to `configureCredentialProofs` and does nothing before the runtime passes one.

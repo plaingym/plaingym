@@ -9,12 +9,13 @@ import { Dialog, DialogActions, DialogCancel } from '../../components/ui/dialog.
 import { Input } from '../../components/ui/input.js';
 import { CheckboxField, Select, Textarea } from '../../components/ui/select.js';
 import { calendarInstant } from './calendar.js';
-import { Checkboxes, CoachHint, Field, ZoneNote, check, message, text, type ScheduleOptions } from './session.js';
+import { Checkboxes, CoachHint, CoachWarnings, Field, ZoneNote, check, message, text, type ScheduleOptions } from './session.js';
 
 /** Creates or edits a weekly class, or creates a one-off session (`standalone`), in a dialog. */
 export function ClassEditor({ template, options, tags, onSaved, onClose, standalone = false }:
   { template?: ClassTemplate; options: ScheduleOptions; tags: readonly ClassTag[]; onSaved: () => Promise<void>; onClose: () => void; standalone?: boolean }) {
   const [notice, setNotice] = useState(''), [busy, setBusy] = useState(false);
+  const [coachId, setCoachId] = useState(template?.coachId ?? '');
   const coachHintId = useId(), capacityHelpId = useId();
   // A capacity change on an existing weekly class also reaches its upcoming sessions that still have the old one.
   const editingWeekly = !!template && !standalone;
@@ -71,7 +72,9 @@ export function ClassEditor({ template, options, tags, onSaved, onClose, standal
           <Field label={text('duration')}><Input name="durationMinutes" type="number" min={1} step={1} required defaultValue={template?.durationMinutes ?? 60}/></Field>
         </>}
         <div className="grid min-w-0 gap-2"><Field label={text('coach')}><Select name="coachId" defaultValue={template?.coachId ?? ''}
+          onChange={(event) => setCoachId(event.target.value)}
           aria-describedby={options.coaches.length ? undefined : coachHintId}><option value="">{text('unassigned')}</option>{options.coaches.map((coach) => <option key={coach.id} value={coach.id}>{coach.name}</option>)}</Select></Field>
+          <CoachWarnings coachId={coachId} coaches={options.coaches}/>
           <CoachHint id={coachHintId} coaches={options.coaches}/></div>
         <div className="grid min-w-0 gap-2"><Field label={text('capacity')}><Input name="capacity" type="number" min={1} step={1} defaultValue={template?.capacity ?? ''}
           aria-describedby={editingWeekly ? capacityHelpId : undefined}/></Field>
