@@ -477,7 +477,8 @@ deleting a member while another member stays in the household, since they stay w
 member in one transaction: memberships that were never invoiced, attendance and bookings, the check-in code, rank
 history and promotion notes, signed waivers, tag links, the lead and its contacts, announcement recipients and opt-outs
 (the delivery records lose their address digests, as on erasure), member logins and member links; a staff profile
-linked to the member is unlinked and its revision advances. With the household's last member the household goes too, with its portal logins,
+linked to the member is unlinked and its revision advances, after the oldest linked profile takes the member's credential
+records of a type staff hold (`keepStaffCredentials` in `areas/credentials`; the member's other records go with them). With the household's last member the household goes too, with its portal logins,
 signed links (with the Checkout session rows each started), Stripe customer link rows (a customer a test-to-live switch cleared; one still linked refuses the
 delete) and Stripe customer creation state. The household is locked first, then the links the delete removes, the member (`FOR UPDATE`) and the member's memberships, before
 the checks, so a charge, sale or card that starts at the same moment either commits first and the delete is refused,

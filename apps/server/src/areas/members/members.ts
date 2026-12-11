@@ -25,7 +25,7 @@ import { forgetHouseholdCustomers } from '../billing/customer-adoption.js';
 import { promoteWaitlistForMember, type PromotionNoticeOptions } from '../bookings/bookings.js';
 import { portalMayBook } from '../bookings/bookings.rules.js';
 import { queueErasedMemberCancellations } from '../privates/erasure.js';
-import { eraseMemberCredentials } from '../credentials/erasure.js';
+import { eraseMemberCredentials, keepStaffCredentials } from '../credentials/erasure.js';
 import type { PhotoSource } from './photos.js';
 import { lockMemberForWrite, memberWriteScope, smsState, smsPhoneChange, readPhoneCountry, withoutSmsColumns, clearedMemberSms, clearedHouseholdSms, auditSmsCleared, auditSmsConsent, type SmsSource } from './member-write.js';
 import { readGymSettings, readGymTimezone } from '../settings/settings.js';
@@ -475,6 +475,8 @@ export function createMembersService(options: MembersOptions = {}) {
      * moment either commits first and refuses the delete, or waits and then fails its own reference to the deleted rows.
      * Starts over while another transaction holds the member or a link, then refuses (`conflict`, reason `member_busy`)
      * with nothing deleted, as an erasure does. The released files are queued in the same transaction, like an erasure's.
+     * Unlike an erasure, credential records of a type staff hold move to the oldest linked staff profile first
+     * (`keepStaffCredentials`).
      */
     async deleteMember(context: MutationContext, id: string, revision: number, cleanup: ErasureQueue) {
       c.revisionSchema.parse(revision);
@@ -517,6 +519,8 @@ export function createMembersService(options: MembersOptions = {}) {
           await tx.delete(memberTagLinks).where(eq(memberTagLinks.memberId, id));
           await tx.delete(memberRanks).where(eq(memberRanks.memberId, id));
           const waivers = await tx.delete(waiverSignatures).where(eq(waiverSignatures.memberId, id)).returning({ key: waiverSignatures.signatureImageKey });
+          // A linked coach keeps the records of types staff hold; the member's own types go with the member.
+          await keepStaffCredentials(tx, context, id, now);
           const credentials = await eraseMemberCredentials(tx, id);
           const lead = await tx.select({ id: leads.id }).from(leads).where(eq(leads.memberId, id));
           if (lead.length) await tx.delete(leadContacts).where(inArray(leadContacts.leadId, lead.map((row) => row.id)));

@@ -49,3 +49,72 @@ describe('credential records on erasure and deletion', () => {
     expect(left.map(row => row.id)).toContain(other.id);
   });
 });
+
+/** A member linked to a coach, holding one record of a staff, a both and a member type (the coach's records land on the member). */
+async function linkedCoach(gymId: string, profiles = 1) {
+  const member = await factory('members', gymId);
+  const coaches = [];
+  for (let index = 0; index < profiles; index++) coaches.push(await factory('staffProfiles', gymId, { memberId: member.id }));
+  const staffType = await factory('credentialTypes', gymId, { holders: 'staff', restricted: true });
+  const bothType = await factory('credentialTypes', gymId, { holders: 'both', allowsProof: true });
+  const memberType = await factory('credentialTypes', gymId, { holders: 'members', allowsProof: true });
+  const proof = `${gymId}/credentials/${uuidv7()}.pdf`, memberProof = `${gymId}/credentials/${uuidv7()}.pdf`;
+  const staff = await factory('credentialRecords', gymId, { typeId: staffType.id, memberId: member.id, expiresOn: '2026-12-31' });
+  const both = await factory('credentialRecords', gymId, { typeId: bothType.id, memberId: member.id, proofKey: proof });
+  const own = await factory('credentialRecords', gymId, { typeId: memberType.id, memberId: member.id, proofKey: memberProof });
+  await factory('credentialReminderSends', gymId, { recordId: staff.id });
+  return { member, coaches, staff, both, own, proof, memberProof };
+}
+const recordsOf = (gymId: string) => db.forGym(gymId, tx => tx.select().from(credentialRecords));
+const auditsOf = (gymId: string, targetId: string) =>
+  db.forGym(gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.targetId, targetId)));
+
+describe('a linked coach keeps their records when a member added by mistake is deleted', () => {
+  it('moves records of a staff and a both type to the staff profile with an audit row each, and deletes a member type\'s', async () => {
+    const { member, coaches: [coach], staff, both, own, proof, memberProof } = await linkedCoach(gymA);
+    const result = await members.deleteMember(context, member.id, 1, { jobs: new FakeJobs(clock), timezone: 'UTC' });
+    // The moved record keeps its proof file; the member type's file is released.
+    expect(result.files).toContain(memberProof);
+    expect(result.files).not.toContain(proof);
+    const left = await recordsOf(gymA);
+    for (const kept of [staff, both]) {
+      const row = left.find(record => record.id === kept.id)!;
+      expect(row).toMatchObject({ memberId: null, staffProfileId: coach!.id, status: kept.status, expiresOn: kept.expiresOn,
+        proofKey: kept.proofKey, revision: kept.revision + 1 });
+      const audits = (await auditsOf(gymA, kept.id)).filter(event => event.action === 'credential.record.moved');
+      expect(audits).toHaveLength(1);
+      expect(audits[0]).toMatchObject({ targetType: 'credential_record', actorKind: 'system',
+        before: expect.objectContaining({ memberId: member.id, staffProfileId: null }),
+        after: expect.objectContaining({ memberId: null, staffProfileId: coach!.id }) });
+    }
+    expect(left.some(record => record.id === own.id || record.memberId === member.id)).toBe(false);
+    // The moved record's reminder history moves with it.
+    expect((await db.forGym(gymA, tx => tx.select().from(credentialReminderSends).where(eq(credentialReminderSends.recordId, staff.id)))))
+      .toHaveLength(1);
+  });
+  it('erasure on request still removes every record, whatever its type', async () => {
+    const { member, staff, both, own, proof, memberProof } = await linkedCoach(gymA);
+    const result = await members.eraseMember(context, member.id, { revision: 1 }, { jobs: new FakeJobs(clock), timezone: 'UTC' });
+    expect(result.files).toEqual(expect.arrayContaining([proof, memberProof]));
+    const left = (await recordsOf(gymA)).map(record => record.id);
+    for (const gone of [staff, both, own]) expect(left).not.toContain(gone.id);
+    expect((await auditsOf(gymA, staff.id)).some(event => event.action === 'credential.record.moved')).toBe(false);
+  });
+  it('gives the records to the oldest staff profile when several are linked', async () => {
+    const { member, coaches, staff, both } = await linkedCoach(gymA, 2);
+    const oldest = coaches.map(coach => coach.id).sort()[0];
+    await members.deleteMember(context, member.id, 1, { jobs: new FakeJobs(clock), timezone: 'UTC' });
+    const left = await recordsOf(gymA);
+    for (const kept of [staff, both]) expect(left.find(record => record.id === kept.id)?.staffProfileId).toBe(oldest);
+  });
+  it('moves records only within the deleting gym, and another gym\'s member is not found', async () => {
+    const foreign = await linkedCoach(gymB), local = await linkedCoach(gymA);
+    await expect(members.deleteMember(context, foreign.member.id, 1, { jobs: new FakeJobs(clock), timezone: 'UTC' }))
+      .rejects.toMatchObject({ code: 'not_found' });
+    await members.deleteMember(context, local.member.id, 1, { jobs: new FakeJobs(clock), timezone: 'UTC' });
+    const theirs = await recordsOf(gymB);
+    for (const record of [foreign.staff, foreign.both, foreign.own])
+      expect(theirs.find(row => row.id === record.id)).toMatchObject({ memberId: foreign.member.id, staffProfileId: null, revision: record.revision });
+    expect(await auditsOf(gymB, foreign.staff.id)).toEqual([]);
+  });
+});

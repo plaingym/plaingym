@@ -301,8 +301,13 @@ that state.
 
 ## Erasure and export
 
-Erasing a member's personal details deletes their credential records and their proof files; deleting a
-member deletes them too.
+Erasing a member's personal details deletes all their credential records and their proof files.
+
+Deleting a member added by mistake deletes their records of the types members hold, with their files. A
+coach's records are kept: when a staff profile is linked to the member, each record of a type staff hold
+(**Who holds it** is **Staff** or **Members and staff**) moves to that staff profile first, with its proof file and history, and the audit
+log notes each move. When several staff profiles are linked, the one created first gets them. With no
+linked staff profile, deletion removes every record, as erasure does.
 The owner's full data export includes every credential table, restricted records included.
 
 ## For contributors

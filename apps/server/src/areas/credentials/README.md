@@ -24,7 +24,7 @@ All five have forced gym RLS and composite gym references, and are in the owner'
 * `credential_settings`: one row per gym of gym-wide options; a gym without one reads the defaults.
 
 A member, staff profile or type with records can't be deleted (no cascade): member erasure and deletion delete the
-member's records first.
+member's records first (deletion moves those a linked staff profile keeps before that; **Rules**, `erasure.ts`).
 
 ## Rules
 
@@ -40,10 +40,16 @@ member's records first.
   otherwise, and a restricted type's or record's ID answers 404, so a coach or front desk user never learns one
   exists. A restricted record refuses a number.
 * Each change runs in one transaction with `revisionGuard` where a revision is sent, and writes its audit row
-  there: `credential.type.created|updated|archived|restored|deleted`, `credential.record.added|renewed|updated|revoked`.
+  there: `credential.type.created|updated|archived|restored|deleted`, `credential.record.added|renewed|updated|revoked` (and `credential.record.moved` from member deletion, below).
   Record audit rows hold type, holder, status, dates and revision, never the number, provider or reference.
 * A type with records is archived, not deleted (`in_use`). An archived type takes no new records.
-* `erasure.ts` deletes a member's records and returns their proof keys; member erasure and deletion call it.
+* `erasure.ts` deletes a member's records and returns their proof keys; member erasure and deletion call it. Erasure
+  on request removes every record. Deleting a member added by mistake first calls `keepStaffCredentials`: when a staff
+  profile is linked to the member (the oldest by ID when several are), each record on the member of a `staff` or
+  `both` type moves to that profile, in the deletion's transaction, with its proof file, reminder sends and revision
+  history, under a row lock on the profile and the record, audited as `credential.record.moved` (before and after hold
+  the record audit fields, so the holder change shows). Records of a `members` type are deleted as before. A moved
+  record keeps its type, so a restricted one still reaches only `credentials.restricted`.
 * The CSV import (`areas/imports/mappers/credentials.ts`) adds records on members and updates a member's records
   (including those on a staff profile linked to the member), never of a restricted type, with the same audit actions
   and an import ID.

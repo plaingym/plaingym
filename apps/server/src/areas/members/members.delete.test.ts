@@ -387,7 +387,8 @@ describe('member deletion', () => {
       'unsaved_payment_methods_household_fk',
       // A link's Checkout session rows are deleted just before the link.
       'signed_link_sessions_link_fk',
-      // The member's credential records are deleted with them (`eraseMemberCredentials`).
+      // The member's credential records of a type staff hold move to a linked staff profile (`keepStaffCredentials`);
+      // the rest are deleted with them (`eraseMemberCredentials`).
       'credential_records_member_fk',
     ];
     expect(constraints.map(row => row.name).sort()).toEqual(handled.sort());
