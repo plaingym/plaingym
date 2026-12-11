@@ -105,10 +105,23 @@ use a different loopback address for concurrent runs. Port 443 keeps the browser
 Origin equal to the production single-gym origin.
 The visitor request budget is raised to the End-to-end stack's value for repeated
 page walks; every page API request must still succeed.
-Chromium can invalidate connections when Docker creates a bridge. Explicit fixture
+Chromium fails every request in flight with `ERR_NETWORK_CHANGED` whenever the
+host's network addresses change. Starting a gate's stack adds a bridge and veth
+interfaces whose IPv6 link-local addresses finish duplicate address detection
+after `compose up --wait` returns, so the runner starts each gate's browser only
+once no host address is tentative and no link or address changed for three
+seconds, and closes it before the stack goes down. The wait lasts at most 30
+seconds; after that, or without the network monitor (off Linux, or when `ip`
+is missing or stops), the walk starts anyway and the gate's report says why
+(`settled: false` and a `reason`). On Linux it logs
+the host's link and address changes beside its own steps in
+`network-events.log`, and each gate's report gives the wait and the changes seen
+during its walk. Should one still happen, explicit fixture
 GETs (including the initial `/healthz` navigation), sign-in and page loads share
-one helper and retry `ERR_NETWORK_CHANGED` at most twice. The initial `/healthz`
-navigation, and no other request, also retries `ERR_CONNECTION_CLOSED`. The helper
+one helper and retry `ERR_NETWORK_CHANGED` once; the report lists each retried
+request. The initial `/healthz`
+navigation, and no other request, also retries `ERR_CONNECTION_CLOSED`, at most
+twice. The helper
 checks both rejection text and request events, including events delivered just
 after a fetch rejects.
 Sign-in is the only POST allowed to retry; page reloads are allowed only when

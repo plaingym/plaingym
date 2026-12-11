@@ -115,6 +115,19 @@ test('a health page that never loads still fails the walk', async () => {
   assert.equal(navigation.calls(), 3);
   assert.equal(navigation.unrecovered().length, 3);
 });
+for (const sequence of [[closed, 'net::ERR_NETWORK_CHANGED'], ['net::ERR_NETWORK_CHANGED', closed, closed]]) {
+  test(`a health navigation's closed connections and network change each keep their own retries: ${sequence.join(', ')}`, async () => {
+    const navigation = healthNavigation(sequence);
+    await navigation.run();
+    assert.equal(navigation.calls(), sequence.length + 1);
+  });
+}
+test('a health navigation retries a second network change after a closed connection no further', async () => {
+  const changed = 'net::ERR_NETWORK_CHANGED';
+  const navigation = healthNavigation([changed, closed, changed]);
+  await assert.rejects(navigation.run(), /ERR_NETWORK_CHANGED/);
+  assert.equal(navigation.calls(), 3);
+});
 test('the first health navigation retries no other transport error', async () => {
   const navigation = healthNavigation(['net::ERR_CONNECTION_REFUSED']);
   await assert.rejects(navigation.run(), /ERR_CONNECTION_REFUSED/);
@@ -199,7 +212,7 @@ for (const [name, failures, errors, message] of [
   }, options), actual => actual === error);
   assert.equal(calls, 1);
 });
-test('network change retries stop after three attempts', async () => {
+test('a network change is retried once, never twice', async () => {
   let calls = 0;
   const options = state();
   await assert.rejects(retryNetworkChange(async () => {
@@ -207,5 +220,5 @@ test('network change retries stop after three attempts', async () => {
     options.failedRequests.push(failure());
     throw new Error('net::ERR_NETWORK_CHANGED');
   }, options), /ERR_NETWORK_CHANGED/);
-  assert.equal(calls, 3);
+  assert.equal(calls, 2);
 });

@@ -42,7 +42,12 @@ export function watchRequests(page, { failedRequests, errors }) {
 /** Retry only eligible transport errors, including events delivered after evaluate rejects. */
 export async function retryNetworkChange(operation, { method, path, navigation, failedRequests, errors,
   pause = ms => new Promise(resolve => setTimeout(resolve, ms)) }) {
-  for (let attempt = 0; ; attempt++) {
+  // A network change is retried once: the walk starts once the host network is quiet (network.mjs), so this is
+  // the fallback. The health document's closed connection keeps its two retries while Caddy starts. Each kind
+  // counts its own retries, so one doesn't use up the other's.
+  const retries = { [changed]: 0, [closed]: 0 };
+  const limits = { [changed]: 1, [closed]: 2 };
+  for (;;) {
     const firstFailure = failedRequests.length;
     try { return await operation(firstFailure); }
     catch (error) {
@@ -51,10 +56,12 @@ export async function retryNetworkChange(operation, { method, path, navigation, 
       const failures = failedRequests.slice(firstFailure);
       const reason = [changed, closed].find(code => String(error).includes(code)
         && retryableRequest({ method, path, navigation, error: code }));
-      if (attempt >= 2 || errors.length || !retryableRequest({ method, path, error: changed })
+      const kind = reason === closed || failures.some(failure => failure.error === closed) ? closed : changed;
+      if (retries[kind] >= limits[kind] || errors.length || !retryableRequest({ method, path, error: changed })
         || failures.some(failure => !retryableRequest(failure)) || (!reason && !failures.length)) throw error;
       // Navigation errors can carry the transport reason before the event is observed. Keep them in the report too.
       if (reason && !failures.length) failedRequests.push({ path, method, error: reason, ...(navigation && { navigation }) });
+      retries[kind]++;
       await pause(500);
     }
   }

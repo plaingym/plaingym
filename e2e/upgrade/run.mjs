@@ -9,6 +9,7 @@ import { pathToFileURL } from 'node:url';
 import { gates, history, currentJournal, checkChain, contractExceptions, contractRemovals, backfillRewrites, fingerprintSql, remainingColumnsSql, digest, ident, quote, root, migrationPath } from './history.mjs';
 import { fixture } from './fixture.mjs';
 import { readPages } from './browser.mjs';
+import { waitForQuietNetwork, watchNetwork } from './network.mjs';
 
 const image = process.argv[2];
 assert.ok(image, 'Usage: node e2e/upgrade/run.mjs IMAGE');
@@ -21,6 +22,8 @@ mkdirSync(output, { recursive: true });
 const temporary = mkdtempSync(join(tmpdir(), 'plaingym-upgrade-'));
 const token = () => randomBytes(32).toString('hex');
 const report = { head: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8', timeout: 30_000 }).trim(), snapshots: [], cleanup: [] };
+// The host's link and address changes beside the run's own steps, so a network change during a page walk is visible.
+const network = watchNetwork(join(output, 'network-events.log'));
 const command = (binary, args, options = {}) => execFileSync(binary, args, {
   cwd: root, encoding: 'utf8', timeout: 180_000, killSignal: 'SIGKILL', windowsHide: true, maxBuffer: 8 * 1024 * 1024, ...options,
 });
@@ -54,7 +57,10 @@ try {
     writeFileSync(envFile, '', { mode: 0o600 });
     const prefix = ['compose', '--project-directory', join(root, 'deploy'), '--env-file', envFile, '-p', project, '-f', join(root, 'deploy/compose.yaml')];
     const docker = (args, options = {}) => command('docker', args, { env, ...options });
-    const compose = (args, options) => docker([...prefix, ...args], options);
+    const compose = (args, options) => {
+      if (['up', 'down', 'run'].includes(args[0])) network.mark(`${gate.gate}: compose ${args.join(' ')}`);
+      return docker([...prefix, ...args], options);
+    };
     const sql = query => compose(['exec', '-T', 'postgres', 'psql', '-X', '-U', 'postgres', '-d', 'plaingym', '-v', 'ON_ERROR_STOP=1', '-qtA'], { input: query });
     let cleanupFailed = false;
     const down = () => {
@@ -156,7 +162,14 @@ try {
       }
       compose(['up', '-d', '--wait', '--wait-timeout', '120']);
       const port = Number(compose(['port', 'caddy', '443']).trim().split(':').at(-1));
-      const browser = await readPages({ loopback, port, ids: seed.ids, password: seed.password, signatureHash: seed.signatureHash, output, gate: gate.gate });
+      // The stack's new veth and bridge addresses settle after `--wait` returns; start the browser once they have.
+      const settle = await waitForQuietNetwork(network);
+      network.mark(`${gate.gate}: browser starts (${JSON.stringify(settle)})`);
+      const walkStarted = Date.now();
+      const browser = await readPages({ loopback, port, ids: seed.ids, password: seed.password, signatureHash: seed.signatureHash, output, gate: gate.gate })
+        .finally(() => network.mark(`${gate.gate}: browser closed`));
+      const walkEnded = Date.now();
+      browser.network = { ...settle, changesDuringWalk: network.events().filter(at => at >= walkStarted && at <= walkEnded).length };
       const result = { ...gate, project, tables: tables.length, dumpBytes: dump.length, dumpSha256: digest(dump), fingerprints: before,
         upgradeFingerprints: upgradeBefore, contractExclusions: removals,
         backfillExclusions: backfills.map(({ table, column, migration, reason }) => ({ table, column, migration, reason })),
@@ -186,6 +199,7 @@ try {
   console.error(error);
   process.exitCode = 1;
 } finally {
+  network.stop();
   writeFileSync(join(output, 'report.json'), JSON.stringify(report, null, 2) + '\n');
   rmSync(temporary, { recursive: true, force: true });
 }
