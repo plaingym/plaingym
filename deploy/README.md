@@ -222,7 +222,7 @@ such a refresh.
 
 The **Image scan** workflow builds the runtime image every Monday, on demand, and
 for `task/**` pushes and pull requests that change the Dockerfile, the runtime
-package script or pins, `compose.yaml`, either exceptions file, or the scan
+package script or pins, `compose.yaml`, `compose.nas.yaml`, either exceptions file, or the scan
 workflow itself, and scans it with Trivy (run from its image, pinned by digest).
 Its `scan` job builds and scans the image for `linux/amd64` and `linux/arm64`,
 each on its own native runner and sharing Image checks' cache scope for that
@@ -233,10 +233,13 @@ whatever that file says. A pin refresh usually resolves a failure. Advisories
 without a fix are listed for review but don't fail the run.
 
 Its `infrastructure` job scans the `linux/amd64` and `linux/arm64` variants of
-the PostgreSQL and Caddy images `compose.yaml` pins, by reference, the same way;
+the PostgreSQL and Caddy images `compose.yaml` pins, and of the `cloudflared`
+image the tunnel service of `compose.nas.yaml` pins, by reference, the same way;
 it fails on a fixable advisory only on the weekly and manual runs (a task branch
-or pull request only lists them), and moving a pin to a fixed image reaches
-installs with the next release.
+or pull request only lists them). Moving the PostgreSQL or Caddy pin to a fixed
+image reaches installs with the next release. Moving the tunnel's pin reaches
+the next release's one-file Compose assets; an install made from an earlier
+asset keeps the `cloudflared` image its `compose.yaml` names.
 
 A failure of Trivy itself (a registry or database fault) fails a weekly or manual
 run as a scan error, not an advisory; the `scan` job fails on one in any run.
@@ -607,7 +610,10 @@ where an install without `.env` needs it:
   `node` user with a read-only root filesystem, no capabilities, and the secrets and
   `origin` volumes read-only, after the init and once Caddy has started: it prints the
   setup link once the origin check's value comes back through the gym's address
-  ([HTTPS routes](#https-routes)), then exits;
+  ([HTTPS routes](#https-routes)), then exits. Its health check (`true`, not the app
+  server's) only says it is up, so it is healthy while it waits; because it then exits,
+  the file isn't for `docker compose up --wait`, which refuses a stopped container: start
+  it with `docker compose up -d`, as the owner's guide does;
 * the six secrets are files in the `secrets` volume, mounted read-only at
   `/run/secrets/plaingym` in `postgres` (`POSTGRES_PASSWORD_FILE` and the two role
   passwords') and `app` (the other five, never `POSTGRES_PASSWORD_FILE`); the app builds
@@ -640,7 +646,9 @@ no swap. What the measured stack uses is less: the whole-stack process ceiling o
 peak (app PSS + PostgreSQL PSS + Caddy RSS), plus Caddy's socket memory, which the missing
 sysctls leave to the kernel's maxima: the uncapped NAS Memory run measured 279.2 MiB of it
 (306.8 MiB cgroup peak) under forty paused readers
-([memory check](test/memory/README.md#the-nas-compose)). The Memory run starts neither the
+([memory check](test/memory/README.md#the-nas-compose)). The `setup-link` container (limit
+256 MiB) adds a 64.3 MiB cgroup peak while it waits for the gym's address (Memory run
+`48766189195`), and exits once the address reaches the install. The Memory run starts neither the
 updater nor the tunnel, so their resident memory comes on top, unmeasured. The owner's guide
 therefore asks for about 1.1 GB free, 1.5 GB with room to spare (the updater and tunnel
 among it), where `install.md` asks for a 1 GB server with the installer's swap.

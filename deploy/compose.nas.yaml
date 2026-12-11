@@ -277,8 +277,13 @@ services:
     mem_limit: ${SETUP_LINK_MEMORY_LIMIT:-256m}
     pids_limit: 64
     tmpfs: ["/tmp:size=8m,mode=1777,noexec,nosuid"]
-    # The image's health check is the app server's, which this container doesn't run.
-    healthcheck: {disable: true}
+    # Not the image's health check, which is the app server's: this one only says the container is up, so it is
+    # healthy while it waits. Once it has printed the link it exits, so this file isn't for `docker compose up --wait`
+    # (deploy/README.md).
+    healthcheck:
+      test: [CMD, "true"]
+      interval: 10s
+      timeout: 5s
     environment:
       GYM_HOSTNAME: *gym_hostname
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-}

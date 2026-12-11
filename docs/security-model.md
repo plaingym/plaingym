@@ -1325,7 +1325,10 @@ Only Caddy publishes ports, and PostgreSQL sits on an internal network only the
 app can reach. The installer turns on the firewall (SSH, 80 and 443) and
 unattended OS security updates. Release images pin every system package and are
 scanned for known vulnerabilities each week, as are the PostgreSQL and Caddy images
-`compose.yaml` pins (`deploy/README.md`).
+`compose.yaml` pins and the `cloudflared` image the tunnel service of `compose.nas.yaml`
+pins (`deploy/README.md`). Updates move the PostgreSQL and Caddy images; a one-file
+Compose install takes a newer `cloudflared` image only when its `compose.yaml` is
+replaced (`docs/install-nas.md`).
 
 Automatic patch updates run on the host, as root, from a systemd timer, never in
 the app: the app only answers whether they are on and records their results,

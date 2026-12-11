@@ -135,10 +135,15 @@ still fail parsing.
 one-file Compose install) instead; `--compose both` runs every selected mode for each file, and the
 workflow passes `both`. Its init makes the bootstrap secrets, and the runner reads the setup token
 back with `gym-app setup-link`. The runner starts the measured services (with the init they wait
-for) and the bucket, not the file's `setup-link` service: that one-shot only prints the setup link
-once the gym's address reaches the install, and `--wait` refuses its disabled health check. Nor its
-`updater`, which would update the project folder, here this checkout's `deploy/`; its image line
-gets a placeholder that is never pulled. That
+for), the bucket and the file's `setup-link` service, not its `updater`, which would update the
+project folder, here this checkout's `deploy/`; its image line gets a placeholder that is never
+pulled. The `setup-link` one-shot prints the setup link once the gym's address reaches the install,
+which `gym.localhost` never does here, so it waits for the whole run, healthy by its own health
+check. It isn't part of the budget's stack: at the end the runner checks that it is still waiting
+and logs its cgroup's peak (`setup-link (waiting)`, and `facts.setupLink` in `summary.json`), the
+memory a NAS carries beside the stack until its address reaches the install: 64.2 MiB in the
+capped run and 64.3 MiB in the uncapped one (Memory run `48766189195`), against its 256 MiB
+limit. That
 file's Caddy has no TCP buffer sysctls, because some NAS kernels refuse them in a container, so the runner checks that its live `tcp_wmem` and `tcp_rmem` are not the
 bounds above and logs them: the kernel's own, since `deploy/release/nas-assets.test.mjs` keeps
 the file's Caddy free of `sysctls`. Without the bounds, the forty paused readers' socket queues are

@@ -211,11 +211,11 @@ async function oneRun(mode, image, runNumber, scenario = wholeLoad, shipped = 'u
   const psql = (sql) => run('docker', [...compose, 'exec', '-T', 'postgres', 'psql', '-U', 'postgres', '-d', 'plaingym', '-v', 'ON_ERROR_STOP=1', '-At', '-c', sql]);
   const result = await withCleanup(async () => {
     log(`${scenario.name ? label : mode}${nas ? ' (NAS compose)' : ''}${runNumber ? ' measurement ' + runNumber : ''}: starting ${project}`);
-    // The NAS compose's setup-link service (a one-shot that prints the setup link once the gym's address reaches the
-    // install) and its updater (which would write into deploy/) aren't part of the measured stack, and `--wait` refuses
-    // the setup-link service's disabled health check: the NAS compose starts the measured services, with the init they
-    // wait for, and the bucket.
-    await run('docker', [...compose, 'up', '-d', '--wait', '--wait-timeout', '240', ...(nas ? ['postgres', 'app', 'caddy', 's3'] : [])], { quiet: false });
+    // The NAS compose's updater would write into deploy/, so it starts the measured services, with the init they wait
+    // for, the bucket, and the setup-link service: a one-shot that prints the setup link once the gym's address reaches
+    // the install, which gym.localhost never does here, so it waits (healthy) for the whole run and is measured apart
+    // from the budget's stack below.
+    await run('docker', [...compose, 'up', '-d', '--wait', '--wait-timeout', '240', ...(nas ? ['postgres', 'app', 'caddy', 's3', 'setup-link'] : [])], { quiet: false });
     const ids = {}, short = {};
     for (const service of ['app', 'postgres', 'caddy']) {
       short[service] = (await run('docker', [...compose, 'ps', '-q', service])).out.trim();
@@ -338,6 +338,18 @@ async function oneRun(mode, image, runNumber, scenario = wholeLoad, shipped = 'u
       });
     }
     await attempt('job counts', async () => { facts.jobs = (await psql('select status || \':\' || count(*) from jobs group by status order by status')).out.trim().split('\n'); });
+    // The NAS compose's setup-link container, still waiting: its cgroup's peak over the whole run, which the NAS carries
+    // beside the budget's stack until the gym's address reaches the install. Reported, not budgeted.
+    if (nas) await attempt('setup-link memory', async () => {
+      const container = (await run('docker', [...compose, 'ps', '-a', '-q', 'setup-link'])).out.trim();
+      if (!container) throw new Error('the setup-link container is gone');
+      const [state] = JSON.parse((await docker('inspect', container)).out);
+      if (!state.State.Running || state.State.Health?.Status !== 'healthy') throw new Error(`the setup-link container is ${state.State.Status}, ${state.State.Health?.Status ?? 'without a health check'}, not waiting`);
+      const [peak, current, max] = (await run('docker', [...compose, 'exec', '-T', 'setup-link', 'cat', '/sys/fs/cgroup/memory.peak', '/sys/fs/cgroup/memory.current', '/sys/fs/cgroup/memory.max'])).out.trim().split('\n');
+      facts.setupLink = { peakCgroupBytes: Number(peak), currentBytes: Number(current), maxBytes: max === 'max' ? null : Number(max), oomKilled: state.State.OOMKilled };
+      if (!(facts.setupLink.peakCgroupBytes > 0)) throw new Error('no memory.peak for the setup-link container: ' + peak);
+      log(`setup-link (waiting): cgroup peak ${(facts.setupLink.peakCgroupBytes / 1024 ** 2).toFixed(1)} MiB, now ${(facts.setupLink.currentBytes / 1024 ** 2).toFixed(1)} MiB, limit ${max}`);
+    });
     let summary = null, { marks, clock } = resolveMarks(phaseTimes, {});
     await attempt('phase marks', async () => {
       let recorded = '';

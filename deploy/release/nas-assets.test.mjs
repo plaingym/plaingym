@@ -303,7 +303,8 @@ test('each route publishes only its own ports, and only the tunnel route runs th
 test('the tunnel\'s container is pinned and hardened, and its network holds only Caddy', { skip: noCompose }, () => {
   const { services } = renderRoute('tunnel', { ...values, TUNNEL_TOKEN: 'tunnel-x' });
   const tunnel = services.tunnel;
-  assert.match(tunnel.image, /^cloudflare\/cloudflared:\d+\.\d+\.\d+@sha256:[a-f0-9]{64}$/);
+  // The same pattern the Image scan's infrastructure job checks the pin against before it scans it.
+  assert.match(tunnel.image, /^cloudflare\/cloudflared:[0-9]{4}\.[0-9]{1,2}\.[0-9]{1,3}@sha256:[a-f0-9]{64}$/);
   assert.deepEqual(tunnel.command, ['tunnel', 'run']);
   assert.deepEqual(tunnel.environment, { TUNNEL_TOKEN: 'tunnel-x' });
   assert.equal(tunnel.read_only, true);
@@ -340,6 +341,9 @@ test('the setup-link service reads only the setup token and the origin check, as
   assert.deepEqual(Object.keys(link.networks), ['web']);
   assert.equal(link.depends_on.init.condition, 'service_completed_successfully');
   assert.equal(link.depends_on.caddy.condition, 'service_started');
+  // Its own cheap health check, not the app server's, so it reports healthy while it waits.
+  assert.deepEqual(link.healthcheck.test, ['CMD', 'true']);
+  assert.notEqual(link.healthcheck.disable, true);
   // Caddy runs its image's own command once it has read the origin check's value from the init's file.
   const [shell, flag, script] = services.caddy.command;
   assert.deepEqual([shell, flag], ['sh', '-c']);

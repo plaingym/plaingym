@@ -51,8 +51,10 @@ four ways to get there, and you pick one with a line in it ([HTTPS](#https)):
   together (the most the memory check allows), plus the network buffers Caddy holds when
   many visitors on slow connections load pages at once, measured at up to about 280 MiB
   ([memory check](../deploy/test/memory/README.md#the-nas-compose)). The project's
-  `updater` container, and with the tunnel its `tunnel` container, use memory on top of
-  that, which the memory check doesn't measure; the 1.5 GB leaves room for them. The
+  `setup-link` container adds up to about 65 MiB (measured) until your gym's address
+  reaches the install, and then stops. The `updater` container, and with the tunnel its
+  `tunnel` container, use memory on top of that, which the memory check doesn't measure;
+  the 1.5 GB leaves room for them. The
   [one-command install](install.md) gets by on a server with 1 GB in all because its host
   setup keeps those buffers small and adds swap, and nothing else runs there; a NAS install
   has neither, and shares the NAS with its other packages. The install script stops on a
@@ -448,6 +450,10 @@ If the install script set it up from `compose-files.zip` (its text file says so 
 "Install file"), unpack the new release's `compose-files.zip` over the project folder's
 files instead, and fill in that `compose.yaml`. Running the script again doesn't update: it
 never replaces an installed file.
+
+**The tunnel's image.** Updates don't change the `cloudflared` image the `tunnel` container
+runs: `compose.yaml` names it, and only a newer release's `compose.yaml` names a newer one
+(after a security fix, for example). To take it, replace `compose.yaml` as above.
 
 Don't go back to an older release once a newer one has started: the newer release may have
 changed the database. If an update goes wrong, [restore](restoring.md) from the backup you
