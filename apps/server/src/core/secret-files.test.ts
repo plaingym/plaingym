@@ -65,10 +65,13 @@ function viaNode(env: Record<string, string>, names: readonly string[]): Outcome
   return { env: Object.fromEntries(names.map(name => [name, copy[name] ?? ''])) };
 }
 const checked = (expected: Outcome) => 'env' in expected ? Object.keys(expected.env) : [];
-/** Sources the image's library as its scripts do, then prints the variables a case checks. */
+/**
+ * Sources the image's library as its scripts do, then prints the variables a case checks. The script is named
+ * relative to the working directory, so no absolute path reaches the shell's command line.
+ */
 function viaShell(env: Record<string, string>, names: readonly string[]): Outcome {
-  const result = spawnSync('sh', ['-c', 'set -eu; . "$0"; for name in "$@"; do printf "%s=%s\\n" "$name" "$(printenv "$name" || true)"; done',
-    resolve(root, 'deploy/container/secret-files.sh'), ...names], { env: { PATH: process.env.PATH, ...env }, encoding: 'utf8' });
+  const result = spawnSync('sh', ['-c', 'set -eu; . ./secret-files.sh; for name in "$@"; do printf "%s=%s\\n" "$name" "$(printenv "$name" || true)"; done',
+    'sh', ...names], { cwd: resolve(root, 'deploy/container'), env: { PATH: process.env.PATH, ...env }, encoding: 'utf8' });
   if (result.status !== 0) return { error: result.stderr.trim() };
   return { env: Object.fromEntries(result.stdout.trim().split('\n').map(line => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)])) };
 }
@@ -97,7 +100,8 @@ describe.skipIf(!shell)('the PostgreSQL role script', () => {
   // psql reads the passwords from its environment (\getenv); the stand-in prints them instead of creating roles.
   writeFileSync(join(bin, 'psql'), '#!/bin/sh\ncat >/dev/null\nprintf "app=%s maintenance=%s\\n" "$APP_PASSWORD" "$MAINTENANCE_PASSWORD"\n');
   chmodSync(join(bin, 'psql'), 0o755);
-  const roles = (env: Record<string, string>) => spawnSync('sh', ['-c', '. "$0"', resolve(root, 'deploy/postgres/01-roles.sh')], {
+  const roles = (env: Record<string, string>) => spawnSync('sh', ['-c', '. ./01-roles.sh'], {
+    cwd: resolve(root, 'deploy/postgres'),
     env: { PATH: `${bin}${process.platform === 'win32' ? ';' : ':'}${process.env.PATH}`, POSTGRES_USER: 'postgres', POSTGRES_DB: 'plaingym', ...env },
     encoding: 'utf8',
   });

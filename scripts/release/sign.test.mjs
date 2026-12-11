@@ -178,7 +178,7 @@ test('a draft passes only when its manifest, deploy archive and bootstrap.sh are
   // The stamps are the version's and the key's.
   const library = gunzipSync(draft.archive).includes(Buffer.from(`\nupdater_version=${version}\n`));
   assert.ok(library);
-  assert.match(draft.bootstrap.toString('utf8'), new RegExp(`^release_key=${release.publicKey.split('\n')[1].replace(/[+/]/g, '\\$&')}$`, 'm'));
+  assert.match(draft.bootstrap.toString('utf8'), new RegExp(`^release_key=${release.publicKey.split('\n')[1].replace(/[\\^$.*+?()[\]{}|/-]/g, '\\$&')}$`, 'm'));
 });
 
 test('a tag from before the Compose install assets expects none, as its own publish.sh left none', () => {
@@ -269,7 +269,8 @@ test('pnpm release:sign signs the checked manifest so installs verify it, upload
       writeFileSync(join(folder, 'public.pem'), release.publicKey);
       writeFileSync(join(folder, 'release-manifest.txt'), draft.manifest);
       writeFileSync(join(folder, 'release-manifest.txt.sig'), signature);
-      const checked = spawnSync('sh', ['-c', '. "$1/deploy/lib.sh"; manifest_verify "$2/public.pem" "$2/release-manifest.txt" "$2/release-manifest.txt.sig"', 'sh', root, folder]);
+      // The library is named relative to the working directory, so no absolute path reaches the shell's command line.
+      const checked = spawnSync('sh', ['-c', '. ./deploy/lib.sh; manifest_verify "$1/public.pem" "$1/release-manifest.txt" "$1/release-manifest.txt.sig"', 'sh', folder], { cwd: root });
       assert.equal(checked.status, 0, String(checked.stderr));
     } finally { rmSync(folder, { recursive: true, force: true }); }
   }
