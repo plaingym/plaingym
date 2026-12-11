@@ -13,8 +13,8 @@ All five have forced gym RLS and composite gym references, and are in the owner'
   `expires`, `validity_months`, `restricted` (fixed at creation; a restricted type has no number, no proof and no
   self-submission, enforced by a check), `archived_at` and `revision`. The table also holds the per-type option
   columns with their defaults (proof, self-submission, reminder days, warnings, check-in, promotion and coaching
-  requirements); of these, only the proof columns (**Proof files**), `warn` (`warnings.ts`) and the reminder days and
-  the reminder on the day have routes that set them so far.
+  requirements); of these, only the proof columns (**Proof files**), `warn` (`warnings.ts`), the reminder days and
+  the reminder on the day, and the check-in requirement (`checkin.ts`) have routes that set them so far.
 * `credential_type_class_tags`: class tags a type names, deleted with the type or the tag.
 * `credential_records`: one record of one type on exactly one holder, a member or a staff profile; number, issue and
   expiry dates, provider, reference, status (`pending`, `current`, `rejected`, `revoked`), proof key, who submitted
