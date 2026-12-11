@@ -136,7 +136,9 @@ one-file Compose install) instead; `--compose both` runs every selected mode for
 workflow passes `both`. Its init makes the bootstrap secrets, and the runner reads the setup token
 back with `gym-app setup-link`. The runner starts the measured services (with the init they wait
 for) and the bucket, not the file's `setup-link` service: that one-shot only prints the setup link
-once the gym's address reaches the install, and `--wait` refuses its disabled health check. That
+once the gym's address reaches the install, and `--wait` refuses its disabled health check. Nor its
+`updater`, which would update the project folder, here this checkout's `deploy/`; its image line
+gets a placeholder that is never pulled. That
 file's Caddy has no TCP buffer sysctls, because some NAS kernels refuse them in a container, so the runner checks that its live `tcp_wmem` and `tcp_rmem` are not the
 bounds above and logs them: the kernel's own, since `deploy/release/nas-assets.test.mjs` keeps
 the file's Caddy free of `sysctls`. Without the bounds, the forty paused readers' socket queues are

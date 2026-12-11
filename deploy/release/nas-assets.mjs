@@ -4,11 +4,13 @@
 // asset's SHA-256 in the signed release manifest; scripts/release/sign.mjs builds them again from the tag to check a
 // draft. The same commit, pins and time always give the same bytes.
 //
-//   node deploy/release/nas-assets.mjs --revision COMMIT --pin APP_IMAGE=IMAGE:TAG@sha256:DIGEST [--pin ...] --out DIR
+//   node deploy/release/nas-assets.mjs --revision COMMIT --pin APP_IMAGE=IMAGE:TAG@sha256:DIGEST
+//     --pin UPDATER_IMAGE=IMAGE:TAG@sha256:DIGEST [--pin ...] --out DIR
 //
 // DIR gets every asset the commit's deploy/release/nas-assets.txt lists (the one list), and the command prints their
 // manifest lines, `nas.NAME=sha256:HEX`, in that order. A --pin replaces each `image: ${NAME:?...}` of a source with
-// that reference; every image of every asset must then be pinned by digest, or nothing is written.
+// `${NAME:-REFERENCE}`: the release's image unless the install's .env names another, as the updater sidecar does for
+// the version it installed. Every image of every asset must then be pinned by digest, or nothing is written.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -46,8 +48,8 @@ const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const plainText = (text) => !text.includes('\r') && !text.includes('\u0000');
 
 /**
- * Replaces each `image: ${NAME...}` whose NAME is pinned, then refuses any image left without a digest, and a pin no
- * image uses.
+ * Replaces each `image: ${NAME...}` whose NAME is pinned with `${NAME:-REFERENCE}`, then refuses any image left without
+ * a digest, and a pin no image uses.
  * @param {string} text @param {Record<string, string>} pins @param {string} what
  */
 export function pinImages(text, pins, what) {
@@ -58,10 +60,11 @@ export function pinImages(text, pins, what) {
     const match = /^(\s+image:\s*)(\S.*?)\s*$/.exec(line);
     if (!match) return line;
     const name = placeholder.exec(match[2])?.[1];
-    const value = name && Object.hasOwn(pins, name) ? pins[name] : match[2];
-    if (name && Object.hasOwn(pins, name)) used.add(name);
+    const pinned = name !== undefined && Object.hasOwn(pins, name);
+    const value = pinned ? pins[name] : match[2];
+    if (pinned) used.add(name);
     if (!digestReference.test(value)) throw new Error(`${what} names the image ${match[2]}, which is not pinned by digest.`);
-    return `${match[1]}${value}`;
+    return pinned ? `${match[1]}\${${name}:-${value}}` : `${match[1]}${value}`;
   });
   const unused = Object.keys(pins).filter((name) => !used.has(name));
   if (unused.length) throw new Error(`${what} has no image \${${unused.join('}, ${')}} to pin.`);

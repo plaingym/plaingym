@@ -145,7 +145,12 @@ private_address() {
 # A value of the installed compose.yaml's lines that this script fills in.
 installed_value() { sed -n "s/^$1: &$2 \"\\(.*\\)\"\$/\\1/p" "$folder/compose.yaml" | head -n 1; }
 installed_route() { sed -n 's/^x-https: \[&https_route \([a-z]*\),.*/\1/p' "$folder/compose.yaml" | head -n 1; }
-installed_release() { sed -n 's/^ *image: .*\/app:\(v[^@]*\)@sha256:.*/\1/p' "$folder/compose.yaml" | head -n 1; }
+# The release the project runs: the updater sidecar's pin in .env, which its updates change, else compose.yaml's own.
+installed_release() {
+  pinned_release=$(sed -n 's/^APP_IMAGE=.*\/app:\(v[^@]*\)@sha256:.*/\1/p' "$folder/.env" 2>/dev/null | tail -n 1)
+  if [ -n "$pinned_release" ]; then printf '%s\n' "$pinned_release"
+  else sed -n 's/^ *image: .*\/app:\(v[^@]*\)@sha256:.*/\1/p' "$folder/compose.yaml" | head -n 1; fi
+}
 
 # The setup-link container's last useful line: the link, setup finished, or what to fix.
 link_line() {

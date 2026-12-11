@@ -49,14 +49,17 @@ export function fillIn(text, { hostname, email, route, tunnelToken }) {
  * One Compose project in its own folder, run the way Container Manager runs a project: `-p` and the folder. Each
  * override file stands in for something CI lacks (public DNS, a public certificate authority, Cloudflare).
  */
-export function project(folder, name, overrides = []) {
+export function project(folder, name, overrides = [], { asRoot = false } = {}) {
   // Only the filled-in file counts: none of the caller's variables the file reads, and no COMPOSE_* setting.
   const text = readFileSync(join(folder, 'compose.yaml'), 'utf8');
   const read = new Set([...text.matchAll(/\$\{([A-Z][A-Z0-9_]*)/g)].map(([, variable]) => variable));
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !read.has(key) && !key.startsWith('COMPOSE_')));
   const prefix = ['compose', '--project-directory', folder, '-f', join(folder, 'compose.yaml'), ...overrides.flatMap((file) => ['-f', file]), '-p', name];
-  const compose = (args, extra = {}) => docker([...prefix, ...args], { env, cwd: folder, ...extra });
-  const attempt = (args, extra = {}) => spawnSync('docker', [...prefix, ...args], { ...options, env, cwd: folder, ...extra });
+  // A folder root made (the Synology script's) keeps the updater's .env root's own, mode 600: Compose reads it as root.
+  const [command, base] = asRoot ? ['sudo', ['-n', 'docker']] : ['docker', []];
+  const compose = (args, extra = {}) => execFileSync(command, [...base, ...prefix, ...args],
+    { ...options, stdio: ['ignore', 'pipe', 'pipe'], env, cwd: folder, ...extra });
+  const attempt = (args, extra = {}) => spawnSync(command, [...base, ...prefix, ...args], { ...options, env, cwd: folder, ...extra });
   const container = (service) => compose(['ps', '-a', '-q', service]).trim();
   cleanups.push(() => {
     const removed = attempt(['down', '--volumes', '--remove-orphans', '--timeout', '10']);
@@ -168,12 +171,13 @@ export function certificateOverride(caddyImage, hostname) {
 }
 
 /**
- * The release's assets: those of this checkout's HEAD for `IMAGE`, pushed to a registry of this run's own on this
- * machine so the asset can pin it by digest, or those publish.sh wrote (`--assets DIR`), whose images are pullable.
+ * The release's assets: those of this checkout's HEAD for `IMAGE UPDATER_IMAGE`, pushed to a registry of this run's own
+ * on this machine so the asset can pin them by digest, or those publish.sh wrote (`--assets DIR`), whose images are
+ * pullable.
  */
 export async function buildAssets(args, usage) {
   if (args[0] === '--assets' && args[1]) return resolve(args[1]);
-  if (args.length !== 1 || args[0].startsWith('-')) throw new Error(usage);
+  if (args.length !== 2 || args.some((arg) => arg.startsWith('-'))) throw new Error(usage);
   const port = 20000 + (process.pid % 20000);
   const registry = `plaingym-nas-registry-${run}`;
   cleanups.push(() => spawnSync('docker', ['rm', '-f', '-v', registry], options));
@@ -184,15 +188,19 @@ export async function buildAssets(args, usage) {
     if (Date.now() > deadline) assert.fail(`The registry on port ${port} did not start.`);
     await pause(1000);
   }
-  const tagged = `localhost:${port}/plaingym-nas/app:test-${run}`;
-  docker(['tag', args[0], tagged]);
-  const pushed = /digest: (sha256:[a-f0-9]{64})/.exec(docker(['push', tagged]))?.[1];
-  assert.ok(pushed, 'the push gave a digest');
-  cleanups.push(() => spawnSync('docker', ['image', 'rm', tagged, `${tagged}@${pushed}`], options));
+  const push = (image, name) => {
+    const tagged = `localhost:${port}/plaingym-nas/${name}:test-${run}`;
+    docker(['tag', image, tagged]);
+    const pushed = /digest: (sha256:[a-f0-9]{64})/.exec(docker(['push', tagged]))?.[1];
+    assert.ok(pushed, `the push of ${name} gave a digest`);
+    cleanups.push(() => spawnSync('docker', ['image', 'rm', tagged, `${tagged}@${pushed}`], options));
+    return `${tagged}@${pushed}`;
+  };
+  const pins = [['APP_IMAGE', push(args[0], 'app')], ['UPDATER_IMAGE', push(args[1], 'updater')]];
   const revision = execFileSync('git', ['-C', deploy, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
   const assets = join(temporary, 'assets');
-  execFileSync(process.execPath, [join(deploy, 'release/nas-assets.mjs'), '--revision', revision, '--pin', `APP_IMAGE=${tagged}@${pushed}`, '--out', assets],
-    { ...options, stdio: ['ignore', 'pipe', 'inherit'] });
+  execFileSync(process.execPath, [join(deploy, 'release/nas-assets.mjs'), '--revision', revision,
+    ...pins.flatMap(([name, value]) => ['--pin', `${name}=${value}`]), '--out', assets], { ...options, stdio: ['ignore', 'pipe', 'inherit'] });
   return assets;
 }
 

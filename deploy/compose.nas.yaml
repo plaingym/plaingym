@@ -24,11 +24,13 @@ x-tunnel-token: &tunnel_token "${TUNNEL_TOKEN:-}"
 #
 # The source is deploy/compose.nas.yaml in the PlainGym repository. A release publishes it as its compose.yaml asset,
 # with every image pinned by digest and the config files written inline, and as compose-files.zip, the same with
-# the config files beside it (deploy/README.md, "The one-file Compose install"). The init service makes the six
-# bootstrap secrets once, as files in the secrets volume, and every later start keeps them; the setup-link service
-# prints the setup link to its log once the gym's address reaches this install. Apart from the init, the secrets as
-# files, the configs, Caddy without sysctls (with a larger memory limit instead) and the HTTPS routes, every setting of
-# the postgres, app and caddy services equals deploy/compose.yaml's (deploy/release/nas-assets.test.mjs checks it).
+# the config files beside it (deploy/README.md, "The one-file Compose install"). In the assets each image line reads
+# its variable first (${APP_IMAGE:-the release's image}): the updater service keeps the installed version in .env
+# beside this file, so every later start of the project keeps it. The init service makes the six bootstrap secrets
+# once, as files in the secrets volume, and every later start keeps them; the setup-link service prints the setup link
+# to its log once the gym's address reaches this install. Apart from the init, the updater, the secrets as files, the
+# configs, Caddy without sysctls (with a larger memory limit instead) and the HTTPS routes, every setting of the
+# postgres, app and caddy services equals deploy/compose.yaml's (deploy/release/nas-assets.test.mjs checks it).
 name: ${COMPOSE_PROJECT_NAME:-plaingym}
 x-logging: &logging
   driver: json-file
@@ -180,6 +182,8 @@ services:
       UPDATE_CHANNEL: ${UPDATE_CHANNEL:-stable}
       # The repository the update banner reads.
       RELEASE_REPOSITORY: ${RELEASE_REPOSITORY:-plaingym/plaingym}
+      # The updater service below installs updates: Settings → Updates offers Update now.
+      UPDATER: sidecar
       DATABASE_POOL_MAX: ${DATABASE_POOL_MAX:-}
       # The bootstrap secrets come from the init's files. DATABASE_URL and MAINTENANCE_DATABASE_URL are built from
       # the two role passwords' files, the postgres host and POSTGRES_DB; the app never gets POSTGRES_PASSWORD_FILE.
@@ -289,6 +293,34 @@ services:
       caddy: {condition: service_started}
     logging: *logging
     networks: [web]
+  updater:
+    # The updater sidecar (deploy/README.md, "The updater sidecar"): installs the nightly patch release and the version
+    # an owner confirms with Update now in Settings → Updates, through the installer's update.sh and its checks (the
+    # signed release manifest, the rollback floor, a backup first, a health check and rollback). It works in this
+    # project folder: update.sh and its files live here, and .env's APP_IMAGE pins the app's image, which every start
+    # of the project reads. The only service holding the Docker socket; it publishes no port and listens on nothing.
+    image: ${UPDATER_IMAGE:?set an explicit version or digest}
+    restart: unless-stopped
+    init: true
+    # Time to put the app back when an update is stopped halfway.
+    stop_grace_period: 3m
+    cap_drop: [ALL]
+    # Root, to use the socket and to write update.sh's files in the project folder whoever owns it; the files Compose
+    # reads (.env among them) go back to the owner of compose.yaml.
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    security_opt: [no-new-privileges:true]
+    mem_limit: ${UPDATER_MEMORY_LIMIT:-256m}
+    pids_limit: 128
+    # Its schedule only, from the project's .env: how often it checks for Update now and runs the nightly patch check.
+    environment:
+      UPDATER_REQUEST_SECONDS: ${UPDATER_REQUEST_SECONDS:-300}
+      UPDATER_PATCH_SECONDS: ${UPDATER_PATCH_SECONDS:-3600}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - .:/install
+    logging: *logging
+    # Its own network, to download release manifests; it shares none with the app.
+    networks: [updater]
 # The config files: beside this file in the repository's deploy/ folder and in compose-files.zip (`file:`), and
 # written inline in the release's compose.yaml asset (`content:`, which needs Compose 2.23.1 or later).
 configs:
@@ -302,6 +334,8 @@ networks:
   web:
   # Caddy and the tunnel's container only.
   tunnel:
+  # The updater only.
+  updater:
 volumes:
   # The six bootstrap secrets. Never remove this volume while pgdata stays: the roles keep the passwords they were
   # created with, and only APP_ENCRYPTION_KEY reads the settings it encrypted.

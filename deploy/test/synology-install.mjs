@@ -12,7 +12,7 @@
 //   * With a Compose older than 2.23.1 (a docker wrapper that reports one) and a nightly prerelease picked at its top,
 //     it refuses that nightly signed with the release key, then installs it from compose-files.zip.
 //
-//   node deploy/test/synology-install.mjs IMAGE | --assets DIR     (as nas-install.mjs)
+//   node deploy/test/synology-install.mjs IMAGE UPDATER_IMAGE | --assets DIR     (as nas-install.mjs)
 //
 // Needs Docker with Compose, sudo, OpenSSL, a private IPv4 address and port 8443 free on this machine; removes its
 // stacks, volumes, folders, registry and tags.
@@ -118,7 +118,7 @@ function nothingMade(folder, name, output) {
 }
 
 /** The project's containers, each with its start time, and its secret files' values. */
-const containers = (stack) => ['init', 'postgres', 'app', 'caddy', 'setup-link']
+const containers = (stack) => ['init', 'postgres', 'app', 'caddy', 'setup-link', 'updater']
   .map((service) => docker(['inspect', '-f', '{{.Id}} {{.State.StartedAt}}', stack.container(service)]).trim()).join('\n');
 const secretValues = (stack) => stack.compose(['run', '--rm', '--no-deps', '-T', '--entrypoint', 'sh', 'init', '-c',
   `cd ${secretDirectory} && for file in *; do printf "%s=%s\\n" "$file" "$(cat "$file")"; done`]).trim().split('\n');
@@ -128,7 +128,7 @@ function checkInstalled(folder, name, { output }, expected) {
   const report = readFileSync(join(folder, 'plaingym-setup.txt'), 'utf8');
   const link = /^Setup link: (https:\/\/((?:10|172|192)\.[0-9.]+):8443\/setup#token=([0-9a-f]{64}))$/m.exec(report);
   assert.ok(link, `the text file holds the setup link:\n${report}\n--- output:\n${output}`);
-  const stack = project(folder, name);
+  const stack = project(folder, name, [], { asRoot: true });
   assert.equal(stack.compose(['exec', '-T', 'app', 'gym-app', 'setup-link']).trim(), link[1], 'the link is the one the app gives');
   for (const line of [`Release: ${expected.release}`, `Install file: ${expected.asset}`, `Signature checked with: ${expected.verifier}`,
     'Way in: local', `Address: https://${link[2]}:8443`,
@@ -150,7 +150,7 @@ function checkInstalled(folder, name, { output }, expected) {
 }
 
 await runTest(async () => {
-  const assets = await buildAssets(process.argv.slice(2), 'Usage: node deploy/test/synology-install.mjs IMAGE | --assets DIR');
+  const assets = await buildAssets(process.argv.slice(2), 'Usage: node deploy/test/synology-install.mjs IMAGE UPDATER_IMAGE | --assets DIR');
   const files = new Map(['compose.yaml', 'compose-files.zip', 'synology-install.sh'].map((file) => [file, readFileSync(join(assets, file))]));
   const script = files.get('synology-install.sh').toString('utf8');
   assert.equal(script, readFileSync(join(deploy, 'synology-install.sh'), 'utf8'), 'the asset is the script as it is');
@@ -182,7 +182,11 @@ await runTest(async () => {
   const first = await runScript(installer, ca);
   assert.equal(first.status, 0, first.output);
   const installed = checkInstalled(folder, name, first, { release: `${stable} (release)`, asset: 'compose.yaml (one file)', verifier: 'this machine\'s OpenSSL' });
-  assert.deepEqual(readdirSync(folder).sort(), ['compose.yaml', 'plaingym-setup.txt'], 'the folder holds the filled-in file and the text file');
+  // Beside what the updater sidecar keeps there once it starts (deploy/README.md, "The updater sidecar"): the pin in
+  // .env, update.sh's files and its lock and state.
+  const updaterFiles = /^(?:\.env|\.update\.lock|update\.sh|lib\.sh|(?:pre)?release-signing\.pem|auto-update\.[a-z]+)$/;
+  assert.deepEqual(readdirSync(folder).filter((file) => !updaterFiles.test(file)).sort(), ['compose.yaml', 'plaingym-setup.txt'],
+    'the folder holds the filled-in file and the text file');
   assert.match(readFileSync(join(folder, 'compose.yaml'), 'utf8'), /^x-https: \[&https_route local,/m);
   console.log(`PASS: the script installed ${stable} in local test mode and left the setup link in its text file.`);
 

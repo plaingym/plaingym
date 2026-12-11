@@ -4,17 +4,19 @@
 // filled in. It starts with Caddy's own certificate (the default route), the init withholds the setup link, the
 // setup-link service prints it once the origin check comes back through the gym's address, and the link's token
 // reaches setup over HTTPS (Caddy's own certificate authority for a .localhost name stands in for ACME, as in the
-// image smoke test: nas-stack.mjs, certificateOverride). A second `up`, a restart, and `down` then `up` keep every
-// secret file and the link. compose-files.zip starts the same way. nas-https.mjs covers the other routes.
+// image smoke test: nas-stack.mjs, certificateOverride). The updater sidecar starts with it, pins the app's image in
+// the folder's .env, and is the only container that holds the Docker socket. A second `up`, a restart, and `down` then
+// `up` keep every secret file, the link and the pin. compose-files.zip starts the same way. nas-https.mjs covers the
+// other routes.
 //
-//   node deploy/test/nas-install.mjs IMAGE          the assets of this checkout's HEAD, with IMAGE pushed to a
-//                                                   registry on this machine so the asset can pin it by digest
-//   node deploy/test/nas-install.mjs --assets DIR   the assets publish.sh wrote (its DIR/nas), whose images are pullable
+//   node deploy/test/nas-install.mjs IMAGE UPDATER_IMAGE   the assets of this checkout's HEAD, with both images pushed
+//                                                          to a registry on this machine so the asset can pin them by digest
+//   node deploy/test/nas-install.mjs --assets DIR          the assets publish.sh wrote (its DIR/nas), whose images are pullable
 //
 // Needs Docker with Compose 2.23.1 or later, and ports 80 and 443 free on this machine; removes its stacks, volumes,
 // registry and tags.
 import assert from 'node:assert/strict';
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { dirname, join } from 'node:path';
 import { readZip } from '../release/nas-assets.mjs';
@@ -78,10 +80,46 @@ function checkFiles(stack) {
 /** Every container runs the image the file pins, by digest. */
 function checkImages(stack) {
   const services = JSON.parse(stack.compose(['config', '--format', 'json'])).services;
+  assert.ok(services.updater, 'the file has the updater service');
   for (const [service, definition] of Object.entries(services)) {
     assert.match(definition.image, /@sha256:[a-f0-9]{64}$/, `${service} is pinned by digest`);
     assert.equal(docker(['inspect', '-f', '{{.Config.Image}}', stack.container(service)]).trim(), definition.image, service);
   }
+}
+
+/**
+ * The updater pins the app's image in the folder's .env (which every start of the project reads) and leaves the file
+ * to the folder's owner, who runs Compose here without sudo; only its container holds the Docker socket or the
+ * project folder, and it publishes no port. Returns the pin.
+ */
+async function checkUpdater(stack) {
+  const app = docker(['inspect', '-f', '{{.Config.Image}}', stack.container('app')]).trim();
+  const deadline = Date.now() + 120_000;
+  const file = join(stack.folder, '.env');
+  let pinned;
+  for (;;) {
+    let text = '';
+    try {
+      // Owned by this user again once the updater has written it: it can be read without sudo.
+      if (statSync(file, { throwIfNoEntry: false })?.uid === process.getuid()) text = readFileSync(file, 'utf8');
+    } catch { /* Being replaced. */ }
+    pinned = /^APP_IMAGE=(.*)$/m.exec(text)?.[1];
+    if (pinned) break;
+    if (Date.now() > deadline) assert.fail(`The updater pinned no app image in a .env this user owns within two minutes:\n${stack.attempt(['logs', '--no-color', 'updater']).stdout}`);
+    await pause(2000);
+  }
+  assert.equal(statSync(file).mode & 0o777, 0o600, '.env keeps mode 600');
+  assert.equal(pinned, app, '.env pins the image the app runs');
+  for (const service of Object.keys(JSON.parse(stack.compose(['config', '--format', 'json'])).services)) {
+    const mounts = JSON.parse(docker(['inspect', '-f', '{{json .Mounts}}', stack.container(service)]));
+    const socket = mounts.some((mount) => mount.Destination === '/var/run/docker.sock' || /docker\.sock$/.test(mount.Source ?? ''));
+    const folder = mounts.some((mount) => mount.Destination === '/install');
+    assert.equal(socket, service === 'updater', `${service} ${service === 'updater' ? 'holds' : 'has no'} the Docker socket`);
+    assert.equal(folder, service === 'updater', `${service} ${service === 'updater' ? 'mounts' : 'has no'} the project folder`);
+  }
+  assert.match(docker(['inspect', '-f', '{{json .NetworkSettings.Ports}}', stack.container('updater')]).trim(), /^(null|\{\})$/);
+  assert.equal(docker(['inspect', '-f', '{{.State.Status}}', stack.container('updater')]).trim(), 'running');
+  return pinned;
 }
 
 /** `up -d`, then the init's lines and the link the setup-link service prints for this start. */
@@ -106,6 +144,8 @@ async function installOneFile(asset) {
   await waitHealthy(stack);
   checkImages(stack);
   checkFiles(stack);
+  const pin = await checkUpdater(stack);
+  console.log(`PASS: the updater pinned ${pin} in .env and is the only container with the Docker socket.`);
   await reachSetup(stack, first.token);
   const files = secretFiles(stack);
   assert.deepEqual(files.trim().split('\n').map((line) => line.split(' ').slice(0, 3).join(' ')), [
@@ -123,7 +163,8 @@ async function installOneFile(asset) {
     await waitHealthy(stack);
     assert.equal(secretFiles(stack), files, `${what} keeps every secret file`);
     await reachSetup(stack, first.token);
-    console.log(`PASS: ${what} keeps every secret and the setup link.`);
+    assert.equal(await checkUpdater(stack), pin, `${what} keeps the pin`);
+    console.log(`PASS: ${what} keeps every secret, the setup link and the pin.`);
   }
   stack.compose(['down', '--volumes', '--remove-orphans', '--timeout', '10']);
 }
@@ -143,13 +184,14 @@ async function installZip(asset) {
   await waitHealthy(stack);
   checkImages(stack);
   checkFiles(stack);
+  await checkUpdater(stack);
   await reachSetup(stack, first.token);
   stack.compose(['down', '--volumes', '--remove-orphans', '--timeout', '10']);
 }
 
 await runTest(async () => {
-  const assets = await buildAssets(process.argv.slice(2), 'Usage: node deploy/test/nas-install.mjs IMAGE | --assets DIR');
+  const assets = await buildAssets(process.argv.slice(2), 'Usage: node deploy/test/nas-install.mjs IMAGE UPDATER_IMAGE | --assets DIR');
   await installOneFile(join(assets, 'compose.yaml'));
   await installZip(join(assets, 'compose-files.zip'));
-  console.log('PASS: the one-file Compose install starts on plain Docker with two values, prints the setup link once the hostname reaches it and reaches setup; a second up, a restart and down then up keep every secret; compose-files.zip starts the same way.');
+  console.log('PASS: the one-file Compose install starts on plain Docker with two values, prints the setup link once the hostname reaches it and reaches setup; the updater pins the app in .env and alone holds the Docker socket; a second up, a restart and down then up keep every secret and the pin; compose-files.zip starts the same way.');
 });

@@ -56,6 +56,7 @@ jobs:
     timeout-minutes: 40
     env:
       IMAGE: plaingym:v0.0.0-ci-${{ matrix.arch }}
+      UPDATER_IMAGE: plaingym-updater:v0.0.0-ci-${{ matrix.arch }}
       SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}/tree/${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
       REVISION: ${{ github.sha }}
     steps:
@@ -109,8 +110,22 @@ jobs:
           load: true
           cache-from: type=gha,scope=image-${{ matrix.arch }}
           cache-to: type=gha,scope=image-${{ matrix.arch }},mode=${{ github.ref == 'refs/heads/main' && 'max' || 'min' }},ignore-error=true
+      # The updater sidecar's image (deploy/updater/Dockerfile), which the one-file Compose install runs beside the app.
+      - name: Build the updater on the native CPU
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          file: deploy/updater/Dockerfile
+          build-args: |
+            SOURCE_URL=${{ env.SOURCE_URL }}
+            REVISION=${{ env.REVISION }}
+            VERSION=${{ env.VERSION }}
+          tags: ${{ env.UPDATER_IMAGE }}
+          load: true
       - name: Check the built architecture
-        run: test "$(docker image inspect "$IMAGE" --format '{{.Architecture}}')" = "${{ matrix.arch }}"
+        run: |
+          test "$(docker image inspect "$IMAGE" --format '{{.Architecture}}')" = "${{ matrix.arch }}"
+          test "$(docker image inspect "$UPDATER_IMAGE" --format '{{.Architecture}}')" = "${{ matrix.arch }}"
       - name: Test the production stack
         # An empty SOURCE_URL, as .env.example leaves it, serves the link baked into the image.
         env:
@@ -120,17 +135,17 @@ jobs:
       - name: Test bootstrap secrets given as files
         run: node deploy/test/secret-files.mjs "$IMAGE"
       # The one-file Compose install standing in for a NAS: this commit's compose.yaml and compose-files.zip with the
-      # image pinned by digest from a registry on the runner, two values filled in, no installer, systemd or .env.
+      # images pinned by digest from a registry on the runner, two values filled in, no installer, systemd or .env.
       - name: Test the one-file Compose install on plain Docker
-        run: node deploy/test/nas-install.mjs "$IMAGE"
+        run: node deploy/test/nas-install.mjs "$IMAGE" "$UPDATER_IMAGE"
       # Its four HTTPS routes, each with stand-ins for ACME, the NAS's proxy and the tunnel; once, on amd64.
       - name: Test the one-file Compose install's HTTPS routes
         if: matrix.arch == 'amd64'
-        run: node deploy/test/nas-https.mjs "$IMAGE"
+        run: node deploy/test/nas-https.mjs "$IMAGE" "$UPDATER_IMAGE"
       # The Synology install script, as root, from a stand-in for the release downloads signed with throwaway keys.
       - name: Test the Synology install script
         if: matrix.arch == 'amd64'
-        run: node deploy/test/synology-install.mjs "$IMAGE"
+        run: node deploy/test/synology-install.mjs "$IMAGE" "$UPDATER_IMAGE"
       - name: Test compatibility harness with the current image
         if: matrix.arch == 'amd64'
         run: node --input-type=module -e 'import { smokePreviousImage } from "./deploy/release/previous-smoke.mjs"; smokePreviousImage(process.env.IMAGE, process.env.IMAGE, process.cwd(), "HEAD");'

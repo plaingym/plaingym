@@ -37,14 +37,28 @@ off (`UPDATE_CHECK=off`) or not answered yet, there is nothing to ask for.
   serves several gyms answers 409. One request is pending at a time; an owner can cancel
   it until the updater acts.
 * **What the updater reads.** `gym-app auto-update check` prints `request=1.2.3` as its
-  last line while a request is pending. The updater must treat it as untrusted and install
-  the version only when the signed release manifest names it, under the same channel,
-  keys and rollback floor as any update. `update.sh` ignores the line.
+  last line while a request is pending. The [updater sidecar](../deploy/README.md#the-updater-sidecar)
+  runs `update.sh --request` every few minutes, which reads it as untrusted: it installs the
+  version only when it is a newer release of the install's channel, its signed release
+  manifest names it with the image's digest, and its signed rollback floor covers the running
+  version, so a failed start can roll back. Then it updates as an update by hand does:
+  snapshot, migrations, health check, and rollback on a failed start. The nightly
+  `update.sh --patch` ignores the line.
 * **How it ends.** The updater records its attempt with `gym-app auto-update record`, as
   for a nightly run. A result of `updated`, `rolled_back` or `failed` for the requested
   version, made after the request, clears it and keeps how it ended, which Settings →
-  Updates shows. A skip leaves it pending. The **Automatic updates** tile on the Health
-  page names a pending request, and names the finished one beside the attempt it led to.
+  Updates shows. So does Update now's own run refusing it (recorded with
+  `--trigger request`), which ends the request as `failed` with the reason on the Health
+  page: a version that isn't a newer release of the channel (`not_offered`), one with no
+  signed release (`manifest_unavailable`), a rollback floor above the running version
+  (`rollback_floor_above`: update by hand to a release between them first), or no backups
+  set up (`backups_not_configured`), among others. A nightly run's skip of the version (one
+  that changes the database, say) leaves the request for Update now. The **Automatic
+  updates** tile on the Health page names a pending request, and names the finished one
+  beside the attempt it led to.
+* **Where it runs.** The one-file Compose install ([install on a NAS](install-nas.md#updates))
+  has the updater sidecar and sets `UPDATER=sidecar`. An installer install keeps the
+  systemd timer and `update.sh` on the host.
 * **Without the updater container.** With `UPDATER` unset (or any other value) the
   screens are as before: newer minor and major releases are installed by hand with
   `update.sh` ([Update by hand](update-by-hand.md)), and a request answers 409. A request

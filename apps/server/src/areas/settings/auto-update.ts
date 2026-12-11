@@ -121,11 +121,16 @@ export function createAutoUpdateSettings(options: { scope?: typeof forGym; clock
     },
     /**
      * After the updater reports an attempt: one that updated to, rolled back from or failed at the pending request's version,
-     * made after the request, finishes it. The request is cleared and its result kept as the last request. Anything else
-     * (another version, a skip, an older report, a replay) leaves it, and the call returns false.
+     * made after the request, finishes it. So does a skip of that version by Update now's own run (`updateNow`): the
+     * updater refused it (an unlisted version, a rollback floor above the running one) or couldn't start it, and the
+     * request ends as failed, with the reason on the tile, instead of being asked again at every check. A nightly run's
+     * skip of it (one that changes the database, say) leaves it for Update now. The request is cleared and its result
+     * kept as the last request. Anything else (another version, an older report, a replay) leaves it, and the call
+     * returns false.
      */
-    async finishRequest(gymId: string, attempt: { result: string; toVersion: string | null; attemptedAt: string }): Promise<boolean> {
-      const result = finishingResults.find(one => one === attempt.result);
+    async finishRequest(gymId: string, attempt: { result: string; toVersion: string | null; attemptedAt: string },
+      { updateNow = false }: { updateNow?: boolean } = {}): Promise<boolean> {
+      const result = attempt.result === 'skipped' ? (updateNow ? 'failed' : undefined) : finishingResults.find(one => one === attempt.result);
       if (!result || !attempt.toVersion) return false;
       const finishes = (request: AutoUpdateRequest | null): request is AutoUpdateRequest => !!request
         && request.version === bareVersion(attempt.toVersion!) && Date.parse(attempt.attemptedAt) >= Date.parse(request.requestedAt);

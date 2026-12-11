@@ -5,7 +5,7 @@
 gym depends on that building's power and internet connection. When either goes down, so do
 the member portal, the kiosk, bookings and payments. For a gym that takes payments, a small
 virtual private server with the [one-command installer](install.md) is easier to set up and
-more reliable, and it installs fixes by itself each night.
+more reliable.
 
 This page runs PlainGym as one Docker Compose project made from a single file,
 `compose.yaml`, on a NAS that runs Docker containers. The steps name the screens of
@@ -351,27 +351,55 @@ open the old database or the payment and email settings stored in it. (The `orig
 holds only the address check's value and local test mode's certificate; the init makes new
 ones if it goes.)
 
-## Updating
+## Updates
 
-This install doesn't update itself. The admin still tells you when a new release is out,
-but in words written for the one-command install: here a patch release doesn't apply by
-itself, and there is no updater on the NAS to run. About two days after you install it,
-the **System health** page also warns that no nightly update check has run. To update:
+The project's `updater` container, the updater sidecar, keeps the gym up to date:
+
+* **Fixes install by themselves at night.** A patch release (1.2.3 to 1.2.4, say) installs
+  in the nightly window you pick in **Settings → Updates**, where you can also turn this
+  off. The updater takes a backup snapshot first, and if the new version doesn't start
+  healthy it goes back to the one before; **System health** shows how each night went.
+* **Newer releases install when you ask.** When a newer minor or major release is out,
+  **Settings → Updates** names it, links to its release notes and offers **Update now**.
+  Once you confirm, the updater installs it within a few minutes, with the same snapshot,
+  checks and rollback, and the page shows how it went. Read the release notes first.
+
+The updater installs only a release whose signed release manifest names it, checked with
+the release key in the project folder (`release-signing.pem`). It reads which version you
+asked for from the app but checks that version itself, and the app never holds the Docker
+socket. The updater publishes no port.
+
+**Where the installed version is kept.** On its first start the updater writes the app's
+image, by its exact digest, as the `APP_IMAGE` line of a file named `.env` in the project
+folder, beside `compose.yaml`, and each update changes that line. `compose.yaml` takes the
+app's image from it (`${APP_IMAGE:-…}`, with the release's own image only where `.env`
+has none), so stopping and starting the project, restarting the NAS, or rebuilding the
+project in Container Manager keeps the installed version. Leave `.env` and the files the
+updater keeps beside it (`update.sh`, `lib.sh` and its state files) in the folder. On a
+machine where you run `docker compose` yourself, the updater gives `.env` back to the owner
+of `compose.yaml`, so you can run it without `sudo`.
+
+**Update by hand.** For a release Update now doesn't offer (Update now refuses a release
+whose rollback floor is above the running version, which then needs one in between first),
+or to take a newer release's `compose.yaml`:
 
 1. On **System health → Last backup**, choose **Back up now** and wait until it finishes.
-2. Download the new release's `compose.yaml` and fill in the same two values, choose the
+2. Download that release's `compose.yaml` and fill in the same two values, and choose the
    same `x-https` line (with the same token or ports, if you set them).
-3. In Container Manager, stop the `plaingym` project, replace its `compose.yaml` with the
-   new one, and start it again. The `init` container keeps the secrets.
+3. In Container Manager, stop the `plaingym` project and replace its `compose.yaml` with
+   the new one. To install that release's version, also delete the `APP_IMAGE=` line from
+   `.env` in the project folder; without that the project keeps the version it runs.
+   Start the project again. The `init` container keeps the secrets, and the updater writes
+   the new version into `.env`.
 
 If the install script set it up from `compose-files.zip` (its text file says so under
 "Install file"), unpack the new release's `compose-files.zip` over the project folder's
 files instead, and fill in that `compose.yaml`. Running the script again doesn't update: it
 never replaces an installed file.
 
-Don't go back to an older release's file once a newer one has started: the newer release
-may have changed the database. If an update goes wrong, [restore](restoring.md) from the
-backup you took.
+Don't go back to an older release once a newer one has started: the newer release may have
+changed the database. If an update goes wrong, [restore](restoring.md) from the backup you
+took.
 
 ## If Container Manager refuses the file
 
@@ -398,14 +426,15 @@ beside it. Unpack it into the project's folder on the NAS, fill in that `compose
 | `Not yet: Nothing answered`, though the gym opens on a phone using mobile data | Your router doesn't let the NAS reach its own public address (it lacks "NAT loopback"); members are fine. Get the link from the app instead: in Container Manager, select the project's `app` container, choose **Action → Open terminal**, and run `gym-app setup-link` (on another machine, `docker compose exec app gym-app setup-link`). |
 | The tunnel container's log says the token is wrong | Copy the token again (step 2 of [the tunnel](#through-a-cloudflare-tunnel)) onto the `x-tunnel-token` line, and start the project again. |
 | The browser can't reach the name, or the certificate isn't issued | Read the `setup-link` container's log first. With the gym's own certificate, the `caddy` container's log says why the certificate authority couldn't check the name. |
+| An update didn't install, or Update now ended as failed | **System health → Automatic updates** names the reason, and the log of the project's `updater` container has the details. Fix what it names (backups not set up, say), then ask again from **Settings → Updates**. |
 
 ## How it compares
 
 The project runs the same containers as the [one-command install](install.md) (Caddy, the
 app and PostgreSQL, with the same settings and memory limits, apart from two network buffer
 settings for Caddy that some NAS systems refuse, a larger memory limit for Caddy in their
-place, and the way in you choose), plus the `init`, the `setup-link` container, and with
-the tunnel the `tunnel` container. What it lacks is the installer's host setup: its
-firewall, swap and the nightly update timer. The technical details, and how the release
-builds the file, are in
+place, and the way in you choose), plus the `init`, the `setup-link` container, the
+`updater`, which takes the place of the installer's nightly update timer, and with the
+tunnel the `tunnel` container. What it lacks is the installer's host setup: its firewall
+and swap. The technical details, and how the release builds the file, are in
 [the deploy README](../deploy/README.md#the-one-file-compose-install).

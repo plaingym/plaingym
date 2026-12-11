@@ -3,8 +3,10 @@
 # so a failure shows on the task branch that causes it. They run on a push to a task branch that changes deploy/,
 # a script in scripts/release/, ci.yml or this workflow; a later push that changes none of
 # those starts no run. Image checks runs the same tests where it builds the image; the shell job builds no image.
-# The compose-install job builds this commit's amd64 image, as Image checks does and from its cache, to start the
-# one-file Compose install on plain Docker, then once in each of its HTTPS routes, then from the Synology install script.
+# The compose-install job builds this commit's amd64 image, as Image checks does and from its cache, and its updater
+# image, to start the one-file Compose install on plain Docker, then once in each of its HTTPS routes, then from the
+# Synology install script; the updater-sidecar job builds both the same way to run the updater sidecar's updates end to
+# end.
 name: Deploy tests
 on:
   push:
@@ -55,6 +57,7 @@ jobs:
     timeout-minutes: 45
     env:
       IMAGE: plaingym:v0.0.0-ci-amd64
+      UPDATER_IMAGE: plaingym-updater:v0.0.0-ci-amd64
       SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}/tree/${{ github.sha }}
       REVISION: ${{ github.sha }}
     steps:
@@ -80,9 +83,65 @@ jobs:
           tags: ${{ env.IMAGE }}
           load: true
           cache-from: type=gha,scope=image-amd64
+      - name: Build the updater on the native CPU
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          file: deploy/updater/Dockerfile
+          build-args: |
+            SOURCE_URL=${{ env.SOURCE_URL }}
+            REVISION=${{ env.REVISION }}
+            VERSION=${{ env.VERSION }}
+          tags: ${{ env.UPDATER_IMAGE }}
+          load: true
       - name: Test the one-file Compose install on plain Docker
-        run: node deploy/test/nas-install.mjs "$IMAGE"
+        run: node deploy/test/nas-install.mjs "$IMAGE" "$UPDATER_IMAGE"
       - name: Test the one-file Compose install's HTTPS routes
-        run: node deploy/test/nas-https.mjs "$IMAGE"
+        run: node deploy/test/nas-https.mjs "$IMAGE" "$UPDATER_IMAGE"
       - name: Test the Synology install script
-        run: node deploy/test/synology-install.mjs "$IMAGE"
+        run: node deploy/test/synology-install.mjs "$IMAGE" "$UPDATER_IMAGE"
+  # The updater sidecar's updates on that install, from releases published to a registry on the runner: a nightly
+  # patch, a patch that fails its health check and rolls back, Update now for a newer minor, and refused requests.
+  updater-sidecar:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      IMAGE: plaingym:v0.0.0-ci-amd64
+      UPDATER_IMAGE: plaingym-updater:v0.0.0-ci-amd64
+      SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}/tree/${{ github.sha }}
+      REVISION: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24.22.1
+      - name: Compute the build version
+        run: echo "VERSION=$(node scripts/release/version-cli.mjs)" >> "$GITHUB_ENV"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - name: Build on the native CPU
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          file: deploy/Dockerfile
+          build-args: |
+            SOURCE_URL=${{ env.SOURCE_URL }}
+            REVISION=${{ env.REVISION }}
+            VERSION=${{ env.VERSION }}
+          tags: ${{ env.IMAGE }}
+          load: true
+          cache-from: type=gha,scope=image-amd64
+      - name: Build the updater on the native CPU
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          file: deploy/updater/Dockerfile
+          build-args: |
+            SOURCE_URL=${{ env.SOURCE_URL }}
+            REVISION=${{ env.REVISION }}
+            VERSION=${{ env.VERSION }}
+          tags: ${{ env.UPDATER_IMAGE }}
+          load: true
+      - name: Test the updater sidecar's updates
+        run: node deploy/test/updater-sidecar.mjs "$IMAGE" "$UPDATER_IMAGE"

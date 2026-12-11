@@ -89,10 +89,13 @@ case "$*" in
   *' exec -T app gym-app auto-update check') cat "$FIXTURES/check" ;;
   # APP_TENANCY: the app's own TENANCY, which compose.yaml sets (not .env).
   *' exec -T app sh -c '*TENANCY*) echo "${APP_TENANCY:-single}" ;;
-  *' exec -T postgres '*) echo '20|1000' ;;
+  # database_down: PostgreSQL can't be read (FAIL_AT=health_database leaves it so).
+  *' exec -T postgres '*) [ ! -e "$FIXTURES/database_down" ] || exit 1; echo '20|1000' ;;
   *' exec -T app gym-app auto-update record '*)
     [ "${FAIL_AT:-}" != record ] || exit 1
     case "$*" in *' --reason refused'*) exit 2 ;; esac
+    # NO_TRIGGER: an app from before --trigger refuses it.
+    case "${NO_TRIGGER:-}:$*" in 1:*' --trigger '*) exit 2 ;; esac
     # OLD_APP: an app older than the PostgreSQL and Caddy reasons refuses them.
     case "${OLD_APP:-}:$*" in 1:*' --reason infrastructure_failed '*|1:*' --reason infrastructure_check_failed '*) exit 2 ;; esac
     case "${OLD_APP:-}:$*" in 1:*' --reason waiting_for_stable '*|1:*' --reason rollback_floor_above '*|1:*' --reason release_key_copy_failed '*) exit 2 ;; esac
@@ -157,7 +160,7 @@ case "$*" in
     elif [ -n "${APP_IMAGE:-}" ]; then [ "${FAIL_AT:-}" != startup ] || started=false
     else [ "${FAIL_AT:-}" != pinned ] || started=false; fi
     if [ "$started" = true ]; then rm -f "$FIXTURES/down"; else : > "$FIXTURES/down"; exit 1; fi ;;
-  *' node /app/deploy/healthcheck.mjs') case "${FAIL_AT:-}" in health|rollback) exit 1 ;; esac ;;
+  *' node /app/deploy/healthcheck.mjs') case "${FAIL_AT:-}" in health|rollback) exit 1 ;; health_database) : > "$FIXTURES/database_down"; exit 1 ;; esac ;;
 esac
 MOCK
 # curl: the release list, manifest and signature come from the fixture directory.
@@ -286,7 +289,7 @@ make_install() {
   cp "$FIXTURES/compose.yaml" "$case_dir/compose.yaml"
   printf 'APP_IMAGE=ghcr.io/example/app:v1.2.3\nRELEASE_REPOSITORY=example/app\nFAKE_SECRET=private-test-value\n' > "$case_dir/.env"
   : > "$CALLS"; : > "$RECORDS"; : > "$NOTIFIED"
-  rm -f "$FIXTURES/down" "$FIXTURES/removed" "$FIXTURES/pulled"
+  rm -f "$FIXTURES/down" "$FIXTURES/removed" "$FIXTURES/pulled" "$FIXTURES/database_down"
   rm -f "$FIXTURES/mv_failed" "$FIXTURES/reload_failed" "$FIXTURES/generations"
   SYSTEMD_UNIT_DIR="$case_dir/units"
   export SYSTEMD_UNIT_DIR
@@ -2174,4 +2177,78 @@ grep -q 'Run ./update.sh with no arguments' "$temporary/output"
 [ -d "$case_dir/.host-self-update" ]
 rm -rf "$FIXTURES/host" "$FIXTURES/host.tar.gz" "$FIXTURES/"*.manifest "$FIXTURES/"*.manifest.sig
 
-echo 'PASS: patch selection,signature, digest and migration checks, setting off, skipped snapshot, rollback, window, pending results; signed host generations, tampering, partial failure, interruption and rollback; PostgreSQL and Caddy image updates, checks, restores and the marker, pulled images that never ran, a failed restore after a killed automatic update, and an edited compose.yaml image line; the nightly channel; the updater updating itself, labels it does not understand, and restoring the old updater.'
+# Update now (--request, the updater sidecar's run): the version the app names (request=), installed only when it is a
+# newer signed release of the channel. Its skips are recorded with --trigger request, so a refusal ends the owner's
+# request too; its other results and the nightly run's above carry none.
+make_install request-none
+expect_status 0 --request
+called 'auto-update check'
+never 'auto-update record'
+never ' pull app'
+make_install request-older
+printf 'request=1.2.2\n' >> "$FIXTURES/check"
+expect_status 1 --request
+recorded '--result skipped --reason not_offered --from v1.2.3 --to v1.2.2 --trigger request'
+grep -qx 'Update now: skipped, not_offered (running v1.2.3, newest v1.2.2).' "$temporary/output"
+never ' pull app'
+pinned ghcr.io/example/app:v1.2.3
+make_install request-unlisted
+printf 'request=1.2.9\n' >> "$FIXTURES/check"
+expect_status 1 FAIL_MANIFEST_TAG=v1.2.9 --request
+recorded '--result skipped --reason manifest_unavailable --from v1.2.3 --to v1.2.9 --trigger request'
+never ' pull app'
+# An app from before --trigger still takes the update's result, which the app ends the request on without it.
+make_install request-update
+printf 'request=1.2.5\n' >> "$FIXTURES/check"
+expect_status 0 NO_TRIGGER=1 --request
+pinned "$target"
+recorded '--result updated --from v1.2.3 --to v1.2.5'
+[ "$(wc -l < "$RECORDS")" -eq 1 ]
+grep -qx 'Update now: updated from v1.2.3 to v1.2.5.' "$temporary/output"
+make_install request-rolled-back
+printf 'request=1.2.5\n' >> "$FIXTURES/check"
+expect_status 1 FAIL_AT=health --request
+pinned ghcr.io/example/app:v1.2.3
+recorded '--result rolled_back --reason health_check_failed --from v1.2.3 --to v1.2.5 --failures 1'
+# A rollback that fails and leaves the attempt record (PostgreSQL can't be read) is reported once: the runs after it
+# that settle the attempt again and fail report nothing, Update now's and the nightly run's alike, and the first that
+# puts v1.2.3 back reports the recovery, with when the app went down.
+make_install request-rollback-failed
+printf 'request=1.2.5\n' >> "$FIXTURES/check"
+expect_status 1 FAIL_AT=health_database --request
+recorded '--result failed --reason rollback_failed --from v1.2.3 --to v1.2.5 --failures 1'
+[ "$(wc -l < "$RECORDS")" -eq 1 ] && [ -e "$case_dir/.schema-attempt" ]
+down=$(sed -n 's/^attempt_rollback_failed=[a-f0-9]\{64\} \([0-9T:Z-]*\)$/\1/p' "$case_dir/auto-update.state")
+[ -n "$down" ]
+: > "$RECORDS"; : > "$CALLS"
+expect_status 1 --request
+expect_status 1 --patch
+[ ! -s "$RECORDS" ] && [ ! -e "$case_dir/auto-update.result" ] && [ -e "$case_dir/.schema-attempt" ]
+never 'auto-update check'
+rm -f "$FIXTURES/database_down"
+expect_status 1 --request
+recorded "--result rolled_back --reason rollback_failed --from v1.2.3 --to v1.2.5 --failures 1 --down-at $down"
+[ "$(wc -l < "$RECORDS")" -eq 1 ]
+[ ! -e "$case_dir/.schema-attempt" ] && ! grep -q '^attempt_rollback_failed=' "$case_dir/auto-update.state"
+pinned ghcr.io/example/app:v1.2.3
+# Update now's check finishing a nightly run that was killed outright reports it as that nightly run.
+make_install request-finishes-patch
+printf 'v1.2.3 v1.2.5 2026-11-03T09:02:00Z -\n' > "$case_dir/.auto-update.inflight"
+printf 'request=1.2.5\n' >> "$FIXTURES/check"
+expect_status 1 FAIL_AT=record --request
+grep -Eqx '[0-9T:Z-]+ rolled_back interrupted v1.2.3 v1.2.5 1 -' "$case_dir/auto-update.result"
+grep -qx 'Automatic patch update: rolled_back, interrupted (running v1.2.3, newest v1.2.5).' "$temporary/output"
+never 'auto-update check'
+[ ! -e "$case_dir/.auto-update.inflight" ]
+# A result the app couldn't take yet keeps its trigger in the queue until it can.
+make_install request-queued
+printf 'request=1.2.2\n' >> "$FIXTURES/check"
+expect_status 1 FAIL_AT=record --request
+grep -Eqx '[0-9T:Z-]+ skipped not_offered v1.2.3 v1.2.2 - - request' "$case_dir/auto-update.result"
+[ ! -s "$RECORDS" ]
+checks
+expect_status 0 --request
+recorded '--result skipped --reason not_offered --from v1.2.3 --to v1.2.2 --trigger request'
+[ "$(wc -l < "$RECORDS")" -eq 1 ] && [ ! -e "$case_dir/auto-update.result" ]
+
+echo 'PASS: patch selection,signature, digest and migration checks, setting off, skipped snapshot, rollback, window, pending results; signed host generations, tampering, partial failure, interruption and rollback; PostgreSQL and Caddy image updates, checks, restores and the marker, pulled images that never ran, a failed restore after a killed automatic update, and an edited compose.yaml image line; the nightly channel; the updater updating itself, labels it does not understand, and restoring the old updater; Update now (--request), its refusals and their trigger, its failed rollback reported once, and an interrupted nightly run it finishes.'

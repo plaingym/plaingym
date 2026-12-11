@@ -14,7 +14,7 @@
 // limit of its own address, while a request from another address (the setup-link service run again) is let through.
 // Only local test mode reports a test install.
 //
-//   node deploy/test/nas-https.mjs IMAGE | --assets DIR     (as nas-install.mjs)
+//   node deploy/test/nas-https.mjs IMAGE UPDATER_IMAGE | --assets DIR     (as nas-install.mjs)
 //
 // Needs Docker with Compose 2.23.1 or later, OpenSSL, a private IPv4 address, and ports 80, 443, 8080 and 8443 free on
 // this machine; removes its stacks, volumes, stand-ins, registry and tags.
@@ -212,7 +212,7 @@ async function checkRoute(route, text, lan) {
 }
 
 await runTest(async () => {
-  const assets = await buildAssets(process.argv.slice(2), 'Usage: node deploy/test/nas-https.mjs IMAGE | --assets DIR');
+  const assets = await buildAssets(process.argv.slice(2), 'Usage: node deploy/test/nas-https.mjs IMAGE UPDATER_IMAGE | --assets DIR');
   const text = readFileSync(join(assets, 'compose.yaml'), 'utf8');
   // The tunnel's own image: pinned, pullable, and runs here (the stand-in takes its place below).
   const tunnelImage = cloudflared.exec(text)?.[1];

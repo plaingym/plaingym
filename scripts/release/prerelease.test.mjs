@@ -371,6 +371,51 @@ test('the prerelease publish refuses a next whose release contract differs from 
   assert.match(run(same, '#!/bin/sh\n').stdout, /Could not read the release contract from deploy\/lib\.sh\./);
 });
 
+test('the prerelease publish refuses a next whose Compose install has an image or asset kind the checkout lacks', (t) => {
+  const bash = spawnSync('bash', ['--version'], { encoding: 'utf8', timeout: 5_000 });
+  if (bash.error?.code === 'ENOENT') return t.skip('bash is unavailable');
+  if (process.platform === 'win32' && !/msys|cygwin/i.test(bash.stdout ?? '')) return t.skip('bash is not Git Bash');
+  const release = readFileSync(join(root, '.github/workflows/release.yml'), 'utf8');
+  const nightly = job(release, 'publish-prerelease');
+  const check = nightly.match(/^ {10}nas_contract\(\) \{[\s\S]*?^ {10}fi$/m);
+  assert.ok(check, 'the Compose install contract check');
+  // It runs after the lib.sh contract check and before the key is written.
+  assert.ok(nightly.indexOf('nas_contract() {') > nightly.indexOf('next changes the release contract (deploy/lib.sh)'));
+  assert.ok(nightly.indexOf('> "$RUNNER_TEMP/key.pem"') > nightly.indexOf('nas_contract() {'));
+  const compose = readFileSync(join(root, 'deploy/compose.nas.yaml'), 'utf8');
+  const assets = readFileSync(join(root, 'deploy/release/nas-assets.txt'), 'utf8');
+  const f = fixture();
+  t.after(f.cleanup);
+  const commitNas = (composeText, assetsText, message) => {
+    f.write('deploy/compose.nas.yaml', composeText);
+    f.write('deploy/release/nas-assets.txt', assetsText);
+    return f.commit(message);
+  };
+  const same = commitNas(compose, assets, 'chore: nas');
+  // Another asset of a kind main builds, or a comment, needs nothing new from main's scripts.
+  const asset = commitNas(compose, `${assets}compose-copy.yaml compose compose.nas.yaml\n`, 'feat: another asset');
+  const image = commitNas(compose.replace('    image: ${UPDATER_IMAGE:?', '    image: ${HELPER_IMAGE:?'), assets, 'feat: another image');
+  const kind = commitNas(compose, `${assets}notes.txt notes compose.nas.yaml\n`, 'feat: another kind');
+  f.run('rm', '-q', 'deploy/compose.nas.yaml');
+  const missing = f.commit('chore: no compose');
+  const run = (commit, checkout = compose) => {
+    f.write('deploy/compose.nas.yaml', checkout);
+    f.write('deploy/release/nas-assets.txt', assets);
+    return spawnSync('bash', ['-euo', 'pipefail', '-c', check[0]], { cwd: f.directory, env: { ...process.env, COMMIT: commit }, encoding: 'utf8', timeout: 10_000 });
+  };
+  for (const commit of [same, asset]) assert.equal(run(commit).status, 0, run(commit).stdout + run(commit).stderr);
+  for (const commit of [image, kind]) {
+    const result = run(commit);
+    assert.equal(result.status, 1);
+    assert.match(result.stdout, /^::error::next changes the Compose install's images or asset kinds .*; promote it to main before nightlies can carry it\.$/m);
+  }
+  // The checkout without the updater's image is main before it: next with the updater stops there.
+  const before = run(same, compose.replace(/^ {2}updater:\n(?: {4}.*\n)*/m, ''));
+  assert.equal(before.status, 1, before.stdout);
+  assert.match(run(missing).stdout, /Could not read the Compose install's files at /);
+  assert.match(run(same, 'services: {}\n').stdout, /Could not read the Compose install's images from deploy\/compose\.nas\.yaml\./);
+});
+
 test('the prerelease image guard accepts missing manifests and refuses a credential helper error', (t) => {
   const bash = spawnSync('bash', ['--version'], { encoding: 'utf8', timeout: 5_000 });
   if (bash.error?.code === 'ENOENT') return t.skip('bash is unavailable');

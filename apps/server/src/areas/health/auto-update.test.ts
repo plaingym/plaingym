@@ -388,6 +388,22 @@ describe('gym-app auto-update', () => {
     // The tile names the request beside the update it led to.
     expect((await f.tile()).message).toContain('Version 1.3.0 was requested with Update now on');
   });
+  it('ends the request as failed when Update now\'s own run refuses the version (--trigger request)', async () => {
+    const f = await fixture();
+    await f.settings.requestUpdate({ gymId: f.gymId, actor: { kind: 'user', userId: f.user.id } }, { version: '1.3.0', revision: 1 });
+    const run = async (...flags: string[]) => { const out = f.io(); return { status: await f.command({ notify: async () => {} }).run(['record', ...flags], out.io), err: out.err.join('\n') }; };
+    f.clock.advance(60_000);
+    const at = f.clock.now().toISOString(), skip = ['--at', at, '--result', 'skipped', '--reason', 'rollback_floor_above', '--from', 'v1.2.4', '--to', 'v1.3.0'];
+    // Only `record` takes it, once, and only as `request`.
+    for (const flags of [[...skip, '--trigger', 'nightly'], [...skip, '--trigger', 'request', '--trigger', 'request']]) {
+      expect(await run(...flags)).toMatchObject({ status: 2, err: expect.stringContaining('--trigger request') });
+    }
+    const out = f.io();
+    expect(await f.command({ notify: async () => {} }).run(['notice', ...skip, '--trigger', 'request'], out.io)).toBe(2);
+    expect((await f.settings.request(f.gymId)).request).toMatchObject({ version: '1.3.0' });
+    expect(await run(...skip, '--trigger', 'request', '--notice', 'deferred')).toEqual({ status: 0, err: '' });
+    expect(await f.settings.request(f.gymId)).toMatchObject({ request: null, lastRequest: { version: '1.3.0', result: 'failed', attemptedAt: at } });
+  });
   it('shows a pending update request on the tile, with no change to the status', async () => {
     const f = await fixture();
     await f.attempts.record(f.gymId, attempt({}));

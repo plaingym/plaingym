@@ -45,13 +45,16 @@ function writeTar(entries) {
   return Buffer.concat([...blocks, Buffer.alloc(10240)]);
 }
 
+/** The images' digests a draft's manifest names: the app's, and the updater sidecar's when the tag has one. */
+const imagesOf = (expected) => ({ digest: digest('a'), amd64: digest('b'), arm64: digest('c'), ...(expected.updaterImage ? { updater: digest('9') } : {}) });
+
 function draftFor(expected, change = (entries) => entries) {
   const entries = [...expected.archive].sort(([a], [b]) => a.localeCompare(b))
     .map(([name, entry]) => ({ name, ...entry, mtime: expected.time, uid: 0 }));
   const archive = gzipSync(writeTar(change(entries)));
-  const manifest = Buffer.from(expected.manifest({ digest: digest('a'), amd64: digest('b'), arm64: digest('c'), released: '2026-12-09T12:00:00Z',
-    archiveHash: sha256(archive) }));
-  return { manifest, archive, bootstrap: expected.bootstrap, nas: Object.fromEntries(expected.nas(digest('a'))) };
+  const images = imagesOf(expected);
+  const manifest = Buffer.from(expected.manifest({ ...images, released: '2026-12-09T12:00:00Z', archiveHash: sha256(archive) }));
+  return { manifest, archive, bootstrap: expected.bootstrap, nas: Object.fromEntries(expected.nas(images.digest, images.updater)) };
 }
 
 const expected = expectedRelease({ commit: head, version, repository, image, publicKeyPem: release.publicKey });
@@ -127,7 +130,7 @@ test('the tar reader reads Git archives and GNU archives with long names', () =>
 
 test('a draft passes only when its manifest, deploy archive and bootstrap.sh are what the tag gives', () => {
   const draft = draftFor(expected);
-  assert.deepEqual(checkDraft(draft, expected), { digest: digest('a'), amd64: digest('b'), arm64: digest('c') });
+  assert.deepEqual(checkDraft(draft, expected), imagesOf(expected));
   const manifest = draft.manifest.toString('utf8');
   assert.match(manifest, new RegExp(`^revision=${head}$`, 'm'));
   assert.match(manifest, /^rollback_floor=v\d+\.\d+\.\d+$/m);
@@ -170,11 +173,24 @@ test('a draft passes only when its manifest, deploy archive and bootstrap.sh are
   }
   if (nasListed) {
     // The compose asset pins the app by the manifest's digest, so another digest gives another asset and manifest line.
-    const pinned = `    image: ${image}:${version}@${digest('a')}`;
+    const pinned = `    image: \${APP_IMAGE:-${image}:${version}@${digest('a')}}`;
     assert.ok(draft.nas['compose.yaml'].toString('utf8').split('\n').includes(pinned), pinned);
     const another = draftFor(expected);
     refused({ ...another, manifest: Buffer.from(another.manifest.toString('utf8').replace(/^digest=.*$/m, `digest=${digest('d')}`)) }, /manifest differs from the tag's/);
   }
+  // The updater sidecar's image: pushed beside the app's as OWNER/updater with the release's tag, by the manifest's digest.
+  assert.equal(expected.updaterImage, 'ghcr.io/release-test/updater:v1.2.3');
+  assert.ok(manifest.split('\n').includes(`updater_image=ghcr.io/release-test/updater:v1.2.3@${digest('9')}`));
+  if (nasListed) {
+    const pinned = `    image: \${UPDATER_IMAGE:-ghcr.io/release-test/updater:v1.2.3@${digest('9')}}`;
+    assert.ok(draft.nas['compose.yaml'].toString('utf8').split('\n').includes(pinned), pinned);
+    // Another updater digest pins another compose asset, so the manifest's asset lines no longer match.
+    refused({ ...draft, manifest: Buffer.from(manifest.replace(/^updater_image=.*$/m, `updater_image=ghcr.io/release-test/updater:v1.2.3@${digest('8')}`)) },
+      /manifest differs from the tag's/);
+  }
+  for (const to of [`updater_image=ghcr.io/someone/updater:v1.2.3@${digest('9')}`, `updater_image=ghcr.io/release-test/updater:v1.2.4@${digest('9')}`])
+    refused({ ...draft, manifest: Buffer.from(manifest.replace(/^updater_image=.*$/m, to)) }, /manifest differs from the tag's/);
+  refused({ ...draft, manifest: Buffer.from(manifest.replace(/^updater_image=.*\n/m, '')) }, /no valid updater_image line/);
   // The stamps are the version's and the key's.
   const library = gunzipSync(draft.archive).includes(Buffer.from(`\nupdater_version=${version}\n`));
   assert.ok(library);
@@ -193,6 +209,23 @@ test('a tag from before the Compose install assets expects none, as its own publ
   assert.deepEqual(draftAssetNames(version, older.nasNames), ['release-manifest.txt', `plaingym-deploy-${version}.tar.gz`, 'bootstrap.sh']);
   const draft = { ...draftFor(older), nas: {} };
   assert.doesNotMatch(draft.manifest.toString('utf8'), /^nas\./m);
+  assert.deepEqual(checkDraft(draft, older), imagesOf(older));
+});
+
+test('a tag from before the updater sidecar expects no updater image, as its own publish.sh pushed none', () => {
+  // The tag's lib.sh without updater_image_pattern and its Compose install without the updater service, as a patch
+  // release from an older release branch has them.
+  const without = { 'deploy/lib.sh': /^updater_image_pattern=.*\n/m, 'deploy/compose.nas.yaml': /^ {2}updater:\n(?: {4}.*\n)*/m };
+  const older = expectedRelease({ commit: head, version, repository, image, publicKeyPem: release.publicKey, run: (command, args, options) => {
+    const output = defaultRun(command, args, options);
+    if (command !== 'git' || args[0] !== 'archive') return output;
+    return writeTar(readTar(output).filter((entry) => entry.type === '0' || entry.type === '5')
+      .map((entry) => ({ name: entry.name, type: entry.type, mode: entry.mode, mtime: entry.mtime, uid: 0,
+        data: without[entry.name] ? Buffer.from(entry.data.toString('utf8').replace(without[entry.name], '')) : entry.data })));
+  } });
+  assert.equal(older.updaterImage, undefined);
+  const draft = draftFor(older);
+  assert.doesNotMatch(draft.manifest.toString('utf8'), /^updater_image=/m);
   assert.deepEqual(checkDraft(draft, older), { digest: digest('a'), amd64: digest('b'), arm64: digest('c') });
 });
 
@@ -373,18 +406,19 @@ test('deploy-assets.sh\'s archive, bootstrap.sh and manifest lines are what the 
         '--public-key', join(folder, 'public.pem'), '--out', folder], { encoding: 'utf8' });
       assert.equal(built.status, 0, built.stderr);
       const archive = readFileSync(join(folder, `plaingym-deploy-${version}.tar.gz`));
-      const manifest = expected.manifest({ digest: digest('a'), amd64: digest('b'), arm64: digest('c'), released: '2026-12-09T12:00:00Z', archiveHash: sha256(archive) });
+      const manifest = expected.manifest({ ...imagesOf(expected), released: '2026-12-09T12:00:00Z', archiveHash: sha256(archive) });
       assert.ok(manifest.includes(readFileSync(join(folder, 'host-digests.txt'), 'utf8')), `${manifest}\n---\n${readFileSync(join(folder, 'host-digests.txt'), 'utf8')}`);
       assert.ok(manifest.includes(readFileSync(join(folder, 'infrastructure-images.txt'), 'utf8')));
-      // The Compose install's assets as publish.sh has nas-assets.mjs build them, pinned by the index digest.
+      // The Compose install's assets as publish.sh has nas-assets.mjs build them, pinned by the index digests.
       if (nasListed) {
-        const lines = spawnSync(process.execPath, [join(root, 'deploy/release/nas-assets.mjs'), '--revision', head, '--pin', `APP_IMAGE=${image}:${version}@${digest('a')}`,
+        const pins = ['--pin', `APP_IMAGE=${image}:${version}@${digest('a')}`,
+          ...(expected.updaterImage ? ['--pin', `UPDATER_IMAGE=${expected.updaterImage}@${digest('9')}`] : [])];
+        const lines = spawnSync(process.execPath, [join(root, 'deploy/release/nas-assets.mjs'), '--revision', head, ...pins,
           '--out', folder], { encoding: 'utf8' });
         assert.equal(lines.status, 0, lines.stderr);
         assert.ok(manifest.includes(lines.stdout), `${manifest}\n---\n${lines.stdout}`);
       }
       writeFileSync(join(folder, 'release-manifest.txt'), manifest);
-      assert.deepEqual(checkDraftFolder({ version, folder, revision: head, repository, image, publicKeyPem: release.publicKey }),
-        { digest: digest('a'), amd64: digest('b'), arm64: digest('c') });
+      assert.deepEqual(checkDraftFolder({ version, folder, revision: head, repository, image, publicKeyPem: release.publicKey }), imagesOf(expected));
     } finally { rmSync(folder, { recursive: true, force: true }); }
   });

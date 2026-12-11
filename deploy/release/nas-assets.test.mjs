@@ -19,13 +19,15 @@ const installerFile = join(deploy, 'compose.yaml'), nasFile = join(deploy, 'comp
 const read = (path) => { try { return readFileSync(join(deploy, path)); } catch { return undefined; } };
 const digest = (character) => `sha256:${character.repeat(64)}`;
 const appImage = `registry.example/plaingym/app:v1.2.3@${digest('a')}`;
+const updaterImage = `registry.example/plaingym/updater:v1.2.3@${digest('b')}`;
+const pins = { APP_IMAGE: appImage, UPDATER_IMAGE: updaterImage };
 const secretDirectory = '/run/secrets/plaingym';
 const docker = spawnSync('docker', ['compose', 'version'], { encoding: 'utf8', windowsHide: true });
 const noCompose = docker.status === 0 ? false : 'needs the Docker CLI with Compose';
 
 // The values both files require. Each is distinct, so a variable that reaches the wrong setting shows.
 const values = {
-  APP_IMAGE: 'plaingym:v0.0.0-test', GYM_HOSTNAME: 'gym.example.test', ACME_EMAIL: 'owner@example.test',
+  APP_IMAGE: 'plaingym:v0.0.0-test', UPDATER_IMAGE: 'plaingym-updater:v0.0.0-test', GYM_HOSTNAME: 'gym.example.test', ACME_EMAIL: 'owner@example.test',
   POSTGRES_PASSWORD: 'postgres-x', APP_PASSWORD: 'app-x', MAINTENANCE_PASSWORD: 'maintenance-x',
   APP_ENCRYPTION_KEY: 'encryption-x', AUTH_SECRET: 'auth-x', SETUP_TOKEN: 'token-x',
 };
@@ -59,6 +61,8 @@ const fromFiles = {
 };
 /** Variables the NAS compose leaves out: the image builds both URLs from the password files. */
 const builtFromFiles = { app: ['DATABASE_URL', 'MAINTENANCE_DATABASE_URL'] };
+/** Variables only the NAS compose sets: its updater service installs updates, so the app offers Update now. */
+const nasOnly = { app: { UPDATER: 'sidecar' } };
 /** Keys the NAS compose drops: Caddy's TCP buffer sysctls, which some NAS kernels refuse in a container. */
 const dropped = { caddy: ['sysctls'] };
 /** Keys the NAS compose sets to its own value: Caddy's memory limit, which bounds what the sysctls bounded. */
@@ -100,9 +104,9 @@ function drift(installer, nas) {
     const networks = { ...right.networks };
     for (const name of addedNetworks[service] ?? []) { if (!(name in networks)) found.push(`${service}.networks.${name}`); delete networks[name]; }
     if (!same(left.networks, networks)) found.push(`${service}.networks`);
-    // Environment: equal, except each listed secret comes from its file, the two URLs are left to the image, and the
-    // HTTPS route's settings.
-    const expected = { ...left.environment, ...routeEnvironment[service] };
+    // Environment: equal, except each listed secret comes from its file, the two URLs are left to the image, the
+    // HTTPS route's settings, and the variables only the NAS compose sets.
+    const expected = { ...left.environment, ...routeEnvironment[service], ...nasOnly[service] };
     for (const name of [...builtFromFiles[service] ?? [], ...routeFromFile[service] ?? []]) delete expected[name];
     for (const name of fromFiles[service] ?? []) { delete expected[name]; expected[`${name}_FILE`] = `${secretDirectory}/${fileName(name)}`; }
     for (const name of new Set([...Object.keys(expected), ...Object.keys(right.environment ?? {})]))
@@ -145,10 +149,12 @@ test('the NAS compose keeps compose.yaml\'s postgres, app and caddy settings but
   assert.ok(installer.services.caddy.environment.PLAINGYM_ORIGIN_NONCE !== undefined, 'compose.yaml gives Caddy the origin check\'s value as a variable');
   assert.equal(installer.services.caddy.environment.HTTPS_ROUTE, undefined, 'compose.yaml keeps the Caddyfile\'s default route');
   assert.deepEqual(Object.keys(nas.configs).sort(), ['caddyfile', 'roles']);
-  // Top level: the same networks plus the tunnel's, and the volumes plus the secrets volume (compose.yaml's own init
-  // declares it too) and the origin volume.
-  assert.ok(same(installer.networks, without(nas.networks, 'tunnel')));
+  assert.equal(installer.services.app.environment.UPDATER, undefined, 'compose.yaml\'s installs update through update.sh on the host');
+  // Top level: the same networks plus the tunnel's and the updater's own, and the volumes plus the secrets volume
+  // (compose.yaml's own init declares it too) and the origin volume.
+  assert.ok(same(installer.networks, without(without(nas.networks, 'tunnel'), 'updater')));
   assert.ok('tunnel' in nas.networks && !nas.networks.tunnel?.internal, 'the tunnel\'s network reaches Cloudflare');
+  assert.equal(nas.networks.updater.internal, undefined, 'the updater downloads release manifests');
   assert.deepEqual(Object.keys(nas.volumes).sort(), [...new Set([...Object.keys(installer.volumes), 'secrets', 'origin'])].sort());
 });
 
@@ -215,7 +221,34 @@ test('the init makes the secrets the services read, hardened and offline, before
   // Only the two fill-in values: with either missing, Compose refuses and names the line to fill in.
   for (const missing of ['GYM_HOSTNAME', 'ACME_EMAIL'])
     assert.throws(() => render([nasFile], without(values, missing)), new RegExp(`${missing} is missing a value: Fill in your`));
-  assert.ok(render([nasFile], { APP_IMAGE: values.APP_IMAGE, GYM_HOSTNAME: 'gym.example.test', ACME_EMAIL: 'owner@example.test' }));
+  assert.ok(render([nasFile], { APP_IMAGE: values.APP_IMAGE, UPDATER_IMAGE: values.UPDATER_IMAGE, GYM_HOSTNAME: 'gym.example.test', ACME_EMAIL: 'owner@example.test' }));
+});
+
+test('only the updater holds the Docker socket, publishing nothing and sharing no network with the app', { skip: noCompose }, () => {
+  const { services } = render([nasFile]);
+  const socket = (service) => (services[service].volumes ?? []).filter((volume) => /docker\.sock/.test(`${volume.source} ${volume.target}`));
+  for (const service of Object.keys(services))
+    if (service !== 'updater') assert.deepEqual(socket(service), [], `${service} mounts no Docker socket`);
+  const updater = services.updater;
+  assert.deepEqual(socket('updater').map((volume) => [volume.type, volume.target]), [['bind', '/var/run/docker.sock']]);
+  assert.match(socket('updater')[0].source, /[\\/]var[\\/]run[\\/]docker\.sock$/);
+  // The project folder is the install folder update.sh works in.
+  assert.deepEqual(updater.volumes.filter((volume) => volume.target === '/install').map((volume) => [volume.type, volume.source]), [['bind', deploy]]);
+  assert.equal(updater.volumes.length, 2);
+  assert.equal(updater.ports, undefined);
+  assert.equal(updater.expose, undefined);
+  assert.deepEqual(Object.keys(updater.networks), ['updater']);
+  for (const { services: each } of [render([nasFile]), renderRoute('tunnel')])
+    for (const [name, service] of Object.entries(each))
+      if (name !== 'updater') assert.ok(!Object.keys(service.networks ?? {}).includes('updater'), `${name} isn't on the updater's network`);
+  assert.deepEqual(updater.cap_drop, ['ALL']);
+  assert.deepEqual([...updater.cap_add].sort(), ['CHOWN', 'DAC_OVERRIDE', 'FOWNER']);
+  assert.deepEqual(updater.security_opt, ['no-new-privileges:true']);
+  assert.equal(updater.privileged, undefined);
+  // Its schedule alone: no secret and no setting of the app's.
+  assert.deepEqual(updater.environment, { UPDATER_REQUEST_SECONDS: '300', UPDATER_PATCH_SECONDS: '3600' });
+  assert.equal(updater.image, values.UPDATER_IMAGE);
+  assert.equal(services.app.environment.UPDATER, 'sidecar');
 });
 
 /** The x-https lines of the NAS compose, and the source with only the named route's line in use. */
@@ -329,25 +362,38 @@ test('the asset list is one list of named assets built from deploy/', () => {
 });
 
 test('the compose asset pins every image by digest and writes the config files inline, byte for byte', { skip: noCompose }, () => {
-  const assets = buildNasAssets({ read, pins: { APP_IMAGE: appImage }, time: 1_765_000_000 });
+  const assets = buildNasAssets({ read, pins, time: 1_765_000_000 });
   const text = assets.get('compose.yaml').toString('utf8');
   const images = [...text.matchAll(/^\s+image:\s*(\S+)\s*$/gm)].map(([, image]) => image);
-  assert.equal(images.length, 6);
-  for (const image of images) assert.match(image, /@sha256:[a-f0-9]{64}$/);
-  assert.doesNotMatch(text, /\$\{APP_IMAGE/);
+  assert.equal(images.length, 7);
+  for (const image of images) assert.match(image, /@sha256:[a-f0-9]{64}\}?$/);
+  // The app's and the updater's image read their variable first, so the install's .env keeps the installed version.
+  assert.deepEqual(images.filter((image) => image.startsWith('$')).sort(),
+    [`\${APP_IMAGE:-${appImage}}`, `\${APP_IMAGE:-${appImage}}`, `\${APP_IMAGE:-${appImage}}`, `\${UPDATER_IMAGE:-${updaterImage}}`]);
+  assert.doesNotMatch(text, /\$\{[A-Z_]+_IMAGE:\?/);
   assert.deepEqual(configFiles(text, 'the asset'), []);
   const temporary = mkdtempSync(join(tmpdir(), 'plaingym-nas-asset-'));
   try {
-    // Rendered on its own, in an empty folder: nothing beside it, APP_IMAGE unset.
+    // Rendered on its own, in an empty folder: nothing beside it, APP_IMAGE and UPDATER_IMAGE unset.
     writeFileSync(join(temporary, 'compose.yaml'), assets.get('compose.yaml'));
-    const asset = render([join(temporary, 'compose.yaml')], without(values, 'APP_IMAGE'));
+    const unpinned = without(without(values, 'APP_IMAGE'), 'UPDATER_IMAGE');
+    const asset = render([join(temporary, 'compose.yaml')], unpinned);
+    assert.equal(asset.services.updater.image, updaterImage);
+    // The version the updater installed, from .env beside it: the app, the init and the setup-link service start it,
+    // nothing else changes.
+    const installed = `registry.example/plaingym/app:v1.3.0@${digest('c')}`;
+    const updated = render([join(temporary, 'compose.yaml')], { ...unpinned, APP_IMAGE: installed });
+    const appServices = ['app', 'init', 'setup-link'];
+    for (const service of appServices) assert.equal(updated.services[service].image, installed, service);
+    const others = (services) => Object.fromEntries(Object.entries(services).filter(([name]) => !appServices.includes(name)));
+    assert.ok(same(others(updated.services), others(asset.services)));
     // Compose's own output writes a `$` as `$$` again; the config files hold no `$$` of their own.
     for (const [name, path] of [['caddyfile', 'Caddyfile'], ['roles', 'postgres/01-roles.sh']]) {
       assert.ok(!read(path).toString('utf8').includes('$$'));
       assert.equal(asset.configs[name].content.replaceAll('$$', '$'), read(path).toString('utf8'), `${path} inline`);
       assert.equal(asset.configs[name].file, undefined);
     }
-    const source = render([nasFile], { ...values, APP_IMAGE: appImage });
+    const source = render([nasFile], { ...values, ...pins });
     assert.equal(asset.services.app.image, appImage);
     assert.equal(asset.services.init.image, appImage);
     // Apart from the configs' form, the asset is the source.
@@ -358,19 +404,19 @@ test('the compose asset pins every image by digest and writes the config files i
 });
 
 test('the zip holds the pinned source beside its config files, and is the same every time', () => {
-  const build = () => buildNasAssets({ read, pins: { APP_IMAGE: appImage }, time: 1_765_000_000 });
+  const build = () => buildNasAssets({ read, pins, time: 1_765_000_000 });
   const first = build(), second = build();
   assert.ok(first.get('compose-files.zip').equals(second.get('compose-files.zip')));
   assert.ok(first.get('compose.yaml').equals(second.get('compose.yaml')));
   const entries = readZip(first.get('compose-files.zip'));
   assert.deepEqual([...entries.keys()], ['compose.yaml', 'Caddyfile', 'postgres/', 'postgres/01-roles.sh']);
-  assert.equal(entries.get('compose.yaml').data.toString('utf8'), pinImages(read('compose.nas.yaml').toString('utf8'), { APP_IMAGE: appImage }, 'source'));
+  assert.equal(entries.get('compose.yaml').data.toString('utf8'), pinImages(read('compose.nas.yaml').toString('utf8'), pins, 'source'));
   assert.ok(entries.get('Caddyfile').data.equals(read('Caddyfile')));
   assert.ok(entries.get('postgres/01-roles.sh').data.equals(read('postgres/01-roles.sh')));
   assert.equal(entries.get('compose.yaml').mode, 0o100644);
   assert.equal(entries.get('postgres/').mode, 0o40755);
   // Another time gives other bytes; the manifest lines name each asset with its SHA-256, in list order.
-  assert.ok(!buildNasAssets({ read, pins: { APP_IMAGE: appImage }, time: 1_765_000_002 }).get('compose-files.zip').equals(first.get('compose-files.zip')));
+  assert.ok(!buildNasAssets({ read, pins, time: 1_765_000_002 }).get('compose-files.zip').equals(first.get('compose-files.zip')));
   const lines = nasManifestLines(first);
   assert.equal(lines.length, 3);
   assert.match(lines[0], /^nas\.compose\.yaml=sha256:[a-f0-9]{64}$/);
@@ -380,11 +426,12 @@ test('the zip holds the pinned source beside its config files, and is the same e
 
 test('an image without a digest, an unused pin or an unusable config file builds nothing', () => {
   const source = read('compose.nas.yaml').toString('utf8');
-  const build = (text, pins = { APP_IMAGE: appImage }, files = {}) => buildNasAssets({
-    read: (path) => (path === 'compose.nas.yaml' ? Buffer.from(text) : files[path] ?? read(path)), pins, time: 1_765_000_000 });
+  const build = (text, given = pins, files = {}) => buildNasAssets({
+    read: (path) => (path === 'compose.nas.yaml' ? Buffer.from(text) : files[path] ?? read(path)), pins: given, time: 1_765_000_000 });
   assert.throws(() => build(source, {}), /\$\{APP_IMAGE:\?set an explicit version or digest\}, which is not pinned by digest/);
-  assert.throws(() => build(source, { APP_IMAGE: 'registry.example/plaingym/app:v1.2.3' }), /Invalid pin/);
-  assert.throws(() => build(source, { APP_IMAGE: appImage, UPDATER_IMAGE: appImage }), /no image \$\{UPDATER_IMAGE\} to pin/);
+  assert.throws(() => build(source, { APP_IMAGE: appImage }), /\$\{UPDATER_IMAGE:\?set an explicit version or digest\}, which is not pinned by digest/);
+  assert.throws(() => build(source, { ...pins, APP_IMAGE: 'registry.example/plaingym/app:v1.2.3' }), /Invalid pin/);
+  assert.throws(() => build(source, { ...pins, OTHER_IMAGE: appImage }), /no image \$\{OTHER_IMAGE\} to pin/);
   assert.throws(() => build(source.replace('    image: caddy:2.11.9-alpine@', '    image: caddy:2.11.9-alpine\n    x-was: ')), /caddy:2\.11\.9-alpine, which is not pinned/);
   assert.throws(() => build(source.replace('file: ./Caddyfile', 'file: ./Missing')), /names the config file Missing, which deploy\/ lacks/);
   assert.throws(() => build(source.replace('file: ./Caddyfile', 'file: ../Caddyfile')), /is not a \.\/ path inside deploy/);
@@ -393,7 +440,7 @@ test('an image without a digest, an unused pin or an unusable config file builds
   assert.throws(() => build(source, undefined, { Caddyfile: Buffer.from('  a\n') }), /must not start with white space/);
   // A file asset is its source as it is: a new line in the list is all a new asset needs.
   const extended = `${read(nasListPath).toString('utf8')}setup.sh file postgres/01-roles.sh\n`;
-  const listed = buildNasAssets({ read: (path) => (path === nasListPath ? Buffer.from(extended) : read(path)), pins: { APP_IMAGE: appImage }, time: 1_765_000_000 });
+  const listed = buildNasAssets({ read: (path) => (path === nasListPath ? Buffer.from(extended) : read(path)), pins, time: 1_765_000_000 });
   assert.deepEqual([...listed.keys()], ['compose.yaml', 'compose-files.zip', 'synology-install.sh', 'setup.sh']);
   assert.ok(listed.get('setup.sh').equals(read('postgres/01-roles.sh')));
   assert.ok(listed.get('synology-install.sh').equals(read('synology-install.sh')));
@@ -408,11 +455,11 @@ test('the command builds the committed source, the same bytes as the module, and
   const temporary = mkdtempSync(join(tmpdir(), 'plaingym-nas-command-'));
   try {
     const out = join(temporary, 'out');
-    const printed = execFileSync(process.execPath, [join(deploy, 'release/nas-assets.mjs'), '--revision', revision, '--pin', `APP_IMAGE=${appImage}`, '--out', out],
-      { encoding: 'utf8' });
+    const printed = execFileSync(process.execPath, [join(deploy, 'release/nas-assets.mjs'), '--revision', revision,
+      '--pin', `APP_IMAGE=${appImage}`, '--pin', `UPDATER_IMAGE=${updaterImage}`, '--out', out], { encoding: 'utf8' });
     const time = Number(execFileSync('git', ['-C', repository, 'show', '-s', '--format=%ct', revision], { encoding: 'utf8' }).trim());
     const fromGit = (path) => { try { return execFileSync('git', ['-C', repository, 'show', `${revision}:deploy/${path}`]); } catch { return undefined; } };
-    const expected = buildNasAssets({ read: fromGit, pins: { APP_IMAGE: appImage }, time });
+    const expected = buildNasAssets({ read: fromGit, pins, time });
     assert.equal(printed, `${nasManifestLines(expected).join('\n')}\n`);
     for (const [name, bytes] of expected) assert.ok(readFileSync(join(out, name)).equals(bytes), name);
     const refused = spawnSync(process.execPath, [join(deploy, 'release/nas-assets.mjs'), '--revision', revision, '--out', join(temporary, 'none')], { encoding: 'utf8' });

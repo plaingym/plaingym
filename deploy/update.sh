@@ -7,6 +7,10 @@
 #                             Settings → Updates (default 02:00–05:00), in the gym's timezone (--now: at once). With
 #                             UPDATE_CHANNEL=nightly: the newest newer release or nightly prerelease of the running
 #                             major whose migrations are the running image's.
+# ./update.sh --request       The updater container's run for Update now (deploy/README.md, "The updater sidecar"):
+#                             install the version an owner asked for in Settings → Updates, as an update by hand does,
+#                             only when its signed release lists it, it is newer than the running version and its
+#                             signed rollback floor covers the running version; every outcome is reported to the app.
 # Before taking a signed release whose version label, manifest format or host_format is newer than it understands, the
 # updater updates itself from that release (self_update) and runs again as the release's own update.sh.
 # The exit trap calls cleanup and what it uses, which shellcheck reads as unreachable.
@@ -27,7 +31,7 @@ self_lock_fd=$(readlink "/proc/$$/fd/9" 2>/dev/null || true)
 if [ -z "$self_label" ] || [ -z "$self_lock_fd" ] || [ "$self_lock_fd" != "$(readlink -f "$ROOT/.update.lock" 2>/dev/null || true)" ]; then
   exec 9>"$ROOT/.update.lock"
 fi
-flock -n 9 || { [ "${1:-}" = --patch ] && { echo 'Another update is running; this run does nothing.'; exit 0; }; echo 'An update, key rotation or installer run is running.' >&2; exit 1; }
+flock -n 9 || { case "${1:-}" in --patch|--request) echo 'Another update is running; this run does nothing.'; exit 0 ;; esac; echo 'An update, key rotation or installer run is running.' >&2; exit 1; }
 # self_update keeps the install's update.sh and lib.sh in .host-self-update until the update the new update.sh runs
 # finishes; the run it started, and only that one, owns it (self_journal). Any other run finds an unfinished one: the
 # kept pair goes back unless that update changed the app's pin in .env, and the restored update.sh runs. Like
@@ -114,15 +118,18 @@ if [ "${bootstrap_restored:-false}" = true ]; then exec sh "$ROOT/update.sh" "$@
 [ -f "$ROOT/.env" ] || fail 'Missing installation .env.'
 # PostgreSQL and Caddy run the images .env names, except where a call below passes a new one.
 unset POSTGRES_IMAGE CADDY_IMAGE
-usage='Usage: ./update.sh [--unsigned] IMAGE (explicit semver tag or sha256 digest) | ./update.sh --patch [--now] | ./update.sh --rollback'
+usage='Usage: ./update.sh [--unsigned] IMAGE (explicit semver tag or sha256 digest) | ./update.sh --patch [--now] | ./update.sh --rollback | ./update.sh --request'
 patch=false
 now=false
 requested_rollback=false
+# Update now: the version comes from the app, and every outcome goes back to it.
+owner_request=false
 # --unsigned allows only an image with no release version label; a labelled image is always verified.
 unsigned=false
 request=
 case "$#:${1:-}:${2:-}" in
   1:--rollback:) requested_rollback=true ;;
+  1:--request:) owner_request=true ;;
   1:--patch:) patch=true ;;
   2:--patch:--now) patch=true; now=true ;;
   2:--unsigned:-*) fail "$usage" ;;
@@ -155,11 +162,11 @@ host_source=
 # host_apply), so a failed update or a later --rollback puts the old update.sh and lib.sh back.
 host_before=
 [ "$self_journal" = false ] || host_before="$ROOT/.host-self-update/before"
-# A requested update fails; the nightly patch run has nothing to do.
+# A requested update fails; the nightly patch run and the updater container's check for Update now have nothing to do.
 rotation_check() {
   [ -f "$ROOT/.rotate-key.inflight" ] || return 0
   message='Key rotation is unfinished; update skipped. Rerun rotate-key.sh before updating.'
-  [ "$patch" = true ] || fail "$message"
+  [ "$patch" = true ] || [ "$owner_request" = true ] || fail "$message"
   echo "$message"
   exit 0
 }
@@ -179,6 +186,10 @@ interrupted=false
 previous_id=
 swap_pin=
 attempt_end=failed
+# When the app went down for the swap (or, in a run that only settles an earlier attempt, this run's start), and whether
+# an earlier automatic run already reported that attempt's failed rollback (patch_finish).
+down_since=-
+attempt_reported=false
 # The PostgreSQL and Caddy images this update moves to (infrastructure_plan), the IDs of the images they replace, and
 # whether either service was started on its new image. infra_step names the service being started and checked on its
 # new image (postgres or caddy), and is empty otherwise, so a failure there reports infrastructure_failed.
@@ -284,7 +295,8 @@ cleanup() {
   elif [ "$stopped" = true ] && [ "$was_running" = true ]; then
     if rollback; then outcome=restarted; else outcome=rollback_failed; exit_status=1; fi
   fi
-  if [ "$patch" = true ] && [ "$stage" != none ]; then patch_finish; fi
+  # Update now reports how its swap ended as the nightly run does, so the app's request ends with it.
+  if { [ "$patch" = true ] || [ "$owner_request" = true ]; } && [ "$stage" != none ]; then patch_finish; fi
   if [ "$history_started" = true ]; then
     if [ "$stage" = finished ]; then
       history_outcome=update
@@ -292,7 +304,7 @@ cleanup() {
       history_record "$to_version" "$target_id" "$history_outcome" "$target_floor" "$snapshot"
       # An update by hand to a release shows on System health at once, as a rollback does.
       if [ "$requested_rollback" = true ]; then report updated -
-      elif [ "$patch" = false ] && valid_published_version "$from_version" && "$published" "$to_version"; then report updated -; fi
+      elif [ "$patch" = false ] && [ "$owner_request" = false ] && valid_published_version "$from_version" && "$published" "$to_version"; then report updated -; fi
       # After the update's own row, so its image tops the rollback stack.
       if [ "$requested_rollback" = false ]; then
         prune_images || true; prune_host_history || true
@@ -356,7 +368,8 @@ swap_image() { # TARGET
   stage=snapshot
   # From here on a run killed outright leaves the marker, and the next run starts the pinned image first. It holds the
   # versions, when the app stopped, and why it was left (- while the swap runs; see inflight_mark).
-  [ "$patch" = false ] || printf '%s %s %s -\n' "$from_version" "$to_version" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$INFLIGHT"
+  down_since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  [ "$patch" = false ] || printf '%s %s %s -\n' "$from_version" "$to_version" "$down_since" > "$INFLIGHT"
   stopped=true
   compose stop app
   # One coordinated install snapshot: stored age recipient, encrypted recovery bundle,
@@ -703,7 +716,9 @@ infrastructure_restore_failed() {
   valid_published_version "$from_version" || from_version=-
   valid_published_version "$to_version" || to_version=-
   [ "${left_by:-}" != rollback_failed ] || fail "$infra_message"
+  # Reported as the automatic update it finishes, also when Update now's check started this run.
   patch=true
+  owner_request=false
   requested_rollback=false
   work=$(mktemp -d)
   send_pending || true
@@ -739,6 +754,13 @@ state_set() { # KEY VALUE
   { [ ! -f "$STATE" ] || awk -v key="$1" 'index($0, key "=") != 1' "$STATE"; printf '%s=%s\n' "$1" "$2"; } > "$STATE.next"
   mv "$STATE.next" "$STATE"
 }
+state_unset() { # KEY
+  { [ -f "$STATE" ] && grep -q "^$1=" "$STATE"; } || return 0
+  awk -v key="$1" 'index($0, key "=") != 1' "$STATE" > "$STATE.next"
+  mv "$STATE.next" "$STATE"
+}
+# The manual update's attempt record names one attempt: its database state, versions, image and snapshot.
+attempt_id() { sha256sum < "$ATTEMPT" | cut -c1-64; }
 app_running() { compose ps --status running --services 2>/dev/null | grep -qx app; }
 pending_args() { # COMMAND: the current checked queue line, shared by result recording and notice retries.
   set -- "$1" --at "$pending_at" --result "$pending_result"
@@ -747,6 +769,9 @@ pending_args() { # COMMAND: the current checked queue line, shared by result rec
   [ "$pending_to" = - ] || set -- "$@" --to "$pending_to"
   [ "${pending_failures:--}" = - ] || set -- "$@" --failures "$pending_failures"
   [ "${pending_down:--}" = - ] || set -- "$@" --down-at "$pending_down"
+  # Only Update now's skip needs it (the app ends the request on any other result at its version by itself), so an app
+  # from before the flag, which refuses it, still takes every other result.
+  [ "$1" != record ] || [ "${pending_trigger:-}" != request ] || [ "$pending_result" != skipped ] || set -- "$@" --trigger request
   [ "$1" != record ] || set -- "$@" --notice deferred
   compose exec -T app gym-app auto-update "$@" >/dev/null
 }
@@ -755,7 +780,7 @@ older_reason() { # REASON: the reason an app older than REASON knows in its plac
     infrastructure_check_failed) echo image_check_failed ;;
     infrastructure_failed) echo startup_failed ;;
     waiting_for_stable) echo version_unknown ;;
-    rollback_floor_above|release_key_copy_failed) echo manifest_invalid ;;
+    rollback_floor_above|release_key_copy_failed|not_offered) echo manifest_invalid ;;
     *) return 1 ;;
   esac
 }
@@ -775,7 +800,7 @@ send_pending() { # Oldest first; each result leaves the file once the app took i
   fi
   while [ -s "$PENDING" ]; do
     # Written by report below from checked values only: instants, fixed words, release versions and a count.
-    read -r pending_at pending_result pending_reason pending_from pending_to pending_failures pending_down < "$PENDING" || return 1
+    read -r pending_at pending_result pending_reason pending_from pending_to pending_failures pending_down pending_trigger < "$PENDING" || return 1
     app_running || return 1
     queued_reason=$pending_reason
     record_status=0
@@ -820,7 +845,7 @@ send_notices() {
   mv "$NOTICES.next" "$NOTICES" || return 1
   : > "$NOTICES.retry" || return 1
   # Try each notice once: a refused mailbox cannot starve any later notice.
-  while read -r pending_at pending_result pending_reason pending_from pending_to pending_failures pending_down; do
+  while read -r pending_at pending_result pending_reason pending_from pending_to pending_failures pending_down pending_trigger; do
     queued_reason=$pending_reason
     notice_status=0
     pending_args notice </dev/null || notice_status=$?
@@ -834,7 +859,8 @@ send_notices() {
       0) ;;
       2) echo 'The app refused an automatic update notice; it was dropped.' >&2 ;;
       # The retry keeps the queue's own line.
-      *) printf '%s %s %s %s %s %s %s\n' "$pending_at" "$pending_result" "$queued_reason" "$pending_from" "$pending_to" "${pending_failures:--}" "${pending_down:--}" >> "$NOTICES.retry" || return 1 ;;
+      *) printf '%s %s %s %s %s %s %s%s\n' "$pending_at" "$pending_result" "$queued_reason" "$pending_from" "$pending_to" "${pending_failures:--}" "${pending_down:--}" \
+        "$([ "${pending_trigger:-}" != request ] || echo ' request')" >> "$NOTICES.retry" || return 1 ;;
     esac
   done < "$NOTICES"
   mv "$NOTICES.retry" "$NOTICES" || return 1
@@ -857,9 +883,14 @@ report() { # RESULT REASON: keep the result after any still unsent, say it on th
 send_results() { send_pending || echo 'The app could not record this result yet; the next run sends it.' >&2; }
 queue_result() { # RESULT REASON: stamp the result and keep it after any still unsent, and say it on the journal.
   # A run stamps all its results before sending any, so a slow app can't push the later ones out of the night's run.
-  printf '%s %s %s %s %s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$2" "$from_version" "$to_version" "$report_failures" "$report_down_at" >> "$PENDING"
+  # Update now's results end in `request`, so the app ends the owner's request on its skip too (pending_args); the
+  # nightly run's lines keep their seven fields, which an older update.sh put back by a rollback still reads.
+  printf '%s %s %s %s %s %s %s%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$2" "$from_version" "$to_version" "$report_failures" "$report_down_at" \
+    "$([ "$owner_request" = false ] || echo ' request')" >> "$PENDING"
   if [ "$requested_rollback" = true ]; then
     printf 'Rollback: %s%s (from %s to %s).\n' "$1" "$([ "$2" = - ] || printf ', %s' "$2")" "$from_version" "$to_version"
+  elif [ "$owner_request" = true ]; then
+    printf 'Update now: %s.\n' "$(summary "$1" "$2")"
   elif [ "$patch" = false ]; then
     printf 'Update by hand: %s.\n' "$(summary "$1" "$2")"
   else
@@ -927,8 +958,22 @@ refused_report() { # RUNNING: after a nightly result, the newer candidates refus
   report_down_at=$refused_down_at
 }
 patch_finish() { # From the exit handler, once a swap started.
+  # A failed rollback that leaves a manual update's attempt record (Update now's too) is settled again by every later
+  # run, before anything else. It is reported once, as the in-flight marker does for the nightly run: a later run that
+  # fails again reports nothing, and the first one that puts the previous version back reports the recovery.
+  if [ "$attempt_reported" = true ]; then
+    [ "$outcome" != rollback_failed ] || return 0
+    state_unset attempt_rollback_failed || true
+    report_failures=$(failure_count "$to_version"); [ "$report_failures" -gt 0 ] || report_failures=-
+    report_down_at=$down_since
+    queue_result rolled_back rollback_failed
+    send_results
+    return 0
+  fi
   # The pinned image may not be running after a failed rollback: keep the marker, so the next run starts it again.
   [ "$outcome" = rollback_failed ] || rm -f "$INFLIGHT"
+  if [ "$outcome" = rollback_failed ] && [ -f "$ATTEMPT" ]; then state_set attempt_rollback_failed "$(attempt_id) $down_since" || true
+  else state_unset attempt_rollback_failed || true; fi
   case "$stage:$outcome:$interrupted:${infra_step:--}" in
     finished:*) clear_failures; queue_result updated -; refused_report "$to_version" ;;
     *:rollback_failed:*) count_failure; inflight_mark rollback_failed; queue_result failed rollback_failed ;;
@@ -1118,7 +1163,9 @@ self_update() { # TAG
   self_update_install "$work" "$1" || return 1
   echo "This updater doesn't understand $1, so it installed the update.sh and lib.sh of $1 from its signed release, and runs them now."
   self_tag=$1
-  if [ "$patch" = true ]; then set -- --patch; [ "$now" = false ] || set -- --patch --now; else set -- "$request"; fi
+  if [ "$patch" = true ]; then set -- --patch; [ "$now" = false ] || set -- --patch --now
+  elif [ "$owner_request" = true ]; then set -- --request
+  else set -- "$request"; fi
   rm -rf -- "$work"
   work=
   PLAINGYM_SELF_UPDATE=$self_tag
@@ -1140,6 +1187,18 @@ self_update_night() { # TAG
   self_update "$1" && return 0
   echo "This updater (from $(updater_name)) doesn't understand the release manifest of $1$(self_refusal "$1")." >&2
   if [ "$self_problem" = unavailable ]; then problem=manifest_unavailable; else problem=manifest_invalid; fi
+}
+# The nightly run's and Update now's manifest: checked with signing_key from the release repository.
+fetch_manifest() { # TAG: TAG's checked manifest in $work/manifest, or fails with the reason in problem
+  problem=
+  if ! { download "https://github.com/$repository/releases/download/$1/release-manifest.txt" "$work/manifest" \
+    && download "https://github.com/$repository/releases/download/$1/release-manifest.txt.sig" "$work/manifest.sig"; }; then
+    problem=manifest_unavailable
+  elif ! manifest_verify "$signing_key" "$work/manifest" "$work/manifest.sig"; then problem=signature_invalid
+  # A newer manifest format or host_format than this updater's: the caller has the release's own updater take it.
+  elif ! manifest_understood "$work/manifest"; then problem=updater_outdated
+  elif ! manifest_check "$work/manifest" "$1" || ! manifest_channel_check "$work/manifest" "$1"; then problem=manifest_invalid; fi
+  [ -z "$problem" ]
 }
 
 rotation_check
@@ -1178,6 +1237,14 @@ if [ -f "$ATTEMPT" ]; then
     stage=startup
     interrupted=true
     requested_rollback=false
+    # The app is down at least since now. When an earlier automatic run reported this attempt's failed rollback, it
+    # kept when the app went down, and this run reports only a recovery (patch_finish).
+    down_since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+    reported=$(value_of "$STATE" attempt_rollback_failed)
+    if [ -n "$reported" ] && [ "${reported%% *}" = "$(attempt_id)" ]; then
+      attempt_reported=true
+      if printf '%s\n' "${reported#* }" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'; then down_since=${reported#* }; fi
+    fi
     fail 'An earlier update was interrupted; checking the database, and restarting the pinned image if it can run. Run the update again afterwards.'
   fi
 fi
@@ -1188,8 +1255,10 @@ if [ -f "$RECOVERY" ] && [ "$patch" = false ]; then
 fi
 
 if [ -f "$INFLIGHT" ]; then
-  # Finish the interrupted patch before accepting a separate manual update or rollback request.
+  # Finish the interrupted patch before accepting a separate manual update or rollback request. It is reported as the
+  # automatic update it finishes, also when Update now's check started this run.
   patch=true
+  owner_request=false
   requested_rollback=false
   work=$(mktemp -d)
   send_pending || true
@@ -1292,6 +1361,84 @@ if [ "$requested_rollback" = true ]; then
   if [ -d "$ROOT/.host-history/${target_id#sha256:}" ]; then host_source="$ROOT/.host-history/${target_id#sha256:}"; fi
   swap_image "${pin:-$target}"
   printf 'Rolled back to %s by digest. Pre-upgrade snapshot: %s.\n' "$to_version" "$snapshot"
+  exit 0
+fi
+
+# --- Update now (--request) -------------------------------------------------------------------------------
+# The updater container runs this every few minutes (deploy/README.md, "The updater sidecar"). The app only names a
+# version an owner confirmed in Settings → Updates (request= in `gym-app auto-update check`); this run decides, as if
+# the app asking were hostile: it installs the version only when it is a newer release of the install's channel, its
+# signed release lists it with the image's digest, and its signed rollback floor covers the running version, so a
+# failed start rolls back to it. Then it updates as ./update.sh IMAGE does: snapshot, migrate, health check, rollback.
+# Every outcome naming the version is reported, which ends the app's request; with no request it does nothing.
+if [ "$owner_request" = true ]; then
+  work=$(mktemp -d)
+  send_pending || true
+  # After a failed update that changed the database, the owner recovers by hand (docs/restoring.md).
+  if [ -f "$RECOVERY" ]; then recovery_notice; exit 0; fi
+  app_running || exit 0
+  compose exec -T app gym-app auto-update check > "$work/check" || { echo 'The app did not answer the update check; the next run asks again.' >&2; exit 1; }
+  [ "$(value_of "$work/check" restore)" != true ] || exit 0
+  [ "$(value_of "$work/check" setup)" != false ] || exit 0
+  wanted=$(value_of "$work/check" request)
+  [ -n "$wanted" ] || exit 0
+  # The app names it as its update check offered it, without the v. A version no release could have goes unrecorded.
+  valid_published_version "v${wanted#v}" || { echo 'The app asked for a version that names no release; nothing was installed.' >&2; exit 1; }
+  to_version=v${wanted#v}
+  version=$(image_version "$current")
+  if "$published" "$version"; then from_version=$version; fi
+  echo "Update now: the app asks for $to_version."
+  [ "$channel" != invalid ] || finish skipped invalid_update_channel 1
+  # Only a newer release of the install's channel: going back is never Update now's to do.
+  "$published" "$to_version" || finish skipped not_offered 1
+  [ "$from_version" != - ] || finish skipped version_unknown 1
+  [ "$(version_order "$to_version" "$from_version")" = 1 ] || finish skipped not_offered 1
+  [ "$(value_of "$work/check" backups)" = true ] || finish skipped backups_not_configured 1
+  [ -f "$ROOT/release-signing.pem" ] || finish skipped no_signing_key 1
+  [ "$channel" != nightly ] || [ -f "$ROOT/prerelease-signing.pem" ] || finish skipped no_prerelease_key 1
+  repository=$(read_env RELEASE_REPOSITORY)
+  [ -n "$repository" ] || repository=plaingym/plaingym
+  valid_repository "$repository" || finish skipped release_list_unavailable 1
+  # A nightly's manifest verifies only with the prerelease key, a release's only with the release key.
+  signing_key=$(release_key_for "$to_version")
+  if ! fetch_manifest "$to_version"; then
+    # A release this updater can't read: its own updater takes the run, or the run stops here.
+    [ "$problem" != updater_outdated ] || self_update_night "$to_version"
+    finish skipped "$problem" 1
+  fi
+  target_floor=$(manifest_value "$work/manifest" rollback_floor)
+  [ -n "$target_floor" ] || target_floor=$(default_rollback_floor "$to_version")
+  if ! version_at_least "$from_version" "$target_floor"; then
+    echo "$to_version has rollback floor $target_floor, above $from_version: going back from it would need a restore, so Update now doesn't install it. Update to a release between them first, or by hand (docs/update-reference.md)." >&2
+    finish skipped rollback_floor_above 1
+  fi
+  image=$(manifest_value "$work/manifest" image)
+  digest=$(manifest_value "$work/manifest" digest)
+  target="$image:$to_version@$digest"
+  valid_image "$target" || finish skipped manifest_invalid 1
+  if own_app_image; then
+    echo "This install's own Compose files name an image for the app, so no release can be installed. Remove that image line; APP_IMAGE in .env names the app's image." >&2
+    finish skipped own_app_image 1
+  fi
+  # Pull while the app runs, and check what arrived before anything stops.
+  APP_IMAGE="$target" compose pull app || finish skipped pull_failed 1
+  if ! docker image inspect "$target" --format '{{range .RepoDigests}}{{println .}}{{end}}' | grep -qxF "$image@$digest" \
+    || [ "$(image_version "$target")" != "$to_version" ]; then finish skipped digest_mismatch 1; fi
+  target_id=$(docker image inspect "$target" --format '{{.Id}}')
+  host_status=0
+  host_download "$work/manifest" "https://github.com/$repository/releases/download/$to_version" "$work" "$signing_key" || host_status=$?
+  [ "$host_status" -ne 2 ] || finish skipped manifest_unavailable 1
+  [ "$host_status" -eq 0 ] || finish skipped manifest_invalid 1
+  keep_release_key || finish skipped release_key_copy_failed 1
+  infra_status=0
+  infrastructure_plan "$work/manifest" || infra_status=$?
+  [ "$infra_status" -ne 2 ] || finish skipped pull_failed 1
+  [ "$infra_status" -eq 0 ] || finish skipped infrastructure_check_failed 1
+  history_install
+  remember_manual_image "$current" "$from_version"
+  remember_manual_image "$target" "$to_version"
+  swap_image "$target"
+  printf 'Updated to %s with Update now. Coordinated pre-upgrade snapshot completed.\n' "$target"
   exit 0
 fi
 
@@ -1497,17 +1644,6 @@ while :; do
   if [ "$(grep -o '"tag_name"' "$work/releases.json" | wc -l)" -lt 100 ] || [ "$page" -ge 10 ]; then break; fi
   page=$((page + 1))
 done
-fetch_manifest() { # TAG: TAG's checked manifest in $work/manifest, or fails with the reason in problem
-  problem=
-  if ! { download "https://github.com/$repository/releases/download/$1/release-manifest.txt" "$work/manifest" \
-    && download "https://github.com/$repository/releases/download/$1/release-manifest.txt.sig" "$work/manifest.sig"; }; then
-    problem=manifest_unavailable
-  elif ! manifest_verify "$signing_key" "$work/manifest" "$work/manifest.sig"; then problem=signature_invalid
-  # A newer manifest format or host_format than this updater's: the caller has the release's own updater take it.
-  elif ! manifest_understood "$work/manifest"; then problem=updater_outdated
-  elif ! manifest_check "$work/manifest" "$1" || ! manifest_channel_check "$work/manifest" "$1"; then problem=manifest_invalid; fi
-  [ -z "$problem" ]
-}
 held_back() { # TAG
   # The owner went back from this release or a newer patch: only a newer one installs by itself.
   # On the nightly channel, newer ones refused or held are reported after it (finish).

@@ -1,0 +1,5 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-only
+# The updater container has no systemd: it is the timer. update.sh installs each release's timer units in a folder
+# nothing reads here (SYSTEMD_UNIT_DIR) and then asks systemd to reload them, which here has nothing to do.
+[ "$*" = daemon-reload ] || { echo "systemctl $* has nothing to act on in the updater container." >&2; exit 1; }

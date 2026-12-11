@@ -205,13 +205,17 @@ export function expectedRelease({ commit, version, repository, image, publicKeyP
   if (!floorText) throw new Error(`${commit} records no rollback floor (deploy/release/rollback-floor.txt).`);
   const floor = `v${floorText.replace(/^v/, '')}`;
   if (!stablePattern.test(floor)) throw new Error(`${commit}'s rollback floor is not a vX.Y.Z version: ${floor}`);
+  // The updater sidecar's image, which publish.sh pushes beside the app's as OWNER/updater with the same tag and names
+  // in the manifest (updater_image); a tag from before the sidecar has none.
+  const updaterImage = /^updater_image_pattern=/m.test(libText) ? `${image.replace(/\/[^/]+$/, '')}/updater:${version}` : undefined;
   // The one-file Compose install's assets the tag lists (deploy/release/nas-assets.txt; a tag from before them lists
-  // none), built as publish.sh builds them, with the image pinned by the digest the draft's manifest names.
+  // none), built as publish.sh builds them, with the images pinned by the digests the draft's manifest names.
   const nasList = files.get(`deploy/${nasListPath}`);
   const nasNames = nasList ? readNasList(nasList.toString('utf8')).map((asset) => asset.name) : [];
-  /** @param {string} digest @returns {Map<string, Buffer>} */
-  const nas = (digest) => (nasList
-    ? buildNasAssets({ read: (path) => files.get(`deploy/${path}`), pins: { APP_IMAGE: `${image}:${version}@${digest}` }, time })
+  /** @param {string} digest @param {string} [updater] @returns {Map<string, Buffer>} */
+  const nas = (digest, updater) => (nasList
+    ? buildNasAssets({ read: (path) => files.get(`deploy/${path}`), time, pins: {
+      APP_IMAGE: `${image}:${version}@${digest}`, ...(updaterImage ? { UPDATER_IMAGE: `${updaterImage}@${updater}` } : {}) } })
     : new Map());
   return {
     time,
@@ -219,12 +223,14 @@ export function expectedRelease({ commit, version, repository, image, publicKeyP
     bootstrap: stamp(bootstrapText, { release_version: version, release_repository: repository, release_key: line }, 'bootstrap.sh'),
     nasNames,
     nas,
+    updaterImage,
     /** The manifest publish.sh writes, given the image digests and release time only the draft can say. */
-    manifest: ({ digest, amd64, arm64, released, archiveHash }) => [
+    manifest: ({ digest, amd64, arm64, updater, released, archiveHash }) => [
       'format=plaingym-release-manifest/2', `version=${version}`, `image=${image}`, `digest=${digest}`, `rollback_floor=${floor}`,
       `digest.linux/amd64=${amd64}`, `digest.linux/arm64=${arm64}`,
       `deploy_archive=plaingym-deploy-${version}.tar.gz`, `deploy_archive_sha256=sha256:${archiveHash}`,
-      ...hostLines, `postgres_image=${postgres}`, `caddy_image=${caddy}`, ...nasManifestLines(nas(digest)),
+      ...hostLines, `postgres_image=${postgres}`, `caddy_image=${caddy}`, ...(updaterImage ? [`updater_image=${updaterImage}@${updater}`] : []),
+      ...nasManifestLines(nas(digest, updater)),
       `revision=${commit}`, `migrations=sha256:${sha256(Buffer.from(sums))}`, `released=${released}`, ''].join('\n'),
   };
 }
@@ -245,7 +251,9 @@ export function checkDraft(draft, expected) {
     if (typeof text !== 'string' || !pattern.test(text)) throw new Error(`The draft's manifest has no valid ${key} line.`);
     return text;
   };
-  const images = { digest: value('digest', digestPattern), amd64: value('digest.linux/amd64', digestPattern), arm64: value('digest.linux/arm64', digestPattern) };
+  const images = { digest: value('digest', digestPattern), amd64: value('digest.linux/amd64', digestPattern), arm64: value('digest.linux/arm64', digestPattern),
+    // The updater's digest, after its name and tag, which the manifest comparison below checks.
+    ...(expected.updaterImage ? { updater: value('updater_image', /^[^@\s]+@sha256:[a-f0-9]{64}$/).replace(/^[^@]*@/, '') } : {}) };
   const manifest = expected.manifest({ ...images, released: value('released', releasedPattern), archiveHash: sha256(draft.archive) });
   if (!Buffer.from(manifest).equals(draft.manifest)) {
     const want = manifest.split('\n'), got = draft.manifest.toString('utf8').split('\n');
@@ -256,7 +264,7 @@ export function checkDraft(draft, expected) {
   }
   if (!expected.bootstrap.equals(draft.bootstrap)) throw new Error("The draft's bootstrap.sh differs from the tag's.");
   // Each Compose install asset, rebuilt with the image digest the (now checked) manifest names.
-  for (const [name, bytes] of expected.nas(images.digest))
+  for (const [name, bytes] of expected.nas(images.digest, images.updater))
     if (!draft.nas?.[name]?.equals(bytes)) throw new Error(`The draft's ${name} differs from the tag's.`);
   let entries;
   try { entries = readTar(gunzipSync(draft.archive), { pax: false }); }
@@ -446,6 +454,7 @@ export async function signRelease({ version, repository, run = defaultRun, input
   log(`The ${version} draft matches its tag: commit ${commit}, the deploy archive, bootstrap.sh, the host files, the migrations, the rollback floor${expected.nasNames.length ? ` and ${expected.nasNames.join(', ')}` : ''}.`);
   log('Its images can only be checked by the run that built and pushed them:');
   log(`  ${image}@${images.digest} (linux/amd64 ${images.amd64}, linux/arm64 ${images.arm64})`);
+  if (expected.updaterImage) log(`  ${expected.updaterImage}@${images.updater}`);
   log(runs.length ? runs.map((line) => `  Release run: ${line}`).join('\n') : '  No Release run for the tag was found; check the repository\'s Actions.');
   const answer = await readTerminal({ input, output, prompt: `Sign and publish ${version}? Type yes: `, complete: () => true });
   if (answer.trim() !== 'yes') throw new AbandonedError();

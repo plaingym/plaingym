@@ -127,10 +127,13 @@ describe('automatic update setting', () => {
     await f.service.requestUpdate(f.context, { version: '1.3.0', revision: 1 });
     const report = (fields: { result: string; toVersion: string | null; attemptedAt?: string }) =>
       f.service.finishRequest(f.gymId, { attemptedAt: '2026-11-03T12:30:00Z', ...fields });
-    // Another version, a skip, a report from before the request: the request stays.
+    // Another version, a nightly run's skip of it, a skip that names none, a report from before the request: the request stays.
     expect(await report({ result: 'updated', toVersion: 'v1.2.9' })).toBe(false);
     expect(await report({ result: 'skipped', toVersion: 'v1.3.0' })).toBe(false);
+    expect(await f.service.finishRequest(f.gymId, { result: 'skipped', toVersion: 'v1.2.9', attemptedAt: '2026-11-03T12:30:00Z' }, { updateNow: true })).toBe(false);
+    expect(await f.service.finishRequest(f.gymId, { result: 'skipped', toVersion: null, attemptedAt: '2026-11-03T12:30:00Z' }, { updateNow: true })).toBe(false);
     expect(await report({ result: 'up_to_date', toVersion: null })).toBe(false);
+    expect(await f.service.finishRequest(f.gymId, { result: 'skipped', toVersion: 'v1.3.0', attemptedAt: '2026-11-03T11:59:59Z' }, { updateNow: true })).toBe(false);
     expect(await report({ result: 'updated', toVersion: 'v1.3.0', attemptedAt: '2026-11-03T11:59:59Z' })).toBe(false);
     expect(await f.service.request(f.gymId)).toMatchObject({ revision: 2, request: { version: '1.3.0' } });
     expect(await report({ result: 'rolled_back', toVersion: 'v1.3.0' })).toBe(true);
@@ -143,6 +146,15 @@ describe('automatic update setting', () => {
     expect(audits.map(row => [row.actorKind, row.after])).toEqual([['system', { version: '1.3.0', result: 'rolled_back' }]]);
     // A new request keeps the last one's result until it finishes too.
     expect(await f.service.requestUpdate(f.context, { version: '1.3.0', revision: 3 })).toMatchObject({ revision: 4, request: { version: '1.3.0' }, lastRequest: last });
+  });
+  it('ends a request Update now\'s run refused, as failed, so it isn\'t asked for again at every check', async () => {
+    const f = await fixture();
+    await f.service.requestUpdate(f.context, { version: '1.3.0', revision: 1 });
+    expect(await f.service.finishRequest(f.gymId, { result: 'skipped', toVersion: 'v1.3.0', attemptedAt: '2026-11-03T12:05:00Z' }, { updateNow: true })).toBe(true);
+    expect(await f.service.request(f.gymId)).toEqual({ revision: 3, request: null,
+      lastRequest: { version: '1.3.0', requestedAt: '2026-11-03T12:00:00.000Z', requestedBy: f.user.id, result: 'failed', attemptedAt: '2026-11-03T12:05:00Z' } });
+    const audits = await db.forGym(f.gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, 'settings.automatic_updates.update_request_finished')));
+    expect(audits.map(row => row.after)).toEqual([{ version: '1.3.0', result: 'failed' }]);
   });
   it('reads a stored request that doesn\'t parse as none', async () => {
     for (const automaticUpdateRequest of [null, 'x', { revision: 'two', pending: { version: 'v1' } }, { revision: 5, pending: { version: '1.3.0' } }]) {

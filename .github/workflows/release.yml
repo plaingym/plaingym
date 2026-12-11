@@ -142,6 +142,7 @@ jobs:
       VERSION: ${{ needs.prepare.outputs.build_version }}
       COMMIT: ${{ needs.prepare.outputs.commit }}
       IMAGE: plaingym:${{ needs.prepare.outputs.image_tag }}-${{ matrix.arch }}
+      UPDATER_IMAGE: plaingym-updater:${{ needs.prepare.outputs.image_tag }}-${{ matrix.arch }}
       PUBLISHING: ${{ needs.prepare.outputs.publish == 'true' || needs.prepare.outputs.prerelease == 'true' }}
       # The AGPL source link names the release tag; a dry run names its commit.
       SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}/tree/${{ (needs.prepare.outputs.publish == 'true' || needs.prepare.outputs.prerelease == 'true') && needs.prepare.outputs.version || needs.prepare.outputs.commit }}
@@ -167,11 +168,28 @@ jobs:
           load: true
           no-cache: ${{ env.PUBLISHING == 'true' }}
           cache-from: ${{ env.PUBLISHING != 'true' && format('type=gha,scope=image-{0}', matrix.arch) || '' }}
+      # The updater sidecar's image (deploy/updater/Dockerfile), released beside the app's with the same version.
+      - name: Build the updater on the native CPU
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          file: deploy/updater/Dockerfile
+          build-args: |
+            SOURCE_URL=${{ env.SOURCE_URL }}
+            REVISION=${{ env.COMMIT }}
+            VERSION=${{ env.VERSION }}
+          tags: ${{ env.UPDATER_IMAGE }}
+          load: true
+          no-cache: true
       - name: Check the built architecture and labels
         run: |
-          test "$(docker image inspect "$IMAGE" --format '{{.Architecture}}')" = "${{ matrix.arch }}"
-          test "$(docker image inspect "$IMAGE" --format '{{index .Config.Labels "org.opencontainers.image.version"}}')" = "$VERSION"
-          test "$(docker image inspect "$IMAGE" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$COMMIT"
+          for image in "$IMAGE" "$UPDATER_IMAGE"; do
+            test "$(docker image inspect "$image" --format '{{.Architecture}}')" = "${{ matrix.arch }}"
+            test "$(docker image inspect "$image" --format '{{index .Config.Labels "org.opencontainers.image.version"}}')" = "$VERSION"
+            test "$(docker image inspect "$image" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$COMMIT"
+          done
+          # The updater carries the release's version in its lib.sh, as the deploy archive's does.
+          test "$(docker run --rm --network none --entrypoint sh "$UPDATER_IMAGE" -c '. /usr/share/plaingym-updater/lib.sh; printf %s "$updater_version"')" = "v${VERSION#v}"
       - name: Test the production stack
         # An empty SOURCE_URL, as .env.example leaves it, serves the link baked into the image.
         env:
@@ -205,12 +223,16 @@ jobs:
           name: prerelease-floor
           path: ${{ runner.temp }}/floor/prerelease-floor.txt
           retention-days: 3
-      - name: Export the tested image
-        run: docker save "$IMAGE" -o "${{ runner.temp }}/release-image-${{ matrix.arch }}.tar"
+      - name: Export the tested images
+        run: |
+          docker save "$IMAGE" -o "${{ runner.temp }}/release-image-${{ matrix.arch }}.tar"
+          docker save "$UPDATER_IMAGE" -o "${{ runner.temp }}/release-updater-${{ matrix.arch }}.tar"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-image-${{ matrix.arch }}
-          path: ${{ runner.temp }}/release-image-${{ matrix.arch }}.tar
+          path: |
+            ${{ runner.temp }}/release-image-${{ matrix.arch }}.tar
+            ${{ runner.temp }}/release-updater-${{ matrix.arch }}.tar
           retention-days: 3
   dry-run:
     needs: [prepare, build]
@@ -263,6 +285,7 @@ jobs:
             --version "$VERSION" --revision "$COMMIT" --migrations packages/db/src/migrations \
             --rollback-floor "$floor" \
             --archive "amd64=$RUNNER_TEMP/images/release-image-amd64.tar" --archive "arm64=$RUNNER_TEMP/images/release-image-arm64.tar" \
+            --updater-archive "amd64=$RUNNER_TEMP/images/release-updater-amd64.tar" --updater-archive "arm64=$RUNNER_TEMP/images/release-updater-arm64.tar" \
             --key "$RUNNER_TEMP/key.pem" --public-key "$RUNNER_TEMP/public.pem" --repository "$GITHUB_REPOSITORY" --out "$RUNNER_TEMP/release"
           # The dry run's own compose.yaml and compose-files.zip, each image pinned to what this registry holds, on this
           # plain runner with only the two values an owner fills in (deploy/test/nas-install.mjs).
@@ -319,6 +342,7 @@ jobs:
             --version "$VERSION" --revision "$GITHUB_SHA" --migrations packages/db/src/migrations \
             --rollback-floor "$(cat deploy/release/rollback-floor.txt)" \
             --archive "amd64=$RUNNER_TEMP/images/release-image-amd64.tar" --archive "arm64=$RUNNER_TEMP/images/release-image-arm64.tar" \
+            --updater-archive "amd64=$RUNNER_TEMP/images/release-updater-amd64.tar" --updater-archive "arm64=$RUNNER_TEMP/images/release-updater-arm64.tar" \
             --public-key deploy/release-signing.pem --repository "$GITHUB_REPOSITORY" --out "$RUNNER_TEMP/release"
           node scripts/release/notes.mjs "$VERSION" > "$RUNNER_TEMP/release/notes.md"
           # A draft until the signature is on it: pnpm release:sign uploads the signature and publishes it.
@@ -396,12 +420,27 @@ jobs:
           if [ "$next_contract" != "$main_contract" ]; then
             echo '::error::next changes the release contract (deploy/lib.sh); promote it to main before nightlies can carry it.'; exit 1
           fi
+          # main's publish.sh also pins each image of next's one-file Compose install (deploy/compose.nas.yaml's ${NAME_IMAGE
+          # placeholders) and builds its assets by kind (deploy/release/nas-assets.txt): each must be one main's scripts know.
+          nas_contract() { # COMPOSE_TEXT ASSETS_TEXT
+            printf '%s\n' "$1" | grep -Eo '\$\{[A-Z][A-Z0-9_]*_IMAGE[:}?-]' | LC_ALL=C sort -u || true
+            printf '%s\n' "$2" | awk '!/^#/ && NF { print "kind " $2 }' | LC_ALL=C sort -u
+          }
+          if [ -f deploy/compose.nas.yaml ]; then
+            next_compose=$(git show "$COMMIT":deploy/compose.nas.yaml) && next_assets=$(git show "$COMMIT":deploy/release/nas-assets.txt) \
+              || { echo "::error::Could not read the Compose install's files at $COMMIT."; exit 1; }
+            main_nas=$(nas_contract "$(cat deploy/compose.nas.yaml)" "$(cat deploy/release/nas-assets.txt)")
+            case "$main_nas" in *APP_IMAGE*) ;; *) echo "::error::Could not read the Compose install's images from deploy/compose.nas.yaml."; exit 1 ;; esac
+            if [ "$(nas_contract "$next_compose" "$next_assets")" != "$main_nas" ]; then
+              echo "::error::next changes the Compose install's images or asset kinds (deploy/compose.nas.yaml, deploy/release/nas-assets.txt); promote it to main before nightlies can carry it."; exit 1
+            fi
+          fi
           trap 'rm -f "$RUNNER_TEMP/key.pem"; docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
           printf '%s\n' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           owner=$(printf '%s' "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')
           # A tag left by an earlier night is pushed again only for this commit.
           image_tag=$(printf '%s' "$VERSION" | tr '+' '_')
-          for ref in "ghcr.io/$owner/app:$image_tag" "ghcr.io/$owner/app:$image_tag-amd64" "ghcr.io/$owner/app:$image_tag-arm64"; do
+          for ref in "ghcr.io/$owner/app:$image_tag" "ghcr.io/$owner/app:$image_tag-amd64" "ghcr.io/$owner/app:$image_tag-arm64" "ghcr.io/$owner/updater:$image_tag" "ghcr.io/$owner/updater:$image_tag-amd64" "ghcr.io/$owner/updater:$image_tag-arm64"; do
             inspect_status=0; docker manifest inspect "$ref" >/dev/null 2>"$RUNNER_TEMP/inspect.err" || inspect_status=$?
             if [ "$inspect_status" -eq 0 ]; then
               image=$(docker buildx imagetools inspect "$ref" --format '{{json .Image}}') || { echo "::error::Could not read the revision of $ref."; exit 1; }
@@ -410,7 +449,7 @@ jobs:
               if [ "$revisions" != "$expected" ]; then
                 echo "::error::$ref already exists for another commit; nothing was published."
                 found=$(printf '%s\n' "$revisions" | grep -vF "\"$COMMIT\"" | sed -n '1s/.*"org.opencontainers.image.revision":"\([^"]*\)".*/\1/p' || true)
-                echo "::error::An earlier night pushed $VERSION's images for commit ${found:-unknown} but stopped before creating its release. Re-run that night's Prerelease run, or delete the package versions tagged $image_tag, $image_tag-amd64 and $image_tag-arm64 (the repository's Packages, app), then run Prerelease again."
+                echo "::error::An earlier night pushed $VERSION's images for commit ${found:-unknown} but stopped before creating its release. Re-run that night's Prerelease run, or delete the package versions tagged $image_tag, $image_tag-amd64 and $image_tag-arm64 (the repository's Packages, app and updater), then run Prerelease again."
                 exit 1
               fi
             elif grep -Eqi 'manifest unknown|no such manifest' "$RUNNER_TEMP/inspect.err"; then
@@ -436,6 +475,7 @@ jobs:
             --version "$VERSION" --revision "$COMMIT" --migrations "$RUNNER_TEMP/next/packages/db/src/migrations" \
             --rollback-floor "$floor" \
             --archive "amd64=$RUNNER_TEMP/images/release-image-amd64.tar" --archive "arm64=$RUNNER_TEMP/images/release-image-arm64.tar" \
+            --updater-archive "amd64=$RUNNER_TEMP/images/release-updater-amd64.tar" --updater-archive "arm64=$RUNNER_TEMP/images/release-updater-arm64.tar" \
             --key "$RUNNER_TEMP/key.pem" --public-key deploy/prerelease-signing.pem --repository "$GITHUB_REPOSITORY" --out "$RUNNER_TEMP/release"
           node scripts/release/prerelease.mjs notes "$PREVIOUS" "$COMMIT" "$floor" > "$RUNNER_TEMP/release/notes.md"
           # Creating the prerelease creates its tag on next's head; nothing is pushed to a branch. Without bootstrap.sh,

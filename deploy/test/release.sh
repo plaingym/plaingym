@@ -29,7 +29,7 @@ cleanup() {
   if [ -n "$registry_name" ]; then
     timeout -k 5 120 docker rm -f -v "$registry_name" >/dev/null 2>&1 || echo "Cleanup incomplete: $registry_name" >&2
     docker image ls --format '{{.Repository}}:{{.Tag}}' | while read -r cleanup_image; do
-      case "$cleanup_image" in "$registry/release-test/app:"*|"$run_id:"*)
+      case "$cleanup_image" in "$registry/release-test/app:"*|"$registry/release-test/updater:"*|"$run_id:"*)
         timeout -k 5 120 docker image rm -f "$cleanup_image" >/dev/null 2>&1 || echo "Cleanup incomplete: $cleanup_image" >&2 ;;
       esac
     done
@@ -165,8 +165,8 @@ head_revision=$(git -C "$source_dir/.." rev-parse HEAD)
 refuse_publish() { # MESSAGE ARGS...
   message=$1; shift
   if sh "$source_dir/release/publish.sh" --registry ghcr.io --name release-test/app --revision "$head_revision" \
-    --migrations "$source_dir/../packages/db/src/migrations" --archive "amd64=$temporary/missing.tar" --key "$temporary/key.pem" \
-    --repository release-test/plaingym --out "$temporary/refused" "$@" > "$temporary/output" 2>&1; then echo "Published: $*" >&2; exit 1; fi
+    --migrations "$source_dir/../packages/db/src/migrations" --archive "amd64=$temporary/missing.tar" --updater-archive "amd64=$temporary/missing.tar" \
+    --key "$temporary/key.pem" --repository release-test/plaingym --out "$temporary/refused" "$@" > "$temporary/output" 2>&1; then echo "Published: $*" >&2; exit 1; fi
   grep -q "$message" "$temporary/output" || { echo "Expected \"$message\" for: $*" >&2; exit 1; }
   [ ! -e "$temporary/refused" ] || { echo "Refused only after writing assets: $*" >&2; exit 1; }
 }
@@ -180,6 +180,9 @@ refuse_publish 'give --prerelease for a vX.Y.0-nightly.N prerelease' --version 1
 refuse_publish 'Invalid --rollback-floor' --version v1.1.0 --rollback-floor v1.1.0-nightly.3 --public-key "$temporary/public.pem"
 refuse_publish 'Invalid --rollback-floor' --prerelease --version v1.1.0-nightly.2 --rollback-floor v1.1.0-nightly.3 --public-key "$temporary/public.pem"
 refuse_publish 'never signed with the prerelease key' --version v1.2.3 --rollback-floor v1.2.3 --public-key "$source_dir/prerelease-signing.pem"
+# The updater sidecar's image comes in every architecture the app's does.
+refuse_publish 'Give one --updater-archive for each --archive architecture' --version v1.2.3 --rollback-floor v1.2.3 --public-key "$temporary/public.pem" \
+  --archive "arm64=$temporary/missing.tar"
 [ "$(sed '/^-----/d' "$source_dir/release-signing.pem")" != "$(sed '/^-----/d' "$source_dir/prerelease-signing.pem")" ]
 
 # --- deploy-assets.sh: the PostgreSQL and Caddy images a release names --------------------------------------------
@@ -238,14 +241,16 @@ grep -q 'Give --rollback-floor explicitly' "$temporary/output"
 # An empty value (a missing rollback-floor.txt in the workflow) is the same omission.
 if sh "$source_dir/release/publish.sh" --version v1.2.3 --rollback-floor '' > "$temporary/output" 2>&1; then echo 'Published with an empty floor.' >&2; exit 1; fi
 grep -q 'Give --rollback-floor explicitly' "$temporary/output"
+# Each run's updater sidecar image is the same small stand-in as its app image (any labelled archive is pushed alike).
 publish() { sh "$source_dir/release/publish.sh" --rollback-floor v1.1.0 --registry "$registry" --name release-test/app --insecure --version v1.2.3 \
   --revision "$revision" --migrations "$source_dir/../packages/db/src/migrations" --archive "amd64=$temporary/amd64.tar" \
-  --archive "arm64=$temporary/arm64.tar" --key "$temporary/key.pem" --repository release-test/plaingym "$@" > "$temporary/output" 2>&1; }
+  --archive "arm64=$temporary/arm64.tar" --updater-archive "amd64=$temporary/amd64.tar" --updater-archive "arm64=$temporary/arm64.tar" \
+  --key "$temporary/key.pem" --repository release-test/plaingym "$@" > "$temporary/output" 2>&1; }
 # The wrong public key stops it before the manifest is published; a mislabelled image stops it before any push.
 if publish --public-key "$temporary/other-public.pem" --out "$temporary/wrong"; then echo 'Published with a mismatched key.' >&2; exit 1; fi
 grep -q 'does not verify' "$temporary/output"
 if sh "$source_dir/release/publish.sh" --rollback-floor v1.1.0 --registry "$registry" --name release-test/app --insecure --version v1.2.4 --revision "$revision" \
-  --migrations "$source_dir/../packages/db/src/migrations" --archive "amd64=$temporary/amd64.tar" --key "$temporary/key.pem" \
+  --migrations "$source_dir/../packages/db/src/migrations" --archive "amd64=$temporary/amd64.tar" --updater-archive "amd64=$temporary/amd64.tar" --key "$temporary/key.pem" \
   --public-key "$temporary/public.pem" --repository release-test/plaingym --out "$temporary/mislabelled" > "$temporary/output" 2>&1; then echo 'Published a mislabelled image.' >&2; exit 1; fi
 grep -q 'is not labelled v1.2.4' "$temporary/output"
 publish --public-key "$temporary/public.pem" --out "$temporary/release"
@@ -272,6 +277,19 @@ done
 curl --silent --fail -H 'Accept: application/vnd.docker.distribution.manifest.list.v2+json' -H 'Accept: application/vnd.oci.image.index.v1+json' \
   "http://$registry/v2/release-test/app/manifests/v1.2.3" -o "$temporary/served.json"
 [ "sha256:$(sha256sum < "$temporary/served.json" | cut -d' ' -f1)" = "$digest" ]
+# The updater sidecar's image is pushed beside the app's with the same tag, and the manifest names it by its index.
+updater_ref=$(manifest_value "$manifest" updater_image)
+updater_digest=${updater_ref#*@}
+[ "$updater_ref" = "$registry/release-test/updater:v1.2.3@$updater_digest" ]
+curl --silent --fail -H 'Accept: application/vnd.docker.distribution.manifest.list.v2+json' -H 'Accept: application/vnd.oci.image.index.v1+json' \
+  "http://$registry/v2/release-test/updater/manifests/v1.2.3" -o "$temporary/served-updater.json"
+[ "sha256:$(sha256sum < "$temporary/served-updater.json" | cut -d' ' -f1)" = "$updater_digest" ]
+for arch in amd64 arm64; do grep -q "\"architecture\": \"$arch\"" "$temporary/release/updater-index.json"; done
+# A manifest whose updater image names another version, or no digest, is malformed.
+for bad in "$registry/release-test/updater:v1.2.4@$updater_digest" "$registry/release-test/updater:v1.2.3"; do
+  sed "s#^updater_image=.*#updater_image=$bad#" "$manifest" > "$temporary/bad-updater.txt"
+  if manifest_check "$temporary/bad-updater.txt" v1.2.3; then echo "manifest_check accepted updater_image=$bad" >&2; exit 1; fi
+done
 [ "$(newest_patch v1.2.1 'v1.2.3')" = v1.2.3 ]
 # A changed manifest, or one signed by another key, no longer verifies.
 sed 's/^version=.*/version=v1.2.9/' "$manifest" > "$temporary/changed.txt"
@@ -314,8 +332,9 @@ grep -qx "release_key=$(sed '/^-----/d' "$temporary/public.pem" | tr -d '\n')" "
 
 # The one-file Compose install's assets (release/nas-assets.txt) are in the signed manifest with their SHA-256s, and
 # only those: compose.yaml with every image pinned by digest (the app's, by the pushed index, for the init, the app and
-# the setup-link service; PostgreSQL's, Caddy's and the tunnel's), and the config files written inline; and
-# compose-files.zip; and the Synology install script as it is. Built the same way again, they're the same bytes.
+# the setup-link service, and the updater's by its pushed index, each the default of its .env variable; PostgreSQL's,
+# Caddy's and the tunnel's), and the config files written inline; and compose-files.zip; and the Synology install
+# script as it is. Built the same way again, they're the same bytes.
 nas="$temporary/release/nas"
 nas_compose="$nas/compose.yaml"
 [ -f "$nas_compose" ] && [ -f "$nas/compose-files.zip" ]
@@ -326,15 +345,16 @@ for nas_file in "$nas"/*; do
   nas_count=$((nas_count + 1))
 done
 [ "$nas_count" -eq 3 ] && [ "$(grep -c '^nas\.' "$manifest")" -eq 3 ]
-[ "$(grep -c '^    image: ' "$nas_compose")" -eq 6 ]
-if grep '^    image: ' "$nas_compose" | grep -v '@sha256:[a-f0-9]\{64\}$'; then echo 'The Compose install asset has an image without a digest.' >&2; exit 1; fi
-[ "$(grep -cx "    image: $registry/release-test/app:v1.2.3@$digest" "$nas_compose")" -eq 3 ]
+[ "$(grep -c '^    image: ' "$nas_compose")" -eq 7 ]
+if grep '^    image: ' "$nas_compose" | grep -v '@sha256:[a-f0-9]\{64\}}\{0,1\}$'; then echo 'The Compose install asset has an image without a digest.' >&2; exit 1; fi
+[ "$(grep -cx "    image: \${APP_IMAGE:-$registry/release-test/app:v1.2.3@$digest}" "$nas_compose")" -eq 3 ]
+[ "$(grep -cx "    image: \${UPDATER_IMAGE:-$updater_ref}" "$nas_compose")" -eq 1 ]
 for service in postgres caddy; do
   [ "$(compose_image "$nas_compose" "$service")" = "$(compose_image "$temporary/compose.yaml" "$service")" ]
 done
 if grep -q '^    file: ' "$nas_compose"; then echo 'The Compose install asset reads a config file.' >&2; exit 1; fi
 node "$source_dir/release/nas-assets.mjs" --revision "$revision" --pin "APP_IMAGE=$registry/release-test/app:v1.2.3@$digest" \
-  --out "$temporary/nas-again" > /dev/null
+  --pin "UPDATER_IMAGE=$updater_ref" --out "$temporary/nas-again" > /dev/null
 for nas_file in "$nas"/*; do
   cmp -s "$nas_file" "$temporary/nas-again/${nas_file##*/}" || { echo "The release's ${nas_file##*/} is not reproducible." >&2; exit 1; }
 done
@@ -351,7 +371,8 @@ for arch in amd64 arm64; do
 done
 publish_draft() { sh "$source_dir/release/publish.sh" --rollback-floor "$draft_version" --registry "$registry" --name release-test/app --insecure \
   --version "$draft_version" --revision "$revision" --migrations "$source_dir/../packages/db/src/migrations" --archive "amd64=$temporary/draft-amd64.tar" \
-  --archive "arm64=$temporary/draft-arm64.tar" --public-key "$temporary/public.pem" --repository release-test/plaingym "$@" > "$temporary/output" 2>&1; }
+  --archive "arm64=$temporary/draft-arm64.tar" --updater-archive "amd64=$temporary/draft-amd64.tar" --updater-archive "arm64=$temporary/draft-arm64.tar" \
+  --public-key "$temporary/public.pem" --repository release-test/plaingym "$@" > "$temporary/output" 2>&1; }
 if publish_draft --unsigned --key "$temporary/key.pem" --out "$temporary/draft-both"; then echo 'Published with both --unsigned and --key.' >&2; exit 1; fi
 grep -q 'Give --key or --unsigned, not both' "$temporary/output"
 if publish_draft --unsigned --prerelease --version v1.1.0-nightly.1 --rollback-floor v1.1.0-nightly.1 --out "$temporary/draft-prerelease"; then
@@ -396,8 +417,8 @@ for arch in amd64 arm64; do
 done
 sh "$source_dir/release/publish.sh" --prerelease --rollback-floor v1.1.0-nightly.1 --registry "$registry" --name release-test/app --insecure \
   --version v1.1.0-nightly.1 --revision "$revision" --migrations "$source_dir/../packages/db/src/migrations" --archive "amd64=$temporary/pre-amd64.tar" \
-  --archive "arm64=$temporary/pre-arm64.tar" --key "$temporary/key.pem" --public-key "$temporary/public.pem" \
-  --repository release-test/plaingym --out "$temporary/prerelease" > "$temporary/output" 2>&1
+  --archive "arm64=$temporary/pre-arm64.tar" --updater-archive "amd64=$temporary/pre-amd64.tar" --updater-archive "arm64=$temporary/pre-arm64.tar" \
+  --key "$temporary/key.pem" --public-key "$temporary/public.pem" --repository release-test/plaingym --out "$temporary/prerelease" > "$temporary/output" 2>&1
 prerelease_manifest="$temporary/prerelease/release-manifest.txt"
 manifest_verify "$temporary/public.pem" "$prerelease_manifest" "$prerelease_manifest.sig"
 manifest_check "$prerelease_manifest" v1.1.0-nightly.1
@@ -405,8 +426,10 @@ manifest_check "$prerelease_manifest" v1.1.0-nightly.1
 [ "$(manifest_value "$prerelease_manifest" channel)" = prerelease ]
 [ "$(manifest_value "$prerelease_manifest" rollback_floor)" = v1.1.0-nightly.1 ]
 [ -f "$temporary/prerelease/plaingym-deploy-v1.1.0-nightly.1.tar.gz" ]
-# A nightly publishes the Compose install's assets too, its image pinned by the nightly's own digest.
-grep -qx "    image: $registry/release-test/app:v1.1.0-nightly.1@$(manifest_value "$prerelease_manifest" digest)" "$temporary/prerelease/nas/compose.yaml"
+# A nightly publishes the Compose install's assets too, its images pinned by the nightly's own digests.
+grep -qx "    image: \${APP_IMAGE:-$registry/release-test/app:v1.1.0-nightly.1@$(manifest_value "$prerelease_manifest" digest)}" "$temporary/prerelease/nas/compose.yaml"
+grep -qx "    image: \${UPDATER_IMAGE:-$(manifest_value "$prerelease_manifest" updater_image)}" "$temporary/prerelease/nas/compose.yaml"
+case "$(manifest_value "$prerelease_manifest" updater_image)" in "$registry/release-test/updater:v1.1.0-nightly.1@sha256:"*) ;; *) echo 'The nightly names another updater image.' >&2; exit 1 ;; esac
 [ "$(manifest_value "$prerelease_manifest" nas.compose.yaml)" = "sha256:$(sha256sum "$temporary/prerelease/nas/compose.yaml" | cut -d' ' -f1)" ]
 [ "$(manifest_value "$prerelease_manifest" nas.compose-files.zip)" = "sha256:$(sha256sum "$temporary/prerelease/nas/compose-files.zip" | cut -d' ' -f1)" ]
 sed '/^channel=/d' "$prerelease_manifest" > "$temporary/no-channel.txt"
@@ -436,11 +459,13 @@ for arch in amd64 arm64; do
 done
 sh "$source_dir/release/publish.sh" --rollback-floor v1.1.0 --registry "$registry" --name release-test/app --insecure --version "$dry_version" \
   --revision "$revision" --migrations "$source_dir/../packages/db/src/migrations" --archive "amd64=$temporary/dry-amd64.tar" \
-  --archive "arm64=$temporary/dry-arm64.tar" --key "$temporary/key.pem" --public-key "$temporary/public.pem" \
-  --repository release-test/plaingym --out "$temporary/dry" > "$temporary/output" 2>&1
+  --archive "arm64=$temporary/dry-arm64.tar" --updater-archive "amd64=$temporary/dry-amd64.tar" --updater-archive "arm64=$temporary/dry-arm64.tar" \
+  --key "$temporary/key.pem" --public-key "$temporary/public.pem" --repository release-test/plaingym --out "$temporary/dry" > "$temporary/output" 2>&1
 [ "$(manifest_value "$temporary/dry/release-manifest.txt" version)" = "$dry_version" ]
 [ -f "$temporary/dry/plaingym-deploy-$dry_version.tar.gz" ]
-# Its Compose install asset names the image by the tag the registry has, + written as _ as in every such tag.
-grep -qx "    image: $registry/release-test/app:$(printf '%s' "$dry_version" | tr '+' '_')@$(manifest_value "$temporary/dry/release-manifest.txt" digest)" \
+# Its Compose install asset names the images by the tag the registry has, + written as _ as in every such tag.
+dry_tag=$(printf '%s' "$dry_version" | tr '+' '_')
+grep -qx "    image: \${APP_IMAGE:-$registry/release-test/app:$dry_tag@$(manifest_value "$temporary/dry/release-manifest.txt" digest)}" \
   "$temporary/dry/nas/compose.yaml"
+case "$(manifest_value "$temporary/dry/release-manifest.txt" updater_image)" in "$registry/release-test/updater:$dry_tag@sha256:"*) ;; *) echo 'The dry run names another updater image.' >&2; exit 1 ;; esac
 echo 'PASS: version order, check-tag.sh (releases and nightly prereleases), the release and prerelease version and key choice, the dry run version on a tagged commit, and dry releases and nightly prereleases to a local registry that update.sh accepts, with the deploy archive and the Compose install assets in the signed manifest and the nightly installer only on its channel, and the unsigned draft a release leaves for pnpm release:sign.'

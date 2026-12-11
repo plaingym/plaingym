@@ -24,7 +24,7 @@ The app never holds the Docker socket. This area reports update status and sends
   `setup=false` before the setup wizard has created the gym, or `setup=true`, `enabled=…`, `backups=…` and
   `timezone=…` (named as the host's zone files are: an old three-letter name such as `PST` appears as the zone it
   stands for, `America/Los_Angeles`, and any other name in its canonical case), then `window_start=…`; the host asks every hour. `gym-app auto-update record --at --result [--reason] [--from] [--to]
-  [--failures] [--down-at]` stores one attempt as an audit row (`health.auto_update.attempted`, target type
+  [--failures] [--down-at] [--trigger request]` stores one attempt as an audit row (`health.auto_update.attempted`, target type
   `auto_update`), refused during a restore; an attempt that updated, rolled back or failed gets a second row
   under `health.auto_update.changed`, so the last change is found however many checks follow it. A replayed
   report (an instant already among the latest attempts) stores nothing new. Concurrent reports for one gym
@@ -93,9 +93,13 @@ The app never holds the Docker socket. This area reports update status and sends
   `…update_request_cancelled`), and nothing reads them back. `GET /api/health/auto-update` adds `updater`, `offer`
   (only for the updater container), `request`, `lastRequest` and `requestRevision`. `check` prints `request=<version>`
   last while one is pending; a `record` of `updated`, `rolled_back` or `failed` for that version, made after the request,
-  clears it and keeps the result as `last` (`settings.automatic_updates.update_request_finished`). The app never acts on
-  a request: the updater checks it against the signed release manifest itself. The tile appends the pending request,
-  or names the finished one while the attempt that finished it is the one it shows.
+  clears it and keeps the result as `last` (`settings.automatic_updates.update_request_finished`). So does a `skipped`
+  record of it with `--trigger request` (only `record` takes the flag, once, and only as `request`): the updater
+  sidecar's `update.sh --request` refused the version (`not_offered`, a version that isn't a newer release of the
+  channel, `rollback_floor_above`, `manifest_unavailable` and the like), and the request ends as `failed` instead of
+  being asked for again at every check. A nightly run's skip of the version, which carries no trigger, leaves it. The
+  app never acts on a request: the updater checks it against the signed release manifest itself. The tile appends the
+  pending request, or names the finished one while the attempt that finished it is the one it shows.
 * **Update banner.** A transient skipped attempt holds the patch banner only after two consecutive distinct
   transient skips. A good check resets that sequence. The banner uses an attempt's target when it is newer
   than the cached release, and warns when `RELEASE_REPOSITORY` is invalid, including dot-only path segments.

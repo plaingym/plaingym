@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# The updater image takes only these files from the repository.
+*
+!deploy/update.sh
+!deploy/lib.sh
+!deploy/release-signing.pem
+!deploy/prerelease-signing.pem
+!deploy/updater/updater.sh
+!deploy/updater/systemctl

@@ -200,9 +200,11 @@ A NAS runs it from one Compose file with two values filled in, reached through a
 the NAS's own reverse proxy or router ports, and prints the setup link once the gym's address works.
 On a Synology NAS, an install script run once from DSM's Task Scheduler checks the release's
 signature, starts it and leaves the setup link in a text file.
-Where the updater container installs updates (`UPDATER=sidecar`), an owner can also ask for
-a newer release from **Settings → Updates** with "Update now", and see how it went on the
-Health page.
+Its updater sidecar, the only container that holds the Docker socket, installs nightly patch
+releases with rollback there too. Where the updater container installs updates
+(`UPDATER=sidecar`, as on a NAS), an owner can also ask for a newer release from
+**Settings → Updates** with "Update now", and see how it went on the Health page; the updater
+checks the release's signature and rollback floor itself before installing it.
 A test install (`LOCAL_TEST_MODE=true`) lets you try the app on your own network first: every
 screen says so, and it takes no real payment and keeps member emails and texts off until the full setup
 ([configuration](docs/configuration.md#address-and-network)).
@@ -260,8 +262,9 @@ it (a Cloudflare Tunnel, the NAS's own reverse proxy, router ports, or a local t
 own network first), and start it as a Compose project. On a Synology NAS, the release's
 `synology-install.sh` does all of that for you: fill in the same values at its top and run it
 once from DSM's Task Scheduler; it checks the release's signature before it starts anything
-and writes the setup link to a text file you open from File Station. See
-[install on a NAS](docs/install-nas.md), which starts with the script and also says why a
+and writes the setup link to a text file you open from File Station. Its updater sidecar
+installs patch releases each night and the newer releases an owner asks for with Update now.
+See [install on a NAS](docs/install-nas.md), which starts with the script and also says why a
 small server is usually the better home for a gym.
 
 ## Try the demo

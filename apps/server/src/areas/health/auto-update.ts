@@ -32,13 +32,15 @@ const changeResults: readonly string[] = ['updated', 'rolled_back', 'failed'];
  * database, which waits for the owner's update; `invalid_update_channel` is an `UPDATE_CHANNEL` the updater doesn't know.
  * `waiting_for_stable` is an install back on stable releases that still runs a nightly prerelease: it waits for the next
  * stable minor release, which the owner installs by hand. Waiting is expected, so the tile reads it as healthy.
+ * `not_offered` is an Update now request the updater container refused because the version isn't a newer release of
+ * the install's channel (`deploy/update.sh --request`).
  */
 export const autoUpdateReasons = {
   skipped: ['disabled', 'check_failed', 'backups_not_configured', 'restore_in_progress', 'no_signing_key', 'version_unknown',
     'release_list_unavailable', 'manifest_unavailable', 'manifest_invalid', 'signature_invalid', 'pull_failed', 'digest_mismatch',
     'image_check_failed', 'infrastructure_check_failed', 'migration_in_patch', 'snapshot_failed', 'rolled_back_version',
     'repeated_failure', 'own_app_image', 'invalid_update_channel', 'no_prerelease_key', 'migrations_changed',
-    'waiting_for_stable', 'rollback_floor_above', 'release_key_copy_failed'],
+    'waiting_for_stable', 'rollback_floor_above', 'release_key_copy_failed', 'not_offered'],
   rolled_back: ['startup_failed', 'health_check_failed', 'infrastructure_failed', 'interrupted', 'rollback_failed'],
   failed: ['rollback_failed'],
 } as const;

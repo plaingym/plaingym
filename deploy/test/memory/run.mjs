@@ -174,7 +174,9 @@ async function oneRun(mode, image, runNumber, scenario = wholeLoad, shipped = 'u
   const secrets = { setupToken: token(), s3Access: 'memory' + token().slice(0, 8), s3Secret: token() };
   const limit = mode === 'capped' ? {} : { APP_MEMORY_LIMIT: '16g', POSTGRES_MEMORY_LIMIT: '16g', CADDY_MEMORY_LIMIT: '16g', NODE_OPTIONS: '--no-deprecation' };
   // The NAS compose's init makes the bootstrap secrets as files; the setup token is read back once the stack is up.
-  const bootstrap = nas ? {} : {
+  // Its updater sidecar never starts here: it would update the project folder, which is this checkout's deploy/. Its image
+  // line only needs a value.
+  const bootstrap = nas ? { UPDATER_IMAGE: 'plaingym-memory-updater:never-started' } : {
     POSTGRES_PASSWORD: token(), APP_PASSWORD: token(), MAINTENANCE_PASSWORD: token(),
     APP_ENCRYPTION_KEY: randomBytes(32).toString('hex'), AUTH_SECRET: token() + token(), SETUP_TOKEN: secrets.setupToken,
   };
@@ -210,8 +212,9 @@ async function oneRun(mode, image, runNumber, scenario = wholeLoad, shipped = 'u
   const result = await withCleanup(async () => {
     log(`${scenario.name ? label : mode}${nas ? ' (NAS compose)' : ''}${runNumber ? ' measurement ' + runNumber : ''}: starting ${project}`);
     // The NAS compose's setup-link service (a one-shot that prints the setup link once the gym's address reaches the
-    // install) isn't part of the measured stack, and `--wait` refuses its disabled health check: the NAS compose starts
-    // the measured services, with the init they wait for, and the bucket.
+    // install) and its updater (which would write into deploy/) aren't part of the measured stack, and `--wait` refuses
+    // the setup-link service's disabled health check: the NAS compose starts the measured services, with the init they
+    // wait for, and the bucket.
     await run('docker', [...compose, 'up', '-d', '--wait', '--wait-timeout', '240', ...(nas ? ['postgres', 'app', 'caddy', 's3'] : [])], { quiet: false });
     const ids = {}, short = {};
     for (const service of ['app', 'postgres', 'caddy']) {

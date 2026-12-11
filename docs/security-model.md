@@ -1329,7 +1329,14 @@ scanned for known vulnerabilities each week, as are the PostgreSQL and Caddy ima
 
 Automatic patch updates run on the host, as root, from a systemd timer, never in
 the app: the app only answers whether they are on and records their results,
-through `gym-app auto-update` in its own container. After recording a rolled-back or failed
+through `gym-app auto-update` in its own container. On the one-file Compose install
+the same `update.sh` runs in the updater sidecar instead (`deploy/README.md`, "The
+updater sidecar"), the only container that holds the Docker socket and the project
+folder: it publishes no port, listens on nothing, shares no network with the app and
+gets none of the bootstrap secrets, and it passes the app nothing but the results it
+records. It reads the version an owner asked for with Update now from the app as
+untrusted, and installs it only when it is a newer signed release of the install's
+channel whose rollback floor covers the running version. After recording a rolled-back or failed
 attempt, or a release refused for its manifest (`signature_invalid` or `manifest_invalid`, once per
 version), the app emails the owners once through the gym's SMTP settings; it still holds no Docker socket. The updater installs only an
 image named by a release manifest signed with the project's Ed25519 key

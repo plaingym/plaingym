@@ -28,7 +28,7 @@ export interface AutoUpdateCommandOptions {
   hasGym?: () => Promise<boolean>;
   notify?: (gymId: string, attempt: AutoUpdateAttempt) => Promise<void>;
 }
-const usage = 'Usage: gym-app auto-update check | gym-app auto-update record|notice --at INSTANT --result RESULT [--reason REASON] [--from VERSION] [--to VERSION] [--failures COUNT] [--down-at INSTANT] [--notice deferred]';
+const usage = 'Usage: gym-app auto-update check | gym-app auto-update record|notice --at INSTANT --result RESULT [--reason REASON] [--from VERSION] [--to VERSION] [--failures COUNT] [--down-at INSTANT] [--notice deferred] [--trigger request]';
 const flags = { '--at': 'attemptedAt', '--result': 'result', '--reason': 'reason', '--from': 'fromVersion', '--to': 'toVersion',
   '--failures': 'failures', '--down-at': 'downAt' } as const;
 /**
@@ -48,7 +48,8 @@ function hostZone(timezone: string): string {
  *   owner's three-hour nightly window opens in that timezone), one `key=value` per line. While an owner's "Update now" is
  *   pending, a last line `request=…` names its version (`1.2.3`, as the update check offered it).
  * * `record` stores one attempt's result for the `automatic_updates` health tile; one that updated to, rolled back from or
- *   failed at the requested version finishes the request. `--failures` is how many automatic
+ *   failed at the requested version finishes the request, and so does a skip of it with `--trigger request` (a result of
+ *   `update.sh --request`, Update now's own run). `--failures` is how many automatic
  *   attempts at the target release have failed so far, and `--down-at` when a recovered failed rollback's site went down.
  *   `--notice deferred` leaves delivery to the host's separate notice queue; `notice` sends without recording again.
  *
@@ -79,11 +80,16 @@ export function createAutoUpdateCommand(options: AutoUpdateCommandOptions = {}):
       }
       if (['record', 'notice'].includes(args[0] ?? '') && args.length % 2 === 1) {
         const input: Record<string, string | number | null> = { reason: null, fromVersion: null, toVersion: null }, seen = new Set<string>();
-        let deferred = false;
+        let deferred = false, updateNow = false;
         for (let index = 1; index < args.length; index += 2) {
           if (args[index] === '--notice') {
             if (args[0] !== 'record' || args[index + 1] !== 'deferred' || deferred) { io.stderr(usage); return 2; }
             deferred = true;
+            continue;
+          }
+          if (args[index] === '--trigger') {
+            if (args[0] !== 'record' || args[index + 1] !== 'request' || updateNow) { io.stderr(usage); return 2; }
+            updateNow = true;
             continue;
           }
           const key = flags[args[index] as keyof typeof flags], value = args[index + 1]!;
@@ -99,9 +105,9 @@ export function createAutoUpdateCommand(options: AutoUpdateCommandOptions = {}):
         if (args[0] === 'record') {
           await createAutoUpdateAttempts({ ...options.scope ? { scope: options.scope } : {}, clock: options.clock ?? defaultClock })
             .record(gymId, attempt.data);
-          // An attempt at the requested version (updated, rolled back or failed) finishes the owner's request. A replay
-          // finds it already finished and changes nothing.
-          await settings.finishRequest(gymId, attempt.data);
+          // An attempt at the requested version (updated, rolled back or failed, or Update now's run refusing it) finishes
+          // the owner's request. A replay finds it already finished and changes nothing.
+          await settings.finishRequest(gymId, attempt.data, { updateNow });
           io.stdout('Recorded.');
         }
         if (!deferred) {

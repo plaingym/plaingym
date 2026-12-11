@@ -162,7 +162,7 @@ test('a trigger written in another shape is reported', () => {
   }
 });
 
-test('a task branch that changes deploy/ runs the deploy shell tests as Image checks does, and builds an image only for the Compose install', () => {
+test('a task branch that changes deploy/ runs the deploy shell tests as Image checks does, and builds images only for the Compose install', () => {
   const text = read('deploy-tests.yml');
   assert.deepEqual(onBlock(text).filter((line) => line.trim()), ['  push:', "    branches: ['task/**']",
     "    paths: ['deploy/**', 'scripts/release/*.mjs', '.github/workflows/ci.yml', '.github/workflows/deploy-tests.yml']"]);
@@ -176,19 +176,23 @@ test('a task branch that changes deploy/ runs the deploy shell tests as Image ch
   assert.deepEqual(commands('deploy-tests.yml'), commands('image.yml'));
   const scripts = readdirSync(join(root, 'deploy/test')).filter((name) => name.endsWith('.sh')).sort();
   assert.deepEqual(commands('deploy-tests.yml').map((line) => line.split('/').at(-1)).sort(), scripts);
-  // The shell job builds no image; only the compose-install job does, to start the one-file Compose install with it.
+  // The shell job builds no image; only the Compose install's jobs do, to start the one-file Compose install with them.
   const jobs = block(text.split('\n'), 'jobs:').filter((line) => /^ {2}\S/.test(line)).map((line) => line.trim());
-  assert.deepEqual(jobs.filter((line) => !line.startsWith('#')), ['shell:', 'compose-install:']);
+  assert.deepEqual(jobs.filter((line) => !line.startsWith('#')), ['shell:', 'compose-install:', 'updater-sidecar:']);
   assert.doesNotMatch(block(text.split('\n'), '  shell:').join('\n'), /docker\/|build-image|docker build/);
-  const install = block(text.split('\n'), '  compose-install:');
-  assert.deepEqual(install.map((line) => line.trim()).filter((line) => line.startsWith('run: ')),
-    ['run: echo "VERSION=$(node scripts/release/version-cli.mjs)" >> "$GITHUB_ENV"', 'run: node deploy/test/nas-install.mjs "$IMAGE"',
-      'run: node deploy/test/nas-https.mjs "$IMAGE"', 'run: node deploy/test/synology-install.mjs "$IMAGE"']);
-  assert.ok(install.some((line) => line.trim() === 'cache-from: type=gha,scope=image-amd64'));
-  assert.ok(!install.some((line) => line.includes('cache-to')), 'a task branch writes no image cache');
+  const tests = (...scripts) => scripts.map((script) => `run: node deploy/test/${script}.mjs "$IMAGE" "$UPDATER_IMAGE"`);
+  const installTests = ['nas-install', 'nas-https', 'synology-install'];
+  for (const [job, run] of [['compose-install', tests(...installTests)], ['updater-sidecar', tests('updater-sidecar')]]) {
+    const install = block(text.split('\n'), `  ${job}:`);
+    assert.deepEqual(install.map((line) => line.trim()).filter((line) => line.startsWith('run: ')),
+      ['run: echo "VERSION=$(node scripts/release/version-cli.mjs)" >> "$GITHUB_ENV"', ...run], job);
+    assert.ok(install.some((line) => line.trim() === 'cache-from: type=gha,scope=image-amd64'), job);
+    assert.ok(install.some((line) => line.trim() === 'file: deploy/updater/Dockerfile'), `${job} builds the updater`);
+    assert.ok(!install.some((line) => line.includes('cache-to')), `${job}: a task branch writes no image cache`);
+  }
   for (const file of ['deploy-tests.yml', 'image.yml'])
-    for (const script of ['nas-install', 'nas-https', 'synology-install'])
-      assert.ok(read(file).split('\n').some((line) => line.trim() === `run: node deploy/test/${script}.mjs "$IMAGE"`), `${file}: ${script}`);
+    for (const line of tests(...installTests))
+      assert.ok(read(file).split('\n').some((each) => each.trim() === line), `${file}: ${line}`);
   assert.deepEqual(pushBranches(read('image.yml')), ['main', 'next', 'integration/**']);
 });
 

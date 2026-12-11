@@ -566,8 +566,9 @@ a rollback; only `rotate-key.sh` changes a secret, in `.env` and in its file.
 
 A NAS, or any Docker host without the installer, runs PlainGym from one file: each
 release's `compose.yaml` asset. The owner fills in two values and creates a Compose
-project from it, with no `.env`, no host scripts and no systemd. The owner's guide is
-[../docs/install-nas.md](../docs/install-nas.md).
+project from it, with no `.env` of their own, no host scripts and no systemd; its
+[updater sidecar](#the-updater-sidecar) keeps the installed version in an `.env` it writes
+beside the file. The owner's guide is [../docs/install-nas.md](../docs/install-nas.md).
 
 **The source** is `compose.nas.yaml` in this folder. Its first lines are the two values,
 as YAML anchors the services use:
@@ -608,10 +609,11 @@ where an install without `.env` needs it:
   check so the socket buffers the bounds kept small still fit;
 * the route's settings: Caddy's `HTTPS_ROUTE` and its ports, a command that reads the
   origin check's value from the `origin` volume (read-only) before it runs Caddy, its
-  `tunnel` network, the app's `LOCAL_TEST_MODE`, and the `tunnel` service.
+  `tunnel` network, the app's `LOCAL_TEST_MODE`, and the `tunnel` service;
+* the app gets `UPDATER=sidecar`, and an `updater` service, the
+  [updater sidecar](#the-updater-sidecar), installs its updates.
 
-It has no updater: an owner updates by replacing the file with
-a newer release's. Every other setting of the `postgres`, `app` and `caddy` services
+Every other setting of the `postgres`, `app` and `caddy` services
 (images, commands, limits, health checks, environment, ports, networks and the other
 volumes) equals `compose.yaml`'s with Caddy's own certificate in use, as
 `release/nas-assets.test.mjs` checks by rendering both with `docker compose config`; it
@@ -662,7 +664,9 @@ setup finished, where to sign in.
 release's commit:
 
 * `compose.yaml` (kind `compose`): the source with every `image: ${NAME…}` line pinned by
-  digest (the app and the init to `IMAGE:VERSION@DIGEST`, the pushed index) and each
+  digest as `${NAME:-IMAGE:VERSION@DIGEST}`, the pushed index (`APP_IMAGE` for the app,
+  the init and the setup-link service, `UPDATER_IMAGE` for the updater), so a `NAME=` line
+  in `.env` beside the file wins, and each
   `configs` entry's `file:` written inline with `content: |`, each `$` doubled so Compose
   reads it as written. It refuses an image without a digest, a pin nothing uses, a config
   outside this folder, and a config file that isn't UTF-8 text with LF line ends, doesn't
@@ -675,8 +679,8 @@ release's commit:
 * `synology-install.sh` (kind `file`, which publishes a file from this folder as it is): the
   [Synology install script](#the-synology-install-script).
 
-`release/publish.sh` builds them once with a stand-in digest before pushing anything,
-then again with the pushed index's digest into `OUT/nas/`, and lists each one's SHA-256
+`release/publish.sh` builds them once with stand-in digests before pushing anything,
+then again with the pushed indexes' digests into `OUT/nas/`, and lists each one's SHA-256
 in the manifest as `nas.NAME=sha256:…`. The Release workflow publishes them with the
 other assets, on nightly prereleases too; `pnpm release:sign` rebuilds them from the tag
 and refuses a draft whose copy differs. An asset added to the list joins all of this with
@@ -687,24 +691,115 @@ change with it.
 **Tests.** `node --test release/nas-assets.test.mjs` checks the two files' shared
 settings, the drift cases, the init's hardening, the four `x-https` lines against the
 Caddyfile's routes and what each publishes, the tunnel's pin, hardening and network, the
-setup-link service, the list, the pinning, the inlined content and the zip. `node
-test/nas-install.mjs IMAGE` (Image checks, and the **compose-install** job of Deploy
-tests on a task branch) pushes the image to a registry on the runner, builds this
-commit's assets pinned to it, and on plain Docker (no installer, `.env` or systemd) fills
-in only the two values: the one file and the zip each start, the init withholds the link
-and the setup-link service prints it, the containers run the pinned images and the
-configs byte for byte, the secret files have their owners and modes, and the setup page
-and its token answer through Caddy, which stands in for the certificate authority with its
-internal one for a `.localhost` name. A second `up`, a restart, and `down` and `up` keep
-every secret. `node test/nas-https.mjs IMAGE` (the same jobs, amd64) starts each route in
-turn, with a Caddy standing in for the NAS's proxy (on the host's network, appending the
-visitor as DSM's does) and for `cloudflared` (in the tunnel service's place, writing
-`CF-Connecting-IP`): the setup-link service logs what to fix until the way in exists and
-then prints the link, setup answers, the access log keeps its cuts, requests that forge
-`X-Forwarded-For`, `X-Real-IP` and `CF-Connecting-IP` still meet their own address's rate
-limit while another address gets through, and only local test mode reports a test
-install. It also pulls the pinned `cloudflared` image and runs it. The Release workflow's
-dry run runs `node test/nas-install.mjs --assets DIR` on the assets it built.
+setup-link service, the updater's socket, folder and network, the list, the pinning, the
+inlined content and the zip. `node test/nas-install.mjs IMAGE UPDATER_IMAGE` (Image checks,
+and the **compose-install** job of Deploy tests on a task branch) pushes both images to a
+registry on the runner, builds this commit's assets pinned to them, and on plain Docker
+(no installer, `.env` or systemd) fills in only the two values: the one file and the zip
+each start, the init withholds the link and the setup-link service prints it, the
+containers run the pinned images and the configs byte for byte, the secret files have
+their owners and modes, the updater pins the app's image in an `.env` this user owns (mode
+600) and alone holds the Docker socket and the project folder, with no port, and the setup
+page and its token answer through Caddy, which stands in for the certificate authority
+with its internal one for a `.localhost` name. A second `up`, a restart, and `down` and
+`up` keep every secret and the pin. `node test/nas-https.mjs IMAGE UPDATER_IMAGE` (the same
+jobs, amd64) starts each route in turn, with a Caddy standing in for the NAS's proxy (on
+the host's network, appending the visitor as DSM's does) and for `cloudflared` (in the
+tunnel service's place, writing `CF-Connecting-IP`): the setup-link service logs what to
+fix until the way in exists and then prints the link, setup answers, the access log keeps
+its cuts, requests that forge `X-Forwarded-For`, `X-Real-IP` and `CF-Connecting-IP` still
+meet their own address's rate limit while another address gets through, and only local
+test mode reports a test install. It also pulls the pinned `cloudflared` image and runs
+it. The Release workflow's dry run runs `node test/nas-install.mjs --assets DIR` on the
+assets it built. The updater's own updates have their test in
+[The updater sidecar](#the-updater-sidecar).
+
+### The updater sidecar
+
+The one-file Compose install's `updater` service installs its updates: the nightly patch
+release, and the version an owner confirms with **Update now** in Settings → Updates
+([Update now](../docs/update-reference.md#update-now)). It is the only service that holds
+the Docker socket. It mounts the project folder at `/install`, publishes no port, listens
+on nothing, and is on its own `updater` network, which it shares with no other service.
+It gets none of the bootstrap secrets: its only environment is its schedule
+(`UPDATER_REQUEST_SECONDS` and `UPDATER_PATCH_SECONDS`, from the project's `.env`). It runs
+as root with only `CHOWN`, `DAC_OVERRIDE` and `FOWNER`, under a 256 MiB limit
+(`UPDATER_MEMORY_LIMIT`).
+
+**The image** is `updater/Dockerfile`: Alpine 3.22, pinned by digest, its packages upgraded
+to the release's security fixes at build time, with dash as `sh`,
+mawk, GNU tools, curl, OpenSSL, flock and Alpine's Docker CLI and Compose plugin (which
+still talk to older engines, such as a NAS's), holding this commit's `update.sh`, `lib.sh`
+(stamped with the release's `updater_version`) and both public signing keys, and
+`updater/updater.sh` as `plaingym-updater`. Releases build it on each native runner beside
+the app's image and publish it as `OWNER/updater` with the same tags; the manifest names
+it as `updater_image=NAME:TAG@sha256:…`, which `lib.sh`'s `manifest_check` checks when
+present, and the release's `compose.yaml` pins it by that digest.
+
+**What it runs** is the installer's own updater, the project folder's `update.sh`, so its
+lock, signed manifests, rollback floor, snapshot, health check and rollback are the same
+as on an installer install. `plaingym-updater` (the container's command):
+
+* finds its own Compose project and the project folder's path on the host from its own
+  container (through the socket), and links that path to `/install` inside the
+  container, so `update.sh` runs in the folder at the host's path and the paths Compose
+  gives Docker (the zip's config files) are the host's;
+* refuses to run while `compose.yaml`'s app image line doesn't read `${APP_IMAGE:…`, since
+  an update couldn't keep its version;
+* puts `update.sh`, `lib.sh` and `release-signing.pem` from its image in the folder where
+  they are missing (and `prerelease-signing.pem` on the nightly channel); after that each
+  release's signed deployment files replace `update.sh` and `lib.sh` there, as on an
+  installer install, and its systemd units go to a folder inside the container nobody
+  reads (`systemctl` is a stand-in that only reloads);
+* on its first start writes `APP_IMAGE=` to `.env` with the image `compose.yaml` names when
+  `.env` names none (the release's, by digest, which is what that start runs), keeping any
+  other line, and from then on `update.sh` changes it. With a release's `compose.yaml` it
+  never reads the pin from the app's container: after an update by hand (a newer release's
+  `compose.yaml` and no `APP_IMAGE` line), the only app container can still be the old,
+  stopped one while the new one waits for PostgreSQL. Only a `compose.yaml` that names no
+  image of its own (the repository's `compose.nas.yaml`) is pinned from the running app.
+  Every start of the project reads it, since the release's `compose.yaml` takes the app's
+  image from it, so a restart or a rebuild in Container Manager keeps the installed version;
+* gives `.env` and the files its `COMPOSE_FILE` names back to the owner of `compose.yaml`
+  (keeping their modes) after writing them as root, so that owner can run `docker compose`
+  in the folder without `sudo`;
+* runs `update.sh --patch` at start and then every `UPDATER_PATCH_SECONDS` (3600), which
+  acts once a night in the owner's window, and `update.sh --request` every
+  `UPDATER_REQUEST_SECONDS` (300). `plaingym-updater patch [--now]` and
+  `plaingym-updater request` run one of them at once (`docker compose exec updater …`). A
+  stop signal reaches the running `update.sh`, whose exit handler puts the app back;
+  `stop_grace_period` is three minutes.
+
+**`update.sh --request`** reads `request=` from `gym-app auto-update check` as untrusted. It
+installs the version only when it is a newer release of the install's channel (else
+`not_offered`), backups are set up, the signed manifest lists it, the image's digest and
+version label match, and the signed rollback floor covers the running version (else
+`rollback_floor_above`); then it swaps the image as `./update.sh IMAGE` does (snapshot,
+migrations, health check, rollback). Every outcome naming the version is queued with a
+trailing `request` field, and a refusal (`skipped`) is recorded with `--trigger request`,
+so it ends the owner's request as failed; the app ends the request on any other result
+for that version by itself, so those go without the flag. The nightly run's queue lines
+keep their seven fields. With no request it changes nothing. A failed rollback that
+leaves the update's attempt record behind is reported once: later runs settle it again
+without reporting it, and the first that puts the previous version back reports the
+recovery, with when the app went down.
+
+**Not in the sidecar:** an installer install keeps its systemd timer and `update.sh` on the
+host. The sidecar never takes a rollback or a key rotation from the app.
+
+**Tests.** `node test/updater-sidecar.mjs IMAGE UPDATER_IMAGE` (the **updater-sidecar** job
+of Deploy tests) publishes releases v1.0.0 to v1.2.0 from the two images, relabelled, with
+`release/publish.sh` to a registry on the runner and signs them with a throwaway key;
+`test/github-stand-in.mjs` serves their release list and assets as `github.com` and
+`api.github.com`, with a certificate from a throwaway authority the app and the updater
+trust through `compose.override.yaml`. On v1.0.0's `compose.yaml` asset it checks that the
+nightly run installs a patch and pins it, that a patch whose health check fails rolls back
+and keeps the pin, that Update now installs a newer minor, that Update now refuses and
+records a release whose rollback floor is above the running version, and requests the app
+never offered (written straight into its database), that after an update by hand (v1.2.0's
+`compose.yaml` and no pin) the updater pins v1.2.0 and a stop and start keeps it, and that
+only the updater holds the Docker socket and the folder. `test/patch.sh` covers `--request`
+with fixtures, including a failed rollback that is reported once.
 
 #### The Synology install script
 
@@ -753,13 +848,14 @@ The owner fills in the values at its top (`GYM_HOSTNAME`, `ACME_EMAIL`, `HTTPS_R
    configuration.
 
 **Run again** with a `compose.yaml` in the folder, it downloads and writes nothing but the
-report: it reads the installed file's route, address and release, says where the values
+report: it reads the installed file's route and address, and the release the project runs
+(the updater's `APP_IMAGE` pin in `.env`, else the file's own), says where the values
 at its top differ, runs `up -d` only when the `app` container isn't running, and writes the
 report again. It never replaces an installed file, so it doesn't update.
 
 **Tests.** `release/nas-assets.test.mjs` checks the script's keys against the two `.pem`
 files, its repository against `install.sh`'s, its empty defaults, and that each route and
-value line it fills in is in `compose.nas.yaml`. `node test/synology-install.mjs IMAGE`
+value line it fills in is in `compose.nas.yaml`. `node test/synology-install.mjs IMAGE UPDATER_IMAGE`
 (Image checks on amd64, and the **compose-install** job) builds the assets as
 `nas-install.mjs` does and serves them over HTTPS from a stand-in for GitHub's release
 downloads, with manifests signed by throwaway keys that a copy of the asset trusts in
@@ -1481,9 +1577,10 @@ sudo sh deploy/test/rollback.sh
 sudo sh deploy/test/rotate-key.sh
 node deploy/test/smoke.mjs IMAGE
 node deploy/test/secret-files.mjs IMAGE
-node deploy/test/nas-install.mjs IMAGE
-node deploy/test/nas-https.mjs IMAGE
-node deploy/test/synology-install.mjs IMAGE
+node deploy/test/nas-install.mjs IMAGE UPDATER_IMAGE
+node deploy/test/nas-https.mjs IMAGE UPDATER_IMAGE
+node deploy/test/synology-install.mjs IMAGE UPDATER_IMAGE
+node deploy/test/updater-sidecar.mjs IMAGE UPDATER_IMAGE
 ```
 
 `secret-files.mjs` starts PostgreSQL and the app with only `<NAME>_FILE` set
@@ -1510,10 +1607,11 @@ to a `task/**` branch that changes a file under `deploy/`,
 `.github/workflows/deploy-tests.yml` runs the shell tests, ShellCheck, the demo's
 Python tests and the `deploy/release` node tests once, on amd64 and with no image
 build, in the **Deploy tests** workflow. Its second job, **compose-install**, builds
-the commit's amd64 image from Image checks' build cache (writing none) and runs
-`nas-install.mjs`, `nas-https.mjs` and `synology-install.mjs` on it
-([The Synology install script](#the-synology-install-script)). A later push whose commits change none of those paths
-starts no run.
+the commit's amd64 image from Image checks' build cache (writing none) and its updater
+image, and runs `nas-install.mjs`, `nas-https.mjs` and `synology-install.mjs` on them
+([The Synology install script](#the-synology-install-script)); its third,
+**updater-sidecar**, builds both the same way and runs `updater-sidecar.mjs`. A later
+push whose commits change none of those paths starts no run.
 
 ## Releases
 
@@ -1590,7 +1688,10 @@ branch's minor version, so a new migration fails before tagging. The workflow th
 builds the image natively on amd64 and arm64 without the build cache, labelled
 with the version and commit, runs the smoke test on each, and `release/publish.sh`
 pushes `ghcr.io/OWNER/app:vX.Y.Z-amd64` and `-arm64`, then the multi-arch
-`ghcr.io/OWNER/app:vX.Y.Z` over exactly those two. The release signing key never
+`ghcr.io/OWNER/app:vX.Y.Z` over exactly those two. The same jobs build the
+[updater sidecar](#the-updater-sidecar)'s image, also without the cache, labelled the same,
+with `lib.sh` stamped with the version, and `publish.sh --updater-archive` pushes it as
+`ghcr.io/OWNER/updater` the same way. The release signing key never
 reaches CI: the workflow holds no key and uses no environment, and it creates a
 **draft** GitHub release with the unsigned `release-manifest.txt` (`publish.sh
 --unsigned`), `plaingym-deploy-vX.Y.Z.tar.gz`, `bootstrap.sh`, and the one-file
@@ -1657,6 +1758,7 @@ host.systemd/plaingym-update.service=sha256:<64 hex digits>
 host.systemd/plaingym-update.timer=sha256:<64 hex digits>
 postgres_image=postgres:18@sha256:<64 hex digits>
 caddy_image=caddy:2.11.9-alpine@sha256:<64 hex digits>
+updater_image=ghcr.io/plaingym/updater:v1.2.3@sha256:<64 hex digits>
 nas.compose.yaml=sha256:<64 hex digits>
 nas.compose-files.zip=sha256:<64 hex digits>
 nas.synology-install.sh=sha256:<64 hex digits>
@@ -1672,6 +1774,10 @@ released=2026-11-03T12:00:00Z
   `postgres:18` or `postgres:18.N`, and `caddy:2.N.N-alpine`, by digest). The updater
   moves installs to them ([PostgreSQL and Caddy images](../docs/update-reference.md#postgresql-and-caddy-images));
   both or neither must be present, and older updaters ignore them.
+* `updater_image` is the updater sidecar's multi-arch index, tagged with the version
+  (`+` as `_`), which the release's `compose.yaml` pins. `manifest_check` refuses one that
+  isn't `NAME:TAG@sha256:…` with this version's tag; releases before the sidecar have
+  none, and older updaters ignore it.
 * `deploy_archive` names the release's deployment files and `deploy_archive_sha256`
   is their SHA-256, checked by the release `bootstrap.sh` and the updater.
   `host_format=1` requires all seven `host.*` digests and the archive fields.
@@ -1810,8 +1916,9 @@ changes, not for a gym's live data.
   runs the base release's image instead (the newest release merged into `next`, which the
   nightly's version follows): when it passes, that release is the floor, so an install on
   it can follow the nightly; otherwise the nightly itself.
-* **What is published.** `ghcr.io/OWNER/app:vX.Y.0-nightly.N` (and its `-amd64` and
-  `-arm64` images), and a GitHub release marked as a prerelease, never as latest, with
+* **What is published.** `ghcr.io/OWNER/app:vX.Y.0-nightly.N` and
+  `ghcr.io/OWNER/updater:vX.Y.0-nightly.N` (each with its `-amd64` and `-arm64` images), and
+  a GitHub release marked as a prerelease, never as latest, with
   `release-manifest.txt`, its signature, `plaingym-deploy-vX.Y.0-nightly.N.tar.gz` and the
   one-file Compose install's assets (`compose.yaml` and `compose-files.zip`, pinned to the
   nightly's image, and `synology-install.sh`, each listed in its signed manifest), but no
@@ -1826,7 +1933,10 @@ changes, not for a gym's live data.
   file list (`host_files`), host and manifest formats and image patterns with `main`'s,
   which its publishing scripts use. If `next` changes any of them, it fails with "next
   changes the release contract" and publishes nothing until that change is promoted to
-  `main`.
+  `main`. It does the same for the one-file Compose install: when `next`'s
+  `compose.nas.yaml` reads another set of `${…_IMAGE}` variables than `main`'s (which
+  `main`'s `publish.sh` pins), or its `release/nas-assets.txt` another set of asset kinds,
+  it fails with "next changes the Compose install's images or asset kinds".
 * **The last 14 kept.** After each run on `main`, whether or not it published, the
   workflow's `prune` job (`scripts/release/prune-nightlies.mjs`) keeps the 14 highest
   nightlies (published releases GitHub marks as prereleases, with a
@@ -1839,13 +1949,13 @@ changes, not for a gym's live data.
   images an earlier run left behind. It never deletes a tag, a stable release or image
   (nor a version that also carries a stable tag), a draft, or a `v0.Y.Z` prerelease. A
   failed delete doesn't stop the others; the job then fails. Deleting needs the `app` package to give this repository's Actions the Admin
-  role.
+  role. The `updater` package's nightly versions are not deleted.
 * **A night that stops after pushing images.** If a run pushes
   `ghcr.io/OWNER/app:vX.Y.0-nightly.N` but fails before creating the release, later runs
   that plan the same version refuse it, naming the commit the images carry. Re-run that
   night's run (it publishes the same commit; its build files are kept 3 days, so after
-  that re-run all its jobs), or delete the three package versions tagged
-  `vX.Y.0-nightly.N`, `vX.Y.0-nightly.N-amd64` and `vX.Y.0-nightly.N-arm64`, then run
-  **Prerelease** again. A run stopped while uploading its release files also leaves a
+  that re-run all its jobs), or delete the package versions tagged
+  `vX.Y.0-nightly.N`, `vX.Y.0-nightly.N-amd64` and `vX.Y.0-nightly.N-arm64` of both the
+  `app` and the `updater` packages, then run **Prerelease** again. A run stopped while uploading its release files also leaves a
   draft release, which is refused until it is deleted; its images are already pushed, so
   then recover as above.

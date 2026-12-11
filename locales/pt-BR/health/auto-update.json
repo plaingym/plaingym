@@ -41,6 +41,7 @@
   "reason.signature_invalid": "A assinatura do manifesto da versão não foi confirmada, então a versão não foi instalada.",
   "reason.rollback_floor_above": "O piso de reversão assinado da versão está acima da versão em execução, então voltar dela exigiria uma restauração, e ela não se instala sozinha. Uma noite futura tenta de novo a partir de uma versão mais nova, ou instale manualmente com update.sh, como descreve o guia de atualização.",
   "reason.release_key_copy_failed": "Não foi possível manter a chave de assinatura do servidor nos arquivos de implantação da nova versão, então nada foi instalado. Confira o espaço livre e as permissões da pasta de instalação; a próxima verificação noturna tenta de novo.",
+  "reason.not_offered": "O Atualizar agora instala só uma versão mais nova do canal de atualização desta instalação, e esta versão não é uma delas, então nada foi instalado.",
   "reason.pull_failed": "Não foi possível baixar a imagem da nova versão. A próxima verificação noturna tenta de novo.",
   "reason.digest_mismatch": "A imagem baixada não confere com o manifesto assinado da versão, então não foi instalada.",
   "reason.image_check_failed": "Não foi possível comparar as mudanças de banco de dados entre a versão nova e a atual, então nada foi instalado.",
