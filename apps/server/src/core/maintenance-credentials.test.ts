@@ -14,7 +14,9 @@ import { assertMaintenanceCredentials, maintenanceVariables, restoreStagingDirec
 import { startRuntime, type Runtime } from './runtime.js';
 
 const secret = 'maintenance:private-password@postgres:5432/plaingym';
-const credentials = { MAINTENANCE_PASSWORD: 'private-password', MAINTENANCE_DATABASE_URL: 'postgres://' + secret };
+const credentials = {
+  MAINTENANCE_PASSWORD: 'private-password', MAINTENANCE_PASSWORD_FILE: '/run/secrets/private-password', MAINTENANCE_DATABASE_URL: 'postgres://' + secret,
+};
 const production = { NODE_ENV: 'production' };
 describe('maintenance credentials', () => {
   it.each(maintenanceVariables)('refuses %s in multi mode, naming the variable but never its value', (name) => {

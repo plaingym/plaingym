@@ -2,7 +2,7 @@
 import { tenancyMode } from './tenancy.js';
 
 /** Variables that grant the `maintenance` role, which bypasses row-level security. */
-export const maintenanceVariables = ['MAINTENANCE_PASSWORD', 'MAINTENANCE_DATABASE_URL'] as const;
+export const maintenanceVariables = ['MAINTENANCE_PASSWORD', 'MAINTENANCE_PASSWORD_FILE', 'MAINTENANCE_DATABASE_URL'] as const;
 
 /**
  * In production `multi` mode the app process never holds the `maintenance` role: with it, one compromised

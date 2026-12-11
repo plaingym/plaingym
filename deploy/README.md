@@ -426,6 +426,91 @@ URL-safe values and an image pin, protect it with `chmod 600 .env`, and run
 runtime/maintenance roles on each app start; a healthy TCP database probe alone
 does not establish correct role initialization.
 
+### Secret files
+
+The six bootstrap secrets, `POSTGRES_PASSWORD`, `APP_PASSWORD`,
+`MAINTENANCE_PASSWORD`, `APP_ENCRYPTION_KEY`, `AUTH_SECRET` and `SETUP_TOKEN`,
+can each be given as a file instead: `<NAME>_FILE` names the file, and its
+content without trailing newlines is the value. One rule holds everywhere the
+image reads them:
+
+* The variable alone still works, as `compose.yaml` in this folder passes them
+  from `.env`.
+* A variable that is set, not empty, and differs from its file refuses the start:
+  `APP_ENCRYPTION_KEY is set and differs from the file APP_ENCRYPTION_KEY_FILE
+  names; remove one of the two. Refusing to start`. Equal values are accepted.
+  A file that can't be read or is empty refuses too. Messages name the variable
+  and the path, never a value.
+* When `DATABASE_URL` is unset and `APP_PASSWORD_FILE` is set, the URL is built
+  as `postgres://app:<password>@PGHOST:PGPORT/POSTGRES_DB` (defaults `postgres`,
+  `5432`, `plaingym`); `MAINTENANCE_DATABASE_URL` likewise from
+  `MAINTENANCE_PASSWORD_FILE`. Given URLs are kept. Passwords stay URL-safe, as
+  the init and the installer make them.
+* In multi-gym mode `MAINTENANCE_PASSWORD_FILE` is refused like
+  `MAINTENANCE_PASSWORD` ([Which process holds the maintenance role](#which-process-holds-the-maintenance-role)).
+
+The app image applies it in its entrypoint, in `/app/deploy/database.sh` and in
+`gym-app` (all three source `/app/deploy/secret-files.sh`), and in
+`/app/maintenance.mjs`, so `docker compose exec` and `docker compose run
+--entrypoint node app /app/maintenance.mjs …` read the same files.
+`postgres/01-roles.sh` reads `APP_PASSWORD_FILE` and `MAINTENANCE_PASSWORD_FILE`
+by the same rule on PostgreSQL's first start. PostgreSQL's own image reads
+`POSTGRES_PASSWORD_FILE` itself and refuses `POSTGRES_PASSWORD` beside it even
+when the two are equal, so give the `postgres` service only one of them.
+
+The files live in a volume mounted at `/run/secrets/plaingym`, read-only in the
+`postgres` and `app` services. The init gets all six `<NAME>_FILE` variables;
+`postgres` gets `POSTGRES_PASSWORD_FILE` and the two role passwords'; the `app`
+service gets the other five and never `POSTGRES_PASSWORD_FILE`, since the app
+doesn't use that password and its `node` user can't read the file, so a start
+that names it refuses:
+
+| Variable | Path | Owner, mode |
+| :--- | :--- | :--- |
+| `POSTGRES_PASSWORD_FILE` | `/run/secrets/plaingym/postgres_password` | `999:999` (`postgres`), `0600` |
+| `APP_PASSWORD_FILE` | `/run/secrets/plaingym/app_password` | `1000:999` (`node`, group `postgres`), `0640` |
+| `MAINTENANCE_PASSWORD_FILE` | `/run/secrets/plaingym/maintenance_password` | `1000:999`, `0640` |
+| `APP_ENCRYPTION_KEY_FILE` | `/run/secrets/plaingym/app_encryption_key` | `1000:1000` (`node`), `0600` |
+| `AUTH_SECRET_FILE` | `/run/secrets/plaingym/auth_secret` | `1000:1000`, `0600` |
+| `SETUP_TOKEN_FILE` | `/run/secrets/plaingym/setup_token` | `1000:1000`, `0600` |
+
+`999` is the `postgres` user of the Debian PostgreSQL image `compose.yaml` pins
+(the Alpine images use `70`), and `1000` the app image's `node` user. The two role
+passwords are read by both, so `postgres` reads them through the group.
+
+**The init.** `gym-app init` is a one-shot command in the app image that makes the
+files. The entrypoint passes it straight through, so a service can run it as
+`command: [gym-app, init]` with the app's environment plus
+`POSTGRES_PASSWORD_FILE`. For each secret whose
+`<NAME>_FILE` is set, it keeps an existing file unchanged; a missing one is
+seeded from the variable when that is set, otherwise made from 32 random bytes
+as 64 hex characters (the installer's length). It checks every secret before
+writing the first file and refuses a variable that differs from an existing
+file. A file is written whole beside its target and then linked into place, so it
+never replaces one and a stopped run never leaves part of a secret. The init runs
+as root (`user: "0"`) with Docker's default capabilities, or at least `CHOWN` and
+`DAC_OVERRIDE`, so each new file gets the owner and mode above and it can read
+every existing one; without root it refuses to create a file.
+
+Its output, one line per secret in the order above, then the link:
+
+```text
+generated APP_ENCRYPTION_KEY_FILE /run/secrets/plaingym/app_encryption_key
+seeded APP_PASSWORD_FILE /run/secrets/plaingym/app_password from APP_PASSWORD
+kept AUTH_SECRET_FILE /run/secrets/plaingym/auth_secret
+Setup link: https://gym.example.org/setup#token=…
+```
+
+The setup link is built from `PUBLIC_ORIGIN`, else `https://` plus
+`GYM_HOSTNAME`, and the setup token's file, else `SETUP_TOKEN`; it is the only
+line that holds a secret. It exits `0` when every file is in place and the link
+printed. It exits `1` with a message on stderr otherwise, including after writing
+the files when neither address variable is set. Running it again changes nothing.
+Never delete a file the init made: a new one would hold a new value. The roles
+keep the passwords they were created with, and a new `APP_ENCRYPTION_KEY` can't
+read the stored secrets the old one encrypted (only a restore from a backup
+recovers them).
+
 ### Which process holds the maintenance role
 
 The app connects as `app`, which row-level security confines to one gym at a
@@ -458,7 +543,8 @@ it for `snapshot` and `snapshot-check`.
   On an app-only restart, the membership check still runs, so a privileged
   grant made after migrations blocks the next start.
   In production (`NODE_ENV=production`, as in the image) the app refuses to
-  start when either variable is set, naming the variable. Without the role,
+  start when either variable, or `MAINTENANCE_PASSWORD_FILE`, is set, naming
+  the variable. Without the role,
   multi-gym installs have no in-process backups or restore: their app ignores
   `BACKUP_STAGING_DIR` (the Compose files leave it unset), so the setup
   wizard's restore answers that it isn't configured and no restore gate
@@ -1092,7 +1178,16 @@ sudo sh deploy/test/floor.sh
 sudo sh deploy/test/rollback.sh
 sudo sh deploy/test/rotate-key.sh
 node deploy/test/smoke.mjs IMAGE
+node deploy/test/secret-files.mjs IMAGE
 ```
+
+`secret-files.mjs` starts PostgreSQL and the app with only `<NAME>_FILE` set
+([Secret files](#secret-files)): `gym-app init` generates the files with their
+owners and modes, keeps them unchanged when run again and refuses a differing
+variable; the roles, migrations and app start from the files; `gym-app`,
+`database.sh` and `maintenance.mjs` read them through `docker compose exec` and
+`run --entrypoint node`; and a differing `APP_ENCRYPTION_KEY` refuses each of
+them without printing either value. Image checks runs it after the smoke test.
 
 Image checks runs the shell tests in `deploy/test/` on both CPU architectures
 (the release and rollback tests on amd64 only) where it builds the image. A push

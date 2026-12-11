@@ -1,6 +1,9 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
 set -eu
+# `docker compose exec app /app/deploy/database.sh` skips the entrypoint, so the secret files are read here too.
+# shellcheck source=deploy/container/secret-files.sh
+. "$(dirname -- "$0")/secret-files.sh"
 export PGHOST="${PGHOST:-postgres}" PGPORT="${PGPORT:-5432}" PGDATABASE="${POSTGRES_DB:-plaingym}" PGCONNECT_TIMEOUT=5
 # Every command except `wait` connects as the maintenance role (BYPASSRLS).
 maintenance() { export PGUSER=maintenance PGPASSWORD="${MAINTENANCE_PASSWORD:?required}"; }

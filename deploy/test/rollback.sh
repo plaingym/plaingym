@@ -37,7 +37,7 @@ ARG VERSION
 LABEL org.opencontainers.image.version=$VERSION
 RUN mkdir -p /www && printf '%s\n' "$VERSION" > /www/index.html
 COPY node /usr/local/bin/node
-COPY database.sh entrypoint.sh /app/deploy/
+COPY database.sh entrypoint.sh secret-files.sh /app/deploy/
 RUN chmod 755 /usr/local/bin/node /app/deploy/*.sh
 WORKDIR /www
 ENTRYPOINT ["/app/deploy/entrypoint.sh"]
@@ -73,6 +73,8 @@ COMMAND
 # shellcheck disable=SC2016
 sed '/^umask 077$/a [ "$(cat /state/crash-entrypoint 2>/dev/null || true)" != "$(cat /www/index.html)" ] || exit 1' \
   "$source_dir/container/entrypoint.sh" > "$temporary/build/entrypoint.sh"
+# The real entrypoint sources the secret files rule beside it.
+cp "$source_dir/container/secret-files.sh" "$temporary/build/"
 docker build -q --build-arg VERSION=1.1.0 -t "$run_id:oldest" "$temporary/build" >/dev/null
 docker build -q --build-arg VERSION=1.2.0 -t "$run_id:old" "$temporary/build" >/dev/null
 docker build -q --build-arg VERSION=1.3.0 -t "$run_id:new" "$temporary/build" >/dev/null

@@ -117,6 +117,8 @@ jobs:
           SOURCE_URL: ''
           SMOKE_IMAGE_SOURCE_URL: ${{ env.SOURCE_URL }}
         run: node deploy/test/smoke.mjs "$IMAGE"
+      - name: Test bootstrap secrets given as files
+        run: node deploy/test/secret-files.mjs "$IMAGE"
       - name: Test compatibility harness with the current image
         if: matrix.arch == 'amd64'
         run: node --input-type=module -e 'import { smokePreviousImage } from "./deploy/release/previous-smoke.mjs"; smokePreviousImage(process.env.IMAGE, process.env.IMAGE, process.cwd(), "HEAD");'

@@ -104,6 +104,24 @@ and the Repo compliance workflow runs them even for Markdown-only changes.
 Passwords must be URL-safe (the installer uses hex). Changing one in `.env` doesn't
 change an existing database: the roles keep the password they were created with.
 
+## Secrets as files
+
+Each bootstrap secret can be given as a file instead of its variable
+([deployment notes](../deploy/README.md#secret-files), which also list the paths and `gym-app init`, the
+command that makes the files). The value is the file's content without trailing newlines. A variable that is set and
+differs from its file, or a file that can't be read or is empty, refuses the start with a message naming the variable.
+When `DATABASE_URL` or `MAINTENANCE_DATABASE_URL` is unset, it is built from the role password's file, `PGHOST`,
+`PGPORT` and `POSTGRES_DB`.
+
+| Variable | Default | Meaning |
+| :--- | :--- | :--- |
+| `POSTGRES_PASSWORD_FILE` | unset | A file holding `POSTGRES_PASSWORD`. The PostgreSQL image reads it itself, and refuses it beside `POSTGRES_PASSWORD`. |
+| `APP_PASSWORD_FILE` | unset | A file holding `APP_PASSWORD`; read by the app image and `postgres/01-roles.sh`. |
+| `MAINTENANCE_PASSWORD_FILE` | unset | A file holding `MAINTENANCE_PASSWORD`; read by the app image and `postgres/01-roles.sh`. Refused in a multi-gym app container, as the variable is. |
+| `APP_ENCRYPTION_KEY_FILE` | unset | A file holding `APP_ENCRYPTION_KEY`. |
+| `AUTH_SECRET_FILE` | unset | A file holding `AUTH_SECRET`. |
+| `SETUP_TOKEN_FILE` | unset | A file holding `SETUP_TOKEN`. |
+
 ## File storage
 
 | Variable | Default | Meaning |

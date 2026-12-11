@@ -57,7 +57,7 @@ maintenance credentials (`deploy/README.md`, "Which process holds the maintenanc
 | `apps/server/src/infra/` | The only code that talks to outside systems: `auth` (Better Auth), `jobs` (the PostgreSQL queue), `email` (SMTP), `sms` (Twilio REST), `payments` (Stripe), `storage` (local disk and S3), `pdf`, `age` (backup encryption). |
 | `apps/server/src/public/` | Server-rendered public pages (`/join`, `/trial`, `/drop-in`, `/privates`) and signed-link pages (`/l/*`). |
 | `apps/server/src/modules/` | Optional feature modules a gym can switch off; today the public website. |
-| `apps/server/src/cli/` | `gym-app` commands: setup link, owner password reset, gym creation (multi-gym mode), migrate, restore, webhook replay. |
+| `apps/server/src/cli/` | `gym-app` commands: setup link, owner password reset, gym creation (multi-gym mode), migrate, restore, webhook replay, and `init`, which makes an install's secret files (`deploy/README.md`, "Secret files"). |
 | `apps/server/src/demo/` | Demo mode: sandbox gyms with sample data. Not loaded unless `DEMO_MODE=true`. |
 | `apps/web/` | The React app for `/admin`, `/portal`, `/kiosk`, `/setup` and `/login` (`apps/web/README.md`). |
 | `packages/db/` | Drizzle schema, generated migrations, the security SQL, and the only code that opens database connections (`packages/db/README.md`). |
