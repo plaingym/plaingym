@@ -1027,6 +1027,8 @@ make_install host-manual
 host_release
 expect_status 0 "$target"
 pinned "$target"
+# An update by hand reports at once: only the unattended runs wait for the start to settle.
+never 'inspect container-1'
 cmp -s "$case_dir/update.sh" "$FIXTURES/host/deploy/update.sh"
 expect_status 0 --rollback
 old_hosts "$PREVIOUS_ID"
@@ -2205,11 +2207,79 @@ pinned "$target"
 recorded '--result updated --from v1.2.3 --to v1.2.5'
 [ "$(wc -l < "$RECORDS")" -eq 1 ]
 grep -qx 'Update now: updated from v1.2.3 to v1.2.5.' "$temporary/output"
+# It waited for the start to settle before pinning, and its in-flight marker went with the swap.
+[ "$(line_of 'inspect container-1')" -lt "$(line_of 'auto-update record')" ]
+[ ! -e "$case_dir/.auto-update.inflight" ]
 make_install request-rolled-back
 printf 'request=1.2.5\n' >> "$FIXTURES/check"
 expect_status 1 FAIL_AT=health --request
 pinned ghcr.io/example/app:v1.2.3
 recorded '--result rolled_back --reason health_check_failed --from v1.2.3 --to v1.2.5 --failures 1'
+# A release that passes its first health check and then restarts is rolled back too, as in the nightly run.
+make_install request-settle
+printf 'request=1.2.5\n' >> "$FIXTURES/check"
+expect_status 1 FAIL_AT=settle --request
+pinned ghcr.io/example/app:v1.2.3
+recorded '--result rolled_back --reason health_check_failed --from v1.2.3 --to v1.2.5 --failures 1'
+[ "$(wc -l < "$RECORDS")" -eq 1 ]
+grep -qx 'Update now: rolled_back, health_check_failed (running v1.2.3, newest v1.2.5).' "$temporary/output"
+grep 'up -d ' "$CALLS" | tail -n 1 | grep -q "IMAGE=$PREVIOUS_ID"
+[ ! -e "$case_dir/.auto-update.inflight" ] && [ ! -e "$case_dir/.schema-attempt" ]
+# A rollback that fails after the attempt was settled (the previous image doesn't start) keeps the in-flight marker,
+# marked rollback_failed: the failure is reported once, later runs start the pinned image again without reporting it,
+# and the first that runs it reports the recovery, with when the app went down; nothing is reported after that.
+make_install request-restart-failed
+printf 'request=1.2.5\n' >> "$FIXTURES/check"
+expect_status 1 FAIL_AT=rollback --request
+grep -qx 'Update now: failed, rollback_failed (from v1.2.3 to v1.2.5).' "$temporary/output"
+[ ! -s "$RECORDS" ] && [ ! -e "$case_dir/.schema-attempt" ]
+[ "$(wc -l < "$case_dir/auto-update.result")" -eq 1 ]
+grep -Eq '^v1\.2\.3 v1\.2\.5 [0-9T:Z-]+ rollback_failed$' "$case_dir/.auto-update.inflight"
+down=$(cut -d ' ' -f 3 "$case_dir/.auto-update.inflight")
+pinned ghcr.io/example/app:v1.2.3
+: > "$CALLS"
+expect_status 1 FAIL_AT=pinned --request
+expect_status 1 FAIL_AT=pinned FAKE_HOUR=14 --patch
+grep -q 'still does not start' "$temporary/output"
+grep -q ' up -d --no-deps --wait --wait-timeout 90 app IMAGE=configured' "$CALLS"
+never 'auto-update check'
+[ ! -s "$RECORDS" ] && [ "$(wc -l < "$case_dir/auto-update.result")" -eq 1 ] && [ -e "$case_dir/.auto-update.inflight" ]
+expect_status 1 --request
+[ "$(wc -l < "$RECORDS")" -eq 2 ]
+head -n 1 "$RECORDS" | grep -Eq '^--at [0-9T:Z-]+ --result failed --reason rollback_failed --from v1\.2\.3 --to v1\.2\.5 --failures 1$'
+recorded "--result rolled_back --reason rollback_failed --from v1.2.3 --to v1.2.5 --failures 1 --down-at $down"
+grep -qx 'Automatic patch update: rolled_back, rollback_failed (running v1.2.3, newest v1.2.5).' "$temporary/output"
+[ ! -e "$case_dir/.auto-update.inflight" ] && [ ! -e "$case_dir/auto-update.result" ]
+pinned ghcr.io/example/app:v1.2.3
+# The rolled_back result ended the app's request.
+checks
+: > "$RECORDS"
+expect_status 0 --request
+expect_status 0 FAKE_HOUR=14 --patch
+[ ! -s "$RECORDS" ]
+# The failed update changed the database (a recovery record): the pinned version can't run on it, so no run starts it
+# again. A marker whose failure was reported goes without a word; one that wasn't is reported once.
+recovery_record() {
+  printf '%s\tv1.2.3\tv1.2.5\t%s\tv1.2.5\t%s\n' "$(printf 'c%.0s' $(seq 64))" "$digest" 01234567-89ab-7def-8123-456789abcdef > "$case_dir/.schema-recovery"
+}
+make_install request-recovery-reported
+recovery_record
+printf 'v1.2.3 v1.2.5 2026-11-03T09:02:00Z rollback_failed\n' > "$case_dir/.auto-update.inflight"
+: > "$FIXTURES/down"
+expect_status 0 --request
+grep -q "Retry v1.2.5 with ./update.sh IMAGE" "$temporary/output"
+[ ! -e "$case_dir/.auto-update.inflight" ] && [ ! -s "$RECORDS" ] && [ ! -e "$case_dir/auto-update.result" ]
+never ' up -d '
+make_install request-recovery-unreported
+recovery_record
+printf 'v1.2.3 v1.2.5 2026-11-03T09:02:00Z -\n' > "$case_dir/.auto-update.inflight"
+: > "$FIXTURES/down"
+expect_status 1 --request
+grep -Eqx '[0-9T:Z-]+ failed rollback_failed v1.2.3 v1.2.5 1 -' "$case_dir/auto-update.result"
+[ ! -e "$case_dir/.auto-update.inflight" ] && [ ! -s "$RECORDS" ]
+expect_status 0 --request
+[ "$(wc -l < "$case_dir/auto-update.result")" -eq 1 ]
+never ' up -d '
 # A rollback that fails and leaves the attempt record (PostgreSQL can't be read) is reported once: the runs after it
 # that settle the attempt again and fail report nothing, Update now's and the nightly run's alike, and the first that
 # puts v1.2.3 back reports the recovery, with when the app went down.
@@ -2220,6 +2290,8 @@ recorded '--result failed --reason rollback_failed --from v1.2.3 --to v1.2.5 --f
 [ "$(wc -l < "$RECORDS")" -eq 1 ] && [ -e "$case_dir/.schema-attempt" ]
 down=$(sed -n 's/^attempt_rollback_failed=[a-f0-9]\{64\} \([0-9T:Z-]*\)$/\1/p' "$case_dir/auto-update.state")
 [ -n "$down" ]
+# The in-flight marker stays too, marked as reported, with the same outage start.
+grep -qx "v1.2.3 v1.2.5 $down rollback_failed" "$case_dir/.auto-update.inflight"
 : > "$RECORDS"; : > "$CALLS"
 expect_status 1 --request
 expect_status 1 --patch
@@ -2231,6 +2303,13 @@ recorded "--result rolled_back --reason rollback_failed --from v1.2.3 --to v1.2.
 [ "$(wc -l < "$RECORDS")" -eq 1 ]
 [ ! -e "$case_dir/.schema-attempt" ] && ! grep -q '^attempt_rollback_failed=' "$case_dir/auto-update.state"
 pinned ghcr.io/example/app:v1.2.3
+# The recovery took the marker with it, so no later run reports the failure or the recovery again.
+[ ! -e "$case_dir/.auto-update.inflight" ]
+checks
+: > "$RECORDS"
+expect_status 0 --request
+expect_status 0 FAKE_HOUR=14 --patch
+[ ! -s "$RECORDS" ]
 # Update now's check finishing a nightly run that was killed outright reports it as that nightly run.
 make_install request-finishes-patch
 printf 'v1.2.3 v1.2.5 2026-11-03T09:02:00Z -\n' > "$case_dir/.auto-update.inflight"
@@ -2251,4 +2330,4 @@ expect_status 0 --request
 recorded '--result skipped --reason not_offered --from v1.2.3 --to v1.2.2 --trigger request'
 [ "$(wc -l < "$RECORDS")" -eq 1 ] && [ ! -e "$case_dir/auto-update.result" ]
 
-echo 'PASS: patch selection,signature, digest and migration checks, setting off, skipped snapshot, rollback, window, pending results; signed host generations, tampering, partial failure, interruption and rollback; PostgreSQL and Caddy image updates, checks, restores and the marker, pulled images that never ran, a failed restore after a killed automatic update, and an edited compose.yaml image line; the nightly channel; the updater updating itself, labels it does not understand, and restoring the old updater; Update now (--request), its refusals and their trigger, its failed rollback reported once, and an interrupted nightly run it finishes.'
+echo 'PASS: patch selection,signature, digest and migration checks, setting off, skipped snapshot, rollback, window, pending results; signed host generations, tampering, partial failure, interruption and rollback; PostgreSQL and Caddy image updates, checks, restores and the marker, pulled images that never ran, a failed restore after a killed automatic update, and an edited compose.yaml image line; the nightly channel; the updater updating itself, labels it does not understand, and restoring the old updater; Update now (--request), its refusals and their trigger, its settle and rollback, its failed rollbacks and their recovery reported once, its marker beside a recovery record, and an interrupted nightly run it finishes.'

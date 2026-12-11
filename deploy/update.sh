@@ -367,9 +367,12 @@ swap_image() { # TARGET
   secret_files_sync "$1" || true
   stage=snapshot
   # From here on a run killed outright leaves the marker, and the next run starts the pinned image first. It holds the
-  # versions, when the app stopped, and why it was left (- while the swap runs; see inflight_mark).
+  # versions, when the app stopped, and why it was left (- while the swap runs; see inflight_mark). Update now writes
+  # it too: no one watches its run either, so a failed rollback is started again by a later run, as a nightly one's is.
   down_since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-  [ "$patch" = false ] || printf '%s %s %s -\n' "$from_version" "$to_version" "$down_since" > "$INFLIGHT"
+  if [ "$patch" = true ] || [ "$owner_request" = true ]; then
+    printf '%s %s %s -\n' "$from_version" "$to_version" "$down_since" > "$INFLIGHT"
+  fi
   stopped=true
   compose stop app
   # One coordinated install snapshot: stored age recipient, encrypted recovery bundle,
@@ -437,7 +440,8 @@ swap_image() { # TARGET
   APP_IMAGE="$1" compose up -d --no-deps --pull never --wait --wait-timeout 90 app
   stage=health
   APP_IMAGE="$1" compose exec -T app node /app/deploy/healthcheck.mjs
-  [ "$patch" = false ] || settle "$1"
+  # The unattended runs, the nightly one and Update now, wait for the start to settle; an update by hand doesn't.
+  if [ "$patch" = true ] || [ "$owner_request" = true ]; then settle "$1"; fi
   if [ -n "$infra_caddy" ]; then
     : > "$INFRA"
     infra_started=true
@@ -960,9 +964,11 @@ refused_report() { # RUNNING: after a nightly result, the newer candidates refus
 patch_finish() { # From the exit handler, once a swap started.
   # A failed rollback that leaves a manual update's attempt record (Update now's too) is settled again by every later
   # run, before anything else. It is reported once, as the in-flight marker does for the nightly run: a later run that
-  # fails again reports nothing, and the first one that puts the previous version back reports the recovery.
+  # fails again reports nothing, and the first one that puts the previous version back reports the recovery. The
+  # in-flight marker that run left, marked rollback_failed, goes with it, so the recovery isn't reported again.
   if [ "$attempt_reported" = true ]; then
     [ "$outcome" != rollback_failed ] || return 0
+    rm -f "$INFLIGHT"
     state_unset attempt_rollback_failed || true
     report_failures=$(failure_count "$to_version"); [ "$report_failures" -gt 0 ] || report_failures=-
     report_down_at=$down_since
@@ -1254,9 +1260,17 @@ if [ -f "$RECOVERY" ] && [ "$patch" = false ]; then
   valid_published_version "$recovery_version" || fail 'Invalid schema recovery state. Restore the pre-upgrade snapshot; see docs/restoring.md.'
 fi
 
+# Update now's failed update that changed the database left a recovery record: the pinned version can't run on that
+# database, so the marker never starts it, and the owner recovers by hand (recovery_notice). A marker whose failure was
+# already reported goes, and this run goes on as asked; the block below reports one that wasn't.
+if [ -f "$INFLIGHT" ] && [ -f "$RECOVERY" ]; then
+  read -r _ _ _ left_by < "$INFLIGHT" || true
+  [ "${left_by:-}" != rollback_failed ] || rm -f "$INFLIGHT"
+fi
+
 if [ -f "$INFLIGHT" ]; then
-  # Finish the interrupted patch before accepting a separate manual update or rollback request. It is reported as the
-  # automatic update it finishes, also when Update now's check started this run.
+  # Finish the interrupted patch or Update now before accepting a separate manual update or rollback request. It is
+  # reported as the automatic update it finishes, also when Update now's check started this run.
   patch=true
   owner_request=false
   requested_rollback=false
@@ -1267,6 +1281,15 @@ if [ -f "$INFLIGHT" ]; then
   valid_published_version "$to_version" || to_version=-
   printf '%s\n' "${down_at:-}" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' || down_at=-
   [ "${left_by:-}" = rollback_failed ] || left_by=-
+  # A run killed outright whose attempt a later update by hand or --rollback settled into a recovery record: its
+  # failure is reported here, once, and the version stays stopped.
+  if [ -f "$RECOVERY" ]; then
+    rm -f "$INFLIGHT"
+    recovery_notice
+    if [ "$from_version" = - ] || [ "$to_version" = - ]; then exit 1; fi
+    count_failure
+    finish failed rollback_failed 1
+  fi
   if [ "$left_by" = rollback_failed ]; then echo 'The previous automatic update and its rollback failed; starting the pinned image again.' >&2
   else echo 'The previous automatic update was interrupted; starting the pinned image again.' >&2; fi
   if ! compose up -d --no-deps --wait --wait-timeout 90 app; then
@@ -1369,7 +1392,8 @@ fi
 # version an owner confirmed in Settings → Updates (request= in `gym-app auto-update check`); this run decides, as if
 # the app asking were hostile: it installs the version only when it is a newer release of the install's channel, its
 # signed release lists it with the image's digest, and its signed rollback floor covers the running version, so a
-# failed start rolls back to it. Then it updates as ./update.sh IMAGE does: snapshot, migrate, health check, rollback.
+# failed start rolls back to it. Then it updates as ./update.sh IMAGE does: snapshot, migrate, health check, rollback;
+# and as the nightly run does, it waits for the start to settle and leaves the in-flight marker while the app is down.
 # Every outcome naming the version is reported, which ends the app's request; with no request it does nothing.
 if [ "$owner_request" = true ]; then
   work=$(mktemp -d)

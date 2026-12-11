@@ -775,14 +775,22 @@ installs the version only when it is a newer release of the install's channel (e
 `not_offered`), backups are set up, the signed manifest lists it, the image's digest and
 version label match, and the signed rollback floor covers the running version (else
 `rollback_floor_above`); then it swaps the image as `./update.sh IMAGE` does (snapshot,
-migrations, health check, rollback). Every outcome naming the version is queued with a
+migrations, health check, rollback), and as the nightly run does it waits a minute after the
+health check for the start to settle (rolling back a release that restarted or stopped being
+healthy) and writes `.auto-update.inflight` while the app is down (steps 5 and 6 of
+**Automatic patch updates**). Every outcome naming the version is queued with a
 trailing `request` field, and a refusal (`skipped`) is recorded with `--trigger request`,
 so it ends the owner's request as failed; the app ends the request on any other result
 for that version by itself, so those go without the flag. The nightly run's queue lines
 keep their seven fields. With no request it changes nothing. A failed rollback that
 leaves the update's attempt record behind is reported once: later runs settle it again
 without reporting it, and the first that puts the previous version back reports the
-recovery, with when the app went down.
+recovery, with when the app went down. A rollback that fails after the attempt was settled
+(the previous version doesn't start) keeps the in-flight marker, marked `rollback_failed`,
+so each later run starts the pinned image again, as after a nightly run, and the recovery
+is reported once. When the failed update changed the database (`.schema-recovery`), no
+run starts the previous version again: the owner recovers by hand
+([Forward recovery](../docs/update-reference.md#forward-recovery)).
 
 **Not in the sidecar:** an installer install keeps its systemd timer and `update.sh` on the
 host. The sidecar never takes a rollback or a key rotation from the app.

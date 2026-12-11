@@ -42,7 +42,15 @@ off (`UPDATE_CHECK=off`) or not answered yet, there is nothing to ask for.
   version only when it is a newer release of the install's channel, its signed release
   manifest names it with the image's digest, and its signed rollback floor covers the running
   version, so a failed start can roll back. Then it updates as an update by hand does:
-  snapshot, migrations, health check, and rollback on a failed start. The nightly
+  snapshot, migrations, health check, and rollback on a failed start. Since no one
+  watches it, it also keeps the nightly run's two safety nets: after the health check it
+  waits a minute and checks that the same container is still healthy and never
+  restarted (so it reports about a minute later, and a release that crashes after
+  starting is rolled back), and while the app is down for the swap it leaves the
+  in-flight marker, so a run killed outright or a rollback that fails is picked up by a
+  later run, which starts the pinned version again and reports the recovery once. When
+  the failed update changed the database (`.schema-recovery`), no run starts the previous
+  version again: recover by hand ([Forward recovery](#forward-recovery)). The nightly
   `update.sh --patch` ignores the line.
 * **How it ends.** The updater records its attempt with `gym-app auto-update record`, as
   for a nightly run. A result of `updated`, `rolled_back` or `failed` for the requested
