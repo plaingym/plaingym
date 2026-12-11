@@ -3,7 +3,8 @@ import { and, desc, eq, gt } from 'drizzle-orm';
 import { z } from 'zod';
 import { auditEvents, forGym, lockGym, uuidv7, writeAudit, type Transaction } from '@plaingym/db';
 import { formatCount, type Clock } from '@plaingym/shared';
-import { automaticUpdatesHealthDetailsSchema, instantSchema, type AutomaticUpdatesHealthDetails, type HealthTile } from '@plaingym/shared/contracts';
+import { automaticUpdatesHealthDetailsSchema, instantSchema, type AutomaticUpdatesHealthDetails, type AutoUpdateRequest,
+  type AutoUpdateRequestResult, type HealthTile } from '@plaingym/shared/contracts';
 import messages from '../../../../../locales/en/health/auto-update.json' with { type: 'json' };
 import { createContextTranslator, currentFormattingLocale } from '../../core/language.js';
 import { tenancyMode, type TenancyMode } from '../../core/tenancy.js';
@@ -151,7 +152,9 @@ type Tile = Extract<HealthTile, { id: 'automatic_updates' }>;
  * which of them one nightly run reported.
  */
 export interface AutoUpdateState { enabled: boolean; attempt: AutoUpdateAttempt | null; previousAttempt?: AutoUpdateAttempt | null;
-  recentAttempts?: AutoUpdateAttempt[]; lastChange?: AutoUpdateAttempt | null; firstSeen?: string; timezone?: string }
+  recentAttempts?: AutoUpdateAttempt[]; lastChange?: AutoUpdateAttempt | null; firstSeen?: string; timezone?: string;
+  /** The owner's pending "Update now", and how the latest finished one ended (`areas/settings/auto-update.ts`). */
+  request?: AutoUpdateRequest | null; lastRequest?: AutoUpdateRequestResult | null }
 const transientReasons: readonly string[] = ['release_list_unavailable', 'manifest_unavailable', 'pull_failed', 'snapshot_failed', 'check_failed'];
 const transient = (attempt: AutoUpdateAttempt | null | undefined) => attempt?.result === 'skipped' && transientReasons.includes(attempt.reason ?? '');
 export function formatAutoUpdateTime(instant: string, timezone = 'UTC'): string {
@@ -266,12 +269,13 @@ export function createAutoUpdateStateReader(options: Pick<AutoUpdateOptions, 'sc
   const scope = options.scope ?? forGym;
   return async (gymId: string, clock: Clock): Promise<AutoUpdateState> => {
     const settings = options.settings ?? createAutoUpdateSettings({ scope, clock });
-    const [setting, history, recorded] = await Promise.all([settings.get(gymId), createAutoUpdateAttempts({ scope, clock }).history(gymId), settings.firstSeen(gymId)]);
+    const [setting, history, recorded, request] = await Promise.all([settings.get(gymId), createAutoUpdateAttempts({ scope, clock }).history(gymId),
+      settings.firstSeen(gymId), settings.request(gymId)]);
     const { attempts, lastChange, restoredAt } = history;
     // A restore brings the old server's first observation along: the grace for this install's first check starts at the restore.
     const firstSeen = restoredAt && Date.parse(restoredAt) > Date.parse(recorded) ? restoredAt : recorded;
     return { enabled: setting.enabled, timezone: setting.timezone, firstSeen, attempt: attempts[0] ?? null, previousAttempt: attempts[1] ?? null,
-      recentAttempts: attempts, lastChange };
+      recentAttempts: attempts, lastChange, request: request.request, lastRequest: request.lastRequest };
   };
 }
 /** The health service passes the same context to both tiles; a new request gets a fresh read. */
@@ -306,6 +310,17 @@ export function patchHoldReason(state: AutoUpdateState, now: Date, isOlder: (ver
   const reason = attempt.result === 'rolled_back' && attempt.reason === 'rollback_failed' ? message('reason.recovered') : reasonText(attempt);
   return join(reason + (refusedReasons.includes(attempt.reason) ? ' ' + message('hold.wait') : ''), failureNote(attempt));
 }
+/**
+ * The owner's "Update now" beside the attempts: a pending request says it waits for the updater; a finished one is named
+ * while the attempt that finished it is the one the tile shows (the latest, or the last change), whose own text says how it
+ * went. An attempt is matched by its time, which the request kept when it finished.
+ */
+function requestText(state: AutoUpdateState) {
+  const time = (instant: string) => formatAutoUpdateTime(instant, state.timezone);
+  if (state.request) return message('tile.requestPending', { version: state.request.version, time: time(state.request.requestedAt) });
+  const last = state.lastRequest, shown = [state.attempt, state.lastChange].map(one => one?.attemptedAt);
+  return last && shown.includes(last.attemptedAt) ? message('tile.requestFinished', { version: last.version, time: time(last.requestedAt) }) : '';
+}
 /** The `automatic_updates` health tile: the owner's switch and the host updater's latest reported attempt. */
 export function createAutoUpdateHealthProvider(options: AutoUpdateOptions = {}) {
   const readState = options.state ?? (options.scope || options.settings ? createRequestAutoUpdateStateReader(createAutoUpdateStateReader(options)) : requestAutoUpdateState);
@@ -320,6 +335,6 @@ export function createAutoUpdateHealthProvider(options: AutoUpdateOptions = {}) 
       lastAttemptAt: lead?.attemptedAt ?? null, result: lead?.result ?? 'never_run',
       fromVersion: lead?.fromVersion ?? null, toVersion: lead?.toVersion ?? null });
     const described = describeAttempt(enabled, attempt, context.clock.now(), state);
-    return { id: 'automatic_updates', checkedAt, details, ...described, message: join(described.message, lastChangeText(state)) };
+    return { id: 'automatic_updates', checkedAt, details, ...described, message: join(join(described.message, lastChangeText(state)), requestText(state)) };
   });
 }

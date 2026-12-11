@@ -20,6 +20,37 @@ is restarted. Neither path segment may consist only of dots. A failed check for 
 patch raises nothing once a newer one is out, because the next nightly check tries the
 newest.
 
+## Update now
+
+Where the updater container installs updates (`UPDATER=sidecar` in the app's
+environment), **Settings → Updates** shows owners the newer release the app's daily
+update check found, with a link to its release notes, and an **Update now** button.
+The confirmation says the app restarts. On the stable channel that is the latest
+release; on the nightly channel a newer major's release when there is one, else the
+newest release or nightly of the running major. With nothing newer, the check turned
+off (`UPDATE_CHECK=off`) or not answered yet, there is nothing to ask for.
+
+* **What the app does.** It stores the confirmed request (the version, when, and which
+  owner) in the gym's settings beside the automatic-update switch, with its own
+  revision, and never installs anything itself. A version the check doesn't offer at
+  that moment, a stale page (another owner asked or cancelled first) or an install that
+  serves several gyms answers 409. One request is pending at a time; an owner can cancel
+  it until the updater acts.
+* **What the updater reads.** `gym-app auto-update check` prints `request=1.2.3` as its
+  last line while a request is pending. The updater must treat it as untrusted and install
+  the version only when the signed release manifest names it, under the same channel,
+  keys and rollback floor as any update. `update.sh` ignores the line.
+* **How it ends.** The updater records its attempt with `gym-app auto-update record`, as
+  for a nightly run. A result of `updated`, `rolled_back` or `failed` for the requested
+  version, made after the request, clears it and keeps how it ended, which Settings →
+  Updates shows. A skip leaves it pending. The **Automatic updates** tile on the Health
+  page names a pending request, and names the finished one beside the attempt it led to.
+* **Without the updater container.** With `UPDATER` unset (or any other value) the
+  screens are as before: newer minor and major releases are installed by hand with
+  `update.sh` ([Update by hand](update-by-hand.md)), and a request answers 409. A request
+  still pending from when the server used the updater container stays on **Settings →
+  Updates**, so an owner can cancel it.
+
 ## Notices
 
 With SMTP configured, each owner receives one notice per rolled-back or failed attempt;

@@ -45,8 +45,10 @@ function hostZone(timezone: string): string {
  *
  * * `check` prints `restore=…`, then (unless a restore holds the install) `setup=false` before the setup wizard has
  *   created the gym, or `enabled=…`, `backups=…`, the gym's `timezone=…` (named as the host's zone files are: an old three-letter name such as `PST` as the zone it stands for, and any other name in its canonical case) and `window_start=…` (the hour, 0 to 21, the
- *   owner's three-hour nightly window opens in that timezone), one `key=value` per line.
- * * `record` stores one attempt's result for the `automatic_updates` health tile. `--failures` is how many automatic
+ *   owner's three-hour nightly window opens in that timezone), one `key=value` per line. While an owner's "Update now" is
+ *   pending, a last line `request=…` names its version (`1.2.3`, as the update check offered it).
+ * * `record` stores one attempt's result for the `automatic_updates` health tile; one that updated to, rolled back from or
+ *   failed at the requested version finishes the request. `--failures` is how many automatic
  *   attempts at the target release have failed so far, and `--down-at` when a recovered failed rollback's site went down.
  *   `--notice deferred` leaves delivery to the host's separate notice queue; `notice` sends without recording again.
  *
@@ -67,9 +69,12 @@ export function createAutoUpdateCommand(options: AutoUpdateCommandOptions = {}):
         // A new install has no gym until the wizard's first step: nothing to update yet, and nothing wrong.
         if (!await (options.hasGym ?? (async () => (await listGyms()).length > 0))()) { io.stdout('restore=false\nsetup=false'); return 0; }
         const backups = options.backups ?? (() => backupsConfigured(parseEncryptionKey(env.APP_ENCRYPTION_KEY ?? '')));
-        const setting = await settings.get(await resolveGymId());
+        const gymId = await resolveGymId();
+        const [setting, request] = await Promise.all([settings.get(gymId), settings.request(gymId)]);
+        // The owner's pending "Update now", as the update check named it (`1.2.3`); the updater checks it against the signed
+        // release manifest itself and never takes the app's word for it.
         io.stdout(['restore=false', 'setup=true', `enabled=${setting.enabled}`, `backups=${await backups()}`, `timezone=${hostZone(setting.timezone)}`,
-          `window_start=${setting.windowStart}`].join('\n'));
+          `window_start=${setting.windowStart}`, ...request.request ? [`request=${request.request.version}`] : []].join('\n'));
         return 0;
       }
       if (['record', 'notice'].includes(args[0] ?? '') && args.length % 2 === 1) {
@@ -94,6 +99,9 @@ export function createAutoUpdateCommand(options: AutoUpdateCommandOptions = {}):
         if (args[0] === 'record') {
           await createAutoUpdateAttempts({ ...options.scope ? { scope: options.scope } : {}, clock: options.clock ?? defaultClock })
             .record(gymId, attempt.data);
+          // An attempt at the requested version (updated, rolled back or failed) finishes the owner's request. A replay
+          // finds it already finished and changes nothing.
+          await settings.finishRequest(gymId, attempt.data);
           io.stdout('Recorded.');
         }
         if (!deferred) {

@@ -6,6 +6,9 @@ import { autoUpdateContracts, autoUpdateSettingsResponseSchema, type AutoUpdateS
 import { api } from '../../lib/api.js';
 import { t } from '../../lib/i18n.js';
 import { Alert } from '../../components/ui/alert.js';
+import { Button } from '../../components/ui/button.js';
+import { Dialog, DialogActions, DialogCancel } from '../../components/ui/dialog.js';
+import { useGymTime } from '../../lib/instant.js';
 import { Disclosure } from '../../components/ui/disclosure.js';
 import { Label } from '../../components/ui/label.js';
 import { CheckboxField, Select } from '../../components/ui/select.js';
@@ -93,6 +96,70 @@ export function AutoUpdateSettings() {
           </p>
           {notice === 'changedUnread' && <ErrorState title={text('section.changedUnread')} message={text('section.changedUnreadHelp')} onRetry={() => void query.refetch()}/>}
           {notice === 'failed' && <Alert variant="error" focusOnReveal>{text('section.saveFailed')}</Alert>}
+          {/* Only where the updater container installs updates; on other servers the owner runs update.sh, as before. A
+              request left pending from before the server stopped using the updater container still shows, so it can be withdrawn. */}
+          {(query.data.updater === 'sidecar' || query.data.request) && query.data.available && <UpdateNow data={query.data} busy={query.isFetching}/>}
         </>}
   </div>;
+}
+
+type RequestNotice = 'requested' | 'cancelled' | 'failed' | 'changed' | null;
+/**
+ * "Update now": the newer version the update check offers, its release notes and a confirmation that says the app
+ * restarts. The server only stores the request; the updater reads it, checks the signed release manifest itself and
+ * installs it at its next check. A pending request can be withdrawn until then; the result shows here and on the Health page.
+ */
+function UpdateNow({ data, busy: loading }: { data: AutoUpdateSettings; busy: boolean }) {
+  const headingId = useId();
+  const cache = useQueryClient();
+  const { instantLabel } = useGymTime();
+  const [confirming, setConfirming] = useState<string | null>(null), [busy, setBusy] = useState(false), [notice, setNotice] = useState<RequestNotice>(null);
+  const revision = data.requestRevision ?? 1;
+  async function send(call: () => Promise<{ response: Response; data?: unknown }>, done: RequestNotice) {
+    setBusy(true); setNotice(null);
+    try {
+      const result = await call();
+      if (result.response.status === 409) {
+        // Another owner asked or withdrew first, or the offer moved on: show what is current instead.
+        setConfirming(null); setNotice('changed');
+        await cache.invalidateQueries({ queryKey: autoUpdateKey });
+        return;
+      }
+      if (!result.response.ok) throw new Error('The update request failed');
+      cache.setQueryData(autoUpdateKey, parseResponse(autoUpdateSettingsResponseSchema, result.data).data);
+      setConfirming(null); setNotice(done);
+    } catch { setNotice('failed'); } finally { setBusy(false); }
+  }
+  const request = (version: string) => send(() => api.POST(autoUpdateContracts.request.path, { body: { version, revision, confirmed: true } }), 'requested');
+  const cancel = () => send(() => api.POST(autoUpdateContracts.cancel.path, { body: { revision } }), 'cancelled');
+  const last = !data.request && data.lastRequest;
+  return <section aria-labelledby={headingId} className="min-w-0 space-y-3 border-t border-border pt-4">
+    <h3 id={headingId} className="text-base font-semibold">{text('now.title')}</h3>
+    {data.request ? <>
+      <p className="text-sm">{text('now.pending', { version: data.request.version, time: instantLabel(data.request.requestedAt) })}</p>
+      <Button type="button" variant="outline" className="w-full sm:w-auto" disabled={busy || loading} onClick={() => void cancel()}>{text('now.withdraw')}</Button>
+    </> : data.offer ? <>
+      <div className="flex min-w-0 flex-col gap-1 text-sm sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-3">
+        <p className="min-w-0 wrap-anywhere">{text('now.offer', { version: data.offer.version })}</p>
+        <a href={data.offer.releaseUrl} target="_blank" rel="noreferrer"
+          className="inline-flex min-h-11 items-center font-medium underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{text('now.notes')}</a>
+      </div>
+      <Button type="button" className="w-full sm:w-auto" disabled={busy || loading} onClick={() => { setNotice(null); setConfirming(data.offer!.version); }}>{text('now.button')}</Button>
+    </> : <p className="text-sm text-muted-foreground">{text('now.none')}</p>}
+    {last && <p className="text-sm text-muted-foreground">{text('now.last.' + last.result, { version: last.version, time: instantLabel(last.attemptedAt) })}</p>}
+    <p role="status" aria-live="polite" className="text-sm text-muted-foreground">
+      {notice === 'requested' ? text('now.requested') : notice === 'cancelled' ? text('now.cancelled') : notice === 'changed' ? text('now.changed') : ''}
+    </p>
+    {notice === 'failed' && confirming === null && <Alert variant="error" focusOnReveal>{text('now.failed')}</Alert>}
+    {confirming !== null && <Dialog title={text('now.confirmTitle', { version: confirming })} description={text('now.confirmBody', { version: confirming })}
+      closeLabel={text('now.close')} dismissible={!busy} onClose={() => setConfirming(null)}>
+      <div className="space-y-4">
+        {notice === 'failed' && <Alert variant="error" focusOnReveal>{text('now.failed')}</Alert>}
+        <DialogActions>
+          <Button type="button" disabled={busy} onClick={() => void request(confirming)}>{text('now.confirm')}</Button>
+          <DialogCancel type="button" variant="outline" disabled={busy}>{text('now.keep')}</DialogCancel>
+        </DialogActions>
+      </div>
+    </Dialog>}
+  </section>;
 }

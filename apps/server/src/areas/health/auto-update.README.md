@@ -82,6 +82,20 @@ The app never holds the Docker socket. This area reports update status and sends
   with that stale note appended. The time uses the gym's timezone. An install with no attempts gets the
   same warning 50 hours after its first observation. The message carries the reason
   (`locales/en/health/auto-update.json`).
+* **Update now.** Where the updater container installs updates (`UPDATER=sidecar`, read once when the routes are
+  created; `updates.ts`, `updaterMode`), `POST /api/health/auto-update/request` (owners, `integrations.manage`) stores an
+  owner's confirmed request for the version the update check offers (`offeredUpdate`: on the stable channel the latest
+  release, on the nightly channel a newer major's release over the running major's newest; never one that isn't newer,
+  and nothing while the check is off or hasn't answered). Any other version, a host updater or a multi-gym install
+  answers 409. `POST /api/health/auto-update/request/cancel` withdraws it. `areas/settings/auto-update.ts` keeps it
+  in the gym's `settings` as `automaticUpdateRequest: { revision, pending, last }` with its own revision (a stale one
+  is a 409), never in audit rows; each request and cancel writes an audit event (`settings.automatic_updates.update_requested`,
+  `…update_request_cancelled`), and nothing reads them back. `GET /api/health/auto-update` adds `updater`, `offer`
+  (only for the updater container), `request`, `lastRequest` and `requestRevision`. `check` prints `request=<version>`
+  last while one is pending; a `record` of `updated`, `rolled_back` or `failed` for that version, made after the request,
+  clears it and keeps the result as `last` (`settings.automatic_updates.update_request_finished`). The app never acts on
+  a request: the updater checks it against the signed release manifest itself. The tile appends the pending request,
+  or names the finished one while the attempt that finished it is the one it shows.
 * **Update banner.** A transient skipped attempt holds the patch banner only after two consecutive distinct
   transient skips. A good check resets that sequence. The banner uses an attempt's target when it is newer
   than the cached release, and warns when `RELEASE_REPOSITORY` is invalid, including dot-only path segments.

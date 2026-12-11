@@ -152,12 +152,40 @@ export const dismissChargeFailuresResponseSchema = z.strictObject({ data: z.stri
  * (gym time) the three-hour nightly window opens; it ends by midnight, so one window stays within one calendar date.
  */
 const autoUpdateWindowStartSchema = z.int().min(0).max(21);
+/**
+ * What installs this server's updates (`UPDATER`): `sidecar`, the updater container beside the app, which also installs
+ * an update the owner asks for ("Update now"), or `host`, the server's own `update.sh` and its timer.
+ */
+export const updaterSchema = z.enum(['sidecar', 'host']);
+/** A release version as the update check names it, without its `v`: `1.2.3` or a nightly prerelease `1.3.0-nightly.4`. */
+const releaseVersionSchema = z.string().max(64).regex(/^[0-9]+\.[0-9]+\.[0-9]+(?:-nightly\.[0-9]+)?$/);
+/** The newer release the update check offers this install, with its release notes. */
+export const autoUpdateOfferSchema = z.strictObject({ version: releaseVersionSchema, releaseUrl: z.url({ protocol: /^https?$/ }) });
+/**
+ * An owner's confirmed "Update now": the version, when and by whom. The app only stores it; the updater reads it and
+ * checks the signed release manifest itself before it installs anything.
+ */
+export const autoUpdateRequestSchema = z.strictObject({ version: releaseVersionSchema, requestedAt: instantSchema, requestedBy: idSchema });
+/** How the updater's attempt at a requested version ended, recorded when it cleared the request. */
+export const autoUpdateRequestResultSchema = z.strictObject({ ...autoUpdateRequestSchema.shape,
+  result: z.enum(['updated', 'rolled_back', 'failed']), attemptedAt: instantSchema });
+/**
+ * `updater`, `offer`, `request`, `lastRequest` and `requestRevision` are absent from an app that predates "Update now".
+ * `request` is the pending one (null when none), `lastRequest` how the latest finished one ended, and `requestRevision`
+ * guards both the request and its cancel, apart from the switch's `revision`. `offer` is null while the update check
+ * has nothing newer (or is off, or hasn't answered yet).
+ */
 export const autoUpdateSettingsSchema = z.strictObject({ enabled: z.boolean(), available: z.boolean(), revision: revisionSchema,
-  windowStart: autoUpdateWindowStartSchema, channel: updateChannelSchema.optional() });
+  windowStart: autoUpdateWindowStartSchema, channel: updateChannelSchema.optional(), updater: updaterSchema.optional(),
+  offer: autoUpdateOfferSchema.nullable().optional(), request: autoUpdateRequestSchema.nullable().optional(),
+  lastRequest: autoUpdateRequestResultSchema.nullable().optional(), requestRevision: revisionSchema.optional() });
 export const autoUpdateSettingsResponseSchema = z.strictObject({ data: autoUpdateSettingsSchema });
 /** An omitted `windowStart` keeps the stored one. */
 export const updateAutoUpdateSettingsRequestSchema = z.strictObject({ enabled: z.boolean(), revision: revisionSchema,
   windowStart: autoUpdateWindowStartSchema.optional() });
+/** "Update now": the version the offer named, confirmed by the owner, and the request revision the page read. */
+export const requestAutoUpdateRequestSchema = z.strictObject({ version: releaseVersionSchema, revision: revisionSchema, confirmed: z.literal(true) });
+export const cancelAutoUpdateRequestSchema = z.strictObject({ revision: revisionSchema });
 const manageSettings = { kind: 'staff', capability: 'settings.manage' } satisfies RoutePermission;
 const manageIntegrations = { kind: 'staff', capability: 'integrations.manage' } satisfies RoutePermission;
 export const manualBackupSchema = z.strictObject({
@@ -186,6 +214,14 @@ export const autoUpdateContracts = {
   update: { method: 'put', path: '/api/health/auto-update', permission: manageIntegrations,
     description: 'Turns automatic patch updates on or off. A stale revision answers 409.',
     body: updateAutoUpdateSettingsRequestSchema, response: autoUpdateSettingsResponseSchema },
+  request: { method: 'post', path: '/api/health/auto-update/request', permission: manageIntegrations,
+    description: 'Asks the updater to install the version the update check offers ("Update now"). Only where the updater '
+      + 'container installs updates; a version the check does not offer, a stale request revision or an install that serves '
+      + 'several gyms answers 409. The app stores the request and never installs anything itself.',
+    body: requestAutoUpdateRequestSchema, response: autoUpdateSettingsResponseSchema },
+  cancel: { method: 'post', path: '/api/health/auto-update/request/cancel', permission: manageIntegrations,
+    description: 'Withdraws a pending update request. A stale request revision answers 409.',
+    body: cancelAutoUpdateRequestSchema, response: autoUpdateSettingsResponseSchema },
 } as const satisfies Record<string, EndpointContract>;
 export const healthContracts = {
   get: { method: 'get', path: '/api/health', permission: manageSettings, response: healthResponseSchema },
@@ -231,3 +267,9 @@ export type UpdateAvailableHealthDetails = z.infer<typeof updateAvailableHealthD
 export type UpdateChannel = z.infer<typeof updateChannelSchema>;
 export type AutoUpdateSettings = z.infer<typeof autoUpdateSettingsSchema>;
 export type UpdateAutoUpdateSettingsRequest = z.infer<typeof updateAutoUpdateSettingsRequestSchema>;
+export type Updater = z.infer<typeof updaterSchema>;
+export type AutoUpdateOffer = z.infer<typeof autoUpdateOfferSchema>;
+export type AutoUpdateRequest = z.infer<typeof autoUpdateRequestSchema>;
+export type AutoUpdateRequestResult = z.infer<typeof autoUpdateRequestResultSchema>;
+export type RequestAutoUpdateRequest = z.infer<typeof requestAutoUpdateRequestSchema>;
+export type CancelAutoUpdateRequest = z.infer<typeof cancelAutoUpdateRequestSchema>;

@@ -175,6 +175,9 @@ families together. Payment issues stay off the shared screen.
 
 A one-command install and setup wizard, encrypted backups with restore, nightly patch
 updates with rollback, health checks, CSV import and export, and an optional gym website.
+Where the updater container installs updates (`UPDATER=sidecar`), an owner can also ask for
+a newer release from **Settings → Updates** with "Update now", and see how it went on the
+Health page.
 
 <p align="center">
 <a href="apps/server/src/demo/screenshots/server-light-2x-29a011bc96503bd5.webp">

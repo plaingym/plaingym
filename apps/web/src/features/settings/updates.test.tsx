@@ -5,14 +5,16 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { canStaff, staffRoles } from '@plaingym/shared';
-import { healthTileSchema } from '@plaingym/shared/contracts';
+import { healthTileSchema, type AutoUpdateSettings as AutoUpdateSettingsData } from '@plaingym/shared/contracts';
 import { HealthTiles } from '../health/page.js';
 import { AutoUpdateSettings } from './updates.js';
 import { registration } from './updates.registrations.js';
-const client = vi.hoisted(() => ({ GET: vi.fn(), PUT: vi.fn() }));
+import { bootstrapKey, ShellServicesContext } from '../../app/context.js';
+import type { ShellBootstrap, ShellServices } from '../../app/services.js';
+const client = vi.hoisted(() => ({ GET: vi.fn(), PUT: vi.fn(), POST: vi.fn() }));
 vi.mock('../../lib/api.js', () => ({ api: client }));
 const reply = (status: number, data?: unknown) => ({ response: { ok: status < 300, status }, data });
-let stored: { enabled: boolean; available: boolean; revision: number; windowStart: number; channel?: 'stable' | 'nightly' } = { enabled: true, available: true, revision: 1, windowStart: 2 };
+let stored: AutoUpdateSettingsData = { enabled: true, available: true, revision: 1, windowStart: 2 };
 /** The server's rule: the revision sent must be the current one, and each save moves it on. */
 beforeEach(() => {
   stored = { enabled: true, available: true, revision: 1, windowStart: 2 };
@@ -25,7 +27,16 @@ beforeEach(() => {
   });
 });
 afterEach(cleanup);
-const section = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><AutoUpdateSettings/></QueryClientProvider>);
+/** The gym's zone, which the section's times are shown in whatever the browser's zone. */
+const bootstrap: ShellBootstrap = { gym: { id: 'gym', name: 'Gym', timezone: 'Australia/Sydney', currency: 'USD', enabledModules: [] },
+  session: null, login: { password: true, magicLink: false } };
+const shell: ShellServices = { loadBootstrap: async () => bootstrap, signInWithPassword: vi.fn(), requestMagicLink: vi.fn(), signOut: vi.fn() };
+const section = () => {
+  const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  queries.setQueryData(bootstrapKey, bootstrap);
+  return render(<QueryClientProvider client={queries}><ShellServicesContext.Provider value={shell}>
+    <AutoUpdateSettings/></ShellServicesContext.Provider></QueryClientProvider>);
+};
 const toggle = async () => await screen.findByRole('checkbox', { name: 'Install patch releases automatically each night' }) as HTMLInputElement;
 
 describe('Settings → Updates', () => {
@@ -216,5 +227,98 @@ describe('Settings → Updates', () => {
     expect(await screen.findByText('Unable to load the update setting. Refresh to try again.')).toBeDefined();
     await userEvent.setup().click(screen.getByRole('button', { name: 'Try again' }));
     expect((await toggle()).checked).toBe(true);
+  });
+});
+
+describe('Update now', () => {
+  const offer = { version: '1.3.0', releaseUrl: 'https://github.com/plaingym/plaingym/releases/tag/v1.3.0' };
+  const sidecar = { updater: 'sidecar' as const, offer, request: null, lastRequest: null, requestRevision: 1 };
+  const userId = '019a0000-0000-7000-8000-000000000001';
+  /** The server's rule: the request revision sent must be the current one, and each change moves it on. */
+  beforeEach(() => {
+    client.POST.mockReset();
+    client.POST.mockImplementation(async (path: string, { body }: { body: { revision: number; version?: string } }) => {
+      const current = stored as typeof stored & typeof sidecar;
+      if (body.revision !== current.requestRevision) return reply(409);
+      const request = path.endsWith('/cancel') ? null : { version: body.version!, requestedAt: '2026-11-03T12:00:00.000Z', requestedBy: userId };
+      stored = { ...current, request, requestRevision: current.requestRevision + 1 };
+      return reply(200, { data: stored });
+    });
+  });
+  it('isn\'t there where update.sh installs updates, as before', async () => {
+    for (const extra of [{}, { ...sidecar, updater: 'host' as const }, { ...sidecar, available: false }]) {
+      stored = { ...stored, ...extra };
+      section();
+      await toggle();
+      expect(screen.queryByRole('heading', { name: 'Update now' }), JSON.stringify(extra)).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Update now' })).toBeNull();
+      cleanup();
+    }
+  });
+  it('shows the offered version and its release notes, and asks before it requests the update', async () => {
+    const user = userEvent.setup();
+    stored = { ...stored, ...sidecar };
+    section();
+    expect(await screen.findByRole('heading', { name: 'Update now' })).toBeDefined();
+    expect(screen.getByText('Version 1.3.0 is available.')).toBeDefined();
+    expect(screen.getByRole('link', { name: 'Release notes' }).getAttribute('href')).toBe(offer.releaseUrl);
+    await user.click(screen.getByRole('button', { name: 'Update now' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Update to version 1.3.0?' });
+    expect(dialog.textContent).toContain('restarts the app');
+    // Not now changes nothing.
+    await user.click(screen.getByRole('button', { name: 'Not now' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(client.POST).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Update now' }));
+    await user.click(await screen.findByRole('button', { name: 'Update and restart' }));
+    expect(client.POST).toHaveBeenCalledWith('/api/health/auto-update/request', { body: { version: '1.3.0', revision: 1, confirmed: true } });
+    expect(await screen.findByText('Requested. The updater installs it at its next check.')).toBeDefined();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByText(/^Version 1.3.0 was requested on .+\. The updater installs it at its next check/)).toBeDefined();
+    await user.click(screen.getByRole('button', { name: 'Cancel the request' }));
+    expect(client.POST).toHaveBeenLastCalledWith('/api/health/auto-update/request/cancel', { body: { revision: 2 } });
+    expect(await screen.findByText('The request is cancelled.')).toBeDefined();
+    expect(screen.getByRole('button', { name: 'Update now' })).toBeDefined();
+  });
+  it('shows the current state when another owner asked first, or the offer moved on', async () => {
+    const user = userEvent.setup();
+    stored = { ...stored, ...sidecar };
+    section();
+    await user.click(await screen.findByRole('button', { name: 'Update now' }));
+    // Another owner's request lands before this one is sent.
+    stored = { ...stored, ...sidecar, request: { version: '1.3.0', requestedAt: '2026-11-03T11:00:00.000Z', requestedBy: userId }, requestRevision: 2 };
+    await user.click(await screen.findByRole('button', { name: 'Update and restart' }));
+    expect(await screen.findByText('The offer or the request changed since this page loaded. It now shows the current state.')).toBeDefined();
+    expect(await screen.findByRole('button', { name: 'Cancel the request' })).toBeDefined();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+  it('keeps the dialog open and says so when the request fails', async () => {
+    const user = userEvent.setup();
+    stored = { ...stored, ...sidecar };
+    client.POST.mockResolvedValueOnce(reply(500));
+    section();
+    await user.click(await screen.findByRole('button', { name: 'Update now' }));
+    await user.click(await screen.findByRole('button', { name: 'Update and restart' }));
+    expect(await screen.findByText('Unable to send. Try again.')).toBeDefined();
+    expect(screen.getByRole('dialog')).toBeDefined();
+  });
+  it('says when nothing newer is offered, and how the last request ended', async () => {
+    stored = { ...stored, ...sidecar, offer: null, lastRequest: { version: '1.3.0', requestedAt: '2026-11-03T11:00:00.000Z', requestedBy: userId,
+      result: 'rolled_back', attemptedAt: '2026-11-03T11:30:00.000Z' } };
+    section();
+    expect(await screen.findByText(/^No newer version is offered right now/)).toBeDefined();
+    expect(screen.queryByRole('button', { name: 'Update now' })).toBeNull();
+    expect(screen.getByText(/^Last request: version 1.3.0 didn't work, so the updater went back to the previous version/)).toBeDefined();
+  });
+  it('still lets an owner withdraw a request left pending after the server stopped using the updater container, in the gym\'s timezone', async () => {
+    const user = userEvent.setup();
+    stored = { ...stored, ...sidecar, updater: 'host', offer: null, request: { version: '1.3.0', requestedAt: '2026-11-03T11:00:00.000Z', requestedBy: userId } };
+    section();
+    // 11:00 UTC is 10:00 PM in Sydney.
+    expect(await screen.findByText(/^Version 1.3.0 was requested on Nov 3, 2026, 10:00 PM\./)).toBeDefined();
+    expect(screen.queryByRole('button', { name: 'Update now' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Cancel the request' }));
+    expect(client.POST).toHaveBeenLastCalledWith('/api/health/auto-update/request/cancel', { body: { revision: 1 } });
+    await waitFor(() => expect(screen.queryByRole('heading', { name: 'Update now' })).toBeNull());
   });
 });

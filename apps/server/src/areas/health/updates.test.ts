@@ -10,7 +10,7 @@ import { setLogSink } from '../../core/log.js';
 import { authorize } from '../staff/auth.permissions.js';
 import {
   compareVersions, createReleaseCheck, createUpdateAvailableProvider, formatVersion, parseVersion, releaseListApiUrlFor, releaseRepository, releasesApiUrl,
-  releasesApiUrlFor, updateChannel, updateKind, type ReleaseCheck,
+  releasesApiUrlFor, offeredUpdate, updateChannel, updateKind, updaterMode, type ReleaseCheck,
 } from './updates.js';
 import { configureUpdateRoutes, createUpdateRoutes } from './updates.routes.js';
 import { staleAfterHours, type AutoUpdateAttempt, type AutoUpdateState } from './auto-update.js';
@@ -320,6 +320,35 @@ describe('the nightly channel', () => {
     const nextAndMajor = createReleaseCheck({ fetch: answer([release('v2.0.0'), release('v1.5.0-nightly.1', { prerelease: true }), ...nightlies]), channel: 'nightly', major: 1 });
     await settled(nextAndMajor, clock.now());
     expect(await tile(on, nextAndMajor)).toMatchObject({ status: 'warning', details: { latestVersion: '2.0.0', available: true } });
+  });
+});
+
+describe('the version "Update now" may ask for', () => {
+  const now = clock.now(), url = (version: string) => `https://github.com/plaingym/plaingym/releases/tag/v${version}`;
+  it('is the newer release the check offers, with its release page', async () => {
+    expect(await offeredUpdate({ APP_VERSION: '1.2.0' }, now, check('1.3.0'))).toEqual({ version: '1.3.0', releaseUrl: url('1.3.0') });
+    expect(await offeredUpdate({ APP_VERSION: 'v1.2.0' }, now, check('1.2.1'))).toEqual({ version: '1.2.1', releaseUrl: url('1.2.1') });
+    expect(await offeredUpdate({ APP_VERSION: '1.2.0' }, now, check('2.0.0'))).toEqual({ version: '2.0.0', releaseUrl: url('2.0.0') });
+  });
+  it('is nothing when nothing newer is offered, or the check can\'t offer anything', async () => {
+    for (const env of [{ APP_VERSION: '1.3.0' }, { APP_VERSION: '1.4.0' }, { APP_VERSION: '0.0.0' }, { APP_VERSION: '0.0.0-dev' },
+      { APP_VERSION: '1.3.0-nightly.1' }, { APP_VERSION: '1.2.0', UPDATE_CHECK: 'off' }, { APP_VERSION: '1.2.0', RELEASE_REPOSITORY: 'not a repository' },
+      { APP_VERSION: '1.2.0', TENANCY: 'multi' }])
+      expect(await offeredUpdate(env, now, check('1.3.0')), JSON.stringify(env)).toBeNull();
+    expect(await offeredUpdate({ APP_VERSION: '1.2.0' }, now, { latest: async () => null })).toBeNull();
+  });
+  it('offers a newer major over the running major\'s newest on the nightly channel', async () => {
+    const env = { APP_VERSION: '1.4.0-nightly.4', UPDATE_CHANNEL: 'nightly' };
+    const nightlies: ReleaseCheck = { latest: async (at) => ({ version: '1.5.0-nightly.1', url: url('1.5.0-nightly.1'), checkedAt: at }) };
+    expect(await offeredUpdate(env, now, nightlies)).toEqual({ version: '1.5.0-nightly.1', releaseUrl: url('1.5.0-nightly.1') });
+    const withMajor: ReleaseCheck = { latest: async (at) => ({ version: '1.5.0-nightly.1', url: url('1.5.0-nightly.1'), checkedAt: at,
+      newerMajor: { version: '2.0.0', url: url('2.0.0') } }) };
+    expect(await offeredUpdate(env, now, withMajor)).toEqual({ version: '2.0.0', releaseUrl: url('2.0.0') });
+  });
+  it('reads UPDATER=sidecar as the updater container and anything else as the server\'s update.sh', () => {
+    expect(updaterMode({ UPDATER: 'sidecar' })).toBe('sidecar');
+    expect(updaterMode({ UPDATER: ' sidecar\n' })).toBe('sidecar');
+    for (const value of [undefined, '', 'host', 'Sidecar', 'true']) expect(updaterMode({ UPDATER: value }), String(value)).toBe('host');
   });
 });
 describe('update_available tile', () => {

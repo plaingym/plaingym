@@ -32,7 +32,7 @@ async function fixture() {
   const io = () => { const out: string[] = [], err: string[] = []; return { out, err, io: { stdout: (line: string) => out.push(line), stderr: (line: string) => err.push(line) } }; };
   const command = (options: Parameters<typeof createAutoUpdateCommand>[0] = {}) => createAutoUpdateCommand({ env: { TENANCY: 'single', APP_ENCRYPTION_KEY: '07'.repeat(32) }, clock, scope: db.forGym,
     resolveGymId: async () => gymId, settings, backups: async () => true, restoring: async () => false, hasGym: async () => true, ...options });
-  return { gymId, clock, settings, attempts, tile, turn, io, command };
+  return { gymId, clock, user, settings, attempts, tile, turn, io, command };
 }
 const at = (iso: string) => new Date(iso).toISOString();
 const attempt = (fields: Partial<AutoUpdateAttempt>): AutoUpdateAttempt =>
@@ -368,6 +368,37 @@ describe('gym-app auto-update', () => {
     const off = f.io();
     expect(await f.command({ backups: async () => false }).run(['check'], off.io)).toBe(0);
     expect(off.out.join('\n').split('\n')).toEqual(['restore=false', 'setup=true', 'enabled=false', 'backups=false', 'timezone=Australia/Sydney', 'window_start=2']);
+  });
+  it('prints an owner\'s pending update request last, and a record of an attempt at it finishes the request', async () => {
+    const f = await fixture(), lines = async () => { const out = f.io(); expect(await f.command().run(['check'], out.io)).toBe(0); return out.out.join('\n').split('\n'); };
+    expect((await lines()).some(line => line.startsWith('request='))).toBe(false);
+    await f.settings.requestUpdate({ gymId: f.gymId, actor: { kind: 'user', userId: f.user.id } }, { version: '1.3.0', revision: 1 });
+    expect(await lines()).toEqual(['restore=false', 'setup=true', 'enabled=true', 'backups=true', 'timezone=Australia/Sydney', 'window_start=2', 'request=1.3.0']);
+    // The nightly patch run's results don't touch it: another version, or a skip of the requested one.
+    const record = async (...flags: string[]) => { const out = f.io(); expect(await f.command({ notify: async () => {} }).run(['record', ...flags], out.io), out.err.join()).toBe(0); };
+    f.clock.advance(60_000);
+    await record('--at', f.clock.now().toISOString(), '--result', 'updated', '--from', 'v1.2.3', '--to', 'v1.2.4');
+    await record('--at', new Date(f.clock.now().getTime() + 1000).toISOString(), '--result', 'skipped', '--reason', 'signature_invalid', '--from', 'v1.2.4', '--to', 'v1.3.0');
+    expect((await lines()).at(-1)).toBe('request=1.3.0');
+    f.clock.advance(60_000);
+    const attemptedAt = f.clock.now().toISOString();
+    await record('--at', attemptedAt, '--result', 'updated', '--from', 'v1.2.4', '--to', 'v1.3.0');
+    expect((await lines()).at(-1)).toBe('window_start=2');
+    expect(await f.settings.request(f.gymId)).toMatchObject({ request: null, lastRequest: { version: '1.3.0', result: 'updated', attemptedAt } });
+    // The tile names the request beside the update it led to.
+    expect((await f.tile()).message).toContain('Version 1.3.0 was requested with Update now on');
+  });
+  it('shows a pending update request on the tile, with no change to the status', async () => {
+    const f = await fixture();
+    await f.attempts.record(f.gymId, attempt({}));
+    const before = await f.tile();
+    await f.settings.requestUpdate({ gymId: f.gymId, actor: { kind: 'user', userId: f.user.id } }, { version: '1.3.0', revision: 1 });
+    const after = await f.tile();
+    expect(after.status).toBe(before.status);
+    expect(after.message).toBe(before.message + ' Update now: version 1.3.0 was requested on Nov 4, 2026, 3:30 AM. The updater installs it at its next check.');
+    // Once a later attempt leads the tile, a finished request isn't named any more.
+    await f.settings.finishRequest(f.gymId, { result: 'failed', toVersion: 'v1.3.0', attemptedAt: '2026-11-03T16:40:00Z' });
+    expect((await f.tile()).message).toBe(before.message);
   });
   it('prints the window start hour the owner picked after the timezone', async () => {
     const f = await fixture(), out = f.io();

@@ -2,7 +2,9 @@
 import { eq } from 'drizzle-orm';
 import { forGym, gyms, RevisionConflictError, writeAudit, type Transaction } from '@plaingym/db';
 import { AppError, type Clock } from '@plaingym/shared';
-import { updateAutoUpdateSettingsRequestSchema, type UpdateAutoUpdateSettingsRequest } from '@plaingym/shared/contracts';
+import { autoUpdateRequestResultSchema, autoUpdateRequestSchema, cancelAutoUpdateRequestSchema, requestAutoUpdateRequestSchema,
+  updateAutoUpdateSettingsRequestSchema, type AutoUpdateRequest, type AutoUpdateRequestResult, type CancelAutoUpdateRequest,
+  type RequestAutoUpdateRequest, type UpdateAutoUpdateSettingsRequest } from '@plaingym/shared/contracts';
 import { clock as defaultClock } from '../../core/clock.js';
 import type { MutationContext } from '../../core/interfaces/common.js';
 
@@ -21,6 +23,22 @@ function stored(settings: unknown): { enabled: boolean; revision: number; window
   const windowStart = typeof start === 'number' && Number.isInteger(start) && start >= 0 && start <= 21 ? start : defaultAutoUpdateWindowStart;
   return { enabled: value?.enabled !== false, revision, windowStart };
 }
+/**
+ * The owner's "Update now", kept beside the switch as `automaticUpdateRequest: { revision, pending, last }`: the pending
+ * request (or null) and how the latest finished one ended. It has its own revision, so a request neither moves nor
+ * checks the switch's. A stored value that doesn't parse reads as none, at revision 1.
+ */
+export interface AutoUpdateRequestState { readonly revision: number; readonly request: AutoUpdateRequest | null; readonly lastRequest: AutoUpdateRequestResult | null }
+function storedRequest(settings: unknown): AutoUpdateRequestState {
+  const value = (settings as { automaticUpdateRequest?: { revision?: unknown; pending?: unknown; last?: unknown } } | null)?.automaticUpdateRequest;
+  const revision = typeof value?.revision === 'number' && Number.isSafeInteger(value.revision) && value.revision > 0 ? value.revision : 1;
+  return { revision, request: autoUpdateRequestSchema.safeParse(value?.pending).data ?? null,
+    lastRequest: autoUpdateRequestResultSchema.safeParse(value?.last).data ?? null };
+}
+/** A version as the updater reports it (`v1.2.3`) in the update check's form (`1.2.3`). */
+const bareVersion = (version: string) => version.replace(/^v/, '');
+/** The results that end an attempt at a requested version: the updater tried it, so the request is done. */
+const finishingResults = ['updated', 'rolled_back', 'failed'] as const;
 async function readGym(tx: Transaction, gymId: string, lock: boolean) {
   const query = tx.select({ settings: gyms.settings, timezone: gyms.timezone }).from(gyms).where(eq(gyms.id, gymId));
   // The settings sections that rewrite `settings` (backups, setup) hold this row lock too, so no save is lost.
@@ -30,7 +48,7 @@ async function readGym(tx: Transaction, gymId: string, lock: boolean) {
 }
 export function createAutoUpdateSettings(options: { scope?: typeof forGym; clock?: Clock } = {}) {
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
-  return {
+  const service = {
     /** Install observation is independent of the owner's switch revision. */
     async firstSeen(gymId: string): Promise<string> {
       const recorded = (settings: unknown) => {
@@ -77,6 +95,72 @@ export function createAutoUpdateSettings(options: { scope?: typeof forGym; clock
         return { ...after, timezone: row.timezone };
       });
     },
+    async request(gymId: string): Promise<AutoUpdateRequestState> {
+      return storedRequest((await scope(gymId, tx => readGym(tx, gymId, false))).settings);
+    },
+    /**
+     * Stores an owner's confirmed "Update now" for `version`, replacing a pending one. The caller has checked that the update
+     * check offers that version; this only stores it. A stale request revision throws `RevisionConflictError` (409).
+     */
+    async requestUpdate(context: MutationContext, input: Omit<RequestAutoUpdateRequest, 'confirmed'>): Promise<AutoUpdateRequestState> {
+      const { version, revision } = requestAutoUpdateRequestSchema.parse({ ...input, confirmed: true });
+      if (context.actor.kind !== 'user') throw new AppError('forbidden', 'Only an owner can ask for an update');
+      const userId = context.actor.userId;
+      return saveRequest(context.gymId, revision, (before, now) => {
+        const pending = { version, requestedAt: now.toISOString(), requestedBy: userId };
+        return { pending, last: before.lastRequest, audit: { actorKind: 'user', actorUserId: userId, action: 'settings.automatic_updates.update_requested',
+          before: before.request ? { version: before.request.version } : null, after: { version } } };
+      });
+    },
+    /** Withdraws the pending request. With none pending it changes nothing; a stale revision still throws. */
+    async cancelRequest(context: MutationContext, input: CancelAutoUpdateRequest): Promise<AutoUpdateRequestState> {
+      const { revision } = cancelAutoUpdateRequestSchema.parse(input);
+      return saveRequest(context.gymId, revision, (before) => !before.request ? null : { pending: null, last: before.lastRequest,
+        audit: { actorKind: context.actor.kind, ...(context.actor.kind === 'user' ? { actorUserId: context.actor.userId } : {}),
+          action: 'settings.automatic_updates.update_request_cancelled', before: { version: before.request.version }, after: null } });
+    },
+    /**
+     * After the updater reports an attempt: one that updated to, rolled back from or failed at the pending request's version,
+     * made after the request, finishes it. The request is cleared and its result kept as the last request. Anything else
+     * (another version, a skip, an older report, a replay) leaves it, and the call returns false.
+     */
+    async finishRequest(gymId: string, attempt: { result: string; toVersion: string | null; attemptedAt: string }): Promise<boolean> {
+      const result = finishingResults.find(one => one === attempt.result);
+      if (!result || !attempt.toVersion) return false;
+      const finishes = (request: AutoUpdateRequest | null): request is AutoUpdateRequest => !!request
+        && request.version === bareVersion(attempt.toVersion!) && Date.parse(attempt.attemptedAt) >= Date.parse(request.requestedAt);
+      // Most reports aren't about the request: a read without the row lock answers them.
+      if (!finishes((await service.request(gymId)).request)) return false;
+      let finished = false;
+      await saveRequest(gymId, null, (before) => {
+        if (!finishes(before.request)) return null;
+        finished = true;
+        return { pending: null, last: { ...before.request, result, attemptedAt: attempt.attemptedAt },
+          audit: { actorKind: 'system', action: 'settings.automatic_updates.update_request_finished',
+            before: { version: before.request.version }, after: { version: before.request.version, result } } };
+      });
+      return finished;
+    },
   };
+  /**
+   * Under the gym row lock: checks the request revision (unless `revision` is null), then writes what `change` returns with
+   * the next revision and its audit row, or nothing when it returns null.
+   */
+  type Audit = { actorKind: 'user' | 'system'; actorUserId?: string; action: string; before: unknown; after: unknown };
+  function saveRequest(gymId: string, revision: number | null,
+    change: (before: AutoUpdateRequestState, now: Date) => { pending: AutoUpdateRequest | null; last: AutoUpdateRequestResult | null; audit: Audit } | null) {
+    return scope(gymId, async (tx): Promise<AutoUpdateRequestState> => {
+      const row = await readGym(tx, gymId, true), before = storedRequest(row.settings), now = clock.now();
+      if (revision !== null && before.revision !== revision) throw new RevisionConflictError();
+      const next = change(before, now);
+      if (!next) return before;
+      const stored = { revision: before.revision + 1, pending: next.pending, last: next.last };
+      await tx.update(gyms).set({ settings: { ...row.settings as object, automaticUpdateRequest: stored }, updatedAt: now })
+        .where(eq(gyms.id, gymId));
+      await writeAudit(tx, { gymId, ...next.audit, targetType: 'gym', targetId: gymId, occurredAt: now });
+      return { revision: stored.revision, request: next.pending, lastRequest: next.last };
+    });
+  }
+  return service;
 }
 export type AutoUpdateSettings = ReturnType<typeof createAutoUpdateSettings>;

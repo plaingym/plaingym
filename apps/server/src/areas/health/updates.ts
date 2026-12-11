@@ -2,7 +2,7 @@
 import { runningVersion } from './version.js';
 import type { Clock, Translator } from '@plaingym/shared';
 import messages from '../../../../../locales/en/health/updates.json' with { type: 'json' };
-import type { UpdateAvailableHealthDetails, UpdateChannel } from '@plaingym/shared/contracts';
+import type { AutoUpdateOffer, UpdateAvailableHealthDetails, UpdateChannel, Updater } from '@plaingym/shared/contracts';
 import { requestAutoUpdateState, autoUpdateMessage, patchHoldReason, type AutoUpdateState } from './auto-update.js';
 import { healthProvider } from './status.js';
 import { logInfo, logWarn } from '../../core/log.js';
@@ -240,6 +240,27 @@ export interface UpdateProviderOptions {
  */
 export function updateCheckEnabled(env: NodeJS.ProcessEnv): boolean {
   return env.TENANCY !== 'multi' && ['', 'on', 'true', '1'].includes((env.UPDATE_CHECK ?? '').trim().toLowerCase());
+}
+/**
+ * What installs this server's updates (`UPDATER`): `sidecar`, the updater container, only for exactly that value; anything
+ * else, unset included, is the server's own `update.sh` (`host`).
+ */
+export function updaterMode(env: NodeJS.ProcessEnv): Updater {
+  return (env.UPDATER ?? '').trim() === 'sidecar' ? 'sidecar' : 'host';
+}
+/**
+ * The newer release the update check offers this install, which "Update now" may ask the updater for, or null: nothing
+ * newer, the check off or not answered yet (a read never waits on the network), an unusable `RELEASE_REPOSITORY`, a
+ * development build, or a nightly on the stable channel. On the nightly channel a newer major release is offered over the
+ * running major's newest, as the update banner names it.
+ */
+export async function offeredUpdate(env: NodeJS.ProcessEnv, now: Date, check?: ReleaseCheck): Promise<AutoUpdateOffer | null> {
+  if (!updateCheckEnabled(env)) return null;
+  const channel = updateChannel(env), current = parseVersion(runningVersion(env).version.trim()), repository = releaseRepository(env);
+  if (!current || isDevelopmentBuild(current) || (current.nightly !== undefined && channel !== 'nightly') || !repository) return null;
+  const latest = await (check ?? sharedReleaseCheck(repository, channel, current.major)).latest(now);
+  const chosen = latest?.newerMajor ?? latest, version = chosen ? parseVersion(chosen.version) : null;
+  return chosen && version && compareVersions(version, current) > 0 ? { version: formatVersion(version), releaseUrl: chosen.url } : null;
 }
 export function createUpdateAvailableProvider(options: UpdateProviderOptions = {}) {
   const env = options.env ?? process.env;

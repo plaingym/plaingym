@@ -803,6 +803,17 @@ last check (its date, zone, start hour and time), and the failed attempts per re
 Concurrent reports are serialized per gym before checking for a recent replay,
 so a replay of one of the gym's five latest attempts records nothing new.
 
+**Update now.** With `UPDATER=sidecar` in the app's environment (the updater
+container installs updates, not `update.sh` under the systemd timer), **Settings
+→ Updates** offers owners the newer release the app's update check found, with
+its release notes, and stores an owner's confirmed request. `check` then prints
+a last line `request=1.2.3` (the version without its `v`) until a `record` of an
+attempt at that version (`updated`, `rolled_back` or `failed`) or the owner's
+cancel clears it. The app never acts on it: the updater must treat the line as
+untrusted and check the version against the signed release manifest itself.
+`update.sh` ignores the line, and with `UPDATER` unset or any other value the
+admin keeps telling owners to run `update.sh` by hand.
+
 When SMTP is configured, `gym-app auto-update notice` sends each owner one notice for a rolled-back
 or failed attempt, and one per release refused as `signature_invalid` or `manifest_invalid` (the host
 queues the refusal each night it is reported; the app sends it once per version and reason), through the gym's SMTP

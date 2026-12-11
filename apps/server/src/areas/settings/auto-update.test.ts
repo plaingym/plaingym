@@ -97,6 +97,61 @@ describe('automatic update setting', () => {
     const off = await fixture({ automaticUpdates: { enabled: false, revision: 7 } });
     expect(await off.service.get(off.gymId)).toMatchObject({ enabled: false, revision: 7 });
   });
+  it('stores an owner\'s update request with its own revision, and audits the request and the cancel', async () => {
+    const f = await fixture({ setup: { completed: true } }), gymRevision = (await f.row()).revision;
+    expect(await f.service.request(f.gymId)).toEqual({ revision: 1, request: null, lastRequest: null });
+    const requested = { version: '1.3.0', requestedAt: '2026-11-03T12:00:00.000Z', requestedBy: f.user.id };
+    expect(await f.service.requestUpdate(f.context, { version: '1.3.0', revision: 1 })).toEqual({ revision: 2, request: requested, lastRequest: null });
+    // Beside the switch, which keeps its own revision, and the gym's.
+    expect((await f.row()).settings).toEqual({ setup: { completed: true }, automaticUpdateRequest: { revision: 2, pending: requested, last: null } });
+    expect((await f.row()).revision).toBe(gymRevision);
+    expect(await f.service.get(f.gymId)).toMatchObject({ revision: 1 });
+    await expect(f.service.requestUpdate(f.context, { version: '1.3.1', revision: 1 })).rejects.toBeInstanceOf(RevisionConflictError);
+    await expect(f.service.cancelRequest(f.context, { revision: 1 })).rejects.toBeInstanceOf(RevisionConflictError);
+    expect(await f.service.request(f.gymId)).toMatchObject({ revision: 2, request: requested });
+    expect(await f.service.cancelRequest(f.context, { revision: 2 })).toEqual({ revision: 3, request: null, lastRequest: null });
+    // Nothing pending: a cancel changes nothing and writes no audit.
+    expect(await f.service.cancelRequest(f.context, { revision: 3 })).toEqual({ revision: 3, request: null, lastRequest: null });
+    const audits = await db.forGym(f.gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.targetId, f.gymId)));
+    expect(audits.filter(row => row.action.startsWith('settings.automatic_updates.update_request')).map(row => [row.action, row.actorUserId, row.before, row.after])).toEqual(expect.arrayContaining([
+      ['settings.automatic_updates.update_requested', f.user.id, null, { version: '1.3.0' }],
+      ['settings.automatic_updates.update_request_cancelled', f.user.id, { version: '1.3.0' }, null]]));
+    expect(audits.filter(row => row.action.startsWith('settings.automatic_updates.update_request'))).toHaveLength(2);
+    // Only a person asks for an update; the version is the update check's form.
+    await expect(f.service.requestUpdate({ gymId: f.gymId, actor: { kind: 'system' } }, { version: '1.3.0', revision: 3 })).rejects.toMatchObject({ code: 'forbidden' });
+    await expect(f.service.requestUpdate(f.context, { version: 'latest', revision: 3 })).rejects.toMatchObject({ name: 'ZodError' });
+    expect(await f.service.request(f.gymId)).toMatchObject({ revision: 3, request: null });
+  });
+  it('finishes a request when the updater reports an attempt at its version, and keeps how it ended', async () => {
+    const f = await fixture();
+    await f.service.requestUpdate(f.context, { version: '1.3.0', revision: 1 });
+    const report = (fields: { result: string; toVersion: string | null; attemptedAt?: string }) =>
+      f.service.finishRequest(f.gymId, { attemptedAt: '2026-11-03T12:30:00Z', ...fields });
+    // Another version, a skip, a report from before the request: the request stays.
+    expect(await report({ result: 'updated', toVersion: 'v1.2.9' })).toBe(false);
+    expect(await report({ result: 'skipped', toVersion: 'v1.3.0' })).toBe(false);
+    expect(await report({ result: 'up_to_date', toVersion: null })).toBe(false);
+    expect(await report({ result: 'updated', toVersion: 'v1.3.0', attemptedAt: '2026-11-03T11:59:59Z' })).toBe(false);
+    expect(await f.service.request(f.gymId)).toMatchObject({ revision: 2, request: { version: '1.3.0' } });
+    expect(await report({ result: 'rolled_back', toVersion: 'v1.3.0' })).toBe(true);
+    const last = { version: '1.3.0', requestedAt: '2026-11-03T12:00:00.000Z', requestedBy: f.user.id, result: 'rolled_back', attemptedAt: '2026-11-03T12:30:00Z' };
+    expect(await f.service.request(f.gymId)).toEqual({ revision: 3, request: null, lastRequest: last });
+    // A replay finds nothing pending.
+    expect(await report({ result: 'rolled_back', toVersion: 'v1.3.0' })).toBe(false);
+    expect(await f.service.request(f.gymId)).toMatchObject({ revision: 3 });
+    const audits = await db.forGym(f.gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, 'settings.automatic_updates.update_request_finished')));
+    expect(audits.map(row => [row.actorKind, row.after])).toEqual([['system', { version: '1.3.0', result: 'rolled_back' }]]);
+    // A new request keeps the last one's result until it finishes too.
+    expect(await f.service.requestUpdate(f.context, { version: '1.3.0', revision: 3 })).toMatchObject({ revision: 4, request: { version: '1.3.0' }, lastRequest: last });
+  });
+  it('reads a stored request that doesn\'t parse as none', async () => {
+    for (const automaticUpdateRequest of [null, 'x', { revision: 'two', pending: { version: 'v1' } }, { revision: 5, pending: { version: '1.3.0' } }]) {
+      const f = await fixture({ automaticUpdateRequest });
+      expect(await f.service.request(f.gymId)).toMatchObject({ request: null, lastRequest: null });
+    }
+    const kept = await fixture({ automaticUpdateRequest: { revision: 5, pending: null, last: null } });
+    expect(await kept.service.request(kept.gymId)).toEqual({ revision: 5, request: null, lastRequest: null });
+  });
   it('changes only its own gym', async () => {
     const a = await fixture(), b = await fixture();
     await a.service.update(a.context, { enabled: false, revision: 1 });
