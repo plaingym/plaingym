@@ -48,6 +48,7 @@ beforeEach(() => {
     if (path.endsWith('/tags') || path.startsWith('/api/member-tags')) return { data: [], pagination: { limit: 100, offset: 0, total: 0 } };
     // No credential type warns unless a test says so, so the profile asks for no warnings.
     if (path.startsWith('/api/credentials/types')) return { data: [] };
+    if (path === '/api/credentials/submissions') return { data: [], more: false };
     return { data: member };
   });
 });
@@ -838,5 +839,22 @@ describe('member admin UI', () => {
       ? { data: [member], pagination: { limit: 50, offset: 0, total: 2400 } } : fallback(schema, path, ...rest));
     view(<MembersPage/>);
     expect(await screen.findByText('1–1 of 2,400 members')).toBeDefined();
+  });
+  it('links front desk to the credentials waiting for review, and shows nothing with none waiting', async () => {
+    const fallback = vi.mocked(memberRequest).getMockImplementation()!, waiting = { count: 1 };
+    vi.mocked(memberRequest).mockImplementation(async (schema, path, ...rest) => {
+      if (path.startsWith('/api/members?')) return { data: [member], pagination: { limit: 50, offset: 0, total: 1 } };
+      if (path === '/api/credentials/submissions') return { data: Array.from({ length: waiting.count }, (_, index) => ({ id: String(index) })), more: false };
+      return fallback(schema, path, ...rest);
+    });
+    view(<MembersPage/>);
+    expect(await screen.findByText('Credentials to review (1)')).toBeDefined();
+    cleanup();
+    waiting.count = 0;
+    view(<MembersPage/>);
+    await screen.findByText('1–1 of 1 member');
+    await waitFor(() => expect(vi.mocked(memberRequest).mock.calls.filter(([, path]) => path === '/api/credentials/submissions')).toHaveLength(2));
+    await act(() => new Promise<void>(resolve => { setTimeout(resolve); }));
+    expect(screen.queryByText(/Credentials to review/)).toBeNull();
   });
 });

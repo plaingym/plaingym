@@ -15,7 +15,8 @@ import { EmptyState, ErrorState, LoadingState } from '../../components/ui/states
 import { Badge } from '../../components/ui/table.js';
 import { credentialClient, credentialKeys, type CredentialClient } from './api.js';
 import { gymOptionPanels } from './options.js';
-import { submissionsText } from './submissions.js';
+import { useWaitingSubmissions } from './review.js';
+import { submissionsText, type SubmissionClient } from './submissions.js';
 import { revisionConflict, settingsText as text, typeFailure } from './text.js';
 import { CredentialTypeEditor } from './type-editor.js';
 
@@ -53,10 +54,12 @@ export function CredentialsSettingsSection() { return <CredentialsSettings/>; }
 
 /**
  * Settings → Credentials: the gym's credential types with their core fields, archived ones on request, and the gym's
- * own credential options from `options/*.gym.tsx` once a later option adds one.
+ * own credential options from `options/*.gym.tsx` once a later option adds one. The review list's link shows while a
+ * type takes submissions or any still waits, so turning the last type off doesn't hide those sent in before.
  */
-export function CredentialsSettings({ client = credentialClient }: { client?: CredentialClient }) {
+export function CredentialsSettings({ client = credentialClient, submissions }: { client?: CredentialClient; submissions?: SubmissionClient }) {
   const bootstrap = useBootstrap(), gym = bootstrap.data?.gym, roles = bootstrap.data?.session?.roles ?? [];
+  const waiting = useWaitingSubmissions(submissions);
   const cache = useQueryClient(), key = credentialKeys.types(gym?.id ?? '', true);
   const types = useQuery({ queryKey: key, enabled: Boolean(gym), queryFn: ({ signal }) => client.types(true, signal) });
   const gymPanels = gymOptionPanels();
@@ -80,7 +83,7 @@ export function CredentialsSettings({ client = credentialClient }: { client?: Cr
     <div className="flex items-center gap-1"><h2 className="text-lg font-semibold">{text('title')}</h2>
       <HelpTip label={text('title')}>{text('introMore')}</HelpTip></div>
     <p className="text-sm text-muted-foreground">{text('intro')}</p>
-    {types.data?.some(type => type.allowsSelfSubmission) && <Link to="/admin/credentials/review"
+    {(types.data?.some(type => type.allowsSelfSubmission) || !!waiting?.count) && <Link to="/admin/credentials/review"
       className="inline-flex min-h-11 items-center font-medium text-primary underline underline-offset-4">{submissionsText('reviewLink')}</Link>}
     {(bootstrap.isPending || types.isPending) && <LoadingState label={text('loading')}/>}
     {types.isError && <ErrorState message={text('error')} onRetry={() => void types.refetch()}/>}

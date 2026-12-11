@@ -145,4 +145,17 @@ describe('a staff user\'s own credentials and submissions', () => {
     expect(await reason(restricted)).toEqual(['restricted']);
     expect((await send(app('admin'), 'PUT', `/api/credentials/types/${check}/submissions`, { revision: 1, allowsSelfSubmission: false })).status).toBe(200);
   });
+
+  it('a submission left on the profile from before it was linked to a member still blocks a second one', async () => {
+    const profile = await profileOf('owner');
+    const sent = await submit(app('owner'), { typeId: certificate, expiresOn: '2028-01-09' });
+    expect(sent.status, await sent.clone().text()).toBe(200);
+    const member = await gyms.factory('members', gyms.a.gymId, { firstName: 'Olga', lastName: 'Owner' });
+    await db.forGym(gyms.a.gymId, tx => tx.update(staffProfiles).set({ memberId: member.id }).where(eq(staffProfiles.id, profile.id)));
+    const own = c.ownCredentialsResponseSchema.parse(await (await send(app('owner'), 'GET', '/api/credentials/own')).json()).data;
+    expect(own.credentials.find(item => item.type.id === certificate)).toMatchObject({ state: 'pending', canSubmit: false });
+    const again = await submit(app('owner'), { typeId: certificate, expiresOn: '2028-01-09' });
+    expect(again.status).toBe(409);
+    expect(await reason(again)).toEqual(['pending']);
+  });
 });

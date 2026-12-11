@@ -59,8 +59,10 @@
 * `account-panel.tsx`: **My credentials** on a staff user's account page (`features/account/page.tsx`), shown only
   when the gym keeps a credential the user holds or could; a restricted one as status and dates.
 * `review.tsx`: **Credentials to review** (`/admin/credentials/review`, linked from Settings → Credentials while a
-  type takes submissions) and the approve and reject dialog, which the holder panel also opens for a waiting
-  submission.
+  type takes submissions or any submission waits) and the approve and reject dialog, which the holder panel also
+  opens for a waiting submission. `CredentialsToReviewLink` ("Credentials to review (n)", on the Members list) and
+  `useWaitingSubmissions` count the waiting submissions the user may read from the review list's own read, so a
+  restricted type's count only for owners and admins; with none waiting they show nothing.
 
 ## Option slots
 

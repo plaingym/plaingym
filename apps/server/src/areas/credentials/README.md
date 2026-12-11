@@ -161,7 +161,8 @@ held one and never as current).
   date exactly when the type expires, issue on or before expiry, and a proof file exactly when the type takes proof
   files. `createCredentialSubmissionsService` serves a staff user's own credentials (`own`: their staff profile, or
   the member it links to; a restricted record as status and dates only, and a restricted type with no record of it
-  only to owners and admins) and their own submissions (`submitOwn`:
+  only to owners and admins) and their own submissions (`submitOwn`: one waiting is read on the same rows `own`
+  reads, the profile and the member it links to, so one left on the profile from before the link still counts;
   the file is stored first, then the record is inserted under locks on the type, the member and the profile, with the
   rules checked again; a failed insert releases the file). `updateType` turns submissions on or off for a type.
 * `portal/credentials.ts` (portal area) is the member side, through `forHousehold`: `credentials()` reads the
@@ -173,7 +174,9 @@ held one and never as current).
   then.
 * `review.ts`: `list` (pending records, oldest first, at most 200; restricted ones only for
   `credentials.restricted`), `approve` (status `current`, verified by the reviewer now; clears the proof files of the
-  holder's earlier current records of the type, then `applyProofRetention`) and `reject` (status `rejected` with a
+  holder's current records of the type it replaces, read with `holderRecordFilter` so a linked member's or profile's
+  rows count: those expiring on or before it, or all of them when it has no expiry, never one expiring later or not
+  at all; then `applyProofRetention`) and `reject` (status `rejected` with a
   reason; its file is cleared). Each runs in one `withJobTransaction` with `revisionGuard`, audits
   `credential.record.approved|rejected`, and enqueues `credentials.review_notice` in the same transaction. A record no
   longer pending answers 409 `not_pending`.

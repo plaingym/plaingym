@@ -27,7 +27,8 @@ vi.mock('@tanstack/react-router', async original => ({ ...await original<object>
   Link: ({ children, to }: { children: ReactNode; to: string }) => <a href={to}>{children}</a> }));
 const { PortalCredentialsPage } = await import('./portal-page.js');
 const { OwnCredentialsPanel } = await import('./account-panel.js');
-const { CredentialReviewPage } = await import('./review.js');
+const { CredentialReviewPage, CredentialsToReviewLink } = await import('./review.js');
+const { CredentialsSettings } = await import('./settings.js');
 const { HolderCredentials } = await import('./holder-panel.js');
 const { default: SubmissionPanel } = await import('./options/submission.type.js');
 
@@ -217,6 +218,36 @@ describe('reviewing what holders send in', () => {
     await user.click(screen.getByRole('button', { name: 'Approve Governing body membership for Sam Member' }));
     await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Approve' }));
     await waitFor(() => expect(client.approve).toHaveBeenCalledWith(waiting));
+  });
+
+  it('links Settings → Credentials to the review list while one waits, even with no type taking submissions', async () => {
+    const types = { types: vi.fn(async () => [credentialType({ allowsSelfSubmission: false })]),
+      settings: vi.fn(async () => ({ dashboardTile: false, staffDigest: false, revision: 0 })) } as unknown as CredentialClient;
+    view('owner', <CredentialsSettings client={types} submissions={submissions({ list: list() })}/>);
+    expect(await screen.findByRole('link', { name: 'Review credentials sent in' })).toHaveProperty('href', expect.stringContaining('/admin/credentials/review'));
+    cleanup();
+    const none = submissions({ list: vi.fn(async () => ({ data: [], more: false })) });
+    view('owner', <CredentialsSettings client={types} submissions={none}/>);
+    expect(await screen.findByText('Governing body membership')).toBeDefined();
+    await waitFor(() => expect(none.list).toHaveBeenCalled());
+    await new Promise<void>(resolve => { setTimeout(resolve); });
+    expect(screen.queryByRole('link', { name: 'Review credentials sent in' })).toBeNull();
+  });
+
+  it('counts what waits for anyone who reads credentials, and shows nothing with none waiting', async () => {
+    view('front_desk', <CredentialsToReviewLink client={submissions({ list: list() })}/>);
+    expect(await screen.findByRole('link', { name: 'Credentials to review (1)' })).toHaveProperty('href', expect.stringContaining('/admin/credentials/review'));
+    cleanup();
+    const item = (await list()()).data[0]!;
+    const many = vi.fn(async () => ({ data: Array.from({ length: 200 }, (_, index) => ({ ...item, record: credentialRecord({ id: id(100 + index) }) })), more: true }));
+    view('coach', <CredentialsToReviewLink client={submissions({ list: many })}/>);
+    expect(await screen.findByRole('link', { name: 'Credentials to review (200+)' })).toBeDefined();
+    cleanup();
+    const none = submissions({ list: vi.fn(async () => ({ data: [], more: false })) });
+    const { container } = view('front_desk', <CredentialsToReviewLink client={none}/>);
+    await waitFor(() => expect(none.list).toHaveBeenCalled());
+    await new Promise<void>(resolve => { setTimeout(resolve); });
+    expect(container.textContent).toBe('');
   });
 
   it('turns submissions on for a type, and explains why a restricted type takes none', async () => {

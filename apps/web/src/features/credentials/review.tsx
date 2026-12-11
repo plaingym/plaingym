@@ -7,6 +7,7 @@ import { canStaff } from '@plaingym/shared';
 import type { CredentialRecord, CredentialSubmission } from '@plaingym/shared/contracts';
 import { useBootstrap } from '../../app/context.js';
 import { ApiError } from '../../lib/api.js';
+import { formatCount } from '../../lib/count.js';
 import { calendarDateLabel, useGymTime } from '../../lib/instant.js';
 import { Alert } from '../../components/ui/alert.js';
 import { Button } from '../../components/ui/button.js';
@@ -82,10 +83,31 @@ function SubmissionItem({ submission, manage, act }: { submission: CredentialSub
   </StackedItem>;
 }
 
+const reviewKey = (gymId: string) => [...credentialKeys.all(gymId), 'submissions'] as const;
+
+/**
+ * The submissions waiting that the signed-in user may read, from the review list's own read (so a restricted type's
+ * count only for staff who see restricted types); null while it loads or for a user who can't read credentials.
+ */
+export function useWaitingSubmissions(client: SubmissionClient = submissionClient) {
+  const bootstrap = useBootstrap(), gym = bootstrap.data?.gym, roles = bootstrap.data?.session?.roles ?? [];
+  const list = useQuery({ queryKey: reviewKey(gym?.id ?? ''), enabled: Boolean(gym) && canStaff(roles, 'credentials.read'),
+    queryFn: ({ signal }) => client.list(signal) });
+  return list.data ? { count: list.data.data.length, more: list.data.more } : null;
+}
+
+/** "Credentials to review (n)", linking to the review list while any submission the user may read waits; nothing otherwise. */
+export function CredentialsToReviewLink({ client }: { client?: SubmissionClient }) {
+  const waiting = useWaitingSubmissions(client);
+  if (!waiting?.count) return null;
+  return <Link to="/admin/credentials/review" className="inline-flex min-h-11 items-center font-medium text-primary underline underline-offset-4">
+    {text(waiting.more ? 'reviewWaitingMore' : 'reviewWaiting', { number: formatCount(waiting.count) })}</Link>;
+}
+
 /** Every submission waiting for review, oldest first; staff who manage credentials approve or reject each one. */
 export function CredentialReviewPage({ client = submissionClient }: { client?: SubmissionClient }) {
   const bootstrap = useBootstrap(), gym = bootstrap.data?.gym, roles = bootstrap.data?.session?.roles ?? [];
-  const cache = useQueryClient(), key = [...credentialKeys.all(gym?.id ?? ''), 'submissions'] as const;
+  const cache = useQueryClient(), key = reviewKey(gym?.id ?? '');
   const list = useQuery({ queryKey: key, enabled: Boolean(gym), queryFn: ({ signal }) => client.list(signal) });
   const [action, setAction] = useState<ReviewAction | null>(null), [notice, setNotice] = useState('');
   const manage = canStaff(roles, 'credentials.manage');

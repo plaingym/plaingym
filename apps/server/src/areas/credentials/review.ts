@@ -2,14 +2,14 @@
 // Staff review the credentials holders send in: the list waiting, and approving (current, checked by them now, the
 // type's proof retention applied) or rejecting with a reason. Either way the holder is emailed, by a job queued in the
 // reviewing transaction (`review.notices.ts`).
-import { and, asc, eq, inArray, isNotNull, ne } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, lte, ne } from 'drizzle-orm';
 import { credentialRecords, credentialTypes, forGym, members, revisionGuard, assertRevised, staffProfiles, writeAudit,
   type Transaction } from '@plaingym/db';
 import { AppError, type Clock } from '@plaingym/shared';
 import * as c from '@plaingym/shared/contracts';
 import { clock as systemClock } from '../../core/clock.js';
 import { withJobTransaction, type Jobs } from '../../infra/jobs/index.js';
-import type { CredentialRecordRow } from './holders.query.js';
+import { holderRecordFilter, type CredentialRecordRow, type HolderIdentity } from './holders.query.js';
 import { applyProofRetention, clearProof, configuredProofUploads, releaseProofs, type ProofUploads } from './proofs.js';
 import { credentialDay, expiringWindow } from './state.js';
 import { recordAudit, recordView, seesRestricted, type CredentialActor, type CredentialTypeRow } from './view.js';
@@ -25,6 +25,22 @@ let configuredJobs: Jobs | undefined;
 export function configureCredentialReview(options: { jobs: Jobs }) { configuredJobs = options.jobs; }
 
 const recordMissing = () => new AppError('not_found', 'Credential record not found');
+
+/**
+ * The rows the record's holder reads as theirs (`holderRecordFilter`): a member with the profiles linked to it, or a
+ * profile with the member it is linked to.
+ */
+async function holderOf(tx: Transaction, record: Pick<CredentialRecordRow, 'memberId' | 'staffProfileId'>): Promise<HolderIdentity> {
+  if (record.memberId) {
+    const profiles = await tx.select({ id: staffProfiles.id }).from(staffProfiles).where(eq(staffProfiles.memberId, record.memberId));
+    return { memberId: record.memberId, staffProfileIds: profiles.map(profile => profile.id) };
+  }
+  const [profile] = await tx.select({ memberId: staffProfiles.memberId }).from(staffProfiles).where(eq(staffProfiles.id, record.staffProfileId!));
+  return { memberId: profile?.memberId ?? null, staffProfileIds: [record.staffProfileId!] };
+}
+/** The current records an approved one replaces: those expiring on or before it, or every one when it never expires. */
+const replacedBy = (expiresOn: string | null) => expiresOn === null ? undefined
+  : and(isNotNull(credentialRecords.expiresOn), lte(credentialRecords.expiresOn, expiresOn));
 
 export function createCredentialReviewService(options: { scope?: typeof forGym; clock?: Clock; jobs?: Jobs; uploadsFor?: ProofUploads } = {}) {
   const scope = options.scope ?? forGym, clock = options.clock ?? systemClock;
@@ -80,8 +96,9 @@ export function createCredentialReviewService(options: { scope?: typeof forGym; 
       });
     },
     /**
-     * The submission becomes current, checked by the reviewer now. The type's retention may delete its file, and an
-     * earlier current record of the same type on the holder gives up its file: this one renews it.
+     * The submission becomes current, checked by the reviewer now. The type's retention may delete its file, and each
+     * current record of the same type on the holder that it replaces gives up its file: one expiring on or before it
+     * (any when it has no expiry). A record expiring after it, or never when it does, keeps its file.
      */
     async approve(actor: CredentialActor, id: string, input: { revision: number }) {
       const { revision } = c.approveCredentialSubmissionRequestSchema.parse(input);
@@ -91,9 +108,9 @@ export function createCredentialReviewService(options: { scope?: typeof forGym; 
         const updated = assertRevised(await tx.update(credentialRecords).set({ status: 'current', verifiedBy: actor.userId, verifiedAt: now,
           revision: guard.next }).where(and(eq(credentialRecords.id, id), guard.matches)).returning());
         await audit(tx, actor, 'credential.record.approved', updated, before, now);
-        const holder = updated.memberId ? eq(credentialRecords.memberId, updated.memberId) : eq(credentialRecords.staffProfileId, updated.staffProfileId!);
         const superseded = await tx.select({ id: credentialRecords.id }).from(credentialRecords).where(and(eq(credentialRecords.typeId, type.id),
-          holder, eq(credentialRecords.status, 'current'), ne(credentialRecords.id, id), isNotNull(credentialRecords.proofKey)));
+          holderRecordFilter(await holderOf(tx, updated)), eq(credentialRecords.status, 'current'), ne(credentialRecords.id, id),
+          isNotNull(credentialRecords.proofKey), replacedBy(updated.expiresOn)));
         const keys: string[] = [];
         for (const earlier of superseded) keys.push(...await clearProof(tx, { gymId: actor.gymId, recordId: earlier.id, reason: 'superseded', actorUserId: actor.userId, now }));
         keys.push(...await applyProofRetention(tx, { gymId: actor.gymId, recordId: id, type, actorUserId: actor.userId, now }));

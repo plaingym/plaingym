@@ -19,6 +19,7 @@ import { Page, PageHeader, PageSection } from '../../components/ui/page.js';
 import { CheckboxField, Select } from '../../components/ui/select.js';
 import { EmptyState, ErrorState, LoadingState } from '../../components/ui/states.js';
 import { TableContainer } from '../../components/ui/table.js';
+import { CredentialsToReviewLink } from '../credentials/review.js';
 import { memberRequest } from './api.js';
 import { ErrorMessage, Field, MemberReadNotice, StatusBadge, text, useMemberSave } from './common.js';
 import { HouseholdForm, HouseholdsManager } from './households.js';
@@ -57,6 +58,7 @@ function Roster({ gymId, manage, pricing }: { gymId: string; manage: boolean; pr
   const reread = async () => { await cache.invalidateQueries({ queryKey: ['members', gymId] }); setUnread(readFailed()); };
   return <MemberReadNotice.Provider value={() => setUnread(readFailed())}><Page>
     <PageHeader title={text('title')} actions={manage && <Button onClick={() => { setCreated(undefined); setCreating(true); }}>{text('addMember')}</Button>}/>
+    <CredentialsToReviewLink/>
     {created && <p role="status" className="rounded-md border border-border bg-muted p-3 text-sm">{text('created')}{' '}
       <Link to="/admin/members/$memberId" params={{ memberId: created.id }} className="font-medium underline underline-offset-4">{created.firstName} {created.lastName}</Link></p>}
     {unread && <ErrorState title={text('savedUnreadList')} message={text('savedUnreadHelp')} onRetry={() => void reread()}/>}

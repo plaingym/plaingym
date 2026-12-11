@@ -123,9 +123,10 @@ export function createCredentialSubmissionsService(options: { scope?: typeof for
      */
     async submitOwn(actor: CredentialActor, input: unknown, bytes: Uint8Array | null) {
       const body = c.ownCredentialSubmissionFieldsSchema.parse(input), fields = submissionFields(body);
-      const waitingFor = (tx: Transaction, holder: { memberId: string | null; staffProfileId: string | null }) => tx.select({ id: credentialRecords.id })
+      // Read on every row `own()` reads, so a record left on the profile from before it was linked still counts.
+      const waitingFor = (tx: Transaction, profile: { id: string; memberId: string | null }) => tx.select({ id: credentialRecords.id })
         .from(credentialRecords).where(and(eq(credentialRecords.typeId, body.typeId), eq(credentialRecords.status, 'pending'),
-          holder.memberId ? eq(credentialRecords.memberId, holder.memberId) : eq(credentialRecords.staffProfileId, holder.staffProfileId!))).limit(1);
+          holderRecordFilter({ memberId: profile.memberId, staffProfileIds: [profile.id] }))).limit(1);
       const holderOf = (profile: { id: string; memberId: string | null }) => ({ memberId: profile.memberId, staffProfileId: profile.memberId ? null : profile.id });
       /** The type, the profile and whether one waits: read before the file is stored, and again under locks after. */
       const check = async (tx: Transaction, lock: boolean) => {
@@ -143,7 +144,7 @@ export function createCredentialSubmissionsService(options: { scope?: typeof for
           const [locked] = await tx.select({ memberId: staffProfiles.memberId }).from(staffProfiles).where(eq(staffProfiles.id, profile.id)).for('update');
           if (!locked || locked.memberId !== profile.memberId) throw new AppError('conflict', 'Your staff profile changed; try again', { reason: ['changed'] });
         }
-        checkSubmission(type, fields, { hasFile: bytes !== null, waiting: (await waitingFor(tx, holder)).length > 0, holder: forStaff(profile.memberId)(type) });
+        checkSubmission(type, fields, { hasFile: bytes !== null, waiting: (await waitingFor(tx, profile)).length > 0, holder: forStaff(profile.memberId)(type) });
         return { type, holder };
       };
       await scope(actor.gymId, tx => check(tx, false));

@@ -83,11 +83,16 @@ It waits for review and never counts as held until approved: a holder with a cur
 keeps it, and one whose record has expired shows as waiting for review. Each holder
 has at most one submission of a type waiting at a time.
 
-Staff review submissions at **Settings → Credentials → Review credentials sent in** (`/admin/credentials/review`,
-oldest first), or on the holder's **Credentials** tab, where a waiting one shows with its details. Owners,
-admins and front desk staff approve or reject (a restricted type's records: owners and admins only). Approving
-makes the record current, checked by the reviewer at that moment, and applies the type's proof file choice;
-it also deletes the files of the holder's earlier current records of that type. Rejecting needs a reason. The
+Staff review submissions at **Credentials to review** (`/admin/credentials/review`, oldest first), or on the
+holder's **Credentials** tab, where a waiting one shows with its details. While any submission the user may see
+waits, the **Members** list shows a **Credentials to review (n)** link for every staff role, and **Settings →
+Credentials** links **Review credentials sent in** (also while a type takes submissions); with none waiting
+neither shows anything new. Owners, admins and front desk staff approve or reject (a restricted type's records:
+owners and admins only). Approving makes the record current, checked by the reviewer at that moment, and applies
+the type's proof file choice. It also deletes the files of the holder's current records of that type it
+replaces: those expiring on or before it (all of them when it has no expiry). A record expiring later, or one
+with no expiry when the approved one has one, keeps its file, so approving an older card sent in by mistake
+never deletes the scan of one that expires later. Rejecting needs a reason. The
 holder gets an email either way, in their language, with the reason when rejected; nobody is emailed when the
 holder has no address that takes email.
 

@@ -119,6 +119,49 @@ describe('reviewing submissions against PostgreSQL and forced RLS', () => {
     expect(email.messages[0]!.text).toContain('Ana Silva');
   });
 
+  it('approving an older card keeps the newer record\'s file, and clears only what it replaces, on linked profiles too', async () => {
+    const { member, record } = await submitted(card);
+    const store = await uploadsFor(gyms.a.gymId), stored = async (name: string) => {
+      const key = `${gyms.a.gymId}/credentials/${name}-${record.id}/proof`;
+      await store.put(key, new Uint8Array([5]), 'image/png');
+      return key;
+    };
+    const login = await gyms.factory('authUser', gyms.a.gymId);
+    const profile = await gyms.factory('staffProfiles', gyms.a.gymId, { userId: login.id, displayName: 'Ana Silva', memberId: member.id });
+    const current = (values: Record<string, unknown>) => gyms.factory('credentialRecords', gyms.a.gymId, { typeId: card, status: 'current',
+      verifiedBy: gyms.a.users.owner, verifiedAt: new Date('2026-01-01Z'), ...values });
+    // The submission expires 2027-06-30: a newer certificate expiring later keeps its scan.
+    const newer = await current({ memberId: member.id, expiresOn: '2028-06-30', proofKey: await stored('newer') });
+    const sameDay = await current({ memberId: member.id, expiresOn: '2027-06-30', proofKey: await stored('same') });
+    const onProfile = await current({ staffProfileId: profile.id, expiresOn: '2026-03-01', proofKey: await stored('profile') });
+    const response = await send(app(), 'POST', `/api/credentials/submissions/${record.id}/approve`, { revision: 1 });
+    expect(response.status, await response.clone().text()).toBe(200);
+    expect((await row(newer.id)).proofKey).not.toBeNull();
+    expect((await store.head((await row(newer.id)).proofKey!))?.deletedAt).toBeFalsy();
+    expect((await row(sameDay.id)).proofKey).toBeNull();
+    expect((await row(onProfile.id)).proofKey).toBeNull();
+  });
+
+  it('a record without an expiry replaces every earlier one, and one with an expiry never replaces one without', async () => {
+    const lifetime = await gyms.factory('credentialTypes', gyms.a.gymId, { name: 'First aid', holders: 'both', allowsProof: true, allowsSelfSubmission: true });
+    const { member, record } = await submitted(lifetime.id, {}, gyms.a.gymId);
+    await db.forGym(gyms.a.gymId, tx => tx.update(credentialRecords).set({ expiresOn: null }).where(eq(credentialRecords.id, record.id)));
+    const key = `${gyms.a.gymId}/credentials/lifetime-${record.id}/proof`;
+    await (await uploadsFor(gyms.a.gymId)).put(key, new Uint8Array([6]), 'image/png');
+    const earlier = await gyms.factory('credentialRecords', gyms.a.gymId, { typeId: lifetime.id, memberId: member.id, status: 'current',
+      proofKey: key, verifiedBy: gyms.a.users.owner, verifiedAt: new Date('2025-01-01Z') });
+    expect((await send(app(), 'POST', `/api/credentials/submissions/${record.id}/approve`, { revision: 1 })).status).toBe(200);
+    expect((await row(earlier.id)).proofKey).toBeNull();
+
+    const dated = await submitted(card);
+    const keep = `${gyms.a.gymId}/credentials/undated-${dated.record.id}/proof`;
+    await (await uploadsFor(gyms.a.gymId)).put(keep, new Uint8Array([7]), 'image/png');
+    const undated = await gyms.factory('credentialRecords', gyms.a.gymId, { typeId: card, memberId: dated.member.id, status: 'current',
+      proofKey: keep, verifiedBy: gyms.a.users.owner, verifiedAt: new Date('2025-01-01Z') });
+    expect((await send(app(), 'POST', `/api/credentials/submissions/${dated.record.id}/approve`, { revision: 1 })).status).toBe(200);
+    expect((await row(undated.id)).proofKey).toBe(keep);
+  });
+
   it('applies the type\'s retention at approval', async () => {
     const { record, key } = await submitted(deleting);
     const response = await send(app('admin'), 'POST', `/api/credentials/submissions/${record.id}/approve`, { revision: 1 });
