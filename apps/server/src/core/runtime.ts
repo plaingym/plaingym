@@ -429,7 +429,7 @@ export async function startRuntime(env: NodeJS.ProcessEnv = process.env, composi
     createStripeHealthProvider({ webhooks: createWebhookHealthQuery(), configured: async gymId => Boolean(await paymentsFor(gymId)),
       silenceCheck: demo ? async () => false : undefined }),
     createChargeRunHealthProvider({ settings }),
-    createAutoUpdateHealthProvider(),
+    createAutoUpdateHealthProvider({ env }),
   ] });
   async function requirePayments(gymId: string) {
     const provider = await paymentsFor(gymId);

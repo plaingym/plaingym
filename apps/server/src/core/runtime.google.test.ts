@@ -11,6 +11,7 @@ import { createAccountService } from '../infra/auth/accounts.js';
 import { authConfig } from '../infra/auth/config.js';
 import { PostgresJobs } from '../infra/jobs/postgres.js';
 import { googleTokenEndpoint } from '../infra/auth/google.js';
+import { createAutoUpdateSettings } from '../areas/settings/auto-update.js';
 import { setLogSink } from './log.js';
 import { clock } from './clock.js';
 import { startRuntime, type Runtime } from './runtime.js';
@@ -142,4 +143,15 @@ it('registers the automatic updates tile, on by default and never run', async ()
   expect(health.status).toBe(200);
   const tile = (await health.json()).data.tiles.find((candidate: { id: string }) => candidate.id === 'automatic_updates');
   expect(tile.details).toMatchObject({ enabled: true, result: 'never_run' });
+});
+
+it('reads the running version for the automatic updates tile from the environment the runtime runs with', async () => {
+  const user = await factory('authUser', gymId);
+  await createAutoUpdateSettings({ scope: db.forGym, clock }).requestUpdate({ gymId, actor: { kind: 'user', userId: user.id } }, { version: '1.3.0', revision: 1 });
+  const tile = async (cookie: string) => ((await (await request('/api/health', { cookie })).json()).data.tiles as { id: string; message: string }[])
+    .find(candidate => candidate.id === 'automatic_updates')!;
+  // Below the requested version the tile names the pending request; at it, the request is reached and left off.
+  expect((await tile(await startAsOwner({ APP_VERSION: '1.2.3' }))).message).toContain('version 1.3.0 was requested');
+  await runtime!.stop();
+  expect((await tile(await startAsOwner({ APP_VERSION: '1.3.0' }))).message).not.toContain('version 1.3.0 was requested');
 });
