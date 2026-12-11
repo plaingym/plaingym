@@ -1,9 +1,9 @@
 {
   "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
   "title": "Importar e exportar", "import": "Importar CSV", "file": "Arquivo CSV (UTF-8, até 20 MB)",
-  "mapperNotice": "Traga pessoas, graduações e presenças ou matrículas do CSV exportado de outro sistema: envie o arquivo, relacione as colunas, confira uma simulação e confirme.",
+  "mapperNotice": "Traga pessoas, graduações e presenças, matrículas ou credenciais do CSV exportado de outro sistema: envie o arquivo, relacione as colunas, confira uma simulação e confirme.",
   "demoNotice": "O envio de CSV está desativado nesta demonstração. Você pode exportar os dados de exemplo para conhecer o formato.",
-  "mapper": "Tipo de importação", "mapper.people": "Pessoas", "mapper.mat": "Graduações e presenças", "mapper.memberships": "Matrículas",
+  "mapper": "Tipo de importação", "mapper.people": "Pessoas", "mapper.mat": "Graduações e presenças", "mapper.memberships": "Matrículas", "mapper.credentials": "Credenciais",
   "duplicates": "Duplicados", "policy.error": "Apontar erro", "policy.skip": "Ignorar", "policy.update": "Atualizar o correspondente",
   "mapping": "Relacionar colunas", "ignore": "Ignorar coluna", "preview": "Prévia", "dryRun": "Simular", "commit": "Confirmar importação",
   "row": "Linha", "rows": "Linhas", "action": "Ação", "values": "Valores", "summary": "Resumo", "create": "Criar", "update": "Atualizar",
@@ -30,7 +30,8 @@
   "field.stripePaymentMethodId": "ID de meio de pagamento do Stripe", "field.program": "Programa", "field.rank": "Graduação", "field.subRank": "Subgraduação",
   "field.promotedAt": "Data da promoção", "field.occurredAt": "Data da presença", "field.classTags": "Etiquetas da aula", "field.plan": "Plano",
   "field.amountCents": "Valor em centavos", "field.currency": "Moeda", "field.interval": "Intervalo de cobrança", "field.nextDueOn": "Próximo vencimento",
-  "field.commitmentEndsOn": "Fim da fidelidade",
+  "field.commitmentEndsOn": "Fim da fidelidade", "field.credentialType": "Tipo de credencial", "field.credentialNumber": "Número da credencial",
+  "field.issuedOn": "Data de emissão", "field.expiresOn": "Data de vencimento", "field.member": "Aluno correspondente",
   "steps": "Etapas da importação", "stepUpload": "Enviar um CSV", "stepMatch": "Relacionar colunas",
   "stepCheck": "Prévia e simulação", "stepCommit": "Confirmar", "commitHelp": "Faça uma simulação sem erros antes de confirmar. Mudar o tipo, os duplicados ou as colunas exige uma nova simulação.",
   "previewTable": "Linhas da prévia", "errorReport": "Relatório de erros"

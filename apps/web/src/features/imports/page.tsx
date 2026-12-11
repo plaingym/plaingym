@@ -117,7 +117,7 @@ function ImportPanel({ gymId }: { gymId: string }) {
       <p className="break-all text-sm"><span className="font-medium">{upload.filename}</span> · {label('rows')}: {formatCount(upload.rowCount)}</p>
       <div className="grid gap-4 sm:grid-cols-2">
         <Label className="grid gap-2">{label('mapper')}<Select value={mapper} disabled={!!busy} onChange={(event) => { setMapper(event.target.value as ImportMapper); setPreview(undefined); if (!previewRows.isPending) previewRows.reset(); }}>
-          {(['people', 'mat', 'memberships'] as const).map((id) => <option key={id} value={id}>{label('mapper.' + id)}</option>)}
+          {(['people', 'mat', 'memberships', 'credentials'] as const).map((id) => <option key={id} value={id}>{label('mapper.' + id)}</option>)}
         </Select></Label>
         <Label className="grid gap-2">{label('duplicates')}<Select value={duplicatePolicy} disabled={!!busy} onChange={(event) => { setPolicy(event.target.value as ImportPlanRequest['duplicatePolicy']); setPreview(undefined); if (!previewRows.isPending) previewRows.reset(); }}>
           {(['error', 'skip', 'update'] as const).map((policy) => <option key={policy} value={policy}>{label('policy.' + policy)}</option>)}
@@ -145,7 +145,7 @@ function ImportPanel({ gymId }: { gymId: string }) {
         <li><Badge tone={preview.summary.errors ? 'destructive' : 'muted'}>{label('errors')}: {formatCount(preview.summary.errors)}</Badge></li>
       </ul>
       <TableContainer label={label('previewTable')}><table className="w-full min-w-[32rem] text-left text-sm">
-        <thead className="bg-muted"><tr><th scope="col" className="p-2">{label('row')}</th><th scope="col" className="p-2">{label('action')}</th>{columns.map(field => <th scope="col" className="p-2" key={field}>{importTargetFieldSchema.safeParse(field).success ? label('field.' + field) : field}</th>)}</tr></thead>
+        <thead className="bg-muted"><tr><th scope="col" className="p-2">{label('row')}</th><th scope="col" className="p-2">{label('action')}</th>{columns.map(field => <th scope="col" className="p-2" key={field}>{importTargetFieldSchema.safeParse(field).success || field === 'member' ? label('field.' + field) : field}</th>)}</tr></thead>
         <tbody>{preview.data.map((row) => <tr key={row.rowNumber} className="border-t border-border"><td className="p-2 tabular-nums">{row.rowNumber}</td><td className="p-2">{label(row.action)}</td>
           {columns.map(field => <td key={field} className="max-w-xs wrap-anywhere p-2">{row.values[field] ?? '—'}</td>)}</tr>)}</tbody></table></TableContainer>
       <Pager offset={offset} total={preview.pagination.total} limit={50} onChange={requestPreview} disabled={previewPending} previousLabel={label('previous')} nextLabel={label('next')}/>

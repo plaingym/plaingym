@@ -48,6 +48,28 @@ describe('CSV admin workflow', () => {
     expect(fetcher.mock.calls.filter(([path]) => path.startsWith(`/api/imports/uploads/${id}/previews/${runId}`))).toHaveLength(2);
     expect(screen.queryByRole('status')).toBeNull();
   });
+  it('previews a credentials import with the member each row matched', async () => {
+    const preview = { data: [
+      { rowNumber: 2, values: { credentialType: 'Governing body membership', expiresOn: '2027-06-30', member: 'Ana Silva' }, action: 'create', duplicateIds: [] },
+      { rowNumber: 3, values: { credentialType: 'Background check', expiresOn: null }, action: 'error', duplicateIds: [] },
+    ], pagination: { limit: 50, offset: 0, total: 2 }, summary: { totalRows: 2, create: 1, update: 0, skip: 0, errors: 1 } };
+    const fetcher = vi.fn(async (path: string, init?: RequestInit) => {
+      if (path === '/api/imports/uploads') return Response.json({ data: uploaded });
+      if (path.startsWith('/api/imports/preview?')) {
+        expect(JSON.parse(String(init?.body)).mapper).toBe('credentials');
+        return Response.json({ status: 'ready', preview });
+      }
+      return Response.json({ status: 'ready', preview });
+    });
+    vi.stubGlobal('fetch', fetcher); start();
+    fireEvent.change(screen.getByLabelText(/CSV file/), { target: { files: [new File(['Name\nTest'], 'credentials.csv')] } });
+    fireEvent.change(await screen.findByLabelText('Import type'), { target: { value: 'credentials' } });
+    expect(screen.getByRole('option', { name: 'Credentials' })).toBeTruthy();
+    fireEvent.click(await screen.findByRole('button', { name: 'Preview' }));
+    await screen.findByText('Ana Silva');
+    for (const heading of ['Credential type', 'Expiry date', 'Matched member']) expect(screen.getByRole('columnheader', { name: heading })).toBeTruthy();
+    expect(screen.getByText('Errors: 1')).toBeTruthy();
+  });
   it('shows queue busy and polled failures and allows a new preview', async () => {
     const message = t('imports/pipeline:previewBusy');
     let busy = true;

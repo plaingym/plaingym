@@ -10,12 +10,13 @@ const exportPermission = { kind: 'staff', capability: 'data.export' } as const s
 const count = z.int().nonnegative();
 const rowNumber = z.int().positive();
 const params = z.strictObject({ id: idSchema });
-export const importMapperSchema = z.enum(['people', 'mat', 'memberships']);
+export const importMapperSchema = z.enum(['people', 'mat', 'memberships', 'credentials']);
 export const importTargetFieldSchema = z.enum([
   'externalId', 'firstName', 'lastName', 'email', 'dateOfBirth', 'status', 'phone',
   'householdExternalId', 'householdName', 'billingDay', 'collection', 'emailOptOut', 'tags', 'medicalNotes', 'emergencyContacts',
   'stripeCustomerId', 'stripePaymentMethodId', 'program', 'rank', 'subRank', 'promotedAt',
   'occurredAt', 'classTags', 'plan', 'amountCents', 'currency', 'interval', 'nextDueOn', 'commitmentEndsOn',
+  'credentialType', 'credentialNumber', 'issuedOn', 'expiresOn',
 ]);
 export const importColumnMappingSchema = z.strictObject({ sourceColumn: z.string().min(1), targetField: importTargetFieldSchema });
 export const importMappingSchema = z.array(importColumnMappingSchema).min(1).refine(

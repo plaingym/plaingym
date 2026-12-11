@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # Importing from another system
 
-How to bring members, memberships, ranks and attendance over from your old gym
+How to bring members, memberships, ranks and attendance, and credentials over from your old gym
 software using CSV files. You can import during the [setup wizard](self-hosting.md#setup-wizard)
 (its last step) or any time later from the admin's **Import and export** page
 (`/admin/imports`). Importing never charges anyone, never sends an email and never
@@ -19,13 +19,14 @@ Export one file per kind of data. Each must be:
 * made of uniquely named columns, with the same number of cells in every row (the
   upload is refused otherwise).
 
-The importer reads three kinds of file, and you import them in this order.
+The importer reads four kinds of file, and you import them in this order.
 
 | Import type | What it brings in | Needs first |
 | :--- | :--- | :--- |
 | **People** | Members and their households | Nothing |
 | **Memberships** | Active memberships and their next due dates | The people, and your plans created in **Billing catalog** |
 | **Ranks and attendance** | Promotion history and attendance records | The people, and the programs and ranks (from the content packs you chose in setup, or created under **Ranks & promotions**) |
+| **Credentials** | Members' credentials, and those of coaches linked to a member profile: governing body memberships, certificates, courses, with numbers and dates | The people, and your credential types in **Settings → Credentials** ([credentials.md](credentials.md)) |
 
 ### People columns
 
@@ -108,6 +109,30 @@ both. Rows are matched to existing members by email or by first and last name
 is an error. A date without a time is the start of that day in your gym's timezone;
 future dates are refused. Map a stable visit ID to External ID so a re-import
 doesn't duplicate attendance.
+
+### Credentials columns
+
+Each row is one credential record on an existing member. It needs the member's **email**, or
+their **first and last name with their date of birth** (a name alone isn't enough), and the
+**credential type's name** (or its ID) exactly as in **Settings → Credentials**. Every
+identity column you map must match the member; a row that matches nobody, or several people,
+is an error. The preview shows the member each row matched. Optional: **credential number** (only for a type that has a number, at most 100
+characters) and **issue date**; **expiry date** is required for a type that expires and must be
+empty for one that doesn't. Dates are `YYYY-MM-DD`, and the issue date can't be after the expiry.
+
+An import never takes a **restricted** type, such as a background check: such a row is an error,
+and staff record it on the member's profile instead. A staff-only type needs a member whose staff
+profile is linked to them; the record lands on the member, as one added by hand does. Archived
+types and erased members never match.
+
+Imported records are **current**. When someone imports from the admin, each record shows them as
+the person who checked it. A member's live record (current or pending) of the same type and expiry
+date is a duplicate: *Skip* leaves it, *Update one match* writes the file's number and issue date on
+it (empty cells keep what is stored; a pending record stays pending until staff review it), and
+*Report an error* refuses the row. A record with a later
+expiry date is a new record, so the earlier one stays as history, as with **Renew**. A later row
+naming the same member, type and expiry date as an earlier row in the file is an error. Each
+imported record has an audit event naming the import, without its number.
 
 ## 2. Upload, match, check, commit
 

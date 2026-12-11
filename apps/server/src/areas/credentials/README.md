@@ -43,6 +43,9 @@ member's records first.
   Record audit rows hold type, holder, status, dates and revision, never the number, provider or reference.
 * A type with records is archived, not deleted (`in_use`). An archived type takes no new records.
 * `erasure.ts` deletes a member's records and returns their proof keys; member erasure and deletion call it.
+* The CSV import (`areas/imports/mappers/credentials.ts`) adds records on members and updates a member's records
+  (including those on a staff profile linked to the member), never of a restricted type, with the same audit actions
+  and an import ID.
 * `warnings.ts` sets a type's `warn` option (revision-guarded, audited as `credential.type.updated` with `warn` in
   the before and after) and reads warnings for the members and staff profiles a screen lists, up to 500 of each per
   request, in one `forGym` transaction through `readHolderStandings`. A warning is a holder's standing other than

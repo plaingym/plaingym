@@ -22,6 +22,7 @@ import { stripeConfigStored } from '../settings/go-live.restore.js';
 import { stripeSwitchSnapshot } from '../billing/stripe-writes.js';
 import { matMapper } from './mappers/mat.js';
 import { membershipsMapper } from './mappers/memberships.js';
+import { credentialsMapper } from './mappers/credentials.js';
 import { previewBudget, previewDeadline, PREVIEW_CLEANUP_MS, PREVIEW_TIMEOUT_MS, PREVIEW_LEASE_INTERVAL_MS,
   type PendingPreview, type PreviewBudget, type PreviewSummary, type StoredPreview } from './pipeline.budget.js';
 
@@ -73,7 +74,8 @@ export function createImportPipeline(options: PipelineOptions) {
   // Retention excludes the preview subtree when finding an upload's original age.
   const ticketPrefix = (gymId: string, uploadId: string, id: string) => store.key(gymId, 'uploads', uploadId, `preview/requests/${id}`);
   const ticketKey = (gymId: string, uploadId: string, id: string, file: string) => `${ticketPrefix(gymId, uploadId, id)}/${file}.json`;
-  const mappers = options.mappers ?? new MapperRegistry([createPeopleMapper(scope, options.paymentsFor), matMapper, membershipsMapper]);
+  const mappers = options.mappers ?? new MapperRegistry([createPeopleMapper(scope, options.paymentsFor), matMapper, membershipsMapper,
+    credentialsMapper]);
   const key = (gymId: string, id: string, file: string) => store.key(gymId, 'runs', id, file);
   const stateKey = (gymId: string, id: string, index: number) => key(gymId, id, `state-${String(index).padStart(8, '0')}.json`);
   const runWhere = (gymId: string, id: string) => and(eq(importRuns.gymId, gymId), eq(importRuns.id, id));

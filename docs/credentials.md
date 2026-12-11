@@ -38,6 +38,9 @@ record doesn't change again.
 A coach or other staff member whose staff profile is linked to a member profile keeps their records on that
 member, so the same records count for both. A staff profile with no linked member keeps its own.
 
+To bring many records over at once, from another system or a governing body's roster export, import a CSV
+of credentials ([importing.md](importing.md#credentials-columns)). An import never takes a restricted type.
+
 ## Proof files
 
 A type can take a proof file: a photo or PDF of the card or certificate. An owner or admin turns this on in

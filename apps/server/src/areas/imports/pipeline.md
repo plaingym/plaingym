@@ -136,8 +136,8 @@ policy change, and disables Preview until it finishes. An obsolete result is
 discarded. Network and server errors during polling are retried up to three
 times; an explicit failed ticket is terminal and is never retried automatically.
 
-All three mappers use gym-scoped indexes on generated, PostgreSQL-folded member
-last names; mat and memberships also use the folded email index. First names
+All four mappers use gym-scoped indexes on generated, PostgreSQL-folded member
+last names; mat, memberships and credentials also use the folded email index. First names
 remain a filter on the indexed candidates. The complete supplied identity still
 decides matches and ambiguity, and anonymized members are excluded. These lookup
 columns update automatically with the source fields and are omitted from exports.

@@ -1,0 +1,188 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { beforeEach, describe, expect, it } from 'vitest';
+import { asc, eq } from 'drizzle-orm';
+import { auditEvents, credentialRecords, credentialTypes, uuidv7 } from '@plaingym/db';
+import { useTestDatabase } from '@plaingym/db/testing/database';
+import { createFactories } from '@plaingym/db/testing/factories';
+import type { ImportPlanRequest, ImportTargetField } from '@plaingym/shared/contracts';
+import { TestClock } from '../../../core/clock.js';
+import { FakeJobs } from '../../../infra/jobs/index.js';
+import { FakeUploads } from '../../../infra/storage/index.js';
+import { autoMatch, csvLine, parseCsv } from '../pipeline.csv.js';
+import { createImportPipeline } from '../pipeline.js';
+import { credentialsMapper } from './credentials.js';
+import { message } from './credentials.parse.js';
+import type { MapperContext } from './registry.js';
+import type { MutationContext } from '../../../core/interfaces/common.js';
+
+const database = useTestDatabase(), factory = createFactories(database);
+let gymId: string, otherGym: string, clock: TestClock;
+beforeEach(async () => {
+  clock = new TestClock('2026-12-10T12:00:00Z'); gymId = uuidv7(); otherGym = uuidv7();
+  await factory('gyms', gymId, { timezone: 'America/Vancouver' });
+  await factory('gyms', otherGym);
+});
+type Cells = Partial<Record<ImportTargetField, string>>;
+const csv = (records: Cells[]) => {
+  const fields = [...new Set(records.flatMap(record => Object.keys(record)))];
+  return csvLine(fields) + records.map(record => csvLine(fields.map(field => record[field as ImportTargetField] ?? ''))).join('');
+};
+async function fixture(gym = gymId) {
+  const member = await factory('members', gym, { email: uuidv7() + '@example.test', firstName: 'Ana', lastName: uuidv7(), dateOfBirth: '2001-04-05' });
+  const body = await factory('credentialTypes', gym, { name: 'Governing body membership', hasNumber: true, expires: true });
+  const course = await factory('credentialTypes', gym, { name: 'Safeguarding course', expires: false });
+  const check = await factory('credentialTypes', gym, { name: 'Background check', restricted: true, holders: 'both' });
+  const coaching = await factory('credentialTypes', gym, { name: 'Coaching certificate', holders: 'staff', expires: true });
+  return { member, body, course, check, coaching };
+}
+async function analyzed(records: Cells[], duplicatePolicy: ImportPlanRequest['duplicatePolicy'] = 'error') {
+  const text = csv(records), document = parseCsv(text), context: MapperContext = {
+    gymId, actor: { kind: 'system' }, clock, runId: uuidv7(), timezone: 'America/Vancouver', sourceRows: document.rows,
+  };
+  const plan: ImportPlanRequest = { uploadId: uuidv7(), mapper: 'credentials', mapping: autoMatch(document.columns), duplicatePolicy };
+  return database.forGym(gymId, tx => credentialsMapper.analyze(tx, document.rows, plan, context));
+}
+function services() {
+  const storage = new Map<string, FakeUploads>(), jobs = new FakeJobs(clock);
+  const pipeline = createImportPipeline({ scope: database.forGym, clock, jobs, uploadsFor: async gym => {
+    if (!storage.has(gym)) storage.set(gym, new FakeUploads(gym, clock));
+    return storage.get(gym)!;
+  } });
+  async function load(records: Cells[], options: { policy?: ImportPlanRequest['duplicatePolicy']; gym?: string; userId?: string } = {}) {
+    const gym = options.gym ?? gymId, text = csv(records);
+    const actor: MutationContext = { gymId: gym, actor: options.userId ? { kind: 'user', userId: options.userId } : { kind: 'system' } };
+    const upload = await pipeline.upload(actor, new File([text], 'credentials.csv'));
+    const plan: ImportPlanRequest = { uploadId: upload.id, mapper: 'credentials', duplicatePolicy: options.policy ?? 'error',
+      mapping: autoMatch(parseCsv(text).columns) };
+    return { preview: () => pipeline.preview(actor, plan, { limit: 100, offset: 0 }, 'America/Vancouver'),
+      async run(dryRun = false) {
+        const job = await pipeline.start(actor, { ...plan, dryRun }, 'America/Vancouver');
+        await pipeline.run(gym, job.id);
+        return { job: await pipeline.get(gym, job.id), errors: await pipeline.errors(gym, job.id, { limit: 100, offset: 0 }) };
+      } };
+  }
+  return { load };
+}
+const records = (gym = gymId) => database.forGym(gym, tx => tx.select().from(credentialRecords).orderBy(asc(credentialRecords.id)));
+const codes = (row: { issues: { code: string; message: string }[] }) => row.issues.map(issue => issue.code);
+
+describe('credential records from a CSV', () => {
+  it('previews each row with the member it matched, or the row error', async () => {
+    const f = await fixture();
+    const twin = await factory('members', gymId, { email: 'shared@example.test', firstName: 'Bo', lastName: 'Twin' });
+    await factory('members', gymId, { email: 'shared@example.test', firstName: 'Cy', lastName: 'Twin' });
+    const planned = await analyzed([
+      { email: f.member.email!.toUpperCase(), credentialType: 'governing body MEMBERSHIP', credentialNumber: 'GB-1', expiresOn: '2027-06-30' },
+      { firstName: 'ana', lastName: f.member.lastName, dateOfBirth: '2001-04-05', credentialType: f.course.id.toUpperCase(), issuedOn: '2026-01-10' },
+      { firstName: 'ana', lastName: f.member.lastName, credentialType: 'Safeguarding course' },
+      { email: f.member.email!, credentialType: 'Background check', expiresOn: '2027-01-01' },
+      { email: f.member.email!, credentialType: 'First aid', expiresOn: '2027-01-01' },
+      { email: 'shared@example.test', credentialType: 'Governing body membership', expiresOn: '2027-01-01' },
+      { email: f.member.email!, credentialType: 'Governing body membership', expiresOn: '2027-02-30' },
+      { email: f.member.email!, credentialType: 'Governing body membership', issuedOn: '2027-03-01', expiresOn: '2027-01-01' },
+      { email: f.member.email!, credentialType: 'Safeguarding course', credentialNumber: 'X1' },
+      { email: f.member.email!, credentialType: 'Governing body membership' },
+      { email: f.member.email!, credentialType: 'Safeguarding course', expiresOn: '2027-01-01' },
+      { email: f.member.email!, credentialType: 'Governing body membership', expiresOn: '2027-06-30' },
+      { email: f.member.email!, credentialType: 'Coaching certificate', expiresOn: '2027-06-30' },
+      { email: 'nobody@example.test', credentialType: 'Governing body membership', expiresOn: '2027-06-30' },
+    ]);
+    expect(planned[0]).toMatchObject({ action: 'create', issues: [], values: { member: `Ana ${f.member.lastName}`,
+      memberId: f.member.id, typeId: f.body.id, credentialType: 'Governing body membership', credentialNumber: 'GB-1', expiresOn: '2027-06-30' } });
+    expect(planned[1]).toMatchObject({ action: 'create', issues: [], values: { memberId: f.member.id, typeId: f.course.id, issuedOn: '2026-01-10' } });
+    expect(planned.slice(2).map(codes)).toEqual([
+      ['missing_required'], ['invalid_value'], ['unknown_reference'], ['unknown_reference'], ['invalid_value'], ['invalid_value'],
+      // A row that matched the same member and type earlier in the file (row 3) also makes this one a duplicate.
+      ['invalid_value', 'duplicate'], ['missing_required'], ['invalid_value'], ['duplicate'], ['invalid_value'], ['unknown_reference'],
+    ]);
+    expect(planned[3]!.issues[0]!.message).toBe(message('restrictedType'));
+    expect(planned[3]!.values).not.toHaveProperty('memberId');
+    expect(planned[5]!.issues[0]!.message).toBe(message('ambiguousMember'));
+    expect(planned[11]!.issues[0]!.message).toBe(message('duplicateRow', { row: planned[0]!.rowNumber }));
+    expect(planned[12]!.issues[0]!.message).toBe(message('staffOnly'));
+    expect(twin.id).toBeTruthy();
+    expect(await records()).toEqual([]);
+  });
+
+  it('creates current records with an audit naming the import, and never a restricted one', async () => {
+    const f = await fixture(), user = await factory('authUser', gymId);
+    const profile = await factory('staffProfiles', gymId, { memberId: f.member.id });
+    const source = await services().load([
+      { email: f.member.email!, credentialType: 'Governing body membership', credentialNumber: 'GB-1', issuedOn: '2026-07-01', expiresOn: '2027-06-30' },
+      { email: f.member.email!, credentialType: 'Coaching certificate', expiresOn: '2027-03-31' },
+      { email: f.member.email!, credentialType: 'Background check', expiresOn: '2027-01-01' },
+    ], { userId: user.id });
+    const preview = await source.preview();
+    expect(preview.summary).toMatchObject({ create: 2, errors: 1 });
+    const dry = await source.run(true);
+    expect(dry.job).toMatchObject({ status: 'failed', committedRows: 0, errorCount: 1 });
+    expect(await records()).toEqual([]);
+    const { job, errors } = await source.run();
+    expect(job).toMatchObject({ committedRows: 2, errorCount: 1 });
+    expect(errors.data).toEqual([expect.objectContaining({ rowNumber: 4, code: 'invalid_value' })]);
+    const saved = await records();
+    expect(saved).toEqual([
+      expect.objectContaining({ typeId: f.body.id, memberId: f.member.id, staffProfileId: null, number: 'GB-1', issuedOn: '2026-07-01',
+        expiresOn: '2027-06-30', status: 'current', verifiedBy: user.id, provider: null, reference: null }),
+      expect.objectContaining({ typeId: f.coaching.id, memberId: f.member.id, expiresOn: '2027-03-31', status: 'current' }),
+    ]);
+    expect(saved.some(row => row.typeId === f.check.id)).toBe(false);
+    const audits = await database.forGym(gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, 'credential.record.added')));
+    expect(audits).toHaveLength(2);
+    expect(audits[0]).toMatchObject({ actorUserId: user.id, targetType: 'credential_record', after: expect.objectContaining({ importId: job.id }) });
+    expect(JSON.stringify(audits)).not.toContain('GB-1');
+    expect(profile.memberId).toBe(f.member.id);
+  });
+
+  it('treats a live record of the same type and expiry as a duplicate, by the chosen policy', async () => {
+    const f = await fixture();
+    const profile = await factory('staffProfiles', gymId, { memberId: f.member.id });
+    const earlier = await factory('credentialRecords', gymId, { typeId: f.body.id, staffProfileId: profile.id, memberId: null,
+      number: 'OLD', issuedOn: '2025-07-01', expiresOn: '2026-06-30' });
+    await factory('credentialRecords', gymId, { typeId: f.body.id, memberId: f.member.id, expiresOn: '2025-06-30', status: 'revoked' });
+    const row = { email: f.member.email!, credentialType: 'Governing body membership', credentialNumber: 'NEW', issuedOn: '2025-07-02', expiresOn: '2026-06-30' };
+    expect(await analyzed([row])).toMatchObject([{ duplicateIds: [earlier.id], values: { recordId: earlier.id } }]);
+    expect((await (await services().load([row])).run()).job).toMatchObject({ committedRows: 0, errorCount: 1 });
+    expect((await (await services().load([row], { policy: 'skip' })).run()).job).toMatchObject({ committedRows: 0, errorCount: 0 });
+    expect((await (await services().load([row, { ...row, issuedOn: '2024-07-01', expiresOn: '2025-06-30' }], { policy: 'update' })).run()).job)
+      .toMatchObject({ committedRows: 2, errorCount: 0 });
+    const saved = await records();
+    expect(saved.find(item => item.id === earlier.id)).toMatchObject({ number: 'NEW', issuedOn: '2025-07-02', revision: 2, staffProfileId: profile.id });
+    // A revoked record is history, not a duplicate: the second row added a new one.
+    expect(saved.filter(item => item.expiresOn === '2025-06-30').map(item => item.status).sort()).toEqual(['current', 'revoked']);
+    // A replay adds nothing more.
+    expect((await (await services().load([row], { policy: 'skip' })).run()).job).toMatchObject({ committedRows: 0 });
+    // An update with no number or issue date in the row changes nothing: same revision, no audit.
+    const bare = { email: row.email, credentialType: row.credentialType, expiresOn: row.expiresOn };
+    expect((await (await services().load([bare], { policy: 'update' })).run()).job).toMatchObject({ errorCount: 0 });
+    expect((await records()).find(item => item.id === earlier.id)).toMatchObject({ number: 'NEW', revision: 2 });
+    const updates = await database.forGym(gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, 'credential.record.updated')));
+    expect(updates).toHaveLength(1);
+  });
+
+  it('never matches another gym\'s members or types, and writes only to its own gym', async () => {
+    const mine = await fixture(), theirs = await fixture(otherGym);
+    await database.forGym(otherGym, tx => tx.update(credentialTypes).set({ name: 'Their membership' }).where(eq(credentialTypes.id, theirs.body.id)));
+    const planned = await analyzed([
+      { email: theirs.member.email!, credentialType: 'Governing body membership', expiresOn: '2027-01-01' },
+      { email: mine.member.email!, credentialType: theirs.body.id, expiresOn: '2027-01-01' },
+      { email: mine.member.email!, credentialType: 'Their membership', expiresOn: '2027-01-01' },
+    ]);
+    expect(planned.map(codes)).toEqual([['unknown_reference'], ['unknown_reference'], ['unknown_reference']]);
+    const { job } = await (await services().load([{ email: mine.member.email!, credentialType: 'Governing body membership', expiresOn: '2027-01-01' }])).run();
+    expect(job.committedRows).toBe(1);
+    expect(await records(otherGym)).toEqual([]);
+    expect(await records()).toEqual([expect.objectContaining({ memberId: mine.member.id, typeId: mine.body.id })]);
+  });
+
+  it('refuses archived types and erased members', async () => {
+    const f = await fixture();
+    await database.forGym(gymId, tx => tx.update(credentialTypes).set({ archivedAt: clock.now() }).where(eq(credentialTypes.id, f.course.id)));
+    const erased = await factory('members', gymId, { email: 'gone@example.test', anonymizedAt: clock.now() });
+    const planned = await analyzed([
+      { email: f.member.email!, credentialType: 'Safeguarding course' },
+      { email: erased.email!, credentialType: 'Governing body membership', expiresOn: '2027-01-01' },
+    ]);
+    expect(planned.map(item => item.issues[0]?.message)).toEqual([message('unknownType'), message('unknownMember')]);
+  });
+});
