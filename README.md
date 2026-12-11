@@ -175,6 +175,7 @@ families together. Payment issues stay off the shared screen.
 
 A one-command install and setup wizard, encrypted backups with restore, nightly patch
 updates with rollback, health checks, CSV import and export, and an optional gym website.
+A NAS runs it from one Compose file with two values filled in.
 Where the updater container installs updates (`UPDATER=sidecar`), an owner can also ask for
 a newer release from **Settings → Updates** with "Update now", and see how it went on the
 Health page.
@@ -228,6 +229,11 @@ curl -fsSL https://github.com/plaingym/plaingym/releases/latest/download/bootstr
 
 After that the server mostly runs itself: see [what happens each night](docs/updating.md),
 [updating by hand](docs/update-by-hand.md) and [restoring after losing a server](docs/restoring.md).
+
+On a NAS or another machine that runs Docker, each release's `compose.yaml` is the whole
+install in one file: fill in your gym's address and your email, and start it as a Compose
+project. See [install on a NAS](docs/install-nas.md), which also says why a small server is
+usually the better home for a gym.
 
 ## Try the demo
 

@@ -119,6 +119,10 @@ jobs:
         run: node deploy/test/smoke.mjs "$IMAGE"
       - name: Test bootstrap secrets given as files
         run: node deploy/test/secret-files.mjs "$IMAGE"
+      # The one-file Compose install standing in for a NAS: this commit's compose.yaml and compose-files.zip with the
+      # image pinned by digest from a registry on the runner, two values filled in, no installer, systemd or .env.
+      - name: Test the one-file Compose install on plain Docker
+        run: node deploy/test/nas-install.mjs "$IMAGE"
       - name: Test compatibility harness with the current image
         if: matrix.arch == 'amd64'
         run: node --input-type=module -e 'import { smokePreviousImage } from "./deploy/release/previous-smoke.mjs"; smokePreviousImage(process.env.IMAGE, process.env.IMAGE, process.cwd(), "HEAD");'

@@ -171,9 +171,9 @@ function serverVariables(): Set<string> {
 }
 /** The image's start-up scripts. */
 const containerScripts = () => globSync('deploy/container/*.sh', { cwd: root });
-/** Variables the deployment Compose file interpolates, and those the image's start-up scripts read. */
+/** Variables the deployment Compose files (the installer's and the one-file install's) interpolate, and those the image's start-up scripts read. */
 function composeVariables(): Set<string> {
-  const sources = ['deploy/compose.yaml', ...containerScripts()];
+  const sources = ['deploy/compose.yaml', 'deploy/compose.nas.yaml', ...containerScripts()];
   return new Set(sources.flatMap((file) => [...read(file).matchAll(/\$\{([A-Z][A-Z0-9_]+)/g)].map(([, name]) => name!)));
 }
 /** Variables the host scripts (installer and updater) read from the install's `.env`. */

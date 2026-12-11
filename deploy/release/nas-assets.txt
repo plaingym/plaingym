@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# The one-file Compose install's release assets, in manifest order: NAME KIND SOURCE, the source a path in deploy/.
+# nas-assets.mjs builds each from the commit being released, publish.sh lists each SHA-256 in the signed manifest
+# (nas.NAME=sha256:HEX), the release and prerelease workflows upload them, and pnpm release:sign checks each against
+# the tag. A new asset needs no new release code, only its line here (and the tests that name the assets). Kinds (deploy/README.md, "The one-file Compose install"):
+#   compose  the source with every image pinned by digest and each `file:` config written inline as `content:`
+#   zip      the source with every image pinned, as compose.yaml beside each file its configs name
+#   file     the source as it is
+compose.yaml compose compose.nas.yaml
+compose-files.zip zip compose.nas.yaml

@@ -5,7 +5,8 @@
 //
 // Before asking for the key, it recomputes from the tagged commit everything the release fixes and refuses on any
 // difference: the version and commit, the deploy archive's files, owners, modes and times, `bootstrap.sh`'s bytes, the
-// host-file digests, the PostgreSQL and Caddy images, the migrations digest and the rollback floor. It can't rebuild
+// host-file digests, the PostgreSQL and Caddy images, the migrations digest, the rollback floor and the one-file Compose
+// install's assets the tag lists (deploy/release/nas-assets.mjs, given the image digest). It can't rebuild
 // the images, so it prints their digests and the Release run that pushed them, and asks for a yes. It refuses a key
 // that isn't `deploy/release-signing.pem`'s, checks the signature the way an install does, uploads it, checks the
 // draft's assets again, and publishes the draft. Anything refused or abandoned before publishing leaves the draft as
@@ -14,7 +15,7 @@
 //   pnpm release:sign vX.Y.Z [--repository OWNER/REPO]
 //   node scripts/release/sign.mjs vX.Y.Z --check-draft DIR --revision COMMIT --repository OWNER/REPO --image IMAGE --public-key PUBLIC.pem
 //
-// --check-draft runs only the draft check, on local copies of the three draft assets in DIR (deploy/test/release.sh
+// --check-draft runs only the draft check, on local copies of the draft's assets in DIR (deploy/test/release.sh
 // checks what publish.sh --unsigned leaves); it signs and uploads nothing.
 import { execFileSync } from 'node:child_process';
 import { createHash, createPrivateKey, createPublicKey, sign, verify } from 'node:crypto';
@@ -23,6 +24,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { gunzipSync } from 'node:zlib';
+import { buildNasAssets, nasListPath, nasManifestLines, readNasList } from '../../deploy/release/nas-assets.mjs';
 import { isLatest } from './latest.mjs';
 import { root } from './version.mjs';
 
@@ -32,8 +34,9 @@ const releasedPattern = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/;
 const postgresPattern = /^postgres:18(\.[0-9]{1,3})?@sha256:[a-f0-9]{64}$/;
 const caddyPattern = /^caddy:2\.[0-9]{1,3}\.[0-9]{1,3}-alpine@sha256:[a-f0-9]{64}$/;
 const sigName = 'release-manifest.txt.sig';
-/** The draft's three assets; publishing adds the signature as the fourth. */
-export const draftAssetNames = (version) => ['release-manifest.txt', `plaingym-deploy-${version}.tar.gz`, 'bootstrap.sh'];
+/** The draft's assets: the manifest, the deploy archive, bootstrap.sh and the Compose install's assets the tag lists;
+ * publishing adds the signature. */
+export const draftAssetNames = (version, nasNames = []) => ['release-manifest.txt', `plaingym-deploy-${version}.tar.gz`, 'bootstrap.sh', ...nasNames];
 
 export class AbandonedError extends Error {
   constructor() { super('Abandoned. Nothing was uploaded or published.'); }
@@ -202,24 +205,34 @@ export function expectedRelease({ commit, version, repository, image, publicKeyP
   if (!floorText) throw new Error(`${commit} records no rollback floor (deploy/release/rollback-floor.txt).`);
   const floor = `v${floorText.replace(/^v/, '')}`;
   if (!stablePattern.test(floor)) throw new Error(`${commit}'s rollback floor is not a vX.Y.Z version: ${floor}`);
+  // The one-file Compose install's assets the tag lists (deploy/release/nas-assets.txt; a tag from before them lists
+  // none), built as publish.sh builds them, with the image pinned by the digest the draft's manifest names.
+  const nasList = files.get(`deploy/${nasListPath}`);
+  const nasNames = nasList ? readNasList(nasList.toString('utf8')).map((asset) => asset.name) : [];
+  /** @param {string} digest @returns {Map<string, Buffer>} */
+  const nas = (digest) => (nasList
+    ? buildNasAssets({ read: (path) => files.get(`deploy/${path}`), pins: { APP_IMAGE: `${image}:${version}@${digest}` }, time })
+    : new Map());
   return {
     time,
     archive,
     bootstrap: stamp(bootstrapText, { release_version: version, release_repository: repository, release_key: line }, 'bootstrap.sh'),
+    nasNames,
+    nas,
     /** The manifest publish.sh writes, given the image digests and release time only the draft can say. */
     manifest: ({ digest, amd64, arm64, released, archiveHash }) => [
       'format=plaingym-release-manifest/2', `version=${version}`, `image=${image}`, `digest=${digest}`, `rollback_floor=${floor}`,
       `digest.linux/amd64=${amd64}`, `digest.linux/arm64=${arm64}`,
       `deploy_archive=plaingym-deploy-${version}.tar.gz`, `deploy_archive_sha256=sha256:${archiveHash}`,
-      ...hostLines, `postgres_image=${postgres}`, `caddy_image=${caddy}`,
+      ...hostLines, `postgres_image=${postgres}`, `caddy_image=${caddy}`, ...nasManifestLines(nas(digest)),
       `revision=${commit}`, `migrations=sha256:${sha256(Buffer.from(sums))}`, `released=${released}`, ''].join('\n'),
   };
 }
 
 /**
- * Refuses a draft whose manifest, deploy archive or bootstrap.sh differs from what the tagged commit gives. Returns the
- * image fields the commit can't check, for the maintainer to confirm.
- * @param {{ manifest: Buffer, archive: Buffer, bootstrap: Buffer }} draft
+ * Refuses a draft whose manifest, deploy archive, bootstrap.sh or Compose install assets differ from what the tagged
+ * commit gives. Returns the image fields the commit can't check, for the maintainer to confirm.
+ * @param {{ manifest: Buffer, archive: Buffer, bootstrap: Buffer, nas?: Record<string, Buffer | undefined> }} draft
  */
 export function checkDraft(draft, expected) {
   const fields = new Map();
@@ -242,6 +255,9 @@ export function checkDraft(draft, expected) {
     throw new Error(`The draft's manifest differs from the tag's at line ${index + 1}: expected ${index < want.length ? `"${want[index]}"` : 'its end'}, found "${got[index] ?? ''}".`);
   }
   if (!expected.bootstrap.equals(draft.bootstrap)) throw new Error("The draft's bootstrap.sh differs from the tag's.");
+  // Each Compose install asset, rebuilt with the image digest the (now checked) manifest names.
+  for (const [name, bytes] of expected.nas(images.digest))
+    if (!draft.nas?.[name]?.equals(bytes)) throw new Error(`The draft's ${name} differs from the tag's.`);
   let entries;
   try { entries = readTar(gunzipSync(draft.archive), { pax: false }); }
   catch (error) { throw new Error(`The draft's deploy archive can't be read: ${error instanceof Error ? error.message : error}`, { cause: error }); }
@@ -371,14 +387,14 @@ const releasesOf = (repository, run) => JSON.parse(run('gh', ['api', '--paginate
 const download = (repository, asset, run) => run('gh', ['api', '-H', 'Accept: application/octet-stream', `repos/${repository}/releases/assets/${asset.id}`], { binary: true });
 
 /** The one draft for VERSION, refusing a published release, several drafts, or assets other than the draft's. */
-function findDraft(version, repository, run) {
+function findDraft(version, repository, run, nasNames) {
   const tagged = releasesOf(repository, run).filter((item) => item.tag_name === version);
   if (tagged.some((item) => !item.draft)) throw new Error(`${version} is already published.`);
   if (!tagged.length) throw new Error(`There is no draft release for ${version}: its Release run hasn't finished, or failed.`);
   if (tagged.length > 1) throw new Error(`There are ${tagged.length} draft releases for ${version}. Delete all but the one the Release run for the tag made, then run this again.`);
   const draft = tagged[0];
   const names = draft.assets.map((asset) => asset.name).sort();
-  const expected = draftAssetNames(version);
+  const expected = draftAssetNames(version, nasNames);
   // A signature an earlier, interrupted run uploaded is replaced.
   const allowed = new Set([...expected, sigName]);
   if (names.some((name) => !allowed.has(name)) || expected.some((name) => !names.includes(name)) || new Set(names).size !== names.length)
@@ -420,13 +436,14 @@ export async function signRelease({ version, repository, run = defaultRun, input
   const trusted = normalPublicKey(publicKeyPem ?? run('git', ['show', `${commit}:deploy/release-signing.pem`]));
   const image = `ghcr.io/${repository.split('/')[0].toLowerCase()}/app`;
   const expected = expectedRelease({ commit, version, repository, image, publicKeyPem: trusted.pem, run });
-  const draft = findDraft(version, repository, run);
+  const draft = findDraft(version, repository, run, expected.nasNames);
   const downloaded = assetsOf(draft, repository, run);
   const [manifestName, archiveName, bootstrapName] = draftAssetNames(version);
-  const checked = { manifest: downloaded[manifestName], archive: downloaded[archiveName], bootstrap: downloaded[bootstrapName] };
+  const checked = { manifest: downloaded[manifestName], archive: downloaded[archiveName], bootstrap: downloaded[bootstrapName],
+    nas: Object.fromEntries(expected.nasNames.map((name) => [name, downloaded[name]])) };
   const images = checkDraft(checked, expected);
   const runs = releaseRuns(version, commit, repository, run);
-  log(`The ${version} draft matches its tag: commit ${commit}, the deploy archive, bootstrap.sh, the host files, the migrations and the rollback floor.`);
+  log(`The ${version} draft matches its tag: commit ${commit}, the deploy archive, bootstrap.sh, the host files, the migrations, the rollback floor${expected.nasNames.length ? ` and ${expected.nasNames.join(', ')}` : ''}.`);
   log('Its images can only be checked by the run that built and pushed them:');
   log(`  ${image}@${images.digest} (linux/amd64 ${images.amd64}, linux/arm64 ${images.arm64})`);
   log(runs.length ? runs.map((line) => `  Release run: ${line}`).join('\n') : '  No Release run for the tag was found; check the repository\'s Actions.');
@@ -447,13 +464,13 @@ export async function signRelease({ version, repository, run = defaultRun, input
     writeFileSync(join(folder, sigName), signature);
     run('gh', ['release', 'upload', version, join(folder, sigName), '--clobber', '-R', repository]);
     uploaded = true;
-    // Download all four again: what installs will get must be what was checked and signed.
+    // Download every asset again: what installs will get must be what was checked and signed.
     const assertSame = (release, when) => {
       const names = release.assets.map((asset) => asset.name).sort();
-      const all = [...draftAssetNames(version), sigName].sort();
+      const all = [...draftAssetNames(version, expected.nasNames), sigName].sort();
       if (names.join('\n') !== all.join('\n')) throw new Error(`${when}, the ${version} release has the assets ${names.join(', ')}.`);
       const now = assetsOf(release, repository, run);
-      for (const [name, bytes] of Object.entries({ [manifestName]: checked.manifest, [archiveName]: checked.archive, [bootstrapName]: checked.bootstrap, [sigName]: signature }))
+      for (const [name, bytes] of Object.entries({ ...checked.nas, [manifestName]: checked.manifest, [archiveName]: checked.archive, [bootstrapName]: checked.bootstrap, [sigName]: signature }))
         if (!now[name].equals(bytes)) throw new Error(`${when}, the ${version} release's ${name} is not the one that was checked.`);
     };
     assertSame(JSON.parse(run('gh', ['api', `repos/${repository}/releases/${draft.id}`])), 'After uploading the signature');
@@ -475,20 +492,21 @@ export async function signRelease({ version, repository, run = defaultRun, input
         if (current.draft) {
           const asset = current.assets.find((item) => item.name === sigName);
           if (asset) run('gh', ['api', '-X', 'DELETE', `repos/${repository}/releases/assets/${asset.id}`]);
-        } else log(`${version} was published although the request reported an error; its signature stays. Check that its release has all four assets.`);
+        } else log(`${version} was published although the request reported an error; its signature stays. Check that its release has all ${draftAssetNames(version, expected.nasNames).length + 1} assets.`);
       } catch { log(`Could not remove ${sigName} from the ${version} draft; running this again replaces it.`); }
     }
     throw error;
   } finally { rmSync(folder, { recursive: true, force: true }); }
 }
 
-/** --check-draft: the draft check alone, on local copies of the three assets. */
+/** --check-draft: the draft check alone, on local copies of the draft's assets. */
 export function checkDraftFolder({ version, folder, revision, repository, image, publicKeyPem, run = defaultRun }) {
   if (!stablePattern.test(version ?? '')) throw new Error('--check-draft takes a vX.Y.Z version.');
   const expected = expectedRelease({ commit: revision, version, repository, image, publicKeyPem, run });
   const [manifestName, archiveName, bootstrapName] = draftAssetNames(version);
   return checkDraft({ manifest: readFileSync(join(folder, manifestName)), archive: readFileSync(join(folder, archiveName)),
-    bootstrap: readFileSync(join(folder, bootstrapName)) }, expected);
+    bootstrap: readFileSync(join(folder, bootstrapName)),
+    nas: Object.fromEntries(expected.nasNames.map((name) => [name, readFileSync(join(folder, name))])) }, expected);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

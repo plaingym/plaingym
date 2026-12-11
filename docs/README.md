@@ -4,6 +4,7 @@
 | Document | For | What it covers |
 | :--- | :--- | :--- |
 | [install.md](install.md) | Gym owners | Install PlainGym on a new server: DNS, SSH, one command, the setup link. |
+| [install-nas.md](install-nas.md) | Gym owners | Install PlainGym on a NAS from one Compose file: why a server is usually better, the two values to fill in, ports, where the setup link appears, backups and updating by hand. |
 | [updating.md](updating.md) | Gym owners | What happens each night: the automatic patch update, where to see its result, and what to do when it fails. |
 | [update-by-hand.md](update-by-hand.md) | Gym owners | Update to a minor or major release by hand, and roll back to the previous version. |
 | [restoring.md](restoring.md) | Gym owners | Restore after losing a server: from the setup wizard or the command line, and what to check afterwards. |

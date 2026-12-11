@@ -6,7 +6,8 @@
 # isn't a prerelease, the release key for a prerelease and the prerelease key for a release, then runs a dry
 # release against a throwaway registry on this machine: two small single-file images (amd64 and arm64, no
 # emulation needed), a multi-arch index, and a manifest signed with a throwaway key, which update.sh's own
-# checks then accept, listing the deploy archive (built from this repository's HEAD) with its SHA-256; then the
+# checks then accept, listing the deploy archive (built from this repository's HEAD) and the one-file Compose
+# install's assets (every image pinned by digest) with their SHA-256s; then the
 # unsigned draft a release tag's run leaves, which pnpm release:sign's draft check accepts and a changed copy of
 # fails; then a dry nightly prerelease, whose signed manifest says channel=prerelease and whose installer takes it only with
 # --channel nightly, and a dry run with the build-metadata version a
@@ -311,6 +312,31 @@ grep -qx 'release_repository=release-test/plaingym' "$bootstrap"
 grep -qx "release_key=$(sed '/^-----/d' "$temporary/public.pem" | tr -d '\n')" "$bootstrap"
 [ "$(diff "$temporary/archive/deploy/bootstrap.sh" "$bootstrap" | grep -c '^>')" = 3 ]
 
+# The one-file Compose install's assets (release/nas-assets.txt) are in the signed manifest with their SHA-256s, and
+# only those: compose.yaml with every image pinned by digest, the app's by the pushed index, and the config files
+# written inline; and compose-files.zip. Built the same way again, they're the same bytes.
+nas="$temporary/release/nas"
+nas_compose="$nas/compose.yaml"
+[ -f "$nas_compose" ] && [ -f "$nas/compose-files.zip" ]
+nas_count=0
+for nas_file in "$nas"/*; do
+  [ "$(manifest_value "$manifest" "nas.${nas_file##*/}")" = "sha256:$(sha256sum "$nas_file" | cut -d' ' -f1)" ]
+  nas_count=$((nas_count + 1))
+done
+[ "$nas_count" -eq 2 ] && [ "$(grep -c '^nas\.' "$manifest")" -eq 2 ]
+[ "$(grep -c '^    image: ' "$nas_compose")" -eq 4 ]
+if grep '^    image: ' "$nas_compose" | grep -v '@sha256:[a-f0-9]\{64\}$'; then echo 'The Compose install asset has an image without a digest.' >&2; exit 1; fi
+[ "$(grep -cx "    image: $registry/release-test/app:v1.2.3@$digest" "$nas_compose")" -eq 2 ]
+for service in postgres caddy; do
+  [ "$(compose_image "$nas_compose" "$service")" = "$(compose_image "$temporary/compose.yaml" "$service")" ]
+done
+if grep -q '^    file: ' "$nas_compose"; then echo 'The Compose install asset reads a config file.' >&2; exit 1; fi
+node "$source_dir/release/nas-assets.mjs" --revision "$revision" --pin "APP_IMAGE=$registry/release-test/app:v1.2.3@$digest" \
+  --out "$temporary/nas-again" > /dev/null
+for nas_file in "$nas"/*; do
+  cmp -s "$nas_file" "$temporary/nas-again/${nas_file##*/}" || { echo "The release's ${nas_file##*/} is not reproducible." >&2; exit 1; }
+done
+
 # A release tag's run leaves a draft: publish.sh --unsigned writes the manifest, the archive and bootstrap.sh and no
 # signature (never for a prerelease, and never with a key too). pnpm release:sign's draft check (sign.mjs
 # --check-draft) accepts that draft for this commit, with the rollback floor the commit records, and refuses a changed
@@ -335,15 +361,23 @@ draft="$temporary/draft"
 [ ! -e "$draft/release-manifest.txt.sig" ] || { echo 'publish.sh --unsigned signed the manifest.' >&2; exit 1; }
 manifest_check "$draft/release-manifest.txt" "$draft_version"
 [ "$(manifest_value "$draft/release-manifest.txt" rollback_floor)" = "$draft_version" ]
+# The draft on GitHub holds the Compose install's assets beside the others, as the release workflow uploads them.
+cp "$draft/nas/"* "$draft/"
 check_draft() { node "$source_dir/../scripts/release/sign.mjs" "$draft_version" --check-draft "$1" --revision "$revision" \
   --repository release-test/plaingym --image "$registry/release-test/app" --public-key "$temporary/public.pem" > "$temporary/output" 2>&1; }
 check_draft "$draft" || { echo 'The draft check refused the draft publish.sh left.' >&2; exit 1; }
 mkdir "$temporary/changed-draft"
-for file in release-manifest.txt "plaingym-deploy-$draft_version.tar.gz" bootstrap.sh; do cp "$draft/$file" "$temporary/changed-draft/$file"; done
+for file in release-manifest.txt "plaingym-deploy-$draft_version.tar.gz" bootstrap.sh compose.yaml compose-files.zip; do
+  cp "$draft/$file" "$temporary/changed-draft/$file"
+done
 printf '# changed\n' >> "$temporary/changed-draft/bootstrap.sh"
 if check_draft "$temporary/changed-draft"; then echo 'The draft check accepted a changed bootstrap.sh.' >&2; exit 1; fi
 grep -q "bootstrap.sh differs from the tag's" "$temporary/output"
 cp "$draft/bootstrap.sh" "$temporary/changed-draft/bootstrap.sh"
+printf '# changed\n' >> "$temporary/changed-draft/compose.yaml"
+if check_draft "$temporary/changed-draft"; then echo 'The draft check accepted a changed compose.yaml.' >&2; exit 1; fi
+grep -q "compose.yaml differs from the tag's" "$temporary/output"
+cp "$draft/compose.yaml" "$temporary/changed-draft/compose.yaml"
 sed 's/^migrations=.*/migrations=sha256:0000000000000000000000000000000000000000000000000000000000000000/' "$draft/release-manifest.txt" > "$temporary/changed-draft/release-manifest.txt"
 if check_draft "$temporary/changed-draft"; then echo 'The draft check accepted a changed manifest.' >&2; exit 1; fi
 grep -q "manifest differs from the tag's" "$temporary/output"
@@ -369,6 +403,10 @@ manifest_check "$prerelease_manifest" v1.1.0-nightly.1
 [ "$(manifest_value "$prerelease_manifest" channel)" = prerelease ]
 [ "$(manifest_value "$prerelease_manifest" rollback_floor)" = v1.1.0-nightly.1 ]
 [ -f "$temporary/prerelease/plaingym-deploy-v1.1.0-nightly.1.tar.gz" ]
+# A nightly publishes the Compose install's assets too, its image pinned by the nightly's own digest.
+grep -qx "    image: $registry/release-test/app:v1.1.0-nightly.1@$(manifest_value "$prerelease_manifest" digest)" "$temporary/prerelease/nas/compose.yaml"
+[ "$(manifest_value "$prerelease_manifest" nas.compose.yaml)" = "sha256:$(sha256sum "$temporary/prerelease/nas/compose.yaml" | cut -d' ' -f1)" ]
+[ "$(manifest_value "$prerelease_manifest" nas.compose-files.zip)" = "sha256:$(sha256sum "$temporary/prerelease/nas/compose-files.zip" | cut -d' ' -f1)" ]
 sed '/^channel=/d' "$prerelease_manifest" > "$temporary/no-channel.txt"
 if manifest_check "$temporary/no-channel.txt" v1.1.0-nightly.1; then echo 'A nightly manifest without channel=prerelease passed.' >&2; exit 1; fi
 if manifest_verify "$source_dir/release-signing.pem" "$prerelease_manifest" "$prerelease_manifest.sig"; then echo 'The release key verified a prerelease.' >&2; exit 1; fi
@@ -400,4 +438,7 @@ sh "$source_dir/release/publish.sh" --rollback-floor v1.1.0 --registry "$registr
   --repository release-test/plaingym --out "$temporary/dry" > "$temporary/output" 2>&1
 [ "$(manifest_value "$temporary/dry/release-manifest.txt" version)" = "$dry_version" ]
 [ -f "$temporary/dry/plaingym-deploy-$dry_version.tar.gz" ]
-echo 'PASS: version order, check-tag.sh (releases and nightly prereleases), the release and prerelease version and key choice, the dry run version on a tagged commit, and dry releases and nightly prereleases to a local registry that update.sh accepts, with the deploy archive in the signed manifest and the nightly installer only on its channel, and the unsigned draft a release leaves for pnpm release:sign.'
+# Its Compose install asset names the image by the tag the registry has, + written as _ as in every such tag.
+grep -qx "    image: $registry/release-test/app:$(printf '%s' "$dry_version" | tr '+' '_')@$(manifest_value "$temporary/dry/release-manifest.txt" digest)" \
+  "$temporary/dry/nas/compose.yaml"
+echo 'PASS: version order, check-tag.sh (releases and nightly prereleases), the release and prerelease version and key choice, the dry run version on a tagged commit, and dry releases and nightly prereleases to a local registry that update.sh accepts, with the deploy archive and the Compose install assets in the signed manifest and the nightly installer only on its channel, and the unsigned draft a release leaves for pnpm release:sign.'

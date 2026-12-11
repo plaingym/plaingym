@@ -10,7 +10,9 @@
 #
 # Each archive is a `docker save` of an image labelled with the version and revision. The output directory gets
 # the four assets of the GitHub release: release-manifest.txt, release-manifest.txt.sig, and from deploy-assets.sh the
-# deploy archive the manifest lists with its SHA-256 (plaingym-deploy-VERSION.tar.gz) and the release's bootstrap.sh.
+# deploy archive the manifest lists with its SHA-256 (plaingym-deploy-VERSION.tar.gz) and the release's bootstrap.sh,
+# and the folder nas/ with the one-file Compose install's assets (release/nas-assets.mjs: compose.yaml with the image
+# pinned by the pushed index's digest, and compose-files.zip), which the manifest lists with their SHA-256s too.
 # --unsigned, for a release only, writes everything but the signature: the release key never reaches CI, and the
 # maintainer signs the manifest on their own machine (scripts/release/sign.mjs, `pnpm release:sign`).
 #
@@ -97,6 +99,12 @@ fi
 mkdir -p "$out"
 # The install assets come first, so a revision they can't be built from stops the release before any push.
 sh "$ROOT/release/deploy-assets.sh" --revision "$revision" --version "$version" --repository "$repository" --public-key "$public" --out "$out"
+# The one-file Compose install's assets (release/nas-assets.mjs) pin the image by the index digest, known only once it
+# is pushed: built here with a stand-in digest, so a source they can't be built from stops the release here too.
+nas_assets() { node "$ROOT/release/nas-assets.mjs" --revision "$revision" --pin "APP_IMAGE=$image:$registry_tag@$1" --out "$2"; }
+rm -rf -- "$out/nas-check"
+nas_assets "sha256:$(printf '%064d' 0)" "$out/nas-check" > /dev/null || fail "$revision's Compose install assets can't be built."
+rm -rf -- "$out/nas-check"
 deploy_archive="plaingym-deploy-$version.tar.gz"
 deploy_sha256=$(sha256sum "$out/$deploy_archive" | cut -d' ' -f1)
 label() { docker image inspect "$1" --format "{{index .Config.Labels \"org.opencontainers.image.$2\"}}"; }
@@ -129,6 +137,11 @@ for entry in $archives; do
   grep -q "\"architecture\": \"${entry%%=*}\"" "$out/index.json" || fail "The pushed index lacks ${entry%%=*}."
 done
 
+# The Compose install's assets, each image pinned by digest, for the release to publish from DIR/nas; the manifest lists
+# each one's SHA-256 (nas.NAME=sha256:HEX).
+rm -rf -- "$out/nas"
+nas_assets "$index" "$out/nas" > "$out/nas-digests.txt" || fail "The Compose install assets can't be built."
+grep -Eq '^nas\.' "$out/nas-digests.txt" || fail 'The Compose install assets are missing.'
 # The same digest of the migrations update.sh --patch compares between images (/app/migrations in the image).
 migrations_hash=$(cd "$migrations" && find . -type f | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -d' ' -f1)
 manifest="$out/release-manifest.txt"
@@ -139,6 +152,7 @@ manifest="$out/release-manifest.txt"
   printf 'deploy_archive=%s\ndeploy_archive_sha256=sha256:%s\n' "$deploy_archive" "$deploy_sha256"
   cat "$out/host-digests.txt"
   cat "$out/infrastructure-images.txt"
+  cat "$out/nas-digests.txt"
   printf 'revision=%s\nmigrations=sha256:%s\nreleased=%s\n' "$revision" "$migrations_hash" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 } > "$manifest"
 rm -f "$manifest.sig"
@@ -149,6 +163,14 @@ if [ -z "$unsigned" ]; then
 fi
 manifest_check "$manifest" "$version" || fail 'The manifest is malformed.'
 [ "$(manifest_value "$manifest" deploy_archive_sha256)" = "sha256:$(sha256sum "$out/$deploy_archive" | cut -d' ' -f1)" ] || fail 'The manifest does not list the deploy archive it was written for.'
+# Every Compose install asset, and only those, with its SHA-256.
+nas_listed=0
+for nas_file in "$out/nas"/*; do
+  nas_name=${nas_file##*/}
+  [ "$(manifest_value "$manifest" "nas.$nas_name")" = "sha256:$(sha256sum "$nas_file" | cut -d' ' -f1)" ] || fail "The manifest does not list $nas_name."
+  nas_listed=$((nas_listed + 1))
+done
+[ "$(grep -c '^nas\.' "$manifest")" -eq "$nas_listed" ] || fail 'The manifest lists Compose install assets that were not built.'
 chmod 0644 "$manifest"
 [ -n "$unsigned" ] || chmod 0644 "$manifest.sig"
 cat "$manifest"

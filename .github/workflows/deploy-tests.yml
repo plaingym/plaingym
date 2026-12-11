@@ -2,7 +2,9 @@
 # The deploy shell tests (deploy/test/*.sh), ShellCheck, the demo's Python tests and the deploy/release node tests,
 # so a failure shows on the task branch that causes it. They run on a push to a task branch that changes deploy/,
 # a script in scripts/release/, ci.yml or this workflow; a later push that changes none of
-# those starts no run. Image checks runs the same tests where it builds the image; no image is built here.
+# those starts no run. Image checks runs the same tests where it builds the image; the shell job builds no image.
+# The compose-install job builds this commit's amd64 image, as Image checks does and from its cache, to start the
+# one-file Compose install on plain Docker.
 name: Deploy tests
 on:
   push:
@@ -46,3 +48,37 @@ jobs:
         run: sudo sh deploy/test/rollback.sh
       - name: Test install and bootstrap checks
         run: sudo sh deploy/test/install.sh
+  # The one-file Compose install standing in for a NAS: a runner with only Docker, the commit's compose.yaml and
+  # compose-files.zip with the image pinned by digest, and the two values filled in; no installer, systemd or .env.
+  compose-install:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      IMAGE: plaingym:v0.0.0-ci-amd64
+      SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}/tree/${{ github.sha }}
+      REVISION: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24.22.1
+      - name: Compute the build version
+        run: echo "VERSION=$(node scripts/release/version-cli.mjs)" >> "$GITHUB_ENV"
+      # Reads Image checks' cache and writes none, so a task branch never changes what main's builds start from.
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - name: Build on the native CPU
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          file: deploy/Dockerfile
+          build-args: |
+            SOURCE_URL=${{ env.SOURCE_URL }}
+            REVISION=${{ env.REVISION }}
+            VERSION=${{ env.VERSION }}
+          tags: ${{ env.IMAGE }}
+          load: true
+          cache-from: type=gha,scope=image-amd64
+      - name: Test the one-file Compose install on plain Docker
+        run: node deploy/test/nas-install.mjs "$IMAGE"

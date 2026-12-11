@@ -162,7 +162,7 @@ test('a trigger written in another shape is reported', () => {
   }
 });
 
-test('a task branch that changes deploy/ runs the deploy shell tests as Image checks does, without an image build', () => {
+test('a task branch that changes deploy/ runs the deploy shell tests as Image checks does, and builds an image only for the Compose install', () => {
   const text = read('deploy-tests.yml');
   assert.deepEqual(onBlock(text).filter((line) => line.trim()), ['  push:', "    branches: ['task/**']",
     "    paths: ['deploy/**', 'scripts/release/*.mjs', '.github/workflows/ci.yml', '.github/workflows/deploy-tests.yml']"]);
@@ -176,7 +176,17 @@ test('a task branch that changes deploy/ runs the deploy shell tests as Image ch
   assert.deepEqual(commands('deploy-tests.yml'), commands('image.yml'));
   const scripts = readdirSync(join(root, 'deploy/test')).filter((name) => name.endsWith('.sh')).sort();
   assert.deepEqual(commands('deploy-tests.yml').map((line) => line.split('/').at(-1)).sort(), scripts);
-  assert.doesNotMatch(text, /docker\/|build-image|docker build/);
+  // The shell job builds no image; only the compose-install job does, to start the one-file Compose install with it.
+  const jobs = block(text.split('\n'), 'jobs:').filter((line) => /^ {2}\S/.test(line)).map((line) => line.trim());
+  assert.deepEqual(jobs.filter((line) => !line.startsWith('#')), ['shell:', 'compose-install:']);
+  assert.doesNotMatch(block(text.split('\n'), '  shell:').join('\n'), /docker\/|build-image|docker build/);
+  const install = block(text.split('\n'), '  compose-install:');
+  assert.deepEqual(install.map((line) => line.trim()).filter((line) => line.startsWith('run: ')),
+    ['run: echo "VERSION=$(node scripts/release/version-cli.mjs)" >> "$GITHUB_ENV"', 'run: node deploy/test/nas-install.mjs "$IMAGE"']);
+  assert.ok(install.some((line) => line.trim() === 'cache-from: type=gha,scope=image-amd64'));
+  assert.ok(!install.some((line) => line.includes('cache-to')), 'a task branch writes no image cache');
+  for (const file of ['deploy-tests.yml', 'image.yml'])
+    assert.ok(read(file).split('\n').some((line) => line.trim() === 'run: node deploy/test/nas-install.mjs "$IMAGE"'), file);
   assert.deepEqual(pushBranches(read('image.yml')), ['main', 'next', 'integration/**']);
 });
 

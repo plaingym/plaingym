@@ -51,10 +51,11 @@ function draftFor(expected, change = (entries) => entries) {
   const archive = gzipSync(writeTar(change(entries)));
   const manifest = Buffer.from(expected.manifest({ digest: digest('a'), amd64: digest('b'), arm64: digest('c'), released: '2026-12-09T12:00:00Z',
     archiveHash: sha256(archive) }));
-  return { manifest, archive, bootstrap: expected.bootstrap };
+  return { manifest, archive, bootstrap: expected.bootstrap, nas: Object.fromEntries(expected.nas(digest('a'))) };
 }
 
 const expected = expectedRelease({ commit: head, version, repository, image, publicKeyPem: release.publicKey });
+const nasListed = expected.nasNames.length > 0;
 
 /** A terminal that types whatever the test gives it once the prompt it waits for is shown. */
 function terminal(answers = {}) {
@@ -157,17 +158,50 @@ test('a draft passes only when its manifest, deploy archive and bootstrap.sh are
       ? [{ name: 'deploy/PaxHeader', type, mode: 0o644, data: Buffer.from('12 size=999\n'), mtime: expected.time, uid: 0 }, entry] : [entry])), /pax header/);
   refused(archive((entries) => entries.map((entry) => entry.name === 'deploy/release-signing.pem' ? { ...entry, data: Buffer.from(other.publicKey) } : entry)), /release-signing\.pem differs/);
   refused({ ...draft, bootstrap: Buffer.from(draft.bootstrap.toString('utf8').replace(/^release_repository=.*$/m, 'release_repository=someone/else')) }, /bootstrap\.sh differs/);
+  // The Compose install's assets: each as the tag builds it with the manifest's image digest, and listed with its SHA-256.
+  assert.deepEqual(expected.nasNames, nasListed ? ['compose.yaml', 'compose-files.zip'] : []);
+  for (const name of expected.nasNames) {
+    const line = `nas.${name}=sha256:${sha256(draft.nas[name])}`;
+    assert.ok(manifest.split('\n').includes(line), line);
+    refused({ ...draft, nas: { ...draft.nas, [name]: Buffer.concat([draft.nas[name], Buffer.from('\n')]) } }, { message: `The draft's ${name} differs from the tag's.` });
+    refused({ ...draft, nas: { ...draft.nas, [name]: undefined } }, { message: `The draft's ${name} differs from the tag's.` });
+    const relisted = manifest.split('\n').map((entry) => (entry === line ? `nas.${name}=${digest('f')}` : entry)).join('\n');
+    refused({ ...draft, manifest: Buffer.from(relisted) }, /manifest differs from the tag's/);
+  }
+  if (nasListed) {
+    // The compose asset pins the app by the manifest's digest, so another digest gives another asset and manifest line.
+    const pinned = `    image: ${image}:${version}@${digest('a')}`;
+    assert.ok(draft.nas['compose.yaml'].toString('utf8').split('\n').includes(pinned), pinned);
+    const another = draftFor(expected);
+    refused({ ...another, manifest: Buffer.from(another.manifest.toString('utf8').replace(/^digest=.*$/m, `digest=${digest('d')}`)) }, /manifest differs from the tag's/);
+  }
   // The stamps are the version's and the key's.
   const library = gunzipSync(draft.archive).includes(Buffer.from(`\nupdater_version=${version}\n`));
   assert.ok(library);
   assert.match(draft.bootstrap.toString('utf8'), new RegExp(`^release_key=${release.publicKey.split('\n')[1].replace(/[+/]/g, '\\$&')}$`, 'm'));
 });
 
+test('a tag from before the Compose install assets expects none, as its own publish.sh left none', () => {
+  // The tag's deploy/ without deploy/release/nas-assets.txt, as a patch release from an older release branch has it.
+  const older = expectedRelease({ commit: head, version, repository, image, publicKeyPem: release.publicKey, run: (command, args, options) => {
+    const output = defaultRun(command, args, options);
+    if (command !== 'git' || args[0] !== 'archive') return output;
+    return writeTar(readTar(output).filter((entry) => (entry.type === '0' || entry.type === '5') && entry.name !== 'deploy/release/nas-assets.txt')
+      .map((entry) => ({ name: entry.name, type: entry.type, mode: entry.mode, data: entry.data, mtime: entry.mtime, uid: 0 })));
+  } });
+  assert.deepEqual(older.nasNames, []);
+  assert.deepEqual(draftAssetNames(version, older.nasNames), ['release-manifest.txt', `plaingym-deploy-${version}.tar.gz`, 'bootstrap.sh']);
+  const draft = { ...draftFor(older), nas: {} };
+  assert.doesNotMatch(draft.manifest.toString('utf8'), /^nas\./m);
+  assert.deepEqual(checkDraft(draft, older), { digest: digest('a'), amd64: digest('b'), arm64: digest('c') });
+});
+
 /** GitHub as `gh` answers for one draft (and, optionally, other releases), recording every write. */
 function github(draft, { releases = [], failPublish = false, publishThenFail = false, drafts = 1 } = {}) {
   let nextAsset = 100;
   const state = { draft: true, latest: undefined, writes: [],
-    assets: [['release-manifest.txt', draft.manifest], [`plaingym-deploy-${version}.tar.gz`, draft.archive], ['bootstrap.sh', draft.bootstrap]]
+    assets: [['release-manifest.txt', draft.manifest], [`plaingym-deploy-${version}.tar.gz`, draft.archive], ['bootstrap.sh', draft.bootstrap],
+      ...Object.entries(draft.nas ?? {})]
       .map(([name, data]) => ({ id: nextAsset++, name, data, state: 'uploaded' })) };
   const view = (id = 7) => ({ id, tag_name: version, draft: state.draft, prerelease: false, html_url: `https://github.com/${repository}/releases/tag/${version}`,
     assets: state.assets.map(({ id: assetId, name, state: assetState }) => ({ id: assetId, name, state: assetState })) });
@@ -217,7 +251,7 @@ test('pnpm release:sign signs the checked manifest so installs verify it, upload
   assert.deepEqual(await result, { published: true, latest: true });
   assert.equal(hub.state.draft, false);
   assert.equal(hub.state.latest, 'true');
-  assert.deepEqual(hub.state.assets.map((asset) => asset.name).sort(), [...draftAssetNames(version), 'release-manifest.txt.sig'].sort());
+  assert.deepEqual(hub.state.assets.map((asset) => asset.name).sort(), [...draftAssetNames(version, expected.nasNames), 'release-manifest.txt.sig'].sort());
   const signature = hub.state.assets.find((asset) => asset.name === 'release-manifest.txt.sig').data;
   assert.equal(signature.length, 64);
   assert.ok(verify(null, draft.manifest, createPublicKey(release.publicKey), signature));
@@ -280,7 +314,7 @@ test('a publish that fails after the upload takes the signature off again, and a
   const failed = signing(draft, release.privateKey, 'yes\r', { failPublish: true });
   await assert.rejects(failed.result, /HTTP 502/);
   assert.equal(failed.hub.state.draft, true);
-  assert.deepEqual(failed.hub.state.assets.map((asset) => asset.name).sort(), [...draftAssetNames(version)].sort());
+  assert.deepEqual(failed.hub.state.assets.map((asset) => asset.name).sort(), [...draftAssetNames(version, expected.nasNames)].sort());
   assert.match(failed.hub.state.writes.at(-1), /^api -X DELETE /);
   // A signature an interrupted run left on the draft is replaced.
   const again = signing(draft);
@@ -341,6 +375,13 @@ test('deploy-assets.sh\'s archive, bootstrap.sh and manifest lines are what the 
       const manifest = expected.manifest({ digest: digest('a'), amd64: digest('b'), arm64: digest('c'), released: '2026-12-09T12:00:00Z', archiveHash: sha256(archive) });
       assert.ok(manifest.includes(readFileSync(join(folder, 'host-digests.txt'), 'utf8')), `${manifest}\n---\n${readFileSync(join(folder, 'host-digests.txt'), 'utf8')}`);
       assert.ok(manifest.includes(readFileSync(join(folder, 'infrastructure-images.txt'), 'utf8')));
+      // The Compose install's assets as publish.sh has nas-assets.mjs build them, pinned by the index digest.
+      if (nasListed) {
+        const lines = spawnSync(process.execPath, [join(root, 'deploy/release/nas-assets.mjs'), '--revision', head, '--pin', `APP_IMAGE=${image}:${version}@${digest('a')}`,
+          '--out', folder], { encoding: 'utf8' });
+        assert.equal(lines.status, 0, lines.stderr);
+        assert.ok(manifest.includes(lines.stdout), `${manifest}\n---\n${lines.stdout}`);
+      }
       writeFileSync(join(folder, 'release-manifest.txt'), manifest);
       assert.deepEqual(checkDraftFolder({ version, folder, revision: head, repository, image, publicKeyPem: release.publicKey }),
         { digest: digest('a'), amd64: digest('b'), arm64: digest('c') });

@@ -157,4 +157,6 @@ They stay off until you do.
 The command above is the supported route. Two others finish in the same place: a
 cloud-init file you give the provider when you create the server, and Docker Compose by
 hand on a server you already manage. They, and how to read the installer script before
-running it, are on the [install reference](install-reference.md).
+running it, are on the [install reference](install-reference.md). A NAS, or any machine
+that runs Docker without the installer, takes the release's one-file Compose install
+instead: see [install on a NAS](install-nas.md).

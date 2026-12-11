@@ -511,6 +511,85 @@ keep the passwords they were created with, and a new `APP_ENCRYPTION_KEY` can't
 read the stored secrets the old one encrypted (only a restore from a backup
 recovers them).
 
+### The one-file Compose install
+
+A NAS, or any Docker host without the installer, runs PlainGym from one file: each
+release's `compose.yaml` asset. The owner fills in two values and creates a Compose
+project from it, with no `.env`, no host scripts and no systemd. The owner's guide is
+[../docs/install-nas.md](../docs/install-nas.md).
+
+**The source** is `compose.nas.yaml` in this folder. Its first lines are the two values,
+as YAML anchors the services use:
+
+```yaml
+x-gym-hostname: &gym_hostname "${GYM_HOSTNAME:?Fill in your gym's address on the x-gym-hostname line of compose.yaml}"
+x-acme-email: &acme_email "${ACME_EMAIL:?Fill in your email on the x-acme-email line of compose.yaml}"
+```
+
+The owner replaces each quoted value; until then Compose refuses to start with that
+message, and either can still come from the environment. Apart from these, the file
+differs from `compose.yaml` only where an install without `.env` needs it:
+
+* an `init` service runs `gym-app init` ([Secret files](#secret-files)) in the app's
+  image before PostgreSQL and the app start, every time, as root with only `CHOWN` and
+  `DAC_OVERRIDE`, no network, a read-only root filesystem and the secrets volume
+  writable; it keeps every file it finds and prints the setup link to its log;
+* the six secrets are files in the `secrets` volume, mounted read-only at
+  `/run/secrets/plaingym` in `postgres` (`POSTGRES_PASSWORD_FILE` and the two role
+  passwords') and `app` (the other five, never `POSTGRES_PASSWORD_FILE`); the app builds
+  `DATABASE_URL` and `MAINTENANCE_DATABASE_URL` from them, and both wait for the init to
+  finish successfully;
+* `Caddyfile` and `postgres/01-roles.sh` come in through top-level `configs`, not bind
+  mounts;
+* Caddy has no `sysctls`: some NAS kernels refuse to set the TCP buffer bounds in a
+  container (the Caddy memory note at the top of this page explains what they guard).
+
+It has no updater: an owner updates by replacing the file with
+a newer release's. Every other setting of the `postgres`, `app` and `caddy` services
+(images, commands, limits, health checks, environment, ports, networks and the other
+volumes) equals `compose.yaml`'s, as `release/nas-assets.test.mjs` checks by rendering
+both with `docker compose config`; it fails on any drift outside the list above. A second
+`up`, a restart, or `down` and `up` keeps every secret: the init reports `kept` for each
+and prints the same link. Removing the `secrets` volume while `pgdata` stays loses them.
+
+**The release assets** come from one list, `release/nas-assets.txt`: one line per asset,
+`NAME KIND SOURCE`, in manifest order. `release/nas-assets.mjs` builds them from the
+release's commit:
+
+* `compose.yaml` (kind `compose`): the source with every `image: ${NAME…}` line pinned by
+  digest (the app and the init to `IMAGE:VERSION@DIGEST`, the pushed index) and each
+  `configs` entry's `file:` written inline with `content: |`, each `$` doubled so Compose
+  reads it as written. It refuses an image without a digest, a pin nothing uses, a config
+  outside this folder, and a config file that isn't UTF-8 text with LF line ends, doesn't
+  end with exactly one line end, or starts with white space.
+  Inline configs need Docker Compose 2.23.1 or later.
+* `compose-files.zip` (kind `zip`): the same `compose.yaml` with the configs left as
+  `file:`, beside `Caddyfile` and `postgres/01-roles.sh`, for an older Compose. Stored
+  without compression, with the commit's time and plain modes, so the same commit gives
+  the same bytes.
+* Kind `file` publishes a file from this folder as it is.
+
+`release/publish.sh` builds them once with a stand-in digest before pushing anything,
+then again with the pushed index's digest into `OUT/nas/`, and lists each one's SHA-256
+in the manifest as `nas.NAME=sha256:…`. The Release workflow publishes them with the
+other assets, on nightly prereleases too; `pnpm release:sign` rebuilds them from the tag
+and refuses a draft whose copy differs. An asset added to the list joins all of this with
+no new release code; the tests that name the current assets (`test/release.sh`,
+`test/nas-install.mjs`, `scripts/release/sign.test.mjs`) change with it.
+
+**Tests.** `node --test release/nas-assets.test.mjs` checks the two files' shared
+settings, the drift cases, the init's hardening, the list, the pinning, the inlined
+content and the zip. `node test/nas-install.mjs IMAGE` (Image checks, and the
+**compose-install** job of Deploy tests on a task branch) pushes the image to a registry
+on the runner, builds this commit's assets pinned to it, and on plain Docker (no
+installer, `.env` or systemd) fills in only the two values: the one file and the zip each
+start, the init prints the link, the containers run the pinned images and the configs
+byte for byte, the secret files have their owners and modes, and the setup page and its
+token answer through Caddy, which stands in for the certificate authority with its
+internal one for a `.localhost` name. A second `up`, a restart, and `down` and `up` keep
+every secret. The Release workflow's dry run runs `node test/nas-install.mjs --assets
+DIR` on the assets it built.
+
 ### Which process holds the maintenance role
 
 The app connects as `app`, which row-level security confines to one gym at a
@@ -1190,6 +1269,7 @@ sudo sh deploy/test/rollback.sh
 sudo sh deploy/test/rotate-key.sh
 node deploy/test/smoke.mjs IMAGE
 node deploy/test/secret-files.mjs IMAGE
+node deploy/test/nas-install.mjs IMAGE
 ```
 
 `secret-files.mjs` starts PostgreSQL and the app with only `<NAME>_FILE` set
@@ -1198,7 +1278,8 @@ owners and modes, keeps them unchanged when run again and refuses a differing
 variable; the roles, migrations and app start from the files; `gym-app`,
 `database.sh` and `maintenance.mjs` read them through `docker compose exec` and
 `run --entrypoint node`; and a differing `APP_ENCRYPTION_KEY` refuses each of
-them without printing either value. Image checks runs it after the smoke test.
+them without printing either value. Image checks runs it after the smoke test,
+then `nas-install.mjs` ([The one-file Compose install](#the-one-file-compose-install)).
 
 Image checks runs the shell tests in `deploy/test/` on both CPU architectures
 (the release and rollback tests on amd64 only) where it builds the image. A push
@@ -1206,8 +1287,10 @@ to a `task/**` branch that changes a file under `deploy/`,
 `scripts/release/*.mjs`, `.github/workflows/ci.yml` or
 `.github/workflows/deploy-tests.yml` runs the shell tests, ShellCheck, the demo's
 Python tests and the `deploy/release` node tests once, on amd64 and with no image
-build, in the **Deploy tests** workflow. A later push whose commits change none of
-those paths starts no run.
+build, in the **Deploy tests** workflow. Its second job, **compose-install**, builds
+the commit's amd64 image from Image checks' build cache (writing none) and runs
+`nas-install.mjs` on it. A later push whose commits change none of those paths
+starts no run.
 
 ## Releases
 
@@ -1287,12 +1370,14 @@ pushes `ghcr.io/OWNER/app:vX.Y.Z-amd64` and `-arm64`, then the multi-arch
 `ghcr.io/OWNER/app:vX.Y.Z` over exactly those two. The release signing key never
 reaches CI: the workflow holds no key and uses no environment, and it creates a
 **draft** GitHub release with the unsigned `release-manifest.txt` (`publish.sh
---unsigned`), `plaingym-deploy-vX.Y.Z.tar.gz` and `bootstrap.sh`. It refuses a tag
+--unsigned`), `plaingym-deploy-vX.Y.Z.tar.gz`, `bootstrap.sh`, and the one-file
+Compose install's `compose.yaml` and `compose-files.zip`
+([The one-file Compose install](#the-one-file-compose-install)). It refuses a tag
 that already has a release or a draft. The maintainer then signs the manifest on
 their own machine and publishes the draft with `pnpm release:sign vX.Y.Z`
-([Signing a release](#signing-a-release), below), which adds the fourth asset,
+([Signing a release](#signing-a-release), below), which adds the last asset,
 `release-manifest.txt.sig`. Installs never see a draft. Before any push,
-`release/deploy-assets.sh` builds the last two from the tagged commit: the archive
+`release/deploy-assets.sh` builds the archive and `bootstrap.sh` from the tagged commit: the archive
 is its `deploy/` folder, read from Git with sorted names, the commit's time, root
 ownership and plain modes, so rebuilding it from the tag gives the same bytes, with
 the version filled in as the updater's own in `lib.sh` (the empty `updater_version=`
@@ -1311,9 +1396,11 @@ Apart from these and the nightly prereleases (**Prereleases**, below), every run
 changes the workflow, `release/` or `bootstrap.sh`, or a manual run) is a dry run with a Git build-metadata version, also on a commit that
 already carries its tag (`version-cli.mjs --dry-run`): the images go to a registry
 on the runner, and a throwaway key signs the manifest and goes into the archive. It
-publishes nothing. `deploy/test/release.sh` tests both scripts, with a scratch Git
+publishes nothing; it then installs its own `compose.yaml` and `compose-files.zip` on
+the runner (`deploy/test/nas-install.mjs --assets`). `deploy/test/release.sh` tests both scripts, with a scratch Git
 repository and dry releases of two small images to a local registry, and checks the
-archive against the manifest and the unsigned draft against `pnpm release:sign`'s
+archive and the Compose install's assets (every image by digest, built again to the
+same bytes) against the manifest and the unsigned draft against `pnpm release:sign`'s
 draft check; `deploy/test/install.sh` installs from a local
 release with a release `bootstrap.sh`, and checks that it refuses a tampered
 archive, a tampered manifest and another key:
@@ -1347,6 +1434,8 @@ host.systemd/plaingym-update.service=sha256:<64 hex digits>
 host.systemd/plaingym-update.timer=sha256:<64 hex digits>
 postgres_image=postgres:18@sha256:<64 hex digits>
 caddy_image=caddy:2.11.9-alpine@sha256:<64 hex digits>
+nas.compose.yaml=sha256:<64 hex digits>
+nas.compose-files.zip=sha256:<64 hex digits>
 revision=<40 hex digits>
 migrations=sha256:<64 hex digits>
 released=2026-11-03T12:00:00Z
@@ -1364,6 +1453,10 @@ released=2026-11-03T12:00:00Z
   `host_format=1` requires all seven `host.*` digests and the archive fields.
   The updater extracts only the fixed list above and checks every digest; it never
   executes or sources scripts from the downloaded archive during the current run.
+* `nas.NAME` is the SHA-256 of each one-file Compose install asset, one line per entry
+  of `release/nas-assets.txt` in its order
+  ([The one-file Compose install](#the-one-file-compose-install)). Installs and the
+  updater ignore these lines; a release made before the list existed has none.
 * `revision` is the tagged commit.
 * `migrations` is the digest of the migrations directory, computed as
   `update.sh` does (`find . -type f | LC_ALL=C sort | xargs sha256sum | sha256sum`
@@ -1406,15 +1499,19 @@ pnpm release:sign vX.Y.Z
 * takes origin's `vX.Y.Z` tag, which must be the clone's own tag (it fetches the tag when
   the clone has none), annotated, verified as signed by GitHub, on `main` for `vX.Y.0` or
   `release/X.Y` for a patch, and at the root `package.json` version;
-* finds the one draft release for the tag with exactly its three assets (a signature an
-  interrupted earlier run left is replaced), and refuses a tag that is already published;
+* finds the one draft release for the tag with exactly its assets: the manifest, the
+  deploy archive, `bootstrap.sh` and each asset the tag's `release/nas-assets.txt` lists
+  (none for a tag without it); a signature an interrupted earlier run left is replaced. It
+  refuses a tag that is already published;
 * recomputes from the tagged commit what the draft must hold, and refuses on any
   difference: the deploy archive's files, modes, owners and times (the tag's `deploy/`
   folder with the committed public key and the `updater_version` stamp, as
-  `release/deploy-assets.sh` builds it), `bootstrap.sh`'s exact bytes, and every manifest
+  `release/deploy-assets.sh` builds it), `bootstrap.sh`'s exact bytes, the Compose
+  install's assets byte for byte (built as `release/nas-assets.mjs` builds them, pinned
+  to the draft manifest's image digest), and every manifest
   line except those only the build knows: the version, image name, rollback floor
   (`release/rollback-floor.txt`), archive name and SHA-256, host-file digests, PostgreSQL
-  and Caddy images, revision and migrations digest;
+  and Caddy images, Compose install asset digests, revision and migrations digest;
 * prints the image digests, which it can't rebuild, with the Release run that pushed them,
   and asks for `yes`.
 
@@ -1423,8 +1520,8 @@ base64 line inside it; nothing is shown. It reads the key only from the terminal
 from a file, an argument or the environment, and keeps it in the process: no file, log or
 command line ever holds it. It refuses a key whose public half isn't the tag's
 `release-signing.pem`, signs the manifest's exact bytes with Ed25519, checks the
-signature as installs do, and uploads `release-manifest.txt.sig`. It downloads all four
-assets again and compares them with what it checked, then publishes the draft, marked as
+signature as installs do, and uploads `release-manifest.txt.sig`. It downloads every
+asset again and compares them with what it checked, then publishes the draft, marked as
 GitHub's latest release unless a newer stable release exists (`scripts/release/latest.mjs`),
 and checks the published assets once more.
 
@@ -1491,8 +1588,10 @@ changes, not for a gym's live data.
   it can follow the nightly; otherwise the nightly itself.
 * **What is published.** `ghcr.io/OWNER/app:vX.Y.0-nightly.N` (and its `-amd64` and
   `-arm64` images), and a GitHub release marked as a prerelease, never as latest, with
-  `release-manifest.txt`, its signature and `plaingym-deploy-vX.Y.0-nightly.N.tar.gz`, but
-  no `bootstrap.sh`. Creating the release creates the `vX.Y.0-nightly.N` tag on `next`'s
+  `release-manifest.txt`, its signature, `plaingym-deploy-vX.Y.0-nightly.N.tar.gz` and the
+  one-file Compose install's assets (`compose.yaml` and `compose-files.zip`, pinned to the
+  nightly's image and listed in its signed manifest), but no `bootstrap.sh`. Creating the
+  release creates the `vX.Y.0-nightly.N` tag on `next`'s
   head; nothing is committed or pushed to a branch, and a version that is already tagged
   or released is never pushed again. Its notes say what it is, its migrations and
   rollback floor, and list the commits since the previous nightly. A tag created this way
