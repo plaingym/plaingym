@@ -14,6 +14,8 @@ export const setupTimezoneSchema = gymTimezoneSchema;
 export const setupStatusResponseSchema = z.strictObject({ data: z.strictObject({
   currentStep: setupStepSchema, completedSteps: z.array(setupStepSchema), completed: z.boolean(), revision: revisionSchema,
   googleSkipped: z.boolean().default(false), backupsLater: z.boolean().default(false),
+  /** A local test install (`LOCAL_TEST_MODE=true`): the wizard says so from its first step, before any account exists. */
+  testInstall: z.boolean().optional(),
 }) });
 /**
  * A decision the wizard records so it survives a reopened browser: skip the Google page (after step 5), set backups up

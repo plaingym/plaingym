@@ -57,9 +57,11 @@ export function createSetupService(options: {
   checkGoogle?: CheckGoogle;
 }) {
   const scope = options.scope ?? forGym, system = options.system ?? forSystem, clock = options.clock ?? defaultClock;
-  const env = options.env;
+  const env = options.env, testInstall = localTestMode(env);
+  /** Every status answer says whether this is a local test install, so the wizard can say so from its first step. */
+  const view = (gym?: Gym) => ({ ...present(gym), testInstall });
   const stripeStep = createStripeStep({ key: options.key, origin: options.origin, clock, scope, demoMode: env.DEMO_MODE === 'true',
-    testInstall: localTestMode(env),
+    testInstall,
     ...(options.stripeProvisioner ? { provisioner: options.stripeProvisioner } : {}) });
   async function install() {
     if ((env.TENANCY ?? 'single') !== 'single' || env.DEMO_MODE === 'true') throw missing();
@@ -124,11 +126,11 @@ export function createSetupService(options: {
     });
   }
   return {
-    async status() { return present(await install()); },
+    async status() { return view(await install()); },
     async start() {
       const gym = await install();
-      if (gym) return present(gym);
-      return { ...present(), currentStep: 1, completedSteps: [0] };
+      if (gym) return view(gym);
+      return { ...view(), currentStep: 1, completedSteps: [0] };
     },
     async assertEmpty() { if (await install()) throw missing(); },
     async reserveRestore(reservation = uuidv7(clock.now().getTime())) {
@@ -209,14 +211,14 @@ export function createSetupService(options: {
         return pack;
       });
       // Share the short gym transaction so a stale wizard cannot apply any pack.
-      return present(await save(context, input.revision, 3, {}, {}, { effect: async (tx) => {
+      return view(await save(context, input.revision, 3, {}, {}, { effect: async (tx) => {
         const service = createContentPackService({ scope: async (_gymId, fn) => fn(tx), clock });
         for (const pack of selected) await service.apply(context, pack);
       } }));
     },
     async website(context: MutationContext, input: SetupWebsiteRequest) {
       const { revision, ...changes } = input;
-      return present(await save(context, revision, 4, changes));
+      return view(await save(context, revision, 4, changes));
     },
     async smtp(context: MutationContext, input: SetupSmtpRequest) {
       await current(context, input.revision, 5);
@@ -263,7 +265,7 @@ export function createSetupService(options: {
     async decide(context: MutationContext, input: SetupDecisionRequest) {
       const change = input.decision === 'skip_google' ? { googleSkipped: true } : { backupsLater: input.decision === 'backups_later' };
       const needs = input.decision === 'skip_google' ? 5 : 6;
-      return present(await save(context, input.revision, needs, {}, change, { previousStep: needs, completeStep: false,
+      return view(await save(context, input.revision, needs, {}, change, { previousStep: needs, completeStep: false,
         audit: { action: 'setup.decision_recorded', after: { decision: input.decision } } }));
     },
     /** Step 6 validates the restricted key and registers the webhook outside any transaction. */

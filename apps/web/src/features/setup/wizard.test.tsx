@@ -166,6 +166,26 @@ describe('setup wizard', () => {
       .toEqual(['backups_later', 'backups_now', 'backups_later']);
     expect(JSON.parse(String(call?.[1]?.body))).toEqual({ choice: 'fresh', revision: 4, skipBackups: true });
   });
+  it('says it is a test install from the first two steps, from the setup status alone', async () => {
+    const answer = (currentStep: number, testInstall?: boolean) => () => Response.json({ data: { currentStep,
+      completedSteps: Array.from({ length: currentStep }, (_, i) => i), completed: false, revision: 1, googleSkipped: false, backupsLater: false,
+      ...(testInstall === undefined ? {} : { testInstall }) } });
+    for (const step of [0, 1]) {
+      statusAnswer = answer(step, true);
+      start(step);
+      expect((await screen.findByTestId('test-install-line')).textContent).toContain('This is a test install');
+      expect(services.loadBootstrap).not.toHaveBeenCalled();
+      cleanup();
+    }
+    // A normal install, and an older server that leaves the field out, show no line.
+    for (const testInstall of [false, undefined]) {
+      statusAnswer = answer(1, testInstall);
+      start(1);
+      await screen.findByLabelText('Your name');
+      expect(screen.queryByTestId('test-install-line')).toBeNull();
+      cleanup();
+    }
+  });
   it('submits the owner form from its action bar', async () => {
     start(1);
     await userEvent.type(await screen.findByLabelText('Your name'), 'Gym Owner');

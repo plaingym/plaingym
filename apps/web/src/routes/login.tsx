@@ -9,6 +9,7 @@ import { Card } from '../components/ui/card.js';
 import { Alert } from '../components/ui/alert.js';
 import { LoadingState, ErrorState } from '../components/ui/states.js';
 import { PageHeader } from '../components/ui/page.js';
+import { TestInstallBanner } from '../components/test-install-banner.js';
 import { ApiError } from '../lib/api.js';
 import { t } from '../lib/i18n.js';
 import { bootstrapKey, useBootstrap, useShellServices } from '../app/context.js';
@@ -104,13 +105,14 @@ function LoginPage() {
     <ErrorState message={t('shell/shell:loadFailed')} onRetry={() => void bootstrap.refetch()} /></main>;
   const destination = bootstrap.data.session && sessionDestination(bootstrap.data.session);
   // A signed-in browser sent back here with a known code sees it, with a link on to its own page; with none it goes on.
-  if (destination && knownError) return <main id="main-content" className="flex flex-1 items-start justify-center px-4 py-6 sm:items-center sm:p-6">
+  if (destination && knownError) return <><TestInstallBanner shown={bootstrap.data.testInstall} />
+  <main id="main-content" className="flex flex-1 items-start justify-center px-4 py-6 sm:items-center sm:p-6">
     <Card className="w-full min-w-0 max-w-md space-y-6 p-4 sm:p-6">
       <PageHeader title={t('shell/shell:title')} description={bootstrap.data.gym.name} />
       <Alert variant="error" focusOnReveal>{t(signedInErrors[knownError] ?? knownError)}</Alert>
       <Button asChild className="w-full"><Link to={destination} replace>{t('shell/shell:continueTo')}</Link></Button>
     </Card>
-  </main>;
+  </main></>;
   if (destination) return <Navigate to={destination} replace />;
   // Until demo discovery answers, a showcase can't be told from a gym, and a showcase must never show the gym's sign-in form.
   if (discovery === 'pending') return <main id="main-content" className="mx-auto w-full max-w-md p-4 sm:p-6"><LoadingState /></main>;
@@ -125,7 +127,9 @@ function LoginPage() {
     if (mode === 'password' && methods.password) login.mutate('password');
     if (mode === 'magic' && methods.magicLink) login.mutate('magic');
   };
-  return <main id="main-content" className="flex flex-1 items-start justify-center px-4 py-6 sm:items-center sm:p-6">
+  // The page sits in the root's column, so the test install row runs across the top as it does in the shells.
+  return <><TestInstallBanner shown={bootstrap.data.testInstall} />
+  <main id="main-content" className="flex flex-1 items-start justify-center px-4 py-6 sm:items-center sm:p-6">
     <Card className="w-full min-w-0 max-w-md space-y-6 p-4 sm:p-6">
       <PageHeader title={t('shell/shell:title')} description={bootstrap.data.gym.name} />
       {returnedError && !sent && <Alert variant="error" focusOnReveal>{t(returnedError)}</Alert>}
@@ -154,6 +158,6 @@ function LoginPage() {
       {/* A visitor chooses the language here; a member who signs in with none saved keeps it as their own. */}
       <VisitorLanguageChoice signIn />
     </Card>
-  </main>;
+  </main></>;
 }
 export const Route = createFileRoute('/login')({ component: LoginPage });

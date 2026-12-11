@@ -61,7 +61,9 @@ audited as `setup.decision_recorded`, without changing a completed step:
 `skip_google` (after step 5) and `backups_later` or `backups_now` (after step 6).
 Status reports them as `googleSkipped` and `backupsLater`, and with backups set up
 later and step 7 the first unfinished one, `currentStep` is 8, so a reopened wizard
-resumes past both.
+resumes past both. Status also reports `testInstall`, true on a local test install
+(`LOCAL_TEST_MODE=true`), so the wizard says so from its first step, before the owner's
+account exists.
 
 The Stripe step (`PUT /api/setup/stripe`, `stripe-step.ts`, step 6) saves a restricted
 key (or `skip`, which removes stored credentials) under the revision and audits

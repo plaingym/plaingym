@@ -2,7 +2,7 @@
 import { t } from '../lib/i18n.js';
 
 /**
- * The row every admin, portal and kiosk screen shows on a local test install (the bootstrap's `testInstall`): the
+ * The row every admin, portal and kiosk screen and the sign-in page show on a local test install (the bootstrap's `testInstall`): the
  * install is for trying the app, and payments and members wait for the full setup. Nothing when `shown` is false.
  */
 export function TestInstallBanner({ shown }: { shown: boolean | undefined }) {

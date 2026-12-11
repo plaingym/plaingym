@@ -88,6 +88,16 @@ describe('first-boot setup', () => {
     expect((await app().request(origin + '/api/setup/owner', { method: 'POST', headers: { origin, 'content-type': 'application/json', 'x-setup-token': setupToken }, body: JSON.stringify(body) })).status).toBe(400);
     expect(await service.status()).toMatchObject({ currentStep: 0 });
   });
+  it('says in its status whether this is a local test install, before any account exists', async () => {
+    const testing = createSetupService({ key, origin, clock, env: { ...env, LOCAL_TEST_MODE: 'true' } });
+    const read = async (server: ReturnType<typeof app>) => (await (await server.request(origin + '/api/setup')).json() as { data: { testInstall?: boolean } }).data.testInstall;
+    expect(await read(app())).toBe(false);
+    expect(await read(app(createSetupRoutes({ service: () => testing })))).toBe(true);
+    expect(await testing.status()).toMatchObject({ currentStep: 0, testInstall: true });
+    expect(await service.status()).toMatchObject({ currentStep: 0, testInstall: false });
+    // Any value but `true` is a normal install.
+    expect(await createSetupService({ key, origin, clock, env: { ...env, LOCAL_TEST_MODE: '1' } }).status()).toMatchObject({ testInstall: false });
+  });
   it('takes its key, origin and environment from the runtime options, and answers unavailable without them', async () => {
     const restore = { choice: 'restore', snapshotPrefix: 'snapshots/one', privateKey: 'AGE-SECRET-KEY-1ABC',
       source: { endpoint: 'https://s3.example.org', region: 'auto', bucket: 'backups', accessKeyId: 'access', secretAccessKey: 'secret' } };

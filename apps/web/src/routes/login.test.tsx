@@ -41,6 +41,27 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.stubGlobal('fetch', fetcher); fetcher.mockClear(); discovery.mode = 'disabled';
   discovery.link = () => Response.json({}, { status: 404 }); discovery.respond = undefined; });
 
+describe('the test install banner', () => {
+  it.each([[true, true], [false, false], [undefined, false]])('shows the shared banner when the bootstrap says testInstall %s', async (testInstall, shown) => {
+    const custom = services(); custom.loadBootstrap = async () => ({ ...anonymous, ...(testInstall === undefined ? {} : { testInstall }) });
+    render(<App services={custom} router={createAppRouter(createMemoryHistory({ initialEntries: ['/login'] }))} />);
+    await screen.findByLabelText('Email address');
+    const banner = screen.queryByTestId('test-install-banner');
+    expect(banner !== null).toBe(shown);
+    if (banner) {
+      expect(banner.textContent).toContain('Test install:');
+      // It runs across the top of the page, before the sign-in card.
+      expect(banner.compareDocumentPosition(screen.getByRole('main')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+  });
+  it('shows it on the card a signed-in browser sees when it comes back with an error', async () => {
+    const custom = services(); custom.loadBootstrap = async () => ({ ...anonymous, testInstall: true,
+      session: { userId: 'staff', displayName: 'Test User', roles: ['owner'], member: false } });
+    render(<App services={custom} router={createAppRouter(createMemoryHistory({ initialEntries: ['/login?error=switch_refused'] }))} />);
+    await screen.findByRole('link', { name: 'Continue' });
+    expect(screen.getByTestId('test-install-banner').textContent).toContain('Test install:');
+  });
+});
 describe('a sign-in that came back with an error', () => {
   it.each([true, false])('shows forgotten-password help only when password login is available: %s', async password => {
     const custom = services(); custom.loadBootstrap = async () => ({ ...anonymous, login: { password, magicLink: true } });
