@@ -25,13 +25,13 @@
 //
 //   node deploy/test/updater-sidecar.mjs IMAGE UPDATER_IMAGE
 //
-// Needs Docker with Compose 2.23.1 or later, passwordless sudo (the updater writes the folder's files as root), Node.js,
+// Needs Docker 23 or later with Compose 2.23.1 or later, passwordless sudo (the updater writes the folder's files as root), Node.js,
 // OpenSSL and ports 80 and 443 on E2E_LOOPBACK (127.0.0.1 by default). Removes its stacks, containers, volumes,
 // registry, images and files.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { request } from 'node:https';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -60,11 +60,15 @@ function run(command, args, { input, check = true, cwd, env } = {}) {
   if (check && result.status !== 0) throw new Error(`${command} ${args.join(' ')} failed (exit ${result.status}):\n${result.stdout}\n${result.stderr}`);
   return result;
 }
+// The temporary folder's path never reaches a command line: each command runs in the folder it reads or writes (cwd)
+// and names its files relative to it.
 const docker = (args, settings) => run('docker', args, settings).stdout;
+/** As root, in the project folder: `sudo` and its arguments, which name the folder's files relative to it. */
+const inFolder = (args, settings = {}) => run('sudo', ['-n', ...args], { ...settings, cwd: folder });
 /** Compose as root, from the project folder as Container Manager runs it: its compose.yaml, override and .env. */
-const compose = (args, settings = {}) => run('sudo', ['-n', 'docker', 'compose', '--project-directory', folder, '-p', project, ...args], { cwd: folder, ...settings });
+const compose = (args, settings = {}) => inFolder(['docker', 'compose', '--project-directory', '.', '-p', project, ...args], settings);
 const container = (service) => compose(['ps', '-a', '-q', service]).stdout.trim();
-const readEnv = () => run('sudo', ['-n', 'cat', join(folder, '.env')]).stdout;
+const readEnv = () => inFolder(['cat', '.env']).stdout;
 const pinned = () => /^APP_IMAGE=(.*)$/m.exec(readEnv())?.[1];
 /** The version the app's container runs, from its image's label. */
 const running = () => docker(['inspect', '-f', '{{index .Config.Labels "org.opencontainers.image.version"}}', container('app')]).trim();
@@ -146,24 +150,27 @@ function publish(version, { floor, failing = false, brokenUpdater = false, revis
   const bare = version.slice(1);
   const derive = (base, tag, lines) => {
     // Docker's own builder, which sees the images this machine holds (a CI job's buildx builder may be another).
-    docker(['build', '-q', '-t', tag, '-f', '-', join(work, 'empty')], { env: { ...process.env, BUILDX_BUILDER: 'default' },
+    docker(['build', '-q', '-t', tag, '-f', '-', 'empty'], { cwd: work, env: { ...process.env, BUILDX_BUILDER: 'default' },
       input: [`FROM ${base}`, ...lines, `LABEL org.opencontainers.image.version="${version}" org.opencontainers.image.revision="${revision}"`, ''].join('\n') });
     cleanups.push(() => run('docker', ['image', 'rm', '-f', tag], { check: false }));
-    const file = join(images, `${tag.replace(/[^\w.-]/g, '_')}.tar`);
-    docker(['save', '-o', file, tag]);
-    return file;
+    const name = `${tag.replace(/[^\w.-]/g, '_')}.tar`;
+    docker(['save', '-o', name, tag], { cwd: images });
+    return join(images, name);
   };
   // The app reports this version (APP_VERSION) and offers what is newer. v1.0.2 starts, but its health check fails.
   const app = derive(image, `plaingym-sidecar-${id}:app-${version}`, [`ENV APP_VERSION=${bare}`,
     ...(failing ? ['HEALTHCHECK --interval=2s --timeout=2s --start-period=2s --retries=1 CMD ["false"]'] : [])]);
   // A broken updater image exits at once, every time it starts.
   const sidecar = derive(updaterBase, `plaingym-sidecar-${id}:updater-${version}`, brokenUpdater ? ['ENTRYPOINT ["sh", "-c", "exit 3"]'] : []);
-  // From deploy/, naming the script relative to it.
-  run('sh', ['release/publish.sh', '--registry', registry, '--name', 'plaingym-sidecar/app', '--insecure', '--version', version,
-    '--revision', revision, '--migrations', '../packages/db/src/migrations', '--rollback-floor', floor,
-    '--archive', `${arch}=${app}`, '--updater-archive', `${arch}=${sidecar}`, '--key', key, '--public-key', publicKey,
-    '--repository', 'plaingym/plaingym', '--out', join(github, 'download', version)], { cwd: deploy });
-  run('rm', ['-f', app, sidecar]);
+  // From deploy/, naming the script relative to it. The temporary folder's files reach it through its environment, so
+  // their paths stay off the command line, which is the same text every time.
+  run('sh', ['-c', 'exec sh release/publish.sh "$@" --archive "$ARCHIVE" --updater-archive "$UPDATER_ARCHIVE" --key "$KEY" --public-key "$PUBLIC_KEY" --out "$OUT"',
+    'publish', '--registry', registry, '--name', 'plaingym-sidecar/app', '--insecure', '--version', version, '--revision', revision,
+    '--migrations', '../packages/db/src/migrations', '--rollback-floor', floor, '--repository', 'plaingym/plaingym'],
+  { cwd: deploy, env: { ...process.env, ARCHIVE: `${arch}=${app}`, UPDATER_ARCHIVE: `${arch}=${sidecar}`, KEY: key, PUBLIC_KEY: publicKey,
+    OUT: join(github, 'download', version) } });
+  rmSync(app, { force: true });
+  rmSync(sidecar, { force: true });
 }
 /** The releases GitHub lists from now on; the stand-in reads the file on every request. */
 function list(...tags) {
@@ -172,9 +179,16 @@ function list(...tags) {
 }
 
 async function main() {
-  const revision = execFileSync('git', ['-C', repository, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+  const revision = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repository, encoding: 'utf8' }).trim();
   for (const directory of [folder, github, images, keys, join(work, 'empty'), join(github, 'download')]) mkdirSync(directory, { recursive: true });
-  cleanups.push(() => run('sudo', ['-n', 'rm', '-rf', '--', work], { check: false }));
+  // The updater wrote some of the folder's files as root: those go as root, from inside the temporary folder, then the
+  // folder itself. The delete runs only where it finds the marker, so a sudo that starts in another directory (a
+  // sudoers runcwd) deletes nothing.
+  writeFileSync(join(work, '.updater-sidecar-test'), '');
+  cleanups.push(() => {
+    run('sudo', ['-n', 'sh', '-c', 'test -f .updater-sidecar-test && exec find . -mindepth 1 -delete'], { cwd: work, check: false });
+    rmSync(work, { recursive: true, force: true });
+  });
 
   step('Publish v1.0.0 to v1.2.0 to a registry on this machine, signed with a throwaway key');
   const port = 20000 + Math.floor(Math.random() * 12000), registry = `localhost:${port}`;
@@ -192,8 +206,8 @@ async function main() {
     if (pulled.length) run('docker', ['image', 'rm', '-f', ...new Set(pulled)], { check: false });
   });
   const key = join(keys, 'key.pem'), publicKey = join(keys, 'public.pem');
-  run('openssl', ['genpkey', '-algorithm', 'ed25519', '-out', key]);
-  run('openssl', ['pkey', '-in', key, '-pubout', '-out', publicKey]);
+  run('openssl', ['genpkey', '-algorithm', 'ed25519', '-out', 'key.pem'], { cwd: keys });
+  run('openssl', ['pkey', '-in', 'key.pem', '-pubout', '-out', 'public.pem'], { cwd: keys });
   const release = { revision, key, publicKey, registry };
   /** .env pins the app's image of VERSION from this registry, by digest. */
   const assertPinned = (version) => {
@@ -264,12 +278,14 @@ async function main() {
   assert.equal(updaterPinned(), undefined);
   assert.ok(updaterImage().startsWith(`${registry}/plaingym-sidecar/updater:v1.0.0@sha256:`), `the updater runs ${updaterImage()}`);
   // The updater put update.sh's files in the folder, and kept the release key it found there.
-  assert.equal(run('sudo', ['-n', 'cat', join(folder, 'release-signing.pem')]).stdout, readFileSync(publicKey, 'utf8'));
-  run('sudo', ['-n', 'test', '-f', join(folder, 'update.sh'), '-a', '-f', join(folder, 'lib.sh')]);
+  assert.equal(inFolder(['cat', 'release-signing.pem']).stdout, readFileSync(publicKey, 'utf8'));
+  inFolder(['test', '-f', 'update.sh', '-a', '-f', 'lib.sh']);
 
   cleanups.push(() => run('docker', ['rm', '-f', `${project}-github`], { check: false }));
-  docker(['run', '-d', '--name', `${project}-github`, '--user', '0', '--memory', '256m', '-v', `${github}:/srv:ro`,
-    '-v', `${join(deploy, 'test/github-stand-in.mjs')}:/stand-in.mjs:ro`, '--entrypoint', 'node', image, '/stand-in.mjs', '/srv']);
+  // Bind mounts named relative to the temporary folder (Docker 23 or later), with a copy of the stand-in beside them.
+  copyFileSync(join(deploy, 'test/github-stand-in.mjs'), join(work, 'stand-in.mjs'));
+  docker(['run', '-d', '--name', `${project}-github`, '--user', '0', '--memory', '256m', '-v', './github:/srv:ro',
+    '-v', './stand-in.mjs:/stand-in.mjs:ro', '--entrypoint', 'node', image, '/stand-in.mjs', '/srv'], { cwd: work });
   for (const network of ['updater', 'web']) {
     docker(['network', 'connect', '--alias', 'github.com', '--alias', 'api.github.com', `${project}_${network}`, `${project}-github`]);
   }
@@ -286,8 +302,8 @@ async function main() {
   writeFileSync(join(work, 's3.env'), `ROOT_ACCESS_KEY=${s3Access}\nROOT_SECRET_KEY=${s3Secret}\n`, { mode: 0o600 });
   cleanups.push(() => run('docker', ['rm', '-f', '-v', `${project}-s3`], { check: false }));
   docker(['run', '-d', '--name', `${project}-s3`, '--network', `${project}_database`, '--network-alias', 's3', '--memory', '256m',
-    '--env-file', join(work, 's3.env'), '--entrypoint', 'sh', 'versity/versitygw:v1.0.20@sha256:c2f9b9289d237b85736214dfbef376b7d092b8540e1456d547aaa35dd03ad0b3',
-    '-c', 'mkdir -p /data/plaingym && exec versitygw --port :7070 --region auto posix /data']);
+    '--env-file', 's3.env', '--entrypoint', 'sh', 'versity/versitygw:v1.0.20@sha256:c2f9b9289d237b85736214dfbef376b7d092b8540e1456d547aaa35dd03ad0b3',
+    '-c', 'mkdir -p /data/plaingym && exec versitygw --port :7070 --region auto posix /data'], { cwd: work });
   // From the app, as an owner whose router lacks NAT loopback gets it (docs/install-nas.md): the setup-link service
   // checks the address through public DNS, which this machine stands in for only in nas-install.mjs.
   const link = compose(['exec', '-T', 'app', 'gym-app', 'setup-link']).stdout.trim();
@@ -439,7 +455,7 @@ async function main() {
   // may be the project's only app container then.
   compose(['stop', '--timeout', '60']);
   writeFileSync(join(folder, 'compose.yaml'), fillIn(readFileSync(join(github, 'download/v1.2.0/nas/compose.yaml'), 'utf8')));
-  run('sudo', ['-n', 'sed', '-i', '-e', '/^APP_IMAGE=/d', '-e', '/^UPDATER_IMAGE=/d', join(folder, '.env')]);
+  inFolder(['sed', '-i', '-e', '/^APP_IMAGE=/d', '-e', '/^UPDATER_IMAGE=/d', '.env']);
   assert.equal(pinned(), undefined);
   assert.equal(updaterPinned(), undefined);
   compose(['up', '-d']);
@@ -484,7 +500,8 @@ async function main() {
 try {
   await main();
 } catch (error) {
-  for (const service of ['updater', 'app']) {
+  // Before main made the project folder, compose can't start there: keep the first error.
+  for (const service of existsSync(folder) ? ['updater', 'app'] : []) {
     const logs = compose(['logs', '--no-color', '--tail', '120', service], { check: false });
     if (logs.stdout?.trim()) console.error(`--- ${service}:\n${logs.stdout.replace(/#token=[0-9a-f]+/g, '#token=…')}`);
   }
