@@ -51,7 +51,7 @@ prerelease_key=MCowBQYDK2VwAyEAUYTfKP3dctT0WHDk2HeQJIu8XLr1nLaV3E31NZzweC4=
 # Where this machine's OpenSSL can't check an Ed25519 signature (OpenSSL before 3.0, as on many NAS systems), the check
 # runs in a throwaway container of the app's own Node.js base image, pinned by digest here (deploy/Dockerfile's
 # NODE_IMAGE), with no network and the downloaded files read-only.
-verifier_image=node:24.22.1-bookworm-slim@sha256:be8204d4bd327363357f532187b752ff62759c31bedf98e9e18fc08c9cbd605c
+verifier_image=node:24.24.0-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8
 
 set -u
 umask 022

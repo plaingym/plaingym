@@ -22,7 +22,7 @@ export function judgeThroughput(rates, floor = throughputFloorMegabytesPerSecond
 
 async function main() {
   const deploy = fileURLToPath(new URL('../../', import.meta.url));
-  const nodeImage = 'node:24.22.1-bookworm-slim@sha256:be8204d4bd327363357f532187b752ff62759c31bedf98e9e18fc08c9cbd605c';
+  const nodeImage = 'node:24.24.0-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8';
   const prefix = 'plaingym-tcp-' + randomUUID(), server = prefix + '-caddy', client = prefix + '-client';
   const temporary = mkdtempSync(join(tmpdir(), prefix));
   const hostSetting = readFileSync('/proc/sys/net/ipv4/tcp_wmem', 'utf8');

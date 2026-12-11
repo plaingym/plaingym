@@ -25,7 +25,7 @@ import { formatHeap, heapPoints, heapReport } from './heap.mjs';
 import { buildInfo } from '../../../scripts/release/version.mjs';
 
 const here = fileURLToPath(new URL('./', import.meta.url)), deploy = resolve(here, '../..'), root = resolve(deploy, '..');
-const nodeImage = 'node:24.22.1-bookworm-slim@sha256:be8204d4bd327363357f532187b752ff62759c31bedf98e9e18fc08c9cbd605c';
+const nodeImage = 'node:24.24.0-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8';
 const options = { mode: 'both', cappedRuns: 1, compose: 'ubuntu', image: process.env.MEMORY_IMAGE ?? '', leak: false, leakMiB: 160, out: join(here, 'out'), attribute: false };
 // compose.yaml's Caddy TCP buffer bounds; the NAS compose has none (deploy/README.md).
 const caddyBuffers = { tcp_wmem: '4096 16384 524288', tcp_rmem: '4096 131072 524288' };

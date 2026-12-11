@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # Billing scenarios
 
-Run from the repository root with Node 24.22.1 and Docker available:
+Run from the repository root with Node 24.24.0 and Docker available:
 
 ```sh
 pnpm exec vitest run apps/server/src/areas/billing/scenarios

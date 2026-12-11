@@ -184,13 +184,16 @@ Security updates are an explicit base digest and pin change. First inspect the
 current Node tag (keep its version aligned with `.nvmrc`):
 
 ```sh
-docker buildx imagetools inspect node:24.22.1-bookworm-slim
+docker buildx imagetools inspect node:24.24.0-bookworm-slim
 ```
 
 Update `NODE_IMAGE` in `deploy/Dockerfile` to the top-level multi-architecture
 index digest, keeping the tag. The helper containers that run Node
-(`deploy/test/memory/run.mjs`, `deploy/test/memory/tcp-throughput.mjs`, and the
-fake Stripe service in `e2e/compose.yaml`) pin the same image. The release
+(`deploy/test/memory/run.mjs`, `deploy/test/memory/tcp-throughput.mjs`, the
+fake Stripe service in `e2e/compose.yaml`, and the Synology script's signature
+verifier, `verifier_image` in `deploy/synology-install.sh`) pin the same image,
+and `.nvmrc`, `engines` in `package.json` and the workflows' `node-version`
+carry its version. The release
 tooling test (`scripts/release/release.test.mjs`) fails when any
 `node:<version>-bookworm-slim@sha256:` reference in the repository differs from
 `NODE_IMAGE`, so a base refresh cannot leave one behind. Then pick a newer

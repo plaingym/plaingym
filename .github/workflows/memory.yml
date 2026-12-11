@@ -116,7 +116,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: 24.22.1
+          node-version: 24.24.0
       # The budget arithmetic, against synthetic runs including a leak and a kill.
       - run: node --test deploy/test/memory/budget.test.mjs deploy/test/memory/diagnostics.test.mjs deploy/test/memory/heap.test.mjs deploy/test/memory/tcp-queues.test.mjs deploy/test/memory/tcp-throughput.test.mjs deploy/test/memory/waiver-budget.test.mjs
       - run: node --test e2e/vm/harness.test.mjs
@@ -146,7 +146,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: 24.22.1
+          node-version: 24.24.0
       - run: |
           set +e
           node deploy/test/memory/run.mjs --mode capped --inject-leak --out "$RUNNER_TEMP/memory-canary"

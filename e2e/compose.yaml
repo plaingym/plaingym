@@ -183,7 +183,7 @@ services:
     volumes: ['stripe-ca:/stripe-ca:ro']
   # A stateful stand-in for the Stripe API (stripe/server.mjs), so joins complete without Stripe keys.
   stripe:
-    image: node:24.22.1-bookworm-slim@sha256:be8204d4bd327363357f532187b752ff62759c31bedf98e9e18fc08c9cbd605c
+    image: node:24.24.0-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8
     user: node
     init: true
     command: [node, /fake/server.mjs]

@@ -8,7 +8,7 @@ for a gym, see [installing](install.md) instead. How to contribute is in
 
 ## Local development
 
-Use Node **24.22.1**, pnpm **10.34.7**, and Docker with Linux containers.
+Use Node **24.24.0**, pnpm **10.34.7**, and Docker with Linux containers.
 
 1. Copy `.env.example` to `.env` (UTF-8 without BOM).
 2. Replace all three password placeholders with different random, URL-safe values.

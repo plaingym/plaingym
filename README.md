@@ -308,7 +308,7 @@ Every page is listed in the [documentation index](docs/README.md).
 
 ## Development
 
-You need Node **24.22.1**, pnpm **10.34.7** and Docker. Copy `.env.example` to `.env`,
+You need Node **24.24.0**, pnpm **10.34.7** and Docker. Copy `.env.example` to `.env`,
 fill in its secrets as described in [development](docs/development.md#local-development),
 then:
 

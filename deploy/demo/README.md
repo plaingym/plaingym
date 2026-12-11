@@ -363,7 +363,7 @@ also verifies rollback from an invalid Caddyfile and preserved sandbox sessions.
 On a development machine with Docker and PowerShell, build and test the app, then:
 
 ```powershell
-# Node 24.22.1 must be first on PATH for all pnpm commands.
+# Node 24.24.0 must be first on PATH for all pnpm commands.
 $env:PATH = 'C:\Program Files\nodejs;' + $env:PATH
 ./deploy/demo/prepare-bundle.ps1 -Image plaingym:e2e -Architecture amd64
 ```
