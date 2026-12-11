@@ -754,7 +754,33 @@ still talk to older engines, such as a NAS's), holding this commit's `update.sh`
 `updater/updater.sh` as `plaingym-updater`. Releases build it on each native runner beside
 the app's image and publish it as `OWNER/updater` with the same tags; the manifest names
 it as `updater_image=NAME:TAG@sha256:…`, which `lib.sh`'s `manifest_check` checks when
-present, and the release's `compose.yaml` pins it by that digest.
+present, and the release's `compose.yaml` pins it by that digest
+(`${UPDATER_IMAGE:-NAME:TAG@sha256:…}`).
+
+**It moves with each release.** An update to a newer signed release (nightly patch, Update
+now or `./update.sh IMAGE`) also moves the updater to the image that release's manifest
+names, where `compose.yaml`'s updater image line reads `${UPDATER_IMAGE:…` and the install's
+own Compose files name no other image for it (`update.sh`, `updater_plan`):
+
+* before anything stops, `update.sh` pulls that image and checks its digest against the
+  manifest; an image it can't pull or check leaves the updater as it is and never stops the
+  update;
+* the pin's rename writes `UPDATER_IMAGE=` to `.env` with `APP_IMAGE=` (and the PostgreSQL
+  and Caddy images), so an update that rolls back changes neither;
+* as the run's last step, its exit handler starts a short-lived container of the updater's
+  current image, `PROJECT-updater-replace` (no network, the same capabilities, the socket
+  and the project folder at its path on the host), and ends. That container waits for the
+  update lock, so the replacement starts only once that run and any other have released
+  it, and none starts while it holds it; then it runs `lib.sh`'s `updater_replace`:
+  `docker compose up -d --no-deps --pull never updater`, and a check that the new
+  container still runs, never restarted, on the image `.env` names 20 seconds later. When
+  it doesn't, `UPDATER_IMAGE=` goes back to the image the updater ran before, which is on
+  the host, and the updater starts on it again. A replacement already waiting takes the
+  newest pin. A stopped updater, or a project that is down, is left alone: the project's
+  next start runs the image `.env` names;
+* the next `update.sh` run prints how the move ended (`.updater-replaced`) to the updater's
+  log and removes the image it moved from (never forced). An update that didn't finish
+  removes the updater image it pulled.
 
 **What it runs** is the installer's own updater, the project folder's `update.sh`, so its
 lock, signed manifests, rollback floor, snapshot, health check and rollback are the same
@@ -821,12 +847,15 @@ of Deploy tests) publishes releases v1.0.0 to v1.2.0 from the two images, relabe
 `test/github-stand-in.mjs` serves their release list and assets as `github.com` and
 `api.github.com`, with a certificate from a throwaway authority the app and the updater
 trust through `compose.override.yaml`. On v1.0.0's `compose.yaml` asset it checks that the
-nightly run installs a patch and pins it, that a patch whose health check fails rolls back
-and keeps the pin, that Update now installs a newer minor, that Update now refuses and
-records a release whose rollback floor is above the running version, and requests the app
-never offered (written straight into its database), that after an update by hand (v1.2.0's
-`compose.yaml` and no pin) the updater pins v1.2.0 and a stop and start keeps it, and that
-only the updater holds the Docker socket and the folder. `test/patch.sh` covers `--request`
+nightly run installs a patch and pins it and its updater image, and the updater then runs
+on that image, that a patch whose health check fails rolls back and keeps both pins and the
+updater, that Update now installs a newer minor and the updater moves with it, that Update
+now refuses and records a release whose rollback floor is above the running version, and
+requests the app never offered (written straight into its database), that a patch whose
+updater image exits as it starts leaves `.env` naming, and the updater running, the image it
+had, that after an update by hand (v1.2.0's `compose.yaml` and no pins) the updater pins
+v1.2.0 and runs v1.2.0's updater and a stop and start keeps it, and that only the updater
+holds the Docker socket and the folder. `test/patch.sh` covers `--request`
 with fixtures, including a failed rollback that is reported once.
 
 #### The Synology install script

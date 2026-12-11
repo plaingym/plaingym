@@ -25,8 +25,8 @@ x-tunnel-token: &tunnel_token "${TUNNEL_TOKEN:-}"
 # The source is deploy/compose.nas.yaml in the PlainGym repository. A release publishes it as its compose.yaml asset,
 # with every image pinned by digest and the config files written inline, and as compose-files.zip, the same with
 # the config files beside it (deploy/README.md, "The one-file Compose install"). In the assets each image line reads
-# its variable first (${APP_IMAGE:-the release's image}): the updater service keeps the installed version in .env
-# beside this file, so every later start of the project keeps it. The init service makes the six bootstrap secrets
+# its variable first (${APP_IMAGE:-the release's image}): the updater service keeps the installed version, and its own
+# image, in .env beside this file, so every later start of the project keeps them. The init service makes the six bootstrap secrets
 # once, as files in the secrets volume, and every later start keeps them; the setup-link service prints the setup link
 # to its log once the gym's address reaches this install. Apart from the init, the updater, the secrets as files, the
 # configs, Caddy without sysctls (with a larger memory limit instead) and the HTTPS routes, every setting of the
@@ -299,6 +299,9 @@ services:
     # signed release manifest, the rollback floor, a backup first, a health check and rollback). It works in this
     # project folder: update.sh and its files live here, and .env's APP_IMAGE pins the app's image, which every start
     # of the project reads. The only service holding the Docker socket; it publishes no port and listens on nothing.
+    # Each update to a newer release pins that release's updater image in .env too (UPDATER_IMAGE, by digest, from the
+    # signed release manifest), and once the update's run has ended the updater replaces itself with this service on
+    # that image; it keeps its image when the new one doesn't keep running.
     image: ${UPDATER_IMAGE:?set an explicit version or digest}
     restart: unless-stopped
     init: true

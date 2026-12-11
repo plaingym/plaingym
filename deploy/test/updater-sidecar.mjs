@@ -1,22 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The updater sidecar on the one-file Compose install (deploy/README.md, "The updater sidecar"), end to end on a plain
 // Docker host. Releases v1.0.0 to v1.2.0 are built from IMAGE and UPDATER_IMAGE (relabelled; v1.0.2's health check
-// always fails), published with release/publish.sh to a registry on this machine and signed with a throwaway key, and
+// always fails, and v1.1.1's updater image exits as it starts), published with release/publish.sh to a registry on this machine and signed with a throwaway key, and
 // served by a GitHub stand-in (github-stand-in.mjs) that the updater and the app reach as github.com and
 // api.github.com. The install is v1.0.0's compose.yaml asset in an empty folder with its two values filled in, the
 // throwaway key as release-signing.pem, and a compose.override.yaml that only makes the stand-in's certificate trusted
 // and the updater's schedule short. Then, after the gym's setup with backups to an S3 stand-in:
 //
-//   1. the nightly patch run (`plaingym-updater patch --now`) installs v1.0.1 and pins it in .env;
-//   2. the next one tries v1.0.2, whose health check fails, rolls back to v1.0.1 and keeps its pin;
-//   3. Update now, confirmed by the owner through the API, has the updater's schedule install the newer minor v1.1.0;
+//   1. the nightly patch run (`plaingym-updater patch --now`) installs v1.0.1 and pins it in .env, with v1.0.1's updater
+//      image, and once the run has ended the updater replaces itself with one on that image;
+//   2. the next one tries v1.0.2, whose health check fails, rolls back to v1.0.1 and keeps both pins and the updater;
+//   3. Update now, confirmed by the owner through the API, has the updater's schedule install the newer minor v1.1.0,
+//      and the updater moves to v1.1.0's image;
 //   4. Update now for v1.2.0, whose signed rollback floor is above v1.1.0, is refused and recorded, which ends the request;
 //   5. requests the app never offered, written straight into its database as a compromised app could, for an unlisted
 //      version and an older one, are refused and recorded the same way;
-//   6. an update by hand as install-nas.md gives it (stop the project, put v1.2.0's compose.yaml in place, delete the pin,
-//      start it) runs v1.2.0, and the updater pins v1.2.0, not the v1.1.0 container still there as it starts, so a
-//      stop and start keeps it;
-//   7. only the updater holds the Docker socket or the project folder, publishes no port and shares no network with the app.
+//   6. the nightly patch v1.1.1 installs, but its updater image doesn't keep running: .env names v1.1.0's updater image
+//      again and the updater runs on it;
+//   7. an update by hand as install-nas.md gives it (stop the project, put v1.2.0's compose.yaml in place, delete the
+//      pins, start it) runs v1.2.0 and its updater, and the updater pins v1.2.0, not the v1.1.1 container still there as
+//      it starts, so a stop and start keeps it;
+//   8. only the updater holds the Docker socket or the project folder, publishes no port and shares no network with the app.
 //
 //   node deploy/test/updater-sidecar.mjs IMAGE UPDATER_IMAGE
 //
@@ -34,8 +38,8 @@ import { fileURLToPath } from 'node:url';
 
 const deploy = resolve(fileURLToPath(new URL('../', import.meta.url)));
 const repository = resolve(deploy, '..');
-const [image, updaterImage] = process.argv.slice(2);
-if (!image || !updaterImage) throw new Error('Usage: node deploy/test/updater-sidecar.mjs IMAGE UPDATER_IMAGE');
+const [image, updaterBase] = process.argv.slice(2);
+if (!image || !updaterBase) throw new Error('Usage: node deploy/test/updater-sidecar.mjs IMAGE UPDATER_IMAGE');
 const loopback = process.env.E2E_LOOPBACK ?? '127.0.0.1';
 assert.match(loopback, /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/);
 const id = randomUUID().slice(0, 8);
@@ -63,6 +67,21 @@ const readEnv = () => run('sudo', ['-n', 'cat', join(folder, '.env')]).stdout;
 const pinned = () => /^APP_IMAGE=(.*)$/m.exec(readEnv())?.[1];
 /** The version the app's container runs, from its image's label. */
 const running = () => docker(['inspect', '-f', '{{index .Config.Labels "org.opencontainers.image.version"}}', container('app')]).trim();
+/** The log of the updater's current container. */
+const updaterLog = () => compose(['logs', '--no-color', '--no-log-prefix', 'updater']).stdout;
+const updaterPinned = () =>/^UPDATER_IMAGE=(.*)$/m.exec(readEnv())?.[1];
+/** The image the updater's container runs, as Compose named it, and whether it runs, never restarted. */
+const updaterImage = () => docker(['inspect', '-f', '{{.Config.Image}}', container('updater')]).trim();
+const updaterSteady = () => docker(['inspect', '-f', '{{.State.Running}} {{.RestartCount}}', container('updater')]).trim() === 'true 0';
+/** The short-lived container that moves the updater to the image .env names, once an update's run has ended. */
+const mover = `${project}-updater-replace`;
+const moving = () => run('docker', ['container', 'inspect', mover], { check: false }).status === 0;
+async function moved() {
+  for (let attempt = 0; moving(); attempt += 1) {
+    assert.ok(attempt < 120, `The updater's move did not end:\n${run('docker', ['logs', mover], { check: false }).stdout}`);
+    await pause(2000);
+  }
+}
 
 /** The two values an owner fills in, on their own lines at the top of the file. */
 function fillIn(text) {
@@ -122,7 +141,7 @@ async function updater(args) {
 }
 
 /** A release: the app's and the updater's images relabelled with its version, published and signed as a release is. */
-function publish(version, { floor, failing = false, revision, key, publicKey, registry }) {
+function publish(version, { floor, failing = false, brokenUpdater = false, revision, key, publicKey, registry }) {
   const bare = version.slice(1);
   const derive = (base, tag, lines) => {
     // Docker's own builder, which sees the images this machine holds (a CI job's buildx builder may be another).
@@ -136,7 +155,8 @@ function publish(version, { floor, failing = false, revision, key, publicKey, re
   // The app reports this version (APP_VERSION) and offers what is newer. v1.0.2 starts, but its health check fails.
   const app = derive(image, `plaingym-sidecar-${id}:app-${version}`, [`ENV APP_VERSION=${bare}`,
     ...(failing ? ['HEALTHCHECK --interval=2s --timeout=2s --start-period=2s --retries=1 CMD ["false"]'] : [])]);
-  const sidecar = derive(updaterImage, `plaingym-sidecar-${id}:updater-${version}`, []);
+  // A broken updater image exits at once, every time it starts.
+  const sidecar = derive(updaterBase, `plaingym-sidecar-${id}:updater-${version}`, brokenUpdater ? ['ENTRYPOINT ["sh", "-c", "exit 3"]'] : []);
   // From deploy/, naming the script relative to it.
   run('sh', ['release/publish.sh', '--registry', registry, '--name', 'plaingym-sidecar/app', '--insecure', '--version', version,
     '--revision', revision, '--migrations', '../packages/db/src/migrations', '--rollback-floor', floor,
@@ -179,10 +199,20 @@ async function main() {
     const prefix = `${registry}/plaingym-sidecar/app:${version}@`, pin = pinned() ?? '';
     assert.ok(pin.startsWith(prefix) && /^sha256:[a-f0-9]{64}$/.test(pin.slice(prefix.length)), `.env pins ${version} by digest, not ${pin}`);
   };
+  /** Once a move of the updater ended: it runs VERSION's updater image by digest, which .env pins, and keeps running. */
+  const assertUpdaterOn = async (version) => {
+    await moved();
+    const prefix = `${registry}/plaingym-sidecar/updater:${version}@`, pin = updaterPinned() ?? '';
+    assert.ok(pin.startsWith(prefix) && /^sha256:[a-f0-9]{64}$/.test(pin.slice(prefix.length)), `.env pins the updater of ${version} by digest, not ${pin}`);
+    assert.equal(updaterImage(), pin, `the updater runs the image .env pins for ${version}`);
+    assert.ok(updaterSteady(), 'the updater runs, never restarted');
+  };
   publish('v1.0.0', { ...release, floor: 'v1.0.0' });
   publish('v1.0.1', { ...release, floor: 'v1.0.0' });
   publish('v1.0.2', { ...release, floor: 'v1.0.0', failing: true });
   publish('v1.1.0', { ...release, floor: 'v1.0.0' });
+  // A patch whose updater image can't keep running: the app moves to it, the updater stays where it was.
+  publish('v1.1.1', { ...release, floor: 'v1.0.0', brokenUpdater: true });
   // A minor whose rollback floor is above v1.1.0: going back from it would need a restore.
   publish('v1.2.0', { ...release, floor: 'v1.1.5' });
   list('v1.0.0');
@@ -220,6 +250,8 @@ async function main() {
     ''].join('\n'));
   writeFileSync(join(folder, '.env'), `HTTP_PORT=${loopback}:80\nHTTPS_PORT=${loopback}:443\n`, { mode: 0o600 });
   cleanups.push(() => compose(['down', '--volumes', '--remove-orphans', '--timeout', '30'], { check: false }));
+  // Before the project goes: a move of the updater still under way would start it again.
+  cleanups.push(() => run('docker', ['rm', '-f', mover], { check: false }));
   compose(['up', '-d']);
   for (let attempt = 0; pinned() === undefined; attempt += 1) {
     assert.ok(attempt < 60, `The updater pinned no app image in .env:\n${compose(['logs', '--no-color', 'updater'], { check: false }).stdout}`);
@@ -227,6 +259,9 @@ async function main() {
   }
   assert.equal(pinned(), docker(['inspect', '-f', '{{.Config.Image}}', container('app')]).trim(), '.env pins the image the app runs');
   assertPinned('v1.0.0');
+  // The updater runs the image compose.yaml names, which .env doesn't name yet.
+  assert.equal(updaterPinned(), undefined);
+  assert.ok(updaterImage().startsWith(`${registry}/plaingym-sidecar/updater:v1.0.0@sha256:`), `the updater runs ${updaterImage()}`);
   // The updater put update.sh's files in the folder, and kept the release key it found there.
   assert.equal(run('sudo', ['-n', 'cat', join(folder, 'release-signing.pem')]).stdout, readFileSync(publicKey, 'utf8'));
   run('sudo', ['-n', 'test', '-f', join(folder, 'update.sh'), '-a', '-f', join(folder, 'lib.sh')]);
@@ -289,18 +324,29 @@ async function main() {
   assert.equal(running(), 'v1.0.1');
   assertPinned('v1.0.1');
   const patchPin = pinned();
+  // The same rename pinned v1.0.1's updater image, and once the run had ended the updater moved to it.
+  assert.match(patched.output, /Once this run ends, the updater moves to /);
+  await assertUpdaterOn('v1.0.1');
   // update.sh wrote .env as root; the updater gave it back to the folder's owner, who runs Compose there.
   const envFile = statSync(join(folder, '.env'));
   assert.deepEqual([envFile.uid, envFile.mode & 0o777], [process.getuid(), 0o600], '.env is the folder owner\'s again, mode 600');
+  // The moved updater's first run says so in its log.
+  for (let attempt = 0; !updaterLog().includes('The updater moved to '); attempt += 1) {
+    assert.ok(attempt < 30, `The moved updater did not log its move:\n${updaterLog()}`);
+    await pause(2000);
+  }
 
-  step('2. A patch whose health check fails rolls back');
+  step('2. A patch whose health check fails rolls back, and the updater stays as it is');
   // v1.1.0 is listed too: a nightly run takes only patches of the running minor; the owner's Update now takes it below.
   list('v1.0.0', 'v1.0.1', 'v1.0.2', 'v1.1.0');
+  const updaterBefore = { container: container('updater'), pin: updaterPinned() };
   const failed = await updater(['patch', '--now']);
   assert.match(failed.output, /Automatic patch update: rolled_back, [a-z_]+ \(running v1\.0\.1, newest v1\.0\.2\)\./);
+  assert.ok(!moving(), 'a rolled-back update starts no move of the updater');
   await healthy('rolled back to v1.0.1');
   assert.equal(running(), 'v1.0.1');
   assert.equal(pinned(), patchPin, 'the pin stays on v1.0.1');
+  assert.deepEqual({ container: container('updater'), pin: updaterPinned() }, updaterBefore, 'the updater and its pin stay on v1.0.1');
 
   /** Update now as the owner gives it: the version the page offers, confirmed. */
   const offered = async (version) => {
@@ -324,17 +370,16 @@ async function main() {
       await pause(3000);
     }
   };
-  const updaterLog = () => compose(['logs', '--no-color', '--no-log-prefix', 'updater']).stdout;
-
   step('3. Update now installs the newer minor v1.1.0 the owner confirmed');
   const before = await offered('1.1.0');
   await ok('/api/health/auto-update/request', { method: 'POST', headers: owner, body: { version: '1.1.0', revision: before.requestRevision, confirmed: true } });
   const minor = await finished('1.1.0');
   assert.equal(minor.result, 'updated');
-  assert.match(updaterLog(), /Update now: updated from v1\.0\.1 to v1\.1\.0\./);
   await healthy('on v1.1.0');
   assert.equal(running(), 'v1.1.0');
   assertPinned('v1.1.0');
+  // The run that installed it ran in the updater it then replaced, whose log went with it.
+  await assertUpdaterOn('v1.1.0');
 
   step('4. Update now refuses v1.2.0, whose rollback floor is above the running version, and records it');
   list('v1.0.0', 'v1.0.1', 'v1.0.2', 'v1.1.0', 'v1.2.0');
@@ -359,14 +404,34 @@ async function main() {
     assert.equal(running(), 'v1.1.0', `still v1.1.0 after the request for ${version}`);
   }
 
-  step('6. An update by hand to v1.2.0: the updater pins the release the new compose.yaml names');
-  // install-nas.md, "Update by hand": stop the project, replace compose.yaml, delete the APP_IMAGE line and start it. The
-  // updater starts at once, while the new app waits for PostgreSQL and the init, so v1.1.0's container may be the
-  // project's only app container then.
+  step('6. A patch whose updater image does not keep running: the app takes v1.1.1, the updater stays on v1.1.0');
+  list('v1.0.0', 'v1.0.1', 'v1.0.2', 'v1.1.0', 'v1.1.1', 'v1.2.0');
+  const keptPin = updaterPinned();
+  const broken = await updater(['patch', '--now']);
+  assert.equal(broken.status, 0, 'the patch run succeeded');
+  assert.match(broken.output, /Automatic patch update: updated from v1\.1\.0 to v1\.1\.1\./);
+  assert.match(broken.output, /Once this run ends, the updater moves to /);
+  await healthy('on v1.1.1');
+  assert.equal(running(), 'v1.1.1');
+  assertPinned('v1.1.1');
+  await moved();
+  assert.equal(updaterPinned(), keptPin, '.env names v1.1.0\'s updater image again');
+  assert.equal(updaterImage(), keptPin, 'the updater runs v1.1.0\'s image again');
+  assert.ok(updaterSteady(), 'the updater runs, never restarted');
+  for (let attempt = 0; !updaterLog().includes('did not keep running, so the updater stays on '); attempt += 1) {
+    assert.ok(attempt < 30, `The updater did not log that it stayed on its image:\n${updaterLog()}`);
+    await pause(2000);
+  }
+
+  step('7. An update by hand to v1.2.0: the updater pins the release the new compose.yaml names, and runs its updater');
+  // install-nas.md, "Update by hand": stop the project, replace compose.yaml, delete the APP_IMAGE and UPDATER_IMAGE lines
+  // and start it. The updater starts at once, while the new app waits for PostgreSQL and the init, so v1.1.1's container
+  // may be the project's only app container then.
   compose(['stop', '--timeout', '60']);
   writeFileSync(join(folder, 'compose.yaml'), fillIn(readFileSync(join(github, 'download/v1.2.0/nas/compose.yaml'), 'utf8')));
-  run('sudo', ['-n', 'sed', '-i', '/^APP_IMAGE=/d', join(folder, '.env')]);
+  run('sudo', ['-n', 'sed', '-i', '-e', '/^APP_IMAGE=/d', '-e', '/^UPDATER_IMAGE=/d', join(folder, '.env')]);
   assert.equal(pinned(), undefined);
+  assert.equal(updaterPinned(), undefined);
   compose(['up', '-d']);
   for (let attempt = 0; pinned() === undefined; attempt += 1) {
     assert.ok(attempt < 60, `The updater pinned no app image in .env:\n${compose(['logs', '--no-color', '--tail', '40', 'updater'], { check: false }).stdout}`);
@@ -375,6 +440,7 @@ async function main() {
   assertPinned('v1.2.0');
   await healthy('on v1.2.0 after the update by hand');
   assert.equal(running(), 'v1.2.0');
+  assert.ok(updaterImage().startsWith(`${registry}/plaingym-sidecar/updater:v1.2.0@sha256:`), `the updater runs ${updaterImage()}`);
   // The next start of the project reads the pin.
   compose(['stop', '--timeout', '60']);
   compose(['up', '-d']);
@@ -382,7 +448,7 @@ async function main() {
   assert.equal(running(), 'v1.2.0');
   assertPinned('v1.2.0');
 
-  step('7. Only the updater holds the Docker socket and the project folder, with no port and no network shared with the app');
+  step('8. Only the updater holds the Docker socket and the project folder, with no port and no network shared with the app');
   const services = compose(['config', '--services']).stdout.trim().split('\n');
   assert.ok(services.includes('updater') && services.includes('app'));
   // Every container of the project, the one-shots' too; a service its route leaves off (the tunnel) has none.
@@ -399,9 +465,10 @@ async function main() {
   // It gets none of the bootstrap secrets: no secrets volume, and no secret among its settings.
   const environment = JSON.parse(docker(['inspect', '-f', '{{json .Config.Env}}', container('updater')]));
   assert.deepEqual(environment.filter((entry) => /^[A-Z_]*(PASSWORD|SECRET|KEY|TOKEN)[A-Z_]*=/.test(entry)), []);
-  console.log('PASS: the updater sidecar installed a nightly patch, rolled back a patch that failed its health check, installed the '
-    + 'newer minor an owner confirmed with Update now, refused and recorded requests for a version above its rollback floor, an '
-    + 'unlisted one and an older one, pinned the release of an update by hand, and alone holds the Docker socket.');
+  console.log('PASS: the updater sidecar installed a nightly patch and moved to its updater image, rolled back a patch that failed '
+    + 'its health check and stayed as it was, installed the newer minor an owner confirmed with Update now and moved with it, '
+    + 'refused and recorded requests for a version above its rollback floor, an unlisted one and an older one, kept its image '
+    + 'when a patch\'s updater image did not keep running, pinned the release of an update by hand, and alone holds the Docker socket.');
 }
 
 try {
@@ -411,6 +478,8 @@ try {
     const logs = compose(['logs', '--no-color', '--tail', '120', service], { check: false });
     if (logs.stdout?.trim()) console.error(`--- ${service}:\n${logs.stdout.replace(/#token=[0-9a-f]+/g, '#token=…')}`);
   }
+  const move = spawnSync('docker', ['logs', '--tail', '60', mover], options);
+  if (`${move.stdout ?? ''}${move.stderr ?? ''}`.trim() && move.status === 0) console.error(`--- the updater's move:\n${move.stdout}${move.stderr}`);
   const stand = spawnSync('docker', ['logs', '--tail', '60', `${project}-github`], options);
   if (stand.stdout?.trim()) console.error(`--- the GitHub stand-in:\n${stand.stdout}`);
   throw error;

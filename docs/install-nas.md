@@ -413,6 +413,14 @@ the release key in the project folder (`release-signing.pem`). It reads which ve
 asked for from the app but checks that version itself, and the app never holds the Docker
 socket. The updater publishes no port.
 
+**The updater moves with each release.** Each release names its own updater image in its
+signed release manifest. When an update installs a newer release, the updater also writes
+that image, by its exact digest, as the `UPDATER_IMAGE` line of `.env`, and once the update
+has finished it replaces its own container with one on the new image, so the updater's own
+fixes reach the NAS too. If the new updater doesn't keep running, the updater puts the line
+back and keeps running on the image it had. An update that went back to the version before
+changes neither line.
+
 **Where the installed version is kept.** On its first start the updater writes the app's
 image, by its exact digest, as the `APP_IMAGE` line of a file named `.env` in the project
 folder, beside `compose.yaml`, and each update changes that line. `compose.yaml` takes the
@@ -431,10 +439,10 @@ or to take a newer release's `compose.yaml`:
 2. Download that release's `compose.yaml` and fill in the same two values, and choose the
    same `x-https` line (with the same token or ports, if you set them).
 3. In Container Manager, stop the `plaingym` project and replace its `compose.yaml` with
-   the new one. To install that release's version, also delete the `APP_IMAGE=` line from
-   `.env` in the project folder; without that the project keeps the version it runs.
-   Start the project again. The `init` container keeps the secrets, and the updater writes
-   the new version into `.env`.
+   the new one. To install that release's version, also delete the `APP_IMAGE=` and
+   `UPDATER_IMAGE=` lines from `.env` in the project folder; without that the project keeps
+   the version and the updater it runs. Start the project again. The `init` container keeps
+   the secrets, and the updater writes the new version into `.env`.
 
 If the install script set it up from `compose-files.zip` (its text file says so under
 "Install file"), unpack the new release's `compose-files.zip` over the project folder's

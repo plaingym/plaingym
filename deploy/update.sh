@@ -198,6 +198,9 @@ infra_caddy=
 infra_postgres_before=
 infra_caddy_before=
 infra_started=false
+# The updater image this update moves the updater sidecar to (updater_plan), or nothing, and whether this run pulled it.
+updater_next=
+updater_fresh=false
 infra_step=
 recovery_notice() {
   failed_version=$(cut -f3 "$RECOVERY")
@@ -329,6 +332,13 @@ cleanup() {
   send_notices || true
   [ -z "$work" ] || rm -rf -- "$work"
   [ -z "$snapshot_file" ] || rm -f -- "$snapshot_file"
+  # Last: an update that pinned a newer updater image moves the updater to it once this run has released the lock.
+  if [ "$stage" = finished ] && [ -n "$updater_next" ] && [ "$(read_env UPDATER_IMAGE 2>/dev/null || true)" = "$updater_next" ]; then
+    updater_replace_start || echo "Could not start the updater's move to $updater_next; it moves with the project's next start." >&2
+  elif [ -n "$updater_next" ] && [ "$updater_fresh" = true ]; then
+    # An update that didn't finish leaves no updater image of its own behind.
+    remove_image "$(docker image inspect "$updater_next" --format '{{.Id}}' 2>/dev/null || true)" || true
+  fi
   exit "$exit_status"
 }
 # Both snapshot paths bypass the normal entrypoint, which may be why the app cannot start.
@@ -452,17 +462,24 @@ swap_image() { # TARGET
   fi
   if [ -n "$host_source" ]; then host_apply "$host_source" "$1" "$previous_id" || fail 'Could not install the signed host files; restoring the previous copies.'; fi
   # Startup completes migrations before reporting healthy. Publish the pin only afterwards, in one rename with the
-  # PostgreSQL and Caddy images it ran with.
+  # PostgreSQL and Caddy images it ran with and the updater image the run's end moves the updater to (updater_plan).
   set -- APP_IMAGE
   [ -z "$infra_postgres" ] || set -- "$@" POSTGRES_IMAGE
   [ -z "$infra_caddy" ] || set -- "$@" CADDY_IMAGE
-  awk -v image="$swap_pin" -v postgres="$infra_postgres" -v caddy="$infra_caddy" '
+  [ -z "$updater_next" ] || set -- "$@" UPDATER_IMAGE
+  awk -v image="$swap_pin" -v postgres="$infra_postgres" -v caddy="$infra_caddy" -v updater="$updater_next" '
     function put(key, value) { if (!(key in done)) print key "=" value; done[key] = 1 }
     /^APP_IMAGE=/ { print "APP_IMAGE=" image; found=1; next }
     postgres != "" && /^POSTGRES_IMAGE=/ { put("POSTGRES_IMAGE", postgres); next }
     caddy != "" && /^CADDY_IMAGE=/ { put("CADDY_IMAGE", caddy); next }
+    updater != "" && /^UPDATER_IMAGE=/ { put("UPDATER_IMAGE", updater); next }
     { print }
-    END { if (!found) print "APP_IMAGE=" image; if (postgres != "") put("POSTGRES_IMAGE", postgres); if (caddy != "") put("CADDY_IMAGE", caddy) }' "$ROOT/.env" > "$ROOT/.env.next" \
+    END {
+      if (!found) print "APP_IMAGE=" image
+      if (postgres != "") put("POSTGRES_IMAGE", postgres)
+      if (caddy != "") put("CADDY_IMAGE", caddy)
+      if (updater != "") put("UPDATER_IMAGE", updater)
+    }' "$ROOT/.env" > "$ROOT/.env.next" \
     || { rm -f "$ROOT/.env.next"; fail 'Could not write .env; the update was not applied.'; }
   env_install "$ROOT/.env.next" "$@" || fail 'Could not write .env; the update was not applied.'
   rm -f "$RECOVERY" "$ATTEMPT" "$ROOT/schema-compatibility.yaml.before" "$INFRA"
@@ -731,6 +748,106 @@ infrastructure_restore_failed() {
   if [ "$from_version" = - ] || [ "$to_version" = - ]; then exit 1; fi
   count_failure
   finish failed rollback_failed 1
+}
+
+# --- The updater sidecar's image (deploy/README.md, "The updater sidecar") --------------------------------------------
+# Where compose.yaml takes the updater's image from UPDATER_IMAGE, an update to a newer signed release moves the
+# updater to the image its manifest names: updater_plan pulls and checks it before anything stops, the pin's rename
+# commits it to .env with APP_IMAGE, and once this run has ended the updater replaces itself (updater_replace_start; lib.sh,
+# updater_replace). A rolled-back update writes nothing, and an image that can't be pulled or checked leaves the updater
+# as it is: neither ever stops the update.
+updater_plan() { # MANIFEST: sets updater_next to the image to move to, or to nothing
+  updater_next=
+  updater_new=$(manifest_value "$1" updater_image)
+  [ -n "$updater_new" ] && [ -z "$recovery_version" ] || return 0
+  valid_published_version "$from_version" && "$published" "$to_version" || return 0
+  [ "$to_version" != "$from_version" ] && version_at_least "$to_version" "$from_version" || return 0
+  updater_base=$(compose_image "$ROOT/compose.yaml" updater) || updater_base=
+  # shellcheck disable=SC2016 # compose.yaml's own text, which Compose expands.
+  case "$updater_base" in
+    '${UPDATER_IMAGE:-'*'}') updater_base=${updater_base#'${UPDATER_IMAGE:-'}; updater_base=${updater_base%'}'} ;;
+    '${UPDATER_IMAGE:'*) updater_base= ;;
+    *) return 0 ;; # No updater service, or one whose image compose.yaml names itself.
+  esac
+  updater_current=$(read_env UPDATER_IMAGE) || return 0
+  [ -n "$updater_current" ] || updater_current=$updater_base
+  [ "$updater_new" != "$updater_current" ] || return 0
+  if own_compose_files; then
+    updater_images=$(UPDATER_IMAGE=$updater_new compose config --images updater 2>/dev/null) || updater_images=
+    if ! printf '%s\n' "$updater_images" | grep -qxF -- "$updater_new"; then
+      echo "This install's own Compose files name an image for the updater, so it stays on its image."
+      return 0
+    fi
+  fi
+  updater_fresh=false
+  docker image inspect "$updater_new" >/dev/null 2>&1 || updater_fresh=true
+  if ! UPDATER_IMAGE=$updater_new compose pull updater; then
+    echo "Could not pull the updater's image $updater_new, so the updater stays on its image until a later update." >&2
+    return 0
+  fi
+  updater_repository=${updater_new%@sha256:*}
+  updater_repository=${updater_repository%:*}
+  if ! docker image inspect "$updater_new" --format '{{range .RepoDigests}}{{println .}}{{end}}' | grep -qxF "$updater_repository@${updater_new##*@}"; then
+    echo "The updater's image $updater_new does not match its signed digest, so the updater stays on its image." >&2
+    return 0
+  fi
+  updater_next=$updater_new
+}
+# The run's last step, from the exit handler once the pin named updater_next: a container of the updater's current
+# image, with the socket and the project folder at its path on the host, that waits for the update lock and then runs
+# lib.sh's updater_replace from the folder. Its name allows one at a time; a second update's pin waits for the first's.
+# shellcheck disable=SC2016 # The container's own script, with its own arguments.
+updater_replace_script='umask 077
+exec 9>"$1/.update.lock" || exit 1
+if ! flock -w "${UPDATER_REPLACE_WAIT_SECONDS:-7200}" 9; then
+  printf "waited\t%s\t-\t-\n" "$3" > "$1/.updater-replaced"
+  exit 1
+fi
+ROOT=$1
+. "$ROOT/lib.sh"
+command -v updater_replace >/dev/null 2>&1 || exit 0
+updater_replace "$2"'
+updater_replace_start() {
+  replace_container=$(compose ps -q updater 2>/dev/null | head -n 1) || replace_container=
+  if [ -z "$replace_container" ]; then
+    echo "The updater isn't running; it starts on $updater_next with the project's next start."
+    return 0
+  fi
+  replace_labels=$(docker inspect --format '{{.Image}} {{index .Config.Labels "com.docker.compose.project"}}' "$replace_container") || return 1
+  replace_image=${replace_labels%% *}
+  replace_project=${replace_labels#* }
+  printf '%s\n' "$replace_project" | grep -Eq '^[a-z0-9][a-z0-9_-]*$' || return 1
+  # One that no longer runs (Docker or the host stopped while it waited) is left over: it goes, so it can't block every
+  # later move.
+  replace_running=$(docker container inspect --format '{{.State.Running}}' "$replace_project-updater-replace" 2>/dev/null) || replace_running=
+  if [ "$replace_running" = true ]; then
+    echo "The updater's move to another image is waiting for the update lock; it moves to the image .env names, $updater_next."
+    return 0
+  fi
+  [ -z "$replace_running" ] || docker rm "$replace_project-updater-replace" >/dev/null 2>&1 || true
+  docker run -d --rm --name "$replace_project-updater-replace" --network none --cap-drop ALL \
+    --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER --security-opt no-new-privileges:true \
+    --memory 256m --pids-limit 128 --log-driver json-file --log-opt max-size=1m \
+    -e "COMPOSE_PROJECT_NAME=$replace_project" -v /var/run/docker.sock:/var/run/docker.sock -v "$ROOT:$ROOT" \
+    --entrypoint sh "$replace_image" -c "$updater_replace_script" updater-replace "$ROOT" "$replace_container" "$updater_next" >/dev/null \
+    || return 1
+  echo "Once this run ends, the updater moves to $updater_next."
+}
+# Prints how the last move of the updater ended, once, and removes the image it moved from.
+updater_replace_report() {
+  # The name lib.sh's updater_replace_record writes, also when lib.sh is another generation's.
+  [ -f "$ROOT/.updater-replaced" ] || return 0
+  replaced_result=''; replaced_new=''; replaced_previous=''; replaced_previous_id=''
+  IFS='	' read -r replaced_result replaced_new replaced_previous replaced_previous_id < "$ROOT/.updater-replaced" || true
+  rm -f "$ROOT/.updater-replaced"
+  case "${replaced_result:-}" in
+    moved)
+      echo "The updater moved to $replaced_new."
+      remove_image "$replaced_previous_id" || true ;;
+    kept) echo "The updater's image $replaced_new did not keep running, so the updater stays on $replaced_previous, which .env names again. The next release's update tries again." >&2 ;;
+    waited) echo "Another update ran for hours, so the updater did not move to $replaced_new; it moves with the project's next start." >&2 ;;
+    failed) echo "The updater's image $replaced_new did not keep running, and starting it on $replaced_previous again failed too. Check UPDATER_IMAGE in .env, then start the project again." >&2 ;;
+  esac
 }
 
 # --- Automatic patch updates (--patch) ---------------------------------------------------------------------
@@ -1214,6 +1331,8 @@ host_recover || fail 'Could not recover host files from an interrupted update.'
 # A pull an earlier run started is settled every run, whether or not this one changes PostgreSQL or Caddy. Settling
 # is best effort and never stops a run.
 settle_infrastructure_pulls || true
+# How the updater's last move to a release's image ended, in the updater's log.
+updater_replace_report
 
 # A run killed outright while PostgreSQL or Caddy may have run a new image: put both back on the images .env names
 # first. The blocks below then start the pinned app as before.
@@ -1458,6 +1577,7 @@ if [ "$owner_request" = true ]; then
   infrastructure_plan "$work/manifest" || infra_status=$?
   [ "$infra_status" -ne 2 ] || finish skipped pull_failed 1
   [ "$infra_status" -eq 0 ] || finish skipped infrastructure_check_failed 1
+  updater_plan "$work/manifest"
   history_install
   remember_manual_image "$current" "$from_version"
   remember_manual_image "$target" "$to_version"
@@ -1558,6 +1678,7 @@ if [ "$patch" = false ]; then
     infrastructure_plan "$work/manifest" || infra_status=$?
     [ "$infra_status" -ne 2 ] || fail "Could not pull the PostgreSQL or Caddy image of $to_version. Nothing was changed."
     [ "$infra_status" -eq 0 ] || fail "The PostgreSQL or Caddy image of $to_version failed its check. Nothing was changed."
+    updater_plan "$work/manifest"
   fi
   if [ -n "$recovery_version" ] && ! "$published" "$to_version"; then
     fail "Recovery requires $recovery_version or a newer compatible signed release. Nothing was changed."
@@ -1772,6 +1893,7 @@ infra_status=0
 infrastructure_plan "$work/manifest" || infra_status=$?
 [ "$infra_status" -ne 2 ] || finish skipped pull_failed 1
 [ "$infra_status" -eq 0 ] || finish skipped infrastructure_check_failed 1
+updater_plan "$work/manifest"
 
 history_install
 swap_image "$target"

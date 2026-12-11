@@ -14,6 +14,11 @@
 # APP_IMAGE pins the app's image (compose.yaml reads it, so every start of the project keeps the installed version),
 # and update.sh's files, which this image puts there on the first start and each release replaces. The folder is
 # reached at its path on the host too, so the paths Compose gives Docker (the zip's config files) are the host's.
+#
+# This container moves with the releases too: an update to a newer release pins that release's updater image in .env
+# (UPDATER_IMAGE) with the app's, and once its run has ended a short-lived container of this image replaces this one
+# with the project's updater service on the new image, or keeps this image when the new one doesn't keep running
+# (update.sh, updater_plan; lib.sh, updater_replace).
 set -eu
 umask 077
 mount=/install

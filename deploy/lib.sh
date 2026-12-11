@@ -250,6 +250,62 @@ compose_exec_with() {
   if [ -n "$compose_app_image" ]; then set -- env APP_IMAGE="$compose_app_image" "$@"; fi
   exec "$@"
 }
+# --- The updater sidecar's move to a release's image (deploy/README.md, "The updater sidecar") ------------------------
+# An update that pinned a release's updater image in .env (UPDATER_IMAGE, update.sh's updater_plan) starts a container of
+# the updater's current image when it ends (update.sh, updater_replace_start). That container takes the update lock,
+# so it waits for the run to finish and for any other to end, and no run starts while it works, then runs
+# updater_replace from this file. The record it leaves in .updater-replaced is printed to the updater's log by the next
+# update.sh run (updater_replace_report).
+updater_replaced_file=.updater-replaced
+updater_replace() { # CONTAINER: the running updater it replaces
+  replace_new=$(read_env UPDATER_IMAGE) || return 1
+  # The running updater's image as Compose named it, and its ID. One that stopped, or that a start of the project
+  # already replaced, is left alone: the project's next start runs the image .env names.
+  replace_state=$(docker inspect --format '{{.State.Running}} {{.Config.Image}} {{.Image}}' "$1" 2>/dev/null) || return 0
+  case "$replace_state" in 'true '*) ;; *) return 0 ;; esac
+  [ "$(compose ps -q updater 2>/dev/null | head -n 1)" = "$1" ] || return 0
+  replace_previous=${replace_state#true }
+  replace_previous_id=${replace_previous##* }
+  replace_previous=${replace_previous% *}
+  [ -n "$replace_new" ] && [ "$replace_new" != "$replace_previous" ] || return 0
+  if compose up -d --no-deps --pull never updater && updater_replace_settled "$replace_new"; then
+    updater_replace_record moved "$replace_new" "$replace_previous" "$replace_previous_id"
+    return 0
+  fi
+  # The previous image is on this host (this container runs it) and ran until now: .env names it again, and the updater
+  # starts on it.
+  echo "The updater's image $replace_new did not keep running; starting the updater on $replace_previous again." >&2
+  for replace_try in 1 2; do
+    if updater_replace_pin "$replace_previous" && compose up -d --no-deps --pull never updater \
+      && updater_replace_settled "$replace_previous"; then
+      updater_replace_record kept "$replace_new" "$replace_previous" -
+      return 0
+    fi
+    [ "$replace_try" = 2 ] || sleep 10
+  done
+  updater_replace_record failed "$replace_new" "$replace_previous" -
+  return 1
+}
+# Whether the project's updater runs IMAGE and keeps running, never restarted, for a while.
+updater_replace_settled() { # IMAGE
+  settled_container=$(compose ps -a -q updater 2>/dev/null | head -n 1)
+  [ -n "$settled_container" ] || return 1
+  sleep "${UPDATER_REPLACE_SETTLE_SECONDS:-20}"
+  [ "$(compose ps -a -q updater 2>/dev/null | head -n 1)" = "$settled_container" ] || return 1
+  [ "$(docker inspect --format '{{.State.Running}} {{.RestartCount}} {{.Config.Image}}' "$settled_container" 2>/dev/null)" = "true 0 $1" ]
+}
+# .env's UPDATER_IMAGE becomes IMAGE, with every other line kept, and .env goes back to the owner of compose.yaml.
+updater_replace_pin() { # IMAGE
+  awk -v image="$1" '/^UPDATER_IMAGE=/ { if (!found) print "UPDATER_IMAGE=" image; found = 1; next } { print }
+    END { if (!found) print "UPDATER_IMAGE=" image }' "$ROOT/.env" > "$ROOT/.env.updater-replace" \
+    || { rm -f "$ROOT/.env.updater-replace"; return 1; }
+  env_install "$ROOT/.env.updater-replace" UPDATER_IMAGE || return 1
+  replace_owner=$(stat -c %u:%g "$ROOT/compose.yaml" 2>/dev/null) || replace_owner=
+  case "$replace_owner" in ''|0:*) ;; *) chown "$replace_owner" "$ROOT/.env" || true ;; esac
+}
+updater_replace_record() { # RESULT NEW PREVIOUS PREVIOUS_ID
+  printf '%s\t%s\t%s\t%s\n' "$@" > "$ROOT/$updater_replaced_file.next" && mv -f "$ROOT/$updater_replaced_file.next" "$ROOT/$updater_replaced_file"
+}
 # A release version: vX.Y.Z without leading zeros or a suffix.
 valid_version() {
   printf '%s\n' "$1" | grep -Eq "$version_pattern"
@@ -463,7 +519,8 @@ manifest_check() { # MANIFEST VERSION
     manifest_value "$1" postgres_image | grep -Eq "$postgres_image_pattern" || return 1
     manifest_value "$1" caddy_image | grep -Eq "$caddy_image_pattern" || return 1
   fi
-  # The updater sidecar's image, tagged with this version (releases before the sidecar name none).
+  # The updater sidecar's image, tagged with this version (releases before the sidecar name none), which an update to
+  # this release moves the sidecar to (update.sh, updater_plan).
   if grep -q '^updater_image=' "$1"; then
     manifest_value "$1" updater_image | grep -Eq "$updater_image_pattern" || return 1
     case "$(manifest_value "$1" updater_image)" in *":$(printf '%s' "$2" | tr '+' '_')@sha256:"*) ;; *) return 1 ;; esac
