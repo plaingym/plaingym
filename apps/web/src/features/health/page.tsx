@@ -103,7 +103,7 @@ export function HealthTiles({ tiles, extras = {}, timezone }: { tiles: readonly 
     return <Card key={id} aria-labelledby={'health-' + id} className={tile.status === 'error' ? 'border-destructive' : ''}>
       <h2 id={'health-' + id} className="text-lg font-semibold">{label('tile.' + id)}</h2>
       <p className="mt-2"><Badge tone={statusTone[tile.status]}>{label('status.' + tile.status)}</Badge></p>
-      <p className="mt-2 text-sm">{tile.message}</p>
+      <p className="mt-2 text-sm wrap-anywhere">{tile.message}</p>
       {tile.details && <dl className="mt-4 space-y-2 text-sm">{detailRows(tile).map(([key, name, value]) =>
         <div key={key} className="flex flex-wrap justify-between gap-2"><dt className="text-muted-foreground">{name}</dt><dd className="break-all">{detailValue(key, value, timezone)}</dd></div>)}</dl>}
       {tile.details && 'keyReminder' in tile.details && tile.details.keyReminder && <p className="mt-4 text-sm font-medium">{label('keyReminder')}</p>}

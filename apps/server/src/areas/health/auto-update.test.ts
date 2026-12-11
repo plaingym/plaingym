@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { auditEvents, uuidv7, writeAudit } from '@plaingym/db';
+import { auditEvents, staffRoles, uuidv7, writeAudit } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { healthTileSchema } from '@plaingym/shared/contracts';
 import { TestClock } from '../../core/clock.js';
 import { DeliveryError } from '../../infra/email/index.js';
+import { createStaffDirectory } from '../../infra/auth/staff-directory.js';
 import { createAutoUpdateSettings } from '../settings/auto-update.js';
 import messages from '../../../../../locales/en/health/auto-update.json' with { type: 'json' };
 import portugueseMessages from '../../../../../locales/pt-BR/health/auto-update.json' with { type: 'json' };
@@ -25,7 +26,7 @@ async function fixture() {
   const gymId = uuidv7();
   await factory('gyms', gymId, { timezone: 'Australia/Sydney' });
   const clock = new TestClock('2026-11-03T16:30:00Z'), user = await factory('authUser', gymId);
-  const settings = createAutoUpdateSettings({ scope: db.forGym, clock });
+  const settings = createAutoUpdateSettings({ scope: db.forGym, clock, staffNames: createStaffDirectory(() => db.system.db, 'single').names });
   const attempts = createAutoUpdateAttempts({ scope: db.forGym, clock });
   // The running version is pinned below the tests' requests (1.3.0), so a checkout at a release tag reads the same.
   const provider = createAutoUpdateHealthProvider({ scope: db.forGym, settings, tenancy: 'single', env: { APP_VERSION: '1.2.3' } });
@@ -388,8 +389,8 @@ describe('gym-app auto-update', () => {
     await record('--at', attemptedAt, '--result', 'updated', '--from', 'v1.2.4', '--to', 'v1.3.0');
     expect((await lines()).at(-1)).toBe('window_start=2');
     expect(await f.settings.request(f.gymId)).toMatchObject({ request: null, lastRequest: { version: '1.3.0', result: 'updated', attemptedAt } });
-    // The tile names the request beside the update it led to.
-    expect((await f.tile()).message).toContain('Version 1.3.0 was requested with Update now on');
+    // The tile names the request beside the update it led to; the asking user isn't on the gym's staff.
+    expect((await f.tile()).message).toContain('Version 1.3.0 was requested with Update now by a removed staff member on');
   });
   it('ends the request as failed when Update now\'s own run refuses the version (--trigger request)', async () => {
     const f = await fixture();
@@ -411,10 +412,17 @@ describe('gym-app auto-update', () => {
     const f = await fixture();
     await f.attempts.record(f.gymId, attempt({}));
     const before = await f.tile();
+    await factory('staffRoles', f.gymId, { userId: f.user.id, role: 'owner' });
+    await factory('staffProfiles', f.gymId, { userId: f.user.id, displayName: 'Ana Owner' });
     await f.settings.requestUpdate({ gymId: f.gymId, actor: { kind: 'user', userId: f.user.id } }, { version: '1.3.0', revision: 1 });
     const after = await f.tile();
     expect(after.status).toBe(before.status);
-    expect(after.message).toBe(before.message + ' Update now: version 1.3.0 was requested on Nov 4, 2026, 3:30 AM. The updater installs it at its next check.');
+    expect(after.message).toBe(before.message + ' Update now: version 1.3.0 was requested by Ana Owner on Nov 4, 2026, 3:30 AM. The updater installs it at its next check.');
+    expect((await withLocale({ language: 'pt-BR', formattingLocale: 'pt-BR' }, () => f.tile())).message)
+      .toContain('Atualizar agora: a versão 1.3.0 foi solicitada por Ana Owner em ');
+    // Off the gym's staff, the asker reads as removed; the request itself is unchanged.
+    await db.forGym(f.gymId, tx => tx.delete(staffRoles).where(eq(staffRoles.userId, f.user.id)));
+    expect((await f.tile()).message).toContain('Update now: version 1.3.0 was requested by a removed staff member on Nov 4, 2026, 3:30 AM.');
     // Once a later attempt leads the tile, a finished request isn't named any more.
     await f.settings.finishRequest(f.gymId, { result: 'failed', toVersion: 'v1.3.0', attemptedAt: '2026-11-03T16:40:00Z' });
     expect((await f.tile()).message).toBe(before.message);

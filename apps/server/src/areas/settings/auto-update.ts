@@ -3,9 +3,11 @@ import { eq } from 'drizzle-orm';
 import { forGym, gyms, RevisionConflictError, writeAudit, type Transaction } from '@plaingym/db';
 import { AppError, type Clock } from '@plaingym/shared';
 import { autoUpdateRequestResultSchema, autoUpdateRequestSchema, cancelAutoUpdateRequestSchema, requestAutoUpdateRequestSchema,
-  updateAutoUpdateSettingsRequestSchema, type AutoUpdateRequest, type AutoUpdateRequestResult, type CancelAutoUpdateRequest,
-  type RequestAutoUpdateRequest, type UpdateAutoUpdateSettingsRequest } from '@plaingym/shared/contracts';
+  updateAutoUpdateSettingsRequestSchema, type AutoUpdateRequest, type AutoUpdateRequestResult, type AutoUpdateRequestResultView,
+  type AutoUpdateRequestView, type CancelAutoUpdateRequest, type RequestAutoUpdateRequest,
+  type UpdateAutoUpdateSettingsRequest } from '@plaingym/shared/contracts';
 import { clock as defaultClock } from '../../core/clock.js';
+import { createStaffDirectory } from '../../infra/auth/staff-directory.js';
 import type { MutationContext } from '../../core/interfaces/common.js';
 import { atOrPast } from '../health/release-version.js';
 
@@ -30,6 +32,14 @@ function stored(settings: unknown): { enabled: boolean; revision: number; window
  * checks the switch's. A stored value that doesn't parse reads as none, at revision 1.
  */
 export interface AutoUpdateRequestState { readonly revision: number; readonly request: AutoUpdateRequest | null; readonly lastRequest: AutoUpdateRequestResult | null }
+/** The request state with who asked: `requestedByName` is null once that user is no longer on the gym's staff. */
+export interface NamedAutoUpdateRequestState { readonly revision: number; readonly request: AutoUpdateRequestView | null;
+  readonly lastRequest: AutoUpdateRequestResultView | null }
+/**
+ * Shown names of those `ids` who hold a staff role in the gym, read inside that gym (`createStaffDirectory().names`: the
+ * profile name, then the sign-in name on a one-gym install, then the email). A user with no role there is left out.
+ */
+export type StaffNames = (gymId: string, ids: string[]) => Promise<readonly { id: string; displayName: string }[]>;
 function storedRequest(settings: unknown): AutoUpdateRequestState {
   const value = (settings as { automaticUpdateRequest?: { revision?: unknown; pending?: unknown; last?: unknown } } | null)?.automaticUpdateRequest;
   const revision = typeof value?.revision === 'number' && Number.isSafeInteger(value.revision) && value.revision > 0 ? value.revision : 1;
@@ -47,8 +57,20 @@ async function readGym(tx: Transaction, gymId: string, lock: boolean) {
   if (!row) throw new AppError('not_found', 'Gym not found');
   return row;
 }
-export function createAutoUpdateSettings(options: { scope?: typeof forGym; clock?: Clock } = {}) {
+export function createAutoUpdateSettings(options: { scope?: typeof forGym; clock?: Clock; staffNames?: StaffNames } = {}) {
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
+  let directory: StaffNames | undefined;
+  const staffNames: StaffNames = (gymId, ids) => (options.staffNames ?? (directory ??= createStaffDirectory().names))(gymId, ids);
+  /**
+   * Adds who asked to a request state. The names are read in their own gym transaction after the state's (a read-only
+   * display, so a staff change in between only shows the newer name).
+   */
+  async function nameRequest(gymId: string, state: AutoUpdateRequestState): Promise<NamedAutoUpdateRequestState> {
+    const ids = [...new Set([state.request?.requestedBy, state.lastRequest?.requestedBy].filter(id => id !== undefined))];
+    const names = new Map((ids.length ? await staffNames(gymId, ids) : []).map(row => [row.id, row.displayName]));
+    const named = <T extends AutoUpdateRequest>(request: T | null) => request && { ...request, requestedByName: names.get(request.requestedBy) ?? null };
+    return { revision: state.revision, request: named(state.request), lastRequest: named(state.lastRequest) };
+  }
   const service = {
     /** Install observation is independent of the owner's switch revision. */
     async firstSeen(gymId: string): Promise<string> {
@@ -99,6 +121,16 @@ export function createAutoUpdateSettings(options: { scope?: typeof forGym; clock
     async request(gymId: string): Promise<AutoUpdateRequestState> {
       return storedRequest((await scope(gymId, tx => readGym(tx, gymId, false))).settings);
     },
+    /**
+     * The request as the settings page and the Health tile show it: the pending and the last request each name who asked,
+     * read inside the gym. A staff member without a profile (the setup owner) is named by their sign-in name or email; a
+     * user no longer on this gym's staff (no role here) names no one (null).
+     */
+    async namedRequest(gymId: string): Promise<NamedAutoUpdateRequestState> {
+      return nameRequest(gymId, await service.request(gymId));
+    },
+    /** Names who asked in a request state the caller already holds (the one a change just saved), as `namedRequest` does. */
+    name: nameRequest,
     /**
      * Stores an owner's confirmed "Update now" for `version`, replacing a pending one. The caller has checked that the update
      * check offers that version; this only stores it. A stale request revision throws `RevisionConflictError` (409).

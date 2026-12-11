@@ -1,19 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
 import { and, eq } from 'drizzle-orm';
-import { auditEvents, gyms, RevisionConflictError, uuidv7 } from '@plaingym/db';
+import { auditEvents, gyms, RevisionConflictError, staffRoles, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { TestClock } from '../../core/clock.js';
+import { createStaffDirectory } from '../../infra/auth/staff-directory.js';
 import { createAutoUpdateSettings } from './auto-update.js';
 
 const db = useTestDatabase(), factory = createFactories(db);
+const staffNames = (mode: 'single' | 'multi') => createStaffDirectory(() => db.system.db, mode).names;
 async function fixture(settings: Record<string, unknown> = {}) {
   const gymId = uuidv7();
   await factory('gyms', gymId, { timezone: 'America/Denver', settings });
   const clock = new TestClock('2026-11-03T12:00:00Z');
   const user = await factory('authUser', gymId);
-  const service = createAutoUpdateSettings({ scope: db.forGym, clock });
+  const service = createAutoUpdateSettings({ scope: db.forGym, clock, staffNames: staffNames('single') });
   const row = async () => (await db.forGym(gymId, tx => tx.select({ settings: gyms.settings, revision: gyms.revision }).from(gyms).where(eq(gyms.id, gymId))))[0]!;
   const context = { gymId, actor: { kind: 'user' as const, userId: user.id } };
   return { gymId, user, service, row, context, clock };
@@ -198,6 +200,36 @@ describe('automatic update setting', () => {
     }
     const kept = await fixture({ automaticUpdateRequest: { revision: 5, pending: null, last: null } });
     expect(await kept.service.request(kept.gymId)).toEqual({ revision: 5, request: null, lastRequest: null });
+  });
+  it('names who asked from this gym\'s staff, as no one once they left it, and never from another gym', async () => {
+    const f = await fixture();
+    // The setup owner holds a role and no staff profile: named by their sign-in name (one gym per install), else their email.
+    await factory('staffRoles', f.gymId, { userId: f.user.id, role: 'owner' });
+    const saved = await f.service.requestUpdate(f.context, { version: '1.3.0', revision: 1 });
+    expect(f.user.name).not.toBe('');
+    expect((await f.service.namedRequest(f.gymId)).request).toMatchObject({ requestedBy: f.user.id, requestedByName: f.user.name });
+    expect((await createAutoUpdateSettings({ scope: db.forGym, clock: f.clock, staffNames: staffNames('multi') }).namedRequest(f.gymId)).request)
+      .toMatchObject({ requestedBy: f.user.id, requestedByName: f.user.email });
+    // A state the caller holds (the one a change just saved) is named the same way.
+    expect((await f.service.name(f.gymId, saved)).request).toMatchObject({ version: '1.3.0', requestedByName: f.user.name });
+    await factory('staffProfiles', f.gymId, { userId: f.user.id, displayName: 'Ana Owner' });
+    const stored = (await f.row()).settings as { automaticUpdateRequest: { pending: Record<string, unknown> } };
+    // Nothing new is stored: the name is read, never kept.
+    expect(Object.keys(stored.automaticUpdateRequest.pending).sort()).toEqual(['requestedAt', 'requestedBy', 'version']);
+    expect((await f.service.namedRequest(f.gymId)).request).toEqual({ version: '1.3.0', requestedAt: '2026-11-03T12:00:00.000Z',
+      requestedBy: f.user.id, requestedByName: 'Ana Owner' });
+    // Off the staff: the profile stays, but without a role here the asking user names no one.
+    await db.forGym(f.gymId, tx => tx.delete(staffRoles).where(eq(staffRoles.userId, f.user.id)));
+    expect((await f.service.namedRequest(f.gymId)).request).toMatchObject({ requestedBy: f.user.id, requestedByName: null });
+    // The same user on another gym's staff, under another name, still names no one here; that gym reads its own name.
+    const other = await fixture();
+    await factory('staffRoles', other.gymId, { userId: f.user.id, role: 'owner' });
+    await factory('staffProfiles', other.gymId, { userId: f.user.id, displayName: 'Other Gym Name' });
+    const last = { version: '1.3.0', requestedAt: '2026-11-03T11:00:00.000Z', requestedBy: f.user.id, result: 'updated', attemptedAt: '2026-11-03T11:30:00Z' };
+    await db.forGym(f.gymId, tx => tx.update(gyms).set({ settings: { automaticUpdateRequest: { revision: 3, pending: null, last } } }).where(eq(gyms.id, f.gymId)));
+    await db.forGym(other.gymId, tx => tx.update(gyms).set({ settings: { automaticUpdateRequest: { revision: 3, pending: null, last } } }).where(eq(gyms.id, other.gymId)));
+    expect(await f.service.namedRequest(f.gymId)).toEqual({ revision: 3, request: null, lastRequest: { ...last, requestedByName: null } });
+    expect((await other.service.namedRequest(other.gymId)).lastRequest).toMatchObject({ requestedByName: 'Other Gym Name' });
   });
   it('changes only its own gym', async () => {
     const a = await fixture(), b = await fixture();

@@ -8,6 +8,7 @@ import { autoUpdateSettingsResponseSchema, type AutoUpdateOffer, type Updater } 
 import { createApp } from '../../core/app.js';
 import { TestClock } from '../../core/clock.js';
 import type { TenancyMode } from '../../core/tenancy.js';
+import { createStaffDirectory } from '../../infra/auth/staff-directory.js';
 import { authorize } from '../staff/auth.permissions.js';
 import { createAutoUpdateSettings } from '../settings/auto-update.js';
 import { createAutoUpdateRoutes } from './auto-update.routes.js';
@@ -21,7 +22,7 @@ const offered: AutoUpdateOffer = { version: '1.3.0', releaseUrl: 'https://github
 async function fixture(tenancy: TenancyMode = 'single', env: NodeJS.ProcessEnv = {}, extra: { updater?: Updater; offer?: AutoUpdateOffer | null } = {}) {
   const gymId = uuidv7(); await factory('gyms', gymId);
   const clock = new TestClock('2026-11-03T12:00:00Z'), user = await factory('authUser', gymId);
-  const settings = createAutoUpdateSettings({ scope: db.forGym, clock });
+  const settings = createAutoUpdateSettings({ scope: db.forGym, clock, staffNames: createStaffDirectory(() => db.system.db, tenancy).names });
   const offers: { now: Date[]; value: AutoUpdateOffer | null } = { now: [], value: extra.offer === undefined ? offered : extra.offer };
   const routes = createAutoUpdateRoutes({ settings, tenancy, env, ...extra.updater ? { updater: extra.updater } : {},
     offer: async (now) => { offers.now.push(now); return offers.value; } });
@@ -102,9 +103,14 @@ describe('update now routes', () => {
     const response = await f.ask('owner', { version: '1.3.0', revision: 1, confirmed: true });
     expect(response.status).toBe(200);
     expect(response.headers.get('cache-control')).toBe('no-store');
+    // The read names who asked; the asking user isn't on this gym's staff yet, so it names no one.
     const pending = { version: '1.3.0', requestedAt: '2026-11-03T12:00:00.000Z', requestedBy: f.user.id };
-    expect(await f.read(response)).toMatchObject({ enabled: true, revision: 1, updater: 'sidecar', offer: offered, request: pending, lastRequest: null, requestRevision: 2 });
-    expect(await f.read(await f.request('owner'))).toMatchObject({ request: pending, requestRevision: 2 });
+    expect(await f.read(response)).toMatchObject({ enabled: true, revision: 1, updater: 'sidecar', offer: offered,
+      request: { ...pending, requestedByName: null }, lastRequest: null, requestRevision: 2 });
+    await factory('staffRoles', f.gymId, { userId: f.user.id, role: 'owner' });
+    await factory('staffProfiles', f.gymId, { userId: f.user.id, displayName: 'Ana Owner' });
+    expect(await f.read(await f.request('owner'))).toMatchObject({ request: { ...pending, requestedByName: 'Ana Owner' }, requestRevision: 2 });
+    expect((await f.settings.request(f.gymId)).request).toEqual(pending);
     expect(await f.read(await f.cancel('owner', { revision: 2 }))).toMatchObject({ request: null, requestRevision: 3 });
     expect(await f.settings.request(f.gymId)).toMatchObject({ revision: 3, request: null });
     const audits = await db.forGym(f.gymId, tx => tx.select({ action: auditEvents.action }).from(auditEvents).where(eq(auditEvents.targetId, f.gymId)));

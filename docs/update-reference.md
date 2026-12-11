@@ -67,9 +67,13 @@ off (`UPDATE_CHECK=off`) or not answered yet, there is nothing to ask for.
   refusal of a version the server already passed ends it as `updated` instead. After a
   refusal, ask again from Settings → Updates: no nightly run retries a request. A nightly
   run's skip of the version (one that changes the database, say) leaves the request for
-  Update now. The **Automatic
-  updates** tile on the Health page names a pending request, and names the finished one
-  beside the attempt it led to.
+  Update now. Settings → Updates names a pending request, and the **Automatic
+  updates** tile on the Health page names a pending request and the finished one beside
+  the attempt it led to, each with the staff member who asked and when. The name is read
+  from the gym's current staff when the page loads, as the staff list shows it (the staff
+  profile's name, else the sign-in name on a one-gym install, else the email); someone no
+  longer on the staff reads as "a removed staff member". The request stores only the
+  user's ID.
 * **Where it runs.** The one-file Compose install ([install on a NAS](install-nas.md#updates))
   has the updater sidecar and sets `UPDATER=sidecar`. An installer install keeps the
   systemd timer and `update.sh` on the host.

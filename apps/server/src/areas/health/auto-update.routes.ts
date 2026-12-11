@@ -5,7 +5,8 @@ import { autoUpdateContracts, type AutoUpdateOffer, type AutoUpdateSettings as A
 import { route, type RouteRegistration } from '../../core/registry.js';
 import { tenancyMode, type TenancyMode } from '../../core/tenancy.js';
 import { createContextTranslator } from '../../core/language.js';
-import { createAutoUpdateSettings, type AutoUpdateRequestState, type AutoUpdateSetting, type AutoUpdateSettings } from '../settings/auto-update.js';
+import { createAutoUpdateSettings, type AutoUpdateRequestState, type AutoUpdateSetting, type NamedAutoUpdateRequestState,
+  type AutoUpdateSettings } from '../settings/auto-update.js';
 import { offeredUpdate, updateChannel, updaterMode } from './updates.js';
 
 const t = createContextTranslator();
@@ -36,7 +37,7 @@ export function createAutoUpdateRoutes(options: AutoUpdateRouteOptions = {}): re
   const offer = options.offer ?? ((now: Date) => offeredUpdate(env, now));
   const available = () => (options.tenancy ?? tenancyMode()) === 'single';
   /** The offer matters only where the updater can act on it, and only to an install with one gym. */
-  const present = async (value: AutoUpdateSetting, request: AutoUpdateRequestState, now: Date): Promise<AutoUpdateSettingsResponse> => ({
+  const present = async (value: AutoUpdateSetting, request: NamedAutoUpdateRequestState, now: Date): Promise<AutoUpdateSettingsResponse> => ({
     enabled: value.enabled, available: available(), revision: value.revision, windowStart: value.windowStart, channel: updateChannel(env),
     updater, offer: updater === 'sidecar' && available() ? await offer(now) : null,
     request: request.request, lastRequest: request.lastRequest, requestRevision: request.revision });
@@ -45,8 +46,9 @@ export function createAutoUpdateRoutes(options: AutoUpdateRouteOptions = {}): re
     if (context.principal.kind !== 'staff' || context.principal.gymId !== context.gym.gymId) throw new AppError('not_found', 'Gym not found');
     return { context, gymId: context.gym.gymId, userId: context.principal.userId };
   };
+  /** Answers with the stored switch and the request (the one a change just saved, if any), naming who asked (inside the gym). */
   const answer = async (c: Context, gymId: string, now: Date, request?: AutoUpdateRequestState) => {
-    const [value, current] = await Promise.all([settings.get(gymId), request ?? settings.request(gymId)]);
+    const [value, current] = await Promise.all([settings.get(gymId), request ? settings.name(gymId, request) : settings.namedRequest(gymId)]);
     c.header('Cache-Control', 'no-store');
     return c.json({ data: await present(value, current, now) }, 200);
   };
@@ -64,7 +66,7 @@ export function createAutoUpdateRoutes(options: AutoUpdateRouteOptions = {}): re
       if (!available()) throw new AppError('conflict', t('health/auto-update:error.multi'));
       const saved = await settings.update({ gymId, actor: { kind: 'user', userId } }, c.req.valid('json'));
       c.header('Cache-Control', 'no-store');
-      return c.json({ data: await present(saved, await settings.request(gymId), context.clock.now()) }, 200);
+      return c.json({ data: await present(saved, await settings.namedRequest(gymId), context.clock.now()) }, 200);
     }),
     route({ ...request, request: json(request.body),
       responses: { 200: { description: 'The stored request', content: { 'application/json': { schema: request.response } } } },

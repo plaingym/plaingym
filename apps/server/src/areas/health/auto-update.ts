@@ -3,8 +3,8 @@ import { and, desc, eq, gt } from 'drizzle-orm';
 import { z } from 'zod';
 import { auditEvents, forGym, lockGym, uuidv7, writeAudit, type Transaction } from '@plaingym/db';
 import { formatCount, type Clock } from '@plaingym/shared';
-import { automaticUpdatesHealthDetailsSchema, instantSchema, type AutomaticUpdatesHealthDetails, type AutoUpdateRequest,
-  type AutoUpdateRequestResult, type HealthTile, type Updater } from '@plaingym/shared/contracts';
+import { automaticUpdatesHealthDetailsSchema, instantSchema, type AutomaticUpdatesHealthDetails, type AutoUpdateRequestView,
+  type AutoUpdateRequestResultView, type HealthTile, type Updater } from '@plaingym/shared/contracts';
 import messages from '../../../../../locales/en/health/auto-update.json' with { type: 'json' };
 import { createContextTranslator, currentFormattingLocale } from '../../core/language.js';
 import { tenancyMode, type TenancyMode } from '../../core/tenancy.js';
@@ -159,8 +159,11 @@ type Tile = Extract<HealthTile, { id: 'automatic_updates' }>;
  */
 export interface AutoUpdateState { enabled: boolean; attempt: AutoUpdateAttempt | null; previousAttempt?: AutoUpdateAttempt | null;
   recentAttempts?: AutoUpdateAttempt[]; lastChange?: AutoUpdateAttempt | null; firstSeen?: string; timezone?: string;
-  /** The owner's pending "Update now", and how the latest finished one ended (`areas/settings/auto-update.ts`). */
-  request?: AutoUpdateRequest | null; lastRequest?: AutoUpdateRequestResult | null }
+  /**
+   * The owner's pending "Update now", and how the latest finished one ended (`areas/settings/auto-update.ts`), each with
+   * the asking staff member's name (null once they're no longer on the gym's staff).
+   */
+  request?: AutoUpdateRequestView | null; lastRequest?: AutoUpdateRequestResultView | null }
 const transientReasons: readonly string[] = ['release_list_unavailable', 'manifest_unavailable', 'pull_failed', 'snapshot_failed', 'check_failed'];
 const transient = (attempt: AutoUpdateAttempt | null | undefined) => attempt?.result === 'skipped' && transientReasons.includes(attempt.reason ?? '');
 export function formatAutoUpdateTime(instant: string, timezone = 'UTC'): string {
@@ -295,7 +298,7 @@ export function createAutoUpdateStateReader(options: Pick<AutoUpdateOptions, 'sc
   return async (gymId: string, clock: Clock): Promise<AutoUpdateState> => {
     const settings = options.settings ?? createAutoUpdateSettings({ scope, clock });
     const [setting, history, recorded, request] = await Promise.all([settings.get(gymId), createAutoUpdateAttempts({ scope, clock }).history(gymId),
-      settings.firstSeen(gymId), settings.request(gymId)]);
+      settings.firstSeen(gymId), settings.namedRequest(gymId)]);
     const { attempts, lastChange, restoredAt } = history;
     // A restore brings the old server's first observation along: the grace for this install's first check starts at the restore.
     const firstSeen = restoredAt && Date.parse(restoredAt) > Date.parse(recorded) ? restoredAt : recorded;
@@ -346,10 +349,12 @@ export function patchHoldReason(state: AutoUpdateState, now: Date, isOlder: (ver
  */
 function requestText(state: AutoUpdateState, running: string) {
   const time = (instant: string) => formatAutoUpdateTime(instant, state.timezone);
+  const name = (request: AutoUpdateRequestView) => request.requestedByName ?? message('requester.removed');
   if (state.request) return atOrPast(running, state.request.version) ? ''
-    : message('tile.requestPending', { version: state.request.version, time: time(state.request.requestedAt) });
+    : message('tile.requestPending', { version: state.request.version, name: name(state.request), time: time(state.request.requestedAt) });
   const last = state.lastRequest, shown = [state.attempt, state.lastChange].map(one => one?.attemptedAt);
-  return last && shown.includes(last.attemptedAt) ? message('tile.requestFinished', { version: last.version, time: time(last.requestedAt) }) : '';
+  return last && shown.includes(last.attemptedAt)
+    ? message('tile.requestFinished', { version: last.version, name: name(last), time: time(last.requestedAt) }) : '';
 }
 /** The `automatic_updates` health tile: the owner's switch and the host updater's latest reported attempt. */
 export function createAutoUpdateHealthProvider(options: AutoUpdateOptions = {}) {

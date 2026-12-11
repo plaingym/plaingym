@@ -136,7 +136,8 @@ function UpdateNow({ data, busy: loading }: { data: AutoUpdateSettings; busy: bo
   return <section aria-labelledby={headingId} className="min-w-0 space-y-3 border-t border-border pt-4">
     <h3 id={headingId} className="text-base font-semibold">{text('now.title')}</h3>
     {data.request ? <>
-      <p className="text-sm">{text('now.pending', { version: data.request.version, time: instantLabel(data.request.requestedAt) })}</p>
+      <p className="min-w-0 text-sm wrap-anywhere">{text('now.pending', { version: data.request.version,
+        name: data.request.requestedByName ?? text('requester.removed'), time: instantLabel(data.request.requestedAt) })}</p>
       <Button type="button" variant="outline" className="w-full sm:w-auto" disabled={busy || loading} onClick={() => void cancel()}>{text('now.withdraw')}</Button>
     </> : data.offer ? <>
       <div className="flex min-w-0 flex-col gap-1 text-sm sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-3">

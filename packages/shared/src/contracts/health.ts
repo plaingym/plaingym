@@ -170,6 +170,13 @@ export const autoUpdateRequestSchema = z.strictObject({ version: releaseVersionS
 export const autoUpdateRequestResultSchema = z.strictObject({ ...autoUpdateRequestSchema.shape,
   result: z.enum(['updated', 'rolled_back', 'failed']), attemptedAt: instantSchema });
 /**
+ * What the settings read adds to a stored request: `requestedByName`, the asking staff member's name in this gym, or null
+ * once they're no longer on its staff. Absent from an app that predates it. Nothing new is stored.
+ */
+const requesterName = { requestedByName: z.string().nullable().optional() };
+export const autoUpdateRequestViewSchema = z.strictObject({ ...autoUpdateRequestSchema.shape, ...requesterName });
+export const autoUpdateRequestResultViewSchema = z.strictObject({ ...autoUpdateRequestResultSchema.shape, ...requesterName });
+/**
  * `updater`, `offer`, `request`, `lastRequest` and `requestRevision` are absent from an app that predates "Update now".
  * `request` is the pending one (null when none), `lastRequest` how the latest finished one ended, and `requestRevision`
  * guards both the request and its cancel, apart from the switch's `revision`. `offer` is null while the update check
@@ -177,8 +184,8 @@ export const autoUpdateRequestResultSchema = z.strictObject({ ...autoUpdateReque
  */
 export const autoUpdateSettingsSchema = z.strictObject({ enabled: z.boolean(), available: z.boolean(), revision: revisionSchema,
   windowStart: autoUpdateWindowStartSchema, channel: updateChannelSchema.optional(), updater: updaterSchema.optional(),
-  offer: autoUpdateOfferSchema.nullable().optional(), request: autoUpdateRequestSchema.nullable().optional(),
-  lastRequest: autoUpdateRequestResultSchema.nullable().optional(), requestRevision: revisionSchema.optional() });
+  offer: autoUpdateOfferSchema.nullable().optional(), request: autoUpdateRequestViewSchema.nullable().optional(),
+  lastRequest: autoUpdateRequestResultViewSchema.nullable().optional(), requestRevision: revisionSchema.optional() });
 export const autoUpdateSettingsResponseSchema = z.strictObject({ data: autoUpdateSettingsSchema });
 /** An omitted `windowStart` keeps the stored one. */
 export const updateAutoUpdateSettingsRequestSchema = z.strictObject({ enabled: z.boolean(), revision: revisionSchema,
@@ -271,5 +278,7 @@ export type Updater = z.infer<typeof updaterSchema>;
 export type AutoUpdateOffer = z.infer<typeof autoUpdateOfferSchema>;
 export type AutoUpdateRequest = z.infer<typeof autoUpdateRequestSchema>;
 export type AutoUpdateRequestResult = z.infer<typeof autoUpdateRequestResultSchema>;
+export type AutoUpdateRequestView = z.infer<typeof autoUpdateRequestViewSchema>;
+export type AutoUpdateRequestResultView = z.infer<typeof autoUpdateRequestResultViewSchema>;
 export type RequestAutoUpdateRequest = z.infer<typeof requestAutoUpdateRequestSchema>;
 export type CancelAutoUpdateRequest = z.infer<typeof cancelAutoUpdateRequestSchema>;

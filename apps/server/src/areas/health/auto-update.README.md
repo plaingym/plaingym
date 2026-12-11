@@ -91,7 +91,11 @@ The app never holds the Docker socket. This area reports update status and sends
   in the gym's `settings` as `automaticUpdateRequest: { revision, pending, last }` with its own revision (a stale one
   is a 409), never in audit rows; each request and cancel writes an audit event (`settings.automatic_updates.update_requested`,
   `…update_request_cancelled`), and nothing reads them back. `GET /api/health/auto-update` adds `updater`, `offer`
-  (only for the updater container), `request`, `lastRequest` and `requestRevision`. `check` prints `request=<version>`
+  (only for the updater container), `request`, `lastRequest` and `requestRevision`. `request` and `lastRequest` there
+  (and in the tile) carry `requestedByName`: who asked, read from the gym's current staff after the request
+  (`namedRequest`, through the staff directory's `names`: profile name, else the sign-in name on a one-gym install,
+  else the email), or null for a user with no staff role in the gym ("a removed staff member"); nothing new is stored,
+  and `request()`, which `check` and the updater path use, reads no names. `check` prints `request=<version>`
   last while one is pending and the app's own version (`APP_VERSION`) is older; once the app runs that version or a
   newer one, however it got there (an update by hand, a restore that brought an old request along, a newer nightly
   patch), `check` leaves the line out and ends the request as `updated` (`settleRequest`). A `record` made after the
@@ -107,7 +111,7 @@ The app never holds the Docker socket. This area reports update status and sends
   to ask again from Settings → Updates (`reason.updateNow.*`), since no nightly run retries them; the nightly run's
   keep their own. A nightly run's skip of the version, which carries no trigger, leaves it. The app never acts on a
   request: the updater checks it against the signed release manifest itself. The tile appends the pending request
-  (not one the running version already reached), or names the finished one while the attempt that finished it is the
+  (not one the running version already reached), or names the finished one, each with who asked and when, while the attempt that finished it is the
   one it shows.
 * **Update banner.** A transient skipped attempt holds the patch banner only after two consecutive distinct
   transient skips. A good check resets that sequence. The banner uses an attempt's target when it is newer

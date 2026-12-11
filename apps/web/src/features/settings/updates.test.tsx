@@ -10,6 +10,7 @@ import { HealthTiles } from '../health/page.js';
 import { AutoUpdateSettings } from './updates.js';
 import { registration } from './updates.registrations.js';
 import { bootstrapKey, ShellServicesContext } from '../../app/context.js';
+import { loadLanguage } from '../../lib/i18n.js';
 import type { ShellBootstrap, ShellServices } from '../../app/services.js';
 const client = vi.hoisted(() => ({ GET: vi.fn(), PUT: vi.fn(), POST: vi.fn() }));
 vi.mock('../../lib/api.js', () => ({ api: client }));
@@ -178,6 +179,13 @@ describe('Settings → Updates', () => {
     expect(screen.getByText('Version not installed')).toBeDefined();
     expect(screen.getByText('Running version')).toBeDefined();
   });
+  it('shows who asked for Update now beside the request time on the health page tile', () => {
+    const tile = healthTileSchema.parse({ id: 'automatic_updates', status: 'healthy', checkedAt: '2026-11-03T16:30:00Z',
+      message: 'Version v1.2.3 is the newest patch release. Update now: version 1.3.0 was requested by Ana Owner on Nov 4, 2026, 3:30 AM. The updater installs it at its next check.',
+      details: { enabled: true, lastAttemptAt: '2026-11-03T16:05:00Z', result: 'up_to_date', fromVersion: 'v1.2.3', toVersion: null } });
+    render(<HealthTiles tiles={[tile]}/>);
+    expect(screen.getByText(/version 1\.3\.0 was requested by Ana Owner on Nov 4, 2026, 3:30 AM\./)).toBeDefined();
+  });
   it("shows the tile's times as a date and time in the gym's timezone, not as ISO strings", () => {
     const tile = healthTileSchema.parse({ id: 'automatic_updates', status: 'healthy', checkedAt: '2026-11-12T00:30:00Z',
       message: 'Version v1.2.4 is the newest patch release.',
@@ -240,7 +248,8 @@ describe('Update now', () => {
     client.POST.mockImplementation(async (path: string, { body }: { body: { revision: number; version?: string } }) => {
       const current = stored as typeof stored & typeof sidecar;
       if (body.revision !== current.requestRevision) return reply(409);
-      const request = path.endsWith('/cancel') ? null : { version: body.version!, requestedAt: '2026-11-03T12:00:00.000Z', requestedBy: userId };
+      const request = path.endsWith('/cancel') ? null
+        : { version: body.version!, requestedAt: '2026-11-03T12:00:00.000Z', requestedBy: userId, requestedByName: 'Ana Owner' };
       stored = { ...current, request, requestRevision: current.requestRevision + 1 };
       return reply(200, { data: stored });
     });
@@ -274,11 +283,24 @@ describe('Update now', () => {
     expect(client.POST).toHaveBeenCalledWith('/api/health/auto-update/request', { body: { version: '1.3.0', revision: 1, confirmed: true } });
     expect(await screen.findByText('Requested. The updater installs it at its next check.')).toBeDefined();
     expect(screen.queryByRole('dialog')).toBeNull();
-    expect(screen.getByText(/^Version 1.3.0 was requested on .+\. The updater installs it at its next check/)).toBeDefined();
+    expect(screen.getByText(/^Version 1.3.0 was requested by Ana Owner on .+\. The updater installs it at its next check/)).toBeDefined();
     await user.click(screen.getByRole('button', { name: 'Cancel the request' }));
     expect(client.POST).toHaveBeenLastCalledWith('/api/health/auto-update/request/cancel', { body: { revision: 2 } });
     expect(await screen.findByText('The request is cancelled.')).toBeDefined();
     expect(screen.getByRole('button', { name: 'Update now' })).toBeDefined();
+  });
+  it('names who asked in the page\'s language', async () => {
+    stored = { ...stored, ...sidecar, offer: null,
+      request: { version: '1.3.0', requestedAt: '2026-11-03T11:00:00.000Z', requestedBy: userId, requestedByName: 'Ana Owner' } };
+    await loadLanguage('pt-BR', 'BR');
+    try {
+      section();
+      expect(await screen.findByText(/^A versão 1.3.0 foi solicitada por Ana Owner em .+\. O atualizador a instala/)).toBeDefined();
+      cleanup();
+      stored = { ...stored, request: { ...stored.request!, requestedByName: null } };
+      section();
+      expect(await screen.findByText(/^A versão 1.3.0 foi solicitada por um membro removido da equipe em /)).toBeDefined();
+    } finally { await loadLanguage('en', null); }
   });
   it('shows the current state when another owner asked first, or the offer moved on', async () => {
     const user = userEvent.setup();
@@ -312,10 +334,11 @@ describe('Update now', () => {
   });
   it('still lets an owner withdraw a request left pending after the server stopped using the updater container, in the gym\'s timezone', async () => {
     const user = userEvent.setup();
-    stored = { ...stored, ...sidecar, updater: 'host', offer: null, request: { version: '1.3.0', requestedAt: '2026-11-03T11:00:00.000Z', requestedBy: userId } };
+    stored = { ...stored, ...sidecar, updater: 'host', offer: null,
+      request: { version: '1.3.0', requestedAt: '2026-11-03T11:00:00.000Z', requestedBy: userId, requestedByName: null } };
     section();
-    // 11:00 UTC is 10:00 PM in Sydney.
-    expect(await screen.findByText(/^Version 1.3.0 was requested on Nov 3, 2026, 10:00 PM\./)).toBeDefined();
+    // 11:00 UTC is 10:00 PM in Sydney. The owner who asked has since left the staff.
+    expect(await screen.findByText(/^Version 1.3.0 was requested by a removed staff member on Nov 3, 2026, 10:00 PM\./)).toBeDefined();
     expect(screen.queryByRole('button', { name: 'Update now' })).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Cancel the request' }));
     expect(client.POST).toHaveBeenLastCalledWith('/api/health/auto-update/request/cancel', { body: { revision: 1 } });
