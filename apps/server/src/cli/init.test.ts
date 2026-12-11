@@ -1,23 +1,47 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import {
+  existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { bootstrapSecrets } from '../core/secret-files.js';
 import { initSecretFiles, runInit, secretFileOwners } from './init.js';
 
+/** A link error the next links raise, as on a mount without hard links, or (`afterCheck`) only once the lock's link check passed. */
+const links = vi.hoisted(() => ({ failure: undefined as string | undefined, afterCheck: false }));
+vi.mock('node:fs', async importOriginal => {
+  const fs = await importOriginal<typeof import('node:fs')>();
+  return {
+    ...fs,
+    linkSync: (existing: string, target: string) => {
+      if (links.failure && !(links.afterCheck && target.endsWith('.link')))
+        throw Object.assign(new Error(`${links.failure}: operation not supported, link`), { code: links.failure });
+      fs.linkSync(existing, target);
+    },
+  };
+});
+
 let directory: string;
 beforeEach(() => { directory = mkdtempSync(join(tmpdir(), 'plaingym-init-')); });
-afterEach(() => rmSync(directory, { recursive: true, force: true }));
+afterEach(() => {
+  links.failure = undefined;
+  links.afterCheck = false;
+  rmSync(directory, { recursive: true, force: true });
+});
 
 const path = (name: string) => join(directory, 'secrets', name);
 /** Every secret as a file, as a Compose install names them. */
 const fileEnv = (): NodeJS.ProcessEnv => Object.fromEntries(bootstrapSecrets.map(secret => [secret.file, path(secret.name.toLowerCase())]));
 const read = (name: string) => readFileSync(path(name), 'utf8');
 const snapshot = () => Object.fromEntries(readdirSync(join(directory, 'secrets')).map(name => [name, { content: read(name), mtime: statSync(path(name)).mtimeMs }]));
-const run = (env: NodeJS.ProcessEnv, root = true) => {
+const lock = () => join(directory, 'secrets', '.gym-app-init.lock');
+const run = (env: NodeJS.ProcessEnv, root = true, sleep: (ms: number) => void = () => { throw new Error('The init waited'); }) => {
   const io = { stdout: vi.fn<(line: string) => void>(), stderr: vi.fn<(line: string) => void>() };
-  const status = runInit({ root, chown: vi.fn() }, io, { GYM_HOSTNAME: 'gym.example.org', ...env });
+  const status = runInit({ root, chown: vi.fn(), sleep }, io, { GYM_HOSTNAME: 'gym.example.org', ...env });
   return { status, stdout: io.stdout.mock.calls.map(([line]) => line), stderr: io.stderr.mock.calls.map(([line]) => line) };
 };
 
@@ -106,12 +130,16 @@ describe('gym-app init', () => {
     expect(run({}).stderr).toEqual(['Set the <NAME>_FILE variable of each secret the init should create']);
   });
 
-  it('removes a stopped run\'s partial file and never leaves one', () => {
+  it('removes a stopped run\'s partial file, leaves a newer one that may be another init\'s, and never leaves its own', () => {
     const env = fileEnv();
     expect(run({ SETUP_TOKEN_FILE: env.SETUP_TOKEN_FILE }).status).toBe(0);
-    writeFileSync(join(directory, 'secrets', '.auth_secret.0123456789ab.partial'), 'half');
+    const stopped = join(directory, 'secrets', '.auth_secret.0123456789ab.partial'), writing = join(directory, 'secrets', '.app_password.0123456789ab.partial');
+    writeFileSync(stopped, 'half');
+    writeFileSync(writing, 'half');
+    const old = (Date.now() - 2 * 60_000) / 1000;
+    utimesSync(stopped, old, old);
     expect(run(env).status).toBe(0);
-    expect(readdirSync(join(directory, 'secrets')).sort()).toEqual(bootstrapSecrets.map(secret => secret.name.toLowerCase()).sort());
+    expect(readdirSync(join(directory, 'secrets')).sort()).toEqual([...bootstrapSecrets.map(secret => secret.name.toLowerCase()), basename(writing)].sort());
   });
 
   it('writes the files but fails without an address for the setup link', () => {
@@ -127,4 +155,152 @@ describe('gym-app init', () => {
     expect(result.stdout).toEqual([`generated AUTH_SECRET_FILE ${path('auth_secret')}`]);
     expect(result.stderr).toEqual(['Set SETUP_TOKEN_FILE or SETUP_TOKEN to print the setup link']);
   });
+
+  it.each([
+    ['SETUP_TOKEN', 's'.repeat(31), 'be at least 32 characters', 's'.repeat(32)],
+    ['APP_ENCRYPTION_KEY', 'g'.repeat(64), 'be 64 hex characters', 'C'.repeat(64)],
+    ['APP_ENCRYPTION_KEY', 'c'.repeat(63), 'be 64 hex characters', 'c'.repeat(64)],
+    ['AUTH_SECRET', 'a'.repeat(31), 'be at least 32 characters', 'a'.repeat(32)],
+    ['APP_PASSWORD', 'pass@word/one', 'be URL-safe (letters, digits, -, ., _ and ~)', 'Pass-word_1.~'],
+    ['MAINTENANCE_PASSWORD', 'with space', 'be URL-safe (letters, digits, -, ., _ and ~)', 'without-space'],
+    // Read back without the newline, so a 31-character value would pass as 32 and then differ from its variable.
+    ['AUTH_SECRET', `${'a'.repeat(31)}\n`, 'not end with a newline', 'a'.repeat(32)],
+    ['POSTGRES_PASSWORD', 'any password\n', 'not end with a newline', 'any password'],
+  ])('refuses to seed %s from a value its reader rejects, writing nothing, and seeds it once corrected', (name, value, requirement, corrected) => {
+    const env = fileEnv();
+    const result = run({ ...env, [name]: value });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toEqual([
+      `${name} must ${requirement} to make the file ${name}_FILE names: correct or unset it and run the init again. Refusing to start`,
+    ]);
+    expect(result.stdout).toEqual([]);
+    expect(existsSync(join(directory, 'secrets'))).toBe(false);
+    const again = run({ ...env, [name]: corrected });
+    expect(again.status).toBe(0);
+    expect(read(name.toLowerCase())).toBe(corrected);
+    expect(again.stdout).toContain(`seeded ${name}_FILE ${env[`${name}_FILE`]} from ${name}`);
+  });
+
+  it('refuses two secrets on one file, whether new, spelled another way or linked, writing nothing', () => {
+    const env = fileEnv();
+    const shared = run({ ...env, MAINTENANCE_PASSWORD_FILE: env.APP_PASSWORD_FILE });
+    expect(shared.status).toBe(1);
+    expect(shared.stderr).toEqual([
+      `APP_PASSWORD_FILE and MAINTENANCE_PASSWORD_FILE name the same file: ${env.APP_PASSWORD_FILE}. Give each secret its own file. Refusing to start`,
+    ]);
+    expect(existsSync(join(directory, 'secrets'))).toBe(false);
+    const respelled = join(directory, 'secrets', '.', 'app_password');
+    expect(run({ ...env, MAINTENANCE_PASSWORD_FILE: respelled }).stderr[0]).toMatch(/^APP_PASSWORD_FILE and MAINTENANCE_PASSWORD_FILE name the same file/);
+    // A rerun of a set whose two files are one file (another name linked to it) never lets both roles share it.
+    expect(run(env).status).toBe(0);
+    const before = snapshot();
+    const linked = join(directory, 'app_password_link');
+    linkSync(env.APP_PASSWORD_FILE!, linked);
+    expect(run({ ...env, MAINTENANCE_PASSWORD_FILE: linked }).stderr).toEqual([
+      `APP_PASSWORD_FILE and MAINTENANCE_PASSWORD_FILE name the same file: ${linked}. Give each secret its own file. Refusing to start`,
+    ]);
+    expect(snapshot()).toEqual(before);
+  });
+
+  it('names a mount without hard links, leaving no file, partial or lock, and works once the files can be linked', () => {
+    const env = fileEnv();
+    links.failure = 'EPERM';
+    const result = run(env);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toEqual([
+      `The directory ${join(directory, 'secrets')} doesn't support hard links (EPERM), which the init needs to put each secret file in place whole; ` +
+      'some SMB and CIFS mounts lack them. Keep the secret files on a named volume or a local disk. Refusing to start',
+    ]);
+    expect(result.stdout).toEqual([]);
+    expect(readdirSync(join(directory, 'secrets'))).toEqual([]);
+    links.failure = undefined;
+    expect(run(env).status).toBe(0);
+    expect(readdirSync(join(directory, 'secrets')).sort()).toEqual(bootstrapSecrets.map(secret => secret.name.toLowerCase()).sort());
+  });
+
+  it('names the file and the error when a link fails once the directory passed its link check', () => {
+    const env = fileEnv();
+    links.failure = 'ENOSPC';
+    links.afterCheck = true;
+    const result = run(env);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toEqual([
+      `The init can't put the file ${bootstrapSecrets[0].file} names in place: ${env[bootstrapSecrets[0].file]} (ENOSPC). Refusing to start`,
+    ]);
+    expect(readdirSync(join(directory, 'secrets'))).toEqual([]);
+  });
+
+  it('waits while another init holds the lock, then keeps the files it made', () => {
+    const env = fileEnv();
+    mkdirSync(join(directory, 'secrets'));
+    writeFileSync(lock(), '');
+    const made = 'e'.repeat(64);
+    const sleep = vi.fn(() => {
+      // The other init finishes: its files are in place and its lock is gone.
+      for (const secret of bootstrapSecrets) writeFileSync(path(secret.name.toLowerCase()), made);
+      rmSync(lock());
+    });
+    const result = run(env, true, sleep);
+    expect(sleep).toHaveBeenCalledTimes(1);
+    expect(result.status).toBe(0);
+    expect(result.stdout.slice(0, -1)).toEqual(bootstrapSecrets.map(secret => `kept ${secret.file} ${env[secret.file]}`));
+    expect(result.stdout.at(-1)).toBe(`Setup link: https://gym.example.org/setup#token=${made}`);
+    // A variable that differs from what the other init made is refused, as for any existing file.
+    expect(run({ ...env, AUTH_SECRET: 'f'.repeat(64) }).status).toBe(1);
+  });
+
+  it('removes a stopped init\'s lock: one a minute old at once, a newer one after a minute\'s wait', () => {
+    const env = fileEnv();
+    mkdirSync(join(directory, 'secrets'));
+    writeFileSync(lock(), '');
+    const old = (Date.now() - 2 * 60_000) / 1000;
+    utimesSync(lock(), old, old);
+    expect(run({ SETUP_TOKEN_FILE: env.SETUP_TOKEN_FILE }).status).toBe(0);
+    expect(existsSync(lock())).toBe(false);
+    writeFileSync(lock(), '');
+    let waited = 0;
+    const result = run(env, true, ms => { waited += ms; });
+    expect(result.status).toBe(0);
+    expect(waited).toBe(60_000);
+    expect(readdirSync(join(directory, 'secrets')).sort()).toEqual(bootstrapSecrets.map(secret => secret.name.toLowerCase()).sort());
+  });
+
+  it('leaves a lock a later init took over, rather than release another init\'s lock', () => {
+    const env = fileEnv();
+    let replaced = false;
+    const chown = vi.fn(() => {
+      if (replaced) return;
+      // A later init judged this one stopped, removed its lock and took its own.
+      rmSync(lock());
+      writeFileSync(lock(), 'later');
+      replaced = true;
+    });
+    expect(initSecretFiles(env, { root: true, chown, sleep: () => { throw new Error('The init waited'); } })).toHaveLength(bootstrapSecrets.length);
+    expect(readFileSync(lock(), 'utf8')).toBe('later');
+  });
+
+  it('ends two inits started at once with one complete set of files, which both print', async () => {
+    const env: NodeJS.ProcessEnv = {
+      ...process.env, ...fileEnv(), GYM_HOSTNAME: 'gym.example.org', INIT_MODULE: new URL('./init.ts', import.meta.url).href, START_AT: String(Date.now() + 5_000),
+    };
+    // Each child loads the init, waits for the shared start time, then runs it as the image's root init does.
+    const child = [
+      'const { runInit } = await import(process.env.INIT_MODULE);',
+      'while (Date.now() < Number(process.env.START_AT));',
+      'const lines = [];',
+      'const status = runInit({ root: true, chown() {} }, { stdout: line => lines.push(line), stderr: line => lines.push(`stderr ${line}`) });',
+      'process.stdout.write(JSON.stringify({ status, lines }));',
+    ].join('\n');
+    const runs = await Promise.all(Array.from({ length: 4 }, () => promisify(execFile)(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', child], {
+      cwd: fileURLToPath(new URL('../../', import.meta.url)), windowsHide: true, timeout: 30_000, env,
+    })));
+    const results = runs.map(({ stdout }) => JSON.parse(stdout) as { status: number; lines: string[] });
+    for (const result of results) expect(result).toMatchObject({ status: 0 });
+    expect(readdirSync(join(directory, 'secrets')).sort()).toEqual(bootstrapSecrets.map(secret => secret.name.toLowerCase()).sort());
+    for (const secret of bootstrapSecrets) {
+      expect(read(secret.name.toLowerCase())).toMatch(/^[0-9a-f]{64}$/);
+      expect(results.filter(result => result.lines.includes(`generated ${secret.file} ${env[secret.file]}`))).toHaveLength(1);
+    }
+    for (const result of results) expect(result.lines.at(-1)).toBe(`Setup link: https://gym.example.org/setup#token=${read('setup_token')}`);
+  }, 60_000);
 });

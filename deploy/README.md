@@ -496,9 +496,19 @@ files. The entrypoint passes it straight through, so a service can run it as
 `<NAME>_FILE` is set, it keeps an existing file unchanged; a missing one is
 seeded from the variable when that is set, otherwise made from 32 random bytes
 as 64 hex characters (the installer's length). It checks every secret before
-writing the first file and refuses a variable that differs from an existing
-file. A file is written whole beside its target and then linked into place, so it
-never replaces one and a stopped run never leaves part of a secret. The init runs
+writing the first file, and refuses, naming the variable but never its value: a
+variable that differs from an existing file; a variable that would seed a file
+its reader can't use (an `APP_PASSWORD` or `MAINTENANCE_PASSWORD` that isn't
+URL-safe, an `APP_ENCRYPTION_KEY` that isn't 64 hex characters, an `AUTH_SECRET`
+or `SETUP_TOKEN` under 32 characters, or any value ending in a newline, which its
+file is read without), so correcting it and running the init again
+works; and two `<NAME>_FILE` variables naming one file. A file is written whole
+beside its target and then linked into place, so it never replaces one and a
+stopped run never leaves part of a secret; a directory without hard links (some
+SMB and CIFS mounts) is refused by name before any file is written. Two inits at
+once take turns through a lock file in the directory (`.gym-app-init.lock`, removed
+when each finishes, and by a waiting init once it is a minute old or held for a
+minute), so both end with the one set of files. The init runs
 as root (`user: "0"`) with Docker's default capabilities, or at least `CHOWN` and
 `DAC_OVERRIDE`, so each new file gets the owner and mode above and it can read
 every existing one; without root it refuses to create a file.

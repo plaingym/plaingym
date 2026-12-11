@@ -24,12 +24,43 @@ export type BootstrapSecret = (typeof bootstrapSecrets)[number];
 /** A secret file the process can't use. Its message names variables and paths, never a value. */
 export class SecretFileError extends Error {}
 
+/** Characters a password can hold as it is in the database URLs the image builds (RFC 3986's unreserved set). */
+const urlSafe = /^[A-Za-z0-9._~-]+$/;
+/**
+ * What each secret's value must be for its reader to accept it, as that reader checks it: the app's database URLs
+ * (built here and in `deploy/container/secret-files.sh`) insert a role password as it is, the app refuses an
+ * `APP_ENCRYPTION_KEY` that isn't 64 hex characters (`parseEncryptionKey`) and an `AUTH_SECRET` under 32 characters,
+ * and the setup link and wizard refuse a `SETUP_TOKEN` under 32 characters. PostgreSQL itself takes any password.
+ */
+export const secretValueRules: Record<BootstrapSecret['name'], { readonly accepts: (value: string) => boolean; readonly requirement: string } | undefined> = {
+  POSTGRES_PASSWORD: undefined,
+  APP_PASSWORD: { accepts: value => urlSafe.test(value), requirement: 'be URL-safe (letters, digits, -, ., _ and ~)' },
+  MAINTENANCE_PASSWORD: { accepts: value => urlSafe.test(value), requirement: 'be URL-safe (letters, digits, -, ., _ and ~)' },
+  APP_ENCRYPTION_KEY: { accepts: value => /^[a-f0-9]{64}$/i.test(value), requirement: 'be 64 hex characters' },
+  AUTH_SECRET: { accepts: value => value.length >= 32, requirement: 'be at least 32 characters' },
+  SETUP_TOKEN: { accepts: value => value.length >= 32, requirement: 'be at least 32 characters' },
+};
+
 export const secretFileMessages = {
   unreadable: (secret: BootstrapSecret, path: string) => `${secret.file} names a file that can't be read: ${path}. Refusing to start`,
   empty: (secret: BootstrapSecret, path: string) => `${secret.file} names an empty file: ${path}. Refusing to start`,
   conflict: (secret: BootstrapSecret) =>
     `${secret.name} is set and differs from the file ${secret.file} names; remove one of the two. Refusing to start`,
+  unusable: (secret: BootstrapSecret, requirement: string) =>
+    `${secret.name} must ${requirement} to make the file ${secret.file} names: correct or unset it and run the init again. Refusing to start`,
+  samePath: (first: BootstrapSecret, second: BootstrapSecret, path: string) =>
+    `${first.file} and ${second.file} name the same file: ${path}. Give each secret its own file. Refusing to start`,
 };
+
+/**
+ * Refuses a value its reader would reject, naming the variable and never the value. A value ending in a newline is
+ * read from its file without it, so it would differ from its own variable on every later run.
+ */
+export function assertUsableSecret(secret: BootstrapSecret, value: string): void {
+  if (value.endsWith('\n')) throw new SecretFileError(secretFileMessages.unusable(secret, 'not end with a newline'));
+  const rule = secretValueRules[secret.name];
+  if (rule && !rule.accepts(value)) throw new SecretFileError(secretFileMessages.unusable(secret, rule.requirement));
+}
 
 /** A secret file's value: its content without trailing newlines, as the PostgreSQL image reads its own `*_FILE`. */
 export function secretFileValue(secret: BootstrapSecret, path: string, content: string): string {

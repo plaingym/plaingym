@@ -104,7 +104,7 @@ and the Repo compliance workflow runs them even for Markdown-only changes.
 | `APP_PASSWORD` | none | The `app` role's password. |
 | `MAINTENANCE_PASSWORD` | none | The `maintenance` role's password. |
 
-Passwords must be URL-safe (the installer uses hex). Changing one in `.env` doesn't
+Passwords must be URL-safe: letters, digits, `-`, `.`, `_` and `~` (the installer uses hex). Changing one in `.env` doesn't
 change an existing database: the roles keep the password they were created with.
 
 ## Secrets as files

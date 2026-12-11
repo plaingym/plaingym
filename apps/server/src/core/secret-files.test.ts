@@ -5,7 +5,10 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
-import { readSecretFiles, SecretFileError } from './secret-files.js';
+import { setupLink } from '../areas/setup/setup.token.js';
+import { authConfig } from '../infra/auth/config.js';
+import { assertUsableSecret, bootstrapSecrets, readSecretFiles, SecretFileError, secretValueRules } from './secret-files.js';
+import { parseEncryptionKey } from './secrets.js';
 
 const root = fileURLToPath(new URL('../../../../', import.meta.url));
 const directory = mkdtempSync(join(tmpdir(), 'plaingym-secret-files-'));
@@ -125,5 +128,38 @@ describe.skipIf(!shell)('the PostgreSQL role script', () => {
     expect(result.status).not.toBe(0);
     expect(result.stderr.trim()).toBe(message);
     expect(result.stdout).toBe('');
+  });
+});
+
+describe('the values a secret file can be made from', () => {
+  const accepts = (name: keyof typeof secretValueRules, value: string) => secretValueRules[name]?.accepts(value) ?? true;
+  const readerAccepts = (check: () => unknown) => { try { check(); return true; } catch { return false; } };
+  const samples = ['', 'a'.repeat(31), 'a'.repeat(32), 'A'.repeat(64), 'f'.repeat(64), 'g'.repeat(64), '0'.repeat(63), `${'0'.repeat(64)}0`, 'p@ss/w:rd#?%', 'a%41b', 'with space', 'Pass-word_1.~'];
+
+  it.each(samples)('accepts %j where each secret\'s reader does', value => {
+    expect(accepts('APP_ENCRYPTION_KEY', value)).toBe(readerAccepts(() => parseEncryptionKey(value)));
+    expect(accepts('SETUP_TOKEN', value)).toBe(readerAccepts(() => setupLink('https://gym.example.org', value)));
+    expect(accepts('AUTH_SECRET', value)).toBe(readerAccepts(() => authConfig({ AUTH_SECRET: value })));
+    // A role password goes into the database URL as it is: one the rule accepts comes back out of that URL unchanged,
+    // decoded as the database client decodes it. The rule is the documented one, stricter than the URL parser.
+    const roundTrips = readerAccepts(() => {
+      if (!value || decodeURIComponent(new URL(`postgres://app:${value}@postgres:5432/plaingym`).password) !== value) throw new Error('changed');
+    });
+    if (accepts('APP_PASSWORD', value)) expect(roundTrips).toBe(true);
+    expect(accepts('APP_PASSWORD', value)).toBe(/^[A-Za-z0-9._~-]+$/.test(value));
+    expect(accepts('MAINTENANCE_PASSWORD', value)).toBe(accepts('APP_PASSWORD', value));
+    expect(accepts('POSTGRES_PASSWORD', value)).toBe(true);
+  });
+
+  it.each(['p@ss/w:rd#?%', 'a%41b', 'a:b', 'a/b'])('refuses a role password %j that the database URL would change', value => {
+    expect(accepts('APP_PASSWORD', value)).toBe(false);
+  });
+
+  it('refuses naming the variable and its file, never the value', () => {
+    const value = 'short-setup-token';
+    const secret = bootstrapSecrets.find(entry => entry.name === 'SETUP_TOKEN')!;
+    expect(() => assertUsableSecret(secret, value)).toThrow(new SecretFileError(
+      'SETUP_TOKEN must be at least 32 characters to make the file SETUP_TOKEN_FILE names: correct or unset it and run the init again. Refusing to start'));
+    expect(() => assertUsableSecret(secret, 'x'.repeat(32))).not.toThrow();
   });
 });
