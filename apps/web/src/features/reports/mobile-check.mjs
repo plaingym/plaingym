@@ -32,7 +32,7 @@ try {
   await build({ root, build: { outDir, emptyOutDir: true, rollupOptions: { input: fileURLToPath(new URL('./browser-fixture.html', import.meta.url)) } } });
   server = await preview({ root, build: { outDir }, preview: { host, port: 5199, strictPort: true } });
   browser = await chromium.launch({ headless: true });
-  for (const width of [360, 1280]) {
+  for (const width of [360, 768, 1280]) {
     const context = await browser.newContext({ viewport: { width, height: 900 } }), page = await context.newPage();
     page.setDefaultTimeout(10000);
     await page.clock.setFixedTime(new Date('2026-11-10T12:00:00Z'));
@@ -66,6 +66,24 @@ try {
       const small = await page.locator('button:visible, input:visible, select:visible').evaluateAll(elements => elements
         .filter(el => { const rect = el.getBoundingClientRect(); return rect.width < 44 || rect.height < 44; }).map(el => el.outerHTML));
       expect(small).toEqual([]);
+      // Every table that is wider than its box says so, and its last column scrolls into view beside the pinned first column.
+      // The hint follows a resize observer, so give it a moment after the table appears.
+      await expect.poll(() => page.locator('[role=region]:has(table)').evaluateAll(regions => regions.every(region =>
+        (region.scrollWidth > region.clientWidth + 1) === Boolean(region.getAttribute('aria-describedby'))))).toBe(true);
+      const tables = await page.locator('[role=region]:has(table)').evaluateAll(regions => regions.map(region => {
+        const wide = region.scrollWidth > region.clientWidth + 1;
+        const hint = region.getAttribute('aria-describedby');
+        const hinted = Boolean(hint && document.getElementById(hint)?.checkVisibility());
+        region.scrollLeft = region.scrollWidth;
+        const box = region.getBoundingClientRect();
+        const cells = [...region.querySelectorAll('thead th')].map(cell => cell.getBoundingClientRect());
+        const last = cells.at(-1), first = cells[0];
+        const reachable = Boolean(last && last.right <= box.right + 1 && first && first.left >= box.left - 1 && first.right <= last.left + 1);
+        region.scrollLeft = 0;
+        return { name: region.getAttribute('aria-label'), wide, hinted, reachable };
+      }));
+      for (const table of tables) expect(table).toEqual({ ...table, hinted: table.wide, reachable: true });
+      if (width === 1280) expect(tables.filter(table => table.wide)).toEqual([]);
       const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
       expect(axe.violations.map(v => ({ id: v.id, nodes: v.nodes.map(n => n.target) }))).toEqual([]);
       expect(errors).toEqual([]);
@@ -115,7 +133,7 @@ try {
     await page.getByText('You do not have permission to view reports.').waitFor(); expect(requested).toEqual([]); await check('front-desk');
     await context.close();
   }
-  console.log('Reports passed at 360px and 1280px: all four views, program and class tag filtering, week selection, actual CSV downloads, empty and error states, coach/front-desk access, overflow, 44px targets and axe.');
+  console.log('Reports passed at 360px, 768px and 1280px: all four views, program and class tag filtering, week selection, actual CSV downloads, empty and error states, coach/front-desk access, overflow, scroll hints with the last column reachable (no table scrolling at 1280px), 44px targets and axe.');
 } finally {
   clearTimeout(timeout);
   await browser?.close();

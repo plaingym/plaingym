@@ -51,8 +51,17 @@ in that same answer show Upcoming. Labels use only the snapshot, so browser
 clock differences and time spent viewing an answer cannot change its statuses.
 
 Small SVG bar and line charts have descriptions, legends and their data tables
-immediately below. Tables scroll within labelled, keyboard-focusable containers
-on phones. Revenue has one section per currency, with separate tax rows and a
+immediately below. Every report table follows one pattern (`table.tsx`): the
+first column (the period) stays pinned while the other columns scroll inside a
+labelled, keyboard-focusable box, never the page. While the table is wider than
+its box, a hint above it says to scroll sideways (and describes the box) and a
+shade marks the right edge until the last column is in view. Headings wrap and
+cells are compact, so beside the admin navigation at 1280 px a table fits unless
+its names or amounts are unusually long; on phones and tablets the wide ones scroll. A table longer than 24 rows pages
+(**Previous rows**, **Next rows**, with the rows shown), breaking only between
+periods, so a month's coaches or a week's programs stay together; a period
+longer than a page gets its own page, and new data starts again on the first
+page. The CSV always holds every row. Revenue has one section per currency, with separate tax rows and a
 total including tax; it never adds currencies together. The table and the chart
 show amounts as money in the page's display locale (`@plaingym/shared/money`);
 the CSV file keeps them as plain decimals alongside currency codes.
@@ -81,7 +90,8 @@ parity. After installing the `e2e/` dependencies and pinned Playwright Chromium
 `pnpm --dir e2e exec playwright install chromium`; a worktree's `pnpm install`
 leaves them out, and without them the script says so and exits 1),
 run `node apps/web/src/features/reports/mobile-check.mjs` for standalone browser
-checks at 360 and 1280 px. It uses `E2E_LOOPBACK`, mocks API answers, checks axe,
-page overflow, 44 px controls and a real CSV download, and saves screenshots in
+checks at 360, 768 and 1280 px, inside the admin shell's widths. It uses `E2E_LOOPBACK`, mocks API answers, checks axe,
+page overflow, the scroll hint on every table wider than its box with its last column reachable beside
+the pinned first one (and no table wider than its box at 1280 px), 44 px controls and a real CSV download, and saves screenshots in
 `coverage/reports/`. It closes its browser and preview server when finished.
 The End-to-end workflow runs it.
