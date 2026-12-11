@@ -5,9 +5,9 @@ import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { KeyRotationPartialError, KeyRotationRefusedError, KeyRotationUnstartedError } from './restore.rotate-key.js';
 
-const mocks = vi.hoisted(() => ({ command: vi.fn(), initialize: vi.fn(), close: vi.fn(), report: vi.fn(), resume: vi.fn(), init: vi.fn() }));
+const mocks = vi.hoisted(() => ({ command: vi.fn(), initialize: vi.fn(), close: vi.fn(), report: vi.fn(), resume: vi.fn(), init: vi.fn(), setupLink: vi.fn() }));
 vi.mock('@plaingym/db/client', () => ({ initializeDatabase: mocks.initialize, closeDatabase: mocks.close }));
-vi.mock('./init.js', () => ({ runInit: mocks.init }));
+vi.mock('./init.js', () => ({ runInit: mocks.init, runSetupLink: mocks.setupLink }));
 vi.mock('./restore.js', () => ({ maintenanceCommand: mocks.command, reportRestoreResume: mocks.resume, snapshotCheckTimeoutMs: 30_000 }));
 vi.mock('./restore.failure.js', () => ({ reportMaintenanceFailure: mocks.report }));
 vi.mock('./restore.rotate-key.js', () => {
@@ -104,4 +104,31 @@ it('runs the init before the secret files exist, as root only when the process i
     expect(mocks.init).toHaveBeenCalledExactlyOnceWith({ root: process.getuid?.() === 0 }, expect.anything());
     expect(mocks.command).not.toHaveBeenCalled();
   } finally { vi.unstubAllEnvs(); }
+});
+
+it('waits for the setup link with --setup-link, reading no secret file first', async () => {
+  vi.resetModules();
+  stubSecrets({ SETUP_TOKEN_FILE: join(tmpdir(), 'plaingym-entry-missing', 'setup-token') });
+  try {
+    process.argv = ['node', 'maintenance.mjs', 'init', '--setup-link'];
+    mocks.setupLink.mockResolvedValueOnce(0);
+    await import('./restore.entry.js');
+    expect(process.exitCode).toBe(0);
+    expect(mocks.setupLink).toHaveBeenCalledOnce();
+    expect(mocks.init).not.toHaveBeenCalled();
+    expect(mocks.command).not.toHaveBeenCalled();
+  } finally { vi.unstubAllEnvs(); }
+});
+
+it('refuses any other init argument', async () => {
+  vi.resetModules();
+  const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+  try {
+    process.argv = ['node', 'maintenance.mjs', 'init', '--link'];
+    await import('./restore.entry.js');
+    expect(process.exitCode).toBe(2);
+    expect(stderr).toHaveBeenCalledWith('Usage: gym-app init [--setup-link]\n');
+    expect(mocks.init).not.toHaveBeenCalled();
+    expect(mocks.setupLink).not.toHaveBeenCalled();
+  } finally { stderr.mockRestore(); }
 });

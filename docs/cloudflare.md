@@ -231,10 +231,30 @@ the installer doesn't set up and which need changes of your own to the server:
   `TRUST_CLOUDFLARE` handling no longer applies as written. See
   [Cloudflare Tunnel](https://developers.cloudflare.com/tunnel/).
 
+## Through a Cloudflare Tunnel
+
+The one-file Compose install for a NAS ([install on a NAS](install-nas.md#through-a-cloudflare-tunnel))
+can reach Cloudflare through a tunnel instead: a `tunnel` container runs Cloudflare's
+`cloudflared` with the tunnel's token, connects out to Cloudflare, and Cloudflare sends the
+gym's visitors back through it to Caddy, at `http://caddy:8081`. The tunnel's public
+hostname makes the proxied DNS record, Cloudflare's edge holds the certificate, and nothing
+on the NAS is open to the internet. The **rate-limiting rule** of [Set it up](#set-it-up)
+(step 3) applies the same way; the rest of that list is for the installer.
+
+Nothing outside the project reaches Caddy's port 8081 (it isn't published; Caddy and the
+tunnel share a network of their own, and only the project's app and setup-link containers
+share Caddy's other one), and Cloudflare writes `CF-Connecting-IP` itself,
+replacing any a visitor sends, so there Caddy gives the app the visitor's address from that
+header alone. `TRUST_CLOUDFLARE` stays empty in this route: Caddy's forwarded address there
+is the visitor's, never one in Cloudflare's ranges. `CLOUDFLARE_ORIGIN_SECRET` isn't needed
+either, since nothing reaches the gym around the tunnel. Turn on **Always Use HTTPS** under
+**SSL/TLS → Edge Certificates**: the tunnel would also carry a plain HTTP request.
+
 ## Limits
 
-The server also accepts connections that don't come through the proxy, so someone who
-learns its address can reach it directly, around Cloudflare's protections. Cloudflare's
+The installer's server also accepts connections that don't come through the proxy, so
+someone who learns its address can reach it directly, around Cloudflare's protections (a
+[tunnel](#through-a-cloudflare-tunnel) has no such way around it). Cloudflare's
 ranges are shared by every Cloudflare customer, so traffic sent from inside Cloudflare's
 network can set `CF-Connecting-IP` itself and get around per-address limits (not sign-in
 itself, and not the per-account sign-in limit). Keep the server's address private. The

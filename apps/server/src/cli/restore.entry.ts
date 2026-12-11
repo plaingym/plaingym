@@ -4,14 +4,19 @@
 import { initializeDatabase, closeDatabase } from '@plaingym/db/client';
 import { maintenanceCommand, reportRestoreResume, snapshotCheckTimeoutMs } from './restore.js';
 import { readSecretFiles, SecretFileError } from '../core/secret-files.js';
-import { runInit } from './init.js';
+import { runInit, runSetupLink } from './init.js';
 
 const args = process.argv.slice(2);
 if (args[0] === 'init') {
-  // `gym-app init` creates the secret files, so it runs before they exist and reads none of them first.
-  process.exitCode = runInit({ root: process.getuid?.() === 0 }, {
-    stdout: line => process.stdout.write(line + '\n'), stderr: line => process.stderr.write(line + '\n'),
-  });
+  // `gym-app init` creates the secret files, so it runs before they exist and reads none of them first; with
+  // `--setup-link` it waits for the gym's address to reach the install, then prints the setup link.
+  const io = { stdout: (line: string) => process.stdout.write(line + '\n'), stderr: (line: string) => process.stderr.write(line + '\n') };
+  if (args.length === 1) process.exitCode = runInit({ root: process.getuid?.() === 0 }, io);
+  else if (args.length === 2 && args[1] === '--setup-link') process.exitCode = await runSetupLink(io);
+  else {
+    io.stderr('Usage: gym-app init [--setup-link]');
+    process.exitCode = 2;
+  }
 } else {
   await maintenance();
 }

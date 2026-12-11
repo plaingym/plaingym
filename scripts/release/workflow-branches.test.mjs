@@ -182,11 +182,13 @@ test('a task branch that changes deploy/ runs the deploy shell tests as Image ch
   assert.doesNotMatch(block(text.split('\n'), '  shell:').join('\n'), /docker\/|build-image|docker build/);
   const install = block(text.split('\n'), '  compose-install:');
   assert.deepEqual(install.map((line) => line.trim()).filter((line) => line.startsWith('run: ')),
-    ['run: echo "VERSION=$(node scripts/release/version-cli.mjs)" >> "$GITHUB_ENV"', 'run: node deploy/test/nas-install.mjs "$IMAGE"']);
+    ['run: echo "VERSION=$(node scripts/release/version-cli.mjs)" >> "$GITHUB_ENV"', 'run: node deploy/test/nas-install.mjs "$IMAGE"',
+      'run: node deploy/test/nas-https.mjs "$IMAGE"']);
   assert.ok(install.some((line) => line.trim() === 'cache-from: type=gha,scope=image-amd64'));
   assert.ok(!install.some((line) => line.includes('cache-to')), 'a task branch writes no image cache');
   for (const file of ['deploy-tests.yml', 'image.yml'])
-    assert.ok(read(file).split('\n').some((line) => line.trim() === 'run: node deploy/test/nas-install.mjs "$IMAGE"'), file);
+    for (const script of ['nas-install', 'nas-https'])
+      assert.ok(read(file).split('\n').some((line) => line.trim() === `run: node deploy/test/${script}.mjs "$IMAGE"`), `${file}: ${script}`);
   assert.deepEqual(pushBranches(read('image.yml')), ['main', 'next', 'integration/**']);
 });
 

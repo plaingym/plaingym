@@ -4,13 +4,13 @@
 | Document | For | What it covers |
 | :--- | :--- | :--- |
 | [install.md](install.md) | Gym owners | Install PlainGym on a new server: DNS, SSH, one command, the setup link. |
-| [install-nas.md](install-nas.md) | Gym owners | Install PlainGym on a NAS from one Compose file: why a server is usually better, the two values to fill in, ports, where the setup link appears, backups and updating by hand. |
+| [install-nas.md](install-nas.md) | Gym owners | Install PlainGym on a NAS from one Compose file: why a server is usually better, the two values to fill in, how visitors reach it (a Cloudflare Tunnel, the NAS's reverse proxy, router ports, or local test mode and leaving it), where the setup link appears, backups and updating by hand. |
 | [updating.md](updating.md) | Gym owners | What happens each night: the automatic patch update, where to see its result, and what to do when it fails. |
 | [update-by-hand.md](update-by-hand.md) | Gym owners | Update to a minor or major release by hand, and roll back to the previous version. |
 | [restoring.md](restoring.md) | Gym owners | Restore after losing a server: from the setup wizard or the command line, and what to check afterwards. |
 | [self-hosting.md](self-hosting.md) | Gym owners and operators | The overview: requirements, the setup wizard, Stripe, sign-in, backups, updates, day-to-day operation, rotating the encryption key. |
 | [install-reference.md](install-reference.md) | Operators | The installer's checks and steps, the DNS check, cloud-init, Docker Compose by hand, and the update timer on a hand-made install. |
-| [cloudflare.md](cloudflare.md) | Gym owners and operators | Putting the server behind Cloudflare's proxy: settings, the rate-limit rule, the optional secret header, and what can go wrong. |
+| [cloudflare.md](cloudflare.md) | Gym owners and operators | Putting the server behind Cloudflare's proxy: settings, the rate-limit rule, the NAS install's Cloudflare Tunnel, the optional secret header, and what can go wrong. |
 | [update-reference.md](update-reference.md) | Operators | The updater's details: banner rules, kept images, host files, the signing key, rollback floors and forward recovery. |
 | [restore-reference.md](restore-reference.md) | Operators | Backup keys, payment reconciliation after a restore, every restore error, and resuming an interrupted restore. |
 | [versioning.md](versioning.md) | Owners and maintainers | Version meanings, compatibility, build identity, and preparing a signed release. |

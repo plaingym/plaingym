@@ -313,8 +313,9 @@ grep -qx "release_key=$(sed '/^-----/d' "$temporary/public.pem" | tr -d '\n')" "
 [ "$(diff "$temporary/archive/deploy/bootstrap.sh" "$bootstrap" | grep -c '^>')" = 3 ]
 
 # The one-file Compose install's assets (release/nas-assets.txt) are in the signed manifest with their SHA-256s, and
-# only those: compose.yaml with every image pinned by digest, the app's by the pushed index, and the config files
-# written inline; and compose-files.zip. Built the same way again, they're the same bytes.
+# only those: compose.yaml with every image pinned by digest (the app's, by the pushed index, for the init, the app and
+# the setup-link service; PostgreSQL's, Caddy's and the tunnel's), and the config files written inline; and
+# compose-files.zip. Built the same way again, they're the same bytes.
 nas="$temporary/release/nas"
 nas_compose="$nas/compose.yaml"
 [ -f "$nas_compose" ] && [ -f "$nas/compose-files.zip" ]
@@ -324,9 +325,9 @@ for nas_file in "$nas"/*; do
   nas_count=$((nas_count + 1))
 done
 [ "$nas_count" -eq 2 ] && [ "$(grep -c '^nas\.' "$manifest")" -eq 2 ]
-[ "$(grep -c '^    image: ' "$nas_compose")" -eq 4 ]
+[ "$(grep -c '^    image: ' "$nas_compose")" -eq 6 ]
 if grep '^    image: ' "$nas_compose" | grep -v '@sha256:[a-f0-9]\{64\}$'; then echo 'The Compose install asset has an image without a digest.' >&2; exit 1; fi
-[ "$(grep -cx "    image: $registry/release-test/app:v1.2.3@$digest" "$nas_compose")" -eq 2 ]
+[ "$(grep -cx "    image: $registry/release-test/app:v1.2.3@$digest" "$nas_compose")" -eq 3 ]
 for service in postgres caddy; do
   [ "$(compose_image "$nas_compose" "$service")" = "$(compose_image "$temporary/compose.yaml" "$service")" ]
 done

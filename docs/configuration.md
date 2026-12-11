@@ -79,13 +79,15 @@ and the Repo compliance workflow runs them even for Markdown-only changes.
 
 | Variable | Default | Meaning |
 | :--- | :--- | :--- |
-| `PUBLIC_ORIGIN` | `https://` + `GYM_HOSTNAME` | The origin browsers use, when it isn't `https://GYM_HOSTNAME` (development sets the Vite server's origin). Scheme, host and port only. |
+| `PUBLIC_ORIGIN` | `https://` + `GYM_HOSTNAME` | The origin browsers use, when it isn't `https://GYM_HOSTNAME` (development sets the Vite server's origin). Scheme, host and port only. With `HTTPS_ROUTE` set, the one-file Compose install's init refuses one other than `https://GYM_HOSTNAME`, the address Caddy serves. |
 | `HOST` | `127.0.0.1` | The address the server listens on. Compose sets `0.0.0.0` inside the container. |
 | `PORT` | `3000` | The port the server listens on. |
 | `TRUST_PROXY` | unset | `true` makes the last `X-Forwarded-For` entry the client address (for rate limits and sign-in). Set only when a reverse proxy is the app's only peer, as Caddy is in Compose. |
 | `TRUST_CLOUDFLARE` | unset | `true` (written by the installer, and by the demo installer, when the hostname is proxied by Cloudflare) reads the client address from `CF-Connecting-IP` when the address the trusted proxy forwarded is in Cloudflare's published ranges (`deploy/cloudflare-ranges.txt`); from any other address the header is ignored. Needs `TRUST_PROXY=true`. Any other value leaves it off. See [cloudflare.md](cloudflare.md) and its limits in [security-model.md](security-model.md). |
-| `LOCAL_TEST_MODE` | unset | `true` makes this a test install, for trying the app on your own network before it has a public address: every admin, portal and kiosk screen, the setup wizard (from the step after the owner's account) and the Health page say so. While it is on, the server refuses live Stripe keys in setup and in **Settings → Payments** (test-mode keys only), and refuses to turn billing, member emails or member texts on in **Settings → Go-live**, whose checklist says why; turning one off still works. Set up a Cloudflare Tunnel or router ports, then remove it to take payments and invite members; the data stays. Read at start; any other value leaves it off. |
-| `PLAINGYM_ORIGIN_NONCE` | unset | Written by the installer: a random value Caddy serves at `/.well-known/plaingym-origin`, which the installer fetches through the hostname before printing the setup link. Not a secret. |
+| `LOCAL_TEST_MODE` | unset | `true` makes this a test install, for trying the app on your own network before it has a public address: every admin, portal and kiosk screen, the setup wizard (from the step after the owner's account) and the Health page say so. While it is on, the server refuses live Stripe keys in setup and in **Settings → Payments** (test-mode keys only), and refuses to turn billing, member emails or member texts on in **Settings → Go-live**, whose checklist says why; turning one off still works. Set up a Cloudflare Tunnel or router ports, then remove it to take payments and invite members; the data stays. Read at start; any other value leaves it off. The one-file Compose install sets it from its `x-https` line, with the NAS's own address and a certificate for it ([install on a NAS](install-nas.md#local-test-mode)). |
+| `PLAINGYM_ORIGIN_NONCE` | unset | Written by the installer: a random value Caddy serves at `/.well-known/plaingym-origin`, which the installer fetches through the hostname before printing the setup link. Not a secret. The one-file Compose install keeps it in a file instead (`PLAINGYM_ORIGIN_NONCE_FILE`, made by `gym-app init`), and its setup-link service does the fetching ([deploy README](../deploy/README.md#https-routes)). |
+| `PLAINGYM_ORIGIN_NONCE_FILE` | unset | Read by `gym-app init` and `gym-app init --setup-link` only, in the one-file Compose install: the file holding the value Caddy serves at `/.well-known/plaingym-origin`. With it set, the init keeps or makes the file (and local test mode's certificate beside it) and leaves the setup link to `gym-app init --setup-link`, which prints it once the value comes back through the gym's address. |
+| `HTTPS_ROUTE` | unset | Read by Caddy, `gym-app init` and `gym-app init --setup-link` in the one-file Compose install, set from its `x-https` line: `certificate` (Caddy's own certificate, the default), `tunnel`, `proxy` or `local`. The Caddyfile serves the matching site; the init refuses an address that doesn't suit the route, such as a public name in local test mode ([HTTPS routes](../deploy/README.md#https-routes)). |
 | `SOURCE_URL` | the source the image was built from (a release's `…/tree/<tag>`, baked into the image as `IMAGE_SOURCE_URL`), else `https://github.com/plaingym/plaingym` | Where the "Source code" link points (AGPL section 13). When the image carries its own link, the repository root counts as unset, so an older `compose.yaml` that passes it still gets the release's tag. A modified install must point it at its own source. |
 | `IMAGE_SOURCE_URL` | set by the image build | The source link the image was built with, used when `SOURCE_URL` is unset, empty or only the repository root. Not set in `.env`. |
 
@@ -326,6 +328,17 @@ image updates preserve their local Compose configuration.
 | `CADDY_MEMORY_LIMIT` | `128m` (`384m` in the one-file Compose install) | The Caddy container's memory limit. The one-file Compose install's Caddy runs without the TCP buffer sysctls above, so its limit is larger ([deploy notes](../deploy/README.md)). |
 | `CADDY_ACCESS_LOG` | `discard` | `stderr` turns on Caddy's access log (`deploy/README.md`, "Access log"). |
 | `CLOUDFLARE_ORIGIN_SECRET` | unset (off) | Behind Cloudflare's proxy only, optional: Caddy answers 403 to every request whose `X-Origin-Secret` header doesn't match this value (or one of two, separated by a comma, while changing it), then removes the header before the app sees it; Caddy's logs never keep it. Unset or empty checks nothing. A mistake here or in Cloudflare locks every visitor out: read [Require a secret header](cloudflare.md#require-a-secret-header-optional) first. `install.sh --cloudflare-origin-secret` writes it. |
+
+The one-file Compose install (`deploy/compose.nas.yaml`, [install on a NAS](install-nas.md))
+reads these as well; its `x-https` and `x-tunnel-token` lines hold their usual values
+([HTTPS routes](../deploy/README.md#https-routes)).
+
+| Variable | Default | Meaning |
+| :--- | :--- | :--- |
+| `PROXY_PORT` | `8080` | With the NAS's proxy route: the port on the NAS's loopback where Caddy answers plain HTTP for the NAS's reverse proxy. |
+| `TUNNEL_TOKEN` | empty | With the tunnel route: the Cloudflare Tunnel's token, which the `tunnel` container (`cloudflared`) runs with. Anyone who has it can run the tunnel. |
+| `TUNNEL_MEMORY_LIMIT` | `128m` | The `tunnel` container's memory limit. |
+| `SETUP_LINK_MEMORY_LIMIT` | `256m` | The `setup-link` container's memory limit. |
 
 ## Automatic patch updates
 

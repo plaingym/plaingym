@@ -9,6 +9,10 @@ import {
   assertSameSecret, bootstrapSecrets, SecretFileError, secretFileMessages, secretFileValue, type BootstrapSecret, type SecretReader,
 } from '../core/secret-files.js';
 import { setupLink } from '../areas/setup/setup.token.js';
+import {
+  checkRoute, initOriginFiles, installOrigin, localCertificateFiles, originCheck, readNonce, RouteError, setupState, waitUntil,
+  type FetchOrigin, type OriginFileOptions, type SetupState, type WaitOptions,
+} from './https-route.js';
 
 /**
  * Each file's owner and mode: `node` (1000) in the app image, `postgres` (999) in the Debian PostgreSQL image
@@ -24,6 +28,7 @@ export interface InitOptions {
   /** Whether the process runs as root, which may give each new file to the user that reads it. */
   readonly root: boolean;
   readonly chown?: (fd: number, uid: number, gid: number) => void;
+  readonly originFiles?: OriginFileOptions;
 }
 
 /** 32 random bytes as 64 hex characters, the length the installer uses for every bootstrap secret. */
@@ -113,14 +118,62 @@ export function initSetupLink(env: NodeJS.ProcessEnv): string {
   return setupLink(origin, token);
 }
 
-/** `gym-app init`: prints what it did with each file, then the setup link. Returns the exit status. */
-export function runInit(options: InitOptions, io: { stdout(line: string): void; stderr(line: string): void }, env: NodeJS.ProcessEnv = process.env): number {
+type Io = { stdout(line: string): void; stderr(line: string): void };
+
+/**
+ * `gym-app init`: checks the HTTPS route when `HTTPS_ROUTE` is set, prints what it did with each file, then the setup
+ * link. With `PLAINGYM_ORIGIN_NONCE_FILE` set it also keeps or makes the origin check's files, and leaves the link to
+ * `gym-app init --setup-link`, which prints it once the gym's address reaches this install. Returns the exit status.
+ */
+export function runInit(options: InitOptions, io: Io, env: NodeJS.ProcessEnv = process.env): number {
   try {
+    const route = checkRoute(env);
     for (const line of initSecretFiles(env, options)) io.stdout(line);
-    io.stdout(`Setup link: ${initSetupLink(env)}`);
+    for (const line of initOriginFiles(env, route, options.originFiles)) io.stdout(line);
+    if (env.PLAINGYM_ORIGIN_NONCE_FILE) io.stdout(`The setup link follows in the setup-link container's log once ${installOrigin(env).origin} reaches this install`);
+    else io.stdout(`Setup link: ${initSetupLink(env)}`);
     return 0;
   } catch (error) {
     io.stderr(error instanceof Error ? error.message : 'The init failed');
+    return 1;
+  }
+}
+
+export interface SetupLinkOptions extends WaitOptions {
+  readonly fetch?: FetchOrigin;
+}
+
+/**
+ * `gym-app init --setup-link`: waits until the origin check through the gym's address answers the value the init
+ * wrote, logging what to fix meanwhile, then until the app answers there, and prints the setup link (or, once setup
+ * is done, where to sign in). Returns the exit status.
+ */
+export async function runSetupLink(io: Io, env: NodeJS.ProcessEnv = process.env, options: SetupLinkOptions = {}): Promise<number> {
+  try {
+    const checked = checkRoute(env);
+    if (!checked) throw new RouteError('Set HTTPS_ROUTE to the route of the x-https line in use: certificate, tunnel, proxy or local');
+    const nonce = readNonce(env.PLAINGYM_ORIGIN_NONCE_FILE), link = initSetupLink(env), { origin, route } = checked;
+    let ca: Buffer | undefined;
+    if (route === 'local') {
+      const { certificate } = localCertificateFiles(dirname(env.PLAINGYM_ORIGIN_NONCE_FILE!));
+      try { ca = readFileSync(certificate); } catch { throw new RouteError(`The local test certificate ${certificate} can't be read: start the project again so the init makes it`); }
+    }
+    io.stdout(`Waiting until ${origin.origin} reaches this install: ${origin.origin}/.well-known/plaingym-origin must answer ${nonce}`);
+    await waitUntil(originCheck(origin, route, nonce, ca, options.fetch), io.stdout, options);
+    let state: SetupState | undefined;
+    await waitUntil(async () => {
+      const answer = await setupState(origin, ca, options.fetch);
+      if (answer === 'open' || answer === 'complete') { state = answer; return undefined; }
+      return `${origin.origin} reaches this install, but the gym's app doesn't answer there yet${answer ? ` (HTTP ${answer.status})` : ''}. It starts once the database is ready: read the app container's log`;
+    }, io.stdout, options);
+    if (state === 'complete') io.stdout(`${origin.origin} reaches this install, and its setup is complete: sign in at ${origin.origin}/login`);
+    else {
+      io.stdout(`${origin.origin} reaches this install.`);
+      io.stdout(`Setup link: ${link}`);
+    }
+    return 0;
+  } catch (error) {
+    io.stderr(error instanceof Error ? error.message : 'The setup link check failed');
     return 1;
   }
 }

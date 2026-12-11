@@ -822,6 +822,19 @@ Details: `apps/server/src/infra/auth/README.md`.
   logs. It doesn't stop floods aimed at the server's address or anyone who learns the
   value, and a wrong rule refuses every visitor (`cloudflare.md`, "Require a secret
   header").
+  The one-file Compose install (`deploy/compose.nas.yaml`) reaches visitors through
+  one of four HTTPS routes, and in each Caddy sends the app one `X-Forwarded-For`
+  entry a visitor can't choose; whatever a visitor sends in `X-Forwarded-For` is
+  dropped (`deploy/README.md`, "HTTPS routes"). With Caddy's own certificate and in
+  local test mode it is the connection's own address. Behind the NAS's reverse proxy
+  (plain HTTP on a port published on the NAS's loopback only) it is the last address
+  that proxy added, when the connection comes from a private range, so one hop is
+  trusted and no more; a connection from anywhere else gets its own address. Through
+  a Cloudflare Tunnel (a listener that isn't published, so only the project's own
+  containers reach it: the tunnel's, and the app and setup-link containers on Caddy's
+  other network) it is `CF-Connecting-IP`, which Cloudflare writes itself. Local test
+  mode never has a public hostname: the install's init takes only the NAS's own
+  address on a private network, with port 8443.
   Public intake routes name stable budgets for the PostgreSQL counter store;
   runtime startup enables it with `registerIntakeRateLimits`. These limits run
   before route body parsing and validation. Join, trial and drop-in budgets, and

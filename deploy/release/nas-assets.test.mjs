@@ -63,8 +63,21 @@ const builtFromFiles = { app: ['DATABASE_URL', 'MAINTENANCE_DATABASE_URL'] };
 const dropped = { caddy: ['sysctls'] };
 /** Keys the NAS compose sets to its own value: Caddy's memory limit, which bounds what the sysctls bounded. */
 const ownValue = { caddy: ['mem_limit'] };
+/** Keys only the NAS compose sets: Caddy's command reads the origin check's value from the init's file first. */
+const added = { caddy: ['command'] };
+/**
+ * The HTTPS routes' settings (the x-https line), at the default route: the route for the Caddyfile, local test mode
+ * off, and the origin check's value from its file instead of a variable.
+ */
+const routeEnvironment = { app: { LOCAL_TEST_MODE: '' }, caddy: { HTTPS_ROUTE: 'certificate' } };
+const routeFromFile = { caddy: ['PLAINGYM_ORIGIN_NONCE'] };
+/** Networks only the NAS compose has: Caddy's own with the tunnel's container. */
+const addedNetworks = { caddy: ['tunnel'] };
+/** Volumes the NAS compose adds, each read-only where a service reads it. */
+const originDirectory = '/run/plaingym-origin';
+const readsOrigin = ['caddy'];
 /** Keys compared on their own below: the configs replace the bind-mounted files, the secrets volume, the init. */
-const structural = ['environment', 'volumes', 'configs', 'depends_on'];
+const structural = ['environment', 'volumes', 'configs', 'depends_on', 'networks'];
 
 /**
  * Every way the NAS compose's postgres, app and caddy services differ from compose.yaml's beyond the listed
@@ -79,11 +92,18 @@ function drift(installer, nas) {
     for (const key of keys) {
       if (structural.includes(key) || (ownValue[service] ?? []).includes(key)) continue;
       if ((dropped[service] ?? []).includes(key)) { if (key in right) found.push(`${service}.${key} is still set`); continue; }
+      // Compose writes an unset command as null.
+      if ((added[service] ?? []).includes(key)) { if ((left[key] ?? null) !== null || (right[key] ?? null) === null) found.push(`${service}.${key}`); continue; }
       if (!same(left[key], right[key])) found.push(`${service}.${key}`);
     }
-    // Environment: equal, except each listed secret comes from its file and the two URLs are left to the image.
-    const expected = { ...left.environment };
-    for (const name of builtFromFiles[service] ?? []) delete expected[name];
+    // Networks: compose.yaml's, plus the tunnel's for Caddy.
+    const networks = { ...right.networks };
+    for (const name of addedNetworks[service] ?? []) { if (!(name in networks)) found.push(`${service}.networks.${name}`); delete networks[name]; }
+    if (!same(left.networks, networks)) found.push(`${service}.networks`);
+    // Environment: equal, except each listed secret comes from its file, the two URLs are left to the image, and the
+    // HTTPS route's settings.
+    const expected = { ...left.environment, ...routeEnvironment[service] };
+    for (const name of [...builtFromFiles[service] ?? [], ...routeFromFile[service] ?? []]) delete expected[name];
     for (const name of fromFiles[service] ?? []) { delete expected[name]; expected[`${name}_FILE`] = `${secretDirectory}/${fileName(name)}`; }
     for (const name of new Set([...Object.keys(expected), ...Object.keys(right.environment ?? {})]))
       if (expected[name] !== right.environment?.[name]) found.push(`${service}.environment.${name}`);
@@ -92,12 +112,15 @@ function drift(installer, nas) {
     const configs = (right.configs ?? []).map((config) => ({ target: config.target, file: nas.configs?.[config.source]?.file }));
     if (!same(binds.map((bind) => ({ target: bind.target, file: bind.source })), configs)) found.push(`${service}.configs`);
     if (binds.some((bind) => !bind.read_only)) found.push(`${service}.volumes (a bind-mounted file is writable)`);
-    // Volumes: compose.yaml's other volumes, plus the secrets volume read-only where the service reads secrets.
-    const isSecrets = (volume) => volume.type === 'volume' && volume.source === 'secrets';
-    const secrets = (right.volumes ?? []).filter(isSecrets);
-    const readsSecrets = secrets.length === 1 && secrets[0].target === secretDirectory && secrets[0].read_only === true;
-    if (service in fromFiles ? !readsSecrets : secrets.length) found.push(`${service}.volumes (secrets)`);
-    if (!same((left.volumes ?? []).filter((volume) => volume.type !== 'bind'), (right.volumes ?? []).filter((volume) => !isSecrets(volume))))
+    // Volumes: compose.yaml's other volumes, plus the secrets volume read-only where the service reads secrets and the
+    // origin volume read-only where it reads the origin check's value.
+    const named = (source) => (volume) => volume.type === 'volume' && volume.source === source;
+    const readOnlyAt = (mounts, target) => mounts.length === 1 && mounts[0].target === target && mounts[0].read_only === true;
+    const secrets = (right.volumes ?? []).filter(named('secrets')), origin = (right.volumes ?? []).filter(named('origin'));
+    if (service in fromFiles ? !readOnlyAt(secrets, secretDirectory) : secrets.length) found.push(`${service}.volumes (secrets)`);
+    if (readsOrigin.includes(service) ? !readOnlyAt(origin, originDirectory) : origin.length) found.push(`${service}.volumes (origin)`);
+    if (!same((left.volumes ?? []).filter((volume) => volume.type !== 'bind'),
+      (right.volumes ?? []).filter((volume) => !named('secrets')(volume) && !named('origin')(volume))))
       found.push(`${service}.volumes`);
     // Order: the init first wherever secrets are read; compose.yaml's own dependencies unchanged.
     const dependsOn = { ...right.depends_on };
@@ -119,10 +142,14 @@ test('the NAS compose keeps compose.yaml\'s postgres, app and caddy settings but
   assert.equal(installer.services.app.environment.DATABASE_URL, `postgres://app:${values.APP_PASSWORD}@postgres:5432/plaingym`);
   for (const [service, names] of Object.entries(fromFiles))
     for (const name of names) assert.equal(installer.services[service].environment[name], values[name]);
+  assert.ok(installer.services.caddy.environment.PLAINGYM_ORIGIN_NONCE !== undefined, 'compose.yaml gives Caddy the origin check\'s value as a variable');
+  assert.equal(installer.services.caddy.environment.HTTPS_ROUTE, undefined, 'compose.yaml keeps the Caddyfile\'s default route');
   assert.deepEqual(Object.keys(nas.configs).sort(), ['caddyfile', 'roles']);
-  // Top level: the same networks, and the volumes plus the secrets volume (compose.yaml's own init declares it too).
-  assert.ok(same(installer.networks, nas.networks));
-  assert.deepEqual(Object.keys(nas.volumes).sort(), [...new Set([...Object.keys(installer.volumes), 'secrets'])].sort());
+  // Top level: the same networks plus the tunnel's, and the volumes plus the secrets volume (compose.yaml's own init
+  // declares it too) and the origin volume.
+  assert.ok(same(installer.networks, without(nas.networks, 'tunnel')));
+  assert.ok('tunnel' in nas.networks && !nas.networks.tunnel?.internal, 'the tunnel\'s network reaches Cloudflare');
+  assert.deepEqual(Object.keys(nas.volumes).sort(), [...new Set([...Object.keys(installer.volumes), 'secrets', 'origin'])].sort());
 });
 
 test('a shared setting that drifts fails the comparison', { skip: noCompose }, () => {
@@ -137,7 +164,11 @@ test('a shared setting that drifts fails the comparison', { skip: noCompose }, (
       ['      TRUST_PROXY: "true"\n', '      TRUST_PROXY: "false"\n', ['app.environment.TRUST_PROXY']],
       ['POSTGRES_PASSWORD_FILE.\n      APP_ENCRYPTION_KEY_FILE: *app_encryption_key_file\n', 'POSTGRES_PASSWORD_FILE.\n', ['app.environment.APP_ENCRYPTION_KEY_FILE']],
       ['      CADDY_ACCESS_LOG: ${CADDY_ACCESS_LOG:-discard}\n', '      CADDY_ACCESS_LOG: stderr\n', ['caddy.environment.CADDY_ACCESS_LOG']],
-      ['      - "${HTTPS_PORT:-443}:443"\n', '      - "${HTTPS_PORT:-8443}:443"\n', ['caddy.ports']],
+      ['"${HTTPS_PORT:-443}:443"]', '"${HTTPS_PORT:-8443}:443"]', ['caddy.ports']],
+      ['      LOCAL_TEST_MODE: *local_test_mode\n', '      LOCAL_TEST_MODE: "true"\n', ['app.environment.LOCAL_TEST_MODE']],
+      ['      - origin:/run/plaingym-origin:ro\n    configs:', '      - origin:/run/plaingym-origin\n    configs:', ['caddy.volumes (origin)']],
+      ['    logging: *logging\n    networks: [web, tunnel]\n', '    logging: *logging\n    networks: [web]\n', ['caddy.networks.tunnel']],
+      ['    networks: [database, web]\n', '    networks: [database, web, tunnel]\n', ['app.networks']],
       ['        target: /etc/caddy/Caddyfile\n', '        target: /etc/caddy/Caddyfile.nas\n', ['caddy.configs']],
       ['      - pgdata:/var/lib/postgresql\n', '      - pgdata:/var/lib/postgresql/data\n', ['postgres.volumes']],
       ['      - secrets:/run/secrets/plaingym:ro\n    depends_on:\n      init: {condition: service_completed_successfully}\n      postgres',
@@ -166,23 +197,121 @@ test('the init makes the secrets the services read, hardened and offline, before
   assert.deepEqual(init.security_opt, ['no-new-privileges:true']);
   assert.equal(init.restart, 'no');
   assert.equal(init.ports, undefined);
-  assert.equal(init.volumes.length, 1);
-  assert.equal(init.volumes[0].source, 'secrets');
-  assert.equal(init.volumes[0].target, secretDirectory);
-  assert.ok(!init.volumes[0].read_only, 'the init writes the secrets volume');
+  // The secrets volume and the origin volume, which holds the origin check's value and local test mode's certificate.
+  assert.deepEqual(init.volumes.map(({ source, target, read_only }) => ({ source, target, read_only })), [
+    { source: 'secrets', target: secretDirectory, read_only: undefined },
+    { source: 'origin', target: originDirectory, read_only: undefined },
+  ], 'the init writes both volumes');
   const names = ['POSTGRES_PASSWORD', 'APP_PASSWORD', 'MAINTENANCE_PASSWORD', 'APP_ENCRYPTION_KEY', 'AUTH_SECRET', 'SETUP_TOKEN'];
   assert.deepEqual(init.environment, {
     GYM_HOSTNAME: values.GYM_HOSTNAME, PUBLIC_ORIGIN: '',
     ...Object.fromEntries(names.map((name) => [`${name}_FILE`, `${secretDirectory}/${fileName(name)}`])),
+    HTTPS_ROUTE: 'certificate', PLAINGYM_ORIGIN_NONCE_FILE: `${originDirectory}/nonce`,
   });
   // The app's node user can't read PostgreSQL's own password file, and a start that names it refuses.
   assert.equal(services.app.environment.POSTGRES_PASSWORD_FILE, undefined);
-  for (const service of ['postgres', 'app', 'caddy', 'init'])
+  for (const service of ['postgres', 'app', 'caddy', 'init', 'setup-link'])
     for (const name of names) assert.equal(services[service].environment?.[name], undefined, `${service} gets ${name} only as a file`);
   // Only the two fill-in values: with either missing, Compose refuses and names the line to fill in.
   for (const missing of ['GYM_HOSTNAME', 'ACME_EMAIL'])
     assert.throws(() => render([nasFile], without(values, missing)), new RegExp(`${missing} is missing a value: Fill in your`));
   assert.ok(render([nasFile], { APP_IMAGE: values.APP_IMAGE, GYM_HOSTNAME: 'gym.example.test', ACME_EMAIL: 'owner@example.test' }));
+});
+
+/** The x-https lines of the NAS compose, and the source with only the named route's line in use. */
+const routeLines = (source) => source.split('\n').filter((line) => /^#?x-https: /.test(line));
+const routeOf = (line) => /&https_route (\w+)/.exec(line)?.[1];
+function withRoute(source, route) {
+  return source.split('\n').map((line) => (/^#?x-https: /.test(line)
+    ? `${routeOf(line) === route ? '' : '#'}${line.replace(/^#/, '')}` : line)).join('\n');
+}
+/** Renders the NAS compose with one route's line in use, from a copy beside nothing (the configs come from deploy/). */
+function renderRoute(route, env = values) {
+  const temporary = mkdtempSync(join(tmpdir(), 'plaingym-nas-route-'));
+  try {
+    const file = join(temporary, 'compose.nas.yaml');
+    writeFileSync(file, withRoute(readFileSync(nasFile, 'utf8'), route));
+    return render([file], env);
+  } finally { rmSync(temporary, { recursive: true, force: true }); }
+}
+const ports = (service) => (service.ports ?? []).map(({ host_ip, published, target }) => `${host_ip ? `${host_ip}:` : ''}${published}:${target}`);
+
+test('four x-https lines name the Caddyfile\'s four routes, with Caddy\'s own certificate in use', () => {
+  const lines = routeLines(readFileSync(nasFile, 'utf8'));
+  assert.deepEqual(lines.map(routeOf), ['certificate', 'tunnel', 'proxy', 'local']);
+  assert.deepEqual(lines.filter((line) => !line.startsWith('#')).map(routeOf), ['certificate']);
+  // Every line sets the same four anchors, so switching lines leaves nothing undefined.
+  for (const line of lines) assert.deepEqual([...line.matchAll(/&(\w+)/g)].map(([, name]) => name), ['https_route', 'caddy_ports', 'tunnel_profiles', 'local_test_mode']);
+  const caddyfile = read('Caddyfile').toString('utf8');
+  assert.deepEqual([...caddyfile.matchAll(/^\(route-(\w+)\) \{$/gm)].map(([, route]) => route).sort(), lines.map(routeOf).sort());
+  assert.match(caddyfile, /^import route-\{\$HTTPS_ROUTE:certificate\}$/m, 'an install without HTTPS_ROUTE keeps Caddy\'s own certificate');
+});
+
+test('each route publishes only its own ports, and only the tunnel route runs the tunnel', { skip: noCompose }, () => {
+  const expected = {
+    certificate: { ports: ['80:80', '443:443'], tunnel: false, localTestMode: '' },
+    tunnel: { ports: [], tunnel: true, localTestMode: '' },
+    // On the NAS itself only: its reverse proxy is the one way in.
+    proxy: { ports: ['127.0.0.1:8080:8080'], tunnel: false, localTestMode: '' },
+    local: { ports: ['8443:8443'], tunnel: false, localTestMode: 'true' },
+  };
+  for (const [route, want] of Object.entries(expected)) {
+    const { services } = renderRoute(route);
+    assert.deepEqual(ports(services.caddy), want.ports, route);
+    assert.equal('tunnel' in services, want.tunnel, route);
+    assert.equal(services.app.environment.LOCAL_TEST_MODE, want.localTestMode, route);
+    for (const name of ['init', 'caddy', 'setup-link']) assert.equal(services[name].environment.HTTPS_ROUTE, route, `${route}: ${name}`);
+    for (const [name, service] of Object.entries(services)) if (name !== 'caddy') assert.deepEqual(ports(service), [], `${route}: ${name} publishes nothing`);
+  }
+  assert.deepEqual(ports(renderRoute('proxy', { ...values, PROXY_PORT: '18080' }).services.caddy), ['127.0.0.1:18080:8080']);
+  assert.deepEqual(ports(renderRoute('certificate', { ...values, HTTP_PORT: '8080', HTTPS_PORT: '8443' }).services.caddy), ['8080:80', '8443:443']);
+});
+
+test('the tunnel\'s container is pinned and hardened, and its network holds only Caddy', { skip: noCompose }, () => {
+  const { services } = renderRoute('tunnel', { ...values, TUNNEL_TOKEN: 'tunnel-x' });
+  const tunnel = services.tunnel;
+  assert.match(tunnel.image, /^cloudflare\/cloudflared:\d+\.\d+\.\d+@sha256:[a-f0-9]{64}$/);
+  assert.deepEqual(tunnel.command, ['tunnel', 'run']);
+  assert.deepEqual(tunnel.environment, { TUNNEL_TOKEN: 'tunnel-x' });
+  assert.equal(tunnel.read_only, true);
+  assert.deepEqual(tunnel.cap_drop, ['ALL']);
+  assert.equal(tunnel.cap_add, undefined);
+  assert.deepEqual(tunnel.security_opt, ['no-new-privileges:true']);
+  assert.deepEqual(tunnel.volumes ?? [], []);
+  assert.deepEqual(Object.keys(tunnel.networks), ['tunnel']);
+  for (const [name, service] of Object.entries(services))
+    assert.equal('tunnel' in (service.networks ?? {}), ['caddy', 'tunnel'].includes(name), `${name} on the tunnel's network`);
+  // The token goes to the tunnel only.
+  for (const [name, service] of Object.entries(services)) if (name !== 'tunnel') assert.equal(service.environment?.TUNNEL_TOKEN, undefined, name);
+});
+
+test('the setup-link service reads only the setup token and the origin check, as the app image\'s own user', { skip: noCompose }, () => {
+  const { services } = render([nasFile]);
+  const link = services['setup-link'];
+  assert.equal(link.image, services.app.image);
+  assert.deepEqual(link.command, ['gym-app', 'init', '--setup-link']);
+  assert.equal(link.user, undefined);
+  assert.equal(link.restart, 'no');
+  assert.equal(link.read_only, true);
+  assert.deepEqual(link.cap_drop, ['ALL']);
+  assert.equal(link.cap_add, undefined);
+  assert.deepEqual(link.security_opt, ['no-new-privileges:true']);
+  assert.deepEqual(link.environment, {
+    GYM_HOSTNAME: values.GYM_HOSTNAME, PUBLIC_ORIGIN: '', HTTPS_ROUTE: 'certificate',
+    SETUP_TOKEN_FILE: `${secretDirectory}/setup_token`, PLAINGYM_ORIGIN_NONCE_FILE: `${originDirectory}/nonce`,
+  });
+  assert.deepEqual(link.volumes.map(({ source, target, read_only }) => ({ source, target, read_only })), [
+    { source: 'secrets', target: secretDirectory, read_only: true },
+    { source: 'origin', target: originDirectory, read_only: true },
+  ]);
+  assert.deepEqual(Object.keys(link.networks), ['web']);
+  assert.equal(link.depends_on.init.condition, 'service_completed_successfully');
+  assert.equal(link.depends_on.caddy.condition, 'service_started');
+  // Caddy runs its image's own command once it has read the origin check's value from the init's file.
+  const [shell, flag, script] = services.caddy.command;
+  assert.deepEqual([shell, flag], ['sh', '-c']);
+  assert.ok(script.includes(`cat ${originDirectory}/nonce`), script);
+  assert.ok(script.endsWith('exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile'), script);
 });
 
 test('the asset list is one list of named assets built from deploy/', () => {
@@ -202,7 +331,7 @@ test('the compose asset pins every image by digest and writes the config files i
   const assets = buildNasAssets({ read, pins: { APP_IMAGE: appImage }, time: 1_765_000_000 });
   const text = assets.get('compose.yaml').toString('utf8');
   const images = [...text.matchAll(/^\s+image:\s*(\S+)\s*$/gm)].map(([, image]) => image);
-  assert.equal(images.length, 4);
+  assert.equal(images.length, 6);
   for (const image of images) assert.match(image, /@sha256:[a-f0-9]{64}$/);
   assert.doesNotMatch(text, /\$\{APP_IMAGE/);
   assert.deepEqual(configFiles(text, 'the asset'), []);

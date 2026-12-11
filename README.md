@@ -177,7 +177,8 @@ A one-command install and setup wizard, encrypted backups with restore, nightly 
 updates with rollback, health checks, CSV import and export, and an optional gym website.
 The installer keeps the server's passwords and encryption key in its private `.env` and
 in a secrets volume, where the app reads them from files ([secret files](deploy/README.md#secret-files)).
-A NAS runs it from one Compose file with two values filled in.
+A NAS runs it from one Compose file with two values filled in, reached through a Cloudflare Tunnel,
+the NAS's own reverse proxy or router ports, and prints the setup link once the gym's address works.
 Where the updater container installs updates (`UPDATER=sidecar`), an owner can also ask for
 a newer release from **Settings → Updates** with "Update now", and see how it went on the
 Health page.
@@ -233,9 +234,11 @@ After that the server mostly runs itself: see [what happens each night](docs/upd
 [updating by hand](docs/update-by-hand.md) and [restoring after losing a server](docs/restoring.md).
 
 On a NAS or another machine that runs Docker, each release's `compose.yaml` is the whole
-install in one file: fill in your gym's address and your email, and start it as a Compose
-project. See [install on a NAS](docs/install-nas.md), which also says why a small server is
-usually the better home for a gym.
+install in one file: fill in your gym's address and your email, choose how visitors reach
+it (a Cloudflare Tunnel, the NAS's own reverse proxy, router ports, or a local test on your
+own network first), and start it as a Compose project. See
+[install on a NAS](docs/install-nas.md), which also says why a small server is usually the
+better home for a gym.
 
 ## Try the demo
 

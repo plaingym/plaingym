@@ -4,7 +4,7 @@
 # a script in scripts/release/, ci.yml or this workflow; a later push that changes none of
 # those starts no run. Image checks runs the same tests where it builds the image; the shell job builds no image.
 # The compose-install job builds this commit's amd64 image, as Image checks does and from its cache, to start the
-# one-file Compose install on plain Docker.
+# one-file Compose install on plain Docker, then once in each of its HTTPS routes.
 name: Deploy tests
 on:
   push:
@@ -52,7 +52,7 @@ jobs:
   # compose-files.zip with the image pinned by digest, and the two values filled in; no installer, systemd or .env.
   compose-install:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       IMAGE: plaingym:v0.0.0-ci-amd64
       SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}/tree/${{ github.sha }}
@@ -82,3 +82,5 @@ jobs:
           cache-from: type=gha,scope=image-amd64
       - name: Test the one-file Compose install on plain Docker
         run: node deploy/test/nas-install.mjs "$IMAGE"
+      - name: Test the one-file Compose install's HTTPS routes
+        run: node deploy/test/nas-https.mjs "$IMAGE"

@@ -514,6 +514,10 @@ The setup link is built from `PUBLIC_ORIGIN`, else `https://` plus
 line that holds a secret. It exits `0` when every file is in place and the link
 printed. It exits `1` with a message on stderr otherwise, including after writing
 the files when neither address variable is set. Running it again changes nothing.
+With `HTTPS_ROUTE` set it first checks the address against the route, and with
+`PLAINGYM_ORIGIN_NONCE_FILE` set it keeps or makes the origin check's files and prints,
+in place of the link, that `gym-app init --setup-link` will print it once the address
+reaches the install ([HTTPS routes](#https-routes)).
 Never delete a file the init made: a new one would hold a new value. The roles
 keep the passwords they were created with, and a new `APP_ENCRYPTION_KEY` can't
 read the stored secrets the old one encrypted (only a restore from a backup
@@ -574,14 +578,23 @@ x-acme-email: &acme_email "${ACME_EMAIL:?Fill in your email on the x-acme-email 
 ```
 
 The owner replaces each quoted value; until then Compose refuses to start with that
-message, and either can still come from the environment. Apart from these, the file
-differs from `compose.yaml` only where an install without `.env` needs it:
+message, and either can still come from the environment. Below them, one of four
+`x-https` lines picks the [HTTPS route](#https-routes), and `x-tunnel-token` holds a
+Cloudflare Tunnel's token. Apart from these, the file differs from `compose.yaml` only
+where an install without `.env` needs it:
 
 * an `init` service runs `gym-app init` ([Secret files](#secret-files)) in the app's
   image before PostgreSQL and the app start, every time (`compose.yaml`'s own `init`
   runs only when the host scripts call it, from `.env`), as root with only `CHOWN` and
-  `DAC_OVERRIDE`, no network, a read-only root filesystem and the secrets volume
-  writable; it keeps every file it finds and prints the setup link to its log;
+  `DAC_OVERRIDE`, no network, a read-only root filesystem and the secrets and `origin`
+  volumes writable; it keeps every file it finds, checks the route against the gym's
+  address, keeps or makes the origin check's value (and local test mode's certificate),
+  and withholds the setup link;
+* a `setup-link` service runs `gym-app init --setup-link` in the app's image, as its
+  `node` user with a read-only root filesystem, no capabilities, and the secrets and
+  `origin` volumes read-only, after the init and once Caddy has started: it prints the
+  setup link once the origin check's value comes back through the gym's address
+  ([HTTPS routes](#https-routes)), then exits;
 * the six secrets are files in the `secrets` volume, mounted read-only at
   `/run/secrets/plaingym` in `postgres` (`POSTGRES_PASSWORD_FILE` and the two role
   passwords') and `app` (the other five, never `POSTGRES_PASSWORD_FILE`); the app builds
@@ -590,17 +603,59 @@ differs from `compose.yaml` only where an install without `.env` needs it:
 * `Caddyfile` and `postgres/01-roles.sh` come in through top-level `configs`, not bind
   mounts;
 * Caddy has no `sysctls`: some NAS kernels refuse to set the TCP buffer bounds in a
-  container (the Caddy memory note at the top of this page explains what they guard).
-  Its memory limit is 384 MiB instead of 128 (`CADDY_MEMORY_LIMIT`), sized by the
-  memory check so the socket buffers the bounds kept small still fit.
+  container (the Caddy memory note at the top of this page explains what they guard), so
+  its memory limit is 384 MiB instead of 128 (`CADDY_MEMORY_LIMIT`), sized by the memory
+  check so the socket buffers the bounds kept small still fit;
+* the route's settings: Caddy's `HTTPS_ROUTE` and its ports, a command that reads the
+  origin check's value from the `origin` volume (read-only) before it runs Caddy, its
+  `tunnel` network, the app's `LOCAL_TEST_MODE`, and the `tunnel` service.
 
 It has no updater: an owner updates by replacing the file with
 a newer release's. Every other setting of the `postgres`, `app` and `caddy` services
 (images, commands, limits, health checks, environment, ports, networks and the other
-volumes) equals `compose.yaml`'s, as `release/nas-assets.test.mjs` checks by rendering
-both with `docker compose config`; it fails on any drift outside the list above. A second
-`up`, a restart, or `down` and `up` keeps every secret: the init reports `kept` for each
-and prints the same link. Removing the `secrets` volume while `pgdata` stays loses them.
+volumes) equals `compose.yaml`'s with Caddy's own certificate in use, as
+`release/nas-assets.test.mjs` checks by rendering both with `docker compose config`; it
+fails on any drift outside the list above. A second `up`, a restart, or `down` and `up`
+keeps every secret: the init reports `kept` for each, and the setup-link service prints
+the same link. Removing the `secrets` volume while `pgdata` stays loses them; the `origin`
+volume holds nothing the init can't make again.
+
+#### HTTPS routes
+
+The shared `Caddyfile` serves the gym as a snippet, `(gym)`, with the same logs, origin
+secret check and origin check answer in every route, and ends with
+`import route-{$HTTPS_ROUTE:certificate}`: one site per route, picked by `HTTPS_ROUTE`.
+The installer's `compose.yaml` never sets it, so an installer install keeps the first. The
+app always takes the visitor's address from the last `X-Forwarded-For` entry Caddy sends
+(`TRUST_PROXY=true`), and each route makes that entry one a visitor can't choose:
+
+| Route (`x-https` line) | Caddy's site and ports | Visitor's address |
+| :--- | :--- | :--- |
+| `certificate` (the default) | `GYM_HOSTNAME`, its own certificate; `HTTP_PORT`/`HTTPS_PORT` (80 and 443) published for the router to forward | The connection's own; Caddy drops what a visitor sends. |
+| `tunnel` | `http://:8081`, published nowhere, on the `tunnel` network that only Caddy and the `tunnel` service (`cloudflared`, pinned by digest, behind a Compose profile the other routes leave off, with `TUNNEL_TOKEN`) share | `CF-Connecting-IP`, which Cloudflare writes itself. |
+| `proxy` | `http://:8080`, published on the NAS's loopback only (`127.0.0.1:${PROXY_PORT:-8080}`) for its reverse proxy, which holds the certificate | From a peer in a private range (the proxy), the last address the proxy added to `X-Forwarded-For`, one hop only; from any other peer, its own. |
+| `local` | `GYM_HOSTNAME` (the NAS's private address and port 8443) with the init's certificate for it; `default_sni` is that address, for browsers that send no name to an IP address | The connection's own. The app runs with `LOCAL_TEST_MODE=true`. |
+
+HSTS and secure cookies work as in every install: the app sends HSTS for its own hostname
+and marks cookies secure in production, whichever route carries the request.
+
+**The origin check.** The init writes a random value to `/run/plaingym-origin/nonce` in
+the `origin` volume (`PLAINGYM_ORIGIN_NONCE_FILE`), and Caddy's command reads it into
+`PLAINGYM_ORIGIN_NONCE`, which it serves at `/.well-known/plaingym-origin`, as the
+installer's does. The init also refuses an address that doesn't suit the route: a public
+route takes a name without a port, and local test mode only an address on a private
+network (`10/8`, `172.16/12`, `192.168/16`, `fc00::/7`) with port 8443, the one its line
+publishes, so it never has a public hostname. It checks the address Caddy serves,
+`GYM_HOSTNAME`, and refuses a `PUBLIC_ORIGIN` other than `https://` plus that name. In
+local test mode it keeps a self-signed certificate for that address beside the value (397
+days; the key readable by root alone). Each start of the project makes it again when the
+address changes, 30 days remain or the key doesn't match it; a restart of the containers
+alone, as after the NAS restarts, doesn't run the init. The setup-link service then fetches the value through the
+gym's address with full certificate checks (local test mode's certificate as the one
+authority it trusts there), every ten seconds for two minutes and then each minute,
+logging what to fix for the route (`Not yet: …`, the same advice at most once a minute).
+Once the value comes back and the app answers `/api/setup`, it prints the link, or, with
+setup finished, where to sign in.
 
 **The release assets** come from one list, `release/nas-assets.txt`: one line per asset,
 `NAME KIND SOURCE`, in manifest order. `release/nas-assets.mjs` builds them from the
@@ -628,17 +683,26 @@ no new release code; the tests that name the current assets (`test/release.sh`,
 `test/nas-install.mjs`, `scripts/release/sign.test.mjs`) change with it.
 
 **Tests.** `node --test release/nas-assets.test.mjs` checks the two files' shared
-settings, the drift cases, the init's hardening, the list, the pinning, the inlined
-content and the zip. `node test/nas-install.mjs IMAGE` (Image checks, and the
-**compose-install** job of Deploy tests on a task branch) pushes the image to a registry
-on the runner, builds this commit's assets pinned to it, and on plain Docker (no
-installer, `.env` or systemd) fills in only the two values: the one file and the zip each
-start, the init prints the link, the containers run the pinned images and the configs
-byte for byte, the secret files have their owners and modes, and the setup page and its
-token answer through Caddy, which stands in for the certificate authority with its
+settings, the drift cases, the init's hardening, the four `x-https` lines against the
+Caddyfile's routes and what each publishes, the tunnel's pin, hardening and network, the
+setup-link service, the list, the pinning, the inlined content and the zip. `node
+test/nas-install.mjs IMAGE` (Image checks, and the **compose-install** job of Deploy
+tests on a task branch) pushes the image to a registry on the runner, builds this
+commit's assets pinned to it, and on plain Docker (no installer, `.env` or systemd) fills
+in only the two values: the one file and the zip each start, the init withholds the link
+and the setup-link service prints it, the containers run the pinned images and the
+configs byte for byte, the secret files have their owners and modes, and the setup page
+and its token answer through Caddy, which stands in for the certificate authority with its
 internal one for a `.localhost` name. A second `up`, a restart, and `down` and `up` keep
-every secret. The Release workflow's dry run runs `node test/nas-install.mjs --assets
-DIR` on the assets it built.
+every secret. `node test/nas-https.mjs IMAGE` (the same jobs, amd64) starts each route in
+turn, with a Caddy standing in for the NAS's proxy (on the host's network, appending the
+visitor as DSM's does) and for `cloudflared` (in the tunnel service's place, writing
+`CF-Connecting-IP`): the setup-link service logs what to fix until the way in exists and
+then prints the link, setup answers, the access log keeps its cuts, requests that forge
+`X-Forwarded-For`, `X-Real-IP` and `CF-Connecting-IP` still meet their own address's rate
+limit while another address gets through, and only local test mode reports a test
+install. It also pulls the pinned `cloudflared` image and runs it. The Release workflow's
+dry run runs `node test/nas-install.mjs --assets DIR` on the assets it built.
 
 ### Which process holds the maintenance role
 

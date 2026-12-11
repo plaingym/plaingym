@@ -2,6 +2,9 @@
 {
 	email {$ACME_EMAIL}
 	admin off
+	# Only in local test mode (HTTPS_ROUTE=local): the NAS's own address, for browsers that send no name when they
+	# connect, as for an IP address. Empty everywhere else, which is the same as unset.
+	default_sni "{$CADDY_DEFAULT_SNI}"
 	# Caddy's own log, always on. The error line for a request the app didn't answer (a 502 while it restarts) and the
 	# warning for a response that broke off carry the request, and the access log's filter below doesn't see them, so
 	# they get the same cuts here: the address cut to "/" when it holds a "%" or a "." or ".." segment, the token cuts
@@ -18,7 +21,9 @@
 		}
 	}
 }
-{$GYM_HOSTNAME} {
+# The gym's site, the same in every HTTPS route at the end of this file. Its one argument names how requests reach the
+# app (the upstream-* snippets below).
+(gym) {
 	encode zstd gzip
 	# Access log: off unless CADDY_ACCESS_LOG=stderr (see "Access log" in deploy/README.md). The filter drops every query
 	# string, the token in a signed-link, display link or private lesson cancel link path, a round timer's key in its
@@ -50,9 +55,60 @@
 	route {
 		respond @origin_refused 403
 		request_header -X-Origin-Secret
-		# A random value per install: the installer fetches it through the hostname, so through any proxy in front, and
-		# prints the private setup link only when it comes back, proving the name reaches this server. Not a secret.
+		# A random value per install: the installer (or the one-file install's setup-link service) fetches it through the
+		# hostname, so through any proxy in front, and prints the private setup link only when it comes back, proving the
+		# name reaches this server. Not a secret.
 		respond /.well-known/plaingym-origin "{$PLAINGYM_ORIGIN_NONCE}" 200
-		reverse_proxy app:3000
+		import upstream-{args[0]}
 	}
 }
+# The app takes the visitor's address from the last X-Forwarded-For entry Caddy sends it (TRUST_PROXY). Visitors that
+# connect to Caddy itself: that entry is the connection's own address, and Caddy drops the header a visitor sends.
+(upstream-direct) {
+	reverse_proxy app:3000
+}
+# Behind the NAS's own reverse proxy: a peer in a private range is that proxy, so the address it added last to
+# X-Forwarded-For is the visitor's, and the app gets only that one; whatever a visitor sent before it is dropped. A
+# peer outside the private ranges is a visitor itself and gets its own address, as above.
+(upstream-proxy) {
+	reverse_proxy app:3000 {
+		trusted_proxies private_ranges
+		header_up X-Forwarded-For "^(?:.*,)?\s*([^,\s]+)\s*,[^,]*$" "$1"
+	}
+}
+# Through a Cloudflare Tunnel: only the project's containers reach this listener (the tunnel's), and Cloudflare writes
+# CF-Connecting-IP itself, replacing any a visitor sends, so the app gets the visitor's address from it alone.
+(upstream-tunnel) {
+	reverse_proxy app:3000 {
+		header_up X-Forwarded-For {http.request.header.CF-Connecting-IP}
+	}
+}
+# One site per HTTPS route, picked by HTTPS_ROUTE (deploy/README.md, "HTTPS routes"). Unset, as on an installer
+# install, it is the first: Caddy's own certificate for the gym's hostname.
+(route-certificate) {
+	{$GYM_HOSTNAME} {
+		import gym direct
+	}
+}
+# Local test mode, with no public hostname: GYM_HOSTNAME is the NAS's own address and port, such as
+# 192.168.1.20:8443, with the certificate the install's init made for that address (a browser warns about it once).
+(route-local) {
+	{$GYM_HOSTNAME} {
+		tls /run/plaingym-origin/local-test.crt /run/plaingym-origin/local-test.key
+		import gym direct
+	}
+}
+# Plain HTTP on port 8080, for the NAS's reverse proxy, which holds the certificate.
+(route-proxy) {
+	http://:8080 {
+		import gym proxy
+	}
+}
+# Plain HTTP on port 8081, which is never published: the tunnel's container connects to it, and Cloudflare holds the
+# certificate.
+(route-tunnel) {
+	http://:8081 {
+		import gym tunnel
+	}
+}
+import route-{$HTTPS_ROUTE:certificate}

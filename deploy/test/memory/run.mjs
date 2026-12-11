@@ -209,7 +209,10 @@ async function oneRun(mode, image, runNumber, scenario = wholeLoad, shipped = 'u
   const psql = (sql) => run('docker', [...compose, 'exec', '-T', 'postgres', 'psql', '-U', 'postgres', '-d', 'plaingym', '-v', 'ON_ERROR_STOP=1', '-At', '-c', sql]);
   const result = await withCleanup(async () => {
     log(`${scenario.name ? label : mode}${nas ? ' (NAS compose)' : ''}${runNumber ? ' measurement ' + runNumber : ''}: starting ${project}`);
-    await run('docker', [...compose, 'up', '-d', '--wait', '--wait-timeout', '240'], { quiet: false });
+    // The NAS compose's setup-link service (a one-shot that prints the setup link once the gym's address reaches the
+    // install) isn't part of the measured stack, and `--wait` refuses its disabled health check: the NAS compose starts
+    // the measured services, with the init they wait for, and the bucket.
+    await run('docker', [...compose, 'up', '-d', '--wait', '--wait-timeout', '240', ...(nas ? ['postgres', 'app', 'caddy', 's3'] : [])], { quiet: false });
     const ids = {}, short = {};
     for (const service of ['app', 'postgres', 'caddy']) {
       short[service] = (await run('docker', [...compose, 'ps', '-q', service])).out.trim();

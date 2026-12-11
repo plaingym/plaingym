@@ -7,13 +7,28 @@
 x-gym-hostname: &gym_hostname "${GYM_HOSTNAME:?Fill in your gym's address on the x-gym-hostname line of compose.yaml}"
 x-acme-email: &acme_email "${ACME_EMAIL:?Fill in your email on the x-acme-email line of compose.yaml}"
 #
+# How visitors reach the gym (docs/install-nas.md, "HTTPS"). Of the four x-https lines below, the one in use is the one
+# without a "#" in front. To change the route, put a "#" in front of that line and remove the "#" from the one you want.
+#   certificate  Caddy gets the gym's certificate itself. Your router forwards ports 80 and 443 to the NAS.
+#   tunnel       A Cloudflare Tunnel, with no change to your router: fill in its token on the x-tunnel-token line.
+#   proxy        Behind the NAS's own reverse proxy, which sends the gym's address to http://localhost:8080.
+#   local        A test install on your own network, with no public address: on the x-gym-hostname line, the NAS's own
+#                address followed by :8443, such as "192.168.1.20:8443". Not for taking payments or inviting members.
+x-https: [&https_route certificate, &caddy_ports ["${HTTP_PORT:-80}:80", "${HTTPS_PORT:-443}:443"], &tunnel_profiles [tunnel], &local_test_mode ""]
+#x-https: [&https_route tunnel, &caddy_ports [], &tunnel_profiles [], &local_test_mode ""]
+#x-https: [&https_route proxy, &caddy_ports ["127.0.0.1:${PROXY_PORT:-8080}:8080"], &tunnel_profiles [tunnel], &local_test_mode ""]
+#x-https: [&https_route local, &caddy_ports ["8443:8443"], &tunnel_profiles [tunnel], &local_test_mode "true"]
+# With the tunnel route only: the tunnel's token from Cloudflare, between the quotes. It can also come from the
+# environment (TUNNEL_TOKEN).
+x-tunnel-token: &tunnel_token "${TUNNEL_TOKEN:-}"
+#
 # The source is deploy/compose.nas.yaml in the PlainGym repository. A release publishes it as its compose.yaml asset,
 # with every image pinned by digest and the config files written inline, and as compose-files.zip, the same with
 # the config files beside it (deploy/README.md, "The one-file Compose install"). The init service makes the six
-# bootstrap secrets once, as files in the secrets volume, and prints the setup link to its log; every later start
-# keeps them. Apart from the init, the secrets as files, the configs and Caddy without sysctls (with a larger memory
-# limit instead), every setting of the postgres, app and caddy services equals deploy/compose.yaml's
-# (deploy/release/nas-assets.test.mjs checks it).
+# bootstrap secrets once, as files in the secrets volume, and every later start keeps them; the setup-link service
+# prints the setup link to its log once the gym's address reaches this install. Apart from the init, the secrets as
+# files, the configs, Caddy without sysctls (with a larger memory limit instead) and the HTTPS routes, every setting of
+# the postgres, app and caddy services equals deploy/compose.yaml's (deploy/release/nas-assets.test.mjs checks it).
 name: ${COMPOSE_PROJECT_NAME:-plaingym}
 x-logging: &logging
   driver: json-file
@@ -25,11 +40,15 @@ x-secret-files:
   app_encryption_key: &app_encryption_key_file /run/secrets/plaingym/app_encryption_key
   auth_secret: &auth_secret_file /run/secrets/plaingym/auth_secret
   setup_token: &setup_token_file /run/secrets/plaingym/setup_token
+# Not a secret: the random value Caddy serves at /.well-known/plaingym-origin, in its own volume, so the containers that
+# read it never see the secrets.
+x-origin-nonce-file: &origin_nonce_file /run/plaingym-origin/nonce
 services:
   init:
     # gym-app init, in the app's own image: keeps every secret file that exists, makes a missing one from 32 random
-    # bytes, and prints the setup link last (deploy/README.md, "Secret files"). It runs before PostgreSQL and the app
-    # on every start and exits; it never replaces a file. As root, so each file gets its reader's owner and mode.
+    # bytes, checks the HTTPS route and the gym's address, and makes the origin check's value (deploy/README.md,
+    # "Secret files"). It runs before PostgreSQL and the app on every start and exits; it never replaces a secret. As
+    # root, so each file gets its reader's owner and mode. The setup-link service prints the link.
     image: ${APP_IMAGE:?set an explicit version or digest}
     restart: "no"
     command: [gym-app, init]
@@ -51,8 +70,11 @@ services:
       APP_ENCRYPTION_KEY_FILE: *app_encryption_key_file
       AUTH_SECRET_FILE: *auth_secret_file
       SETUP_TOKEN_FILE: *setup_token_file
+      HTTPS_ROUTE: *https_route
+      PLAINGYM_ORIGIN_NONCE_FILE: *origin_nonce_file
     volumes:
       - secrets:/run/secrets/plaingym
+      - origin:/run/plaingym-origin
     logging: *logging
   postgres:
     image: postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
@@ -129,6 +151,8 @@ services:
       # Behind Cloudflare's proxy: read the visitor from CF-Connecting-IP, only on requests Caddy forwarded from
       # Cloudflare's published ranges. Anything but "true" is off.
       TRUST_CLOUDFLARE: ${TRUST_CLOUDFLARE:-}
+      # A test install (docs/configuration.md): "true" with the local route of x-https above, empty with the others.
+      LOCAL_TEST_MODE: *local_test_mode
       # Optional install-wide email; a gym's own SMTP settings from setup take precedence.
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}
@@ -181,26 +205,88 @@ services:
     # Without compose.yaml's TCP buffer sysctls, which some NAS kernels refuse to set in a container, slow readers'
     # socket buffers count against this limit instead: sized from the memory check's peak (deploy/README.md).
     mem_limit: ${CADDY_MEMORY_LIMIT:-384m}
+    # The image's own command, after two values for the Caddyfile: the origin check's value, read from the init's file
+    # and served at /.well-known/plaingym-origin; and in local test mode the NAS's address without its port (or an IPv6
+    # address's brackets), for browsers that send no name when they connect, as for an IP address.
+    command:
+      - sh
+      - -c
+      - >-
+        PLAINGYM_ORIGIN_NONCE=$$(cat /run/plaingym-origin/nonce) && export PLAINGYM_ORIGIN_NONCE &&
+        if [ "$$HTTPS_ROUTE" = local ]; then
+        address="$${GYM_HOSTNAME%:*}"; address="$${address#\[}"; export CADDY_DEFAULT_SNI="$${address%\]}"; fi &&
+        exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
     environment:
       GYM_HOSTNAME: *gym_hostname
       ACME_EMAIL: *acme_email
+      # The site the Caddyfile serves: the route of the x-https line in use.
+      HTTPS_ROUTE: *https_route
       # Access log: `discard` (off) or `stderr` (deploy/README.md, "Access log").
       CADDY_ACCESS_LOG: ${CADDY_ACCESS_LOG:-discard}
-      # Served at /.well-known/plaingym-origin, for a check that the hostname reaches this install.
-      PLAINGYM_ORIGIN_NONCE: ${PLAINGYM_ORIGIN_NONCE:-}
-      # Optional, behind Cloudflare's proxy: the secret header value(s) Caddy requires (docs/cloudflare.md).
+      # Optional, behind Cloudflare: the secret header value(s) Caddy requires (docs/cloudflare.md).
       CLOUDFLARE_ORIGIN_SECRET: ${CLOUDFLARE_ORIGIN_SECRET:-}
-    ports:
-      - "${HTTP_PORT:-80}:80"
-      - "${HTTPS_PORT:-443}:443"
+    # From the x-https line in use: ports 80 and 443 for Caddy's own certificate, port 8080 on the NAS itself for its
+    # reverse proxy, 8443 for local test mode, none for the tunnel.
+    ports: *caddy_ports
     volumes:
       - caddy_data:/data
       - caddy_config:/config
+      - origin:/run/plaingym-origin:ro
     configs:
       - source: caddyfile
         target: /etc/caddy/Caddyfile
     depends_on:
       app: {condition: service_healthy}
+    logging: *logging
+    networks: [web, tunnel]
+  tunnel:
+    # The tunnel route (x-https above): cloudflared connects out to Cloudflare with the tunnel's token, and Cloudflare
+    # sends the gym's visitors back through it to Caddy at http://caddy:8081, so nothing is published on the NAS. Its
+    # own network reaches Caddy and the internet, never the app. Off (its profile) in every other route.
+    image: cloudflare/cloudflared:2026.12.0@sha256:cfe98613e211b393c5dd7dfd7adc4d302a16d87d7601b5f193edf343cc1e0254
+    profiles: *tunnel_profiles
+    restart: unless-stopped
+    command: [tunnel, run]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: ${TUNNEL_MEMORY_LIMIT:-128m}
+    pids_limit: 128
+    environment:
+      TUNNEL_TOKEN: *tunnel_token
+    depends_on:
+      caddy: {condition: service_started}
+    logging: *logging
+    networks: [tunnel]
+  setup-link:
+    # Prints the setup link once the gym's address reaches this install: it fetches
+    # /.well-known/plaingym-origin through the address, as a visitor would, and compares the value with the init's.
+    # Until then it checks again (every ten seconds at first, then each minute) and logs what to fix; then it exits.
+    # With setup finished, it says so instead (docs/install-nas.md, "HTTPS").
+    image: ${APP_IMAGE:?set an explicit version or digest}
+    restart: "no"
+    init: true
+    command: [gym-app, init, --setup-link]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: ${SETUP_LINK_MEMORY_LIMIT:-256m}
+    pids_limit: 64
+    tmpfs: ["/tmp:size=8m,mode=1777,noexec,nosuid"]
+    # The image's health check is the app server's, which this container doesn't run.
+    healthcheck: {disable: true}
+    environment:
+      GYM_HOSTNAME: *gym_hostname
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-}
+      HTTPS_ROUTE: *https_route
+      SETUP_TOKEN_FILE: *setup_token_file
+      PLAINGYM_ORIGIN_NONCE_FILE: *origin_nonce_file
+    volumes:
+      - secrets:/run/secrets/plaingym:ro
+      - origin:/run/plaingym-origin:ro
+    depends_on:
+      init: {condition: service_completed_successfully}
+      caddy: {condition: service_started}
     logging: *logging
     networks: [web]
 # The config files: beside this file in the repository's deploy/ folder and in compose-files.zip (`file:`), and
@@ -214,10 +300,14 @@ networks:
   database:
     internal: true
   web:
+  # Caddy and the tunnel's container only.
+  tunnel:
 volumes:
   # The six bootstrap secrets. Never remove this volume while pgdata stays: the roles keep the passwords they were
   # created with, and only APP_ENCRYPTION_KEY reads the settings it encrypted.
   secrets:
+  # The origin check's value, made by the init; any new one works as well.
+  origin:
   pgdata:
   appdata:
   caddy_data:

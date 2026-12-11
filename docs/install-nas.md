@@ -9,20 +9,47 @@ more reliable, and it installs fixes by itself each night.
 
 This page runs PlainGym as one Docker Compose project made from a single file,
 `compose.yaml`, on a NAS that runs Docker containers. The steps name the screens of
-Container Manager, the Docker app of a Synology NAS. Any other machine with Docker Compose
-takes the same file. It ends with the private link to the setup wizard.
+Container Manager, the Docker app of a Synology NAS, and of its operating system, DSM. Any
+other machine with Docker Compose takes the same file. It ends with the private link to the
+setup wizard.
+
+## Choose how visitors reach the gym
+
+Members open the gym at an HTTPS address, such as `https://gym.example.org`. The file has
+four ways to get there, and you pick one with a line in it ([HTTPS](#https)):
+
+1. **Through a Cloudflare Tunnel (recommended).** The NAS connects out to Cloudflare, and
+   Cloudflare sends your members' requests back through that connection. Nothing changes on
+   your router, no port on the NAS is open to the internet, and it works even where your
+   internet provider gives you no public address of your own. It needs your domain's DNS on
+   a Cloudflare account; the free plan is enough. If someone else runs your domain's DNS,
+   such as your organization's IT, they move it to Cloudflare first, or you take the next
+   way.
+2. **Behind the NAS's own reverse proxy.** When the NAS already answers HTTPS on port 443
+   with its own certificate (DSM's reverse proxy and a Let's Encrypt certificate from DSM),
+   it passes the gym's address on to the gym. Your router forwards port 443 to the NAS.
+3. **With the gym's own certificate.** Your router forwards ports 80 and 443 to the NAS,
+   and the gym gets its certificate from Let's Encrypt itself. Take this way when the NAS
+   doesn't use those ports for anything else.
+4. **Local test mode,** to try the app before it has a public address. It runs only on your
+   own network, at the NAS's address, and every screen says it's a test: it takes no real
+   payment and sends members no email or text. You can leave it later and keep everything
+   you set up ([leaving local test mode](#leaving-local-test-mode)).
 
 ## What you need first
 
 * **A NAS with an amd64 (Intel or AMD) or arm64 processor** that runs Docker containers
   (on a Synology NAS, the **Container Manager** package), with **about 1 GB of memory
   free** for the gym and room on its storage for the gym's data.
-* **A domain name** you control, and the login to the company that manages its DNS. The
-  gym will live at a name under it, such as `gym.example.org`.
-* **A public IPv4 address on your internet connection** and access to your router's port
-  forwarding settings. The certificate authority and your members reach the gym through it.
+* **A domain name** you control, for every way but local test mode. The gym will live at a
+  name under it, such as `gym.example.org`.
+* **For the tunnel:** a Cloudflare account with your domain on it (Cloudflare runs the
+  domain's DNS).
+* **For the NAS's proxy or the gym's own certificate:** the login to the company that runs
+  your domain's DNS, a public IPv4 address on your internet connection, and access to your
+  router's port forwarding settings.
 * **An email address** for the certificate authority (Let's Encrypt) to warn you before a
-  certificate expires.
+  certificate expires. The file asks for one in every way.
 * **Later, in the setup wizard:** an email sending service, a Stripe account and an
   S3-compatible storage bucket for backups. All are listed under
   [what you need](self-hosting.md#what-you-need). Backups matter even more on a NAS: they
@@ -30,19 +57,11 @@ takes the same file. It ends with the private link to the setup wizard.
 
 ## Steps
 
-1. **Point a name at your connection.** In your domain's DNS settings, add an **A record**:
-   the name is `gym` (or whatever comes before your domain), and the value is your internet
-   connection's public IPv4 address. Leave out AAAA records. If your internet provider
-   changes your address from time to time, keep the record up to date, for example with
-   your router's or NAS's dynamic DNS feature.
-2. **Forward ports 80 and 443 to the NAS.** In your router, forward TCP ports **80** and
-   **443** to the NAS's address on your local network. The certificate authority checks
-   the name on them, and members use them.
-3. **Download `compose.yaml`** from the newest release:
+1. **Download `compose.yaml`** from the newest release:
    `https://github.com/plaingym/plaingym/releases/latest/download/compose.yaml`. This one
    file is the whole install: it names every image by its exact digest and carries the
    configuration files written inside it.
-4. **Fill in two values.** Open the file in a text editor. Near the top are two lines:
+2. **Fill in two values.** Open the file in a text editor. Near the top are two lines:
 
    ```yaml
    x-gym-hostname: &gym_hostname "${GYM_HOSTNAME:?Fill in your gym's address on the x-gym-hostname line of compose.yaml}"
@@ -57,24 +76,30 @@ takes the same file. It ends with the private link to the setup wizard.
    x-acme-email: &acme_email "owner@example.org"
    ```
 
-   Change nothing else, except the ports in step 5 if you need to. Save the file.
-5. **Only if the NAS already uses ports 80 and 443 itself** (the project then fails to start
-   with a message that a port is already in use): give the gym two other ports on the NAS.
-   In the file, change `"${HTTP_PORT:-80}:80"` to `"${HTTP_PORT:-8080}:80"` and
-   `"${HTTPS_PORT:-443}:443"` to `"${HTTPS_PORT:-8443}:443"`. Then, in the router, forward
-   port 80 to the NAS's port 8080 and port 443 to its port 8443. The ports the internet
-   sees stay 80 and 443.
-6. **Create the project.** In Container Manager, open **Project** and choose **Create**.
+   In local test mode the name is the NAS's own address followed by `:8443`, such as
+   `"192.168.1.20:8443"` ([local test mode](#local-test-mode)).
+3. **Choose the way in.** Below those two lines are four lines that start with `x-https:`.
+   The one in use is the one without a `#` in front; at first that is the gym's own
+   certificate. To choose another, put a `#` in front of that line and remove the `#` from
+   the one you want, keeping everything else on both lines as it is. For the tunnel, use
+   the line with `tunnel`; for the NAS's proxy, `proxy`; for local test mode, `local`.
+   Change nothing else, except what your way's section below says. Save the file.
+4. **Set up your way in,** as its section under [HTTPS](#https) says.
+5. **Create the project.** In Container Manager, open **Project** and choose **Create**.
    Name it `plaingym`, choose a new empty folder on the NAS as its path, and give it the
    `compose.yaml` you filled in (upload it, or paste its contents). Don't add a web portal:
    the project serves the gym itself. Finish, and Container Manager downloads the images
    and starts the project. The first start takes a few minutes. On another machine, put
    the file in an empty folder and run `docker compose up -d` there.
-7. **Copy the setup link.** The project first runs a short-lived container called `init`.
+6. **Copy the setup link.** The project first runs a short-lived container called `init`.
    The first time, it makes the gym's secrets (its encryption key and database passwords);
-   on every later start it keeps them. Then it prints the setup link and stops. In
-   Container Manager, open **Container**, select the project's `init` container (named like
-   `plaingym-init-1`) and open its log. The last line is the link:
+   on every later start it keeps them. It checks the way in you chose and stops. Then a
+   container called `setup-link` checks that your gym's address really reaches this NAS,
+   the way a member's browser would, and only then prints the setup link. In Container
+   Manager, open **Container**, select the project's `setup-link` container (named like
+   `plaingym-setup-link-1`) and open its log. Until the address works, it says what to fix,
+   on lines that start with `Not yet:`, and checks again each minute. Once it works, the
+   last line is the link:
 
    ```text
    Setup link: https://gym.example.org/setup#token=…
@@ -82,12 +107,125 @@ takes the same file. It ends with the private link to the setup wizard.
 
    **Copy that whole link somewhere safe.** It is private: whoever has it can create the
    owner account. Each start of the project prints it again. On another machine,
-   `docker compose logs init` shows it.
-8. **Open the setup link** in a browser. The certificate can take a minute after the first
-   start. The [setup wizard](self-hosting.md#setup-wizard) takes you through the owner
-   account, the gym's details, email, payments and backups. **When it shows the backup
-   private key, download it and keep it somewhere off the NAS** (a password manager is a
-   good place). It is shown once, and without it nobody can open your backups.
+   `docker compose logs setup-link` shows it.
+7. **Open the setup link** in a browser. The
+   [setup wizard](self-hosting.md#setup-wizard) takes you through the owner account, the
+   gym's details, email, payments and backups. **When it shows the backup private key,
+   download it and keep it somewhere off the NAS** (a password manager is a good place). It
+   is shown once, and without it nobody can open your backups.
+
+## HTTPS
+
+### Through a Cloudflare Tunnel
+
+The tunnel is a container in the project, `tunnel`, which runs Cloudflare's `cloudflared`
+with your tunnel's token. Your domain's DNS must be on Cloudflare: add the domain to a
+Cloudflare account (the free plan is enough) and change its nameservers at the company you
+bought it from, as Cloudflare shows you. If someone else runs the domain's DNS and can't
+move it, use the [NAS's proxy](#behind-the-nass-reverse-proxy) instead.
+
+1. In Cloudflare, open **Zero Trust → Networks → Tunnels** and create a tunnel of type
+   **Cloudflared**. Give it a name, such as `plaingym`.
+2. Cloudflare then shows commands to install it, each ending with a long token after
+   `--token`. Copy only that token; you don't need to run any of the commands.
+3. Add a **public hostname** to the tunnel: the subdomain (`gym`) and your domain, and as
+   the service, type **HTTP** with the URL **`caddy:8081`**. Cloudflare makes the DNS
+   record for the name itself; don't add one.
+4. In the file, use the `x-https` line with `tunnel` (step 3) and put the token between the
+   quotes of the `x-tunnel-token` line:
+
+   ```yaml
+   x-tunnel-token: &tunnel_token "eyJhIjoi…"
+   ```
+
+5. In Cloudflare, under your domain's **SSL/TLS → Edge Certificates**, turn on **Always
+   Use HTTPS**, so a member who types the address without `https://` gets the secure
+   page.
+
+**Keep the token private:** anyone who has it can run your tunnel. The file now holds it,
+so don't share the file. No port forwarding is needed, and the NAS's address stays out of
+public DNS. Cloudflare passes each visitor's own address to the gym, so the app's limits
+count each visitor apart ([Cloudflare](cloudflare.md#through-a-cloudflare-tunnel)).
+
+### Behind the NAS's reverse proxy
+
+In this way the gym answers plain HTTP on port 8080 of the NAS itself (only programs on
+the NAS reach it), and DSM's reverse proxy serves HTTPS on port 443 with its certificate.
+
+1. **Point a name at your connection.** In your domain's DNS settings, add an **A record**:
+   the name is `gym` (or whatever comes before your domain), and the value is your internet
+   connection's public IPv4 address. If your internet provider changes your address from
+   time to time, keep the record up to date, for example with DSM's dynamic DNS feature.
+2. **Forward port 443** (and port 80, for the certificate) in your router to the NAS, if
+   they aren't already.
+3. **Get a certificate for the name.** In DSM, open **Control Panel → Security →
+   Certificate**, choose **Add**, and get a certificate from Let's Encrypt for
+   `gym.example.org`.
+4. **Add the reverse proxy rule.** In **Control Panel → Login Portal → Advanced → Reverse
+   Proxy**, choose **Create**. Source: protocol **HTTPS**, hostname `gym.example.org`, port
+   **443**. Destination: protocol **HTTP**, hostname **`localhost`**, port **8080**. Save.
+   Then, back in **Certificate → Settings**, choose the new certificate for that rule.
+5. In the file, use the `x-https` line with `proxy` (step 3).
+
+The rule must add each visitor's address to the `X-Forwarded-For` header, as DSM's does.
+The gym takes the visitor's address from the last entry the proxy added, so its limits
+count each visitor apart. If port 8080 on the NAS is taken, change
+`127.0.0.1:${PROXY_PORT:-8080}:8080` on that line to another port before the colon in the
+middle, such as `127.0.0.1:${PROXY_PORT:-8090}:8080`, and use that port in the rule.
+
+### With the gym's own certificate
+
+1. **Point a name at your connection.** In your domain's DNS settings, add an **A record**:
+   the name is `gym` (or whatever comes before your domain), and the value is your internet
+   connection's public IPv4 address. Leave out AAAA records. If your internet provider
+   changes your address from time to time, keep the record up to date, for example with
+   your router's or NAS's dynamic DNS feature.
+2. **Forward ports 80 and 443 to the NAS.** In your router, forward TCP ports **80** and
+   **443** to the NAS's address on your local network. The certificate authority checks
+   the name on them, and members use them.
+3. **Only if the NAS already uses ports 80 and 443 itself** (the project then fails to start
+   with a message that a port is already in use), give the gym two other ports on the NAS:
+   on the `x-https` line in use, change `"${HTTP_PORT:-80}:80"` to `"${HTTP_PORT:-8080}:80"`
+   and `"${HTTPS_PORT:-443}:443"` to `"${HTTPS_PORT:-8443}:443"`. Then, in the router,
+   forward port 80 to the NAS's port 8080 and port 443 to its port 8443. The ports the
+   internet sees stay 80 and 443. If the NAS's own web pages use 80 and 443, the
+   [NAS's proxy](#behind-the-nass-reverse-proxy) is often the simpler way.
+
+The certificate can take a minute after the first start; the `setup-link` container waits
+for it.
+
+### Local test mode
+
+To try the app before the gym has a public address. It runs on your own network only:
+
+1. On the `x-gym-hostname` line, put the NAS's own address on your network (the one you
+   open DSM with) followed by `:8443`, such as `"192.168.1.20:8443"`. The init refuses a
+   name or a public address here: local test mode never has a public address.
+2. Use the `x-https` line with `local` (step 3).
+
+Open the setup link from a computer on the same network. The browser warns once that it
+doesn't know the certificate: the init made it for the NAS's address, and no public
+authority can sign one for an address on your own network. Accept it for this address.
+Every screen then says this is a test install. While it is one, the gym takes only Stripe's
+test-mode keys, and billing, member emails and member texts stay off
+([configuration](configuration.md#address-and-network)).
+
+### Leaving local test mode
+
+Everything you set up stays: the owner account, the gym's settings, members and classes.
+
+1. Choose your public way in, and do its steps above, except for editing the file.
+2. In Container Manager, stop the `plaingym` project.
+3. In its `compose.yaml`, put your gym's name on the `x-gym-hostname` line in place of the
+   NAS's address, put a `#` in front of the `x-https` line with `local`, and remove the `#`
+   from the line of your way in (for the tunnel, fill in the token too). Save it.
+4. Start the project again. The `setup-link` container's log says when the new address
+   reaches the gym; then sign in at the new address. Links the gym sent before the change
+   (sign-in and invitation emails) still name the old address, so send new ones.
+
+Change from one public way to another in the same steps. Always stop the project before
+you change the file: a container the new line no longer uses (the tunnel's, for example)
+otherwise keeps running.
 
 ## Backups
 
@@ -98,7 +236,9 @@ only with the backup private key, so a backup and that key are enough to
 [restore the gym](restoring.md) on a new install.
 
 Never delete the project's volumes, `secrets` and `pgdata` above all. New secrets can't
-open the old database or the payment and email settings stored in it.
+open the old database or the payment and email settings stored in it. (The `origin` volume
+holds only the address check's value and local test mode's certificate; the init makes new
+ones if it goes.)
 
 ## Updating
 
@@ -108,8 +248,8 @@ itself, and there is no updater on the NAS to run. About two days after you inst
 the **System health** page also warns that no nightly update check has run. To update:
 
 1. On **System health → Last backup**, choose **Back up now** and wait until it finishes.
-2. Download the new release's `compose.yaml` and fill in the same two values (and the same
-   ports, if you changed them).
+2. Download the new release's `compose.yaml` and fill in the same two values, choose the
+   same `x-https` line (with the same token or ports, if you set them).
 3. In Container Manager, stop the `plaingym` project, replace its `compose.yaml` with the
    new one, and start it again. The `init` container keeps the secrets.
 
@@ -124,25 +264,29 @@ Compose 2.23.1 or later. An older Compose refuses it, with an error that names `
 or `content`. Use the release's `compose-files.zip` instead
 (`https://github.com/plaingym/plaingym/releases/latest/download/compose-files.zip`): it
 holds the same `compose.yaml`, which reads `Caddyfile` and `postgres/01-roles.sh` from
-beside it. Unpack it into the project's folder on the NAS, fill in the two values in that
-`compose.yaml` (step 4), and create the project with that folder as its path, using the
+beside it. Unpack it into the project's folder on the NAS, fill in that `compose.yaml`
+(steps 2 and 3), and create the project with that folder as its path, using the
 `compose.yaml` already in it.
 
 ## If something goes wrong
 
 | What you see | What to do |
 | :--- | :--- |
-| The project doesn't start, saying `GYM_HOSTNAME` or `ACME_EMAIL` "is missing a value" | Fill in the line it names (step 4) and start the project again. |
-| A port is already in use | The NAS uses ports 80 and 443 itself: see step 5. |
-| The browser can't reach the name, or the certificate isn't issued | Check the A record (step 1) and the port forwarding (step 2), then read the log of the project's `caddy` container. Don't delete the volumes to retry. |
-| The `init` container's log ends with an error instead of the link | Read the message: it names the secret or setting at fault. Fix it and start the project again; the `init` keeps every secret it already made. |
+| The project doesn't start, saying `GYM_HOSTNAME` or `ACME_EMAIL` "is missing a value" | Fill in the line it names (step 2) and start the project again. |
+| A port is already in use | With the gym's own certificate, the NAS uses ports 80 and 443 itself: see [its step 3](#with-the-gyms-own-certificate), or take the [NAS's proxy](#behind-the-nass-reverse-proxy). In local test mode, port 8443 is taken: stop what uses it. |
+| The `init` container's log ends with an error | Read the message: it names the line or the secret at fault (the address that doesn't suit the way in, for example). Fix it and start the project again; the `init` keeps every secret it already made. |
+| The `setup-link` container's log keeps saying `Not yet:` | Each line says what to fix, for the way you chose: the DNS record, the port forwarding, the proxy rule or the tunnel's public hostname. Fix it; the container checks again each minute and prints the link once the address works. Don't delete the volumes to retry. |
+| `Not yet: Nothing answered`, though the gym opens on a phone using mobile data | Your router doesn't let the NAS reach its own public address (it lacks "NAT loopback"); members are fine. Get the link from the app instead: in Container Manager, select the project's `app` container, choose **Action → Open terminal**, and run `gym-app setup-link` (on another machine, `docker compose exec app gym-app setup-link`). |
+| The tunnel container's log says the token is wrong | Copy the token again (step 2 of [the tunnel](#through-a-cloudflare-tunnel)) onto the `x-tunnel-token` line, and start the project again. |
+| The browser can't reach the name, or the certificate isn't issued | Read the `setup-link` container's log first. With the gym's own certificate, the `caddy` container's log says why the certificate authority couldn't check the name. |
 
 ## How it compares
 
 The project runs the same containers as the [one-command install](install.md) (Caddy, the
 app and PostgreSQL, with the same settings and memory limits, apart from two network buffer
-settings for Caddy that some NAS systems refuse, and a larger memory limit for Caddy in their
-place), plus the `init`. What it
-lacks is the installer's host setup: its DNS check, firewall, swap and the nightly update
-timer. The technical details, and how the release builds the file, are in
+settings for Caddy that some NAS systems refuse, a larger memory limit for Caddy in their
+place, and the way in you choose), plus the `init`, the `setup-link` container, and with
+the tunnel the `tunnel` container. What it lacks is the installer's host setup: its
+firewall, swap and the nightly update timer. The technical details, and how the release
+builds the file, are in
 [the deploy README](../deploy/README.md#the-one-file-compose-install).
