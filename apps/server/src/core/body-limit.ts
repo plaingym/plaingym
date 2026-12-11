@@ -2,6 +2,7 @@
 import { bodyLimit } from 'hono/body-limit';
 import type { MiddlewareHandler } from 'hono';
 import { AppError } from '@plaingym/shared';
+import { proofTooLarge, proofUploadBytes } from '../areas/credentials/proofs.js';
 import { documentsText, documentUploadBytes } from '../areas/displays/documents.js';
 import { MAX_CSV_BYTES } from '../areas/imports/pipeline.csv.js';
 import type { RequestEnvironment } from './context.js';
@@ -30,8 +31,10 @@ export const defaultBodyLimits: BodyLimits = {
   routes: { '/api/auth/*': 64 * 1024, '/api/imports/uploads': MAX_CSV_BYTES + 1024 * 1024,
     // A display document's PDF or image (10 MiB) with its multipart framing; the route checks it again.
     '/api/displays/document-files': documentUploadBytes,
+    // A credential's proof file (10 MiB) with its multipart framing; the upload route checks it again.
+    '/api/credentials/proofs/*': proofUploadBytes,
     '/join': 2 * join, '/join/signatures': join, '/api/public/privates/bookings': 2 * 1024 * 1024, [cspReportPath]: cspReportBytes },
-  refusals: { '/api/displays/document-files': documentUploadTooLarge },
+  refusals: { '/api/displays/document-files': documentUploadTooLarge, '/api/credentials/proofs/*': proofTooLarge },
 };
 
 /**

@@ -34,12 +34,12 @@ those who can change it until one is saved.
 its `environment:` block names. From `.env` it passes `GYM_HOSTNAME`, the `SMTP_*`
 settings, `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, `SOURCE_URL`, `APP_ENCRYPTION_KEY`, `AUTH_SECRET`, `SETUP_TOKEN`,
 `POSTGRES_DB`, `APP_PASSWORD`, `MAINTENANCE_PASSWORD`, `NODE_OPTIONS`, `TRUST_CLOUDFLARE`,
-`AUTH_PASSWORD_LOGIN`, `RATE_LIMIT_PER_MINUTE`, `UPDATE_CHECK`, `UPDATE_CHANNEL`, `RELEASE_REPOSITORY`, `DATABASE_POOL_MAX`,
+`AUTH_PASSWORD_LOGIN`, `RATE_LIMIT_PER_MINUTE`, `CREDENTIAL_PROOF_RETENTION`, `UPDATE_CHECK`, `UPDATE_CHANNEL`, `RELEASE_REPOSITORY`, `DATABASE_POOL_MAX`,
 `PUBLIC_ORIGIN`, `PACKS_DIR` and `UPLOADS_S3_*`; it fixes
 `NODE_ENV`, `HOST`, `PORT`, `TENANCY=single`, `TRUST_PROXY`, `DATABASE_URL`,
 `MAINTENANCE_DATABASE_URL`, `UPLOADS_DIR` and `BACKUP_STAGING_DIR` itself; and it
 reads the Compose and Caddy variables at the end of this page. Empty values for
-`AUTH_PASSWORD_LOGIN`, `RATE_LIMIT_PER_MINUTE`, `DATABASE_POOL_MAX`, `PUBLIC_ORIGIN`,
+`AUTH_PASSWORD_LOGIN`, `RATE_LIMIT_PER_MINUTE`, `CREDENTIAL_PROOF_RETENTION`, `DATABASE_POOL_MAX`, `PUBLIC_ORIGIN`,
 `PACKS_DIR`, `SOURCE_URL` and `UPLOADS_S3_*` count as unset: the server uses the defaults listed
 below. Compose passes these values through without choosing a second default.
 `PACKS_DIR` must name a directory inside the container; using custom packs requires
@@ -194,6 +194,7 @@ for hosts-file names.
 | :--- | :--- | :--- |
 | `AUTH_PASSWORD_LOGIN` | `auto` | `auto`: password sign-in only for a gym with no email set up, magic links otherwise. `on`: always offer passwords. `off`: never (required in multi-gym mode); a single-gym install without email then has no way to sign in. The value is case-insensitive, and surrounding spaces are ignored. |
 | `RATE_LIMIT_PER_MINUTE` | `300` | Requests per minute per gym and client address before the app answers 429, from 1 to 100,000. A single-gym install counts them before looking the gym up, so requests that would get a 404 (before setup, say) count too. Sign-in, kiosk PINs, CSP reports and the two round timer reads (a timer screen's state and the staff timer list, 720 a minute each) keep their own limits; sign-in's, per client address and per account, have no setting (`security-model.md`, Sign-in). |
+| `CREDENTIAL_PROOF_RETENTION` | `keep` | What happens to the photo or PDF attached to a credential record ([credentials.md](credentials.md), Proof files). `keep`: each credential type starts out keeping its file until a renewal replaces the record or the person is erased, and the gym may choose per type. `delete-on-approval`: types start out deleting the file once the record is approved (the record keeps its number and dates), and the gym may still choose per type. `always-delete-on-approval`: every type on every gym of the install deletes the file once the record is approved, and Settings shows this as fixed; files that approved records still hold are deleted within the hour. The value is case-insensitive; any other value stops the app at start. |
 | `UPDATE_CHECK` | `on` | `off` stops the app asking GitHub once a day for the newest release (the "Update available" banner and the Health page's update tile), for an install that must not call out; so does any value other than `on`, `true` or `1`. It sends no token and no data about the install. A multi-gym install never checks. The banner reads the releases of `RELEASE_REPOSITORY` (see [Automatic patch updates](#automatic-patch-updates)). |
 | `UPDATE_CHANNEL` | `stable` | `nightly` follows the nightly prereleases too, not for a gym's live data: the update check offers the newest release or nightly prerelease of the running major, and a newer major's release as an update by hand, and `update.sh` (which reads the same line from `.env` as Compose does, without surrounding spaces or quotes, or an inline ` # comment` after an unquoted value) takes nightlies, checked with `prerelease-signing.pem`. Any other value makes `update.sh` refuse every update. See [the updating reference](update-reference.md#nightly-prereleases). |
 | `UPDATER` | unset | `sidecar` when the updater container, not `update.sh` under the systemd timer, installs this server's updates: **Settings → Updates** then offers owners "Update now" for the newer release the update check found, which the updater reads from `gym-app auto-update check` ([Update now](update-reference.md#update-now)). Any other value, or none, keeps telling owners to run `update.sh`. `deploy/compose.yaml` doesn't pass it. Read once at start. |

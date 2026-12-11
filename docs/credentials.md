@@ -38,6 +38,28 @@ record doesn't change again.
 A coach or other staff member whose staff profile is linked to a member profile keeps their records on that
 member, so the same records count for both. A staff profile with no linked member keeps its own.
 
+## Proof files
+
+A type can take a proof file: a photo or PDF of the card or certificate. An owner or admin turns this on in
+the type's editor (**Settings → Credentials**, edit the type, **Proof files**), and chooses what happens to
+the file:
+
+* **Keep it until it's replaced.** Staff attach a file when they add, renew or edit a record. The file stays
+  until a renewal replaces the record (the earlier record's file is deleted then; the record itself stays in
+  the history), until staff remove it, or until the person is erased.
+* **Delete it once the record is approved.** The file is only for checking: once a record is approved its
+  file is deleted, and the record keeps its number and dates. A record staff add is approved as they add it,
+  so it takes no file. Switching a type to this deletes the files its approved records still hold.
+
+A file is a PNG, JPEG, WebP or PDF of at most 10 MB. The server checks the file's contents, not its name, and
+refuses a PDF with scripts, forms or attached files. The admin redraws a photo before sending it, which drops
+its location and camera details. Staff open a file from the record (**Open proof file**); it is never at a
+public address, and only the gym's staff can open it. A restricted type never takes a file.
+
+The install setting `CREDENTIAL_PROOF_RETENTION` ([configuration.md](configuration.md)) picks the choice a type
+starts from, or makes every type delete its file once a record is approved; Settings then shows that choice
+as fixed. An hourly job deletes any file that is no longer kept, and retries a deletion that failed.
+
 ## States
 
 A person's standing for a type comes from their best record, computed for today in the gym's time zone
@@ -68,14 +90,17 @@ restricted record by its ID answers "not found".
 | :--- | :--- |
 | See credential types and records | Every staff role (restricted ones: owner and admin) |
 | Add, renew, edit and revoke records | Owner, admin, front desk (restricted ones: owner and admin) |
-| Add, edit, archive, restore and delete types | Owner, admin |
+| Open a record's proof file | Every staff role |
+| Attach and remove proof files | Owner, admin, front desk |
+| Add, edit, archive, restore and delete types, and set their proof files | Owner, admin |
 
 Every change to a type or a record writes an audit row in the same transaction. A record's audit row names
 its type, holder, status and dates, never its number, provider or reference.
 
 ## Erasure and export
 
-Erasing a member's personal details deletes their credential records; deleting a member deletes them too.
+Erasing a member's personal details deletes their credential records and their proof files; deleting a
+member deletes them too.
 The owner's full data export includes every credential table, restricted records included.
 
 ## For contributors

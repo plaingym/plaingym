@@ -10,7 +10,8 @@ import { Disclosure } from '../../components/ui/disclosure.js';
 import { EmptyState, ErrorState, LoadingState } from '../../components/ui/states.js';
 import { Badge, StackedItem, StackedList } from '../../components/ui/table.js';
 import { credentialClient, credentialKeys, type CredentialClient, type CredentialHolderRef } from './api.js';
-import { RecordDialog, RevokeDialog, type RecordAction } from './record-dialog.js';
+import { proofsText, type ProofClient } from './proofs.js';
+import { ProofLink, RecordDialog, RevokeDialog, type RecordAction } from './record-dialog.js';
 import { RecordBadge, StateBadge } from './state-badge.js';
 import { recordsText as text } from './text.js';
 
@@ -33,6 +34,8 @@ function RecordDetails({ type, record, today }: { type: CredentialType; record: 
     {record.reference && <Detail label={text('reference')} value={record.reference}/>}
     {checked && <Detail label={text('checked')}
       value={record.verifiedByName ? text('checkedBy', { date: checked, name: record.verifiedByName }) : checked}/>}
+    {record.hasProof && <div className="min-w-0"><dt className="text-muted-foreground">{proofsText('label')}</dt>
+      <dd><ProofLink recordId={record.id}/></dd></div>}
   </dl>;
 }
 
@@ -73,7 +76,7 @@ function CredentialItem({ credential, today, manage, act }: {
  * A member's or staff profile's credentials: each type that applies with its best record's state today, the actions
  * `credentials.manage` allows, and earlier records as history. A staff profile linked to a member shows the member's records.
  */
-export function HolderCredentials({ holder, client = credentialClient }: { holder: CredentialHolderRef; client?: CredentialClient }) {
+export function HolderCredentials({ holder, client = credentialClient, proofs }: { holder: CredentialHolderRef; client?: CredentialClient; proofs?: ProofClient }) {
   const bootstrap = useBootstrap(), gym = bootstrap.data?.gym, roles = bootstrap.data?.session?.roles ?? [];
   const cache = useQueryClient(), key = credentialKeys.holder(gym?.id ?? '', holder);
   const data = useQuery({ queryKey: key, enabled: Boolean(gym), queryFn: ({ signal }) => client.holder(holder, signal) });
@@ -94,7 +97,7 @@ export function HolderCredentials({ holder, client = credentialClient }: { holde
       : <StackedList>{view.credentials.map(credential => <CredentialItem key={credential.type.id} credential={credential} today={view.today}
         manage={manage} act={next => { setNotice(''); setAction(next); }}/>)}</StackedList>}
     {action && action.kind !== 'revoke' && <RecordDialog action={{ ...action, kind: action.kind }} holder={holder} client={client}
-      close={() => setAction(null)} saved={done}/>}
+      {...(proofs ? { proofs } : {})} close={() => setAction(null)} saved={done}/>}
     {action?.kind === 'revoke' && action.record && <RevokeDialog type={action.type} record={action.record} client={client}
       close={() => setAction(null)} saved={done}/>}
   </div>;

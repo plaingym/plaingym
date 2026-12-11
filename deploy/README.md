@@ -35,7 +35,7 @@ host catches regressions; it does not repeat that 1 GB acceptance. See the
 [memory check](test/memory/README.md) for measurements and the workload.
 Override `APP_MEMORY_LIMIT`,
 `POSTGRES_MEMORY_LIMIT`, `CADDY_MEMORY_LIMIT`, or `NODE_OPTIONS` in `.env`. The
-same file sets `AUTH_PASSWORD_LOGIN`, `RATE_LIMIT_PER_MINUTE`, `UPDATE_CHECK`, `RELEASE_REPOSITORY` and
+same file sets `AUTH_PASSWORD_LOGIN`, `RATE_LIMIT_PER_MINUTE`, `CREDENTIAL_PROOF_RETENTION`, `UPDATE_CHECK`, `RELEASE_REPOSITORY` and
 `DATABASE_POOL_MAX` (each uses the app's default when unset or empty; see
 `docs/configuration.md` for what the shipped Compose file passes and what it does
 not). `HardeningTests` in `demo/test_compose.py` renders the Compose file with and

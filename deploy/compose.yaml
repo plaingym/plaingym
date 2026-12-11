@@ -87,6 +87,7 @@ services:
       # Operator settings: unset or empty in .env keeps the app's own default.
       AUTH_PASSWORD_LOGIN: ${AUTH_PASSWORD_LOGIN:-}
       RATE_LIMIT_PER_MINUTE: ${RATE_LIMIT_PER_MINUTE:-}
+      CREDENTIAL_PROOF_RETENTION: ${CREDENTIAL_PROOF_RETENTION:-}
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-}
       PACKS_DIR: ${PACKS_DIR:-}
       UPLOADS_S3_BUCKET: ${UPLOADS_S3_BUCKET:-}

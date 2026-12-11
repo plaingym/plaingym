@@ -32,6 +32,7 @@ it: **Cancelar reserva** → "Cancelar reserva de {name}", **Presente** → "Mar
 | waiver | termo de responsabilidade |
 | credential / renew / revoke | credencial / renovar / revogar |
 | governing body | entidade esportiva |
+| proof file (of a credential) | comprovante |
 | invoice / charge / payment / refund | fatura / cobrança / pagamento / reembolso |
 | discount / join code | desconto / código de matrícula |
 | card / bank debit | cartão / débito bancário |

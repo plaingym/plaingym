@@ -7,6 +7,7 @@ import { AppError, type Clock } from '@plaingym/shared';
 import * as c from '@plaingym/shared/contracts';
 import { clock as systemClock } from '../../core/clock.js';
 import { holderRecordFilter, type CredentialRecordRow, type HolderIdentity } from './holders.query.js';
+import { clearProof, releaseProofs, type ProofUploads } from './proofs.js';
 import { bestRecord, credentialDay, expiringWindow } from './state.js';
 import { typeViews } from './types.js';
 import { recordAudit, recordView, seesRestricted, visibleType, type CredentialActor, type CredentialTypeRow } from './view.js';
@@ -68,7 +69,7 @@ function checkFields(type: CredentialTypeRow, fields: { number: string | null; e
   if (fields.issuedOn && fields.expiresOn && fields.issuedOn > fields.expiresOn) throw invalid('dates', 'Issued after it expires');
 }
 
-export function createCredentialRecordsService(options: { scope?: typeof forGym; clock?: Clock } = {}) {
+export function createCredentialRecordsService(options: { scope?: typeof forGym; clock?: Clock; uploadsFor?: ProofUploads } = {}) {
   const scope = options.scope ?? forGym, clock = options.clock ?? systemClock;
   async function audit(tx: Transaction, actor: CredentialActor, action: string, row: CredentialRecordRow, before: unknown, now: Date) {
     await writeAudit(tx, { gymId: actor.gymId, actorKind: 'user', actorUserId: actor.userId, action, targetType: 'credential_record',
@@ -99,8 +100,9 @@ export function createCredentialRecordsService(options: { scope?: typeof forGym;
      */
     async create(actor: CredentialActor, input: c.CreateCredentialRecordRequest) {
       const body = c.createCredentialRecordRequestSchema.parse(input);
+      let created;
       try {
-        return await scope(actor.gymId, async tx => {
+        created = await scope(actor.gymId, async tx => {
           const type = await lockedType(tx, actor, body.typeId);
           if (type.archivedAt) throw new AppError('conflict', 'An archived type takes no new records', { reason: ['archived'] });
           const holder = await landing(tx, body);
@@ -119,13 +121,18 @@ export function createCredentialRecordsService(options: { scope?: typeof forGym;
             verifiedBy: actor.userId, verifiedAt: now }).returning();
           await audit(tx, actor, body.renews ? 'credential.record.renewed' : 'credential.record.added', row!,
             body.renews ? { renews: body.renews } : null, now);
-          return view(tx, actor, row!, type);
+          // The renewal is current at once, so the record it supersedes gives up its proof file.
+          const released = body.renews ? await clearProof(tx, { gymId: actor.gymId, recordId: body.renews, reason: 'superseded',
+            actorUserId: actor.userId, now }) : [];
+          return { result: await view(tx, actor, row!, type), released };
         });
       } catch (error) {
         // A member deleted while this waited for its lock.
         if (databaseCode(error) === '23503') throw holderMissing();
         throw error;
       }
+      await releaseProofs(actor.gymId, created.released, options.uploadsFor);
+      return created.result;
     },
     /** A current or pending record's number, dates, provider and reference. */
     async update(actor: CredentialActor, id: string, input: c.UpdateCredentialRecordRequest) {

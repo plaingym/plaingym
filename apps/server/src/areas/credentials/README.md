@@ -13,7 +13,7 @@ All five have forced gym RLS and composite gym references, and are in the owner'
   `expires`, `validity_months`, `restricted` (fixed at creation; a restricted type has no number, no proof and no
   self-submission, enforced by a check), `archived_at` and `revision`. The table also holds the per-type option
   columns with their defaults (proof, self-submission, reminder days, warnings, check-in, promotion and coaching
-  requirements); no route sets them yet.
+  requirements); of these only the proof columns have a route so far (**Proof files**).
 * `credential_type_class_tags`: class tags a type names, deleted with the type or the tag.
 * `credential_records`: one record of one type on exactly one holder, a member or a staff profile; number, issue and
   expiry dates, provider, reference, status (`pending`, `current`, `rejected`, `revoked`), proof key, who submitted
@@ -43,6 +43,36 @@ member's records first.
 * A type with records is archived, not deleted (`in_use`). An archived type takes no new records.
 * `erasure.ts` deletes a member's records and returns their proof keys; member erasure and deletion call it.
 
+## Proof files
+
+`proofs.ts` holds a record's photo or PDF of the card or certificate, as the member photo and waiver signature images
+do: storage keys under the gym's prefix (`<gymId>/credentials/<recordId>/<uuid>`, a new key for every upload), read
+only through the staff route, never a public or signed address.
+
+* **Upload** (`PUT /api/credentials/proofs/{recordId}`, multipart `file` and `revision`): PNG, JPEG, WebP or PDF, at
+  most 10 MiB, checked by its bytes, never its name or declared type (`checkProof`); a PDF also passes the display
+  document check (no scripts, forms or attachments). The object is stored first, then the record names it in a
+  transaction; a failed save releases the new object, and a replaced file is released after commit. Only a current or
+  pending record of a type with `allows_proof` takes one, and never a restricted type. Another gym's record answers
+  404 before the body is read.
+* **Read** (`GET /api/credentials/proofs/{recordId}`): the file inline, `private, no-store`, `nosniff`, and a
+  sandboxed content security policy, as the waiver and display documents.
+* **Retention** (`effectiveRetention`): each type's `proof_retention` is `keep` or `delete_on_approval`; the install
+  setting `CREDENTIAL_PROOF_RETENTION` (`proofRetentionFromEnv`, read at start and passed to
+  `configureCredentialProofs`) is `keep` (default), `delete-on-approval` (the choice the type panel starts from) or
+  `always-delete-on-approval`, which makes every type delete on approval and refuses `keep` (`forced`). A
+  staff-recorded record is approved when recorded, so under delete on approval it takes no file (`retention`).
+* **Deletion**: `clearProof` clears the key, bumps the record's revision and audits `credential.proof.deleted` with a
+  reason (`superseded`, `approved`, `rejected`, `removed`, `retention`) in the caller's transaction, and
+  `releaseProofs` marks the object deleted after commit. A renewal clears the record it renews (`records.ts`).
+  `applyProofRetention` is the approval hook: in the approving transaction it clears the record's file when its
+  retention deletes on approval. Switching a type to delete on approval clears its approved records' files, a hundred
+  in its own transaction and the rest in the sweep.
+* **Sweep** (`proofs.jobs.ts`, `credentials.proofs.sweep`, hourly): clears files that retention no longer keeps
+  (rejected records; approved ones of a deleting type, or every type under the forced mode), then marks deleted every
+  object under the gym's prefix that no record names and that is over an hour old. That retries a delete that failed
+  after commit and removes an upload whose save failed. Erasure keeps its own release job (`members`).
+
 ## Routes
 
 | Route | Permission |
@@ -51,5 +81,10 @@ member's records first.
 | `POST /api/credentials/types`, `PATCH /api/credentials/types/{typeId}`, `POST …/archive`, `POST …/restore`, `DELETE /api/credentials/types/{typeId}`, `GET /api/credentials/settings` | `settings.manage` (a restricted type also needs `credentials.restricted`) |
 | `GET /api/credentials/members/{memberId}`, `GET /api/credentials/staff/{staffProfileId}` | `credentials.read` |
 | `POST /api/credentials/records`, `PATCH /api/credentials/records/{recordId}`, `POST …/revoke` | `credentials.manage` |
+| `GET /api/credentials/proof-options`, `GET /api/credentials/proofs/{recordId}` (the file) | `credentials.read` |
+| `PUT /api/credentials/proofs/{recordId}` (upload), `DELETE /api/credentials/proofs/{recordId}` | `credentials.manage` |
+| `PUT /api/credentials/types/{typeId}/proofs` | `settings.manage` |
 
-Every route returns `Cache-Control: no-store`. `jobs.ts` and `emails/credentials/` register nothing yet.
+Every JSON route returns `Cache-Control: no-store`, the file `private, no-store`. `jobs.ts` registers the proof sweep,
+which uses the storage passed to `configureCredentialProofs` and does nothing before the runtime passes one.
+`emails/credentials/` registers nothing yet.

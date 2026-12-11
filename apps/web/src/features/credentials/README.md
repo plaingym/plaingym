@@ -11,6 +11,14 @@
   history, and add, renew, edit and revoke for `credentials.manage` (`record-dialog.tsx`). A staff profile linked to a
   member shows the member's records.
 * `api.ts`: the client and react-query keys; every read sits under `['credentials', gymId]`.
+* `proofs.ts`: proof files. The install's setting (`useProofOptions`), the record dialog's file field
+  (`staffAttaches`: a type that takes files and keeps them once approved, or a record waiting for review), the
+  upload (a PDF as it is, a photo redrawn as a JPEG first, which drops its metadata) and removal, and `proofUrl`, the
+  staff route `ProofLink` in `record-dialog.tsx` opens in a new tab. A file is sent after its record saves; a refused
+  file leaves the record saved and the notice says why.
+* `options/retention.type.tsx`: the type editor's **Proof files** panel (whether staff attach a file, and keep or
+  delete it once approved). A type that takes no file yet starts from the install's choice; under the install's forced
+  mode the choice shows fixed; a restricted type shows that it takes none.
 
 ## Option slots
 

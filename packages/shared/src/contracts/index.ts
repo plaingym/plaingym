@@ -36,3 +36,4 @@ export * from './displays.js';
 export * from './timers.js';
 export * from './operator.js';
 export * from './credentials.js';
+export * from './credentials.proofs.js';

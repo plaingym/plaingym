@@ -3,6 +3,7 @@ import { expect, it } from 'vitest';
 import { createApp } from './app.js';
 import { TestClock } from './clock.js';
 import { defaultBodyLimits } from './body-limit.js';
+import { proofUploadBytes } from '../areas/credentials/proofs.js';
 import { documentUploadBytes } from '../areas/displays/documents.js';
 
 function fixture() {
@@ -87,6 +88,10 @@ it('answers an oversized display document upload with the route\'s own reason, a
   expect(response.status).toBe(400);
   expect(await response.json()).toMatchObject({ error: { code: 'invalid_request', message: 'The file must be no larger than 10 MiB.' } });
   expect(await (await post(app, '/api/displays/document-files', new Uint8Array(documentUploadBytes))).json()).toEqual({ bytes: documentUploadBytes });
+  // A credential's proof upload answers with its own reason too.
+  const proof = await post(app, `/api/credentials/proofs/${crypto.randomUUID()}`, new Uint8Array(proofUploadBytes + 1));
+  expect(proof.status).toBe(400);
+  expect(await proof.json()).toMatchObject({ error: { code: 'invalid_request', details: { reason: ['too_large'] } } });
   const other = await post(app, '/api/members', new Uint8Array(defaultBodyLimits.default + 1));
   expect(other.status).toBe(400);
   expect(await other.json()).toMatchObject({ error: { code: 'invalid_request', message: 'Request too large' } });

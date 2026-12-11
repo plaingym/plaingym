@@ -1,0 +1,240 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { beforeAll, describe, expect, it } from 'vitest';
+import { OpenAPIHono } from '@hono/zod-openapi';
+import { and, eq } from 'drizzle-orm';
+import { auditEvents, credentialRecords } from '@plaingym/db';
+import { useTestDatabase } from '@plaingym/db/testing/database';
+import type { StaffRole } from '@plaingym/shared';
+import * as c from '@plaingym/shared/contracts';
+import type { RequestEnvironment } from '../../core/context.js';
+import { errorHandler, respondError } from '../../core/errors.js';
+import { createServerRegistry } from '../../core/registry.js';
+import { FakeUploads, type Uploads } from '../../infra/storage/index.js';
+import { authorize } from '../staff/auth.permissions.js';
+import { waiverDocumentFixture } from '../waivers/document.fixture.js';
+import { eraseMemberCredentials } from './erasure.js';
+import { createCredentialProofJobs } from './proofs.jobs.js';
+import { createCredentialProofsRoutes } from './proofs.routes.js';
+import { applyProofRetention, createCredentialProofsService, proofRetentionFromEnv, type ProofInstallRetention } from './proofs.js';
+import { createCredentialRecordsRoutes } from './records.routes.js';
+import { createCredentialRecordsService } from './records.js';
+import { createCredentialTypesRoutes } from './types.routes.js';
+import { createCredentialTypesService } from './types.js';
+import { actorFor, credentialGyms, send, timezone, type CredentialGyms } from './fixture.test-helper.js';
+
+const db = useTestDatabase();
+let gyms: CredentialGyms;
+const stores = new Map<string, FakeUploads>();
+const uploadsFor = async (gymId: string): Promise<Uploads> => {
+  if (!stores.has(gymId)) stores.set(gymId, new FakeUploads(gymId, gyms.clock));
+  return stores.get(gymId)!;
+};
+let card: string, deleting: string, check: string, noFile: string;
+beforeAll(async () => {
+  gyms = await credentialGyms(db);
+  const type = async (values: Record<string, unknown>, gymId = gyms.a.gymId) => (await gyms.factory('credentialTypes', gymId, values)).id;
+  card = await type({ name: 'Governing body membership', holders: 'members', hasNumber: true, expires: true, allowsProof: true });
+  deleting = await type({ name: 'Coaching certificate', holders: 'members', hasNumber: true, expires: true, allowsProof: true, proofRetention: 'delete_on_approval' });
+  check = await type({ name: 'Background check', holders: 'members', restricted: true, expires: true });
+  noFile = await type({ name: 'First aid', holders: 'members', expires: false });
+});
+
+/** Every credentials route for one gym's staff user in `role`, with fake storage and the install setting given. */
+function app(role: StaffRole = 'owner', gym = gyms.a, retention: ProofInstallRetention = 'keep') {
+  const hono = new OpenAPIHono<RequestEnvironment>({ defaultHook: (result, ctx) => { if (!result.success) return respondError(ctx, result.error); } });
+  hono.use('*', async (ctx, next) => {
+    ctx.set('context', { principal: { kind: 'staff', userId: gym.users[role], gymId: gym.gymId, roles: [role] },
+      gym: { gymId: gym.gymId, timezone, enabledModules: new Set() }, requestId: 'proofs-test', clock: gyms.clock });
+    await next();
+  });
+  hono.onError(errorHandler);
+  const options = { scope: db.forGym, clock: gyms.clock, uploadsFor };
+  createServerRegistry({ routes: [...createCredentialTypesRoutes(createCredentialTypesService(options)),
+    ...createCredentialRecordsRoutes(createCredentialRecordsService(options)),
+    ...createCredentialProofsRoutes(createCredentialProofsService({ ...options, retention }))] }).mount(hono, authorize, new Set());
+  return hono;
+}
+const png = () => { const bytes = new Uint8Array(64); bytes.set([137, 80, 78, 71, 13, 10, 26, 10]); return bytes; };
+function upload(target: ReturnType<typeof app>, recordId: string, revision: number, bytes: Uint8Array, name = 'card.png') {
+  const form = new FormData();
+  form.set('revision', String(revision)); form.set('file', new Blob([Uint8Array.from(bytes)]), name);
+  return target.request(`/api/credentials/proofs/${recordId}`, { method: 'PUT', body: form });
+}
+async function record(typeId: string, values: Record<string, unknown> = {}) {
+  const member = await gyms.factory('members', gyms.a.gymId, { firstName: 'Ana', lastName: 'Silva', status: 'active' });
+  const response = await send(app(), 'POST', '/api/credentials/records', { typeId, memberId: member.id, number: 'N-1', expiresOn: '2027-01-31', ...values });
+  expect(response.status, await response.clone().text()).toBe(200);
+  return { member, record: c.credentialRecordResponseSchema.parse(await response.json()).data };
+}
+async function attached(recordId: string, revision: number, bytes = png()) {
+  const response = await upload(app(), recordId, revision, bytes);
+  expect(response.status, await response.clone().text()).toBe(200);
+  return c.credentialRecordResponseSchema.parse(await response.json()).data;
+}
+const keyOf = async (recordId: string) =>
+  (await db.forGym(gyms.a.gymId, tx => tx.select({ key: credentialRecords.proofKey }).from(credentialRecords).where(eq(credentialRecords.id, recordId))))[0]?.key ?? null;
+const deletions = (recordId: string) => db.forGym(gyms.a.gymId, tx => tx.select({ after: auditEvents.after }).from(auditEvents)
+  .where(and(eq(auditEvents.targetId, recordId), eq(auditEvents.action, 'credential.proof.deleted'))));
+
+describe('credential proof files against PostgreSQL and forced RLS', () => {
+  it('attaches a card photo to a recorded credential and serves it to the gym\'s staff only through the route', async () => {
+    const { record: saved } = await record(card);
+    const proof = await attached(saved.id, saved.revision);
+    expect(proof).toMatchObject({ id: saved.id, hasProof: true, revision: saved.revision + 1, number: 'N-1' });
+    const key = (await keyOf(saved.id))!;
+    expect(key.startsWith(`${gyms.a.gymId}/credentials/${saved.id}/`)).toBe(true);
+    for (const role of ['owner', 'admin', 'coach', 'front_desk'] as const) {
+      const response = await app(role).request(`/api/credentials/proofs/${saved.id}`);
+      expect(response.status, role).toBe(200);
+      expect(response.headers.get('Content-Type')).toBe('image/png');
+      expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+      expect(response.headers.get('X-Content-Type-Options')).toBe('nosniff');
+      expect(response.headers.get('Content-Security-Policy')).toContain('sandbox');
+      expect(new Uint8Array(await response.arrayBuffer())).toEqual(png());
+    }
+    // A PDF passes the same check, and replacing a file releases the one it replaced.
+    const pdf = await attached(saved.id, proof.revision, Uint8Array.from(await waiverDocumentFixture(1)));
+    expect((await app().request(`/api/credentials/proofs/${saved.id}`)).headers.get('Content-Type')).toBe('application/pdf');
+    expect((await (await uploadsFor(gyms.a.gymId)).head(key))?.deletedAt).toBeTruthy();
+    // Coach reads but may not attach or remove.
+    expect((await upload(app('coach'), saved.id, pdf.revision, png())).status).toBe(403);
+    expect((await send(app('coach'), 'DELETE', `/api/credentials/proofs/${saved.id}`, { revision: pdf.revision })).status).toBe(403);
+    const removed = await send(app('front_desk'), 'DELETE', `/api/credentials/proofs/${saved.id}`, { revision: pdf.revision });
+    expect(c.credentialRecordResponseSchema.parse(await removed.json()).data).toMatchObject({ hasProof: false, number: 'N-1', expiresOn: '2027-01-31' });
+    expect((await app().request(`/api/credentials/proofs/${saved.id}`)).status).toBe(404);
+    expect(await deletions(saved.id)).toEqual([{ after: { reason: 'removed' } }]);
+  });
+
+  it('deletes the superseded record\'s file when a renewal becomes current, and keeps the record', async () => {
+    const { member, record: first } = await record(card);
+    const withFile = await attached(first.id, first.revision), key = (await keyOf(first.id))!;
+    const renewal = await send(app(), 'POST', '/api/credentials/records', { typeId: card, memberId: member.id, number: 'N-2',
+      expiresOn: '2028-01-31', renews: first.id });
+    expect(renewal.status).toBe(200);
+    expect(await keyOf(first.id)).toBeNull();
+    expect((await (await uploadsFor(gyms.a.gymId)).head(key))?.deletedAt).toBeTruthy();
+    const view = c.credentialHolderResponseSchema.parse(await (await app().request(`/api/credentials/members/${member.id}`)).json()).data;
+    const old = view.credentials.find(item => item.type.id === card)!.history.find(row => row.id === first.id)!;
+    expect(old).toMatchObject({ hasProof: false, number: 'N-1', revision: withFile.revision + 1 });
+    expect(await deletions(first.id)).toEqual([{ after: { reason: 'superseded' } }]);
+  });
+
+  it('under delete on approval a staff-recorded record takes no file, and approval keeps the number and dates', async () => {
+    const { record: saved } = await record(deleting);
+    const refused = await upload(app(), saved.id, saved.revision, png());
+    expect(refused.status).toBe(400);
+    expect((await refused.json()).error.details.reason).toEqual(['retention']);
+    // A submission waiting for review holds its file until approval (the approval itself arrives with self-submission).
+    const member = await gyms.factory('members', gyms.a.gymId, { firstName: 'Bo', lastName: 'Kim', status: 'active' });
+    const pending = await gyms.factory('credentialRecords', gyms.a.gymId, { typeId: deleting, memberId: member.id, status: 'pending',
+      number: 'P-1', expiresOn: '2027-06-30' });
+    const sent = await attached(pending.id, pending.revision);
+    const key = (await keyOf(pending.id))!;
+    const actor = actorFor(gyms, 'owner'), type = { proofRetention: 'delete_on_approval' } as const;
+    const keys = await db.forGym(gyms.a.gymId, async tx => {
+      await tx.update(credentialRecords).set({ status: 'current', verifiedBy: actor.userId, verifiedAt: gyms.clock.now(), revision: sent.revision + 1 })
+        .where(eq(credentialRecords.id, pending.id));
+      return applyProofRetention(tx, { gymId: gyms.a.gymId, recordId: pending.id, type, actorUserId: actor.userId, now: gyms.clock.now() });
+    });
+    expect(keys).toEqual([key]);
+    const [after] = await db.forGym(gyms.a.gymId, tx => tx.select().from(credentialRecords).where(eq(credentialRecords.id, pending.id)));
+    expect(after).toMatchObject({ proofKey: null, number: 'P-1', expiresOn: '2027-06-30', status: 'current' });
+    // A keep type's approval keeps the file.
+    expect(await db.forGym(gyms.a.gymId, tx => applyProofRetention(tx, { gymId: gyms.a.gymId, recordId: pending.id,
+      type: { proofRetention: 'keep' }, actorUserId: null, now: gyms.clock.now() }))).toEqual([]);
+  });
+
+  it('shows the forced install mode, refuses keep on any type, and treats a keep type as deleting on approval', async () => {
+    const forced = app('owner', gyms.a, 'always-delete-on-approval');
+    const options = c.credentialProofOptionsResponseSchema.parse(await (await forced.request('/api/credentials/proof-options')).json()).data;
+    expect(options).toEqual({ install: 'always-delete-on-approval', maxBytes: 10 * 1024 * 1024, contentTypes: ['image/png', 'image/jpeg', 'image/webp', 'application/pdf'] });
+    const fresh = (await gyms.factory('credentialTypes', gyms.a.gymId, { name: 'Forced type', holders: 'members', expires: false })) ;
+    const keep = await send(forced, 'PUT', `/api/credentials/types/${fresh.id}/proofs`, { revision: fresh.revision, allowsProof: true, proofRetention: 'keep' });
+    expect(keep.status).toBe(400);
+    expect((await keep.json()).error.details.reason).toEqual(['forced']);
+    const saved = await send(forced, 'PUT', `/api/credentials/types/${fresh.id}/proofs`, { revision: fresh.revision, allowsProof: true, proofRetention: 'delete_on_approval' });
+    expect(c.credentialTypeResponseSchema.parse(await saved.json()).data).toMatchObject({ allowsProof: true, proofRetention: 'delete_on_approval' });
+    const { record: saved2 } = await record(card);
+    const refused = await upload(forced, saved2.id, saved2.revision, png());
+    expect((await refused.json()).error.details.reason).toEqual(['retention']);
+    expect(c.credentialProofOptionsResponseSchema.parse(await (await app('coach').request('/api/credentials/proof-options')).json()).data.install).toBe('keep');
+  });
+
+  it('switching a type to delete on approval deletes its approved records\' files; a restricted type takes none', async () => {
+    const type = await gyms.factory('credentialTypes', gyms.a.gymId, { name: 'Switching type', holders: 'members', hasNumber: true, expires: true, allowsProof: true });
+    const { record: saved } = await record(type.id);
+    await attached(saved.id, saved.revision);
+    const key = (await keyOf(saved.id))!;
+    const response = await send(app(), 'PUT', `/api/credentials/types/${type.id}/proofs`, { revision: type.revision, allowsProof: true, proofRetention: 'delete_on_approval' });
+    expect(response.status).toBe(200);
+    expect(await keyOf(saved.id)).toBeNull();
+    expect((await (await uploadsFor(gyms.a.gymId)).head(key))?.deletedAt).toBeTruthy();
+    expect(await deletions(saved.id)).toEqual([{ after: { reason: 'retention' } }]);
+    const restricted = await send(app(), 'PUT', `/api/credentials/types/${check}/proofs`, { revision: 1, allowsProof: true, proofRetention: 'keep' });
+    expect((await restricted.json()).error.details.reason).toEqual(['restricted']);
+    // Coach and front desk can't change a type; neither sees a restricted one.
+    expect((await send(app('front_desk'), 'PUT', `/api/credentials/types/${noFile}/proofs`, { revision: 1, allowsProof: true, proofRetention: 'keep' })).status).toBe(403);
+  });
+
+  it('refuses an oversize file, a file of another type, and a type that takes no file', async () => {
+    const { record: saved } = await record(card);
+    const big = new Uint8Array(10 * 1024 * 1024 + 1); big.set(png());
+    const tooBig = await upload(app(), saved.id, saved.revision, big);
+    expect(tooBig.status).toBe(400);
+    const text = await upload(app(), saved.id, saved.revision, new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"/>'), 'card.png');
+    expect(text.status).toBe(400);
+    expect((await text.json()).error.details.reason).toEqual(['file_type']);
+    const json = await send(app(), 'PUT', `/api/credentials/proofs/${saved.id}`, { revision: saved.revision });
+    expect(json.status).toBe(400);
+    const { record: plain } = await record(noFile, { number: undefined, expiresOn: undefined });
+    const none = await upload(app(), plain.id, plain.revision, png());
+    expect((await none.json()).error.details.reason).toEqual(['no_proof']);
+    expect(await keyOf(saved.id)).toBeNull();
+  });
+
+  it('answers another gym\'s record with 404 on every proof route, whatever the body', async () => {
+    const { record: saved } = await record(card);
+    const withFile = await attached(saved.id, saved.revision);
+    const other = app('owner', gyms.b);
+    expect((await other.request(`/api/credentials/proofs/${saved.id}`)).status).toBe(404);
+    expect((await upload(other, saved.id, withFile.revision, png())).status).toBe(404);
+    expect((await send(other, 'PUT', `/api/credentials/proofs/${saved.id}`, {})).status).toBe(404);
+    expect((await send(other, 'DELETE', `/api/credentials/proofs/${saved.id}`, { revision: withFile.revision })).status).toBe(404);
+    expect((await send(other, 'PUT', `/api/credentials/types/${card}/proofs`, { revision: 1, allowsProof: false, proofRetention: 'keep' })).status).toBe(404);
+    expect(await keyOf(saved.id)).not.toBeNull();
+  });
+
+  it('sweeps orphaned and retired files hourly, and erasure hands the file to the member\'s cleanup', async () => {
+    const uploads = await uploadsFor(gyms.a.gymId);
+    const orphan = `${gyms.a.gymId}/credentials/${crypto.randomUUID()}/orphan`;
+    await uploads.put(orphan, png(), 'image/png');
+    const { member, record: saved } = await record(card);
+    await attached(saved.id, saved.revision);
+    const kept = (await keyOf(saved.id))!;
+    // A rejected submission's file goes in either mode.
+    const rejectedMember = await gyms.factory('members', gyms.a.gymId, { firstName: 'Cy', lastName: 'Ng', status: 'active' });
+    const rejected = await gyms.factory('credentialRecords', gyms.a.gymId, { typeId: card, memberId: rejectedMember.id, status: 'pending' });
+    await attached(rejected.id, rejected.revision);
+    await db.forGym(gyms.a.gymId, tx => tx.update(credentialRecords).set({ status: 'rejected', rejectionReason: 'Unreadable' })
+      .where(eq(credentialRecords.id, rejected.id)));
+    const rejectedKey = (await keyOf(rejected.id))!;
+    gyms.clock.advance(2 * 3_600_000);
+    const [job] = createCredentialProofJobs(uploadsFor, db.forGym);
+    await job!.handler({}, { jobId: 'sweep', gymId: gyms.a.gymId, timezone, attempt: 1, clock: gyms.clock });
+    expect((await uploads.head(orphan))?.deletedAt).toBeTruthy();
+    expect((await uploads.head(rejectedKey))?.deletedAt).toBeTruthy();
+    expect(await deletions(rejected.id)).toEqual([{ after: { reason: 'rejected' } }]);
+    expect(await uploads.head(kept)).toMatchObject({ key: kept });
+    expect((await uploads.head(kept))?.deletedAt).toBeFalsy();
+    const erased = await db.forGym(gyms.a.gymId, tx => eraseMemberCredentials(tx, member.id));
+    expect(erased.files).toEqual([kept]);
+  });
+
+  it('reads the install setting once at start', () => {
+    expect(proofRetentionFromEnv({})).toBe('keep');
+    expect(proofRetentionFromEnv({ CREDENTIAL_PROOF_RETENTION: ' ' })).toBe('keep');
+    expect(proofRetentionFromEnv({ CREDENTIAL_PROOF_RETENTION: 'Delete-On-Approval' })).toBe('delete-on-approval');
+    expect(proofRetentionFromEnv({ CREDENTIAL_PROOF_RETENTION: 'always-delete-on-approval' })).toBe('always-delete-on-approval');
+    expect(() => proofRetentionFromEnv({ CREDENTIAL_PROOF_RETENTION: 'never' })).toThrow('CREDENTIAL_PROOF_RETENTION must be');
+  });
+});

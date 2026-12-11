@@ -1420,5 +1420,10 @@
   {"method": "GET", "path": "/api/credentials/staff/{staffProfileId}", "permission": {"kind": "staff", "capability": "credentials.read"}},
   {"method": "POST", "path": "/api/credentials/records", "permission": {"kind": "staff", "capability": "credentials.manage"}},
   {"method": "PATCH", "path": "/api/credentials/records/{recordId}", "permission": {"kind": "staff", "capability": "credentials.manage"}},
-  {"method": "POST", "path": "/api/credentials/records/{recordId}/revoke", "permission": {"kind": "staff", "capability": "credentials.manage"}}
+  {"method": "POST", "path": "/api/credentials/records/{recordId}/revoke", "permission": {"kind": "staff", "capability": "credentials.manage"}},
+  {"method": "GET", "path": "/api/credentials/proof-options", "permission": {"kind": "staff", "capability": "credentials.read"}},
+  {"method": "PUT", "path": "/api/credentials/types/{typeId}/proofs", "permission": {"kind": "staff", "capability": "settings.manage"}},
+  {"method": "PUT", "path": "/api/credentials/proofs/{recordId}", "permission": {"kind": "staff", "capability": "credentials.manage"}},
+  {"method": "DELETE", "path": "/api/credentials/proofs/{recordId}", "permission": {"kind": "staff", "capability": "credentials.manage"}},
+  {"method": "GET", "path": "/api/credentials/proofs/{recordId}", "permission": {"kind": "staff", "capability": "credentials.read"}}
 ]

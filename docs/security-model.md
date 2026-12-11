@@ -294,6 +294,17 @@ its transaction with the record's type, holder, status and dates (never its numb
 or deleting a member deletes their records and releases their proof files after commit. Every credential route answers
 with `Cache-Control: no-store`.
 
+A record's **proof file** (a photo or PDF of the card or certificate) is an identity document. It is stored under the
+gym's storage prefix, never at a public or signed address, and read only through `GET /api/credentials/proofs/{recordId}`
+(`credentials.read`, the gym's staff; another gym's record answers 404 before the request body is read) with
+`private, no-store`, `nosniff` and a sandboxed content security policy. Attaching or removing one needs
+`credentials.manage`; a restricted type never takes one. The server checks the file's bytes (PNG, JPEG, WebP or a PDF
+without scripts, forms or attachments, at most 10 MiB), never its name or declared type. The record's key is cleared in
+the same transaction as a renewal, a removal or the type's switch to delete on approval, and the object is marked deleted
+after commit. An hourly sweep deletes a rejected record's file, retries a failed delete and removes an upload whose save
+failed. The audit row says why
+a file went, never its key. `CREDENTIAL_PROOF_RETENTION` can make every type delete its file once a record is approved.
+
 `reports.read` allows owners, admins and coaches to read `GET /api/reports/attendance`
 and `GET /api/reports/coaching`. The coaching answer depends on the viewer: owners
 and admins get every coach's counts, and anyone else only the staff profile linked

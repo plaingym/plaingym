@@ -586,9 +586,11 @@ class HardeningTests(unittest.TestCase):
 
     def test_operator_environment_defaults_and_overrides(self):
         defaults = dict(TRUST_CLOUDFLARE="", AUTH_PASSWORD_LOGIN="", RATE_LIMIT_PER_MINUTE="",
-                        DATABASE_POOL_MAX="", UPDATE_CHECK="on", RELEASE_REPOSITORY="plaingym/plaingym")
+                        DATABASE_POOL_MAX="", UPDATE_CHECK="on", RELEASE_REPOSITORY="plaingym/plaingym",
+                        CREDENTIAL_PROOF_RETENTION="")
         values = dict(TRUST_CLOUDFLARE="true", AUTH_PASSWORD_LOGIN="off", RATE_LIMIT_PER_MINUTE="1200",
-                      DATABASE_POOL_MAX="12", UPDATE_CHECK="off", RELEASE_REPOSITORY="example/app")
+                      DATABASE_POOL_MAX="12", UPDATE_CHECK="off", RELEASE_REPOSITORY="example/app",
+                      CREDENTIAL_PROOF_RETENTION="always-delete-on-approval")
         base = {key: value for key, value in DEMO_ENV.items() if key not in defaults}
         for extra, expected in (({}, defaults), ({key: "" for key in defaults}, defaults), (values, values)):
             with self.subTest(extra=extra):
