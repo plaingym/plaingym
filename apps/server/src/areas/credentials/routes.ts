@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { RouteRegistration } from '../../core/registry.js';
+import { routes as checkinRoutes } from './checkin.routes.js';
 import { routes as digestRoutes } from './digest.routes.js';
 import { routes as proofRoutes } from './proofs.routes.js';
 import { routes as recordRoutes } from './records.routes.js';
@@ -12,6 +13,7 @@ export const routes: readonly RouteRegistration[] = [
   ...recordRoutes,
   ...proofRoutes,
   ...warningRoutes,
+  ...checkinRoutes,
   ...reminderRoutes,
   ...digestRoutes,
 ];

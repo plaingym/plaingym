@@ -26,6 +26,9 @@
   Used on the member profile, the staff list, a class roster and its check-in result, the ranks ready list and
   promotion form, and the schedule's coach selects and cover. The kiosk never shows them.
 * `options/warn.type.tsx`: the type editor's **Warnings** panel, which turns a type's `warn` on or off.
+* `options/checkin.type.tsx`: the type editor's **Check-in requirement** panel, which turns `requiredToCheckIn` on or
+  off and sets its grace period in days; a type holding only staff gets a note instead. Staff check-in's reason
+  dialog lives with the roster in `features/attendance/panels.tsx`.
 
 ## Option slots
 

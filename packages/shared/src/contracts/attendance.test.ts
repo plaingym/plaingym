@@ -3,7 +3,7 @@ import { describe, expect, expectTypeOf, it } from 'vitest';
 import type { attendances } from '../../../db/src/schema/index.js';
 import { canStaff, isRoutePermission } from '../permissions.js';
 import {
-  attendanceContracts, attendanceListQuerySchema, attendanceSchema, attendanceTotalsResponseSchema,
+  attendanceContracts, attendanceCredentialRefusal, attendanceCredentialRefusalDetailsSchema, attendanceListQuerySchema, attendanceOverrideReasonLimit, attendanceSchema, attendanceTotalsResponseSchema,
   recordAttendanceRequestSchema, type Attendance,
 } from '@plaingym/shared/contracts';
 
@@ -12,6 +12,15 @@ const occurredAt = '2026-10-21T12:00:00Z';
 const attendance = { id, memberId: id, sessionId: null, programId: null, occurredAt, createdAt: occurredAt, source: 'import' };
 
 describe('attendance contracts', () => {
+  it('takes an optional, trimmed override reason and describes the credential refusal', () => {
+    const base = { memberId: id, sessionId: null, programId: null };
+    expect(recordAttendanceRequestSchema.parse(base)).toEqual(base);
+    expect(recordAttendanceRequestSchema.parse({ ...base, overrideReason: '  Card shown  ' })).toEqual({ ...base, overrideReason: 'Card shown' });
+    for (const overrideReason of ['', '   ', 'x'.repeat(attendanceOverrideReasonLimit + 1)])
+      expect(recordAttendanceRequestSchema.safeParse({ ...base, overrideReason }).success).toBe(false);
+    expect(attendanceCredentialRefusalDetailsSchema.parse({ reason: [attendanceCredentialRefusal] })).toEqual({ reason: ['credential_required'], types: [] });
+    expect(attendanceCredentialRefusalDetailsSchema.safeParse({ reason: ['revision_conflict'], types: [] }).success).toBe(false);
+  });
   it('defines a staff undo with a strict attendance ID and the deleted attendance response', () => {
     const undo = attendanceContracts.undo;
     expect(undo).toMatchObject({ method: 'post', path: '/api/attendance/{id}/undo', permission: { capability: 'attendance.manage' } });

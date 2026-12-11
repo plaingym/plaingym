@@ -11,8 +11,9 @@ import { SessionCountsProvider, usePublishSessionCounts, useSessionChanged, type
 import { Dialog } from '../../components/ui/dialog.js';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { stubWarnings, warning } from '../credentials/warnings.test-helper.js';
+import { CredentialCheckinRefused } from './client.js';
 const client = vi.hoisted(() => ({ members: vi.fn(), roster: vi.fn(), record: vi.fn(), undo: vi.fn(), totals: vi.fn(), labels: vi.fn(), visitExists: vi.fn() }));
-vi.mock('./client.js', () => ({ attendanceClient: client }));
+vi.mock('./client.js', async (original) => ({ ...await original<typeof import('./client.js')>(), attendanceClient: client }));
 // Without a signed-in session (or the app's query client) the panels read no credential warnings.
 const shell = vi.hoisted(() => ({ data: { gym: { timezone: 'America/New_York' } } as { gym: { id?: string; timezone: string }; session?: { roles: string[] } } }));
 vi.mock('../../app/context.js', () => ({ useBootstrap: () => shell }));
@@ -887,6 +888,69 @@ describe('registered attendance panels', () => {
     view.rerender(dialog(2));
     await screen.findByText('Sam Ng');
     expect(confirmation.getByRole('alert').textContent).toContain('Please try again');
+  });
+  it('asks for a reason when a credential requirement refuses a roster check-in, and records it with the reason', async () => {
+    client.record.mockImplementation(async (input: { memberId: string; overrideReason?: string }) => {
+      if (!input.overrideReason) throw new CredentialCheckinRefused(['Governing body membership', 'First aid']);
+      return recordVisit(input);
+    });
+    const user = userEvent.setup(); render(<AttendanceRosterPanel sessionId={sessionId}/>);
+    await user.click(await screen.findByRole('button', { name: 'Check in River Lee' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Check in without a required credential' }));
+    expect(dialog.getByText(/River Lee doesn't hold a credential this gym requires/)).toBeDefined();
+    expect(dialog.getByText('Missing or expired: Governing body membership and First aid')).toBeDefined();
+    // Nothing was recorded, and the roster shows no error behind the dialog.
+    expect(screen.queryByRole('alert')).toBeNull();
+    const confirm = dialog.getByRole('button', { name: 'Check in with this reason' }) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
+    await user.type(dialog.getByLabelText('Reason'), '   ');
+    expect(confirm.disabled).toBe(true);
+    await user.type(dialog.getByLabelText('Reason'), 'Renewal shown on paper ');
+    await user.click(confirm);
+    expect(await screen.findByRole('button', { name: 'River Lee is checked in' })).toBeDefined();
+    expect(client.record).toHaveBeenLastCalledWith({ memberId, sessionId, programId: null, overrideReason: 'Renewal shown on paper' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+  it('records a refused walk-in with a reason and clears the walk-in picker', async () => {
+    client.record.mockImplementation(async (input: { memberId: string; overrideReason?: string }) => {
+      if (!input.overrideReason) throw new CredentialCheckinRefused(['Governing body membership']);
+      return recordVisit(input);
+    });
+    const user = userEvent.setup(); render(<AttendanceRosterPanel sessionId={sessionId}/>);
+    await screen.findByText('River Lee');
+    await chooseWalkIn(user);
+    const dialog = within(await screen.findByRole('dialog', { name: 'Check in without a required credential' }));
+    await user.type(dialog.getByLabelText('Reason'), 'Card in the post');
+    await user.click(dialog.getByRole('button', { name: 'Check in with this reason' }));
+    await screen.findByRole('button', { name: 'Sam Ng is checked in' });
+    expect(client.record).toHaveBeenLastCalledWith({ memberId: walkInId, sessionId, programId: null, overrideReason: 'Card in the post' });
+    expect(screen.getByRole<HTMLInputElement>('combobox', { name: 'Check in someone else' }).value).toBe('');
+  });
+  it('closes the credential reason dialog without checking in, and names no type the user may not read', async () => {
+    client.record.mockRejectedValue(new CredentialCheckinRefused([]));
+    const user = userEvent.setup(); render(<AttendanceRosterPanel sessionId={sessionId}/>);
+    await user.click(await screen.findByRole('button', { name: 'Check in River Lee' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    expect(dialog.queryByText(/Missing or expired/)).toBeNull();
+    await user.click(dialog.getByRole('button', { name: "Don't check in" }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect((screen.getByRole('button', { name: 'Check in River Lee' }) as HTMLButtonElement).disabled).toBe(false);
+    expect(client.record).toHaveBeenCalledTimes(1);
+  });
+  it('asks for a reason before recording a refused open training visit from the member page', async () => {
+    client.record.mockImplementation(async (input: { memberId: string; overrideReason?: string }) => {
+      if (!input.overrideReason) throw new CredentialCheckinRefused(['Governing body membership']);
+      return recordVisit(input);
+    });
+    const user = userEvent.setup(); render(<MemberAttendancePanel memberId={memberId}/>);
+    await screen.findByText('Total visits: 1,200');
+    await user.click(screen.getByRole('button', { name: 'Record open training visit' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Check in without a required credential' }));
+    expect(dialog.getByText(/This member doesn't hold a credential/)).toBeDefined();
+    await user.type(dialog.getByLabelText('Reason'), 'Card in the post');
+    await user.click(dialog.getByRole('button', { name: 'Check in with this reason' }));
+    await screen.findByText('Open training visit recorded.');
+    expect(client.record).toHaveBeenLastCalledWith({ memberId, sessionId: null, programId: null, overrideReason: 'Card in the post' });
   });
   it('renders program/tag totals and records an open-mat visit without a session', async () => {
     const user = userEvent.setup(); render(<MemberAttendancePanel memberId={memberId}/>);

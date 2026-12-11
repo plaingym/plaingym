@@ -5,6 +5,7 @@
   "frontDesk": "O totem encaminha este aluno para a recepção:",
   "reason.missing_waiver": "Um termo em vigor não está assinado.",
   "reason.inactive": "O status do aluno não permite check-in (só alunos ativos, experimentais e visitantes podem fazer check-in).",
+  "reason.credential": "Uma credencial que a academia exige para o check-in está faltando ou vencida, e o período de tolerância já passou. A aba Credenciais do aluno mostra qual.",
   "reason.past_due": "A família tem uma fatura vencida.",
   "reason.no_credits": "O aluno precisa de um crédito de aula válido ou de uma matrícula ativa ou experimental.",
   "reason.see_front_desk": "Outra verificação encaminha este aluno para a recepção. A equipe da recepção pode ver o motivo.",

@@ -15,11 +15,28 @@ export const attendanceResponseSchema = z.strictObject({ data: attendanceSchema 
 /** A staff override may record a visit even when the member needs more credits. */
 export const recordAttendanceResponseSchema = z.strictObject({ data: attendanceSchema.extend({ needsCredits: z.boolean().optional() }) });
 export const attendanceListResponseSchema = listResponseSchema(attendanceSchema);
-/** Source and import deduplication keys are assigned by the service, never by the coach form. A visit without a
- * session counts toward a program's promotion criteria only through the program staff picked for it. */
+/** The longest reason staff may give for checking in a member a credential requirement would refuse. */
+export const attendanceOverrideReasonLimit = 500;
+/**
+ * Source and import deduplication keys are assigned by the service, never by the coach form. A visit without a
+ * session counts toward a program's promotion criteria only through the program staff picked for it. `overrideReason`
+ * checks in a member who is past a credential check-in requirement's grace period; it is audited with the visit, and
+ * ignored when nothing refuses the visit.
+ */
 export const recordAttendanceRequestSchema = z.strictObject({
   memberId: idSchema, sessionId: idSchema.nullable(), programId: idSchema.nullable(),
   occurredAt: instantSchema.optional(),
+  overrideReason: z.string().trim().min(1).max(attendanceOverrideReasonLimit).optional(),
+});
+/**
+ * The refusal (409, `details.reason`) of a staff check-in without `overrideReason` for a member past a credential
+ * check-in requirement's grace period, judged on the visit's day in the gym's zone. `details.types` names the required
+ * types the member lacks that the caller may read; a type the caller may not read is left out, never named.
+ */
+export const attendanceCredentialRefusal = 'credential_required';
+export const attendanceCredentialRefusalDetailsSchema = z.object({
+  reason: z.array(z.string()).refine(reasons => reasons.includes(attendanceCredentialRefusal)),
+  types: z.array(z.string()).default([]),
 });
 export const attendanceListQuerySchema = paginationSchema.extend({
   memberId: idSchema.optional(), sessionId: idSchema.optional(), programId: idSchema.optional(),

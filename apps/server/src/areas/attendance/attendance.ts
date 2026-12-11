@@ -5,9 +5,9 @@ import {
   attendanceFilterPredicate, forGym, forHousehold, HouseholdAccessError, leads, members, programs, uuidv7, auditActor, writeAudit,
   type AttendanceRowFilter, type HouseholdAttendanceFilter, type Transaction,
 } from '@plaingym/db';
-import { AppError, type Clock } from '@plaingym/shared';
+import { AppError, canStaff, type Clock, type StaffRole } from '@plaingym/shared';
 import {
-  attendanceListQuerySchema, attendanceSchema, attendanceSourceSchema, attendanceTotalsQuerySchema,
+  attendanceCredentialRefusal, attendanceListQuerySchema, attendanceSchema, attendanceSourceSchema, attendanceTotalsQuerySchema,
   idSchema, instantSchema, paginationSchema, recordAttendanceRequestSchema,
   type Attendance, type AttendanceListQuery, type AttendanceSource, type AttendanceTotals,
   type AttendanceTotalsQuery, type Pagination, type RecordAttendanceRequest,
@@ -22,6 +22,7 @@ import { advanceLeadOnCheckIn, correctLeadAfterUndo } from '../leads/stages.js';
 import { isLeadMember } from '../leads/eligibility.js';
 import { memberWriteScope } from '../members/member-write.js';
 import { drawCredits, hasActiveMembership, isPackHolder, lockMemberCredits, returnCredit } from '../billing/packs/ledger.js';
+import { checkinRefusals, type CheckinShortfall } from '../credentials/checkin.js';
 
 const t = createContextTranslator();
 /** How far ahead of the server's clock a visit may be dated, for clock drift between devices; any past time is accepted. */
@@ -33,6 +34,8 @@ type Filter = { readonly [K in keyof AttendanceFilter]?: AttendanceFilter[K] | u
 export interface AttendanceMutation {
   readonly gymId: string;
   readonly actor: { kind: 'user'; userId: string } | { kind: 'system' } | { kind: 'device'; deviceId: string };
+  /** A staff user's roles: a credential refusal names only the types they may read. */
+  readonly roles?: readonly StaffRole[];
 }
 /** Trusted callers assign the source; coach HTTP requests cannot impersonate a kiosk or import. */
 export interface AttendanceOrigin { source: AttendanceSource; sourceKey?: string; }
@@ -193,6 +196,17 @@ export function createAttendanceService(options: AttendanceOptions = {}) {
           // against a status change. A retry of a visit recorded earlier still replays it.
           if (origin.source === 'coach' && member.status === 'cancelled') throw new AppError('conflict', 'Member is cancelled');
         }
+        // A member past a credential check-in requirement's grace period on the visit's day is checked in by staff only
+        // with a reason, audited below. The refusal names only the types the staff user may read.
+        let overridden: readonly CheckinShortfall[] = [];
+        if (origin.source === 'coach' && context.actor.kind === 'user') {
+          overridden = await checkinRefusals(tx, { gymId, memberId: value.memberId, at: value.occurredAt ? new Date(value.occurredAt) : now });
+          if (overridden.length && !value.overrideReason) {
+            const restricted = canStaff(context.roles ?? [], 'credentials.restricted');
+            throw new AppError('conflict', 'A credential this gym requires to check in is missing', { reason: [attendanceCredentialRefusal],
+              types: overridden.filter(item => restricted || !item.restricted).map(item => item.typeName) });
+          }
+        }
         const [inserted] = await tx.insert(attendances).values({
           id: uuidv7(now.getTime()), gymId, memberId: value.memberId, sessionId: value.sessionId,
           programId: value.programId, occurredAt: value.occurredAt ? new Date(value.occurredAt) : now,
@@ -222,6 +236,9 @@ export function createAttendanceService(options: AttendanceOptions = {}) {
         await writeAudit(tx, { gymId, createdAt: now, occurredAt: now, ...auditActor(context.actor),
           action: 'attendance.recorded', targetType: 'attendance', targetId: inserted.id,
           after: origin.source === 'import' ? data : { ...data, creditSpent } });
+        if (overridden.length) await writeAudit(tx, { gymId, createdAt: now, occurredAt: now, ...auditActor(context.actor),
+          action: 'attendance.credential_override', targetType: 'attendance', targetId: inserted.id,
+          after: { memberId: value.memberId, reason: value.overrideReason ?? null, typeIds: overridden.map(item => item.typeId) } });
         if (origin.source !== 'import' && (member.leadId || isLeadMember(member.status)))
           await advanceLeadOnCheckIn(tx, { gymId, memberId: value.memberId, actor: context.actor, now,
             occurredAt: inserted.occurredAt, memberStatus: member.status });

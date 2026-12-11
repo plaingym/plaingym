@@ -8,7 +8,7 @@ import { createAttendanceService } from './attendance.js';
 function staff(context: RequestContext) {
   if (context.principal.kind !== 'staff' || context.principal.gymId !== context.gym.gymId)
     throw new AppError('not_found', 'Resource not found');
-  return { gymId: context.gym.gymId, actor: { kind: 'user' as const, userId: context.principal.userId } };
+  return { gymId: context.gym.gymId, actor: { kind: 'user' as const, userId: context.principal.userId }, roles: context.principal.roles };
 }
 export function createAttendanceRoutes(service = createAttendanceService()) {
   const { record, undo, list, totals } = attendanceContracts;

@@ -11,7 +11,16 @@ constraint. Replays return the original entry without another audit event. Cance
 sessions reject new check-ins; existing attendance remains readable. A staff (`coach`
 source) session check-in refuses a member whose status is Cancelled with 409
 `conflict`, after the replay check, so a retry of a visit recorded earlier still
-returns it. Kiosk, QR, open-mat and imported visits are unchanged. Imports may supply
+returns it. Kiosk, QR, open-mat and imported visits are unchanged. A staff check-in
+(class or open mat) of a member past a credential check-in requirement's grace period,
+judged on the visit's own gym-zone day (`checkinRefusals` in `areas/credentials`), is
+refused with 409 `conflict`, `details.reason: ['credential_required']` and
+`details.types` naming the required types the caller may read (a restricted type only
+with `credentials.restricted`), after the replay checks. The same request with an
+`overrideReason` (1 to 500 characters) records it and writes an
+`attendance.credential_override` audit row (the member, the reason, the type IDs)
+beside `attendance.recorded`; the roster and the open-mat form ask for the reason in a
+dialog. A reason sent when nothing refuses is ignored. Imports may supply
 a trusted source key, which is unique within the gym. HTTP forms always record `coach`
 as the source. Kiosk callers pass a device audit actor and `kiosk` source directly to
 the service after device authorization.

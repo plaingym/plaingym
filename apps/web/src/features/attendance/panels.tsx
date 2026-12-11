@@ -3,23 +3,43 @@ import { formatCount } from '../../lib/count.js';
 import { useBootstrap } from '../../app/context.js';
 import { timeLabel } from '../../lib/instant.js';
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
-import type { Attendance, AttendanceTotals, Member } from '@plaingym/shared/contracts';
+import { attendanceOverrideReasonLimit, type Attendance, type AttendanceTotals, type Member } from '@plaingym/shared/contracts';
 import type { ExtensionViewProps } from '../../lib/registries.js';
-import { t } from '../../lib/i18n.js';
+import { displayLocale, t } from '../../lib/i18n.js';
 import { Alert } from '../../components/ui/alert.js';
 import { Autocomplete } from '../../components/ui/autocomplete.js';
 import { Button } from '../../components/ui/button.js';
 import { Pager } from '../../components/ui/pager.js';
 import { Dialog, useDialogOperation, useDialogSaved } from '../../components/ui/dialog.js';
 import { Label } from '../../components/ui/label.js';
-import { Select } from '../../components/ui/select.js';
+import { Select, Textarea } from '../../components/ui/select.js';
 import { Badge, TableContainer } from '../../components/ui/table.js';
 import { EmptyState, LoadingState } from '../../components/ui/states.js';
 import { useNotifySessionChanged, useSessionChanged, useSessionCounts } from '../../lib/session-summary.js';
 import { MemberCredentialWarnings } from '../credentials/warning-badge.js';
-import { attendanceClient } from './client.js';
+import { attendanceClient, CredentialCheckinRefused } from './client.js';
 
 const text = (key: string, values?: Record<string, string | number>) => t('attendance/attendance:' + key, values);
+/** A check-in a credential requirement refused, waiting for the reason staff give to record it anyway. */
+type Override = { member: { id: string; name: string }; walkIn: boolean; types: readonly string[] };
+/** Asks for the reason staff check in a member a credential check-in requirement refuses; the server audits it with the visit. */
+function OverrideDialog({ description, types, saving, failed, onConfirm, onClose }: { description: string; types: readonly string[]; saving: boolean;
+  failed: boolean; onConfirm(reason: string): void; onClose(): void }) {
+  const [reason, setReason] = useState(''), fieldId = useId(), trimmed = reason.trim();
+  return <Dialog title={text('overrideTitle')} description={description} closeLabel={text('overrideClose')} onClose={onClose} dismissible={!saving}>
+    <form className="space-y-3" onSubmit={event => { event.preventDefault(); if (trimmed && !saving) onConfirm(trimmed); }}>
+      {types.length > 0 && <p className="text-sm">{text('overrideTypes', { types: new Intl.ListFormat(displayLocale()).format(types) })}</p>}
+      <div className="grid gap-2"><Label htmlFor={fieldId}>{text('overrideReason')}</Label>
+        <Textarea id={fieldId} required maxLength={attendanceOverrideReasonLimit} rows={3} value={reason} disabled={saving}
+          onChange={event => setReason(event.target.value)}/></div>
+      {failed && <Alert variant="error" focusOnReveal>{text('error')}</Alert>}
+      <div className="flex flex-wrap justify-end gap-2">
+        <Button type="button" variant="outline" disabled={saving} onClick={onClose}>{text('overrideCancel')}</Button>
+        <Button type="submit" disabled={saving || !trimmed}>{text('overrideConfirm')}</Button>
+      </div>
+    </form>
+  </Dialog>;
+}
 export function AttendanceRosterPanel({ sessionId }: ExtensionViewProps) {
   return sessionId ? <Roster key={sessionId} sessionId={sessionId}/> : null;
 }
@@ -134,6 +154,9 @@ function Roster({ sessionId }: { sessionId: string }) {
   // The attendance IDs whose check-in was recorded here without spending a credit.
   const [needsCredits, setNeedsCredits] = useState<Set<string>>(new Set());
   const [undoing, setUndoing] = useState<{ attendance: Attendance; name: string } | null>(null);
+  const [override, setOverride] = useState<Override | null>(null);
+  // A walk-in recorded from the reason dialog starts the picker afresh, as a walk-in saved from the picker clears it.
+  const [walkInRound, setWalkInRound] = useState(0);
   const [recorded, setRecorded] = useState<Recorded | null>(null), readsStarted = useRef(0), undoneAt = useRef(0), checkedInAt = useRef(0);
   const [loading, setLoading] = useState(true), [saving, setSaving] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false), [stale, setStale] = useState(false), [saveFailed, setSaveFailed] = useState(false);
@@ -236,12 +259,14 @@ function Roster({ sessionId }: { sessionId: string }) {
   );
   // One credential warnings read for the page's rows and the check-in just recorded.
   const warningBatch = useMemo(() => [...new Set([...listedIds, ...recorded ? [recorded.memberId] : []])], [listedIds, recorded]);
-  async function checkIn(member: { id: string; name: string }, walkIn = false): Promise<'saved' | 'skipped' | 'failed'> {
+  async function checkIn(member: { id: string; name: string }, walkIn = false, overrideReason?: string): Promise<'saved' | 'skipped' | 'failed'> {
     if (saving || savingRef.current) return 'skipped';
     savingRef.current = true;
     setSaving(true); setSaveFailed(false); setRecorded(null);
     try {
-      const attendance = await attendanceClient.record({ memberId: member.id, sessionId, programId: null });
+      const attendance = await attendanceClient.record({ memberId: member.id, sessionId, programId: null, ...overrideReason ? { overrideReason } : {} });
+      setOverride(null);
+      if (walkIn && overrideReason) setWalkInRound(value => value + 1);
       checkedInAt.current = readsStarted.current;
       // Show a row check-in at once: a failed reload below keeps these rows, so the row must not offer Check in again.
       setShown(current => {
@@ -262,9 +287,14 @@ function Roster({ sessionId }: { sessionId: string }) {
       ownNotify.current = true;
       notifyChanged(); refresh();
       return 'saved';
-    } catch { setSaveFailed(true); refresh(); return 'failed'; }
+    } catch (error) {
+      // A credential requirement asks for a reason first: nothing was recorded, so the roster stays as it is.
+      if (error instanceof CredentialCheckinRefused && !overrideReason) { setOverride({ member, walkIn, types: error.types }); return 'failed'; }
+      setSaveFailed(true); refresh(); return 'failed';
+    }
     finally { savingRef.current = false; setSaving(false); }
   }
+  function closeOverride() { setOverride(null); setSaveFailed(false); }
   // A dismissed undo leaves no error behind on the roster.
   function closeUndo() { setUndoing(null); setSaveFailed(false); }
   async function undo() {
@@ -304,7 +334,7 @@ function Roster({ sessionId }: { sessionId: string }) {
     </div>
     <div className="grid items-end gap-2 sm:grid-cols-[1fr_auto]">
       <form ref={walkInForm} onSubmit={event => event.preventDefault()}>
-        <WalkIn disabled={busy} listedIds={listedIds} onChoose={member => checkIn(member, true)}/>
+        <WalkIn key={walkInRound} disabled={busy} listedIds={listedIds} onChoose={member => checkIn(member, true)}/>
       </form>
       <Button type="button" variant="outline" disabled={busy} onClick={() => { setLoadFailed(false); setStale(false); setRecorded(null); refresh(); }}>{text('refresh')}</Button>
     </div>
@@ -316,7 +346,7 @@ function Roster({ sessionId }: { sessionId: string }) {
     </div>}
     {loadFailed && <Alert variant="error" focusOnReveal>{text('rosterLoadError')}</Alert>}
     {stale && !loadFailed && currentPage && <p role="status" className="text-sm text-muted-foreground">{text('stale')}</p>}
-    {saveFailed && !undoing && <Alert variant="error" focusOnReveal>{text('error')}</Alert>}
+    {saveFailed && !undoing && !override && <Alert variant="error" focusOnReveal>{text('error')}</Alert>}
     {loading && <LoadingState label={text('loading')}/>}
     {currentPage && currentPage.data.length > 0 && <ul className="divide-y divide-border rounded-xl border border-border">{currentPage.data.map((entry) => {
       const memberId = entry.booking?.memberId ?? entry.attendance!.memberId, name = entry.displayName, attendance = entry.attendance, done = !!attendance;
@@ -337,6 +367,8 @@ function Roster({ sessionId }: { sessionId: string }) {
     })}</ul>}
     {currentPage?.data.length === 0 && <EmptyState title={text('noRoster')} description={text('noRosterHelp')}/>}
     {roster && <Pager offset={offset} total={roster.pagination.total} limit={50} onChange={setOffset} disabled={busy} previousLabel={text('previous')} nextLabel={text('next')}/>}
+    {override && <OverrideDialog key={override.member.id} description={text('overrideHelp', { name: override.member.name })} types={override.types}
+      saving={saving} failed={saveFailed} onClose={closeOverride} onConfirm={reason => void checkIn(override.member, override.walkIn, reason)}/>}
     {undoing && <Dialog title={text('undoTitle')} description={text('undoHelp', { name: undoing.name })}
       closeLabel={text('closeUndo')} onClose={closeUndo} dismissible={!saving}>
       {saveFailed && <Alert variant="error" focusOnReveal>{text('error')}</Alert>}
@@ -375,24 +407,34 @@ function MemberAttendance({ memberId }: { memberId: string }) {
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [memberId, reload]);
-  async function openMat(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  // The types a credential requirement named when it refused the visit, until staff give a reason or close.
+  const [override, setOverride] = useState<readonly string[] | null>(null);
+  async function record(overrideReason?: string) {
     if (saving) return;
     setSaving(true); setError(false); setRecorded(false);
     try {
-      const visit = await attendanceClient.record({ memberId, sessionId: null, programId: programId || null });
-      setNeedsCredits(visit.needsCredits === true);
+      const visit = await attendanceClient.record({ memberId, sessionId: null, programId: programId || null, ...overrideReason ? { overrideReason } : {} });
+      setOverride(null); setNeedsCredits(visit.needsCredits === true);
       setRecorded(true); setReload((value) => value + 1);
-    } catch { setError(true); }
+    } catch (failure) {
+      if (failure instanceof CredentialCheckinRefused && !overrideReason) setOverride(failure.types);
+      else setError(true);
+    }
     finally { setSaving(false); }
+  }
+  function openMat(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void record();
   }
   return <section className="space-y-4" aria-label={text('title')}>
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h3 className="text-lg font-semibold">{text('title')}</h3>
       <Button variant="outline" disabled={loading || saving} onClick={() => setReload((value) => value + 1)}>{text('refresh')}</Button>
     </div>
-    {error && <Alert variant="error" focusOnReveal>{text('error')}</Alert>}
+    {error && !override && <Alert variant="error" focusOnReveal>{text('error')}</Alert>}
     {loading && <LoadingState label={text('loading')}/>}
+    {override && <OverrideDialog description={text('overrideHelpMember')} types={override} saving={saving} failed={error}
+      onClose={() => { setOverride(null); setError(false); }} onConfirm={reason => void record(reason)}/>}
     <div className="grid items-start gap-6 lg:grid-cols-2">
       {totals && <div className="min-w-0 space-y-4">
         <ul className="grid grid-cols-2 gap-2 text-center">{([['total', totals.total], ['openMatTotal', totals.openMat]] as const).map(([key, count]) =>
@@ -404,7 +446,7 @@ function MemberAttendance({ memberId }: { memberId: string }) {
         <Breakdown caption={text('byTag')} heading={text('tag')} rows={totals.byTag.map((row) => ({ id: row.tagId, count: row.count,
           name: labels?.tags.find((tag) => tag.id === row.tagId)?.name ?? text('unknownTag') }))}/>
       </div>}
-      <form className="min-w-0 space-y-3 rounded-xl border border-border bg-card p-4 sm:p-6" onSubmit={(event) => void openMat(event)}>
+      <form className="min-w-0 space-y-3 rounded-xl border border-border bg-card p-4 sm:p-6" onSubmit={openMat}>
         <h4 className="font-semibold">{text('openMat')}</h4>
         <p className="text-sm text-muted-foreground">{text('openMatHelp')}</p>
         <div className="grid gap-2"><Label htmlFor={selectId}>{text('program')}</Label>

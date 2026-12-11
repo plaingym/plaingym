@@ -160,6 +160,41 @@ admins; a coach or front desk user never sees one.
 
 Turning warnings on or off is a change to the type: it needs the type's current revision and writes an audit row.
 
+## The check-in requirement
+
+A type that holds members can be required to check in, for a credential such as a governing body membership that
+carries the gym's insurance. The requirement is off for every type until an owner or admin ticks **Required to check
+in** in the type's editor (**Settings → Credentials**, then edit the type), sets a **Grace period** in days (14 by
+default, 0 to 365) and saves it. A type that holds only staff can't take it, and an archived type requires nothing.
+
+With the requirement on, it covers every **active** member (not trial, visitor, prospect, frozen or cancelled
+members). A member holds the type when they have a current or expiring record of it; a record on a staff profile
+linked to the member counts, and a submission waiting for review doesn't. A member who doesn't hold it has a grace
+period, counted on the gym's calendar days in its time zone:
+
+* after an expired record, from the day after its expiry date (the latest one when there are several);
+* for a member who never held the type (or whose records were revoked), from the later of the day the
+  requirement turned on and the day the member joined.
+
+A grace period after an expiry counts from the expiry even when the requirement turned on later, so a member whose
+record expired long before is refused as soon as the requirement is on.
+
+During the grace period nothing changes. Once it has passed:
+
+* the check-in kiosk sends the member to the front desk, by name and PIN and by QR code alike. The kiosk says only
+  "see the front desk", never which credential, and the member's **Kiosk check-in** tab tells staff that a required
+  credential is missing or expired; their **Credentials** tab shows which;
+* a staff check-in, from a class's roster (a walk-in included) or as an open training visit on the member's
+  profile, opens a dialog asking for a reason, listing the required types the staff user may see (a restricted
+  type only to owners and admins). With a reason the visit is recorded and an `attendance.credential_override` audit
+  row keeps the reason, the member and the types; closing the dialog records nothing.
+
+A staff check-in is judged on the visit's own day, so a visit recorded late for a day still within the grace period
+needs no reason. A renewal recorded at the desk ends the refusal at once. Turning the requirement on records when, so
+members who never held the type get their grace period from then; turning it off clears that, and nothing is refused
+while it's off. Changing the requirement is a change to the type: it needs the type's current revision and writes an
+audit row.
+
 ## Who sees and changes what
 
 | Action | Roles |
@@ -169,7 +204,8 @@ Turning warnings on or off is a change to the type: it needs the type's current 
 | Add, renew, edit and revoke records | Owner, admin, front desk (restricted ones: owner and admin) |
 | Open a record's proof file | Every staff role |
 | Attach and remove proof files | Owner, admin, front desk |
-| Add, edit, archive, restore and delete types, set their proof files, and turn a type's warnings on or off | Owner, admin |
+| Add, edit, archive, restore and delete types, set their proof files, turn a type's warnings on or off, and set its check-in requirement | Owner, admin |
+| Check in a member past a check-in requirement's grace period, with a reason | Every staff role that records attendance |
 | Open the Credentials report and see the dashboard tile | Owner, admin, coach (restricted ones: owner and admin) |
 | Turn the dashboard tile on or off | Owner, admin |
 | Set a type's reminders and turn the staff digest on or off | Owner, admin |

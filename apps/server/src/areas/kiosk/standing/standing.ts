@@ -3,6 +3,7 @@ import { and, eq, inArray } from 'drizzle-orm';
 import { forGym, members, waiverSignatures, waiverTemplates } from '@plaingym/db';
 import type { KioskStandingCheck, StandingContext } from '../../../core/interfaces/extensions.js';
 import { portalMayBook } from '../../bookings/bookings.rules.js';
+import { checkinRefusals } from '../../credentials/checkin.js';
 
 /** The portal's booking rule decides check-in too: a bookable status, or a prospect holding a usable class credit.
  * Frozen and cancelled members see the front desk. */
@@ -33,6 +34,16 @@ export function waiverStanding(scope: typeof forGym = forGym): KioskStandingChec
       return new Set(signed.map((row) => row.templateId)).size < required.length;
     });
     return missing ? { status: 'front_desk', reasonCode: 'missing_waiver' } : { status: 'ok' };
+  } };
+}
+/**
+ * Every credential the gym requires to check in must be held, or the member still within its grace period, judged on
+ * the gym's day. The reason names no type: staff read which on the member's credentials.
+ */
+export function credentialStanding(scope: typeof forGym = forGym): KioskStandingCheck {
+  return { id: 'credential', async check(context) {
+    const refused = await scope(context.gymId, (tx) => checkinRefusals(tx, { gymId: context.gymId, memberId: context.memberId, at: context.clock.now() }));
+    return refused.length ? { status: 'front_desk', reasonCode: 'credential' } : { status: 'ok' };
   } };
 }
 

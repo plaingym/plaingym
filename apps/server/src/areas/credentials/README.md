@@ -53,6 +53,14 @@ member's records first.
   record decides, a member and a staff profile linked to each other count for both). A holder not in the gym answers
   404, like any route naming another gym's ID; an erased member has none; restricted types count only for
   `credentials.restricted`. Warnings never block.
+* `checkin.ts` sets a type's check-in requirement (`PUT …/checkin`: `requiredToCheckIn` and `checkInGraceDays`,
+  revision-guarded, audited as `credential.type.updated`; turning it on stores `check_in_required_since`, turning it
+  off clears it; a type holding only staff is refused) and judges it. `checkinShortfalls` lists the required types
+  (on, not archived, holding members) an active member doesn't hold on a gym-zone day, with the first day they lack
+  each (the day after their latest expiry, else the later of the requirement's day and their join day) and the day
+  its grace ends; restricted types count, whoever asks. `checkinRefusals` reads one row when the gym requires
+  nothing, else the gym's zone and the shortfalls past their grace. The kiosk's `credentialStanding` (reason
+  `credential`, naming no type) and staff check-in in `areas/attendance` call it.
 
 ## Proof files
 
@@ -134,6 +142,7 @@ Both are off until a gym turns them on, and neither ever names a restricted type
 | `PUT /api/credentials/types/{typeId}/warn` | `settings.manage` (a restricted type also needs `credentials.restricted`) |
 | `POST /api/credentials/warnings` (a read) | `credentials.read` |
 | `PATCH /api/credentials/types/{typeId}/reminders`, `PATCH /api/credentials/settings/digest` | `settings.manage` (a restricted type also needs `credentials.restricted`) |
+| `PUT /api/credentials/types/{typeId}/checkin` | `settings.manage` (a restricted type also needs `credentials.restricted`) |
 
 Every JSON route returns `Cache-Control: no-store`, the file `private, no-store`. `jobs.ts` registers the proof sweep,
 which uses the storage passed to `configureCredentialProofs` and does nothing before the runtime passes one, and the

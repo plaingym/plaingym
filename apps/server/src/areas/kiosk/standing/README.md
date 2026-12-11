@@ -59,8 +59,13 @@ are not an authorization grant: the server rechecks every submission. Late
 responses cannot repopulate a screen that was reset.
 
 `createStandingChecks` accepts providers implementing `KioskStandingCheck`.
-Inactive and missing-waiver checks are enabled, along with the billing and
-class-credit checks from the billing area. The inactive check (`inactiveStanding`)
+Inactive, missing-waiver and credential checks are enabled, along with the billing and
+class-credit checks from the billing area, in name-and-PIN and QR check-in alike.
+The credential check (`credentialStanding`, reason `credential`) sends an active
+member to the front desk once a credential type the gym requires to check in has
+been missing or expired for longer than its grace period, judged on the gym's
+calendar day (`checkinRefusals` in `areas/credentials/checkin.ts`); its reason
+names no type, and a gym requiring none pays one read. The inactive check (`inactiveStanding`)
 decides by the portal's booking rule (`portalMayBook` in `areas/bookings`), so
 check-in, portal booking and waitlist promotion agree: it
 passes an `active`, `trial` or `visitor` member who isn't erased, and a
