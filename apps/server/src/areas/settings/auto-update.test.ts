@@ -156,6 +156,41 @@ describe('automatic update setting', () => {
     const audits = await db.forGym(f.gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, 'settings.automatic_updates.update_request_finished')));
     expect(audits.map(row => row.after)).toEqual([{ version: '1.3.0', result: 'failed' }]);
   });
+  it('ends a request as updated once the server runs its version or a newer one, however it got there', async () => {
+    const f = await fixture(), requested = { version: '1.3.0', requestedAt: '2026-11-03T12:00:00.000Z', requestedBy: f.user.id };
+    const finished = async (result: string) =>
+      expect(await f.service.request(f.gymId)).toMatchObject({ request: null, lastRequest: { ...requested, result } });
+    const ask = async () => f.service.requestUpdate(f.context, { version: '1.3.0', revision: (await f.service.request(f.gymId)).revision });
+    // The nightly run installs a newer patch than the one asked for.
+    await ask();
+    expect(await f.service.finishRequest(f.gymId, { result: 'updated', fromVersion: 'v1.2.9', toVersion: 'v1.3.1', attemptedAt: '2026-11-03T12:30:00Z' })).toBe(true);
+    await finished('updated');
+    // A nightly check finds the server already there (an owner updated by hand), or a rollback leaves it past the request.
+    for (const fields of [{ result: 'up_to_date', fromVersion: 'v1.3.0', toVersion: null }, { result: 'rolled_back', fromVersion: 'v1.3.2', toVersion: 'v1.4.0' }]) {
+      await ask();
+      // An older report, and one whose running version is below the request, leave it.
+      expect(await f.service.finishRequest(f.gymId, { ...fields, attemptedAt: '2026-11-03T11:59:00Z' })).toBe(false);
+      expect(await f.service.finishRequest(f.gymId, { ...fields, fromVersion: 'v1.2.9', attemptedAt: '2026-11-03T12:30:00Z' })).toBe(false);
+      expect(await f.service.finishRequest(f.gymId, { ...fields, attemptedAt: '2026-11-03T12:30:00Z' })).toBe(true);
+      await finished('updated');
+    }
+    // Update now's own run refuses a version a nightly run already passed: no failure, the request is done.
+    await ask();
+    expect(await f.service.finishRequest(f.gymId, { result: 'skipped', fromVersion: 'v1.3.1', toVersion: 'v1.3.0', attemptedAt: '2026-11-03T12:30:00Z' },
+      { updateNow: true })).toBe(true);
+    await finished('updated');
+    // A failed attempt says nothing about what runs now, and a development build compares with nothing.
+    const { revision } = await ask();
+    expect(await f.service.finishRequest(f.gymId, { result: 'failed', fromVersion: 'v1.3.1', toVersion: 'v1.4.0', attemptedAt: '2026-11-03T12:30:00Z' })).toBe(false);
+    expect(await f.service.settleRequest(f.gymId, '0.0.0-dev')).toBe(false);
+    expect(await f.service.settleRequest(f.gymId, '1.2.9')).toBe(false);
+    expect(await f.service.request(f.gymId)).toMatchObject({ revision, request: { version: '1.3.0' } });
+    // The app's own version at or past it settles it, at the time it was seen.
+    f.clock.advance(60_000);
+    expect(await f.service.settleRequest(f.gymId, '1.3.0')).toBe(true);
+    expect((await f.service.request(f.gymId)).lastRequest).toEqual({ ...requested, result: 'updated', attemptedAt: f.clock.now().toISOString() });
+    expect(await f.service.settleRequest(f.gymId, '1.3.0')).toBe(false);
+  });
   it('reads a stored request that doesn\'t parse as none', async () => {
     for (const automaticUpdateRequest of [null, 'x', { revision: 'two', pending: { version: 'v1' } }, { revision: 5, pending: { version: '1.3.0' } }]) {
       const f = await fixture({ automaticUpdateRequest });

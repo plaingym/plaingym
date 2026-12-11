@@ -9,6 +9,8 @@ import { TestClock } from '../../core/clock.js';
 import { DeliveryError } from '../../infra/email/index.js';
 import { createAutoUpdateSettings } from '../settings/auto-update.js';
 import messages from '../../../../../locales/en/health/auto-update.json' with { type: 'json' };
+import portugueseMessages from '../../../../../locales/pt-BR/health/auto-update.json' with { type: 'json' };
+import { withLocale } from '../../core/language.js';
 import {
   autoUpdateAttemptAction, autoUpdateAttemptSchema, autoUpdateReasons, createAutoUpdateAttempts, createAutoUpdateHealthProvider, createAutoUpdateStateReader, createRequestAutoUpdateStateReader, classifyAttempt, patchHoldReason,
   type AutoUpdateAttempt, type AutoUpdateState,
@@ -25,12 +27,13 @@ async function fixture() {
   const clock = new TestClock('2026-11-03T16:30:00Z'), user = await factory('authUser', gymId);
   const settings = createAutoUpdateSettings({ scope: db.forGym, clock });
   const attempts = createAutoUpdateAttempts({ scope: db.forGym, clock });
-  const provider = createAutoUpdateHealthProvider({ scope: db.forGym, settings, tenancy: 'single' });
+  // The running version is pinned below the tests' requests (1.3.0), so a checkout at a release tag reads the same.
+  const provider = createAutoUpdateHealthProvider({ scope: db.forGym, settings, tenancy: 'single', env: { APP_VERSION: '1.2.3' } });
   const tile = async () => healthTileSchema.parse(await provider.read({ gymId, roles: ['owner'], clock }));
   const turn = async (enabled: boolean) => settings.update({ gymId, actor: { kind: 'user', userId: user.id } },
     { enabled, revision: (await settings.get(gymId)).revision });
   const io = () => { const out: string[] = [], err: string[] = []; return { out, err, io: { stdout: (line: string) => out.push(line), stderr: (line: string) => err.push(line) } }; };
-  const command = (options: Parameters<typeof createAutoUpdateCommand>[0] = {}) => createAutoUpdateCommand({ env: { TENANCY: 'single', APP_ENCRYPTION_KEY: '07'.repeat(32) }, clock, scope: db.forGym,
+  const command = (options: Parameters<typeof createAutoUpdateCommand>[0] = {}) => createAutoUpdateCommand({ env: { TENANCY: 'single', APP_ENCRYPTION_KEY: '07'.repeat(32), APP_VERSION: '1.2.3' }, clock, scope: db.forGym,
     resolveGymId: async () => gymId, settings, backups: async () => true, restoring: async () => false, hasGym: async () => true, ...options });
   return { gymId, clock, user, settings, attempts, tile, turn, io, command };
 }
@@ -415,6 +418,81 @@ describe('gym-app auto-update', () => {
     // Once a later attempt leads the tile, a finished request isn't named any more.
     await f.settings.finishRequest(f.gymId, { result: 'failed', toVersion: 'v1.3.0', attemptedAt: '2026-11-03T16:40:00Z' });
     expect((await f.tile()).message).toBe(before.message);
+  });
+  it('leaves out a request the app already runs or has passed, off the tile too, and ends it as updated', async () => {
+    const f = await fixture(), env = { TENANCY: 'single', APP_ENCRYPTION_KEY: '07'.repeat(32) };
+    await f.attempts.record(f.gymId, attempt({}));
+    await f.settings.requestUpdate({ gymId: f.gymId, actor: { kind: 'user', userId: f.user.id } }, { version: '1.3.0', revision: 1 });
+    const tileOn = async (APP_VERSION: string) => healthTileSchema.parse(await createAutoUpdateHealthProvider({ scope: db.forGym, settings: f.settings,
+      tenancy: 'single', env: { APP_VERSION } }).read({ gymId: f.gymId, roles: ['owner'], clock: f.clock }));
+    const lines = async (APP_VERSION: string) => {
+      const out = f.io();
+      expect(await f.command({ env: { ...env, APP_VERSION } }).run(['check'], out.io)).toBe(0);
+      return out.out.join('\n').split('\n');
+    };
+    // Still older, or a build that compares with nothing: the request stands.
+    expect((await lines('1.2.9')).at(-1)).toBe('request=1.3.0');
+    expect((await lines('1.3.0+0.gabc1234')).at(-1)).toBe('request=1.3.0');
+    expect((await tileOn('1.2.9')).message).toContain('Update now: version 1.3.0 was requested');
+    // The server got there another way (a by-hand update, a restore, a newer nightly patch): nothing to ask for.
+    expect((await tileOn('1.3.0')).message).not.toContain('Update now');
+    f.clock.advance(60_000);
+    expect(await lines('1.3.1')).toEqual(['restore=false', 'setup=true', 'enabled=true', 'backups=true', 'timezone=Australia/Sydney', 'window_start=2']);
+    expect(await f.settings.request(f.gymId)).toMatchObject({ request: null,
+      lastRequest: { version: '1.3.0', result: 'updated', attemptedAt: f.clock.now().toISOString() } });
+    // A save that fails leaves the answer as it is.
+    await f.settings.requestUpdate({ gymId: f.gymId, actor: { kind: 'user', userId: f.user.id } }, { version: '1.3.2', revision: (await f.settings.request(f.gymId)).revision });
+    const failing = { ...f.settings, settleRequest: async () => { throw new Error('database unavailable'); } };
+    const out = f.io();
+    expect(await f.command({ env: { ...env, APP_VERSION: '1.3.2' }, settings: failing }).run(['check'], out.io)).toBe(0);
+    expect(out.out.join('\n').split('\n').at(-1)).toBe('window_start=2');
+  });
+  it('ends without a failure a request Update now refuses because the server already passed it', async () => {
+    const f = await fixture();
+    await f.settings.requestUpdate({ gymId: f.gymId, actor: { kind: 'user', userId: f.user.id } }, { version: '1.3.0', revision: 1 });
+    f.clock.advance(60_000);
+    const at = f.clock.now().toISOString(), out = f.io();
+    // A nightly run installed 1.3.1 after Update now's run read the request.
+    expect(await f.command({ notify: async () => {} }).run(['record', '--at', at, '--result', 'skipped', '--reason', 'not_offered', '--from', 'v1.3.1',
+      '--to', 'v1.3.0', '--trigger', 'request'], out.io)).toBe(0);
+    expect(await f.settings.request(f.gymId)).toMatchObject({ request: null, lastRequest: { version: '1.3.0', result: 'updated', attemptedAt: at } });
+    const tile = await f.tile();
+    expect(tile.status).toBe('healthy');
+    expect(tile.message).toContain('Update now asked for version v1.3.0, but this server already runs v1.3.1, so there was nothing to install.');
+    expect(tile.message).not.toContain('nothing was installed');
+    expect(classifyAttempt({ enabled: true, attempt: attempt({ attemptedAt: at, result: 'skipped', reason: 'not_offered', fromVersion: 'v1.3.1', toVersion: 'v1.3.0' }) }, f.clock.now())).toBe('ok');
+    // A version that isn't a newer release of the channel is still a refusal.
+    expect(classifyAttempt({ enabled: true, attempt: attempt({ attemptedAt: at, result: 'skipped', reason: 'not_offered', fromVersion: 'v1.2.9', toVersion: 'v1.3.0-nightly.1' }) }, f.clock.now())).toBe('problem');
+  });
+  it.each(['pull_failed', 'rollback_floor_above', 'release_key_copy_failed'] as const)('words %s for the run that reported it, in each language', async (reason) => {
+    const f = await fixture();
+    const record = async (...flags: string[]) => { const out = f.io(); expect(await f.command({ notify: async () => {} }).run(['record', ...flags], out.io), out.err.join()).toBe(0); };
+    const skip = () => ['--at', f.clock.now().toISOString(), '--result', 'skipped', '--reason', reason, '--from', 'v1.2.9', '--to', 'v1.3.0'];
+    const portuguese = () => withLocale({ language: 'pt-BR', formattingLocale: 'pt-BR' }, () => f.tile());
+    const nightlyText = { en: messages[`reason.${reason}`], 'pt-BR': portugueseMessages[`reason.${reason}`] };
+    const askAgain = { en: messages[`reason.updateNow.${reason}`], 'pt-BR': portugueseMessages[`reason.updateNow.${reason}`] };
+    expect(askAgain.en).toMatch(/[Aa]sk (for it )?again from Settings → Updates\.$/);
+    expect(askAgain['pt-BR']).toMatch(/[Pp]eça de novo em Configurações → Atualizações\.$/);
+    // The nightly run: the next night tries again (or a later night, from a newer version).
+    f.clock.advance(60_000);
+    await record(...skip());
+    expect((await f.tile()).message).toContain(nightlyText.en);
+    expect((await portuguese()).message).toContain(nightlyText['pt-BR']);
+    // Update now's run ended the owner's request: ask again, no nightly retry.
+    await f.settings.requestUpdate({ gymId: f.gymId, actor: { kind: 'user', userId: f.user.id } }, { version: '1.3.0', revision: 1 });
+    f.clock.advance(60_000);
+    await record(...skip(), '--trigger', 'request');
+    expect(await f.settings.request(f.gymId)).toMatchObject({ request: null, lastRequest: { result: 'failed' } });
+    const english = await f.tile(), translated = await portuguese();
+    expect(english.message).toContain(askAgain.en);
+    expect(english.message).not.toContain(nightlyText.en);
+    expect(english.message).not.toMatch(/next nightly check|later night/);
+    expect(translated.message).toContain(askAgain['pt-BR']);
+    expect(translated.message).not.toContain(nightlyText['pt-BR']);
+    // The hold reason the update banner gives says the same.
+    const state = await createAutoUpdateStateReader({ scope: db.forGym, settings: f.settings })(f.gymId, f.clock);
+    const hold = patchHoldReason({ ...state, previousAttempt: state.attempt }, f.clock.now(), () => false);
+    expect(hold).toContain(askAgain.en);
   });
   it('prints the window start hour the owner picked after the timezone', async () => {
     const f = await fixture(), out = f.io();

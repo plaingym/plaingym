@@ -89,6 +89,11 @@
   "error.notOffered": "That version isn't the update this server is offered now. Reload the page to see the current offer",
   "tile.requestPending": "Update now: version {version} was requested on {time}. The updater installs it at its next check.",
   "tile.requestFinished": "Version {version} was requested with Update now on {time}.",
+  "tile.overtaken": "Update now asked for version {to}, but this server already runs {from}, so there was nothing to install.",
+  "hold.updateNow": "To install it now, use Update now in Settings → Updates.",
+  "reason.updateNow.pull_failed": "The new version's image couldn't be downloaded. Ask for it again from Settings → Updates.",
+  "reason.updateNow.rollback_floor_above": "The release's signed rollback floor is above the running version, so going back from it would need a restore, and Update now doesn't install it. Install a release between them by hand with update.sh, as the updating guide describes, then ask again from Settings → Updates.",
+  "reason.updateNow.release_key_copy_failed": "The server's release signing key couldn't be kept in the new release's deployment files, so nothing was installed. Check the install directory's free space and permissions, then ask again from Settings → Updates.",
   "now.title": "Update now",
   "now.offer": "Version {version} is available.",
   "now.notes": "Release notes",
@@ -105,7 +110,7 @@
   "now.cancelled": "The request is cancelled.",
   "now.changed": "The offer or the request changed since this page loaded. It now shows the current state.",
   "now.failed": "Unable to send. Try again.",
-  "now.last.updated": "Last request: version {version} installed on {time}.",
+  "now.last.updated": "Last request: version {version} or a newer one was installed by {time}.",
   "now.last.rolled_back": "Last request: version {version} didn't work, so the updater went back to the previous version on {time}. The Health page says why.",
   "now.last.failed": "Last request: the update to version {version} failed on {time}. The Health page says what to do."
 }

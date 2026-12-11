@@ -14,7 +14,8 @@
 //      and the updater moves to v1.1.0's image;
 //   4. Update now for v1.2.0, whose signed rollback floor is above v1.1.0, is refused and recorded, which ends the request;
 //   5. requests the app never offered, written straight into its database as a compromised app could, for an unlisted
-//      version and an older one, are refused and recorded the same way;
+//      version and a nightly prerelease on the stable channel, are refused and recorded the same way; one for an older
+//      version ends as updated in the app, which never names it to the updater;
 //   6. the nightly patch v1.1.1 installs, but its updater image doesn't keep running: .env names v1.1.0's updater image
 //      again and the updater runs on it;
 //   7. an update by hand as install-nas.md gives it (stop the project, put v1.2.0's compose.yaml in place, delete the
@@ -389,20 +390,29 @@ async function main() {
   assert.match(updaterLog(), /Update now: skipped, rollback_floor_above \(running v1\.1\.0, newest v1\.2\.0\)\./);
   assert.equal(running(), 'v1.1.0');
 
-  step('5. Requests the app never offered are refused and recorded: an unlisted version and an older one');
-  for (const [version, reason] of [['1.3.0', 'manifest_unavailable'], ['1.0.1', 'not_offered']]) {
-    // As a compromised app could: straight into the gym's settings, past the app's own check of the offer.
+  step('5. Requests the app never offered are refused and recorded: an unlisted version and one off the channel; an older one just ends');
+  // As a compromised app could: straight into the gym's settings, past the app's own check of the offer.
+  const plant = (version) => {
     const sql = "UPDATE gyms SET settings = jsonb_set(settings, '{automaticUpdateRequest}', jsonb_build_object("
       + "'revision', COALESCE((settings->'automaticUpdateRequest'->>'revision')::int, 1) + 1, "
       + `'pending', jsonb_build_object('version', '${version}', 'requestedAt', to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), `
       + "'requestedBy', settings->'automaticUpdateRequest'->'last'->>'requestedBy'), "
       + "'last', settings->'automaticUpdateRequest'->'last'))";
     assert.equal(compose(['exec', '-T', 'postgres', 'psql', '-U', 'postgres', '-d', 'plaingym', '-v', 'ON_ERROR_STOP=1', '-At', '-c', sql]).stdout.trim(), 'UPDATE 1');
+  };
+  // A nightly prerelease sorts above the running release, so the app names it; this install follows stable releases.
+  for (const [version, reason] of [['1.3.0', 'manifest_unavailable'], ['1.2.0-nightly.1', 'not_offered']]) {
+    plant(version);
     assert.equal((await finished(version)).result, 'failed', version);
     const refusal = `Update now: skipped, ${reason} (running v1.1.0, newest v${version}).`;
     assert.ok(updaterLog().includes(refusal), `the updater logged "${refusal}"`);
     assert.equal(running(), 'v1.1.0', `still v1.1.0 after the request for ${version}`);
   }
+  // A version the server already passed: the app ends the request as updated and never names it to the updater.
+  plant('1.0.1');
+  assert.equal((await finished('1.0.1')).result, 'updated');
+  assert.ok(!updaterLog().includes('the app asks for v1.0.1'), 'the updater was never asked for v1.0.1');
+  assert.equal(running(), 'v1.1.0', 'still v1.1.0 after the request for 1.0.1');
 
   step('6. A patch whose updater image does not keep running: the app takes v1.1.1, the updater stays on v1.1.0');
   list('v1.0.0', 'v1.0.1', 'v1.0.2', 'v1.1.0', 'v1.1.1', 'v1.2.0');

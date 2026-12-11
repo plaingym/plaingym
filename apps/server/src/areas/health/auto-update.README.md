@@ -92,17 +92,30 @@ The app never holds the Docker socket. This area reports update status and sends
   is a 409), never in audit rows; each request and cancel writes an audit event (`settings.automatic_updates.update_requested`,
   `…update_request_cancelled`), and nothing reads them back. `GET /api/health/auto-update` adds `updater`, `offer`
   (only for the updater container), `request`, `lastRequest` and `requestRevision`. `check` prints `request=<version>`
-  last while one is pending; a `record` of `updated`, `rolled_back` or `failed` for that version, made after the request,
-  clears it and keeps the result as `last` (`settings.automatic_updates.update_request_finished`). So does a `skipped`
-  record of it with `--trigger request` (only `record` takes the flag, once, and only as `request`): the updater
-  sidecar's `update.sh --request` refused the version (`not_offered`, a version that isn't a newer release of the
-  channel, `rollback_floor_above`, `manifest_unavailable` and the like), and the request ends as `failed` instead of
-  being asked for again at every check. A nightly run's skip of the version, which carries no trigger, leaves it. The
-  app never acts on a request: the updater checks it against the signed release manifest itself. The tile appends the
-  pending request, or names the finished one while the attempt that finished it is the one it shows.
+  last while one is pending and the app's own version (`APP_VERSION`) is older; once the app runs that version or a
+  newer one, however it got there (an update by hand, a restore that brought an old request along, a newer nightly
+  patch), `check` leaves the line out and ends the request as `updated` (`settleRequest`). A `record` made after the
+  request whose attempt leaves the server at the version or past it (an update to it or a newer one, or a check, skip or
+  rollback whose running version is at or past it) ends it as `updated` too; one of `rolled_back` or `failed` for that
+  version ends it so. Each keeps the result as `last` (`settings.automatic_updates.update_request_finished`). So does a
+  `skipped` record of it with `--trigger request` (only `record` takes the flag, once, and only as `request`): the
+  updater sidecar's `update.sh --request` refused the version (`not_offered`, a version that isn't a newer release of
+  the channel, `rollback_floor_above`, `manifest_unavailable` and the like), and the request ends as `failed` instead
+  of being asked for again at every check. A `not_offered` refusal of a version the server already runs or has passed
+  (a nightly run got there after Update now read the request) ends it as `updated` instead, and the tile reads it as
+  healthy. For Update now's refusals the `pull_failed`, `rollback_floor_above` and `release_key_copy_failed` texts say
+  to ask again from Settings → Updates (`reason.updateNow.*`), since no nightly run retries them; the nightly run's
+  keep their own. A nightly run's skip of the version, which carries no trigger, leaves it. The app never acts on a
+  request: the updater checks it against the signed release manifest itself. The tile appends the pending request
+  (not one the running version already reached), or names the finished one while the attempt that finished it is the
+  one it shows.
 * **Update banner.** A transient skipped attempt holds the patch banner only after two consecutive distinct
   transient skips. A good check resets that sequence. The banner uses an attempt's target when it is newer
-  than the cached release, and warns when `RELEASE_REPOSITORY` is invalid, including dot-only path segments.
+  than the cached release, and warns when `RELEASE_REPOSITORY` is invalid, including dot-only path segments. With
+  `UPDATER=sidecar` the banner and the update tile name the version Update now offers (the cached release, never a
+  newer attempt target) and point a minor or major release, and a held patch, to Update now in Settings → Updates
+  instead of the updater on the server. A held patch keeps the by-hand step while the updater has gone quiet (Update
+  now waits for that updater too) and on the nightly channel while a newer major is out (Update now offers the major).
 * **The update channel.** `UPDATE_CHANNEL` (Compose passes it from `.env`, default `stable`; `updates.ts`,
   `updateChannel`) is what the install follows; `nightly` also takes the nightly prereleases `vX.Y.0-nightly.N`
   (`deploy/README.md`, "Following nightly prereleases"), and a value the app doesn't know reads as `stable` (the

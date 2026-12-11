@@ -826,8 +826,9 @@ health check for the start to settle (rolling back a release that restarted or s
 healthy) and writes `.auto-update.inflight` while the app is down (steps 5 and 6 of
 **Automatic patch updates**). Every outcome naming the version is queued with a
 trailing `request` field, and a refusal (`skipped`) is recorded with `--trigger request`,
-so it ends the owner's request as failed; the app ends the request on any other result
-for that version by itself, so those go without the flag. The nightly run's queue lines
+so it ends the owner's request as failed (as updated when the version is one the server
+already runs or has passed); the app ends the request on any other result for that version
+by itself, so those go without the flag. The nightly run's queue lines
 keep their seven fields. With no request it changes nothing. A failed rollback that
 leaves the update's attempt record behind is reported once: later runs settle it again
 without reporting it, and the first that puts the previous version back reports the
@@ -851,7 +852,8 @@ nightly run installs a patch and pins it and its updater image, and the updater 
 on that image, that a patch whose health check fails rolls back and keeps both pins and the
 updater, that Update now installs a newer minor and the updater moves with it, that Update
 now refuses and records a release whose rollback floor is above the running version, and
-requests the app never offered (written straight into its database), that a patch whose
+requests the app never offered (written straight into its database; one for an older
+version the app ends as updated without naming it to the updater), that a patch whose
 updater image exits as it starts leaves `.env` naming, and the updater running, the image it
 had, that after an update by hand (v1.2.0's `compose.yaml` and no pins) the updater pins
 v1.2.0 and runs v1.2.0's updater and a stop and start keeps it, and that only the updater
@@ -1252,7 +1254,8 @@ container installs updates, not `update.sh` under the systemd timer), **Settings
 its release notes, and stores an owner's confirmed request. `check` then prints
 a last line `request=1.2.3` (the version without its `v`) until a `record` of an
 attempt at that version (`updated`, `rolled_back` or `failed`) or the owner's
-cancel clears it. The app never acts on it: the updater must treat the line as
+cancel clears it, or the app already runs that version or a newer one, which ends
+the request as updated. The app never acts on it: the updater must treat the line as
 untrusted and check the version against the signed release manifest itself.
 `update.sh` ignores the line, and with `UPDATER` unset or any other value the
 admin keeps telling owners to run `update.sh` by hand.

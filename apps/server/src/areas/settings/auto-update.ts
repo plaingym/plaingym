@@ -7,6 +7,7 @@ import { autoUpdateRequestResultSchema, autoUpdateRequestSchema, cancelAutoUpdat
   type RequestAutoUpdateRequest, type UpdateAutoUpdateSettingsRequest } from '@plaingym/shared/contracts';
 import { clock as defaultClock } from '../../core/clock.js';
 import type { MutationContext } from '../../core/interfaces/common.js';
+import { atOrPast } from '../health/release-version.js';
 
 /**
  * The owner's switch for automatic patch updates, kept in the gym's opaque settings as `automaticUpdates`. A gym
@@ -120,31 +121,48 @@ export function createAutoUpdateSettings(options: { scope?: typeof forGym; clock
           action: 'settings.automatic_updates.update_request_cancelled', before: { version: before.request.version }, after: null } });
     },
     /**
-     * After the updater reports an attempt: one that updated to, rolled back from or failed at the pending request's version,
-     * made after the request, finishes it. So does a skip of that version by Update now's own run (`updateNow`): the
-     * updater refused it (an unlisted version, a rollback floor above the running one) or couldn't start it, and the
-     * request ends as failed, with the reason on the tile, instead of being asked again at every check. A nightly run's
-     * skip of it (one that changes the database, say) leaves it for Update now. The request is cleared and its result
-     * kept as the last request. Anything else (another version, an older report, a replay) leaves it, and the call
-     * returns false.
+     * After the updater reports an attempt, made after the request. One that leaves the server at the pending request's
+     * version or a newer one ends it as updated, however the server got there: an update to it or past it, or a check or
+     * refusal that names a running version at or past it (an owner's update by hand, a restore that brought an old request
+     * along, a nightly run that installed a newer patch before Update now's run refused the request as no longer newer).
+     * Otherwise one that rolled back from or failed at the requested version finishes it so, and so does a skip of that
+     * version by Update now's own run (`updateNow`): the updater refused it (an unlisted version, a rollback floor above
+     * the running one) or couldn't start it, and the request ends as failed, with the reason on the tile, instead of
+     * being asked again at every check. A nightly run's skip of it (one that changes the database, say) leaves it for
+     * Update now. The request is cleared and its result kept as the last request. Anything else (another version, an
+     * older report, a replay) leaves it, and the call returns false.
      */
-    async finishRequest(gymId: string, attempt: { result: string; toVersion: string | null; attemptedAt: string },
+    async finishRequest(gymId: string, attempt: { result: string; fromVersion?: string | null; toVersion: string | null; attemptedAt: string },
       { updateNow = false }: { updateNow?: boolean } = {}): Promise<boolean> {
-      const result = attempt.result === 'skipped' ? (updateNow ? 'failed' : undefined) : finishingResults.find(one => one === attempt.result);
-      if (!result || !attempt.toVersion) return false;
-      const finishes = (request: AutoUpdateRequest | null): request is AutoUpdateRequest => !!request
-        && request.version === bareVersion(attempt.toVersion!) && Date.parse(attempt.attemptedAt) >= Date.parse(request.requestedAt);
+      // What runs after the attempt: the new version after an update, else the one it started from. A failed rollback
+      // may have left nothing running.
+      const running = attempt.result === 'updated' ? attempt.toVersion : attempt.result === 'failed' ? null : attempt.fromVersion;
+      const outcome = (request: AutoUpdateRequest | null): AutoUpdateRequestResult['result'] | null => {
+        if (!request || !(Date.parse(attempt.attemptedAt) >= Date.parse(request.requestedAt))) return null;
+        if (atOrPast(running, request.version)) return 'updated';
+        if (!attempt.toVersion || request.version !== bareVersion(attempt.toVersion)) return null;
+        if (attempt.result === 'skipped') return updateNow ? 'failed' : null;
+        return finishingResults.find(one => one === attempt.result) ?? null;
+      };
       // Most reports aren't about the request: a read without the row lock answers them.
-      if (!finishes((await service.request(gymId)).request)) return false;
+      if (!outcome((await service.request(gymId)).request)) return false;
       let finished = false;
       await saveRequest(gymId, null, (before) => {
-        if (!finishes(before.request)) return null;
+        const result = outcome(before.request);
+        if (!result || !before.request) return null;
         finished = true;
         return { pending: null, last: { ...before.request, result, attemptedAt: attempt.attemptedAt },
           audit: { actorKind: 'system', action: 'settings.automatic_updates.update_request_finished',
             before: { version: before.request.version }, after: { version: before.request.version, result } } };
       });
       return finished;
+    },
+    /**
+     * Ends a pending request as updated when the server already runs its version or a newer one (`running`, the app's
+     * own version), so the updater isn't asked for it again. Returns whether one ended.
+     */
+    async settleRequest(gymId: string, running: string): Promise<boolean> {
+      return service.finishRequest(gymId, { result: 'up_to_date', fromVersion: running, toVersion: null, attemptedAt: clock.now().toISOString() });
     },
   };
   /**

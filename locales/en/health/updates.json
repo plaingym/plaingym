@@ -1,6 +1,7 @@
 {
   "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
   "available": "Version {latest} is available. This install runs {current}. Run the updater on the server to install it.",
+  "sidecar.available": "Version {latest} is available. This install runs {current}. Install it with Update now in Settings → Updates.",
   "patch": "Version {latest} is a patch release. It applies automatically; this install runs {current}.",
   "patchHeld": "Version {latest}, a patch release, has not installed by itself. {why} This install runs {current}.",
   "current": "This install runs {current}, the latest release.",
@@ -14,6 +15,7 @@
   "badRepository": "RELEASE_REPOSITORY is not in the form owner/name, so releases cannot be read.",
   "nightly.update": "Version {latest} is newer. It installs automatically unless it changes the database; this install runs {current}.",
   "nightly.minor": "Version {latest} is a newer minor version; this install runs {current}. The nightly update installs it only if it doesn't change the database. If it does, install it by hand on the server with update.sh and the v{latest} image, as the updating guide describes.",
+  "sidecar.nightlyMinor": "Version {latest} is a newer minor version; this install runs {current}. The nightly update installs it only if it doesn't change the database. If it does, install it with Update now in Settings → Updates.",
   "nightly.held": "Version {latest} has not installed by itself. {why} This install runs {current}.",
   "nightly.current": "This install runs {current}, the newest nightly prerelease or release of its major version.",
   "nightly.ahead": "This install runs {current}, newer than any published nightly prerelease or release of its major version, the newest being {latest}.",

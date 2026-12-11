@@ -4,6 +4,7 @@ import type { Clock, Translator } from '@plaingym/shared';
 import messages from '../../../../../locales/en/health/updates.json' with { type: 'json' };
 import type { AutoUpdateOffer, UpdateAvailableHealthDetails, UpdateChannel, Updater } from '@plaingym/shared/contracts';
 import { requestAutoUpdateState, autoUpdateMessage, patchHoldReason, type AutoUpdateState } from './auto-update.js';
+import { compareVersions, formatVersion, parseVersion, type Semver } from './release-version.js';
 import { healthProvider } from './status.js';
 import { logInfo, logWarn } from '../../core/log.js';
 import { createContextTranslator } from '../../core/language.js';
@@ -41,28 +42,7 @@ export function releaseRepository(env: NodeJS.ProcessEnv): string | null {
   return repositoryPattern.test(value) && value.split('/').every(part => !/^\.+$/.test(part)) ? value : null;
 }
 
-/** A release, or with `nightly` set the nightly prerelease `X.Y.0-nightly.N` of the next minor release. */
-export interface Semver { major: number; minor: number; patch: number; nightly?: number }
-/**
- * A release `X.Y.Z` or a nightly prerelease `X.Y.0-nightly.N` (each with an optional leading `v`); other pre-release and
- * build suffixes do not count.
- */
-export function parseVersion(value: string): Semver | null {
-  const match = /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-nightly\.([1-9]\d*))?$/.exec(value.trim());
-  if (!match) return null;
-  const [major, minor, patch] = [match[1], match[2], match[3]].map(Number) as [number, number, number];
-  const nightly = match[4] === undefined ? undefined : Number(match[4]);
-  if (![major, minor, patch, nightly ?? 0].every(Number.isSafeInteger) || (nightly !== undefined && patch !== 0)) return null;
-  return nightly === undefined ? { major, minor, patch } : { major, minor, patch, nightly };
-}
-/** The host's updater's order: a nightly of `X.Y` sorts above every `X.(Y-1).Z` release and below `X.Y.0`. */
-export function compareVersions(a: Semver, b: Semver): number {
-  const release = (version: Semver) => version.nightly === undefined ? 1 : 0;
-  return a.major - b.major || a.minor - b.minor || a.patch - b.patch || release(a) - release(b) || (a.nightly ?? 0) - (b.nightly ?? 0);
-}
-/** The version without its `v`, as the update details give it. */
-export const formatVersion = (version: Semver) =>
-  `${version.major}.${version.minor}.${version.patch}${version.nightly === undefined ? '' : `-nightly.${version.nightly}`}`;
+export { compareVersions, formatVersion, parseVersion, type Semver } from './release-version.js';
 /** A development build is versioned `0.0.0`; it is not a release and has nothing to compare with. */
 const isDevelopmentBuild = (version: Semver) => version.major === 0 && version.minor === 0 && version.patch === 0 && version.nightly === undefined;
 /** A newer minor or major waits for the owner; a newer patch applies by itself unless the nightly updater is held back. */
@@ -287,7 +267,11 @@ export function createUpdateAvailableProvider(options: UpdateProviderOptions = {
       return empty('unavailable', check.failure?.() === 'not_found' ? notFoundKey : 'unreadable', failedAt.toISOString());
     }
     const state = await (options.state ? options.state(context) : options.automatic ? options.automatic(context.gymId, context.clock) : requestAutoUpdateState(context)).catch(() => null);
-    const target = state?.attempt?.toVersion ? parseVersion(state.attempt.toVersion) : null;
+    // Where the updater container installs updates, the owner installs a minor or major with Update now, which offers
+    // only what the release check read (`offeredUpdate`): the tile names that version, not a newer target the updater's
+    // last attempt saw first.
+    const updater = updaterMode(env), sidecar = updater === 'sidecar';
+    const target = !sidecar && state?.attempt?.toVersion ? parseVersion(state.attempt.toVersion) : null;
     if (target && (nightly || target.nightly === undefined) && compareVersions(target, parseVersion(latest.version)!) > 0) {
       const version = formatVersion(target);
       latest = { ...latest, version, url: `https://github.com/${repository}/releases/tag/v${version}` };
@@ -300,20 +284,23 @@ export function createUpdateAvailableProvider(options: UpdateProviderOptions = {
     // the owner. For a newer patch, not knowing (the database didn't answer) keeps the quiet answer.
     const manual = kind === 'minor' || kind === 'major', automatic = nightly ? kind === 'patch' || kind === 'minor' : kind === 'patch';
     const isOlder = (version: string) => { const target = parseVersion(version); return target !== null && compareVersions(target, newest) < 0; };
-    const held = automatic && state ? patchHoldReason(state, now, isOlder) : null;
+    // With a newer major on the nightly channel, Update now offers that major, not the held patch: the step stays by hand.
+    const held = automatic && state ? patchHoldReason(state, now, isOlder, nightly && latest.newerMajor ? 'host' : updater) : null;
+    // What the owner does for a minor or major: run the updater on the server, or with the updater container, Update now.
+    const availableKey = sidecar ? 'sidecar.available' : 'available';
     // On the nightly channel a newer major waits for the owner, as on the stable channel. What holds back the running
     // major's automatic update is said first; the newer major follows once nothing is held.
     if (nightly && latest.newerMajor && held === null) {
       const values = { current: formatVersion(current), latest: latest.newerMajor.version };
-      return { id: 'update_available' as const, checkedAt: latest.checkedAt.toISOString(), status: 'warning' as const, message: message('available', values),
+      return { id: 'update_available' as const, checkedAt: latest.checkedAt.toISOString(), status: 'warning' as const, message: message(availableKey, values),
         details: { currentVersion: values.current, latestVersion: values.latest, available: true, releaseUrl: latest.newerMajor.url, channel } };
     }
     const details: UpdateAvailableHealthDetails = { currentVersion: formatVersion(current),
       latestVersion: latest.version, available: manual || held !== null, releaseUrl: latest.url, channel };
     const values = { current: details.currentVersion, latest: latest.version, why: held ?? '' };
-    const key = nightly ? (held !== null ? 'nightly.held' : kind === 'major' ? 'available' : kind === 'minor' ? 'nightly.minor'
+    const key = nightly ? (held !== null ? 'nightly.held' : kind === 'major' ? availableKey : kind === 'minor' ? (sidecar ? 'sidecar.nightlyMinor' : 'nightly.minor')
       : 'nightly.' + (automatic ? 'update' : ahead ? 'ahead' : 'current'))
-      : held !== null ? 'patchHeld' : details.available ? 'available' : kind === 'patch' ? 'patch' : ahead ? 'ahead' : 'current';
+      : held !== null ? 'patchHeld' : details.available ? availableKey : kind === 'patch' ? 'patch' : ahead ? 'ahead' : 'current';
     return { id: 'update_available' as const, checkedAt: latest.checkedAt.toISOString(), details,
       status: details.available ? 'warning' as const : 'healthy' as const, message: message(key, values) };
   });

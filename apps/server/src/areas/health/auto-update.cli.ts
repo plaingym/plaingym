@@ -11,8 +11,10 @@ import { listGyms, singleGymId, tenancyMode } from '../../core/tenancy.js';
 import { createAutoUpdateSettings, type AutoUpdateSettings } from '../settings/auto-update.js';
 import { autoUpdateAttemptSchema, createAutoUpdateAttempts, type AutoUpdateAttempt } from './auto-update.js';
 import { createAutoUpdateNotices, retryableAutoUpdateNoticeError } from './auto-update.notices.js';
+import { atOrPast } from './release-version.js';
 import { backupsConfigured } from './restore.config.js';
 import { RestoreGate } from './restore.gate.js';
+import { runningVersion } from './version.js';
 
 export interface AutoUpdateCommandOptions {
   env?: NodeJS.ProcessEnv;
@@ -46,10 +48,12 @@ function hostZone(timezone: string): string {
  * * `check` prints `restore=…`, then (unless a restore holds the install) `setup=false` before the setup wizard has
  *   created the gym, or `enabled=…`, `backups=…`, the gym's `timezone=…` (named as the host's zone files are: an old three-letter name such as `PST` as the zone it stands for, and any other name in its canonical case) and `window_start=…` (the hour, 0 to 21, the
  *   owner's three-hour nightly window opens in that timezone), one `key=value` per line. While an owner's "Update now" is
- *   pending, a last line `request=…` names its version (`1.2.3`, as the update check offered it).
- * * `record` stores one attempt's result for the `automatic_updates` health tile; one that updated to, rolled back from or
- *   failed at the requested version finishes the request, and so does a skip of it with `--trigger request` (a result of
- *   `update.sh --request`, Update now's own run). `--failures` is how many automatic
+ *   pending, a last line `request=…` names its version (`1.2.3`, as the update check offered it). When the app already
+ *   runs that version or a newer one, the line is left out and the request ends as updated.
+ * * `record` stores one attempt's result for the `automatic_updates` health tile; one that leaves the server at the
+ *   requested version or past it ends the request as updated, one that rolled back from or failed at the requested
+ *   version finishes it so, and so does a skip of it with `--trigger request` (a result of `update.sh --request`, Update
+ *   now's own run). `--failures` is how many automatic
  *   attempts at the target release have failed so far, and `--down-at` when a recovered failed rollback's site went down.
  *   `--notice deferred` leaves delivery to the host's separate notice queue; `notice` sends without recording again.
  *
@@ -73,9 +77,14 @@ export function createAutoUpdateCommand(options: AutoUpdateCommandOptions = {}):
         const gymId = await resolveGymId();
         const [setting, request] = await Promise.all([settings.get(gymId), settings.request(gymId)]);
         // The owner's pending "Update now", as the update check named it (`1.2.3`); the updater checks it against the signed
-        // release manifest itself and never takes the app's word for it.
+        // release manifest itself and never takes the app's word for it. Once this app already runs that version or a
+        // newer one, however it got there, there is nothing to ask for: the request ends as updated. Ending it is only
+        // tidying, so a failure to save leaves the answer as it is and the next recorded attempt ends it.
+        const running = runningVersion(env).version.trim();
+        const pending = request.request && !atOrPast(running, request.request.version) ? request.request : null;
+        if (request.request && !pending) await settings.settleRequest(gymId, running).catch(() => false);
         io.stdout(['restore=false', 'setup=true', `enabled=${setting.enabled}`, `backups=${await backups()}`, `timezone=${hostZone(setting.timezone)}`,
-          `window_start=${setting.windowStart}`, ...request.request ? [`request=${request.request.version}`] : []].join('\n'));
+          `window_start=${setting.windowStart}`, ...pending ? [`request=${pending.version}`] : []].join('\n'));
         return 0;
       }
       if (['record', 'notice'].includes(args[0] ?? '') && args.length % 2 === 1) {

@@ -357,6 +357,39 @@ describe('update_available tile', () => {
       releaseUrl: 'https://github.com/plaingym/plaingym/releases/tag/v1.3.0' } });
     expect(await tile({}, check('2.0.0'))).toMatchObject({ status: 'warning', details: { available: true } });
   });
+  it('points a minor or major to the updater on the server, or with the updater container to Update now and its version', async () => {
+    const host = await tile({}), sidecar = await tile({ UPDATER: 'sidecar' });
+    expect(host.message).toBe('Version 1.3.0 is available. This install runs 1.2.0. Run the updater on the server to install it.');
+    expect(sidecar).toMatchObject({ status: 'warning', details: { latestVersion: '1.3.0', available: true },
+      message: 'Version 1.3.0 is available. This install runs 1.2.0. Install it with Update now in Settings → Updates.' });
+    const nightlyMinor = { UPDATE_CHANNEL: 'nightly', APP_VERSION: '1.2.0' };
+    expect((await tile(nightlyMinor)).message).toContain('install it by hand on the server with update.sh');
+    expect((await tile({ ...nightlyMinor, UPDATER: 'sidecar' })).message).toContain('If it does, install it with Update now in Settings → Updates.');
+    // A newer target from the updater's last attempt: the server's update.sh can take it, Update now offers only what the
+    // release check read, so the tile names that version.
+    const ahead = nightly({ attempt: attempt({ result: 'skipped', reason: 'pull_failed', toVersion: 'v1.4.0' }) });
+    expect(await tile({}, check('1.3.0'), ahead)).toMatchObject({ details: { latestVersion: '1.4.0' } });
+    const offered = await offeredUpdate({ APP_VERSION: '1.2.0', UPDATER: 'sidecar' }, clock.now(), check('1.3.0'));
+    expect(await tile({ UPDATER: 'sidecar' }, check('1.3.0'), ahead)).toMatchObject({ details: { latestVersion: offered?.version, releaseUrl: offered?.releaseUrl },
+      message: expect.stringContaining('Update now') });
+    // A held patch says to use Update now there too, and the server's own steps elsewhere.
+    const off = nightly({ enabled: false });
+    expect((await tile({}, check('1.2.5'), off)).message).toContain('update by hand as the updating guide describes');
+    expect((await tile({ UPDATER: 'sidecar' }, check('1.2.5'), off)).message).toContain('To install it now, use Update now in Settings → Updates.');
+    // Not while the updater has gone quiet (Update now waits for it too), nor while Update now offers a newer major instead.
+    const quiet = nightly({ attempt: attempt({ attemptedAt: new Date(clock.now().getTime() - (staleAfterHours + 1) * hour).toISOString() }) });
+    const quietTile = await tile({ UPDATER: 'sidecar' }, check('1.2.5'), quiet);
+    expect(quietTile.message).toContain('update by hand as the updating guide describes');
+    expect(quietTile.message).not.toContain('Update now');
+    const withMajor: ReleaseCheck = { latest: async (at) => ({ version: '1.4.0-nightly.5', url: 'https://github.com/plaingym/plaingym/releases/tag/v1.4.0-nightly.5',
+      checkedAt: at, newerMajor: { version: '2.0.0', url: 'https://github.com/plaingym/plaingym/releases/tag/v2.0.0' } }) };
+    const majorEnv = { UPDATE_CHANNEL: 'nightly', APP_VERSION: '1.4.0-nightly.3', UPDATER: 'sidecar' };
+    expect(await offeredUpdate(majorEnv, clock.now(), withMajor)).toMatchObject({ version: '2.0.0' });
+    const heldTile = await tile(majorEnv, withMajor, off);
+    expect(heldTile).toMatchObject({ details: { latestVersion: '1.4.0-nightly.5', available: true } });
+    expect(heldTile.message).toContain('update by hand as the updating guide describes');
+    expect(heldTile.message).not.toContain('Update now');
+  });
   it('stays healthy for the same version and for a patch, which applies by itself', async () => {
     expect(await tile({}, check('1.2.0'))).toMatchObject({ status: 'healthy', details: { available: false } });
     expect(await tile({}, check('1.2.5'))).toMatchObject({ status: 'healthy', details: { available: false, latestVersion: '1.2.5' } });

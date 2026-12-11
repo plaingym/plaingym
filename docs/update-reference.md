@@ -55,13 +55,19 @@ off (`UPDATE_CHECK=off`) or not answered yet, there is nothing to ask for.
 * **How it ends.** The updater records its attempt with `gym-app auto-update record`, as
   for a nightly run. A result of `updated`, `rolled_back` or `failed` for the requested
   version, made after the request, clears it and keeps how it ended, which Settings →
-  Updates shows. So does Update now's own run refusing it (recorded with
-  `--trigger request`), which ends the request as `failed` with the reason on the Health
-  page: a version that isn't a newer release of the channel (`not_offered`), one with no
-  signed release (`manifest_unavailable`), a rollback floor above the running version
-  (`rollback_floor_above`: update by hand to a release between them first), or no backups
-  set up (`backups_not_configured`), among others. A nightly run's skip of the version (one
-  that changes the database, say) leaves the request for Update now. The **Automatic
+  Updates shows. Once the server runs the requested version or a newer one, however it got
+  there (the nightly run installed a newer patch, an update by hand, a restore that brought
+  an old request along), the request ends as `updated` with no failure shown: at the next
+  `check`, or the next recorded attempt that names that running version. So does Update
+  now's own run refusing it (recorded with `--trigger request`), which ends the request as
+  `failed` with the reason on the Health page: a version that isn't a newer release of the
+  channel (`not_offered`), one with no signed release (`manifest_unavailable`), a rollback
+  floor above the running version (`rollback_floor_above`: update by hand to a release
+  between them first), or no backups set up (`backups_not_configured`), among others. A
+  refusal of a version the server already passed ends it as `updated` instead. After a
+  refusal, ask again from Settings → Updates: no nightly run retries a request. A nightly
+  run's skip of the version (one that changes the database, say) leaves the request for
+  Update now. The **Automatic
   updates** tile on the Health page names a pending request, and names the finished one
   beside the attempt it led to.
 * **Where it runs.** The one-file Compose install ([install on a NAS](install-nas.md#updates))

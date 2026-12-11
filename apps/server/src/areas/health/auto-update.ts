@@ -4,12 +4,14 @@ import { z } from 'zod';
 import { auditEvents, forGym, lockGym, uuidv7, writeAudit, type Transaction } from '@plaingym/db';
 import { formatCount, type Clock } from '@plaingym/shared';
 import { automaticUpdatesHealthDetailsSchema, instantSchema, type AutomaticUpdatesHealthDetails, type AutoUpdateRequest,
-  type AutoUpdateRequestResult, type HealthTile } from '@plaingym/shared/contracts';
+  type AutoUpdateRequestResult, type HealthTile, type Updater } from '@plaingym/shared/contracts';
 import messages from '../../../../../locales/en/health/auto-update.json' with { type: 'json' };
 import { createContextTranslator, currentFormattingLocale } from '../../core/language.js';
 import { tenancyMode, type TenancyMode } from '../../core/tenancy.js';
 import { createAutoUpdateSettings, type AutoUpdateSettings } from '../settings/auto-update.js';
+import { atOrPast } from './release-version.js';
 import { healthProvider } from './status.js';
+import { runningVersion } from './version.js';
 import type { StaffProviderContext } from '../../core/interfaces/extensions.js';
 
 const t = createContextTranslator({ 'health/auto-update': messages });
@@ -80,7 +82,9 @@ export const autoUpdateAttemptSchema = z.strictObject({
 export type AutoUpdateAttempt = z.infer<typeof autoUpdateAttemptSchema>;
 
 export interface AutoUpdateOptions { scope?: typeof forGym; settings?: AutoUpdateSettings; tenancy?: TenancyMode;
-  state?: (context: StaffProviderContext) => Promise<AutoUpdateState> }
+  state?: (context: StaffProviderContext) => Promise<AutoUpdateState>;
+  /** Where the running version is read (`APP_VERSION`), to leave off the tile a request the server already reached. */
+  env?: NodeJS.ProcessEnv }
 /** Records and reads the host updater's attempts; the switch itself lives with the gym's settings. */
 /** What the tile reads: the latest attempts (newest first), the last change, and when a restore last replaced the database. */
 export interface AutoUpdateHistory { attempts: AutoUpdateAttempt[]; lastChange: AutoUpdateAttempt | null; restoredAt: string | null }
@@ -165,10 +169,28 @@ export function formatAutoUpdateTime(instant: string, timezone = 'UTC'): string 
 function staleMessage(state: AutoUpdateState) {
   return state.attempt ? message('tile.stale', { time: formatAutoUpdateTime(state.attempt.attemptedAt, state.timezone) }) : message('tile.neverRunStale');
 }
-/** The attempt's reason as a sentence; a release held after repeated failures says how many. */
-function reasonText(attempt: AutoUpdateAttempt) {
-  return attempt.reason ? message('reason.' + attempt.reason, { count: count(attempt.failures ?? 2) }) : '';
+/**
+ * Reasons whose wording says the next nightly check tries again. Update now's own refusal ended the owner's request, and
+ * the nightly run never installs a minor release, so for that run they say to ask again instead.
+ */
+const askAgainReasons: readonly string[] = ['pull_failed', 'rollback_floor_above', 'release_key_copy_failed'];
+/** Whether Update now's own run reported this skip: the request it ended as failed kept the attempt's time. */
+function byUpdateNow(attempt: AutoUpdateAttempt, state: Pick<AutoUpdateState, 'lastRequest'>) {
+  const last = state.lastRequest;
+  return attempt.result === 'skipped' && last?.result === 'failed' && last.attemptedAt === attempt.attemptedAt;
 }
+/** The attempt's reason as a sentence; a release held after repeated failures says how many. */
+function reasonText(attempt: AutoUpdateAttempt, state: Pick<AutoUpdateState, 'lastRequest'> = {}) {
+  if (!attempt.reason) return '';
+  const updateNow = askAgainReasons.includes(attempt.reason) && byUpdateNow(attempt, state);
+  return message((updateNow ? 'reason.updateNow.' : 'reason.') + attempt.reason, { count: count(attempt.failures ?? 2) });
+}
+/**
+ * Update now's refusal of a version the server already runs or has passed: a nightly run installed it or a newer one
+ * after the request was read. Nothing is wrong, and the request ended as updated.
+ */
+const overtaken = (attempt: AutoUpdateAttempt | null | undefined) =>
+  attempt?.result === 'skipped' && attempt.reason === 'not_offered' && atOrPast(attempt.fromVersion, attempt.toVersion);
 /** Two messages as one; the first may end in a command rather than a full stop. */
 const join = (first: string, second: string) => !second ? first : first + (first.endsWith('.') ? ' ' : '. ') + second;
 /** After a failed automatic attempt: whether the next night tries the release again, or waits for a newer patch. */
@@ -224,7 +246,7 @@ export function classifyAttempt(state: AutoUpdateState, now: Date): AttemptVerdi
   if (!state.enabled) return 'off';
   if (!attempt) return state.firstSeen && now.getTime() - Date.parse(state.firstSeen) > staleAfterHours * 3_600_000 ? 'stale' : 'never_run';
   if (now.getTime() - Date.parse(attempt.attemptedAt) > staleAfterHours * 3_600_000) return 'stale';
-  if (attempt.result === 'up_to_date' || attempt.result === 'updated' || waitingForStable(attempt)) return 'ok';
+  if (attempt.result === 'up_to_date' || attempt.result === 'updated' || waitingForStable(attempt) || overtaken(attempt)) return 'ok';
   return attempt.result === 'skipped' && attempt.reason === 'disabled' ? 'resumed' : 'problem';
 }
 export function describeAttempt(enabled: boolean, attempt: AutoUpdateAttempt | null, now: Date, metadata: Omit<AutoUpdateState, 'enabled' | 'attempt'> = {}): Pick<Tile, 'status' | 'message'> {
@@ -241,14 +263,14 @@ export function describeAttempt(enabled: boolean, attempt: AutoUpdateAttempt | n
   if (!attempt) return { status: 'not_configured', message: message('tile.neverRun') };
   // A run that rolled back or failed a later check, then reported the newer versions it refused: its own result first.
   const run = sameRun(attempt, metadata);
-  if (run.length > 1) return run.map(one => describeResult(one, verdict, metadata.timezone))
+  if (run.length > 1) return run.map(one => describeResult(one, verdict, metadata))
     .reduce((first, next) => ({ status: severity[next.status] > severity[first.status] ? next.status : first.status, message: join(first.message, next.message) }));
-  return describeResult(attempt, verdict, metadata.timezone);
+  return describeResult(attempt, verdict, metadata);
 }
 /** One attempt's own sentences and status, for a verdict that is neither `off` nor `stale`. */
-function describeResult(attempt: AutoUpdateAttempt, verdict: AttemptVerdict, timezone: string | undefined): Pick<Tile, 'status' | 'message'> {
+function describeResult(attempt: AutoUpdateAttempt, verdict: AttemptVerdict, metadata: Omit<AutoUpdateState, 'enabled' | 'attempt'>): Pick<Tile, 'status' | 'message'> {
   const versions = { from: attempt.fromVersion ?? '', to: attempt.toVersion ?? '' };
-  const reason = reasonText(attempt), time = (instant: string) => formatAutoUpdateTime(instant, timezone);
+  const reason = reasonText(attempt, metadata), time = (instant: string) => formatAutoUpdateTime(instant, metadata.timezone);
   switch (attempt.result) {
     case 'up_to_date': return { status: 'healthy', message: message('tile.upToDate', { version: versions.from }) };
     case 'updated': return { status: 'healthy', message: message('tile.updated', versions) };
@@ -262,6 +284,7 @@ function describeResult(attempt: AutoUpdateAttempt, verdict: AttemptVerdict, tim
       // Turned back on after a night it was off: nothing is wrong, the next check simply hasn't run.
       if (verdict === 'resumed') return { status: 'not_configured', message: message('tile.resumed') };
       if (waitingForStable(attempt)) return { status: 'healthy', message: message('tile.waitingForStable', versions) };
+      if (overtaken(attempt)) return { status: 'healthy', message: message('tile.overtaken', versions) };
       return { status: refusedReasons.includes(attempt.reason ?? '') ? 'error' : 'warning',
         message: message(attempt.toVersion ? 'tile.skippedTarget' : 'tile.skipped', { ...versions, reason }) };
   }
@@ -295,31 +318,36 @@ export const requestAutoUpdateState = createRequestAutoUpdateStateReader();
  * is expected to install it. The owner's switch and a stopped timer hold every patch back, and the by-hand update is the
  * step. A skipped, rolled back or failed attempt holds back only the release it was about (`isOlder` says whether its
  * target is older than the newest release, which tonight's check tries instead); the reason says what to do, and for a
- * release the updater refused on purpose, not to install it by hand. A new install gets time for its first check.
+ * release the updater refused on purpose, not to install it by hand. A new install gets time for its first check. Where
+ * the updater container installs updates (`updater` is `sidecar`), the step is Update now in Settings → Updates instead,
+ * except while the updater has gone quiet: Update now waits for that updater too, so the by-hand update stays the step.
  */
-export function patchHoldReason(state: AutoUpdateState, now: Date, isOlder: (version: string) => boolean): string | null {
+export function patchHoldReason(state: AutoUpdateState, now: Date, isOlder: (version: string) => boolean, updater: Updater = 'host'): string | null {
   const verdict = classifyAttempt(state, now), attempt = state.attempt;
-  if (verdict === 'off') return message('tile.off') + ' ' + message('hold.byHand');
+  const step = message(updater === 'sidecar' ? 'hold.updateNow' : 'hold.byHand');
+  if (verdict === 'off') return message('tile.off') + ' ' + step;
   if (verdict === 'stale') {
     const refused = attempt?.result === 'skipped' && refusedReasons.includes(attempt.reason ?? '') && (!attempt.toVersion || !isOlder(attempt.toVersion));
-    return staleMessage(state) + ' ' + (refused ? reasonText(attempt) + ' ' + message('hold.wait') : message('hold.byHand'));
+    return staleMessage(state) + ' ' + (refused ? reasonText(attempt, state) + ' ' + message('hold.wait') : message('hold.byHand'));
   }
   // Healthy on the tile, but no release installs by itself until the next stable minor one, which the owner installs.
-  if (verdict === 'ok' && attempt && waitingForStable(attempt)) return reasonText(attempt);
+  if (verdict === 'ok' && attempt && waitingForStable(attempt)) return reasonText(attempt, state);
   if (verdict !== 'problem' || !attempt?.reason || (attempt.toVersion && isOlder(attempt.toVersion))) return null;
   if (transient(attempt) && !transient(state.previousAttempt)) return null;
   // A recovery from a failed rollback says what happened; the release itself is held like any other rollback.
-  const reason = attempt.result === 'rolled_back' && attempt.reason === 'rollback_failed' ? message('reason.recovered') : reasonText(attempt);
+  const reason = attempt.result === 'rolled_back' && attempt.reason === 'rollback_failed' ? message('reason.recovered') : reasonText(attempt, state);
   return join(reason + (refusedReasons.includes(attempt.reason) ? ' ' + message('hold.wait') : ''), failureNote(attempt));
 }
 /**
  * The owner's "Update now" beside the attempts: a pending request says it waits for the updater; a finished one is named
  * while the attempt that finished it is the one the tile shows (the latest, or the last change), whose own text says how it
- * went. An attempt is matched by its time, which the request kept when it finished.
+ * went. An attempt is matched by its time, which the request kept when it finished. A pending request the server already
+ * reached (`running` is its version or a newer one) isn't named: the updater's next check ends it as updated.
  */
-function requestText(state: AutoUpdateState) {
+function requestText(state: AutoUpdateState, running: string) {
   const time = (instant: string) => formatAutoUpdateTime(instant, state.timezone);
-  if (state.request) return message('tile.requestPending', { version: state.request.version, time: time(state.request.requestedAt) });
+  if (state.request) return atOrPast(running, state.request.version) ? ''
+    : message('tile.requestPending', { version: state.request.version, time: time(state.request.requestedAt) });
   const last = state.lastRequest, shown = [state.attempt, state.lastChange].map(one => one?.attemptedAt);
   return last && shown.includes(last.attemptedAt) ? message('tile.requestFinished', { version: last.version, time: time(last.requestedAt) }) : '';
 }
@@ -337,6 +365,7 @@ export function createAutoUpdateHealthProvider(options: AutoUpdateOptions = {}) 
       lastAttemptAt: lead?.attemptedAt ?? null, result: lead?.result ?? 'never_run',
       fromVersion: lead?.fromVersion ?? null, toVersion: lead?.toVersion ?? null });
     const described = describeAttempt(enabled, attempt, context.clock.now(), state);
-    return { id: 'automatic_updates', checkedAt, details, ...described, message: join(join(described.message, lastChangeText(state)), requestText(state)) };
+    const running = runningVersion(options.env ?? process.env).version.trim();
+    return { id: 'automatic_updates', checkedAt, details, ...described, message: join(join(described.message, lastChangeText(state)), requestText(state, running)) };
   });
 }
