@@ -7,7 +7,9 @@ import '@hono/zod-openapi';
 import { uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
+import { credentialDigestJob } from '../areas/credentials/digest.js';
 import { configuredProofUploads } from '../areas/credentials/proofs.js';
+import { jobs as credentialJobs } from '../areas/credentials/reminders.jobs.js';
 import { createAccountService } from '../infra/auth/accounts.js';
 import { authConfig } from '../infra/auth/config.js';
 import { PostgresJobs } from '../infra/jobs/postgres.js';
@@ -63,6 +65,14 @@ it('gives the dashboard the credentials tile, shown once the gym turns it on', a
   expect((await widgets()).map(widget => widget.id)).not.toContain('credentials');
   await data(await request('/api/credentials/settings/dashboard-tile', 'PUT', { enabled: true, revision: 0 }));
   expect(await widgets()).toContainEqual(expect.objectContaining({ id: 'credentials', status: 'ready' }));
+}, 30_000);
+
+it('gives the credential notices their email pieces, so a gym that turns the digest on runs its job', async () => {
+  const { revision } = await data(await request('/api/credentials/settings')) as { revision: number };
+  await data(await request('/api/credentials/settings/digest', 'PATCH', { revision, staffDigest: true }));
+  const digest = credentialJobs.find(job => job.id === credentialDigestJob)!;
+  // Unconfigured, the job fails for a gym with the digest on; configured, it composes and finds nothing to send.
+  await expect(digest.handler({}, { jobId: uuidv7(), gymId, timezone: 'UTC', attempt: 1, clock })).resolves.toBeUndefined();
 }, 30_000);
 
 it('makes LOCAL_TEST_MODE a test install: the bootstrap says so and go-live refuses to turn member emails on', async () => {

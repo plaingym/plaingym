@@ -33,6 +33,7 @@ import { createPortalConfirmationWidgetProvider } from '../areas/members/househo
 import { configureLoginMethods, configureTestInstall } from '../areas/staff/auth.bootstrap.js';
 import { localTestMode } from './local-test-mode.js';
 import { configureCredentialProofs, proofRetentionFromEnv } from '../areas/credentials/proofs.js';
+import { configureCredentialNotices } from '../areas/credentials/reminders.jobs.js';
 import { createCredentialsTileProvider } from '../areas/dashboard/credentials.js';
 import { createGymSettingsAccessor, createSettingsService } from '../areas/settings/settings.js';
 import { createGymKeyResolver } from '../areas/settings/gym-keys.js';
@@ -393,6 +394,9 @@ export async function startRuntime(env: NodeJS.ProcessEnv = process.env, composi
   // job in its own transaction. Without SMTP neither is sent.
   configureCoverNotice(createCoverNotice({ jobs: queue, accounts, clock,
     prepare: async gymId => (!demo && !await smtpConfigured(gymId)) ? null : gymMail(gymId) }));
+  // Credential expiry reminders and the weekly staff digest, each off until the gym turns it on; without SMTP neither is sent.
+  configureCredentialNotices({ jobs: queue, settings, accounts, clock,
+    prepare: async gymId => (!demo && !await smtpConfigured(gymId)) ? null : gymMail(gymId) });
   // The public drop-in page shows the price of the charge type the gym chose in settings. The private lesson page uses
   // the same admission and waivers.
   const publicPages = configurePublicPages({ clock, waivers, uploadsFor: uploads.forGym, notifyStaff: publicNotices.publish,
