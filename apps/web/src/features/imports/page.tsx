@@ -102,7 +102,10 @@ function ImportPanel({ gymId }: { gymId: string }) {
     ? ticket.fingerprint === fingerprint && previewProgress.isError ? previewProgress.error : undefined
     : previewRows.variables?.fingerprint === fingerprint ? previewRows.error : undefined;
   const previewPending = previewRows.isPending || !!ticket && !previewProgress.isError;
-  const columns = [...new Set(preview?.data.flatMap(row => Object.keys(row.values)) ?? [])];
+  const isReadable = (field: string) => field === 'member' || importTargetFieldSchema.safeParse(field).success;
+  // The memberships and credentials plans carry IDs and revisions for the commit; the other mappers' columns stay as they were.
+  const readableOnly = mapper === 'memberships' || mapper === 'credentials';
+  const columns = [...new Set(preview?.data.flatMap(row => Object.keys(row.values)) ?? [])].filter(field => !readableOnly || isReadable(field));
   return <PageSection title={label('import')} description={label('mapperNotice')}><div className={card}>
     <ol className="grid gap-1 text-sm text-muted-foreground sm:grid-cols-2 lg:grid-cols-4" aria-label={label('steps')}>
       {(['stepUpload', 'stepMatch', 'stepCheck', 'stepCommit'] as const).map((step, index) => <li key={step}>{index + 1}. {label(step)}</li>)}</ol>
@@ -145,7 +148,7 @@ function ImportPanel({ gymId }: { gymId: string }) {
         <li><Badge tone={preview.summary.errors ? 'destructive' : 'muted'}>{label('errors')}: {formatCount(preview.summary.errors)}</Badge></li>
       </ul>
       <TableContainer label={label('previewTable')}><table className="w-full min-w-[32rem] text-left text-sm">
-        <thead className="bg-muted"><tr><th scope="col" className="p-2">{label('row')}</th><th scope="col" className="p-2">{label('action')}</th>{columns.map(field => <th scope="col" className="p-2" key={field}>{importTargetFieldSchema.safeParse(field).success || field === 'member' ? label('field.' + field) : field}</th>)}</tr></thead>
+        <thead className="bg-muted"><tr><th scope="col" className="p-2">{label('row')}</th><th scope="col" className="p-2">{label('action')}</th>{columns.map(field => <th scope="col" className="p-2" key={field}>{isReadable(field) ? label('field.' + field) : field}</th>)}</tr></thead>
         <tbody>{preview.data.map((row) => <tr key={row.rowNumber} className="border-t border-border"><td className="p-2 tabular-nums">{row.rowNumber}</td><td className="p-2">{label(row.action)}</td>
           {columns.map(field => <td key={field} className="max-w-xs wrap-anywhere p-2">{row.values[field] ?? '—'}</td>)}</tr>)}</tbody></table></TableContainer>
       <Pager offset={offset} total={preview.pagination.total} limit={50} onChange={requestPreview} disabled={previewPending} previousLabel={label('previous')} nextLabel={label('next')}/>

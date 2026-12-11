@@ -70,6 +70,37 @@ describe('CSV admin workflow', () => {
     for (const heading of ['Credential type', 'Expiry date', 'Matched member']) expect(screen.getByRole('columnheader', { name: heading })).toBeTruthy();
     expect(screen.getByText('Errors: 1')).toBeTruthy();
   });
+
+  it.each([
+    { mapper: 'credentials', values: { member: 'Ana Silva', credentialType: 'Belt', expiresOn: '2027-06-30', memberId: 'm1', typeId: 't1', typeRevision: 2, recordId: 'r1', recordRevision: 3 }, shown: ['Matched member', 'Credential type', 'Expiry date'] },
+    { mapper: 'memberships', values: { member: 'Ana Silva', memberId: 'm1', planId: 'p1', planRevision: 4, membershipId: 'ms1', revision: 5 }, shown: ['Matched member'] },
+  ])('keeps IDs and revisions out of the $mapper preview table', async ({ mapper, values, shown }) => {
+    const preview = { data: [{ rowNumber: 2, values, action: 'create', duplicateIds: [] }],
+      pagination: { limit: 50, offset: 0, total: 1 }, summary: { totalRows: 1, create: 1, update: 0, skip: 0, errors: 0 } };
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => path === '/api/imports/uploads' ? Response.json({ data: uploaded }) : Response.json({ status: 'ready', preview })));
+    start();
+    fireEvent.change(screen.getByLabelText(/CSV file/), { target: { files: [new File(['Name\nTest'], `${mapper}.csv`)] } });
+    fireEvent.change(await screen.findByLabelText('Import type'), { target: { value: mapper } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Preview' }));
+    await screen.findByText('Ana Silva');
+    for (const heading of shown) expect(screen.getByRole('columnheader', { name: heading })).toBeTruthy();
+    const headers = screen.getAllByRole('columnheader').map(header => header.textContent ?? '');
+    expect(headers.filter(text => /Id$|Revision$/.test(text))).toEqual([]);
+    expect(headers).toHaveLength(2 + shown.length);
+  });
+
+  it('leaves the people preview columns as they were', async () => {
+    const values = { firstName: 'Ana', householdName: 'Silva', householdEmail: 'home@example.test', householdId: 'h1' };
+    const preview = { data: [{ rowNumber: 2, values, action: 'create', duplicateIds: [] }],
+      pagination: { limit: 50, offset: 0, total: 1 }, summary: { totalRows: 1, create: 1, update: 0, skip: 0, errors: 0 } };
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => path === '/api/imports/uploads' ? Response.json({ data: uploaded }) : Response.json({ status: 'ready', preview })));
+    start();
+    fireEvent.change(screen.getByLabelText(/CSV file/), { target: { files: [new File(['Name\nTest'], 'people.csv')] } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Preview' }));
+    await screen.findByText('home@example.test');
+    expect(screen.getAllByRole('columnheader').map(header => header.textContent)).toEqual(
+      expect.arrayContaining(['householdEmail', 'householdId']));
+  });
   it('shows queue busy and polled failures and allows a new preview', async () => {
     const message = t('imports/pipeline:previewBusy');
     let busy = true;
