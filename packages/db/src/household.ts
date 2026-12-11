@@ -7,7 +7,16 @@ import {
   attendances, auditEvents, classBookings, classSessions, classSessionPrograms, classSessionTags, householdUsers, households, invoiceLineItems, invoices,
   announcementOptOuts, classCreditEntries, leads, memberRanks, members, memberships, paymentMethods, payments, refunds, signedLinks, smsOptedOutNumbers, waiverSignatures, waiverTemplates,
   privateBookings, privateCreditEntries, privateInstructors, privateLessonPackSales, privateLessonTypes, programs, staffProfiles,
+  credentialRecords, credentialTypes,
 } from './schema/index.js';
+
+/** A credential type as a household submission checks it. */
+export type HouseholdCredentialType = typeof credentialTypes.$inferSelect;
+/** A household's own submission: one granted member, one type, the fields the holder typed and the stored file's key. */
+export interface HouseholdCredentialSubmission {
+  readonly id: string; readonly memberId: string; readonly typeId: string; readonly number: string | null;
+  readonly issuedOn: string | null; readonly expiresOn: string | null; readonly proofKey: string | null; readonly now: Date;
+}
 
 /** User identity or a verified link ID comes from request context. now is supplied by the request clock. */
 export type HouseholdScope =
@@ -489,6 +498,57 @@ export async function householdQueries(tx: Transaction, scope: HouseholdScope) {
       return tx.selectDistinctOn([waiverSignatures.memberId, waiverSignatures.templateId], waiverFields).from(waiverSignatures)
         .where(signaturePredicate(requested, templateIds))
         .orderBy(waiverSignatures.memberId, waiverSignatures.templateId, desc(waiverSignatures.signedAt), desc(waiverSignatures.id));
+    },
+    /**
+     * The gym's credential types that aren't restricted, and the granted members' records of them, newest first: the
+     * household's credentials and their history. Restricted types and their records never leave here, nor a record's
+     * provider, reference, checker or file key (only whether it has a file).
+     */
+    credentials: async () => {
+      requireAccess(grant.members.kind !== 'none');
+      const types = await tx.select({ id: credentialTypes.id, name: credentialTypes.name, holders: credentialTypes.holders,
+        hasNumber: credentialTypes.hasNumber, expires: credentialTypes.expires, validityMonths: credentialTypes.validityMonths,
+        allowsProof: credentialTypes.allowsProof, allowsSelfSubmission: credentialTypes.allowsSelfSubmission,
+        reminderDays: credentialTypes.reminderDays, archivedAt: credentialTypes.archivedAt }).from(credentialTypes)
+        .where(and(eq(credentialTypes.gymId, grant.gymId), eq(credentialTypes.restricted, false)))
+        .orderBy(asc(credentialTypes.name), asc(credentialTypes.id));
+      const records = await tx.select({ id: credentialRecords.id, typeId: credentialRecords.typeId, memberId: credentialRecords.memberId,
+        number: credentialRecords.number, issuedOn: credentialRecords.issuedOn, expiresOn: credentialRecords.expiresOn,
+        status: credentialRecords.status, hasProof: sql<boolean>`${credentialRecords.proofKey} is not null`.as('has_proof'),
+        rejectionReason: credentialRecords.rejectionReason, verifiedAt: credentialRecords.verifiedAt, createdAt: credentialRecords.createdAt })
+        .from(credentialRecords)
+        .innerJoin(credentialTypes, and(eq(credentialTypes.gymId, credentialRecords.gymId), eq(credentialTypes.id, credentialRecords.typeId)))
+        .where(and(eq(credentialRecords.gymId, grant.gymId), eq(credentialTypes.restricted, false), inArray(credentialRecords.memberId, memberIds)))
+        .orderBy(desc(credentialRecords.createdAt), desc(credentialRecords.id));
+      return { types, records };
+    },
+    /**
+     * A logged-in household user's submission for one granted member: inserted `pending`, sent by this login, and
+     * audited. The type is locked and read here (a restricted or another gym's type is not found) and handed to `check`,
+     * with whether a submission of it already waits for the member, so the caller refuses what the type doesn't take
+     * in the same transaction. The member is locked, so erasure waits and two submissions don't pass the check together.
+     */
+    submitCredential: async (input: HouseholdCredentialSubmission, check: (type: HouseholdCredentialType, waiting: boolean) => void) => {
+      requireAccess(scope.kind === 'user' && grant.members.kind !== 'none');
+      const [type] = await tx.select().from(credentialTypes).where(and(eq(credentialTypes.gymId, grant.gymId),
+        eq(credentialTypes.id, input.typeId), eq(credentialTypes.restricted, false))).for('share');
+      requireAccess(!!type);
+      const [member] = await tx.select({ id: members.id, anonymizedAt: members.anonymizedAt }).from(members)
+        .where(and(memberPredicate, eq(members.id, input.memberId))).for('update');
+      requireAccess(!!member && member.anonymizedAt === null);
+      const [waiting] = await tx.select({ id: credentialRecords.id }).from(credentialRecords).where(and(eq(credentialRecords.gymId, grant.gymId),
+        eq(credentialRecords.memberId, input.memberId), eq(credentialRecords.typeId, input.typeId), eq(credentialRecords.status, 'pending'))).limit(1);
+      check(type!, !!waiting);
+      const [row] = await tx.insert(credentialRecords).values({ id: input.id, gymId: grant.gymId, createdAt: input.now, typeId: input.typeId,
+        memberId: input.memberId, number: input.number, issuedOn: input.issuedOn, expiresOn: input.expiresOn, status: 'pending',
+        proofKey: input.proofKey, submittedBy: scope.kind === 'user' ? scope.userId : null }).returning();
+      await writeAudit(tx, { gymId: grant.gymId, actorKind: 'user', actorUserId: row!.submittedBy!, action: 'credential.record.submitted',
+        targetType: 'credential_record', targetId: row!.id, before: null, occurredAt: input.now, createdAt: input.now,
+        after: { typeId: row!.typeId, memberId: row!.memberId, staffProfileId: null, status: row!.status, issuedOn: row!.issuedOn,
+          expiresOn: row!.expiresOn, hasProof: row!.proofKey !== null, revision: row!.revision, via: 'portal' } });
+      return { id: row!.id, typeId: row!.typeId, memberId: input.memberId, number: row!.number, issuedOn: row!.issuedOn,
+        expiresOn: row!.expiresOn, status: row!.status, hasProof: row!.proofKey !== null, rejectionReason: row!.rejectionReason,
+        verifiedAt: row!.verifiedAt, createdAt: row!.createdAt };
     },
     waiverTemplates: async () => {
       requireAccess(grant.waiverTemplates);

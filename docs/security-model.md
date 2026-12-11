@@ -433,6 +433,7 @@ unless a Stripe disconnect left that refund to staff.
 | `waivers.self` | yes | yes |
 | `waivers.household` | yes | |
 | `household.manage` | yes | |
+| `credentials.self` | yes | yes |
 | `memberships.manage` | | |
 
 ### Member photos

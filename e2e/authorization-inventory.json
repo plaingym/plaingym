@@ -1434,5 +1434,13 @@
   {"method": "PATCH", "path": "/api/credentials/settings/digest", "permission": {"kind": "staff", "capability": "settings.manage"}},
   {"method": "PUT", "path": "/api/credentials/types/{typeId}/checkin", "permission": {"kind": "staff", "capability": "settings.manage"}},
   {"method": "PUT", "path": "/api/credentials/types/{typeId}/requirements", "permission": {"kind": "staff", "capability": "settings.manage"}},
-  {"method": "POST", "path": "/api/credentials/coach-lapses", "permission": {"kind": "staff", "capability": "credentials.read"}}
+  {"method": "POST", "path": "/api/credentials/coach-lapses", "permission": {"kind": "staff", "capability": "credentials.read"}},
+  {"method": "GET", "path": "/api/credentials/own", "permission": {"kind": "staff", "capability": "credentials.read"}},
+  {"method": "POST", "path": "/api/credentials/own/submissions", "permission": {"kind": "staff", "capability": "credentials.read"}},
+  {"method": "GET", "path": "/api/credentials/submissions", "permission": {"kind": "staff", "capability": "credentials.read"}},
+  {"method": "POST", "path": "/api/credentials/submissions/{recordId}/approve", "permission": {"kind": "staff", "capability": "credentials.manage"}},
+  {"method": "POST", "path": "/api/credentials/submissions/{recordId}/reject", "permission": {"kind": "staff", "capability": "credentials.manage"}},
+  {"method": "PUT", "path": "/api/credentials/types/{typeId}/submissions", "permission": {"kind": "staff", "capability": "settings.manage"}},
+  {"method": "GET", "path": "/api/portal/credentials", "permission": {"kind": "member", "capability": "credentials.self"}},
+  {"method": "POST", "path": "/api/portal/credentials/submissions", "permission": {"kind": "member", "capability": "credentials.self"}}
 ]

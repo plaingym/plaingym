@@ -9,6 +9,7 @@ import { routes as part5 } from './progress.routes.js';
 import { routes as part6 } from './billing.routes.js';
 import { routes as part7 } from './waivers.routes.js';
 import { routes as part8 } from './household.routes.js';
+import { routes as part9 } from './credentials.routes.js';
 
 export const routes: readonly RouteRegistration[] = [
   ...part0,
@@ -20,4 +21,5 @@ export const routes: readonly RouteRegistration[] = [
   ...part6,
   ...part7,
   ...part8,
+  ...part9,
 ];

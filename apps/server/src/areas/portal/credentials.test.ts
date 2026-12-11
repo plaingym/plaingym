@@ -1,0 +1,159 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { beforeAll, describe, expect, it } from 'vitest';
+import { eq } from 'drizzle-orm';
+import { credentialRecords, uuidv7 } from '@plaingym/db';
+import { useTestDatabase } from '@plaingym/db/testing/database';
+import { createFactories } from '@plaingym/db/testing/factories';
+import * as c from '@plaingym/shared/contracts';
+import { TestClock } from '../../core/clock.js';
+import type { Principal } from '../../core/context.js';
+import { FakeJobs } from '../../infra/jobs/index.js';
+import { FakeUploads, type Uploads } from '../../infra/storage/index.js';
+import { createCredentialReviewService } from '../credentials/review.js';
+import { createHouseholdAdultFacts, createMemberHouseholdContext } from '../members/household-users.context.js';
+import { createPortalAuthRoutes } from './auth.routes.js';
+import { createPortalCredentialRoutes } from './credentials.routes.js';
+import { createPortalCredentialService } from './credentials.js';
+import { adultPrincipal, answerFor, otherPayerPrincipal, outsidePrincipals, payerPrincipal, portalApp, portalFixture, portalTestHeaders,
+  send, type PortalFixture } from './household.fixture.js';
+
+const db = useTestDatabase(), factory = createFactories(db), clock = new TestClock('2026-03-09T15:00:00Z');
+let f: PortalFixture, card: string, closed: string, check: string, elsewhere: string;
+const stores = new Map<string, FakeUploads>();
+const uploadsFor = async (gymId: string): Promise<Uploads> => {
+  if (!stores.has(gymId)) stores.set(gymId, new FakeUploads(gymId, clock));
+  return stores.get(gymId)!;
+};
+beforeAll(async () => {
+  f = await portalFixture(factory);
+  card = (await factory('credentialTypes', f.gymId, { name: 'Governing body membership', holders: 'members', hasNumber: true, expires: true,
+    allowsProof: true, allowsSelfSubmission: true })).id;
+  closed = (await factory('credentialTypes', f.gymId, { name: 'First aid', holders: 'both', expires: false })).id;
+  check = (await factory('credentialTypes', f.gymId, { name: 'Background check', holders: 'members', restricted: true, expires: true })).id;
+  const otherGym = uuidv7(); await factory('gyms', otherGym);
+  elsewhere = (await factory('credentialTypes', otherGym, { name: 'Elsewhere', allowsSelfSubmission: true })).id;
+  await factory('credentialRecords', f.gymId, { typeId: card, memberId: f.adult.id, status: 'current', number: 'OLD-1', expiresOn: '2026-03-20',
+    provider: 'Body office', reference: 'REF-1', verifiedBy: f.staffUser.id, verifiedAt: new Date('2025-03-20Z'), createdAt: new Date('2025-03-20Z') });
+  await factory('credentialRecords', f.gymId, { typeId: check, memberId: f.adult.id, status: 'current', expiresOn: '2027-01-01' });
+  await factory('credentialRecords', f.gymId, { typeId: card, memberId: f.outsider.id, status: 'current', number: 'OUT-1', expiresOn: '2027-01-01' });
+});
+
+const service = () => createPortalCredentialService({ households: createMemberHouseholdContext(db.forGym), householdScope: db.forHousehold, clock,
+  uploadsFor, adultFacts: createHouseholdAdultFacts(db.forGym) });
+const app = (principal: Principal) => portalApp(db, f, principal, createPortalCredentialRoutes(service()), clock);
+const png = () => { const bytes = new Uint8Array(64); bytes.set([137, 80, 78, 71, 13, 10, 26, 10]); return bytes; };
+function submit(server: ReturnType<typeof app>, fields: Record<string, string>, file: Uint8Array | null = png()) {
+  const form = new FormData();
+  for (const [name, value] of Object.entries(fields)) form.set(name, value);
+  if (file) form.set('file', new Blob([Uint8Array.from(file)]), 'card.png');
+  return server.request('/api/portal/credentials/submissions', { method: 'POST', body: form, headers: { origin: 'http://localhost', ...portalTestHeaders(server) } });
+}
+const list = async (principal: Principal) => c.portalCredentialsResponseSchema.parse(
+  await answerFor(await send(app(principal), 'GET', '/api/portal/credentials'), principal.kind === 'member' ? principal.scope.householdId : '', 'list')).data;
+const reason = async (response: Response) => ((await response.json()) as { error: { details?: { reason?: string[] } } }).error.details?.reason;
+
+describe('portal credentials through the household boundary', () => {
+  it('lists each member the login reads, never a restricted type, another household\'s record or staff-only details', async () => {
+    const payer = await list(payerPrincipal(f));
+    expect(payer.members.map(member => [member.name, member.manageable])).toEqual([['Alex Rivera', false], ['Kim Rivera', true], ['Pat Rivera', true]]);
+    const alex = payer.members.find(member => member.id === f.adult.id)!;
+    // Every open type for members shows, with a record or as missing.
+    expect(alex.credentials.map(item => [item.type.id, item.state])).toEqual([[closed, 'missing'], [card, 'expiring']]);
+    expect(alex.credentials[1]).toMatchObject({ canSubmit: false, record: { number: 'OLD-1', status: 'current' } });
+    const text = JSON.stringify(payer);
+    for (const hidden of ['Background check', 'OUT-1', 'Body office', 'REF-1', check, elsewhere]) expect(text).not.toContain(hidden);
+    const adult = await list(adultPrincipal(f));
+    expect(adult.members.map(member => member.id)).toEqual([f.adult.id]);
+    expect(adult.members[0]!.credentials.map(item => item.canSubmit)).toEqual([false, true]);
+    expect((await list(otherPayerPrincipal(f))).members.map(member => member.id)).toEqual([f.outsider.id]);
+    for (const principal of outsidePrincipals(f)) expect([401, 403, 404]).toContain((await send(app(principal), 'GET', '/api/portal/credentials')).status);
+  });
+
+  it('lets an adult send their own renewal with a card photo, which staff approve', async () => {
+    const response = await submit(app(adultPrincipal(f)), { memberId: f.adult.id, typeId: card, number: 'NEW-2', issuedOn: '2026-03-01', expiresOn: '2027-03-31' });
+    const sent = c.portalCredentialSubmissionResponseSchema.parse(await answerFor(response, f.household.id, 'submit')).data;
+    expect(sent).toMatchObject({ status: 'pending', state: 'pending', hasProof: true, number: 'NEW-2' });
+    const [row] = await db.forGym(f.gymId, tx => tx.select().from(credentialRecords).where(eq(credentialRecords.id, sent.id)));
+    expect(row).toMatchObject({ memberId: f.adult.id, submittedBy: f.adultUser.id, status: 'pending' });
+    expect(row!.proofKey).toMatch(new RegExp(`^${f.gymId}/credentials/${sent.id}/`));
+    // Pending never counts: the old record still decides, until staff approve.
+    const cardOf = async () => (await list(adultPrincipal(f))).members[0]!.credentials.find(item => item.type.id === card)!;
+    let alex = await cardOf();
+    expect(alex).toMatchObject({ state: 'expiring', canSubmit: false, record: { number: 'OLD-1' } });
+    expect(alex.history.map(record => record.status)).toEqual(['pending', 'current']);
+    expect((await reason(await submit(app(adultPrincipal(f)), { memberId: f.adult.id, typeId: card, expiresOn: '2027-03-31' })))).toEqual(['pending']);
+    const review = createCredentialReviewService({ scope: db.forGym, clock, jobs: new FakeJobs(clock), uploadsFor });
+    await review.approve({ gymId: f.gymId, userId: f.staffUser.id, roles: ['front_desk'], timezone: 'UTC' }, sent.id, { revision: 1 });
+    alex = await cardOf();
+    expect(alex).toMatchObject({ state: 'current', canSubmit: true, record: { id: sent.id, number: 'NEW-2', status: 'current' } });
+  });
+
+  it('lets the payer send a child\'s credential, never another adult\'s, and no one another household\'s', async () => {
+    const response = await submit(app(payerPrincipal(f)), { memberId: f.child.id, typeId: card, expiresOn: '2027-01-31' });
+    const sent = c.portalCredentialSubmissionResponseSchema.parse(await answerFor(response, f.household.id, 'child')).data;
+    const [row] = await db.forGym(f.gymId, tx => tx.select().from(credentialRecords).where(eq(credentialRecords.id, sent.id)));
+    expect(row).toMatchObject({ memberId: f.child.id, submittedBy: f.payerUser.id });
+    const kim = (await list(payerPrincipal(f))).members.find(member => member.id === f.child.id)!;
+    expect(kim.credentials.find(item => item.type.id === card)).toMatchObject({ state: 'pending', canSubmit: false });
+    expect((await submit(app(payerPrincipal(f)), { memberId: f.adult.id, typeId: card, expiresOn: '2027-01-31' })).status).toBe(403);
+    expect((await submit(app(adultPrincipal(f)), { memberId: f.payer.id, typeId: card, expiresOn: '2027-01-31' })).status).toBe(404);
+    expect((await submit(app(otherPayerPrincipal(f)), { memberId: f.child.id, typeId: card, expiresOn: '2027-01-31' })).status).toBe(404);
+  });
+
+  it('refuses on the server a type that takes no submissions, a restricted or another gym\'s type, and a missing or extra file', async () => {
+    const server = app(payerPrincipal(f)), before = (await (await uploadsFor(f.gymId)).list(`${f.gymId}/credentials/`)).length;
+    const closedResponse = await submit(server, { memberId: f.payer.id, typeId: closed }, null);
+    expect(closedResponse.status).toBe(400);
+    expect(await reason(closedResponse)).toEqual(['no_submission']);
+    for (const typeId of [check, elsewhere]) expect((await submit(server, { memberId: f.payer.id, typeId, expiresOn: '2027-01-01' }, null)).status).toBe(404);
+    expect(await reason(await submit(server, { memberId: f.payer.id, typeId: card, expiresOn: '2027-01-01' }, null))).toEqual(['proof_required']);
+    expect(await reason(await submit(server, { memberId: f.payer.id, typeId: card }))).toEqual(['expiry_required']);
+    const bad = await submit(server, { memberId: f.payer.id, typeId: card, expiresOn: '2027-01-01' }, new Uint8Array([1, 2, 3, 4, 5]));
+    expect(await reason(bad)).toEqual(['file_type']);
+    expect((await (await uploadsFor(f.gymId)).list(`${f.gymId}/credentials/`)).length).toBe(before);
+  });
+});
+
+describe('whether the portal lists its Credentials page', () => {
+  const context = async (gym: PortalFixture, principal: Principal) => {
+    const households = createMemberHouseholdContext(db.forGym);
+    const routes = createPortalAuthRoutes(households, { adoptMemberLanguage: async () => false }, { requireManaged: async () => { throw new Error('unused'); } },
+      async () => null, service());
+    const response = await send(portalApp(db, gym, principal, routes, clock), 'GET', '/api/portal/context');
+    return c.portalContracts.context.response.parse(await answerFor(response, gym.household.id, 'context')).data.memberCredentials;
+  };
+  const gymWith = async (...types: Record<string, unknown>[]) => {
+    const gym = await portalFixture(factory);
+    for (const type of types) await factory('credentialTypes', gym.gymId, type);
+    return gym;
+  };
+
+  it('answers no without a type for members that is open and not restricted', async () => {
+    const cases = [await gymWith(), await gymWith({ holders: 'members', restricted: true }), await gymWith({ holders: 'staff' }),
+      await gymWith({ holders: 'both', archivedAt: new Date('2026-01-01Z') }),
+      await gymWith({ holders: 'staff' }, { holders: 'members', restricted: true }, { holders: 'members', archivedAt: new Date('2026-01-01Z') })];
+    for (const gym of cases) {
+      expect(await context(gym, payerPrincipal(gym))).toBe(false);
+      expect(await context(gym, adultPrincipal(gym))).toBe(false);
+    }
+  });
+
+  it('answers yes with one type that members hold, to the payer and an adult member alike', async () => {
+    for (const holders of ['members', 'both']) {
+      const gym = await gymWith({ holders: 'staff' }, { holders });
+      expect(await context(gym, payerPrincipal(gym))).toBe(true);
+      expect(await context(gym, adultPrincipal(gym))).toBe(true);
+    }
+    // Other gyms' types (this file's other gyms have some) never count.
+    const empty = await gymWith();
+    expect(await context(empty, payerPrincipal(empty))).toBe(false);
+  });
+
+  it('leaves the page out, without refusing access, when the read fails', async () => {
+    const gym = await gymWith({ holders: 'members' });
+    const routes = createPortalAuthRoutes(createMemberHouseholdContext(db.forGym), { adoptMemberLanguage: async () => false },
+      { requireManaged: async () => { throw new Error('unused'); } }, async () => null, { keptForMembers: async () => { throw new Error('down'); } });
+    const response = await send(portalApp(db, gym, payerPrincipal(gym), routes, clock), 'GET', '/api/portal/context');
+    expect(c.portalContracts.context.response.parse(await answerFor(response, gym.household.id, 'context')).data.memberCredentials).toBe(false);
+  });
+});

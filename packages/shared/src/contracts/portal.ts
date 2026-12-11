@@ -28,9 +28,14 @@ export function portalAnswerSchema<S extends z.core.$ZodLooseShape, C extends z.
 export const portalMemberParamsSchema = z.strictObject({ memberId: idSchema });
 export const portalInvoiceParamsSchema = z.strictObject({ invoiceId: idSchema });
 // Context is resolved from the authenticated user, never accepted as request input.
+/**
+ * Whether the gym keeps credentials for members (a type that members hold, not archived and not restricted), so the
+ * portal lists its Credentials page. Absent reads as no.
+ */
+const memberCredentialsSchema = z.boolean().optional();
 export const portalContextSchema = z.discriminatedUnion('role', [
-  z.strictObject({ role: z.literal('payer'), memberId: idSchema.nullable() }),
-  z.strictObject({ role: z.literal('member'), memberId: idSchema }),
+  z.strictObject({ role: z.literal('payer'), memberId: idSchema.nullable(), memberCredentials: memberCredentialsSchema }),
+  z.strictObject({ role: z.literal('member'), memberId: idSchema, memberCredentials: memberCredentialsSchema }),
 ]);
 export const portalContextResponseSchema = z.strictObject({ data: portalContextSchema });
 export const portalEmergencyContactSchema = z.strictObject({

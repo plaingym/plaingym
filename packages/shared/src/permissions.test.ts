@@ -105,6 +105,7 @@ const memberRows: readonly [MemberPermission, readonly MemberRole[]][] = [
       'checkin.manage',
       'bookings.self',
       'waivers.self',
+      'credentials.self',
     ] as const
   ).map((permission): [MemberPermission, MemberRole[]] => [permission, ['payer', 'member']]),
   ...(

@@ -1,0 +1,234 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import type { ReactNode } from 'react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { StaffRole } from '@plaingym/shared';
+import { portalCredentialContracts, type CredentialRecord, type CredentialType, type OwnCredential, type OwnCredentialRecord,
+  type OwnCredentials, type ShellBootstrap } from '@plaingym/shared/contracts';
+import { bootstrapKey, ShellServicesContext } from '../../app/context.js';
+import { createShellServices } from '../../app/services.js';
+import { ApiError } from '../../lib/api.js';
+import type { CredentialClient } from './api.js';
+import type { SubmissionClient } from './submissions.js';
+
+const id = (n: number) => '019a0af0-9c00-7000-8000-' + String(n).padStart(12, '0');
+const createdAt = '2026-03-01T15:00:00Z';
+
+const call = vi.hoisted(() => vi.fn());
+const scope = vi.hoisted(() => ({ key: ['portal', 'gym', 'user', 'household', 'home'], ready: true, moving: false, refreshing: false, settling: false,
+  own: <T,>(answer: T) => answer, run: <T,>(operation: () => Promise<T>) => operation(), call }));
+vi.mock('../portal/household/api.js', async original => ({ ...await original<object>(), usePortalScope: () => scope,
+  usePortalHouseholdKey: () => scope.key,
+  householdTransport: (_household: string, fetcher: typeof fetch) => (path: string, init: RequestInit) => fetcher(path, init) }));
+vi.mock('@tanstack/react-router', async original => ({ ...await original<object>(),
+  Link: ({ children, to }: { children: ReactNode; to: string }) => <a href={to}>{children}</a> }));
+const { PortalCredentialsPage } = await import('./portal-page.js');
+const { OwnCredentialsPanel } = await import('./account-panel.js');
+const { CredentialReviewPage } = await import('./review.js');
+const { HolderCredentials } = await import('./holder-panel.js');
+const { default: SubmissionPanel } = await import('./options/submission.type.js');
+
+function ownType(overrides: Partial<OwnCredential['type']> = {}): OwnCredential['type'] {
+  return { id: id(10), name: 'Governing body membership', restricted: false, hasNumber: true, expires: true, validityMonths: 12,
+    allowsProof: true, allowsSelfSubmission: true, archived: false, ...overrides };
+}
+function ownRecord(overrides: Partial<OwnCredentialRecord> = {}): OwnCredentialRecord {
+  return { id: id(20), typeId: id(10), number: 'M-100', issuedOn: '2025-04-01', expiresOn: '2026-03-31', status: 'current', state: 'expiring',
+    hasProof: false, rejectionReason: null, verifiedAt: '2025-04-02T15:00:00Z', createdAt, ...overrides };
+}
+function credentialType(overrides: Partial<CredentialType> = {}): CredentialType {
+  return { id: id(10), name: 'Governing body membership', holders: 'members', hasNumber: true, expires: true, validityMonths: 12, restricted: false,
+    allowsProof: true, allowsSelfSubmission: true, proofRetention: 'keep', reminderDays: [], remindOnDay: false, warn: false,
+    requiredToCheckIn: false, checkInGraceDays: 14, checkInRequiredSince: null, requiredForPromotion: false, requiredToCoach: 'off',
+    classTagIds: [], archivedAt: null, createdAt, revision: 1, inUse: false, ...overrides };
+}
+function credentialRecord(overrides: Partial<CredentialRecord> = {}): CredentialRecord {
+  return { id: id(30), typeId: id(10), memberId: id(2), staffProfileId: null, number: 'M-200', issuedOn: '2026-03-01', expiresOn: '2027-02-28',
+    provider: null, reference: null, status: 'pending', state: null, hasProof: true, submittedBy: id(7), verifiedBy: null,
+    verifiedByName: null, verifiedAt: null, rejectionReason: null, createdAt, revision: 1, ...overrides } as CredentialRecord;
+}
+function bootstrap(role: StaffRole): ShellBootstrap {
+  return { gym: { id: id(1), name: 'Academy', timezone: 'America/New_York', currency: 'USD', enabledModules: [] },
+    session: { userId: id(6), displayName: 'Test User', roles: [role], member: false }, login: { password: true, magicLink: false } } as ShellBootstrap;
+}
+function view(role: StaffRole, children: ReactNode) {
+  const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  cache.setQueryData(bootstrapKey, bootstrap(role));
+  return render(<QueryClientProvider client={cache}>
+    <ShellServicesContext.Provider value={createShellServices(async () => bootstrap(role))}>{children}</ShellServicesContext.Provider>
+  </QueryClientProvider>);
+}
+function portal(children: ReactNode) {
+  return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{children}</QueryClientProvider>);
+}
+function submissions(overrides: Partial<SubmissionClient> = {}) {
+  return { own: vi.fn(), submitOwn: vi.fn(async () => ownRecord({ id: id(40), status: 'pending', state: null })), list: vi.fn(),
+    approve: vi.fn(async (record: CredentialRecord) => ({ ...record, status: 'current', revision: 2 })),
+    reject: vi.fn(async (record: CredentialRecord) => ({ ...record, status: 'rejected', revision: 2 })),
+    updateType: vi.fn(async (type: CredentialType, allows: boolean) => ({ ...type, allowsSelfSubmission: allows, revision: 2 })),
+    ...overrides } as unknown as SubmissionClient;
+}
+const pdf = () => new File([new Uint8Array(1024)], 'card.pdf', { type: 'application/pdf' });
+afterEach(() => { cleanup(); call.mockReset(); });
+
+describe('the portal Credentials page', () => {
+  it('lets the payer send a renewal in for a child, with its card, and lists the earlier record as history', async () => {
+    const user = userEvent.setup();
+    const answer = { data: { today: '2026-03-09', members: [
+      { id: id(2), name: 'Alex Rivera', manageable: true, credentials: [{ type: ownType(), state: 'expiring', record: ownRecord(),
+        history: [ownRecord(), ownRecord({ id: id(21), status: 'rejected', state: null, rejectionReason: 'Photo is blurry' })], canSubmit: true }] },
+      { id: id(3), name: 'Kim Rivera', manageable: true, credentials: [{ type: ownType(), state: 'missing', record: null, history: [], canSubmit: true }] },
+      { id: id(4), name: 'Pat Rivera', manageable: false, credentials: [] },
+    ] }, householdId: 'home' };
+    call.mockResolvedValue(answer);
+    const fetcher = vi.fn(async () => new Response(JSON.stringify({ data: ownRecord({ id: id(40), status: 'pending', state: null }), householdId: id(9) }),
+      { status: 201, headers: { 'Content-Type': 'application/json' } }));
+    portal(<PortalCredentialsPage fetcher={fetcher as unknown as typeof fetch}/>);
+    expect(await screen.findByRole('heading', { name: 'Alex Rivera' })).toBeDefined();
+    // A member nothing applies to isn't listed.
+    expect(screen.queryByRole('heading', { name: 'Pat Rivera' })).toBeNull();
+    expect(call).toHaveBeenCalledWith(portalCredentialContracts.credentials);
+    await user.click(screen.getAllByText('Earlier records')[0]!);
+    expect(screen.getByText('Not approved: Photo is blurry')).toBeDefined();
+
+    await user.click(screen.getByRole('button', { name: 'Send in Governing body membership (Kim Rivera)' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('For Kim Rivera')).toBeDefined();
+    await user.type(within(dialog).getByLabelText('Number'), 'K-7');
+    await user.type(within(dialog).getByLabelText('Issue date (optional)'), '2026-03-01');
+    // The type's validity suggests the expiry date.
+    expect((within(dialog).getByLabelText('Expiry date') as HTMLInputElement).value).toBe('2027-02-28');
+    await user.click(within(dialog).getByRole('button', { name: 'Send' }));
+    expect(await within(dialog).findByRole('alert')).toHaveProperty('textContent', 'Add a photo or PDF of the card or certificate.');
+    expect(fetcher).not.toHaveBeenCalled();
+    await user.upload(within(dialog).getByLabelText('Photo or PDF of the card or certificate'), pdf());
+    await user.click(within(dialog).getByRole('button', { name: 'Send' }));
+    expect(await screen.findByText('Sent in. Staff will check it and you\'ll get an email.')).toBeDefined();
+    const [path, init] = fetcher.mock.calls[0] as unknown as [string, RequestInit];
+    expect([path, init.method]).toEqual([portalCredentialContracts.submit.path, 'POST']);
+    const form = init.body as FormData;
+    expect(Object.fromEntries([...form.entries()].map(([name, value]) => [name, typeof value === 'string' ? value : 'file']))).toEqual({
+      memberId: id(3), typeId: id(10), number: 'K-7', issuedOn: '2026-03-01', expiresOn: '2027-02-28', file: 'file' });
+  });
+
+  it('shows the server\'s refusal in words and offers nothing for a type not taking submissions', async () => {
+    const user = userEvent.setup();
+    call.mockResolvedValue({ data: { today: '2026-03-09', members: [{ id: id(2), name: 'Alex Rivera', manageable: true, credentials: [
+      { type: ownType(), state: 'missing', record: null, history: [], canSubmit: true },
+      { type: ownType({ id: id(11), name: 'First aid', allowsSelfSubmission: false }), state: 'missing', record: null, history: [], canSubmit: false },
+    ] }] }, householdId: 'home' });
+    const fetcher = vi.fn(async () => new Response(JSON.stringify({ error: { code: 'conflict', details: { reason: ['pending'] } } }),
+      { status: 409, headers: { 'Content-Type': 'application/json' } }));
+    portal(<PortalCredentialsPage fetcher={fetcher as unknown as typeof fetch}/>);
+    expect(await screen.findByRole('heading', { name: 'First aid' })).toBeDefined();
+    expect(screen.getAllByRole('button', { name: /Send in/ })).toHaveLength(1);
+    await user.click(screen.getByRole('button', { name: 'Send in Governing body membership' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.type(within(dialog).getByLabelText('Expiry date'), '2027-02-28');
+    await user.upload(within(dialog).getByLabelText('Photo or PDF of the card or certificate'), pdf());
+    await user.click(within(dialog).getByRole('button', { name: 'Send' }));
+    expect(await within(dialog).findByRole('alert')).toHaveProperty('textContent', 'One of these is already waiting for review.');
+  });
+
+  it('says so when nothing applies to the household', async () => {
+    call.mockResolvedValue({ data: { today: '2026-03-09', members: [{ id: id(2), name: 'Alex Rivera', manageable: true, credentials: [] }] }, householdId: 'home' });
+    portal(<PortalCredentialsPage/>);
+    expect(await screen.findByText('Nothing on file.')).toBeDefined();
+  });
+});
+
+describe('a staff user\'s own credentials on their account page', () => {
+  it('shows a restricted credential as status and dates only, and sends an open one in', async () => {
+    const user = userEvent.setup(), client = submissions({ own: vi.fn(async (): Promise<OwnCredentials> => ({ today: '2026-03-09',
+      holder: { staffProfileId: id(5), memberId: null, name: 'Casey Coach' }, credentials: [
+        { type: ownType({ id: id(12), name: 'Background check', restricted: true, hasNumber: false, allowsProof: false, allowsSelfSubmission: false }),
+          state: 'current', record: ownRecord({ id: id(22), typeId: id(12), number: null, state: 'current', expiresOn: '2027-01-01' }), history: [], canSubmit: false },
+        { type: ownType({ name: 'Coaching certificate', allowsProof: false }), state: 'missing', record: null, history: [], canSubmit: true },
+      ] })) });
+    view('coach', <OwnCredentialsPanel userId={id(6)} client={client}/>);
+    expect(await screen.findByRole('heading', { name: 'Background check' })).toBeDefined();
+    expect(screen.getByText('Restricted')).toBeDefined();
+    expect(screen.queryByText('Number')).toBeNull();
+    expect(screen.queryByRole('button', { name: /Background check/ })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Send in Coaching certificate' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).queryByLabelText('Photo or PDF of the card or certificate')).toBeNull();
+    await user.type(within(dialog).getByLabelText('Expiry date'), '2027-02-28');
+    await user.click(within(dialog).getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(client.submitOwn).toHaveBeenCalledWith({ typeId: id(10), number: '', issuedOn: '', expiresOn: '2027-02-28', file: null }));
+    expect(await screen.findByText('Sent in. Staff will check it and you\'ll get an email.')).toBeDefined();
+  });
+
+  it('shows nothing to staff the gym keeps no credential for', async () => {
+    const client = submissions({ own: vi.fn(async () => ({ today: '2026-03-09', holder: null, credentials: [] })) });
+    const { container } = view('owner', <OwnCredentialsPanel userId={id(6)} client={client}/>);
+    await waitFor(() => expect(client.own).toHaveBeenCalled());
+    expect(container.textContent).toBe('');
+  });
+});
+
+describe('reviewing what holders send in', () => {
+  const waiting = credentialRecord();
+  const list = () => vi.fn(async () => ({ data: [{ record: waiting, typeName: 'Governing body membership',
+    holder: { kind: 'member' as const, id: id(2), name: 'Sam Member', staffProfileId: null } }], more: false }));
+
+  it('approves one from the list', async () => {
+    const user = userEvent.setup(), client = submissions({ list: list() });
+    view('front_desk', <CredentialReviewPage client={client}/>);
+    expect(await screen.findByText('M-200')).toBeDefined();
+    expect(screen.getByRole('link', { name: 'Open proof file' }).getAttribute('href')).toBe(`/api/credentials/proofs/${id(30)}`);
+    await user.click(screen.getByRole('button', { name: 'Approve Governing body membership for Sam Member' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Approve' }));
+    await waitFor(() => expect(client.approve).toHaveBeenCalledWith(waiting));
+    expect(await screen.findByText('Approved. The holder gets an email.')).toBeDefined();
+  });
+
+  it('rejects only with a reason, and says when someone else reviewed it first', async () => {
+    const user = userEvent.setup();
+    const client = submissions({ list: list(), reject: vi.fn(async () => { throw new ApiError(409, 'conflict', ['not_pending']); }) });
+    view('admin', <CredentialReviewPage client={client}/>);
+    await user.click(await screen.findByRole('button', { name: 'Reject Governing body membership for Sam Member' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Reject' }));
+    expect(await within(dialog).findByRole('alert')).toHaveProperty('textContent', 'Give a reason.');
+    expect(client.reject).not.toHaveBeenCalled();
+    await user.type(within(dialog).getByLabelText('Reason'), 'The card has expired');
+    await user.click(within(dialog).getByRole('button', { name: 'Reject' }));
+    await waitFor(() => expect(client.reject).toHaveBeenCalledWith(waiting, 'The card has expired'));
+    expect(await within(dialog).findByText('Someone else reviewed or changed this meanwhile. Close and look again.')).toBeDefined();
+  });
+
+  it('shows a coach the list without review actions', async () => {
+    view('coach', <CredentialReviewPage client={submissions({ list: list() })}/>);
+    expect(await screen.findByText('M-200')).toBeDefined();
+    expect(screen.queryByRole('button', { name: /Approve/ })).toBeNull();
+  });
+
+  it('offers approve and reject on the member\'s credentials too', async () => {
+    const user = userEvent.setup(), client = submissions();
+    const holder = { holder: vi.fn(async () => ({ holder: { kind: 'member', id: id(2), name: 'Sam Member', staffProfileId: null }, today: '2026-03-09',
+      credentials: [{ type: credentialType(), state: 'missing', record: null, history: [waiting] }] })) } as unknown as CredentialClient;
+    view('owner', <HolderCredentials holder={{ memberId: id(2) }} client={holder} submissions={client}/>);
+    expect(await screen.findByText('Sent in, waiting for review.')).toBeDefined();
+    await user.click(screen.getByRole('button', { name: 'Approve Governing body membership for Sam Member' }));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Approve' }));
+    await waitFor(() => expect(client.approve).toHaveBeenCalledWith(waiting));
+  });
+
+  it('turns submissions on for a type, and explains why a restricted type takes none', async () => {
+    const user = userEvent.setup(), client = submissions(), saved = vi.fn(), type = credentialType({ allowsSelfSubmission: false });
+    view('owner', <SubmissionPanel type={type} client={{} as CredentialClient} saved={saved} submissions={client}/>);
+    await user.click(screen.getByLabelText('Members and staff can send in their own, with its number and dates'));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(client.updateType).toHaveBeenCalledWith(type, true));
+    expect(saved).toHaveBeenCalledOnce();
+    cleanup();
+    view('owner', <SubmissionPanel type={credentialType({ restricted: true })} client={{} as CredentialClient} saved={vi.fn()} submissions={client}/>);
+    expect(screen.getByText('A restricted type is never sent in by its holder.')).toBeDefined();
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+  });
+});

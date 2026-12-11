@@ -9,7 +9,7 @@ import { usePortalChunks, warmPortalChunks } from './chunks.js';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
-const sections = ['/portal/', '/portal/account/', '/portal/billing/', '/portal/checkin/', '/portal/claim', '/portal/household/', '/portal/privates/', '/portal/privates/book', '/portal/privates/packs', '/portal/progress/', '/portal/schedule/', '/portal/waivers/'];
+const sections = ['/portal/', '/portal/account/', '/portal/billing/', '/portal/checkin/', '/portal/claim', '/portal/credentials/', '/portal/household/', '/portal/privates/', '/portal/privates/book', '/portal/privates/packs', '/portal/progress/', '/portal/schedule/', '/portal/waivers/'];
 const app = () => createAppRouter(createMemoryHistory({ initialEntries: ['/portal'] }));
 const loadedIds = (load: { mock: { calls: unknown[][] } }) => load.mock.calls.map(([route]) => (route as AnyRoute).id).sort();
 

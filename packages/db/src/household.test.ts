@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { eq } from 'drizzle-orm';
 import { beforeAll, expect, it } from 'vitest';
 import { uuidv7 } from './id.js';
+import { auditEvents, credentialRecords } from './schema/index.js';
 import { createFactories } from './testing/factories.js';
 import { useTestDatabase } from './testing/database.js';
 import { HouseholdAccessError, type HouseholdScope } from './household.js';
@@ -267,5 +269,61 @@ it('limits successful refund totals to the granted gym, household and invoice, i
   const empty = await factory('invoices', gym, { householdId: first.id });
   await database.forHousehold({ kind: 'user', gymId: gym, householdId: first.id, userId: payer.id }, async queries => {
     expect(await queries.invoiceRefundedAmount(empty.id)).toBe(0);
+  });
+});
+it('reads and submits credentials only for the grant\'s members, never a restricted type or another gym\'s', async () => {
+  const first = await factory('households', gym), second = await factory('households', gym), foreign = await factory('households', otherGym);
+  const payer = await factory('authUser', gym), adult = await factory('authUser', gym);
+  const member = await factory('members', gym, { householdId: first.id });
+  const child = await factory('members', gym, { householdId: first.id });
+  const outsider = await factory('members', gym, { householdId: second.id });
+  const stranger = await factory('members', otherGym, { householdId: foreign.id });
+  await factory('householdUsers', gym, { householdId: first.id, userId: payer.id, scope: 'payer' });
+  await factory('householdUsers', gym, { householdId: first.id, userId: adult.id, scope: 'member', memberId: member.id });
+  const open = await factory('credentialTypes', gym, { name: 'Membership card', allowsSelfSubmission: true, allowsProof: true, hasNumber: true });
+  const hidden = await factory('credentialTypes', gym, { name: 'Background check', restricted: true });
+  const elsewhere = await factory('credentialTypes', otherGym, { name: 'Membership card', allowsSelfSubmission: true });
+  for (const person of [member, child, outsider]) {
+    await factory('credentialRecords', gym, { typeId: open.id, memberId: person.id, number: 'N-1', provider: 'Body', reference: 'R-1', proofKey: `${gym}/credentials/x/${person.id}` });
+    await factory('credentialRecords', gym, { typeId: hidden.id, memberId: person.id });
+  }
+  await factory('credentialRecords', otherGym, { typeId: elsewhere.id, memberId: stranger.id });
+  const user = (userId: string) => ({ kind: 'user' as const, gymId: gym, householdId: first.id, userId });
+  await database.forHousehold(user(payer.id), async (queries) => {
+    const { types, records } = await queries.credentials();
+    expect(types.map((type) => type.id)).toEqual([open.id]);
+    expect(records.map((row) => row.memberId).sort()).toEqual([member.id, child.id].sort());
+    // Only whether a file is kept leaves the boundary, never its key, the provider, the reference or who checked it.
+    expect(Object.keys(records[0]!).sort()).toEqual(['createdAt', 'expiresOn', 'hasProof', 'id', 'issuedOn', 'memberId', 'number',
+      'rejectionReason', 'status', 'typeId', 'verifiedAt']);
+    expect(records[0]!.hasProof).toBe(true);
+  });
+  await database.forHousehold(user(adult.id), async (queries) => {
+    expect((await queries.credentials()).records.map((row) => row.memberId)).toEqual([member.id]);
+  });
+  const submission = (memberId: string, typeId = open.id) => ({ id: uuidv7(), memberId, typeId, number: 'N-2', issuedOn: '2026-01-01',
+    expiresOn: '2027-01-01', proofKey: null, now: new Date('2026-03-01Z') });
+  const seen: boolean[] = [];
+  await database.forHousehold(user(payer.id), async (queries) => {
+    const row = await queries.submitCredential(submission(child.id), (type, waiting) => { expect(type.id).toBe(open.id); seen.push(waiting); });
+    expect(row).toMatchObject({ memberId: child.id, status: 'pending', hasProof: false, number: 'N-2' });
+    await queries.submitCredential(submission(child.id), (_type, waiting) => { seen.push(waiting); });
+    for (const target of [outsider.id, stranger.id]) await expect(queries.submitCredential(submission(target), () => undefined)).rejects.toThrow('access denied');
+    for (const typeId of [hidden.id, elsewhere.id]) await expect(queries.submitCredential(submission(child.id, typeId), () => undefined)).rejects.toThrow('access denied');
+  });
+  expect(seen).toEqual([false, true]);
+  await database.forHousehold(user(adult.id), async (queries) => {
+    await expect(queries.submitCredential(submission(child.id), () => undefined)).rejects.toThrow('access denied');
+    // The check refuses inside the transaction, so nothing is written.
+    await expect(queries.submitCredential(submission(member.id), () => { throw new Error('refused'); })).rejects.toThrow('refused');
+  });
+  const stored = await database.forGym(gym, (tx) => tx.select().from(credentialRecords).where(eq(credentialRecords.status, 'pending')));
+  expect(stored.map((row) => [row.memberId, row.submittedBy])).toEqual([[child.id, payer.id], [child.id, payer.id]]);
+  const audits = await database.forGym(gym, (tx) => tx.select().from(auditEvents).where(eq(auditEvents.action, 'credential.record.submitted')));
+  expect(audits).toHaveLength(2);
+  expect(JSON.stringify(audits.map((row) => row.after))).not.toContain('N-2');
+  const link = await factory('signedLinks', gym, { householdId: first.id, memberId: child.id, purpose: 'sign_waiver', expiresAt: new Date('2030-01-01Z') });
+  await database.forHousehold({ kind: 'signed_link', gymId: gym, linkId: link.id, now: new Date('2026-01-01Z') }, async (queries) => {
+    await expect(queries.submitCredential(submission(child.id), () => undefined)).rejects.toThrow('access denied');
   });
 });

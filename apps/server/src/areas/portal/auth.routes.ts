@@ -7,10 +7,12 @@ import { createMemberHouseholdContext } from '../members/household-users.context
 import { createMembersService, type MembersService } from '../members/members.js';
 import { portalRoute as route, portalIdentity } from './auth.permissions.js';
 import { createPortalPwaRoutes } from './auth.pwa.js';
+import { createPortalCredentialService, type PortalCredentialService } from './credentials.js';
 import { createPortalHouseholdService, type PortalHouseholdService } from './household.js';
 
 export function createPortalAuthRoutes(households = createMemberHouseholdContext(), members: Pick<MembersService, 'adoptMemberLanguage'> = createMembersService(),
-  portal: Pick<PortalHouseholdService, 'requireManaged'> = createPortalHouseholdService({ households }), ownLanguage: OwnLanguage = createOwnLanguageReader()) {
+  portal: Pick<PortalHouseholdService, 'requireManaged'> = createPortalHouseholdService({ households }), ownLanguage: OwnLanguage = createOwnLanguageReader(),
+  credentials: Pick<PortalCredentialService, 'keptForMembers'> = createPortalCredentialService({ households })) {
   const contract = portalContracts.context;
   return [route({ ...contract, responses: { 200: { description: 'Current member access', content: { 'application/json': { schema: contract.response } } } } }, async ctx => {
     const context = ctx.get('context'), identity = portalIdentity(context);
@@ -32,10 +34,15 @@ export function createPortalAuthRoutes(households = createMemberHouseholdContext
     await settle().catch((error: unknown) => {
       if (!(error instanceof AppError && error.code === 'forbidden')) logWarn('portal.language_adopt_failed', { gymId: identity.gymId }, error);
     });
+    // Whether the menu lists the Credentials page. Like the language, it never refuses access: a failed read leaves it out.
+    const memberCredentials = await credentials.keptForMembers(identity).catch((error: unknown) => {
+      logWarn('portal.credentials_fact_failed', { gymId: identity.gymId }, error);
+      return false;
+    });
     ctx.header('Cache-Control', 'no-store');
     ctx.header('Vary', 'Cookie');
-    return ctx.json({ data: scope.role === 'payer' ? { role: 'payer' as const, memberId: scope.memberId ?? null }
-      : { role: 'member' as const, memberId: scope.memberId } }, 200);
+    return ctx.json({ data: scope.role === 'payer' ? { role: 'payer' as const, memberId: scope.memberId ?? null, memberCredentials }
+      : { role: 'member' as const, memberId: scope.memberId, memberCredentials } }, 200);
   })];
 }
 export const routes = [...createPortalAuthRoutes(), ...createPortalPwaRoutes()];

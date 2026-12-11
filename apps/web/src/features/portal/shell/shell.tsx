@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode, type Ref } from 'react';
 import { Link, Navigate, Outlet, useNavigate, useRouter, useRouterState } from '@tanstack/react-router';
 import { onlineManager, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { canMember, type NavigationEntry } from '@plaingym/shared';
+import { canMember, type NavigationEntry, type NavigationFacts } from '@plaingym/shared';
 import { portalContracts, type PortalContext, type PortalHouseholdChoice as HouseholdChoice, type ShellBootstrap } from '@plaingym/shared/contracts';
 import { AccountMenu, useDismiss } from '../../../app/account-menu.js';
 import { useMenuCovers } from '../../../app/menu-covers.js';
@@ -110,8 +110,13 @@ function afterSends(cache: QueryClient, then: () => void) {
 function discardOtherHouseholds(cache: QueryClient, login: ReturnType<typeof portalLoginKey>, open: string | null) {
   cache.removeQueries({ queryKey: [...login, 'household'], predicate: query => query.queryKey[4] !== open });
 }
-export function portalNavigation(entries: readonly NavigationEntry[], role: PortalContext['role'], modules: readonly string[]) {
-  return entries.filter(entry => entry.enabled && (!entry.moduleId || modules.includes(entry.moduleId)) && entry.permission.kind === 'member' && canMember(role, entry.permission.capability));
+/** The portal's facts an entry's `listed` hook reads, from the household's context. */
+export function portalNavigationFacts(context: PortalContext): NavigationFacts {
+  return { memberCredentials: context.memberCredentials === true };
+}
+export function portalNavigation(entries: readonly NavigationEntry[], role: PortalContext['role'], modules: readonly string[], facts: NavigationFacts = {}) {
+  return entries.filter(entry => entry.enabled && (!entry.moduleId || modules.includes(entry.moduleId)) && entry.permission.kind === 'member' && canMember(role, entry.permission.capability)
+    && (!entry.listed || entry.listed(facts)));
 }
 /** Switches the session's household; the server stores the choice and rechecks it on every request. */
 export function HouseholdSwitcher({ households, current, onChoose, disabled = false }: { households: readonly HouseholdChoice[]; current: string; onChoose(householdId: string): void; disabled?: boolean }) {
@@ -443,7 +448,7 @@ function AuthenticatedPortal() {
     ? <HouseholdSwitcher households={households.data.households} current={current} onChoose={id => { if (id !== current) { clearSignOutError(); choose.mutate(id); } }} disabled={choose.isPending || signOut.isPending} /> : undefined;
   // A context read that fails from here on keeps what it held, without a word: the shell's load error is only for having
   // nothing to show (above), and a page whose own reads fail says so itself.
-  return <PortalLayout name={bootstrap.data.gym.name} testInstall={bootstrap.data.testInstall} person={person} scope={context.data.role} entries={portalNavigation(createRegistries().portalNav.all(), context.data.role, bootstrap.data.gym.enabledModules)} onSignOut={() => signOut.mutate()} signingOut={signOut.isPending} switcher={switcher} notices={<PortalRecoveryNotice />} failure={signOutError} account onElementsChange={refocus}
+  return <PortalLayout name={bootstrap.data.gym.name} testInstall={bootstrap.data.testInstall} person={person} scope={context.data.role} entries={portalNavigation(createRegistries().portalNav.all(), context.data.role, bootstrap.data.gym.enabledModules, portalNavigationFacts(context.data))} onSignOut={() => signOut.mutate()} signingOut={signOut.isPending} switcher={switcher} notices={<PortalRecoveryNotice />} failure={signOutError} account onElementsChange={refocus}
     language={<PortalLanguageChoice memberId={context.data.memberId} />}>
     {choose.isError && <Alert variant="error">{text('chooseFailed')}</Alert>}<Outlet key={current} />
   </PortalLayout>;

@@ -62,11 +62,11 @@ describe('multiple households per login', () => {
     expect((await f.call(cookie, '/api/portal/households')).body).toEqual({ data: { current: null, households: [
       { householdId: f.first.id, name: 'Alder household', role: 'payer' }, { householdId: f.second.id, name: 'Birch household', role: 'member' }] } });
     expect((await f.call(cookie, '/api/portal/households/current', 'POST', select(f.second.id))).status).toBe(200);
-    expect((await f.call(cookie, '/api/portal/context')).body).toEqual({ data: { role: 'member', memberId: f.adult.id }, householdId: f.second.id });
+    expect((await f.call(cookie, '/api/portal/context')).body).toEqual({ data: { role: 'member', memberId: f.adult.id, memberCredentials: false }, householdId: f.second.id });
     expect((await f.call(cookie, '/api/portal/households')).body?.data.current).toBe(f.second.id);
     // Switching replaces the scope; the request itself never names a household.
     expect((await f.call(cookie, '/api/portal/households/current', 'POST', select(f.first.id))).status).toBe(200);
-    expect((await f.call(cookie, '/api/portal/context')).body).toEqual({ data: { role: 'payer', memberId: null }, householdId: f.first.id });
+    expect((await f.call(cookie, '/api/portal/context')).body).toEqual({ data: { role: 'payer', memberId: null, memberCredentials: false }, householdId: f.first.id });
     const [stored] = await db.system.db.select({ householdId: authSession.householdId }).from(authSession).where(and(eq(authSession.userId, f.user.id), eq(authSession.gymId, f.gymId)));
     expect(stored?.householdId).toBe(f.first.id);
     expect(await db.forGym(f.gymId, tx => tx.$count(auditEvents, eq(auditEvents.action, 'portal.household_selected')))).toBe(2);
@@ -100,7 +100,7 @@ describe('multiple households per login', () => {
     expect((await f.call(cookie, '/api/portal/context')).status).toBe(404);
     expect((await f.call(cookie, '/api/portal/households')).body?.data.current).toBeNull();
     await db.forGym(f.gymId, tx => tx.delete(householdUsers).where(eq(householdUsers.householdId, third.id)));
-    expect((await f.call(cookie, '/api/portal/context')).body?.data).toEqual({ role: 'member', memberId: f.adult.id });
+    expect((await f.call(cookie, '/api/portal/context')).body?.data).toEqual({ role: 'member', memberId: f.adult.id, memberCredentials: false });
   });
   it('keeps staff identities out of the portal even with household links', async () => {
     const f = await fixture(), cookie = await f.signIn();

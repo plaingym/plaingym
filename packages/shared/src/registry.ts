@@ -27,11 +27,20 @@ export class Registry<T extends RegistryEntry> {
   }
 }
 
+/** What a shell knows about the gym and the signed-in login when it lists its navigation: named yes-or-no facts. */
+export type NavigationFacts = Readonly<Record<string, boolean | undefined>>;
+
 export interface NavigationEntry extends RegistryEntry {
   readonly labelKey: string;
   readonly href: string;
   readonly permission: RoutePermission;
   readonly enabled: boolean;
+  /**
+   * Lists the entry only while this answers true for the shell's facts (a fact the shell doesn't know is `undefined`).
+   * Without it the entry is listed as before. It only hides the link: the page still answers when reached directly.
+   * The portal shell applies it.
+   */
+  readonly listed?: (facts: NavigationFacts) => boolean;
 }
 
 export interface ViewEntry<View> extends RegistryEntry {

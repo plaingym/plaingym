@@ -3,7 +3,8 @@
 
 A credential is something a gym keeps on record about a person: a governing body membership, a coaching
 license, a first aid certificate, a background check. The gym defines its own credential types, and staff
-record each person's credentials on their profile, with a number, dates, the provider and a reference.
+record each person's credentials on their profile, with a number, dates, the provider and a reference. A type
+can also let members and staff send in their own for staff to check.
 
 Nothing shows until a gym adds its first type: no member tab, no staff profile section. Nothing about a
 credential is specific to a sport or a style of training.
@@ -63,6 +64,33 @@ The install setting `CREDENTIAL_PROOF_RETENTION` ([configuration.md](configurati
 starts from, or makes every type delete its file once a record is approved; Settings then shows that choice
 as fixed. An hourly job deletes any file that is no longer kept, and retries a deletion that failed.
 
+## Sent in by holders
+
+A type can let its holders send in their own records for staff to check. An owner or admin turns this on in
+the type's editor (**Settings → Credentials**, edit the type, **Sent in by holders**); it is off for every
+type until then. A restricted type is never sent in by its holder.
+
+* **Members** send one in from the member portal's **Credentials** page, which lists each household member
+  the login can see with their credentials, states and earlier records. An adult member sends in their own;
+  the payer sends in their children's. An adult member who isn't the payer sees only their own, and nobody
+  sees or sends in for another household.
+* **Staff** send in their own from their account page (**My credentials**). It lists every credential the gym
+  keeps for them; a restricted one shows its status and dates only, and is never sent in this way.
+
+A submission carries the number (when the type has one), the dates, and a photo or PDF of the card or
+certificate when the type takes proof files, which it then requires. A type that takes no file refuses one.
+It waits for review and never counts as held until approved: a holder with a current or expiring record
+keeps it, and one whose record has expired shows as waiting for review. Each holder
+has at most one submission of a type waiting at a time.
+
+Staff review submissions at **Settings → Credentials → Review credentials sent in** (`/admin/credentials/review`,
+oldest first), or on the holder's **Credentials** tab, where a waiting one shows with its details. Owners,
+admins and front desk staff approve or reject (a restricted type's records: owners and admins only). Approving
+makes the record current, checked by the reviewer at that moment, and applies the type's proof file choice;
+it also deletes the files of the holder's earlier current records of that type. Rejecting needs a reason. The
+holder gets an email either way, in their language, with the reason when rejected; nobody is emailed when the
+holder has no address that takes email.
+
 ## States
 
 A person's standing for a type comes from their best record, computed for today in the gym's time zone
@@ -73,7 +101,7 @@ and never stored:
 | Current | A record that doesn't expire, or whose expiry date is further away than the expiring window. A record stays current through its expiry date until the gym's midnight. |
 | Expiring | A record expiring within the expiring window, today included: the type's longest reminder day when it sets reminders, else 30 days. |
 | Expired | The best record's expiry date has passed. |
-| Waiting for review | The only record is waiting for staff to check it. |
+| Waiting for review | A record is waiting for staff to check it, and no record is current or expiring. |
 | Missing | No record, or only revoked ones. |
 
 When a person has several records of a type, a current or expiring one wins over one waiting for review,
@@ -237,7 +265,7 @@ revision and writes an audit row.
 | Add, renew, edit and revoke records | Owner, admin, front desk (restricted ones: owner and admin) |
 | Open a record's proof file | Every staff role |
 | Attach and remove proof files | Owner, admin, front desk |
-| Add, edit, archive, restore and delete types, set their proof files, turn a type's warnings on or off, and set its check-in requirement | Owner, admin |
+| Add, edit, archive, restore and delete types, set their proof files and submissions, turn a type's warnings on or off, and set its check-in requirement | Owner, admin |
 | Check in a member past a check-in requirement's grace period, with a reason | Every staff role that records attendance |
 | Set a type's promotion and coaching requirements | Owner, admin |
 | Go ahead with a promotion or a coach despite a requirement, giving a reason | Whoever may promote, set the coach or take the cover |
@@ -246,6 +274,10 @@ revision and writes an audit row.
 | Turn the dashboard tile on or off | Owner, admin |
 | Set a type's reminders and turn the staff digest on or off | Owner, admin |
 | Get the staff digest | Owner, admin, front desk |
+| See the submissions waiting for review | Every staff role (restricted ones: owner and admin) |
+| Approve and reject submissions | Owner, admin, front desk (restricted ones: owner and admin) |
+| Send in their own credentials | Every staff role, from their account page |
+| See and send in credentials in the portal | Adult members for themselves, the payer for the household's children |
 
 Every change to a type or a record writes an audit row in the same transaction. A record's audit row names
 its type, holder, status and dates, never its number, provider or reference.

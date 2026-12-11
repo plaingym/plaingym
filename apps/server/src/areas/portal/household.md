@@ -73,6 +73,11 @@ and both cookies are expired. Any other `lang` cookie, such as a `?lang=` link's
 stays in the browser and saves nothing. A failure is logged and never refuses the
 answer.
 
+The context also says whether the gym keeps credentials for members
+(`memberCredentials`: a type members hold, not archived and not restricted, read
+through `forHousehold`), which the portal menu uses to list its Credentials page.
+A failed read is logged and answers no, never refusing the context.
+
 These portal routes act for the household chosen with the session
 (`auth.md`). No request body, query or parameter selects a household. Each route
 declares its member permission, `createPortalAuthorization` reloads the login's

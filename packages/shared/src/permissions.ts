@@ -72,6 +72,11 @@ export const memberPermissions = {
   'waivers.self': ['payer', 'member'],
   'waivers.household': ['payer'],
   'household.manage': ['payer'],
+  /**
+   * Reading the household's credentials, and submitting one: an adult for themselves, a payer for the household's
+   * children; the route checks which member.
+   */
+  'credentials.self': ['payer', 'member'],
   'memberships.manage': [],
 } as const satisfies Record<string, readonly MemberRole[]>;
 export type MemberPermission = keyof typeof memberPermissions;

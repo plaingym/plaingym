@@ -12,6 +12,8 @@ import { Input } from '../../components/ui/input.js';
 import { Label } from '../../components/ui/label.js';
 import { Page, PageHeader, PageSection } from '../../components/ui/page.js';
 import { ErrorState, LoadingState } from '../../components/ui/states.js';
+import { OwnCredentialsPanel } from '../credentials/account-panel.js';
+import { submissionClient, type SubmissionClient } from '../credentials/submissions.js';
 import { AccountRequestError, accountKey, createAccountClient, type AccountClient } from './client.js';
 
 export { accountKey };
@@ -139,7 +141,9 @@ function ChangePassword({ client }: { client: AccountClient }) {
 }
 
 /** The signed-in login's own account: its sign-in email, methods and access, its password change and the verified email change. */
-export function AccountPage({ login, userId, client = defaultClient }: { login: ShellBootstrap['login']; userId: string; client?: AccountClient }) {
+export function AccountPage({ login, userId, client = defaultClient, credentials = submissionClient }: {
+  login: ShellBootstrap['login']; userId: string; client?: AccountClient; credentials?: SubmissionClient;
+}) {
   const account = useQuery({ queryKey: accountKey(userId), queryFn: () => client.summary() });
   if (account.isPending) return <Page><LoadingState label={text('loading')} /></Page>;
   if (!account.data) return <Page><ErrorState message={text('loadError')} onRetry={() => void account.refetch()} /></Page>;
@@ -172,5 +176,7 @@ export function AccountPage({ login, userId, client = defaultClient }: { login: 
     <PageSection title={text('changeTitle')}>
       <ChangeEmail account={data} client={client} userId={userId} />
     </PageSection>
+    {/* Shows only for a staff user the gym keeps a credential for, or could. */}
+    {data.roles.length > 0 && <OwnCredentialsPanel userId={userId} client={credentials} />}
   </Page>;
 }

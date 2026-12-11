@@ -47,6 +47,7 @@ const boundaries = {
   'public/pages/notifications.ts': 'staff-only owner/admin runtime recipients are exempt; visitor confirmations require memberEmailsEnabled',
   'areas/privates/cancel.jobs.ts': 'the student\'s cancellation email goes through MemberEmail (memberEmailsEnabled); the instructor\'s staff notice is exempt',
   'areas/schedule/cover.notices.ts': 'cover request and cover emails go only to staff logins (owners, admins, coaches) and are exempt',
+  'areas/credentials/review.notices.ts': 'a member holder\'s review notice checks memberEmailsEnabled and the member notice address rules (anonymized, opt-out, undeliverable) before and inside the guarded send; an unlinked staff holder\'s notice goes to their login and is exempt',
   'demo/runtime.ts': 'security: sandbox login links use the demo outbox',
 };
 

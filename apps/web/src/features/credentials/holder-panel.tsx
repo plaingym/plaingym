@@ -12,7 +12,9 @@ import { Badge, StackedItem, StackedList } from '../../components/ui/table.js';
 import { credentialClient, credentialKeys, type CredentialClient, type CredentialHolderRef } from './api.js';
 import { proofsText, type ProofClient } from './proofs.js';
 import { ProofLink, RecordDialog, RevokeDialog, type RecordAction } from './record-dialog.js';
+import { ReviewDialog, type ReviewAction } from './review.js';
 import { RecordBadge, StateBadge } from './state-badge.js';
+import { submissionsText, type SubmissionClient } from './submissions.js';
 import { recordsText as text } from './text.js';
 
 function Detail({ label, value }: { label: string; value: string }) {
@@ -39,12 +41,15 @@ function RecordDetails({ type, record, today }: { type: CredentialType; record: 
   </dl>;
 }
 
-function CredentialItem({ credential, today, manage, act }: {
-  credential: HolderCredential; today: string; manage: boolean; act(action: RecordAction): void;
+function CredentialItem({ credential, today, manage, act, review, holderName }: {
+  credential: HolderCredential; today: string; manage: boolean; act(action: RecordAction): void; holderName: string;
+  review(kind: ReviewAction['kind'], record: CredentialRecord): void;
 }) {
   const { type, state, record } = credential, open = !type.archivedAt;
   const older = credential.history.filter(row => row.id !== record?.id);
   const editable = record && (record.status === 'current' || record.status === 'pending');
+  // A submission the holder sent waits for review, whether or not it decides the standing yet.
+  const waiting = credential.history.find(row => row.status === 'pending' && row.submittedBy !== null);
   return <StackedItem className="min-w-0 gap-3">
     <div className="flex min-w-0 flex-wrap items-center gap-2">
       <h3 className="min-w-0 font-semibold wrap-anywhere">{type.name}</h3>
@@ -63,6 +68,14 @@ function CredentialItem({ credential, today, manage, act }: {
       {editable && <Button variant="outline" aria-label={text('revokeNamed', { name: type.name })}
         onClick={() => act({ kind: 'revoke', type, record })}>{text('revoke')}</Button>}
     </div>}
+    {manage && waiting && <div className="min-w-0 space-y-2 rounded-md border border-border p-3">
+      <p className="text-sm">{submissionsText('waiting')}</p>
+      {waiting.id !== record?.id && <RecordDetails type={type} record={waiting} today={today}/>}
+      <div className="grid grid-cols-2 gap-2 sm:flex">
+        <Button aria-label={submissionsText('approveNamed', { name: type.name, holder: holderName })} onClick={() => review('approve', waiting)}>{submissionsText('approve')}</Button>
+        <Button variant="outline" aria-label={submissionsText('rejectNamed', { name: type.name, holder: holderName })} onClick={() => review('reject', waiting)}>{submissionsText('reject')}</Button>
+      </div>
+    </div>}
     {older.length > 0 && <Disclosure summary={text('history')}>
       <ul className="space-y-3">{older.map(row => <li key={row.id} className="min-w-0 space-y-2 rounded-md border border-border p-3">
         <RecordBadge record={row}/>
@@ -76,14 +89,17 @@ function CredentialItem({ credential, today, manage, act }: {
  * A member's or staff profile's credentials: each type that applies with its best record's state today, the actions
  * `credentials.manage` allows, and earlier records as history. A staff profile linked to a member shows the member's records.
  */
-export function HolderCredentials({ holder, client = credentialClient, proofs }: { holder: CredentialHolderRef; client?: CredentialClient; proofs?: ProofClient }) {
+export function HolderCredentials({ holder, client = credentialClient, proofs, submissions }: {
+  holder: CredentialHolderRef; client?: CredentialClient; proofs?: ProofClient; submissions?: SubmissionClient;
+}) {
   const bootstrap = useBootstrap(), gym = bootstrap.data?.gym, roles = bootstrap.data?.session?.roles ?? [];
   const cache = useQueryClient(), key = credentialKeys.holder(gym?.id ?? '', holder);
   const data = useQuery({ queryKey: key, enabled: Boolean(gym), queryFn: ({ signal }) => client.holder(holder, signal) });
   const [action, setAction] = useState<RecordAction | null>(null), [notice, setNotice] = useState('');
+  const [reviewing, setReviewing] = useState<ReviewAction | null>(null);
   const manage = canStaff(roles, 'credentials.manage');
   function done(message: string) {
-    setAction(null); setNotice(message);
+    setAction(null); setReviewing(null); setNotice(message);
     if (gym) void cache.invalidateQueries({ queryKey: credentialKeys.all(gym.id) });
   }
   if (bootstrap.isPending || data.isPending) return <LoadingState label={text('loading')}/>;
@@ -95,7 +111,9 @@ export function HolderCredentials({ holder, client = credentialClient, proofs }:
     {view.credentials.length === 0
       ? <EmptyState title={text('empty')} description={text('emptyHelp')}/>
       : <StackedList>{view.credentials.map(credential => <CredentialItem key={credential.type.id} credential={credential} today={view.today}
-        manage={manage} act={next => { setNotice(''); setAction(next); }}/>)}</StackedList>}
+        manage={manage} act={next => { setNotice(''); setAction(next); }} holderName={view.holder.name}
+        review={(kind, record) => { setNotice(''); setReviewing({ kind, record, typeName: credential.type.name, holderName: view.holder.name }); }}/>)}</StackedList>}
+    {reviewing && <ReviewDialog action={reviewing} {...(submissions ? { client: submissions } : {})} close={() => setReviewing(null)} saved={done}/>}
     {action && action.kind !== 'revoke' && <RecordDialog action={{ ...action, kind: action.kind }} holder={holder} client={client}
       {...(proofs ? { proofs } : {})} close={() => setAction(null)} saved={done}/>}
     {action?.kind === 'revoke' && action.record && <RevokeDialog type={action.type} record={action.record} client={client}

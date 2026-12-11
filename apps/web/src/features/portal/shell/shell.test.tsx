@@ -14,7 +14,9 @@ import { loadLanguage } from '../../../lib/i18n.js';
 import { reloadPage } from '../../../lib/reload.js';
 import { themeStorageKey } from '../../../lib/theme.js';
 import { portalHouseholdsKey, portalLoginKey } from '../household/api.js';
-import { portalNavigation } from './shell.js';
+import type { PortalContext } from '@plaingym/shared/contracts';
+import { createRegistries } from '../../../lib/registries.js';
+import { portalNavigation, portalNavigationFacts } from './shell.js';
 
 // Keep shell request-order assertions independent of home summaries, covered in home.test.tsx and End-to-end.
 vi.mock('./home.js', () => ({ PortalHome: () => <h1>Welcome to your member portal</h1> }));
@@ -48,6 +50,23 @@ it('filters disabled, staff, payer-only and inactive-module navigation for adult
   const entries = [self, payer, { ...self, id: 'disabled', enabled: false }, { ...self, id: 'module', moduleId: 'disabled' }, { ...self, id: 'staff', permission: { kind: 'staff' as const, capability: 'members.read' as const } }];
   expect(portalNavigation(entries, 'member', []).map(row => row.id)).toEqual(['self']);
   expect(portalNavigation(entries, 'payer', []).map(row => row.id)).toEqual(['self', 'payer']);
+});
+it('lists an entry with a visibility hook only while the hook answers yes, and others as before', () => {
+  const self: NavigationEntry = { id: 'self', href: '/portal', labelKey: 'Self', enabled: true, permission: { kind: 'member', capability: 'profile.read' } };
+  const hooked: NavigationEntry = { ...self, id: 'hooked', listed: facts => facts.kept === true };
+  expect(portalNavigation([self, hooked], 'payer', []).map(row => row.id)).toEqual(['self']);
+  expect(portalNavigation([self, hooked], 'payer', [], { kept: false }).map(row => row.id)).toEqual(['self']);
+  expect(portalNavigation([self, hooked], 'payer', [], { kept: true }).map(row => row.id)).toEqual(['self', 'hooked']);
+});
+it('lists Credentials only in a gym that keeps credentials for members', () => {
+  const entries = createRegistries().portalNav.all();
+  const listed = (context: PortalContext) => portalNavigation(entries, context.role, [], portalNavigationFacts(context)).some(row => row.id === 'portalNav.credentials');
+  const memberId = '019a08bf-1234-7000-8000-000000000003';
+  for (const role of ['payer', 'member'] as const) {
+    expect(listed({ role, memberId })).toBe(false);
+    expect(listed({ role, memberId, memberCredentials: false })).toBe(false);
+    expect(listed({ role, memberId, memberCredentials: true })).toBe(true);
+  }
 });
 it('loads member context, renders the portal, and clears access when signing out', async () => {
   vi.stubGlobal('scrollTo', vi.fn());

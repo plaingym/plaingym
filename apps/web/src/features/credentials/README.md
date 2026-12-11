@@ -37,6 +37,21 @@
   type is unmet for a reader who may not see it) with the reason field that lets staff go ahead; `withOverrideReason`
   adds the reason to a request. `ClassCoachLapse` badges a class whose coach lapsed after assignment, from
   `POST /api/credentials/coach-lapses` (`credentials.read`; nothing without a query client or on a failed read).
+* `options/submission.type.tsx`: the type editor's **Sent in by holders** panel; a restricted type shows that it
+  takes none.
+* `submissions.ts`: the staff client for submissions (own credentials, sending one in as multipart, the review list,
+  approve, reject, the type switch) and the refusal reasons in words. `submit-dialog.tsx` is the form a holder sends
+  one in with (number, dates suggested from the type's validity, and a photo or PDF prepared as `proofs.ts` does).
+  `own-credentials.tsx` lists a holder's credentials as they read them, shared by the two pages below.
+* `portal-page.tsx`: the portal's **Credentials** page (`credentials.self`), registered as a portal nav entry and
+  page; each household member the login reads, and a form where the server says one may be sent. The menu lists it
+  only while the portal context says `memberCredentials` (the gym has a type members hold, not archived and not
+  restricted); the page still opens when reached directly.
+* `account-panel.tsx`: **My credentials** on a staff user's account page (`features/account/page.tsx`), shown only
+  when the gym keeps a credential the user holds or could; a restricted one as status and dates.
+* `review.tsx`: **Credentials to review** (`/admin/credentials/review`, linked from Settings → Credentials while a
+  type takes submissions) and the approve and reject dialog, which the holder panel also opens for a waiting
+  submission.
 
 ## Option slots
 

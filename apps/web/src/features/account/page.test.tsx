@@ -10,11 +10,14 @@ import { breaksAnywhere } from '../../components/ui/wrap.test-helper.js';
 import { onApiError } from '../../lib/api.js';
 import { AccountRequestError, createAccountClient, type AccountClient } from './client.js';
 import { instantLabel } from '../../lib/instant.js';
+import type { SubmissionClient } from '../credentials/submissions.js';
 import { AccountPage, accountKey } from './page.js';
 
 const userId = '019ab4f0-0000-7000-8000-000000000001';
 const base: AccountSummary = { email: 'owner@example.test', password: true, googleLinked: true, roles: ['owner'], households: [],
   pendingEmail: null, emailChange: 'available', emailChangeProof: 'current_address' };
+// The gym keeps no credential for this user, so the credentials section stays hidden.
+const noCredentials = { own: async () => ({ today: '2026-11-12', holder: null, credentials: [] }) } as unknown as SubmissionClient;
 function start(account: Partial<AccountSummary> = {}, login: ShellBootstrap['login'] = { password: false, magicLink: true, google: true }, request?: AccountClient['requestEmailChange'],
   changePassword: AccountClient['changePassword'] = async () => undefined, cache = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   let current: AccountSummary = { ...base, ...account };
@@ -28,7 +31,7 @@ function start(account: Partial<AccountSummary> = {}, login: ShellBootstrap['log
     changeLanguage: vi.fn(async (language: string | null) => ({ language })),
   };
   render(<QueryClientProvider client={cache}>
-    <AccountPage login={login} userId={userId} client={client} /></QueryClientProvider>);
+    <AccountPage login={login} userId={userId} client={client} credentials={noCredentials} /></QueryClientProvider>);
   return client;
 }
 afterEach(() => cleanup());

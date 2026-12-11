@@ -129,6 +129,12 @@ Member-tab registrations may supply a `listed` hook the same way. The profile ca
 component of its own for each permitted tab and shows the tab only once the hook returns true,
 so a tab whose availability is still loading never appears and then vanishes. The credentials
 tab uses it to stay out until the gym has a credential type.
+
+Portal navigation entries may supply a plain `listed(facts)` function (not a React hook). The portal shell
+passes it named yes-or-no facts from the household's context (`portalNavigationFacts` in
+`features/portal/shell/shell.tsx`) and lists the entry only while it answers true; an entry without it is listed
+as before. It only hides the link: the page still opens when reached directly. The Credentials entry uses
+`memberCredentials`, so it shows only in a gym that keeps credentials for members.
 The Language and region panel inside Gym details is a target of its own
 (`/admin/settings#language-and-region`), followed once the gym's settings are read.
 It follows layout changes while the other sections load, then yields on the first

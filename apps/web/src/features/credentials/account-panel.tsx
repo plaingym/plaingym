@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// A staff user's own credentials on their account page: restricted ones as status and dates only, and a form to send
+// one in where the type takes it. Nothing shows while the gym keeps no credential this user holds or could.
+import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import type { OwnCredential } from '@plaingym/shared/contracts';
+import { PageSection } from '../../components/ui/page.js';
+import { OwnCredentialList } from './own-credentials.js';
+import { SubmitDialog } from './submit-dialog.js';
+import { submissionClient, submissionsText as text, type SubmissionClient } from './submissions.js';
+
+/** Keyed under the signed-in user's account, so it needs nothing from the shell and refreshes with the account. */
+export function OwnCredentialsPanel({ userId, client = submissionClient }: { userId: string; client?: SubmissionClient }) {
+  const cache = useQueryClient(), key = ['account', userId, 'credentials'] as const;
+  const own = useQuery({ queryKey: key, retry: false, queryFn: ({ signal }) => client.own(signal) });
+  const [open, setOpen] = useState<OwnCredential | null>(null), [notice, setNotice] = useState('');
+  if (!own.data?.holder || !own.data.credentials.length) return null;
+  return <PageSection title={text('ownTitle')} description={text('ownDescription')}>
+    {notice && <p role="status" className="rounded-md border border-border bg-muted p-3 text-sm">{notice}</p>}
+    <OwnCredentialList credentials={own.data.credentials} today={own.data.today} submit={credential => { setNotice(''); setOpen(credential); }}/>
+    {open && <SubmitDialog type={open.type} send={input => client.submitOwn(input)} close={() => setOpen(null)}
+      sent={message => { setOpen(null); setNotice(message); void cache.invalidateQueries({ queryKey: key }); }}/>}
+  </PageSection>;
+}

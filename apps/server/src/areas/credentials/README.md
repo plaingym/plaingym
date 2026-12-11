@@ -13,9 +13,9 @@ All five have forced gym RLS and composite gym references, and are in the owner'
   `expires`, `validity_months`, `restricted` (fixed at creation; a restricted type has no number, no proof and no
   self-submission, enforced by a check), `archived_at` and `revision`. The table also holds the per-type option
   columns with their defaults (proof, self-submission, reminder days, warnings, check-in, promotion and coaching
-  requirements); of these, only the proof columns (**Proof files**), `warn` (`warnings.ts`), the reminder days and
-  the reminder on the day, the check-in requirement (`checkin.ts`), and the promotion and coaching requirements
-  (`requirements.ts`) have routes that set them so far.
+  requirements); of these, only the proof columns (**Proof files**), the self-submission column (**Submissions and
+  review**), `warn` (`warnings.ts`), the reminder days and the reminder on the day, the check-in requirement
+  (`checkin.ts`), and the promotion and coaching requirements (`requirements.ts`) have routes that set them so far.
 * `credential_type_class_tags`: class tags a `tags` coaching requirement covers, deleted with the type or the tag.
 * `credential_records`: one record of one type on exactly one holder, a member or a staff profile; number, issue and
   expiry dates, provider, reference, status (`pending`, `current`, `rejected`, `revoked`), proof key, who submitted
@@ -144,6 +144,40 @@ Both are off until a gym turns them on, and neither ever names a restricted type
   switch creates the gym's `credential_settings` row at revision 0. Each writes its audit row
   (`credential.type.reminders_updated`, `credential.settings.updated`).
 
+## Submissions and review
+
+A type with `allows_self_submission` (never a restricted one) takes records its holders send in. They arrive
+`pending`, with `submitted_by` set, and count for nothing until approved (`state.ts` ranks a pending record below a
+held one and never as current).
+
+* `submissions.ts`: `checkSubmission` holds the rules every path shares: the type takes submissions and this holder,
+  no earlier one of the holder and type is waiting (409 `pending`), a number only when the type has one, an expiry
+  date exactly when the type expires, issue on or before expiry, and a proof file exactly when the type takes proof
+  files. `createCredentialSubmissionsService` serves a staff user's own credentials (`own`: their staff profile, or
+  the member it links to; a restricted record as status and dates only, and a restricted type with no record of it
+  only to owners and admins) and their own submissions (`submitOwn`:
+  the file is stored first, then the record is inserted under locks on the type, the member and the profile, with the
+  rules checked again; a failed insert releases the file). `updateType` turns submissions on or off for a type.
+* `portal/credentials.ts` (portal area) is the member side, through `forHousehold`: `credentials()` reads the
+  household's non-restricted types and the grant's members' records without provider, reference, verifier or proof key,
+  and `submitCredential` inserts a pending record for a member the grant reads, under the same locks. An adult member
+  submits for themselves, the payer for the household's children (`managesMember`); another household's member answers
+  404. `keptForMembers` answers whether the gym has a type members hold that isn't archived (restricted types never
+  reach it); `GET /api/portal/context` reports it as `memberCredentials`, so the portal lists its Credentials page only
+  then.
+* `review.ts`: `list` (pending records, oldest first, at most 200; restricted ones only for
+  `credentials.restricted`), `approve` (status `current`, verified by the reviewer now; clears the proof files of the
+  holder's earlier current records of the type, then `applyProofRetention`) and `reject` (status `rejected` with a
+  reason; its file is cleared). Each runs in one `withJobTransaction` with `revisionGuard`, audits
+  `credential.record.approved|rejected`, and enqueues `credentials.review_notice` in the same transaction. A record no
+  longer pending answers 409 `not_pending`.
+* `review.notices.ts` and `review.jobs.ts`: the notice job (lane `notices`) emails the holder in their language
+  (`emails/credentials/submissions.ts`): a member through the member notice address rules (no email to an anonymized,
+  opted-out or undeliverable address), a staff profile with no linked member at its user's sign-in email. The delivery
+  key is the record (a record is reviewed once), so a retried job never sends twice. Without
+  `configureCredentialReviewNotices` the job fails and is retried; without `configureCredentialReview` approving and
+  rejecting answer `unavailable` and change nothing.
+
 ## Routes
 
 | Route | Permission |
@@ -154,7 +188,11 @@ Both are off until a gym turns them on, and neither ever names a restricted type
 | `POST /api/credentials/records`, `PATCH /api/credentials/records/{recordId}`, `POST …/revoke` | `credentials.manage` |
 | `GET /api/credentials/proof-options`, `GET /api/credentials/proofs/{recordId}` (the file) | `credentials.read` |
 | `PUT /api/credentials/proofs/{recordId}` (upload), `DELETE /api/credentials/proofs/{recordId}` | `credentials.manage` |
-| `PUT /api/credentials/types/{typeId}/proofs` | `settings.manage` |
+| `PUT /api/credentials/types/{typeId}/proofs`, `PUT /api/credentials/types/{typeId}/submissions` | `settings.manage` |
+| `GET /api/credentials/own`, `POST /api/credentials/own/submissions` (multipart) | `credentials.read` (the signed-in staff user's own) |
+| `GET /api/credentials/submissions` | `credentials.read` |
+| `POST /api/credentials/submissions/{recordId}/approve`, `POST …/reject` | `credentials.manage` |
+| `GET /api/portal/credentials`, `POST /api/portal/credentials/submissions` (multipart) | member `credentials.self` (payer, member) |
 | `PUT /api/credentials/types/{typeId}/warn` | `settings.manage` (a restricted type also needs `credentials.restricted`) |
 | `POST /api/credentials/warnings` (a read) | `credentials.read` |
 | `PATCH /api/credentials/types/{typeId}/reminders`, `PATCH /api/credentials/settings/digest` | `settings.manage` (a restricted type also needs `credentials.restricted`) |
@@ -164,5 +202,6 @@ Both are off until a gym turns them on, and neither ever names a restricted type
 
 Every JSON route returns `Cache-Control: no-store`, the file `private, no-store`. `jobs.ts` registers the proof sweep,
 which uses the storage passed to `configureCredentialProofs` and does nothing before the runtime passes one, and the
-reminder and digest jobs. The reminder and digest emails are rendered by `emails/credentials/reminders.ts`;
+reminder, digest and review notice jobs. The reminder and digest emails are rendered by
+`emails/credentials/reminders.ts`, the approved and rejected notices by `emails/credentials/submissions.ts`;
 `emails/credentials/index.ts` registers no template.

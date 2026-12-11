@@ -1,0 +1,166 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { beforeAll, describe, expect, it } from 'vitest';
+import { OpenAPIHono } from '@hono/zod-openapi';
+import { and, eq } from 'drizzle-orm';
+import { auditEvents, credentialRecords } from '@plaingym/db';
+import { useTestDatabase } from '@plaingym/db/testing/database';
+import type { StaffRole } from '@plaingym/shared';
+import * as c from '@plaingym/shared/contracts';
+import type { RequestEnvironment } from '../../core/context.js';
+import { errorHandler, respondError } from '../../core/errors.js';
+import type { GymSettingsAccessor } from '../../core/interfaces/gym-settings.js';
+import { createServerRegistry } from '../../core/registry.js';
+import { FakeEmail } from '../../infra/email/index.js';
+import { FakeJobs } from '../../infra/jobs/index.js';
+import { FakeUploads, type Uploads } from '../../infra/storage/index.js';
+import { authorize } from '../staff/auth.permissions.js';
+import { createCredentialReviewRoutes } from './review.routes.js';
+import { createCredentialReviewNotices } from './review.notices.js';
+import { createCredentialReviewService, reviewNoticeJob } from './review.js';
+import { credentialGyms, send, timezone, type CredentialGyms } from './fixture.test-helper.js';
+
+const db = useTestDatabase();
+let gyms: CredentialGyms, jobs: FakeJobs;
+const stores = new Map<string, FakeUploads>();
+const uploadsFor = async (gymId: string): Promise<Uploads> => {
+  if (!stores.has(gymId)) stores.set(gymId, new FakeUploads(gymId, gyms.clock));
+  return stores.get(gymId)!;
+};
+let card: string, deleting: string, check: string;
+beforeAll(async () => {
+  gyms = await credentialGyms(db);
+  jobs = new FakeJobs(gyms.clock);
+  const type = async (values: Record<string, unknown>, gymId = gyms.a.gymId) => (await gyms.factory('credentialTypes', gymId, values)).id;
+  card = await type({ name: 'Governing body membership', holders: 'both', hasNumber: true, expires: true, allowsProof: true, allowsSelfSubmission: true });
+  deleting = await type({ name: 'Coaching certificate', holders: 'both', expires: true, allowsProof: true, allowsSelfSubmission: true, proofRetention: 'delete_on_approval' });
+  check = await type({ name: 'Background check', holders: 'both', restricted: true, expires: true });
+});
+
+function app(role: StaffRole = 'front_desk', gym = gyms.a) {
+  const hono = new OpenAPIHono<RequestEnvironment>({ defaultHook: (result, ctx) => { if (!result.success) return respondError(ctx, result.error); } });
+  hono.use('*', async (ctx, next) => {
+    ctx.set('context', { principal: { kind: 'staff', userId: gym.users[role], gymId: gym.gymId, roles: [role] },
+      gym: { gymId: gym.gymId, timezone, enabledModules: new Set() }, requestId: 'review-test', clock: gyms.clock });
+    await next();
+  });
+  hono.onError(errorHandler);
+  createServerRegistry({ routes: [...createCredentialReviewRoutes(createCredentialReviewService({ scope: db.forGym, clock: gyms.clock, jobs, uploadsFor }))] })
+    .mount(hono, authorize, new Set());
+  return hono;
+}
+/** A submission as the portal leaves it: pending, sent by a household login, with a stored file. */
+async function submitted(typeId: string, values: Record<string, unknown> = {}, gymId = gyms.a.gymId) {
+  const login = await gyms.factory('authUser', gymId);
+  const member = await gyms.factory('members', gymId, { firstName: 'Ana', lastName: 'Silva', email: `ana-${login.id}@example.test`, ...values });
+  const key = `${gymId}/credentials/${login.id}/proof`;
+  await (await uploadsFor(gymId)).put(key, new Uint8Array([1, 2, 3]), 'image/png');
+  const record = await gyms.factory('credentialRecords', gymId, { typeId, memberId: member.id, status: 'pending', number: 'N-5',
+    expiresOn: '2027-06-30', proofKey: key, submittedBy: login.id });
+  return { member, record, key };
+}
+const reasonOf = async (response: Response) => ((await response.json()) as { error: { details?: { reason?: string[] } } }).error.details?.reason;
+const row = async (id: string) => (await db.forGym(gyms.a.gymId, tx => tx.select().from(credentialRecords).where(eq(credentialRecords.id, id))))[0]!;
+const settings = { get: async () => ({ memberEmailsEnabled: true }) } as unknown as GymSettingsAccessor;
+function notices(email: FakeEmail, staffEmail: (gymId: string, userId: string) => Promise<string | null> = async () => 'coach@example.test') {
+  return createCredentialReviewNotices({ scope: db.forGym, clock: gyms.clock, settings, mailer: async () => email, staffEmail });
+}
+const queued = (recordId: string) => jobs.jobs.filter(job => job.name === reviewNoticeJob && (job.payload as { recordId: string }).recordId === recordId);
+
+describe('reviewing submissions against PostgreSQL and forced RLS', () => {
+  it('lists waiting submissions oldest first for any staff role, never a restricted or another gym\'s one', async () => {
+    const first = await submitted(card), second = await submitted(deleting);
+    const restricted = await gyms.factory('credentialRecords', gyms.a.gymId, { typeId: check, status: 'pending' });
+    const elsewhereType = await gyms.factory('credentialTypes', gyms.b.gymId, { name: 'Elsewhere', allowsSelfSubmission: true });
+    await gyms.factory('credentialRecords', gyms.b.gymId, { typeId: elsewhereType.id, status: 'pending' });
+    const response = await send(app('coach'), 'GET', '/api/credentials/submissions');
+    expect(response.status).toBe(200);
+    const list = c.credentialSubmissionListResponseSchema.parse(await response.json());
+    const ids = list.data.map(item => item.record.id);
+    expect(ids.indexOf(first.record.id)).toBeLessThan(ids.indexOf(second.record.id));
+    expect(ids).not.toContain(restricted.id);
+    expect(list.data.find(item => item.record.id === first.record.id)).toMatchObject({ typeName: 'Governing body membership',
+      holder: { kind: 'member', id: first.member.id, name: 'Ana Silva' }, record: { state: 'pending', hasProof: true } });
+    const owner = c.credentialSubmissionListResponseSchema.parse(await (await send(app('owner'), 'GET', '/api/credentials/submissions')).json());
+    expect(owner.data.map(item => item.record.id)).toContain(restricted.id);
+    expect(c.credentialSubmissionListResponseSchema.parse(await (await send(app('owner', gyms.b), 'GET', '/api/credentials/submissions')).json())
+      .data.map(item => item.record.id)).not.toContain(first.record.id);
+  });
+
+  it('approves a renewal: current, checked now, the earlier file superseded, and the holder emailed in their language', async () => {
+    const { member, record } = await submitted(card, { language: 'pt-BR' });
+    const earlierKey = `${gyms.a.gymId}/credentials/earlier/proof`;
+    await (await uploadsFor(gyms.a.gymId)).put(earlierKey, new Uint8Array([4]), 'image/png');
+    const earlier = await gyms.factory('credentialRecords', gyms.a.gymId, { typeId: card, memberId: member.id, status: 'current',
+      expiresOn: '2026-04-01', proofKey: earlierKey, verifiedBy: gyms.a.users.owner, verifiedAt: new Date('2025-04-01Z') });
+    // A coach reads the list but doesn't review; another gym's staff find nothing.
+    expect((await send(app('coach'), 'POST', `/api/credentials/submissions/${record.id}/approve`, { revision: 1 })).status).toBe(403);
+    expect((await send(app('owner', gyms.b), 'POST', `/api/credentials/submissions/${record.id}/approve`, { revision: 1 })).status).toBe(404);
+    expect((await send(app(), 'POST', `/api/credentials/submissions/${record.id}/approve`, { revision: 7 })).status).toBe(409);
+    const response = await send(app(), 'POST', `/api/credentials/submissions/${record.id}/approve`, { revision: 1 });
+    expect(response.status, await response.clone().text()).toBe(200);
+    const approved = c.credentialRecordResponseSchema.parse(await response.json()).data;
+    expect(approved).toMatchObject({ status: 'current', state: 'current', verifiedBy: gyms.a.users.front_desk, hasProof: true,
+      verifiedByName: 'front_desk user' });
+    expect((await row(earlier.id)).proofKey).toBeNull();
+    expect((await (await uploadsFor(gyms.a.gymId)).head(earlierKey))?.deletedAt).toBeTruthy();
+    const audits = await db.forGym(gyms.a.gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.targetId, record.id)));
+    expect(audits.map(audit => audit.action)).toContain('credential.record.approved');
+    // Reviewed once: a second approval is a conflict and queues nothing more.
+    const again = await send(app(), 'POST', `/api/credentials/submissions/${record.id}/approve`, { revision: approved.revision });
+    expect(again.status).toBe(409);
+    expect(await reasonOf(again)).toEqual(['not_pending']);
+    expect(queued(record.id)).toHaveLength(1);
+    const email = new FakeEmail();
+    await notices(email).send(gyms.a.gymId, queued(record.id)[0]!.payload);
+    await notices(email).send(gyms.a.gymId, queued(record.id)[0]!.payload);
+    expect(email.messages).toHaveLength(1);
+    expect(email.messages[0]!.to).toBe(member.email);
+    expect(email.messages[0]!.subject).toBe('Governing body membership aprovada');
+    expect(email.messages[0]!.text).toContain('Ana Silva');
+  });
+
+  it('applies the type\'s retention at approval', async () => {
+    const { record, key } = await submitted(deleting);
+    const response = await send(app('admin'), 'POST', `/api/credentials/submissions/${record.id}/approve`, { revision: 1 });
+    expect(c.credentialRecordResponseSchema.parse(await response.json()).data).toMatchObject({ status: 'current', hasProof: false, number: 'N-5' });
+    expect((await (await uploadsFor(gyms.a.gymId)).head(key))?.deletedAt).toBeTruthy();
+    const deleted = await db.forGym(gyms.a.gymId, tx => tx.select({ after: auditEvents.after }).from(auditEvents)
+      .where(and(eq(auditEvents.targetId, record.id), eq(auditEvents.action, 'credential.proof.deleted'))));
+    expect(deleted.map(audit => audit.after)).toEqual([{ reason: 'approved' }]);
+  });
+
+  it('rejects with a reason, deletes the file, and emails the reason; an undeliverable address gets nothing', async () => {
+    const { member, record, key } = await submitted(card);
+    expect((await send(app(), 'POST', `/api/credentials/submissions/${record.id}/reject`, { revision: 1, reason: '  ' })).status).toBe(400);
+    // Another gym's staff find nothing to reject.
+    expect((await send(app('owner', gyms.b), 'POST', `/api/credentials/submissions/${record.id}/reject`, { revision: 1, reason: 'Not ours.' })).status).toBe(404);
+    const response = await send(app(), 'POST', `/api/credentials/submissions/${record.id}/reject`, { revision: 1, reason: 'The photo is blurred.' });
+    expect(c.credentialRecordResponseSchema.parse(await response.json()).data).toMatchObject({ status: 'rejected', state: null,
+      rejectionReason: 'The photo is blurred.', hasProof: false });
+    expect((await (await uploadsFor(gyms.a.gymId)).head(key))?.deletedAt).toBeTruthy();
+    const email = new FakeEmail();
+    await notices(email).send(gyms.a.gymId, queued(record.id)[0]!.payload);
+    expect(email.messages).toHaveLength(1);
+    expect(email.messages[0]).toMatchObject({ to: member.email, subject: 'Governing body membership not approved' });
+    expect(email.messages[0]!.text).toContain('The photo is blurred.');
+    const bounced = await submitted(card, { emailDeliverable: false });
+    await send(app(), 'POST', `/api/credentials/submissions/${bounced.record.id}/reject`, { revision: 1, reason: 'Expired card.' });
+    const none = new FakeEmail();
+    await notices(none).send(gyms.a.gymId, queued(bounced.record.id)[0]!.payload);
+    expect(none.messages).toHaveLength(0);
+  });
+
+  it('emails a staff holder at their login address', async () => {
+    const login = await gyms.factory('authUser', gyms.a.gymId);
+    const profile = await gyms.factory('staffProfiles', gyms.a.gymId, { userId: login.id, displayName: 'Coach Kai' });
+    const record = await gyms.factory('credentialRecords', gyms.a.gymId, { typeId: card, staffProfileId: profile.id, status: 'pending',
+      expiresOn: '2027-01-01', submittedBy: login.id });
+    await send(app(), 'POST', `/api/credentials/submissions/${record.id}/approve`, { revision: 1 });
+    const email = new FakeEmail(), asked: string[] = [];
+    await notices(email, async (_gymId, userId) => { asked.push(userId); return 'kai@example.test'; }).send(gyms.a.gymId, queued(record.id)[0]!.payload);
+    // Read once to reserve the delivery and again right before sending.
+    expect(new Set(asked)).toEqual(new Set([login.id]));
+    expect(email.messages.map(message => [message.to, message.subject])).toEqual([['kai@example.test', 'Governing body membership approved']]);
+    expect(email.messages[0]!.text).toContain('2027-01-01');
+  });
+});
