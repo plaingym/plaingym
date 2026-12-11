@@ -46,6 +46,8 @@ beforeEach(() => {
     if (path.includes('/portal-logins') || path.endsWith('/portal-invitations')) return { data: [], pagination: { limit: 20, offset: 0, total: 0 } };
     if (path.includes('/households/')) return { data: household() };
     if (path.endsWith('/tags') || path.startsWith('/api/member-tags')) return { data: [], pagination: { limit: 100, offset: 0, total: 0 } };
+    // No credential type warns unless a test says so, so the profile asks for no warnings.
+    if (path.startsWith('/api/credentials/types')) return { data: [] };
     return { data: member };
   });
 });
@@ -120,7 +122,11 @@ describe('member admin UI', () => {
     let warnings = [{ holder: 'member', holderId: memberId, typeId: homeId, typeName: 'Governing body membership', state: 'expired', expiresOn: '2026-03-01' }];
     vi.mocked(memberRequest).mockImplementation(async (schema, path, method, body, signal) => path === '/api/credentials/warnings'
       ? { data: { today: '2026-03-09', warnings: (body as { memberIds: string[] }).memberIds.includes(memberId) ? warnings : [] } } as never
-      : base(schema, path, method, body, signal));
+      : path.startsWith('/api/credentials/types') ? { data: [{ id: homeId, warn: true, archivedAt: null }] } as never
+        // With a type listed the profile shows its Credentials tab, which reads the member's records.
+        : path.startsWith('/api/credentials/members/') ? { data: { holder: { kind: 'member', id: memberId, name: 'Alex Smith', staffProfileId: null },
+          today: '2026-03-09', credentials: [] } } as never
+          : base(schema, path, method, body, signal));
     bootstrap(['coach']); const { unmount } = view(<MemberProfile memberId={memberId}/>);
     const badge = await screen.findByText('Governing body membership: expired Mar 1, 2026');
     expect(badge.parentElement?.className).toContain('flex-wrap');
@@ -715,7 +721,8 @@ describe('member admin UI', () => {
     expect(value.querySelector('[lang]')).toBeNull();
   });
   it('lets managers delete a member only after typing their name, then returns to the member list', async () => {
-    bootstrap(['admin']); view(<MemberProfile memberId={memberId}/>);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } }), invalidate = vi.spyOn(client, 'invalidateQueries');
+    bootstrap(['admin']); render(<QueryClientProvider client={client}><MemberProfile memberId={memberId}/></QueryClientProvider>);
     fireEvent.click(await screen.findByRole('button', { name: 'Delete member' }));
     const dialog = screen.getByRole('dialog', { name: 'Delete this member?' });
     const submit = within(dialog).getByRole('button', { name: 'Delete member' }) as HTMLButtonElement;
@@ -726,6 +733,8 @@ describe('member admin UI', () => {
     fireEvent.click(submit);
     await waitFor(() => expect(memberRequest).toHaveBeenCalledWith(expect.anything(), '/api/members/' + memberId, 'DELETE', { revision: 1 }));
     await waitFor(() => expect(navigate).toHaveBeenCalledWith({ to: '/admin/members' }));
+    // Its cached credential warnings, and a linked coach's, are read again.
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ['credentials', homeId] }));
   });
   it('guards Cancel after a manager types a member deletion confirmation', async () => {
     bootstrap(['admin']); view(<MemberProfile memberId={memberId}/>);

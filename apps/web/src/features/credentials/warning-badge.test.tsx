@@ -12,8 +12,8 @@ import { createShellServices } from '../../app/services.js';
 import type { CredentialClient } from './api.js';
 import WarnOption from './options/warn.type.js';
 import { typeOptionPanels } from './options.js';
-import { MemberCredentialWarnings, StaffCredentialWarnings } from './warning-badge.js';
-import { stubWarnings, warning } from './warnings.test-helper.js';
+import { MemberCredentialWarnings, StaffCredentialWarnings, warningBatch } from './warning-badge.js';
+import { stubWarnings, warning, warningType } from './warnings.test-helper.js';
 
 const id = (n: number) => '019a0af0-9c00-7000-8000-' + String(n).padStart(12, '0');
 function bootstrap(role: StaffRole): ShellBootstrap {
@@ -38,8 +38,8 @@ describe('credential warning badges', () => {
       warning('member', cy, { state: 'pending' }),
       warning('staff', sam, { state: 'expired', typeName: 'First aid' }),
     ]);
-    const batch = [ada, bo, cy];
-    view(<ul>{batch.map(memberId => <li key={memberId} data-testid={memberId}><MemberCredentialWarnings memberId={memberId} batch={batch}/></li>)}
+    const batch = warningBatch([cy, ada, bo, ada]);
+    view(<ul>{batch.ids.map(memberId => <li key={memberId} data-testid={memberId}><MemberCredentialWarnings memberId={memberId} batch={batch}/></li>)}
       <li><StaffCredentialWarnings staffProfileId={sam}/></li></ul>);
     expect(await screen.findByText('Governing body membership: expired Mar 1, 2026')).toBeDefined();
     expect(screen.getByText('Safeguarding course: missing')).toBeDefined();
@@ -52,7 +52,7 @@ describe('credential warning badges', () => {
 
   it('reads a holder the batch leaves out together with the batch, such as a coach no longer on offer', async () => {
     const { requests } = stubWarnings([warning('staff', id(7), { typeName: 'First aid' })]);
-    view(<StaffCredentialWarnings staffProfileId={id(7)} batch={[id(5), id(6)]}/>);
+    view(<StaffCredentialWarnings staffProfileId={id(7)} batch={warningBatch([id(6), id(5)])}/>);
     expect(await screen.findByText('First aid: missing')).toBeDefined();
     expect(requests).toEqual([{ memberIds: [], staffProfileIds: [id(5), id(6), id(7)] }]);
   });
@@ -62,7 +62,7 @@ describe('credential warning badges', () => {
     function Roster() {
       const [batch, setBatch] = useState([ada]);
       return <><button type="button" onClick={() => setBatch([ada, bo])}>Grow</button>
-        <MemberCredentialWarnings memberId={ada} batch={batch}/></>;
+        <MemberCredentialWarnings memberId={ada} batch={warningBatch(batch)}/></>;
     }
     view(<Roster/>);
     expect(await screen.findByText('Safeguarding course: expired')).toBeDefined();
@@ -80,6 +80,48 @@ describe('credential warning badges', () => {
     const bare = render(<MemberCredentialWarnings memberId={id(2)}/>);
     expect(bare.container.innerHTML).toBe('');
     expect(requests).toHaveLength(1);
+  });
+
+  it('still badges the rest of a batch when one holder is no longer in the gym', async () => {
+    const ada = id(2), gone = id(3), cy = id(4);
+    const { requests } = stubWarnings([warning('member', ada, { state: 'expired' }), warning('member', cy, { typeName: 'First aid' })],
+      { missing: [gone] });
+    const batch = warningBatch([ada, gone, cy]);
+    const { container } = view(<ul>{batch.ids.map(memberId => <li key={memberId} data-testid={memberId}>
+      <MemberCredentialWarnings memberId={memberId} batch={batch}/></li>)}</ul>);
+    expect(await screen.findByText('Safeguarding course: expired')).toBeDefined();
+    expect(screen.getByText('First aid: missing')).toBeDefined();
+    expect(container.querySelector(`[data-testid="${gone}"] [data-credential-warnings]`)).toBeNull();
+    // The refused batch, then each holder apart; the server's refusal stands for the missing one.
+    expect(requests).toEqual([{ memberIds: [ada, gone, cy], staffProfileIds: [] },
+      ...[ada, gone, cy].map(memberId => ({ memberIds: [memberId], staffProfileIds: [] }))]);
+  });
+
+  it('asks for no warnings while no type the user sees has warnings on, archived ones aside', async () => {
+    const { requests, typeReads } = stubWarnings([warning('member', id(2))],
+      { types: [warningType({ warn: false }), warningType({ id: id(901), archivedAt: '2026-03-02T15:00:00Z' })] });
+    const batch = warningBatch([id(2), id(3)]);
+    const { container } = view(<>{batch.ids.map(memberId => <MemberCredentialWarnings key={memberId} memberId={memberId} batch={batch}/>)}
+      <StaffCredentialWarnings staffProfileId={id(5)}/></>);
+    await waitFor(() => expect(typeReads).toHaveLength(1));
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(requests).toEqual([]);
+    expect(container.querySelector('[data-credential-warnings]')).toBeNull();
+  });
+
+  it('prepares a screen\'s batch once: its rows share its key without sorting it again', async () => {
+    const ids = Array.from({ length: 40 }, (_, index) => id(100 + index)), batch = warningBatch([...ids].reverse());
+    expect(batch).toMatchObject({ ids, key: ids.join(',') });
+    expect(warningBatch(ids).key).toBe(batch.key);
+    const { requests } = stubWarnings([warning('member', ids[7]!, { state: 'expired' })]);
+    // The DOM and the test library sort lists of their own; no sort may run over the screen's holders.
+    const sort = vi.spyOn(Array.prototype, 'sort');
+    try {
+      view(<ul>{ids.map(memberId => <li key={memberId}><MemberCredentialWarnings memberId={memberId} batch={batch}/></li>)}</ul>);
+      expect(await screen.findByText('Safeguarding course: expired')).toBeDefined();
+      expect(sort.mock.contexts.filter(list => Array.isArray(list) && list.includes(ids[0]))).toEqual([]);
+    } finally { sort.mockRestore(); }
+    expect(requests).toEqual([{ memberIds: ids, staffProfileIds: [] }]);
   });
 });
 

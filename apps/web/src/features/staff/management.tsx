@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useEffect, useState, type ComponentType, type FormEvent, type ReactNode } from 'react';
+import { useContext, useEffect, useState, type ComponentType, type FormEvent, type ReactNode } from 'react';
+import { QueryClientContext } from '@tanstack/react-query';
 import { canStaff, type StaffRole } from '@plaingym/shared';
 import type { StaffProfile, StaffRoleRecord, StaffProfileListResponse, AssignableStaffRole } from '@plaingym/shared/contracts';
 import { Input } from '../../components/ui/input.js';
@@ -19,7 +20,7 @@ import { ApiError } from '../../lib/api.js';
 import { createStaffClient, StaffRequestError, type StaffClient } from './client.js';
 import { resizeStaffPhoto } from './photo.js';
 import { PersonPicker } from './person-picker.js';
-import { StaffCredentialWarnings } from '../credentials/warning-badge.js';
+import { refreshCredentials, StaffCredentialWarnings, warningBatch } from '../credentials/warning-badge.js';
 const client = createStaffClient();
 const label = (key: string) => t('staff/profiles:' + key);
 const value = (form: FormData, key: string) => String(form.get(key) ?? '').trim();
@@ -48,6 +49,8 @@ export function StaffManagement({ roles: actorRoles, passwordEnabled, services =
   const [revoking, setRevoking] = useState<string | null>(null);
   const [grantUserId, setGrantUserId] = useState(''), [grantPicker, setGrantPicker] = useState(0);
   const allowed = canStaff(actorRoles, 'staff.manage');
+  // The page also renders without the app's query client (a bare component test); there is no cache to refresh then.
+  const cache = useContext(QueryClientContext);
   function error(e: unknown) {
     if (e instanceof StaffRequestError && e.reason.includes('existing_login')) { setMessage(label('existingLogin')); return; }
     setMessage(label((e instanceof StaffRequestError || e instanceof ApiError) && e.status === 409 ? 'conflict' : 'error'));
@@ -75,6 +78,8 @@ export function StaffManagement({ roles: actorRoles, passwordEnabled, services =
   }
   const closeEditor = () => { setEditing(null); setCreating(false); };
   if (!allowed) return <Page><Alert variant="error">{label('forbidden')}</Alert></Page>;
+  // One credential warnings read for the listed profiles, prepared once for the rows.
+  const warnings = warningBatch(profiles?.data.map((item) => item.id));
   const nameFor = (role: StaffRoleRecord) => role.displayName || profiles?.data.find((profile) => profile.userId === role.userId)?.displayName || label('unknownAccount');
   return <Page>
     <PageHeader className="print:hidden" title={label('title')} actions={<Button variant="outline" disabled={busy}
@@ -107,7 +112,7 @@ export function StaffManagement({ roles: actorRoles, passwordEnabled, services =
         : <StackedList>{profiles.data.map((profile) => <StackedItem key={profile.id} className="flex-row items-center justify-between gap-3">
           <div className="min-w-0"><p className="font-medium">{profile.displayName}</p>
             <p className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">{profile.rank}{profile.isPublic && <Badge tone="muted">{label('public')}</Badge>}
-              <StaffCredentialWarnings staffProfileId={profile.id} batch={profiles.data.map((item) => item.id)}/></p></div>
+              <StaffCredentialWarnings staffProfileId={profile.id} batch={warnings}/></p></div>
           <Button variant="outline" disabled={busy} aria-label={label('edit') + ' ' + profile.displayName} onClick={() => { setMessage(''); setEditing(profile); setCreating(false); }}>{label('edit')}</Button>
         </StackedItem>)}</StackedList>}
       {profiles && <Pager offset={offset} total={profiles.pagination.total} limit={25} disabled={busy} onChange={setOffset} previousLabel={label('previous')} nextLabel={label('next')}/>}
@@ -119,6 +124,8 @@ export function StaffManagement({ roles: actorRoles, passwordEnabled, services =
         const photo = file instanceof File && file.size > 0 ? await resizeStaffPhoto(file) : null;
         const input = { displayName: value(data, 'displayName'), bio: value(data, 'bio') || null, rank: value(data, 'rank') || null, ...(data.has('removePhoto') ? { photoKey: null } : {}), memberId: value(data, 'memberId') || null, userId: value(data, 'userId') || null, isPublic: data.has('isPublic') };
         const saved = editing ? await services.updateProfile(editing.id, { ...input, revision: editing.revision }) : await services.createProfile(input);
+        // A link to a member made or undone changes which credential types apply to both.
+        if ((editing?.memberId ?? null) !== saved.memberId) refreshCredentials(cache);
         // Keep the saved identity/revision if the separate storage request fails, so retrying cannot create a duplicate.
         setEditing(saved); setCreating(false);
         if (photo) await services.uploadPhoto(saved.id, saved.revision, photo);

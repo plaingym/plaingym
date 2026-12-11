@@ -20,12 +20,21 @@
   delete it once approved). A type that takes no file yet starts from the install's choice; under the install's forced
   mode the choice shows fixed; a restricted type shows that it takes none.
 * `warning-badge.tsx`: credential warnings where staff act on a person. `useCredentialWarnings` reads every holder a
-  screen lists in one `POST /api/credentials/warnings` (under `['credentials', gymId, 'warnings', …]`);
+  screen lists in one `POST /api/credentials/warnings` (under `['credentials', gymId, 'warnings', …]`), and only once
+  the cached types list (`credentialKeys.types`) shows a type with warnings on; until then no screen asks.
   `MemberCredentialWarnings` and `StaffCredentialWarnings` badge one holder, and rows that pass the same `batch` share
-  that one read. A failed read, or a tree without the app's query client, shows nothing: warnings never block.
+  that one read: a screen builds its batch once per render with `warningBatch(ids)` (deduplicated and sorted) and hands
+  it to every row. The server refuses a batch naming a holder no longer in the gym (404), so the read then asks for
+  each holder of that batch apart and the rest keep their badges. `refreshCredentials` reads the gym's credentials
+  again after a change to which types apply to whom: the staff list calls it when a save links or unlinks a member,
+  and the member profile after erasing or deleting a member. A failed read, or a tree without the app's query client,
+  shows nothing: warnings never block.
   Used on the member profile, the staff list, a class roster and its check-in result, the ranks ready list and
   promotion form, and the schedule's coach selects and cover. The kiosk never shows them.
 * `options/warn.type.tsx`: the type editor's **Warnings** panel, which turns a type's `warn` on or off.
+* `type-draft.ts`: `useTypeDraft`, the values an option panel edits. After a save it sends the revision the save
+  returned until the types reload; when the type reloads at another revision (another admin's change) and the panel
+  holds no unsaved edit, it shows the new values. The **Warnings** and **Check-in requirement** panels use it.
 * `options/checkin.type.tsx`: the type editor's **Check-in requirement** panel, which turns `requiredToCheckIn` on or
   off and sets its grace period in days; a type holding only staff gets a note instead. Staff check-in's reason
   dialog lives with the roster in `features/attendance/panels.tsx`.

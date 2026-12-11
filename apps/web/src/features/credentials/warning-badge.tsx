@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Credential warnings where staff act on a person: one batch read per screen, and the badges it gives each holder.
 import { useContext, useMemo, type ReactNode } from 'react';
-import { keepPreviousData, QueryClientContext, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, QueryClientContext, useQuery, type QueryClient } from '@tanstack/react-query';
 import { canStaff } from '@plaingym/shared';
 import * as c from '@plaingym/shared/contracts';
-import { useBootstrap } from '../../app/context.js';
+import { bootstrapKey, useBootstrap } from '../../app/context.js';
 import { t } from '../../lib/i18n.js';
 import { calendarDateLabel } from '../../lib/instant.js';
 import { cn } from '../../lib/utils.js';
 import { nameWrapClass } from '../../components/ui/button.js';
 import { Badge } from '../../components/ui/table.js';
+import { ApiError } from '../../lib/api.js';
 import { memberRequest } from '../members/api.js';
+import { credentialClient, credentialKeys } from './api.js';
 
 export const warningsText = (key: string, values?: Record<string, string | number>) => t('credentials/warnings:' + key, values);
 
@@ -26,18 +28,86 @@ const none: readonly c.CredentialWarning[] = [];
 const sorted = (ids: readonly string[] | undefined) => [...new Set(ids ?? [])].sort();
 const pieces = (ids: readonly string[]) => Array.from({ length: Math.ceil(ids.length / c.credentialWarningHolderLimit) },
   (_, index) => ids.slice(index * c.credentialWarningHolderLimit, (index + 1) * c.credentialWarningHolderLimit));
+const notFound = (error: unknown) => error instanceof ApiError && error.status === 404;
+// Holders read apart at a time after a refused batch: a few requests in flight, never one per row at once.
+const apart = 6;
+
+type Holders = { memberIds: readonly string[]; staffProfileIds: readonly string[] };
+async function readPiece(body: Holders, signal: AbortSignal | undefined, request: typeof memberRequest) {
+  const parsed = c.credentialWarningsRequestSchema.parse(body);
+  return (await request(c.credentialWarningsResponseSchema, '/api/credentials/warnings', 'POST', parsed, signal)).data.warnings;
+}
+/**
+ * A holder no longer in the gym (deleted while a list stayed cached) makes the server refuse the whole batch, so the batch
+ * is read again one holder at a time: the others keep their warnings and the missing one shows none.
+ */
+async function readApart(holders: Holders, signal: AbortSignal | undefined, request: typeof memberRequest) {
+  const singles: Holders[] = [...holders.memberIds.map(id => ({ memberIds: [id], staffProfileIds: [] })),
+    ...holders.staffProfileIds.map(id => ({ memberIds: [], staffProfileIds: [id] }))];
+  const warnings: c.CredentialWarning[] = [];
+  for (let start = 0; start < singles.length; start += apart) {
+    const answers = await Promise.all(singles.slice(start, start + apart).map(single => readPiece(single, signal, request)
+      .catch((error: unknown) => { if (notFound(error)) return none; throw error; })));
+    for (const answer of answers) warnings.push(...answer);
+  }
+  return warnings;
+}
 
 /** The warnings of every holder in `holders`, read in one request (a long list in a few) under the gym's credentials key. */
-export async function readCredentialWarnings(holders: { memberIds: readonly string[]; staffProfileIds: readonly string[] }, signal?: AbortSignal,
-  request: typeof memberRequest = memberRequest) {
+export async function readCredentialWarnings(holders: Holders, signal?: AbortSignal, request: typeof memberRequest = memberRequest) {
   const warnings: c.CredentialWarning[] = [];
   const count = Math.max(pieces(holders.memberIds).length, pieces(holders.staffProfileIds).length);
   for (let index = 0; index < count; index++) {
-    const body = c.credentialWarningsRequestSchema.parse({ memberIds: pieces(holders.memberIds)[index] ?? [],
-      staffProfileIds: pieces(holders.staffProfileIds)[index] ?? [] });
-    warnings.push(...(await request(c.credentialWarningsResponseSchema, '/api/credentials/warnings', 'POST', body, signal)).data.warnings);
+    const piece = { memberIds: pieces(holders.memberIds)[index] ?? [], staffProfileIds: pieces(holders.staffProfileIds)[index] ?? [] };
+    try {
+      warnings.push(...await readPiece(piece, signal, request));
+    } catch (error) {
+      if (!notFound(error)) throw error;
+      // A piece of one holder that isn't found has no warnings to show.
+      if (piece.memberIds.length + piece.staffProfileIds.length > 1) warnings.push(...await readApart(piece, signal, request));
+    }
   }
   return warnings;
+}
+
+/**
+ * The holders of one kind a screen shows, prepared once per screen render (deduplicated and sorted) and handed to every
+ * row, so the rows share one query without each sorting the whole list.
+ */
+export interface WarningBatch {
+  readonly ids: readonly string[];
+  readonly key: string;
+  has(id: string): boolean;
+}
+/** `ids` as a batch for the rows of one screen; the same holders give an equal key in any order. */
+export function warningBatch(ids: readonly string[] | undefined): WarningBatch {
+  const list = sorted(ids), set = new Set(list);
+  return { ids: list, key: list.join(','), has: id => set.has(id) };
+}
+const noHolders = warningBatch([]);
+/** The batch with `id` in it: the batch itself when it already holds `id`, the usual case on a screen's rows. */
+function withHolder(batch: WarningBatch | undefined, id: string): WarningBatch {
+  return batch?.has(id) ? batch : warningBatch([...batch?.ids ?? [], id]);
+}
+
+/**
+ * Whether the gym has a type this user may see with warnings on, from the cached types list Settings → Credentials and the
+ * profile tabs also read: without one no screen asks for warnings.
+ */
+function useWarningsOn(enabled: boolean, gymId: string) {
+  const types = useQuery({ queryKey: credentialKeys.types(gymId, true), enabled, staleTime: 60_000, retry: false,
+    queryFn: ({ signal }) => credentialClient.types(true, signal) });
+  return Boolean(types.data?.some(type => type.warn && !type.archivedAt));
+}
+
+/**
+ * Reads the gym's credentials again after a change to which types apply to whom (a staff profile linked to a member or
+ * unlinked, a member erased or deleted), so no cached warning stays wrong for its stale time. `gymId` defaults to the
+ * signed-in gym in the cache. Nothing without the app's query client.
+ */
+export function refreshCredentials(cache: QueryClient | null | undefined, gymId?: string) {
+  const gym = gymId ?? cache?.getQueryData<c.ShellBootstrap>(bootstrapKey)?.gym?.id;
+  if (cache && gym) void cache.invalidateQueries({ queryKey: credentialKeys.all(gym) });
 }
 
 /**
@@ -45,16 +115,21 @@ export async function readCredentialWarnings(holders: { memberIds: readonly stri
  * user who may not read credentials, shows no warnings; warnings never block anything.
  */
 export function useCredentialWarnings(holders: WarningHolders): CredentialWarningLookup {
+  return useBatchWarnings(warningBatch(holders.memberIds), warningBatch(holders.staffProfileIds));
+}
+function useBatchWarnings(members: WarningBatch, staff: WarningBatch): CredentialWarningLookup {
   const bootstrap = useBootstrap(), gym = bootstrap.data?.gym, roles = bootstrap.data?.session?.roles ?? [];
-  const memberIds = sorted(holders.memberIds), staffProfileIds = sorted(holders.staffProfileIds);
+  const allowed = Boolean(gym) && canStaff(roles, 'credentials.read') && (members.ids.length + staff.ids.length) > 0;
+  const warnsOn = useWarningsOn(allowed, gym?.id ?? '');
   const query = useQuery({
-    queryKey: ['credentials', gym?.id ?? '', 'warnings', memberIds.join(','), staffProfileIds.join(',')],
-    enabled: Boolean(gym) && canStaff(roles, 'credentials.read') && (memberIds.length + staffProfileIds.length) > 0,
-    queryFn: ({ signal }) => readCredentialWarnings({ memberIds, staffProfileIds }, signal),
+    queryKey: ['credentials', gym?.id ?? '', 'warnings', members.key, staff.key],
+    enabled: allowed && warnsOn,
+    queryFn: ({ signal }) => readCredentialWarnings({ memberIds: members.ids, staffProfileIds: staff.ids }, signal),
     // A new holder in the batch (a check-in just recorded, the next page) keeps the other rows' badges while it loads.
     retry: false, staleTime: 60_000, placeholderData: keepPreviousData,
   });
-  const data = query.data;
+  // Warnings turned off on every type since the last read show nothing, not the cached badges.
+  const data = warnsOn ? query.data : undefined;
   return useMemo(() => {
     const byHolder = new Map<string, c.CredentialWarning[]>();
     for (const warning of data ?? []) {
@@ -82,10 +157,11 @@ export function CredentialWarningBadges({ warnings, className }: { warnings: rea
 
 interface HolderBadgeProps {
   /**
-   * Every holder of this kind the screen shows: each row names the same list, so the rows share one query and one request.
-   * Absent, the holder is read on its own; a holder missing from the list is read with it.
+   * Every holder of this kind the screen shows, prepared once per screen render (`warningBatch`): each row names the same
+   * batch, so the rows share one query and one request. Absent, the holder is read on its own; a holder missing from the
+   * batch is read with it.
    */
-  batch?: readonly string[];
+  batch?: WarningBatch;
   className?: string;
 }
 // A screen rendered without the app's query client (a bare component test) shows no warnings rather than failing.
@@ -94,11 +170,11 @@ function Gate({ children }: { children: ReactNode }) {
 }
 // The holder is always read, also when the batch leaves it out (a coach no longer on offer); one in the batch adds nothing.
 function MemberBadges({ memberId, batch, className }: HolderBadgeProps & { memberId: string }) {
-  const lookup = useCredentialWarnings({ memberIds: [...batch ?? [], memberId] });
+  const lookup = useBatchWarnings(withHolder(batch, memberId), noHolders);
   return <CredentialWarningBadges warnings={lookup.forMember(memberId)} {...(className ? { className } : {})}/>;
 }
 function StaffBadges({ staffProfileId, batch, className }: HolderBadgeProps & { staffProfileId: string }) {
-  const lookup = useCredentialWarnings({ staffProfileIds: [...batch ?? [], staffProfileId] });
+  const lookup = useBatchWarnings(noHolders, withHolder(batch, staffProfileId));
   return <CredentialWarningBadges warnings={lookup.forStaff(staffProfileId)} {...(className ? { className } : {})}/>;
 }
 

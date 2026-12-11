@@ -18,7 +18,7 @@ import { Badge, TableContainer } from '../../components/ui/table.js';
 import { EmptyState, LoadingState } from '../../components/ui/states.js';
 import { usePublishSessionCounts, useSessionChanged } from '../../lib/session-summary.js';
 import { ApiError } from '../../lib/api.js';
-import { MemberCredentialWarnings } from '../credentials/warning-badge.js';
+import { MemberCredentialWarnings, warningBatch } from '../credentials/warning-badge.js';
 import { BookingForm, CancelBookingForm } from '../bookings/panels.js';
 import { bookingClient, type BookingCancelNotice } from '../bookings/client.js';
 import { attendanceClient, CredentialCheckinRefused } from './client.js';
@@ -300,7 +300,7 @@ function SessionList({ sessionId }: { sessionId: string }) {
     [currentPage, unlisted],
   );
   // One credential warnings read for the page's rows and the check-in just recorded.
-  const warningBatch = useMemo(() => [...new Set([...listedIds, ...recorded ? [recorded.memberId] : []])], [listedIds, recorded]);
+  const warnings = useMemo(() => warningBatch([...listedIds, ...recorded ? [recorded.memberId] : []]), [listedIds, recorded]);
   async function checkIn(member: { id: string; name: string }, walkIn = false, overrideReason?: string): Promise<'saved' | 'skipped' | 'failed'> {
     if (saving || savingRef.current) return 'skipped';
     savingRef.current = true;
@@ -417,7 +417,7 @@ function SessionList({ sessionId }: { sessionId: string }) {
     {showConfirmation && <div role="status" className="text-sm">
       <p>{showConfirmation.seen === 'offPage' ? text('checkInRecordedAt', { name: showConfirmation.name, time: timeLabel(showConfirmation.at, timezone) })
         : text('walkInRecorded', { name: showConfirmation.name })}</p>
-      <MemberCredentialWarnings memberId={showConfirmation.memberId} batch={warningBatch}/>
+      <MemberCredentialWarnings memberId={showConfirmation.memberId} batch={warnings}/>
       {showConfirmation.needsCredits && <p className="text-warning">{text('needsCredits')}</p>}
     </div>}
     {loadFailed && <Alert variant="error" focusOnReveal>{text('rosterLoadError')}</Alert>}
@@ -436,7 +436,7 @@ function SessionList({ sessionId }: { sessionId: string }) {
           {/* A booking the eligible roster leaves out belongs to an erased or Cancelled member: it can only be cancelled. */}
           {!eligible ? <p className="text-sm text-muted-foreground">{text('notEligible')}</p>
             : !mayCheckIn && <p className="text-sm text-muted-foreground">{bookingText(done ? 'checkedIn' : 'notCheckedIn')}</p>}
-          <MemberCredentialWarnings memberId={memberId} batch={warningBatch} className="flex"/>
+          <MemberCredentialWarnings memberId={memberId} batch={warnings} className="flex"/>
           {attendance && showConfirmation?.attendanceId !== attendance.id && needsCredits.has(attendance.id) &&<p role="status" className="text-sm text-warning">{text('needsCredits')}</p>}</div>
         <div className="flex flex-wrap items-center gap-2">
         {mayCheckIn && eligible && <Button variant={done ? 'secondary' : 'default'} className={done ? 'shrink-0 bg-success/10 text-success disabled:opacity-100' : 'shrink-0'} disabled={busy || done || unconfirmed.has(memberId)}

@@ -8,15 +8,17 @@ import { CheckboxField } from '../../../components/ui/select.js';
 import { ApiError } from '../../../lib/api.js';
 import { memberRequest } from '../../members/api.js';
 import type { CredentialTypeOptionProps } from '../options.js';
+import { useTypeDraft } from '../type-draft.js';
 import { warningsText as text } from '../warning-badge.js';
 
 export const order = 40;
 
+const warnOf = (type: c.CredentialType) => type.warn;
+const same = (left: boolean, right: boolean) => left === right;
+
 export default function WarnOption({ type: given, saved }: CredentialTypeOptionProps) {
-  const [warn, setWarn] = useState(given.warn), [busy, setBusy] = useState(false);
-  // The type a save returned, until the reloaded types catch up, so a second save sends the new revision.
-  const [returned, setReturned] = useState<c.CredentialType | null>(null);
-  const type = returned && returned.id === given.id && returned.revision > given.revision ? returned : given;
+  const { type, draft: warn, setDraft: setWarn, setReturned } = useTypeDraft(given, warnOf, same);
+  const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ kind: 'status' | 'alert'; text: string } | null>(null);
   async function save() {
     setBusy(true); setNotice(null);

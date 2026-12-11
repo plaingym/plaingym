@@ -12,17 +12,21 @@ import { t } from '../../../lib/i18n.js';
 import { useGymTime } from '../../../lib/instant.js';
 import { memberRequest } from '../../members/api.js';
 import type { CredentialTypeOptionProps } from '../options.js';
+import { useTypeDraft } from '../type-draft.js';
 
 export const order = 50;
 const text = (key: string, values?: Record<string, string | number>) => t('credentials/checkin:' + key, values);
 
+interface Draft { required: boolean; grace: string }
+const draftOf = (type: c.CredentialType): Draft => ({ required: type.requiredToCheckIn, grace: String(type.checkInGraceDays) });
+const same = (left: Draft, right: Draft) => left.required === right.required && left.grace === right.grace;
+
 export default function CheckinOption({ type: given, saved }: CredentialTypeOptionProps) {
   const { dateLabel } = useGymTime();
-  const [required, setRequired] = useState(given.requiredToCheckIn), [grace, setGrace] = useState(String(given.checkInGraceDays));
+  const { type, draft: { required, grace }, setDraft, setReturned } = useTypeDraft(given, draftOf, same);
+  const setRequired = (value: boolean) => setDraft(draft => ({ ...draft, required: value }));
+  const setGrace = (value: string) => setDraft(draft => ({ ...draft, grace: value }));
   const [busy, setBusy] = useState(false);
-  // The type a save returned, until the reloaded types catch up, so a second save sends the new revision.
-  const [returned, setReturned] = useState<c.CredentialType | null>(null);
-  const type = returned && returned.id === given.id && returned.revision > given.revision ? returned : given;
   const [notice, setNotice] = useState<{ kind: 'status' | 'alert'; text: string } | null>(null);
   if (type.holders === 'staff' && !type.requiredToCheckIn) return <fieldset className="min-w-0 space-y-2">
     <legend className="font-semibold">{text('option')}</legend>

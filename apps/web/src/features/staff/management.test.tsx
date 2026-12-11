@@ -23,7 +23,8 @@ function services(): StaffClient {
     invite: vi.fn().mockResolvedValue({ delivery: 'print', staffRole: { id: 'new-role', userId: 'new-user', role: 'coach', revision: 1, createdAt: profile.createdAt }, invitationUrl: 'https://gym.example.test/staff-invitation#private-token' }),
     grantRole: vi.fn().mockResolvedValue(undefined), changeRole: vi.fn().mockResolvedValue(undefined), revokeRole: vi.fn().mockResolvedValue(undefined), resetPassword: vi.fn().mockResolvedValue(undefined), uploadPhoto: vi.fn().mockResolvedValue(profile) };
 }
-afterEach(cleanup);
+// The warnings tests stub `fetch`; a failed one must not leave the stub to the tests after it.
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 it.each(['owner', 'admin'] as const)('shows admin role changes and revocation only to an owner: %s', async actorRole => {
   const service = services();
   vi.mocked(service.roles).mockResolvedValue({ data: [{ id: 'peer-admin', userId: profile.userId!, displayName: 'Peer Admin',
@@ -239,4 +240,31 @@ it('badges each listed profile with its credential warnings from one read, and n
   render(<StaffManagement roles={['owner']} passwordEnabled services={service}/>);
   await screen.findByText('Sam Coach');
   expect(screen.queryByText(/First aid/)).toBeNull();
+});
+it('reads the credential warnings again after a save that links or unlinks a member, and only then', async () => {
+  const linked: StaffProfile = { ...profile, userId: null, memberId: '01900000-0000-7000-8000-000000000008' };
+  const service = services(), user = userEvent.setup();
+  vi.mocked(service.profiles).mockResolvedValue({ data: [linked], pagination: { limit: 25, offset: 0, total: 1 } });
+  vi.mocked(service.updateProfile).mockResolvedValueOnce({ ...linked, revision: 8 }).mockResolvedValueOnce({ ...linked, memberId: null, revision: 9 });
+  const { requests } = stubWarnings([warning('staff', profile.id, { typeName: 'First aid' })]);
+  const bootstrap: ShellBootstrap = { gym: { id: '01900000-0000-7000-8000-000000000003', name: 'Gym', timezone: 'UTC', currency: 'USD', enabledModules: [] },
+    session: { userId: 'owner', displayName: 'Morgan Owner', roles: ['owner'], member: false }, login: { password: true, magicLink: false } };
+  const view = render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <ShellServicesContext.Provider value={createShellServices(async () => bootstrap)}>
+      <StaffManagement roles={['owner']} passwordEnabled services={service}/></ShellServicesContext.Provider></QueryClientProvider>);
+  await screen.findByText('First aid: missing');
+  expect(requests).toHaveLength(1);
+  // A save that keeps the link reads nothing again.
+  await user.click(screen.getByRole('button', { name: 'Edit Alex Coach' }));
+  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Save profile' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(requests).toHaveLength(1);
+  // Unlinking the member changes which types apply: the cached warnings are read again at once.
+  await user.click(screen.getByRole('button', { name: 'Edit Alex Coach' }));
+  await user.click(await within(screen.getByRole('dialog')).findByRole('button', { name: 'Clear selection' }));
+  await user.click(screen.getByRole('button', { name: 'Save profile' }));
+  await waitFor(() => expect(service.updateProfile).toHaveBeenLastCalledWith(linked.id, expect.objectContaining({ memberId: null })));
+  await waitFor(() => expect(requests).toHaveLength(2));
+  expect(requests[1]).toEqual({ memberIds: [], staffProfileIds: [linked.id] });
+  view.unmount(); vi.unstubAllGlobals();
 });

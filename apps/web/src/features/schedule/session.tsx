@@ -18,7 +18,7 @@ import { DialogActions, useDialogOperation, useDialogSaved } from '../../compone
 import { HelpTip } from '../../components/ui/help-tip.js';
 import { calendarDate, calendarInstant, localTime } from './calendar.js';
 import { useBootstrap } from '../../app/context.js';
-import { StaffCredentialWarnings } from '../credentials/warning-badge.js';
+import { StaffCredentialWarnings, warningBatch } from '../credentials/warning-badge.js';
 import { ClassCoachLapse, RequirementOverride, requirementRefusalIn, withOverrideReason, type RequirementRefusal } from '../credentials/requirements.js';
 
 export const text = (key: string) => t('schedule/schedule:' + key);
@@ -94,7 +94,7 @@ export function CoachHint({ id, coaches }: { id: string; coaches: readonly unkno
 }
 /** The credential warnings of a coach, such as the one a Coach select picks; every coach on offer shares one read. */
 export function CoachWarnings({ coachId, coaches }: { coachId: string | null | undefined; coaches: readonly { id: string }[] }) {
-  const batch = useMemo(() => coaches.map((coach) => coach.id), [coaches]);
+  const batch = useMemo(() => warningBatch(coaches.map((coach) => coach.id)), [coaches]);
   return <StaffCredentialWarnings staffProfileId={coachId} batch={batch}/>;
 }
 

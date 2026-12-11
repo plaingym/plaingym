@@ -25,7 +25,7 @@ import { MemberTabActivity } from './tab-activity.js';
 import { samePhoneAs, StaffSmsConsent } from './sms-consent.js';
 import { StaffLeaderboardChoices } from './leaderboard.js';
 import { defaultLanguageLabel, languageName, useGymLanguage } from '../account/language.js';
-import { MemberCredentialWarnings } from '../credentials/warning-badge.js';
+import { MemberCredentialWarnings, refreshCredentials } from '../credentials/warning-badge.js';
 
 function tabFromHash() {
   try { return decodeURIComponent(window.location.hash.slice(1)) || undefined; } catch { return undefined; }
@@ -87,7 +87,7 @@ function Profile({ memberId, gymId, roles, enabledModules }: { memberId: string;
   const dataSection = member && (canStaff(roles, 'members.delete') || (!member.anonymizedAt && canStaff(roles, 'members.anonymize'))) &&
     <section aria-label={text('memberData')} className="space-y-4 border-t border-destructive/30 pt-6">
       <h2 className="text-lg font-semibold">{text('memberData')}</h2>
-      {!member.anonymizedAt && canStaff(roles, 'members.anonymize') && <Anonymize member={member}/>}
+      {!member.anonymizedAt && canStaff(roles, 'members.anonymize') && <Anonymize gymId={gymId} member={member}/>}
       {canStaff(roles, 'members.delete') && <DeleteMember gymId={gymId} member={member}/>}
     </section>;
   return <MemberReadNotice.Provider value={() => setUnread(readFailed())}><Page>
@@ -171,10 +171,12 @@ function MemberTags({ gymId, memberId, manage }: { gymId: string; memberId: stri
       <Button type="submit" disabled={state.busy || !tagId}>{text('addTag')}</Button></form>}
   </Panel>;
 }
-function Anonymize({ member }: { member: c.Member }) {
-  const [confirmed, setConfirmed] = useState(false), state = useMemberSave();
+function Anonymize({ gymId, member }: { gymId: string; member: c.Member }) {
+  const [confirmed, setConfirmed] = useState(false), state = useMemberSave(), client = useQueryClient();
+  // An erased member holds no credentials: every cached warning of theirs, and of a coach linked to them, goes.
+  const anonymize = async () => { await memberRequest(c.memberResponseSchema, `/api/members/${member.id}/anonymize`, 'POST', { revision: member.revision }); refreshCredentials(client, gymId); };
   return <Panel title={text('anonymize')}><p className="text-sm">{text('anonymizeWarning')}</p><CheckboxField label={text('confirmAnonymize')} checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)}/>
-    <Button variant="outline" className="w-full border-destructive text-destructive sm:w-auto" disabled={!confirmed || state.busy} onClick={() => void state.save(() => memberRequest(c.memberResponseSchema, `/api/members/${member.id}/anonymize`, 'POST', { revision: member.revision }))}>{text('anonymize')}</Button><ErrorMessage error={state.error}/></Panel>;
+    <Button variant="outline" className="w-full border-destructive text-destructive sm:w-auto" disabled={!confirmed || state.busy} onClick={() => void state.save(anonymize)}>{text('anonymize')}</Button><ErrorMessage error={state.error}/></Panel>;
 }
 /** Compares names the way a person types them: case, and spaces between or around words, don't matter. */
 const folded = (name: string) => name.trim().replace(/\s+/g, ' ').toLocaleLowerCase();
@@ -194,6 +196,7 @@ function DeleteMemberDialog({ gymId, member, onClose }: { gymId: string; member:
       // The profile is gone: leave it first, so no mounted observer asks for it again, then drop it before the list reloads.
       await navigate({ to: '/admin/members' });
       client.removeQueries({ queryKey: ['members', gymId, member.id] });
+      refreshCredentials(client, gymId);
     }); }}>
       <p className="text-sm">{text('deleteMemberWarning')}</p>
       <Label className="grid gap-2">{t('members/members:deleteMemberConfirm', { name })}<Input value={typed} autoComplete="off" onChange={(event) => setTyped(event.target.value)}/></Label>

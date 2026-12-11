@@ -17,7 +17,7 @@ import { EmptyState, ErrorState, LoadingState } from '../../components/ui/states
 import { Badge, StackedItem, StackedList } from '../../components/ui/table.js';
 import { RankEditor, text } from './rank-editor.js';
 import { ranksClient, type RanksClient } from './api.js';
-import { MemberCredentialWarnings } from '../credentials/warning-badge.js';
+import { MemberCredentialWarnings, warningBatch } from '../credentials/warning-badge.js';
 import { CredentialRequirementError, refusalText } from '../credentials/requirements.js';
 
 const value = (form: FormData, name: string) => String(form.get(name) ?? '').trim();
@@ -94,7 +94,8 @@ export function RanksWorkspace({ gymId, configure, promote, client = ranksClient
   if (systems.isPending || programs.isPending) return <Page>{header}<LoadingState label={text('loading')}/></Page>;
   if (!systems.data || !programs.data) return <Page>{header}<ErrorState message={text('loadFailed')} onRetry={refresh}/></Page>;
   const eligibleRows = eligibility.data?.filter((row) => row.eligible) ?? [];
-  const listedIds = eligibility.data?.map((row) => row.memberId) ?? [];
+  // One credential warnings read for every listed member, prepared once for the rows.
+  const warnings = warningBatch(eligibility.data?.map((row) => row.memberId));
   return <Page>
     {header}
     {message && !editor && <p role="status" className="rounded-md border border-border bg-muted p-3 text-sm">{message}</p>}
@@ -141,7 +142,7 @@ export function RanksWorkspace({ gymId, configure, promote, client = ranksClient
             <CheckboxField className="font-medium" disabled={!row.eligible} checked={selected.includes(row.memberId)}
               onChange={(event) => setSelected(event.target.checked ? [...selected, row.memberId] : selected.filter((id) => id !== row.memberId))}
               label={`${memberName(row.memberId)} — ${text(row.eligible ? 'eligible' : 'notEligible')} (${text('subRank')} ${row.subRank})`}/>
-            <MemberCredentialWarnings memberId={row.memberId} batch={listedIds}/>
+            <MemberCredentialWarnings memberId={row.memberId} batch={warnings}/>
             <Criteria criteria={row.criteria} name={memberName(row.memberId)}/>
           </li>)}</ul>
           <div className="grid gap-4 lg:grid-cols-2">
