@@ -13,6 +13,12 @@
 # Run again, it changes nothing that exists: with a compose.yaml in the project folder it downloads nothing, keeps
 # every file and secret, starts the project only when it isn't running, and says what it found.
 #
+# First, before anything else: whether an editor saved this file with Windows line endings. Each line of this check
+# ends in a comment, so it still runs when every line ends in a carriage return; nothing else here would.
+if grep -q "$(printf '\r')" "$0" 2>/dev/null; then #
+  printf 'Stopped: %s\n' "this script was saved with Windows line endings (CRLF), so it can't run. Nothing was changed. Download it again, fill in its values in DSM's Text Editor (from the Package Center) or an editor set to Unix line endings (LF), and run the task again." >&2; exit 1 #
+fi #
+#
 # --- Fill in these values, between the quotes --------------------------------------------------------------------
 #
 # Your gym's address, such as "gym.example.org". In local test mode, leave it empty to use this NAS's own address.
@@ -62,12 +68,19 @@ work=
 say() { printf '%s\n' "$*"; }
 # A refusal before the project folder exists changes nothing, so it only prints: Task Scheduler's result shows it.
 fail() { printf 'Stopped: %s\n' "$*" >&2; exit 1; }
-# Lines from Docker or the containers, without a tunnel token (the one above or the installed file's) in case one ever
-# repeats it, and without any line that holds a link's token.
+# Lines from Docker or the containers, without a tunnel token (the installed file's, or the one above with the tunnel)
+# in case one ever repeats it. With another way in, a value left in TUNNEL_TOKEN is no token: a placeholder such as
+# "token" would otherwise hide the setup link's line. An installed file whose way in can't be read counts as the
+# tunnel when the values above say so.
 installed_token=
 filtered() {
-  if [ -n "$TUNNEL_TOKEN$installed_token" ]; then
-    grep -vF -e "${TUNNEL_TOKEN:-$installed_token}" -e "${installed_token:-$TUNNEL_TOKEN}" || true
+  top_token=
+  case "$route" in
+    tunnel) top_token=$TUNNEL_TOKEN ;;
+    unknown) [ "$HTTPS_ROUTE" != tunnel ] || top_token=$TUNNEL_TOKEN ;;
+  esac
+  if [ -n "$top_token$installed_token" ]; then
+    grep -vF -e "${top_token:-$installed_token}" -e "${installed_token:-$top_token}" || true
   else cat; fi
 }
 # The last N lines of a service's log, leaving out every line with a token: for a failure's report.
@@ -98,10 +111,14 @@ status_of() {
   else echo 'not created'; fi
 }
 
-# fetch URL FILE MAX_BYTES: one bounded HTTPS download.
+# fetch URL FILE MAX_BYTES: one bounded HTTPS download. Before curl 8.4, --max-filesize stops only a download whose
+# length the server announces, so the size is checked again once it is here.
 fetch() {
   curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 300 \
-    --max-filesize "$3" -H 'User-Agent: plaingym-synology-install' -o "$2" "$1" 2>"$work/curl.log"
+    --max-filesize "$3" -H 'User-Agent: plaingym-synology-install' -o "$2" "$1" 2>"$work/curl.log" || return 1
+  [ "$(wc -c < "$2")" -le "$3" ] && return 0
+  say "it is larger than $3 bytes" > "$work/curl.log"
+  return 1
 }
 # verify_manifest: whether the manifest's signature verifies with signing.pem; status 2 when the check couldn't run.
 verify_manifest() {
@@ -152,11 +169,14 @@ installed_release() {
   else sed -n 's/^ *image: .*\/app:\(v[^@]*\)@sha256:.*/\1/p' "$folder/compose.yaml" | head -n 1; fi
 }
 
-# The setup-link container's last useful line: the link, setup finished, or what to fix.
+# The setup-link container's last useful line: the link, setup finished, or what to fix. Once this run has started the
+# project, only from what the container logged since then (link_since), never an earlier start's line.
+link_since=
 link_line() {
   cid=$(container_of setup-link)
   [ -n "$cid" ] || return 0
-  docker logs "$cid" 2>&1 | filtered | grep -E '^(Setup link: https://[^ ]+$|Not yet: |.* setup is complete: sign in at )' | tail -n 1
+  if [ -n "$link_since" ]; then docker logs --since "$link_since" "$cid" 2>&1; else docker logs "$cid" 2>&1; fi \
+    | filtered | grep -E '^(Setup link: https://[^ ]+$|Not yet: |.* setup is complete: sign in at )' | tail -n 1
 }
 
 # The report: printed, and written to plaingym-setup.txt in the project folder. The setup link is its only secret.
@@ -318,6 +338,7 @@ main() {
       running*) say 'The project is running; nothing was started.' ;;
       *)
         say 'The project is not running: starting it with the files it has.'
+        link_since=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
         if in_project up -d > "$work/up.log" 2>&1; then note 'This run started the project, which was not running.'
         else
           filtered < "$work/up.log" | tail -n 20 >&2
@@ -328,7 +349,12 @@ main() {
     write_report 'already installed'
     exit 0
   fi
-  if [ -e "$folder/Caddyfile" ] || [ -e "$folder/postgres" ] || [ -e "$folder/.env" ]; then
+  # A first run writes its files to this staging folder and moves them into place once all are written, compose.yaml
+  # last. A staging folder found here is an earlier first run's that stopped before its compose.yaml was in place
+  # (the task stopped, the disk full): this run removes it and writes the files again, and a Caddyfile or postgres
+  # folder beside it is that run's, which this run replaces.
+  staging="$folder/.install-staging"
+  if [ -e "$folder/.env" ] || { [ ! -d "$staging" ] && { [ -e "$folder/Caddyfile" ] || [ -e "$folder/postgres" ]; }; }; then
     fail "$folder holds files of another install but no compose.yaml. Choose an empty folder for PROJECT_FOLDER."
   fi
   if [ "$memory" -lt 900 ]; then
@@ -383,7 +409,6 @@ main() {
   # keys are never tried in turn.
   if printf '%s\n' "$version" | grep -Eq "$nightly_pattern"; then key=$prerelease_key; kind=prerelease; else key=$release_key; kind=release; fi
   printf -- '-----BEGIN PUBLIC KEY-----\n%s\n-----END PUBLIC KEY-----\n' "$key" > "$work/signing.pem"
-  [ "$(wc -c < "$work/release-manifest.txt")" -le 4096 ] || fail 'The release manifest is too large. Nothing was changed.'
   [ "$(wc -c < "$work/release-manifest.txt.sig")" -eq 64 ] \
     || fail "The $version release manifest's signature is not 64 bytes. Nothing was changed."
   verify_manifest
@@ -452,14 +477,24 @@ main() {
       note "Found the volume ${project}_$volume of an earlier install; the project keeps it and its secrets."
     fi
   done
-  if [ "$asset" = compose-files.zip ]; then
-    { mkdir -p "$folder/postgres" && cp "$work/files/Caddyfile" "$folder/Caddyfile" \
-      && cp "$work/files/postgres/01-roles.sh" "$folder/postgres/01-roles.sh"; } || fail "Could not write the files to $folder."
+  # Every file is written to the staging folder first (an earlier run's removed, with the zip's files that run had
+  # already moved into place), then moved into place: compose.yaml last, since its presence is what a second run finds.
+  if [ -d "$staging" ]; then
+    rm -rf -- "$staging"
+    rm -f -- "$folder/Caddyfile" "$folder/postgres/01-roles.sh"
+    rmdir -- "$folder/postgres" 2>/dev/null || true
   fi
-  # compose.yaml last: its presence is what a second run finds.
-  { cp "$work/files/compose.yaml" "$folder/compose.yaml.new" && mv "$folder/compose.yaml.new" "$folder/compose.yaml"; } \
-    || fail "Could not write $folder/compose.yaml."
+  if [ "$asset" = compose-files.zip ]; then names='Caddyfile postgres/01-roles.sh compose.yaml'; else names=compose.yaml; fi
+  ( mkdir -p "$staging/postgres" && for file in $names; do cp "$work/files/$file" "$staging/$file" || exit 1; done ) \
+    || { rm -rf -- "$staging"; fail "Could not write the files to $folder (is the volume full?). Fix it and run this script again."; }
+  ( for file in $names; do
+      if [ "$file" = postgres/01-roles.sh ]; then mkdir -p "$folder/postgres" || exit 1; fi
+      mv -f "$staging/$file" "$folder/$file" || exit 1
+    done && rm -rf -- "$staging" ) \
+    || fail "Could not move the files into place in $folder. Run this script again; it writes them again."
   say "Checked $version's signature and $asset; starting the project $project in $folder (the first start downloads the images and takes a few minutes)."
+  # Containers an earlier install of the same project name left keep their logs: read only this start's.
+  link_since=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
   if in_project up -d > "$work/up.log" 2>&1; then
     say 'The project started. Waiting for the setup link.'
     wait_for_link

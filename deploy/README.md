@@ -809,7 +809,10 @@ The owner fills in the values at its top (`GYM_HOSTNAME`, `ACME_EMAIL`, `HTTPS_R
 `TUNNEL_TOKEN`, `PROJECT_FOLDER`, and `RELEASE` for a prerelease); everything runs from
 `main`, called on its last line, so a file cut short runs nothing. In order:
 
-1. **Checks, which change nothing:** root; `uname -m` amd64 or arm64; about 1 GB of
+1. **Checks, which change nothing:** first, before the values, whether the file holds a
+   carriage return (an editor that saved it with Windows line endings); each line of that
+   check ends in a comment, so it parses with CRLF and stops the script with a `Stopped:`
+   line before anything else runs. Then root; `uname -m` amd64 or arm64; about 1 GB of
    `MemAvailable` (900 MiB, for a new install only); Docker 20.10 or later and Compose 2 or
    later (the `docker compose` plugin, else `docker-compose`), which picks the asset:
    `compose.yaml` from Compose 2.23.1 on, `compose-files.zip` below it; the values, each
@@ -824,7 +827,9 @@ The owner fills in the values at its top (`GYM_HOSTNAME`, `ACME_EMAIL`, `HTTPS_R
    for a nightly, never both in turn. Then the manifest's form (key=value lines, no key
    twice, format 2, its version, `channel=prerelease` exactly for a nightly), its
    `digest.linux/ARCH`, and `nas.ASSET`; the asset is downloaded and must match that
-   SHA-256. With an OpenSSL whose `pkeyutl` lacks `-rawin` (before 3.0, as on many NAS
+   SHA-256. Each download has a size cap, given to curl's `--max-filesize` and checked again
+   once it is downloaded (before curl 8.4, `--max-filesize` doesn't stop a chunked
+   response). With an OpenSSL whose `pkeyutl` lacks `-rawin` (before 3.0, as on many NAS
    systems), the same check runs in `node -e` in a container of the Dockerfile's
    `NODE_IMAGE`, pinned by digest in the script (`release.test.mjs` keeps every such pin
    equal to the Dockerfile's), with no network, no capabilities, a read-only root and the
@@ -833,19 +838,27 @@ The owner fills in the values at its top (`GYM_HOSTNAME`, `ACME_EMAIL`, `HTTPS_R
 3. **The project:** the asset (or the zip's three files, unpacked with `unzip`, `7z` or
    `python3`) gets the values filled in on the lines an owner edits, the route's `x-https`
    line uncommented and the others commented, the token only with the tunnel, each line
-   checked afterwards; then the folder is made, `compose.yaml` written last, and
+   checked afterwards; then the folder is made, the files written to its `.install-staging`
+   folder and, once all are written, moved into place with `compose.yaml` last, and
    `docker compose --project-directory FOLDER -f FOLDER/compose.yaml -p NAME up -d` run,
-   the project named after the folder. A `secrets` or `pgdata` volume of that name already
-   there is kept, and reported.
+   the project named after the folder. A first run stopped partway leaves at most that
+   staging folder (and, if stopped while moving, the files it had moved); the next first run
+   takes the staging folder as the sign that those files are its own, removes it and writes
+   them again, where a `Caddyfile` or `postgres` folder without it is refused as another
+   install's. A `secrets` or `pgdata` volume of that name already there is kept, and
+   reported.
 4. **The report:** it waits up to ten minutes (three after the first `Not yet:`) for the
    setup-link service's last useful line, and prints and writes `plaingym-setup.txt` in the
    folder: the setup link (or setup complete, or what to fix) with next steps, then what it
    found (release, asset, how the signature was checked, route, address, project, `uname -m`
    and `-r`, the Synology model and DSM version where `/proc/sys/kernel/syno_hw_version` and
    `/etc.defaults/VERSION` exist, free memory, Docker, Compose and OpenSSL versions, each
-   container's state, whether Caddy started). It prints no secret but the setup link: no
-   log line holding the tunnel token or another `token=`, and never the project's
-   configuration.
+   container's state, whether Caddy started). It reads the setup-link service's log only
+   from the time just before its own `up -d` (`docker logs --since`), so a container left by
+   an earlier start never gives an old link. It prints no secret but the setup link: no
+   log line holding the tunnel token (the installed file's, or `TUNNEL_TOKEN` with the
+   tunnel route only, so a placeholder left there with another route hides nothing) or
+   another `token=`, and never the project's configuration.
 
 **Run again** with a `compose.yaml` in the folder, it downloads and writes nothing but the
 report: it reads the installed file's route and address, and the release the project runs
@@ -861,14 +874,20 @@ value line it fills in is in `compose.nas.yaml`. `node test/synology-install.mjs
 downloads, with manifests signed by throwaway keys that a copy of the asset trusts in
 place of the release keys (its `release-source` lines, its `release_site` and the owner's
 values are all that change). Run as root in local test mode: a manifest signed by another
-key and a `compose.yaml` that doesn't match the manifest each stop it with no folder,
-container, volume or network made; the newest release installs from the one file, the text
-file holds the link `gym-app setup-link` gives, and neither it nor the output holds any
-secret file's value but the setup token, once; a second run reports the install and keeps
-the file, every container (same ID and start time) and every secret. With wrappers that
-report Compose 2.20.1 and an OpenSSL without `-rawin`, a nightly signed with the release
-key is refused, and signed with the prerelease key it installs from `compose-files.zip`,
-its signature checked in the pinned container.
+key, a `compose.yaml` that doesn't match the manifest, one over the size cap through a
+curl wrapper that drops `--max-filesize`, and a copy saved with CRLF line endings (which
+prints only its `Stopped:` line) each stop it with no folder, container, volume or network
+made; the newest release installs from the one file with a short `TUNNEL_TOKEN`
+placeholder left at the top, the text file holds the link `gym-app setup-link` gives, and
+neither it nor the output holds any secret file's value but the setup token, once; a
+second run reports the install and keeps the file, every container (same ID and start
+time) and every secret. With the project stopped, a run through a docker wrapper that
+refuses `up` reports no setup link (not the earlier start's), and a run that restarts it
+reports the link from the restarted setup-link container. With wrappers that report
+Compose 2.20.1 and an OpenSSL without `-rawin`, a nightly signed with the release key is
+refused; a run killed by a `cp` wrapper between the zip's files leaves only its staging
+folder and starts nothing; signed with the prerelease key, the rerun installs from
+`compose-files.zip`, its signature checked in the pinned container.
 
 ### Which process holds the maintenance role
 

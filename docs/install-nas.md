@@ -90,7 +90,7 @@ Scheduler**, the usual way to run a script on a Synology NAS. It needs no SSH or
      address, such as `192.168.1.20`).
    * `TUNNEL_TOKEN`: with the tunnel only, the token from
      [the tunnel's steps](#through-a-cloudflare-tunnel). Keep the file private once it holds
-     the token.
+     the token. With another way in, the script leaves whatever is here out of the project.
    * `PROJECT_FOLDER`: where the project lives, inside a shared folder. Container Manager
      makes the `docker` shared folder, so the default works on most NAS models; on a second
      volume, change `volume1`. Keep its last part `plaingym`: the project is named after it,
@@ -99,7 +99,11 @@ Scheduler**, the usual way to run a script on a Synology NAS. It needs no SSH or
    * `RELEASE`: leave it empty for the newest release. Testers can put a nightly
      prerelease's version here, such as `v1.2.0-nightly.3`; it is checked the same way.
 
-   Change nothing below those lines, and save the file.
+   Change nothing below those lines, and save the file with Unix line endings (LF): DSM's
+   **Text Editor** package does, and so does a text editor on your computer set to Unix (LF)
+   line endings. A file saved with Windows line endings (CRLF) doesn't run: the script stops
+   at once with `Stopped: this script was saved with Windows line endings` and changes
+   nothing. Download it again and fill it in with one of those editors.
 3. **Set up your way in** first, as its section under [HTTPS](#https) says, except for
    editing `compose.yaml`: the script fills in the file for you. Local test mode needs
    nothing.
@@ -132,10 +136,14 @@ release key written in the script (a prerelease's with the prerelease key), the 
 the server installer makes. Then it downloads the release's `compose.yaml`, or
 `compose-files.zip` when Container Manager's Compose is older than 2.23.1
 ([If Container Manager refuses the file](#if-container-manager-refuses-the-file)), and
-checks it against the SHA-256 the signed manifest lists. If any check fails, it stops and
-changes nothing: no folder, no container. Only then does it create the project folder, fill
-in your values the way the steps below do, start the project (named after the folder,
-`plaingym`), wait for the setup link and write the text file. Where the NAS's own OpenSSL is
+checks it against the SHA-256 the signed manifest lists. Each download has a size limit, and
+a larger one stops the script. If any check fails, it stops and changes nothing: no folder,
+no container. Only then does it create the project folder, fill in your values the way the
+steps below do, start the project (named after the folder, `plaingym`), wait for the setup
+link and write the text file. It writes the files to a `.install-staging` folder in the
+project folder first and moves them into place once all are written, so a first run
+stopped partway (the task stopped, the volume full) leaves no half-written project: run the
+task again, and it removes that folder and installs. Where the NAS's own OpenSSL is
 too old to check the signature, the check runs in a throwaway container of the app's own
 Node.js image, pinned in the script, with no network; the script removes that image again.
 
@@ -147,7 +155,8 @@ secret, so you can paste that part when you ask for help.
 **Run it again** at any time: with a `compose.yaml` in the project folder, it downloads
 nothing and changes no file and no secret. It starts the project only if it isn't running,
 and writes what it found to the text file again, with the setup link once the gym's address
-works. To change the way in later, follow [leaving local test mode](#leaving-local-test-mode)
+works. When it starts the project, the link it writes is the one this start prints, never
+an earlier start's. To change the way in later, follow [leaving local test mode](#leaving-local-test-mode)
 and edit the `compose.yaml` in the project folder: the script never changes an installed
 file, and tells you when the values at its top differ from it. Updating works as in
 [Updating](#updating). The script's own SHA-256 is in the release's signed manifest, as
@@ -416,8 +425,10 @@ beside it. Unpack it into the project's folder on the NAS, fill in that `compose
 
 | What you see | What to do |
 | :--- | :--- |
-| The install script's result (Task Scheduler's **Action → View Result**, with **Save output results** on) ends with a line that starts with `Stopped:` | It says what to fix: a value at the script's top, the NAS's memory, Container Manager's version, or a download or signature that didn't check out. It changed nothing; fix it and run the task again. |
-| There's no `plaingym-setup.txt` in the project folder | The script stopped before it made the folder: read its result as above. |
+| The install script's result (Task Scheduler's **Action → View Result**, with **Save output results** on) ends with a line that starts with `Stopped:` | It says what to fix: a value at the script's top, the NAS's memory, Container Manager's version, or a download or signature that didn't check out (a download larger than the script expects among them). It changed nothing; fix it and run the task again. |
+| The result says `Stopped: this script was saved with Windows line endings` | The editor saved the script with Windows line endings (CRLF). Download it again, fill in its values in DSM's **Text Editor** or an editor set to Unix (LF) line endings ([step 2](#install-with-the-script)), and run the task again. |
+| There's no `plaingym-setup.txt` in the project folder | The script stopped before it made the folder, or before it started the project: read its result as above. |
+| The project folder holds only a `.install-staging` folder, or a `Caddyfile` and `postgres` folder but no `compose.yaml` | A first run stopped partway (the task stopped, or the volume was full). Free space if needed and run the task again: when its `.install-staging` folder is there (File Station or your computer may hide a name starting with a dot), the script removes it and those files and installs. If it stops saying the folder holds files of another install, they aren't its own: choose an empty folder. |
 | `plaingym-setup.txt` says the setup link is not ready yet | Fix what its `Not yet:` line says for your way in, then run the task again; it keeps everything and writes the link once the address works. |
 | The project doesn't start, saying `GYM_HOSTNAME` or `ACME_EMAIL` "is missing a value" | Fill in the line it names (step 2) and start the project again. |
 | A port is already in use | With the gym's own certificate, the NAS uses ports 80 and 443 itself: see [its step 3](#with-the-gyms-own-certificate), or take the [NAS's proxy](#behind-the-nass-reverse-proxy). In local test mode, port 8443 is taken: stop what uses it. |

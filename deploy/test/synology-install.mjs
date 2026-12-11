@@ -4,13 +4,17 @@
 // downloads, with this commit's assets (the script's own copy among them) and manifests signed by throwaway keys that
 // the script's copy trusts in place of the release keys; it changes nothing else in the script but the values an owner
 // fills in at its top.
-//   * A manifest signed by another key, and a compose.yaml that doesn't match the signed manifest, stop it before
+//   * A manifest signed by another key, a compose.yaml that doesn't match the signed manifest, a download over its
+//     size cap through a curl that doesn't enforce it, and a copy saved with Windows line endings stop it before
 //     anything starts: no project folder, no container, no volume.
 //   * In local test mode with the newest release, it installs from the one file, leaves the setup link in its text
-//     file (the link the app gives), prints no secret but the link, and reports what it found.
-//   * Run again, it reports what exists and changes nothing: the same file, containers and secrets.
+//     file (the link the app gives), prints no secret but the link, and reports what it found; a short placeholder
+//     left in TUNNEL_TOKEN with another way in hides nothing.
+//   * Run again, it reports what exists and changes nothing: the same file, containers and secrets. With the project
+//     stopped, a run reports only a setup link logged after its own start, never an earlier start's.
 //   * With a Compose older than 2.23.1 (a docker wrapper that reports one) and a nightly prerelease picked at its top,
-//     it refuses that nightly signed with the release key, then installs it from compose-files.zip.
+//     it refuses that nightly signed with the release key; a run killed between the zip's files leaves only its
+//     staging folder, and the rerun installs it from compose-files.zip.
 //
 //   node deploy/test/synology-install.mjs IMAGE UPDATER_IMAGE | --assets DIR     (as nas-install.mjs)
 //
@@ -70,7 +74,7 @@ async function startSite() {
  * The asset's script with the stand-in's address and the throwaway keys in its release-source lines, and the values
  * at its top filled in; nothing else changes.
  */
-function scriptCopy(text, name, port, values) {
+function scriptCopy(text, name, port, values, { crlf = false } = {}) {
   const lines = text.split('\n');
   const replace = (prefix, line) => {
     const at = lines.flatMap((item, index) => (item.startsWith(prefix) ? [index] : []));
@@ -81,14 +85,15 @@ function scriptCopy(text, name, port, values) {
   replace('release_key=', `release_key=${keyBody(releaseKey)}`);
   replace('prerelease_key=', `prerelease_key=${keyBody(prereleaseKey)}`);
   for (const [key, value] of Object.entries(values)) replace(`${key}="`, `${key}="${value}"`);
-  writeFileSync(join(scripts, name), lines.join('\n'));
+  writeFileSync(join(scripts, name), lines.join(crlf ? '\r\n' : '\n'));
   return name;
 }
 
 /** Runs a script copy as root, as Task Scheduler does; its exit status and everything it printed. */
-function runScript(name, ca, path = process.env.PATH) {
+function runScript(name, ca, path = process.env.PATH, environment = {}) {
   return new Promise((resolveRun, reject) => {
-    const child = spawn('sudo', ['env', `PATH=${path}`, `CURL_CA_BUNDLE=${ca}`, 'sh', `./${name}`], { cwd: scripts, stdio: ['ignore', 'pipe', 'pipe'] });
+    const variables = Object.entries(environment).map(([key, value]) => `${key}=${value}`);
+    const child = spawn('sudo', ['env', `PATH=${path}`, `CURL_CA_BUNDLE=${ca}`, ...variables, 'sh', `./${name}`], { cwd: scripts, stdio: ['ignore', 'pipe', 'pipe'] });
     let output = '';
     child.stdout.on('data', (chunk) => { output += chunk; });
     child.stderr.on('data', (chunk) => { output += chunk; });
@@ -96,6 +101,21 @@ function runScript(name, ca, path = process.env.PATH) {
     child.on('error', reject);
     child.on('close', (status) => { clearTimeout(timer); resolveRun({ status, output }); });
   });
+}
+
+/** The path of the real `tool`, outside any stand-in folder. */
+const real = (tool) => execFileSync('which', [tool], { encoding: 'utf8' }).trim();
+
+/** A folder of stand-in tools, each a shell script given by its body, for the front of a run's PATH. */
+function standIns(name, tools) {
+  const folder = join(temporary, name);
+  mkdirSync(folder);
+  for (const [tool, lines] of Object.entries(tools)) {
+    writeFileSync(join(folder, tool), ['#!/bin/sh', ...lines, ''].join('\n'));
+    chmodSync(join(folder, tool), 0o755);
+  }
+  chmodSync(folder, 0o755);
+  return folder;
 }
 
 /** Whatever a run made under a project name, removed by its Compose labels, and its folder (root's) removed by sudo. */
@@ -172,23 +192,44 @@ await runTest(async () => {
   assert.equal(result.status, 1, result.output);
   assert.match(result.output, /compose\.yaml does not match the SHA-256 in the signed manifest\. Nothing was changed\./, result.output);
   nothingMade(refusedFolder, refusedName, result.output);
-  console.log('PASS: a manifest signed by another key and a tampered compose.yaml stop the script before anything starts.');
+  // A curl before 8.4 (a stand-in that drops --max-filesize) and a compose.yaml over the script's cap, listed in the
+  // signed manifest: the size checked after the download stops it.
+  const oldCurl = standIns('old-curl', { curl: ['skip=', 'for argument do', '  shift',
+    '  if [ -n "$skip" ]; then skip=; continue; fi', '  if [ "$argument" = --max-filesize ]; then skip=1; continue; fi',
+    '  set -- "$@" "$argument"', 'done', `exec ${real('curl')} "$@"`] });
+  site.releases[stable] = release(stable, new Map([...files, ['compose.yaml', Buffer.alloc(1048577, '#')]]), { key: releaseKey });
+  result = await runScript(copy, ca, `${oldCurl}:${process.env.PATH}`);
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.output, /Stopped: Could not download compose\.yaml \(it is larger than 1048576 bytes\)\. Nothing was changed\./, result.output);
+  nothingMade(refusedFolder, refusedName, result.output);
+  // Saved with Windows line endings, as an editor might: the first check stops it, and nothing else runs.
+  site.releases[stable] = release(stable, files, { key: releaseKey });
+  result = await runScript(scriptCopy(script, 'crlf.sh', port, values(refusedFolder), { crlf: true }), ca);
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.output, /^Stopped: this script was saved with Windows line endings \(CRLF\), so it can't run\. Nothing was changed\./, result.output);
+  assert.equal(result.output.trim().split('\n').length, 1, `the stop is all it prints:\n${result.output}`);
+  nothingMade(refusedFolder, refusedName, result.output);
+  console.log('PASS: a manifest signed by another key, a tampered compose.yaml, a download over its cap and a copy with Windows line endings stop the script before anything starts.');
 
   // The newest release in local test mode, from the one file.
   site.releases[stable] = release(stable, files, { key: releaseKey });
   const folder = join(temporary, `plaingym-script-${run}`), name = `plaingym-script-${run}`;
   removeAfterwards(folder, name);
-  const installer = scriptCopy(script, 'install.sh', port, values(folder));
+  // A short placeholder left in TUNNEL_TOKEN with another way in, which the setup link's line holds: it hides nothing.
+  const installer = scriptCopy(script, 'install.sh', port, values(folder, { TUNNEL_TOKEN: 'token' }));
   const first = await runScript(installer, ca);
   assert.equal(first.status, 0, first.output);
   const installed = checkInstalled(folder, name, first, { release: `${stable} (release)`, asset: 'compose.yaml (one file)', verifier: 'this machine\'s OpenSSL' });
+  assert.match(installed.report, /^TUNNEL_TOKEN is filled in, but HTTPS_ROUTE is local, so the file leaves it out\.$/m);
   // Beside what the updater sidecar keeps there once it starts (deploy/README.md, "The updater sidecar"): the pin in
   // .env, update.sh's files and its lock and state.
   const updaterFiles = /^(?:\.env|\.update\.lock|update\.sh|lib\.sh|(?:pre)?release-signing\.pem|auto-update\.[a-z]+)$/;
   assert.deepEqual(readdirSync(folder).filter((file) => !updaterFiles.test(file)).sort(), ['compose.yaml', 'plaingym-setup.txt'],
     'the folder holds the filled-in file and the text file');
-  assert.match(readFileSync(join(folder, 'compose.yaml'), 'utf8'), /^x-https: \[&https_route local,/m);
-  console.log(`PASS: the script installed ${stable} in local test mode and left the setup link in its text file.`);
+  const installedFile = readFileSync(join(folder, 'compose.yaml'), 'utf8');
+  assert.match(installedFile, /^x-https: \[&https_route local,/m);
+  assert.doesNotMatch(installedFile, /&tunnel_token "token"/, 'the placeholder stays out of the file');
+  console.log(`PASS: the script installed ${stable} in local test mode and left the setup link in its text file, with a placeholder token left at its top.`);
 
   // Run again: it reports what exists and changes nothing.
   const before = { file: readFileSync(join(folder, 'compose.yaml')), containers: containers(installed.stack), secrets: secretValues(installed.stack) };
@@ -200,21 +241,41 @@ await runTest(async () => {
   assert.equal(containers(installed.stack), before.containers, 'a second run starts and replaces no container');
   assert.deepEqual(secretValues(installed.stack), before.secrets, 'a second run keeps every secret');
   assert.ok(readFileSync(join(folder, 'plaingym-setup.txt'), 'utf8').includes(`Setup link: ${installed.link}\n`), 'the text file keeps the link');
-  installed.stack.compose(['down', '--volumes', '--remove-orphans', '--timeout', '10']);
   console.log('PASS: a second run reported what exists and changed nothing.');
+
+  // The project stopped, and a run whose start fails (a docker stand-in that refuses `up`): the setup-link container
+  // still holds the earlier start's link in its log, but the report gives only a line logged after this run's start.
+  installed.stack.compose(['stop', '--timeout', '10']);
+  const failingUp = standIns('failing-up', { docker: ['for argument do', '  if [ "$argument" = up ]; then echo "up refused by the test" >&2; exit 1; fi',
+    'done', `exec ${real('docker')} "$@"`] });
+  const refusedStart = await runScript(installer, ca, `${failingUp}:${process.env.PATH}`);
+  assert.equal(refusedStart.status, 0, refusedStart.output);
+  assert.match(refusedStart.output, /The project is not running: starting it with the files it has\./);
+  assert.match(refusedStart.output, /Starting the project failed/);
+  assert.match(refusedStart.output, /^No setup link yet\./m, refusedStart.output);
+  assert.ok(!refusedStart.output.includes(installed.link), `an earlier start's link is not reported:\n${refusedStart.output}`);
+  assert.doesNotMatch(readFileSync(join(folder, 'plaingym-setup.txt'), 'utf8'), /^Setup link: /m, 'the text file holds no earlier start\'s link');
+  // Started for real, the report holds the link the restarted setup-link container logged.
+  const restartedAt = Date.now();
+  const restart = await runScript(installer, ca);
+  assert.equal(restart.status, 0, restart.output);
+  assert.match(restart.output, /This run started the project, which was not running\./);
+  assert.ok(readFileSync(join(folder, 'plaingym-setup.txt'), 'utf8').includes(`Setup link: ${installed.link}\n`), `the text file holds the link:\n${restart.output}`);
+  const setupLinkStart = Date.parse(docker(['inspect', '-f', '{{.State.StartedAt}}', installed.stack.container('setup-link')]).trim());
+  assert.ok(setupLinkStart >= restartedAt - 1000, 'the reported link comes from a setup-link start during this run');
+  assert.deepEqual(secretValues(installed.stack), before.secrets, 'a restart keeps every secret');
+  installed.stack.compose(['down', '--volumes', '--remove-orphans', '--timeout', '10']);
+  console.log('PASS: a run that restarts the stopped project reports only a setup link logged after its own start.');
 
   // A Compose older than 2.23.1 and a nightly prerelease: the nightly signed with the release key is refused, the
   // keys never tried in turn; signed with the prerelease key, it installs from compose-files.zip.
   // Wrappers make this machine look like a NAS: a Compose older than 2.23.1, and an OpenSSL before 3.0, whose pkeyutl
   // has no -rawin, so the signature check runs in the pinned Node.js container.
-  const wrapper = join(temporary, 'nas-tools');
-  mkdirSync(wrapper);
-  const real = (tool) => execFileSync('which', [tool], { encoding: 'utf8' }).trim();
-  writeFileSync(join(wrapper, 'docker'), `#!/bin/sh\nif [ "$1" = compose ] && [ "$2" = version ]; then echo 'Docker Compose version v2.20.1'; exit 0; fi\nexec ${real('docker')} "$@"\n`);
-  writeFileSync(join(wrapper, 'openssl'), ['#!/bin/sh', `if [ "$1" = version ]; then echo 'OpenSSL 1.1.1w  11 Sep 2023'; exit 0; fi`,
-    `if [ "$1" = pkeyutl ]; then echo 'Usage: pkeyutl [options]' >&2; exit 1; fi`, `exec ${real('openssl')} "$@"`, ''].join('\n'));
-  for (const tool of ['docker', 'openssl']) chmodSync(join(wrapper, tool), 0o755);
-  chmodSync(wrapper, 0o755);
+  const wrapper = standIns('nas-tools', {
+    docker: [`if [ "$1" = compose ] && [ "$2" = version ]; then echo 'Docker Compose version v2.20.1'; exit 0; fi`, `exec ${real('docker')} "$@"`],
+    openssl: [`if [ "$1" = version ]; then echo 'OpenSSL 1.1.1w  11 Sep 2023'; exit 0; fi`,
+      `if [ "$1" = pkeyutl ]; then echo 'Usage: pkeyutl [options]' >&2; exit 1; fi`, `exec ${real('openssl')} "$@"`],
+  });
   const oldPath = `${wrapper}:${process.env.PATH}`;
   const zipFolder = join(temporary, `plaingym-zip-${run}`), zipName = `plaingym-zip-${run}`;
   removeAfterwards(zipFolder, zipName);
@@ -225,8 +286,24 @@ await runTest(async () => {
   assert.match(result.output, /release manifest does not verify with the prerelease signing key/, result.output);
   nothingMade(zipFolder, zipName, result.output);
   site.releases[nightly] = release(nightly, files, { key: prereleaseKey, channel: 'prerelease' });
+  // A first run stopped between the zip's files, as when the task is stopped or the NAS loses power: a cp stand-in
+  // kills the script (and the subshell it copies in) at once while it copies postgres/01-roles.sh, after the Caddyfile.
+  const stopping = standIns('stopping-cp', { cp: ['case "$*" in *01-roles.sh*)',
+    '  kill -KILL "$(ps -o ppid= -p "$PPID" | tr -d " ")" "$PPID"; exit 1 ;;', 'esac', `exec ${real('cp')} "$@"`] });
+  const killedTemporary = join(temporary, 'killed-tmp');
+  mkdirSync(killedTemporary);
+  cleanups.push(() => spawnSync('sudo', ['rm', '-rf', killedTemporary], options));
+  result = await runScript(zipInstaller, ca, `${stopping}:${oldPath}`, { TMPDIR: killedTemporary });
+  assert.notEqual(result.status, 0, result.output);
+  assert.ok(existsSync(join(zipFolder, '.install-staging', 'Caddyfile')), `the stopped run had written the Caddyfile:\n${result.output}`);
+  assert.deepEqual(readdirSync(zipFolder), ['.install-staging'], 'the stopped run moved nothing into place');
+  for (const list of [['ps', '-aq'], ['volume', 'ls', '-q']])
+    assert.equal(docker([...list, '--filter', `label=com.docker.compose.project=${zipName}`]).trim(), '', `the stopped run started nothing (${list[0]})`);
+  // The rerun removes the staging folder and installs.
   result = await runScript(zipInstaller, ca, oldPath);
   assert.equal(result.status, 0, result.output);
+  assert.deepEqual(readdirSync(zipFolder).filter((file) => !updaterFiles.test(file)).sort(),
+    ['Caddyfile', 'compose.yaml', 'plaingym-setup.txt', 'postgres'], 'the rerun leaves no staging folder');
   const verifierImage = script.split('\n').find((line) => line.startsWith('verifier_image='))?.slice('verifier_image='.length);
   const zipped = checkInstalled(zipFolder, zipName, result, {
     release: `${nightly} (prerelease)`, asset: 'compose-files.zip (Compose 2.20.1 is older than 2.23.1)',
