@@ -31,7 +31,7 @@ export function usePublishSessionCounts(counts: SessionCounts | null) {
   useEffect(() => () => publish?.(null), [publish]);
 }
 
-/** The counts another panel published to the surrounding session dialog (the bookings panel's), or `null` outside a dialog or before any arrive. */
+/** The counts another panel published to the surrounding session dialog (the list of bookings and check-ins), or `null` outside a dialog or before any arrive. */
 export function useSessionCounts(): SessionCounts | null { return useContext(SessionSummaryContext)?.counts ?? null; }
 
 /** A number that changes whenever a panel or the dialog reported a change; a panel that shows counts reloads when it changes. 0 outside a dialog. */

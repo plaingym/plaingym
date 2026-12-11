@@ -119,7 +119,7 @@ export function SessionDetail({ session, options, roles, enabledModules, onSaved
   // A credential requirement's refusal of the coach swap, or of taking cover: the form then asks for a reason.
   const [coachRefusal, setCoachRefusal] = useState<RequirementRefusal | null>(null);
   const [coverRefusal, setCoverRefusal] = useState<RequirementRefusal | null>(null);
-  // Booking numbers come from whichever session panel publishes them (the bookings panel), not from an import.
+  // Booking numbers come from whichever session panel publishes them (the list of bookings and check-ins), not from an import.
   const [counts, setCounts] = useState<SessionCounts | null>(null), [changed, setChanged] = useState(0);
   useDialogOperation(busy);
   const markSaved = useDialogSaved();
