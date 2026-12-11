@@ -202,6 +202,38 @@ range: it finds the viewer's profile, filters the gym's sessions, assigns them t
 the sorted bucket starts with `width_bucket` (passed as one array literal, so the
 bind count stays fixed) and checks cover requests per session.
 
+## Credentials
+
+`GET /api/reports/credentials` lists credential standings on the gym's current
+local day; it takes no month range. It requires `reports.read` and
+`credentials.read` (owners, admins and coaches) and sends `Cache-Control:
+no-store`. `credentialReportContracts` (`contracts/reports/credentials.ts`)
+holds its query and response. Every filter is optional: `typeId` (a live type
+the viewer may see, else 404), `holder` (`members` or `staff`), `state`
+(`current`, `expiring`, `expired`, `pending` or `missing`) and `withinDays`
+(1 to 365, replacing each type's expiring window). `sort` is `expiresOn` (the
+default; rows without an expiry date last in either direction), `name`, `type`
+or `state` (expired, expiring, pending, missing, current), with `direction`;
+ties go by holder name, then type name.
+
+`credentials.query.ts` reads, inside one `forGym` transaction, the gym's live
+types (restricted ones only for `credentials.restricted`), its active members
+(status `active`, not erased) for member types and every staff profile for
+staff types, then their standings through the credentials area's batch
+`readHolderStandings` and `state.ts`. A type for both lists a staff profile
+linked to a listed member once, as the member, since they share records.
+Expiring and expired filters first find the holders with a current record
+whose expiry date is in range through `credential_records_expiry_idx`, so only
+those reach the holders query. The response names every live type the viewer
+may see, whatever the type filter, so the filter can offer them all; its rows
+carry holder, type, state and the deciding record's ID, number and dates.
+
+`credentials.tile.ts` and `PUT /api/credentials/settings/dashboard-tile`
+(`settings.manage`) turn the dashboard's credentials tile on or off against
+the gym's credential options revision (0 before any row exists), audited as
+`credential.settings.updated`. The tile's provider is
+`areas/dashboard/credentials.ts`.
+
 ## Timing and indexes
 
 `timing.test.ts` loads two synthetic gyms through app-role bulk inserts. Each has
@@ -212,7 +244,12 @@ the classes are covers their own coach took from the other (16 and 15). The
 fixture includes imports, cancellations, a June freeze with a July resume, and
 December freezes. It schedules about three visits a week per active, unfrozen
 member. The gyms use USD and JPY respectively: the schema enforces one billing
-currency per gym.
+currency per gym. The credentials check gives both gyms three types (one
+restricted) and three yearly records per member (900 each, the older ones kept
+as history), then reads the whole report and its expiring and missing filters:
+each within the time budget in at most eight statements, rows only from its
+own gym, and the expiring read's expiry range in the index condition of
+`credential_records_expiry_idx`.
 
 The attendance, members and revenue reports, and the coaching report for an owner
 and for a coach, each run over December alone, all twelve months of 2025, and

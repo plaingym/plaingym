@@ -75,9 +75,10 @@ function useOverflow() {
 /**
  * A report table at every width (`docs/ui-guidelines.md`, L1 and L4): the first column (the period) stays pinned while the
  * other columns scroll inside the table's own box, a visible hint and an edge shade show when columns are out of view, and
- * a long table pages by whole periods. The CSV always holds every row.
+ * a long table pages by whole periods. The CSV holds every row, or `csv` instead, for a report whose file leaves some
+ * shown rows out.
  */
-export function DataTable({ table, title, filename }: { table: ReportTable; title: string; filename: string }) {
+export function DataTable({ table, title, filename, csv }: { table: ReportTable; title: string; filename: string; csv?: ReportTable }) {
   const hint = useId();
   const [box, overflow] = useOverflow();
   // The page resets when the table changes (another range, period or filter).
@@ -87,7 +88,7 @@ export function DataTable({ table, title, filename }: { table: ReportTable; titl
   const from = pages[page]!, to = pages[page + 1] ?? table.rows.length;
   const pinned = 'sticky left-0 z-10 border-r border-border';
   return <div className="min-w-0 space-y-3">
-    <Button variant="outline" onClick={() => downloadCsv(table, filename)} aria-label={text('downloadNamed', { name: title })}>{text('download')}</Button>
+    <Button variant="outline" onClick={() => downloadCsv(csv ?? table, filename)} aria-label={text('downloadNamed', { name: title })}>{text('download')}</Button>
     {overflow.wide && <p id={hint} className="flex items-center gap-2 text-sm text-muted-foreground">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"
         aria-hidden="true" focusable="false" className="size-4 shrink-0"><path d="M3 12h18M7 8l-4 4 4 4M17 8l4 4-4 4" /></svg>
@@ -104,7 +105,9 @@ export function DataTable({ table, title, filename }: { table: ReportTable; titl
             const index = from + offset;
             return <tr key={index} className="border-t border-border">
               {row.map((cell, column) => column === 0
-                ? <th key={column} scope="row" className={cn(pinned, 'whitespace-nowrap bg-background py-3 pl-3 pr-2 font-normal')}>{headerCell(table, cell)}</th>
+                ? <th key={column} scope="row" className={cn(pinned, 'bg-background py-3 pl-3 pr-2 font-normal', table.textColumns?.includes(0)
+                  // A text first column (a holder's name) wraps, so the pinned column leaves room for the others on a phone.
+                  ? 'min-w-32 max-w-40 whitespace-pre-wrap wrap-anywhere sm:max-w-64' : 'whitespace-nowrap')}>{headerCell(table, cell)}</th>
                 : <td key={column} className={cn('px-2 py-3 last:pr-3', table.textColumns?.includes(column)
                   ? 'min-w-32 max-w-64 whitespace-pre-wrap wrap-anywhere sm:min-w-40'
                   // Numbers and dates stay on one line; short labels (a period status, a group type) wrap between words.

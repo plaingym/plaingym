@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Shared fixtures for component tests and the standalone browser check.
-import type { AttendanceReportResponse, CoachingReportResponse, MembersReportResponse, RevenueReportResponse } from '@plaingym/shared/contracts';
+import type { AttendanceReportResponse, CoachingReportResponse, CredentialReportResponse, MembersReportResponse, RevenueReportResponse } from '@plaingym/shared/contracts';
 
 export const fixtureId = '01900000-0000-7000-8000-000000000001';
 export const tagId = '01900000-0000-7000-8000-000000000011', otherTagId = '01900000-0000-7000-8000-000000000012';
@@ -41,3 +41,17 @@ export const revenueFixture: RevenueReportResponse['data'] = { ...range, currenc
     ], totals: { payments: 5400, refunds: index === 0 ? 0 : 6000, net: index === 0 ? 5400 : -600, netBeforeTax: index === 0 ? 4900 : -1100, netTax: 500 },
   })),
 })) };
+export const membershipTypeId = '01900000-0000-7000-8000-000000000021', checkTypeId = '01900000-0000-7000-8000-000000000022';
+const memberId = '01900000-0000-7000-8000-000000000031', staffId = '01900000-0000-7000-8000-000000000032';
+/** A governing body membership with a formula-like holder name, and a restricted background check on a coach. */
+export const credentialsFixture: CredentialReportResponse['data'] = { today: '2026-11-15',
+  types: [{ id: checkTypeId, name: 'Background check', holders: 'staff', restricted: true },
+    { id: membershipTypeId, name: 'Governing body membership', holders: 'both', restricted: false }],
+  rows: [
+    { holder: { kind: 'member', id: memberId, name: '=Avery, "Member"' }, typeId: membershipTypeId, state: 'expired',
+      recordId: fixtureId, number: 'GB-1', issuedOn: '2025-11-01', expiresOn: '2026-10-31' },
+    { holder: { kind: 'staff', id: staffId, name: 'Blake Coach' }, typeId: checkTypeId, state: 'expiring',
+      recordId: tagId, number: null, issuedOn: '2024-11-20', expiresOn: '2026-11-20' },
+    { holder: { kind: 'staff', id: staffId, name: 'Blake Coach' }, typeId: membershipTypeId, state: 'missing',
+      recordId: null, number: null, issuedOn: null, expiresOn: null },
+  ] };

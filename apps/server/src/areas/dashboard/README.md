@@ -24,6 +24,12 @@ count of open cover requests on scheduled classes that haven't started, with up 
 request's locale; `2026-03-10 22:00` for English with no country) and
 linking to `/admin/schedule?session=<id>`, which opens the class (see
 `areas/schedule/README.md`).
+`credentials.ts` provides the `credentials` mat widget for staff with `reports.read` and `credentials.read`, only
+while the gym has turned it on (`credential_settings.dashboard_tile`; off, it reads the gym's timezone and that one
+row, and returns `null` without reading the report): the count of
+holders and types that need action, with one count each for expiring, expired, missing and pending, from the
+Credentials report's read (see `areas/reports/README.md`). Restricted types count only with
+`credentials.restricted`.
 
 Mat widgets use area services and indexed last-visit reads. Active membership means member status
 `active`. Not-seen includes active members whose last visit (class or open mat) was

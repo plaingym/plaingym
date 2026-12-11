@@ -30,3 +30,10 @@
   the section reads `/api/credentials/settings` only when such a panel exists.
 
 A file may also export `order` (lower first, then by file name). Call `saved()` after saving to reload the types.
+
+Options today:
+
+* `options/tile.gym.tsx` (**Dashboard tile**): turns the dashboard's credentials tile on or off with
+  `PUT /api/credentials/settings/dashboard-tile` against the options' revision; off by default. A conflict says the
+  options changed and reloads them. The tile and the Credentials report it links to live in `features/dashboard/` and
+  `features/reports/`.

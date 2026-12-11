@@ -16,6 +16,10 @@ export const matDashboardWidgetSchema = z.discriminatedUnion('id', [
     members: z.array(dashboardMemberSchema).max(100) }),
   z.strictObject({ ...common, id: z.literal('promotion_ready'), count,
     members: z.array(dashboardMemberSchema.extend({ programId: idSchema, rankId: idSchema })).max(100) }),
+  // Shown only when the gym turns it on. `count` is every holder and type that needs action: expiring, expired, missing
+  // among active members or staff, or waiting for review; each state has its own count.
+  z.strictObject({ ...common, id: z.literal('credentials'), count,
+    states: z.strictObject({ expiring: count, expired: count, missing: count, pending: count }) }),
 ]);
 export const billingDashboardWidgetSchema = z.discriminatedUnion('id', [
   z.strictObject({ ...common, id: z.literal('mrr'), money: metricMoney }),

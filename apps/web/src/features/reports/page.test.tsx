@@ -13,12 +13,12 @@ import { createRegistries } from '../../lib/registries.js';
 import { ReportsPage, ReportsWorkspace, type ReportName } from './page.js';
 import { reportClient, type ReportClient } from './api.js';
 import * as csv from './csv.js';
-import { attendanceFixture, coachingFixture, coachingOwnFixture, coachId, membersFixture, otherCoachId, otherTagId, revenueFixture, fixtureId } from './fixtures.js';
+import { attendanceFixture, coachingFixture, coachingOwnFixture, coachId, credentialsFixture, membersFixture, otherCoachId, otherTagId, revenueFixture, fixtureId } from './fixtures.js';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 function client(): ReportClient {
   return { attendance: vi.fn(async () => attendanceFixture), members: vi.fn(async () => membersFixture), revenue: vi.fn(async () => revenueFixture),
-    coaching: vi.fn(async () => coachingFixture) };
+    coaching: vi.fn(async () => coachingFixture), credentials: vi.fn(async () => credentialsFixture) };
 }
 function provider(content: React.ReactNode) {
   return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{content}</QueryClientProvider>);
@@ -26,7 +26,7 @@ function provider(content: React.ReactNode) {
 function mount(service = client(), roles: readonly StaffRole[] = ['owner']) {
   return provider(<ReportsWorkspace gymId={fixtureId} userId={fixtureId} timezone="America/Los_Angeles" roles={roles} client={service} />);
 }
-const titles = { attendance: 'Attendance', coaching: 'Coaching', members: 'Members', revenue: 'Revenue' };
+const titles = { attendance: 'Attendance', coaching: 'Coaching', members: 'Members', revenue: 'Revenue', credentials: 'Credentials' };
 async function choose(name: ReportName) {
   await userEvent.click(screen.getByRole('tab', { name: titles[name] }));
   await screen.findAllByRole('table');
@@ -163,7 +163,7 @@ describe('report tables and CSV downloads', () => {
   it('shows members to combined coach and front desk roles while keeping revenue hidden', async () => {
     const service = client(); mount(service, ['coach', 'front_desk']);
     await screen.findByRole('table');
-    expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['Attendance', 'Coaching', 'Members']);
+    expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['Attendance', 'Coaching', 'Members', 'Credentials']);
     await choose('members'); expect(service.members).toHaveBeenCalledTimes(1);
     expect(service.revenue).not.toHaveBeenCalled();
   });
@@ -186,7 +186,7 @@ describe('report tables and CSV downloads', () => {
     mount(); await screen.findByRole('table');
     screen.getByRole('tab', { name: 'Attendance' }).focus();
     await userEvent.keyboard('{ArrowRight}'); expect(document.activeElement?.textContent).toBe('Coaching');
-    await userEvent.keyboard('{End}'); expect(document.activeElement?.textContent).toBe('Revenue');
+    await userEvent.keyboard('{End}'); expect(document.activeElement?.textContent).toBe('Credentials');
     await userEvent.keyboard('{Home}'); expect(document.activeElement?.textContent).toBe('Attendance');
   });
   it.each(['attendance', 'coaching', 'members', 'revenue'] as const)('shows %s error and retry without server details', async report => {
@@ -277,7 +277,7 @@ describe('report access through production composition', () => {
     provider(<ShellServicesContext.Provider value={services}><ReportsPage /></ShellServicesContext.Provider>);
     await screen.findByRole('table'); expect(attendance).toHaveBeenCalled();
     expect(screen.getAllByRole('tab').map(tab => tab.textContent))
-      .toEqual(role === 'coach' ? ['Attendance', 'Coaching'] : ['Attendance', 'Coaching', 'Members', 'Revenue']);
+      .toEqual(role === 'coach' ? ['Attendance', 'Coaching', 'Credentials'] : ['Attendance', 'Coaching', 'Members', 'Revenue', 'Credentials']);
     await choose('coaching'); expect(coaching).toHaveBeenCalled();
     if (role === 'coach') { expect(members).not.toHaveBeenCalled(); expect(revenue).not.toHaveBeenCalled(); }
     else { await choose('members'); expect(members).toHaveBeenCalled(); await choose('revenue'); expect(revenue).toHaveBeenCalled(); }
@@ -311,7 +311,7 @@ describe.each([360, 1280])('coaching report at %i px', width => {
   it('shows a coach only their own months under Classes you taught', async () => {
     const service = client(); service.coaching = vi.fn(async () => coachingOwnFixture);
     mount(service, ['coach']); await choose('coaching');
-    expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['Attendance', 'Coaching']);
+    expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['Attendance', 'Coaching', 'Credentials']);
     expect(screen.getByRole('heading', { name: 'Classes you taught' })).toBeDefined();
     const table = screen.getByRole('table', { name: 'Your coaching data' });
     expect(renderedCells(table)).toEqual([['Month', 'Classes taught', 'Covers'], ['October 2026', '3', '1'], ['November 2026', '0', '0']]);

@@ -93,9 +93,28 @@ restricted record by its ID answers "not found".
 | Open a record's proof file | Every staff role |
 | Attach and remove proof files | Owner, admin, front desk |
 | Add, edit, archive, restore and delete types, and set their proof files | Owner, admin |
+| Open the Credentials report and see the dashboard tile | Owner, admin, coach (restricted ones: owner and admin) |
+| Turn the dashboard tile on or off | Owner, admin |
 
 Every change to a type or a record writes an audit row in the same transaction. A record's audit row names
 its type, holder, status and dates, never its number, provider or reference.
+
+## The Credentials report and the dashboard tile
+
+**Reports → Credentials** lists, for each live credential type, every active member (member types) and every
+staff profile (staff types) with their state today: who holds it, who lapses next, and who is missing one. A
+staff profile linked to a member shares the member's records and, for a type both can hold, is listed once,
+as the member. Archived types are left out. Filter by type, by holders (active members or staff) and by state
+(current, expiring, expired, missing or waiting for review), set **Expiring within** to a number of days in
+place of each type's own warning period, and sort by expiry date (dated rows first), name, credential or
+needs-action-first. The CSV download holds the rows shown, except restricted types: owners and admins see
+those on screen, marked, but they are never in the file. Coaches see the report without restricted types.
+Front desk can't open Reports.
+
+The dashboard's **Credentials** tile is off until an owner or admin turns it on in **Settings → Credentials**
+(**Dashboard tile**). It shows staff who can open reports how many people and credentials need action
+(expiring, expired, missing or waiting for review), a line per state, each opening the report filtered to
+that state.
 
 ## Erasure and export
 

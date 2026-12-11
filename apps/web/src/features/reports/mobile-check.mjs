@@ -6,7 +6,7 @@
 import { createRequire } from 'node:module';
 import { mkdir, readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { attendanceFixture, coachingFixture, coachingOwnFixture, membersFixture, revenueFixture, fixtureId, otherTagId } from './fixtures.ts';
+import { attendanceFixture, coachingFixture, coachingOwnFixture, credentialsFixture, membersFixture, revenueFixture, fixtureId, otherTagId } from './fixtures.ts';
 const webRequire = createRequire(new URL('../../../package.json', import.meta.url));
 const e2eRequire = createRequire(new URL('../../../../../e2e/package.json', import.meta.url));
 const { build, preview } = webRequire('vite');
@@ -40,7 +40,8 @@ try {
     page.on('pageerror', error => errors.push(error.message));
     let role = 'owner', mode = 'normal';
     const requested = [];
-    const fixtures = { attendance: attendanceFixture, coaching: coachingFixture, members: membersFixture, revenue: revenueFixture };
+    const fixtures = { attendance: attendanceFixture, coaching: coachingFixture, members: membersFixture, revenue: revenueFixture,
+      credentials: credentialsFixture };
     await page.route('**/api/**', async route => {
       const path = new URL(route.request().url()).pathname;
       if (path === '/api/auth/bootstrap') return route.fulfill({ json: { data: {
@@ -58,7 +59,8 @@ try {
         data.buckets[0].tags[0].tagName = '+Tag ' + 'x'.repeat(160);
       }
       if (report === 'revenue') data.currencies[0].buckets[0].groups[0].name = '@Plan ' + 'x'.repeat(160);
-      if (mode === 'empty') { if (report === 'revenue') data.currencies = []; else data.buckets = []; }
+      if (report === 'credentials') data.rows[0].holder.name = '=Member ' + 'x'.repeat(160);
+      if (mode === 'empty') { if (report === 'revenue') data.currencies = []; else if (report === 'credentials') data.rows = []; else data.buckets = []; }
       return route.fulfill({ json: { data } });
     });
     const check = async name => {
@@ -114,17 +116,30 @@ try {
     expect([...bytes.subarray(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
     expect(bytes.toString('utf8')).toContain('"\'@Plan ');
     expect(bytes.toString('utf8')).toContain('"-10.00"');
+    await page.getByRole('tab', { name: 'Credentials', exact: true }).click();
+    await page.getByRole('table', { name: 'Credentials' }).waitFor(); await check('credentials');
+    await page.getByLabel('State').selectOption('expiring');
+    await page.getByLabel('Expiring within (days)').fill('45');
+    await page.getByRole('button', { name: 'Apply filters' }).click();
+    await page.getByRole('table', { name: 'Credentials' }).waitFor(); await check('credentials-filter');
+    const credentialDownloadEvent = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Download CSV: Credentials', exact: true }).click();
+    const credentialDownload = await credentialDownloadEvent;
+    expect(credentialDownload.suggestedFilename()).toBe('credentials-2026-11-15-expiring.csv');
+    const credentialFile = await readFile(await credentialDownload.path(), 'utf8');
+    expect(credentialFile).toContain('"\'=Member ');
+    expect(credentialFile).not.toContain('Background check');
     for (const state of ['error', 'empty']) {
       mode = state; await page.reload();
-      for (const name of ['Attendance', 'Coaching', 'Members', 'Revenue']) {
+      for (const name of ['Attendance', 'Coaching', 'Members', 'Revenue', 'Credentials']) {
         await page.getByRole('tab', { name, exact: true }).click();
         if (state === 'error') { await page.getByRole('alert').waitFor(); await expect(page.getByText('private database detail')).toHaveCount(0); }
-        else await page.getByText('No activity in this range').waitFor();
+        else await page.getByText(name === 'Credentials' ? 'Nobody matches these filters' : 'No activity in this range').waitFor();
         await check(`${name.toLowerCase()}-${state}`);
       }
     }
     role = 'coach'; mode = 'normal'; requested.length = 0; await page.reload();
-    await page.getByRole('table').waitFor(); expect(await page.getByRole('tab').count()).toBe(2);
+    await page.getByRole('table').waitFor(); expect(await page.getByRole('tab').count()).toBe(3);
     expect(requested).toEqual(['attendance']); await check('coach');
     await page.getByRole('tab', { name: 'Coaching', exact: true }).click();
     await page.getByRole('heading', { name: 'Classes you taught' }).waitFor(); await page.getByRole('table').first().waitFor();
@@ -133,7 +148,7 @@ try {
     await page.getByText('You do not have permission to view reports.').waitFor(); expect(requested).toEqual([]); await check('front-desk');
     await context.close();
   }
-  console.log('Reports passed at 360px, 768px and 1280px: all four views, program and class tag filtering, week selection, actual CSV downloads, empty and error states, coach/front-desk access, overflow, scroll hints with the last column reachable (no table scrolling at 1280px), 44px targets and axe.');
+  console.log('Reports passed at 360px, 768px and 1280px: all five views, credential filters and a CSV without restricted rows, program and class tag filtering, week selection, actual CSV downloads, empty and error states, coach/front-desk access, overflow, scroll hints with the last column reachable (no table scrolling at 1280px), 44px targets and axe.');
 } finally {
   clearTimeout(timeout);
   await browser?.close();

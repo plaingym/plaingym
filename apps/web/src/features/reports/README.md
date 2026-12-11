@@ -2,8 +2,8 @@
 # Reports
 
 `/admin/reports` registers through `reports.read`. Owners and admins see
-attendance, coaching, member activity and revenue; coaches see attendance and
-coaching. Staff assigned
+attendance, coaching, member activity, revenue and credentials; coaches see
+attendance, coaching and credentials. Staff assigned
 both coach and front desk roles also see member activity (`reports.read` plus
 `billing.read`); revenue requires `reports.revenue`. Front desk alone and
 member-only sessions cannot open the page. The server enforces access on each
@@ -21,6 +21,20 @@ down by**), from the one answer, without another request. The second control
 filters to one program or tag, including **No program** or **No tag**, so its
 visits can be read over time; its total choice is All programs or All class
 tags. The table, chart and CSV follow both controls.
+
+The **Credentials** tab, last (`credentials.tsx`), is a standing on the gym's
+current day, so the month range form and its shown-range line are hidden while
+it is selected. Its filters (credential, holders, state, **Expiring within**
+days, sort and order) apply together with **Apply filters** and survive tab
+switches; a days value outside 1 to 365 is refused without a request. The table
+has Name, Holder, Credential, State, Expires and Number; a restricted
+credential, shown only to owners and admins, is marked **(restricted)** on
+screen and left out of the CSV file (`DataTable`'s `csv` table), which keeps
+expiry dates as `YYYY-MM-DD`. A link such as
+`/admin/reports?report=credentials&state=expired` (the dashboard tile's) opens
+this tab with those filters (`state`, `holder`, `type`, `days`); unknown values
+are ignored. No types, no matching rows, and a type that isn't available each
+have their own message.
 
 The **Coaching** tab, after Attendance, shows the classes each coach taught per
 month and how many were covers, with the same month range. Owners and admins get

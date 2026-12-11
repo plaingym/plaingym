@@ -14,12 +14,20 @@ import { LoadingState, ErrorState } from '../../components/ui/states.js';
 import { reportClient, type ReportClient } from './api.js';
 import { allRows, defaultRange, text, type AttendanceBreakdown } from './data.js';
 import { AttendanceReport, CoachingReport, MembersReport, RevenueReport } from './views.js';
+import { credentialFiltersFromSearch, credentialText, CredentialsReport } from './credentials.js';
 
-export type ReportName = 'attendance' | 'coaching' | 'members' | 'revenue';
+export type ReportName = 'attendance' | 'coaching' | 'members' | 'revenue' | 'credentials';
 export function allowedReports(roles: readonly StaffRole[]): ReportName[] {
   if (!canStaff(roles, 'reports.read')) return [];
   return ['attendance', 'coaching', ...(canStaff(roles, 'billing.read') ? ['members' as const] : []),
-    ...(canStaff(roles, 'reports.revenue') ? ['revenue' as const] : [])];
+    ...(canStaff(roles, 'reports.revenue') ? ['revenue' as const] : []),
+    ...(canStaff(roles, 'credentials.read') ? ['credentials' as const] : [])];
+}
+const tabLabel = (report: ReportName) => report === 'credentials' ? credentialText('tab') : text(report);
+/** The tab a link opens (`?report=credentials`), when the viewer may see it. */
+function linkedReport(reports: readonly ReportName[], search: string): ReportName {
+  const named = new URLSearchParams(search).get('report');
+  return reports.find(report => report === named) ?? 'attendance';
 }
 interface WorkspaceProps { gymId: string; userId: string; timezone: string; roles: readonly StaffRole[]; client?: ReportClient }
 export function ReportsWorkspace(props: WorkspaceProps) {
@@ -30,7 +38,8 @@ export function ReportsWorkspace(props: WorkspaceProps) {
 function ReportsContent({ gymId, userId, timezone, client = reportClient, reports }: WorkspaceProps & { reports: ReportName[] }) {
   const [range, setRange] = useState(() => defaultRange(timezone));
   const [from, setFrom] = useState(range.from), [to, setTo] = useState(range.to);
-  const [invalid, setInvalid] = useState(false), [selected, setSelected] = useState<ReportName>('attendance');
+  const [invalid, setInvalid] = useState(false), [selected, setSelected] = useState<ReportName>(() => linkedReport(reports, window.location.search));
+  const [credentialFilters, setCredentialFilters] = useState(() => credentialFiltersFromSearch(window.location.search));
   const [granularity, setGranularity] = useState<'week' | 'month'>('month');
   const [breakdown, setBreakdown] = useState<AttendanceBreakdown>('program');
   // The program or class tag the attendance report is filtered to, in the shown breakdown.
@@ -46,7 +55,8 @@ function ReportsContent({ gymId, userId, timezone, client = reportClient, report
   }
   return <Page>
     <PageHeader title={text('title')} description={text('help')} />
-    <form className="space-y-3" onSubmit={event => {
+    {/* The credentials report is a standing on today, not a month range. */}
+    {selected !== 'credentials' && <form className="space-y-3" onSubmit={event => {
       event.preventDefault();
       const parsed = reportRangeQuerySchema.safeParse({ from, to });
       if (!parsed.success || to > currentMonth) { setInvalid(true); return; }
@@ -63,19 +73,20 @@ function ReportsContent({ gymId, userId, timezone, client = reportClient, report
       </div>
       <p id="report-range-help" className="text-sm text-muted-foreground">{text('rangeHelp', { timezone })}</p>
       {invalid && <Alert variant="error" focusOnReveal role="alert">{text('rangeError')}</Alert>}
-    </form>
+    </form>}
     <div role="tablist" aria-label={text('reportTabs')} className="flex flex-wrap gap-2">
       {reports.map((report, index) => <Button key={report} className="transition-none" role="tab" id={'report-tab-' + report} aria-controls="report-panel"
         aria-selected={selected === report} tabIndex={selected === report ? 0 : -1} variant={selected === report ? 'default' : 'outline'}
-        onClick={() => setSelected(report)} onKeyDown={event => tabKey(event, index)}>{text(report)}</Button>)}
+        onClick={() => setSelected(report)} onKeyDown={event => tabKey(event, index)}>{tabLabel(report)}</Button>)}
     </div>
     <div id="report-panel" role="tabpanel" aria-labelledby={'report-tab-' + selected} tabIndex={0} className="min-w-0 space-y-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-      <p className="text-sm text-muted-foreground">{text('shownRange', { from: monthLabel(range.from), to: monthLabel(range.to) })}</p>
+      {selected !== 'credentials' && <p className="text-sm text-muted-foreground">{text('shownRange', { from: monthLabel(range.from), to: monthLabel(range.to) })}</p>}
       {selected === 'attendance' && <AttendanceReport {...view} granularity={granularity} onGranularity={next => { setGranularity(next); setRow(allRows); }}
         breakdown={breakdown} onBreakdown={next => { setBreakdown(next); setRow(allRows); }} selected={row} onSelect={setRow} />}
       {selected === 'coaching' && <CoachingReport {...view} />}
       {selected === 'members' && <MembersReport {...view} />}
       {selected === 'revenue' && <RevenueReport {...view} />}
+      {selected === 'credentials' && <CredentialsReport gymId={gymId} userId={userId} client={client} filters={credentialFilters} onFilters={setCredentialFilters} />}
     </div>
   </Page>;
 }

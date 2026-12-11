@@ -2,7 +2,8 @@
 import { writeFile } from 'node:fs/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { and, eq, lt } from 'drizzle-orm';
-import { payments, refunds } from '@plaingym/db';
+import { credentialRecords, credentialTypes, members, payments, refunds, uuidv7 } from '@plaingym/db';
+import { addDays } from '@plaingym/shared/time';
 // eslint-disable-next-line no-restricted-imports, database/system-tables -- Test-clone statistics and optional baseline-index experiment only.
 import { openConnection } from '@plaingym/db/client';
 import { useTestDatabase } from '@plaingym/db/testing/database';
@@ -11,6 +12,7 @@ import { TestClock } from '../../core/clock.js';
 import { createAttendanceReportService } from './attendance.js';
 import { attendanceAggregate } from './attendance.query.js';
 import { createCoachingReportService } from './coaching.js';
+import { createCredentialReportService } from './credentials.js';
 import { buildFullReportGym } from './full-gym.test-helper.js';
 import { createMembersReportService } from './members.js';
 import { membersHistory } from './members.query.js';
@@ -169,6 +171,51 @@ it('counts every 2025 class for its coach, with the covers each took, and never 
   expect(own.buckets.reduce((total, bucket) => total + bucket.totals.covered, 0)).toBe(16);
   expect([...everyone.coaches, ...own.coaches].some(coach => coach.name.startsWith('JPY'))).toBe(false);
 }, 60_000);
+
+it('lists credentials for 300 members beside another gym\'s, in a few statements, with expiring found through the expiry index', async () => {
+  // Three years of yearly renewals per member: the old records stay as history, as a renewal keeps them.
+  const seed = async (target: typeof gym) => database.forGym(target.gymId, async tx => {
+    const type = (name: string, holders: string, restricted = false) => ({ id: uuidv7(), gymId: target.gymId, name, holders, expires: true, restricted });
+    const types = [type('Membership', 'members'), type('Safeguarding course', 'both'), type('Background check', 'staff', true)];
+    await tx.insert(credentialTypes).values(types);
+    const records = [...target.memberIds].flatMap((memberId, index) => [0, 1, 2].map(year => ({ id: uuidv7(), gymId: target.gymId,
+      typeId: types[index % 4 === 0 ? 1 : 0]!.id, memberId, status: 'current',
+      expiresOn: addDays('2023-12-01', year * 365 + (index * 7) % 400) })));
+    for (let start = 0; start < records.length; start += 500) await tx.insert(credentialRecords).values(records.slice(start, start + 500));
+    await tx.insert(credentialRecords).values({ id: uuidv7(), gymId: target.gymId, typeId: types[2]!.id, staffProfileId: target.coach.profileId,
+      status: 'current', expiresOn: '2026-02-01' });
+    return records.length;
+  });
+  const seeded = await seed(gym);
+  await seed(neighbour);
+  const maintenance = openConnection(database.maintenanceUrl, 1);
+  try { await maintenance.sql`analyze credential_types`; await maintenance.sql`analyze credential_records`; } finally { await maintenance.close(); }
+  const context = { ...gym, clock, staff: { userId: gym.coach.userId, roles: ['owner'] as const } };
+  const active = await database.forGym(gym.gymId, tx => tx.$count(members, and(eq(members.gymId, gym.gymId), eq(members.status, 'active'))));
+  expect(active).toBeGreaterThanOrEqual(270);
+  for (const query of [{}, { state: 'expiring' as const }, { state: 'missing' as const }]) {
+    await createCredentialReportService(database.forGym).get(context, query);
+    const measured = await measureReportStatements(database.appUrl, scope => createCredentialReportService(scope).get(context, query), true);
+    const data = measured.result.data;
+    expect(measured.milliseconds).toBeLessThan(15_000);
+    expect(measured.reportStatements.length).toBeLessThanOrEqual(8);
+    expect(data.types.map(type => type.name)).toEqual(['Background check', 'Membership', 'Safeguarding course']);
+    expect(data.rows.every(row => gym.memberIds.has(row.holder.id) || [gym.coach.profileId, gym.coach.otherProfileId].includes(row.holder.id))).toBe(true);
+    if (!('state' in query)) {
+      // Every active member for Membership and the safeguarding course, both staff profiles for that and the background check.
+      expect(data.rows).toHaveLength(active * 2 + 4);
+      expect(seeded).toBe(gym.memberIds.size * 3);
+    } else expect(data.rows.length).toBeGreaterThan(0);
+    if (query.state === 'expiring') {
+      const range = measured.plans.flatMap(plan => nodes(plan.Plan)).find(node => node['Index Name'] === 'credential_records_expiry_idx');
+      expect(range?.['Index Cond']).toMatch(/expires_on >=/);
+    }
+    const key = 'credentials-' + (query.state ?? 'all');
+    evidence[key] = { milliseconds: measured.milliseconds, statements: measured.reportStatements.length, plans: measured.plans };
+    console.info(key + ': ' + JSON.stringify({ milliseconds: measured.milliseconds, rows: data.rows.length,
+      plans: measured.plans.map(plan => ({ milliseconds: plan['Execution Time'], scans: scans(plan.Plan) })) }));
+  }
+}, 120_000);
 
 it('reads only the requested gym rows for a 24-month range, with known nonempty answers', async () => {
   const context = { ...gym, clock }, boundaries = reportBuckets(range(24), context);
