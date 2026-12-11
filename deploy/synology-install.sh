@@ -218,6 +218,11 @@ write_report() { # HEADLINE
         esac ;;
     esac
     say ''
+    say 'Updates: the project'"'"'s updater container keeps the gym up to date, so this script never updates it.'
+    say 'Nightly patches install themselves once backups are set up: a backup snapshot first, and back to the version'
+    say 'before if the new one does not start. Settings > Updates in the gym'"'"'s admin picks their nightly window and'
+    say 'offers newer releases with Update now (docs/install-nas.md, "Updates").'
+    say ''
     say '--- What this script found. When you ask for help, paste from this line on (it holds no secret). ---'
     say "Release: ${release_found:-unknown}"
     say "Install file: ${asset_found:-unknown}"
@@ -321,6 +326,7 @@ main() {
     trap 'rm -rf -- "$work"' EXIT
     trap 'exit 130' HUP INT TERM
     say "Found $folder/compose.yaml: PlainGym is installed there. This script changes nothing that exists."
+    say 'It does not update the gym either: once backups are set up, nightly patches install themselves, and Settings > Updates offers newer releases.'
     installed_token=$(installed_value x-tunnel-token tunnel_token)
     # A line never filled in still reads "${TUNNEL_TOKEN:-}": that is no token.
     case "$installed_token" in \$*) installed_token= ;; esac

@@ -622,6 +622,23 @@ keeps every secret: the init reports `kept` for each, and the setup-link service
 the same link. Removing the `secrets` volume while `pgdata` stays loses them; the `origin`
 volume holds nothing the init can't make again.
 
+**Memory.** The long-running services' limits sum to 1536 MiB (app 512, PostgreSQL 384,
+Caddy 384, updater 256), 1664 MiB with the tunnel route's `tunnel` (128), and the path adds
+no swap. What the measured stack uses is less: the whole-stack process ceiling of 750 MiB
+peak (app PSS + PostgreSQL PSS + Caddy RSS), plus Caddy's socket memory, which the missing
+sysctls leave to the kernel's maxima: the uncapped NAS Memory run measured 279.2 MiB of it
+(306.8 MiB cgroup peak) under forty paused readers
+([memory check](test/memory/README.md#the-nas-compose)). The Memory run starts neither the
+updater nor the tunnel, so their resident memory comes on top, unmeasured. The owner's guide
+therefore asks for about 1.1 GB free, 1.5 GB with room to spare (the updater and tunnel
+among it), where `install.md` asks for a 1 GB server with the installer's swap.
+`synology-install.sh` keeps its own 900 MiB `MemAvailable` floor for a new install. Below the stack's need, the per-container limits still hold each service, but
+the host can run short: it swaps if it has swap, or its out-of-memory killer stops a
+process, which may be any of the NAS's, by its own score. Compose's
+`restart: unless-stopped` starts a service again only when its container's main process
+exits; a killed child (a PostgreSQL backend, a backup's `pg_dump`) doesn't restart the
+container.
+
 #### HTTPS routes
 
 The shared `Caddyfile` serves the gym as a snippet, `(gym)`, with the same logs, origin
@@ -860,7 +877,9 @@ The owner fills in the values at its top (`GYM_HOSTNAME`, `ACME_EMAIL`, `HTTPS_R
    reported.
 4. **The report:** it waits up to ten minutes (three after the first `Not yet:`) for the
    setup-link service's last useful line, and prints and writes `plaingym-setup.txt` in the
-   folder: the setup link (or setup complete, or what to fix) with next steps, then what it
+   folder: the setup link (or setup complete, or what to fix) with next steps, a paragraph
+   on updates (nightly patches install themselves through the updater, and **Settings →
+   Updates** offers newer releases, so the script never updates the gym), then what it
    found (release, asset, how the signature was checked, route, address, project, `uname -m`
    and `-r`, the Synology model and DSM version where `/proc/sys/kernel/syno_hw_version` and
    `/etc.defaults/VERSION` exist, free memory, Docker, Compose and OpenSSL versions, each
@@ -875,7 +894,8 @@ The owner fills in the values at its top (`GYM_HOSTNAME`, `ACME_EMAIL`, `HTTPS_R
 report: it reads the installed file's route and address, and the release the project runs
 (the updater's `APP_IMAGE` pin in `.env`, else the file's own), says where the values
 at its top differ, runs `up -d` only when the `app` container isn't running, and writes the
-report again. It never replaces an installed file, so it doesn't update.
+report again. It never replaces an installed file, so it doesn't update; the line after the
+one that finds the install says so and names the updater's two paths.
 
 **Tests.** `release/nas-assets.test.mjs` checks the script's keys against the two `.pem`
 files, its repository against `install.sh`'s, its empty defaults, and that each route and
@@ -890,9 +910,10 @@ curl wrapper that drops `--max-filesize`, and a copy saved with CRLF line ending
 prints only its `Stopped:` line) each stop it with no folder, container, volume or network
 made; the newest release installs from the one file with a short `TUNNEL_TOKEN`
 placeholder left at the top, the text file holds the link `gym-app setup-link` gives, and
-neither it nor the output holds any secret file's value but the setup token, once; a
-second run reports the install and keeps the file, every container (same ID and start
-time) and every secret. With the project stopped, a run through a docker wrapper that
+neither it nor the output holds any secret file's value but the setup token, once; the
+text file, and a second run's output and text file, say that nightly patches install
+themselves and that Settings > Updates offers newer releases; a second run reports the
+install and keeps the file, every container (same ID and start time) and every secret. With the project stopped, a run through a docker wrapper that
 refuses `up` reports no setup link (not the earlier start's), and a run that restarts it
 reports the link from the restarted setup-link container. With wrappers that report
 Compose 2.20.1 and an OpenSSL without `-rawin`, a nightly signed with the release key is

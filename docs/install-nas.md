@@ -45,8 +45,22 @@ four ways to get there, and you pick one with a line in it ([HTTPS](#https)):
 ## What you need first
 
 * **A NAS with an amd64 (Intel or AMD) or arm64 processor** that runs Docker containers
-  (on a Synology NAS, the **Container Manager** package), with **about 1 GB of memory
-  free** for the gym and room on its storage for the gym's data.
+  (on a Synology NAS, the **Container Manager** package), with **about 1.1 GB of memory
+  free** for the gym (1.5 GB leaves room to spare) and room on its storage for the gym's
+  data. That is the peak of the app, PostgreSQL and Caddy: up to 750 MiB for the three
+  together (the most the memory check allows), plus the network buffers Caddy holds when
+  many visitors on slow connections load pages at once, measured at up to about 280 MiB
+  ([memory check](../deploy/test/memory/README.md#the-nas-compose)). The project's
+  `updater` container, and with the tunnel its `tunnel` container, use memory on top of
+  that, which the memory check doesn't measure; the 1.5 GB leaves room for them. The
+  [one-command install](install.md) gets by on a server with 1 GB in all because its host
+  setup keeps those buffers small and adds swap, and nothing else runs there; a NAS install
+  has neither, and shares the NAS with its other packages. The install script stops on a
+  NAS with less than 900 MiB free. Between that and 1.1 GB the gym runs, but a busy moment
+  can leave the NAS short of memory: it then slows down while it uses its own swap, if it
+  has any, or stops a process to free memory, the gym's or one of the NAS's own. Docker
+  starts a gym service again when its container stops, but not when only a process inside
+  it was stopped (a backup then fails, or the gym shows errors for a moment).
 * **A domain name** you control, for every way but local test mode. The gym will live at a
   name under it, such as `gym.example.org`.
 * **For the tunnel:** a Cloudflare account with your domain on it (Cloudflare runs the
@@ -124,13 +138,14 @@ Scheduler**, the usual way to run a script on a Synology NAS. It needs no SSH or
 6. **Run it.** Select the task and choose **Run**. The first run downloads the release and
    its images and takes a few minutes.
 7. **Open the text file.** In File Station, open the project folder (`docker/plaingym`) and
-   the file `plaingym-setup.txt`. It holds the setup link, the next steps, and what the
-   script found on the NAS. **Copy the link somewhere safe**: it is private, and whoever has
+   the file `plaingym-setup.txt`. It holds the setup link, the next steps, how the gym
+   updates, and what the script found on the NAS. **Copy the link somewhere safe**: it is private, and whoever has
    it can create the owner account. Then go on with [step 7 below](#install-by-hand): open
    the link and run the setup wizard.
 
 What the script does, in order: it checks that it runs as root, the NAS's processor (amd64
-or arm64), that about 1 GB of memory is free, and the versions of Docker and Docker
+or arm64), that at least 900 MiB of memory is free (see
+[what you need first](#what-you-need-first) for how much the gym uses), and the versions of Docker and Docker
 Compose. It downloads the release's signed manifest and checks its signature with the
 release key written in the script (a prerelease's with the prerelease key), the same check
 the server installer makes. Then it downloads the release's `compose.yaml`, or
@@ -147,7 +162,9 @@ task again, and it removes that folder and installs. Where the NAS's own OpenSSL
 too old to check the signature, the check runs in a throwaway container of the app's own
 Node.js image, pinned in the script, with no network; the script removes that image again.
 
-The text file prints no secret but the setup link. Its part under "What this script found"
+The text file prints no secret but the setup link. After the next steps it says how the gym
+updates: once backups are set up, nightly patches install themselves, and **Settings →
+Updates** offers newer releases ([Updates](#updates)). Its part under "What this script found"
 (the release, the install file, the way in, the processor, kernel, model and DSM version,
 the Docker and Compose versions, each container's state and whether Caddy started) holds no
 secret, so you can paste that part when you ask for help.
@@ -158,8 +175,10 @@ and writes what it found to the text file again, with the setup link once the gy
 works. When it starts the project, the link it writes is the one this start prints, never
 an earlier start's. To change the way in later, follow [leaving local test mode](#leaving-local-test-mode)
 and edit the `compose.yaml` in the project folder: the script never changes an installed
-file, and tells you when the values at its top differ from it. Updating works as in
-[Updating](#updating). The script's own SHA-256 is in the release's signed manifest, as
+file, and tells you when the values at its top differ from it. Nor does it update the gym,
+and a second run says so: once backups are set up, the project's `updater` container
+installs nightly patches itself, and **Settings → Updates** offers newer releases
+([Updates](#updates)). The script's own SHA-256 is in the release's signed manifest, as
 `nas.synology-install.sh`. On another machine with Docker Compose 2, run it with
 `sudo sh synology-install.sh`.
 
@@ -355,10 +374,26 @@ volume on the NAS, not in a file you copy. Each backup carries the encryption ke
 only with the backup private key, so a backup and that key are enough to
 [restore the gym](restoring.md) on a new install.
 
+**Where the backup key is:** the backup private key (a block of text beginning
+`AGE-SECRET-KEY-`, or the file you downloaded) is only where you kept it when the setup
+wizard showed it, such as your password manager. The NAS holds only its public half, so it
+can make backups but not open them. If you lost the key, replace it under
+**Settings → Integrations → Backups** while the gym still runs: the new key opens only the
+backups taken after it, and the backups taken before stay readable only with the old key
+([replacing the backup key](self-hosting.md#after-setup)).
+
 Never delete the project's volumes, `secrets` and `pgdata` above all. New secrets can't
 open the old database or the payment and email settings stored in it. (The `origin` volume
 holds only the address check's value and local test mode's certificate; the init makes new
 ones if it goes.)
+
+**Never delete a file in the `secrets` volume either**, not even one that looks unused, and
+don't empty it from a shell or another container. The `init` container only checks whether
+each file is there, so on the next start it makes a new value for a missing one without a
+warning: a new encryption key (`APP_ENCRYPTION_KEY`) can't open the payment, email and other
+settings stored with the old one, and a new database password no longer matches the one
+PostgreSQL has, so the app can't connect. Only a [restore](restoring.md) from a backup,
+with the backup private key, gets the gym back from there.
 
 ## Updates
 

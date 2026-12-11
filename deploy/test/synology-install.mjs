@@ -10,6 +10,8 @@
 //   * In local test mode with the newest release, it installs from the one file, leaves the setup link in its text
 //     file (the link the app gives), prints no secret but the link, and reports what it found; a short placeholder
 //     left in TUNNEL_TOKEN with another way in hides nothing.
+//   * Its text file, and a second run's output, say that nightly patches install themselves and that Settings >
+//     Updates offers newer releases, so the script is never the way to update.
 //   * Run again, it reports what exists and changes nothing: the same file, containers and secrets. With the project
 //     stopped, a run reports only a setup link logged after its own start, never an earlier start's.
 //   * With a Compose older than 2.23.1 (a docker wrapper that reports one) and a nightly prerelease picked at its top,
@@ -143,6 +145,15 @@ const containers = (stack) => ['init', 'postgres', 'app', 'caddy', 'setup-link',
 const secretValues = (stack) => stack.compose(['run', '--rm', '--no-deps', '-T', '--entrypoint', 'sh', 'init', '-c',
   `cd ${secretDirectory} && for file in *; do printf "%s=%s\\n" "$file" "$(cat "$file")"; done`]).trim().split('\n');
 
+/** The report's updates paragraph: nightly patches install themselves, and Settings > Updates offers newer releases. */
+function assertNamesUpdates(text, what) {
+  const flat = text.replace(/\s+/g, ' ');
+  assert.match(flat, /Updates: the project's updater container keeps the gym up to date, so this script never updates it\./, `the ${what} says how the gym updates:\n${text}`);
+  assert.match(flat, /Nightly patches install themselves once backups are set up/, `the ${what} says nightly patches install themselves:\n${text}`);
+  assert.match(flat, /Settings > Updates in the gym's admin picks their nightly window and offers newer releases with Update now/,
+    `the ${what} names Settings > Updates for newer releases:\n${text}`);
+}
+
 /** A finished install: the report in its text file with the link the app gives, and no secret but the link printed. */
 function checkInstalled(folder, name, { output }, expected) {
   const report = readFileSync(join(folder, 'plaingym-setup.txt'), 'utf8');
@@ -157,6 +168,7 @@ function checkInstalled(folder, name, { output }, expected) {
   assert.match(report, /^Architecture: (amd64|arm64) \(uname -m: \S+\)$/m);
   assert.match(report, /^Docker: \d+\.\d+/m);
   assert.match(report, /^Compose: \d+\.\d+\.\d+ \((plugin|standalone)\)$/m);
+  assertNamesUpdates(report, 'text file');
   for (const [file, value] of secretValues(stack).map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)])) {
     if (file === 'setup_token') {
       assert.equal(value, link[3], 'the link carries the setup token');
@@ -237,6 +249,9 @@ await runTest(async () => {
   assert.equal(second.status, 0, second.output);
   assert.match(second.output, /PlainGym is installed there\. This script changes nothing that exists\./);
   assert.match(second.output, /The project is running; nothing was started\./);
+  assert.match(second.output, /^It does not update the gym either: once backups are set up, nightly patches install themselves, and Settings > Updates offers newer releases\.$/m);
+  assertNamesUpdates(second.output, 'second run\'s output');
+  assertNamesUpdates(readFileSync(join(folder, 'plaingym-setup.txt'), 'utf8'), 'second run\'s text file');
   assert.ok(readFileSync(join(folder, 'compose.yaml')).equals(before.file), 'a second run keeps compose.yaml');
   assert.equal(containers(installed.stack), before.containers, 'a second run starts and replaces no container');
   assert.deepEqual(secretValues(installed.stack), before.secrets, 'a second run keeps every secret');
