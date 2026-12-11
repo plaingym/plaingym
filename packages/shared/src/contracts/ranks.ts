@@ -6,6 +6,7 @@ import {
 } from './common.js';
 import { contentPackSchema } from '../packs.js';
 import type { RoutePermission } from '../permissions.js';
+import { credentialOverrideReasonSchema } from './credentials.requirements.js';
 
 const nameSchema = z.string().trim().min(1);
 const nonnegativeInt = z.int32().nonnegative();
@@ -64,16 +65,26 @@ export const createRankRequestSchema = rankSchema.pick({
 export const updateRankRequestSchema = createRankRequestSchema.omit({ rankSystemId: true }).partial()
   .extend({ revision: revisionSchema })
   .refine((value) => Object.keys(value).length > 1, 'Supply at least one change');
-/** The service resolves both IDs and rejects a program/rank outside rankSystemId. */
+/**
+ * The service resolves both IDs and rejects a program/rank outside rankSystemId. A member who doesn't hold a credential
+ * the gym requires for promotion current on the promotion's day is refused (`conflict`, reason `credential_requirement`)
+ * unless `overrideReason` is given; an override is audited with it.
+ */
 export const createPromotionRequestSchema = z.strictObject({
   memberId: idSchema, programId: idSchema, rankId: idSchema, rankSystemId: idSchema,
   subRank: nonnegativeInt, promotedAt: instantSchema, notes: z.string().nullable().optional(),
+  overrideReason: credentialOverrideReasonSchema.optional(),
 });
 export const bulkPromoteRequestSchema = createPromotionRequestSchema.omit({ memberId: true }).extend({
   memberIds: z.array(idSchema).min(1).max(100).refine(
     (ids) => new Set(ids).size === ids.length, 'A member may be promoted only once per request',
   ),
 });
+/**
+ * The criterion every promotion carries while the gym requires a credential for promotion: how many of the required
+ * types the member holds current today, of how many. It names no type.
+ */
+export const credentialCriterionId = 'credential-requirements';
 export const criterionProgressSchema = z.strictObject({
   providerId: nameSchema, labelKey: nameSchema,
   current: z.number().finite().nonnegative(), target: z.number().finite().nonnegative(), met: z.boolean(),
@@ -140,6 +151,7 @@ export const ranksContracts = {
   bulkPromote: { method: 'post', path: '/api/promotions/bulk', permission: manage,
     body: bulkPromoteRequestSchema, response: z.strictObject({ data: z.array(promotionSchema).min(1).max(100) }) },
   eligibility: { method: 'get', path: '/api/promotions/eligibility', permission: manage,
+    description: 'Each rank\'s criteria, then the `credential-requirements` criterion while the gym requires a credential for promotion.',
     query: eligibilityListQuerySchema, response: listResponseSchema(promotionEligibilitySchema) },
   listPacks: { method: 'get', path: '/api/content-packs', permission: configure,
     query: paginationSchema, response: listResponseSchema(installedPackSchema) },

@@ -101,5 +101,17 @@ and then commit one member at a time. If a later member fails, earlier promotion
 remain saved; reload history before retrying. Duplicate or backward promotions
 within one program are rejected, including concurrent requests.
 
+Credential types required for promotion (`docs/credentials.md`, Requirements) add a
+`credential-requirements` criterion (label `ranks/ranks:credentials`: required types
+held current or expiring, out of those required) to eligibility and the dashboard,
+judged on today in the gym's zone, and nothing while no type is required. A
+restricted type counts there without being named. Promote checks the same types in
+its transaction on the promotion's gym-zone day: a member lacking one is a 409
+`credential_requirement` (`criteria.ts`, `assertPromotionCredentials`) unless the
+request carries an `overrideReason`, which is audited as
+`credential.requirement_overridden` with the promotion. A bulk request without a
+reason checks every member before promoting any; with one, each member's override is
+audited. `memberProgress` (the portal) leaves the criterion out.
+
 Rank edits use revisions. Content packs seed missing records and preserve the
 gym's names, colors, order, sub-ranks, and criteria when reapplied.

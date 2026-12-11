@@ -8,6 +8,7 @@ import { Button } from '../../components/ui/button.js';
 import { Dialog, DialogActions, DialogCancel } from '../../components/ui/dialog.js';
 import { Input } from '../../components/ui/input.js';
 import { CheckboxField, Select, Textarea } from '../../components/ui/select.js';
+import { RequirementOverride, requirementRefusalIn, withOverrideReason, type RequirementRefusal } from '../credentials/requirements.js';
 import { calendarInstant } from './calendar.js';
 import { Checkboxes, CoachHint, CoachWarnings, Field, ZoneNote, check, message, text, type ScheduleOptions } from './session.js';
 
@@ -16,12 +17,16 @@ export function ClassEditor({ template, options, tags, onSaved, onClose, standal
   { template?: ClassTemplate; options: ScheduleOptions; tags: readonly ClassTag[]; onSaved: () => Promise<void>; onClose: () => void; standalone?: boolean }) {
   const [notice, setNotice] = useState(''), [busy, setBusy] = useState(false);
   const [coachId, setCoachId] = useState(template?.coachId ?? '');
+  // A credential requirement's refusal of the chosen coach; a new coach or tag choice is judged afresh.
+  const [refusal, setRefusal] = useState<RequirementRefusal | null>(null);
   const coachHintId = useId(), capacityHelpId = useId();
   // A capacity change on an existing weekly class also reaches its upcoming sessions that still have the old one.
   const editingWeekly = !!template && !standalone;
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); const form = new FormData(event.currentTarget);
     const value = (key: string) => String(form.get(key) ?? '');
+    // A reason goes only after a credential requirement refused the coach, and staff gave one to save anyway.
+    const overrideReason = refusal ? value('overrideReason').trim() : '';
     const common = { name: value('name'), coachId: value('coachId') || null, capacity: value('capacity') ? Number(value('capacity')) : null,
       notes: value('notes') || null, programIds: form.getAll('programIds').map(String), tagIds: form.getAll('tagIds').map(String) };
     const weekdays = form.getAll('weekdays').map(Number);
@@ -33,14 +38,14 @@ export function ClassEditor({ template, options, tags, onSaved, onClose, standal
         let startsAt: string, endsAt: string;
         try { startsAt = calendarInstant(value('startsAt'), options.timezone); endsAt = calendarInstant(value('endsAt'), options.timezone); }
         catch { setNotice(text('invalidTime')); return; }
-        result = await api.POST('/api/schedule/sessions', { body: createClassSessionRequestSchema.parse({ ...common, startsAt, endsAt }) });
+        result = await api.POST('/api/schedule/sessions', { body: withOverrideReason(createClassSessionRequestSchema.parse({ ...common, startsAt, endsAt }), overrideReason) });
       } else {
         const when = { localStartTime: value('localStartTime'), durationMinutes: Number(value('durationMinutes')) };
         // Creating takes several weekdays and makes one class per day in one save; editing keeps the class's single weekday.
         result = template
           ? await api.PUT('/api/schedule/templates/{id}', { params: { path: { id: template.id } },
-            body: { ...updateClassTemplateRequestSchema.parse({ ...common, ...when, weekday: Number(value('weekday')), revision: template.revision }) } })
-          : await api.POST('/api/schedule/templates', { body: createClassTemplateRequestSchema.parse({ ...common, ...when, weekdays }) });
+            body: withOverrideReason(updateClassTemplateRequestSchema.parse({ ...common, ...when, weekday: Number(value('weekday')), revision: template.revision }), overrideReason) })
+          : await api.POST('/api/schedule/templates', { body: withOverrideReason(createClassTemplateRequestSchema.parse({ ...common, ...when, weekdays }), overrideReason) });
         const error = result.error as { error?: { details?: { reason?: unknown; startsAt?: unknown } } } | undefined;
         const details = result.response.status === 409 ? error?.error?.details : undefined;
         if (Array.isArray(details?.reason) && details.reason.includes('capacityBelowBooked')) {
@@ -49,6 +54,8 @@ export function ClassEditor({ template, options, tags, onSaved, onClose, standal
           return;
         }
       }
+      const refused = result.response.status === 409 ? requirementRefusalIn(result.error) : null;
+      if (refused) { setRefusal(refused); return; }
       check(result.response); await onSaved(); onClose();
     } catch (error) { setNotice(message(error)); } finally { setBusy(false); }
   }
@@ -72,7 +79,7 @@ export function ClassEditor({ template, options, tags, onSaved, onClose, standal
           <Field label={text('duration')}><Input name="durationMinutes" type="number" min={1} step={1} required defaultValue={template?.durationMinutes ?? 60}/></Field>
         </>}
         <div className="grid min-w-0 gap-2"><Field label={text('coach')}><Select name="coachId" defaultValue={template?.coachId ?? ''}
-          onChange={(event) => setCoachId(event.target.value)}
+          onChange={(event) => { setCoachId(event.target.value); setRefusal(null); }}
           aria-describedby={options.coaches.length ? undefined : coachHintId}><option value="">{text('unassigned')}</option>{options.coaches.map((coach) => <option key={coach.id} value={coach.id}>{coach.name}</option>)}</Select></Field>
           <CoachWarnings coachId={coachId} coaches={options.coaches}/>
           <CoachHint id={coachHintId} coaches={options.coaches}/></div>
@@ -82,6 +89,7 @@ export function ClassEditor({ template, options, tags, onSaved, onClose, standal
         <Checkboxes legend={text('programs')} name="programIds" items={options.programs} {...(template ? { checked: template.programIds } : {})} emptyNote={text('noProgramNote')}/>
         <Checkboxes legend={text('tags')} name="tagIds" items={tags} {...(template ? { checked: template.tagIds } : {})}/>
         <div className="sm:col-span-2"><Field label={text('notes')}><Textarea name="notes" defaultValue={template?.notes ?? ''}/></Field></div>
+        {refusal && <RequirementOverride refusal={refusal} kind="coach"/>}
       </fieldset>
       <ZoneNote zone={options.timezone}/>
       <DialogActions>

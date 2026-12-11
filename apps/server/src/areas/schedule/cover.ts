@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, asc, desc, eq, gt, inArray, lte } from 'drizzle-orm';
-import { forGym, auditEvents, classCoverRequests, classSessions, staffProfiles, staffRoles, revisionGuard, assertRevised, type Transaction } from '@plaingym/db';
+import { forGym, auditEvents, classCoverRequests, classSessions, classSessionTags, staffProfiles, staffRoles, revisionGuard, assertRevised, type Transaction } from '@plaingym/db';
 import { AppError, type Clock } from '@plaingym/shared';
-import { classCoverRequestSchema, coverRequestActionSchema, requestCoverRequestSchema,
-  type ClassCoverRequest, type ClassSession, type CoverRequestAction, type RequestCoverRequest } from '@plaingym/shared/contracts';
+import { classCoverRequestSchema, coverRequestActionSchema, coverSessionRequestSchema, requestCoverRequestSchema,
+  type ClassCoverRequest, type ClassSession, type CoverRequestAction, type CoverSessionRequest, type RequestCoverRequest } from '@plaingym/shared/contracts';
+import { assertCoachCredentials, classDay } from '../credentials/requirements.js';
 import type { MutationContext } from '../../core/interfaces/common.js';
 import { createContextTranslator } from '../../core/language.js';
 import { withJobTransaction, type JobTransaction } from '../../infra/jobs/index.js';
@@ -23,6 +24,8 @@ export interface CoverDependencies {
   respond: (tx: Transaction, gymId: string, row: SessionRow) => Promise<ClassSession>;
   /** The request and cover emails' job; the configured one by default. */
   notice?: Pick<CoverNotice, 'enqueue'>;
+  /** The gym's time zone, read before a transaction opens: taking cover judges the class's credential requirements on its day. */
+  timezone: (gymId: string) => Promise<string>;
 }
 
 function missing(): never { throw new AppError('not_found', 'Schedule record not found'); }
@@ -136,8 +139,8 @@ export function createCoverService(deps: CoverDependencies) {
         return deps.respond(tx, context.gymId, row);
       });
     },
-    async coverSession(context: MutationContext, sessionId: string, input: CoverRequestAction) {
-      const { requestId } = coverRequestActionSchema.parse(input);
+    async coverSession(context: MutationContext, sessionId: string, input: CoverSessionRequest) {
+      const { requestId, overrideReason } = coverSessionRequestSchema.parse(input), timezone = await deps.timezone(context.gymId);
       return withJobTransaction(scope, context.gymId, async transaction => {
         const { tx } = transaction, row = await lockSession(tx, sessionId), request = await requestOf(tx, sessionId, requestId);
         if (request.status !== 'open') refuse('notOpen', 'cover_not_open');
@@ -145,6 +148,11 @@ export function createCoverService(deps: CoverDependencies) {
         const { profileId } = await actorOf(tx, context);
         if (profileId === null) refuse('noStaffProfile', 'no_staff_profile');
         if (profileId === request.requestedBy) refuse('ownRequest', 'own_request');
+        // A coach who doesn't meet the class's credential requirements on its day can't take it without a reason.
+        const tagIds = (await tx.select({ tagId: classSessionTags.tagId }).from(classSessionTags).where(eq(classSessionTags.sessionId, sessionId)))
+          .map(tag => tag.tagId);
+        await assertCoachCredentials(tx, context, { coachId: profileId, tagIds, day: classDay(row.startsAt, timezone), overrideReason,
+          now: clock.now(), target: { type: 'session', id: sessionId } });
         // The locked row's own revision: a cover names the request, never a revision.
         const guard = revisionGuard(classSessions.revision, row.revision);
         const afterRow = assertRevised(await tx.update(classSessions).set({ coachId: profileId, revision: guard.next })

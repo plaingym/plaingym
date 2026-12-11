@@ -9,6 +9,7 @@ import { ApiError } from '../../lib/api.js';
 import { ShellServicesContext } from '../../app/context.js';
 import { createShellServices, type ShellBootstrap } from '../../app/services.js';
 import { stubWarnings, warning } from '../credentials/warnings.test-helper.js';
+import { CredentialRequirementError } from '../credentials/requirements.api.js';
 import type { RanksClient } from './api.js';
 import { Criteria, RanksWorkspace } from './page.js';
 import { RankEditor } from './rank-editor.js';
@@ -243,6 +244,23 @@ describe('rank management', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Record promotion' }).hasAttribute('disabled')).toBe(false));
     fireEvent.click(screen.getByRole('button', { name: 'Record promotion' }));
     await waitFor(() => expect(client.call).toHaveBeenCalledWith('promote', expect.objectContaining({ memberId, rankSystemId: system.id, subRank: 1, notes: 'Coach reviewed' })));
+  });
+
+  it('asks for a reason when a required credential refuses the promotion, and records it with the reason', async () => {
+    const client = makeClient();
+    vi.mocked(client.call).mockRejectedValueOnce(new CredentialRequirementError({ typeNames: ['Mat insurance'], unnamed: false }));
+    start(<MemberRanksPanel timezone="UTC" gymId={gymId} memberId={memberId} promote client={client}/>);
+    await screen.findByText('No promotions recorded yet.');
+    fireEvent.change(screen.getByLabelText('Promotion date and time'), { target: { value: '2026-10-22T12:00' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Record promotion' }).hasAttribute('disabled')).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: 'Record promotion' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('This member doesn\'t hold a credential required for promotion: Mat insurance.');
+    expect(vi.mocked(client.call).mock.calls[0]![1]).not.toHaveProperty('overrideReason');
+    fireEvent.change(screen.getByLabelText('Reason to go ahead anyway'), { target: { value: 'Card renewed at the desk' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Record promotion' }));
+    await waitFor(() => expect(client.call).toHaveBeenLastCalledWith('promote', expect.objectContaining({ memberId, overrideReason: 'Card renewed at the desk' })));
+    expect(await screen.findByText('Saved.')).toBeDefined();
+    expect(screen.queryByLabelText('Reason to go ahead anyway')).toBeNull();
   });
 });
 

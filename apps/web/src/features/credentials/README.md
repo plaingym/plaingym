@@ -29,6 +29,14 @@
 * `options/checkin.type.tsx`: the type editor's **Check-in requirement** panel, which turns `requiredToCheckIn` on or
   off and sets its grace period in days; a type holding only staff gets a note instead. Staff check-in's reason
   dialog lives with the roster in `features/attendance/panels.tsx`.
+* `options/requirements.type.tsx`: the type editor's **Requirements** panel: required for promotion (a type members
+  hold) and required to coach, off, for all classes or for chosen class tags (a type staff hold).
+* `requirements.tsx` and `requirements.api.ts`: what the ranks and schedule screens use when a requirement refuses
+  them. `requirementErrorOf` turns a 409 `credential_requirement` into a `CredentialRequirementError`;
+  `RequirementOverride` shows the refusal (the type names, or only "doesn't meet the requirements" when a restricted
+  type is unmet for a reader who may not see it) with the reason field that lets staff go ahead; `withOverrideReason`
+  adds the reason to a request. `ClassCoachLapse` badges a class whose coach lapsed after assignment, from
+  `POST /api/credentials/coach-lapses` (`credentials.read`; nothing without a query client or on a failed read).
 
 ## Option slots
 

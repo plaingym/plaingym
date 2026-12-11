@@ -19,6 +19,7 @@ import { HelpTip } from '../../components/ui/help-tip.js';
 import { calendarDate, calendarInstant, localTime } from './calendar.js';
 import { useBootstrap } from '../../app/context.js';
 import { StaffCredentialWarnings } from '../credentials/warning-badge.js';
+import { ClassCoachLapse, RequirementOverride, requirementRefusalIn, withOverrideReason, type RequirementRefusal } from '../credentials/requirements.js';
 
 export const text = (key: string) => t('schedule/schedule:' + key);
 /** A badge that shrinks and wraps like a name: any badge of a narrow week-view card, and a long tag in the session dialog. */
@@ -115,6 +116,9 @@ export function SessionDetail({ session, options, roles, enabledModules, onSaved
   // The coach the swap form's select picks, for this revision of the session; the saved coach otherwise.
   const [picked, setPicked] = useState<{ revision: number; coachId: string } | null>(null);
   const pickedCoach = picked?.revision === session.revision ? picked.coachId : session.coachId;
+  // A credential requirement's refusal of the coach swap, or of taking cover: the form then asks for a reason.
+  const [coachRefusal, setCoachRefusal] = useState<RequirementRefusal | null>(null);
+  const [coverRefusal, setCoverRefusal] = useState<RequirementRefusal | null>(null);
   // Booking numbers come from whichever session panel publishes them (the bookings panel), not from an import.
   const [counts, setCounts] = useState<SessionCounts | null>(null), [changed, setChanged] = useState(0);
   useDialogOperation(busy);
@@ -179,12 +183,14 @@ export function SessionDetail({ session, options, roles, enabledModules, onSaved
     event?.preventDefault();
     const formElement = event?.currentTarget, form = formElement ? new FormData(formElement) : null;
     const id = session.id, revision = session.revision;
+    const overrideReason = kind === 'coach' && coachRefusal ? String(form?.get('overrideReason') ?? '').trim() : '';
     setBusy(true); setNotice('');
     try {
       const params = { path: { id } };
       const result = kind === 'cancel' ? await api.POST('/api/schedule/sessions/{id}/cancel', { params,
         body: { revision, ...(notifying ? { notify: true, channels, ...(emailing ? { note } : {}) } : {}) } })
-        : kind === 'coach' ? await api.POST('/api/schedule/sessions/{id}/coach', { params, body: { revision, coachId: String(form?.get('coachId') ?? '') || null } })
+        : kind === 'coach' ? await api.POST('/api/schedule/sessions/{id}/coach', { params, body: { revision, coachId: String(form?.get('coachId') ?? '') || null,
+          ...(overrideReason ? { overrideReason } : {}) } })
         : kind === 'capacity' ? await api.PATCH('/api/schedule/sessions/{id}/capacity', { params, body: { revision, capacity: form?.get('capacity') ? Number(form.get('capacity')) : null } })
         : await api.PATCH('/api/schedule/sessions/{id}/notes', { params, body: { revision, notes: String(form?.get('notes') ?? '') || null } });
       const error = result.error as { error?: { details?: { reason?: unknown } } } | undefined;
@@ -198,6 +204,9 @@ export function SessionDetail({ session, options, roles, enabledModules, onSaved
         check(refreshed.response); onSaved(parseResponse(classSessionResponseSchema, refreshed.data).data);
         setChanged(value => value + 1); return;
       }
+      const refused = kind === 'coach' && result.response.status === 409 ? requirementRefusalIn(result.error) : null;
+      if (refused) { setCoachRefusal(refused); return; }
+      if (kind === 'coach') setCoachRefusal(null);
       check(result.response); if (formElement) markSaved(formElement);
       onSaved(parseResponse(classSessionResponseSchema, result.data).data); setNotice(text('saved'));
       // The note belongs to this cancellation: a later cancel of the same session (after a restore) starts with an empty box.
@@ -210,12 +219,16 @@ export function SessionDetail({ session, options, roles, enabledModules, onSaved
     event?.preventDefault();
     const formElement = event?.currentTarget;
     const coverNote = formElement ? String(new FormData(formElement).get('coverNote') ?? '').trim() : '';
+    const overrideReason = kind === 'take' && formElement ? String(new FormData(formElement).get('overrideReason') ?? '').trim() : '';
     const params = { path: { id: session.id } }, body = { requestId: cover?.id ?? '' };
     setBusy(true); setNotice('');
     try {
       const result = kind === 'ask' ? await api.POST('/api/schedule/sessions/{id}/cover-request', { params, body: coverNote ? { note: coverNote } : {} })
-        : kind === 'take' ? await api.POST('/api/schedule/sessions/{id}/cover', { params, body })
+        : kind === 'take' ? await api.POST('/api/schedule/sessions/{id}/cover', { params, body: { ...body, ...(overrideReason ? { overrideReason } : {}) } })
         : await api.POST('/api/schedule/sessions/{id}/cover-request/withdraw', { params, body });
+      const refused = kind === 'take' && result.response.status === 409 ? requirementRefusalIn(result.error) : null;
+      if (refused) { setCoverRefusal(refused); return; }
+      setCoverRefusal(null);
       const error = result.error as { error?: { details?: { reason?: unknown } } } | undefined;
       const reasons = result.response.status === 409 ? error?.error?.details?.reason : undefined;
       if (Array.isArray(reasons) && reasons.includes('session_started')) {
@@ -279,7 +292,9 @@ export function SessionDetail({ session, options, roles, enabledModules, onSaved
         {tags.filter((tag) => session.tagIds.includes(tag.id)).map((tag) => <Badge key={tag.id} tone="muted" className={wrappingBadgeClass}>{tag.name}</Badge>)}
         {cover && <Badge tone="warning">{text('needsCover')}</Badge>}</dd></div>
       <div><dt className="text-sm text-muted-foreground">{text('coach')}</dt><dd className="flex flex-wrap items-center gap-2">{options.coaches.find((coach) => coach.id === session.coachId)?.name ?? text('unassigned')}
-        <CoachWarnings coachId={session.coachId} coaches={options.coaches}/></dd></div>
+        <CoachWarnings coachId={session.coachId} coaches={options.coaches}/>
+        {/* A coach whose credential lapsed after they were set stays the coach; the class shows the lapse. */}
+        {session.coachId && <ClassCoachLapse sessionId={session.id} version={`${session.revision}:${session.coachId}`}/>}</dd></div>
       <div><dt className="text-sm text-muted-foreground">{text('capacity')}</dt><dd>{session.capacity ?? text('unlimited')}</dd></div>
       {counts && <div className="sm:col-span-2"><dt className="text-sm text-muted-foreground">{text('bookings')}</dt>
         <dd className="font-medium" data-testid="session-counts">{countsSummary(counts, session.capacity)}</dd>
@@ -297,20 +312,25 @@ export function SessionDetail({ session, options, roles, enabledModules, onSaved
         <Button type="submit" variant="outline" className="w-full sm:w-auto" disabled={busy}>{text('askForCover')}</Button>
       </form>}
       {(offerTake || offerWithdraw) && <div className="flex flex-col gap-2 sm:flex-row">
-        {offerTake && <Button disabled={busy} onClick={() => void changeCover('take')}>{text('coverClass')}</Button>}
+        {offerTake && !coverRefusal && <Button disabled={busy} onClick={() => void changeCover('take')}>{text('coverClass')}</Button>}
         {offerWithdraw && <Button variant="outline" disabled={busy} onClick={() => void changeCover('withdraw')}>{text('withdrawCover')}</Button>}
       </div>}
+      {offerTake && coverRefusal && <form onSubmit={(event) => void changeCover('take', event)} className="space-y-3">
+        <RequirementOverride refusal={coverRefusal} kind="coach" disabled={busy}/>
+        <Button type="submit" className="w-full sm:w-auto" disabled={busy}>{text('coverClass')}</Button>
+      </form>}
       {offerTake && <CoachWarnings coachId={staffProfileId} coaches={options.coaches}/>}
     </div>}
     {notice && <p role="status" className="rounded-md border border-border bg-muted p-3 text-sm">{notice}</p>}
     {manage && <div className="space-y-4">
       <Button variant="outline" className="w-full sm:w-auto" disabled={busy} onClick={() => { setNotice(''); setEditing(true); }}>{text('editSession')}</Button>
-      <form key={'coach-' + session.revision} onSubmit={(event) => void change('coach', event)} className="flex flex-col gap-2 sm:flex-row sm:items-end">
+      <form key={'coach-' + session.revision} onSubmit={(event) => void change('coach', event)} className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-end">
         <div className="flex-1"><Field label={text('coach')}><Select name="coachId" defaultValue={session.coachId ?? ''} disabled={busy}
-          onChange={(event) => setPicked({ revision: session.revision, coachId: event.target.value })}
+          onChange={(event) => { setPicked({ revision: session.revision, coachId: event.target.value }); setCoachRefusal(null); }}
           aria-describedby={options.coaches.length ? undefined : coachHintId}>
           <option value="">{text('unassigned')}</option>{options.coaches.map((coach) => <option key={coach.id} value={coach.id}>{coach.name}</option>)}</Select></Field></div>
-        <Button type="submit" variant="outline" disabled={busy}>{text('swapCoach')}</Button></form>
+        <Button type="submit" variant="outline" disabled={busy}>{text('swapCoach')}</Button>
+        {coachRefusal && <div className="w-full"><RequirementOverride refusal={coachRefusal} kind="coach" disabled={busy}/></div>}</form>
       {/* The saved coach's warnings show beside their name above; a different pick shows its own here. */}
       {pickedCoach !== session.coachId && <CoachWarnings coachId={pickedCoach} coaches={options.coaches}/>}
       <CoachHint id={coachHintId} coaches={options.coaches}/>
@@ -357,6 +377,8 @@ export function SessionForm({ session, options, tags, siblings, onSaved, onCance
     onSaved: (session: ClassSession) => void; onCancel: () => void }) {
   const [busy, setBusy] = useState(false), [notice, setNotice] = useState(''), coachHintId = useId();
   const [coachId, setCoachId] = useState(session.coachId ?? '');
+  // A credential requirement's refusal of the coach or a newly added tag: the form then asks for a reason.
+  const [refusal, setRefusal] = useState<RequirementRefusal | null>(null);
   useDialogOperation(busy);
   const zone = options.timezone, start = new Date(session.startsAt);
   const duration = Math.max(1, Math.round((Date.parse(session.endsAt) - Date.parse(session.startsAt)) / 60_000));
@@ -372,11 +394,14 @@ export function SessionForm({ session, options, tags, siblings, onSaved, onCance
       // Another session of the same weekly class may not start at exactly the same instant (409 from the server).
       const taken = (instant: string) => siblings.some((other) => other.id !== session.id && other.templateId === session.templateId && Date.parse(other.startsAt) === Date.parse(instant));
       if (moved && session.templateId && taken(startsAt)) { setNotice(text('occupied')); return; }
-      const body = updateClassSessionRequestSchema.parse({ name: value('name'), startsAt, endsAt, coachId: value('coachId') || null,
+      const overrideReason = refusal ? value('overrideReason').trim() : '';
+      const body = withOverrideReason(updateClassSessionRequestSchema.parse({ name: value('name'), startsAt, endsAt, coachId: value('coachId') || null,
         capacity: value('capacity') ? Number(value('capacity')) : null, notes: session.notes,
-        programIds: form.getAll('programIds').map(String), tagIds: form.getAll('tagIds').map(String), revision: session.revision });
+        programIds: form.getAll('programIds').map(String), tagIds: form.getAll('tagIds').map(String), revision: session.revision }), overrideReason);
       const params = { path: { id: session.id } };
       const result = await api.PUT('/api/schedule/sessions/{id}', { params, body });
+      const refused = result.response.status === 409 ? requirementRefusalIn(result.error) : null;
+      if (refused) { setRefusal(refused); return; }
       if (result.response.status === 409) {
         const error: unknown = result.error;
         const code = typeof error === 'object' && error !== null && 'error' in error
@@ -397,7 +422,7 @@ export function SessionForm({ session, options, tags, siblings, onSaved, onCance
       <Field label={text('localStartTime')}><Input name="time" type="time" required defaultValue={localTime(start, zone)}/></Field>
       <Field label={text('duration')}><Input name="durationMinutes" type="number" min={1} step={1} required defaultValue={duration}/></Field>
       <div className="grid min-w-0 gap-2"><Field label={text('coach')}><Select name="coachId" defaultValue={session.coachId ?? ''}
-        onChange={(event) => setCoachId(event.target.value)}
+        onChange={(event) => { setCoachId(event.target.value); setRefusal(null); }}
         aria-describedby={options.coaches.length ? undefined : coachHintId}><option value="">{text('unassigned')}</option>
         {options.coaches.map((coach) => <option key={coach.id} value={coach.id}>{coach.name}</option>)}</Select></Field>
         <CoachWarnings coachId={coachId} coaches={options.coaches}/>
@@ -405,6 +430,7 @@ export function SessionForm({ session, options, tags, siblings, onSaved, onCance
       <Field label={text('capacity')}><Input name="capacity" type="number" min={1} step={1} defaultValue={session.capacity ?? ''}/></Field>
       <Checkboxes legend={text('programs')} name="programIds" items={options.programs} checked={session.programIds} emptyNote={text('noProgramNote')}/>
       <Checkboxes legend={text('tags')} name="tagIds" items={tags} checked={session.tagIds}/>
+      {refusal && <RequirementOverride refusal={refusal} kind="coach"/>}
     </fieldset>
     <ZoneNote zone={zone}/>
     <DialogActions>

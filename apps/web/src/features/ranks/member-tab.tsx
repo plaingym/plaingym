@@ -15,6 +15,7 @@ import { ranksClient, type RanksClient } from './api.js';
 import { Criteria, Field } from './page.js';
 import { text } from './rank-editor.js';
 import { MemberCredentialWarnings } from '../credentials/warning-badge.js';
+import { CredentialRequirementError, RequirementOverride, type RequirementRefusal } from '../credentials/requirements.js';
 
 export function MemberRanksPanel({ gymId, memberId, promote, client = ranksClient, timezone }: {
   timezone: string; gymId: string; memberId: string; promote: boolean; client?: RanksClient;
@@ -22,6 +23,8 @@ export function MemberRanksPanel({ gymId, memberId, promote, client = ranksClien
   const cache = useQueryClient(), key = ['ranks', gymId];
   const [programChoice, setProgram] = useState(''), [rankChoice, setRank] = useState('');
   const [message, setMessage] = useState(''), [busy, setBusy] = useState(false);
+  // A credential requirement's refusal of the last promotion: the form then asks for a reason to record it anyway.
+  const [refusal, setRefusal] = useState<RequirementRefusal | null>(null);
   const catalog = useQuery({ queryKey: [...key, 'profile-catalog'], queryFn: async () => {
     const [programs, systems] = await Promise.all([client.programs(), client.systems()]);
     const ranks = (await Promise.all(systems.map((system) => client.ranks(system.id)))).flat();
@@ -49,14 +52,20 @@ export function MemberRanksPanel({ gymId, memberId, promote, client = ranksClien
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); if (!program?.rankSystemId || !rank || unknownSubRank) return;
     const element = event.currentTarget, form = new FormData(element); setBusy(true); setMessage('');
+    // Sent only once a credential requirement refused this promotion and staff gave a reason.
+    const overrideReason = refusal ? String(form.get('overrideReason') ?? '').trim() : '';
     try {
       await client.call('promote', { memberId, programId, rankId, rankSystemId: program.rankSystemId,
-        subRank, promotedAt: new Date(String(form.get('promotedAt'))).toISOString(), notes: String(form.get('notes') ?? '').trim() || null });
+        subRank, promotedAt: new Date(String(form.get('promotedAt'))).toISOString(), notes: String(form.get('notes') ?? '').trim() || null,
+        ...(overrideReason ? { overrideReason } : {}) });
       // The sub-rank moves on to the next step, so the emptied date keeps a second press from recording that one too.
       for (const name of ['promotedAt', 'notes']) (element.elements.namedItem(name) as HTMLInputElement).value = '';
-      setSubChoice(null);
+      setSubChoice(null); setRefusal(null);
       await cache.invalidateQueries({ queryKey: key }); setMessage(text('saved'));
-    } catch (error) { setMessage(text(error instanceof ApiError && error.status === 409 ? 'conflict' : 'error')); }
+    } catch (error) {
+      if (error instanceof CredentialRequirementError) setRefusal(error.refusal);
+      else setMessage(text(error instanceof ApiError && error.status === 409 ? 'conflict' : 'error'));
+    }
     finally { setBusy(false); }
   }
   const retry = () => void cache.invalidateQueries({ queryKey: key });
@@ -84,11 +93,11 @@ export function MemberRanksPanel({ gymId, memberId, promote, client = ranksClien
       <MemberCredentialWarnings memberId={memberId}/>
       {message && <p role="status" className="rounded-md border border-border bg-muted p-3 text-sm">{message}</p>}
       <fieldset disabled={busy} className="min-w-0 space-y-4">
-        <Field label={text('program')}><Select value={programId} onChange={(event) => { setProgram(event.target.value); setRank(''); setSubChoice(null); }}>
+        <Field label={text('program')}><Select value={programId} onChange={(event) => { setProgram(event.target.value); setRank(''); setSubChoice(null); setRefusal(null); }}>
           {programs.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
         </Select></Field>
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label={text('targetRank')}><Select value={rankId} onChange={(event) => { setRank(event.target.value); setSubChoice(null); }}>
+          <Field label={text('targetRank')}><Select value={rankId} onChange={(event) => { setRank(event.target.value); setSubChoice(null); setRefusal(null); }}>
             {ranks.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
           </Select></Field>
           <Field label={text('subRank')}><Select value={unknownSubRank ? '' : subRank} onChange={(event) => setSubChoice({ rankId, subRank: Number(event.target.value) })}>
@@ -103,6 +112,7 @@ export function MemberRanksPanel({ gymId, memberId, promote, client = ranksClien
           <Criteria criteria={progress.data.criteria}/></div>}
         <Field label={text('promotedAt')}><Input name="promotedAt" type="datetime-local" required/></Field>
         <Field label={text('notes')}><Input name="notes"/></Field>
+        {refusal && <RequirementOverride refusal={refusal} kind="promotion"/>}
         {/* Until the first answer the sub-rank isn't known yet. */}
         <Button type="submit" className="w-full sm:w-auto" disabled={!programId || !rankId || progress.isLoading || unknownSubRank}>{text('promote')}</Button>
       </fieldset>

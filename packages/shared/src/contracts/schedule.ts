@@ -4,6 +4,14 @@ import type { EndpointContract } from './definition.js';
 import { classSessionStatusSchema } from './states.js';
 import { idSchema, instantSchema, listResponseSchema, paginationSchema, revisionSchema } from './common.js';
 import type { RoutePermission } from '../permissions.js';
+import { credentialOverrideReasonSchema } from './credentials.requirements.js';
+
+/**
+ * A staff override of a coaching requirement. Setting a coach who doesn't hold a credential the class requires current
+ * on its day is refused (`conflict`, reason `credential_requirement`) unless a reason is given; an override is audited
+ * with it. A coach whose credential lapses later stays the class's coach.
+ */
+const coachOverride = { overrideReason: credentialOverrideReasonSchema.optional() };
 
 const readSchedule = { kind: 'staff', capability: 'bookings.manage' } as const satisfies RoutePermission;
 const manageSchedule = { kind: 'staff', capability: 'schedule.manage' } as const satisfies RoutePermission;
@@ -61,10 +69,11 @@ export const classTagListQuerySchema = paginationSchema.extend({ search: z.strin
  * duration and mappings.
  */
 export const createClassTemplateRequestSchema = classTemplateFieldsSchema.omit({ weekday: true }).extend({
-  weekdays: z.array(classTemplateFieldsSchema.shape.weekday).min(1).refine((days) => new Set(days).size === days.length, 'Choose each weekday at most once'),
+  ...coachOverride,
+  weekdays:z.array(classTemplateFieldsSchema.shape.weekday).min(1).refine((days) => new Set(days).size === days.length, 'Choose each weekday at most once'),
 });
 /** Full replacement keeps weekday, local time, duration and mappings in one revision-guarded save. */
-export const updateClassTemplateRequestSchema = classTemplateFieldsSchema.extend({ revision: revisionSchema });
+export const updateClassTemplateRequestSchema = classTemplateFieldsSchema.extend({ revision: revisionSchema, ...coachOverride });
 export const classTemplateSchema = classTemplateFieldsSchema.extend({
   id: idSchema, createdAt: instantSchema, revision: revisionSchema,
 });
@@ -86,10 +95,10 @@ const sessionFieldsSchema = z.strictObject({
   tagIds: relatedIdsSchema,
 });
 const orderedTimes = (value: { startsAt: string; endsAt: string }) => Date.parse(value.endsAt) > Date.parse(value.startsAt);
-export const createClassSessionRequestSchema = sessionFieldsSchema.refine(orderedTimes, {
+export const createClassSessionRequestSchema = sessionFieldsSchema.extend(coachOverride).refine(orderedTimes, {
   path: ['endsAt'], message: 'Session must end after it starts',
 });
-export const updateClassSessionRequestSchema = sessionFieldsSchema.extend({ revision: revisionSchema }).refine(orderedTimes, {
+export const updateClassSessionRequestSchema = sessionFieldsSchema.extend({ revision: revisionSchema, ...coachOverride }).refine(orderedTimes, {
   path: ['endsAt'], message: 'Session must end after it starts',
 });
 /** A session's open cover request: its requesting coach (a staff profile) and their note. */
@@ -114,7 +123,7 @@ export const classSessionListQuerySchema = paginationSchema.extend({
 }).refine((value) => Date.parse(value.until) > Date.parse(value.from), {
   path: ['until'], message: 'Range must end after it starts',
 });
-export const swapSessionCoachRequestSchema = z.strictObject({ coachId: idSchema.nullable(), revision: revisionSchema });
+export const swapSessionCoachRequestSchema = z.strictObject({ coachId: idSchema.nullable(), revision: revisionSchema, ...coachOverride });
 export const updateSessionNotesRequestSchema = z.strictObject({ notes: z.string().nullable(), revision: revisionSchema });
 /** Capacity changes use the same session lock as booking, cancellation and waitlist promotion. */
 export const updateSessionCapacityRequestSchema = z.strictObject({ capacity: z.int32().positive().nullable(), revision: revisionSchema });
@@ -122,6 +131,8 @@ export const updateSessionCapacityRequestSchema = z.strictObject({ capacity: z.i
 export const requestCoverRequestSchema = z.strictObject({ note: z.string().max(500).optional() });
 /** Withdrawing or taking a cover request names the request; the session's revision is read under its lock. */
 export const coverRequestActionSchema = z.strictObject({ requestId: idSchema });
+/** Taking cover names the request, with an override reason when the class requires a credential the caller lacks. */
+export const coverSessionRequestSchema = coverRequestActionSchema.extend(coachOverride);
 const removedResponseSchema = z.strictObject({ data: z.strictObject({ id: idSchema }) });
 
 /** Contract metadata only. Stale revisions use the shared conflict error (409). */
@@ -144,7 +155,7 @@ export const scheduleContracts = {
   swapCoach: { method: 'post', path: '/api/schedule/sessions/{id}/coach', permission: manageSchedule, params: scheduleIdParamsSchema, body: swapSessionCoachRequestSchema, response: classSessionResponseSchema },
   requestCover: { method: 'post', path: '/api/schedule/sessions/{id}/cover-request', permission: manageSchedule, params: scheduleIdParamsSchema, body: requestCoverRequestSchema, response: classSessionResponseSchema },
   withdrawCover: { method: 'post', path: '/api/schedule/sessions/{id}/cover-request/withdraw', permission: manageSchedule, params: scheduleIdParamsSchema, body: coverRequestActionSchema, response: classSessionResponseSchema },
-  coverSession: { method: 'post', path: '/api/schedule/sessions/{id}/cover', permission: manageSchedule, params: scheduleIdParamsSchema, body: coverRequestActionSchema, response: classSessionResponseSchema },
+  coverSession: { method: 'post', path: '/api/schedule/sessions/{id}/cover', permission: manageSchedule, params: scheduleIdParamsSchema, body: coverSessionRequestSchema, response: classSessionResponseSchema },
   updateNotes: { method: 'patch', path: '/api/schedule/sessions/{id}/notes', permission: manageNotes, params: scheduleIdParamsSchema, body: updateSessionNotesRequestSchema, response: classSessionResponseSchema },
   updateCapacity: { method: 'patch', path: '/api/schedule/sessions/{id}/capacity', permission: manageSchedule, params: scheduleIdParamsSchema, body: updateSessionCapacityRequestSchema, response: classSessionResponseSchema },
 } as const satisfies Record<string, EndpointContract>;
@@ -161,6 +172,7 @@ export type ClassSession = z.infer<typeof classSessionSchema>;
 export type ClassCoverRequest = z.infer<typeof classCoverRequestSchema>;
 export type RequestCoverRequest = z.infer<typeof requestCoverRequestSchema>;
 export type CoverRequestAction = z.infer<typeof coverRequestActionSchema>;
+export type CoverSessionRequest = z.infer<typeof coverSessionRequestSchema>;
 export type CreateClassSessionRequest = z.infer<typeof createClassSessionRequestSchema>;
 export type UpdateClassSessionRequest = z.infer<typeof updateClassSessionRequestSchema>;
 export type ClassSessionListQuery = z.infer<typeof classSessionListQuerySchema>;

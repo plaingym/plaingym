@@ -18,6 +18,7 @@ import { Badge, StackedItem, StackedList } from '../../components/ui/table.js';
 import { RankEditor, text } from './rank-editor.js';
 import { ranksClient, type RanksClient } from './api.js';
 import { MemberCredentialWarnings } from '../credentials/warning-badge.js';
+import { CredentialRequirementError, refusalText } from '../credentials/requirements.js';
 
 const value = (form: FormData, name: string) => String(form.get(name) ?? '').trim();
 const card = 'space-y-4 rounded-xl border border-border bg-card p-4 sm:p-6';
@@ -64,7 +65,9 @@ export function RanksWorkspace({ gymId, configure, promote, client = ranksClient
     setBusy(true); setMessage(''); setUnread(false);
     try { await action(); await cache.invalidateQueries({ queryKey: key }); setMessage(text('saved')); setUnread(readFailed()); return true; }
     catch (error) {
-      setMessage(text(error instanceof ApiError && error.status === 409 ? 'conflict' : 'error'));
+      // The ready list offers only members who meet the requirements; one who lapsed since it loaded refuses the batch.
+      setMessage(error instanceof CredentialRequirementError ? refusalText(error.refusal, 'promotion')
+        : text(error instanceof ApiError && error.status === 409 ? 'conflict' : 'error'));
       await cache.invalidateQueries({ queryKey: key }); return false;
     } finally { setBusy(false); }
   }

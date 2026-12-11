@@ -1432,5 +1432,7 @@
   {"method": "POST", "path": "/api/credentials/warnings", "permission": {"kind": "staff", "capability": "credentials.read"}},
   {"method": "PATCH", "path": "/api/credentials/types/{typeId}/reminders", "permission": {"kind": "staff", "capability": "settings.manage"}},
   {"method": "PATCH", "path": "/api/credentials/settings/digest", "permission": {"kind": "staff", "capability": "settings.manage"}},
-  {"method": "PUT", "path": "/api/credentials/types/{typeId}/checkin", "permission": {"kind": "staff", "capability": "settings.manage"}}
+  {"method": "PUT", "path": "/api/credentials/types/{typeId}/checkin", "permission": {"kind": "staff", "capability": "settings.manage"}},
+  {"method": "PUT", "path": "/api/credentials/types/{typeId}/requirements", "permission": {"kind": "staff", "capability": "settings.manage"}},
+  {"method": "POST", "path": "/api/credentials/coach-lapses", "permission": {"kind": "staff", "capability": "credentials.read"}}
 ]

@@ -152,7 +152,8 @@ review or missing gets a badge naming the type and the state (with the expiry da
 * beside the coach of a class, under the **Coach** select of a weekly class, a session's coach swap and its edit
   form (for the coach picked), and beside **Cover this class** for the coach about to take the cover.
 
-A warning never blocks anything: staff still check in, promote and assign as before. The check-in kiosk's own
+A warning never blocks anything: staff still check in, promote and assign as before (a requirement, below, is
+what can refuse a promotion or a coach). The check-in kiosk's own
 screen never shows a warning, since others can see it. A type applies to the people who can hold it: a member
 type to members, a staff type to staff profiles, both to both, and a member and a staff profile linked to each
 other count for both. An archived type warns of nothing. A restricted type's warnings show only to owners and
@@ -195,6 +196,38 @@ members who never held the type get their grace period from then; turning it off
 while it's off. Changing the requirement is a change to the type: it needs the type's current revision and writes an
 audit row.
 
+## Promotion and coaching requirements
+
+A type can be required for promotion, for coaching, or both. Both are off for every type until an owner or admin
+turns them on in the type's **Requirements** panel (**Settings → Credentials**, then edit the type):
+
+* **Required for promotion** (a type that members hold): every program's promotions need it. A member who doesn't
+  hold it current (or expiring) isn't ready to grade: the ranks page, the member's promotion form and the
+  dashboard show a **Required credentials held** criterion next to the others. Promoting such a member is refused,
+  naming the types they lack. A promotion is judged on its own day in the gym's time zone: a backdated one compares
+  each record's expiry date with that day, while a record's status is the one it has now (a record added since
+  counts, a revoked one doesn't). A bulk promotion where any member lacks a required type promotes none of them.
+* **Required to coach** (a type that staff hold), for all classes or only for classes with chosen class tags: a
+  coach who doesn't hold it current (or expiring) on the class's day can't be made a class's coach. That covers the
+  coach of a weekly class (judged on today), a class's coach swap and edit form, and taking a cover request (judged on
+  the class's own day). Changing a class's tags checks only the requirements the change adds for its coach; moving
+  a class to another day checks its coach again on the new day.
+
+There is no grace period: an expired record doesn't count. Staff who still want to go ahead give a reason in the
+refusal's form; the promotion or coach then goes through, and an audit row records the override with the reason, the
+types and the promotion or class.
+
+A requirement is checked when a coach is set, never afterwards. A coach whose credential lapses later stays the
+class's coach: the class shows a badge beside the coach naming the lapsed type, until it is renewed or the coach
+changes.
+
+A requirement on a restricted type is enforced for every role. A coach or front desk user who is refused, or who sees
+a class's badge, reads only that the person doesn't meet the class's (or the promotion's) requirements, never the
+type's name or state; owners and admins see the type. The promotion criterion counts it without naming it.
+
+Archiving a type turns its requirements off until it is restored. Setting the requirements needs the type's current
+revision and writes an audit row.
+
 ## Who sees and changes what
 
 | Action | Roles |
@@ -206,6 +239,9 @@ audit row.
 | Attach and remove proof files | Owner, admin, front desk |
 | Add, edit, archive, restore and delete types, set their proof files, turn a type's warnings on or off, and set its check-in requirement | Owner, admin |
 | Check in a member past a check-in requirement's grace period, with a reason | Every staff role that records attendance |
+| Set a type's promotion and coaching requirements | Owner, admin |
+| Go ahead with a promotion or a coach despite a requirement, giving a reason | Whoever may promote, set the coach or take the cover |
+| See a class's lapsed coach badge | Every staff role (restricted types unnamed except to owner and admin) |
 | Open the Credentials report and see the dashboard tile | Owner, admin, coach (restricted ones: owner and admin) |
 | Turn the dashboard tile on or off | Owner, admin |
 | Set a type's reminders and turn the staff digest on or off | Owner, admin |
@@ -244,3 +280,5 @@ in `apps/web/src/features/credentials/`. The routes are in the OpenAPI document 
 `holders.query.ts` reads each holder's best record and state for many holders and types in one batch, for
 any screen or job that needs standings. Screens show warnings through `warning-badge.tsx`, which reads every
 holder a screen lists with one `POST /api/credentials/warnings`; no screen computes a state itself.
+`requirements.ts` holds the promotion and coaching checks that ranks and the schedule call inside their own
+transactions; a refusal is a 409 `conflict` whose `details.reason` is `credential_requirement`.

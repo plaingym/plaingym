@@ -46,6 +46,7 @@
   "classes": "Classes since promotion",
   "days": "Days at rank",
   "age": "Minimum age (years)",
+  "credentials": "Required credentials held",
   "save": "Save",
   "cancel": "Cancel",
   "ready": "Ready for promotion",

@@ -19,7 +19,9 @@ import { restoreNotice, type RestoreNotice } from '../announcements/restored.js'
 import { withJobTransaction } from '../../infra/jobs/index.js';
 import { createCoverService, openCoverRequest, openCoverRequests } from './cover.js';
 import type { CoverNotice } from './cover.notices.js';
-import type { ClassCoverRequest, CoverRequestAction, RequestCoverRequest } from '@plaingym/shared/contracts';
+import type { ClassCoverRequest, CoverRequestAction, CoverSessionRequest, RequestCoverRequest } from '@plaingym/shared/contracts';
+import { assertCoachCredentials, classDay } from '../credentials/requirements.js';
+import { credentialDay } from '../credentials/state.js';
 import messages from '../../../../../locales/en/schedule/schedule.json' with { type: 'json' };
 
 const t = createContextTranslator({ 'schedule/schedule': messages });
@@ -118,6 +120,7 @@ export function createScheduleService(options: { scope?: typeof forGym; clock?: 
     await writeAudit(tx, { gymId: context.gymId, actorKind: context.actor.kind, ...(context.actor.kind === 'user' ? { actorUserId: context.actor.userId } : {}), action: 'schedule.' + action, targetType: 'schedule', targetId: id, before, after, occurredAt: clock.now() });
   };
   const cover = createCoverService({ scope, clock, audit, snapshot: sessionSnapshot, ...(options.coverNotice ? { notice: options.coverNotice } : {}),
+    timezone: async gymId => (await settings.get(gymId)).timezone,
     respond: async (tx, gymId, row) => sessionView(tx, row, await readBookingRules(tx, gymId), clock.now()) });
   /**
    * Gives a template's upcoming scheduled and cancelled sessions that still hold its previous capacity the new one,
@@ -241,7 +244,7 @@ export function createScheduleService(options: { scope?: typeof forGym; clock?: 
     },
     /** One template per requested weekday, all in one transaction: a refused or failed save makes none. */
     async createTemplates(context: MutationContext, input: CreateClassTemplateRequest): Promise<ClassTemplate[]> {
-      const value = createClassTemplateRequestSchema.parse(input), { programIds, tagIds, weekdays, ...fields } = value;
+      const value = createClassTemplateRequestSchema.parse(input), { programIds, tagIds, weekdays, overrideReason, ...fields } = value;
       const { timezone } = await settings.get(context.gymId);
       return safe(() => scope(context.gymId, async (tx) => {
         await relationships(tx, value);
@@ -250,6 +253,9 @@ export function createScheduleService(options: { scope?: typeof forGym; clock?: 
           const [row] = await tx.insert(classTemplates).values({ ...fields, weekday, gymId: context.gymId, createdAt: clock.now() }).returning();
           await mappings(tx, 'template', context.gymId, row!.id, { programIds, tagIds }, clock.now()); const after = await templateView(tx, row!);
           await audit(tx, context, 'template.created', after.id, null, after);
+          // A weekly class is judged on today: each later lapse shows on its sessions instead.
+          await assertCoachCredentials(tx, context, { coachId: fields.coachId, tagIds, day: credentialDay(clock.now(), timezone), overrideReason,
+            now: clock.now(), target: { type: 'template', id: after.id } });
           // Upcoming sessions exist as soon as the template does, not after the nightly job.
           await materializeTemplate(tx, context.gymId, after.id, timezone, clock.now()); created.push(after);
         }
@@ -262,7 +268,7 @@ export function createScheduleService(options: { scope?: typeof forGym; clock?: 
       return (await service.createTemplates(context, { ...rest, weekdays: [weekday] }))[0]!;
     },
     async updateTemplate(context: MutationContext, id: string, input: UpdateClassTemplateRequest) {
-      const value = updateClassTemplateRequestSchema.parse(input), { revision, programIds, tagIds, ...fields } = value;
+      const value = updateClassTemplateRequestSchema.parse(input), { revision, programIds, tagIds, overrideReason, ...fields } = value;
       const { timezone } = await settings.get(context.gymId);
       return safe(() => scope(context.gymId, async (tx) => {
         const [row] = await tx.select().from(classTemplates).where(eq(classTemplates.id, id)).for('update'); if (!row) missing();
@@ -271,6 +277,8 @@ export function createScheduleService(options: { scope?: typeof forGym; clock?: 
         const afterRow = assertRevised(await tx.update(classTemplates).set({ ...fields, revision: guard.next }).where(and(eq(classTemplates.id, id), guard.matches)).returning());
         await mappings(tx, 'template', context.gymId, id, { programIds, tagIds }, clock.now()); const after = await templateView(tx, afterRow);
         await audit(tx, context, 'template.updated', id, before, after);
+        await assertCoachCredentials(tx, context, { coachId: fields.coachId, tagIds, day: credentialDay(clock.now(), timezone), overrideReason,
+          previous: { coachId: before.coachId, tagIds: before.tagIds }, now: clock.now(), target: { type: 'template', id } });
         if (afterRow.capacity !== row.capacity) await applyTemplateCapacity(tx, context, id, row.capacity, afterRow.capacity);
         await materializeTemplate(tx, context.gymId, id, timezone, clock.now()); return after;
       }));
@@ -319,16 +327,21 @@ export function createScheduleService(options: { scope?: typeof forGym; clock?: 
       });
     },
     async createSession(context: MutationContext, input: CreateClassSessionRequest) {
-      const value = createClassSessionRequestSchema.parse(input), { programIds, tagIds, ...fields } = value;
+      const value = createClassSessionRequestSchema.parse(input), { programIds, tagIds, overrideReason, ...fields } = value;
+      const timezone = fields.coachId ? (await settings.get(context.gymId)).timezone : null;
       return safe(() => scope(context.gymId, async (tx) => {
         await relationships(tx, value);
         const [row] = await tx.insert(classSessions).values({ ...fields, startsAt: new Date(fields.startsAt), endsAt: new Date(fields.endsAt), gymId: context.gymId, createdAt: clock.now() }).returning();
         await mappings(tx, 'session', context.gymId, row!.id, { programIds, tagIds }, clock.now()); const after = await sessionSnapshot(tx, row!);
-        await audit(tx, context, 'session.created', after.id, null, after); return sessionResponse(after, await readBookingRules(tx, context.gymId), null);
+        await audit(tx, context, 'session.created', after.id, null, after);
+        if (timezone) await assertCoachCredentials(tx, context, { coachId: row!.coachId, tagIds, day: classDay(row!.startsAt, timezone),
+          overrideReason, now: clock.now(), target: { type: 'session', id: row!.id } });
+        return sessionResponse(after, await readBookingRules(tx, context.gymId), null);
       }));
     },
     async updateSession(context: MutationContext, id: string, input: UpdateClassSessionRequest) {
-      const value = updateClassSessionRequestSchema.parse(input), { revision, programIds, tagIds, ...fields } = value;
+      const value = updateClassSessionRequestSchema.parse(input), { revision, programIds, tagIds, overrideReason, ...fields } = value;
+      const timezone = fields.coachId ? (await settings.get(context.gymId)).timezone : null;
       // A job transaction: closing a cover request queues the requesting coach's email with the change.
       return safe(() => withJobTransaction(scope, context.gymId, async (transaction) => {
         const { tx } = transaction;
@@ -343,6 +356,13 @@ export function createScheduleService(options: { scope?: typeof forGym; clock?: 
         await reconcileSessionBookings(tx, afterRow, context, clock.now(), rules);
         await mappings(tx, 'session', context.gymId, id, { programIds, tagIds }, clock.now()); const after = await sessionSnapshot(tx, afterRow);
         await audit(tx, context, 'session.updated', id, before, after);
+        // A class moved to another day is judged afresh there; on the same day only the types its tag change adds.
+        if (timezone) {
+          const day = classDay(afterRow.startsAt, timezone);
+          await assertCoachCredentials(tx, context, { coachId: afterRow.coachId, tagIds, day,
+            ...(day === classDay(row.startsAt, timezone) ? { previous: { coachId: before.coachId, tagIds: before.tagIds } } : {}),
+            overrideReason, now: clock.now(), target: { type: 'session', id } });
+        }
         await cover.afterCoachChange(transaction, context, row, afterRow);
         return sessionResponse(after, rules, await openCoverRequest(tx, id, clock.now()));
       }));
@@ -386,7 +406,9 @@ export function createScheduleService(options: { scope?: typeof forGym; clock?: 
         }));
       }
       const schema = kind === 'coach' ? swapSessionCoachRequestSchema : kind === 'notes' ? updateSessionNotesRequestSchema : updateSessionCapacityRequestSchema;
-      const { revision, ...value } = schema.parse(input);
+      const { revision, ...parsed } = schema.parse(input);
+      const { overrideReason, ...value } = { overrideReason: undefined, ...parsed };
+      const timezone = 'coachId' in value && value.coachId ? (await settings.get(context.gymId)).timezone : null;
       return safe(() => withJobTransaction(scope, context.gymId, async (transaction) => {
         const { tx } = transaction;
         // All session mutations share the row lock with attendance and booking changes.
@@ -398,6 +420,9 @@ export function createScheduleService(options: { scope?: typeof forGym; clock?: 
         const rules = await readBookingRules(tx, context.gymId);
         if (kind === 'capacity') await reconcileSessionBookings(tx, afterRow, context, clock.now(), rules);
         const after = await sessionSnapshot(tx, afterRow); await audit(tx, context, 'session.' + kind, id, before, after);
+        if (timezone) await assertCoachCredentials(tx, context, { coachId: afterRow.coachId, tagIds: before.tagIds,
+          day: classDay(afterRow.startsAt, timezone), previous: { coachId: before.coachId, tagIds: before.tagIds }, overrideReason,
+          now: clock.now(), target: { type: 'session', id } });
         if (kind === 'coach') await cover.afterCoachChange(transaction, context, row, afterRow);
         return sessionResponse(after, rules, await openCoverRequest(tx, id, clock.now()));
       }));
@@ -406,7 +431,7 @@ export function createScheduleService(options: { scope?: typeof forGym; clock?: 
     requestCover: (context: MutationContext, id: string, input: RequestCoverRequest) => cover.requestCover(context, id, input),
     withdrawCover: (context: MutationContext, id: string, input: CoverRequestAction) => cover.withdrawCover(context, id, input),
     /** Takes a session's open cover request: the caller's staff profile becomes its coach. */
-    coverSession: (context: MutationContext, id: string, input: CoverRequestAction) => cover.coverSession(context, id, input),
+    coverSession: (context: MutationContext, id: string, input: CoverSessionRequest) => cover.coverSession(context, id, input),
     /**
      * Brings a cancelled session that hasn't started back to scheduled, with the bookings its cancellation cancelled:
      * booked ones first up to the capacity, then the old waitlist in its order. Bookings cancelled before that stay

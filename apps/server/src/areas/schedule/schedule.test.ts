@@ -35,7 +35,7 @@ beforeAll(async () => {
   await factory('staffRoles', gymA, { userId, role: 'owner' });
   routeCoach = (await factory('staffProfiles', gymA, { userId, displayName: 'Route coach' })).id;
 });
-function fields(gymId = gymA): Required<SingleTemplateInput> {
+function fields(gymId = gymA): Required<Omit<SingleTemplateInput, 'overrideReason'>> {
   return { name: 'Evening class', weekday: 0, localStartTime: '18:00', durationMinutes: 60, coachId: gymId === gymA ? coachA : coachB,
     capacity: null, notes: null, programIds: [gymId === gymA ? programA : programB], tagIds: [] };
 }

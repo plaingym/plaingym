@@ -41,3 +41,4 @@ export * from './reports/credentials.js';
 export * from './credentials.checkin.js';
 export * from './credentials.warnings.js';
 export * from './credentials.reminders.js';
+export * from './credentials.requirements.js';

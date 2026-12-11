@@ -2,6 +2,7 @@
 import { parseResponse } from '../../lib/response.js';
 import { ranksContracts, membersContracts, type ListResponse } from '@plaingym/shared/contracts';
 import { refusalError } from '../../lib/api.js';
+import { requirementErrorOf } from '../credentials/requirements.api.js';
 
 export async function allPages<T>(load: (offset: number) => Promise<ListResponse<T>>): Promise<T[]> {
   const rows: T[] = [];
@@ -25,7 +26,8 @@ export function createRanksClient(fetcher: typeof fetch = fetch) {
     const response = await fetcher(path, { method: contract.method.toUpperCase(), credentials: 'same-origin', redirect: 'error', cache: 'no-store',
       headers: { Accept: 'application/json', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
-    if (!response.ok) throw await refusalError(response, 'request_failed');
+    // A credential requirement's refusal keeps its details, so the promotion form can ask for a reason.
+    if (!response.ok) throw await requirementErrorOf(response) ?? await refusalError(response, 'request_failed');
     return parseResponse(contract.response, await response.json()) as ReturnType<typeof ranksContracts[K]['response']['parse']>;
   }
   return {

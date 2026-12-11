@@ -1168,3 +1168,82 @@ describe('class cover', () => {
     });
   });
 });
+
+describe('coaching requirements on the schedule', () => {
+  const coachId = '00000000-0000-7000-8000-000000000031', otherId = '00000000-0000-7000-8000-000000000032';
+  const requestId = '00000000-0000-7000-8000-000000000033';
+  const coaches = [{ id: coachId, name: 'Sam Coach' }, { id: otherId, name: 'Alex Coach' }];
+  const upcoming: ClassSession = { ...session, startsAt: '2026-03-03T23:00:00Z', endsAt: '2026-03-04T00:00:00Z', cancelBefore: '2026-03-03T22:00:00Z',
+    coachId, coverRequest: null };
+  type Post = Awaited<ReturnType<typeof api.POST>>;
+  const refusal = (typeNames: string[], unnamed = false) => ({ response: new Response(null, { status: 409 }),
+    error: { error: { code: 'conflict', message: 'Refused', details: { reason: ['credential_requirement'], typeNames, ...(unnamed ? { unnamed: ['true'] } : {}) } } } }) as Post;
+  const saved = (data: ClassSession) => ({ response: new Response(), data: { data } }) as Post;
+
+  it('asks for a reason when the swap is refused, and sends it on the next save', async () => {
+    vi.mocked(api.POST).mockResolvedValueOnce(refusal(['Coaching certificate'])).mockResolvedValueOnce(saved({ ...upcoming, coachId: otherId, revision: 5 }));
+    const onSaved = vi.fn();
+    render(<SessionDetail session={upcoming} options={{ ...options, coaches }} roles={['owner']} enabledModules={[]} registries={createRegistries()} onSaved={onSaved}/>);
+    const form = screen.getByRole('button', { name: 'Swap coach' }).closest('form')!;
+    fireEvent.change(within(form).getByLabelText('Coach'), { target: { value: otherId } });
+    fireEvent.click(screen.getByRole('button', { name: 'Swap coach' }));
+    expect(await screen.findByText('This coach doesn\'t hold a credential this class requires: Coaching certificate.')).toBeDefined();
+    expect(onSaved).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText('Reason to go ahead anyway'), { target: { value: 'Only coach free' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Swap coach' }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    expect((vi.mocked(api.POST).mock.calls as unknown as [string, { body: unknown }][]).map(([, init]) => init.body)).toEqual([
+      { revision: 4, coachId: otherId }, { revision: 4, coachId: otherId, overrideReason: 'Only coach free' }]);
+  });
+
+  it('never names a type the user may not read, and takes cover with a reason', async () => {
+    bootstrap(['coach'], id, otherId);
+    const asked = { ...upcoming, coverRequest: { id: requestId, requestedBy: { id: coachId, name: 'Sam Coach' }, note: null, createdAt: '2026-03-02T02:00:00Z' } };
+    vi.mocked(api.POST).mockResolvedValueOnce(refusal([], true)).mockResolvedValueOnce(saved({ ...upcoming, coachId: otherId, revision: 5 }));
+    const onSaved = vi.fn();
+    render(<SessionDetail session={asked} options={{ ...options, coaches }} roles={['coach']} enabledModules={[]} registries={createRegistries()} onSaved={onSaved}/>);
+    fireEvent.click(screen.getByRole('button', { name: 'Cover this class' }));
+    expect(await screen.findByText('This coach doesn\'t meet this class\'s requirements.')).toBeDefined();
+    expect(screen.queryByRole('button', { name: 'Withdraw request' })).toBeNull();
+    fireEvent.change(screen.getByLabelText('Reason to go ahead anyway'), { target: { value: 'Check booked' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Cover this class' }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    expect(api.POST).toHaveBeenLastCalledWith('/api/schedule/sessions/{id}/cover', { params: { path: { id } }, body: { requestId, overrideReason: 'Check booked' } });
+  });
+
+  it('asks for a reason in the class editor, and keeps the saved class otherwise unchanged', async () => {
+    vi.mocked(api.POST).mockResolvedValueOnce(refusal(['Coaching certificate'])).mockResolvedValueOnce({ response: new Response(), data: {} } as Post);
+    const onClose = vi.fn();
+    render(<ClassEditor options={{ ...options, coaches }} tags={[]} onSaved={vi.fn(async () => {})} onClose={onClose}/>);
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Kids class' } });
+    fireEvent.change(screen.getByLabelText('Coach'), { target: { value: coachId } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('Coaching certificate');
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText('Reason to go ahead anyway'), { target: { value: 'Assessment booked' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(vi.mocked(api.POST).mock.calls[1]![1]).toEqual({ body: expect.objectContaining({ name: 'Kids class', coachId, overrideReason: 'Assessment booked' }) });
+    expect(vi.mocked(api.POST).mock.calls[0]![1]).not.toHaveProperty('body.overrideReason');
+  });
+
+  it('badges a coach whose credential lapsed after they were set, and keeps them as the coach', async () => {
+    const bodies: unknown[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/api/credentials/coach-lapses')) {
+        bodies.push(JSON.parse(String(init?.body)));
+        return new Response(JSON.stringify({ data: { lapses: [{ sessionId: id, coachId, unnamed: false,
+          types: [{ typeId: otherId, typeName: 'Coaching certificate', state: 'expired' }] }] } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response(JSON.stringify({ data: { today: '2026-03-02', warnings: [] } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }));
+    try {
+      render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <SessionDetail session={upcoming} options={{ ...options, coaches }} roles={['owner']} enabledModules={[]} registries={createRegistries()} onSaved={vi.fn()}/>
+      </QueryClientProvider>);
+      const badge = await screen.findByText('Coach: Coaching certificate: expired');
+      expect(badge.closest('dd')?.textContent).toContain('Sam Coach');
+      expect(bodies).toEqual([{ sessionIds: [id] }]);
+    } finally { vi.unstubAllGlobals(); }
+  });
+});

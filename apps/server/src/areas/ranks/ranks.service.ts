@@ -16,7 +16,8 @@ import {
 } from '@plaingym/shared/contracts';
 import type { MutationContext } from '../../core/interfaces/common.js';
 import { notFound, conflict } from '../../core/interfaces/common.js';
-import { PromotionCriteria } from './criteria.js';
+import { assertPromotionCredentials, PromotionCriteria, readCredentialCriterion } from './criteria.js';
+import { credentialDay } from '../credentials/state.js';
 import { createGymSettingsAccessor } from '../settings/settings.js';
 import type { GymSettingsAccessor } from '../../core/interfaces/gym-settings.js';
 import type { AttendanceScope } from '../../core/interfaces/attendance.js';
@@ -101,7 +102,8 @@ export function createRanksService(options: { scope?: typeof forGym; clock: Cloc
       || (systemId && program.rankSystemId !== systemId)) conflict('The program and rank must share a rank system');
     return { program, rank: rankReadSchema.parse(present(rank)) };
   }
-  async function promoteInTransaction(tx: Transaction, context: MutationContext, input: CreatePromotionRequest) {
+  async function promoteInTransaction(tx: Transaction, context: MutationContext, request: CreatePromotionRequest, timezone: string) {
+    const { overrideReason, ...input } = request;
     // Serializing on the member prevents simultaneous promotions from both passing the history check.
     const member = await lockMemberForWrite(tx, input.memberId, 'update');
     if (member.anonymizedAt) conflict('An anonymized member cannot be promoted');
@@ -126,6 +128,9 @@ export function createRanksService(options: { scope?: typeof forGym; clock: Cloc
     // Notes can hold personal details, and audit rows are append-only: record only whether there were any.
     const { notes, ...audited } = result;
     await audit(tx, context, 'promotion.created', row!.id, null, { ...audited, hasNotes: notes !== null });
+    // A required credential is judged on the promotion's own day in the gym's zone; a refusal rolls the promotion back.
+    await assertPromotionCredentials(tx, context, { memberIds: [input.memberId], day: credentialDay(new Date(input.promotedAt), timezone),
+      overrideReason, now: clock.now(), subject: { promotionId: row!.id, programId: input.programId, rankId: input.rankId, subRank: input.subRank } });
     return result;
   }
   return {
@@ -168,8 +173,10 @@ export function createRanksService(options: { scope?: typeof forGym; clock: Cloc
       });
       const batch = await criteria.prepareBatch(candidates, enabledModules, { scope, gymId, until: now.toISOString() });
       const ready = new Map<string, { memberId: string; firstName: string; lastName: string; programId: string; rankId: string }>();
+      const credentials = await readCredentialCriterion(scope, gymId, [...new Set(candidates.map(candidate => candidate.member.id))],
+        credentialDay(now, gym.timezone));
       for (const { member, rank, context } of candidates) {
-        const evaluated = await batch.evaluate(context, rank.criteria, enabledModules);
+        const evaluated = [...await batch.evaluate(context, rank.criteria, enabledModules), ...credentials(member.id)];
         if (evaluated.every(item => item.met) && !ready.has(member.id)) ready.set(member.id, {
           memberId: member.id, firstName: member.firstName, lastName: member.lastName, programId: context.programId, rankId: rank.id,
         });
@@ -287,10 +294,12 @@ export function createRanksService(options: { scope?: typeof forGym; clock: Cloc
     },
     async promote(context: MutationContext, input: unknown) {
       const body = createPromotionRequestSchema.parse(input);
-      return safe(() => scope(context.gymId, (tx) => promoteInTransaction(tx, context, body)));
+      const { timezone } = await settings.get(context.gymId);
+      return safe(() => scope(context.gymId, (tx) => promoteInTransaction(tx, context, body, timezone)));
     },
     async bulkPromote(context: MutationContext, input: unknown) {
       const { memberIds, ...body } = bulkPromoteRequestSchema.parse(input);
+      const { timezone } = await settings.get(context.gymId);
       // A short transaction per member keeps a large promotion from holding the whole roster.
       // Preflight all references first, so foreign IDs cannot trigger partial writes.
       await scope(context.gymId, async (tx) => {
@@ -299,10 +308,13 @@ export function createRanksService(options: { scope?: typeof forGym; clock: Cloc
           const [row] = await tx.select({ id: members.id }).from(members).where(eq(members.id, id));
           if (!row) notFound();
         }
+        // Without a reason, one member short of a required credential refuses the whole request before anyone is promoted.
+        if (!body.overrideReason) await assertPromotionCredentials(tx, context, { memberIds: memberIds as [string, ...string[]],
+          day: credentialDay(new Date(body.promotedAt), timezone), overrideReason: undefined, now: clock.now(), subject: {} });
       });
       const results = [];
       for (const memberId of memberIds) results.push(await safe(() => scope(context.gymId,
-        (tx) => promoteInTransaction(tx, context, { ...body, memberId }))));
+        (tx) => promoteInTransaction(tx, context, { ...body, memberId }, timezone))));
       return results;
     },
     async eligibility(gymId: string, input: unknown, enabledModules: ReadonlySet<string> = new Set()) {
@@ -336,9 +348,10 @@ export function createRanksService(options: { scope?: typeof forGym; clock: Cloc
       const batch = query.readyOnly && candidates.length ? await criteria.prepareBatch(candidates.map(candidate => ({
         context: candidate.context, rank: { criteria: snapshot.rank.criteria },
       })), enabledModules, { scope, gymId, until: now.toISOString() }) : null;
+      const credentials = await readCredentialCriterion(scope, gymId, selected.map(candidate => candidate.member.id), credentialDay(now, timezone));
       for (const { member, subRank, context } of selected) {
-        const evaluated = batch ? await batch.evaluate(context, snapshot.rank.criteria, enabledModules)
-          : await criteria.evaluate(context, snapshot.rank.criteria, enabledModules);
+        const evaluated = [...batch ? await batch.evaluate(context, snapshot.rank.criteria, enabledModules)
+          : await criteria.evaluate(context, snapshot.rank.criteria, enabledModules), ...credentials(member.id)];
         const eligible = evaluated.every((item) => item.met);
         if (query.readyOnly && !eligible) continue;
         results.push({ memberId: member.id, rankSystemId: snapshot.rank.rankSystemId,

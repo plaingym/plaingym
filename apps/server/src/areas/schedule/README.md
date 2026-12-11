@@ -146,6 +146,17 @@ ticked)—and its panels reload. A `session_started` refusal says the session ca
 `not_cancelled` one says no notice was queued and refreshes the session. A started cancelled session
 shows no restore form; a user with `schedule.manage` sees that it has started and can't be restored.
 
+**Coaching requirements** (`docs/credentials.md`, Requirements): a credential type required to coach
+all classes, or classes with chosen tags, is checked in the same transaction whenever a coach is set:
+a weekly class's create and update (judged on today in the gym's zone), a session's create, update
+and coach swap, and taking a cover (judged on the class's gym-zone day).
+A coach who doesn't hold every required type current or expiring is a 409 `conflict` with
+`details.reason` `credential_requirement` (`typeNames`, and `unnamed` for a restricted type the
+caller may not see), unless the request carries an optional `overrideReason` (1 to 500 characters),
+which is audited as `credential.requirement_overridden` on the class. An update that keeps the coach
+checks only what its change of tags adds. A lapse after assignment never removes the coach; the
+schedule shows it through `POST /api/credentials/coach-lapses`.
+
 **Cover requests** (`cover.ts`, table `class_cover_requests`) let a coach who can't make a class ask
 for someone to take it. The three routes all need `schedule.manage` and answer the session.
 `POST /api/schedule/sessions/{id}/cover-request` takes an optional `note` (at most 500 characters;

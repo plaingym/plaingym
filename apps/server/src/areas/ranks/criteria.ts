@@ -2,11 +2,13 @@
 import { z } from '@hono/zod-openapi';
 import { AppError, Registry } from '@plaingym/shared';
 import { completedYears, localDate } from '@plaingym/shared/time';
-import type { PromotionCriterion, CriterionProgress } from '@plaingym/shared/contracts';
+import { credentialCriterionId, type PromotionCriterion, type CriterionProgress } from '@plaingym/shared/contracts';
 import type { AttendanceQueries } from '../../core/interfaces/attendance.js';
+import type { MutationContext } from '../../core/interfaces/common.js';
 import type { CriterionContext, PromotionCriterionProvider } from '../../core/interfaces/extensions.js';
-import type { forGym } from '@plaingym/db';
+import type { forGym, Transaction } from '@plaingym/db';
 import { countPromotionAttendance, promotionAttendanceKey } from '../attendance/promotion.query.js';
+import { enforceRequirement, unmetPromotionRequirements, type RequiredType } from '../credentials/requirements.js';
 
 const targetSchema = z.strictObject({ target: z.int32().nonnegative() });
 const progress = (current: number, target: number) => ({ current, target, met: current >= target });
@@ -68,6 +70,36 @@ export class PromotionCriteria extends Registry<BatchCriterionProvider> {
       return { providerId: provider.id, labelKey: provider.labelKey, ...result };
     }));
   }
+}
+
+/**
+ * The credential criterion every promotion carries while the gym requires a credential for promotion, read for many
+ * members at once on one gym-zone day: how many required types each holds current, of how many. With nothing required
+ * it adds no criterion, so readiness is as before. The ready list, the dashboard and the promote route all judge
+ * through here and `assertPromotionCredentials`.
+ */
+export async function readCredentialCriterion(scope: typeof forGym, gymId: string, memberIds: readonly string[], day: string) {
+  const { types, unmet } = memberIds.length ? await scope(gymId, tx => unmetPromotionRequirements(tx, { memberIds, day }))
+    : { types: [], unmet: new Map<string, RequiredType[]>() };
+  return (memberId: string): CriterionProgress[] => {
+    if (!types.length) return [];
+    const missing = unmet.get(memberId)?.length ?? 0;
+    return [{ providerId: credentialCriterionId, labelKey: 'ranks/ranks:credentials', ...progress(types.length - missing, types.length) }];
+  };
+}
+
+/**
+ * Inside the promotion's transaction: refuses when a member doesn't hold every type required for promotion current on
+ * `day` (the promotion's gym-zone day), naming the unmet types of all of them, unless staff give a reason, which is
+ * audited on the first member with the promotion's subject. A bulk promotion checks every member before promoting any.
+ */
+export async function assertPromotionCredentials(tx: Transaction, context: MutationContext, input: {
+  memberIds: readonly [string, ...string[]]; day: string; overrideReason: string | undefined; now: Date; subject: Record<string, unknown>;
+}) {
+  const { unmet } = await unmetPromotionRequirements(tx, { memberIds: input.memberIds, day: input.day });
+  const types = new Map([...unmet.values()].flat().map(type => [type.id, type]));
+  await enforceRequirement(tx, context, { unmet: [...types.values()], overrideReason: input.overrideReason, requirement: 'promotion',
+    now: input.now, target: { type: 'member', id: input.memberIds[0] }, subject: { memberId: input.memberIds[0], ...input.subject } });
 }
 
 export function createPromotionCriteria(attendance: AttendanceQueries): PromotionCriteria {

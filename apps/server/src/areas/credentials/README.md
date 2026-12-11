@@ -14,8 +14,9 @@ All five have forced gym RLS and composite gym references, and are in the owner'
   self-submission, enforced by a check), `archived_at` and `revision`. The table also holds the per-type option
   columns with their defaults (proof, self-submission, reminder days, warnings, check-in, promotion and coaching
   requirements); of these, only the proof columns (**Proof files**), `warn` (`warnings.ts`), the reminder days and
-  the reminder on the day, and the check-in requirement (`checkin.ts`) have routes that set them so far.
-* `credential_type_class_tags`: class tags a type names, deleted with the type or the tag.
+  the reminder on the day, the check-in requirement (`checkin.ts`), and the promotion and coaching requirements
+  (`requirements.ts`) have routes that set them so far.
+* `credential_type_class_tags`: class tags a `tags` coaching requirement covers, deleted with the type or the tag.
 * `credential_records`: one record of one type on exactly one holder, a member or a staff profile; number, issue and
   expiry dates, provider, reference, status (`pending`, `current`, `rejected`, `revoked`), proof key, who submitted
   and verified it, and `revision`. A renewal is a new row; the earlier one stays as history.
@@ -61,6 +62,21 @@ member's records first.
   its grace ends; restricted types count, whoever asks. `checkinRefusals` reads one row when the gym requires
   nothing, else the gym's zone and the shortfalls past their grace. The kiosk's `credentialStanding` (reason
   `credential`, naming no type) and staff check-in in `areas/attendance` call it.
+* `requirements.ts` sets a type's `required_for_promotion`, `required_to_coach` (`off`, `all`, `tags`) and its class
+  tags (revision-guarded under the type's row lock, audited as `credential.type.updated` with the requirement fields
+  and `classTagIds`). A tag not in the gym answers 404, checked before anything else in the body, so the
+  cross-gym sweep always gets one. Then tags with an option other than `tags` are a 400 `tags`, and promotion needs a
+  type that members hold, coaching one that staff hold (400 `holders` otherwise). An archived type requires nothing. Ranks and the schedule call its
+  checks inside their own transactions: `unmetPromotionRequirements` and `unmetCoachRequirements` read through
+  `readHolderStandings` on a gym-zone day (a held standing is `current` or `expiring`; no grace period), and
+  `enforceRequirement` refuses with a 409 `conflict` whose details are `reason: ['credential_requirement']`,
+  `typeNames` (the unmet types the actor may see, sorted) and `unnamed: ['true']` when a restricted type is unmet and
+  the actor lacks `credentials.restricted`. With an `overrideReason` it writes `credential.requirement_overridden`
+  instead (`requirement`, `reason`, `typeIds` and the promotion or class). A change of a class's tags with the same
+  coach on the same day checks only the types the change adds; moving it to another day checks them all again.
+  `coachLapses` lists, for up to 200 sessions, the scheduled ones whose coach doesn't hold a required type on the
+  class's day (the gym-zone date it starts, so a past class keeps the standing it had), restricted
+  types left unnamed as above; it never changes a session.
 
 ## Proof files
 
@@ -143,6 +159,8 @@ Both are off until a gym turns them on, and neither ever names a restricted type
 | `POST /api/credentials/warnings` (a read) | `credentials.read` |
 | `PATCH /api/credentials/types/{typeId}/reminders`, `PATCH /api/credentials/settings/digest` | `settings.manage` (a restricted type also needs `credentials.restricted`) |
 | `PUT /api/credentials/types/{typeId}/checkin` | `settings.manage` (a restricted type also needs `credentials.restricted`) |
+| `PUT /api/credentials/types/{typeId}/requirements` | `settings.manage` (a restricted type also needs `credentials.restricted`) |
+| `POST /api/credentials/coach-lapses` (a read) | `credentials.read` |
 
 Every JSON route returns `Cache-Control: no-store`, the file `private, no-store`. `jobs.ts` registers the proof sweep,
 which uses the storage passed to `configureCredentialProofs` and does nothing before the runtime passes one, and the
