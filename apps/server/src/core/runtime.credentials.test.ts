@@ -10,6 +10,8 @@ import { createFactories } from '@plaingym/db/testing/factories';
 import { credentialDigestJob } from '../areas/credentials/digest.js';
 import { configuredProofUploads } from '../areas/credentials/proofs.js';
 import { jobs as credentialJobs } from '../areas/credentials/reminders.jobs.js';
+import { reviewNoticeJob } from '../areas/credentials/review.js';
+import { jobs as reviewJobs } from '../areas/credentials/review.jobs.js';
 import { createAccountService } from '../infra/auth/accounts.js';
 import { authConfig } from '../infra/auth/config.js';
 import { PostgresJobs } from '../infra/jobs/postgres.js';
@@ -19,7 +21,7 @@ import { demoEnv } from './runtime.fixture.test-helper.js';
 
 const db = useTestDatabase(), factory = createFactories(db);
 const origin = 'https://gym.example.test', gymId = uuidv7();
-let runtime: Runtime | undefined, directory: string | undefined, cookie = '';
+let runtime: Runtime | undefined, directory: string | undefined, cookie = '', ownerId = '';
 const env = () => ({ DATABASE_URL: db.appUrl, APP_ENCRYPTION_KEY: 'ab'.repeat(32),
   AUTH_SECRET: 'runtime-credentials-secret-at-least-32-characters', AUTH_PASSWORD_LOGIN: 'on', TENANCY: 'single',
   PUBLIC_ORIGIN: origin, NODE_ENV: 'production', UPLOADS_DIR: join(directory!, 'uploads'),
@@ -39,6 +41,7 @@ beforeAll(async () => {
   const owner = await createAccountService(authConfig(env()), () => db.system.db)
     .createPasswordUser(gymId, 'owner@example.test', 'Owner', 'runtime-credentials-owner-password', clock);
   await factory('staffRoles', gymId, { userId: owner.userId, role: 'owner' });
+  ownerId = owner.userId;
   runtime = await startRuntime(env());
   const login = await request('/api/auth/sign-in/email', 'POST', { email: 'owner@example.test', password: 'runtime-credentials-owner-password' });
   expect(login.status).toBe(200);
@@ -73,6 +76,24 @@ it('gives the credential notices their email pieces, so a gym that turns the dig
   const digest = credentialJobs.find(job => job.id === credentialDigestJob)!;
   // Unconfigured, the job fails for a gym with the digest on; configured, it composes and finds nothing to send.
   await expect(digest.handler({}, { jobId: uuidv7(), gymId, timezone: 'UTC', attempt: 1, clock })).resolves.toBeUndefined();
+}, 30_000);
+
+it('gives submission review its job queue and notices: a rejection succeeds and its notice job runs', async () => {
+  const type = await factory('credentialTypes', gymId, { allowsSelfSubmission: true });
+  const record = await factory('credentialRecords', gymId, { typeId: type.id, status: 'pending', submittedBy: ownerId,
+    expiresOn: '2027-12-01' });
+  const waiting = await request('/api/credentials/submissions');
+  expect(waiting.status).toBe(200);
+  const listed = ((await waiting.json()) as { data: { record: { id: string; revision: number } }[] }).data
+    .find(item => item.record.id === record.id)!;
+  // Unconfigured, the review answers `unavailable` and changes nothing.
+  const rejected = await request(`/api/credentials/submissions/${record.id}/reject`, 'POST',
+    { revision: listed.record.revision, reason: 'The photo is unreadable' });
+  expect(await data(rejected)).toMatchObject({ status: 'rejected' });
+  const notice = reviewJobs.find(job => job.id === reviewNoticeJob)!;
+  // Unconfigured, the job fails; configured, it finds no email settings for the gym and skips the notice.
+  await expect(notice.handler({ recordId: record.id }, { jobId: uuidv7(), gymId, timezone: 'UTC', attempt: 1, clock }))
+    .resolves.toBeUndefined();
 }, 30_000);
 
 it('makes LOCAL_TEST_MODE a test install: the bootstrap says so and go-live refuses to turn member emails on', async () => {

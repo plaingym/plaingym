@@ -34,6 +34,9 @@ import { configureLoginMethods, configureTestInstall } from '../areas/staff/auth
 import { localTestMode } from './local-test-mode.js';
 import { configureCredentialProofs, proofRetentionFromEnv } from '../areas/credentials/proofs.js';
 import { configureCredentialNotices } from '../areas/credentials/reminders.jobs.js';
+import { configureCredentialReview } from '../areas/credentials/review.js';
+import { configureCredentialReviewNotices } from '../areas/credentials/review.jobs.js';
+import { createCredentialReviewNotices } from '../areas/credentials/review.notices.js';
 import { createCredentialsTileProvider } from '../areas/dashboard/credentials.js';
 import { createGymSettingsAccessor, createSettingsService } from '../areas/settings/settings.js';
 import { createGymKeyResolver } from '../areas/settings/gym-keys.js';
@@ -397,6 +400,11 @@ export async function startRuntime(env: NodeJS.ProcessEnv = process.env, composi
   // Credential expiry reminders and the weekly staff digest, each off until the gym turns it on; without SMTP neither is sent.
   configureCredentialNotices({ jobs: queue, settings, accounts, clock,
     prepare: async gymId => (!demo && !await smtpConfigured(gymId)) ? null : gymMail(gymId) });
+  // Approving or rejecting a holder's submission queues the holder's notice in the same transaction; a job sends it
+  // through the gym's SMTP (or the demo outbox), skipped when the gym has none.
+  configureCredentialReview({ jobs: queue });
+  configureCredentialReviewNotices(createCredentialReviewNotices({ clock, settings,
+    mailer: async gymId => demo ? demo.emailFor(gymId) : smtpMailer(smtp!)(gymId), staffEmail: (gymId, userId) => accounts.userEmail(gymId, userId) }));
   // The public drop-in page shows the price of the charge type the gym chose in settings. The private lesson page uses
   // the same admission and waivers.
   const publicPages = configurePublicPages({ clock, waivers, uploadsFor: uploads.forGym, notifyStaff: publicNotices.publish,
