@@ -198,6 +198,8 @@ The installer keeps the server's passwords and encryption key in its private `.e
 in a secrets volume, where the app reads them from files ([secret files](deploy/README.md#secret-files)).
 A NAS runs it from one Compose file with two values filled in, reached through a Cloudflare Tunnel,
 the NAS's own reverse proxy or router ports, and prints the setup link once the gym's address works.
+On a Synology NAS, an install script run once from DSM's Task Scheduler checks the release's
+signature, starts it and leaves the setup link in a text file.
 Where the updater container installs updates (`UPDATER=sidecar`), an owner can also ask for
 a newer release from **Settings → Updates** with "Update now", and see how it went on the
 Health page.
@@ -255,9 +257,12 @@ After that the server mostly runs itself: see [what happens each night](docs/upd
 On a NAS or another machine that runs Docker, each release's `compose.yaml` is the whole
 install in one file: fill in your gym's address and your email, choose how visitors reach
 it (a Cloudflare Tunnel, the NAS's own reverse proxy, router ports, or a local test on your
-own network first), and start it as a Compose project. See
-[install on a NAS](docs/install-nas.md), which also says why a small server is usually the
-better home for a gym.
+own network first), and start it as a Compose project. On a Synology NAS, the release's
+`synology-install.sh` does all of that for you: fill in the same values at its top and run it
+once from DSM's Task Scheduler; it checks the release's signature before it starts anything
+and writes the setup link to a text file you open from File Station. See
+[install on a NAS](docs/install-nas.md), which starts with the script and also says why a
+small server is usually the better home for a gym.
 
 ## Try the demo
 

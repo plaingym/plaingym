@@ -159,7 +159,7 @@ test('a draft passes only when its manifest, deploy archive and bootstrap.sh are
   refused(archive((entries) => entries.map((entry) => entry.name === 'deploy/release-signing.pem' ? { ...entry, data: Buffer.from(other.publicKey) } : entry)), /release-signing\.pem differs/);
   refused({ ...draft, bootstrap: Buffer.from(draft.bootstrap.toString('utf8').replace(/^release_repository=.*$/m, 'release_repository=someone/else')) }, /bootstrap\.sh differs/);
   // The Compose install's assets: each as the tag builds it with the manifest's image digest, and listed with its SHA-256.
-  assert.deepEqual(expected.nasNames, nasListed ? ['compose.yaml', 'compose-files.zip'] : []);
+  assert.deepEqual(expected.nasNames, nasListed ? ['compose.yaml', 'compose-files.zip', 'synology-install.sh'] : []);
   for (const name of expected.nasNames) {
     const line = `nas.${name}=sha256:${sha256(draft.nas[name])}`;
     assert.ok(manifest.split('\n').includes(line), line);

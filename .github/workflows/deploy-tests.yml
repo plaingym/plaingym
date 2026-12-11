@@ -4,7 +4,7 @@
 # a script in scripts/release/, ci.yml or this workflow; a later push that changes none of
 # those starts no run. Image checks runs the same tests where it builds the image; the shell job builds no image.
 # The compose-install job builds this commit's amd64 image, as Image checks does and from its cache, to start the
-# one-file Compose install on plain Docker, then once in each of its HTTPS routes.
+# one-file Compose install on plain Docker, then once in each of its HTTPS routes, then from the Synology install script.
 name: Deploy tests
 on:
   push:
@@ -84,3 +84,5 @@ jobs:
         run: node deploy/test/nas-install.mjs "$IMAGE"
       - name: Test the one-file Compose install's HTTPS routes
         run: node deploy/test/nas-https.mjs "$IMAGE"
+      - name: Test the Synology install script
+        run: node deploy/test/synology-install.mjs "$IMAGE"

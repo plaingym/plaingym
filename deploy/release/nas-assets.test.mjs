@@ -319,6 +319,7 @@ test('the asset list is one list of named assets built from deploy/', () => {
   assert.deepEqual(list, [
     { name: 'compose.yaml', kind: 'compose', source: 'compose.nas.yaml' },
     { name: 'compose-files.zip', kind: 'zip', source: 'compose.nas.yaml' },
+    { name: 'synology-install.sh', kind: 'file', source: 'synology-install.sh' },
   ]);
   for (const asset of list) assert.ok(read(asset.source), `deploy/${asset.source} exists`);
   assert.throws(() => readNasList('# only a comment\n  # and an indented one\n'), /lists no assets/);
@@ -371,9 +372,10 @@ test('the zip holds the pinned source beside its config files, and is the same e
   // Another time gives other bytes; the manifest lines name each asset with its SHA-256, in list order.
   assert.ok(!buildNasAssets({ read, pins: { APP_IMAGE: appImage }, time: 1_765_000_002 }).get('compose-files.zip').equals(first.get('compose-files.zip')));
   const lines = nasManifestLines(first);
-  assert.equal(lines.length, 2);
+  assert.equal(lines.length, 3);
   assert.match(lines[0], /^nas\.compose\.yaml=sha256:[a-f0-9]{64}$/);
   assert.match(lines[1], /^nas\.compose-files\.zip=sha256:[a-f0-9]{64}$/);
+  assert.match(lines[2], /^nas\.synology-install\.sh=sha256:[a-f0-9]{64}$/);
 });
 
 test('an image without a digest, an unused pin or an unusable config file builds nothing', () => {
@@ -392,9 +394,10 @@ test('an image without a digest, an unused pin or an unusable config file builds
   // A file asset is its source as it is: a new line in the list is all a new asset needs.
   const extended = `${read(nasListPath).toString('utf8')}setup.sh file postgres/01-roles.sh\n`;
   const listed = buildNasAssets({ read: (path) => (path === nasListPath ? Buffer.from(extended) : read(path)), pins: { APP_IMAGE: appImage }, time: 1_765_000_000 });
-  assert.deepEqual([...listed.keys()], ['compose.yaml', 'compose-files.zip', 'setup.sh']);
+  assert.deepEqual([...listed.keys()], ['compose.yaml', 'compose-files.zip', 'synology-install.sh', 'setup.sh']);
   assert.ok(listed.get('setup.sh').equals(read('postgres/01-roles.sh')));
-  assert.match(nasManifestLines(listed)[2], /^nas\.setup\.sh=sha256:[a-f0-9]{64}$/);
+  assert.ok(listed.get('synology-install.sh').equals(read('synology-install.sh')));
+  assert.match(nasManifestLines(listed)[3], /^nas\.setup\.sh=sha256:[a-f0-9]{64}$/);
   assert.throws(() => writeZip([{ name: '../x', data: Buffer.from('x') }], 1_765_000_000), /Invalid zip entry name/);
 });
 
@@ -416,4 +419,31 @@ test('the command builds the committed source, the same bytes as the module, and
     assert.equal(refused.status, 1);
     assert.match(refused.stderr, /which is not pinned by digest/);
   } finally { rmSync(temporary, { recursive: true, force: true }); }
+});
+
+test('the Synology install script trusts the release keys and repository, and fills in the lines the compose file has', () => {
+  const script = read('synology-install.sh').toString('utf8');
+  const keyBody = (path) => read(path).toString('utf8').replace(/-----[A-Z ]+-----|\s/g, '');
+  const field = (name) => {
+    const lines = script.split('\n').filter((line) => line.startsWith(`${name}=`));
+    assert.equal(lines.length, 1, `the script has one ${name} line`);
+    return lines[0].slice(name.length + 1);
+  };
+  assert.equal(field('release_key'), keyBody('release-signing.pem'));
+  assert.equal(field('prerelease_key'), keyBody('prerelease-signing.pem'));
+  assert.notEqual(field('release_key'), field('prerelease_key'));
+  assert.equal(field('release_site'), 'https://github.com');
+  assert.ok(read('install.sh').toString('utf8').split('\n').includes(`repository=${field('release_repository')}`), 'the installer\'s repository');
+  // The owner's values: each empty but the route and the folder, so a copy filled in by nobody refuses to run.
+  assert.deepEqual(['GYM_HOSTNAME', 'ACME_EMAIL', 'HTTPS_ROUTE', 'TUNNEL_TOKEN', 'PROJECT_FOLDER', 'RELEASE'].map(field),
+    ['""', '""', '"local"', '""', '"/volume1/docker/plaingym"', '""']);
+  // Every route it offers is one x-https line of the compose file, and the three value lines it fills in are there.
+  const source = read('compose.nas.yaml').toString('utf8').split('\n');
+  for (const route of ['local', 'tunnel', 'proxy', 'certificate']) {
+    assert.ok(script.includes(`local|tunnel|proxy|certificate) ;;`), 'the script offers the four routes');
+    assert.equal(source.filter((line) => /^#?x-https: /.test(line) && line.includes(`[&https_route ${route},`)).length, 1, route);
+  }
+  for (const [key, anchor] of [['x-gym-hostname', 'gym_hostname'], ['x-acme-email', 'acme_email'], ['x-tunnel-token', 'tunnel_token']])
+    assert.equal(source.filter((line) => line.startsWith(`${key}: &${anchor} "`) && line.endsWith('"')).length, 1, key);
+  assert.ok(script.endsWith('\nmain "$@"\n'), 'the script runs only once it has been read whole');
 });

@@ -672,7 +672,8 @@ release's commit:
   `file:`, beside `Caddyfile` and `postgres/01-roles.sh`, for an older Compose. Stored
   without compression, with the commit's time and plain modes, so the same commit gives
   the same bytes.
-* Kind `file` publishes a file from this folder as it is.
+* `synology-install.sh` (kind `file`, which publishes a file from this folder as it is): the
+  [Synology install script](#the-synology-install-script).
 
 `release/publish.sh` builds them once with a stand-in digest before pushing anything,
 then again with the pushed index's digest into `OUT/nas/`, and lists each one's SHA-256
@@ -680,7 +681,8 @@ in the manifest as `nas.NAME=sha256:…`. The Release workflow publishes them wi
 other assets, on nightly prereleases too; `pnpm release:sign` rebuilds them from the tag
 and refuses a draft whose copy differs. An asset added to the list joins all of this with
 no new release code; the tests that name the current assets (`test/release.sh`,
-`test/nas-install.mjs`, `scripts/release/sign.test.mjs`) change with it.
+`release/nas-assets.test.mjs`, `test/synology-install.mjs`, `scripts/release/sign.test.mjs`)
+change with it.
 
 **Tests.** `node --test release/nas-assets.test.mjs` checks the two files' shared
 settings, the drift cases, the init's hardening, the four `x-https` lines against the
@@ -703,6 +705,74 @@ then prints the link, setup answers, the access log keeps its cuts, requests tha
 limit while another address gets through, and only local test mode reports a test
 install. It also pulls the pinned `cloudflared` image and runs it. The Release workflow's
 dry run runs `node test/nas-install.mjs --assets DIR` on the assets it built.
+
+#### The Synology install script
+
+`synology-install.sh` installs the one-file Compose install for an owner who runs it once,
+as root, from DSM's Task Scheduler ([the owner's steps](../docs/install-nas.md#install-with-the-script)).
+The owner fills in the values at its top (`GYM_HOSTNAME`, `ACME_EMAIL`, `HTTPS_ROUTE`,
+`TUNNEL_TOKEN`, `PROJECT_FOLDER`, and `RELEASE` for a prerelease); everything runs from
+`main`, called on its last line, so a file cut short runs nothing. In order:
+
+1. **Checks, which change nothing:** root; `uname -m` amd64 or arm64; about 1 GB of
+   `MemAvailable` (900 MiB, for a new install only); Docker 20.10 or later and Compose 2 or
+   later (the `docker compose` plugin, else `docker-compose`), which picks the asset:
+   `compose.yaml` from Compose 2.23.1 on, `compose-files.zip` below it; the values, each
+   refused with what to fill in (local test mode takes the machine's own private IPv4
+   address, from `ip route get` or `hostname -I`, when `GYM_HOSTNAME` is empty).
+2. **The signature, as `bootstrap.sh` checks it:** `release-manifest.txt` and its 64-byte
+   `.sig` from the release (the newest through `releases/latest`, read for its version,
+   with the signature from that version's own download; or `RELEASE`), verified as Ed25519
+   over the exact bytes with the one key for the version's kind, written between the
+   script's `release-source-start` and `release-source-end` lines: `release_key` (the body
+   of `release-signing.pem`) for a release, `prerelease_key` (`prerelease-signing.pem`)
+   for a nightly, never both in turn. Then the manifest's form (key=value lines, no key
+   twice, format 2, its version, `channel=prerelease` exactly for a nightly), its
+   `digest.linux/ARCH`, and `nas.ASSET`; the asset is downloaded and must match that
+   SHA-256. With an OpenSSL whose `pkeyutl` lacks `-rawin` (before 3.0, as on many NAS
+   systems), the same check runs in `node -e` in a container of the Dockerfile's
+   `NODE_IMAGE`, pinned by digest in the script (`release.test.mjs` keeps every such pin
+   equal to the Dockerfile's), with no network, no capabilities, a read-only root and the
+   downloads mounted read-only; the image is removed again unless it was there before. A
+   failure prints `Stopped: …` and leaves no folder, file, container or volume.
+3. **The project:** the asset (or the zip's three files, unpacked with `unzip`, `7z` or
+   `python3`) gets the values filled in on the lines an owner edits, the route's `x-https`
+   line uncommented and the others commented, the token only with the tunnel, each line
+   checked afterwards; then the folder is made, `compose.yaml` written last, and
+   `docker compose --project-directory FOLDER -f FOLDER/compose.yaml -p NAME up -d` run,
+   the project named after the folder. A `secrets` or `pgdata` volume of that name already
+   there is kept, and reported.
+4. **The report:** it waits up to ten minutes (three after the first `Not yet:`) for the
+   setup-link service's last useful line, and prints and writes `plaingym-setup.txt` in the
+   folder: the setup link (or setup complete, or what to fix) with next steps, then what it
+   found (release, asset, how the signature was checked, route, address, project, `uname -m`
+   and `-r`, the Synology model and DSM version where `/proc/sys/kernel/syno_hw_version` and
+   `/etc.defaults/VERSION` exist, free memory, Docker, Compose and OpenSSL versions, each
+   container's state, whether Caddy started). It prints no secret but the setup link: no
+   log line holding the tunnel token or another `token=`, and never the project's
+   configuration.
+
+**Run again** with a `compose.yaml` in the folder, it downloads and writes nothing but the
+report: it reads the installed file's route, address and release, says where the values
+at its top differ, runs `up -d` only when the `app` container isn't running, and writes the
+report again. It never replaces an installed file, so it doesn't update.
+
+**Tests.** `release/nas-assets.test.mjs` checks the script's keys against the two `.pem`
+files, its repository against `install.sh`'s, its empty defaults, and that each route and
+value line it fills in is in `compose.nas.yaml`. `node test/synology-install.mjs IMAGE`
+(Image checks on amd64, and the **compose-install** job) builds the assets as
+`nas-install.mjs` does and serves them over HTTPS from a stand-in for GitHub's release
+downloads, with manifests signed by throwaway keys that a copy of the asset trusts in
+place of the release keys (its `release-source` lines, its `release_site` and the owner's
+values are all that change). Run as root in local test mode: a manifest signed by another
+key and a `compose.yaml` that doesn't match the manifest each stop it with no folder,
+container, volume or network made; the newest release installs from the one file, the text
+file holds the link `gym-app setup-link` gives, and neither it nor the output holds any
+secret file's value but the setup token, once; a second run reports the install and keeps
+the file, every container (same ID and start time) and every secret. With wrappers that
+report Compose 2.20.1 and an OpenSSL without `-rawin`, a nightly signed with the release
+key is refused, and signed with the prerelease key it installs from `compose-files.zip`,
+its signature checked in the pinned container.
 
 ### Which process holds the maintenance role
 
@@ -1412,6 +1482,8 @@ sudo sh deploy/test/rotate-key.sh
 node deploy/test/smoke.mjs IMAGE
 node deploy/test/secret-files.mjs IMAGE
 node deploy/test/nas-install.mjs IMAGE
+node deploy/test/nas-https.mjs IMAGE
+node deploy/test/synology-install.mjs IMAGE
 ```
 
 `secret-files.mjs` starts PostgreSQL and the app with only `<NAME>_FILE` set
@@ -1439,7 +1511,8 @@ to a `task/**` branch that changes a file under `deploy/`,
 Python tests and the `deploy/release` node tests once, on amd64 and with no image
 build, in the **Deploy tests** workflow. Its second job, **compose-install**, builds
 the commit's amd64 image from Image checks' build cache (writing none) and runs
-`nas-install.mjs` on it. A later push whose commits change none of those paths
+`nas-install.mjs`, `nas-https.mjs` and `synology-install.mjs` on it
+([The Synology install script](#the-synology-install-script)). A later push whose commits change none of those paths
 starts no run.
 
 ## Releases
@@ -1521,7 +1594,7 @@ pushes `ghcr.io/OWNER/app:vX.Y.Z-amd64` and `-arm64`, then the multi-arch
 reaches CI: the workflow holds no key and uses no environment, and it creates a
 **draft** GitHub release with the unsigned `release-manifest.txt` (`publish.sh
 --unsigned`), `plaingym-deploy-vX.Y.Z.tar.gz`, `bootstrap.sh`, and the one-file
-Compose install's `compose.yaml` and `compose-files.zip`
+Compose install's `compose.yaml`, `compose-files.zip` and `synology-install.sh`
 ([The one-file Compose install](#the-one-file-compose-install)). It refuses a tag
 that already has a release or a draft. The maintainer then signs the manifest on
 their own machine and publishes the draft with `pnpm release:sign vX.Y.Z`
@@ -1586,6 +1659,7 @@ postgres_image=postgres:18@sha256:<64 hex digits>
 caddy_image=caddy:2.11.9-alpine@sha256:<64 hex digits>
 nas.compose.yaml=sha256:<64 hex digits>
 nas.compose-files.zip=sha256:<64 hex digits>
+nas.synology-install.sh=sha256:<64 hex digits>
 revision=<40 hex digits>
 migrations=sha256:<64 hex digits>
 released=2026-11-03T12:00:00Z
@@ -1740,7 +1814,8 @@ changes, not for a gym's live data.
   `-arm64` images), and a GitHub release marked as a prerelease, never as latest, with
   `release-manifest.txt`, its signature, `plaingym-deploy-vX.Y.0-nightly.N.tar.gz` and the
   one-file Compose install's assets (`compose.yaml` and `compose-files.zip`, pinned to the
-  nightly's image and listed in its signed manifest), but no `bootstrap.sh`. Creating the
+  nightly's image, and `synology-install.sh`, each listed in its signed manifest), but no
+  `bootstrap.sh`. Creating the
   release creates the `vX.Y.0-nightly.N` tag on `next`'s
   head; nothing is committed or pushed to a branch, and a version that is already tagged
   or released is never pushed again. Its notes say what it is, its migrations and

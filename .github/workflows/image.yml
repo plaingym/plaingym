@@ -127,6 +127,10 @@ jobs:
       - name: Test the one-file Compose install's HTTPS routes
         if: matrix.arch == 'amd64'
         run: node deploy/test/nas-https.mjs "$IMAGE"
+      # The Synology install script, as root, from a stand-in for the release downloads signed with throwaway keys.
+      - name: Test the Synology install script
+        if: matrix.arch == 'amd64'
+        run: node deploy/test/synology-install.mjs "$IMAGE"
       - name: Test compatibility harness with the current image
         if: matrix.arch == 'amd64'
         run: node --input-type=module -e 'import { smokePreviousImage } from "./deploy/release/previous-smoke.mjs"; smokePreviousImage(process.env.IMAGE, process.env.IMAGE, process.cwd(), "HEAD");'

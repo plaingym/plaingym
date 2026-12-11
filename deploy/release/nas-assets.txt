@@ -8,3 +8,4 @@
 #   file     the source as it is
 compose.yaml compose compose.nas.yaml
 compose-files.zip zip compose.nas.yaml
+synology-install.sh file synology-install.sh

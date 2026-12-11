@@ -13,6 +13,12 @@ Container Manager, the Docker app of a Synology NAS, and of its operating system
 other machine with Docker Compose takes the same file. It ends with the private link to the
 setup wizard.
 
+There are two ways to install. On a Synology NAS, the easiest is
+[the install script](#install-with-the-script): you fill in a few values at its top and run
+it once from DSM's Task Scheduler, and it does the rest. Or you
+[install by hand](#install-by-hand) in Container Manager with the release's `compose.yaml`.
+Both make the same project.
+
 ## Choose how visitors reach the gym
 
 Members open the gym at an HTTPS address, such as `https://gym.example.org`. The file has
@@ -55,7 +61,107 @@ four ways to get there, and you pick one with a line in it ([HTTPS](#https)):
   [what you need](self-hosting.md#what-you-need). Backups matter even more on a NAS: they
   are what you restore from when its disks or the building let you down.
 
-## Steps
+## Install with the script
+
+The release's `synology-install.sh` is a script you run once as a task in DSM's **Task
+Scheduler**, the usual way to run a script on a Synology NAS. It needs no SSH or terminal.
+
+1. **Download `synology-install.sh`** from the newest release:
+   `https://github.com/plaingym/plaingym/releases/latest/download/synology-install.sh`.
+2. **Fill in the values at its top.** Open the file in a text editor. Near the top, between
+   the quotes:
+
+   ```sh
+   GYM_HOSTNAME=""
+   ACME_EMAIL=""
+   HTTPS_ROUTE="local"
+   TUNNEL_TOKEN=""
+   PROJECT_FOLDER="/volume1/docker/plaingym"
+   RELEASE=""
+   ```
+
+   * `ACME_EMAIL`: your email address. Fill it in for every way in.
+   * `HTTPS_ROUTE`: the [way in](#choose-how-visitors-reach-the-gym): `local`, `tunnel`,
+     `proxy` or `certificate`. It starts as `local`, to try the app on your own network
+     first ([local test mode](#local-test-mode)); you can leave local test mode later and
+     keep everything you set up.
+   * `GYM_HOSTNAME`: your gym's address, such as `gym.example.org`. In local test mode,
+     leave it empty: the script uses the NAS's own address on your network (or fill in that
+     address, such as `192.168.1.20`).
+   * `TUNNEL_TOKEN`: with the tunnel only, the token from
+     [the tunnel's steps](#through-a-cloudflare-tunnel). Keep the file private once it holds
+     the token.
+   * `PROJECT_FOLDER`: where the project lives, inside a shared folder. Container Manager
+     makes the `docker` shared folder, so the default works on most NAS models; on a second
+     volume, change `volume1`. Keep its last part `plaingym`: the project is named after it,
+     and this guide's steps (Container Manager's project, updating) name the project
+     `plaingym`.
+   * `RELEASE`: leave it empty for the newest release. Testers can put a nightly
+     prerelease's version here, such as `v1.2.0-nightly.3`; it is checked the same way.
+
+   Change nothing below those lines, and save the file.
+3. **Set up your way in** first, as its section under [HTTPS](#https) says, except for
+   editing `compose.yaml`: the script fills in the file for you. Local test mode needs
+   nothing.
+4. **Put the script on the NAS.** In **File Station**, upload it to the `docker` shared
+   folder.
+5. **Create the task.** In DSM, open **Control Panel → Task Scheduler** and choose
+   **Create → Triggered Task → User-defined script**. On **General**, name it
+   `PlainGym install`, choose the user **root**, the event **Boot-up**, and clear
+   **Enabled**, so it runs only when you run it. On **Task Settings**, type this in the
+   **User-defined script** box (with your volume if it isn't `volume1`), and choose **OK**:
+
+   ```sh
+   sh /volume1/docker/synology-install.sh
+   ```
+
+   In Task Scheduler's **Settings**, turn on **Save output results** and choose a folder, so
+   you can read what the script said if it stops early.
+6. **Run it.** Select the task and choose **Run**. The first run downloads the release and
+   its images and takes a few minutes.
+7. **Open the text file.** In File Station, open the project folder (`docker/plaingym`) and
+   the file `plaingym-setup.txt`. It holds the setup link, the next steps, and what the
+   script found on the NAS. **Copy the link somewhere safe**: it is private, and whoever has
+   it can create the owner account. Then go on with [step 7 below](#install-by-hand): open
+   the link and run the setup wizard.
+
+What the script does, in order: it checks that it runs as root, the NAS's processor (amd64
+or arm64), that about 1 GB of memory is free, and the versions of Docker and Docker
+Compose. It downloads the release's signed manifest and checks its signature with the
+release key written in the script (a prerelease's with the prerelease key), the same check
+the server installer makes. Then it downloads the release's `compose.yaml`, or
+`compose-files.zip` when Container Manager's Compose is older than 2.23.1
+([If Container Manager refuses the file](#if-container-manager-refuses-the-file)), and
+checks it against the SHA-256 the signed manifest lists. If any check fails, it stops and
+changes nothing: no folder, no container. Only then does it create the project folder, fill
+in your values the way the steps below do, start the project (named after the folder,
+`plaingym`), wait for the setup link and write the text file. Where the NAS's own OpenSSL is
+too old to check the signature, the check runs in a throwaway container of the app's own
+Node.js image, pinned in the script, with no network; the script removes that image again.
+
+The text file prints no secret but the setup link. Its part under "What this script found"
+(the release, the install file, the way in, the processor, kernel, model and DSM version,
+the Docker and Compose versions, each container's state and whether Caddy started) holds no
+secret, so you can paste that part when you ask for help.
+
+**Run it again** at any time: with a `compose.yaml` in the project folder, it downloads
+nothing and changes no file and no secret. It starts the project only if it isn't running,
+and writes what it found to the text file again, with the setup link once the gym's address
+works. To change the way in later, follow [leaving local test mode](#leaving-local-test-mode)
+and edit the `compose.yaml` in the project folder: the script never changes an installed
+file, and tells you when the values at its top differ from it. Updating works as in
+[Updating](#updating). The script's own SHA-256 is in the release's signed manifest, as
+`nas.synology-install.sh`. On another machine with Docker Compose 2, run it with
+`sudo sh synology-install.sh`.
+
+The script starts the project with Docker Compose, so its containers (`plaingym-app-1` and
+the others) show on Container Manager's **Container** page. If the project doesn't show on
+its **Project** page, create it there to manage it: **Project → Create**, the name
+`plaingym` (the project folder's name, if you changed it), and the project folder as its
+path, using the `compose.yaml` already in it. Under another name, Container Manager would
+start a second, empty gym beside the first.
+
+## Install by hand
 
 1. **Download `compose.yaml`** from the newest release:
    `https://github.com/plaingym/plaingym/releases/latest/download/compose.yaml`. This one
@@ -131,8 +237,9 @@ move it, use the [NAS's proxy](#behind-the-nass-reverse-proxy) instead.
 3. Add a **public hostname** to the tunnel: the subdomain (`gym`) and your domain, and as
    the service, type **HTTP** with the URL **`caddy:8081`**. Cloudflare makes the DNS
    record for the name itself; don't add one.
-4. In the file, use the `x-https` line with `tunnel` (step 3) and put the token between the
-   quotes of the `x-tunnel-token` line:
+4. With the script, put the token in its `TUNNEL_TOKEN` value. By hand, in the file, use the
+   `x-https` line with `tunnel` (step 3) and put the token between the quotes of the
+   `x-tunnel-token` line:
 
    ```yaml
    x-tunnel-token: &tunnel_token "eyJhIjoi…"
@@ -165,7 +272,8 @@ the NAS reach it), and DSM's reverse proxy serves HTTPS on port 443 with its cer
    Proxy**, choose **Create**. Source: protocol **HTTPS**, hostname `gym.example.org`, port
    **443**. Destination: protocol **HTTP**, hostname **`localhost`**, port **8080**. Save.
    Then, back in **Certificate → Settings**, choose the new certificate for that rule.
-5. In the file, use the `x-https` line with `proxy` (step 3).
+5. With the script, set `HTTPS_ROUTE="proxy"`. By hand, in the file, use the `x-https` line
+   with `proxy` (step 3).
 
 The rule must add each visitor's address to the `X-Forwarded-For` header, as DSM's does.
 The gym takes the visitor's address from the last entry the proxy added, so its limits
@@ -202,6 +310,9 @@ To try the app before the gym has a public address. It runs on your own network 
    open DSM with) followed by `:8443`, such as `"192.168.1.20:8443"`. The init refuses a
    name or a public address here: local test mode never has a public address.
 2. Use the `x-https` line with `local` (step 3).
+
+With the script, `HTTPS_ROUTE="local"` (its first value) does both, and an empty
+`GYM_HOSTNAME` takes the NAS's own address.
 
 Open the setup link from a computer on the same network. The browser warns once that it
 doesn't know the certificate: the init made it for the NAS's address, and no public
@@ -253,6 +364,11 @@ the **System health** page also warns that no nightly update check has run. To u
 3. In Container Manager, stop the `plaingym` project, replace its `compose.yaml` with the
    new one, and start it again. The `init` container keeps the secrets.
 
+If the install script set it up from `compose-files.zip` (its text file says so under
+"Install file"), unpack the new release's `compose-files.zip` over the project folder's
+files instead, and fill in that `compose.yaml`. Running the script again doesn't update: it
+never replaces an installed file.
+
 Don't go back to an older release's file once a newer one has started: the newer release
 may have changed the database. If an update goes wrong, [restore](restoring.md) from the
 backup you took.
@@ -272,6 +388,9 @@ beside it. Unpack it into the project's folder on the NAS, fill in that `compose
 
 | What you see | What to do |
 | :--- | :--- |
+| The install script's result (Task Scheduler's **Action → View Result**, with **Save output results** on) ends with a line that starts with `Stopped:` | It says what to fix: a value at the script's top, the NAS's memory, Container Manager's version, or a download or signature that didn't check out. It changed nothing; fix it and run the task again. |
+| There's no `plaingym-setup.txt` in the project folder | The script stopped before it made the folder: read its result as above. |
+| `plaingym-setup.txt` says the setup link is not ready yet | Fix what its `Not yet:` line says for your way in, then run the task again; it keeps everything and writes the link once the address works. |
 | The project doesn't start, saying `GYM_HOSTNAME` or `ACME_EMAIL` "is missing a value" | Fill in the line it names (step 2) and start the project again. |
 | A port is already in use | With the gym's own certificate, the NAS uses ports 80 and 443 itself: see [its step 3](#with-the-gyms-own-certificate), or take the [NAS's proxy](#behind-the-nass-reverse-proxy). In local test mode, port 8443 is taken: stop what uses it. |
 | The `init` container's log ends with an error | Read the message: it names the line or the secret at fault (the address that doesn't suit the way in, for example). Fix it and start the project again; the `init` keeps every secret it already made. |

@@ -315,16 +315,17 @@ grep -qx "release_key=$(sed '/^-----/d' "$temporary/public.pem" | tr -d '\n')" "
 # The one-file Compose install's assets (release/nas-assets.txt) are in the signed manifest with their SHA-256s, and
 # only those: compose.yaml with every image pinned by digest (the app's, by the pushed index, for the init, the app and
 # the setup-link service; PostgreSQL's, Caddy's and the tunnel's), and the config files written inline; and
-# compose-files.zip. Built the same way again, they're the same bytes.
+# compose-files.zip; and the Synology install script as it is. Built the same way again, they're the same bytes.
 nas="$temporary/release/nas"
 nas_compose="$nas/compose.yaml"
 [ -f "$nas_compose" ] && [ -f "$nas/compose-files.zip" ]
+cmp -s "$nas/synology-install.sh" "$source_dir/synology-install.sh"
 nas_count=0
 for nas_file in "$nas"/*; do
   [ "$(manifest_value "$manifest" "nas.${nas_file##*/}")" = "sha256:$(sha256sum "$nas_file" | cut -d' ' -f1)" ]
   nas_count=$((nas_count + 1))
 done
-[ "$nas_count" -eq 2 ] && [ "$(grep -c '^nas\.' "$manifest")" -eq 2 ]
+[ "$nas_count" -eq 3 ] && [ "$(grep -c '^nas\.' "$manifest")" -eq 3 ]
 [ "$(grep -c '^    image: ' "$nas_compose")" -eq 6 ]
 if grep '^    image: ' "$nas_compose" | grep -v '@sha256:[a-f0-9]\{64\}$'; then echo 'The Compose install asset has an image without a digest.' >&2; exit 1; fi
 [ "$(grep -cx "    image: $registry/release-test/app:v1.2.3@$digest" "$nas_compose")" -eq 3 ]
@@ -368,7 +369,7 @@ check_draft() { node "$source_dir/../scripts/release/sign.mjs" "$draft_version" 
   --repository release-test/plaingym --image "$registry/release-test/app" --public-key "$temporary/public.pem" > "$temporary/output" 2>&1; }
 check_draft "$draft" || { echo 'The draft check refused the draft publish.sh left.' >&2; exit 1; }
 mkdir "$temporary/changed-draft"
-for file in release-manifest.txt "plaingym-deploy-$draft_version.tar.gz" bootstrap.sh compose.yaml compose-files.zip; do
+for file in release-manifest.txt "plaingym-deploy-$draft_version.tar.gz" bootstrap.sh compose.yaml compose-files.zip synology-install.sh; do
   cp "$draft/$file" "$temporary/changed-draft/$file"
 done
 printf '# changed\n' >> "$temporary/changed-draft/bootstrap.sh"
