@@ -1432,8 +1432,12 @@ fi
 
 # The expand step of the secret files (deploy/README.md, "Secret files"): an install whose files this updater hasn't
 # written yet, such as one an older updater moved to this release, gets them now from .env through the running image's
-# init. The app reads them from its next start; .env keeps every value, and a failure only leaves the app on .env.
-if [ ! -f "$ROOT/secret-files.yaml" ] && secret_files_apply; then secret_files_sync "$current" || true; fi
+# init. The app reads them from its next start; .env keeps every value, and a failure only leaves the app on .env. A
+# check the init refused for this .env and image isn't run again (lib.sh, secret_files_refused): it would only be
+# refused again, every hour.
+if [ ! -f "$ROOT/secret-files.yaml" ] && secret_files_apply && ! secret_files_refused "$current"; then
+  secret_files_sync "$current" || true
+fi
 
 if [ "$requested_rollback" = true ]; then
   [ -s "$ROOT/version-history.tsv" ] || fail 'No version history exists. Restore the pre-upgrade snapshot; see docs/restoring.md.'

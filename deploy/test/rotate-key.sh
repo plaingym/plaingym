@@ -67,7 +67,7 @@ case "$*" in
     for name in POSTGRES_PASSWORD APP_PASSWORD MAINTENANCE_PASSWORD APP_ENCRYPTION_KEY AUTH_SECRET SETUP_TOKEN; do
       if [ -f "$(volume_file "$name")" ] && [ "$(cat "$(volume_file "$name")")" != "$(env_value "$name")" ]; then
         echo "$name is set and differs from the file ${name}_FILE names; remove one of the two. Refusing to start." >&2
-        exit 1
+        exit 4
       fi
     done
     mkdir -p "$INSTALL/.volume"
@@ -79,6 +79,8 @@ case "$*" in
     # The key file's own write runs for real, on the test's volume; the key arrives only in the environment.
     case "$*" in *"-f $INSTALL/.secret-files.next "*) [ -f "$INSTALL/.secret-files.next" ] ;; *) exit 97 ;; esac
     [ -n "${SECRET_FILES_KEY:-}" ] || exit 96
+    # What keeps the init from running (INIT_STATUS=1: a Compose or volume error) keeps this one-off from running too.
+    [ "${INIT_STATUS:-0}" -ne 1 ] || { echo 'service "init" refers to undefined volume secrets' >&2; exit 1; }
     key_file=$(volume_file APP_ENCRYPTION_KEY)
     case "${FAIL_AT:-}" in
       key-file) echo 'sh: 1: cannot create the file: No space left on device' >&2; exit 2 ;;
@@ -499,7 +501,36 @@ grep -qF 'could not be checked against their files (reason above), so the app re
 new=$(cat "$RECEIVED")
 [ "$(key_of)" = "$new" ]
 files_equal
+# The refusal's marker goes once the files are checked equal again.
+[ ! -e "$case_dir/.secret-files.refused" ]
 files_leaks "$original" "$stale" "$new"
+
+# An init that can't run at all (an install's own Compose file clashing with it, a volume driver error) is no refusal:
+# the rotation finishes, secret-files.yaml stays removed, and the app starts with the new key from .env alone, never on
+# the key's file, which keeps what it held.
+make_install files-init-fails files
+sh "$case_dir/rotate-key.sh" > "$temporary/output" 2>&1
+files_equal
+before=$(key_of)
+: > "$CALLS"
+INIT_STATUS=1 sh "$case_dir/rotate-key.sh" > "$temporary/output" 2>&1 \
+  || { echo 'The rotation stopped when the init could not run:' >&2; cat "$temporary/output" >&2; exit 1; }
+new=$(cat "$RECEIVED")
+[ "$new" != "$before" ]
+[ "$(key_of)" = "$new" ]
+[ "$(cat "$case_dir/.stored")" = "$new" ]
+[ ! -e "$case_dir/.rotate-key.inflight" ]
+[ ! -e "$case_dir/secret-files.yaml" ]
+[ ! -e "$case_dir/.secret-files.next" ]
+[ ! -e "$case_dir/.secret-files.refused" ]
+[ "$(volume_of app_encryption_key)" = "$before" ]
+grep -q ' up -d ' "$CALLS"
+if grep -q -e "-f $case_dir/secret-files.yaml up -d " -e ' SECRET_FILES_KEY init ' "$CALLS"; then
+  echo 'Wrote the key file or started the app on the files after an init that could not run.' >&2; exit 1
+fi
+grep -qF 'The init could not run to check the secret files (reason above), so the app starts with the new key from .env alone' "$temporary/output"
+grep -q 'runs with the new key' "$temporary/output"
+files_leaks "$original" "$before" "$new"
 
 # An image from before the files: no file is written, and the app reads .env as before.
 make_install files-old-image files
@@ -509,4 +540,4 @@ INIT_STATUS=3 sh "$case_dir/rotate-key.sh" > "$temporary/output" 2>&1
 [ ! -e "$case_dir/.volume" ]
 if grep -q ' SECRET_FILES_KEY init ' "$CALLS"; then echo 'Wrote a key file the image never reads' >&2; exit 1; fi
 files_leaks "$original" "$(cat "$RECEIVED")"
-echo 'PASS: key rotation order, fenced entrypoint bypass, database wait, durable retry state, definite refusals, exit 4 clearing uncertainty, uncertain failures, resume, no key on a command line; the key file follows .env through a crash at each step.'
+echo 'PASS: key rotation order, fenced entrypoint bypass, database wait, durable retry state, definite refusals, exit 4 clearing uncertainty, uncertain failures, resume, no key on a command line; the key file follows .env through a crash at each step, and an init that cannot run leaves the app on .env.'

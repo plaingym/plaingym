@@ -369,7 +369,7 @@ case "$*" in
     for name in $names; do
       if [ -f "$(volume_file "$name")" ] && [ "$(cat "$(volume_file "$name")")" != "$(env_value "$name")" ]; then
         echo "$name is set and differs from the file ${name}_FILE names; remove one of the two. Refusing to start." >&2
-        exit 1
+        exit 4
       fi
     done
     mkdir -p "$INSTALL/.volume"
@@ -445,6 +445,44 @@ grep -q 'AUTH_SECRET is set and differs from the file AUTH_SECRET_FILE names' "$
 grep -qF 'could not be checked against their files (reason above), so the app reads them from .env alone' "$temporary/output"
 if grep -q 'secret-files.yaml up -d ' "$CALLS"; then echo 'Started the app on files that differ from .env.' >&2; exit 1; fi
 [ "$(cat "$case_dir/.volume/auth_secret")" = private-other-secret ]
+# The refusal is remembered beside .env: a digest of the secrets' lines and the image, mode 0600, never a value.
+[ "$(stat -c %a "$case_dir/.secret-files.refused")" = 600 ]
+grep -Eqx '[0-9a-f]{64}' "$case_dir/.secret-files.refused"
+if grep -q private- "$case_dir/.secret-files.refused"; then echo 'The refusal marker holds a secret.' >&2; exit 1; fi
+refused_digest=$(cat "$case_dir/.secret-files.refused")
+if grep -qF "$refused_digest" "$CALLS" "$temporary/output"; then echo 'The digest reached a command line or the output.' >&2; exit 1; fi
+# The next run (the hourly timer's) starts no init and logs no warning while .env and the image are unchanged.
+repeat_run() {
+  : > "$CALLS"
+  sh "$case_dir/update.sh" --unsigned example:v1.0.1-local > "$temporary/output" 2>&1 \
+    || { echo 'The repeated run failed:' >&2; cat "$temporary/output" >&2; exit 1; }
+  grep -qx 'Already on the requested image.' "$temporary/output"
+  no_secret
+}
+repeat_run
+if grep -q ' -T init' "$CALLS"; then echo 'Ran the init again for a refused check.' >&2; exit 1; fi
+if grep -q -e 'could not be checked' -e 'differs from the file' "$temporary/output"; then echo 'Repeated the refusal warning.' >&2; exit 1; fi
+[ "$(cat "$case_dir/.secret-files.refused")" = "$refused_digest" ]
+# A changed .env checks again: here its value now equals the file, so the files are adopted and the marker goes.
+awk 'index($0, "AUTH_SECRET=") == 1 { print "AUTH_SECRET=private-other-secret"; next } { print }' "$case_dir/.env" > "$case_dir/.env.edited"
+mv "$case_dir/.env.edited" "$case_dir/.env"
+repeat_run
+grep -q ' -T init' "$CALLS"
+[ -f "$case_dir/secret-files.yaml" ]
+[ ! -e "$case_dir/.secret-files.refused" ]
+# After a sync that succeeded, every later run checks again: deleting secret-files.yaml has the next one run the init.
+rm "$case_dir/secret-files.yaml"
+repeat_run
+grep -q ' -T init' "$CALLS"
+[ -f "$case_dir/secret-files.yaml" ]
+# An init that can't run at all (a Compose or volume error) isn't a refusal: no marker, so the next run tries again.
+files_install init-fails files
+in_lib "$case_dir" secret_files_text > "$case_dir/secret-files.yaml"
+updated INIT_STATUS=1
+[ ! -e "$case_dir/secret-files.yaml" ]
+[ ! -e "$case_dir/.secret-files.refused" ]
+grep -qF 'checks the bootstrap secrets in .env against their files could not run (reason above)' "$temporary/output"
+if grep -q 'secret-files.yaml up -d ' "$CALLS"; then echo 'Started the app on files the init could not check.' >&2; exit 1; fi
 # An image from before the files changes nothing; nor does an install whose .env lacks them, nor a multi-gym app, which
 # stops reading the files.
 files_install old-image files

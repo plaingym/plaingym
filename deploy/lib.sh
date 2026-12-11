@@ -88,14 +88,15 @@ secret_files_apply() {
 secret_file() { printf '%s/%s\n' "$secret_directory" "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"; }
 # The init service, exactly as compose.yaml defines it (deploy/test/update.sh compares the two). It runs as root to
 # give each file its owner and mode, with no network; its profile keeps `docker compose up` from starting it. An image
-# from before the files has no init and exits 3. The setup link the init prints last stays out of the output, and its
-# status is the init's own, never grep's.
+# from before the files has no init and exits 3, and the init's own refusal (gym-app init's 1) exits 4, so a container
+# that can't start or fails another way is told apart from it. The setup link the init prints last stays out of the
+# output, and the status is the init's, never grep's.
 # shellcheck disable=SC2016 # Compose and the container expand these, not this shell.
 secret_files_init() {
   printf '%s\n' '  init:' '    image: ${APP_IMAGE:?set an explicit version or digest}' '    profiles: [init]' '    user: "0"' \
     '    network_mode: none' '    read_only: true' '    cap_drop: [ALL]' '    cap_add: [CHOWN, DAC_OVERRIDE]' \
     '    security_opt: [no-new-privileges:true]' '    entrypoint:' '      - sh' '      - -c' '      - >-' \
-    '        [ -f /app/deploy/secret-files.sh ] || exit 3;' '        out=$$(gym-app init) || exit;' \
+    '        [ -f /app/deploy/secret-files.sh ] || exit 3;' '        out=$$(gym-app init) || { status=$$?; [ "$$status" -ne 1 ] || exit 4; exit "$$status"; };' \
     '        printf "%s\n" "$$out" | grep -v "^Setup link: " || true' '    environment:' '      GYM_HOSTNAME: ${GYM_HOSTNAME:?required}'
   for secret_name in $secret_names; do printf '      %s: ${%s:?required}\n' "$secret_name" "$secret_name"; done
   for secret_name in $secret_names; do printf '      %s_FILE: %s\n' "$secret_name" "$(secret_file "$secret_name")"; done
@@ -123,13 +124,34 @@ secret_compose() (
   # The exec replaces only this subshell, so the calling script can continue.
   compose_exec_with "$ROOT/.secret-files.next" "$secret_compose_image" --profile init "$@"
 )
+# The refusal marker: after the init refused, the SHA-256 of .env's six secret lines and the image it ran, so update.sh's
+# expand step doesn't run the same refused check every hour (secret_files_refused). sha256sum on the host reads the
+# lines through a pipe, never a command line, and the digest goes only to the marker (mode 0600).
+secret_files_digest() { # IMAGE
+  { awk -v names=" $secret_names " '{ key = $0; sub(/=.*/, "", key) } key != $0 && index(names, " " key " ")' "$ROOT/.env" \
+      || echo 'unreadable .env'
+    printf '%s\n' "$1"; } | sha256sum | cut -c1-64
+}
+# Whether the marker holds IMAGE's digest of .env as it is now: the init would refuse again, so the check is skipped.
+secret_files_refused() { # IMAGE
+  [ -s "$ROOT/.secret-files.refused" ] || return 1
+  secret_digest=$(secret_files_digest "$1") || return 1
+  [ "${#secret_digest}" -eq 64 ] && [ "$(cat "$ROOT/.secret-files.refused" 2>/dev/null)" = "$secret_digest" ]
+}
+secret_files_mark_refused() { # IMAGE
+  secret_digest=$(secret_files_digest "$1") || secret_digest=
+  if [ "${#secret_digest}" -eq 64 ] && (umask 077 && printf '%s\n' "$secret_digest" > "$ROOT/.secret-files.refused") \
+    && chmod 0600 "$ROOT/.secret-files.refused"; then return 0; fi
+  rm -f "$ROOT/.secret-files.refused"
+}
 # secret_files_sync IMAGE: write the bootstrap secrets in .env as files through IMAGE's init, which keeps a file that
 # exists and refuses one that differs from .env, then point the app at them (secret-files.yaml). Returns 0 once every
-# file equals .env; 3 when nothing applies (.env lacks a secret, the app runs multi-gym, or IMAGE predates the files),
-# which leaves secret-files.yaml as it was; and 1 when the files can't be written, one differs from .env, or the app's
-# Compose settings can't be read, which
-# removes secret-files.yaml so the app reads .env alone, as before the files. The init's lines go to the output; it
-# prints no value.
+# file equals .env, and removes the refusal marker; 3 when nothing applies (.env lacks a secret, the app runs multi-gym,
+# or IMAGE predates the files), which leaves secret-files.yaml as it was; 1 when the init refused (a file differs from
+# .env, or can't be read or written), which writes the refusal marker; and 2 when the check couldn't run: the app's
+# Compose settings can't be read, secret-files.yaml can't be written, or the init container didn't start or failed
+# another way. Both 1 and 2 remove secret-files.yaml so the app reads .env alone, as before the files. The init's lines
+# go to the output; it prints no value.
 secret_files_sync() {
   secret_files_apply || return 3
   # A multi-gym app never holds the maintenance role, nor its file (deploy/README.md, "Which process holds the
@@ -138,7 +160,7 @@ secret_files_sync() {
   if ! secret_app_config=$(compose config app 2>/dev/null); then
     rm -f "$ROOT/secret-files.yaml"
     echo "Could not read the app service's settings (docker compose config app), so the app reads its bootstrap secrets from .env alone." >&2
-    return 1
+    return 2
   fi
   if printf '%s\n' "$secret_app_config" | grep -Eq '^[[:space:]]+TENANCY: ["'\'']?multi["'\'']?[[:space:]]*$'; then
     if [ -f "$ROOT/secret-files.yaml" ]; then
@@ -150,17 +172,26 @@ secret_files_sync() {
   if ! secret_files_text > "$ROOT/.secret-files.next"; then
     rm -f "$ROOT/.secret-files.next" "$ROOT/secret-files.yaml"
     echo 'Could not write secret-files.yaml (is the disk full?), so the app reads its bootstrap secrets from .env alone.' >&2
-    return 1
+    return 2
   fi
   secret_status=0
   secret_compose "$1" run --rm --no-deps -T init </dev/null || secret_status=$?
   case "$secret_status" in
-    0) if mv -f "$ROOT/.secret-files.next" "$ROOT/secret-files.yaml"; then return 0; fi ;;
+    0)
+      if mv -f "$ROOT/.secret-files.next" "$ROOT/secret-files.yaml"; then rm -f "$ROOT/.secret-files.refused"; return 0; fi
+      rm -f "$ROOT/.secret-files.next" "$ROOT/secret-files.yaml"
+      echo 'Could not write secret-files.yaml (is the disk full?), so the app reads its bootstrap secrets from .env alone.' >&2
+      return 2 ;;
     3) rm -f "$ROOT/.secret-files.next"; return 3 ;;
+    4)
+      rm -f "$ROOT/.secret-files.next" "$ROOT/secret-files.yaml"
+      secret_files_mark_refused "$1"
+      echo 'The bootstrap secrets in .env could not be checked against their files (reason above), so the app reads them from .env alone, as it did before the files. See deploy/README.md, "Secret files".' >&2
+      return 1 ;;
   esac
   rm -f "$ROOT/.secret-files.next" "$ROOT/secret-files.yaml"
-  echo 'The bootstrap secrets in .env could not be checked against their files (reason above), so the app reads them from .env alone, as it did before the files. See deploy/README.md, "Secret files".' >&2
-  return 1
+  echo 'The init that checks the bootstrap secrets in .env against their files could not run (reason above), so the app reads them from .env alone, as it did before the files. See deploy/README.md, "Secret files".' >&2
+  return 2
 }
 # secret_key_file KEY: replace APP_ENCRYPTION_KEY's file with KEY, written whole beside it and renamed into place with
 # the init's owner and mode, then read back. rotate-key.sh calls it once .env names KEY. The key reaches the one-off

@@ -135,7 +135,9 @@ first `COMPOSE_FILE` line it writes lists the override file Compose would load b
 `docker-compose.override.yml` and `docker-compose.override.yaml`). Beside them it writes
 `secret-files.yaml`, which points the app at the bootstrap secrets' files once they equal
 `.env`, and which no `COMPOSE_FILE` lists; `.env` keeps every secret, so a rollback to the
-previous release starts on it ([Secret files](../deploy/README.md#secret-files)). A
+previous release starts on it, and after the init refused the files, `.secret-files.refused`,
+which keeps the hourly run from checking them again until `.env` or the image changes
+([Secret files](../deploy/README.md#secret-files)). A
 release changing those configuration files still names the required manual steps in its
 upgrade notes. The PostgreSQL and Caddy images themselves do move with releases; see
 [PostgreSQL and Caddy images](#postgresql-and-caddy-images). Signed releases without

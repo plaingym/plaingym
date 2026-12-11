@@ -532,7 +532,9 @@ a rollback; only `rotate-key.sh` changes a secret, in `.env` and in its file.
   so `docker compose up` never starts it: the app image as root with no network,
   a read-only root filesystem and only `CHOWN` and `DAC_OVERRIDE`, the six values
   from `.env` with their `<NAME>_FILE` paths, and the `secrets` volume. It exits
-  `3` and writes nothing when the image predates the files, and leaves the setup
+  `3` and writes nothing when the image predates the files, exits `4` when
+  `gym-app init` refuses (its exit `1`), so the host scripts tell a refusal from
+  a container that couldn't start or failed another way, and leaves the setup
   link out of its output.
 * The host scripts run it with `docker compose run --rm init`, which seeds each
   missing file from `.env` and keeps one that exists. Once every file equals
@@ -550,10 +552,20 @@ a rollback; only `rotate-key.sh` changes a secret, in `.env` and in its file.
   updater moved to this release gets its files on the updater's next run (the
   hourly timer), and the app reads them from its next start. Each update and
   rollback runs it again with the target image before stopping the app.
-* A file that differs from `.env`, one that can't be written, or app settings
-  `docker compose config` can't read make the scripts delete `secret-files.yaml`
-  and say so: the app then reads `.env` alone, as
-  before the files, and the update, rollback or install goes on. An earlier
+* A file that differs from `.env` or can't be read or written (the init's
+  refusal), an init container that can't start or fails another way, or app
+  settings `docker compose config` can't read make the scripts delete
+  `secret-files.yaml` and say so: the app then reads `.env` alone, as
+  before the files, and the update, rollback or install goes on.
+* After a refusal the scripts write `.secret-files.refused` beside `.env` (mode
+  0600): a SHA-256, made by `sha256sum` on the host, of `.env`'s six secret
+  lines and the image whose init refused. It holds no value. While it matches
+  `.env` and the running image, `update.sh` skips its start-of-run check, so the
+  hourly timer neither starts the init again nor repeats the warning; a changed
+  `.env` or image checks again, and a check that succeeds removes the file.
+  After you fix the cause the init named some other way (a full disk, say),
+  delete `.secret-files.refused` so the next run checks again. An
+  init that couldn't run leaves no such file, so the next run tries again. An earlier
   release's `rotate-key.sh`, run after a rollback, leaves the key's file behind
   this way, as it changes `.env` alone; run this release's `./rotate-key.sh`
   once, which writes the file again. Nothing changes when `.env` lacks one of
@@ -1564,7 +1576,12 @@ install, it:
    the key's file: written whole beside it in a one-off of the `init` service
    (the key in its environment, never on a command line), given the init's owner
    and mode, renamed into place and read back, and the files checked once more.
-   It restores CONNECT to `app` with `node /app/maintenance.mjs restore-connect`
+   When the check in step 2 found the files equal or the init refused them, this
+   write must succeed (below). When the init couldn't run at all (its container
+   didn't start or failed other than by refusing), the file is left as it was:
+   `secret-files.yaml` stays removed, a warning says why, and the app starts with
+   the new key from `.env` alone; once that cause is fixed, a later
+   `./rotate-key.sh` run writes the file. It restores CONNECT to `app` with `node /app/maintenance.mjs restore-connect`
    in another one-off app container (`PUBLIC` stays revoked), recreates the app
    from them, runs the health check, and removes `.rotate-key.inflight`.
 
@@ -1643,12 +1660,15 @@ and refuses an app start on a file that differs from `.env`: the key's file
 follows `.env` through a stop at each step (the first check, the rotation, the
 file's write cut short or failing, the second check, the start), the next run
 leaves `.env`, the file and the stored secrets on the same key, a file an older
-script left behind is written again, and an image from before the files gets
-none. The updater test checks that `compose.yaml`'s init is the one `lib.sh`
+script left behind is written again, an image from before the files gets
+none, and an init that can't run leaves the rotation finished with the app on
+`.env`. The updater test checks that `compose.yaml`'s init is the one `lib.sh`
 adds for an older `compose.yaml`, the expand step with the running image and the
 target's check before the app stops, and that a file differing from `.env`, an
-image from before the files, an install without the secrets in `.env` and a
-multi-gym app leave the app on `.env`. The installer test checks that a new
+init that can't run, an image from before the files, an install without the
+secrets in `.env` and a multi-gym app leave the app on `.env`; that a refusal's
+marker keeps the next run from starting the init or repeating the warning, and
+that a changed `.env` or a check that succeeded has it check again. The installer test checks that a new
 install has the six values in `.env` and runs the init before the stack starts.
 The separate
 image smoke test uses actual PostgreSQL, app, and Caddy containers:

@@ -156,11 +156,12 @@ fi
 wait_for_database || fail 'PostgreSQL is not accepting connections (see docker compose ps postgres). This run changed nothing; run this again once it is.'
 # The secret files (deploy/README.md, "Secret files"): checked against .env before the app stops, so every container
 # below reads its key from .env alone unless the key's file equals it. A run cut short after .env named the new key
-# left the old key in the file, so that check fails until the file is written below.
-key_file=true
+# left the old key in the file, so that check fails until the file is written below. The key's file is written only
+# after the files were checked or the init refused them (status 0 or 1): an init that couldn't run (2) has already
+# removed secret-files.yaml, and the app then starts on .env alone.
 files_status=0
 secret_files_sync "$(read_env APP_IMAGE)" || files_status=$?
-[ "$files_status" -ne 3 ] || key_file=false
+case "$files_status" in 0|1) key_file=true ;; *) key_file=false ;; esac
 if [ "$current" = "$old" ]; then
   stopped=true
   compose stop app
@@ -202,6 +203,9 @@ if [ "$key_file" = true ]; then
   secret_key_file "$new" \
     || fail 'The stored secrets and .env use the new key, but its file in the secrets volume could not be written (reason above). The app stays stopped; run ./rotate-key.sh again.'
   secret_files_sync "$(read_env APP_IMAGE)" || true
+elif [ "$files_status" -eq 2 ]; then
+  rm -f "$ROOT/secret-files.yaml"
+  echo 'The init could not run to check the secret files (reason above), so the app starts with the new key from .env alone and its file in the secrets volume keeps what it held. Fix that reason, then run ./rotate-key.sh again to write the file. See deploy/README.md, "Secret files".' >&2
 fi
 # Idempotent even after a crash between the .env rename and this grant.
 restore_connect || fail 'CONNECT could not be restored. Run ./rotate-key.sh again.'
