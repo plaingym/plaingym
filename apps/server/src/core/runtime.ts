@@ -30,7 +30,10 @@ import { configurePortalAccess } from '../areas/portal/access.routes.js';
 import { createPortalPrincipalLoader } from '../areas/members/household-users.context.js';
 import { createPortalInvitationExpiryJobs, createPortalInvitationService, registerVerificationSweep } from '../areas/members/household-users.invitations.js';
 import { createPortalConfirmationWidgetProvider } from '../areas/members/household-users.widget.js';
-import { configureLoginMethods } from '../areas/staff/auth.bootstrap.js';
+import { configureLoginMethods, configureTestInstall } from '../areas/staff/auth.bootstrap.js';
+import { localTestMode } from './local-test-mode.js';
+import { configureCredentialProofs, proofRetentionFromEnv } from '../areas/credentials/proofs.js';
+import { createCredentialsTileProvider } from '../areas/dashboard/credentials.js';
 import { createGymSettingsAccessor, createSettingsService } from '../areas/settings/settings.js';
 import { createGymKeyResolver } from '../areas/settings/gym-keys.js';
 import { createDropInFee } from '../areas/settings/drop-in-fee.js';
@@ -246,6 +249,9 @@ export interface Runtime {
 export async function startRuntime(env: NodeJS.ProcessEnv = process.env, composition: RuntimeModules = {}): Promise<Runtime> {
   // Only the server refuses the maintenance role in multi mode: `gym-app migrate` is the step that needs it.
   assertMaintenanceCredentials(env);
+  // Read once at start, before the database opens: a bad CREDENTIAL_PROOF_RETENTION stops the start. A test install
+  // (LOCAL_TEST_MODE=true) says so on every shell, refuses live Stripe keys and keeps the go-live switches off.
+  const proofRetention = proofRetentionFromEnv(env), testInstall = localTestMode(env);
   const { key, mode, config: initialConfig, install, smtp } = await prepare(env);
   // Caddy is the only peer that can reach the app in the Compose deployment.
   const trustedProxy = env.TRUST_PROXY === 'true' ? () => true : undefined;
@@ -282,6 +288,7 @@ export async function startRuntime(env: NodeJS.ProcessEnv = process.env, composi
     const configured = await smtpConfigured(gymId);
     return { password: passwordLogin(config, configured), magicLink: configured, ...(await googleClients.credentials(gymId) ? { google: true } : {}) };
   });
+  configureTestInstall(testInstall);
   // `t` answers in the language current where a sender renders: its reader's inside `withLocale`, else the request's.
   const settings = createGymSettingsAccessor(), gymSettings = createSettingsService(), t = createContextTranslator();
   // Member-facing mail goes through the gym's SMTP (or the demo outbox), with links on the gym's own origin.
@@ -372,6 +379,8 @@ export async function startRuntime(env: NodeJS.ProcessEnv = process.env, composi
   configureDisplayDocuments({ uploadsFor: uploads.forGym, clock });
   // The leaderboard's member photos are read from it too; without it the board shows initials only.
   configureLeaderboardPhotos({ uploadsFor: uploads.forGym });
+  // Credential proof files (a card or certificate photo or PDF) use it too, with the install's retention setting.
+  configureCredentialProofs({ uploadsFor: uploads.forGym, retention: proofRetention });
   // Trial and drop-in staff notices are queued after the intake commits and sent to owners and admins by a job.
   const publicNotices = createPublicStaffNotices({ jobs: queue, accounts, clock,
     // Ordinary installs can accept intake before SMTP is configured (the notice is then skipped); demos use the outbox.
@@ -388,14 +397,14 @@ export async function startRuntime(env: NodeJS.ProcessEnv = process.env, composi
   // the same admission and waivers.
   const publicPages = configurePublicPages({ clock, waivers, uploadsFor: uploads.forGym, notifyStaff: publicNotices.publish,
     dropInFeeFor: createDropInFee() });
-  // Normal installs use stored gym credentials; sandboxes resolve the shared test account.
-  const paymentsFor = demo?.payments.paymentsFor ?? createPaymentsResolver({ key, clock });
+  // Normal installs use stored gym credentials (test-mode keys only on a test install); sandboxes resolve the shared test account.
+  const paymentsFor = demo?.payments.paymentsFor ?? createPaymentsResolver({ key, clock, testOnly: testInstall });
   const importPipeline = createImportPipeline({ uploadsFor: uploads.forGym, jobs: queue, clock, paymentsFor });
   const exportService = createExportService({ uploadsFor: uploads.forGym, jobs: queue, clock });
   // Setup step 8 finishes with a committed run from this pipeline.
   configureImportStep({ imports: importPipeline, clock });
   const restoreCheckLease = createRestoreCheckLease(() => env.DATABASE_URL);
-  configureGoLive({ clock, smtpConfigured, restoreCheckLease, smsConfigured: gymId => smsResolver.configured(gymId),
+  configureGoLive({ clock, smtpConfigured, restoreCheckLease, testInstall, smsConfigured: gymId => smsResolver.configured(gymId),
     smsStatus: gymId => smsResolver.status(gymId), paymentsConfigured: async gymId => Boolean(await paymentsFor(gymId)) });
   // Settings → Integrations (Email, SMS, Payments and Backups) reuses the setup steps' services with the runtime's key, auth rules and gym origins.
   // A confirmed backup change queues one snapshot through the backup job registered below (installs that take snapshots).
@@ -545,7 +554,7 @@ export async function startRuntime(env: NodeJS.ProcessEnv = process.env, composi
     createDisputeAlertProvider(), createCheckoutDebitReviewProvider(), createPinLimitWidgetProvider(),
     createPortalConfirmationWidgetProvider(),
     createSkippedCollectionsProvider({ settings, paymentsConfigured: async gymId => Boolean(await paymentsFor(gymId)) }),
-    createFollowUpsDueProvider({ settings }), createCoverRequestsProvider({ settings })]);
+    createFollowUpsDueProvider({ settings }), createCoverRequestsProvider({ settings }), createCredentialsTileProvider({ settings })]);
   configurePaymentDelivery({ notifications: billing.notifications, detachCard,
     adoptCustomer: async (gymId, customerId) => (await requirePayments(gymId)).adoptCustomer(customerId) });
   // Portal billing seals its Checkout return into the signed-link receipt cookie, so both share one key.
@@ -675,7 +684,8 @@ export async function startRuntime(env: NodeJS.ProcessEnv = process.env, composi
   // use the shared test account and register nothing.
   let stopping = false, endpointCheck: Promise<void> | undefined;
   if (!demo) {
-    const check = createStripeEndpointCheck({ key, clock, gyms: () => listGyms(), origin: gymOrigin, stopped: () => stopping });
+    const check = createStripeEndpointCheck({ key, clock, gyms: () => listGyms(), origin: gymOrigin, stopped: () => stopping,
+      testOnly: testInstall });
     endpointCheck = (async () => {
       if (!gate) return check.run();
       if (!await gate.isClosed()) await gate.activity(() => check.run());
@@ -703,7 +713,8 @@ export async function runCommandLine(args: readonly string[], io: CommandIO, env
   if (args[0] === 'migrate') return runCli(args, io);
   try {
     const { key } = await prepare(env), demo = demoBootCheck(env);
-    const paymentsFor = demo.enabled ? createDemoPayments({ config: demo, clock }).paymentsFor : createPaymentsResolver({ key, clock });
+    const paymentsFor = demo.enabled ? createDemoPayments({ config: demo, clock }).paymentsFor
+      : createPaymentsResolver({ key, clock, testOnly: localTestMode(env) });
     webhookInbox(paymentsFor, new PostgresJobs({ clock }));
   }
   catch (error) { io.stderr(error instanceof Error ? error.message : 'Startup failed'); return 1; }
