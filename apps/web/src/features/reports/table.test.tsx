@@ -129,7 +129,10 @@ it('pins the period column and shows a scroll hint and edge shade only while col
   vi.restoreAllMocks();
   cleanup();
   render(<DataTable title="Member activity data" filename="members.csv" table={membersTable(membersFixture)}/>);
-  expect(screen.queryByText('Scroll the table sideways to see every column.')).toBeNull();
+  // The hint's line stays reserved (invisible, hidden from readers) so the table doesn't shift when it appears.
+  const reserved = screen.getByTestId('scroll-hint');
+  expect(reserved.className).toContain('invisible');
+  expect(reserved.getAttribute('aria-hidden')).toBe('true');
   expect(screen.getByRole('region', { name: 'Member activity data' }).hasAttribute('aria-describedby')).toBe(false);
   expect(screen.queryByTestId('scroll-shade')).toBeNull();
 });

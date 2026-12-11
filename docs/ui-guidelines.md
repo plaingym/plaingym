@@ -124,7 +124,8 @@ step.
 * **S5.** A failed save shows its error at the form, in the error style, and takes focus; in a dialog, inside the
   dialog, not only on the page behind it.
 * **S6.** A pager appears only when the list has more than one page: no "0–0 of 0" and no disabled Previous and
-  Next under a short list.
+  Next under a short list. The shared `Pager` moves focus to the other button when a press disables the one that
+  had it, and announces the range text it is given politely.
 * **S7.** A saved change confirms with a short status near its action ("Saved"), not a dialog.
 * **S8.** A status is a badge with a word and a tone (success, warning, destructive, muted). Don't repeat the badge's
   word in the text beside it.

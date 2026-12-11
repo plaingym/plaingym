@@ -86,14 +86,16 @@ export function DataTable({ table, title, filename, csv }: { table: ReportTable;
   const pages = tablePages(table.rows);
   const page = paging.table === table ? Math.min(paging.page, pages.length - 1) : 0;
   const from = pages[page]!, to = pages[page + 1] ?? table.rows.length;
-  const pinned = 'sticky left-0 z-10 border-r border-border';
+  const pinned = 'sticky left-0 z-10 shadow-[inset_-1px_0_0_var(--color-border)]';
   return <div className="min-w-0 space-y-3">
     <Button variant="outline" onClick={() => downloadCsv(csv ?? table, filename)} aria-label={text('downloadNamed', { name: title })}>{text('download')}</Button>
-    {overflow.wide && <p id={hint} className="flex items-center gap-2 text-sm text-muted-foreground">
+    {/* The hint keeps its line while the table fits (hidden, not removed), so the table never shifts when it appears. */}
+    <p id={hint} aria-hidden={!overflow.wide} data-testid="scroll-hint"
+      className={cn('flex items-center gap-2 text-sm text-muted-foreground', !overflow.wide && 'invisible')}>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"
         aria-hidden="true" focusable="false" className="size-4 shrink-0"><path d="M3 12h18M7 8l-4 4 4 4M17 8l4 4-4 4" /></svg>
       {text('scrollHint')}
-    </p>}
+    </p>
     {/* Its own stacking layer, so the pinned cells stay under the phone menu's backdrop and other overlays. */}
     <div className="relative isolate">
       <TableContainer ref={box} label={title} aria-describedby={overflow.wide ? hint : undefined}>
