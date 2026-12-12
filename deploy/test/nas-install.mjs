@@ -6,10 +6,10 @@
 // reaches setup over HTTPS (Caddy's own certificate authority for a .localhost name stands in for ACME, as in the
 // image smoke test: nas-stack.mjs, certificateOverride). The updater sidecar starts with it, pins the app's image in
 // the folder's .env, and is the only container that holds the Docker socket. A second `up`, a restart, and `down` then
-// `up` keep every secret file, the link and the pin. Two database password files deleted and made again by the init
-// lock the app out until the line docs/install-nas.md gives (Backups) sets the roles' passwords to the files' values;
-// the project stopped and started again, the gym is back. compose-files.zip starts the same way. nas-https.mjs covers the
-// other routes.
+// `up` keep every secret file, the link and the pin. With two database password files deleted the init refuses to start
+// the project; made again with INIT_REGENERATE, they lock the app out until the line docs/install-nas.md gives
+// (Backups) sets the roles' passwords to the files' values; the project stopped and started again, the gym is back.
+// compose-files.zip starts the same way. nas-https.mjs covers the other routes.
 //
 //   node deploy/test/nas-install.mjs IMAGE UPDATER_IMAGE   the assets of this checkout's HEAD, with both images pushed
 //                                                          to a registry on this machine so the asset can pin them by digest
@@ -173,9 +173,10 @@ async function installOneFile(asset) {
 }
 
 /**
- * Two database password files deleted, which docs/install-nas.md warns against: the next start's init makes new ones,
- * PostgreSQL keeps the old passwords and refuses the app, until the line the guide gives (Backups) sets each role's
- * password to its file's value; the project stopped and started again, the gym is back as it was.
+ * Two database password files deleted, which docs/install-nas.md warns against: the next start's init refuses, naming
+ * them, until INIT_REGENERATE names them in compose.yaml. PostgreSQL keeps the old passwords and refuses the app, until
+ * the line the guide gives (Backups) sets each role's password to its file's value; the project stopped, the
+ * INIT_REGENERATE line removed and started again, the gym is back as it was.
  */
 async function remadePasswords(stack, files, token) {
   const guideLines = readFileSync(join(deploy, '..', 'docs', 'install-nas.md'), 'utf8').split('\n').map((line) => line.trim())
@@ -184,6 +185,17 @@ async function remadePasswords(stack, files, token) {
   const remade = ['app_password', 'maintenance_password'];
   stack.compose(['stop', '--timeout', '10']);
   stack.compose(['run', '--rm', '--no-deps', '-T', '--entrypoint', 'rm', 'init', ...remade.map((file) => `${secretDirectory}/${file}`)]);
+  const refusedSince = new Date(Date.now() - 1000).toISOString();
+  assert.notEqual(stack.attempt(['up', '-d', 'postgres']).status, 0, 'the project does not start without the password files');
+  const logged = stack.attempt(['logs', '--no-color', '--no-log-prefix', '--since', refusedSince, 'init']);
+  const refusal = `${logged.stdout}${logged.stderr}`;
+  for (const file of remade) assert.ok(refusal.includes(`--regenerate ${file.toUpperCase()}`), `the init names ${file}:\n${refusal}`);
+  // The guide's line, in the init service's environment for this start.
+  const compose = join(stack.folder, 'compose.yaml'), original = readFileSync(compose, 'utf8');
+  const allowed = original.replace(/^ {6}SETUP_TOKEN_FILE: .*$/m,
+    (line) => `${line}\n      INIT_REGENERATE: ${remade.map((file) => file.toUpperCase()).join(',')}`);
+  assert.notEqual(allowed, original, 'compose.yaml gives the init its SETUP_TOKEN_FILE line');
+  writeFileSync(compose, allowed);
   const since = new Date(Date.now() - 1000).toISOString();
   // PostgreSQL after the init, then the app alone: caddy waits for a healthy app, which this app can't become yet.
   stack.compose(['up', '-d', 'postgres']);
@@ -204,8 +216,9 @@ async function remadePasswords(stack, files, token) {
   }
   const output = stack.compose(['exec', '-T', 'postgres', 'sh', '-c', guideLines[0]]);
   assert.deepEqual(output.trim().split('\n'), ['postgres', 'app', 'maintenance'].map((role) => `${role}: password set from its file`));
-  // The guide's next step: stop the project and start it again.
+  // The guide's next step: stop the project, remove the line and start it again.
   stack.compose(['stop', '--timeout', '10']);
+  writeFileSync(compose, original);
   stack.compose(['up', '-d']);
   await waitHealthy(stack);
   await reachSetup(stack, token);
