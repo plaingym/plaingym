@@ -44,6 +44,32 @@ describe('billing dashboard panel', () => {
     await waitFor(() => expect(api.GET).toHaveBeenCalledTimes(2));
     expect(api.GET).toHaveBeenCalledWith('/api/dashboard/billing', expect.objectContaining({ cache: 'no-store', signal: expect.any(AbortSignal) }));
   });
+  it('shows a new gym no zero tiles, and nothing at all when every figure is zero', async () => {
+    const zeros = widgets.map(widget => ({ ...widget, money: { currency: 'CAD', amountCents: 0 }, ...(widget.id === 'disputes' ? { count: 0 } : {}), ...('invoiceCount' in widget ? { invoiceCount: 0 } : {}) }));
+    const answer = (sent: readonly object[]) => vi.mocked(api.GET).mockResolvedValue({ response: new Response(), data: { data: { generatedAt: '2026-10-26T12:00:00Z', currency: 'CAD', widgets: sent } } } as Awaited<ReturnType<typeof api.GET>>);
+    const panel = (client: QueryClient, newGym: boolean | null) => <QueryClientProvider client={client}><BillingDashboardPanel timezone="UTC" gymId="gym-a" roles={['owner']} newGym={newGym}/></QueryClientProvider>;
+    answer(zeros);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    // Until the dashboard says whether the gym is new, no figure shows.
+    const view = render(panel(client, null));
+    await waitFor(() => expect(client.getQueryCache().getAll()[0]?.state.status).toBe('success'));
+    expect(screen.queryByRole('heading', { name: 'Monthly recurring revenue' })).toBeNull();
+    view.rerender(panel(client, true));
+    expect(screen.queryByRole('heading')).toBeNull();
+    view.rerender(panel(client, false));
+    expect(screen.getByRole('heading', { name: 'Monthly recurring revenue' })).toBeDefined();
+    cleanup();
+    // A new gym with one real figure keeps that tile alone.
+    answer([zeros[0]!, widgets[1]!]);
+    render(panel(new QueryClient(), true));
+    await screen.findByRole('heading', { name: 'Past due' });
+    expect(screen.queryByRole('heading', { name: 'Monthly recurring revenue' })).toBeNull();
+    cleanup();
+    // While the dashboard is still being read, a figure shows at once and only the zeros wait.
+    render(panel(new QueryClient(), null));
+    await screen.findByRole('heading', { name: 'Past due' });
+    expect(screen.queryByRole('heading', { name: 'Monthly recurring revenue' })).toBeNull();
+  });
   it('shows cash owed back for cancelled private lessons beside the other metrics, linking to the invoices', async () => {
     vi.mocked(api.GET).mockResolvedValueOnce({ response: new Response(), data: { data: { generatedAt: '2026-10-26T12:00:00Z', currency: 'CAD', widgets,
       refundsOwed: { count: 3, totals: [{ amountCents: 2400, currency: 'CAD' }, { amountCents: 1000, currency: 'USD' }], invoices: owedInvoices, invoiceCount: 2 } } } } as Awaited<ReturnType<typeof api.GET>>);
@@ -55,6 +81,8 @@ describe('billing dashboard panel', () => {
     expect(card.textContent).not.toContain('refund those in Stripe first');
     fireEvent.click(screen.getByRole('button', { name: 'More about Owed back for cancelled private lessons' }));
     expect(card.textContent).toContain('refund those in Stripe first');
+    // A coach or front desk user reads this too, and only an owner or admin has that choice.
+    expect(card.textContent).toContain('an owner or admin picks Already refunded in Stripe');
     for (const invoice of owedInvoices) {
       const link = screen.getByRole('link', { name: new RegExp('^Invoice ' + invoice.number + ': ') });
       expect(link.getAttribute('href')).toBe('/admin/billing/invoices/' + invoice.invoiceId);

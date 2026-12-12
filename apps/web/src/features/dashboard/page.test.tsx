@@ -73,6 +73,38 @@ describe('dashboard page', () => {
     expect(await screen.findByRole('heading', { name: 'Add your gym\'s country' })).toBeDefined();
     expect(link()).toBe('/admin/settings#language-and-region');
   });
+  it.each(['owner', 'coach'] as const)('shows a %s of a new gym no zero tiles', async role => {
+    bootstrap([role]);
+    vi.mocked(api.GET).mockImplementation((async (path: string) => path === '/api/settings/go-live'
+      ? { response: new Response(), data: { data: { revision: 1, billingEnabled: false, memberEmailsEnabled: false, memberSmsEnabled: false,
+        items: [{ id: 'members_imported', status: 'needs_attention', message: 'Members' }] } } }
+      : { response: new Response(), data: { data: { generatedAt, hasRankedPrograms: true, widgets: [
+        { id: 'active_members', titleKey: 'dashboard/dashboard:widget.active_members', status: 'ready', count: 0 },
+        { id: 'not_seen', titleKey: 'dashboard/dashboard:widget.not_seen', status: 'ready', days: 14, count: 0, members: [] },
+        { id: 'promotion_ready', titleKey: 'dashboard/dashboard:widget.promotion_ready', status: 'ready', count: 0, members: [] },
+      ] } } }) as never);
+    start();
+    if (role === 'owner') {
+      await screen.findByRole('link', { name: 'Add classes' });
+      expect(screen.queryByText('No active members yet')).toBeNull();
+    } else {
+      // A role that gets no first steps is told why the page is empty, with the next step.
+      await screen.findByText('No active members yet');
+    }
+    for (const name of ['Active members', 'Not seen in 14+ days', 'Promotion ready'])
+      expect(screen.queryByRole('heading', { name })).toBeNull();
+    expect(screen.queryByText('0')).toBeNull();
+  });
+  it('keeps a new gym\'s tiles that have something to count', async () => {
+    vi.mocked(api.GET).mockResolvedValue({ response: new Response(), data: { data: { generatedAt, hasRankedPrograms: true, widgets: [
+      { id: 'active_members', titleKey: 'dashboard/dashboard:widget.active_members', status: 'ready', count: 0 },
+      { id: 'sample.waiting', kind: 'count', titleKey: 'portal/access:waitingTitle', status: 'ready', count: 2 },
+    ] } } } as Awaited<ReturnType<typeof api.GET>>);
+    start();
+    await screen.findByRole('heading', { name: 'Households awaiting portal confirmation' });
+    expect(screen.queryByRole('heading', { name: 'Active members' })).toBeNull();
+    expect(screen.queryByText('No active members yet')).toBeNull();
+  });
   it('leaves the promotion widget out in a gym without a ranked program', async () => {
     vi.mocked(api.GET).mockResolvedValue({ response: new Response(), data: { data: { generatedAt, hasRankedPrograms: false, widgets } } } as Awaited<ReturnType<typeof api.GET>>);
     start();

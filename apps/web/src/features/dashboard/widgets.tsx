@@ -33,13 +33,22 @@ export function CountWidget({ widget, footer }: { widget: DashboardWidget; foote
     {footer && <div className="mt-3">{footer}</div>}
   </>;
 }
+/** Whether a tile's figure is zero. One that says it isn't set up or is unavailable shows no figure. */
+export function isZeroTile(widget: DashboardWidget): boolean {
+  if (widget.status !== 'ready') return false;
+  if ('money' in widget) return widget.money.amountCents === 0;
+  return 'count' in widget && widget.count === 0;
+}
 /** Data and renderer extensions are independent of the page framework. */
-export function DashboardWidgets({ widgets, roles, views = [], timezone }: {
+export function DashboardWidgets({ widgets, roles, views = [], timezone, hideZeros = false }: {
   timezone: string; widgets: readonly DashboardWidget[]; roles: readonly StaffRole[]; views?: readonly DashboardView[];
+  /** Leaves out the tiles whose figure is zero, as a new gym's page does. */
+  hideZeros?: boolean;
 }) {
   return <div className="grid items-start gap-4 sm:grid-cols-2 xl:grid-cols-3">{widgets.map((widget) => {
     const view = views.find((entry) => entry.id === widget.id);
     if (!canStaff(roles, view?.permission ?? knownPermissions[widget.id] ?? 'members.read')) return null;
+    if (hideZeros && isZeroTile(widget)) return null;
     // A widget that lists items (a to-do shortlist) is shown only while something is waiting.
     if (widget.status === 'ready' && 'items' in widget && widget.count === 0) return null;
     const help = widget.status !== 'ready' ? undefined : view ? view.help?.(widget) : 'members' in widget ? label('description.' + widget.id) : undefined;

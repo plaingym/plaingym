@@ -222,6 +222,18 @@ it('shows a full PDF queue\'s 429 as its retry message rather than a generic fai
   await userEvent.click(await screen.findByRole('button', { name: 'Prepare PDF' }));
   expect((await screen.findByRole('alert')).textContent).toBe('PDF processing is busy; please retry shortly');
 });
+it('names each editor help tip with a short noun and puts it right after the label or heading it explains', async () => {
+  const f = fixture(), user = userEvent.setup(); mount(<Templates gymId="gym" manage client={f.client} />);
+  await user.click(await screen.findByRole('button', { name: 'New template' }));
+  const dialog = within(screen.getByRole('dialog'));
+  const versions = dialog.getByRole('button', { name: 'More about Versions' });
+  expect(versions.previousElementSibling).toBe(dialog.getByRole('heading', { name: 'Versions' }));
+  expect(dialog.getByText('Publishing creates a new version.')).toBeDefined();
+  await user.selectOptions(dialog.getByLabelText('Document format'), 'pdf');
+  const rules = dialog.getByRole('button', { name: 'More about Upload a PDF' });
+  expect(rules.previousElementSibling?.textContent).toBe('Upload a PDF');
+  expect(rules.previousElementSibling?.tagName).toBe('LABEL');
+});
 it('shows the uploaded document pages and bytes with English grouping', async () => {
   const installed = Intl.NumberFormat;
   function GermanDefaultNumberFormat(locale?: Intl.LocalesArgument, options?: Intl.NumberFormatOptions) {

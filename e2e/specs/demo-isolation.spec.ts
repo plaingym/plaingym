@@ -11,7 +11,7 @@ test('local demo has lived-in data and working owner and coach logins', async ({
   await page.getByRole('button', { name: 'Demo menu', exact: true }).click();
   await Promise.all([page.waitForNavigation(), page.getByRole('dialog', { name: 'Demo menu' }).getByRole('button', { name: 'Sign in as owner', exact: true }).click()]);
   await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible();
-  // The demo controls float in the corner, so the sidebar starts under the header and its last link is in reach
+  // The demo controls sit in the shell's header, so the sidebar starts under it and its last link is in reach
   // without scrolling the page first.
   await expect(page.getByRole('complementary', { name: 'Demo controls', exact: true })).toBeVisible();
   const sidebar = page.getByRole('navigation', { name: 'Gym navigation' });

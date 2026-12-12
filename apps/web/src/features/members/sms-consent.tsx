@@ -34,8 +34,10 @@ export function SmsConsentControls({ sms, gymName, staff = false, disabled = fal
   const kinds = 'announcements' in sms ? ['notices', 'announcements'] as const : ['notices'] as const;
   const consentFor = (kind: 'notices' | 'announcements') => kind === 'notices' ? sms.notices : 'announcements' in sms ? sms.announcements : null;
   const showGrantHint = !!grantBlockedHint && kinds.some(kind => !consentFor(kind));
-  return <section aria-label={text('title')} className="min-w-0 space-y-3 rounded-lg border border-border p-4">
-    <h3 className="font-semibold">{text('title')}</h3>
+  // A household's record has no announcements choice. Its panel sits beside a member's, so it has a title of its own.
+  const title = text('announcements' in sms ? 'title' : 'householdTitle');
+  return <section aria-label={title} className="min-w-0 space-y-3 rounded-lg border border-border p-4">
+    <h3 className="font-semibold">{title}</h3>
     {!sms.phoneValid && <p className="text-sm text-muted-foreground">{text('invalidPhone')}</p>}
     {sms.phoneE164 && <p className="break-all text-sm">{sms.phoneE164}</p>}
     {sms.optedOutAt && <p className="text-sm">{text('optedOut', { date: dateLabel(sms.optedOutAt, timezone), gym: gymName })}</p>}

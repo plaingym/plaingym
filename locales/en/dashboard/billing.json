@@ -21,7 +21,7 @@
   "help.disputes": "Invoice totals for disputes that are still open.",
   "refundsOwed": "Owed back for cancelled private lessons",
   "refundsOwedCount": "Lessons: {count}",
-  "help.refundsOwed": "Cancelled private lessons paid by cash, check or another way, less recorded refunds. Hand the money back, then record the refund on the invoice. Card and bank payments appear only when Stripe was disconnected: refund those in Stripe first, then choose Already refunded in Stripe on the invoice.",
+  "help.refundsOwed": "Cancelled private lessons paid by cash, check or another way, less recorded refunds. Hand the money back, then record it on the invoice. Card and bank payments show only if Stripe was disconnected: refund those in Stripe first, then an owner or admin picks Already refunded in Stripe on the invoice.",
   "refundsOwedLink": "All invoices owed back",
   "refundsOwedInvoice": "Invoice {number}: {amount} owed back",
   "refundsOwedShowing": "Showing {shown} of {total} invoices.",

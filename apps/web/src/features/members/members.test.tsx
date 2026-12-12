@@ -153,6 +153,24 @@ describe('member admin UI', () => {
     expect(screen.getByRole('tabpanel').textContent).toContain('Two ' + memberId);
     expect(screen.queryByText('Secret tab')).toBeNull(); expect(screen.queryByText('Disabled module')).toBeNull();
   });
+  it('keeps the tabs in one strip that scrolls on its own, with the open tab inside it', () => {
+    const registries = createWebRegistries<ExtensionView>([{ memberTabs: ['one', 'two'].map((name) => ({ id: 'memberTabs.' + name, labelKey: 'members/members:' + (name === 'one' ? 'profile' : 'tags'), enabled: true,
+      permission: { kind: 'staff' as const, capability: 'members.read' as const }, component: () => <p>Tab {name}</p> })) }]);
+    // A 360 px strip whose second tab starts past its edge: jsdom lays nothing out, so the boxes are given.
+    const box = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const at = this.id === 'tab-memberTabs.two' ? { left: 400, right: 500 } : this.id === 'tab-memberTabs.one' ? { left: 0, right: 100 } : { left: 0, right: 360 };
+      return at as DOMRect;
+    });
+    try {
+      view(<MemberTabs memberId={memberId} roles={['front_desk']} enabledModules={new Set()} registries={registries}/>);
+      const strip = screen.getByRole('tablist');
+      expect(strip.className.split(/\s+/)).toEqual(expect.arrayContaining(['overflow-x-auto', 'lg:flex-wrap']));
+      expect(strip.className.split(/\s+/)).not.toContain('flex-wrap');
+      expect(strip.scrollLeft).toBe(0);
+      fireEvent.click(screen.getByRole('tab', { name: 'Tags' }));
+      expect(strip.scrollLeft).toBe(140);
+    } finally { box.mockRestore(); }
+  });
   it('opens the tab a link names in the URL hash, and ignores an unknown or malformed one', () => {
     const registries = createWebRegistries<ExtensionView>([{ memberTabs: ['one', 'two'].map((name) => ({ id: 'memberTabs.' + name, labelKey: 'members/members:' + (name === 'one' ? 'profile' : 'tags'), enabled: true,
       permission: { kind: 'staff' as const, capability: 'members.read' as const }, component: () => <p>Tab {name}</p> })) }]);

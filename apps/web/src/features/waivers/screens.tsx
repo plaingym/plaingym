@@ -75,7 +75,8 @@ function TemplateEditor({ row, client, close, saved }: { row: WaiverTemplate | '
   }
   return <Dialog title={text(row === 'new' ? 'create' : 'edit')} closeLabel={text('close')} dismissible={!busy} onClose={close} size="wide">
     <form className="space-y-4" onSubmit={event => void save(event)}>
-      <div className="flex items-center gap-1"><p>{text('versionNote')}</p><HelpTip label={text('versionNote')}>{text('versionMore')}</HelpTip></div>{error &&<Alert variant="error" focusOnReveal role="alert">{error}</Alert>}
+      <div><div className="flex items-center gap-1"><h3 className="font-semibold">{text('versions')}</h3><HelpTip label={text('versions')}>{text('versionMore')}</HelpTip></div>
+        <p>{text('versionNote')}</p></div>{error &&<Alert variant="error" focusOnReveal role="alert">{error}</Alert>}
       <div><Label htmlFor="waiver-name">{text('name')}</Label><Input id="waiver-name" name="name" required maxLength={200} readOnly={row !== 'new'} defaultValue={row === 'new' ? '' : row.name} /></div>
       <div><Label htmlFor="waiver-kind">{text('kind')}</Label><Select id="waiver-kind" name="kind" defaultValue={row === 'new' ? 'waiver' : row.kind}>
         {(row === 'new' ? ['waiver', 'agreement'] : [row.kind]).map(kind => <option key={kind} value={kind}>{text(kind)}</option>)}
@@ -84,10 +85,10 @@ function TemplateEditor({ row, client, close, saved }: { row: WaiverTemplate | '
         <option value="text">{text('textDocument')}</option><option value="pdf">{text('pdfDocument')}</option>
       </Select></div>
       {format === 'text' ? <div><Label htmlFor="waiver-body">{text('body')}</Label><Textarea id="waiver-body" name="body" required maxLength={80_000} rows={14} defaultValue={row === 'new' ? '' : row.body} /></div>
-        : <div className="min-w-0 space-y-2"><Label htmlFor="waiver-document">{text('uploadDocument')}</Label>
+        : <div className="min-w-0 space-y-2"><div className="flex items-center gap-1"><Label htmlFor="waiver-document">{text('uploadDocument')}</Label>
+            <HelpTip label={text('uploadDocument')}>{text('documentRules')}</HelpTip></div>
           <Input id="waiver-document" type="file" accept="application/pdf,.pdf" disabled={busy} onChange={event => void upload(event.target.files?.[0])} />
-          <div className="flex items-center gap-1"><p className="text-sm text-muted-foreground">{text('documentLimits')}</p>
-            <HelpTip label={text('uploadDocument')}>{text('documentRules')}</HelpTip></div>{document && <p role="status">{text('documentUploaded', { pages: formatCount(document.pages), bytes: formatCount(document.bytes) })}</p>}
+          <p className="text-sm text-muted-foreground">{text('documentLimits')}</p>{document && <p role="status">{text('documentUploaded', { pages: formatCount(document.pages), bytes: formatCount(document.bytes) })}</p>}
         </div>}
       <div className="flex flex-wrap gap-3"><Button type="submit" disabled={busy}>{text('publish')}</Button>
         <DialogCancel variant="outline" disabled={busy}>{text('close')}</DialogCancel>

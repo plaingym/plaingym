@@ -17,7 +17,9 @@ for (const width of [360, 1280]) test('SMS choices on staff, portal and join scr
   await expect(page.getByRole('button', { name: 'Record verbal notices consent' }).first()).toBeVisible();
   await page.getByRole('button', { name: 'Record verbal notices consent' }).first().click();
   await expect(page.getByRole('button', { name: 'Withdraw notices consent' }).first()).toBeVisible();
+  // The member's panel and the household's, each under its own title.
   await expect(page.getByRole('region', { name: 'Text message consent' })).toHaveCount(2);
+  await expect(page.getByRole('region', { name: 'Household text message consent', exact: true })).toBeVisible();
   await expect(page.getByText('Only the member or a payer managing their profile can give announcements consent.')).toBeVisible();
   // The member's phone is also the billing phone: each panel names the other record's own consent.
   await expect(page.getByText('This is also the household billing phone. Its billing notices consent is off.')).toBeVisible();

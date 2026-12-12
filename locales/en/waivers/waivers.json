@@ -11,6 +11,7 @@
   "previous": "Previous",
   "next": "Next",
   "close": "Close",
+  "versions": "Versions",
   "versionNote": "Publishing creates a new version.",
   "versionMore": "Existing signed copies keep the exact document that was signed.",
   "signatureRecord": "Signature record",

@@ -19,6 +19,9 @@
   "showingItems": "Mostrando {shown} de {total}.",
   "status.not_configured": "Não configurado",
   "status.unavailable": "Temporariamente indisponível",
+  "noMembers": "Ainda não há alunos ativos",
+  "noMembersHelp": "Os números do painel aparecem quando a academia tiver alunos ativos.",
+  "addMember": "Adicionar aluno",
   "empty": "Nada para mostrar ainda",
   "emptyHelp": "Os painéis aparecem aqui conforme alunos, presenças e graduações são adicionados."
 }

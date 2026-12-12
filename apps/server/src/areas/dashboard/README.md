@@ -13,7 +13,8 @@ are not cached by HTTP, and the web query cache includes the gym and roles.
 `createWidgetRegistry(schema)` accepts frozen `DashboardWidgetProvider` entries,
 rejects duplicate IDs, filters permissions and disabled modules before reading,
 and validates both the provider schema and the surface contract. Providers may
-return `null` to omit an empty alert; zero-valued summary metrics remain visible.
+return `null` to omit an empty alert; zero-valued summary metrics stay in the
+response, and the web page leaves them out only while the gym has no active members.
 A provider error fails the request; no internal error text is rendered by the page.
 The billing endpoint and panel use the same registry (see `billing.README.md`).
 `leads.ts` provides the `leads.follow-ups-due` extension widget for staff with

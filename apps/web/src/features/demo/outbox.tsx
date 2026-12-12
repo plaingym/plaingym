@@ -10,10 +10,10 @@ import { EmptyState, ErrorState, LoadingState } from '../../components/ui/states
 import { t } from '../../lib/i18n.js';
 import { demoContracts, outboxResponse } from '@plaingym/shared/contracts';
 import { api } from '../../lib/api.js';
-import { DemoMenuLink, useDemoExpiry } from './notice.js';
 type Message = ReturnType<typeof outboxResponse.parse>['data'][number];
+/** A North American number in its usual groups; any other recipient as stored. */
+const recipientLabel = (recipient: string) => recipient.replace(/^\+1(\d{3})(\d{3})(\d{4})$/, '+1 ($1) $2-$3');
 export function OutboxPage() {
-  const expires = useDemoExpiry();
   const { instantLabel } = useGymTime();
   const [messages, setMessages] = useState<Message[]>([]), [next, setNext] = useState<string | null>(null);
   const [cursor, setCursor] = useState<string | null>(null), [loading, setLoading] = useState(true), [error, setError] = useState(false);
@@ -31,16 +31,18 @@ export function OutboxPage() {
   }, [cursor, retry]);
   const selected = messages.find((message) => message.id === preview);
   return <Page className="max-w-4xl">
-    <PageHeader title={t('demo/demo:title')} description={expires ? t('demo/demo:banner', { time: instantLabel(expires) }) : t('demo/demo:outboxHelp')} />
-    <div className="sm:max-w-sm"><DemoMenuLink href="/admin">{t('demo/demo:back')}</DemoMenuLink></div>
+    <PageHeader title={t('demo/demo:title')} description={t('demo/demo:outboxHelp')}
+      actions={<Button asChild variant="outline"><a href="/admin">{t('demo/demo:back')}</a></Button>} />
     {error && <ErrorState message={t('demo/demo:unavailable')} onRetry={() => setRetry((value) => value + 1)} />}
     {loading && <LoadingState label={t('demo/demo:loading')} />}
     {!loading && !error && messages.length === 0 && <EmptyState title={t('demo/demo:empty')} description={t('demo/demo:emptyHelp')} />}
     {messages.map((message) => <Card key={message.id}>
       <h2 className="text-lg font-semibold">{message.channel === 'sms' ? t('demo/demo:sms') : message.subject}</h2>
       <div className="space-y-3">
-        <p>{t('demo/demo:recipient')}: {message.recipient}</p>
-        <p>{t('demo/demo:sent')}: <time dateTime={message.sentAt}>{instantLabel(message.sentAt)}</time></p>
+        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm">
+          <dt className="text-muted-foreground">{t('demo/demo:recipient')}</dt><dd className="break-all">{recipientLabel(message.recipient)}</dd>
+          <dt className="text-muted-foreground">{t('demo/demo:sent')}</dt><dd><time dateTime={message.sentAt}>{instantLabel(message.sentAt)}</time></dd>
+        </dl>
         <pre className="whitespace-pre-wrap font-sans">{message.text}</pre>
         {message.channel === 'email' && <Button type="button" variant="outline" onClick={() => setPreview(message.id)}>{t('demo/demo:html')}</Button>}
       </div>

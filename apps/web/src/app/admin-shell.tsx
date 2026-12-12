@@ -10,7 +10,7 @@ import { lockPageScroll } from '../components/ui/dialog.js';
 import { TestInstallBanner } from '../components/test-install-banner.js';
 import type { ShellBootstrap, ShellSession } from './services.js';
 import { sessionName } from './identity.js';
-import { useDemoSandbox } from '../features/demo/notice.js';
+import { DemoHeaderControl, useDemoSandbox } from '../features/demo/notice.js';
 import { AccountMenu, useDismiss } from './account-menu.js';
 import { StaffLanguageChoice } from '../features/account/language.js';
 import { useMenuCovers } from './menu-covers.js';
@@ -117,6 +117,17 @@ export function AdminShell({ state, entries = createRegistries().adminNav.all(),
     };
   }, [open]);
   useEffect(() => { if (open) nav.current?.querySelector<HTMLElement>('a')?.focus(); }, [open]);
+  // On a short screen the sidebar scrolls, so the current page's link is brought into it without moving the page.
+  useEffect(() => {
+    const box = nav.current, link = box?.querySelector('[aria-current="page"]');
+    if (!box || !link) return;
+    const outer = box.getBoundingClientRect(), inner = link.getBoundingClientRect();
+    // The strip at the lower edge is the fade's.
+    const low = outer.bottom - 40;
+    if (!outer.height) return;
+    if (inner.bottom > low) box.scrollTop += inner.bottom - low;
+    else if (inner.top < outer.top) box.scrollTop -= outer.top - inner.top;
+  }, [pathname]);
   // A control focused while scrolling up stops below the docked header instead of under it.
   useLayoutEffect(() => {
     const style = document.documentElement.style, previous = style.scrollPaddingTop;
@@ -141,6 +152,7 @@ export function AdminShell({ state, entries = createRegistries().adminNav.all(),
             {state.session.roles.length > 0 && <span className="shrink-0 whitespace-pre"> · {roleNames(state.session)}</span>}
           </p>
         </div>
+        <DemoHeaderControl onOpen={close} />
         <AccountMenu accountPath="/admin/account" onSignOut={onSignOut} signingOut={signingOut}
           language={state.session.roles.length > 0 ? <StaffLanguageChoice userId={state.session.userId} /> : undefined}
           identity={<p className="px-3 pb-2 pt-1 text-sm text-muted-foreground">
@@ -158,7 +170,7 @@ export function AdminShell({ state, entries = createRegistries().adminNav.all(),
       <nav ref={nav} id="admin-navigation" aria-label={t('shell/shell:navigation')}
         style={open && menuTop !== undefined ? { top: capTop ?? menuTop, maxHeight: `max(calc(100dvh - ${menuTop}px - 3rem), calc(3.75rem + 1px))` } : undefined}
         className={`${open ? `fixed inset-x-0 ${capTop === undefined ? 'z-20' : 'z-40'} block${menuTop === undefined ? ' max-h-dvh' : ''}` : 'hidden'} overflow-y-auto overscroll-contain border-b border-border bg-background p-2 shadow-lg
-          md:sticky md:top-header md:bottom-auto md:block md:max-h-[calc(100dvh-var(--spacing-header))] md:w-60 md:shrink-0 md:self-start md:border-b-0 md:border-r md:p-3 md:shadow-none`}>
+          md:sticky md:top-header md:bottom-auto md:block md:max-h-[calc(100dvh-var(--spacing-header))] md:w-60 md:shrink-0 md:self-start md:scroll-pb-10 md:border-b-0 md:border-r md:p-3 md:shadow-none`}>
         <div className="space-y-4">{adminNavigationGroups(entriesToShow).map(group => <section key={group.id} aria-labelledby={'nav-' + group.id}>
           <h2 id={'nav-' + group.id} className="hidden px-3 pb-1 text-xs font-semibold text-muted-foreground md:block">{t('shell/shell:nav.' + group.id)}</h2>
         <ul className="space-y-1">{group.entries.map((entry) => <li key={entry.id}>
@@ -167,6 +179,9 @@ export function AdminShell({ state, entries = createRegistries().adminNav.all(),
             activeProps={{ className: 'bg-muted font-semibold', 'aria-current': 'page' }}
             className="flex min-h-11 items-center rounded-md px-3 text-base hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:text-sm">{t(entry.labelKey)}</Link>
         </li>)}</ul></section>)}</div>
+        {/* A sidebar taller than the screen fades at its lower edge while links are below it; at its end the fade lies
+            over its own empty strip. */}
+        <div aria-hidden="true" className="pointer-events-none sticky -bottom-3 -mx-3 -mb-3 hidden h-10 bg-linear-to-t from-background to-transparent md:block" />
       </nav>
       {/* The page the open panel covers takes no focus or presses. */}
       <main id="main-content" tabIndex={-1} inert={open} className="min-w-0 flex-1 px-4 py-6 focus:outline-none sm:px-6 lg:px-8">{children}</main>

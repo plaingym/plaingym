@@ -310,11 +310,12 @@ logins, the members who joined, the public join with the test card, the kiosk, a
 **Gym screens** (below).
 The private copy's start page ends with its current deletion time from `expiresAt`,
 that activity moves it later (up to 24 hours after allocation), and the outbox/upload limits. The showcase has no deletion notice.
-Every page of a sandbox has floating demo controls (`DemoNotice`) in its bottom-right
-corner: a **Demo menu** button and, from `sm`, the sandbox and its expiry. They sit
-out of the page's flow, under the shells' headers, menus and dialogs, so no page or
-sidebar moves down for them; the root layout leaves room below the page so they never
-cover its end. A sign-in error with no page card to show it appears above the button.
+Every page of a sandbox has demo controls: a **Demo menu** button and, on a wide enough
+screen, the sandbox and its expiry. In the admin and member portal they sit in the shell's
+header (`DemoHeaderControl`; the button reads **Demo** on a phone), so they cover nothing
+of a page. Elsewhere they float (`DemoNotice`) in the bottom-right corner, out of the
+page's flow and under dialogs, and the root layout leaves room below the page so they never
+cover its end. A sign-in error with no page card to show it appears in that corner.
 On the showcase, **Make my own copy** is on the start page and in the menu. The menu (a bottom sheet on phones, a side panel on
 wider screens) groups **Sign in as** (the three roles and the joined members),
 **Go to** (start page, the website when it's on, admin, member portal, kiosk, **Leaderboard**, **Gym

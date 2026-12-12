@@ -45,7 +45,7 @@ for (const width of [360, 1280]) test(`settings sections and an empty dashboard 
     if (path === '/api/website') return route.fulfill({ json: { data: publicSite } });
     if (path === '/api/settings/integrations/google') return route.fulfill({ json: { data: google } });
     if (path === '/api/dashboard') return route.fulfill({ json: { data: { generatedAt: '2026-11-01T12:00:00Z', hasRankedPrograms: false,
-      widgets: [{ id: 'active_members', titleKey: 'dashboard/dashboard:widget.active_members', status: 'ready', count: 0 }] } } });
+      widgets: [{ id: 'active_members', titleKey: 'dashboard/dashboard:widget.active_members', status: 'ready', count: rosterReady ? 12 : 0 }] } } });
     // Unrelated sections' unavailable reads stay local and safely rendered.
     return route.fulfill({ status: 404, json: { error: { code: 'not_found' } } });
   });
@@ -73,6 +73,8 @@ for (const width of [360, 1280]) test(`settings sections and an empty dashboard 
   await expect(page.getByRole('heading', { name: 'Get your gym ready' })).toBeVisible();
   for (const name of ['Add classes', 'Add membership plans', 'Add members', 'Import members', 'Review go-live checklist'])
     await expect(page.getByRole('link', { name, exact: true })).toBeVisible();
+  // A new gym shows no zero tiles beside its first steps.
+  await expect(page.getByRole('heading', { name: 'Active members' })).toHaveCount(0);
   await accessibleThemes(page, info, 'dashboard-getting-started-' + width);
   await page.getByRole('link', { name: 'Review go-live checklist', exact: true }).click();
   await expect(page).toHaveURL(/\/admin\/settings#settingsSections.settings.go-live$/);

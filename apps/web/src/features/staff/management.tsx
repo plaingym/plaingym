@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useContext, useEffect, useState, type ComponentType, type FormEvent, type ReactNode } from 'react';
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type FormEvent, type ReactNode } from 'react';
 import { QueryClientContext } from '@tanstack/react-query';
 import { canStaff, type StaffRole } from '@plaingym/shared';
 import type { StaffProfile, StaffRoleRecord, StaffProfileListResponse, AssignableStaffRole } from '@plaingym/shared/contracts';
@@ -41,8 +41,21 @@ export function canResetStaffPassword(actorRoles: readonly StaffRole[], target: 
 /** Shown below a saved profile's form, such as the profile's credentials. */
 export type StaffProfileSection = ComponentType<{ staffProfileId: string }>;
 export function StaffManagement({ roles: actorRoles, passwordEnabled, services = client, profileSection: ProfileSection }: { roles: readonly StaffRole[]; passwordEnabled: boolean; services?: StaffClient; profileSection?: StaffProfileSection }) {
-  const [profiles, setProfiles] = useState<StaffProfileListResponse | null>(null), [roles, setRoles] = useState<StaffRoleRecord[]>([]);
-  const [totalRoles, setTotalRoles] = useState(0), [offset, setOffset] = useState(0), [roleOffset, setRoleOffset] = useState(0), [search, setSearch] = useState('');
+  // The profile page on screen, with the offset and search it was read with.
+  const [profiles, setProfiles] = useState<(StaffProfileListResponse & { asked: { offset: number; search: string } }) | null>(null), [roles, setRoles] = useState<StaffRoleRecord[]>([]);
+  const [totalRoles, setTotalRoles] = useState(0), [roleOffset, setRoleOffset] = useState(0), [search, setSearch] = useState('');
+  // The profile page read, which follows the search box once typing pauses.
+  const [filter, setFilter] = useState({ offset: 0, search: '' });
+  // Reads have flags of their own: `busy` is an action's, and a read ending must not re-enable its buttons.
+  const [searching, setSearching] = useState(false), [readingRoles, setReadingRoles] = useState(false);
+  // Only the latest read of each list is shown.
+  const profileTurn = useRef(0), roleTurn = useRef(0);
+  // What an action reads again when it ends: what is on the screen then, not when it started.
+  const shown = useRef({ offset: 0, search: '', roleOffset: 0 });
+  useLayoutEffect(() => {
+    const term = search.trim();
+    shown.current = { offset: term === filter.search ? filter.offset : 0, search: term, roleOffset };
+  }, [filter, search, roleOffset]);
   const [editing, setEditing] = useState<StaffProfile | null>(null), [creating, setCreating] = useState(false);
   const [message, setMessage] = useState(''), [busy, setBusy] = useState(false), [invitationUrl, setInvitationUrl] = useState('');
   const inviteSend = useSendGeneration('staff-invitation'), { uncertain } = inviteSend;
@@ -55,18 +68,38 @@ export function StaffManagement({ roles: actorRoles, passwordEnabled, services =
     if (e instanceof StaffRequestError && e.reason.includes('existing_login')) { setMessage(label('existingLogin')); return; }
     setMessage(label((e instanceof StaffRequestError || e instanceof ApiError) && e.status === 409 ? 'conflict' : 'error'));
   }
+  async function readProfiles(offset: number, term: string) {
+    const turn = ++profileTurn.current;
+    setSearching(true);
+    try { const page = await services.profiles(offset, term); if (turn === profileTurn.current) setProfiles({ ...page, asked: { offset, search: term } }); }
+    catch (e) { if (turn === profileTurn.current) throw e; }
+    finally { if (turn === profileTurn.current) setSearching(false); }
+  }
+  async function readRoles(offset: number) {
+    const turn = ++roleTurn.current;
+    setReadingRoles(true);
+    try {
+      const page = await services.roles(offset);
+      if (turn === roleTurn.current) { setRoles(page.data); setTotalRoles(page.pagination.total); }
+    } catch (e) { if (turn === roleTurn.current) throw e; }
+    finally { if (turn === roleTurn.current) setReadingRoles(false); }
+  }
   async function load() {
-    const [p, r] = await Promise.all([services.profiles(offset, search.trim()), services.roles(roleOffset)]);
-    setProfiles(p); setRoles(r.data); setTotalRoles(r.pagination.total);
+    await Promise.all([readProfiles(shown.current.offset, shown.current.search), readRoles(shown.current.roleOffset)]);
   }
   useEffect(() => {
+    const term = search.trim();
+    const timer = setTimeout(() => setFilter((current) => current.search === term ? current : { offset: 0, search: term }), 250);
+    return () => clearTimeout(timer);
+  }, [search]);
+  useEffect(() => {
     if (!allowed) return;
-    let active = true; setBusy(true);
-    void Promise.all([services.profiles(offset, search.trim()), services.roles(roleOffset)]).then(([p, r]) => {
-      if (active) { setProfiles(p); setRoles(r.data); setTotalRoles(r.pagination.total); }
-    }).catch((e: unknown) => { if (active) error(e); }).finally(() => { if (active) setBusy(false); });
-    return () => { active = false; };
-  }, [allowed, offset, roleOffset, search, services]);
+    void readProfiles(filter.offset, filter.search).catch(error);
+  }, [allowed, filter, services]);
+  useEffect(() => {
+    if (!allowed) return;
+    void readRoles(roleOffset).catch(error);
+  }, [allowed, roleOffset, services]);
   async function action(work: () => Promise<void>) {
     setBusy(true); setMessage(''); inviteSend.reset();
     try { await work(); await load(); setMessage(label('saved')); } catch (e) { error(e); }
@@ -106,16 +139,16 @@ export function StaffManagement({ roles: actorRoles, passwordEnabled, services =
     </div></PageSection>
     <PageSection className="print:hidden" title={label('profiles')} actions={<Button variant="outline" disabled={busy} onClick={() => { setMessage(''); setEditing(null); setCreating(true); }}>{label('addProfile')}</Button>}>
       <div role="search" aria-label={label('filters')} className="grid gap-3 sm:grid-cols-3">
-        <Field text={label('search')}><Input name="search" type="search" value={search} onChange={(event) => { setOffset(0); setSearch(event.target.value); }}/></Field></div>
-      {!profiles ? busy && <LoadingState label={label('loading')}/> : profiles.data.length === 0
-        ? <EmptyState title={label(search.trim() ? 'empty' : 'noProfiles')} description={label(search.trim() ? 'emptyHelp' : 'noProfilesHelp')}/>
+        <Field text={label('search')}><Input name="search" type="search" value={search} onChange={(event) => setSearch(event.target.value)}/></Field></div>
+      {!profiles ? searching && <LoadingState label={label('loading')}/> : profiles.data.length === 0
+        ? <EmptyState title={label(profiles.asked.search ? 'empty' : 'noProfiles')} description={label(profiles.asked.search ? 'emptyHelp' : 'noProfilesHelp')}/>
         : <StackedList>{profiles.data.map((profile) => <StackedItem key={profile.id} className="flex-row items-center justify-between gap-3">
           <div className="min-w-0"><p className="font-medium">{profile.displayName}</p>
             <p className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">{profile.rank}{profile.isPublic && <Badge tone="muted">{label('public')}</Badge>}
               <StaffCredentialWarnings staffProfileId={profile.id} batch={warnings}/></p></div>
           <Button variant="outline" disabled={busy} aria-label={label('edit') + ' ' + profile.displayName} onClick={() => { setMessage(''); setEditing(profile); setCreating(false); }}>{label('edit')}</Button>
         </StackedItem>)}</StackedList>}
-      {profiles && <Pager offset={offset} total={profiles.pagination.total} limit={25} disabled={busy} onChange={setOffset} previousLabel={label('previous')} nextLabel={label('next')}/>}
+      {profiles && <Pager offset={profiles.asked.offset} total={profiles.pagination.total} limit={25} disabled={busy || searching} onChange={(offset) => setFilter((current) => ({ ...current, offset }))} previousLabel={label('previous')} nextLabel={label('next')}/>}
     </PageSection>
     {(creating || editing) && <Dialog title={label(creating ? 'addProfile' : 'editProfile')} description={editing?.displayName} closeLabel={label('closeDialog')} dismissible={!busy} onClose={closeEditor}>
       <form key={editing?.id ?? 'new'} className="space-y-4" onSubmit={(event) => submit(event, async (data, form) => {
@@ -148,9 +181,10 @@ export function StaffManagement({ roles: actorRoles, passwordEnabled, services =
       </form>
       {editing && ProfileSection && <div className="mt-6"><ProfileSection staffProfileId={editing.id}/></div>}
     </Dialog>}
-    <PageSection className="print:hidden" title={label('access')}>
-      <div className="flex items-center gap-1"><p className="text-sm text-muted-foreground">{label('accessHelp')}</p>
+    <PageSection className="print:hidden">
+      <div className="flex items-center gap-1"><h2 className="text-lg font-semibold">{label('access')}</h2>
         <HelpTip label={label('access')}>{label('accessMore')}</HelpTip></div>
+      <p className="text-sm text-muted-foreground">{label('accessHelp')}</p>
       <form onSubmit={(event) => submit(event, async (data) => {
         if (!grantUserId) return;
         await services.grantRole(grantUserId, value(data, 'role') as AssignableStaffRole);
@@ -171,7 +205,7 @@ export function StaffManagement({ roles: actorRoles, passwordEnabled, services =
           <fieldset disabled={busy} className="flex flex-col gap-2 sm:flex-row sm:items-end"><Field text={label('newPassword')} className="flex-1"><Input name="password" type="password" minLength={12} maxLength={128} required autoComplete="new-password"/></Field>
             <Button type="submit" variant="outline">{label('resetPassword')}</Button></fieldset><p className="text-sm text-muted-foreground">{label('resetHelp')}</p></form>}
       </StackedItem>)}</StackedList>}
-      <Pager offset={roleOffset} total={totalRoles} limit={25} disabled={busy} onChange={setRoleOffset} previousLabel={label('previous')} nextLabel={label('next')}/>
+      <Pager offset={roleOffset} total={totalRoles} limit={25} disabled={busy || readingRoles} onChange={setRoleOffset} previousLabel={label('previous')} nextLabel={label('next')}/>
     </PageSection>
   </Page>;
 }

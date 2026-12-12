@@ -159,7 +159,11 @@ and the go-live checklist for staff allowed to manage go-live. It uses the exist
 readiness read, and these first steps disappear when the roster has members, including
 inactive ones. A gym without a country also offers **Choose your country** to those who
 can change settings, until one is saved; when that is the only item, the card is titled
-for it and links to the Language and region panel.
+for it and links to the Language and region panel. While a gym has no active members, the
+dashboard also leaves out every tile whose figure is zero, and the billing section when that
+leaves it empty; with no tile left and no first steps to give, it says that there are no
+active members yet, with **Add member** for those who can.
+
 Failure `Alert`s use `variant="error"`. Set `focusOnReveal` on submit errors to
 scroll into view and receive focus when the rendered message changes; without it, an
 error leaves focus alone, including background read failures inside forms. Neutral status messages leave focus alone.

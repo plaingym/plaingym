@@ -100,6 +100,11 @@ describe('a phone shared with the household', () => {
     </QueryClientProvider>);
     expect(screen.getByText('This is also the household billing phone. Its billing notices consent is on.')).toBeDefined();
     expect(screen.getByText('This is also Ana Silva\'s own phone. Their notices consent is off.')).toBeDefined();
+    // Side by side, each panel is named for whose consent it holds.
+    for (const name of ['Text message consent', 'Household text message consent']) {
+      expect(screen.getByRole('region', { name })).toBeDefined();
+      expect(screen.getByRole('heading', { name })).toBeDefined();
+    }
     fireEvent.click(screen.getByRole('button', { name: 'Record verbal notices consent' }));
     await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
     expect(request).toHaveBeenCalledWith(expect.anything(), `/api/members/${member.id}/sms-consent`, 'PUT', { kind: 'notices', consent: true, revision: 3 });

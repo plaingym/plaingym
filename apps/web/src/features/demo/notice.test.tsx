@@ -19,7 +19,7 @@ const signedOutBootstrap: ShellBootstrap = {
 const route = vi.hoisted(() => ({ pathname: '/admin' }));
 vi.mock('@tanstack/react-router', () => ({ useRouterState: () => route.pathname }));
 vi.stubGlobal('fetch', fetcher);
-const { DemoShell, DemoKioskHint, TryDemoButton, useDemoExpiry, useDemoLogin, useDemoSandbox } = await import('./notice.js');
+const { DemoShell, DemoHeaderControl, DemoKioskHint, TryDemoButton, useDemoExpiry, useDemoLogin, useDemoSandbox } = await import('./notice.js');
 const { readToken } = await import('../kiosk/api.js');
 beforeEach(() => {
   fetcher.mockReset();
@@ -231,6 +231,22 @@ it('keeps the floating controls to the sandbox, its expiry and the demo menu, wi
   expect(screen.queryByRole('button', { name: 'Sign in as owner' })).toBeNull();
   // The bar fetches nothing beyond discovery; the menu loads its members when opened.
   expect(fetcher.mock.calls.map(([path]) => path)).toEqual(['/api/demo']);
+});
+it('floats nothing while a shell header holds the demo controls, and opens the menu from there', async () => {
+  serve();
+  const closeShellMenu = vi.fn();
+  start(undefined, <header><DemoHeaderControl onOpen={closeShellMenu} /></header>);
+  const bar = await screen.findByRole('complementary', { name: 'Demo controls' });
+  // One set of controls, inside the header: nothing fixed over the page, and no room left below it for any.
+  expect(bar.closest('header')).not.toBeNull();
+  expect(screen.getAllByRole('button', { name: 'Demo menu' })).toHaveLength(1);
+  expect(document.querySelector('[data-demo-control]')).toBeNull();
+  expect(bar.className.split(/\s+/)).not.toContain('fixed');
+  // A phone shows the short word; the button's name stays whole.
+  expect(within(bar).getByText('Demo').className).toBe('sm:hidden');
+  fireEvent.click(within(bar).getByRole('button', { name: 'Demo menu' }));
+  expect(closeShellMenu).toHaveBeenCalledOnce();
+  expect(await screen.findByRole('dialog', { name: 'Demo menu' })).toBeDefined();
 });
 it('lets an open phone menu make the demo controls inert, and restores them after', async () => {
   serve();

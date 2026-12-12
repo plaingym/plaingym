@@ -11,7 +11,7 @@ import { Alert } from '../../components/ui/alert.js';
 import { Button } from '../../components/ui/button.js';
 import { Page, PageHeader } from '../../components/ui/page.js';
 import { EmptyState, ErrorState, LoadingState } from '../../components/ui/states.js';
-import { DashboardWidgets } from './widgets.js';
+import { DashboardWidgets, isZeroTile } from './widgets.js';
 import { BillingDashboardPanel, billingWidgetViews } from './billing.widgets.js';
 import { leadsWidgetViews } from './leads.widgets.js';
 import { credentialsWidgetViews } from './credentials.widgets.js';
@@ -28,15 +28,19 @@ function DashboardPanel({ gymId, roles }: { gymId: string; roles: readonly Staff
   }, refetchInterval: 60_000 });
   // A gym with no active program that has ranks has nobody to promote, so it gets no promotion widget.
   const widgets = query.data?.widgets.filter(widget => widget.id !== 'promotion_ready' || query.data.hasRankedPrograms) ?? [];
+  // A new gym has no active members. Its zeros say nothing, so only the tiles with something to count show.
+  const newGym = query.isPending ? undefined : !!query.data && (query.data.widgets.length === 0 || query.data.widgets.some(widget => widget.id === 'active_members' && widget.status === 'ready' && 'count' in widget && widget.count === 0));
+  const onlyZeros = !!newGym && widgets.length > 0 && widgets.every(isZeroTile);
   return <Page>
     <PageHeader title={label('title')} description={query.data && <>{label('updated')}: <time dateTime={query.data.generatedAt}>{instantLabel(query.data.generatedAt, timezone)}</time></>}
       actions={<Button variant="outline" disabled={query.isFetching} onClick={() => void query.refetch()}>{label('refresh')}</Button>}/>
-    {bootstrap && <GettingStarted gymId={gymId} roles={roles} region={bootstrap.gym.region}
-      newGym={query.isPending ? undefined : !!query.data && (query.data.widgets.length === 0 || query.data.widgets.some(widget => widget.id === 'active_members' && widget.status === 'ready' && 'count' in widget && widget.count === 0))}/>}
+    {bootstrap && <GettingStarted gymId={gymId} roles={roles} region={bootstrap.gym.region} newGym={newGym}
+      fallback={onlyZeros && <EmptyState title={label('noMembers')} description={label('noMembersHelp')}
+        action={canStaff(roles, 'members.manage') && <Button asChild variant="outline"><a href="/admin/members">{label('addMember')}</a></Button>}/>}/>}
     {query.isPending ? <LoadingState label={label('loading')}/> : !query.data ? <ErrorState message={label('loadFailed')} onRetry={() => void query.refetch()}/>
       : widgets.length === 0 ? <EmptyState title={label('empty')} description={label('emptyHelp')}/>
-      : <DashboardWidgets timezone={timezone} widgets={widgets} roles={roles} views={[...billingWidgetViews, ...scheduleWidgetViews, ...leadsWidgetViews, ...credentialsWidgetViews]}/>}
-    {canStaff(roles, 'billing.read') && <BillingDashboardPanel timezone={timezone} gymId={gymId} roles={roles}/>}
+      : !onlyZeros && <DashboardWidgets timezone={timezone} widgets={widgets} roles={roles} hideZeros={!!newGym} views={[...billingWidgetViews, ...scheduleWidgetViews, ...leadsWidgetViews, ...credentialsWidgetViews]}/>}
+    {canStaff(roles, 'billing.read') && <BillingDashboardPanel timezone={timezone} gymId={gymId} roles={roles} newGym={newGym ?? null}/>}
   </Page>;
 }
 export function DashboardPage() {

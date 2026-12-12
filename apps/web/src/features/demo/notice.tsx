@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { instantLabel } from '../../lib/instant.js';
 import { parseResponse } from '../../lib/response.js';
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useRouterState } from '@tanstack/react-router';
 import { demoEntryResponse, demoMenuResponse, demoHandoffResponse, type DemoLoginTarget, type DemoRole } from '@plaingym/shared/contracts';
@@ -38,7 +38,10 @@ const DemoErrorPlacement = createContext<{
   setMenuOpen(open: boolean): void;
   cards: number;
   addCard(): () => void;
-}>({ menuOpen: false, setMenuOpen: () => {}, cards: 0, addCard: () => () => {} });
+  /** Shell headers on the page holding the demo controls (`DemoHeaderControl`). */
+  hosts: number;
+  addHost(): () => void;
+}>({ menuOpen: false, setMenuOpen: () => {}, cards: 0, addCard: () => () => {}, hosts: 0, addHost: () => () => {} });
 
 /** Register the page's sign-in error card and let the menu show the error while it is open. */
 export function useDemoErrorCard(): boolean {
@@ -53,6 +56,11 @@ export function DemoShell({ children }: { children: ReactNode }) {
   const addCard = useCallback(() => {
     setCards(count => count + 1);
     return () => setCards(count => count - 1);
+  }, []);
+  const [hosts, setHosts] = useState(0);
+  const addHost = useCallback(() => {
+    setHosts(count => count + 1);
+    return () => setHosts(count => count - 1);
   }, []);
   // Capture before a child route's login guard can redirect and discard the fragment.
   const [kioskToken, setKioskToken] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get('kioskToken'));
@@ -124,7 +132,7 @@ export function DemoShell({ children }: { children: ReactNode }) {
     setKioskToken(null);
   }, [activeSandbox, kioskToken, tokenSaveAttempt]);
   const status: DemoDiscoveryStatus = discovery.isError || expired ? 'error' : discovery.isPending ? 'pending' : 'ready';
-  return <DemoErrorPlacement.Provider value={{ menuOpen, setMenuOpen, cards, addCard }}>
+  return <DemoErrorPlacement.Provider value={{ menuOpen, setMenuOpen, cards, addCard, hosts, addHost }}>
     <DemoContext.Provider value={status === 'error' ? undefined : mode}><DiscoveryStatusContext.Provider value={status}><LoginContext.Provider value={login}>
     {tokenSaveFailed && <div data-menu-covers className="space-y-3 p-4"><Alert key={tokenSaveAttempt} variant="error" focusOnReveal role="alert">{t('kiosk/kiosk:retrySaveError')}</Alert>
       <Button type="button" onClick={() => setTokenSaveAttempt(value => value + 1)}>{t('shell/shell:retry')}</Button></div>}
@@ -212,15 +220,36 @@ export function DemoSignInButtons({ members = [], className }: { members?: reado
   </div>;
 }
 const shortTime = (iso: string) => new Date(iso).toLocaleString(displayLocale(), { weekday: 'short', hour: 'numeric', minute: '2-digit' });
-/** A sandbox's demo controls float in the screen's bottom corner, out of the page's flow, so no shell or sidebar moves
- * down for them: the Demo menu button, beside it from `sm` the sandbox and its expiry, and above it the fallback for a
- * sign-in error. They sit under the shells' headers, menus and dialogs. The root layout leaves room below the page for
- * them (`data-demo-control`), so they never cover its end or the source footer. */
+/** Which sandbox this is and, for a private copy, when it expires. */
+function SandboxSummary({ showcase, expires }: { showcase: boolean; expires: string }) {
+  return <><span className="font-semibold">{t(showcase ? 'demo/demo:sharedTitle' : 'demo/demo:sandbox')}</span>
+    {!showcase && <>{' · '}<span className="text-muted-foreground">{t('demo/demo:barExpires', { time: shortTime(expires) })}</span></>}</>;
+}
+/** A sandbox's demo controls inside a shell's header, so they cover nothing of its pages: the Demo menu button (short on a
+ * phone) and, on a wide screen, the sandbox and its expiry. While one is on the page, `DemoNotice` floats none of its
+ * own. `onOpen` lets the shell close its phone menu first, which would otherwise hold the demo menu inert. */
+export function DemoHeaderControl({ onOpen }: { onOpen?: () => void }) {
+  const mode = useContext(DemoContext), expires = mode?.mode === 'sandbox' || mode?.mode === 'showcase' ? mode.expiresAt : undefined;
+  const { setMenuOpen, addHost } = useContext(DemoErrorPlacement);
+  useLayoutEffect(() => addHost(), [addHost]);
+  if (!expires) return null;
+  return <aside aria-label={t('demo/demo:controls')} className="flex shrink-0 items-center gap-3">
+    <p className="hidden text-sm xl:block"><SandboxSummary showcase={mode?.mode === 'showcase'} expires={expires} /></p>
+    <Button type="button" variant="outline" size="sm" className="shrink-0 whitespace-nowrap rounded-full" aria-haspopup="dialog"
+      onClick={() => { onOpen?.(); setMenuOpen(true); }}>
+      <span aria-hidden="true" className="sm:hidden">{t('demo/demo:short')}</span><span className="sr-only sm:not-sr-only">{t('demo/demo:menu')}</span>
+    </Button>
+  </aside>;
+}
+/** A sandbox's demo controls, on a page with no shell header to hold them (see `DemoHeaderControl`), float in the
+ * screen's bottom corner, out of the page's flow: the Demo menu button and, beside it from `sm`, the sandbox and its
+ * expiry. The fallback for a sign-in error floats there on every page. They sit under menus and dialogs. The root layout
+ * leaves room below the page for what floats (`data-demo-control`), so it never covers its end or the source footer. */
 export function DemoNotice() {
   const mode = useContext(DemoContext), expires = mode?.mode === 'sandbox' || mode?.mode === 'showcase' ? mode.expiresAt : undefined;
   const { error } = useDemoLogin();
   useFlavourLink(mode?.mode === 'showcase');
-  const { menuOpen, setMenuOpen, cards } = useContext(DemoErrorPlacement);
+  const { menuOpen, setMenuOpen, cards, hosts } = useContext(DemoErrorPlacement);
   // An open menu belongs to this notice: when the sandbox stops being usable it must not
   // open by itself after discovery recovers. Activity moves `expires` later, so its own
   // cleanup cannot reset the flag; a separate effect handles the notice unmounting.
@@ -234,16 +263,17 @@ export function DemoNotice() {
   if (!expires) return null;
   const showcase = mode?.mode === 'showcase';
   // The corner box lets presses through around its two pieces; the menu renders beside it, since a dialog inherits that too.
+  const corner = 'pointer-events-none fixed right-[max(1rem,env(safe-area-inset-right))] bottom-[max(1rem,env(safe-area-inset-bottom))] z-10 flex max-w-[calc(100%-2rem)] flex-col items-end gap-2';
+  const fallback = error && showFallback && <div className="pointer-events-auto w-80 max-w-full shadow-lg"><Alert variant="error" focusOnReveal={revealError}>{t('demo/demo:error')}</Alert></div>;
   return <>
-    <aside data-demo-control aria-label={t('demo/demo:controls')}
-      className="pointer-events-none fixed right-[max(1rem,env(safe-area-inset-right))] bottom-[max(1rem,env(safe-area-inset-bottom))] z-10 flex max-w-[calc(100%-2rem)] flex-col items-end gap-2">
-      {error && showFallback && <div className="pointer-events-auto w-80 max-w-full shadow-lg"><Alert variant="error" focusOnReveal={revealError}>{t('demo/demo:error')}</Alert></div>}
-      <div className="pointer-events-auto flex max-w-full items-center gap-3 rounded-full border border-border bg-secondary p-1 shadow-lg sm:pl-4">
-        <p className="hidden min-w-0 text-sm leading-tight sm:block"><span className="font-semibold">{t(showcase ? 'demo/demo:sharedTitle' : 'demo/demo:sandbox')}</span>
-          {!showcase && <>{' · '}<span className="text-muted-foreground">{t('demo/demo:barExpires', { time: shortTime(expires) })}</span></>}</p>
-        <Button type="button" variant="outline" size="sm" className="shrink-0 whitespace-nowrap rounded-full" aria-haspopup="dialog" onClick={() => setMenuOpen(true)}>{t('demo/demo:menu')}</Button>
-      </div>
-    </aside>
+    {hosts ? fallback && <div data-demo-control className={corner}>{fallback}</div>
+      : <aside data-demo-control aria-label={t('demo/demo:controls')} className={corner}>
+        {fallback}
+        <div className="pointer-events-auto flex max-w-full items-center gap-3 rounded-full border border-border bg-secondary p-1 shadow-lg sm:pl-4">
+          <p className="hidden min-w-0 text-sm leading-tight sm:block"><SandboxSummary showcase={showcase} expires={expires} /></p>
+          <Button type="button" variant="outline" size="sm" className="shrink-0 whitespace-nowrap rounded-full" aria-haspopup="dialog" onClick={() => setMenuOpen(true)}>{t('demo/demo:menu')}</Button>
+        </div>
+      </aside>}
     {menuOpen && <DemoMenu showcase={showcase} expires={showcase ? undefined : expires} onClose={() => setMenuOpen(false)} />}
   </>;
 }

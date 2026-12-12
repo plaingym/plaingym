@@ -1,6 +1,7 @@
 {
   "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
   "title": "Text message consent",
+  "householdTitle": "Household text message consent",
   "notices": "I agree to receive class, booking and billing notices and links from {gym}. Message and data rates may apply. Reply STOP to opt out.",
   "announcements": "I agree to receive news from {gym}. Message and data rates may apply. Reply STOP to opt out.",
   "invalidPhone": "Text messages need a valid phone number. Save a valid number first, including its country code if needed, before giving consent.",

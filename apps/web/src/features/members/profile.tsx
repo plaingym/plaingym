@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { canStaff, listedLanguage, type StaffRole } from '@plaingym/shared';
@@ -60,8 +60,18 @@ export function MemberTabs({ memberId, roles, enabledModules, overview, registri
     return () => window.removeEventListener('hashchange', followHash);
   }, []);
   const active = entries.some((entry) => entry.id === activeId) ? activeId : entries[0]?.id;
+  // Below the desktop breakpoint the tabs are one row that scrolls inside its own box. The open tab (a link's, say) is
+  // scrolled into that box, without moving the page; a tab listed later can push it out again.
+  const strip = useRef<HTMLDivElement>(null), shownTabs = entries.map((entry) => entry.id).join(' ');
+  useLayoutEffect(() => {
+    const box = strip.current, tab = box?.querySelector('[aria-selected="true"]');
+    if (!box || !tab) return;
+    const outer = box.getBoundingClientRect(), inner = tab.getBoundingClientRect();
+    if (inner.left < outer.left) box.scrollLeft -= outer.left - inner.left;
+    else if (inner.right > outer.right) box.scrollLeft += inner.right - outer.right;
+  }, [active, shownTabs]);
   if (!entries.length) return probes.length ? <>{probes}</> : null;
-  return <div className="space-y-4">{probes}<div role="tablist" aria-label={text('profileTabs')} className="flex flex-wrap gap-2 border-b border-border pb-3">{entries.map((entry) => <Button type="button" key={entry.id} role="tab" id={'tab-' + entry.id} aria-controls={'panel-' + entry.id} aria-selected={active === entry.id} variant={active === entry.id ? 'default' : 'outline'} onClick={() => setActive(entry.id)}>{t(entry.labelKey)}</Button>)}</div>
+  return <div className="space-y-4">{probes}<div ref={strip} role="tablist" aria-label={text('profileTabs')} className="-mx-1 flex gap-2 overflow-x-auto border-b border-border p-1 pb-3 lg:flex-wrap">{entries.map((entry) => <Button type="button" key={entry.id} role="tab" id={'tab-' + entry.id} aria-controls={'panel-' + entry.id} aria-selected={active === entry.id} variant={active === entry.id ? 'default' : 'outline'} className="shrink-0 whitespace-nowrap" onClick={() => setActive(entry.id)}>{t(entry.labelKey)}</Button>)}</div>
     {entries.map((entry) => { const Component = entry.component; return <section role="tabpanel" id={'panel-' + entry.id} aria-labelledby={'tab-' + entry.id} hidden={active !== entry.id} key={entry.id} className="min-w-0"><MemberTabActivity value={active === entry.id}>{entry.id === 'memberTabs.profile' ? overview : <Component memberId={memberId}/>}</MemberTabActivity></section>; })}</div>;
 }
 export function MemberProfile({ memberId }: { memberId: string }) {

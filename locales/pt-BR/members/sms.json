@@ -1,6 +1,7 @@
 {
   "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
   "title": "Consentimento para SMS",
+  "householdTitle": "Consentimento da família para SMS",
   "notices": "Concordo em receber avisos e links de aulas, reservas e cobranças de {gym}. Podem ser cobradas tarifas de mensagens e dados. Responda STOP para cancelar.",
   "announcements": "Concordo em receber novidades de {gym}. Podem ser cobradas tarifas de mensagens e dados. Responda STOP para cancelar.",
   "invalidPhone": "Os SMS precisam de um número de telefone válido. Salve um número válido, com o código do país se preciso, antes de dar o consentimento.",

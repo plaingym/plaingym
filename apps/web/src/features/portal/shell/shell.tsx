@@ -6,6 +6,7 @@ import { canMember, type NavigationEntry, type NavigationFacts } from '@plaingym
 import { portalContracts, type PortalContext, type PortalHouseholdChoice as HouseholdChoice, type ShellBootstrap } from '@plaingym/shared/contracts';
 import { AccountMenu, useDismiss } from '../../../app/account-menu.js';
 import { useMenuCovers } from '../../../app/menu-covers.js';
+import { DemoHeaderControl, useDemoSandbox } from '../../demo/notice.js';
 import { bootstrapKey, useBootstrap, useShellServices } from '../../../app/context.js';
 import { sessionName } from '../../../app/identity.js';
 import { useAfterMount } from '../../../lib/after-mount.js';
@@ -151,6 +152,7 @@ export function PortalLayout({ name, person, scope, entries, children, notices, 
     /** Shows the link to the login's own account page; the household picker has no page to show it in. */
     account?: boolean }) {
   const [open, setOpen] = useState(false), [online, setOnline] = useState(navigator.onLine);
+  const demo = useDemoSandbox();
   const root = useRef<HTMLDivElement>(null), header = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     if (!onElementsChange) return;
@@ -238,8 +240,8 @@ export function PortalLayout({ name, person, scope, entries, children, notices, 
     {/* A docked header would take too much of a screen 500 px tall or less (a phone in landscape). */}
     <header ref={header} data-portal-chrome className="sticky top-0 z-30 flex flex-wrap items-center gap-2 border-b border-border bg-background px-4 py-3 pt-[max(0.75rem,env(safe-area-inset-top))] [@media(max-height:500px)]:static">
       {entries.length > 0 && <Button ref={menuButton} variant="outline" className="md:hidden" aria-expanded={open} aria-controls="portal-navigation" onClick={() => setOpen(!open)}>{text('menu')}</Button>}
-      {/* Reserve space for the gym and the person before the household switcher. */}
-      <div className="min-w-0 flex-1 basis-40">
+      {/* Reserve space for the gym and the person before the household switcher: less in a demo, whose button shares the row. */}
+      <div className={`min-w-0 flex-1 ${demo ? 'basis-24' : 'basis-40'}`}>
         <p className="truncate font-semibold" title={name}>{name}</p>
         {/* A long name gives way to its ellipsis; the scope stays. */}
         {person && <p className="flex min-w-0 text-xs text-muted-foreground" data-testid="signed-in-identity">
@@ -247,6 +249,7 @@ export function PortalLayout({ name, person, scope, entries, children, notices, 
         </p>}
       </div>
       {switcher && <div className="order-last flex w-full min-w-0 sm:order-none sm:w-auto">{switcher}</div>}
+      <DemoHeaderControl onOpen={close} />
       <AccountMenu accountPath={account ? '/portal/account' : undefined} onSignOut={onSignOut} signingOut={signingOut} language={language} />
     </header>
     {/* The phone menu opens over it, from the header's lower edge, as it does over the page. */}

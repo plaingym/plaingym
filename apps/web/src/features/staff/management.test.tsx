@@ -87,6 +87,59 @@ it('denies coaches without fetching staff data', () => {
   const service = services(); render(<StaffManagement roles={['coach']} passwordEnabled services={service}/>);
   expect(screen.getByRole('alert').textContent).toContain('Only owners and admins'); expect(service.profiles).not.toHaveBeenCalled();
 });
+it('keeps a pending invitation\'s buttons disabled and the list filtered while the search is typed in', async () => {
+  const service = services(), user = userEvent.setup();
+  const other = { ...profile, id: '01900000-0000-7000-8000-000000000009', displayName: 'Blair Coach' };
+  vi.mocked(service.profiles).mockImplementation(async (_offset, search) => {
+    const data = [profile, other].filter((item) => item.displayName.toLowerCase().includes(search.toLowerCase()));
+    return { data, pagination: { limit: 25, offset: 0, total: data.length } };
+  });
+  let answer!: () => void;
+  vi.mocked(service.invite).mockReturnValue(new Promise((resolve) => {
+    answer = () => resolve({ delivery: 'print', staffRole: { id: 'new-role', userId: 'new-user', role: 'coach', revision: 1, createdAt: profile.createdAt }, invitationUrl: 'https://gym.example.test/staff-invitation#private-token' });
+  }));
+  render(<StaffManagement roles={['owner']} passwordEnabled services={service}/>);
+  await screen.findByRole('button', { name: 'Edit Blair Coach' });
+  await user.type(screen.getByLabelText('Email address'), 'coach@example.test');
+  const invite = screen.getByRole('button', { name: 'Invite staff' });
+  const disabled = () => [invite, screen.getByRole('button', { name: 'Reload staff' })].map((button) => button.matches(':disabled'));
+  await user.click(invite);
+  expect(disabled()).toEqual([true, true]);
+  const rolesBefore = vi.mocked(service.roles).mock.calls.length;
+  await user.type(screen.getByLabelText('Search profiles'), 'Blair');
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Edit Alex Coach' })).toBeNull());
+  expect(screen.getByRole('button', { name: 'Edit Blair Coach' })).toBeDefined();
+  expect(disabled()).toEqual([true, true]);
+  // Typing sends one search once it pauses, and reads no roles.
+  expect(vi.mocked(service.profiles).mock.calls.map(([, search]) => search)).toEqual(['', 'Blair']);
+  expect(service.roles).toHaveBeenCalledTimes(rolesBefore);
+  answer();
+  await screen.findByLabelText('Invitation link');
+  await waitFor(() => expect(invite.matches(':disabled')).toBe(false));
+  // The read after the invitation asks for what the search box holds now.
+  expect(vi.mocked(service.profiles).mock.lastCall).toEqual([0, 'Blair']);
+  expect(screen.queryByRole('button', { name: 'Edit Alex Coach' })).toBeNull();
+});
+it('keeps the empty list\'s message until the cleared search has been read', async () => {
+  const service = services(), user = userEvent.setup();
+  vi.mocked(service.profiles).mockImplementation(async (_offset, search) => search
+    ? { data: [], pagination: { limit: 25, offset: 0, total: 0 } }
+    : { data: [profile], pagination: { limit: 25, offset: 0, total: 1 } });
+  render(<StaffManagement roles={['owner']} passwordEnabled services={service}/>);
+  await screen.findByRole('button', { name: 'Edit Alex Coach' });
+  await user.type(screen.getByLabelText('Search profiles'), 'zzz');
+  await screen.findByText('No staff profiles found');
+  await user.clear(screen.getByLabelText('Search profiles'));
+  // The list on screen is still the search's, so it isn't called a gym without profiles.
+  expect(screen.getByText('No staff profiles found')).toBeDefined();
+  expect(screen.queryByText('No staff profiles yet')).toBeNull();
+  await screen.findByRole('button', { name: 'Edit Alex Coach' });
+});
+it('puts the staff access help right after its heading', async () => {
+  render(<StaffManagement roles={['owner']} passwordEnabled services={services()}/>);
+  const help = await screen.findByRole('button', { name: 'More about Staff access' });
+  expect(help.previousElementSibling).toBe(screen.getByRole('heading', { name: 'Staff access' }));
+});
 it('shows and dismisses a printed invitation without persisting it', async () => {
   const service = services(), user = userEvent.setup(); render(<StaffManagement roles={['owner']} passwordEnabled services={service}/>);
   await screen.findByRole('button', { name: 'Edit Alex Coach' }); await user.type(screen.getByLabelText('Email address'), 'coach@example.test');

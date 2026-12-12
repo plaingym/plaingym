@@ -85,8 +85,9 @@ use a test Stripe key ([going-live.md](going-live.md#1-try-it-in-test-mode-optio
   display link of its own.
 * **One-click logins** as owner, coach and student, and as the latest members who
   joined in the sandbox, on its start page (`/demo`) and in the **Demo menu**. A small
-  button in the bottom corner of every page opens the menu (on wider screens it
-  also shows when the sandbox expires), without pushing the page down. The menu
+  button on every page opens the menu: in the header of the admin and the member portal,
+  and in the bottom corner elsewhere (on wide screens the sandbox's expiry shows beside
+  it). The menu
   also goes to the start page, the admin, the member portal, the kiosk, the gym
   display, a round timer, the join
   page, the private lesson booking page (`/privates`, while private lessons are on),

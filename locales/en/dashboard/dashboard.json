@@ -19,6 +19,9 @@
   "showingItems": "Showing {shown} of {total}.",
   "status.not_configured": "Not set up",
   "status.unavailable": "Temporarily unavailable",
+  "noMembers": "No active members yet",
+  "noMembersHelp": "Dashboard figures show once your gym has active members.",
+  "addMember": "Add member",
   "empty": "Nothing to show yet",
   "emptyHelp": "Widgets appear here as members, attendance and ranks are added."
 }

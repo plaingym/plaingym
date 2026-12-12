@@ -13,7 +13,7 @@ import { Card } from '../../components/ui/card.js';
 import { HelpTip } from '../../components/ui/help-tip.js';
 import { PageSection } from '../../components/ui/page.js';
 import { LoadingState, ErrorState, EmptyState } from '../../components/ui/states.js';
-import { DashboardWidgets } from './widgets.js';
+import { DashboardWidgets, isZeroTile } from './widgets.js';
 import type { DashboardView } from './widgets.js';
 
 const label = (key: string, values?: Parameters<typeof t>[1]) => t('dashboard/billing:' + key, values);
@@ -56,23 +56,29 @@ export function RefundsOwedCard({ owed }: { owed: BillingRefundsOwed }) {
     </div>
   </Card>;
 }
-function BillingPanel({ gymId, roles, timezone }: { gymId: string; roles: readonly StaffRole[]; timezone: string }) {
+/** `newGym` is null while the dashboard that says so is still being read. */
+type BillingPanelProps = { gymId: string; roles: readonly StaffRole[]; timezone: string; newGym?: boolean | null | undefined };
+function BillingPanel({ gymId, roles, timezone, newGym = false }: BillingPanelProps) {
   const query = useQuery({ queryKey: ['dashboard-billing', gymId, [...roles].sort()], queryFn: async ({ signal }) => {
     const result = await api.GET(dashboardContracts.billing.path, { signal, cache: 'no-store' });
     return parseResponse(billingDashboardResponseSchema, result.data).data;
   }, refetchInterval: 5 * 60_000 });
+  // A new gym's zero tiles are left out, and with nothing else to show, so is the whole section.
+  const onlyZeros = !!query.data && query.data.widgets.every(isZeroTile) && !query.data.refundsOwed;
+  if (newGym && onlyZeros) return null;
+  // Until the dashboard says whether the gym is new, only the zeros wait for it.
   return <PageSection title={label('title')} actions={<Button variant="outline" disabled={query.isFetching}
     onClick={() => void query.refetch()}>{label('refresh')}</Button>}>
-    {query.isPending ? <LoadingState label={label('loading')}/> : !query.data ? <ErrorState message={label('loadFailed')} onRetry={() => void query.refetch()}/>
+    {query.isPending || (newGym === null && onlyZeros) ? <LoadingState label={label('loading')}/> : !query.data ? <ErrorState message={label('loadFailed')} onRetry={() => void query.refetch()}/>
       : query.data.widgets.length === 0 && !query.data.refundsOwed ? <EmptyState title={label('empty')}/>
         : <div className="space-y-4">
-          <DashboardWidgets timezone={timezone} widgets={query.data.widgets} roles={roles} views={billingWidgetViews}/>
+          <DashboardWidgets timezone={timezone} widgets={query.data.widgets} roles={roles} views={billingWidgetViews} hideZeros={newGym !== false}/>
           {query.data.refundsOwed && <div className="grid items-start gap-4 sm:grid-cols-2 xl:grid-cols-3">
             <RefundsOwedCard owed={query.data.refundsOwed}/>
           </div>}
         </div>}
   </PageSection>;
 }
-export function BillingDashboardPanel(props: { gymId: string; roles: readonly StaffRole[]; timezone: string }) {
+export function BillingDashboardPanel(props: BillingPanelProps) {
   return canStaff(props.roles, 'billing.read') ? <BillingPanel key={props.gymId + ':' + [...props.roles].sort().join(',')} {...props}/> : null;
 }
