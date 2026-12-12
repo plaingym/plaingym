@@ -144,7 +144,8 @@ it('keeps refilling past an expired allocation claim whose cleanup fails', async
   };
   await expect(f.makePool({ scope }).request({})).resolves.toHaveProperty('pending', true);
   f.removeUploads.mockImplementation(async gymId => { if (gymId === ready.gymId) throw new Error('Storage unavailable'); });
-  f.clock.advance(3_600_000);
+  // Past the gym's own day: a claim whose ticket only lapsed would go back to the pool instead.
+  f.clock.advance(86_400_000);
   await f.pool.refill();
   expect(sandboxSettings((await rows()).find(row => row.id === ready.gymId)?.settings)).toMatchObject({ allocationPending: true });
   // The stuck claim is skipped, so the rest of the refill still seeds and promotes a showcase.
@@ -246,6 +247,90 @@ it('keeps a polled ticket waiting up to its hour, writing its lapse at most once
   // Polls never carry it past the hour it was issued for.
   expect(sandboxSettings(kept.settings)!.ticketExpiresAt).toBe(new Date(issued + 3_600_000).toISOString());
   f.clock.advance(issued + 3_600_000 - f.clock.now().getTime());
+  await expect(f.pool.progress(pending.ticket)).rejects.toMatchObject({ code: 'not_found' });
+});
+
+const ticketHashOf = (ticket: string) => createHash('sha256').update(ticket).digest('hex');
+/** A gym back in the pool keeps its seed and nothing of the ticket that held it. */
+async function expectUnticketedPool(gymId: string) {
+  const demo = sandboxSettings((await rows()).find(row => row.id === gymId)?.settings);
+  expect(demo).toMatchObject({ kind: 'pool', ready: true });
+  for (const field of ['ticketHash', 'ticketExpiresAt', 'ticketEndsAt', 'ticketOrder', 'copy', 'handoffHash', 'handoffExpiresAt', 'allocationPending'])
+    expect(demo).not.toHaveProperty(field);
+}
+
+it('keeps a polled ticket through a seed recovery retried after its lapse, and gives the replacement a fresh lapse', async () => {
+  const f = fixture(), pending = await f.pool.request({});
+  if (!('pending' in pending)) throw new Error('Expected ticket');
+  f.seed.mockRejectedValueOnce(new Error('Partial seed failure'));
+  await expect(f.pool.refill()).rejects.toThrow('Partial seed failure');
+  const failed = (await rows()).find(gym => sandboxSettings(gym.settings)?.kind === 'queued')!;
+  const queue = new PostgresJobs({ database: { forGym: db.forGym, forSystem: db.forSystem }, clock: f.clock });
+  registerDemoCleanup(queue, { ...f, system: db.forSystem });
+  vi.spyOn(f.service, 'reserve').mockRejectedValueOnce(new Error('Interrupted after deletion'));
+  await f.pool.refill();
+  expect((await rows()).some(gym => gym.id === failed.id)).toBe(false);
+  // The recovery job's retry comes long after the payload's five-minute lapse; the visitor polls all the while.
+  for (let poll = 0; poll < 4; poll++) {
+    f.clock.advance(240_000);
+    expect(await f.pool.progress(pending.ticket)).toMatchObject({ pending: true, ticket: pending.ticket });
+  }
+  expect(await queue.runNext()).toBe(true);
+  const replacement = (await rows()).find(gym => sandboxSettings(gym.settings)?.replacementFor === failed.id)!;
+  expect(sandboxSettings(replacement.settings)).toMatchObject({ kind: 'queued', ticketHash: ticketHashOf(pending.ticket),
+    ticketEndsAt: sandboxSettings(failed.settings)!.ticketEndsAt, ticketExpiresAt: new Date(f.clock.now().getTime() + 300_000).toISOString() });
+  expect(await f.pool.progress(pending.ticket)).toMatchObject({ pending: true });
+  await f.pool.refill();
+  expect(await f.pool.progress(pending.ticket)).toHaveProperty('gymId');
+});
+
+it('gives a reservation whose ticket lapsed during its seed to the pool instead of discarding the seed', async () => {
+  const f = fixture(); await f.pool.refill(); await create(f);
+  const pending = await f.pool.request({});
+  if (!('pending' in pending)) throw new Error('Expected ticket');
+  const reservation = (await rows()).find(row => sandboxSettings(row.settings)?.kind === 'queued')!;
+  // The visitor left while the seed ran: the ticket lapses before its gym is ready.
+  f.seed.mockImplementationOnce(async () => { f.clock.advance(300_000); });
+  await f.pool.refill();
+  await expectUnticketedPool(reservation.id);
+  expect(f.seed.mock.calls.filter(([context]) => context.gymId === reservation.id)).toHaveLength(1);
+  await expect(f.pool.progress(pending.ticket)).rejects.toMatchObject({ code: 'not_found' });
+  // The next visitor gets it at once.
+  expect(await create(f)).toMatchObject({ gymId: reservation.id });
+});
+
+it('gives a ready gym back to the pool when the ticket that claimed it lapses before the claim finishes', async () => {
+  const f = fixture(); await f.pool.refill(); await create(f);
+  const pending = await f.pool.request({});
+  if (!('pending' in pending)) throw new Error('Expected ticket');
+  const ready = await f.service.reserve('pool'); await f.service.prepare(ready.gymId);
+  // The claim's top-up runs past the ticket's lapse, so the claim can't finish.
+  const pool = f.makePool({ topUp: async () => { f.clock.advance(300_000); } });
+  await pool.refill();
+  await expectUnticketedPool(ready.gymId);
+  await expect(f.pool.progress(pending.ticket)).rejects.toMatchObject({ code: 'not_found' });
+  expect((await rows()).some(row => sandboxSettings(row.settings)?.ticketHash === ticketHashOf(pending.ticket))).toBe(false);
+});
+
+it('lets a ticket served just before its end open its copy for the handoff window', async () => {
+  const f = fixture(); await f.pool.refill(); await create(f);
+  const pending = await f.pool.request({});
+  if (!('pending' in pending)) throw new Error('Expected ticket');
+  const reservation = (await rows()).find(row => sandboxSettings(row.settings)?.kind === 'queued')!;
+  // Polled for most of its hour, the ticket's lapse has reached its end, seconds away.
+  const ends = new Date(f.clock.now().getTime() + 5_000).toISOString();
+  await db.forGym(reservation.id, tx => tx.update(gyms).set({ settings: { ...reservation.settings as object,
+    demo: { ...sandboxSettings(reservation.settings)!, ticketExpiresAt: ends, ticketEndsAt: ends } } }).where(eq(gyms.id, reservation.id)));
+  const ready = await f.service.reserve('pool'); await f.service.prepare(ready.gymId);
+  await f.pool.refill();
+  expect(sandboxSettings((await rows()).find(row => row.id === ready.gymId)!.settings))
+    .toMatchObject({ kind: 'private', ticketExpiresAt: new Date(f.clock.now().getTime() + 600_000).toISOString() });
+  f.clock.advance(60_000);
+  const complete = await f.pool.progress(pending.ticket);
+  expect(complete).toMatchObject({ gymId: ready.gymId });
+  if (!('gymId' in complete)) throw new Error('Expected copy');
+  expect(await f.pool.handoff(complete.gymId, complete.handoffToken, '192.0.2.1')).toHaveProperty('redirect');
+  f.clock.advance(540_000);
   await expect(f.pool.progress(pending.ticket)).rejects.toMatchObject({ code: 'not_found' });
 });
 

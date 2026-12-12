@@ -113,7 +113,8 @@ Reservations and creation tickets live in gym settings; claims and handoffs use
 row locks. Ready pool gyms go to the oldest live ticket before a new visitor
 (except while the default flavour changes, see **Flavours**).
 Position includes unready pool seeds ahead of the ticket; lapsed and expired tickets
-release their reservations without seeding them. Allocation first records a durable claim,
+release their reservations without seeding them, and a lapsed ticket's gym that is
+already seeded goes to the pool without the ticket. Allocation first records a durable claim,
 then commits the private transition and its audit in that gym's transaction. A
 request finishes its own claim first and still finishes the other committed claims
 if its own transition fails. Its own unfinished claim then goes back to the pool in
@@ -153,11 +154,14 @@ on that sandbox. The ten-minute, single-use token is bound to its gym, seeded ro
 and allowlisted local page. Detail URLs fall back to the role's home. A waiting
 ticket lapses when nobody polls it for five minutes: it then answers as ended
 (404), the tickets behind it move up, and refill frees its reservation without
-seeding it. Each poll moves the lapse on (written at most once a minute, five to
+seeding it, or gives it to the pool when its seed has already finished. While a
+seed recovery replaces the ticket's gym, polls answer from the recovery job until
+the ticket's hour ends, and the replacement starts a fresh five-minute lapse. Each poll moves the lapse on (written at most once a minute, five to
 six minutes ahead, without revising the gym), and nothing moves it past an hour
 after the ticket was issued. The copy controls poll every `retryAfterSeconds` (2),
 so an open page keeps its place; the copy dialog says the place ended when a poll
-finds it so. A served ticket answers with its copy until its hour ends.
+finds it so. A served ticket answers with its copy until its hour ends, and for at
+least the ten-minute handoff window after it was served.
 If login fails, the handoff bearer is restored for a retry. Only a successful
 login consumes it permanently.
 

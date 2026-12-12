@@ -21,6 +21,8 @@ export const ticketLapseMs = 300_000;
 const ticketKeepStepMs = 60_000;
 /** A waiting ticket ends this long after it was issued, polled or not. */
 export const ticketLifetimeMs = 3_600_000;
+/** How long a served copy's handoff token opens it. */
+const handoffWindowMs = 600_000;
 const hash = (token: string) => createHash('sha256').update(token).digest('hex');
 type Gym = typeof gyms.$inferSelect;
 const settingsOf = (gym: Gym) => gym.settings as Record<string, unknown>;
@@ -168,10 +170,17 @@ export function createDemoPool(options: {
   function assigned(demo: SandboxSettings, ticketHash: string, input: { role: DemoRole; page: string }, now: Date): SandboxSettings {
     return { ...demo, kind: 'private', allocatedAt: now.toISOString(), lastActivityAt: now.toISOString(), expiresAt: idleExpiry(now),
       ticketHash, ticketExpiresAt: new Date(now.getTime() + 3_600_000).toISOString(), copy: input,
-      handoffExpiresAt: new Date(now.getTime() + 600_000).toISOString() };
+      handoffExpiresAt: new Date(now.getTime() + handoffWindowMs).toISOString() };
   }
   const liveTicket = (demo: SandboxSettings | null, now: Date) => Boolean(demo?.kind === 'queued' && demo.ticketHash && demo.copy
     && demo.ticketExpiresAt && Date.parse(demo.ticketExpiresAt) > now.getTime());
+  /** A ready gym given back to the pool: it keeps its seed and none of a ticket's fields. */
+  function unticketedPool(demo: SandboxSettings): SandboxSettings {
+    const next: SandboxSettings = { ...demo, kind: 'pool' };
+    delete next.allocationPending; delete next.ticketHash; delete next.ticketExpiresAt; delete next.ticketEndsAt; delete next.ticketOrder;
+    delete next.copy; delete next.handoffHash; delete next.handoffExpiresAt;
+    return next;
+  }
   const ticketRow = async (ticket: string) => (await system(tx => tx.select().from(gyms)
     .where(eq(demoText('ticketHash'), hash(ticket))).limit(1)))[0];
   async function finishAllocation(gym: Gym) {
@@ -180,8 +189,10 @@ export function createDemoPool(options: {
       if (!demo.allocationPending || demo.kind !== 'queued' || !demo.ready || !demo.ticketHash || !demo.copy) return demo;
       if (!liveTicket(demo, options.clock.now())) return demo;
       const next = assigned(demo, demo.ticketHash, demo.copy, options.clock.now());
-      // A served ticket no longer lapses unpolled: it answers with its copy until the ticket's hour ends.
-      next.ticketExpiresAt = demo.ticketEndsAt ?? demo.ticketExpiresAt!;
+      // A served ticket no longer lapses unpolled: it answers with its copy until the ticket's hour ends, and for at
+      // least the handoff window, so a ticket served just before its end can still open its copy.
+      const now = options.clock.now().getTime();
+      next.ticketExpiresAt = new Date(Math.max(Date.parse(demo.ticketEndsAt ?? demo.ticketExpiresAt!), now + handoffWindowMs)).toISOString();
       delete next.allocationPending; delete next.ticketEndsAt;
       return next;
     }, 'demo.allocated');
@@ -196,9 +207,7 @@ export function createDemoPool(options: {
     try {
       const demo = await update(gymId, demo => {
         if (!demo.allocationPending || demo.kind !== 'queued' || demo.ticketHash !== ticketHash) return demo;
-        const next: SandboxSettings = { ...demo, kind: 'pool' };
-        delete next.allocationPending; delete next.ticketHash; delete next.ticketExpiresAt; delete next.ticketEndsAt; delete next.copy; delete next.handoffHash;
-        return next;
+        return unticketedPool(demo);
       }, 'demo.allocation_released');
       return demo.kind === 'private' && demo.ticketHash === ticketHash ? demo : undefined;
     } catch (error) { logError('demo.release_failed', { gymId }, error); return undefined; }
@@ -267,13 +276,7 @@ export function createDemoPool(options: {
           ?? (sandboxSettings(reservation.settings)?.ready ? reservation : undefined);
         if (!candidate) { blocked.add(flavour); continue; }
         const ticket = sandboxSettings(reservation.settings)!;
-        if (candidate.id !== reservation.id) {
-          const cleared = { ...ticket, kind: 'pool' as const };
-          delete cleared.ticketHash; delete cleared.ticketExpiresAt; delete cleared.ticketEndsAt; delete cleared.copy;
-          delete cleared.ticketOrder;
-          delete cleared.handoffHash; delete cleared.handoffExpiresAt;
-          await save(reservation, cleared);
-        }
+        if (candidate.id !== reservation.id) await save(reservation, unticketedPool(ticket));
         const demo = { ...sandboxSettings(candidate.settings)!, kind: 'queued' as const, allocationPending: true,
           ticketHash: ticket.ticketHash!, ticketExpiresAt: ticket.ticketExpiresAt!, ticketOrder: ticket.ticketOrder ?? queueOrder(reservation),
           ...(ticket.ticketEndsAt ? { ticketEndsAt: ticket.ticketEndsAt } : {}), copy: ticket.copy!, handoffHash: ticket.handoffHash! };
@@ -340,8 +343,10 @@ export function createDemoPool(options: {
     const now = options.clock.now().getTime();
     let row = await ticketRow(ticket);
     if (!row) {
+      // A pending recovery keeps the ticket until its end: the payload's lapse is a snapshot that these polls never move
+      // on, and the replacement starts a fresh lapse (`recoverSeed`).
       const recovery = await recoveryFor(hash(ticket));
-      if (recovery?.demo.ticketExpiresAt && Date.parse(recovery.demo.ticketExpiresAt) > now) return pendingTicket(ticket);
+      if (recovery?.demo.ticketExpiresAt && Date.parse(recovery.demo.ticketEndsAt ?? recovery.demo.ticketExpiresAt) > now) return pendingTicket(ticket);
       // Recovery may have created the new reservation and finished its job between the two reads.
       row = await ticketRow(ticket);
     }
@@ -387,10 +392,18 @@ export function createDemoPool(options: {
       if (await options.service.expire(gymId) !== 'removed')
         throw new AppError('unavailable', 'Demo seed cleanup is pending');
     }
-    if (Date.parse(recoveryDemo.ticketExpiresAt ?? recoveryDemo.expiresAt) <= options.clock.now().getTime()) return;
+    const now = options.clock.now().getTime();
+    // A gym still here holds its ticket's current lapse. Once it is gone, the payload's lapse is a snapshot the visitor's
+    // polls never moved on (`progress` answers them from this job), so a waiting ticket lives until its end.
+    const lapses = !previous && recoveryDemo.ticketHash && recoveryDemo.ticketEndsAt ? recoveryDemo.ticketEndsAt
+      : recoveryDemo.ticketExpiresAt ?? recoveryDemo.expiresAt;
+    if (Date.parse(lapses) <= now) return;
     // The durable job keeps the ticket across deletion and bootstrap; reserve is idempotent for this recovery.
     if (recoveryDemo.ticketHash && rows.some(gym => gym.id !== gymId && sandboxSettings(gym.settings)?.ticketHash === recoveryDemo.ticketHash)) return;
-    await options.service.reserve(recoveryDemo.kind, { gymId, demo: recoveryDemo });
+    // The replacement starts a fresh lapse, never past the ticket's end: a visitor who left lets it lapse again.
+    const replacement = recoveryDemo.ticketHash && recoveryDemo.ticketEndsAt ? { ...recoveryDemo,
+      ticketExpiresAt: new Date(Math.min(now + ticketLapseMs, Date.parse(recoveryDemo.ticketEndsAt))).toISOString() } : recoveryDemo;
+    await options.service.reserve(recoveryDemo.kind, { gymId, demo: replacement });
   }
   /** Each running flavour's showcase address, for the flavours whose showcase is ready on its own host. */
   async function showcases(): Promise<ReadonlyMap<string, string>> {
@@ -486,11 +499,15 @@ export function createDemoPool(options: {
           && (Date.parse(demo.expiresAt) <= now.getTime() || (demo.kind === 'queued' && Date.parse(demo.ticketExpiresAt ?? demo.expiresAt) <= now.getTime())); });
         if (stale) {
           try {
-            await update(stale.id, demo => Date.parse(demo.expiresAt) <= now.getTime()
-              || (demo.kind === 'queued' && Date.parse(demo.ticketExpiresAt ?? demo.expiresAt) <= now.getTime())
-              ? { ...demo, kind: 'retired', expiresAt: now.toISOString() } : demo);
+            const after = await update(stale.id, demo => {
+              if (Date.parse(demo.expiresAt) <= now.getTime()) return { ...demo, kind: 'retired', expiresAt: now.toISOString() };
+              if (demo.kind !== 'queued' || Date.parse(demo.ticketExpiresAt ?? demo.expiresAt) > now.getTime()) return demo;
+              // A ready gym whose ticket lapsed (its seed finished after the visitor left, or a lapsed claim) was never
+              // opened: it goes back to the pool for the next visitor, without the ticket, instead of its seed being lost.
+              return demo.ready ? unticketedPool(demo) : { ...demo, kind: 'retired', expiresAt: now.toISOString() };
+            });
             // A lease that starts after the snapshot defers deletion after the `deleting` mark; leave it for the next run.
-            if (await options.service.expire(stale.id) === 'deferred') cleanupFailed.add(stale.id);
+            if (after.kind !== 'pool' && await options.service.expire(stale.id) === 'deferred') cleanupFailed.add(stale.id);
           }
           catch (error) { cleanupFailed.add(stale.id); logError('demo.cleanup_failed', { gymId: stale.id }, error); }
           continue;

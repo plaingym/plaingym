@@ -121,7 +121,10 @@ use a test Stripe key ([going-live.md](going-live.md#1-try-it-in-test-mode-optio
   place in line, including unfinished pool seeds ahead of them. The oldest live
   ticket receives the next ready pool gym. A ticket nobody polls for five minutes
   (the open page polls every two seconds) lapses, and every ticket ends an hour
-  after it was issued; either way its reservation is released. `DEMO_MAX_SANDBOXES` (default 50) includes the
+  after it was issued; either way its reservation is released, or, when its gym
+  is already seeded, given to the pool for the next visitor. A ticket served
+  just before its end still opens its copy within the ten-minute handoff
+  window. `DEMO_MAX_SANDBOXES` (default 50) includes the
   showcase, pool and queued reservations.
 
 The showcase uses `showcase.<DEMO_DOMAIN>` (another flavour's, `showcase-<id>.<DEMO_DOMAIN>`), one level below the demo domain, and

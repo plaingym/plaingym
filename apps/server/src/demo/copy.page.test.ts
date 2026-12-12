@@ -38,7 +38,7 @@ async function openCopyDialog(copy: Response, pathname = '/join', bootstrap = Re
       ['/api/demo/sandboxes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ role: 'student', page: pathname }) }],
     ]);
   }
-  return { button: button!, status: dialog.querySelector('[role="status"]')!, assign, expectRequests };
+  return { button: button!, status: dialog.querySelector('[role="status"]')!, assign, fetcher, expectRequests };
 }
 
 const copyLimitResponse = (retryAfter?: string) => Response.json(
@@ -84,12 +84,33 @@ it('keeps the generic failure text for a server error, even after a limited boot
   dialog.expectRequests();
 });
 
+it('says the place in line ended when a progress poll answers 404', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout'] });
+  try {
+    const dialog = await openCopyDialog(Response.json({ data: { pending: true, ticket: 'a/b', position: 3 } }, { status: 202 }));
+    dialog.fetcher.mockResolvedValueOnce(new Response(null, { status: 404 }));
+    await vi.waitFor(() => expect(dialog.status.textContent).toBe(messages.queuePosition.replace('{position}', '3')));
+    await vi.advanceTimersByTimeAsync(2000);
+    await vi.waitFor(() => expect(dialog.status.textContent).toBe(messages.queueLapsed));
+    expect(dialog.fetcher.mock.calls[2]).toEqual(['/api/demo/creations/a%2Fb', {}]);
+    expect(dialog.button.disabled).toBe(false);
+    expect(dialog.assign).not.toHaveBeenCalled();
+  } finally { vi.useRealTimers(); }
+});
+
+it('keeps the generic failure text for a 404 before any poll', async () => {
+  const dialog = await openCopyDialog(new Response(null, { status: 404 }));
+  await vi.waitFor(() => expect(dialog.status.textContent).toBe(messages.copyFailed));
+  expect(dialog.button.disabled).toBe(false);
+  dialog.expectRequests();
+});
+
 it('says the refusal\'s own words and carries the page\'s language to the copy', async () => {
   const assign = vi.fn();
   vi.stubGlobal('location', { pathname: '/trial', assign });
   vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json({ data: { session: null } }))
     .mockResolvedValueOnce(Response.json({ data: { origin: 'https://copy.example.test', handoffToken: 't' } }, { status: 201 })));
-  const words = ['Título', 'Ajuda', 'Criar', 'Fechar', 'Fila: {position}', 'Limite {minutes}', 'Lotada', 'Falhou'];
+  const words = ['Título', 'Ajuda', 'Criar', 'Fechar', 'Fila: {position}', 'Limite {minutes}', 'Lotada', 'Falhou', 'Acabou'];
   document.documentElement.lang = 'pt-BR';
   try {
     expect(await prompt(Response.json({ error: { details: { reason: ['demo_showcase_read_only'], copyPrompt: words } } }, { status: 403 }))).toBe(true);

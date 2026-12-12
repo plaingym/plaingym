@@ -96,7 +96,7 @@ it('refuses a showcase write in the visitor\'s language: a listed choice, else t
   const portuguese = locales['pt-BR']!['demo/demo']!, english = locales.en!['demo/demo']!;
   expect(await refused('/trial')).toMatchObject({ error: { message: portuguese.copyHelp,
     details: { reason: [showcaseReason], copyPrompt: [portuguese.sharedTitle, portuguese.copyHelp, portuguese.copy, portuguese.copyClose,
-      portuguese.queuePosition, portuguese.copyLimitError, portuguese.capacityError, portuguese.copyFailed] } } });
+      portuguese.queuePosition, portuguese.copyLimitError, portuguese.capacityError, portuguese.copyFailed, portuguese.queueLapsed] } } });
   expect(await refused('/trial', 'lang=en')).toMatchObject({ error: { message: english.copyHelp } });
   expect(await refused('/trial?lang=en', 'lang=pt-BR')).toMatchObject({ error: { message: english.copyHelp } });
   expect(await refused('/trial?lang=xx')).toMatchObject({ error: { message: portuguese.copyHelp } });

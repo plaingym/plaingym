@@ -28,6 +28,8 @@ export const publicCopyScript = String.raw`async function demoCopyPrompt(respons
   button.addEventListener('click', async () => {
     if (button.disabled) return;
     button.disabled = true;
+    // Set while a progress poll is out: its 404 means the place in line ended.
+    let polling = false;
     try {
       const page = ['/join', '/trial', '/drop-in'].includes(location.pathname) ? location.pathname : '/demo';
       const request = async (path, body) => {
@@ -41,7 +43,7 @@ export const publicCopyScript = String.raw`async function demoCopyPrompt(respons
           }
           throw Object.assign(new Error('Copy capacity reached'), { capacity: true });
         }
-        if (!result.ok) throw new Error('Copy failed');
+        if (!result.ok) throw Object.assign(new Error('Copy failed'), { status: result.status });
         return (await result.json()).data;
       };
       let role = 'student';
@@ -56,8 +58,9 @@ export const publicCopyScript = String.raw`async function demoCopyPrompt(respons
       const deadline = Date.now() + 3600000;
       while (data.pending) {
         if (Date.now() >= deadline) throw new Error('Copy timed out');
-        status.textContent = say(4, 'Your place in line: {position}').replace('{position}', String(data.position));
+        status.textContent = say(4, 'Your place in line: {position}. Your copy will open automatically.').replace('{position}', String(data.position));
         await new Promise(resolve => setTimeout(resolve, 2000));
+        polling = true;
         data = await request('/api/demo/creations/' + encodeURIComponent(data.ticket));
       }
       const destination = new URL('/demo', data.origin);
@@ -70,6 +73,8 @@ export const publicCopyScript = String.raw`async function demoCopyPrompt(respons
       if (error?.minutes) status.textContent = say(5, "You've reached the hourly limit on new demo copies from this network. Please try again in {minutes} min.")
         .replace('{minutes}', String(error.minutes));
       else if (error?.capacity) status.textContent = say(6, 'Demo capacity is temporarily full. Please try again later.');
+      // The ticket ended: it lapsed while this page wasn't checking it (a hidden tab, say), or its hour ran out.
+      else if (polling && error?.status === 404) status.textContent = say(8, 'Your place in line has ended. Please try again.');
       else status.textContent = say(7, 'We could not create your copy. Please try again.');
       button.disabled = false;
     }

@@ -18,7 +18,7 @@ const t = createContextTranslator();
  */
 function copyPromptWords(): string[] {
   return [t('demo/demo:sharedTitle'), t('demo/demo:copyHelp'), t('demo/demo:copy'), t('demo/demo:copyClose'),
-    t('demo/demo:queuePosition'), t('demo/demo:copyLimitError'), t('demo/demo:capacityError'), t('demo/demo:copyFailed')];
+    t('demo/demo:queuePosition'), t('demo/demo:copyLimitError'), t('demo/demo:capacityError'), t('demo/demo:copyFailed'), t('demo/demo:queueLapsed')];
 }
 const authentication = new Set(['/api/demo/login', '/api/demo/sign-in-link', '/api/auth/sign-in/email', '/api/auth/sign-out']);
 /** Mount after tenant resolution and before session handling or any tenant route. */

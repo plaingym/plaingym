@@ -1428,7 +1428,8 @@ Copy handoffs are gym-bound, single-use, expire after ten minutes and accept onl
 allowlisted local pages. The ticket a waiting visitor polls with
 (`/api/demo/creations/<ticket>`) leads to the handoff. While it waits it lapses
 when nobody polls it for five minutes, freeing its place, so a script can't hold
-the queue without polling; it never lasts more than an hour. Caddy cuts it from
+the queue without polling; it never waits more than an hour, and once served it
+answers for at most ten minutes past that hour. Caddy cuts it from
 the path in its logs. Creating a copy is limited to three an hour per IPv4
 address or IPv6 /56, so a home connection's many /64s count once. Private copies expire after two idle
 hours by default and at most 24 hours after allocation; discovery polls do not
