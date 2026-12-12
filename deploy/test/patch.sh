@@ -53,23 +53,27 @@ mkdir "$temporary/bin" "$temporary/release"
 export PATH="$temporary/bin:$PATH" CALLS="$temporary/calls" RECORDS="$temporary/records" NOTIFIED="$temporary/notified" FIXTURES="$temporary/release"
 export UPDATE_SETTLE_SECONDS=0 UPDATE_INFRA_SETTLE_SECONDS=0
 digest=sha256:$(printf 'd%.0s' $(seq 64))
-# PostgreSQL and Caddy images: P0 and C0 are the install's compose.yaml pins, P1, P2 and C1 newer releases' images.
+# PostgreSQL, Caddy and tunnel images: P0, C0 and T0 are the install's compose.yaml pins (T0 only where a case adds the
+# tunnel's service), P1, P2, C1 and T1 newer releases' images.
 infra_digest() { printf 'sha256:%s' "$(printf '%064d' 0 | tr 0 "$1")"; }
 P0="postgres:18@$(infra_digest 3)" P1="postgres:18.2@$(infra_digest 4)" P2="postgres:18.3@$(infra_digest 5)"
 C0="caddy:2.11.7-alpine@$(infra_digest 6)" C1="caddy:2.11.8-alpine@$(infra_digest 7)"
+T0="cloudflare/cloudflared:2026.12.0@$(infra_digest 8)" T1="cloudflare/cloudflared:2026.12.1@$(infra_digest 9)"
 # The newer releases' images reach the host only by a pull (the file `pulled`), unless a case says otherwise.
-export INFRA_ABSENT="$P1 $P2 $C1"
+export INFRA_ABSENT="$P1 $P2 $C1 $T1"
 export DIGEST="$digest"
 PREVIOUS_ID="sha256:$(printf 'a%.0s' $(seq 64))"
 export PREVIOUS_ID
 
 # Docker: logs each call with the images it targets, and fails where FAIL_AT says. A start that fails leaves the app
 # down (the file `down`) until a start succeeds. DISTINCT_IDS gives each release's image its own ID and label. A
-# PostgreSQL or Caddy image's ID is its digest; PG_CHECK is what the database check on a new PostgreSQL answers.
+# PostgreSQL, Caddy or tunnel image's ID is its digest; PG_CHECK is what the database check on a new PostgreSQL answers.
+# TUNNEL_STATE is the tunnel's container: running (the default), stopped, or none.
 cat > "$temporary/bin/docker" <<'MOCK'
 #!/bin/sh
 set -eu
-printf '%s IMAGE=%s POSTGRES_IMAGE=%s CADDY_IMAGE=%s\n' "$*" "${APP_IMAGE:-configured}" "${POSTGRES_IMAGE:-unset}" "${CADDY_IMAGE:-unset}" >> "$CALLS"
+printf '%s IMAGE=%s POSTGRES_IMAGE=%s CADDY_IMAGE=%s TUNNEL_IMAGE=%s\n' "$*" "${APP_IMAGE:-configured}" "${POSTGRES_IMAGE:-unset}" \
+  "${CADDY_IMAGE:-unset}" "${TUNNEL_IMAGE:-unset}" >> "$CALLS"
 version_in() { tag=${1#*:v}; printf 'v%s\n' "${tag%%@*}"; }
 id_in() { tag=${1##*.}; printf 'sha256:%064d\n' "${tag%%@*}"; }
 case "$*" in
@@ -77,6 +81,9 @@ case "$*" in
   *' ps -q app') echo container-1 ;;
   'inspect container-1 '*) if [ "${FAIL_AT:-}" = settle ]; then echo 'healthy 1'; else echo 'healthy 0'; fi ;;
   *' ps -q caddy') echo caddy-1 ;;
+  *' ps -q tunnel'|*' ps -q --status running tunnel') [ "${TUNNEL_STATE:-running}" != running ] || echo tunnel-1 ;;
+  *' ps -a -q tunnel') [ "${TUNNEL_STATE:-running}" = none ] || echo tunnel-1 ;;
+  'inspect tunnel-1 '*) if [ "${FAIL_AT:-}" = tunnel_settle ]; then echo 'running 1'; else echo 'running 0'; fi ;;
   # The updater sidecar's container, and the one that moves it to another image (REPLACER=1: it exists).
   *' ps -a -q updater') echo updater-1 ;;
   'inspect --format {{index .Config.Labels "com.docker.compose.project"}} updater-1') echo plaingym ;;
@@ -87,13 +94,19 @@ case "$*" in
   *' config --images updater') if [ "${UPDATER_CONFIG:-}" = broken ]; then echo 'required variable GYM_DOMAIN is missing a value' >&2; exit 1; fi
     printf '%s\n' "${UPDATER_IMAGE:-}" ;;
   'inspect caddy-1 '*) if [ "${FAIL_AT:-}" = caddy_settle ]; then echo 'running 1'; else echo 'running 0'; fi ;;
-  'pull '*) [ "${FAIL_AT:-}" != infra_pull ] || exit 1; printf '%s\n' "$2" >> "$FIXTURES/pulled" ;;
+  'pull '*) [ "${FAIL_AT:-}" != infra_pull ] || exit 1
+    case "${FAIL_AT:-}:$2" in tunnel_pull:cloudflare/*) exit 1 ;; esac
+    printf '%s\n' "$2" >> "$FIXTURES/pulled" ;;
   *' --entrypoint postgres '*) if [ "${FAIL_AT:-}" = postgres_check ]; then echo 'postgres (PostgreSQL) 19.0'; else echo 'postgres (PostgreSQL) 18.2'; fi ;;
   *' --entrypoint caddy '*) echo 'v2.11.8 h1:fixture' ;;
-  # The restore of both services after a failure, PostgreSQL alone on its new image, and Caddy alone.
-  *' up -d '*' postgres caddy') [ "${FAIL_AT:-}" != infra_restore ] ;;
+  *' --entrypoint cloudflared '*)
+    if [ "${FAIL_AT:-}" = tunnel_check ]; then echo 'Incorrect Usage: flag provided but not defined'; else echo 'cloudflared version 2026.12.1 (built 2026-12-10-1200 UTC)'; fi ;;
+  # The restore after a failure (with the tunnel, or without), PostgreSQL alone on its new image, Caddy alone, and the
+  # tunnel alone.
+  *' up -d '*' postgres caddy tunnel'|*' up -d '*' postgres caddy') [ "${FAIL_AT:-}" != infra_restore ] ;;
   *' up -d '*' postgres') case "${FAIL_AT:-}" in postgres_up|infra_restore) exit 1 ;; esac ;;
   *' up -d '*' caddy') [ "${FAIL_AT:-}" != caddy_up ] ;;
+  *' up -d '*' tunnel') [ "${FAIL_AT:-}" != tunnel_up ] ;;
   *' exec -T postgres '*server_version_num*) echo "${PG_CHECK:-18|t}" ;;
   *' exec -T app gym-app auto-update check') cat "$FIXTURES/check" ;;
   # APP_TENANCY: the app's own TENANCY, which compose.yaml sets (not .env).
@@ -123,7 +136,7 @@ case "$*" in
     case "$3" in
       sha256:*) echo "$3" ;;
       # INFRA_ABSENT: images that aren't on the host until a pull brings them.
-      postgres:*|caddy:*)
+      postgres:*|caddy:*|cloudflare/cloudflared:*)
         case " ${INFRA_ABSENT:-} " in *" $3 "*) [ -f "$FIXTURES/pulled" ] && grep -qxF "$3" "$FIXTURES/pulled" || exit 1 ;; esac
         echo "sha256:${3##*@sha256:}" ;;
       *:v1.2.1@*) echo "sha256:$(printf 'b%.0s' $(seq 64))" ;;
@@ -1202,11 +1215,16 @@ never ' stop app'
 
 # --- PostgreSQL and Caddy images ---------------------------------------------------------------------------------
 override_text() { # SERVICES...: infrastructure-images.yaml as update.sh writes it for these services
-  printf '%s\n' "# Written by update.sh; don't edit. PostgreSQL and Caddy run the images .env names (POSTGRES_IMAGE, CADDY_IMAGE)." 'services:'
+  header='PostgreSQL and Caddy run the images .env names (POSTGRES_IMAGE, CADDY_IMAGE).'
+  case " $* " in
+    *' tunnel '*) header='PostgreSQL, Caddy and the tunnel run the images .env names (POSTGRES_IMAGE, CADDY_IMAGE, TUNNEL_IMAGE).' ;;
+  esac
+  printf '%s\n' "# Written by update.sh; don't edit. $header" 'services:'
   for service do
     case "$service" in
       postgres) printf '%s\n' '  postgres:' "    image: '\${POSTGRES_IMAGE:-$P0}'" ;;
       caddy) printf '%s\n' '  caddy:' "    image: '\${CADDY_IMAGE:-$C0}'" ;;
+      tunnel) printf '%s\n' '  tunnel:' "    image: '\${TUNNEL_IMAGE:-$T0}'" ;;
     esac
   done
 }
@@ -1237,7 +1255,6 @@ make_install infra-manifest
     images_accepted "$2" "$3" && cp "$temporary/images-manifest" "$temporary/tunnel-manifest" \
       && printf 'tunnel_image=%s\n' "$1" >> "$temporary/tunnel-manifest" && manifest_check "$temporary/tunnel-manifest" v1.2.5
   }
-  T1="cloudflare/cloudflared:2026.12.0@$(infra_digest 8)"
   tunnel_accepted "$T1" "$P1" "$C1"
   tunnel_accepted "$T1" - -
   for refused in "cloudflare/cloudflared:latest@$(infra_digest 8)" cloudflare/cloudflared:2026.12.0 \
@@ -1710,6 +1727,246 @@ recorded "--result updated --from v1.2.3 --to v1.2.5"
 grep -qxF 'compose.yaml names its own image for postgres, so it stays as it is.' "$temporary/output"
 if grep -qF 'decides its image' "$temporary/output"; then echo 'A notice for an image of the install'\''s own' >&2; exit 1; fi
 override_text caddy | cmp -s - "$case_dir/infrastructure-images.yaml"
+
+# --- The tunnel's image (the one-file Compose install's tunnel service) ------------------------------------------
+# with_tunnel [IMAGE]: compose.yaml also has the tunnel's service, behind the profile the other routes leave off, on T0
+# (or IMAGE).
+with_tunnel() { sed -i "s#^volumes:\$#  tunnel:\n    image: ${1:-$T0}\n    profiles: [tunnel]\nvolumes:#" "$case_dir/compose.yaml"; }
+with_tunnel_image() { # TUNNEL: the fixture's signed manifest also names this image
+  printf 'tunnel_image=%s\n' "$1" >> "$FIXTURES/manifest"
+  openssl pkeyutl -sign -inkey "$temporary/release/key.pem" -rawin -in "$FIXTURES/manifest" -out "$FIXTURES/manifest.sig"
+}
+restored_tunnel='120 postgres caddy tunnel IMAGE=configured POSTGRES_IMAGE=unset CADDY_IMAGE=unset TUNNEL_IMAGE=unset'
+tunnel_started="60 tunnel IMAGE=configured POSTGRES_IMAGE=unset CADDY_IMAGE=unset TUNNEL_IMAGE=$T1"
+# Naming the tunnel in a start would start it even where its profile leaves it off.
+no_tunnel_start() { if grep -Eq ' up -d .* tunnel IMAGE=' "$CALLS"; then echo 'A Compose start named the tunnel.' >&2; cat "$CALLS" >&2; exit 1; fi; }
+
+# A running tunnel moves with the release: its image is pulled and checked before anything stops, its container is
+# recreated after Caddy and must keep running, and the rename of .env commits its image with the others.
+make_install tunnel-success
+with_tunnel
+with_images "$P1" "$C1"
+with_tunnel_image "$T1"
+expect_status 0 --patch --now
+recorded "--result updated --from v1.2.3 --to v1.2.5"
+pinned "$target"
+[ "$(grep -c '^TUNNEL_IMAGE=' "$case_dir/.env")" -eq 1 ]
+grep -qx "TUNNEL_IMAGE=$T1" "$case_dir/.env"
+grep -qx "POSTGRES_IMAGE=$P1" "$case_dir/.env"
+grep -qx "CADDY_IMAGE=$C1" "$case_dir/.env"
+override_text postgres caddy tunnel | cmp -s - "$case_dir/infrastructure-images.yaml"
+for check in "pull $T1" "run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --pull never --entrypoint cloudflared $T1 --version"; do
+  [ "$(line_of "$check")" -lt "$(line_of ' stop app')" ]
+done
+called "up -d --no-deps --pull never --wait --wait-timeout $tunnel_started"
+[ "$(line_of '60 caddy IMAGE')" -lt "$(line_of "$tunnel_started")" ]
+[ "$(line_of "$tunnel_started")" -lt "$(line_of 'inspect tunnel-1 ')" ]
+# The image it ran before goes, and the pulled one is listed.
+called "image rm $(infra_digest 8)"
+printf '%s\n' "$(infra_digest 4)" "$(infra_digest 7)" "$(infra_digest 9)" | cmp -s - "$case_dir/infrastructure-pulled.txt"
+never "$restored"; never "$restored_tunnel"
+[ ! -e "$case_dir/.infrastructure-update" ]
+
+# Only the tunnel's image differs: PostgreSQL and Caddy are never recreated, and the override still lists all three.
+make_install tunnel-only
+with_tunnel
+with_images "$P0" "$C0"
+with_tunnel_image "$T1"
+expect_status 0 --patch --now
+recorded "--result updated --from v1.2.3 --to v1.2.5"
+never '120 postgres'; never '60 caddy'; never 'pull postgres'; never 'pull caddy'
+[ "$(line_of ' node /app/deploy/healthcheck.mjs')" -lt "$(line_of "$tunnel_started")" ]
+grep -qx "TUNNEL_IMAGE=$T1" "$case_dir/.env"
+no_line 'POSTGRES_IMAGE|CADDY_IMAGE'
+override_text postgres caddy tunnel | cmp -s - "$case_dir/infrastructure-images.yaml"
+
+# A release whose manifest doesn't name the tunnel's image leaves it; the override lists it on compose.yaml's pin.
+make_install tunnel-unnamed
+with_tunnel
+with_images "$P1" "$C1"
+expect_status 0 --patch --now
+recorded "--result updated --from v1.2.3 --to v1.2.5"
+never 'pull cloudflare'; never ' --entrypoint cloudflared '; never ' tunnel IMAGE='
+no_tunnel_start
+no_line TUNNEL_IMAGE
+override_text postgres caddy tunnel | cmp -s - "$case_dir/infrastructure-images.yaml"
+
+# An install without the tunnel's service pulls, checks and starts no tunnel though the release names one, and its
+# override has none; neither does the restore after a failure.
+for tunnel_case in updated failed; do
+  make_install "no-tunnel-$tunnel_case"
+  with_images "$P1" "$C1"
+  with_tunnel_image "$T1"
+  if [ "$tunnel_case" = failed ]; then
+    expect_status 1 FAIL_AT=caddy_up --patch --now
+    recorded "--result rolled_back --reason infrastructure_failed --from v1.2.3 --to v1.2.5 --failures 1"
+    called "$restored"
+  else
+    expect_status 0 --patch --now
+    recorded "--result updated --from v1.2.3 --to v1.2.5"
+  fi
+  # No Docker call names the tunnel.
+  never cloudflare; never ' tunnel IMAGE='
+  no_tunnel_start
+  no_line TUNNEL_IMAGE
+  override_text postgres caddy | cmp -s - "$case_dir/infrastructure-images.yaml"
+done
+
+# A tunnel that doesn't run (stopped, or without a container in a route its profile leaves off) is pulled, checked
+# and pinned, so the tunnel route starts the new image, but nothing starts it.
+for tunnel_state in stopped none; do
+  make_install "tunnel-$tunnel_state"
+  with_tunnel
+  with_images "$P1" "$C1"
+  with_tunnel_image "$T1"
+  expect_status 0 TUNNEL_STATE=$tunnel_state --patch --now
+  recorded "--result updated --from v1.2.3 --to v1.2.5"
+  called "pull $T1"; called ' --entrypoint cloudflared '
+  grep -qx "TUNNEL_IMAGE=$T1" "$case_dir/.env"
+  override_text postgres caddy tunnel | cmp -s - "$case_dir/infrastructure-images.yaml"
+  no_tunnel_start
+  grep -qxF "The tunnel isn't running, so it isn't started; it runs $T1 once the tunnel route starts it." "$temporary/output"
+done
+# Nor does the restore after a failure.
+make_install tunnel-stopped-failed
+with_tunnel
+with_images "$P1" "$C1"
+with_tunnel_image "$T1"
+cp "$case_dir/.env" "$temporary/env-before"
+expect_status 1 TUNNEL_STATE=stopped FAIL_AT=caddy_up --patch --now
+recorded "--result rolled_back --reason infrastructure_failed --from v1.2.3 --to v1.2.5 --failures 1"
+called "$restored"; never 'ps -a -q tunnel'
+no_tunnel_start
+grep -v '^COMPOSE_FILE=' "$case_dir/.env" | cmp -s - "$temporary/env-before"
+
+# The tunnel doesn't start on its new image, or doesn't keep running: PostgreSQL, Caddy and the tunnel go back to the
+# images .env names before the previous app starts, and .env keeps every image it named.
+for failure in tunnel_up tunnel_settle; do
+  make_install "infra-$failure"
+  with_tunnel
+  with_images "$P1" "$C1"
+  with_tunnel_image "$T1"
+  cp "$case_dir/.env" "$temporary/env-before"
+  expect_status 1 FAIL_AT=$failure --patch --now
+  recorded "--result rolled_back --reason infrastructure_failed --from v1.2.3 --to v1.2.5 --failures 1"
+  [ "$(line_of '60 caddy IMAGE')" -lt "$(line_of "$tunnel_started")" ]
+  [ "$(line_of "$tunnel_started")" -lt "$(line_of "$restored_tunnel")" ]
+  [ "$(line_of "$restored_tunnel")" -lt "$(line_of " 90 app IMAGE=$PREVIOUS_ID")" ]
+  grep -v '^COMPOSE_FILE=' "$case_dir/.env" | cmp -s - "$temporary/env-before"
+  never 'image rm '
+  [ ! -e "$case_dir/.infrastructure-update" ]
+done
+
+# A failed restore names the tunnel in its message where the install has the service. PostgreSQL failed first here,
+# so the tunnel never moved and the restore leaves it out.
+make_install tunnel-restore
+with_tunnel
+with_images "$P1" "$C1"
+with_tunnel_image "$T1"
+expect_status 1 FAIL_AT=infra_restore --patch --now
+grep -qxF 'Could not start PostgreSQL, Caddy and the tunnel on their previous images.' "$temporary/output"
+recorded "--result failed --reason rollback_failed --from v1.2.3 --to v1.2.5 --failures 1"
+called "$restored"; never 'ps -a -q tunnel'
+no_tunnel_start
+
+# A tunnel image that can't be pulled, or fails its check, skips the update before anything stops.
+for failure in tunnel_pull tunnel_check; do
+  make_install "infra-$failure"
+  with_tunnel
+  with_images "$P1" "$C1"
+  with_tunnel_image "$T1"
+  expect_status 1 FAIL_AT=$failure --patch --now
+  if [ "$failure" = tunnel_pull ]; then recorded "--result skipped --reason pull_failed --from v1.2.3 --to v1.2.5"
+  else recorded "--result skipped --reason infrastructure_check_failed --from v1.2.3 --to v1.2.5"; fi
+  never ' stop app'
+  [ ! -e "$case_dir/infrastructure-images.yaml" ]
+  no_line TUNNEL_IMAGE
+done
+# An update by hand says so with the tunnel named.
+make_install tunnel-check-manual
+with_tunnel
+with_images "$P1" "$C1"
+with_tunnel_image "$T1"
+expect_status 1 FAIL_AT=tunnel_check "$target"
+grep -qF 'The PostgreSQL, Caddy or tunnel image of v1.2.5 failed its check. Nothing was changed.' "$temporary/output"
+never ' stop app'
+
+# A run killed while moving the tunnel left the marker saying so: the next run's restore names the tunnel while its
+# container exists, and only then. A marker from a run that never moved it leaves the tunnel out.
+for marker_case in moved gone unmoved; do
+  make_install "tunnel-marker-$marker_case"
+  with_tunnel
+  if [ "$marker_case" = unmoved ]; then : > "$case_dir/.infrastructure-update"; else printf 'tunnel\n' > "$case_dir/.infrastructure-update"; fi
+  tunnel_state=running
+  [ "$marker_case" != gone ] || tunnel_state=none
+  expect_status 0 TUNNEL_STATE=$tunnel_state --patch --now
+  recorded "--result updated --from v1.2.3 --to v1.2.5"
+  grep -qxF 'An earlier update stopped while changing PostgreSQL, Caddy or the tunnel; starting the images .env names.' "$temporary/output"
+  [ ! -e "$case_dir/.infrastructure-update" ]
+  case "$marker_case" in
+    moved) head -n 1 "$CALLS" | grep -q 'ps -a -q tunnel'; [ "$(line_of "$restored_tunnel")" -eq 2 ] ;;
+    gone) head -n 1 "$CALLS" | grep -q 'ps -a -q tunnel'; [ "$(line_of "$restored")" -eq 2 ]; no_tunnel_start ;;
+    *) never 'ps -a -q tunnel'; head -n 1 "$CALLS" | grep -q -- "$restored"; no_tunnel_start ;;
+  esac
+done
+# Its restore fails: the message names the tunnel, and the marker keeps saying so for the next run.
+make_install tunnel-marker-restore
+with_tunnel
+printf 'tunnel\n' > "$case_dir/.infrastructure-update"
+expect_status 1 FAIL_AT=infra_restore --patch
+grep -qxF 'PostgreSQL, Caddy or the tunnel did not start on the images .env names. Fix the error above and run update.sh again.' "$temporary/output"
+called "$restored_tunnel"
+grep -qx tunnel "$case_dir/.infrastructure-update"
+
+# A compose.yaml naming its own tunnel image keeps it; PostgreSQL and Caddy still move, and the override has no tunnel.
+make_install tunnel-own-image
+with_tunnel "example/cloudflared:1@$(infra_digest 8)"
+with_images "$P1" "$C1"
+with_tunnel_image "$T1"
+expect_status 0 --patch --now
+recorded "--result updated --from v1.2.3 --to v1.2.5"
+grep -qxF 'compose.yaml names its own image for tunnel, so it stays as it is.' "$temporary/output"
+never 'pull cloudflare'; never ' tunnel IMAGE='
+no_tunnel_start
+no_line TUNNEL_IMAGE
+override_text postgres caddy | cmp -s - "$case_dir/infrastructure-images.yaml"
+# Compose files of the install's own keep all three, and say so.
+make_install tunnel-own-files
+with_tunnel
+with_images "$P1" "$C1"
+with_tunnel_image "$T1"
+: > "$case_dir/compose.override.yaml"
+expect_status 0 --patch --now
+recorded "--result updated --from v1.2.3 --to v1.2.5"
+grep -qxF 'This install has its own Compose files, so its PostgreSQL, Caddy and tunnel images stay as they are. See docs/update-reference.md.' "$temporary/output"
+never 'pull cloudflare'
+no_tunnel_start
+[ ! -e "$case_dir/infrastructure-images.yaml" ]
+no_line TUNNEL_IMAGE
+
+# A tunnel image an update started to pull is listed by the next run; after a successful update the images .env and
+# compose.yaml name for the tunnel stay, and another listed image goes.
+make_install tunnel-pulled-kept
+with_tunnel
+printf 'TUNNEL_IMAGE=%s\n' "$T1" >> "$case_dir/.env"
+printf '%s\n' "$T1" > "$case_dir/infrastructure-pulling.txt"
+printf '%s\n' "$T1" >> "$FIXTURES/pulled"
+printf '%s\n' "$(infra_digest 8)" "$(infra_digest 4)" > "$case_dir/infrastructure-pulled.txt"
+expect_status 0 --patch --now
+recorded "--result updated --from v1.2.3 --to v1.2.5"
+never "image rm $(infra_digest 8)"; never "image rm $(infra_digest 9)"
+[ "$(grep -c "^image rm $(infra_digest 4) " "$CALLS")" -eq 1 ]
+printf '%s\n' "$(infra_digest 8)" "$(infra_digest 9)" | cmp -s - "$case_dir/infrastructure-pulled.txt"
+[ ! -e "$case_dir/infrastructure-pulling.txt" ]
+
+# compose.yaml's tunnel line edited once .env names the tunnel's image: the update says .env decides.
+make_install tunnel-notice
+with_tunnel "$T1"
+override_text postgres caddy tunnel > "$case_dir/infrastructure-images.yaml"
+printf 'COMPOSE_FILE=compose.yaml:infrastructure-images.yaml\nTUNNEL_IMAGE=%s\n' "$T0" >> "$case_dir/.env"
+expect_status 0 --patch --now
+recorded "--result updated --from v1.2.3 --to v1.2.5"
+[ "$(grep -cxF "compose.yaml names $T1 for tunnel, but TUNNEL_IMAGE in .env decides its image ($T0). To change it, edit TUNNEL_IMAGE in .env." "$temporary/output")" -eq 1 ]
 
 # --- The nightly channel (UPDATE_CHANNEL=nightly) ---------------------------------------------------------------
 # Each version gets its own manifest: a nightly signed with the prerelease key and channel=prerelease, a release with
@@ -2517,4 +2774,4 @@ grep -qF "Compose could not read this install's Compose files (the error above),
 if grep -q 'name an image for the updater' "$temporary/output"; then echo 'Called a Compose error an own updater image.' >&2; exit 1; fi
 never ' pull updater'
 
-echo 'PASS:patch selection,signature, digest and migration checks, setting off, skipped snapshot, rollback, window, pending results; signed host generations, tampering, partial failure, interruption and rollback; PostgreSQL and Caddy image updates, checks, restores and the marker, pulled images that never ran, a failed restore after a killed automatic update, and an edited compose.yaml image line; the nightly channel; the updater updating itself, labels it does not understand, and restoring the old updater; Update now (--request), its refusals and their trigger, its settle and rollback, its failed rollbacks and their recovery reported once, its marker beside a recovery record, and an interrupted nightly run it finishes; Update now'"'"'s marker, reported as Update now by the run that finishes it, an update by hand settling its attempt included; the updater'"'"'s move to a release'"'"'s image, its record and the run'"'"'s result, the images it leaves, a move cut short, and an unreported record a wait keeps.'
+echo 'PASS:patch selection,signature, digest and migration checks, setting off, skipped snapshot, rollback, window, pending results; signed host generations, tampering, partial failure, interruption and rollback; PostgreSQL and Caddy image updates, checks, restores and the marker, pulled images that never ran, a failed restore after a killed automatic update, and an edited compose.yaml image line; the tunnel'"'"'s image, moved only where compose.yaml has its service and started only where it ran, its failed swap, restore and marker; the nightly channel; the updater updating itself, labels it does not understand, and restoring the old updater; Update now (--request), its refusals and their trigger, its settle and rollback, its failed rollbacks and their recovery reported once, its marker beside a recovery record, and an interrupted nightly run it finishes; Update now'"'"'s marker, reported as Update now by the run that finishes it, an update by hand settling its attempt included; the updater'"'"'s move to a release'"'"'s image, its record and the run'"'"'s result, the images it leaves, a move cut short, and an unreported record a wait keeps.'

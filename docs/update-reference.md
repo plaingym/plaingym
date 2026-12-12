@@ -235,23 +235,33 @@ check and install the release's own updater by hand
 ## PostgreSQL and Caddy images
 
 Each signed release names the PostgreSQL and Caddy images its `deploy/compose.yaml` pins
-(`postgres_image` and `caddy_image` in the manifest). An update to a newer release, the
-nightly patch or `./update.sh IMAGE`, moves the install to them when they differ from what it
-runs. `--rollback`, a recovery update and an update to an older release leave both images as
-they are. PostgreSQL only moves within major 18 on the default image (`postgres:18` or
-`postgres:18.N`), and Caddy within `caddy:2.N.N-alpine`, each by digest; a manifest naming
-anything else is invalid. A release that needs another major names the manual steps in its
-upgrade notes.
+(`postgres_image` and `caddy_image` in the manifest), and the Cloudflare Tunnel image its
+`deploy/compose.nas.yaml` pins for the `tunnel` service (`tunnel_image`). An update to a newer
+release, the nightly patch or `./update.sh IMAGE`, moves the install to them when they differ
+from what it runs. `--rollback`, a recovery update and an update to an older release leave every
+image as it is. PostgreSQL only moves within major 18 on the default image (`postgres:18` or
+`postgres:18.N`), Caddy within `caddy:2.N.N-alpine`, and the tunnel within
+`cloudflare/cloudflared:YYYY.M.N`, each by digest; a manifest naming anything else is invalid. A
+release that needs another major names the manual steps in its upgrade notes.
 
-Before anything stops, the updater pulls both new images and checks them: PostgreSQL must
-report version 18 and Caddy version 2. A failed pull or check skips the update (`pull_failed`
+The tunnel takes part only on an install whose `compose.yaml` has a `tunnel` service, the
+one-file Compose install ([its tunnel route](install-nas.md#through-a-cloudflare-tunnel)); any other
+install pulls no tunnel image and its updates never name one. Its image moves whether or not
+the tunnel runs, so the tunnel route starts the current image when you switch to it, but only
+a tunnel container that runs is started on the new image: naming the service starts it, even in
+a route that leaves it off.
+
+Before anything stops, the updater pulls the new images and checks them: PostgreSQL must
+report version 18, Caddy version 2 and `cloudflared` its version, each run with no network. A
+failed pull or check skips the update (`pull_failed`
 or `infrastructure_check_failed`, which also covers a failed write of
 `infrastructure-images.yaml` or its `COMPOSE_FILE` entry) and changes nothing. PostgreSQL is
 recreated on its new image after the pre-upgrade snapshot, while the app is stopped; the
 updater then checks that the server is major 18 and that the database's recorded collation
-version matches the new image's. Caddy is recreated once the new app is healthy, and must keep
-running for ten seconds without a restart. Any failure, of these or of the app, puts both
-services back on their previous images, then starts the previous app. A PostgreSQL or Caddy
+version matches the new image's. Caddy is recreated once the new app is healthy, then a running
+tunnel, and each must keep running for ten seconds without a restart. Any failure, of these or
+of the app, puts PostgreSQL, Caddy and a tunnel it was moving back on their previous images,
+then starts the previous app. A PostgreSQL, Caddy or tunnel
 failure after the snapshot reports `infrastructure_failed`, and counts toward the release's
 two failed attempts as an app failure does. After a successful update the image each service ran
 before is removed, never forced. Each image an update pulls is listed in
@@ -268,25 +278,28 @@ an image pulled by hand between an update cut off during its pull and the next r
 `.env` or `compose.yaml` names it, a container uses it or another name refers to it; Docker
 pulls it again when it is needed. While Docker doesn't answer, the file stays for a later run.
 
-The images an install runs are in `.env`, as `POSTGRES_IMAGE` and `CADDY_IMAGE`, written in
-the same rename as `APP_IMAGE`: the app and both images change together or not at all.
-`compose.yaml` is never edited. The updater owns a small Compose file beside it,
-`infrastructure-images.yaml`, which sets each service's image to the `.env` value or, without
-one, to the pin `compose.yaml` had when the file was written, and lists it in `COMPOSE_FILE` so
-ordinary `docker compose` commands use it too. A fresh install has neither until an update
+The images an install runs are in `.env`, as `POSTGRES_IMAGE`, `CADDY_IMAGE` and
+`TUNNEL_IMAGE`, written in the same rename as `APP_IMAGE`: the app and the images change
+together or not at all. `compose.yaml` is never edited. The updater owns a small Compose file
+beside it, `infrastructure-images.yaml`, which sets each service's image to the `.env` value or,
+without one, to the pin `compose.yaml` had when the file was written, and lists it in
+`COMPOSE_FILE` so ordinary `docker compose` commands use it too. It names the `tunnel` service
+only where `compose.yaml` has it. A fresh install has neither until an update
 first tries to move an image: both are written once the new images pass their checks, before
 anything stops, and stay if that update then fails. Once they exist, change an image by editing `.env`, not the image lines
 of `compose.yaml`; an update says so when a service's image line in `compose.yaml` changed since
-`infrastructure-images.yaml` was written and differs from the image `.env` names for it. If an update is cut off while PostgreSQL or Caddy may run another
+`infrastructure-images.yaml` was written and differs from the image `.env` names for it. If an
+update is cut off while PostgreSQL, Caddy or the tunnel may run another
 image than `.env` names (`.infrastructure-update` in the install directory), the next run starts
-both on the images `.env` names before anything else. If they don't start while an automatic
+PostgreSQL and Caddy on the images `.env` names before anything else, and the tunnel too when
+that update was moving it and its container is still there. If they don't start while an automatic
 update's marker is there, that failure is reported once, as `failed rollback_failed`, and each
 hourly run tries again.
 
 Two kinds of install keep their images, and each update says so in its output. One with
 Compose files of its own (an override file in the install directory, or a
 `COMPOSE_FILE` entry other than `compose.yaml`, `schema-compatibility.yaml` and
-`infrastructure-images.yaml`) keeps both, because the updater's image file is loaded after
+`infrastructure-images.yaml`) keeps them all, because the updater's image file is loaded after
 those files and would replace an image they name. The updater's Compose commands load your
 own files: the `COMPOSE_FILE` entries in order or, without that line, the override file
 Compose loads by default, the first that exists of `compose.override.yml`,
@@ -300,7 +313,13 @@ names an image for the app would replace every release, so the updater refuses t
 while one does (Automatic updates shows the reason); `APP_IMAGE` in `.env` names the app's
 image. One whose `compose.yaml`
 names its own image for a service (anything but the official pin) keeps that service, and the
-other still moves.
+others still move.
+
+An updater from before it moved the tunnel (one whose `update.sh` doesn't mention
+`TUNNEL_IMAGE`) leaves the `cloudflared` image `compose.yaml` names for the update it runs.
+That update installs the release's own `update.sh` and `lib.sh`, so the next update to a newer
+release moves the tunnel; [the NAS guide](install-nas.md#updates) says how to take a newer
+image by hand before then.
 
 On the one-file Compose install the updater sidecar's own image moves with releases too: the
 manifest's `updater_image`, pinned in `.env` as `UPDATER_IMAGE` in the same rename as

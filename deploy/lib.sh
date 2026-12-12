@@ -55,13 +55,24 @@ compose_image() { # FILE SERVICE: the first image: value in SERVICE's block unde
       print value; exit
     }' "$1"
 }
-infrastructure_file() { # SERVICE...: the text of infrastructure-images.yaml for these services (postgres, caddy)
-  # Each service defaults to the image compose.yaml names, so the file changes nothing until .env names another.
-  printf '%s\n' "# Written by update.sh; don't edit. PostgreSQL and Caddy run the images .env names (POSTGRES_IMAGE, CADDY_IMAGE)." 'services:'
+infrastructure_file() { # SERVICE...: the text of infrastructure-images.yaml for these services (postgres, caddy, tunnel)
+  # Each service defaults to the image compose.yaml names, so the file changes nothing until .env names another. The
+  # tunnel is listed only where compose.yaml has its service with an image: a service this file named alone would be a
+  # new one, which every start of the project would run.
+  infrastructure_tunnel=$(compose_image "$ROOT/compose.yaml" tunnel) || return 1
+  infrastructure_header="PostgreSQL and Caddy run the images .env names (POSTGRES_IMAGE, CADDY_IMAGE)."
+  if [ -n "$infrastructure_tunnel" ]; then
+    for infrastructure_service do
+      [ "$infrastructure_service" != tunnel ] \
+        || infrastructure_header="PostgreSQL, Caddy and the tunnel run the images .env names (POSTGRES_IMAGE, CADDY_IMAGE, TUNNEL_IMAGE)."
+    done
+  fi
+  printf '%s\n' "# Written by update.sh; don't edit. $infrastructure_header" 'services:'
   for infrastructure_service do
     case "$infrastructure_service" in
       postgres) infrastructure_variable=POSTGRES_IMAGE ;;
       caddy) infrastructure_variable=CADDY_IMAGE ;;
+      tunnel) [ -n "$infrastructure_tunnel" ] || continue; infrastructure_variable=TUNNEL_IMAGE ;;
       *) return 1 ;;
     esac
     printf "  %s:\n    image: '\${%s:-%s}'\n" "$infrastructure_service" "$infrastructure_variable" \

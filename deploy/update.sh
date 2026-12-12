@@ -120,8 +120,8 @@ if [ "${bootstrap_restored:-false}" = true ]; then exec sh "$ROOT/update.sh" "$@
 . "$ROOT/lib.sh"
 [ "$(id -u)" -eq 0 ] || fail 'Run update.sh as root.'
 [ -f "$ROOT/.env" ] || fail 'Missing installation .env.'
-# PostgreSQL and Caddy run the images .env names, except where a call below passes a new one.
-unset POSTGRES_IMAGE CADDY_IMAGE
+# PostgreSQL, Caddy and the tunnel run the images .env names, except where a call below passes a new one.
+unset POSTGRES_IMAGE CADDY_IMAGE TUNNEL_IMAGE
 usage='Usage: ./update.sh [--unsigned] IMAGE (explicit semver tag or sha256 digest) | ./update.sh --patch [--now] | ./update.sh --rollback | ./update.sh --request'
 patch=false
 now=false
@@ -157,7 +157,8 @@ NOTICES="$ROOT/auto-update.notices"
 INFLIGHT="$ROOT/.auto-update.inflight"
 ATTEMPT="$ROOT/.schema-attempt"
 RECOVERY="$ROOT/.schema-recovery"
-# Exists exactly while PostgreSQL or Caddy may run another image than .env names; the next run starts those first.
+# Exists exactly while PostgreSQL, Caddy or the tunnel may run another image than .env names; the next run starts those
+# first. It says `tunnel` once the tunnel's container is being moved (infrastructure_restore).
 INFRA="$ROOT/.infrastructure-update"
 recovery_version=
 work=
@@ -194,13 +195,17 @@ attempt_end=failed
 # an earlier automatic run already reported that attempt's failed rollback (patch_finish).
 down_since=-
 attempt_reported=false
-# The PostgreSQL and Caddy images this update moves to (infrastructure_plan), the IDs of the images they replace, and
-# whether either service was started on its new image. infra_step names the service being started and checked on its
-# new image (postgres or caddy), and is empty otherwise, so a failure there reports infrastructure_failed.
+# The PostgreSQL, Caddy and tunnel images this update moves to (infrastructure_plan), the IDs of the images they
+# replace, whether the tunnel's container ran before the update (only then is it started on its new image), and whether
+# any service was started on its new image. infra_step names the service being started and checked on its new image
+# (postgres, caddy or tunnel), and is empty otherwise, so a failure there reports infrastructure_failed.
 infra_postgres=
 infra_caddy=
+infra_tunnel=
 infra_postgres_before=
 infra_caddy_before=
+infra_tunnel_before=
+infra_tunnel_running=false
 infra_started=false
 # The updater image this update moves the updater sidecar to (updater_plan), or nothing, and whether this run pulled it.
 updater_next=
@@ -253,18 +258,22 @@ settle_attempt() {
   attempt_end=abandoned
   target_floor=-
 }
-infrastructure_restore() ( # PostgreSQL and Caddy on the images .env names.
-  # A call that failed under set -e leaves its APP_IMAGE=, POSTGRES_IMAGE= or CADDY_IMAGE= in the exit handler's
-  # environment; here every value comes from .env.
-  unset APP_IMAGE POSTGRES_IMAGE CADDY_IMAGE
-  compose_exec up -d --no-deps --pull never --wait --wait-timeout 120 postgres caddy
+infrastructure_restore() ( # PostgreSQL, Caddy and a tunnel being moved, on the images .env names.
+  # A call that failed under set -e leaves its APP_IMAGE=, POSTGRES_IMAGE=, CADDY_IMAGE= or TUNNEL_IMAGE= in the exit
+  # handler's environment; here every value comes from .env.
+  unset APP_IMAGE POSTGRES_IMAGE CADDY_IMAGE TUNNEL_IMAGE
+  set -- postgres caddy
+  # Naming the tunnel starts it, even in a route its profile leaves off. So only the tunnel's container an update was
+  # moving (the marker says so, and only a running one is moved) is named, and only while the project has it.
+  if grep -qx tunnel "$INFRA" 2>/dev/null && [ -n "$(compose ps -a -q tunnel 2>/dev/null)" ]; then set -- "$@" tunnel; fi
+  compose_exec up -d --no-deps --pull never --wait --wait-timeout 120 "$@"
 )
 rollback() {
   # PostgreSQL first, so the attempt can be settled and the previous app started against the image .env names.
   if [ "$infra_started" = true ]; then
     compose stop app || true
     if ! infrastructure_restore; then
-      echo 'Could not start PostgreSQL and Caddy on their previous images.' >&2
+      echo "Could not start $(infrastructure_names and the) on their previous images." >&2
       return 1
     fi
     rm -f "$INFRA"
@@ -321,6 +330,7 @@ cleanup() {
         prune_images || true; prune_host_history || true
         infrastructure_prune "$infra_postgres" "$infra_postgres_before"
         infrastructure_prune "$infra_caddy" "$infra_caddy_before"
+        infrastructure_prune "$infra_tunnel" "$infra_tunnel_before"
         prune_infrastructure_pulled || true
       fi
     else
@@ -467,27 +477,40 @@ swap_image() { # TARGET
     infra_started=true
     infra_step=caddy
     CADDY_IMAGE="$infra_caddy" compose up -d --no-deps --pull never --wait --wait-timeout 60 caddy
-    infrastructure_caddy_settle || fail "Caddy on $infra_caddy did not keep running; restoring the previous images."
+    infrastructure_settle caddy || fail "Caddy on $infra_caddy did not keep running; restoring the previous images."
+    infra_step=
+  fi
+  # The tunnel's container last, and only one that ran before the update: naming the service starts it.
+  if [ -n "$infra_tunnel" ] && [ "$infra_tunnel_running" = true ]; then
+    printf 'tunnel\n' > "$INFRA"
+    infra_started=true
+    infra_step=tunnel
+    TUNNEL_IMAGE="$infra_tunnel" compose up -d --no-deps --pull never --wait --wait-timeout 60 tunnel
+    infrastructure_settle tunnel || fail "The tunnel on $infra_tunnel did not keep running; restoring the previous images."
     infra_step=
   fi
   if [ -n "$host_source" ]; then host_apply "$host_source" "$1" "$previous_id" || fail 'Could not install the signed host files; restoring the previous copies.'; fi
   # Startup completes migrations before reporting healthy. Publish the pin only afterwards, in one rename with the
-  # PostgreSQL and Caddy images it ran with and the updater image the run's end moves the updater to (updater_plan).
+  # PostgreSQL, Caddy and tunnel images it ran with (the tunnel's whether or not it runs, so the tunnel route starts the
+  # new one) and the updater image the run's end moves the updater to (updater_plan).
   set -- APP_IMAGE
   [ -z "$infra_postgres" ] || set -- "$@" POSTGRES_IMAGE
   [ -z "$infra_caddy" ] || set -- "$@" CADDY_IMAGE
+  [ -z "$infra_tunnel" ] || set -- "$@" TUNNEL_IMAGE
   [ -z "$updater_next" ] || set -- "$@" UPDATER_IMAGE
-  awk -v image="$swap_pin" -v postgres="$infra_postgres" -v caddy="$infra_caddy" -v updater="$updater_next" '
+  awk -v image="$swap_pin" -v postgres="$infra_postgres" -v caddy="$infra_caddy" -v tunnel="$infra_tunnel" -v updater="$updater_next" '
     function put(key, value) { if (!(key in done)) print key "=" value; done[key] = 1 }
     /^APP_IMAGE=/ { print "APP_IMAGE=" image; found=1; next }
     postgres != "" && /^POSTGRES_IMAGE=/ { put("POSTGRES_IMAGE", postgres); next }
     caddy != "" && /^CADDY_IMAGE=/ { put("CADDY_IMAGE", caddy); next }
+    tunnel != "" && /^TUNNEL_IMAGE=/ { put("TUNNEL_IMAGE", tunnel); next }
     updater != "" && /^UPDATER_IMAGE=/ { put("UPDATER_IMAGE", updater); next }
     { print }
     END {
       if (!found) print "APP_IMAGE=" image
       if (postgres != "") put("POSTGRES_IMAGE", postgres)
       if (caddy != "") put("CADDY_IMAGE", caddy)
+      if (tunnel != "") put("TUNNEL_IMAGE", tunnel)
       if (updater != "") put("UPDATER_IMAGE", updater)
     }' "$ROOT/.env" > "$ROOT/.env.next" \
     || { rm -f "$ROOT/.env.next"; fail 'Could not write .env; the update was not applied.'; }
@@ -537,8 +560,18 @@ update_channel_plan() {
 }
 
 # --- PostgreSQL and Caddy images (docs/update-reference.md, "PostgreSQL and Caddy images") ----------------------------
-# An update to a newer signed release moves them to the images its manifest names. compose.yaml is never written: the
-# override infrastructure-images.yaml reads POSTGRES_IMAGE and CADDY_IMAGE from .env, which the pin's rename commits.
+# An update to a newer signed release moves them to the images its manifest names, and the tunnel of an install whose
+# compose.yaml has that service (the one-file Compose install's) too. compose.yaml is never written: the override
+# infrastructure-images.yaml reads POSTGRES_IMAGE, CADDY_IMAGE and TUNNEL_IMAGE from .env, which the pin's rename commits.
+
+# How messages name the services an update moves: the tunnel too where compose.yaml has its service.
+infrastructure_names() { # CONJUNCTION [ARTICLE]: PostgreSQL and Caddy, or PostgreSQL, Caddy and [the] tunnel
+  if [ -n "$(compose_image "$ROOT/compose.yaml" tunnel 2>/dev/null)" ]; then
+    printf 'PostgreSQL, Caddy %s %stunnel' "$1" "${2:+$2 }"
+  else
+    printf 'PostgreSQL %s Caddy' "$1"
+  fi
+}
 own_compose_files() { # Whether this install has Compose files of its own (lib.sh, owner_compose_files).
   # Every Compose call loads them, but infrastructure-images.yaml comes after them and would replace an image they name.
   [ -n "$(owner_compose_files)" ]
@@ -551,27 +584,31 @@ own_app_image() {
   # Compose lists the images of the services the app depends on too, in no fixed order.
   [ -n "$own_images" ] && ! printf '%s\n' "$own_images" | grep -qxF -- "$own_probe"
 }
-# Sets infra_postgres and infra_caddy to the images to move to, and pulls and checks them before anything stops.
-# Returns 2 when an image can't be pulled, and 1 when one fails its check or the Compose files can't be written.
+# Sets infra_postgres, infra_caddy and infra_tunnel to the images to move to, and pulls and checks them before anything
+# stops. Returns 2 when an image can't be pulled, and 1 when one fails its check or the Compose files can't be written.
 infrastructure_plan() { # MANIFEST
   infrastructure_pin_notice
   infra_postgres=
   infra_caddy=
-  [ -n "$(manifest_value "$1" postgres_image)" ] || return 0
+  infra_tunnel=
+  infra_tunnel_running=false
+  [ -n "$(manifest_value "$1" postgres_image)$(manifest_value "$1" tunnel_image)" ] || return 0
   [ -z "$recovery_version" ] || return 0
   # The running version may be a nightly an install that left the nightly channel still runs.
   valid_published_version "$from_version" && "$published" "$to_version" || return 0
   [ "$to_version" != "$from_version" ] && version_at_least "$to_version" "$from_version" || return 0
   if own_compose_files; then
-    echo 'This install has its own Compose files, so its PostgreSQL and Caddy images stay as they are. See docs/update-reference.md.'
+    echo "This install has its own Compose files, so its $(infrastructure_names and) images stay as they are. See docs/update-reference.md."
     return 0
   fi
   infra_services=
-  for infra_service in postgres caddy; do
+  for infra_service in postgres caddy tunnel; do
     infra_base=$(compose_image "$ROOT/compose.yaml" "$infra_service") || infra_base=
     case "$infra_service" in
       postgres) infra_pattern=$postgres_image_pattern; infra_current=$(read_env POSTGRES_IMAGE) ;;
-      *) infra_pattern=$caddy_image_pattern; infra_current=$(read_env CADDY_IMAGE) ;;
+      caddy) infra_pattern=$caddy_image_pattern; infra_current=$(read_env CADDY_IMAGE) ;;
+      # Only an install whose compose.yaml has the tunnel's service takes part; others have nothing to move.
+      *) [ -n "$infra_base" ] || continue; infra_pattern=$tunnel_image_pattern; infra_current=$(read_env TUNNEL_IMAGE) ;;
     esac
     if ! printf '%s\n' "$infra_base" | grep -Eq "$infra_pattern"; then
       echo "compose.yaml names its own image for $infra_service, so it stays as it is."
@@ -580,16 +617,24 @@ infrastructure_plan() { # MANIFEST
     infra_services="$infra_services $infra_service"
     [ -n "$infra_current" ] || infra_current=$infra_base
     infra_new=$(manifest_value "$1" "${infra_service}_image")
-    [ "$infra_new" != "$infra_current" ] || continue
+    # A manifest without an image for the service (the tunnel's, before releases named it) leaves the service as it is.
+    [ -n "$infra_new" ] && [ "$infra_new" != "$infra_current" ] || continue
     infra_before=$(docker image inspect "$infra_current" --format '{{.Id}}' 2>/dev/null) || infra_before=
     case "$infra_service" in
       postgres) infra_postgres=$infra_new; infra_postgres_before=$infra_before ;;
-      *) infra_caddy=$infra_new; infra_caddy_before=$infra_before ;;
+      caddy) infra_caddy=$infra_new; infra_caddy_before=$infra_before ;;
+      *) infra_tunnel=$infra_new; infra_tunnel_before=$infra_before ;;
     esac
   done
-  [ -n "$infra_postgres$infra_caddy" ] || return 0
+  [ -n "$infra_postgres$infra_caddy$infra_tunnel" ] || return 0
+  if [ -n "$infra_tunnel" ]; then
+    # Only a tunnel container that runs now (not one restarting) is started on the new image: naming the service starts
+    # it, even in a route its profile leaves off. TUNNEL_IMAGE moves either way, so the tunnel route starts the new image.
+    if [ -n "$(compose ps -q --status running tunnel 2>/dev/null)" ]; then infra_tunnel_running=true
+    else echo "The tunnel isn't running, so it isn't started; it runs $infra_tunnel once the tunnel route starts it."; fi
+  fi
   settle_infrastructure_pulls
-  for infra_new in "$infra_postgres" "$infra_caddy"; do
+  for infra_new in "$infra_postgres" "$infra_caddy" "$infra_tunnel"; do
     [ -n "$infra_new" ] || continue
     infra_had=$(docker image inspect "$infra_new" --format '{{.Id}}' 2>/dev/null) || infra_had=
     # Written before the pull, so a run killed before the record still has the image listed by the next one.
@@ -606,6 +651,11 @@ infrastructure_plan() { # MANIFEST
     # The caddy binary carries the capability to bind ports 80 and 443, and can't run where it is dropped.
     docker run --rm --network none --read-only --cap-drop ALL --cap-add NET_BIND_SERVICE --security-opt no-new-privileges \
       --pull never --entrypoint caddy "$infra_caddy" version | grep -q '^v2\.' || return 1
+  fi
+  if [ -n "$infra_tunnel" ]; then
+    # cloudflared needs no capability to report its version, nor any network.
+    docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --pull never \
+      --entrypoint cloudflared "$infra_tunnel" --version | grep -Eq '^cloudflared version [0-9]{4}\.' || return 1
   fi
   # Until .env names another image the override gives each service compose.yaml's own, so this changes nothing yet.
   # shellcheck disable=SC2086 # Service names only.
@@ -633,10 +683,10 @@ infrastructure_database_check() { # PostgreSQL answers on major 18, with the col
   [ "$(compose exec -T postgres sh -c 'exec psql -X -U postgres -d "$POSTGRES_DB" -qtAc "$1"' sh \
     "select current_setting('server_version_num')::int / 10000, coalesce((select datcollversion is not distinct from pg_database_collation_actual_version(oid) from pg_database where datname = current_database()), true)")" = '18|t' ]
 }
-infrastructure_caddy_settle() { # Caddy keeps running on its new image: the same container, never restarted.
-  infra_container=$(compose ps -q caddy) && [ -n "$infra_container" ] || return 1
+infrastructure_settle() { # SERVICE (caddy or tunnel) keeps running on its new image: the same container, never restarted.
+  infra_container=$(compose ps -q "$1") && [ -n "$infra_container" ] || return 1
   sleep "${UPDATE_INFRA_SETTLE_SECONDS:-10}"
-  [ "$(compose ps -q caddy)" = "$infra_container" ] || return 1
+  [ "$(compose ps -q "$1")" = "$infra_container" ] || return 1
   [ "$(docker inspect "$infra_container" --format '{{.State.Status}} {{.RestartCount}}')" = 'running 0' ]
 }
 # A nightly's deploy archive carries the prerelease key in release-signing.pem's place (host_download checked it is
@@ -651,7 +701,7 @@ infrastructure_prune() { # NEW_IMAGE BEFORE_ID: after a successful update, the i
   [ "$(docker image inspect "$1" --format '{{.Id}}' 2>/dev/null || true)" != "$2" ] || return 0
   remove_image "$2" || true
 }
-# Each PostgreSQL or Caddy image an update pulled is listed once in infrastructure-pulled.txt, so a later successful
+# Each PostgreSQL, Caddy or tunnel image an update pulled is listed once in infrastructure-pulled.txt, so a later successful
 # update removes one that never ran (its update failed, and a later release names others). An image the host already
 # had before the pull (pulled by hand, or kept for something else) isn't listed, though one an earlier update listed
 # stays listed. Returns 1 when the list can't be written, which never fails an update.
@@ -662,7 +712,7 @@ remember_infrastructure_image() { # IMAGE ID_BEFORE_THE_PULL
   if [ -f "$ROOT/infrastructure-pulled.txt" ] && grep -qxF "$infra_pulled_id" "$ROOT/infrastructure-pulled.txt"; then return 0; fi
   { printf '%s\n' "$infra_pulled_id" >> "$ROOT/infrastructure-pulled.txt"; } 2>/dev/null && return 0
   # Said once a run, however many images it could not list.
-  [ -n "${infra_record_warned:-}" ] || echo 'Could not record the pulled PostgreSQL or Caddy image for later cleanup.' >&2
+  [ -n "${infra_record_warned:-}" ] || echo "Could not record the pulled $(infrastructure_names or) image for later cleanup." >&2
   infra_record_warned=true
   return 1
 }
@@ -680,7 +730,7 @@ settle_infrastructure_pulls() {
   docker image ls --quiet --no-trunc > /dev/null 2>&1 || return 0
   { : > "$ROOT/infrastructure-pulling.txt.next"; } 2>/dev/null || return 0
   while IFS= read -r infra_pulling || [ -n "$infra_pulling" ]; do
-    printf '%s\n' "$infra_pulling" | grep -Eq "$postgres_image_pattern|$caddy_image_pattern" || continue
+    printf '%s\n' "$infra_pulling" | grep -Eq "$postgres_image_pattern|$caddy_image_pattern|$tunnel_image_pattern" || continue
     docker image inspect "$infra_pulling" --format '{{.Id}}' > /dev/null 2>&1 || continue
     remember_infrastructure_image "$infra_pulling" "" \
       || { printf '%s\n' "$infra_pulling" >> "$ROOT/infrastructure-pulling.txt.next"; } 2>/dev/null || true
@@ -698,8 +748,9 @@ prune_infrastructure_pulled() {
   settle_infrastructure_pulls
   [ -f "$ROOT/infrastructure-pulled.txt" ] || return 0
   infra_keep=
-  for infra_named in "$(read_env POSTGRES_IMAGE)" "$(read_env CADDY_IMAGE)" \
-    "$(compose_image "$ROOT/compose.yaml" postgres)" "$(compose_image "$ROOT/compose.yaml" caddy)"; do
+  for infra_named in "$(read_env POSTGRES_IMAGE)" "$(read_env CADDY_IMAGE)" "$(read_env TUNNEL_IMAGE)" \
+    "$(compose_image "$ROOT/compose.yaml" postgres)" "$(compose_image "$ROOT/compose.yaml" caddy)" \
+    "$(compose_image "$ROOT/compose.yaml" tunnel)"; do
     [ -n "$infra_named" ] || continue
     infra_named_id=$(docker image inspect "$infra_named" --format '{{.Id}}' 2>/dev/null) || continue
     infra_keep=$(printf '%s\n%s' "$infra_keep" "$infra_named_id")
@@ -722,10 +773,11 @@ prune_infrastructure_pulled() {
 # the install's own image gets its own message there, and a rewritten override leaves that service to compose.yaml.
 infrastructure_pin_notice() {
   [ -f "$ROOT/infrastructure-images.yaml" ] || return 0
-  for infra_service in postgres caddy; do
+  for infra_service in postgres caddy tunnel; do
     case "$infra_service" in
       postgres) infra_variable=POSTGRES_IMAGE; infra_pattern=$postgres_image_pattern ;;
-      *) infra_variable=CADDY_IMAGE; infra_pattern=$caddy_image_pattern ;;
+      caddy) infra_variable=CADDY_IMAGE; infra_pattern=$caddy_image_pattern ;;
+      *) infra_variable=TUNNEL_IMAGE; infra_pattern=$tunnel_image_pattern ;;
     esac
     infra_pin=$(read_env "$infra_variable")
     infra_written=$(compose_image "$ROOT/infrastructure-images.yaml" "$infra_service") || infra_written=
@@ -741,7 +793,7 @@ infrastructure_pin_notice() {
 # The restore after a run killed outright failed. With an automatic update's marker this is that update's failed
 # rollback: report it once, as the in-flight block reports its own failed start, and each later run tries again.
 infrastructure_restore_failed() {
-  infra_message='PostgreSQL or Caddy did not start on the images .env names. Fix the error above and run update.sh again.'
+  infra_message="$(infrastructure_names or the) did not start on the images .env names. Fix the error above and run update.sh again."
   [ -f "$INFLIGHT" ] || fail "$infra_message"
   read -r from_version to_version down_at left_by < "$INFLIGHT" || true
   valid_published_version "$from_version" || from_version=-
@@ -1172,8 +1224,10 @@ patch_finish() { # From the exit handler, once a swap started.
     # Stopped before the new version started, even by a signal: nothing was installed.
     snapshot:*) queue_result skipped snapshot_failed ;;
     *:true:*) count_failure; queue_result rolled_back interrupted ;;
-    # PostgreSQL or Caddy didn't run on the release's signed image: the release failed, as when its app doesn't start.
-    *:rolled_back:false:postgres|*:rolled_back:false:caddy) count_failure; queue_result rolled_back infrastructure_failed ;;
+    # PostgreSQL, Caddy or the tunnel didn't run on the release's signed image: the release failed, as when its app
+    # doesn't start.
+    *:rolled_back:false:postgres|*:rolled_back:false:caddy|*:rolled_back:false:tunnel)
+      count_failure; queue_result rolled_back infrastructure_failed ;;
     startup:rolled_back:*) count_failure; queue_result rolled_back startup_failed ;;
     *:rolled_back:*) count_failure; queue_result rolled_back health_check_failed ;;
     *) count_failure; queue_result failed rollback_failed ;;
@@ -1398,16 +1452,16 @@ updater_replace_pending
 trap cleanup EXIT
 trap 'interrupted=true; exit 130' HUP INT TERM
 host_recover || fail 'Could not recover host files from an interrupted update.'
-# A pull an earlier run started is settled every run, whether or not this one changes PostgreSQL or Caddy. Settling
-# is best effort and never stops a run.
+# A pull an earlier run started is settled every run, whether or not this one changes PostgreSQL, Caddy or the tunnel.
+# Settling is best effort and never stops a run.
 settle_infrastructure_pulls || true
 # How the updater's last move to a release's image ended, in the updater's log.
 updater_replace_report
 
-# A run killed outright while PostgreSQL or Caddy may have run a new image: put both back on the images .env names
-# first. The blocks below then start the pinned app as before.
+# A run killed outright while PostgreSQL, Caddy or the tunnel may have run a new image: put them back on the images .env
+# names first (the tunnel only when that run was moving it). The blocks below then start the pinned app as before.
 if [ -f "$INFRA" ]; then
-  echo 'An earlier update stopped while changing PostgreSQL or Caddy; starting the images .env names.' >&2
+  echo "An earlier update stopped while changing $(infrastructure_names or the); starting the images .env names." >&2
   infrastructure_restore || infrastructure_restore_failed
   rm -f "$INFRA"
 fi
@@ -1758,8 +1812,8 @@ if [ "$patch" = false ]; then
     keep_release_key || fail 'Could not prepare the signed host files. Nothing was installed.'
     infra_status=0
     infrastructure_plan "$work/manifest" || infra_status=$?
-    [ "$infra_status" -ne 2 ] || fail "Could not pull the PostgreSQL or Caddy image of $to_version. Nothing was changed."
-    [ "$infra_status" -eq 0 ] || fail "The PostgreSQL or Caddy image of $to_version failed its check. Nothing was changed."
+    [ "$infra_status" -ne 2 ] || fail "Could not pull the $(infrastructure_names or) image of $to_version. Nothing was changed."
+    [ "$infra_status" -eq 0 ] || fail "The $(infrastructure_names or) image of $to_version failed its check. Nothing was changed."
     updater_plan "$work/manifest"
   fi
   if [ -n "$recovery_version" ] && ! "$published" "$to_version"; then

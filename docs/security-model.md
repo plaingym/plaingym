@@ -1328,9 +1328,9 @@ app can reach. The installer turns on the firewall (SSH, 80 and 443) and
 unattended OS security updates. Release images pin every system package and are
 scanned for known vulnerabilities each week, as are the PostgreSQL and Caddy images
 `compose.yaml` pins and the `cloudflared` image the tunnel service of `compose.nas.yaml`
-pins (`deploy/README.md`). Updates move the PostgreSQL and Caddy images; a one-file
-Compose install takes a newer `cloudflared` image only when its `compose.yaml` is
-replaced (`docs/install-nas.md`).
+pins (`deploy/README.md`). Updates move the PostgreSQL and Caddy images, and a
+one-file Compose install's `cloudflared` image too (`docs/update-reference.md`,
+"PostgreSQL and Caddy images").
 
 Automatic patch updates run on the host, as root, from a systemd timer, never in
 the app: the app only answers whether they are on and records their results,
@@ -1347,9 +1347,9 @@ version), the app emails the owners once through the gym's SMTP settings; it sti
 image named by a release manifest signed with the project's Ed25519 key
 (`release-signing.pem` in the install directory), pulls it by digest and checks
 the digest and version it got, and refuses a patch whose migrations differ from
-the running image's. The same signed manifest names the PostgreSQL and Caddy images
-the update moves to, pulled by digest and limited to PostgreSQL 18 and Caddy 2
-(`docs/update-reference.md`, "PostgreSQL and Caddy images"). It reads only tag names from GitHub's list of releases; the
+the running image's. The same signed manifest names the PostgreSQL, Caddy and tunnel
+images the update moves to, pulled by digest and limited to PostgreSQL 18, Caddy 2
+and `cloudflare/cloudflared` (`docs/update-reference.md`, "PostgreSQL and Caddy images"). It reads only tag names from GitHub's list of releases; the
 signed manifest decides what is installed (`deploy/README.md`, "Automatic patch
 updates" and "Releases"). The release key never reaches CI: a stable release's
 Release run leaves a draft with the unsigned manifest, and the maintainer checks the

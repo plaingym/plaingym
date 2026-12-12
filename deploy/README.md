@@ -239,10 +239,14 @@ Its `infrastructure` job scans the `linux/amd64` and `linux/arm64` variants of
 the PostgreSQL and Caddy images `compose.yaml` pins, and of the `cloudflared`
 image the tunnel service of `compose.nas.yaml` pins, by reference, the same way;
 it fails on a fixable advisory only on the weekly and manual runs (a task branch
-or pull request only lists them). Moving the PostgreSQL or Caddy pin to a fixed
-image reaches installs with the next release. Moving the tunnel's pin reaches
-the next release's one-file Compose assets; an install made from an earlier
-asset keeps the `cloudflared` image its `compose.yaml` names.
+or pull request only lists them). Moving the PostgreSQL, Caddy or tunnel pin to a
+fixed image reaches installs with the next release: the release manifest names
+each, and the updater moves installs to them
+([PostgreSQL and Caddy images](../docs/update-reference.md#postgresql-and-caddy-images)).
+An install whose updater predates the tunnel's move keeps the `cloudflared` image
+its `compose.yaml` names through the update that installs the new updater, and the
+next update to a newer release moves it
+([install on a NAS](../docs/install-nas.md#updates)).
 
 A failure of Trivy itself (a registry or database fault) fails a weekly or manual
 run as a scan error, not an advisory; the `scan` job fails on one in any run.
@@ -1267,8 +1271,9 @@ release update the signed manifest's name, tag and digest, and `--rollback` the 
 digest the previous image was pulled with, so a removed image can be pulled back (a
 locally built image with no registry digest keeps its image ID). A manual `--unsigned` update to an
 image without a release version label has no signed manifest, so it pins the reference
-as given. A release update also moves PostgreSQL and Caddy to the images its signed
-manifest names, as the nightly patch does: `--rollback` and recovery updates leave them
+as given. A release update also moves PostgreSQL and Caddy (and the one-file Compose
+install's tunnel) to the images its signed manifest names, as the nightly patch does:
+`--rollback` and recovery updates leave them
 ([PostgreSQL and Caddy images](../docs/update-reference.md#postgresql-and-caddy-images)).
 A failed image start or check restarts the exact
 previous local image (by image ID) when the schema allows it, so keep those images available. If an update
@@ -1408,17 +1413,20 @@ Each night, in order, the updater:
 4. pulls `IMAGE:vX.Y.Z@DIGEST` from the manifest while the app runs, and checks
    that the pulled image has that digest and version label, and that its
    migrations (`/app/migrations`) are byte for byte those of the running image; when
-   the manifest names newer PostgreSQL or Caddy images, it pulls and checks those too
+   the manifest names newer PostgreSQL or Caddy images, or a newer tunnel image where
+   `compose.yaml` has the `tunnel` service (the one-file Compose install), it pulls and
+   checks those too
    ([PostgreSQL and Caddy images](../docs/update-reference.md#postgresql-and-caddy-images));
 5. writes `.auto-update.inflight` (the versions and the time the app stops), stops the app, takes the pre-upgrade snapshot
    (a failure, or a stop during it, restarts the running image and skips),
    recreates PostgreSQL on its new image if there is one, starts the new image,
    runs the health check, waits a minute, and checks again that the same container
-   is healthy and never restarted, then recreates Caddy on its new image if there is one;
-6. pins the new image in `.env`, with any new `POSTGRES_IMAGE` and `CADDY_IMAGE` in
-   the same rename, or on any failure starts PostgreSQL and Caddy on the images
-   `.env` names, then the previous image by image ID, and reports the rollback,
-   counting the failed attempt;
+   is healthy and never restarted, then recreates Caddy on its new image if there is one,
+   and then the tunnel's container on its new image if there is one and the container runs;
+6. pins the new image in `.env`, with any new `POSTGRES_IMAGE`, `CADDY_IMAGE` and
+   `TUNNEL_IMAGE` in the same rename, or on any failure starts PostgreSQL, Caddy and a
+   tunnel it was moving on the images `.env` names, then the previous image by image ID,
+   and reports the rollback, counting the failed attempt;
 7. after success, keeps the current image and the two before it on the rollback
    stack. Older stack entries have their images removed, the installer's too
    once it falls off, and then get a `trimmed` row in `version-history.tsv`, so
@@ -1427,7 +1435,7 @@ Each night, in order, the updater:
    release that was rolled back. Removal is by image ID and never forced: Docker
    keeps an image a container uses or that other names refer to, and an entry
    whose image stays (or whose removal times out) stays on the stack until a later
-   update removes it. The PostgreSQL and Caddy images the update replaced are
+   update removes it. The PostgreSQL, Caddy and tunnel images the update replaced are
    removed the same way, and so are those an earlier update pulled and never ran
    (listed in `infrastructure-pulled.txt`) unless `.env` or `compose.yaml` names
    them. No global image prune runs, and images the updater didn't record are
@@ -1444,11 +1452,12 @@ and the next run starts the pinned image first and reports the interruption. A
 rollback that fails keeps the marker too, marked `rollback_failed`, so each hourly
 run tries to start the pinned image again until it runs. The failure is reported
 once; once the pinned image runs, the recovery is reported with the time the app
-stopped. A run killed while PostgreSQL or Caddy may run another image than `.env`
-names leaves `.infrastructure-update`, and the next run of any kind first starts
-both on the images `.env` names; if they don't start after an automatic update
+stopped. A run killed while PostgreSQL, Caddy or the tunnel may run another image
+than `.env` names leaves `.infrastructure-update`, and the next run of any kind first
+starts PostgreSQL and Caddy on the images `.env` names, and the tunnel when that run
+was moving it and its container is there; if they don't start after an automatic update
 was killed, that is reported once as `failed rollback_failed` and each hourly run
-tries again. Once `.env` names a PostgreSQL or Caddy image, an edited image line
+tries again. Once `.env` names a PostgreSQL, Caddy or tunnel image, an edited image line
 in `compose.yaml` does nothing, and the update says so. Its log is in the
 journal: `journalctl -u plaingym-update`.
 
@@ -1978,8 +1987,9 @@ released=2026-11-03T12:00:00Z
   which `deploy-assets.sh` reads (it refuses any other than
   `cloudflare/cloudflared:YYYY.M.N`, by digest). `manifest_check` refuses a malformed
   one and accepts a manifest without it, as every release before it was listed has;
-  it isn't part of the PostgreSQL and Caddy images' both-or-neither rule. Installs
-  and the updater don't read it.
+  it isn't part of the PostgreSQL and Caddy images' both-or-neither rule. The updater
+  moves an install whose `compose.yaml` has the `tunnel` service to it, as it moves
+  PostgreSQL and Caddy, and a manifest without it leaves the tunnel's image as it is.
 * `updater_image` is the updater sidecar's multi-arch index, tagged with the version
   (`+` as `_`), which the release's `compose.yaml` pins. `manifest_check` refuses one that
   isn't `NAME:TAG@sha256:…` with this version's tag; releases before the sidecar have

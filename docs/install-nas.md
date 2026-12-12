@@ -484,9 +484,16 @@ If the install script set it up from `compose-files.zip` (its text file says so 
 files instead, and fill in that `compose.yaml`. Running the script again doesn't update: it
 never replaces an installed file.
 
-**The tunnel's image.** Updates don't change the `cloudflared` image the `tunnel` container
-runs: `compose.yaml` names it, and only a newer release's `compose.yaml` names a newer one
-(after a security fix, for example). To take it, replace `compose.yaml` as above.
+**The tunnel's image.** Updates move the `cloudflared` image the `tunnel` container runs to
+the one each release names, as they move PostgreSQL's and Caddy's
+([PostgreSQL and Caddy images](update-reference.md#postgresql-and-caddy-images)), so a
+security fix in it reaches the NAS with the next update. The updater writes it as the
+`TUNNEL_IMAGE` line of `.env` whichever way in you chose, so the tunnel route starts the new
+image when you switch to it, and recreates the `tunnel` container only while it runs. From
+then on `.env` decides that image, not `compose.yaml`'s line. An updater from before this (the
+project folder's `update.sh` doesn't mention `TUNNEL_IMAGE`) leaves the image `compose.yaml`
+names for the update it runs; that update installs the new updater, and the next update to a
+newer release moves the image. To take a newer one before then, replace `compose.yaml` as above.
 
 Don't go back to an older release once a newer one has started: the newer release may have
 changed the database. There is no command to roll this install back by hand: when an update
