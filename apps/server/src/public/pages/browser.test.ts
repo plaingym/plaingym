@@ -17,7 +17,7 @@ function canvas() {
 function load(values: Record<string, string>, answers: ((path: string) => { status: number; body: unknown })) {
   const pads = [canvas(), canvas()];
   const waivers = pads.map((pad, i) => ({ dataset: { template: 'template-' + i, version: '1' }, querySelector: () => pad.pad }));
-  const submit = { disabled: false }, feedback = { textContent: '' };
+  const submit = { disabled: false }, feedback = { textContent: '', toggleAttribute() {} };
   let onSubmit: Listener | undefined;
   const form = { dataset: { publicForm: 'drop-in' }, reportValidity: () => true,
     querySelector: (selector: string) => selector === 'button[type=submit]' ? submit : null,

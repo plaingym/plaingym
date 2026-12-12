@@ -5,7 +5,7 @@ import { locales } from '@plaingym/shared/locales';
 import type { PublicBranding, PublicPrivateOptions } from '@plaingym/shared/contracts';
 import { intakePage, publicLayout } from './page.js';
 import { joinFormPage, joinPlansPage, joinStatusPage } from './join.page.js';
-import { privatesPage } from './privates.page.js';
+import { privatesPage, privatesStatusPage } from './privates.page.js';
 import { jsx } from 'hono/jsx';
 
 const t = createTranslator(locales.en ?? {});
@@ -29,10 +29,12 @@ it('escapes address text and wraps long public contacts', () => {
   expect(html).toContain('break-all'); expect(html).toContain('min-h-11');
 });
 it('passes the page translator to the footer version label and keeps English by default', () => {
-  expect(publicLayout({ gym, title: 'Contact', t, content: jsx('p', null, 'Welcome') })).toContain('<span class="sr-only">Version </span>');
-  const probe = createTranslator({ ...locales.en, 'shell/shell': { ...locales.en?.['shell/shell'], versionPrefix: 'Probe' } });
-  expect(publicLayout({ gym, title: 'Contact', t: probe, content: jsx('p', null, 'Welcome') })).toContain('<span class="sr-only">Probe </span>');
+  expect(publicLayout({ gym, title: 'Contact', t, content: jsx('p', null, 'Welcome') })).toContain('>Version ');
+  const probe = createTranslator({ ...locales.en, 'shell/shell': { ...locales.en?.['shell/shell'], version: 'Probe {version}' } });
+  expect(publicLayout({ gym, title: 'Contact', t: probe, content: jsx('p', null, 'Welcome') })).toContain('>Probe ');
 });
+const openLessons = { state: 'open', timezone: 'UTC', from: '2026-12-01', to: '2026-12-31', pay: ['gym'], waiversRequired: false,
+  lessonTypes: [] } as unknown as PublicPrivateOptions;
 
 describe('pages that send visitors to the gym', () => {
   const published = { ...gym, phone: '+1 (604) 555-0100', email: 'public@example.test' };
@@ -52,6 +54,40 @@ describe('pages that send visitors to the gym', () => {
       'Please contact the gym to become a member.', 'Online joining is not available right now. Ask at the gym to become a member.'],
     'privates unavailable': [(g: PublicBranding) => privatesPage({ gym: g, t, templates: [], options: { state: 'unavailable' } as PublicPrivateOptions }),
       'Contact the gym to book a private lesson.', 'Private lessons cannot be booked online right now. Ask at the gym to book one.'],
+    'failed request': [(g: PublicBranding) => intakePage({ kind: 'trial', gym: g, t, dropInFee: null, state: 'failed' }),
+      'Check your details and try again, or contact the gym.', 'Check your details and try again, or ask at the gym.'],
+    'limited request': [(g: PublicBranding) => intakePage({ kind: 'trial', gym: g, t, dropInFee: null, state: 'limited' }),
+      'Please try again later, or contact the gym to arrange your visit.', 'Please try again later, or ask at the gym to arrange your visit.'],
+    'join manual payment': [(g: PublicBranding) => joinStatusPage({ gym: g, t, state: 'manual' }),
+      'Contact the gym to arrange a manual payment', 'Ask at the gym to arrange a manual payment'],
+    'join welcome': [(g: PublicBranding) => joinStatusPage({ gym: g, t, state: 'welcomeEmail' }),
+      'If nothing arrives, contact the gym.', 'If nothing arrives, ask at the gym.'],
+    'join closed': [(g: PublicBranding) => joinStatusPage({ gym: g, t, state: 'closed' }),
+      'Please contact the gym to finish joining.', 'Please ask at the gym to finish joining.'],
+    'join ended': [(g: PublicBranding) => joinStatusPage({ gym: g, t, state: 'ended' }),
+      'Please contact the gym if you have questions.', 'Please ask at the gym if you have questions.'],
+    'join missing': [(g: PublicBranding) => joinStatusPage({ gym: g, t, state: 'missing' }),
+      'or contact the gym to set up your portal login.', 'or ask at the gym to set up your portal login.'],
+    'join admitted and failed': [(g: PublicBranding) => joinStatusPage({ gym: g, t, state: 'admittedFailed' }),
+      'could not finish your join. Please contact the gym for help.', 'could not finish your join. Please ask at the gym for help.'],
+    'join admitted and unavailable': [(g: PublicBranding) => joinStatusPage({ gym: g, t, state: 'admittedUnavailable' }),
+      'We received your details. Please contact the gym for help.', 'We received your details. Please ask at the gym for help.'],
+    'join failed': [(g: PublicBranding) => joinStatusPage({ gym: g, t, state: 'failed' }),
+      'Check them and try again, or contact the gym.', 'Check them and try again, or ask at the gym.'],
+    'join limited': [(g: PublicBranding) => joinStatusPage({ gym: g, t, state: 'limited' }),
+      'Please try again later, or contact the gym to finish joining.', 'Please try again later, or ask at the gym to finish joining.'],
+    'join still confirming': [(g: PublicBranding) => joinStatusPage({ gym: g, t, state: 'confirming' }),
+      'or contact the gym if it does not move on.', 'or ask at the gym if it does not move on.'],
+    'private lesson booked': [(g: PublicBranding) => privatesStatusPage({ gym: g, t, state: 'confirmed' }),
+      'use the link in your confirmation email or contact the gym.', 'use the link in your confirmation email or ask at the gym.'],
+    'private lesson change': [(g: PublicBranding) => privatesStatusPage({ gym: g, t, state: 'cancelContact' }),
+      'Contact the gym to change this lesson.', 'Ask at the gym to change this lesson.'],
+    'private lesson held': [(g: PublicBranding) => privatesStatusPage({ gym: g, t, state: 'cancelHeld' }),
+      'Contact the gym to change it.', 'Ask at the gym to change it.'],
+    'private lesson link': [(g: PublicBranding) => privatesStatusPage({ gym: g, t, state: 'linkMissing' }),
+      'Contact the gym to change your lesson.', 'Ask at the gym to change your lesson.'],
+    'private lesson without scripts': [(g: PublicBranding) => privatesPage({ gym: g, t, templates: [], options: openLessons }),
+      'or contact the gym to book.', 'or ask at the gym to book.'],
   } as const;
   it.each(Object.entries(pages))('%s: points at the published details, or says to ask at the gym without them', (_, [render, withContact, without]) => {
     for (const contact of [published, emailOnly]) {
@@ -64,11 +100,35 @@ describe('pages that send visitors to the gym', () => {
       expect(html).not.toContain('href="tel:'); expect(html).not.toContain('href="mailto:');
     }
   });
-  it('keeps the join form script message in step with the page', () => {
-    const plan = { id: '01900000-0000-7000-8000-000000000001', name: 'Monthly', amountCents: 1000, currency: 'USD', interval: 'monthly',
-      plusTax: false, signupFeeCents: 0, trialDays: 0, commitmentMonths: null, revision: 1 } as const;
-    const message = (g: PublicBranding) => /data-message="unavailable">([^<]*)</.exec(joinFormPage({ gym: g, t, plan, count: 1, templates: [] }))?.[1];
-    expect(message(published)).toBe('Online joining is not available right now. Please contact the gym to become a member.');
-    expect(message(gym)).toBe('Online joining is not available right now. Ask at the gym to become a member.');
+  const plan = { id: '01900000-0000-7000-8000-000000000001', name: 'Monthly', amountCents: 1000, currency: 'USD', interval: 'monthly',
+    plusTax: false, signupFeeCents: 0, trialDays: 0, commitmentMonths: null, revision: 1 } as const;
+  /** The message a form's script shows under its button, as the page carries it. */
+  const carried = (html: unknown, key: string) => new RegExp(`data-message="${key}">([^<]*)<`).exec(String(html))?.[1]?.replaceAll('&#39;', "'");
+  const forms = {
+    'trial': [(g: PublicBranding) => intakePage({ kind: 'trial', gym: g, t, dropInFee: null }), 'public/pages', ['failed', 'limited', 'intakeLimited']],
+    'join': [(g: PublicBranding) => joinFormPage({ gym: g, t, plan, count: 1, templates: [] }), 'public/join', ['unavailable', 'failed', 'limited', 'intakeLimited']],
+    'private lesson': [(g: PublicBranding) => privatesPage({ gym: g, t, templates: [], options: openLessons }), 'public/privates', ['intakeLimited']],
+  } as const;
+  it.each(Object.entries(forms))('keeps the %s form script messages in step with the page', (_, [render, area, keys]) => {
+    for (const key of keys) {
+      expect(carried(render(published), key), key).toBe(t(`${area}:${key}`));
+      expect(carried(render(gym), key), key).toBe(t(`${area}:${key}InPerson`));
+      expect(carried(render(gym), key), key).toMatch(/ask at the gym/i);
+    }
   });
+  it('words the summary of a refused post that names no field for the details shown', () => {
+    const summary = (g: PublicBranding) => /data-refused-summary="?[^>]*><p[^>]*>([^<]*)</.exec(String(intakePage({ kind: 'trial', gym: g, t, dropInFee: null,
+      refused: { values: {}, problems: new Map() } })))?.[1];
+    expect(summary(published)).toBe(t('public/pages:failed'));
+    expect(summary(gym)).toBe(t('public/pages:failedInPerson'));
+  });
+});
+it('names the address country in full, and leaves what is no country code as stored', () => {
+  const card = (country: string) => publicLayout({ gym: { ...gym, address: { line1: '1 Main Street', country } }, title: 'Contact', t, content: jsx('p', null, 'Welcome') });
+  expect(card('US')).toContain('<p>United States</p>');
+  expect(card('CA')).toContain('<p>Canada</p>');
+  expect(card('Narnia')).toContain('<p>Narnia</p>');
+});
+it('shows the version in words beside the source link', () => {
+  expect(publicLayout({ gym, title: 'Contact', t, content: jsx('p', null, 'Welcome') })).toMatch(/>Version [^<]+<\/(a|span)>/);
 });

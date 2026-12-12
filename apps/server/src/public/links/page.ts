@@ -168,14 +168,14 @@ function linkDocument({ data, state, portalClaim, keepCard, processing = false, 
         contactBlock(contact, t),
         data && data.purpose !== 'sign_waiver' && data.purpose !== 'unsubscribe' ? h('button', { type: 'button', class: primaryAction === 'complete' ? button : secondaryButton, 'data-complete': true }, text('checkCompletion')) : null,
         data ? h('noscript', null, text('javascript')) : null,
-        h('footer', { class: 'flex flex-wrap gap-x-4' }, h('a', { href: '/source', rel: 'noreferrer', class: 'inline-flex min-h-11 items-center underline' }, text('source')), buildLabelItem(undefined, buildLabel(undefined, undefined, t)))),
+        h('footer', { class: 'flex flex-wrap gap-x-4' }, h('a', { href: '/source', rel: 'noreferrer', class: 'inline-flex min-h-11 items-center underline' }, text('source')), buildLabelItem(undefined, buildLabel(undefined, undefined, t), { visibleName: true }))),
       // The script swaps the page's content for this, so it keeps whose page it is.
       data?.purpose !== 'unsubscribe' ? h('template', { id: 'completed-message' }, gymHeader(), h('section', { class: panel, tabindex: -1 },
         h('h1', { class: 'text-2xl font-bold' }, text('completedTitle')),
         h('p', null, text(settling ? 'bankProcessing' : 'completed_' + (data?.purpose ?? 'onboarding'))),
         h('a', { class: button, href: '/portal' }, text('portalSignIn')))) : null,
       ...['failed', 'conflict', 'retry', 'limited', 'customerMissing', 'busy', 'confirming', 'signatureRequired', 'signerRequired', 'signerRefused', 'guardianRequired', 'incomplete', ...(kept ? ['keepUnsigned', 'keepGone'] : []), 'done', 'doneBody', 'portalReady', 'portalEmailSent'].map(key => h('span', { hidden: true, 'data-message': key },
-        text(key === 'customerMissing' ? contactKey(key, contact) : key))),
+        text(['failed', 'limited', 'customerMissing'].includes(key) ? contactKey(key, contact) : key))),
       // How the server words each refused signer, so the script can tell those refusals from any other.
       ...(waiverData ? Object.entries(signerRefusals).flatMap(([key, texts]) => texts.map(said => h('span', { hidden: true, 'data-refusal': key }, said))) : []))).toString();
 }

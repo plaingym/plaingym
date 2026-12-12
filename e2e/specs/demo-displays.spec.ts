@@ -134,7 +134,7 @@ for (const { gym, width } of [{ gym: 'showcase', width: 1280 }, { gym: 'private 
     await updates.click();
     await expect(page.getByRole('button', { name: 'Resume updates', exact: true })).toBeVisible();
 
-    for (const [name, url] of [['Leaderboard', board], ['Gym display', hub], ['Round timer', timer]] as const) {
+    for (const [name, url] of [['Weekly leaderboard', board], ['Gym display', hub], ['Round timer', timer]] as const) {
       await page.goto(origin + '/demo');
       await page.getByRole('button', { name: 'Demo menu', exact: true }).click();
       await page.getByRole('dialog', { name: 'Demo menu', exact: true }).getByRole('navigation', { name: 'Go to', exact: true })

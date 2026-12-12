@@ -40,8 +40,17 @@ it('passes the page translator to the footer version label and keeps English by 
     programs: [], classes: [], sessions: [], plans: [], coaches: [],
   };
   expect(renderSitePage({ page: 'contact', t: createTranslator(locales.en ?? {}), origin: 'https://gym.example.test', nonce: 'test', site }))
-    .toContain('<span class="sr-only">Version </span>');
-  const probe = createTranslator({ ...locales.en, 'shell/shell': { ...locales.en?.['shell/shell'], versionPrefix: 'Probe' } });
+    .toContain('>Version ');
+  const probe = createTranslator({ ...locales.en, 'shell/shell': { ...locales.en?.['shell/shell'], version: 'Probe {version}' } });
   expect(renderSitePage({ page: 'contact', t: probe, origin: 'https://gym.example.test', nonce: 'test', site }))
-    .toContain('<span class="sr-only">Probe </span>');
+    .toContain('>Probe ');
+});
+it('sets the empty location and contact lines in the weight of the other empty states, and names the country', () => {
+  const empty = render(null);
+  expect(empty).toContain('<p class="font-semibold">No address yet');
+  expect(empty).toContain('<p class="font-semibold">' + fallback);
+  const named = render(null, { line1: '1 Main St', country: 'US' });
+  expect(named).toContain('>United States</p>');
+  // The map search keeps the stored code.
+  expect(named).toContain('search?query=1%20Main%20St%2C%20US"');
 });

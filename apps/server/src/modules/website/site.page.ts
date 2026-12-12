@@ -133,7 +133,7 @@ function layout(input: SitePageInput, content: Node) {
             site.content.email ? h('p', { class: 'break-all' }, h('a', { href: 'mailto:' + site.content.email, class: 'inline-flex min-h-11 items-center underline' }, site.content.email)) : null),
           h('nav', { 'aria-label': text('footer.label') }, h('ul', { class: 'flex flex-wrap gap-x-4' },
             ...[['/trial', 'trial'], ['/drop-in', 'dropIn'], ...(input.privates ? [['/privates', 'privates']] : []), ['/join', 'join'], ['/portal', 'signIn'], ['/source', 'source']].map(([href, key]) =>
-              h('li', null, h('a', { href, class: 'inline-flex min-h-11 items-center underline' }, text(key!)))), h('li', null, buildLabelItem(undefined, buildLabel(undefined, undefined, input.t))))),
+              h('li', null, h('a', { href, class: 'inline-flex min-h-11 items-center underline' }, text(key!)))), h('li', null, buildLabelItem(undefined, buildLabel(undefined, undefined, input.t), { visibleName: true })))),
           input.languages ? h('div', { class: 'min-w-0 sm:col-span-2' }, languageSwitcher(input.languages, text('language'))) : null)))).toString();
 }
 
@@ -253,16 +253,19 @@ function coachesPage(input: SitePageInput) {
 }
 function contactPage(input: SitePageInput) {
   const text = textFor(input.t), { site } = input, lines = addressLines(site.gym.address), { phone, email } = site.content;
-  const map = lines.length ? 'https://www.openstreetmap.org/search?query=' + encodeURIComponent(lines.join(', ')) : null;
+  // The map search takes the stored country code: the name shown on the page changes with the visitor's language.
+  const { country, ...street } = site.gym.address;
+  const query = [...addressLines(street), country].filter(Boolean).join(', ');
+  const map = lines.length ? 'https://www.openstreetmap.org/search?query=' + encodeURIComponent(query) : null;
   return [h('h1', { class: 'text-3xl font-bold' }, text('nav.contact')),
     h('div', { class: 'grid gap-4 md:grid-cols-2' },
       h('section', { class: card + ' space-y-2' }, h('h2', { class: 'text-xl font-semibold' }, text('location')),
-        lines.length ? h('address', { class: 'not-italic' }, ...lines.map((line) => h('p', { class: 'break-words' }, line))) : h('p', null, text('noAddress')),
+        lines.length ? h('address', { class: 'not-italic' }, ...lines.map((line) => h('p', { class: 'break-words' }, line))) : h('p', { class: 'font-semibold' }, text('noAddress')),
         map ? h('p', null, h('a', { href: map, rel: 'noreferrer', class: 'inline-flex min-h-11 items-center underline' }, text('openMap'))) : null),
       h('section', { class: card + ' space-y-2' }, h('h2', { class: 'text-xl font-semibold' }, text('contact')),
         phone ? h('p', { class: 'break-all' }, h('a', { href: telephoneHref(phone), class: 'inline-flex min-h-11 items-center underline' }, text('phone', { phone }))) : null,
         email ? h('p', { class: 'break-all' }, h('a', { href: 'mailto:' + email, class: 'inline-flex min-h-11 items-center underline' }, text('email', { email }))) : null,
-        !phone && !email ? h('p', null, text('noContact')) : null)),
+        !phone && !email ? h('p', { class: 'font-semibold' }, text('noContact')) : null)),
     calls(input, true)];
 }
 const pages: Record<SitePage, (input: SitePageInput) => (Node | null)[]> = {

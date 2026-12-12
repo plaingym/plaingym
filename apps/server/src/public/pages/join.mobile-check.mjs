@@ -140,10 +140,10 @@ try {
     passwordMode = true; await page.goto(base + '/join/return'); await check(page, width + '-welcome-password');
     await expect(page.locator('main')).toContainText('The gym confirms your member portal login');
     state = 'manual'; await page.goto(base + '/join/checkout'); await check(page, width + '-manual-payment');
-    await expect(page.locator('main')).toContainText('Contact the gym to arrange a manual payment');
+    await expect(page.locator('main')).toContainText('Ask at the gym to arrange a manual payment');
     await expect(page.locator('a[href="/join/checkout"]')).toHaveCount(0);
     state = 'closed'; await page.goto(base + '/join/checkout'); await check(page, width + '-closed');
-    await expect(page.locator('main')).toContainText('Please contact the gym');
+    await expect(page.locator('main')).toContainText('Please ask at the gym');
     state = 'ended'; await page.goto(base + '/join/return'); await check(page, width + '-ended');
     await expect(page.locator('main')).toContainText('This membership has ended');
     const fresh = await browser.newContext({ viewport: { width, height: 900 } }), lost = await fresh.newPage();

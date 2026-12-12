@@ -200,9 +200,11 @@ pages read `areas/health/version.ts` (what `/healthz` returns). A plain release
 the HTTP(S) source URL path is `<owner>/<repo>` or `<owner>/<repo>/tree/<ref>`.
 The demo product page uses its GitHub project repository when it can identify
 one, or links through `/source` for other matching repository paths. Other
-source paths and non-release builds show the version as text. Server footers
-put a visually hidden “Version ” prefix before the visible version. The
-email-change confirmation page has no stylesheet and shows the prefix as text.
+source paths and non-release builds show the version as text. The footers of
+the public pages, the website and the signed-link pages, and of the
+email-change confirmation page, show it in words (“Version v0.5.0”). Other
+server footers put a visually hidden “Version ” prefix before the visible
+version.
 
 The install endpoint schemas are declared locally. TODO: move these declarations
 into the shared contracts, which currently omit these endpoints. All four

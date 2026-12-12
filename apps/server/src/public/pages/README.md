@@ -8,13 +8,16 @@ keep their existing form behavior.
 
 The shared shell on `/join`, `/trial` and `/drop-in` (including their status
 pages) shows the gym's address, public phone and public email when configured.
-The address comes from Settings → Gym details; phone and email come from
+The address comes from Settings → Gym details, its country code shown as the
+country's name in the page's language; phone and email come from
 Settings → Website and remain public with the website switched off. Missing
 channels are omitted; with no contact details at all, the page has no contact card.
-Messages that send visitors to the gym (an unknown mat fee, trial and drop-in requests
-or online joining unavailable, no private lessons to book) say to contact the gym only
-while it published a phone number or email address; without either they say to ask
-at the gym instead (`contactKey` in `page.ts`, the `…InPerson` messages).
+Messages that send visitors to the gym (an unknown mat fee; trial and drop-in requests,
+online joining or private lessons unavailable; a failed or limited request; a join that
+can't be paid, was closed, ended, lost or left unfinished; changing a private lesson)
+say to contact the gym only while it published a phone number or email address; without
+either they say to ask at the gym instead (`contactKey` in `page.ts`, the `…InPerson`
+messages).
 `publicBrandingReader(scope)` is the same read in its own short transaction; the
 signed-link pages use it.
 Its footer links `/join`, `/trial`, `/drop-in`, the portal and the source code,
@@ -143,10 +146,13 @@ than failing the list.
 
 ## Fields of the sign-up forms
 
-The join, trial, drop-in and private lesson forms mark every field in its label as
-required or optional, in the server's HTML (`requiredLabel` and `optionalLabel` in
-`page.ts`). A guardian's relationship says it is required for guardians, and a
-signature image file that it is required if the signature isn't drawn.
+The join, trial, drop-in and private lesson forms mark only their optional fields in
+their labels, in the server's HTML (`optionalLabel` in `page.ts`). The other typed
+fields and each document's consent box carry `required`, and a select or radio choice
+always has a value. A guardian's relationship says it is required for guardians, and a
+signature image file is offered as the alternative to drawing. A field has one name
+on every form; the trial and drop-in forms put headings over the participant's and
+the contact's fields.
 
 Their scripts share `fieldScript` (`browser.ts`). It replaces the browser's own
 bubbles, which still apply without the script, and before posting anything checks
@@ -168,7 +174,9 @@ only what was sent, never names the hidden honeypot field, and leaves the status
 and message as they are. The scripts mark those fields, and the phone or discount
 code that `sms_phone_required` or `code_refused` is about. The summary keeps a
 refusal's own message where it has one, names the marked fields otherwise, and is
-the generic one only when no field is named.
+the generic one only when no field is named. The line above the button takes an
+error's look (`data-refused`, styled by `feedbackClass`) for a refusal only, never
+for the progress message.
 
 Without the script, a refused `POST /trial` or `POST /drop-in` answers 400 with the
 same form again: what was typed is filled back in (escaped; never the hidden field),

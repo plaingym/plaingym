@@ -37,6 +37,8 @@ export const refusalScript = publicCopyScript + String.raw`
  */
 export const fieldScript = String.raw`
   form.noValidate = true;
+  // The line above the button looks like an error only for a refusal: a progress message or an empty line doesn't.
+  const announce = (text, refusal) => { feedback.textContent = text; feedback.toggleAttribute('data-refused', !!refusal && !!text); };
   const controls = () => [...form.querySelectorAll('input, select, textarea')];
   const named = name => controls().filter(element => element.name === name && element.type !== 'hidden');
   // The server's own email rule (a test holds the two together): stricter than the browser's, which accepts name@host.
@@ -94,7 +96,7 @@ export const fieldScript = String.raw`
     if (!names.length) return false;
     for (const name of names) mark(name, problems.get(name));
     const labels = names.map(name => named(name)[0]).map(element => element.dataset.label || element.closest('fieldset')?.dataset.label);
-    feedback.textContent = (summary && message(summary)) || message('fixFields') + ' ' + [...new Set(labels.filter(Boolean))].join(', ');
+    announce((summary && message(summary)) || message('fixFields') + ' ' + [...new Set(labels.filter(Boolean))].join(', '), true);
     named(names[0])[0].focus();
     return true;
   }
@@ -136,7 +138,7 @@ export const fieldScript = String.raw`
   // Shows a failed submission: the fields it names, and the summary; a generic failure that names fields lists them.
   function showFailure(error) {
     const key = error instanceof Error ? error.message : 'failed';
-    if (!(error?.fields && markFields(error.fields, key === 'failed' ? undefined : key))) feedback.textContent = message(key) || message('failed');
+    if (!(error?.fields && markFields(error.fields, key === 'failed' ? undefined : key))) announce(message(key) || message('failed'), true);
     return key;
   }
   function edited(event) {
@@ -208,7 +210,7 @@ export const publicBrowserScript = String.raw`// SPDX-License-Identifier: AGPL-3
     const clear = () => { ctx.fillStyle = 'white'; ctx.fillRect(0, 0, canvas.width, canvas.height); ink = false; };
     clear(); ctx.strokeStyle = '#111111'; ctx.lineWidth = 4; ctx.lineCap = 'round';
     const point = e => { const b = canvas.getBoundingClientRect(); return [(e.clientX - b.left) * canvas.width / b.width, (e.clientY - b.top) * canvas.height / b.height]; };
-    canvas.addEventListener('pointerdown', e => { feedback.textContent = ''; drawing = true; canvas.setPointerCapture(e.pointerId); ctx.beginPath(); ctx.moveTo(...point(e)); });
+    canvas.addEventListener('pointerdown', e => { announce(''); drawing = true; canvas.setPointerCapture(e.pointerId); ctx.beginPath(); ctx.moveTo(...point(e)); });
     canvas.addEventListener('pointermove', e => { if (!drawing) return; ctx.lineTo(...point(e)); ctx.stroke(); ink = true; });
     for (const event of ['pointerup', 'pointercancel']) canvas.addEventListener(event, () => { drawing = false; });
     canvas.closest('fieldset').querySelector('[data-clear-signature]').addEventListener('click', clear);
@@ -238,7 +240,7 @@ export const publicBrowserScript = String.raw`// SPDX-License-Identifier: AGPL-3
     if (submit.disabled) return;
     form.querySelector('[data-refused-summary]')?.remove();
     if (!checkFields()) return;
-    submit.disabled = true; feedback.textContent = message('busy');
+    submit.disabled = true; announce(message('busy'));
     try {
       const fields = new FormData(form), value = name => String(fields.get(name) || '');
       const phone = formPhone(form, fields);

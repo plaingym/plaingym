@@ -660,14 +660,14 @@ describe('the signed cancel link', () => {
     expect((await f.read()).bookings.find(b => b.id === row.id)).toMatchObject({ status: 'cancelled', cancelReturned: true });
   });
 
-  it('refuses after the cutoff with "Contact the gym to change this lesson."', async () => {
+  it('refuses after the cutoff, saying to ask at a gym that published no contact details', async () => {
     const f = await publicFixture({ paymentMode: 'gym' });
     const { row, token } = await confirmed(f);
     f.clock.set(new Date(f.startsAt().getTime() - 23 * 3_600_000));
-    expect(await (await f.call('/privates/cancel/' + token)).text()).toContain('Contact the gym to change this lesson.');
+    expect(await (await f.call('/privates/cancel/' + token)).text()).toContain('Ask at the gym to change this lesson.');
     const refused = await f.call('/privates/cancel/' + token, { method: 'POST' });
     expect(refused.status).toBe(409);
-    expect(await refused.text()).toContain('Contact the gym to change this lesson.');
+    expect(await refused.text()).toContain('Ask at the gym to change this lesson.');
     expect((await f.read()).bookings.find(b => b.id === row.id)).toMatchObject({ status: 'confirmed' });
   });
 

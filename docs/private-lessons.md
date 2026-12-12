@@ -416,7 +416,7 @@ The page lists the lesson types with every instructor's price. The booker picks 
 of that day's open times (inside the minimum notice and the booking window); each time lists every instructor who is
 free then, by name and price. They enter their name, email and phone (optional) and the student's name and date of
 birth: their own, or for a child, the child's. When the gym asks for waivers at booking, they review and sign each of
-the gym's current waivers on the page, as on `/drop-in`, before booking. Every field is marked required or optional, and
+the gym's current waivers on the page, as on `/drop-in`, before booking. Only the optional fields are marked, and
 a missing or wrong one gets its own message under it. A time someone else took a moment earlier is
 refused with "That time was just taken. Pick another."
 
@@ -449,7 +449,8 @@ and **Cancel this lesson**, which cancels it as the student would from the porta
 invoice is voided; the page says "Any payment for it comes back." A card or bank payment is refunded in full (by
 the gym itself while Stripe is disconnected); a cash or other payment staff recorded is handed back by the gym in person
 ([Cancelling a private lesson](#cancelling-a-private-lesson)). The link works for that one lesson only and has no expiry of its own; after the cutoff its
-page says "Contact the gym to change this lesson."
+page says "Contact the gym to change this lesson.", or "Ask at the gym to change this lesson." when the gym published no
+phone or email.
 
 ### API
 

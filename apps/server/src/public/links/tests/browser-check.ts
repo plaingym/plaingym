@@ -14,6 +14,7 @@ import { renderSignedLink } from '../../../emails/links/service.js';
 import linkMessages from '../../../../../../locales/en/links/service.json' with { type: 'json' };
 import unsubscribeMessages from '../../../../../../locales/en/links/unsubscribe.json' with { type: 'json' };
 import shellMessages from '../../../../../../locales/en/shell/shell.json' with { type: 'json' };
+import pageMessages from '../../../../../../locales/en/public/pages.json' with { type: 'json' };
 
 const output = resolve('coverage/signed-links/browser');
 // Optional browser tooling is installed separately in e2e; normal type checks need no browser install.
@@ -24,7 +25,7 @@ await mkdir(output, { recursive: true });
 await buildLinkAssets(output);
 const css = await readFile(resolve(output, 'links.css'), 'utf8');
 const browserSource = await readFile(resolve(output, 'links.js'), 'utf8');
-const t = createTranslator({ 'public/links': messages, 'links/unsubscribe': unsubscribeMessages, 'shell/shell': shellMessages }), now = new Date('2026-10-25T12:00:00Z');
+const t = createTranslator({ 'public/links': messages, 'public/pages': pageMessages, 'links/unsubscribe': unsubscribeMessages, 'shell/shell': shellMessages }), now = new Date('2026-10-25T12:00:00Z');
 const member = { id: 'member', firstName: 'Alex', lastName: 'Example', dateOfBirth: '2015-04-01', revision: 1 };
 const templates = [{ id: 'template', name: 'Participation waiver', body: 'Please read these terms before signing.\n' + 'Training involves physical activity. '.repeat(100), version: 1, kind: 'waiver' as const, retiredAt: null, createdAt: now.toISOString() },
   { id: 'agreement', name: 'Training agreement', body: 'Please review the training agreement.', version: 1, kind: 'agreement' as const, retiredAt: null, createdAt: now.toISOString() }];
@@ -124,7 +125,8 @@ try {
     }
     // The gym's published phone and email under every link but the replaced one, which this fixture renders without them.
     await expect(page.getByRole('link', { name: 'front-desk-and-memberships@example-academy.test' })).toHaveCount(name === 'replaced' ? 0 : 1);
-    if (name === 'replaced') await expect(page.getByText('ask at the gym for help', { exact: false })).toBeVisible();
+    // The script's hidden messages have the same words.
+    if (name === 'replaced') await expect(page.getByText('ask at the gym for help', { exact: false }).filter({ visible: true })).toBeVisible();
     if (errors.length) throw new Error(errors.join('\n'));
     const metrics = await page.evaluate(() => ({
       overflow: document.documentElement.scrollWidth > innerWidth,
@@ -132,6 +134,8 @@ try {
         .filter(el => el.getClientRects().length && el.getBoundingClientRect().height < 44).map(el => el.textContent ?? el.tagName),
     }));
     if (metrics.overflow || metrics.shortControls.length) throw new Error(name + ' ' + width + ': ' + JSON.stringify(metrics));
+    // Without this, axe can read a button's colors partway through the change of color scheme.
+    await page.addStyleTag({ content: '*, ::before, ::after { transition: none !important; }' });
     for (const colorScheme of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme });
       await expect(page.locator('body')).toHaveCSS('background-color', colorScheme === 'dark' ? 'rgb(12, 21, 20)' : 'rgb(255, 255, 255)');
@@ -164,7 +168,8 @@ try {
   }
   await page.setViewportSize({ width: 360, height: 900 });
   await page.goto(origin + '/l/sign_waiver?tablet=1');
-  await page.getByLabel('Full name of signer').first().fill('A parent');
+  // A name no page message contains: the cleared page is searched for it below.
+  await page.getByLabel('Full name of signer').first().fill('Retained Signer');
   await page.getByLabel('Relationship to member').first().fill('Parent');
   const canvas = page.locator('canvas').first(); await canvas.scrollIntoViewIfNeeded();
   const bounds = await canvas.boundingBox(); if (!bounds) throw new Error('Missing signature canvas');
@@ -177,7 +182,7 @@ try {
   if (!ink) throw new Error('Signature drawing produced no ink');
   await page.getByRole('link', { name: 'Finish and clear screen' }).click();
   await page.waitForURL('**/l/cleared');
-  if ((await page.content()).includes('A parent')) throw new Error('Tablet retained signer details');
+  if ((await page.content()).includes('Retained Signer')) throw new Error('Tablet retained signer details');
   for (const width of [360, 1280]) for (const purpose of ['sign_waiver', 'onboarding']) {
     const data = fixtures[purpose]!; if (!('signatures' in data)) throw new Error('Missing signing fixture');
     data.signatures = [];

@@ -308,8 +308,8 @@ it('formats the sandbox bar expiry in the fixed English locale', async () => {
   serve({ expiresAt: expires });
   start();
   const bar = await screen.findByRole('complementary', { name: 'Demo controls' });
-  const expected = new Date(expires).toLocaleString('en', { weekday: 'short', hour: 'numeric', minute: '2-digit' });
-  expect(bar.textContent).toContain(`expires ${expected}`);
+  // The same format as the menu and the start page give.
+  expect(bar.textContent).toContain(`expires ${instantLabel(expires, undefined, 'en')}`);
 });
 it('opens the demo menu with its labelled groups and returns focus to the bar on close', async () => {
   route.pathname = '/portal/schedule';
@@ -325,7 +325,7 @@ it('opens the demo menu with its labelled groups and returns focus to the bar on
   const portal = within(goTo).getByRole('button', { name: 'Member portal' });
   const outbox = within(goTo).getByRole('link', { name: 'Demo outbox' });
   expect(within(goTo).getAllByRole('link').map((link) => [link.textContent?.replace('→', ''), link.getAttribute('href')])).toEqual([
-    ['Start page', '/demo'], ['Gym admin', '/admin'], ['Kiosk', '/kiosk'], ['Leaderboard', '/api/demo/screens/leaderboard'],
+    ['Start page', '/demo'], ['Gym admin', '/admin'], ['Kiosk', '/kiosk'], ['Weekly leaderboard', '/api/demo/screens/leaderboard'],
     ['Gym display', '/api/demo/screens/display'], ['Round timer', '/api/demo/screens/timer'], ['Join page', '/join'],
     ['Demo outbox', '/admin/outbox']]);
   expect(portal.getAttribute('aria-current')).toBe('page');

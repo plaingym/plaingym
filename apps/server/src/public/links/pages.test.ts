@@ -123,13 +123,13 @@ describe('signed-link presentation and return receipts', () => {
       templates: [{ id: 'template', name: 'Terms', kind: 'waiver', version: 1, body: '<img src=x onerror=alert(1)>', retiredAt: null, createdAt: now.toISOString() }], signatures: [] } });
     expect(page).toContain('&lt;script&gt;'); expect(page).not.toContain('<img src=x');
     expect(page).toContain('parent or guardian must sign'); expect(page).not.toContain('value="self"');
-    expect(page).toContain('viewport'); expect(page).toContain('/source'); expect(page).toContain('<span class="sr-only">Version </span>'); expect(page).toContain('min-h-11');
+    expect(page).toContain('viewport'); expect(page).toContain('/source'); expect(page).toContain('>Version '); expect(page).toContain('min-h-11');
     expect(page).toContain('Finish and clear screen'); expect(page).not.toContain('public/links:');
     expect(page).toContain('data-message="signerRequired">' + messages.signerRequired.replaceAll("'", '&#39;') + '</span>');
   });
   it('passes the page translator to the footer version label', () => {
-    const probe = createTranslator({ 'public/links': messages, 'shell/shell': { ...shellMessages, versionPrefix: 'Probe' } });
-    expect(linkPage({ now, timezone: 'UTC', t: probe, state: 'alreadyDone' })).toContain('<span class="sr-only">Probe </span>');
+    const probe = createTranslator({ 'public/links': messages, 'shell/shell': { ...shellMessages, version: 'Probe {version}' } });
+    expect(linkPage({ now, timezone: 'UTC', t: probe, state: 'alreadyDone' })).toContain('>Probe ');
   });
   it('used credentials show a friendly message without any resource details or scripts', () => {
     const page = linkPage({ now, timezone: 'UTC', t, state: 'alreadyDone' });
@@ -222,6 +222,14 @@ describe("the gym's published contact details on signed links", () => {
     // With no card in sight, the tablet's messages send people to the desk rather than to details it doesn't show.
     const tablet = render({ data: card, tablet: true, contact });
     expect(tablet).toContain('Card setup isn&#39;t available yet. Ask at the gym for help.'); expect(tablet).not.toContain('Please contact the gym.');
+  });
+  it.each(['failed', 'limited'] as const)('words the script\'s %s message for the details shown, or to ask at the gym without them', key => {
+    const carried = (input: Partial<Parameters<typeof linkPage>[0]>) => new RegExp(`data-message="${key}">([^<]*)<`).exec(render(input))?.[1]?.replaceAll('&#39;', "'");
+    expect(carried({ data: card, contact })).toBe(full('public/links:' + key));
+    for (const input of [{ data: card }, { data: card, contact: { phone: null, email: null } }, { data: card, tablet: true, contact }]) {
+      expect(carried(input)).toBe(full(`public/links:${key}InPerson`));
+      expect(carried(input)).toMatch(/ask at the gym/i);
+    }
   });
   it('changes nothing a link can do: the same actions with and without the details', () => {
     const actions = (page: string) => page.match(/data-(checkout|complete|waiver|keep-card|portal-claim)\b/g);

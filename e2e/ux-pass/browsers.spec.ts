@@ -72,18 +72,18 @@ for (const [name, viewport] of [['phone', { width: 360, height: 740 }], ['deskto
       await expect(page.getByRole('heading', { name: 'Join online', exact: true })).toBeVisible();
       await page.getByRole('link', { name: /^Choose / }).first().click();
       await expect(page.getByRole('heading', { name: /^Join: / })).toBeVisible();
-      await page.getByLabel('Contact or parent/guardian name (required)', { exact: true }).fill('Riley ' + lastName);
-      await page.getByLabel('Email (required)', { exact: true }).fill(`browser-${randomBytes(6).toString('hex')}@example.invalid`);
-      await page.getByLabel('First name (required)', { exact: true }).fill('Riley');
-      await page.getByLabel('Last name (required)', { exact: true }).fill(lastName);
-      await page.getByLabel('Date of birth (required)', { exact: true }).fill('1994-05-06');
+      await page.getByLabel('Contact or parent/guardian name', { exact: true }).fill('Riley ' + lastName);
+      await page.getByLabel('Email', { exact: true }).fill(`browser-${randomBytes(6).toString('hex')}@example.invalid`);
+      await page.getByLabel('First name', { exact: true }).fill('Riley');
+      await page.getByLabel('Last name', { exact: true }).fill(lastName);
+      await page.getByLabel('Date of birth', { exact: true }).fill('1994-05-06');
       const waivers = page.locator('fieldset[data-waiver]:visible');
       expect(await waivers.count()).toBeGreaterThan(0);
       for (const waiver of await waivers.all()) {
-        await waiver.getByRole('combobox', { name: 'Who is signing? (required)', exact: true }).selectOption({ label: 'I am this adult participant' });
-        await waiver.getByLabel('Signer full name (required)', { exact: true }).fill('Riley ' + lastName);
+        await waiver.getByRole('combobox', { name: 'Who is signing?', exact: true }).selectOption({ label: 'I am this adult participant' });
+        await waiver.getByLabel('Signer full name', { exact: true }).fill('Riley ' + lastName);
         await sign(waiver.locator('canvas'), page);
-        await waiver.getByLabel('I have read and agree to this document. (required)', { exact: true }).check();
+        await waiver.getByLabel('I have read and agree to this document.', { exact: true }).check();
       }
       await page.getByRole('button', { name: 'Continue to payment', exact: true }).click();
       await page.waitForURL(url => url.pathname === '/join/checkout' || url.origin === stripeOrigin);
@@ -102,16 +102,16 @@ for (const [name, viewport] of [['phone', { width: 360, height: 740 }], ['deskto
     try {
       await page.goto(sandboxes[1]!.origin + '/join');
       await page.getByRole('link', { name: /^Choose / }).first().click();
-      await page.getByLabel('Contact or parent/guardian name (required)', { exact: true }).fill('Riley Noscript');
-      await page.getByLabel('Email (required)', { exact: true }).fill(`noscript-${randomBytes(6).toString('hex')}@example.invalid`);
-      await page.getByLabel('First name (required)', { exact: true }).fill('Riley');
-      await page.getByLabel('Last name (required)', { exact: true }).fill('Noscript');
-      await page.getByLabel('Date of birth (required)', { exact: true }).fill('1994-05-06');
+      await page.getByLabel('Contact or parent/guardian name', { exact: true }).fill('Riley Noscript');
+      await page.getByLabel('Email', { exact: true }).fill(`noscript-${randomBytes(6).toString('hex')}@example.invalid`);
+      await page.getByLabel('First name', { exact: true }).fill('Riley');
+      await page.getByLabel('Last name', { exact: true }).fill('Noscript');
+      await page.getByLabel('Date of birth', { exact: true }).fill('1994-05-06');
       // Everything the browser itself requires, so it sends the form; only the drawn signature is missing.
       for (const waiver of await page.locator('fieldset[data-waiver]:visible').all()) {
-        await waiver.getByRole('combobox', { name: 'Who is signing? (required)', exact: true }).selectOption({ label: 'I am this adult participant' });
-        await waiver.getByLabel('Signer full name (required)', { exact: true }).fill('Riley Noscript');
-        await waiver.getByLabel('I have read and agree to this document. (required)', { exact: true }).check();
+        await waiver.getByRole('combobox', { name: 'Who is signing?', exact: true }).selectOption({ label: 'I am this adult participant' });
+        await waiver.getByLabel('Signer full name', { exact: true }).fill('Riley Noscript');
+        await waiver.getByLabel('I have read and agree to this document.', { exact: true }).check();
       }
       await page.getByRole('button', { name: 'Continue to payment', exact: true }).click();
       await expect.poll(() => seen.filter((entry) => entry.path === '/join').length).toBeGreaterThan(0);

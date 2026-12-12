@@ -77,28 +77,63 @@ const joinReady = () => { fill(joiner); control('waiver-0-0-consent').checked = 
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); document.documentElement.innerHTML = ''; });
 
-describe('the server marks each field required or optional, without the script', () => {
+describe('the server marks only the optional fields, without the script', () => {
   /** The text of the label that names a field, without its choices or the field itself. */
   const label = (html: string, name: string) => {
     document.documentElement.innerHTML = html;
     const field = control(name), element = field.closest('label') ?? form().querySelector(`label[for="${field.id}"]`)!;
     return [...element.childNodes].filter(node => node.nodeName !== 'INPUT' && node.nodeName !== 'SELECT').map(node => node.textContent).join('');
   };
+  /** A field that must be filled in says so to the browser, and its label carries no mark. */
+  const required = (html: () => string, name: string) => {
+    expect(label(html(), name), name).not.toMatch(/\((required|optional)\)/);
+    expect(control(name).required, name).toBe(true);
+  };
   it.each([['trial', trialHtml], ['drop-in', dropInHtml]])('on the %s form', (_kind, html) => {
-    for (const name of ['firstName', 'lastName', 'dateOfBirth', 'contactName', 'email']) expect(label(html(), name), name).toContain('(required)');
+    for (const name of ['firstName', 'lastName', 'dateOfBirth', 'contactName', 'email']) required(html, name);
     for (const name of ['phoneCountry', 'phone']) expect(label(html(), name), name).toContain('(optional)');
   });
   it('on the join form', () => {
-    for (const name of ['contactName', 'email', 'member-0-firstName', 'member-0-lastName', 'member-0-dateOfBirth', 'waiver-0-0-kind', 'waiver-0-0-name', 'waiver-0-0-consent'])
-      expect(label(joinHtml(), name), name).toContain('(required)');
+    for (const name of ['contactName', 'email', 'member-0-firstName', 'member-0-lastName', 'member-0-dateOfBirth', 'waiver-0-0-name', 'waiver-0-0-consent']) required(joinHtml, name);
+    expect(label(joinHtml(), 'waiver-0-0-kind')).toBe('Who is signing?');
     for (const name of ['phoneCountry', 'phone', 'smsNoticesConsent', 'smsAnnouncementsConsent', 'code']) expect(label(joinHtml(), name), name).toContain('(optional)');
     expect(label(joinHtml(), 'waiver-0-0-relationship')).toContain('(required for guardians)');
-    expect(label(joinHtml(), 'waiver-0-0-image')).toContain("(required if you don't draw)");
+    expect(label(joinHtml(), 'waiver-0-0-image')).toBe('Or choose a PNG (up to 256 KB)');
   });
   it('on the private lesson form', () => {
-    for (const name of ['lessonTypeId', 'date', 'contactName', 'email', 'firstName', 'lastName', 'dateOfBirth']) expect(label(privatesHtml(), name), name).toContain('(required)');
+    for (const name of ['lessonTypeId', 'date', 'contactName', 'email', 'firstName', 'lastName', 'dateOfBirth']) required(privatesHtml, name);
     for (const name of ['phoneCountry', 'phone']) expect(label(privatesHtml(), name), name).toContain('(optional)');
-    expect(privatesHtml()).toContain('Time and instructor (required)');
+    expect(privatesHtml()).not.toContain('(required)');
+  });
+  it('under the same names on every form', () => {
+    for (const [html, prefix] of [[trialHtml, ''], [privatesHtml, ''], [joinHtml, 'member-0-']] as const) {
+      expect(['firstName', 'lastName', 'dateOfBirth'].map(name => label(html(), prefix + name))).toEqual(['First name', 'Last name', 'Date of birth']);
+      expect(['contactName', 'email', 'phone'].map(name => label(html(), name))).toEqual(['Contact or parent/guardian name', 'Email', 'Phone (optional)']);
+    }
+    // Without a fieldset to say whose name is asked for, headings do.
+    expect(trialHtml().toString()).toMatch(/Who will be training<\/h2>.*name="firstName".*Contact details<\/h2>.*name="contactName"/s);
+  });
+});
+
+describe('the line above the button', () => {
+  const refusedLook = () => document.getElementById('feedback')!.hasAttribute('data-refused');
+  it('looks like an error for a refusal only', async () => {
+    let answer: ((value: Answer) => void) | undefined;
+    load(trialHtml(), publicBrowserScript, () => new Promise<Answer>(resolve => { answer = resolve; }));
+    expect(refusedLook()).toBe(false);
+    submit();
+    expect(feedback()).toBe(`${text('fixFields')} ${['firstName', 'lastName', 'dateOfBirth', 'contactName', 'email'].map(text).join(', ')}`);
+    expect(refusedLook()).toBe(true);
+    fill(person);
+    submit();
+    // Sending is no refusal.
+    expect(feedback()).toBe(text('busy'));
+    expect(refusedLook()).toBe(false);
+    await vi.waitFor(() => expect(answer).toBeDefined());
+    answer!({ status: 500, body: {} });
+    await settled();
+    expect(feedback()).toBe(text('failedInPerson'));
+    expect(refusedLook()).toBe(true);
   });
 });
 
@@ -277,7 +312,8 @@ describe('a refused post', () => {
     submit();
     await settled();
     expect(marked()).toEqual([]);
-    expect(feedback()).toBe(text('failed'));
+    // This gym published no contact details, so the message says to ask there.
+    expect(feedback()).toBe(text('failedInPerson'));
   });
 
   it('keeps the guardian summary and marks who is signing', async () => {

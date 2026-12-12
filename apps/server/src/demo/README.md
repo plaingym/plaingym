@@ -318,7 +318,7 @@ page's flow and under dialogs, and the root layout leaves room below the page so
 cover its end. A sign-in error with no page card to show it appears in that corner.
 On the showcase, **Make my own copy** is on the start page and in the menu. The menu (a bottom sheet on phones, a side panel on
 wider screens) groups **Sign in as** (the three roles and the joined members),
-**Go to** (start page, the website when it's on, admin, member portal, kiosk, **Leaderboard**, **Gym
+**Go to** (start page, the website when it's on, admin, member portal, kiosk, **Weekly leaderboard**, **Gym
 display**, **Round timer**, the join page when the sandbox takes joins, the private lesson booking page `/privates` while
 private lessons are on, outbox) and **About this demo**. From
 **Go to**, **Gym admin** and **Demo outbox** sign a signed-out visitor in as the
@@ -353,7 +353,7 @@ copy adds a QR code of the same address to each
 and says that the owner can start the timer from a phone. The showcase offers no codes,
 on either card or in **Settings → Gym displays** and **Settings → Timers** (their links
 stay): the daily and new-week swaps move its hostname to another gym with another display link, so a tablet left on the old gym's page would find it gone at its
-next read. The menu's **Leaderboard**, **Gym display** and **Round timer** lead to the
+next read. The menu's **Weekly leaderboard**, **Gym display** and **Round timer** lead to the
 leaderboard, the first page and that first timer.
 
 All of them are `GET /api/demo/screens/{screen}` (`display`, `leaderboard`, `creed`,

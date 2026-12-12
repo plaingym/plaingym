@@ -18,7 +18,7 @@ function load(values: Record<string, string>, answers: ((path: string) => { stat
   const pads = [canvas(), canvas()];
   const waivers = pads.map((pad, i) => ({ dataset: { template: 'template-' + i, version: '1' }, querySelector: () => pad.pad }));
   const submit = { disabled: true, removeAttribute() {} };
-  const element = () => ({ textContent: '', value: '', addEventListener() {}, replaceChildren() {} });
+  const element = () => ({ textContent: '', value: '', addEventListener() {}, replaceChildren() {}, toggleAttribute() {} });
   const elements: Record<string, ReturnType<typeof element>> = { feedback: element(), times: element(),
     lessonType: { ...element(), value: values.lessonTypeId ?? '' }, date: { ...element(), value: '2026-12-01' } };
   let onSubmit: Listener | undefined;

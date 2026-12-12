@@ -75,7 +75,7 @@ export const privatesBrowserScript = String.raw`// SPDX-License-Identifier: AGPL
     const clear = () => { ctx.fillStyle = 'white'; ctx.fillRect(0, 0, canvas.width, canvas.height); ink = false; };
     clear(); ctx.strokeStyle = '#111111'; ctx.lineWidth = 4; ctx.lineCap = 'round';
     const point = e => { const b = canvas.getBoundingClientRect(); return [(e.clientX - b.left) * canvas.width / b.width, (e.clientY - b.top) * canvas.height / b.height]; };
-    canvas.addEventListener('pointerdown', e => { feedback.textContent = ''; drawing = true; canvas.setPointerCapture(e.pointerId); ctx.beginPath(); ctx.moveTo(...point(e)); });
+    canvas.addEventListener('pointerdown', e => { announce(''); drawing = true; canvas.setPointerCapture(e.pointerId); ctx.beginPath(); ctx.moveTo(...point(e)); });
     canvas.addEventListener('pointermove', e => { if (!drawing) return; ctx.lineTo(...point(e)); ctx.stroke(); ink = true; });
     for (const event of ['pointerup', 'pointercancel']) canvas.addEventListener(event, () => { drawing = false; });
     canvas.closest('fieldset').querySelector('[data-clear-signature]').addEventListener('click', clear);
@@ -109,7 +109,7 @@ export const privatesBrowserScript = String.raw`// SPDX-License-Identifier: AGPL
   form.addEventListener('submit', async event => {
     event.preventDefault();
     if (submit.disabled || !checkFields()) return;
-    submit.disabled = true; feedback.textContent = message('busy');
+    submit.disabled = true; announce(message('busy'));
     try {
       const fields = new FormData(form), value = name => String(fields.get(name) || '');
       const [startsAt, instructorId] = value('slot').split('|');

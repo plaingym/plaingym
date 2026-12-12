@@ -42,7 +42,7 @@ configured (or checking it fails, which returns 503 on `/join` and logs
 `join.payments_read_failed` with the gym ID and error name), or the gym has no
 current document or more than eight. With one person
 and the script on, the first and last name and each signer name start from the
-contact name and stay editable. Every field is marked required or optional. With
+contact name and stay editable. Only the optional fields are marked. With
 the script on, a wrong or missing field (a signer name of only spaces or a
 guardian's empty relationship among them) gets its own message before anything is
 posted, and so does a field a refusal names ([README](README.md#fields-of-the-sign-up-forms)).

@@ -6,8 +6,8 @@ import type { PublicBranding, PublicPlan, WaiverTemplate } from '@plaingym/share
 import { formatMoney } from '../../core/money.js';
 import { currentFormattingLocale } from '../../core/context-locale.js';
 import type { LanguageChoice } from '../language.page.js';
-import { button, secondaryButton, publicLayout, phoneField, checkboxClass, fieldErrorClass, fieldMessages, inputClass, optionalLabel,
-  requiredLabel, signatureFileLabel, contactKey } from './page.js';
+import { button, secondaryButton, publicLayout, phoneField, checkboxClass, feedbackClass, fieldErrorClass, fieldMessages, inputClass, optionalLabel,
+  contactKey } from './page.js';
 import { maxJoinMembers } from '@plaingym/shared/contracts';
 import type { JoinInvoice } from './join.service.js';
 
@@ -49,11 +49,11 @@ export function joinPlansPage(input: JoinPageInput & { plans: readonly PublicPla
   return layout(input, text('title'), content);
 }
 /**
- * A typed field, its label marked required unless `required` is false (such a label says itself when it is needed).
+ * A typed field, required unless `required` is false (such a label says itself when it is needed).
  * `within` names the person or document the field belongs to, for the page script's summary of wrong fields.
  */
-function field(t: Translator, name: string, label: string, type = 'text', required = true, autocomplete = 'off', max = 200, value = '', within = '') {
-  return h('label', { for: name, class: 'block space-y-1' }, required ? requiredLabel(t, label) : label,
+function field(name: string, label: string, type = 'text', required = true, autocomplete = 'off', max = 200, value = '', within = '') {
+  return h('label', { for: name, class: 'block space-y-1' }, label,
     h('input', { id: name, name, type, required, autocomplete, maxlength: max, value, 'data-label': within + label, class: inputClass }));
 }
 function waiver(template: WaiverTemplate, member: number, index: number, t: Translator, values: Readonly<Record<string, string>>) {
@@ -66,15 +66,15 @@ function waiver(template: WaiverTemplate, member: number, index: number, t: Tran
     h('input', { type: 'hidden', name: prefix + '-version', value: template.version }),
     h('p', null, text('version', { version: template.version })),
     waiverDocumentView(template, t, undefined, member === 0),
-    h('label', { for: prefix + '-kind', class: 'block space-y-1' }, requiredLabel(t, text('signerKind')),
+    h('label', { for: prefix + '-kind', class: 'block space-y-1' }, text('signerKind'),
       h('select', { id: prefix + '-kind', name: prefix + '-kind', 'data-label': within + text('signerKind'), class: inputClass }, h('option', { value: 'self' }, text('self')), h('option', { value: 'guardian', selected: same && values[prefix + '-kind'] === 'guardian' }, text('guardian')))),
-    field(t, prefix + '-name', text('signerName'), 'text', true, 'name', 200, same ? values[prefix + '-name'] : '', within),
-    field(t, prefix + '-relationship', text('relationship'), 'text', false, 'off', 100, same ? values[prefix + '-relationship'] : '', within),
-    h('p', { id: prefix + '-signature' }, requiredLabel(t, text('signature'))), h('p', { id: prefix + '-help' }, text('signatureHelp')),
+    field(prefix + '-name', text('signerName'), 'text', true, 'name', 200, same ? values[prefix + '-name'] : '', within),
+    field(prefix + '-relationship', text('relationship'), 'text', false, 'off', 100, same ? values[prefix + '-relationship'] : '', within),
+    h('p', { id: prefix + '-signature' }, text('signature')), h('p', { id: prefix + '-help' }, text('signatureHelp')),
     h('canvas', { width: 900, height: 300, class: 'block h-40 w-full touch-none rounded-lg border border-border bg-white', 'aria-labelledby': prefix + '-signature', 'aria-describedby': prefix + '-help' }),
     h('button', { type: 'button', class: secondaryButton, 'data-clear-signature': true }, text('clear')),
-    h('label', { for: prefix + '-image', class: 'block space-y-1' }, signatureFileLabel(t, text('signatureFile')), h('input', { id: prefix + '-image', name: prefix + '-image', type: 'file', accept: 'image/png', 'data-label': within + text('signature'), class: inputClass })),
-    h('label', { class: 'flex min-h-11 items-center gap-3' }, h('input', { type: 'checkbox', name: prefix + '-consent', required: true, checked: same && values[prefix + '-consent'] === 'on', 'data-label': within + text('consent'), class: checkboxClass }), h('span', null, requiredLabel(t, text('consent')))));
+    h('label', { for: prefix + '-image', class: 'block space-y-1' }, text('signatureFile'), h('input', { id: prefix + '-image', name: prefix + '-image', type: 'file', accept: 'image/png', 'data-label': within + text('signature'), class: inputClass })),
+    h('label', { class: 'flex min-h-11 items-center gap-3' }, h('input', { type: 'checkbox', name: prefix + '-consent', required: true, checked: same && values[prefix + '-consent'] === 'on', 'data-label': within + text('consent'), class: checkboxClass }), h('span', null, text('consent'))));
 }
 /** The household, each person joining and every current document they sign. Works as a native multipart form. */
 export function joinFormPage(input: JoinPageInput & { plan: PublicPlan; count: number; templates: readonly WaiverTemplate[]; values?: Readonly<Record<string, string>>; errors?: readonly string[] }) {
@@ -82,18 +82,18 @@ export function joinFormPage(input: JoinPageInput & { plan: PublicPlan; count: n
   const values = input.values ?? {};
   const counter = h('form', { method: 'get', action: '/join', class: panel },
     h('input', { type: 'hidden', name: 'plan', value: plan.id }),
-    h('label', { for: 'members', class: 'block space-y-1' }, requiredLabel(input.t, text('count')), h('select', { id: 'members', name: 'members', class: inputClass },
+    h('label', { for: 'members', class: 'block space-y-1' }, text('count'), h('select', { id: 'members', name: 'members', class: inputClass },
       ...Array.from({ length: maxJoinMembers }, (_, i) => h('option', { value: i + 1, selected: i + 1 === input.count }, text('people', { count: i + 1 }))))),
     h('button', { type: 'submit', class: secondaryButton }, text('update')));
   const people = Array.from({ length: input.count }, (_, i) => h('fieldset', { class: panel, 'data-member': i },
     h('legend', { class: 'text-lg font-semibold' }, text('member', { number: i + 1 })),
-    ...(['firstName', 'lastName'] as const).map(key => field(input.t, `member-${i}-${key}`, text(key), 'text', true, 'off', 200, values[`member-${i}-${key}`], text('member', { number: i + 1 }) + ': ')),
-    field(input.t, `member-${i}-dateOfBirth`, text('dateOfBirth'), 'date', true, 'off', 10, values[`member-${i}-dateOfBirth`], text('member', { number: i + 1 }) + ': '),
+    ...(['firstName', 'lastName'] as const).map(key => field(`member-${i}-${key}`, text(key), 'text', true, 'off', 200, values[`member-${i}-${key}`], text('member', { number: i + 1 }) + ': ')),
+    field(`member-${i}-dateOfBirth`, text('dateOfBirth'), 'date', true, 'off', 10, values[`member-${i}-dateOfBirth`], text('member', { number: i + 1 }) + ': '),
     ...input.templates.map((template, j) => waiver(template, i, j, input.t, values))));
   const form = h('form', { method: 'post', action: '/join', enctype: 'multipart/form-data', 'data-join-form': true, 'data-error-class': fieldErrorClass, class: 'space-y-6' },
     h('input', { type: 'hidden', name: 'planId', value: plan.id }), h('input', { type: 'hidden', name: 'members', value: input.count }),
     h('fieldset', { class: panel }, h('legend', { class: 'text-lg font-semibold' }, text('contact')),
-      field(input.t, 'contactName', text('contactName'), 'text', true, 'name', 200, values.contactName), field(input.t, 'email', text('email'), 'email', true, 'email', 254, values.email),
+      field('contactName', text('contactName'), 'text', true, 'name', 200, values.contactName), field('email', text('email'), 'email', true, 'email', 254, values.email),
       phoneField(input.t, { label: text('phone'), country: input.gym.address?.country,
         ...(values.phoneCountry !== undefined ? { selected: values.phoneCountry } : {}), ...(values.phone !== undefined ? { value: values.phone } : {}) }),
       ...(['smsNoticesConsent', 'smsAnnouncementsConsent'] as const).map(kind => h('label', { class: 'flex min-h-11 items-start gap-3 py-2' },
@@ -106,11 +106,11 @@ export function joinFormPage(input: JoinPageInput & { plan: PublicPlan; count: n
     h('div', { class: panel }, h('label', { for: 'code', class: 'block space-y-1' }, optionalLabel(input.t, text('code')),
       h('input', { id: 'code', name: 'code', type: 'text', autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', maxlength: 40,
         value: values.code ?? '', 'aria-describedby': 'code-help', 'data-label': text('code'), class: inputClass })), h('p', { id: 'code-help', class: 'text-sm text-muted-foreground' }, text('codeHelp'))),
-    h('p', { id: 'feedback', role: 'status', 'aria-live': 'polite', class: 'break-words' }),
+    h('p', { id: 'feedback', role: 'status', 'aria-live': 'polite', class: feedbackClass }),
     h('button', { type: 'submit', class: button }, plan.signupFeeCents === 0 && (plan.trialDays > 0 || plan.amountCents === 0)
       ? text(plan.amountCents > 0 ? 'submitCard' : 'submitFree') : text('submit')),
     ...['failed', 'conflict', 'signatureRequired', 'busy', 'unavailable', 'tooLarge', 'retry', 'limited', 'intakeLimited', 'codeRefused', 'smsPhoneRequired'].map(key => h('span', { hidden: true, 'data-message': key },
-      text(key === 'unavailable' ? contactKey(key, input.gym) : key))),
+      text(['failed', 'unavailable', 'limited', 'intakeLimited'].includes(key) ? contactKey(key, input.gym) : key))),
     h('span', { hidden: true, 'data-message': 'signerRefused' }, input.t('public/pages:signerRefused')),
     ...fieldMessages(input.t));
   // What is due stays in sight; how the form works waits behind a disclosure.
@@ -142,27 +142,29 @@ export function joinStatusPage(input: JoinPageInput & { state: JoinPageState; pr
   const progress = h('div', { class: 'flex items-center gap-3', 'data-join-progress': true },
     h('span', { 'aria-hidden': 'true', class: 'inline-block size-6 shrink-0 animate-spin rounded-full border-4 border-border border-t-foreground motion-reduce:animate-none' }),
     h('span', null, text(state === 'confirmingCard' ? 'confirmingCardProgress' : 'confirmingProgress')));
-  const stalled = h('p', { hidden: true, 'data-join-stalled': true }, text('confirmingStalled'));
+  const stalled = h('p', { hidden: true, 'data-join-stalled': true }, text(contactKey('confirmingStalled', input.gym)));
+  // A message that sends the visitor to the gym.
+  const ask = (key: string) => contactKey(key, input.gym);
   const [title, body, ...next] = {
     continue: ['continueTitle', 'continueBody', h('a', { href: '/join/checkout', class: button }, text('pay'))],
     card: ['submitCard', 'cardBody', h('a', { href: '/join/checkout', class: button }, text('saveCard'))],
     confirming: ['confirmingTitle', 'confirmingBody', progress, stalled, h('a', { href: '/join/return', class: link }, text('checkAgain'))],
     confirmingCard: ['confirmingCardTitle', 'confirmingCardBody', progress, stalled, h('a', { href: '/join/return', class: link }, text('checkAgain'))],
-    manual: ['manualTitle', 'manualBody', h('a', { href: '/join/return', class: link }, text('checkAgain'))],
-    welcomeEmail: ['welcomeTitle', 'welcomeEmail', action('/join/sign-in', 'resend')],
+    manual: ['manualTitle', ask('manualBody'), h('a', { href: '/join/return', class: link }, text('checkAgain'))],
+    welcomeEmail: ['welcomeTitle', ask('welcomeEmail'), action('/join/sign-in', 'resend')],
     resent: ['welcomeTitle', 'resent', action('/join/sign-in', 'resend')],
     // Password mode: no account and no password until staff confirm the person and issue a printed invitation.
     welcomePassword: ['welcomeTitle', 'welcomePassword', h('a', { href: '/portal', class: link }, text('portal'))],
     cancelled: ['cancelledTitle', 'cancelledBody', actions(h('a', { href: '/join/checkout', class: button }, text('pay')), start)],
     cancelledCard: ['cancelledCardTitle', 'cancelledCardBody', actions(h('a', { href: '/join/checkout', class: button }, text('saveCard')), start)],
-    closed: ['closedTitle', 'closedBody', h('a', { href: '/portal', class: link }, text('portal'))],
-    ended: ['endedTitle', 'endedBody', h('a', { href: '/portal', class: link }, text('portal'))],
-    missing: ['missingTitle', 'missingBody', start],
-    unavailable: ['title', contactKey('unavailable', input.gym), start],
-    failed: ['title', 'failed', start],
-    admittedFailed: ['title', 'admittedFailed'],
-    admittedUnavailable: ['title', 'admittedUnavailable'],
-    limited: ['title', 'intakeLimited', start],
+    closed: ['closedTitle', ask('closedBody'), h('a', { href: '/portal', class: link }, text('portal'))],
+    ended: ['endedTitle', ask('endedBody'), h('a', { href: '/portal', class: link }, text('portal'))],
+    missing: ['missingTitle', ask('missingBody'), start],
+    unavailable: ['title', ask('unavailable'), start],
+    failed: ['title', ask('failed'), start],
+    admittedFailed: ['title', ask('admittedFailed')],
+    admittedUnavailable: ['title', ask('admittedUnavailable')],
+    limited: ['title', ask('intakeLimited'), start],
     retry: ['title', 'retry', start],
     // The page has no form to clear the code in: the visitor starts again.
     codeRefused: ['title', 'codeRefusedPage', start],

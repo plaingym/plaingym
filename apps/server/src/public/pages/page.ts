@@ -30,18 +30,20 @@ export const inputClass = 'block min-h-11 w-full rounded-md border border-border
 export const checkboxClass = 'h-6 w-6 shrink-0 aria-invalid:outline-2 aria-invalid:outline-destructive';
 export const panel = 'min-w-0 space-y-4 rounded-xl border border-border bg-card p-4 sm:p-6';
 export const pageText = (t: Translator) => (key: string, values?: Record<string, string | number>) => t('public/pages:' + key, values);
-/** A field's label saying it must be filled in, or may be left empty: the sign-up forms mark each field one way or the other. */
-export const requiredLabel = (t: Translator, label: string) => t('public/pages:requiredLabel', { label });
+/** A field's label saying it may be left empty: the sign-up forms mark only those, as most of their fields are required. */
 export const optionalLabel = (t: Translator, label: string) => t('public/pages:optionalLabel', { label });
-/** A signature image's label: the file is needed only when no signature is drawn. */
-export const signatureFileLabel = (t: Translator, label: string) => t('public/pages:unlessDrawnLabel', { label });
 /** The classes of the message the page script puts under a wrong field; each form hands them to it as `data-error-class`. */
 export const fieldErrorClass = 'break-words text-sm font-semibold text-destructive';
+/** The classes of the line above a form's button: an error's look only while the page script marks it `data-refused`. */
+export const feedbackClass = 'break-words data-[refused]:rounded-lg data-[refused]:border data-[refused]:border-destructive data-[refused]:p-3 data-[refused]:text-sm data-[refused]:font-semibold data-[refused]:text-destructive';
 /** The messages the page scripts put under wrong fields, and the summary that names them. */
 export const fieldMessages = (t: Translator) => ['fixFields', 'fieldRequired', 'fieldEmail', 'fieldDate', 'fieldBirthDate', 'fieldRange', 'fieldInvalid',
   'fieldConsent', 'fieldSignature', 'fieldImage', 'fieldGuardian'].map(key => h('span', { hidden: true, 'data-message': key }, t('public/pages:' + key)));
+/** A stored two-letter country code as the country's name in the page's language; anything else stays as stored. */
+const countryName = (country: string | undefined) => country && /^[A-Z]{2}$/.test(country)
+  ? new Intl.DisplayNames([currentLanguage()], { type: 'region' }).of(country) : country;
 export const addressLines = (address: PublicBranding['address'] = {}) => [address.line1, address.line2,
-  [address.city, address.region, address.postalCode].filter(Boolean).join(', '), address.country]
+  [address.city, address.region, address.postalCode].filter(Boolean).join(', '), countryName(address.country)]
   .filter((line): line is string => !!line?.trim());
 export const telephoneHref = (phone: string) => 'tel:' + phone.replace(/[^+\d]/g, '');
 export const gymLogo = (key: string, name: string) => h('img', {
@@ -104,7 +106,7 @@ export function publicLayout(input: { gym: PublicBranding; title: string; t: Tra
         input.content, contactBlock(input.gym, input.t),
         h('footer', { class: 'flex flex-wrap gap-3' },
           ...links.map(([href, key]) =>
-            h('a', { href, class: 'inline-flex min-h-11 items-center underline', rel: 'noreferrer' }, text(key!))), buildLabelItem(undefined, buildLabel(undefined, undefined, input.t)),
+            h('a', { href, class: 'inline-flex min-h-11 items-center underline', rel: 'noreferrer' }, text(key!))), buildLabelItem(undefined, buildLabel(undefined, undefined, input.t), { visibleName: true }),
           languageSwitcher(input.languages, text('language')))))).toString();
 }
 /**
@@ -116,21 +118,23 @@ export function publicLayout(input: { gym: PublicBranding; title: string; t: Tra
 export function phoneField(t: Translator, options: { label: string; country?: string | null | undefined; selected?: string; value?: string; mark?: FieldMark }) {
   const choices = phoneCountryOptions(currentLanguage());
   const selected = typeof options.selected === 'string' ? options.selected : callingCode(options.country) !== null ? options.country!.toUpperCase() : '';
-  return h('div', { class: 'space-y-1' },
-    h('label', { for: 'phoneCountry', class: 'block' }, optionalLabel(t, t('shell/phone:country'))),
-    h('select', { id: 'phoneCountry', name: 'phoneCountry', class: inputClass },
-      h('option', { value: '', selected: selected === '' }, t('shell/phone:choose')),
-      ...choices.map(choice => h('option', {
-        value: choice.value,
-        'data-calling-code': choice.callingCode,
-        'data-international-prefix': internationalPrefixList(choice.callingCode).join(' '),
-        ...(keepsInternationalPrefix(choice.callingCode) ? { 'data-keep-prefix': 'true' } : {}),
-        selected: choice.value === selected,
-      }, choice.label))),
-    h('label', { for: 'phone', class: 'block' }, optionalLabel(t, options.label)),
-    h('input', { id: 'phone', name: 'phone', type: 'tel', autocomplete: 'tel', maxlength: 95, 'data-label': options.label,
-      ...(options.value !== undefined ? { value: options.value } : {}), ...options.mark?.attributes, class: inputClass }),
-    options.mark?.note ?? null);
+  return h('div', { class: 'space-y-4' },
+    h('div', { class: 'space-y-1' },
+      h('label', { for: 'phoneCountry', class: 'block' }, optionalLabel(t, t('shell/phone:country'))),
+      h('select', { id: 'phoneCountry', name: 'phoneCountry', class: inputClass },
+        h('option', { value: '', selected: selected === '' }, t('shell/phone:choose')),
+        ...choices.map(choice => h('option', {
+          value: choice.value,
+          'data-calling-code': choice.callingCode,
+          'data-international-prefix': internationalPrefixList(choice.callingCode).join(' '),
+          ...(keepsInternationalPrefix(choice.callingCode) ? { 'data-keep-prefix': 'true' } : {}),
+          selected: choice.value === selected,
+        }, choice.label)))),
+    h('div', { class: 'space-y-1' },
+      h('label', { for: 'phone', class: 'block' }, optionalLabel(t, options.label)),
+      h('input', { id: 'phone', name: 'phone', type: 'tel', autocomplete: 'tel', maxlength: 95, 'data-label': options.label,
+        ...(options.value !== undefined ? { value: options.value } : {}), ...options.mark?.attributes, class: inputClass }),
+      options.mark?.note ?? null));
 }
 /** A field of a redisplayed form: the attributes that mark its input wrong, and the message that goes under it. */
 export interface FieldMark { attributes: Readonly<Record<string, string>>; note: ReturnType<typeof h> | null }
@@ -169,16 +173,20 @@ export function intakePage(input: IntakePageInput) {
   } };
   const field = (name: string, label: string, type = 'text', autocomplete = 'off', max = 200) => {
     const mark = redisplay?.mark(name, text(label)) ?? unmarked;
-    return [h('label', { for: name, class: 'block space-y-1' }, requiredLabel(input.t, text(label)),
+    return [h('label', { for: name, class: 'block space-y-1' }, text(label),
       h('input', { id: name, name, type, required: true, autocomplete, maxlength: max, 'data-label': text(label),
         ...(redisplay ? { value: redisplay.values[name] ?? '' } : {}), ...mark.attributes, class: inputClass })), mark.note];
   };
   const fee = input.kind === 'drop-in' ? h('p', { class: 'font-semibold' }, input.dropInFee
     ? text(input.dropInFee.plusTax ? 'feePlusTax' : 'fee', { amount: formatMoney(input.dropInFee.amountCents, input.dropInFee.currency, currentFormattingLocale()) }) : text(contactKey('feeUnknown', input.gym))) : null;
+  const heading = (key: string) => h('h2', { class: 'text-xl font-semibold' }, text(key));
   const form = () => {
     const fields = [
+      // The headings say whose name each block asks for: the person training, then whoever the gym answers.
+      heading('participantHeading'),
       ...field('firstName', 'firstName', 'text', 'given-name'), ...field('lastName', 'lastName', 'text', 'family-name'),
-      ...field('dateOfBirth', 'dateOfBirth', 'date', 'bday'), ...field('contactName', 'contactName', 'text', 'name'),
+      ...field('dateOfBirth', 'dateOfBirth', 'date', 'bday'),
+      heading('contactHeading'), ...field('contactName', 'contactName', 'text', 'name'),
       ...field('email', 'email', 'email', 'email', 254),
       phoneField(input.t, { label: text('phone'), country: input.gym.address?.country,
         ...(redisplay ? { selected: redisplay.values.phoneCountry ?? '', value: redisplay.values.phone ?? '', mark: redisplay.mark('phone', text('phone')) } : {}) }),
@@ -188,21 +196,22 @@ export function intakePage(input: IntakePageInput) {
     const changed = !!redisplay && (input.templates ?? []).some((template, i) => !sameDocument(redisplay.values, template, i));
     const summary = redisplay ? h('div', { role: 'alert', tabindex: -1, autofocus: true, class: 'space-y-2 break-words rounded-lg border border-destructive p-3', 'data-refused-summary': true },
       changed ? h('p', { class: fieldErrorClass }, text('documentsChanged')) : null,
-      marked.length || !changed ? h('p', { class: fieldErrorClass }, marked.length ? text('fixFields') + ' ' + marked.join(', ') : text('failed')) : null,
+      marked.length || !changed ? h('p', { class: fieldErrorClass }, marked.length ? text('fixFields') + ' ' + marked.join(', ') : text(contactKey('failed', input.gym))) : null,
       input.kind === 'drop-in' ? h('p', null, text('signatureAgain')) : null) : null;
     return h('form', { method: 'post', action: '/' + input.kind, enctype: input.kind === 'drop-in' ? 'multipart/form-data' : 'application/x-www-form-urlencoded',
       'data-public-form': input.kind, 'data-error-class': fieldErrorClass, class: panel },
       summary,
       h('p', null, text(input.kind === 'trial' ? 'trialHelp' : 'drop-inHelp')),
       ...fields,
-      h('p', { id: 'feedback', role: 'status', 'aria-live': 'polite', class: 'break-words' }),
+      h('p', { id: 'feedback', role: 'status', 'aria-live': 'polite', class: feedbackClass }),
       h('button', { type: 'submit', class: button }, text('submit')),
-      ...['failed', 'conflict', 'signatureRequired', 'signerRefused', 'guardianRequired', 'busy', 'retry', 'limited', 'intakeLimited'].map(key => h('span', { hidden: true, 'data-message': key }, text(key))),
+      ...['failed', 'conflict', 'signatureRequired', 'signerRefused', 'guardianRequired', 'busy', 'retry', 'limited', 'intakeLimited'].map(key => h('span', { hidden: true, 'data-message': key },
+        text(['failed', 'limited', 'intakeLimited'].includes(key) ? contactKey(key, input.gym) : key))),
       ...fieldMessages(input.t));
   };
+  const outcome = input.state === 'received' ? 'receivedBody' : input.state === 'limited' ? 'intakeLimited' : input.state;
   const content = h('section', { class: 'space-y-4' }, fee,
-    input.state ? h('section', { class: panel, role: 'status' }, h('p', null, text(input.state === 'received' ? 'receivedBody' : input.state === 'limited' ? 'intakeLimited'
-      : input.state === 'unavailable' ? contactKey('unavailable', input.gym) : input.state)))
+    outcome ? h('section', { class: panel, role: 'status' }, h('p', null, text(outcome === 'receivedBody' || outcome === 'retry' ? outcome : contactKey(outcome, input.gym))))
       : form());
   return publicLayout({ gym: input.gym, title, t: input.t, content, script: !input.state, privates: input.privates, languages: input.languages });
 }
@@ -223,19 +232,19 @@ export function waiverForm(template: WaiverTemplate, i: number, t: Translator, r
     h('p', null, text('version', { version: template.version })),
     waiverDocumentView(template, t),
     h('p', null, text('guardianHelp')),
-    h('label', { for: prefix + '-kind', class: 'block space-y-1' }, requiredLabel(t, text('signerKind')),
+    h('label', { for: prefix + '-kind', class: 'block space-y-1' }, text('signerKind'),
       h('select', { id: prefix + '-kind', name: prefix + '-kind', 'data-label': named('signerKind'), ...kind.attributes, class: inputClass },
         h('option', { value: 'self' }, text('self')), h('option', { value: 'guardian', selected: typed('kind') === 'guardian' }, text('guardian')))), kind.note,
-    h('label', { for: prefix + '-name', class: 'block space-y-1' }, requiredLabel(t, text('signerName')), h('input', { id: prefix + '-name', name: prefix + '-name', required: true, maxlength: 200, 'data-label': named('signerName'),
+    h('label', { for: prefix + '-name', class: 'block space-y-1' }, text('signerName'), h('input',{ id: prefix + '-name', name: prefix + '-name', required: true, maxlength: 200, 'data-label': named('signerName'),
       ...(redisplay ? { value: typed('name') ?? '' } : {}), ...name.attributes, class: inputClass })), name.note,
     h('label', { for: prefix + '-relationship', class: 'block space-y-1' }, text('relationship'), h('input', { id: prefix + '-relationship', name: prefix + '-relationship', maxlength: 100, 'data-label': named('relationship'),
       ...(redisplay ? { value: typed('relationship') ?? '' } : {}), ...relationship.attributes, class: inputClass })), relationship.note,
-    h('p', { id: prefix + '-signature' }, requiredLabel(t, text('signature'))), h('p', { id: prefix + '-help' }, text('signatureHelp')),
+    h('p', { id: prefix + '-signature' }, text('signature')), h('p', { id: prefix + '-help' }, text('signatureHelp')),
     h('canvas', { width: 900, height: 300, class: 'block h-40 w-full touch-none rounded-lg border border-border bg-white', 'aria-labelledby': prefix + '-signature', 'aria-describedby': prefix + '-help' }),
     h('button', { type: 'button', class: secondaryButton, 'data-clear-signature': true }, text('clear')),
-    h('label', { for: prefix + '-image', class: 'block space-y-1' }, signatureFileLabel(t, text('signatureFile')), h('input', { id: prefix + '-image', name: prefix + '-image', type: 'file', accept: 'image/png', 'data-label': named('signature'), ...image.attributes, class: inputClass })),
+    h('label', { for: prefix + '-image', class: 'block space-y-1' }, text('signatureFile'), h('input',{ id: prefix + '-image', name: prefix + '-image', type: 'file', accept: 'image/png', 'data-label': named('signature'), ...image.attributes, class: inputClass })),
     image.note ?? (redisplay ? h('p', { class: 'text-sm font-semibold' }, text('signatureAgain')) : null),
-    h('label', { class: 'flex min-h-11 items-center gap-3' }, h('input', { type: 'checkbox', name: prefix + '-consent', required: true, checked: typed('consent') === 'on', 'data-label': named('consent'), ...consent.attributes, class: checkboxClass }), h('span', null, requiredLabel(t, text('consent')))), consent.note);
+    h('label', { class: 'flex min-h-11 items-center gap-3' }, h('input', { type: 'checkbox', name: prefix + '-consent', required: true, checked: typed('consent') === 'on', 'data-label': named('consent'), ...consent.attributes, class: checkboxClass }), h('span', null, text('consent'))), consent.note);
 }
 
 const rgb = (hex: string) => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));

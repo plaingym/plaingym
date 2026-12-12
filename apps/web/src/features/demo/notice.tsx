@@ -15,7 +15,7 @@ import { Dialog } from '../../components/ui/dialog.js';
 import { LoadingState } from '../../components/ui/states.js';
 import { saveToken } from '../kiosk/api.js';
 import { ApiError, createJsonTransport } from '../../lib/api.js';
-import { displayLocale, t } from '../../lib/i18n.js';
+import { t } from '../../lib/i18n.js';
 import { cn } from '../../lib/utils.js';
 const request = createJsonTransport();
 type DemoDiscovery = ReturnType<typeof demoEntryResponse.parse>['data'];
@@ -219,11 +219,10 @@ export function DemoSignInButtons({ members = [], className }: { members?: reado
       <span className="min-w-0 truncate">{member.name}</span></Button>)}
   </div>;
 }
-const shortTime = (iso: string) => new Date(iso).toLocaleString(displayLocale(), { weekday: 'short', hour: 'numeric', minute: '2-digit' });
 /** Which sandbox this is and, for a private copy, when it expires. */
 function SandboxSummary({ showcase, expires }: { showcase: boolean; expires: string }) {
   return <><span className="font-semibold">{t(showcase ? 'demo/demo:sharedTitle' : 'demo/demo:sandbox')}</span>
-    {!showcase && <>{' · '}<span className="text-muted-foreground">{t('demo/demo:barExpires', { time: shortTime(expires) })}</span></>}</>;
+    {!showcase && <>{' · '}<span className="text-muted-foreground">{t('demo/demo:barExpires', { time: instantLabel(expires) })}</span></>}</>;
 }
 /** A sandbox's demo controls inside a shell's header, so they cover nothing of its pages: the Demo menu button (short on a
  * phone) and, on a wide screen, the sandbox and its expiry. While one is on the page, `DemoNotice` floats none of its

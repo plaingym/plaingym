@@ -303,7 +303,8 @@ it.each([['en', 'en', 'sign_waiver'], ['pt-BR', 'pt-BR', 'onboarding'], ['pt-BR'
 it('keeps the generic message for any other refused signature, and brings it into view too', async () => {
   const page = refusedSignature('en', 'sign_waiver', new AppError('invalid_request', 'The request is invalid.'));
   await page.settled();
-  expect(page.feedback.textContent).toBe(page.text('failed'));
+  // The page was rendered without the gym's contact details, so it says to ask there.
+  expect(page.feedback.textContent).toBe(page.text('failedInPerson'));
   expect(scrolled.mock.contexts).toEqual([page.feedback]);
 });
 it('stays where it is when a signature is accepted and the page loads again', async () => {

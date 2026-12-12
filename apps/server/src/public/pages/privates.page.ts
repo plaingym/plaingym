@@ -5,7 +5,7 @@ import type { PrivateCancelOutcome, PublicBranding, PublicPrivateOptions, Waiver
 import { readableZone } from '@plaingym/shared/time';
 import { currentFormattingLocale } from '../../core/context-locale.js';
 import type { LanguageChoice } from '../language.page.js';
-import { button, contactKey, disclosure, fieldErrorClass, fieldMessages, inputClass, panel, phoneField, publicLayout, requiredLabel, secondaryButton, waiverForm } from './page.js';
+import { button, contactKey, disclosure, feedbackClass, fieldErrorClass, fieldMessages, inputClass, panel, phoneField, publicLayout, secondaryButton, waiverForm } from './page.js';
 import type { PublicPrivateView } from './privates.js';
 
 /**
@@ -52,12 +52,12 @@ export function privatesPage(input: PrivatesPageInput) {
   if (options.state === 'unavailable')
     return layout(input, title, h('section', { class: panel, role: 'status' }, h('p', null, text(contactKey('unavailable', input.gym)))));
   const field = (name: string, label: string, type = 'text', autocomplete = 'off', max = 200) =>
-    h('label', { for: name, class: 'block space-y-1' }, requiredLabel(input.t, label),
+    h('label', { for: name, class: 'block space-y-1' }, label,
       h('input', { id: name, name, type, required: true, autocomplete, maxlength: max, 'data-label': label, class: inputClass }));
   const pages = (key: string) => input.t('public/pages:' + key);
   const pays = options.pay;
   const payment = pays.length > 1
-    ? h('fieldset', { class: 'space-y-2' }, h('legend', { class: 'font-semibold' }, requiredLabel(input.t, text('pay'))),
+    ? h('fieldset', { class: 'space-y-2' }, h('legend', { class: 'font-semibold' }, text('pay')),
       ...pays.map((pay, i) => h('label', { class: timeClasses.choice },
         h('input', { type: 'radio', name: 'pay', value: pay, checked: i === 0, class: timeClasses.radio }),
         h('span', null, text(pay === 'online' ? 'payOnline' : 'payGym')))))
@@ -75,14 +75,14 @@ export function privatesPage(input: PrivatesPageInput) {
   // disabled until the script runs, so pressing Enter in a field never submits the form natively.
   const form = h('form', { method: 'post', action: '/privates', class: panel, 'data-privates-form': true, 'data-timezone': readableZone(options.timezone),
     'data-locale': currentFormattingLocale(), 'data-error-class': fieldErrorClass },
-    h('noscript', null, h('p', { class: 'font-semibold' }, text('noscript'))),
-    h('label', { for: 'lessonType', class: 'block space-y-1' }, requiredLabel(input.t, text('lessonType')),
+    h('noscript', null, h('p', { class: 'font-semibold' }, text(contactKey('noscript', input.gym)))),
+    h('label', { for: 'lessonType', class: 'block space-y-1' }, text('lessonType'),
       h('select', { id: 'lessonType', name: 'lessonTypeId', required: true, 'data-label': text('lessonType'), class: inputClass },
         ...options.lessonTypes.map(type => h('option', { value: type.id }, text('typeTitle', { name: type.name, count: type.durationMinutes }))))),
-    h('label', { for: 'date', class: 'block space-y-1' }, requiredLabel(input.t, text('date')),
+    h('label', { for: 'date', class: 'block space-y-1' }, text('date'),
       h('input', { id: 'date', name: 'date', type: 'date', required: true, min: options.from, max: options.to, value: options.from, 'data-label': text('date'), class: inputClass })),
     h('fieldset', { class: 'min-w-0 space-y-2', 'aria-describedby': 'times-help', 'data-label': text('times') },
-      h('legend', { class: 'font-semibold' }, requiredLabel(input.t, text('times'))),
+      h('legend', { class: 'font-semibold' }, text('times')),
       h('p', { id: 'times-help' }, text('timesHelp')),
       h('div', { id: 'times', class: 'space-y-3', 'aria-live': 'polite' }, h('p', null, text('chooseDate')))),
     h('h2', { class: 'text-xl font-semibold' }, text('contact')),
@@ -96,13 +96,14 @@ export function privatesPage(input: PrivatesPageInput) {
     ...(input.templates.length ? [h('h2', { class: 'text-xl font-semibold' }, text('waivers')), h('p', null, text('waiversHelp'))] : []),
     ...input.templates.map((template, i) => waiverForm(template, i, input.t)),
     payment,
-    h('p', { id: 'feedback', role: 'status', 'aria-live': 'polite', class: 'break-words' }),
+    h('p', { id: 'feedback', role: 'status', 'aria-live': 'polite', class: feedbackClass }),
     h('button', { type: 'submit', class: button, hidden: true, disabled: true, 'data-privates-submit': true }, text('submit')),
     ...['busy', 'failed', 'timeTaken', 'timeUnavailable', 'membersOnly', 'waiversRequired', 'paymentMode', 'checkoutUnavailable', 'limited',
       'intakeLimited', 'retry', 'conflict', 'signatureRequired', 'signerRefused', 'guardianRequired', 'chooseDate', 'chooseTime', 'loadingTimes',
       'noTimes', 'timesFailed']
       .map(key => h('span', { hidden: true, 'data-message': key },
-        ['conflict', 'signatureRequired', 'signerRefused', 'guardianRequired'].includes(key) ? pages(key) : text(key))),
+        ['conflict', 'signatureRequired', 'signerRefused', 'guardianRequired'].includes(key) ? pages(key)
+          : text(key === 'intakeLimited' ? contactKey(key, input.gym) : key))),
     ...fieldMessages(input.t));
   return layout(input, title, h('div', { class: 'space-y-6' }, h('p', null, text('intro')), prices, form, pageScript()));
 }
@@ -124,12 +125,14 @@ export function privatesStatusPage(input: PrivatesStatusInput) {
   const holdEnds = view?.booking.holdExpiresAt
     ? new Intl.DateTimeFormat(currentFormattingLocale(), { timeStyle: 'short', timeZone: view.timezone }).format(new Date(view.booking.holdExpiresAt)) : '';
   const paid = view && (view.booking.payment === 'checkout' || view.invoicePaid);
+  // A message that sends the visitor to the gym.
+  const ask = (key: string) => text(contactKey(key, input.gym));
   const parts: Record<PrivatesStatusState, [string, ...(ReturnType<typeof h> | string | null)[]]> = {
     confirming: ['confirmingTitle', text('confirmingBody'),
       h('p', { hidden: true, 'data-privates-stalled': true }, text('confirmingStalled')),
       h('a', { href: '/privates/return', class: linkClass }, text('checkAgain'))],
     confirmed: ['confirmedTitle', view ? lesson(view, input) : null, h('p', { class: 'font-semibold' }, text(paid ? 'paid' : 'payGym')),
-      text('cancelHelp')],
+      ask('cancelHelp')],
     held: ['heldTitle', view ? lesson(view, input) : null, text('heldBody', { time: holdEnds }),
       h('form', { method: 'post', action: '/privates/release' }, h('button', { type: 'submit', class: secondaryButton }, text('release'))), again],
     processing: ['processingTitle', text('processingBody'), h('a', { href: '/privates/return', class: linkClass }, text('checkAgain'))],
@@ -138,10 +141,10 @@ export function privatesStatusPage(input: PrivatesStatusInput) {
     missing: ['missingTitle', text('missingBody'), again],
     cancelOffer: ['cancelTitle', view ? lesson(view, input) : null, text('cancelOfferBody'),
       h('form', { method: 'post', action: input.action ?? '' }, h('button', { type: 'submit', class: button }, text('cancelSubmit')))],
-    cancelContact: ['changeTitle', view ? lesson(view, input) : null, text('cancelContact')],
+    cancelContact: ['changeTitle', view ? lesson(view, input) : null, ask('cancelContact')],
     cancelDone: ['cancelDoneTitle', view ? lesson(view, input) : null, text('outcome_' + (input.outcome ?? 'kept'))],
-    cancelHeld: ['changeTitle', text('cancelHeld')],
-    linkMissing: ['linkMissingTitle', text('linkMissingBody')],
+    cancelHeld: ['changeTitle', ask('cancelHeld')],
+    linkMissing: ['linkMissingTitle', ask('linkMissingBody')],
   };
   const [title, ...content] = parts[state], waiting = state === 'confirming';
   return layout(input, text(title), h('section', { class: panel, role: 'status', ...(waiting ? { 'aria-live': 'polite', 'data-privates-confirming': true } : {}) },
