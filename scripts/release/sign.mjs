@@ -33,6 +33,8 @@ const digestPattern = /^sha256:[a-f0-9]{64}$/;
 const releasedPattern = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/;
 const postgresPattern = /^postgres:18(\.[0-9]{1,3})?@sha256:[a-f0-9]{64}$/;
 const caddyPattern = /^caddy:2\.[0-9]{1,3}\.[0-9]{1,3}-alpine@sha256:[a-f0-9]{64}$/;
+// deploy/lib.sh's tunnel_image_pattern.
+const tunnelPattern = /^cloudflare\/cloudflared:[0-9]{4}\.[0-9]{1,2}\.[0-9]{1,3}@sha256:[a-f0-9]{64}$/;
 const sigName = 'release-manifest.txt.sig';
 /** The draft's assets: the manifest, the deploy archive, bootstrap.sh and the Compose install's assets the tag lists;
  * publishing adds the signature. */
@@ -193,6 +195,14 @@ export function expectedRelease({ commit, version, repository, image, publicKeyP
   })];
   const postgres = composeImage(composeText, 'postgres'), caddy = composeImage(composeText, 'caddy');
   if (!postgresPattern.test(postgres) || !caddyPattern.test(caddy)) throw new Error(`${commit}'s compose.yaml must pin postgres:18 and caddy:2.N.N-alpine by digest.`);
+  // The Cloudflare Tunnel image the tag's compose.nas.yaml pins, which deploy-assets.sh lists after Caddy's from the
+  // release whose lib.sh has tunnel_image_pattern; an older tag's manifest has none.
+  /** @type {string | undefined} */
+  let tunnel;
+  if (/^tunnel_image_pattern=/m.test(libText)) {
+    tunnel = composeImage(files.get('deploy/compose.nas.yaml')?.toString('utf8') ?? '', 'tunnel');
+    if (!tunnelPattern.test(tunnel)) throw new Error(`${commit}'s compose.nas.yaml must pin cloudflare/cloudflared:YYYY.M.N by digest for its tunnel service.`);
+  }
   // publish.sh: `find . -type f | LC_ALL=C sort | xargs sha256sum | sha256sum` in the migrations folder.
   const prefix = 'packages/db/src/migrations/';
   const migrationFiles = entries.filter((entry) => entry.name.startsWith(prefix) && entry.type !== '5');
@@ -224,12 +234,13 @@ export function expectedRelease({ commit, version, repository, image, publicKeyP
     nasNames,
     nas,
     updaterImage,
+    tunnelImage: tunnel,
     /** The manifest publish.sh writes, given the image digests and release time only the draft can say. */
     manifest: ({ digest, amd64, arm64, updater, released, archiveHash }) => [
       'format=plaingym-release-manifest/2', `version=${version}`, `image=${image}`, `digest=${digest}`, `rollback_floor=${floor}`,
       `digest.linux/amd64=${amd64}`, `digest.linux/arm64=${arm64}`,
       `deploy_archive=plaingym-deploy-${version}.tar.gz`, `deploy_archive_sha256=sha256:${archiveHash}`,
-      ...hostLines, `postgres_image=${postgres}`, `caddy_image=${caddy}`, ...(updaterImage ? [`updater_image=${updaterImage}@${updater}`] : []),
+      ...hostLines, `postgres_image=${postgres}`, `caddy_image=${caddy}`, ...(tunnel ? [`tunnel_image=${tunnel}`] : []), ...(updaterImage ? [`updater_image=${updaterImage}@${updater}`] : []),
       ...nasManifestLines(nas(digest, updater)),
       `revision=${commit}`, `migrations=sha256:${sha256(Buffer.from(sums))}`, `released=${released}`, ''].join('\n'),
   };

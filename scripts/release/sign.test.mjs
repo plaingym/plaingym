@@ -192,6 +192,15 @@ test('a draft passes only when its manifest, deploy archive and bootstrap.sh are
   for (const to of [`updater_image=ghcr.io/someone/updater:v1.2.3@${digest('9')}`, `updater_image=ghcr.io/release-test/updater:v1.2.4@${digest('9')}`])
     refused({ ...draft, manifest: Buffer.from(manifest.replace(/^updater_image=.*$/m, to)) }, /manifest differs from the tag's/);
   refused({ ...draft, manifest: Buffer.from(manifest.replace(/^updater_image=.*\n/m, '')) }, /no valid updater_image line/);
+  // The Cloudflare Tunnel image: the one the tag's compose.nas.yaml pins for its tunnel service, right after Caddy's.
+  const tunnelPin = /^ {2}tunnel:\n(?: {4}#.*\n)* {4}image: (\S+)$/m.exec(git(['show', `${head}:deploy/compose.nas.yaml`]))?.[1];
+  assert.match(expected.tunnelImage ?? '', /^cloudflare\/cloudflared:\d{4}\.\d{1,2}\.\d{1,3}@sha256:[a-f0-9]{64}$/);
+  assert.equal(expected.tunnelImage, tunnelPin);
+  const lines = manifest.split('\n');
+  assert.equal(lines[lines.findIndex((line) => line.startsWith('caddy_image=')) + 1], `tunnel_image=${tunnelPin}`);
+  for (const to of [`tunnel_image=${tunnelPin.replace(/@.*/, `@${digest('7')}`)}`, `tunnel_image=cloudflare/cloudflared:2020.1.0@${tunnelPin.replace(/^.*@/, '')}`])
+    refused({ ...draft, manifest: Buffer.from(manifest.replace(/^tunnel_image=.*$/m, to)) }, /manifest differs from the tag's/);
+  refused({ ...draft, manifest: Buffer.from(manifest.replace(/^tunnel_image=.*\n/m, '')) }, /manifest differs from the tag's/);
   // The stamps are the version's and the key's.
   const library = gunzipSync(draft.archive).includes(Buffer.from(`\nupdater_version=${version}\n`));
   assert.ok(library);
@@ -247,6 +256,35 @@ test('a tag from before the updater sidecar expects no updater image, as its own
   const draft = draftFor(older);
   assert.doesNotMatch(draft.manifest.toString('utf8'), /^updater_image=/m);
   assert.deepEqual(checkDraft(draft, older), { digest: digest('a'), amd64: digest('b'), arm64: digest('c') });
+});
+
+/** expectedRelease for HEAD with some of its deploy files changed, as an older or broken tag has them. */
+const releaseWith = (changes) => expectedRelease({ commit: head, version, repository, image, publicKeyPem: release.publicKey, run: (command, args, options) => {
+  const output = defaultRun(command, args, options);
+  if (command !== 'git' || args[0] !== 'archive') return output;
+  return writeTar(readTar(output).filter((entry) => entry.type === '0' || entry.type === '5')
+    .map((entry) => ({ name: entry.name, type: entry.type, mode: entry.mode, mtime: entry.mtime, uid: 0,
+      data: changes[entry.name] ? Buffer.from(changes[entry.name](entry.data.toString('utf8'))) : entry.data })));
+} });
+
+test('a tag from before the tunnel image was listed expects no tunnel_image line, as its own deploy-assets.sh wrote none', () => {
+  const older = releaseWith({ 'deploy/lib.sh': (text) => text.replace(/^tunnel_image_pattern=.*\n/m, '') });
+  assert.equal(older.tunnelImage, undefined);
+  const draft = draftFor(older);
+  assert.doesNotMatch(draft.manifest.toString('utf8'), /^tunnel_image=/m);
+  assert.deepEqual(checkDraft(draft, older), imagesOf(older));
+  // Its draft with the line a newer release has differs from what the tag gives.
+  const added = draft.manifest.toString('utf8').replace(/^(caddy_image=.*\n)/m, `$1tunnel_image=${expected.tunnelImage}\n`);
+  assert.throws(() => checkDraft({ ...draft, manifest: Buffer.from(added) }, older), /manifest differs from the tag's/);
+});
+
+test('a tag whose compose.nas.yaml pins another tunnel image, or none, has no release', () => {
+  const tunnelImage = /^( {4}image: )cloudflare\/cloudflared:.*$/m;
+  for (const change of [(text) => text.replace(tunnelImage, '$1cloudflare/cloudflared:latest'),
+    (text) => text.replace(tunnelImage, `$1cloudflare/cloudflared:2026.12.0`),
+    (text) => text.replace(tunnelImage, `$1example/cloudflared:2026.12.0@${digest('7')}`),
+    (text) => text.replace(/^ {2}tunnel:\n/m, '  other:\n')])
+    assert.throws(() => releaseWith({ 'deploy/compose.nas.yaml': change }), /compose\.nas\.yaml must pin cloudflare\/cloudflared:YYYY\.M\.N by digest/);
 });
 
 /** GitHub as `gh` answers for one draft (and, optionally, other releases), recording every write. */

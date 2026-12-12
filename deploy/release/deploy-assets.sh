@@ -11,7 +11,8 @@
 # deploy/ folder with only that stamp added. The archive is built
 # from Git, never the working tree, with fixed owners, modes and times, so the same inputs give the same bytes.
 # DIR also gets the manifest lines publish.sh signs: host-digests.txt, the host files' SHA-256s, and
-# infrastructure-images.txt, the PostgreSQL and Caddy images COMMIT's compose.yaml pins.
+# infrastructure-images.txt, the PostgreSQL and Caddy images COMMIT's compose.yaml pins and the Cloudflare Tunnel
+# image its compose.nas.yaml pins.
 set -eu
 umask 077
 ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
@@ -78,7 +79,12 @@ caddy_image=$(compose_image "$stage/deploy/compose.yaml" caddy)
 if ! printf '%s\n' "$postgres_image" | grep -Eq "$postgres_image_pattern" || ! printf '%s\n' "$caddy_image" | grep -Eq "$caddy_image_pattern"; then
   fail 'deploy/compose.yaml must pin postgres:18 and caddy:2.N.N-alpine by digest.'
 fi
-printf 'postgres_image=%s\ncaddy_image=%s\n' "$postgres_image" "$caddy_image" > "$out/infrastructure-images.txt"
+# The Cloudflare Tunnel image COMMIT's compose.nas.yaml pins for the one-file Compose install's tunnel route.
+tunnel_image=
+[ ! -f "$stage/deploy/compose.nas.yaml" ] || tunnel_image=$(compose_image "$stage/deploy/compose.nas.yaml" tunnel)
+printf '%s\n' "$tunnel_image" | grep -Eq "$tunnel_image_pattern" \
+  || fail 'deploy/compose.nas.yaml must pin cloudflare/cloudflared:YYYY.M.N by digest for its tunnel service.'
+printf 'postgres_image=%s\ncaddy_image=%s\ntunnel_image=%s\n' "$postgres_image" "$caddy_image" "$tunnel_image" > "$out/infrastructure-images.txt"
 key=$(sed '/^-----/d' "$stage/deploy/release-signing.pem" | tr -d '\r\n')
 printf '%s\n' "$key" | grep -Eq '^[A-Za-z0-9+/]{1,64}={0,2}$' || fail 'The public key does not fit on one PEM line.'
 archive="$out/plaingym-deploy-$version.tar.gz"

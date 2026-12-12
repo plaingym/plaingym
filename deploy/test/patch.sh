@@ -1213,6 +1213,18 @@ make_install infra-manifest
     # shellcheck disable=SC2086 # Two words without spaces.
     if images_accepted $refused; then echo "manifest_check accepted: $refused" >&2; exit 1; fi
   done
+  # The Cloudflare Tunnel image stands apart from that rule: with both, or neither, and only by its date tag and digest.
+  tunnel_accepted() { # TUNNEL POSTGRES CADDY
+    images_accepted "$2" "$3" && cp "$temporary/images-manifest" "$temporary/tunnel-manifest" \
+      && printf 'tunnel_image=%s\n' "$1" >> "$temporary/tunnel-manifest" && manifest_check "$temporary/tunnel-manifest" v1.2.5
+  }
+  T1="cloudflare/cloudflared:2026.12.0@$(infra_digest 8)"
+  tunnel_accepted "$T1" "$P1" "$C1"
+  tunnel_accepted "$T1" - -
+  for refused in "cloudflare/cloudflared:latest@$(infra_digest 8)" cloudflare/cloudflared:2026.12.0 \
+    "example/cloudflared:2026.12.0@$(infra_digest 8)" "cloudflare/cloudflared:26.12.0@$(infra_digest 8)" "cloudflared:2026.12.0@$(infra_digest 8)"; do
+    if tunnel_accepted "$refused" "$P1" "$C1"; then echo "manifest_check accepted tunnel_image=$refused" >&2; exit 1; fi
+  done
 )
 
 # Newer images: both are pulled and checked while the app runs, PostgreSQL moves after the snapshot while the app is

@@ -1884,6 +1884,7 @@ host.systemd/plaingym-update.service=sha256:<64 hex digits>
 host.systemd/plaingym-update.timer=sha256:<64 hex digits>
 postgres_image=postgres:18@sha256:<64 hex digits>
 caddy_image=caddy:2.11.9-alpine@sha256:<64 hex digits>
+tunnel_image=cloudflare/cloudflared:2026.12.0@sha256:<64 hex digits>
 updater_image=ghcr.io/plaingym/updater:v1.2.3@sha256:<64 hex digits>
 nas.compose.yaml=sha256:<64 hex digits>
 nas.compose-files.zip=sha256:<64 hex digits>
@@ -1900,6 +1901,13 @@ released=2026-11-03T12:00:00Z
   `postgres:18` or `postgres:18.N`, and `caddy:2.N.N-alpine`, by digest). The updater
   moves installs to them ([PostgreSQL and Caddy images](../docs/update-reference.md#postgresql-and-caddy-images));
   both or neither must be present, and older updaters ignore them.
+* `tunnel_image` is the Cloudflare Tunnel image the tagged commit's `compose.nas.yaml`
+  pins for its `tunnel` service ([The one-file Compose install](#the-one-file-compose-install)),
+  which `deploy-assets.sh` reads (it refuses any other than
+  `cloudflare/cloudflared:YYYY.M.N`, by digest). `manifest_check` refuses a malformed
+  one and accepts a manifest without it, as every release before it was listed has;
+  it isn't part of the PostgreSQL and Caddy images' both-or-neither rule. Installs
+  and the updater don't read it.
 * `updater_image` is the updater sidecar's multi-arch index, tagged with the version
   (`+` as `_`), which the release's `compose.yaml` pins. `manifest_check` refuses one that
   isn't `NAME:TAG@sha256:…` with this version's tag; releases before the sidecar have

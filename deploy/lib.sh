@@ -41,6 +41,9 @@ postgres_image_pattern='^postgres:18(\.[0-9]{1,3})?@sha256:[a-f0-9]{64}$'
 caddy_image_pattern='^caddy:2\.[0-9]{1,3}\.[0-9]{1,3}-alpine@sha256:[a-f0-9]{64}$'
 # The release's updater sidecar image (deploy/README.md, "The updater sidecar"), by its tag and digest.
 updater_image_pattern='^[a-z0-9][a-z0-9.-]*(:[0-9]{1,5})?(/[a-z0-9][a-z0-9._-]*)+:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}@sha256:[a-f0-9]{64}$'
+# The Cloudflare Tunnel image of the one-file Compose install's tunnel route (compose.nas.yaml), by its date tag
+# (such as 2026.12.0) and digest.
+tunnel_image_pattern='^cloudflare/cloudflared:[0-9]{4}\.[0-9]{1,2}\.[0-9]{1,3}@sha256:[a-f0-9]{64}$'
 compose_image() { # FILE SERVICE: the first image: value in SERVICE's block under services:, or nothing
   # Written for compose.yaml's own layout: two-space service names and four-space keys.
   awk -v service="$2" '
@@ -555,6 +558,11 @@ manifest_check() { # MANIFEST VERSION
   if grep -q '^updater_image=' "$1"; then
     manifest_value "$1" updater_image | grep -Eq "$updater_image_pattern" || return 1
     case "$(manifest_value "$1" updater_image)" in *":$(printf '%s' "$2" | tr '+' '_')@sha256:"*) ;; *) return 1 ;; esac
+  fi
+  # The Cloudflare Tunnel image the release's compose.nas.yaml pins (releases before it was listed name none), on its
+  # own: it doesn't join the PostgreSQL and Caddy images' both-or-neither rule.
+  if grep -q '^tunnel_image=' "$1"; then
+    manifest_value "$1" tunnel_image | grep -Eq "$tunnel_image_pattern" || return 1
   fi
   if [ -n "$(manifest_value "$1" host_format)" ]; then
     [ "$(manifest_value "$1" host_format)" = 1 ] || return 1

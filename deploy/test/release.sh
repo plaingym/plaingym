@@ -199,6 +199,22 @@ git -C "$pins" -c user.name=Release -c user.email=release@example.org -c commit.
 if sh "$pins/deploy/release/deploy-assets.sh" --revision "$(git -C "$pins" rev-parse HEAD)" --version v1.2.3 --repository release-test/plaingym \
   --public-key "$temporary/public.pem" --out "$temporary/pins-assets" > "$temporary/output" 2>&1; then echo 'Built assets for postgres:19.' >&2; exit 1; fi
 grep -qF 'deploy/compose.yaml must pin postgres:18 and caddy:2.N.N-alpine by digest.' "$temporary/output"
+# Nor does one whose compose.nas.yaml pins its tunnel to another tag or image, or has no tunnel service.
+cp "$source_dir/compose.yaml" "$pins/deploy/compose.yaml"
+for tunnel_case in tag image none; do
+  cp "$source_dir/compose.nas.yaml" "$pins/deploy/compose.nas.yaml"
+  case "$tunnel_case" in
+    tag) sed -i 's#^    image: cloudflare/cloudflared:[^@]*@#    image: cloudflare/cloudflared:latest@#' "$pins/deploy/compose.nas.yaml" ;;
+    image) sed -i 's#^    image: cloudflare/cloudflared:#    image: example/cloudflared:#' "$pins/deploy/compose.nas.yaml" ;;
+    none) sed -i 's#^  tunnel:$#  other:#' "$pins/deploy/compose.nas.yaml" ;;
+  esac
+  if cmp -s "$source_dir/compose.nas.yaml" "$pins/deploy/compose.nas.yaml"; then echo "The scratch compose.nas.yaml is unchanged ($tunnel_case)." >&2; exit 1; fi
+  git -C "$pins" -c user.name=Release -c user.email=release@example.org -c commit.gpgsign=false commit -q -am "fix: tunnel $tunnel_case"
+  if sh "$pins/deploy/release/deploy-assets.sh" --revision "$(git -C "$pins" rev-parse HEAD)" --version v1.2.3 --repository release-test/plaingym \
+    --public-key "$temporary/public.pem" --out "$temporary/tunnel-assets" > "$temporary/output" 2>&1; then echo "Built assets with a $tunnel_case tunnel case." >&2; exit 1; fi
+  grep -qF 'deploy/compose.nas.yaml must pin cloudflare/cloudflared:YYYY.M.N by digest for its tunnel service.' "$temporary/output"
+done
+cp "$source_dir/compose.nas.yaml" "$pins/deploy/compose.nas.yaml"
 # A revision whose lib.sh lacks the empty updater_version line, or already fills it in with another version, gives no
 # assets: the release's updater would not know its own version.
 cp "$source_dir/compose.yaml" "$pins/deploy/compose.yaml"
@@ -264,6 +280,23 @@ git -C "$source_dir/.." show "$revision:deploy/compose.yaml" > "$temporary/compo
 [ -n "$(manifest_value "$manifest" postgres_image)" ] && [ -n "$(manifest_value "$manifest" caddy_image)" ]
 [ "$(manifest_value "$manifest" postgres_image)" = "$(compose_image "$temporary/compose.yaml" postgres)" ]
 [ "$(manifest_value "$manifest" caddy_image)" = "$(compose_image "$temporary/compose.yaml" caddy)" ]
+# And the Cloudflare Tunnel image its compose.nas.yaml pins, right after Caddy's.
+git -C "$source_dir/.." show "$revision:deploy/compose.nas.yaml" > "$temporary/compose.nas.yaml"
+tunnel_ref=$(compose_image "$temporary/compose.nas.yaml" tunnel)
+printf '%s\n' "$tunnel_ref" | grep -Eq "$tunnel_image_pattern"
+[ "$(manifest_value "$manifest" tunnel_image)" = "$tunnel_ref" ]
+[ "$(sed -n '/^caddy_image=/{n;p;}' "$manifest")" = "tunnel_image=$tunnel_ref" ]
+# manifest_check takes a manifest without it (every release before it was listed), with it but without the PostgreSQL
+# and Caddy images, and refuses a malformed one.
+sed '/^tunnel_image=/d' "$manifest" > "$temporary/no-tunnel.txt"
+manifest_check "$temporary/no-tunnel.txt" v1.2.3
+sed '/^postgres_image=/d; /^caddy_image=/d' "$manifest" > "$temporary/tunnel-only.txt"
+manifest_check "$temporary/tunnel-only.txt" v1.2.3
+for bad in "cloudflare/cloudflared:latest@${tunnel_ref#*@}" "${tunnel_ref%@*}" "example/cloudflared:2026.12.0@${tunnel_ref#*@}" \
+  "cloudflare/cloudflared:26.12.0@${tunnel_ref#*@}" "${tunnel_ref%@*}@sha256:abc"; do
+  sed "s#^tunnel_image=.*#tunnel_image=$bad#" "$manifest" > "$temporary/bad-tunnel.txt"
+  if manifest_check "$temporary/bad-tunnel.txt" v1.2.3; then echo "manifest_check accepted tunnel_image=$bad" >&2; exit 1; fi
+done
 [ "$(manifest_value "$manifest" image)" = "$registry/release-test/app" ]
 digest=$(manifest_value "$manifest" digest)
 # The exact canonical reference the updater records can be removed without a global prune.
@@ -426,6 +459,13 @@ manifest_check "$prerelease_manifest" v1.1.0-nightly.1
 [ "$(manifest_value "$prerelease_manifest" channel)" = prerelease ]
 [ "$(manifest_value "$prerelease_manifest" rollback_floor)" = v1.1.0-nightly.1 ]
 [ -f "$temporary/prerelease/plaingym-deploy-v1.1.0-nightly.1.tar.gz" ]
+# With the longest version a nightly can take in each place it appears (version, floor, deploy archive, updater tag),
+# the manifest stays within manifest_check's 4,096 bytes.
+nightly_version=v1.1.0-nightly.1
+longest_version=v999999.999999.0-nightly.999999
+nightly_places=$(grep -cF "$nightly_version" "$prerelease_manifest")
+[ "$nightly_places" -ge 4 ]
+[ $(($(wc -c < "$prerelease_manifest") + nightly_places * (${#longest_version} - ${#nightly_version}))) -le 4096 ]
 # A nightly publishes the Compose install's assets too, its images pinned by the nightly's own digests.
 grep -qx "    image: \${APP_IMAGE:-$registry/release-test/app:v1.1.0-nightly.1@$(manifest_value "$prerelease_manifest" digest)}" "$temporary/prerelease/nas/compose.yaml"
 grep -qx "    image: \${UPDATER_IMAGE:-$(manifest_value "$prerelease_manifest" updater_image)}" "$temporary/prerelease/nas/compose.yaml"
