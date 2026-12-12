@@ -2,8 +2,8 @@
 import { formatCount } from '../../lib/count.js';
 import { parseResponse } from '../../lib/response.js';
 import { useContext, useEffect, useState } from 'react';
-import { importsContracts, importJobSchema, importTargetFieldSchema, importUploadSchema, type ImportColumnMapping, type ImportJob,
-  type ImportMapper, type ImportUpload, type ImportPlanRequest } from '@plaingym/shared/contracts';
+import { credentialTypeListResponseSchema, importsContracts, importJobSchema, importTargetFieldSchema, importUploadSchema,
+  type ImportColumnMapping, type ImportJob, type ImportMapper, type ImportUpload, type ImportPlanRequest } from '@plaingym/shared/contracts';
 import { Button } from '../../components/ui/button.js';
 import { Pager } from '../../components/ui/pager.js';
 import { Input } from '../../components/ui/input.js';
@@ -34,7 +34,23 @@ export function ImportStep({ fetcher = fetch, pollMs = 1500 }: { fetcher?: typeo
   const [upload, setUpload] = useState<ImportUpload>(), [mapping, setMapping] = useState<ImportColumnMapping[]>([]);
   const [mapper, setMapper] = useState<ImportMapper>('people'), [job, setJob] = useState<ImportJob>();
   const [duplicatePolicy, setDuplicatePolicy] = useState<ImportPlanRequest['duplicatePolicy']>('error');
-  const finished = job && ['succeeded', 'failed'].includes(job.status);
+  const [hasCredentialTypes, setHasCredentialTypes] = useState(false);
+  // Credential rows name a type the gym already has (never a restricted one), so the choice waits for one. Each upload
+  // looks again, for a type added in another tab; without an answer it just isn't offered.
+  useEffect(() => {
+    if (!upload) return;
+    let alive = true;
+    void request<unknown>('/api/credentials/types').then((result) => {
+      const types = parseResponse(credentialTypeListResponseSchema, result).data;
+      const offered = types.some((type) => !type.restricted && !type.archivedAt);
+      if (!alive) return;
+      setHasCredentialTypes(offered);
+      // A type archived since credentials were chosen takes the choice away with the option.
+      if (!offered) setMapper((current) => current === 'credentials' ? 'people' : current);
+    }).catch(() => undefined);
+    return () => { alive = false; };
+  }, [upload, request]);
+  const mappers: readonly ImportMapper[] = ['people', 'mat', 'memberships', ...(hasCredentialTypes ? ['credentials' as const] : [])];  const finished = job && ['succeeded', 'failed'].includes(job.status);
   useEffect(() => {
     if (!job || finished) return;
     let alive = true;
@@ -104,7 +120,7 @@ export function ImportStep({ fetcher = fetch, pollMs = 1500 }: { fetcher?: typeo
         <p className="wrap-anywhere">{upload.filename} · {pipeline('rows')}: {formatCount(upload.rowCount)}</p>
         <Label className="grid gap-2">{pipeline('mapper')}<Select value={mapper}
           onChange={(event) => { setMapper(event.target.value as ImportMapper); setJob(undefined); }}>
-          {(['people', 'mat', 'memberships'] as const).map((id) => <option key={id} value={id}>{pipeline('mapper.' + id)}</option>)}</Select></Label>
+          {mappers.map((id) => <option key={id} value={id}>{pipeline('mapper.' + id)}</option>)}</Select></Label>
         <Label className="grid gap-2">{pipeline('duplicates')}<Select value={duplicatePolicy}
           onChange={(event) => { setDuplicatePolicy(event.target.value as ImportPlanRequest['duplicatePolicy']); setJob(undefined); }}>
           {(['error', 'skip', 'update'] as const).map((policy) => <option key={policy} value={policy}>{pipeline('policy.' + policy)}</option>)}</Select></Label>

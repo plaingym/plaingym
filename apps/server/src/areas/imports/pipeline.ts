@@ -13,6 +13,7 @@ import type { MutationContext } from '../../core/interfaces/common.js';
 import type { Jobs } from '../../infra/jobs/index.js';
 import type { Payments } from '../../infra/payments/index.js';
 import type { Uploads } from '../../infra/storage/index.js';
+import { releaseFiles } from '../../infra/storage/release.js';
 import { parseCsv, autoMatch, MAX_CSV_BYTES, type CsvDocument } from './pipeline.csv.js';
 import { PipelineStore, type UploadsFor } from './pipeline.store.js';
 import { ImportPreparationChanged, MapperRegistry, type MapperContext, type PlannedRow } from './mappers/registry.js';
@@ -488,6 +489,7 @@ export function createImportPipeline(options: PipelineOptions) {
         const source = document.rows.slice(chunk.position * IMPORT_CHUNK_SIZE, (chunk.position + 1) * IMPORT_CHUNK_SIZE);
         const prepared = await mapper.prepare?.(source, saved.input, context) ?? context;
         async function commitChunk(failure?: ChunkResult): Promise<void> {
+          const releasedFiles: string[] = [];
           await scope(gymId, async (tx) => {
             // A short run-row lock serializes deliveries and counters. Domain writes, chunk result and
             // aggregate progress commit together; a restarted worker never depends on storage checkpoints.
@@ -502,7 +504,7 @@ export function createImportPipeline(options: PipelineOptions) {
               if (planned.length !== source.length || planned.some((row, index) => row.rowNumber !== source[index]!.rowNumber))
                 throw new Error('Invalid mapper results');
               const valid = planned.filter((row) => !row.issues.length && (row.action === 'create' || row.action === 'update'));
-              const count = saved.dryRun || !valid.length ? 0 : await mapper.commit(tx, valid, prepared);
+              const count = saved.dryRun || !valid.length ? 0 : await mapper.commit(tx, valid, { ...prepared, releasedFiles });
               if (!Number.isInteger(count) || count < 0 || count > valid.length) throw new Error('Invalid mapper commit count');
               result = { count, issues: planned.flatMap((row) => row.issues) };
             }
@@ -518,6 +520,8 @@ export function createImportPipeline(options: PipelineOptions) {
               targetType: 'import', targetId: id, after: { offset: chunk.position * IMPORT_CHUNK_SIZE, count: result.count,
                 errorCount: result.issues.length }, occurredAt: now });
           });
+          // Only a committed chunk gets here: a rolled-back one keeps every file it named.
+          await releaseFiles(gymId, releasedFiles, options.uploadsFor, 'imports.file.release_failed');
         }
         try { await commitChunk(); }
         catch (error) {
@@ -640,16 +644,18 @@ export function createImportPipeline(options: PipelineOptions) {
           const prior = mapper.prepare && !saved.input.dryRun ? await scope(gymId, existing) : undefined;
           const prepared = !prior ? await mapper.prepare?.(source, saved.input, context) ?? context : context;
           try {
+            const releasedFiles: string[] = [];
             result = prior ?? await scope(gymId, async (tx) => {
               if (!saved.input.dryRun) { const committed = await existing(tx); if (committed) return committed; }
               const planned = policy(await mapper.analyze(tx, source, saved.input, prepared), saved.input);
               if (planned.length !== source.length || planned.some((row, index) => row.rowNumber !== source[index]!.rowNumber))
                 throw new Error('Invalid mapper results');
               const valid = planned.filter((row) => !row.issues.length && (row.action === 'create' || row.action === 'update'));
-              const count = saved.input.dryRun || !valid.length ? 0 : await mapper.commit(tx, valid, prepared);
+              const count = saved.input.dryRun || !valid.length ? 0 : await mapper.commit(tx, valid, { ...prepared, releasedFiles });
               if (!Number.isInteger(count) || count < 0 || count > valid.length) throw new Error('Invalid mapper commit count');
               return checkpoint(tx, { count, issues: planned.flatMap((row) => row.issues) });
             });
+            await releaseFiles(gymId, releasedFiles, options.uploadsFor, 'imports.file.release_failed');
           } catch (error) {
             if (error instanceof ImportPreparationChanged) throw error;
             // The entire short transaction rolled back. Never echo SQL or uploaded PII.

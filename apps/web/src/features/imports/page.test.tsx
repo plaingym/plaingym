@@ -71,10 +71,29 @@ describe('CSV admin workflow', () => {
     expect(screen.getByText('Errors: 1')).toBeTruthy();
   });
 
+  // Each row holds every key its mapper writes, so the headers name exactly the ones a gym reads.
   it.each([
-    { mapper: 'credentials', values: { member: 'Ana Silva', credentialType: 'Belt', expiresOn: '2027-06-30', memberId: 'm1', typeId: 't1', typeRevision: 2, recordId: 'r1', recordRevision: 3 }, shown: ['Matched member', 'Credential type', 'Expiry date'] },
-    { mapper: 'memberships', values: { member: 'Ana Silva', memberId: 'm1', planId: 'p1', planRevision: 4, membershipId: 'ms1', revision: 5 }, shown: ['Matched member'] },
-  ])('keeps IDs and revisions out of the $mapper preview table', async ({ mapper, values, shown }) => {
+    { mapper: 'people', values: { externalId: 'x1', firstName: 'Ana', lastName: 'Silva', email: 'a@example.test', dateOfBirth: '2001-04-05',
+      status: 'active', phone: '555', emailOptOut: false, tags: 'kids', householdExternalId: 'h-1', householdName: 'Silvas',
+      householdEmail: 'home@example.test', householdPhone: '556', billingDay: 3, collection: 'manual', stripeCustomerId: 'cus_1',
+      stripePaymentMethodId: 'pm_1', householdId: 'h1', familyKey: 'silva' },
+    headers: ['External ID', 'First name', 'Last name', 'Email', 'Date of birth', 'Status', 'Phone', 'Email opt-out', 'Tags',
+      'Household external ID', 'Household name', 'Household email', 'Household phone', 'Billing day', 'How the household pays',
+      'Stripe customer ID', 'Stripe payment method ID'] },
+    { mapper: 'mat', values: { externalId: 'x1', firstName: 'Ana', lastName: 'Silva', email: 'a@example.test', dateOfBirth: '2001-04-05',
+      program: 'Adults', rank: 'Blue', subRank: 1, promotedAt: '2026-01-10T08:00:00.000Z', occurredAt: '', classTags: 'gi',
+      memberId: 'm1', memberRevision: 1, record: 'promotion', programId: 'p1', programRevision: 2, sourceKey: 'k1', rankId: 'r1',
+      rankSystemId: 's1', rankRevision: 3 },
+    headers: ['External ID', 'First name', 'Last name', 'Email', 'Date of birth', 'Program', 'Rank', 'Sub-rank', 'Promotion date',
+      'Attendance date', 'Class tags', 'Record'] },
+    { mapper: 'memberships', values: { plan: 'Unlimited', nextDueOn: '2027-01-03', memberId: 'm1', householdId: 'h1',
+      planId: 'p1', householdRevision: 1, planRevision: 4, membershipId: 'ms1', membershipRevision: 5, amountCents: 9000, currency: 'USD',
+      interval: 'monthly', billingDay: 3, anniversaryOn: null, anniversaryExplicit: false, commitmentEndsOn: null, scheduleUpdates: '[]' },
+    headers: ['Plan', 'Next due date', 'Amount in cents', 'Currency', 'Billing interval', 'Billing day', 'Commitment end date'] },
+    { mapper: 'credentials', values: { credentialType: 'Belt', credentialNumber: 'GB-1', issuedOn: '2026-07-01', expiresOn: '2027-06-30',
+      member: 'Ana Silva', memberId: 'm1', typeId: 't1', typeRevision: 2, recordId: 'r1', recordRevision: 3 },
+    headers: ['Credential type', 'Credential number', 'Issue date', 'Expiry date', 'Matched member'] },
+  ])('shows the $mapper preview columns a gym reads, by name', async ({ mapper, values, headers }) => {
     const preview = { data: [{ rowNumber: 2, values, action: 'create', duplicateIds: [] }],
       pagination: { limit: 50, offset: 0, total: 1 }, summary: { totalRows: 1, create: 1, update: 0, skip: 0, errors: 0 } };
     vi.stubGlobal('fetch', vi.fn(async (path: string) => path === '/api/imports/uploads' ? Response.json({ data: uploaded }) : Response.json({ status: 'ready', preview })));
@@ -82,24 +101,10 @@ describe('CSV admin workflow', () => {
     fireEvent.change(screen.getByLabelText(/CSV file/), { target: { files: [new File(['Name\nTest'], `${mapper}.csv`)] } });
     fireEvent.change(await screen.findByLabelText('Import type'), { target: { value: mapper } });
     fireEvent.click(await screen.findByRole('button', { name: 'Preview' }));
-    await screen.findByText('Ana Silva');
-    for (const heading of shown) expect(screen.getByRole('columnheader', { name: heading })).toBeTruthy();
-    const headers = screen.getAllByRole('columnheader').map(header => header.textContent ?? '');
-    expect(headers.filter(text => /Id$|Revision$/.test(text))).toEqual([]);
-    expect(headers).toHaveLength(2 + shown.length);
-  });
-
-  it('leaves the people preview columns as they were', async () => {
-    const values = { firstName: 'Ana', householdName: 'Silva', householdEmail: 'home@example.test', householdId: 'h1' };
-    const preview = { data: [{ rowNumber: 2, values, action: 'create', duplicateIds: [] }],
-      pagination: { limit: 50, offset: 0, total: 1 }, summary: { totalRows: 1, create: 1, update: 0, skip: 0, errors: 0 } };
-    vi.stubGlobal('fetch', vi.fn(async (path: string) => path === '/api/imports/uploads' ? Response.json({ data: uploaded }) : Response.json({ status: 'ready', preview })));
-    start();
-    fireEvent.change(screen.getByLabelText(/CSV file/), { target: { files: [new File(['Name\nTest'], 'people.csv')] } });
-    fireEvent.click(await screen.findByRole('button', { name: 'Preview' }));
-    await screen.findByText('home@example.test');
-    expect(screen.getAllByRole('columnheader').map(header => header.textContent)).toEqual(
-      expect.arrayContaining(['householdEmail', 'householdId']));
+    await screen.findByRole('table');
+    expect(screen.getAllByRole('columnheader').map(header => header.textContent)).toEqual(['Row', 'Action', ...headers]);
+    if (mapper === 'mat') expect(screen.getByRole('cell', { name: 'Promotion' })).toBeTruthy();
+    if (mapper === 'people') expect(screen.getByRole('cell', { name: 'No' })).toBeTruthy();
   });
   it('shows queue busy and polled failures and allows a new preview', async () => {
     const message = t('imports/pipeline:previewBusy');

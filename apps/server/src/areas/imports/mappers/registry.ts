@@ -17,6 +17,8 @@ export interface MapperContext extends MutationContext {
   sourceRows: readonly CsvRow[];
   /** Preview allows no external reads. */
   preview?: boolean;
+  /** Set for a commit: storage keys it stops naming, which the pipeline deletes only once the transaction has committed. */
+  releasedFiles?: string[];
   stripePaymentMethods?: {
     currency: string;
     settingsRevision: number;

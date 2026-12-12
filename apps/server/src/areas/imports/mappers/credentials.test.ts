@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { asc, eq } from 'drizzle-orm';
 import { auditEvents, credentialRecords, credentialTypes, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
@@ -15,6 +15,7 @@ import { message } from './credentials.parse.js';
 import type { MapperContext } from './registry.js';
 import type { MutationContext } from '../../../core/interfaces/common.js';
 
+const commit = credentialsMapper.commit;
 const database = useTestDatabase(), factory = createFactories(database);
 let gymId: string, otherGym: string, clock: TestClock;
 beforeEach(async () => {
@@ -61,8 +62,17 @@ function services() {
         return { job: await pipeline.get(gym, job.id), errors: await pipeline.errors(gym, job.id, { limit: 100, offset: 0 }) };
       } };
   }
-  return { load };
+  return { load, storage };
 }
+/** A record holding a stored proof file, as staff attaching one leaves it. */
+async function withProof(storage: Map<string, FakeUploads>, fields: Partial<typeof credentialRecords.$inferInsert>) {
+  const key = `${gymId}/credentials/${uuidv7()}`;
+  if (!storage.has(gymId)) storage.set(gymId, new FakeUploads(gymId, clock));
+  await storage.get(gymId)!.put(key, new Uint8Array([1]), 'image/png');
+  const record = await factory('credentialRecords', gymId, { ...fields, proofKey: key });
+  return { record, key, deleted: async () => !!(await storage.get(gymId)!.head(key))?.deletedAt };
+}
+const audited = (action: string) => database.forGym(gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, action)));
 const records = (gym = gymId) => database.forGym(gym, tx => tx.select().from(credentialRecords).orderBy(asc(credentialRecords.id)));
 const codes = (row: { issues: { code: string; message: string }[] }) => row.issues.map(issue => issue.code);
 
@@ -158,6 +168,96 @@ describe('credential records from a CSV', () => {
     expect((await records()).find(item => item.id === earlier.id)).toMatchObject({ number: 'NEW', revision: 2 });
     const updates = await database.forGym(gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, 'credential.record.updated')));
     expect(updates).toHaveLength(1);
+  });
+
+  it('verifies a matched record waiting for review when it updates it, and Skip leaves it waiting', async () => {
+    const f = await fixture(), user = await factory('authUser', gymId), source = services();
+    const older = await withProof(source.storage, { typeId: f.body.id, memberId: f.member.id, expiresOn: '2026-06-30' });
+    const later = await withProof(source.storage, { typeId: f.body.id, memberId: f.member.id, expiresOn: '2028-06-30' });
+    const pending = await withProof(source.storage, { typeId: f.body.id, memberId: f.member.id, expiresOn: '2027-06-30',
+      status: 'pending', number: 'SENT' });
+    // Nothing to write beyond the match: the update still verifies it.
+    const row = { email: f.member.email!, credentialType: 'Governing body membership', expiresOn: '2027-06-30' };
+    expect((await (await source.load([row], { policy: 'skip', userId: user.id })).run()).job).toMatchObject({ committedRows: 0 });
+    expect((await records()).find(item => item.id === pending.record.id)).toMatchObject({ status: 'pending', verifiedBy: null, revision: 1 });
+    await (await source.load([row], { policy: 'update', userId: user.id })).run(true);
+    expect(await audited('credential.record.approved')).toEqual([]);
+    const { job } = await (await source.load([row], { policy: 'update', userId: user.id })).run();
+    expect(job).toMatchObject({ committedRows: 1, errorCount: 0 });
+    const saved = await records();
+    expect(saved).toHaveLength(3);
+    expect(saved.find(item => item.id === pending.record.id)).toMatchObject({ status: 'current', number: 'SENT', verifiedBy: user.id,
+      verifiedAt: clock.now(), proofKey: pending.key, revision: 2 });
+    // As approving it does: the current record it replaces gives up its file, the one expiring later keeps it.
+    expect([await older.deleted(), await pending.deleted(), await later.deleted()]).toEqual([true, false, false]);
+    expect(await audited('credential.record.approved')).toEqual([expect.objectContaining({ actorUserId: user.id, targetId: pending.record.id,
+      before: expect.objectContaining({ status: 'pending' }), after: expect.objectContaining({ status: 'current', importId: job.id }) })]);
+    expect(await audited('credential.record.updated')).toEqual([]);
+  });
+
+  it('deletes a verified record\'s own file when its type deletes on approval', async () => {
+    const f = await fixture(), source = services();
+    await database.forGym(gymId, tx => tx.update(credentialTypes).set({ proofRetention: 'delete_on_approval' }).where(eq(credentialTypes.id, f.body.id)));
+    const pending = await withProof(source.storage, { typeId: f.body.id, memberId: f.member.id, expiresOn: '2027-06-30', status: 'pending' });
+    await (await source.load([{ email: f.member.email!, credentialType: f.body.id, credentialNumber: 'GB-7', expiresOn: '2027-06-30' }],
+      { policy: 'update' })).run();
+    expect(await records()).toEqual([expect.objectContaining({ status: 'current', number: 'GB-7', proofKey: null })]);
+    expect(await pending.deleted()).toBe(true);
+  });
+
+  it('renews the latest earlier record with a later one, releasing its file after the commit', async () => {
+    const f = await fixture(), source = services();
+    const older = await withProof(source.storage, { typeId: f.body.id, memberId: f.member.id, expiresOn: '2025-06-30' });
+    const latest = await withProof(source.storage, { typeId: f.body.id, memberId: f.member.id, expiresOn: '2026-06-30' });
+    const revoked = await withProof(source.storage, { typeId: f.body.id, memberId: f.member.id, expiresOn: '2026-09-30', status: 'revoked' });
+    const submitted = await withProof(source.storage, { typeId: f.body.id, memberId: f.member.id, expiresOn: '2026-12-31', status: 'pending' });
+    const load = await source.load([{ email: f.member.email!, credentialType: f.body.id, expiresOn: '2027-06-30' }]);
+    await load.preview();
+    await load.run(true);
+    expect(await latest.deleted()).toBe(false);
+    const { job } = await load.run();
+    expect(job).toMatchObject({ committedRows: 1, errorCount: 0 });
+    const saved = await records();
+    expect(saved.find(item => item.id === latest.record.id)).toMatchObject({ status: 'current', proofKey: null, revision: 2 });
+    expect([await older.deleted(), await latest.deleted(), await revoked.deleted(), await submitted.deleted()]).toEqual([false, true, false, false]);
+    const added = saved.find(item => item.expiresOn === '2027-06-30')!;
+    expect(await audited('credential.record.renewed')).toEqual([expect.objectContaining({ targetId: added.id, before: { renews: latest.record.id } })]);
+    expect(await audited('credential.record.added')).toEqual([]);
+    expect(await audited('credential.proof.deleted')).toEqual([expect.objectContaining({ targetId: latest.record.id, after: { reason: 'superseded' } })]);
+  });
+
+  it('renews in expiry order whatever the file\'s order', async () => {
+    const f = await fixture(), source = services();
+    const current = await withProof(source.storage, { typeId: f.body.id, memberId: f.member.id, expiresOn: '2026-06-30' });
+    const row = (expiresOn: string) => ({ email: f.member.email!, credentialType: f.body.id, expiresOn });
+    expect((await (await source.load([row('2028-06-30'), row('2027-06-30')])).run()).job).toMatchObject({ committedRows: 2, errorCount: 0 });
+    const saved = await records(), id = (expiresOn: string) => saved.find(item => item.expiresOn === expiresOn)!.id;
+    expect((await audited('credential.record.renewed')).map(event => [event.targetId, event.before]).sort()).toEqual([
+      [id('2027-06-30'), { renews: current.record.id }], [id('2028-06-30'), { renews: id('2027-06-30') }]].sort());
+    expect(await current.deleted()).toBe(true);
+  });
+
+  it('keeps the file of a record expiring after the imported one', async () => {
+    const f = await fixture(), source = services();
+    const current = await withProof(source.storage, { typeId: f.body.id, memberId: f.member.id, expiresOn: '2028-06-30' });
+    await (await source.load([{ email: f.member.email!, credentialType: f.body.id, expiresOn: '2027-06-30' }])).run();
+    expect(await current.deleted()).toBe(false);
+    expect(await audited('credential.record.renewed')).toEqual([]);
+    expect(await audited('credential.record.added')).toHaveLength(1);
+  });
+
+  it('keeps the file when the chunk that would supersede it rolls back', async () => {
+    const f = await fixture(), source = services();
+    const current = await withProof(source.storage, { typeId: f.body.id, memberId: f.member.id, expiresOn: '2026-06-30' });
+    const failing = vi.spyOn(credentialsMapper, 'commit').mockImplementationOnce(async (tx, rows, context) => {
+      await commit(tx, rows, context);
+      throw new Error('after the writes');
+    });
+    const { job } = await (await source.load([{ email: f.member.email!, credentialType: f.body.id, expiresOn: '2027-06-30' }])).run();
+    failing.mockRestore();
+    expect(job).toMatchObject({ committedRows: 0, errorCount: 1 });
+    expect(await records()).toEqual([expect.objectContaining({ id: current.record.id, proofKey: current.key })]);
+    expect(await current.deleted()).toBe(false);
   });
 
   it('never matches another gym\'s members or types, and writes only to its own gym', async () => {

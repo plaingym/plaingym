@@ -10,7 +10,12 @@ const uploadId = '019aa4a0-0000-7000-8000-000000000010', dryId = '019aa4a0-0000-
 const job = (id: string, dryRun: boolean, status: string, committedRows = 0) => ({ id, uploadId, mapper: 'people', dryRun, status, totalRows: 1200,
   processedRows: status === 'pending' ? 0 : 1200, committedRows, errorCount: 0, createdAt: '2026-10-22T12:00:00Z',
   completedAt: status === 'succeeded' ? '2026-10-22T12:01:00Z' : null });
-function server(options: { finish?: number; failProgressOnce?: boolean; dryFails?: boolean; partialCommit?: boolean; errorPages?: boolean; deferredBackups?: boolean } = {}) {
+const credentialType = { id: '019aa4a0-0000-7000-8000-000000000020', name: 'First aid', holders: 'both', hasNumber: false, expires: true,
+  validityMonths: null, restricted: false, allowsProof: false, allowsSelfSubmission: false, proofRetention: 'keep', reminderDays: [],
+  remindOnDay: false, warn: false, requiredToCheckIn: false, checkInGraceDays: 0, checkInRequiredSince: null, requiredForPromotion: false,
+  requiredToCoach: 'off', classTagIds: [], archivedAt: null, createdAt: '2026-10-22T12:00:00Z', revision: 1, inUse: false };
+function server(options: { finish?: number; failProgressOnce?: boolean; dryFails?: boolean; partialCommit?: boolean; errorPages?: boolean; deferredBackups?: boolean;
+  credentialTypes?: (typeof credentialType)[] } = {}) {
   const polls = new Map<string, number>();
   let progressFailed = false;
   let errorsFailed = false;
@@ -23,6 +28,7 @@ function server(options: { finish?: number; failProgressOnce?: boolean; dryFails
       : Response.json({ data: { completed: true, billingEnabled: false, memberEmailsEnabled: false, revision: 10 } });
     if (name === '/api/imports/uploads') return Response.json({ data: { id: uploadId, filename: 'members.csv', rowCount: 2, columns: ['First', 'Last'],
       suggestedMapping: [{ sourceColumn: 'First', targetField: 'firstName' }, { sourceColumn: 'Last', targetField: 'lastName' }], expiresAt: '2026-10-23T12:00:00Z' } });
+    if (name === '/api/credentials/types') return Response.json({ data: options.credentialTypes ?? [] });
     if (name === '/api/imports') { policy = String(body.duplicatePolicy); return Response.json({ data: job(body.dryRun ? dryId : runId, Boolean(body.dryRun), 'pending') }); }
     if (name.includes('/errors?')) {
       if (options.errorPages && !errorsFailed) { errorsFailed = true; return Response.json({ error: 'private detail' }, { status: 503 }); }
@@ -86,6 +92,46 @@ describe('setup step 8: import or start fresh', () => {
     await user.click(finish);
     expect(await screen.findByText(/Your gym is ready/)).toBeDefined();
     expect(finishBody(fetcher)).toEqual({ choice: 'import', revision: 9, importId: runId });
+  });
+  it.each([
+    { name: 'no type', types: [], offered: false },
+    { name: 'only a restricted type', types: [{ ...credentialType, restricted: true }], offered: false },
+    { name: 'a type to import into', types: [credentialType], offered: true },
+  ])('offers the credentials import only once a type exists: $name', async ({ types, offered }) => {
+    const fetcher = server({ credentialTypes: types }), user = userEvent.setup();
+    render(<ImportStep fetcher={fetcher as typeof fetch} pollMs={1}/>);
+    await user.click(screen.getByRole('button', { name: 'Import a CSV' }));
+    await user.upload(screen.getByLabelText(/CSV file/), new File(['First,Last\nAna,Silva\n'], 'members.csv', { type: 'text/csv' }));
+    await screen.findByLabelText('Import type');
+    await waitFor(() => expect(fetcher.mock.calls.some(([path]) => String(path).startsWith('/api/credentials/types'))).toBe(true));
+    if (!offered) {
+      expect(screen.queryByRole('option', { name: 'Credentials' })).toBeNull();
+      return;
+    }
+    await screen.findByRole('option', { name: 'Credentials' });
+    await user.selectOptions(screen.getByLabelText('Import type'), 'credentials');
+    await user.click(screen.getByRole('button', { name: 'Dry run' }));
+    const started = fetcher.mock.calls.find(([path]) => path === '/api/imports')!;
+    expect(JSON.parse(String(started[1]!.body))).toMatchObject({ mapper: 'credentials', dryRun: true });
+  });
+  it('drops a credentials choice when a new upload finds no type left', async () => {
+    const types = [credentialType], fetcher = server({ credentialTypes: types }), user = userEvent.setup();
+    const typeReads = () => fetcher.mock.calls.filter(([path]) => String(path).startsWith('/api/credentials/types')).length;
+    render(<ImportStep fetcher={fetcher as typeof fetch} pollMs={1}/>);
+    await user.click(screen.getByRole('button', { name: 'Import a CSV' }));
+    await user.upload(screen.getByLabelText(/CSV file/), new File(['First,Last\nAna,Silva\n'], 'members.csv', { type: 'text/csv' }));
+    await screen.findByRole('option', { name: 'Credentials' });
+    await user.selectOptions(screen.getByLabelText('Import type'), 'credentials');
+    types.length = 0;
+    await user.click(screen.getByRole('button', { name: 'Back' }));
+    await user.click(screen.getByRole('button', { name: 'Import a CSV' }));
+    await user.upload(screen.getByLabelText(/CSV file/), new File(['First,Last\nAna,Silva\n'], 'members.csv', { type: 'text/csv' }));
+    await waitFor(() => expect(typeReads()).toBe(2));
+    await waitFor(() => expect(screen.queryByRole('option', { name: 'Credentials' })).toBeNull());
+    expect((screen.getByLabelText('Import type') as HTMLSelectElement).value).toBe('people');
+    await user.click(screen.getByRole('button', { name: 'Dry run' }));
+    const started = fetcher.mock.calls.find(([path]) => path === '/api/imports')!;
+    expect(JSON.parse(String(started[1]!.body))).toMatchObject({ mapper: 'people', dryRun: true });
   });
   it('retries and pages row errors without starting another import', async () => {
     const fetcher = server({ dryFails: true, errorPages: true }), user = userEvent.setup();

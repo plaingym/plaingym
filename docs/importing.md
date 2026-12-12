@@ -123,16 +123,21 @@ empty for one that doesn't. Dates are `YYYY-MM-DD`, and the issue date can't be 
 An import never takes a **restricted** type, such as a background check: such a row is an error,
 and staff record it on the member's profile instead. A staff-only type needs a member whose staff
 profile is linked to them; the record lands on the member, as one added by hand does. Archived
-types and erased members never match.
+types and erased members never match. Rows match members only, so a staff profile with no linked
+member can't be imported to: add its records on the profile.
 
 Imported records are **current**. When someone imports from the admin, each record shows them as
 the person who checked it. A member's live record (current or pending) of the same type and expiry
 date is a duplicate: *Skip* leaves it, *Update one match* writes the file's number and issue date on
-it (empty cells keep what is stored; a pending record stays pending until staff review it), and
-*Report an error* refuses the row. A record with a later
-expiry date is a new record, so the earlier one stays as history, as with **Renew**. A later row
-naming the same member, type and expiry date as an earlier row in the file is an error. Each
-imported record has an audit event naming the import, without its number.
+it (empty cells keep what is stored), and *Report an error* refuses the row. *Update one match* on a
+record waiting for review also approves it, as
+[approving it in review](credentials.md#sent-in-by-holders) does (the type's proof file choice applies, and
+the current records it replaces give up their files), except that nobody is emailed.
+
+A record with a later expiry date is a new record that renews the member's latest earlier current
+record of that type, as **Renew** does: the earlier one stays as history and its proof file is
+deleted. A later row naming the same member, type and expiry date as an earlier row in the file is
+an error. Each imported record has an audit event naming the import, without its number.
 
 ## 2. Upload, match, check, commit
 
@@ -183,7 +188,8 @@ error report, correct the CSV, choose *Skip* (keep existing records) or *Update 
 match* (apply corrections), and run a fresh dry run before committing again.
 Re-importing an unchanged file creates nothing new.
 
-During setup, the same steps appear in the wizard's last step; **Finish with this
+During setup, the same steps appear in the wizard's last step, which offers
+**Credentials** once the gym has a credential type to import into; **Finish with this
 import** completes setup once the import is committed. Billing and member emails
 stay off after setup.
 

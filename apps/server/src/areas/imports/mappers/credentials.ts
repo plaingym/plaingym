@@ -6,6 +6,7 @@ import { credentialRecords, credentialTypes, members, RevisionConflictError, ass
   uuidv7, writeAudit, type Transaction } from '@plaingym/db';
 import { dateSchema, idSchema, type ImportIssue, type ImportPlanRequest, type ImportTargetField } from '@plaingym/shared/contracts';
 import { escapeLike } from '../../../lib/escape-like.js';
+import { applyProofRetention, clearProof } from '../../credentials/proofs.js';
 import { recordAudit } from '../../credentials/view.js';
 import type { CsvRow } from '../pipeline.csv.js';
 import type { CsvMapper, MapperContext, PlannedRow } from './registry.js';
@@ -104,6 +105,17 @@ async function heldRecords(tx: Reader, gymId: string, memberIds: string[], typeI
   };
 }
 
+/**
+ * The holder's latest current record of the type that a record expiring on `expiresOn` renews: one expiring earlier, or
+ * any dated one when the new record never expires.
+ */
+function renewedBy<T extends CredentialRecord & { holder: string }>(records: readonly T[], holder: string, typeId: string,
+  expiresOn: string | null): T | undefined {
+  return records.filter(record => record.holder === holder && record.typeId === typeId && record.status === 'current'
+    && record.expiresOn !== null && (expiresOn === null || record.expiresOn < expiresOn))
+    .sort((a, b) => b.expiresOn!.localeCompare(a.expiresOn!) || b.createdAt.getTime() - a.createdAt.getTime())[0];
+}
+
 async function analyze(tx: Reader, rows: readonly CsvRow[], plan: ImportPlanRequest, context: MapperContext): Promise<PlannedRow[]> {
   const file = sourceFile(context, plan), chunk = rows.map(row => file.rows.get(row.rowNumber) ?? parseCredential(row, plan));
   const types = await tx.select().from(credentialTypes).where(and(eq(credentialTypes.gymId, context.gymId), isNull(credentialTypes.archivedAt)));
@@ -177,33 +189,66 @@ async function commit(tx: Transaction, rows: readonly PlannedRow[], context: Map
         throw new RevisionConflictError();
     }
   }
-  const audit = (action: string, row: CredentialRecord, before: CredentialRecord | null) => writeAudit(tx, {
-    gymId, actorKind: context.actor.kind, ...(context.actor.kind === 'user' ? { actorUserId: context.actor.userId } : {}),
-    action, targetType: 'credential_record', targetId: row.id, before: before ? recordAudit(before) : null,
+  const actorUserId = context.actor.kind === 'user' ? context.actor.userId : null;
+  const verified = actorUserId ? { verifiedBy: actorUserId, verifiedAt: now } : {};
+  const audit = (action: string, row: CredentialRecord, before: object | null) => writeAudit(tx, {
+    gymId, actorKind: context.actor.kind, ...(actorUserId ? { actorUserId } : {}),
+    action, targetType: 'credential_record', targetId: row.id, before,
     after: { importId: context.runId, ...recordAudit(row) }, occurredAt: now, createdAt: now,
   });
+  /** A cleared proof bumps its record's revision; the pipeline deletes the file once this transaction commits. */
+  const cleared = (record: CredentialRecord, keys: string[]) => {
+    if (!keys.length) return;
+    record.revision += 1;
+    record.proofKey = null;
+    context.releasedFiles?.push(...keys);
+  };
+  const supersede = async (record: CredentialRecord) => {
+    if (record.proofKey) cleared(record, await clearProof(tx, { gymId, recordId: record.id, reason: 'superseded', actorUserId, now }));
+  };
   let count = 0;
-  for (const item of items) {
-    const key = recordKey(item.memberId, item.typeId, item.expiresOn);
-    if (item.action === 'update' && item.credentialNumber === null && item.issuedOn === null) {
-      // Nothing in the row to write: the record keeps its revision and gets no audit.
-    } else if (item.action === 'update') {
-      const before = records.find(record => record.id === item.recordId)!, guard = revisionGuard(credentialRecords.revision, before.revision);
-      // An empty number or issue date in the file keeps the stored one.
-      const after = assertRevised(await tx.update(credentialRecords).set({
-        ...(item.credentialNumber === null ? {} : { number: item.credentialNumber }),
-        ...(item.issuedOn === null ? {} : { issuedOn: item.issuedOn }), revision: guard.next,
-      }).where(and(eq(credentialRecords.gymId, gymId), eq(credentialRecords.id, before.id), guard.matches)).returning());
-      await audit('credential.record.updated', after, before);
-    } else {
+  // Updates go first: a submission one of them verifies is then renewed by a later record from the same file. A holder's
+  // new records of one type take their places in the file by expiry, so each renews the one before it whatever the order.
+  const creates = items.filter(item => item.action === 'create'), holderType = (item: (typeof items)[number]) =>
+    JSON.stringify([item.memberId, item.typeId]), byExpiry = new Map<string, typeof items>();
+  for (const item of [...creates].sort((a, b) => (a.expiresOn ?? '9999-12-31').localeCompare(b.expiresOn ?? '9999-12-31')))
+    byExpiry.set(holderType(item), [...byExpiry.get(holderType(item)) ?? [], item]);
+  const ordered = [...items.filter(item => item.action !== 'create'), ...creates.map(item => byExpiry.get(holderType(item))!.shift()!)];
+  for (const item of ordered) {
+    if (item.action === 'create') {
+      const key = recordKey(item.memberId, item.typeId, item.expiresOn);
       // A replay, or another import that committed after this one's analysis, already holds this record.
       if (seen.has(key)) continue;
+      const renewed = renewedBy(records, item.memberId, item.typeId, item.expiresOn);
       const [row] = await tx.insert(credentialRecords).values({ id: uuidv7(now.getTime()), gymId, createdAt: now,
         typeId: item.typeId, memberId: item.memberId, staffProfileId: null, number: item.credentialNumber,
-        issuedOn: item.issuedOn, expiresOn: item.expiresOn, status: 'current',
-        ...(context.actor.kind === 'user' ? { verifiedBy: context.actor.userId, verifiedAt: now } : {}) }).returning();
+        issuedOn: item.issuedOn, expiresOn: item.expiresOn, status: 'current', ...verified }).returning();
       seen.add(key);
-      await audit('credential.record.added', row!, null);
+      records.push({ ...row!, holder: item.memberId });
+      await audit(renewed ? 'credential.record.renewed' : 'credential.record.added', row!, renewed ? { renews: renewed.id } : null);
+      if (renewed) await supersede(renewed);
+    } else {
+      const record = records.find(held => held.id === item.recordId)!, pending = record.status === 'pending';
+      // Nothing in the row to write on a current record: it keeps its revision and gets no audit.
+      if (pending || item.credentialNumber !== null || item.issuedOn !== null) {
+        const before = recordAudit(record), guard = revisionGuard(credentialRecords.revision, record.revision);
+        // An empty number or issue date in the file keeps the stored one. A submission waiting for review is verified.
+        const after = assertRevised(await tx.update(credentialRecords).set({
+          ...(item.credentialNumber === null ? {} : { number: item.credentialNumber }),
+          ...(item.issuedOn === null ? {} : { issuedOn: item.issuedOn }),
+          ...(pending ? { status: 'current', ...verified } : {}), revision: guard.next,
+        }).where(and(eq(credentialRecords.gymId, gymId), eq(credentialRecords.id, record.id), guard.matches)).returning());
+        Object.assign(record, after);
+        await audit(pending ? 'credential.record.approved' : 'credential.record.updated', after, before);
+        if (pending) {
+          // As approving it does: the current records it replaces give up their files, then its type's retention applies.
+          for (const earlier of records.filter(held => held.id !== record.id && held.holder === record.holder
+            && held.typeId === record.typeId && held.status === 'current'
+            && (record.expiresOn === null || (held.expiresOn !== null && held.expiresOn <= record.expiresOn)))) await supersede(earlier);
+          const type = types.find(row => row.id === record.typeId)!;
+          cleared(record, await applyProofRetention(tx, { gymId, recordId: record.id, type, actorUserId, now }));
+        }
+      }
     }
     count++;
   }

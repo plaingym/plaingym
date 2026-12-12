@@ -39,6 +39,16 @@ async function readPreviewResponse(response: Response) {
 }
 const card = 'min-w-0 space-y-5 rounded-xl border border-border bg-card p-4 sm:p-6';
 const summaryTone = { create: 'success', update: 'default', skip: 'muted' } as const;
+/** The preview columns a gym reads, by mapper. A row's other values (IDs, revisions, matching keys) only feed the commit. */
+const previewColumns: Record<ImportMapper, readonly string[]> = {
+  people: ['externalId', 'firstName', 'lastName', 'email', 'dateOfBirth', 'status', 'phone', 'emailOptOut', 'tags',
+    'householdExternalId', 'householdName', 'householdEmail', 'householdPhone', 'billingDay', 'collection', 'stripeCustomerId',
+    'stripePaymentMethodId'],
+  mat: ['record', 'externalId', 'firstName', 'lastName', 'email', 'dateOfBirth', 'program', 'rank', 'subRank', 'promotedAt',
+    'occurredAt', 'classTags'],
+  memberships: ['plan', 'amountCents', 'currency', 'interval', 'nextDueOn', 'billingDay', 'commitmentEndsOn'],
+  credentials: ['member', 'credentialType', 'credentialNumber', 'issuedOn', 'expiresOn'],
+};
 function ImportPanel({ gymId }: { gymId: string }) {
   const demo = useDemoSandbox();
   const [upload, setUpload] = useState<ImportUpload>(), [mapping, setMapping] = useState<ImportColumnMapping[]>([]);
@@ -102,10 +112,10 @@ function ImportPanel({ gymId }: { gymId: string }) {
     ? ticket.fingerprint === fingerprint && previewProgress.isError ? previewProgress.error : undefined
     : previewRows.variables?.fingerprint === fingerprint ? previewRows.error : undefined;
   const previewPending = previewRows.isPending || !!ticket && !previewProgress.isError;
-  const isReadable = (field: string) => field === 'member' || importTargetFieldSchema.safeParse(field).success;
-  // The memberships and credentials plans carry IDs and revisions for the commit; the other mappers' columns stay as they were.
-  const readableOnly = mapper === 'memberships' || mapper === 'credentials';
-  const columns = [...new Set(preview?.data.flatMap(row => Object.keys(row.values)) ?? [])].filter(field => !readableOnly || isReadable(field));
+  const columns = [...new Set(preview?.data.flatMap(row => Object.keys(row.values)) ?? [])].filter(field => previewColumns[mapper].includes(field));
+  // A mat row's kind is a word of the app's own, not a cell of the file; React renders a yes or no as nothing.
+  const cell = (field: string, value: string | number | boolean | null | undefined) =>
+    typeof value === 'boolean' ? label(value ? 'value.yes' : 'value.no') : field === 'record' && value ? label('record.' + value) : value ?? '—';
   return <PageSection title={label('import')} description={label('mapperNotice')}><div className={card}>
     <ol className="grid gap-1 text-sm text-muted-foreground sm:grid-cols-2 lg:grid-cols-4" aria-label={label('steps')}>
       {(['stepUpload', 'stepMatch', 'stepCheck', 'stepCommit'] as const).map((step, index) => <li key={step}>{index + 1}. {label(step)}</li>)}</ol>
@@ -148,9 +158,9 @@ function ImportPanel({ gymId }: { gymId: string }) {
         <li><Badge tone={preview.summary.errors ? 'destructive' : 'muted'}>{label('errors')}: {formatCount(preview.summary.errors)}</Badge></li>
       </ul>
       <TableContainer label={label('previewTable')}><table className="w-full min-w-[32rem] text-left text-sm">
-        <thead className="bg-muted"><tr><th scope="col" className="p-2">{label('row')}</th><th scope="col" className="p-2">{label('action')}</th>{columns.map(field => <th scope="col" className="p-2" key={field}>{isReadable(field) ? label('field.' + field) : field}</th>)}</tr></thead>
+        <thead className="bg-muted"><tr><th scope="col" className="p-2">{label('row')}</th><th scope="col" className="p-2">{label('action')}</th>{columns.map(field => <th scope="col" className="p-2" key={field}>{label('field.' + field)}</th>)}</tr></thead>
         <tbody>{preview.data.map((row) => <tr key={row.rowNumber} className="border-t border-border"><td className="p-2 tabular-nums">{row.rowNumber}</td><td className="p-2">{label(row.action)}</td>
-          {columns.map(field => <td key={field} className="max-w-xs wrap-anywhere p-2">{row.values[field] ?? '—'}</td>)}</tr>)}</tbody></table></TableContainer>
+          {columns.map(field => <td key={field} className="max-w-xs wrap-anywhere p-2">{cell(field, row.values[field])}</td>)}</tr>)}</tbody></table></TableContainer>
       <Pager offset={offset} total={preview.pagination.total} limit={50} onChange={requestPreview} disabled={previewPending} previousLabel={label('previous')} nextLabel={label('next')}/>
     </div>}
     {progress.data && <div role="status" className="space-y-2 rounded-lg border border-border bg-muted p-3 text-sm">

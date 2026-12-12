@@ -44,7 +44,9 @@ A coach or other staff member whose staff profile is linked to a member profile 
 member, so the same records count for both. A staff profile with no linked member keeps its own.
 
 To bring many records over at once, from another system or a governing body's roster export, import a CSV
-of credentials ([importing.md](importing.md#credentials-columns)). An import never takes a restricted type.
+of credentials ([importing.md](importing.md#credentials-columns)). An import never takes a restricted type, and
+rows match members only: a staff profile with no linked member has its records added by hand. A later record an
+import brings renews the earlier one, and updating a match that is waiting for review approves it.
 
 ## Proof files
 

@@ -66,7 +66,7 @@ for (const width of [360, 1280]) {
       const previewId = '01900000-0000-7000-8000-000000000002';
       let previewState: 'queued' | 'computing' | 'ready' = 'queued';
       const readyPreview = {
-        data: [{ rowNumber: 2, values: { firstName: 'Person', lastName: 'Preview' }, action: 'create', duplicateIds: [] }],
+        data: [{ rowNumber: 2, values: { plan: 'Unlimited', nextDueOn: '2027-01-03', planId: uploadId }, action: 'create', duplicateIds: [] }],
         pagination: { limit: 50, offset: 0, total: 1 }, summary: { totalRows: 1, create: 1, update: 0, skip: 0, errors: 0 },
       };
       await page.route('**/api/imports/preview?*', route => route.fulfill({ json: { status: 'queued', id: previewId, uploadId } }));
@@ -84,9 +84,9 @@ for (const width of [360, 1280]) {
       await expect(page.getByText('Preparing your preview…', { exact: true })).toBeVisible();
       await capture('import-preview-computing');
       previewState = 'ready';
-      await expect(page.getByRole('columnheader', { name: 'First name', exact: true })).toBeVisible();
-      await expect(page.getByRole('columnheader', { name: 'Last name', exact: true })).toBeVisible();
-      await expect(page.getByRole('cell', { name: 'Person', exact: true })).toBeVisible();
+      await expect(page.getByRole('columnheader', { name: 'Plan', exact: true })).toBeVisible();
+      await expect(page.getByRole('columnheader', { name: 'Next due date', exact: true })).toBeVisible();
+      await expect(page.getByRole('cell', { name: 'Unlimited', exact: true })).toBeVisible();
       await expect(page.getByRole('button', { name: 'Previous', exact: true })).toHaveCount(0);
       await capture('import-preview-columns');
     } finally { await context.close(); }

@@ -21,9 +21,9 @@ most 100 characters), `issuedOn` and `expiresOn` as real `YYYY-MM-DD` dates, not
   expire are row errors. A staff-only type needs a member linked to a staff profile.
 * A live (current or pending) record held by the member, directly or on a staff profile linked to them, with
   the same type and expiry date is a duplicate, and the pipeline's policy decides: `error`, `skip`, or
-  `update`, which writes the row's number and issue date (empty cells keep the stored ones; with both empty it
-  writes nothing, and a pending record stays pending). Revoked and
-  rejected records are history and never duplicates.
+  `update`, which writes the row's number and issue date (empty cells keep the stored ones; on a current record
+  with both empty it writes nothing). Revoked and rejected records are history and never duplicates.
+* Rows match members only, so a staff profile with no linked member stays manual.
 * Within the file, the first row for a member, type and expiry date wins and later ones are `duplicate`
   errors, also when they name the member another way or sit in another chunk; rows with a field error never
   count as the first.
@@ -38,5 +38,18 @@ adding a record by hand does) and the members' live records, then checks again: 
 archived or restricted type, a lost staff link or a changed record throws `RevisionConflictError`, so the chunk
 fails with no rows written. A create whose record already exists by then (a replay, or another import) is
 skipped. New records are `current`, on the member (never a staff profile), verified by the importing user (none
-for a system actor). Each write audits `credential.record.added` or `credential.record.updated` with the
+for a system actor). Each write audits `credential.record.added`, `renewed`, `updated` or `approved` with the
 import's ID and the same fields as a record changed by hand (`recordAudit`), never the number.
+
+* **Updating a pending record verifies it**, as approving a submission does (`areas/credentials/review.ts`): it
+  becomes `current`, verified by the importer, audited `credential.record.approved`; the holder's current records
+  of the type that expire on or before it (all, when it never expires) give up their proof files, and its own
+  goes if its type deletes on approval. No review notice is emailed.
+* **A later record renews.** A new record renews the holder's latest current record of the type that expires
+  before it (any dated one, when the new one never does): audited `credential.record.renewed` with `renews`, and
+  that record gives up its proof file, as a renewal recorded by hand does (`records.ts`). Updates in a chunk run
+  before its new records, so a submission an update verifies can be renewed by the same file, and its new records
+  run by expiry date, so each renews the one before it whatever the file's order.
+* **Files go after the commit.** `commit` clears the record's proof key and names the file in
+  `context.releasedFiles`; the pipeline deletes it once the chunk's transaction has committed, and the hourly
+  sweep takes any it misses.

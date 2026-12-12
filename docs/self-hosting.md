@@ -133,8 +133,8 @@ The wizard's steps:
    key**. Closing the wizard before that makes a new key next time. The wizard then
    says backups are on; the first snapshot runs at the start of the next hour. Or
    choose **Set up later**.
-9. **Import or start fresh**: import members, households, memberships and history
-   from CSV exports, or start empty.
+9. **Import or start fresh**: import members, households, memberships, history and
+   (once the gym has a credential type) credentials from CSV exports, or start empty.
 
 After setup, billing and member emails are still paused. Turn them on in
 **Settings → Go live** once its checklist is clear: payments configured, cards on
