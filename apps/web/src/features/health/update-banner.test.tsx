@@ -30,6 +30,9 @@ describe('update banner', () => {
     expect(link.getAttribute('href')).toBe('https://github.com/plaingym/plaingym/releases/tag/v1.3.0');
     expect(link.getAttribute('rel')).toContain('noreferrer');
     expect(banner.dataset.tone).toBe('info');
+    const guide = screen.getByRole('link', { name: 'Updating guide' });
+    expect(guide.getAttribute('href')).toBe('https://github.com/plaingym/plaingym/blob/main/docs/updating.md');
+    expect(guide.getAttribute('rel')).toContain('noreferrer');
     expect(GET).toHaveBeenCalledWith('/api/health/update', expect.objectContaining({ cache: 'no-store' }));
   });
   it('names the channel: stable releases, also from an app that names none, or nightly prereleases', async () => {
@@ -77,17 +80,20 @@ describe('update banner', () => {
     expect(screen.queryByTestId('update-banner')).toBeNull();
   });
   it("shows the server's message for a patch that won't install itself, without the updater advice", async () => {
-    const message = 'Version 1.2.5, a patch release, has not installed by itself. The release manifest\'s signature didn\'t verify. Do not install this release by hand: wait for a fixed release. This install runs 1.2.0.';
+    const message = 'Version 1.2.5, a patch release, has not installed by itself; this install runs 1.2.0. The release manifest\'s signature didn\'t verify. Do not install this release by hand: wait for a fixed release.';
     serve(tile({ message, details: { currentVersion: '1.2.0', latestVersion: '1.2.5', available: true, releaseUrl: 'https://github.com/plaingym/plaingym/releases/tag/v1.2.5' } }));
     start();
     const banner = await screen.findByTestId('update-banner');
     expect(banner.textContent).toContain('Patch release not installed');
+    // A patch held back is a caution, not a note.
+    expect(banner.dataset.tone).toBe('warning');
+    expect(banner.className).toContain('bg-warning/10');
     expect(banner.textContent).not.toContain('Update available');
     expect(banner.textContent).toContain('Do not install this release by hand');
     expect(banner.textContent).not.toContain('Run the updater');
   });
   it("heads an invalid release repository for what it says, not as an available update", async () => {
-    const message = 'Patch releases cannot install because RELEASE_REPOSITORY is invalid. Set it to a GitHub owner/name, with neither segment made only of dots, and restart the app.';
+    const message = 'Patch releases can\'t install: the release repository setting isn\'t valid. Fix it as the updating guide describes.';
     serve(tile({ message, details: { currentVersion: '1.2.0', latestVersion: 'unknown', available: true, releaseUrl: null } }));
     start();
     const banner = await screen.findByTestId('update-banner');

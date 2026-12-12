@@ -249,7 +249,21 @@ function luminance(channels: number[]) {
 // Match background and card in apps/web/src/app/styles.css. The lighter surface sets the minimum.
 const darkSurface = Math.max(luminance(rgb('#0c1514')), luminance(rgb('#111d1c')));
 const darkTextMinimum = 4.5 * (darkSurface + 0.05) - 0.05;
+// A color that has to be lightened goes as far as the app's own dark primary: at the text minimum its button looks disabled.
+const darkLiftedMinimum = 7 * (darkSurface + 0.05) - 0.05;
 const lightAccentMaximum = (luminance(rgb('#ffffff')) + 0.05) / 3 - 0.05;
+/**
+ * `color` brightened by `step`: every channel scaled up together, which keeps the hue and saturation, then, once the
+ * strongest is full, mixed with white. Mixing with white from the start would grey a dark color.
+ */
+function brightened(color: number[], step: number) {
+  const peak = Math.max(...color), room = peak ? 255 - peak : 0;
+  const white = Math.max(0, step - room) / 255;
+  return color.map(channel => {
+    const scaled = peak ? channel * (peak + Math.min(step, room)) / peak : 0;
+    return Math.round(scaled + (255 - scaled) * white);
+  });
+}
 const hexColor = (channels: number[]) =>
   '#' + channels.map(channel => channel.toString(16).padStart(2, '0')).join('');
 const colorTokens = (color: string, brightness: number) =>
@@ -267,10 +281,11 @@ export function themeCss(primary: string | null) {
     lightPrimary = hexColor(mixed);
   }
   let dark = originalLuminance, darkPrimary = primary;
-  for (let step = 1; dark < darkTextMinimum; step++) {
-    const mixed = original.map(channel => Math.round(channel + (255 - channel) * step / 255));
-    dark = luminance(mixed);
-    darkPrimary = hexColor(mixed);
+  const darkTarget = originalLuminance < darkTextMinimum ? darkLiftedMinimum : darkTextMinimum;
+  for (let step = 1; dark < darkTarget; step++) {
+    const lifted = brightened(original, step);
+    dark = luminance(lifted);
+    darkPrimary = hexColor(lifted);
   }
   const darkTokens = colorTokens(darkPrimary, dark);
   return `:root{${colorTokens(lightPrimary, light)}}@media screen{.dark{${darkTokens}}}@media screen and (prefers-color-scheme: dark){.theme-system{${darkTokens}}}`;

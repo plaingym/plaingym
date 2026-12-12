@@ -365,7 +365,7 @@ describe('setup wizard', () => {
       spy = stub;
     };
     afterEach(() => spy?.mockRestore());
-    const hint = /couldn't read your browser's time zone/;
+    const hint = /Set to UTC: enter your gym's time zone/;
     it.each([
       ['uses a valid host zone without a hint', 'America/Vancouver', 'America/Vancouver', false],
       ['falls back to UTC with a hint when the host reports no zone', undefined, 'UTC', true],
@@ -378,6 +378,7 @@ describe('setup wizard', () => {
       const input = (await screen.findByLabelText('Time zone')) as HTMLInputElement;
       expect(input.value).toBe(expected);
       expect(!!screen.queryByText(hint)).toBe(hinted);
+      if (hinted) expect(screen.getByText(hint).textContent!.length).toBeLessThanOrEqual(80);
       expect(input.getAttribute('aria-describedby')).not.toBeNull();
       if (!hinted) expect(screen.getByText('For example, America/Vancouver or Europe/London.')).toBeDefined();
     });
@@ -468,7 +469,8 @@ describe('setup wizard', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Start fresh' }));
     expect(await screen.findByText(/Your gym is ready/)).toBeDefined();
     expect(screen.getByRole('link', { name: 'Open admin' }).getAttribute('href')).toBe('/admin');
-    expect(screen.getByRole('heading', { name: 'Setup complete' })).toBeDefined();
+    // The pressed button is gone, so the heading takes the focus and is announced.
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Setup complete' })));
     const call = fetcher.mock.calls.find(([path]) => path === '/api/setup/finish');
     expect(JSON.parse(String(call?.[1]?.body))).toEqual({ choice: 'fresh', revision: 1 });
   });
@@ -661,6 +663,39 @@ describe('setup wizard confirmations', () => {
 
 describe('setup wizard field checks', () => {
   const described = (input: HTMLElement) => (input.getAttribute('aria-describedby') ?? '').split(' ').map((id) => document.getElementById(id)?.textContent ?? '').join(' ');
+  it('sends nothing the browser would refuse: with no bubble, each field says why and the first takes focus', async () => {
+    const { fetcher } = start(1);
+    const button = await screen.findByRole('button', { name: 'Save and continue' });
+    expect((button.closest('form') as HTMLFormElement).noValidate).toBe(true);
+    await userEvent.click(button);
+    const fields = ['Your name', 'Email address', 'Password'].map(label => screen.getByLabelText(label));
+    for (const input of fields) {
+      expect(input.getAttribute('aria-invalid')).toBe('true');
+      expect(described(input)).toContain('Fill in this field.');
+    }
+    expect(document.activeElement).toBe(fields[0]);
+    await userEvent.type(fields[0]!, 'Owner');
+    await userEvent.type(fields[1]!, 'owner@');
+    await userEvent.type(fields[2]!, 'a-long-enough-password');
+    await userEvent.click(button);
+    expect(described(fields[1]!)).toContain('Enter an email address, such as name@example.com.');
+    expect(document.activeElement).toBe(fields[1]);
+    expect(fetcher.mock.calls.some(([path]) => String(path).endsWith('/owner'))).toBe(false);
+  });
+  it('asks for the saved-key box under itself before the key is checked', async () => {
+    const { fetcher } = start(7);
+    await generateKey();
+    await userEvent.type(screen.getByLabelText('Paste your saved private key'), privateKey);
+    await userEvent.click(screen.getByRole('button', { name: 'Check the saved key' }));
+    const box = screen.getByRole('checkbox', { name: 'I saved my private key somewhere safe' });
+    expect(box.getAttribute('aria-invalid')).toBe('true');
+    expect(described(box)).toBe('Check this box to continue.');
+    expect(document.activeElement).toBe(box);
+    expect(fetcher.mock.calls.some(([path]) => String(path).endsWith('/backups/confirm'))).toBe(false);
+    await userEvent.click(box);
+    expect(box.getAttribute('aria-invalid')).toBeNull();
+    expect(screen.queryByText('Check this box to continue.')).toBeNull();
+  });
   it('says nothing about an untouched field, checks it on leaving, then on every change', async () => {
     start(5);
     const from = await screen.findByLabelText('Sender email address');

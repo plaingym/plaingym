@@ -225,7 +225,7 @@ describe('the nightly channel', () => {
     expect(held).toMatchObject({ status: 'warning', details: { available: true, channel: 'nightly' } });
     expect(held.message).toContain('It changes the database, so it doesn\'t install by itself');
     // What holds back the nightly update keeps its reason for a newer minor too.
-    for (const [state, reason] of [[nightly({ enabled: false }), 'Turn them on in Settings → Updates'],
+    for (const [state, reason] of [[nightly({ enabled: false }), 'turn them on in Settings → Updates'],
       [nightly({ attempt: attempt({ result: 'rolled_back', reason: 'health_check_failed', fromVersion: 'v1.1.0', toVersion: 'v1.2.0-nightly.3' }) }), 'has not installed by itself']] as const) {
       const result = await tile(nightlyEnv, offered, state);
       expect(result).toMatchObject({ status: 'warning', details: { available: true } });
@@ -426,7 +426,8 @@ describe('update_available tile', () => {
     const result = await tile({}, failing);
     expect(result).toMatchObject({ status: 'unavailable', checkedAt: clock.now().toISOString(), details: null,
       message: expect.stringContaining('could not be read from GitHub') });
-    expect(result.message).toContain('UPDATE_CHECK=off');
+    // No environment variable on the owner's screen: the updating guide names it.
+    expect(result.message).not.toContain('UPDATE_CHECK');
   });
   describe('a failed release check', () => {
     /** Runs one check against `fetcher`, returning the tile and the log lines it wrote. */
@@ -451,10 +452,12 @@ describe('update_available tile', () => {
       try {
         const check = createReleaseCheck({ fetch: answer({ message: 'Not Found' }, 404), repository: 'someone/fork' });
         await settled(check, clock.now());
-        expect(await tile({ RELEASE_REPOSITORY: 'someone/fork' }, check)).toMatchObject({
+        const result = await tile({ RELEASE_REPOSITORY: 'someone/fork' }, check);
+        expect(result).toMatchObject({
           status: 'unavailable', checkedAt: clock.now().toISOString(), details: null,
-          message: expect.stringContaining('RELEASE_REPOSITORY'),
+          message: expect.stringContaining("No stable release was found in this install's release repository"),
         });
+        expect(result.message).not.toContain('RELEASE_REPOSITORY');
       } finally { setLogSink(previous); }
     });
     it('keeps the default text when RELEASE_REPOSITORY names the default repository in other letter case', async () => {
@@ -462,7 +465,7 @@ describe('update_available tile', () => {
       try {
         const check = createReleaseCheck({ fetch: answer({ message: 'Not Found' }, 404) });
         await settled(check, clock.now());
-        expect((await tile({ RELEASE_REPOSITORY: 'PlainGym/PlainGym' }, check)).message).not.toContain('RELEASE_REPOSITORY');
+        expect((await tile({ RELEASE_REPOSITORY: 'PlainGym/PlainGym' }, check)).message).toContain('No stable release has been published yet');
       } finally { setLogSink(previous); }
     });
     it('logs a 404 at info level once per run of 404s, and warns on other failures', async () => {
@@ -550,7 +553,9 @@ describe('update_available tile', () => {
       expect(result.message).toContain('has not installed by itself');
     });
     it('says why: the switch, or the reason the last attempt gave', async () => {
-      expect((await tile({}, patch, nightly({ enabled: false }))).message).toContain('Turn them on in Settings → Updates');
+      // One sentence about the switch, then the step: the banner stays at three sentences.
+      expect((await tile({}, patch, nightly({ enabled: false }))).message).toBe('Version 1.2.5, a patch release, has not installed by itself; this install runs 1.2.0. '
+        + 'Automatic updates are off; you can turn them on in Settings → Updates. To install it now, update by hand as the updating guide describes.');
       expect((await tile({}, patch, nightly({ attempt: attempt({ result: 'skipped', reason: 'backups_not_configured' }) }))).message)
         .toContain("Backups aren't set up");
     });
@@ -637,7 +642,8 @@ describe('update_available tile', () => {
     });
     it.each(['example', 'a/b/c', 'https://github.com/example/app', 'exa mple/app', '../..', './repo', 'owner/...'])('warns and raises the banner when %s is not owner/name', async (value) => {
       const { fetcher, first } = await readFrom({ RELEASE_REPOSITORY: value }, 'plaingym/plaingym');
-      expect(first).toMatchObject({ status: 'warning', details: { available: true, releaseUrl: null }, message: expect.stringContaining('Patch releases cannot install') });
+      expect(first).toMatchObject({ status: 'warning', details: { available: true, releaseUrl: null }, message: expect.stringContaining('Patch releases can\'t install') });
+      expect(first.message).not.toContain('RELEASE_REPOSITORY');
       expect(releaseRepository({ RELEASE_REPOSITORY: value })).toBeNull();
       expect(fetcher).not.toHaveBeenCalled();
     });

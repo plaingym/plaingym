@@ -298,7 +298,7 @@ the network: with nothing cached it starts the request in the background and the
 `checkedAt` until it arrives (the banner asks again each minute meanwhile). After a failed request with nothing cached
 it is `unavailable` with `checkedAt` set to the failure and its own message (the banner then keeps its usual pace; the
 check retries hourly). GitHub answers 404 for a repository with no stable release: the tile then says no stable release
-has been published yet (or asks to check `RELEASE_REPOSITORY` when following another repository; `ReleaseCheck.failure()`
+has been published yet (or, when following another repository, asks to check that repository; `ReleaseCheck.failure()`
 is `not_found`) instead of "could not be read". A 404 writes `health.release_check_failed` at info level once per run of
 404s; every other failed request writes one at warn level on each failure, with only `status` (the HTTP status, null when
 there was none) and `reason` (`http`, `unusable` for a body that fails parsing or the release checks, or `network` for a

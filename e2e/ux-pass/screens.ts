@@ -145,9 +145,9 @@ export function updateStates() {
   return {
     minor: tile('Version 1.3.0 is available. This install runs 1.2.3. Run the updater on the server to install it.', '1.3.0',
       'https://github.com/plaingym/plaingym/releases/tag/v1.3.0'),
-    'patch-held': tile('Version 1.2.4, a patch release, has not installed by itself. Automatic updates are off. To install it now, update by hand as the updating guide describes. This install runs 1.2.3.',
+    'patch-held': tile('Version 1.2.4, a patch release, has not installed by itself; this install runs 1.2.3. Automatic updates are off; you can turn them on in Settings → Updates. To install it now, update by hand as the updating guide describes.',
       '1.2.4', 'https://github.com/plaingym/plaingym/releases/tag/v1.2.4'),
-    'bad-repository': tile('Patch releases cannot install because RELEASE_REPOSITORY is invalid. Set it to a GitHub owner/name, with neither segment made only of dots, and restart the app.',
+    'bad-repository': tile('Patch releases can\'t install: the release repository setting isn\'t valid. Fix it as the updating guide describes.',
       'unknown', null),
   };
 }

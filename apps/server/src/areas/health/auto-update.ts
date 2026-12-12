@@ -342,7 +342,8 @@ export function patchHoldReason(state: AutoUpdateState, now: Date, isOlder: (ver
   byHand = false): string | null {
   const verdict = classifyAttempt(state, now), attempt = state.attempt;
   const step = message(updater === 'sidecar' && !byHand ? 'hold.updateNow' : 'hold.byHand');
-  if (verdict === 'off') return message('tile.off') + ' ' + step;
+  // One sentence before the step, not the tile's two, so the banner stays short.
+  if (verdict === 'off') return message('hold.off') + ' ' + step;
   if (verdict === 'stale') {
     const refused = attempt?.result === 'skipped' && refusedReasons.includes(attempt.reason ?? '') && (!attempt.toVersion || !isOlder(attempt.toVersion));
     return staleMessage(state, updater) + ' ' + (refused ? reasonText(attempt, state) + ' ' + message('hold.wait') : message('hold.byHand'));

@@ -36,7 +36,7 @@
   "gymName": "Gym name",
   "timezone": "Time zone",
   "timezoneHint": "For example, America/Vancouver or Europe/London.",
-  "timezoneFallback": "We couldn't read your browser's time zone, so this is UTC: enter your gym's, such as America/Vancouver.",
+  "timezoneFallback": "Set to UTC: enter your gym's time zone, such as America/Vancouver.",
   "address": "Street address",
   "currency": "Billing currency (three letters)",
   "primaryColor": "Brand color",
@@ -140,5 +140,6 @@
   "check.port": "Enter a port number from 1 to 65535.",
   "check.bucketPath": "Use the address without the bucket name.",
   "check.bucketFromEndpoint": "Using bucket {bucket} from this address.",
-  "check.googleValue": "Paste the value without spaces (at most 512 characters)."
+  "check.googleValue": "Paste the value without spaces (at most 512 characters).",
+  "check.box": "Check this box to continue."
 }

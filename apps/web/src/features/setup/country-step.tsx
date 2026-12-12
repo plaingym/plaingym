@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useId, useState, type FormEvent } from 'react';
+import { flushSync } from 'react-dom';
 import { countries, languagePacks } from '@plaingym/shared';
 import { Button } from '../../components/ui/button.js';
 import { Input } from '../../components/ui/input.js';
@@ -10,6 +11,7 @@ import { countryDefaults, countryName } from '../../lib/countries.js';
 import { pageLanguage, t } from '../../lib/i18n.js';
 import type { SetupChoice } from '../../lib/setup-choice.js';
 import { SetupActions } from './actions.js';
+import { holdInvalid } from './field.js';
 
 const say = (key: string, values?: Record<string, string>) => t('setup/country:' + key, values);
 
@@ -23,6 +25,10 @@ export function CountryStep({ initial, onChoose }: { initial: SetupChoice | null
   const [language, setLanguage] = useState(initial?.language ?? pageLanguage());
   const [currency, setCurrency] = useState(initial?.currency ?? 'USD');
   const [proposedUsd, setProposedUsd] = useState(false);
+  // Set once a Continue was held: each field then says what's wrong under itself until it is put right.
+  const [held, setHeld] = useState(false);
+  const badCurrency = !/^[A-Za-z]{3}$/.test(currency);
+  const currencyError = held && badCurrency ? t(currency ? 'setup/setup:check.currency' : 'setup/setup:check.required') : null;
   const choose = (code: string) => {
     setRegion(code);
     if (!code) return;
@@ -31,11 +37,14 @@ export function CountryStep({ initial, onChoose }: { initial: SetupChoice | null
   };
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    const form = event.currentTarget;
+    flushSync(() => setHeld(true));
+    if (holdInvalid(form)) return;
     if (region) onChoose({ region, language, currency: currency.trim().toUpperCase() });
   };
-  return <form className="space-y-4" onSubmit={submit}>
+  return <form noValidate className="space-y-4" onSubmit={submit}>
     <p>{say('intro')}</p>
-    <CountrySearch label={say('country')} value={region} onChange={choose} required />
+    <CountrySearch label={say('country')} value={region} onChange={choose} required error={held && !region ? say('pick') : null} />
     <div className="grid min-w-0 gap-2">
       <Label htmlFor={id + '-language'}>{say('language')}</Label>
       <Select id={id + '-language'} value={language} onChange={(event) => setLanguage(event.target.value)}>
@@ -45,7 +54,9 @@ export function CountryStep({ initial, onChoose }: { initial: SetupChoice | null
     <div className="grid min-w-0 gap-2">
       <Label htmlFor={id + '-currency'}>{say('currency')}</Label>
       <Input id={id + '-currency'} className="sm:w-48" required pattern="[A-Za-z]{3}" maxLength={3} autoCapitalize="characters" value={currency}
-        aria-describedby={id + '-currency-help'} onChange={(event) => { setCurrency(event.target.value); setProposedUsd(false); }} />
+        aria-invalid={currencyError ? true : undefined} aria-describedby={(currencyError ? id + '-currency-error ' : '') + id + '-currency-help'}
+        onChange={(event) => { setCurrency(event.target.value); setProposedUsd(false); }} />
+      {currencyError && <p id={id + '-currency-error'} className="text-sm font-medium text-destructive">{currencyError}</p>}
       <p id={id + '-currency-help'} className="text-sm text-muted-foreground">
         {proposedUsd && region ? say('proposedUsd', { currency: countries[region]?.currency ?? '' }) + ' ' : ''}{say('currencyHelp')}</p>
     </div>

@@ -30,10 +30,10 @@ const db = useTestDatabase(), factory = createFactories(db), clock = new TestClo
 const config = authConfig({ AUTH_SECRET: 'staff-invitation-test-secret-at-least-32-characters', AUTH_PASSWORD_LOGIN: 'on' }, false);
 const key = parseEncryptionKey('ab'.repeat(32));
 const smtp = createSmtpResolver({ key, scope: db.forGym, env: {} });
-const service = createStaffInvitationService({ config, smtpConfigured: smtp.configured, mailer: smtpMailer(smtp), database: () => db.system.db });
+const service = createStaffInvitationService({ config, smtpConfigured: smtp.configured, mailer: smtpMailer(smtp), database: () => db.system.db, scope: db.forGym });
 const gymA = uuidv7(), gymB = uuidv7(), users = new Map<StaffRole, string>();
 beforeAll(async () => {
-  await factory('gyms', gymA); await factory('gyms', gymB);
+  await factory('gyms', gymA, { name: 'Alder Gym' }); await factory('gyms', gymB, { name: 'Birch Gym' });
   for (const role of roleNames) { const row = await factory('staffRoles', gymA, { role }); users.set(role, row.userId); }
 });
 const actor = (role: StaffRole = 'owner') => ({ gymId: gymA, actorUserId: users.get(role)!, clock });
@@ -265,8 +265,12 @@ it('renders a public, translated acceptance page with a source link and hides pa
   expect(html).not.toContain('aria-label="Version');
   // The inline script carries a fresh per-response nonce for the Content-Security-Policy.
   expect(html).toMatch(/<script nonce="[A-Za-z0-9+/]{22}==">/);
-  const multi = createStaffInvitationService({ config: { ...config, tenancy: 'multi', passwordEnabled: false }, smtpConfigured: smtp.configured, mailer: smtpMailer(smtp), database: () => db.system.db });
+  const multi = createStaffInvitationService({ config: { ...config, tenancy: 'multi', passwordEnabled: false }, smtpConfigured: smtp.configured, mailer: smtpMailer(smtp), database: () => db.system.db, scope: db.forGym });
   expect(await (await server('anonymous', gymA, multi).request('/staff-invitation')).text()).not.toContain('name="password"');
+  // The card names the request's own gym, never another one.
+  expect(html).toContain('Alder Gym');
+  expect(html).not.toContain('Birch Gym');
+  expect(await (await server('anonymous', gymB).request('/staff-invitation')).text()).toContain('Birch Gym');
 });
 it('rejects missing password, owner invites, unauthenticated invites and email delivery without SMTP', async () => {
   const invite = await printed();

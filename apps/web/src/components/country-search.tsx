@@ -9,8 +9,10 @@ import { Autocomplete } from './ui/autocomplete.js';
  * accessible combobox (arrow keys, Enter, Escape; options announced). `value` is the chosen code, '' for none; typing
  * clears the choice until an option is picked.
  */
-export function CountrySearch({ label, value, onChange, required = false, disabled = false }: {
+export function CountrySearch({ label, value, onChange, required = false, disabled = false, error = null }: {
   label: string; value: string; onChange(region: string): void; required?: boolean; disabled?: boolean;
+  /** What's wrong with the choice, shown under the field. */
+  error?: string | null;
 }) {
   const language = pageLanguage();
   const entryOf = (code: string) => countryEntries(language).find((entry) => entry.code === code);
@@ -24,6 +26,6 @@ export function CountrySearch({ label, value, onChange, required = false, disabl
   }, [query, language, value]);
   // A name typed without picking its country is no choice: it holds the form back even where the country is optional.
   return <Autocomplete label={label} value={value} query={query} options={options} required={required || (!value && query.trim() !== '')} disabled={disabled}
-    onQueryChange={setQuery} onChange={onChange}
+    onQueryChange={setQuery} onChange={onChange} error={error}
     emptyLabel={query.trim() ? t('settings/language:noCountry') : t('settings/language:typeCountry')} />;
 }

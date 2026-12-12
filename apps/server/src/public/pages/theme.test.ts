@@ -48,6 +48,18 @@ it.each([
   expect(contrast(darkPrimary!, darkForeground!)).toBeGreaterThanOrEqual(4.5);
 });
 
+it.each(['#155e55', '#08152E', '#7a1020'])('lifts a dark brand color %s to a bright dark primary that keeps its hue', (primary) => {
+  const [, lifted, foreground] = themeCss(primary).match(/\.dark\{--color-primary:(#[0-9a-f]{6});--color-primary-foreground:(#[0-9a-f]{6})/i)!;
+  // Bright enough not to read as a disabled button.
+  for (const surface of ['#0c1514', '#111d1c']) expect(contrast(lifted!, surface)).toBeGreaterThanOrEqual(7);
+  expect(contrast(lifted!, foreground!)).toBeGreaterThanOrEqual(4.5);
+  // The channels keep their order, and stay apart: not greyed.
+  const channels = (hex: string) => [1, 3, 5].map(offset => parseInt(hex.slice(offset, offset + 2), 16));
+  const order = (hex: string) => [0, 1, 2].sort((a, b) => channels(hex)[a]! - channels(hex)[b]!);
+  expect(order(lifted!)).toEqual(order(primary));
+  expect(Math.max(...channels(lifted!)) - Math.min(...channels(lifted!))).toBeGreaterThanOrEqual(100);
+});
+
 it.each([null, '', '#12a', '#00112233', '#001122}', 'red; background:url(https://invalid.example)'])('rejects invalid brand color %s', value => {
   expect(themeCss(value)).toBe('');
 });

@@ -111,10 +111,15 @@ code before opening the database and directs you to that check.
 
 A newer patch release raises no banner while the nightly update is expected to install it.
 When it won't (automatic updates are off, no nightly check has run for two days, or the last
-check for that release was held, rolled back or failed), a banner appears and says why.
+check for that release was held, rolled back or failed), a banner appears, says why and
+links to this page.
 
 * Automatic updates off, or the timer stopped: turn them on or fix the timer, or install
   the release by hand.
+* "The release repository setting isn't valid": set `RELEASE_REPOSITORY` in `.env` to the
+  GitHub `owner/name` your releases come from (neither part only dots), or remove the line
+  for the default, then restart the app. An install that must not call out to GitHub sets
+  `UPDATE_CHECK=off` instead ([configuration](configuration.md)).
 * The updater refused it on purpose (its signature, its image or a database change): don't
   install it by hand. Update by hand once a fixed release is out.
 * Anything else: do what the banner says.

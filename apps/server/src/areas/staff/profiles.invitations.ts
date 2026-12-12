@@ -10,6 +10,7 @@ import { createAccountService, hasCredential, removeUnprovenPassword } from '../
 import { createInvitationStore } from '../../infra/auth/invitations.js';
 import { passwordLogin, type AuthConfig } from '../../infra/auth/config.js';
 import { commandDigest, createEmailDeliveries, recipientDigest, SmtpEmail, type Email, type EmailReservation } from '../../infra/email/index.js';
+import { readGymSettings } from '../settings/settings.js';
 import type { SmtpResolver } from '../settings/smtp.js';
 import { renderStaffInvitation } from '../../emails/staff/profiles.js';
 import { createContextTranslator, withLocale, type Locale } from '../../core/language.js';
@@ -48,6 +49,10 @@ export function createStaffInvitationService(options: StaffInvitationOptions) {
   return {
     passwordRequired,
     removesLeftoverPassword,
+    /** The gym's name, under the acceptance page's title as on the sign-in card. */
+    async gymName(gymId: string): Promise<string> {
+      return (await scope(gymId, tx => readGymSettings(tx, gymId))).name;
+    },
     /** Where a role grant that removes a password runs: the only gym scope that sees logins' passwords. */
     credentialScope: accounts.forGym,
     async inviteStaff(actor: StaffActor, input: InviteStaffRequest, origin: string): Promise<InviteStaffResponse> {

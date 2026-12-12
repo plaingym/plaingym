@@ -199,8 +199,8 @@ a currency other than the gym's 409 `currency_mismatch`, and a stale `revision` 
 <!-- section: booking -->
 ## Booking a private lesson
 
-Owners, admins and front desk staff book from **Book a private lesson** in the admin menu, which is there
-only while private lessons are on. They pick the member, a lesson type, a date, and one of the open times;
+Owners, admins and front desk staff book from **Book a private lesson** on the admin's **Private lessons**
+page, which offers it only while private lessons are on. They pick the member, a lesson type, a date, and one of the open times;
 each time lists every free instructor with their price. Staff may book inside the minimum notice and
 beyond the booking window, but never a time that has passed. Coaches can't book. A time someone else
 took a moment earlier is refused with "That time was just taken. Pick another."

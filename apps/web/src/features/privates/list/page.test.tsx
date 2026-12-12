@@ -4,9 +4,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { createMemoryHistory, RouterContextProvider } from '@tanstack/react-router';
 import type { StaffRole } from '@plaingym/shared';
 import type { StaffPrivateBooking } from '@plaingym/shared/contracts';
 import { visibleAdminNavigation } from '../../../app/admin-shell.js';
+import { createAppRouter } from '../../../app/router.js';
 import { ApiError } from '../../../lib/api.js';
 import { createRegistries } from '../../../lib/registries.js';
 import { cancelPreview, privateLessonsClient, type PrivateLessonsClient } from './api.js';
@@ -244,6 +246,18 @@ describe('private lessons list', () => {
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel the lesson' }));
     expect(await screen.findByText('Lesson cancelled. Any payment for it comes back.')).toBeDefined();
     expect(screen.queryByText(/refunded in full/)).toBeNull();
+  });
+  it('links to booking for desk staff while private lessons are on', async () => {
+    const view = (roles: readonly StaffRole[], lessonsOn: boolean) => render(<RouterContextProvider router={createAppRouter(createMemoryHistory())}>
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })}>
+        <PrivateLessonsWorkspace timezone="UTC" roles={roles} client={fixture([booking(1)])} now={() => now} lessonsOn={lessonsOn} />
+      </QueryClientProvider></RouterContextProvider>);
+    for (const [roles, lessonsOn, linked] of [[['front_desk'], true, true], [['front_desk'], false, false], [['coach'], true, false]] as const) {
+      view(roles, lessonsOn);
+      await screen.findByText('Student: Robin Lee1');
+      expect(screen.queryByRole('link', { name: 'Book a private lesson' })?.getAttribute('href') ?? null).toBe(linked ? '/admin/privates/book' : null);
+      cleanup();
+    }
   });
   it('is listed for every staff role that teaches, and the portal page only with private lessons on', () => {
     const registries = createRegistries();

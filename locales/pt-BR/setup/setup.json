@@ -36,7 +36,7 @@
   "gymName": "Nome da academia",
   "timezone": "Fuso horário",
   "timezoneHint": "Por exemplo, America/Sao_Paulo ou Europe/Lisbon.",
-  "timezoneFallback": "Não conseguimos ler o fuso horário do seu navegador, então este é UTC: informe o da sua academia, como America/Sao_Paulo.",
+  "timezoneFallback": "Está em UTC: informe o fuso da sua academia, como America/Sao_Paulo.",
   "address": "Endereço",
   "currency": "Moeda de cobrança (três letras)",
   "primaryColor": "Cor da marca",
@@ -140,5 +140,6 @@
   "check.port": "Informe um número de porta de 1 a 65535.",
   "check.bucketPath": "Use o endereço sem o nome do bucket.",
   "check.bucketFromEndpoint": "Usando o bucket {bucket} deste endereço.",
-  "check.googleValue": "Cole o valor sem espaços (no máximo 512 caracteres)."
+  "check.googleValue": "Cole o valor sem espaços (no máximo 512 caracteres).",
+  "check.box": "Marque esta caixa para continuar."
 }

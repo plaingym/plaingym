@@ -5,11 +5,13 @@ import { Input } from './input.js';
 import { Label } from './label.js';
 
 /** One search/selection control. Suggestions stay in flow so scrollable dialogs never clip them. */
-export function Autocomplete({ label, value, query, options, onQueryChange, onChange, loading = false, required = false, disabled = false, emptyLabel }: {
+export function Autocomplete({ label, value, query, options, onQueryChange, onChange, loading = false, required = false, disabled = false, emptyLabel, error = null }: {
   label: string; value: string; query: string; options: readonly { id: string; label: string }[];
   onQueryChange(query: string): void; onChange(id: string): void; loading?: boolean; required?: boolean; disabled?: boolean;
   /** The status line when there are no options and nothing is loading. `null` hides the empty popup. */
   emptyLabel?: string | null;
+  /** What's wrong with the field, shown under it, by a form that shows its own messages. */
+  error?: string | null;
 }) {
   const id = useId(), listId = id + '-list', input = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false), [active, setActive] = useState(0);
@@ -23,6 +25,7 @@ export function Autocomplete({ label, value, query, options, onQueryChange, onCh
     <Label htmlFor={id}>{label}</Label>
     <Input ref={input} id={id} role="combobox" autoComplete="off" value={query} required={required} disabled={disabled}
       aria-autocomplete="list" aria-expanded={showPopup} aria-controls={listId} aria-activedescendant={option ? id + '-option-' + active : undefined}
+      aria-invalid={error ? true : undefined} aria-describedby={error ? id + '-error' : undefined}
       onFocus={() => { if (!disabled) setOpen(true); }} onBlur={() => setOpen(false)}
       onChange={event => { if (disabled) return; onQueryChange(event.target.value); onChange(''); setActive(0); setOpen(true); }}
       onKeyDown={event => {
@@ -43,5 +46,6 @@ export function Autocomplete({ label, value, query, options, onQueryChange, onCh
       </ul>
       <p role="status" className="px-3 py-2 text-sm text-muted-foreground">{loading ? t('shell/shell:loading') : options.length ? t('shell/shell:suggestionsHelp') : emptyLabel ?? t('shell/shell:noSuggestions')}</p>
     </div>}
+    {error && <p id={id + '-error'} className="text-sm font-medium text-destructive">{error}</p>}
   </div>;
 }

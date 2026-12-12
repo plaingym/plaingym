@@ -3,6 +3,7 @@
   "title": "Onde fica sua academia?",
   "intro": "Seu país define o idioma, a moeda e o formato de datas e números; você pode mudar cada um agora ou depois em Configurações.",
   "country": "País",
+  "pick": "Escolha seu país na lista.",
   "language": "Idioma",
   "currency": "Moeda de cobrança (três letras)",
   "currencyHelp": "A moeda pode mudar até existirem registros de cobrança.",

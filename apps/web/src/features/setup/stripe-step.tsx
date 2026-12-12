@@ -88,7 +88,8 @@ export function StripeStep({ fetcher = fetch, onComplete }: { fetcher?: typeof f
         </dl><p>{label('other')}</p><p>{label('cards')}</p>
       </Disclosure>
       {failure && <Alert variant="error" focusOnReveal>{label(failure)}</Alert>}
-      <form id={formId} className="space-y-2" onSubmit={(event) => { event.preventDefault(); void save('configure'); }}>
+      {/* The step's own message covers an empty or wrong key, so no browser bubble shows. */}
+      <form id={formId} noValidate className="space-y-2" onSubmit={(event) => { event.preventDefault(); void save('configure'); }}>
         <Label htmlFor="stripe-restricted-key">{label('key')}</Label>
         <Input id="stripe-restricted-key" name="restrictedKey" type="password" autoComplete="off" spellCheck={false} aria-describedby="stripe-restricted-key-hint"
           value={restrictedKey} onChange={(event) => setKey(event.target.value)} disabled={busy} required />

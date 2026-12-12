@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { Member, PrivateBooking, PrivateBookingOptions, PrivateBookingRequest, PrivateOpenTime } from '@plaingym/shared/contracts';
-import { visibleAdminNavigation } from '../../../app/admin-shell.js';
+import { adminNavigationGroups, visibleAdminNavigation } from '../../../app/admin-shell.js';
 import { ApiError } from '../../../lib/api.js';
 import { createRegistries } from '../../../lib/registries.js';
 import type { PrivateBookingClient } from './api.js';
@@ -91,12 +91,13 @@ describe('book a private lesson', () => {
     expect(client.book.mock.calls[1]![0].requestId).toBe(client.book.mock.calls[0]![0].requestId);
   });
 
-  it('is in the admin menu for desk staff while private lessons are on', () => {
-    const entries = createRegistries().adminNav.all(), session = (roles: ('front_desk' | 'coach')[]) => ({ userId: id(99), displayName: 'Staff', roles, member: false });
-    const listed = (roles: ('front_desk' | 'coach')[], modules: string[]) =>
-      visibleAdminNavigation(entries, session(roles), modules).some(entry => entry.href === '/admin/privates/book');
-    expect(listed(['front_desk'], ['privates'])).toBe(true);
-    expect(listed(['front_desk'], [])).toBe(false);
-    expect(listed(['coach'], ['privates'])).toBe(false);
+  it('has no menu entry of its own, so the menu names private lessons one way', () => {
+    const session = { userId: id(99), displayName: 'Staff', roles: ['owner' as const], member: false };
+    const entries = visibleAdminNavigation(createRegistries().adminNav.all(), session, ['privates']);
+    expect(entries.some(entry => entry.href === '/admin/privates/book')).toBe(false);
+    expect(entries.filter(entry => entry.href === '/admin/privates').map(entry => entry.labelKey)).toEqual(['privates/list:title']);
+    // It sits with the gym's daily work, on or off.
+    const gym = adminNavigationGroups(entries).find(group => group.id === 'gym')!;
+    expect(gym.entries.map(entry => entry.href)).toContain('/admin/privates');
   });
 });

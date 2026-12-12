@@ -3,6 +3,7 @@
   "title": "Where is your gym?",
   "intro": "Your country sets the language, currency and date and number formats; you can change each one now or later in Settings.",
   "country": "Country",
+  "pick": "Choose your country from the list.",
   "language": "Language",
   "currency": "Billing currency (three letters)",
   "currencyHelp": "The currency can change until billing records exist.",

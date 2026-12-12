@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
 import { canStaff, type StaffRole } from '@plaingym/shared';
 import { privateBookingListMaxDays, privateCancelEffect, type PrivateCancelEffect, type PrivateCancelRequest, type StaffPrivateBooking } from '@plaingym/shared/contracts';
 import { addDays, localDate, localMidnight } from '@plaingym/shared/time';
 import { useBootstrap } from '../../../app/context.js';
 import { ApiError } from '../../../lib/api.js';
-import { displayLocale } from '../../../lib/i18n.js';
+import { displayLocale, t } from '../../../lib/i18n.js';
 import { instantLabel, instantRangeLabels } from '../../../lib/instant.js';
 import { Alert } from '../../../components/ui/alert.js';
 import { Button } from '../../../components/ui/button.js';
@@ -40,8 +41,10 @@ interface WorkspaceProps {
   timezone: string; roles: readonly StaffRole[];
   /** The viewer's own staff profile: without `privates.book` the filter offers only its instructor. */
   staffProfileId?: string | null; client?: PrivateLessonsClient; now?: () => Date;
+  /** Whether the gym has private lessons on: only then can one be booked from here. */
+  lessonsOn?: boolean;
 }
-export function PrivateLessonsWorkspace({ timezone, roles, staffProfileId = null, client = privateLessonsClient, now = () => new Date() }: WorkspaceProps) {
+export function PrivateLessonsWorkspace({ timezone, roles, staffProfileId = null, client = privateLessonsClient, now = () => new Date(), lessonsOn = false }: WorkspaceProps) {
   const id = useId(), [today] = useState(() => localDate(now(), timezone));
   const [from, setFrom] = useState(today), [to, setTo] = useState(() => addDays(today, 6)), [instructor, setInstructor] = useState('');
   const [notice, setNotice] = useState<Notice | null>(null), [cancelling, setCancelling] = useState<StaffPrivateBooking | null>(null);
@@ -79,7 +82,8 @@ export function PrivateLessonsWorkspace({ timezone, roles, staffProfileId = null
   }
   const at = now();
   return <Page>
-    <PageHeader title={text('title')} description={text('help')} />
+    <PageHeader title={text('title')} description={text('help')}
+      actions={lessonsOn && mayCancel && <Button asChild><Link to="/admin/privates/book">{t('privates/booking:navTitle')}</Link></Button>} />
     <div className="grid min-w-0 gap-3 sm:grid-cols-2 lg:grid-cols-3 sm:items-end">
       <div className="min-w-0 space-y-2"><Label htmlFor={id + '-from'}>{text('from')}</Label>
         <Input id={id + '-from'} type="date" value={from} onChange={event => setFrom(event.target.value)} /></div>
@@ -186,6 +190,6 @@ export function PrivateLessonsPage() {
   if (bootstrap.isError && !bootstrap.data) return <ErrorState onRetry={() => void bootstrap.refetch()} />;
   const { gym, session } = bootstrap.data;
   if (!session) return <Alert variant="error">{text('noAccess')}</Alert>;
-  return <PrivateLessonsWorkspace key={gym.id + session.userId} timezone={gym.timezone} roles={session.roles}
+  return <PrivateLessonsWorkspace key={gym.id + session.userId} timezone={gym.timezone} roles={session.roles} lessonsOn={gym.enabledModules.includes('privates')}
     staffProfileId={session.staffProfileId ?? null} />;
 }

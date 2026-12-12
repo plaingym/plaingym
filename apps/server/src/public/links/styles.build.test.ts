@@ -52,7 +52,7 @@ describe('public stylesheet sources', () => {
     const source = fileURLToPath(new URL('../../areas/staff/profiles.accept.ts', import.meta.url));
     expect(await linkStyleSources()).toContain(source);
     const css = await stylesheet([source]);
-    for (const selector of ['.max-w-2xl', '.sm\\:text-3xl', '.sm\\:py-10', '.w-full', '.space-y-6']) expect(css).toContain(selector);
+    for (const selector of ['.max-w-md', '.sm\\:items-center', '.sm\\:p-6', '.w-full', '.space-y-6']) expect(css).toContain(selector);
   });
 
   it('compile a class only one page file uses, and miss it when that file drops out of the sources', async () => {

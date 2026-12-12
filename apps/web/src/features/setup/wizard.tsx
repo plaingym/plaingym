@@ -22,7 +22,7 @@ import { createRegistries } from '../../lib/registries.js';
 import { setupClient, type createSetupClient } from './api.js';
 import { SetupActions, SetupSecondaryActions } from './actions.js';
 import { hostTimezone } from './host-timezone.js';
-import { DraftContext, Field } from './field.js';
+import { DraftContext, Field, holdInvalid, RequiredCheckbox } from './field.js';
 import { takeBucketAddress } from './checks.js';
 import { SetupDoneContext, SetupFinishingContext, SetupHoldContext } from './hold.js';
 import { SmtpPortHint } from './smtp-port-hint.js';
@@ -108,8 +108,10 @@ function Form({ children, action, submit = 'continue', submitText, secondary, dr
   draft?: Draft | undefined; keepDraft?: boolean;
 }) {
   const state = useContext(FormContext)!;
-  return <form className="space-y-4" onChange={(event) => draft?.save(event.currentTarget)} onSubmit={(event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault(); const data = new FormData(event.currentTarget);
+  return <form noValidate className="space-y-4" onChange={(event) => draft?.save(event.currentTarget)} onSubmit={(event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (holdInvalid(event.currentTarget)) return;
+    const data = new FormData(event.currentTarget);
     void state.run(async () => {
       const saved = await action(data);
       if (saved !== false && !keepDraft) draft?.clear();
@@ -343,10 +345,10 @@ export function SetupWizard({ client = setupClient, registries = createRegistrie
     setConflictPending(false); setError('changed');
   }, [conflictPending, status.data, status.dataUpdatedAt, status.isError]);
   // The reload alert and a save error are focused by earlier effects: a step that changes along with one, or after it,
-  // must not take the focus back.
+  // must not take the focus back. The finished screen's heading takes it too, as the button that finished setup is gone.
   useEffect(() => {
     if (!reloadBox.current?.contains(document.activeElement) && !errorBox.current?.contains(document.activeElement)) heading.current?.focus();
-  }, [step, restore, googlePage, held, countryScreen, reloadBox, errorBox]);
+  }, [step, restore, googlePage, held, countryScreen, complete, reloadBox, errorBox]);
   // A retry from the first-load error or the unavailable screen swaps that screen out, so focus goes to what replaces it.
   const retried = useRef(false), unavailableBox = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -421,7 +423,7 @@ export function SetupWizard({ client = setupClient, registries = createRegistrie
     {/* A local test install says so on every step, the Stripe step included: the setup status says it from the first step, and
       the bootstrap, read once the owner's account exists, says it after. */}
     {(status.data?.testInstall || session.data?.testInstall) && <Alert variant="warning" data-testid="test-install-line">{t('shell/test-install:wizard')}</Alert>}
-    {complete ? <><h2 className="text-xl font-semibold">{t('setup/setup:completeTitle')}</h2><p role="status">{t(restoreState === 'restored' ? 'setup/setup:restored' : 'setup/setup:finished')}</p>
+    {complete ? <><h2 ref={heading} tabIndex={-1} className="scroll-mt-4 text-xl font-semibold focus:outline-none">{t('setup/setup:completeTitle')}</h2><p role="status">{t(restoreState === 'restored' ? 'setup/setup:restored' : 'setup/setup:finished')}</p>
       {restoreState === 'restored' ? <Button asChild className="w-full sm:w-auto"><a href="/login">{t('setup/setup:signIn')}</a></Button>
         : <Button asChild className="w-full sm:w-auto"><a href="/admin">{t('setup/setup:openAdmin')}</a></Button>}</>
     : unavailable ? <><Alert ref={unavailableBox} tabIndex={-1} className="focus:outline-none focus-visible:ring-2 focus-visible:ring-ring">{t('setup/setup:unavailable')}</Alert><div className="flex flex-wrap items-center gap-4">{retryStatus}
@@ -610,7 +612,7 @@ export function SetupWizard({ client = setupClient, registries = createRegistrie
               try { await client.call('confirmBackupKey', { revision, privateKey }); }
               catch (failure) { if (failure instanceof ApiError && failure.status === 400) return mismatch(); throw failure; }
               setBackupKey(null); draft.clear(); setHeld({ kind: 'backups' }); await refresh();
-            }}><Field name="privateKey" id="setup-confirm-key" type="password" check={null} label={confirmKeyLabels.field()} /><CheckboxField required label={t('setup/setup:savedKey')} /></Form></ConfirmKeySection></>
+            }}><Field name="privateKey" id="setup-confirm-key" type="password" check={null} label={confirmKeyLabels.field()} /><RequiredCheckbox label={t('setup/setup:savedKey')} /></Form></ConfirmKeySection></>
           : <Form draft={draft} keepDraft submit="generateKey" secondary={deferBackups} action={async (data) => { setBackupKey(await client.call('backups', { revision, destination: destination(data) })); await refresh(); }}><Destination /></Form>}
           {/* Step 8 sends `skipBackups` when the backup step was not completed. */}
           </>}

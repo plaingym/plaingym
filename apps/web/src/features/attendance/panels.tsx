@@ -444,7 +444,7 @@ function SessionList({ sessionId }: { sessionId: string }) {
           <MemberCredentialWarnings memberId={memberId} batch={warnings} className="flex"/>
           {attendance && showConfirmation?.attendanceId !== attendance.id && needsCredits.has(attendance.id) &&<p role="status" className="text-sm text-warning">{text('needsCredits')}</p>}</div>
         <div className="flex flex-wrap items-center gap-2">
-        {mayCheckIn && eligible && <Button variant={done ? 'secondary' : 'default'} className={done ? 'shrink-0 bg-success/10 text-success disabled:opacity-100' : 'shrink-0'} disabled={busy || done || unconfirmed.has(memberId)}
+        {mayCheckIn && eligible && <Button variant={done ? 'secondary' : 'default'} className={done ? 'shrink-0 bg-success/10 text-success disabled:bg-success/10 disabled:text-success disabled:ring-0' : 'shrink-0'} disabled={busy || done || unconfirmed.has(memberId)}
           onClick={() => void checkIn({ id: memberId, name })} aria-label={text(done ? 'checkedNamed' : 'checkInNamed', { name })}>
           {done && <span aria-hidden="true">✓</span>}{text(done ? 'checked' : 'checkIn')}</Button>}
         {mayCheckIn && attendance && attendance.source !== 'import' && <Button variant="outline" disabled={busy} onClick={() => { setSaveFailed(false); setUndoing({ attendance, name }); }}

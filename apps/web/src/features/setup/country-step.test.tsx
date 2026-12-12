@@ -63,6 +63,24 @@ describe('the setup wizard\'s first screen', () => {
     expect(readSetupChoice()).toEqual({ region: 'BR', language: 'pt-BR', currency: 'BRL' });
     expect(reloadPage).toHaveBeenCalledOnce();
   });
+  it('says what is missing under each field, with no browser bubble, and keeps nothing', async () => {
+    start();
+    const search = await screen.findByRole('combobox', { name: 'Country' }), currency = field('Billing currency (three letters)');
+    expect((search.closest('form') as HTMLFormElement).noValidate).toBe(true);
+    await userEvent.clear(currency);
+    await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(screen.getByText('Choose your country from the list.')).toBeDefined();
+    expect(screen.getByText('Fill in this field.')).toBeDefined();
+    expect([search.getAttribute('aria-invalid'), currency.getAttribute('aria-invalid')]).toEqual(['true', 'true']);
+    expect(document.activeElement).toBe(search);
+    expect(readSetupChoice()).toBeNull();
+    await userEvent.type(currency, 'br');
+    expect(screen.getByText('Enter a three-letter currency code, such as USD or EUR.')).toBeDefined();
+    await userEvent.type(currency, 'l');
+    expect(currency.getAttribute('aria-invalid')).toBeNull();
+    await pick('Brasil', 'Brazil (Brasil)');
+    expect(screen.queryByText('Choose your country from the list.')).toBeNull();
+  });
   it('shows the next screen in Portuguese once the page starts in the chosen language', async () => {
     localStorage.setItem('setup.country', JSON.stringify({ region: 'BR', language: 'pt-BR', currency: 'BRL' }));
     await loadLanguage('pt-BR', 'BR');

@@ -3,17 +3,21 @@ import type { ComponentProps } from 'react';
 import { Slot } from '@radix-ui/react-slot';
 import { cva, type VariantProps } from 'class-variance-authority';
 import { cn } from '../../lib/utils.js';
+/** A disabled button keeps readable text: muted text on the muted surface, not the whole button faded. */
+const disabledColors = 'disabled:bg-muted disabled:text-muted-foreground';
+/** A filled variant has no border, so an inset ring keeps its edge on a muted panel without changing its size. */
+const disabledFill = disabledColors + ' disabled:ring-1 disabled:ring-inset disabled:ring-border';
 /** Every size keeps a 44 px touch target (min-h-11). */
 export const buttonVariants = cva(
-  'inline-flex min-h-11 items-center justify-center gap-2 rounded-md wrap-normal text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50',
+  'inline-flex min-h-11 items-center justify-center gap-2 rounded-md wrap-normal text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none',
   { variants: {
     variant: {
-      default: 'bg-primary text-primary-foreground hover:bg-primary/90',
-      secondary: 'bg-secondary text-secondary-foreground hover:bg-secondary/80',
-      outline: 'border border-input bg-background hover:bg-muted',
-      ghost: 'hover:bg-muted',
-      destructive: 'bg-destructive text-destructive-foreground hover:bg-destructive/90',
-      link: 'text-primary underline underline-offset-4 hover:no-underline',
+      default: 'bg-primary text-primary-foreground hover:bg-primary/90 ' + disabledFill,
+      secondary: 'bg-secondary text-secondary-foreground hover:bg-secondary/80 ' + disabledFill,
+      outline: 'border border-input bg-background hover:bg-muted ' + disabledColors,
+      ghost: 'hover:bg-muted disabled:text-muted-foreground',
+      destructive: 'bg-destructive text-destructive-foreground hover:bg-destructive/90 ' + disabledFill,
+      link: 'text-primary underline underline-offset-4 hover:no-underline disabled:text-muted-foreground',
     },
     size: {
       default: 'px-4 py-2',

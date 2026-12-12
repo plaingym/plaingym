@@ -92,8 +92,9 @@ website, uploaded waiver documents, emails, receipts and PDFs use a light palett
 CSS reuses the signed-link Tailwind asset. `/public/pages/theme.css` serves the
 gym's validated brand color. In light mode it darkens pale colors as needed
 for 3:1 contrast against white for primary fills and checked controls. In dark
-mode it lightens the saved color as needed for 4.5:1 text contrast on both the
-page and card backgrounds. Each mode picks a contrasting button foreground
+mode a saved color with less than 4.5:1 text contrast on the page or card
+background is brightened in its own hue to 7:1, so it doesn't look muted; any
+other color is used as saved. Each mode picks a contrasting button foreground
 for its rendered color. The saved brand color stays as configured.
 Core public pages and signed links show the logo on a light tile.
 Logos are streamed through the gym upload wrapper; foreign keys and SVG are refused.

@@ -21,7 +21,9 @@ is restarted. Neither path segment may consist only of dots. A failed check for 
 patch raises nothing once a newer one is out, because the next nightly check tries the
 newest. A nightly skip for a database change is the exception: every later version changes
 the database too, so the banner stays while the server runs the version that check started
-from.
+from. A held patch's banner, and the invalid-repository one, use the warning colour; a
+minor or major release's banner is neutral. Every one links to the
+[updating guide](updating.md).
 
 ## Update now
 

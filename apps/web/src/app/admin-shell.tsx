@@ -25,7 +25,7 @@ const roleNames = (session: ShellSession) => session.roles.map((role) => t('staf
 export function adminNavigationGroups(entries: readonly NavigationEntry[]) {
   const groups = [
     { id: 'overview', paths: ['/admin'] },
-    { id: 'gym', paths: ['/admin/members', '/admin/leads', '/admin/schedule', '/admin/privates/book', '/admin/ranks', '/admin/waivers'] },
+    { id: 'gym', paths: ['/admin/members', '/admin/leads', '/admin/schedule', '/admin/privates', '/admin/ranks', '/admin/waivers'] },
     { id: 'billing', paths: ['/admin/billing/invoices', '/admin/billing/plans', '/admin/reports'] },
     { id: 'communication', paths: ['/admin/announcements', '/admin/campaigns', '/admin/outbox'] },
     { id: 'administration', paths: ['/admin/staff', '/admin/imports', '/admin/health', '/admin/settings'] },

@@ -85,7 +85,8 @@ export function createStaffInvitationRoutes(service: StaffInvitationService | ((
   // The acceptance page is server-rendered HTML, outside the JSON contracts.
   route({ method: 'get', path: '/staff-invitation', permission: { kind: 'public' }, responses: { 200: { description: 'Accept staff invitation', content: { 'text/html': { schema: z.string() } } } } }, async (c) => {
     c.header('Cache-Control', 'no-store'); c.header('Referrer-Policy', 'no-referrer');
-    return c.html(invitationPage(t, await current().passwordRequired(c.get('context').gym.gymId), cspNonce(c)).toString(), 200);
+    const service = current(), { gymId } = c.get('context').gym;
+    return c.html(invitationPage(t, await service.gymName(gymId), await service.passwordRequired(gymId), cspNonce(c)).toString(), 200);
   })];
 }
 export const routes = [

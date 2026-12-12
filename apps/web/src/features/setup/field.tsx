@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { createContext, useContext, useEffect, useRef, useState, type ChangeEvent } from 'react';
+import { createContext, useContext, useEffect, useId, useRef, useState, type ChangeEvent } from 'react';
+import { flushSync } from 'react-dom';
 import { Input } from '../../components/ui/input.js';
 import { HelpTip } from '../../components/ui/help-tip.js';
 import { Label } from '../../components/ui/label.js';
+import { CheckboxField } from '../../components/ui/select.js';
 import { t } from '../../lib/i18n.js';
 import { fieldChecks } from './checks.js';
 
@@ -17,6 +19,33 @@ export function setValue(input: HTMLInputElement, value: string): void {
   input.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
+/**
+ * The setup forms take `noValidate`, so no browser bubble shows. What the browser would refuse still stops the submit:
+ * this says so, after each such field has shown its own message, and puts the focus on the first of them.
+ */
+export function holdInvalid(form: HTMLFormElement): boolean {
+  let valid = true;
+  // Rendered before the focus moves, so the focused field is already marked and described.
+  flushSync(() => { valid = form.checkValidity(); });
+  if (valid) return false;
+  const first = Array.from(form.elements).find((element): element is HTMLInputElement =>
+    element instanceof HTMLInputElement && element.willValidate && !element.validity.valid);
+  first?.focus({ preventScroll: true });
+  // Centred, so the pinned action bar never covers it.
+  first?.scrollIntoView?.({ block: 'center' });
+  return true;
+}
+
+/** A required checkbox that says it must be ticked, under itself, when a form is sent without it. */
+export function RequiredCheckbox({ label }: { label: string }) {
+  const [missed, setMissed] = useState(false), id = useId();
+  return <div className="min-w-0">
+    <CheckboxField required label={label} aria-invalid={missed || undefined} aria-describedby={missed ? id : undefined}
+      onInvalid={() => setMissed(true)} onChange={() => setMissed(false)} />
+    <p id={id} className="min-h-5 text-sm font-medium text-destructive">{missed && t('setup/setup:check.box')}</p>
+  </div>;
+}
+
 function CheckMark() {
   return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round"
     aria-hidden="true" focusable="false" className="size-4 shrink-0"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>;
@@ -26,7 +55,8 @@ function CheckMark() {
  * A labelled input. With `check`, it checks the value's format when the owner leaves it, then on every change: "Looks
  * right" with a check mark, or what's wrong, always as text tied to the input (`aria-describedby`, `aria-invalid`),
  * never colour or the icon alone. It checks the format only; the server's own checks (a test email, the storage
- * probe, Google's answer) still decide. A required field left empty says so once it has been visited.
+ * probe, Google's answer) still decide. A required field left empty says so once it has been visited. A value the
+ * browser itself refuses says why the same way when the form is sent, with or without `check`.
  */
 export function Field({ name, type = 'text', value, required = true, maxLength, minLength, hint, help, short = false, onEdit, check: given, label, id, invalid, describedBy,
   confirmOk = true, onLeave, recheckWith }: {
@@ -59,6 +89,10 @@ export function Field({ name, type = 'text', value, required = true, maxLength, 
     const current = input.value;
     setResult(!current.trim() ? required ? 'check.required' : 'empty' : check?.(current, input.form) ?? 'ok');
   };
+  /** What to say of a value the browser refuses: left empty, else the field's own check, else what its type asks for. */
+  const refuse = (input: HTMLInputElement) => setResult(!input.value && !input.validity.badInput ? 'check.required'
+    : check?.(input.value, input.form)
+      ?? (type === 'email' ? 'check.email' : type === 'url' ? 'check.url' : type === 'password' ? 'check.password' : 'check.required'));
   // The form's input listener outlives one render, so it reads the latest check and result through refs.
   const validateRef = useRef(validate), resultRef = useRef(result);
   validateRef.current = validate; resultRef.current = result;
@@ -75,7 +109,7 @@ export function Field({ name, type = 'text', value, required = true, maxLength, 
     form.addEventListener('input', recheck);
     return () => form.removeEventListener('input', recheck);
   }, [recheckNames]);
-  const visible = !invalid && Boolean(check) && result !== null && result !== 'empty' && (confirmOk || result !== 'ok');
+  const visible = !invalid && result !== null && result !== 'empty' && (result !== 'ok' || (Boolean(check) && confirmOk));
   const problem = visible && result !== 'ok' ? result : null, bad = invalid || problem !== null;
   const describe = [hint ? hintId : null, note ? noteId : null, visible ? checkId : null, describedBy ?? null].filter(Boolean).join(' ') || undefined;
   const labelText = label ?? t('setup/setup:' + name);
@@ -87,12 +121,18 @@ export function Field({ name, type = 'text', value, required = true, maxLength, 
       aria-invalid={bad || undefined} aria-describedby={describe} spellCheck={type === 'password' || name.toLowerCase().includes('id') ? false : undefined}
       autoComplete={type === 'password' ? 'new-password' : 'off'}
       onBlur={(event) => { const shown = onLeave?.(event.currentTarget) ?? null; if (shown !== null) setNote(shown); if (check) validate(event.currentTarget); }}
-      onChange={(event: ChangeEvent<HTMLInputElement>) => { onEdit?.(); setNote(null); if (check && result !== null) validate(event.currentTarget); }} />
+      onInvalid={(event) => refuse(event.currentTarget)}
+      onChange={(event: ChangeEvent<HTMLInputElement>) => {
+        onEdit?.(); setNote(null);
+        if (result === null) return;
+        const input = event.currentTarget;
+        if (check) validate(input); else if (input.validity.valid) setResult(null); else refuse(input);
+      }} />
     {note && <p id={noteId} role="status" className="text-sm">{note}</p>}
     {hint && <p id={hintId} className="text-sm text-muted-foreground">{hint}</p>}
-    {/* The line's height is kept even while it is empty: a result that appeared as the owner pressed a button would
-        otherwise move the button between mousedown and mouseup, and the click would be lost. */}
-    {check && <p id={checkId} className={'min-h-5 text-sm ' + (problem ? 'font-medium text-destructive' : 'flex items-center gap-1.5')}>
-      {!visible ? null : problem ? t('setup/setup:' + problem) : <><CheckMark />{t('setup/setup:check.ok')}</>}</p>}
+    {/* Every field keeps this line's height, so the gaps match, and a result that appeared as the owner pressed a button
+        never moves the button between mousedown and mouseup, which would lose the click. */}
+    <p id={checkId} className={'min-h-5 text-sm ' + (problem ? 'font-medium text-destructive' : 'flex items-center gap-1.5')}>
+      {!visible ? null : problem ? t('setup/setup:' + problem) : <><CheckMark />{t('setup/setup:check.ok')}</>}</p>
   </div>;
 }
