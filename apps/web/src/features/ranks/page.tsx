@@ -162,10 +162,10 @@ export function RanksWorkspace({ gymId, configure, promote, client = ranksClient
           <span className="min-w-0">{program.name}</span><Badge tone={program.active ? 'success' : 'muted'}>{text(program.active ? 'active' : 'inactive')}</Badge></li>)}</ul>}
       {configure && <form onSubmit={(event) => formAction(event, (form) => client.call('createProgram', {
         name: value(form, 'name'), rankSystemId: value(form, 'system') || null, active: true,
-      }))} className="grid gap-3 border-t border-border pt-4 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
+      }))} className="grid gap-3 border-t border-border pt-4 lg:grid-cols-[1fr_1.5fr_auto] lg:items-end">
         <Field label={text('newProgram')}><Input name="name" required/></Field>
         <Field label={text('system')}><Select name="system" key={systemId} defaultValue={systemId}><option value="">{text('unranked')}</option>{systems.data.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}</Select></Field>
-        <Button type="submit" variant="outline" disabled={busy}>{text('create')}</Button>
+        <Button type="submit" variant="outline" className="sm:justify-self-start" disabled={busy}>{text('create')}</Button>
       </form>}
     </div></PageSection>
     {configure && <PageSection title={text('configure')}><div className={card}>
@@ -188,9 +188,10 @@ function ProgramForm({ program, systems, busy, save }: {
   program: Program; systems: { id: string; name: string }[]; busy: boolean; save: (form: FormData) => Promise<boolean>;
 }) {
   return <form onSubmit={(event) => { event.preventDefault(); void save(new FormData(event.currentTarget)); }} className="border-b border-border pb-4 last-of-type:border-b-0">
-    <fieldset disabled={busy} className="grid gap-3 sm:grid-cols-[1fr_1fr_auto_auto] sm:items-end">
-      <Field label={text('programName')}><Input name="name" required defaultValue={program.name}/></Field>
-      <Field label={text('system')}><Select name="system" defaultValue={program.rankSystemId ?? ''}><option value="">{text('unranked')}</option>{systems.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}</Select></Field>
+    {/* Below `lg` the two fields take a line each, so a rank system's whole name shows in its select. */}
+    <fieldset disabled={busy} className="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end lg:grid-cols-[1fr_1.5fr_auto_auto]">
+      <Field label={text('programName')} className="sm:col-span-2 lg:col-span-1"><Input name="name" required defaultValue={program.name}/></Field>
+      <Field label={text('system')} className="sm:col-span-2 lg:col-span-1"><Select name="system" defaultValue={program.rankSystemId ?? ''}><option value="">{text('unranked')}</option>{systems.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}</Select></Field>
       <CheckboxField name="active" defaultChecked={program.active} label={text('active')}/>
       <Button type="submit" variant="outline" aria-label={text('save') + ' ' + program.name}>{text('save')}</Button>
     </fieldset>

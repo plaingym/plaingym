@@ -16,7 +16,7 @@
   "status.attended": "Attended",
   "status.no_show": "No-show",
   "payment.credit": "Paid with a credit",
-  "payment.invoice": "Invoice",
+  "payment.invoice": "By invoice, at the gym",
   "payment.checkout": "Paid online",
   "empty": "No private lessons in these dates",
   "emptyHelp": "Choose other dates or another instructor.",

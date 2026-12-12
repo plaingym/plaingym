@@ -756,10 +756,30 @@ describe('schedule calendar and session detail', () => {
     const card = screen.getByRole('button', { name: /Evening class/ });
     expect(card.classList).toContain('hover:bg-muted');
     expect(card.classList).toContain('group/session');
-    for (const badge of [within(card).getByText('Scheduled'), within(card).getByText('Open training')]) {
-      expect(badge.classList).toContain('group-hover/session:bg-card');
-      expect(badge.classList).toContain('group-hover/session:ring-border');
+    const badge = within(card).getByText('Open training');
+    expect(badge.classList).toContain('group-hover/session:bg-card');
+    expect(badge.classList).toContain('group-hover/session:ring-border');
+  });
+  it.each([['week', WeekView], ['agenda', AgendaView]] as const)('badges a class\'s status only when it isn\'t scheduled in the %s view', (_, View) => {
+    render(<View week="2026-03-02" today="2026-03-02" options={options} onOpen={vi.fn()}
+      sessions={[{ ...session, name: 'Usual class' }, { ...session, id: programId, name: 'Called off', status: 'cancelled' }]}/>);
+    expect(screen.queryByText('Scheduled')).toBeNull();
+    expect(within(screen.getByRole('button', { name: /Called off/ })).getByText('Cancelled')).toBeDefined();
+  });
+  it('folds the weekly classes and class tags away, and shows a label on each tag\'s name', async () => {
+    const load = vi.mocked(api.GET).getMockImplementation()!;
+    vi.mocked(api.GET).mockImplementation((...args) => args[0] === '/api/schedule/tags'
+      ? Promise.resolve({ response: new Response(), data: { data: [{ id, name: 'Gi', revision: 1, createdAt: session.createdAt }],
+        pagination: { offset: 0, limit: 100, total: 1 } } } as Awaited<ReturnType<typeof api.GET>>)
+      : load(...args));
+    render(<SchedulePage/>);
+    for (const name of ['Weekly classes', 'Class tags']) {
+      const details = (await screen.findByRole('heading', { name })).closest('details')!;
+      expect(details.open, name).toBe(false);
+      expect(details.querySelector('summary')!.textContent).toBe(name);
     }
+    const input = await screen.findByLabelText('Tag name Gi');
+    expect(input.closest('label')!.textContent).toBe('Tag name');
   });
   it('labels a session with its tags where a class type used to show', () => {
     const tag = (n: number, name: string) => ({ id: '00000000-0000-7000-8000-00000000010' + n, name, createdAt: session.createdAt, revision: 1 });
@@ -1111,12 +1131,16 @@ describe('class cover', () => {
     expect(chip(/Cancelled class/)).not.toContain('Needs cover');
   });
   it('lets the cover and status badges shrink and wrap inside a narrow week-view card', () => {
-    render(<WeekView week="2026-03-02" today="2026-03-02" options={options} onOpen={vi.fn()} sessions={[{ ...asked, name: 'Waiting class' }]}/>);
-    for (const label of ['Needs cover', 'Scheduled']) {
+    render(<WeekView week="2026-03-02" today="2026-03-02" options={options} onOpen={vi.fn()}
+      sessions={[{ ...asked, name: 'Waiting class' }, { ...asked, id: requestId, name: 'Cancelled class', status: 'cancelled' }]}/>);
+    for (const label of ['Needs cover', 'Cancelled']) {
       const classes = screen.getByText(label).classList;
       for (const name of ['shrink', 'min-w-0', 'max-w-full', 'wrap-anywhere']) expect(classes.contains(name), `${label} ${name}`).toBe(true);
       for (const name of ['shrink-0', 'wrap-normal', 'whitespace-nowrap']) expect(classes.contains(name), `${label} ${name}`).toBe(false);
     }
+    // A week column shows the class's name at 14 px, and its times smaller so they stay on one line.
+    expect(screen.getByText('Waiting class').classList).toContain('text-sm');
+    expect(screen.getByText('Waiting class').previousElementSibling!.classList).toContain('text-xs');
   });
   describe('a link to one class', () => {
     const later: ClassSession = { ...asked, name: 'Later class', startsAt: '2026-03-24T22:00:00Z', endsAt: '2026-03-24T23:00:00Z', cancelBefore: '2026-03-24T21:00:00Z' };

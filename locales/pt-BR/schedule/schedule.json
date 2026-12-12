@@ -101,7 +101,7 @@
   "invalidTime": "Esse horário não existe no fuso da academia (o relógio muda nesse dia). Escolha outro horário.",
   "noProgramNote": "Sem programa, as visitas não contam para nenhuma graduação.",
   "templatesHow": "Como funcionam as aulas semanais",
-  "timesHelpLabel": "Horários",
+  "timesIn": "Horários no fuso {zone}",
   "moveHelp": "As mudanças valem só para esta aula. As reservas e presenças ficam com ela, e a aula semanal não a cria de novo no horário antigo.",
   "editHelp": "As mudanças valem só para esta aula. As reservas e presenças ficam com ela.",
   "agenda": "Aulas desta semana, por dia",

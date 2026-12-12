@@ -73,7 +73,8 @@ export function Field({ label, children }: { label: string; children: ReactNode 
 }
 /** The gym's time zone under a form's times, with the daylight-saving rules behind a help button. */
 export function ZoneNote({ zone }: { zone: string }) {
-  return <div className="flex items-center gap-1 text-sm text-muted-foreground">{zone}<HelpTip label={text('timesHelpLabel')}>{text('timeHelp')}</HelpTip></div>;
+  const label = t('schedule/schedule:timesIn', { zone });
+  return <div className="flex items-center gap-1 text-sm text-muted-foreground"><span className="min-w-0 wrap-anywhere">{label}</span><HelpTip label={label}>{text('timeHelp')}</HelpTip></div>;
 }
 /**
  * Under a Coach select with no coaches to offer: where coaches come from, with a link to Staff for those who can

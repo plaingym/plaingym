@@ -35,7 +35,8 @@ test('local demo has lived-in data and working owner and coach logins', async ({
   await Promise.all([page.waitForNavigation(), page.getByRole('dialog', { name: 'Demo menu' }).getByRole('button', { name: 'Sign in as coach', exact: true }).click()]);
   await page.goto(sandbox.origin + '/admin/schedule');
   await expect(page.getByRole('heading', { name: 'Schedule', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: /scheduled|cancelled/i }).first()).toBeVisible();
+  // A class card of the week: a button that wraps a name and shows the class's times.
+  await expect(page.locator('button[data-name-wrap]').filter({ hasText: /\d{1,2}:\d{2}/ }).first()).toBeVisible();
   const coach = new Client(sandbox.origin);
   coach.cookie = (await page.context().cookies(sandbox.origin)).map((cookie) => `${cookie.name}=${cookie.value}`).join('; ');
   expect((await coach.request('/api/settings/go-live')).status).toBe(403);

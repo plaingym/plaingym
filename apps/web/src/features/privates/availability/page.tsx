@@ -106,11 +106,14 @@ function WindowDialog({ client, instructorId, window, initialWeekday, onClose, o
         <TimeSelect id={id + '-start'} label={text('start')} value={start} options={startTimes} disabled={saving} onChange={setStart} />
         <TimeSelect id={id + '-end'} label={text('end')} value={end} options={endTimes} disabled={saving} onChange={setEnd} />
       </div>
+      {/* Deleting sits in a section of its own, apart from Save. */}
+      {window && <div className="border-t border-border pt-4">
+        <Button className="w-full sm:w-auto" variant="destructive" disabled={saving}
+          onClick={() => { setConfirming(true); setError(''); }}>{text('delete')}</Button>
+      </div>}
       <DialogActions>
         <Button type="submit" disabled={saving || !changed}>{text('save')}</Button>
         <DialogCancel variant="outline" disabled={saving}>{text('cancel')}</DialogCancel>
-        {window && <Button type="button" variant="destructive" disabled={saving}
-          onClick={() => { setConfirming(true); setError(''); }}>{text('delete')}</Button>}
       </DialogActions>
     </form>}
   </Dialog>;

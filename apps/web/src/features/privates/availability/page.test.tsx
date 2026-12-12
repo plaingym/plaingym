@@ -106,7 +106,12 @@ describe('availability screen', () => {
     await waitFor(() => expect(client.read).toHaveBeenCalledTimes(2));
     await user.click(await screen.findByRole('button', { name: 'Edit 9:00 AM to 12:00 PM' }));
     dialog = await screen.findByRole('dialog');
-    await user.click(within(dialog).getByRole('button', { name: 'Delete' }));
+    // Delete has a section of its own above the dialog's action bar, not a place beside Save.
+    const remove = within(dialog).getByRole('button', { name: 'Delete' }), bar = dialog.querySelector('[data-dialog-actions]')!;
+    expect(bar.contains(remove)).toBe(false);
+    expect(within(bar as HTMLElement).getAllByRole('button').map(button => button.textContent)).toEqual(['Save', 'Cancel']);
+    expect(remove.compareDocumentPosition(bar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await user.click(remove);
     expect(within(dialog).getByText('Monday, 9:00 AM to 12:00 PM. Bookings already made stay booked.')).toBeTruthy();
     await user.click(within(dialog).getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(client.deleteWindow).toHaveBeenCalledWith(id(10), 3));

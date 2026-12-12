@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { wallTimeLabel } from '../../lib/instant.js';
 import { parseResponse } from '../../lib/response.js';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { canStaff, type StaffRole } from '@plaingym/shared';
 import { classSessionListResponseSchema, classTagListResponseSchema, classTemplateListResponseSchema, type ClassSession, type ClassTag, type ClassTemplate } from '@plaingym/shared/contracts';
 import { api } from '../../lib/api.js';
@@ -9,7 +9,8 @@ import { useBootstrap } from '../../app/context.js';
 import { Alert } from '../../components/ui/alert.js';
 import { Button } from '../../components/ui/button.js';
 import { Dialog } from '../../components/ui/dialog.js';
-import { Disclosure } from '../../components/ui/disclosure.js';
+import { Disclosure, disclosureClasses } from '../../components/ui/disclosure.js';
+import { ChevronDownIcon } from '../../components/ui/icons.js';
 import { Input } from '../../components/ui/input.js';
 import { Page, PageHeader, PageSection } from '../../components/ui/page.js';
 import { Select } from '../../components/ui/select.js';
@@ -161,7 +162,7 @@ function ScheduleContent({ gymId, roles, enabledModules }: { gymId: string | und
             <Button variant="outline" disabled={busy} onClick={() => setRemoving(undefined)}>{text('close')}</Button>
           </div>
         </Dialog>}
-        <PageSection title={text('templates')}>
+        <FoldedSection title={text('templates')}>
           <Disclosure summary={text('templatesHow')}>{text('templateHelp')}</Disclosure>
           {templates.length === 0 ? <EmptyState title={text('noTemplates')} description={text('noTemplatesHelp')}/>
             : <StackedList>{templates.map((template) => <StackedItem key={template.id} className="sm:flex-row sm:items-center sm:justify-between">
@@ -173,21 +174,36 @@ function ScheduleContent({ gymId, roles, enabledModules }: { gymId: string | und
                 <Button variant="outline" disabled={busy} onClick={() => setRemoving(template)} aria-label={text('delete') + ' ' + template.name}>{text('delete')}</Button>
               </div>
             </StackedItem>)}</StackedList>}
-        </PageSection>
-        <PageSection title={text('tags')} description={text('tagsPublicHelp')}>
+        </FoldedSection>
+        <FoldedSection title={text('tags')}>
+          <p className="text-sm text-muted-foreground">{text('tagsPublicHelp')}</p>
           <form onSubmit={(event) => saveTag(event)} className="flex flex-col gap-2 sm:flex-row sm:items-end">
             <div className="flex-1"><Field label={text('newTag')}><Input name="name" required/></Field></div><Button type="submit" variant="outline" disabled={busy}>{text('create')}</Button></form>
           {tags.length > 0 && <StackedList>{tags.map((tag) => <StackedItem key={tag.id + ':' + tag.revision}>
-            <form onSubmit={(event) => saveTag(event, tag)} className="flex flex-col gap-2 sm:flex-row sm:items-center">
-              <div className="flex-1"><Input name="name" required defaultValue={tag.name} aria-label={text('tagName') + ' ' + tag.name}/></div>
+            <form onSubmit={(event) => saveTag(event, tag)} className="flex flex-col gap-2 sm:flex-row sm:items-end">
+              <div className="flex-1"><Field label={text('tagName')}><Input name="name" required defaultValue={tag.name} aria-label={text('tagName') + ' ' + tag.name}/></Field></div>
               <div className="grid grid-cols-2 gap-2 sm:flex">
                 <Button type="submit" variant="outline" disabled={busy}>{text('save')}</Button>
                 <Button variant="outline" disabled={busy} onClick={() => void run(() => api.DELETE('/api/schedule/tags/{id}', { params: { path: { id: tag.id } }, body: { revision: tag.revision } }))}>{text('delete')}</Button>
               </div>
             </form>
           </StackedItem>)}</StackedList>}
-        </PageSection>
+        </FoldedSection>
       </>}
     </>}
   </Page>;
+}
+/**
+ * A section of the page that stays closed until it's wanted, so a phone's page ends soon after the week. Its group has
+ * its own name, so a disclosure inside an open one keeps its closed chevron.
+ */
+function FoldedSection({ title, children }: { title: string; children: ReactNode }) {
+  return <section>
+    <details className="group/fold">
+      <summary className={disclosureClasses.summary}>
+        <ChevronDownIcon className="-rotate-90 text-muted-foreground transition-transform rtl:rotate-90 group-open/fold:rotate-0 rtl:group-open/fold:rotate-0"/>
+        <h2 className="text-lg font-semibold">{title}</h2></summary>
+      <div className="space-y-3 pt-2">{children}</div>
+    </details>
+  </section>;
 }

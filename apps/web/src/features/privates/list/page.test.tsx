@@ -56,6 +56,17 @@ describe('private lessons list', () => {
     expect(screen.queryByText('Student: Robin Lee1')).toBeNull();
     expect(screen.getByText('Student: Kim Lee2')).toBeDefined();
   });
+  it('says how each lesson is paid, and keeps a row\'s Cancel small', async () => {
+    mount(fixture([booking(1, { payment: 'invoice', invoiceId: id(500), invoiceStatus: 'paid' }), booking(2)]));
+    // Worded to stay true once the invoice is paid or cancelled, not as an instruction to pay.
+    expect(await screen.findByText('By invoice, at the gym')).toBeDefined();
+    expect(screen.queryByText('Invoice')).toBeNull();
+    expect(screen.getByText('Paid with a credit')).toBeDefined();
+    const cancel = within(item('Robin Lee1')).getByRole('button', { name: 'Cancel the lesson for Robin Lee1' });
+    // The row wraps its buttons instead of stacking each at full width.
+    expect(cancel.parentElement!.classList).not.toContain('flex-col');
+    expect(cancel.classList).toContain('px-3');
+  });
   it('offers every instructor in the filter, also one with no lesson in the range', async () => {
     const client = fixture([booking(1)], [instructor(200, 'Ana Coach'), instructor(202, 'Lee Idle')]);
     mount(client);

@@ -29,16 +29,20 @@ function SessionButton({ session, options, onOpen, tags = [], compact = false }:
   onOpen: (session: ClassSession) => void; tags?: readonly ClassTag[] | undefined; compact?: boolean }) {
   const coach = options.coaches.find((entry) => entry.id === session.coachId)?.name;
   const cancelled = session.status === 'cancelled';
+  const needsCover = !!session.coverRequest && session.status === 'scheduled', tagNames = sessionTagNames(session, tags);
   return <button type="button" {...nameWrapMarker} onClick={() => onOpen(session)}
     className={cn('group/session flex min-h-11 w-full flex-col items-start gap-1 rounded-lg border border-border bg-card p-3 text-left hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
       nameWrapClass, cancelled && 'bg-muted text-muted-foreground', compact && 'p-1.5')}>
+    {/* A week column is too narrow for the times at the name's size: they would break before "AM" or "PM". */}
     <span className={cn('font-medium tabular-nums', compact ? 'text-xs' : 'text-sm')}>{sessionTimes(session, options.timezone)}</span>
-    <span className={cn('font-semibold', cancelled && 'line-through', compact && 'text-xs')}>{session.name}</span>
+    <span className={cn('font-semibold', cancelled && 'line-through', compact && 'text-sm')}>{session.name}</span>
     {coach && !compact && <span className="text-sm text-muted-foreground">{coach}</span>}
-    <span className="flex max-w-full flex-wrap gap-1"><Badge tone={cancelled ? 'destructive' : 'muted'} className={cn(wrappingBadgeClass, !cancelled && mutedBadgeClass)}>{text(session.status)}</Badge>
-      {session.coverRequest && session.status === 'scheduled' && <Badge tone="warning" className={wrappingBadgeClass}>{text('needsCover')}</Badge>}
+    {/* A scheduled class is the usual one, so only another status gets a badge. */}
+    {(session.status !== 'scheduled' || needsCover || tagNames.length > 0) && <span className="flex max-w-full flex-wrap gap-1">
+      {session.status !== 'scheduled' && <Badge tone="destructive" className={wrappingBadgeClass}>{text(session.status)}</Badge>}
+      {needsCover && <Badge tone="warning" className={wrappingBadgeClass}>{text('needsCover')}</Badge>}
       {/* A cancelled card is itself muted, so its tags take the plain card colour and a border to stay badges. */}
-      {sessionTagNames(session, tags).map((name) => <Badge key={name} tone="muted" className={cn(wrappingBadgeClass, cancelled ? 'border border-border bg-card' : mutedBadgeClass)}>{name}</Badge>)}</span>
+      {tagNames.map((name) => <Badge key={name} tone="muted" className={cn(wrappingBadgeClass, cancelled ? 'border border-border bg-card' : mutedBadgeClass)}>{name}</Badge>)}</span>}
   </button>;
 }
 function ScheduleLayout({ wide, ...props }: ViewProps & { wide: boolean }) {

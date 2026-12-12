@@ -231,6 +231,9 @@ it('moves the body bottom padding into a sticky action bar that ends the content
   expect(actions.hasAttribute('data-dialog-actions-at-end')).toBe(true);
   expect(actions.className).toContain('[&[data-dialog-actions-at-end]]:pb-7');
   expect(actions.className).toContain('sm:[&[data-dialog-actions-at-end]]:pb-9');
+  expect(actions.hasAttribute('data-dialog-actions-followed')).toBe(false);
+  // Its background reaches past its sides, over the focus rings and shadows of the fields it covers.
+  expect(actions.className).toContain('shadow-[-4px_0_0_var(--color-background),4px_0_0_var(--color-background)]');
   // Content after the bar keeps the body's normal padding and the bar's own height.
   view.rerender(<Dialog title="Editor" closeLabel="Close" onClose={vi.fn()}><form><input aria-label="Name"/><DialogActions><button>Save</button></DialogActions></form><p>After</p></Dialog>);
   const trailing = screen.getByRole('button', { name: 'Save' }).parentElement!;
@@ -238,6 +241,10 @@ it('moves the body bottom padding into a sticky action bar that ends the content
   await waitFor(() => expect(body.hasAttribute('data-dialog-actions-end')).toBe(false));
   expect(trailing.hasAttribute('data-dialog-actions-at-end')).toBe(false);
   expect(trailing.className).toContain('py-3');
+  // It then sticks past the body's padding, so nothing shows in a strip under it.
+  expect(trailing.hasAttribute('data-dialog-actions-followed')).toBe(true);
+  expect(trailing.className).toContain('[&[data-dialog-actions-followed]]:-bottom-4');
+  expect(trailing.className).toContain('sm:[&[data-dialog-actions-followed]]:-bottom-6');
   view.rerender(<Dialog title="Editor" closeLabel="Close" onClose={vi.fn()}><p>Body</p></Dialog>);
   const plainBody = screen.getByText('Body').parentElement!;
   expect(plainBody.hasAttribute('data-dialog-actions-end')).toBe(false);

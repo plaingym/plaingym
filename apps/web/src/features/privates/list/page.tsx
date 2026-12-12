@@ -124,15 +124,15 @@ export function PrivateLessonsWorkspace({ timezone, roles, staffProfileId = null
                   </div>
                   <Badge tone={tones[booking.status] ?? 'default'}>{text('status.' + booking.status)}</Badge>
                 </div>
-                {!unread && (markable || cancellable) && <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+                {!unread && (markable || cancellable) && <div className="flex flex-wrap gap-2">
                   {markable && <>
-                    <Button variant={booking.status === 'attended' ? 'default' : 'outline'} aria-pressed={booking.status === 'attended'}
+                    <Button className="flex-1 sm:flex-none" variant={booking.status === 'attended' ? 'default' : 'outline'} aria-pressed={booking.status === 'attended'}
                       aria-label={text('markAttendedNamed', { name })} disabled={!!busy || booking.status === 'attended'}
                       onClick={() => void mark(booking, 'attended')}>{text('markAttended')}</Button>
-                    <Button variant={booking.status === 'no_show' ? 'default' : 'outline'} aria-pressed={booking.status === 'no_show'}
+                    <Button className="flex-1 sm:flex-none" variant={booking.status === 'no_show' ? 'default' : 'outline'} aria-pressed={booking.status === 'no_show'}
                       aria-label={text('markNoShowNamed', { name })} disabled={!!busy || booking.status === 'no_show'}
                       onClick={() => void mark(booking, 'no_show')}>{text('markNoShow')}</Button></>}
-                  {cancellable && <Button variant="outline" aria-label={text('cancelNamed', { name })} disabled={!!busy}
+                  {cancellable && <Button variant="outline" size="sm" aria-label={text('cancelNamed', { name })} disabled={!!busy}
                     onClick={() => { setNotice(null); setCancelling(booking); }}>{text('cancel')}</Button>}
                 </div>}
               </StackedItem>;

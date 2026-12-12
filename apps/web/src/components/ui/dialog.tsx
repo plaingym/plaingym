@@ -61,7 +61,12 @@ function endsDialogBody(actions: HTMLDivElement, body: Element) {
   return true;
 }
 
-/** Keep a long dialog's actions visible inside its single scrolling body, with the bar's background reaching the body edge. */
+/**
+ * Keep a long dialog's actions visible inside its single scrolling body, with the bar's background reaching the body edge.
+ * A bar followed by other content sticks past the body's padding for the same reason, and the two shadows cover the
+ * focus rings and field shadows that reach beyond the bar's sides. The bar's offsets and extra bottom padding
+ * follow the body's `py-4 sm:py-6`.
+ */
 export function DialogActions({ children, className }: { children: ReactNode; className?: string }) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -78,6 +83,7 @@ export function DialogActions({ children, className }: { children: ReactNode; cl
     const update = () => {
       const atEnd = endsDialogBody(actions, body);
       actions.toggleAttribute('data-dialog-actions-at-end', atEnd);
+      actions.toggleAttribute('data-dialog-actions-followed', !atEnd);
       if (atEnd) {
         actionsEndingBody.set(body, actions);
         body.setAttribute('data-dialog-actions-end', '');
@@ -90,7 +96,7 @@ export function DialogActions({ children, className }: { children: ReactNode; cl
     window.addEventListener('resize', update);
     return () => { observer.disconnect(); window.removeEventListener('resize', update); clearBodyEnd(); };
   }, []);
-  return <div ref={ref} data-dialog-actions className={cn('sticky bottom-0 z-10 flex flex-col gap-3 border-t border-border bg-background py-3 [&[data-dialog-actions-at-end]]:pb-7 sm:flex-row sm:flex-wrap sm:[&[data-dialog-actions-at-end]]:pb-9', className)}>{children}</div>;
+  return <div ref={ref} data-dialog-actions className={cn('sticky bottom-0 z-10 flex flex-col gap-3 border-t border-border bg-background py-3 shadow-[-4px_0_0_var(--color-background),4px_0_0_var(--color-background)] [&[data-dialog-actions-followed]]:-bottom-4 [&[data-dialog-actions-at-end]]:pb-7 sm:flex-row sm:flex-wrap sm:[&[data-dialog-actions-followed]]:-bottom-6 sm:[&[data-dialog-actions-at-end]]:pb-9', className)}>{children}</div>;
 }
 /** A Cancel or Close button that asks through the dialog's guarded dismissal, so edits are not discarded silently. */
 export function DialogCancel({ onClick, ...props }: ComponentProps<typeof Button>) {

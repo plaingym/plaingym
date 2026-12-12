@@ -101,7 +101,7 @@
   "invalidTime": "That time doesn't exist in the gym timezone (clocks change that day). Choose another time.",
   "noProgramNote": "With no program, visits count toward no promotion.",
   "templatesHow": "How weekly classes work",
-  "timesHelpLabel": "Times",
+  "timesIn": "Times in {zone}",
   "moveHelp": "Changes apply to this session only. Its bookings and attendance stay with it, and its weekly class won't create it again at the old time.",
   "editHelp": "Changes apply to this session only. Its bookings and attendance stay with it.",
   "agenda": "Sessions this week, by day",

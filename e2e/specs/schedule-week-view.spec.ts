@@ -13,10 +13,10 @@ const session = { id: id(3), name: 'Open training', startsAt: '2026-11-11T18:00:
   programIds: [], tagIds: [tag.id], coverRequest: { id: id(5), requestedBy: { id: id(4), name: 'Sam Coach' }, note: null, createdAt },
   createdAt, revision: 1 };
 const copy = {
-  en: { status: 'Scheduled', cover: 'Needs cover', newClass: 'New weekly class',
+  en: { status: 'Scheduled', cover: 'Needs cover', newClass: 'New weekly class', tags: 'Class tags',
     noProgram: 'With no program, visits count toward no promotion.',
     tagsPublic: 'Tag names show on your public website while the website is on.' },
-  'pt-BR': { status: 'Agendada', cover: 'Precisa de substituto', newClass: 'Nova aula semanal',
+  'pt-BR': { status: 'Agendada', cover: 'Precisa de substituto', newClass: 'Nova aula semanal', tags: 'Etiquetas de aula',
     noProgram: 'Sem programa, as visitas não contam para nenhuma graduação.',
     tagsPublic: 'Os nomes das etiquetas aparecem no site público da academia enquanto o site está ativado.' },
 } as const;
@@ -46,13 +46,18 @@ for (const width of [360, 1280]) for (const language of ['en', 'pt-BR'] as const
     // A wide screen shows the week's seven columns; a phone shows the agenda.
     await expect(page.getByRole('region').filter({ has: card })).toHaveCount(width === 1280 ? 1 : 0);
     const outer = (await card.boundingBox())!;
-    for (const label of [text.status, text.cover, tag.name]) {
+    for (const label of [text.cover, tag.name]) {
       const badge = card.getByText(label, { exact: true });
       const inner = (await badge.boundingBox())!;
       expect(inner.x, label).toBeGreaterThanOrEqual(outer.x);
       expect(inner.x + inner.width, label).toBeLessThanOrEqual(outer.x + outer.width + 0.5);
       expect(await badge.evaluate(element => element.scrollWidth <= element.clientWidth + 1), label).toBe(true);
     }
+    // A scheduled class is the usual one, so its card says nothing about its status.
+    await expect(card.getByText(text.status, { exact: true })).toHaveCount(0);
+    // The class tags stay folded until opened.
+    await expect(page.getByText(text.tagsPublic, { exact: true })).toBeHidden();
+    await page.getByRole('heading', { name: text.tags, exact: true }).click();
     await expect(page.getByText(text.tagsPublic, { exact: true })).toBeVisible();
     await accessibleLayout(page, info, 'schedule-badges');
     await page.screenshot({ path: info.outputPath(`schedule-badges-${language}-${width}.png`), fullPage: true });
