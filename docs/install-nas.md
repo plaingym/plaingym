@@ -153,8 +153,9 @@ release key written in the script (a prerelease's with the prerelease key), the 
 the server installer makes. Then it downloads the release's `compose.yaml`, or
 `compose-files.zip` when Container Manager's Compose is older than 2.23.1
 ([If Container Manager refuses the file](#if-container-manager-refuses-the-file)), and
-checks it against the SHA-256 the signed manifest lists. Each download has a size limit, and
-a larger one stops the script. If any check fails, it stops and changes nothing: no folder,
+checks it against the SHA-256 the signed manifest lists. Each download has a size limit: the
+script stops reading a download at its limit, so a larger one never fills the NAS's system
+partition, and stops with a line saying the download went past it. If any check fails, it stops and changes nothing: no folder,
 no container. Only then does it create the project folder, fill in your values the way the
 steps below do, start the project (named after the folder, `plaingym`), wait for the setup
 link and write the text file. It writes the files to a `.install-staging` folder in the
@@ -174,7 +175,9 @@ secret, so you can paste that part when you ask for help.
 **Run it again** at any time: with a `compose.yaml` in the project folder, it downloads
 nothing and changes no file and no secret. It starts the project only if it isn't running,
 and writes what it found to the text file again, with the setup link once the gym's address
-works. When it starts the project, the link it writes is the one this start prints, never
+works. If that start fails, the task ends with an error (exit status 1), as a first run's
+does, and the text file says so. The one thing it removes is an empty `.install-staging`
+folder a first run stopped at its very end left behind. When it starts the project, the link it writes is the one this start prints, never
 an earlier start's. To change the way in later, follow [leaving local test mode](#leaving-local-test-mode)
 and edit the `compose.yaml` in the project folder: the script never changes an installed
 file, and tells you when the values at its top differ from it. Nor does it update the gym,
@@ -392,10 +395,30 @@ ones if it goes.)
 **Never delete a file in the `secrets` volume either**, not even one that looks unused, and
 don't empty it from a shell or another container. The `init` container only checks whether
 each file is there, so on the next start it makes a new value for a missing one without a
-warning: a new encryption key (`APP_ENCRYPTION_KEY`) can't open the payment, email and other
-settings stored with the old one, and a new database password no longer matches the one
-PostgreSQL has, so the app can't connect. Only a [restore](restoring.md) from a backup,
-with the backup private key, gets the gym back from there.
+warning. What that breaks depends on the file:
+
+* **The encryption key** (`app_encryption_key`): a new key can't open the payment, email
+  and other settings stored with the old one. Only a [restore](restoring.md) from a backup,
+  with the backup private key, gets the gym back from there.
+* **A database password** (`postgres_password`, `app_password` or `maintenance_password`):
+  PostgreSQL still has the old password. For `app_password` or `maintenance_password` the app
+  can't connect (the `app` container keeps restarting, and the `postgres` container's log says
+  `password authentication failed`); the app never uses `postgres_password`, so a new one
+  shows no sign, but its role's password no longer matches the file either. The
+  database itself is untouched, so don't restore: give PostgreSQL the files' passwords. In
+  Container Manager, select the project's `postgres` container, choose **Action → Open
+  terminal**, and run this line (on another machine, run
+  `docker compose exec postgres sh` in the project folder first):
+
+  ```sh
+  for role in postgres app maintenance; do echo "ALTER ROLE $role PASSWORD :'password';" | psql -X -q -v ON_ERROR_STOP=1 -U postgres -d "$POSTGRES_DB" -v password="$(cat "/run/secrets/plaingym/${role}_password")" && echo "$role: password set from its file"; done
+  ```
+
+  It sets each of the three roles' passwords to its file's value (one that already matched
+  stays the same) and prints a line for each. Then stop the project and start it again
+  (Container Manager's **Project** page, **Action → Stop**, then **Action → Start**; on
+  another machine, `docker compose stop` and `docker compose up -d`): the gym is back as it
+  was, with nothing lost.
 
 ## Updates
 
@@ -474,10 +497,12 @@ beside it. Unpack it into the project's folder on the NAS, fill in that `compose
 
 | What you see | What to do |
 | :--- | :--- |
-| The install script's result (Task Scheduler's **Action → View Result**, with **Save output results** on) ends with a line that starts with `Stopped:` | It says what to fix: a value at the script's top, the NAS's memory, Container Manager's version, or a download or signature that didn't check out (a download larger than the script expects among them). It changed nothing; fix it and run the task again. |
+| The install script's result (Task Scheduler's **Action → View Result**, with **Save output results** on) ends with a line that starts with `Stopped:` | It says what to fix: a value at the script's top, the NAS's memory (at least 900 MiB free; about 1.1 GB is recommended), Container Manager's version, or a download or signature that didn't check out. A download that went past its size limit is not the release's file: run the task again later, and ask for help if it stops there again. It changed nothing; fix it and run the task again. |
+| A later run of the install script ends with an error, and `plaingym-setup.txt` starts `PlainGym on this NAS: already installed, but the project did not start` | The project was stopped and the script couldn't start it again. The result shows Docker's last lines, and the text file lists each container's state: read the `init` container's log in Container Manager, fix what it names, and run the task again. It keeps every file and secret. |
 | The result says `Stopped: this script was saved with Windows line endings` | The editor saved the script with Windows line endings (CRLF). Download it again, fill in its values in DSM's **Text Editor** or an editor set to Unix (LF) line endings ([step 2](#install-with-the-script)), and run the task again. |
 | There's no `plaingym-setup.txt` in the project folder | The script stopped before it made the folder, or before it started the project: read its result as above. |
-| The project folder holds only a `.install-staging` folder, or a `Caddyfile` and `postgres` folder but no `compose.yaml` | A first run stopped partway (the task stopped, or the volume was full). Free space if needed and run the task again: when its `.install-staging` folder is there (File Station or your computer may hide a name starting with a dot), the script removes it and those files and installs. If it stops saying the folder holds files of another install, they aren't its own: choose an empty folder. |
+| The project folder holds only a `.install-staging` folder, or a `Caddyfile` and `postgres` folder but no `compose.yaml` | A first run stopped partway (the task stopped, or the volume was full). Free space if needed and run the task again: when its `.install-staging` folder is there (File Station or your computer may hide a name starting with a dot), the script removes it and those files and installs. If it stops saying the folder holds files of another install, they aren't its own: choose an empty folder. An empty `.install-staging` folder beside a `compose.yaml` is left by a first run stopped at its very end; the next run removes it. |
+| The `app` container keeps restarting, and the `postgres` container's log says `password authentication failed` | A database password file in the `secrets` volume was deleted, and the `init` container made a new one. Don't restore: give PostgreSQL the files' passwords as [Backups](#backups) shows, then stop the project and start it again. |
 | `plaingym-setup.txt` says the setup link is not ready yet | Fix what its `Not yet:` line says for your way in, then run the task again; it keeps everything and writes the link once the address works. |
 | The project doesn't start, saying `GYM_HOSTNAME` or `ACME_EMAIL` "is missing a value" | Fill in the line it names (step 2) and start the project again. |
 | A port is already in use | With the gym's own certificate, the NAS uses ports 80 and 443 itself: see [its step 3](#with-the-gyms-own-certificate), or take the [NAS's proxy](#behind-the-nass-reverse-proxy). In local test mode, port 8443 is taken: stop what uses it. |

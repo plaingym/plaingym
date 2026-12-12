@@ -6,7 +6,9 @@
 // reaches setup over HTTPS (Caddy's own certificate authority for a .localhost name stands in for ACME, as in the
 // image smoke test: nas-stack.mjs, certificateOverride). The updater sidecar starts with it, pins the app's image in
 // the folder's .env, and is the only container that holds the Docker socket. A second `up`, a restart, and `down` then
-// `up` keep every secret file, the link and the pin. compose-files.zip starts the same way. nas-https.mjs covers the
+// `up` keep every secret file, the link and the pin. Two database password files deleted and made again by the init
+// lock the app out until the line docs/install-nas.md gives (Backups) sets the roles' passwords to the files' values;
+// the project stopped and started again, the gym is back. compose-files.zip starts the same way. nas-https.mjs covers the
 // other routes.
 //
 //   node deploy/test/nas-install.mjs IMAGE UPDATER_IMAGE   the assets of this checkout's HEAD, with both images pushed
@@ -166,7 +168,48 @@ async function installOneFile(asset) {
     assert.equal(await checkUpdater(stack), pin, `${what} keeps the pin`);
     console.log(`PASS: ${what} keeps every secret, the setup link and the pin.`);
   }
+  await remadePasswords(stack, files, first.token);
   stack.compose(['down', '--volumes', '--remove-orphans', '--timeout', '10']);
+}
+
+/**
+ * Two database password files deleted, which docs/install-nas.md warns against: the next start's init makes new ones,
+ * PostgreSQL keeps the old passwords and refuses the app, until the line the guide gives (Backups) sets each role's
+ * password to its file's value; the project stopped and started again, the gym is back as it was.
+ */
+async function remadePasswords(stack, files, token) {
+  const guideLines = readFileSync(join(deploy, '..', 'docs', 'install-nas.md'), 'utf8').split('\n').map((line) => line.trim())
+    .filter((line) => line.startsWith('for role in postgres app maintenance;'));
+  assert.equal(guideLines.length, 1, 'the NAS guide gives one line that sets the role passwords');
+  const remade = ['app_password', 'maintenance_password'];
+  stack.compose(['stop', '--timeout', '10']);
+  stack.compose(['run', '--rm', '--no-deps', '-T', '--entrypoint', 'rm', 'init', ...remade.map((file) => `${secretDirectory}/${file}`)]);
+  const since = new Date(Date.now() - 1000).toISOString();
+  // PostgreSQL after the init, then the app alone: caddy waits for a healthy app, which this app can't become yet.
+  stack.compose(['up', '-d', 'postgres']);
+  stack.compose(['up', '-d', '--no-deps', 'app']);
+  const changed = secretFiles(stack).trim().split('\n');
+  const kept = files.trim().split('\n');
+  for (const [index, line] of kept.entries()) {
+    const file = line.split(' ')[0];
+    assert.equal(changed[index].split(' ')[0], file);
+    if (remade.includes(file)) assert.notEqual(changed[index], line, `the init made a new ${file}`);
+    else assert.equal(changed[index], line, `the init kept ${file}`);
+  }
+  for (const deadline = Date.now() + 120_000; ;) {
+    const log = stack.compose(['logs', '--no-color', '--since', since, 'postgres']);
+    if (/password authentication failed for user "(app|maintenance)"/.test(log)) break;
+    if (Date.now() > deadline) assert.fail(`PostgreSQL refused no role with a remade password file:\n${log}`);
+    await pause(2000);
+  }
+  const output = stack.compose(['exec', '-T', 'postgres', 'sh', '-c', guideLines[0]]);
+  assert.deepEqual(output.trim().split('\n'), ['postgres', 'app', 'maintenance'].map((role) => `${role}: password set from its file`));
+  // The guide's next step: stop the project and start it again.
+  stack.compose(['stop', '--timeout', '10']);
+  stack.compose(['up', '-d']);
+  await waitHealthy(stack);
+  await reachSetup(stack, token);
+  console.log('PASS: with two database password files made again, the guide\'s line gives the roles their files\' passwords and the gym starts as it was.');
 }
 
 async function installZip(asset) {

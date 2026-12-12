@@ -755,7 +755,11 @@ their owners and modes, the updater pins the app's image in an `.env` this user 
 600) and alone holds the Docker socket and the project folder, with no port, and the setup
 page and its token answer through Caddy, which stands in for the certificate authority
 with its internal one for a `.localhost` name. A second `up`, a restart, and `down` and
-`up` keep every secret and the pin. `node test/nas-https.mjs IMAGE UPDATER_IMAGE` (the same
+`up` keep every secret and the pin. With `app_password` and `maintenance_password` deleted,
+the next start's init makes new ones and PostgreSQL refuses the roles until the line
+`docs/install-nas.md` gives under Backups (`ALTER ROLE` for each role, run in the `postgres`
+container) sets their passwords to the files'; the project stopped and started again, setup
+answers again. `node test/nas-https.mjs IMAGE UPDATER_IMAGE` (the same
 jobs, amd64) starts each route in turn, with a Caddy standing in for the NAS's proxy (on
 the host's network, appending the visitor as DSM's does) and for `cloudflared` (in the
 tunnel service's place, writing `CF-Connecting-IP`): the setup-link service logs what to
@@ -904,8 +908,9 @@ The owner fills in the values at its top (`GYM_HOSTNAME`, `ACME_EMAIL`, `HTTPS_R
 1. **Checks, which change nothing:** first, before the values, whether the file holds a
    carriage return (an editor that saved it with Windows line endings); each line of that
    check ends in a comment, so it parses with CRLF and stops the script with a `Stopped:`
-   line before anything else runs. Then root; `uname -m` amd64 or arm64; about 1 GB of
-   `MemAvailable` (900 MiB, for a new install only); Docker 20.10 or later and Compose 2 or
+   line before anything else runs. Then root; `uname -m` amd64 or arm64; at least 900 MiB
+   of `MemAvailable`, for a new install only (the stop names the guide's recommended 1.1 GB
+   too); Docker 20.10 or later and Compose 2 or
    later (the `docker compose` plugin, else `docker-compose`), which picks the asset:
    `compose.yaml` from Compose 2.23.1 on, `compose-files.zip` below it; the values, each
    refused with what to fill in (local test mode takes the machine's own private IPv4
@@ -919,9 +924,13 @@ The owner fills in the values at its top (`GYM_HOSTNAME`, `ACME_EMAIL`, `HTTPS_R
    for a nightly, never both in turn. Then the manifest's form (key=value lines, no key
    twice, format 2, its version, `channel=prerelease` exactly for a nightly), its
    `digest.linux/ARCH`, and `nas.ASSET`; the asset is downloaded and must match that
-   SHA-256. Each download has a size cap, given to curl's `--max-filesize` and checked again
-   once it is downloaded (before curl 8.4, `--max-filesize` doesn't stop a chunked
-   response). With an OpenSSL whose `pkeyutl` lacks `-rawin` (before 3.0, as on many NAS
+   SHA-256. Each download has a size cap, given to curl's `--max-filesize`, and curl writes
+   to `head -c` the cap plus one byte (before curl 8.4, `--max-filesize` doesn't stop a
+   chunked response), so at most one byte over the cap reaches the temporary folder, even
+   from a response that never ends; a download over the cap (or curl's status 63) stops
+   the script with its own `Stopped: The download of … went past N bytes` line, and one
+   `head` can't write (a full system partition) with `Stopped: Could not save the download
+   of …`, never the advice for a failed download. With an OpenSSL whose `pkeyutl` lacks `-rawin` (before 3.0, as on many NAS
    systems), the same check runs in `node -e` in a container of the Dockerfile's
    `NODE_IMAGE`, pinned by digest in the script (`release.test.mjs` keeps every such pin
    equal to the Dockerfile's), with no network, no capabilities, a read-only root and the
@@ -958,7 +967,10 @@ The owner fills in the values at its top (`GYM_HOSTNAME`, `ACME_EMAIL`, `HTTPS_R
 report: it reads the installed file's route and address, and the release the project runs
 (the updater's `APP_IMAGE` pin in `.env`, else the file's own), says where the values
 at its top differ, runs `up -d` only when the `app` container isn't running, and writes the
-report again. It never replaces an installed file, so it doesn't update; the line after the
+report again; when that `up -d` fails it exits 1 after the report, as a first run does. A
+`.install-staging` folder beside the installed `compose.yaml` (a first run stopped after
+moving it into place) is removed with `rmdir` only when empty but for an empty `postgres`
+folder, and left as it is otherwise. It never replaces an installed file, so it doesn't update; the line after the
 one that finds the install says so and names the updater's two paths.
 
 **Tests.** `release/nas-assets.test.mjs` checks the script's keys against the two `.pem`
@@ -970,15 +982,19 @@ downloads, with manifests signed by throwaway keys that a copy of the asset trus
 place of the release keys (its `release-source` lines, its `release_site` and the owner's
 values are all that change). Run as root in local test mode: a manifest signed by another
 key, a `compose.yaml` that doesn't match the manifest, one over the size cap through a
-curl wrapper that drops `--max-filesize`, and a copy saved with CRLF line endings (which
-prints only its `Stopped:` line) each stop it with no folder, container, volume or network
-made; the newest release installs from the one file with a short `TUNNEL_TOKEN`
+curl wrapper that drops `--max-filesize`, a newest manifest that never ends (chunked) through
+the same wrapper (stopped at its cap long before the stand-in sends 64 MiB, with the
+too-large line), an `awk` wrapper that reports 512 MiB free (the stop names 900 MiB and
+1.1 GB), and a copy saved with CRLF line endings (which prints only its `Stopped:` line)
+each stop it with no folder, container, volume or network made; the newest release installs from the one file with a short `TUNNEL_TOKEN`
 placeholder left at the top, the text file holds the link `gym-app setup-link` gives, and
 neither it nor the output holds any secret file's value but the setup token, once; the
 text file, and a second run's output and text file, say that nightly patches install
 themselves and that Settings > Updates offers newer releases; a second run reports the
-install and keeps the file, every container (same ID and start time) and every secret. With the project stopped, a run through a docker wrapper that
-refuses `up` reports no setup link (not the earlier start's), and a run that restarts it
+install and keeps the file, every container (same ID and start time) and every secret, and
+removes an empty staging folder left beside it. With the project stopped, a run through a
+docker wrapper that refuses `up` exits 1, keeps a staging folder with a file in it, and
+reports no setup link (not the earlier start's), and a run that restarts it
 reports the link from the restarted setup-link container. With wrappers that report
 Compose 2.20.1 and an OpenSSL without `-rawin`, a nightly signed with the release key is
 refused; a run killed by a `cp` wrapper between the zip's files leaves only its staging

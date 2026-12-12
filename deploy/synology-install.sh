@@ -4,14 +4,15 @@
 # below, then run it once as root from DSM's Task Scheduler (a user-defined script). It works on any Docker host with
 # Compose v2 as well.
 #
-# What it does, in this order: it checks this machine (root, amd64 or arm64, about 1 GB of free memory, Docker and
-# Compose), downloads the release's signed manifest and checks its signature with the release key written below, then
+# What it does, in this order: it checks this machine (root, amd64 or arm64, at least 900 MiB of free memory, Docker
+# and Compose), downloads the release's signed manifest and checks its signature with the release key written below, then
 # downloads the release's compose.yaml (or compose-files.zip, for a Compose older than 2.23.1) and checks it against the
 # SHA-256 the manifest lists. Only then does it create the project folder, fill in your values and start the project.
 # It writes the setup link, the next steps and what it found to plaingym-setup.txt in the project folder.
 #
 # Run again, it changes nothing that exists: with a compose.yaml in the project folder it downloads nothing, keeps
-# every file and secret, starts the project only when it isn't running, and says what it found.
+# every file and secret, starts the project only when it isn't running, and says what it found. The one thing it
+# removes is an empty staging folder a first run stopped at its very end left behind.
 #
 # First, before anything else: whether an editor saved this file with Windows line endings. Each line of this check
 # ends in a comment, so it still runs when every line ends in a carriage return; nothing else here would.
@@ -111,14 +112,25 @@ status_of() {
   else echo 'not created'; fi
 }
 
-# fetch URL FILE MAX_BYTES: one bounded HTTPS download. Before curl 8.4, --max-filesize stops only a download whose
-# length the server announces, so the size is checked again once it is here.
+# fetch URL FILE MAX_BYTES WHAT: one bounded HTTPS download. Before curl 8.4, --max-filesize stops only a download
+# whose length the server announces, so curl writes through head: at most one byte over the cap ever reaches the
+# temporary folder (on DSM's small system partition), even from a response that never ends, and curl stops at the
+# next write. A download over the cap, or one that can't be written here, stops the script with its own message; a
+# failed download returns 1, with what went wrong in curl.log.
 fetch() {
-  curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 300 \
-    --max-filesize "$3" -H 'User-Agent: plaingym-synology-install' -o "$2" "$1" 2>"$work/curl.log" || return 1
-  [ "$(wc -c < "$2")" -le "$3" ] && return 0
-  say "it is larger than $3 bytes" > "$work/curl.log"
-  return 1
+  rm -f -- "$work/curl.status"
+  if ! { curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 300 \
+      --max-filesize "$3" -H 'User-Agent: plaingym-synology-install' -o - "$1" 2>"$work/curl.log"
+      echo "$?" > "$work/curl.status"; } | head -c "$(($3 + 1))" 2>"$work/head.log" > "$2"; then
+    unsaved=$(head -n 1 "$work/head.log" 2>/dev/null)
+    fail "Could not save the download of $4 in $work${unsaved:+ ($unsaved)}; is the NAS's system partition full? Nothing was changed."
+  fi
+  fetched=$(cat "$work/curl.status" 2>/dev/null)
+  # Over the cap first, whatever curl's status (63: curl stopped at --max-filesize itself).
+  if [ "$(wc -c < "$2")" -gt "$3" ] || [ "$fetched" = 63 ]; then
+    fail "The download of $4 went past $3 bytes, more than the release's file is, so this script stopped it there. Nothing was changed. Run the task again later; if it stops here again, ask for help with this line."
+  fi
+  [ "$fetched" = 0 ]
 }
 # verify_manifest: whether the manifest's signature verifies with signing.pem; status 2 when the check couldn't run.
 verify_manifest() {
@@ -340,6 +352,15 @@ main() {
     [ -z "$wanted" ] || [ "$wanted" = "$hostname_found" ] || [ "$wanted:8443" = "$hostname_found" ] \
       || note "The values at the top name $GYM_HOSTNAME, but the installed file names $hostname_found; the file is left as it is."
     if [ "$route" = tunnel ] && [ -z "$installed_token" ]; then note 'The installed file uses the tunnel but holds no tunnel token.'; fi
+    # A first run stopped after moving compose.yaml into place but before removing its staging folder leaves it with
+    # at most an empty postgres folder: rmdir removes only empty folders, so a file in it keeps the folder as it is.
+    staging="$folder/.install-staging"
+    if [ -d "$staging" ]; then
+      rmdir -- "$staging/postgres" 2>/dev/null || true
+      if rmdir -- "$staging" 2>/dev/null; then note "Removed the empty $staging folder an earlier first run left behind."
+      else note "$staging still holds files, so this script left them there."; fi
+    fi
+    start_failed=
     case "$(status_of app)" in
       running*) say 'The project is running; nothing was started.' ;;
       *)
@@ -347,11 +368,20 @@ main() {
         link_since=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
         if in_project up -d > "$work/up.log" 2>&1; then note 'This run started the project, which was not running.'
         else
+          start_failed=1
           filtered < "$work/up.log" | tail -n 20 >&2
+          case "$(status_of init)" in
+            exited*'(exit 0)') ;;
+            exited*) note 'The init container stopped with an error; its last lines:'; note "$(last_lines init 5)" ;;
+          esac
           note 'Starting the project failed: see the lines above, or the init container'"'"'s log in Container Manager.'
         fi
         wait_for_link ;;
     esac
+    if [ -n "$start_failed" ]; then
+      write_report 'already installed, but the project did not start'
+      exit 1
+    fi
     write_report 'already installed'
     exit 0
   fi
@@ -364,7 +394,7 @@ main() {
     fail "$folder holds files of another install but no compose.yaml. Choose an empty folder for PROJECT_FOLDER."
   fi
   if [ "$memory" -lt 900 ]; then
-    fail "This NAS has $memory MiB of memory free; the gym needs about 1 GB. Stop other packages or containers, or add memory."
+    fail "This NAS has $memory MiB of memory free; the gym needs at least 900 MiB free, and about 1.1 GB is recommended (docs/install-nas.md, \"What you need first\"). Stop other packages or containers, or add memory."
   fi
 
   hostname_found=$GYM_HOSTNAME
@@ -399,16 +429,16 @@ main() {
   trap 'exit 130' HUP INT TERM
   releases="$release_site/$release_repository/releases"
   if [ -z "$RELEASE" ]; then
-    fetch "$releases/latest/download/release-manifest.txt" "$work/release-manifest.txt" 4096 \
+    fetch "$releases/latest/download/release-manifest.txt" "$work/release-manifest.txt" 4096 "the newest release's manifest" \
       || fail "Could not download the newest release's manifest from $releases ($(head -n 1 "$work/curl.log")). Check the NAS's internet connection. Nothing was changed."
     version=$(value version)
     printf '%s\n' "$version" | grep -Eq "$stable_pattern" || fail 'The newest release names no version this script knows. Nothing was changed.'
   else
     version=$RELEASE
-    fetch "$releases/download/$version/release-manifest.txt" "$work/release-manifest.txt" 4096 \
+    fetch "$releases/download/$version/release-manifest.txt" "$work/release-manifest.txt" 4096 "the $version manifest" \
       || fail "Could not download the $version manifest ($(head -n 1 "$work/curl.log")). Check RELEASE and the internet connection. Nothing was changed."
   fi
-  fetch "$releases/download/$version/release-manifest.txt.sig" "$work/release-manifest.txt.sig" 64 \
+  fetch "$releases/download/$version/release-manifest.txt.sig" "$work/release-manifest.txt.sig" 64 "the $version manifest's signature" \
     || fail "Could not download the $version manifest's signature ($(head -n 1 "$work/curl.log")). Nothing was changed."
   # The installer's check (bootstrap.sh, manifest_verify in lib.sh): a 64-byte Ed25519 signature of the manifest's
   # exact bytes, with the one key for the version's kind. A nightly prerelease's only with the prerelease key, and the
@@ -436,7 +466,7 @@ main() {
     || fail "The $version release has no $asset; it is older than the one-file Compose install. Nothing was changed."
 
   # --- Download the install file and check it against the manifest. --------------------------------------------
-  fetch "$releases/download/$version/$asset" "$work/$asset" 1048576 \
+  fetch "$releases/download/$version/$asset" "$work/$asset" 1048576 "$asset" \
     || fail "Could not download $asset ($(head -n 1 "$work/curl.log")). Nothing was changed."
   [ "sha256:$(sha256_of "$work/$asset")" = "$expected" ] \
     || fail "$asset does not match the SHA-256 in the signed manifest. Nothing was changed."

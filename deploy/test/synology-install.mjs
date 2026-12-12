@@ -5,15 +5,18 @@
 // the script's copy trusts in place of the release keys; it changes nothing else in the script but the values an owner
 // fills in at its top.
 //   * A manifest signed by another key, a compose.yaml that doesn't match the signed manifest, a download over its
-//     size cap through a curl that doesn't enforce it, and a copy saved with Windows line endings stop it before
+//     size cap through a curl that doesn't enforce it, a manifest that never ends through that curl (stopped at the
+//     cap, with its own message), too little free memory, and a copy saved with Windows line endings stop it before
 //     anything starts: no project folder, no container, no volume.
 //   * In local test mode with the newest release, it installs from the one file, leaves the setup link in its text
 //     file (the link the app gives), prints no secret but the link, and reports what it found; a short placeholder
 //     left in TUNNEL_TOKEN with another way in hides nothing.
 //   * Its text file, and a second run's output, say that nightly patches install themselves and that Settings >
 //     Updates offers newer releases, so the script is never the way to update.
-//   * Run again, it reports what exists and changes nothing: the same file, containers and secrets. With the project
-//     stopped, a run reports only a setup link logged after its own start, never an earlier start's.
+//   * Run again, it reports what exists and changes nothing: the same file, containers and secrets; it removes an empty
+//     staging folder an interrupted first run left, and keeps one with a file in it. With the project stopped, a run
+//     whose start fails exits 1, and a run reports only a setup link logged after its own start, never an earlier
+//     start's.
 //   * With a Compose older than 2.23.1 (a docker wrapper that reports one) and a nightly prerelease picked at its top,
 //     it refuses that nightly signed with the release key; a run killed between the zip's files leaves only its
 //     staging folder, and the rerun installs it from compose-files.zip.
@@ -64,12 +67,34 @@ async function startSite() {
     const match = /^\/plaingym\/plaingym\/releases\/(?:latest\/download|download\/([^/]+))\/([^/?]+)$/.exec(request.url ?? '');
     const files = match ? site.releases[match[1] ?? site.latest] : undefined;
     const body = files && Object.hasOwn(files, match[2]) ? files[match[2]] : undefined;
+    if (typeof body === 'function') { body(response); return; }
     response.writeHead(body ? 200 : 404, { 'content-type': 'application/octet-stream' });
     response.end(body);
   });
   await new Promise((resolveListen) => server.listen(0, '127.0.0.1', resolveListen));
   cleanups.push(() => server.close());
   return { site, port: server.address().port, ca: join(directory, 'site.crt') };
+}
+
+/**
+ * A response of unknown length (chunked) that never ends: 64 KiB at a time for as long as the client reads, counted in
+ * `counter.sent`. It gives up at 1 GiB only so that a script that doesn't stop it can't fill the runner's disk.
+ */
+function endless(counter) {
+  return (response) => {
+    let closed = false;
+    response.on('close', () => { closed = true; });
+    response.writeHead(200, { 'content-type': 'application/octet-stream' });
+    const chunk = Buffer.alloc(65536, '#');
+    const more = () => {
+      while (!closed && counter.sent < 2 ** 30) {
+        counter.sent += chunk.length;
+        if (!response.write(chunk)) { response.once('drain', more); return; }
+      }
+      if (!closed) response.end();
+    };
+    more();
+  };
 }
 
 /**
@@ -205,14 +230,36 @@ await runTest(async () => {
   assert.match(result.output, /compose\.yaml does not match the SHA-256 in the signed manifest\. Nothing was changed\./, result.output);
   nothingMade(refusedFolder, refusedName, result.output);
   // A curl before 8.4 (a stand-in that drops --max-filesize) and a compose.yaml over the script's cap, listed in the
-  // signed manifest: the size checked after the download stops it.
+  // signed manifest: the script stops reading it one byte past the cap and refuses it.
   const oldCurl = standIns('old-curl', { curl: ['skip=', 'for argument do', '  shift',
     '  if [ -n "$skip" ]; then skip=; continue; fi', '  if [ "$argument" = --max-filesize ]; then skip=1; continue; fi',
     '  set -- "$@" "$argument"', 'done', `exec ${real('curl')} "$@"`] });
   site.releases[stable] = release(stable, new Map([...files, ['compose.yaml', Buffer.alloc(1048577, '#')]]), { key: releaseKey });
   result = await runScript(copy, ca, `${oldCurl}:${process.env.PATH}`);
   assert.equal(result.status, 1, result.output);
-  assert.match(result.output, /Stopped: Could not download compose\.yaml \(it is larger than 1048576 bytes\)\. Nothing was changed\./, result.output);
+  assert.match(result.output, /Stopped: The download of compose\.yaml went past 1048576 bytes, more than the release's file is, so this script stopped it there\. Nothing was changed\./, result.output);
+  assert.doesNotMatch(result.output, /internet connection/, result.output);
+  nothingMade(refusedFolder, refusedName, result.output);
+  // The same curl and a newest manifest that never ends (chunked, its length unknown): the script stops reading at its
+  // cap, so the stand-in sends little more than what fills the connection's buffers, and the stop says it was too large.
+  const counter = { sent: 0 };
+  site.releases[stable] = { ...release(stable, files, { key: releaseKey }), 'release-manifest.txt': endless(counter) };
+  const endlessStarted = Date.now();
+  result = await runScript(copy, ca, `${oldCurl}:${process.env.PATH}`);
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.output, /Stopped: The download of the newest release's manifest went past 4096 bytes, more than the release's file is, so this script stopped it there\. Nothing was changed\./, result.output);
+  assert.doesNotMatch(result.output, /internet connection/, result.output);
+  assert.ok(counter.sent < 64 * 1024 * 1024, `the script stopped the endless download early (${counter.sent} bytes sent)`);
+  assert.ok(Date.now() - endlessStarted < 120_000, 'the script stopped the endless download without waiting for curl\'s time limit');
+  nothingMade(refusedFolder, refusedName, result.output);
+  // Less memory free than the 900 MiB floor (an awk stand-in reports 512 MiB from /proc/meminfo): the stop names the
+  // floor and the guide's recommendation.
+  const lowMemory = standIns('low-memory', { awk: ['for argument do last=$argument; done',
+    'if [ "$last" = /proc/meminfo ]; then echo 512; exit 0; fi', `exec ${real('awk')} "$@"`] });
+  site.releases[stable] = release(stable, files, { key: releaseKey });
+  result = await runScript(copy, ca, `${lowMemory}:${process.env.PATH}`);
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.output, /^Stopped: This NAS has 512 MiB of memory free; the gym needs at least 900 MiB free, and about 1\.1 GB is recommended \(docs\/install-nas\.md, "What you need first"\)\./m, result.output);
   nothingMade(refusedFolder, refusedName, result.output);
   // Saved with Windows line endings, as an editor might: the first check stops it, and nothing else runs.
   site.releases[stable] = release(stable, files, { key: releaseKey });
@@ -221,7 +268,7 @@ await runTest(async () => {
   assert.match(result.output, /^Stopped: this script was saved with Windows line endings \(CRLF\), so it can't run\. Nothing was changed\./, result.output);
   assert.equal(result.output.trim().split('\n').length, 1, `the stop is all it prints:\n${result.output}`);
   nothingMade(refusedFolder, refusedName, result.output);
-  console.log('PASS: a manifest signed by another key, a tampered compose.yaml, a download over its cap and a copy with Windows line endings stop the script before anything starts.');
+  console.log('PASS: a manifest signed by another key, a tampered compose.yaml, a download over its cap, one that never ends, too little memory and a copy with Windows line endings stop the script before anything starts.');
 
   // The newest release in local test mode, from the one file.
   site.releases[stable] = release(stable, files, { key: releaseKey });
@@ -243,10 +290,16 @@ await runTest(async () => {
   assert.doesNotMatch(installedFile, /&tunnel_token "token"/, 'the placeholder stays out of the file');
   console.log(`PASS: the script installed ${stable} in local test mode and left the setup link in its text file, with a placeholder token left at its top.`);
 
-  // Run again: it reports what exists and changes nothing.
+  // Run again: it reports what exists and changes nothing. The staging folder a first run stopped at its very end
+  // leaves (after moving compose.yaml, before removing the folder: only the empty postgres folder left in it) goes.
   const before = { file: readFileSync(join(folder, 'compose.yaml')), containers: containers(installed.stack), secrets: secretValues(installed.stack) };
+  // Run in the root-owned project folder, naming paths relative to it.
+  const staging = join(folder, '.install-staging'), inFolder = { ...options, cwd: folder };
+  execFileSync('sudo', ['mkdir', '-p', '.install-staging/postgres'], inFolder);
   const second = await runScript(installer, ca);
   assert.equal(second.status, 0, second.output);
+  assert.ok(!existsSync(staging), `a second run removes the empty staging folder:\n${second.output}`);
+  assert.match(second.output, /^Removed the empty \S+\/\.install-staging folder an earlier first run left behind\.$/m, second.output);
   assert.match(second.output, /PlainGym is installed there\. This script changes nothing that exists\./);
   assert.match(second.output, /The project is running; nothing was started\./);
   assert.match(second.output, /^It does not update the gym either: once backups are set up, nightly patches install themselves, and Settings > Updates offers newer releases\.$/m);
@@ -258,15 +311,21 @@ await runTest(async () => {
   assert.ok(readFileSync(join(folder, 'plaingym-setup.txt'), 'utf8').includes(`Setup link: ${installed.link}\n`), 'the text file keeps the link');
   console.log('PASS: a second run reported what exists and changed nothing.');
 
-  // The project stopped, and a run whose start fails (a docker stand-in that refuses `up`): the setup-link container
-  // still holds the earlier start's link in its log, but the report gives only a line logged after this run's start.
+  // The project stopped, and a run whose start fails (a docker stand-in that refuses `up`): it exits 1, as a first
+  // run's failed start does. The setup-link container still holds the earlier start's link in its log, but the report
+  // gives only a line logged after this run's start. A staging folder with a file in it stays as it is.
   installed.stack.compose(['stop', '--timeout', '10']);
+  execFileSync('sudo', ['sh', '-c', 'mkdir -p .install-staging/postgres && echo kept > .install-staging/postgres/01-roles.sh'], inFolder);
   const failingUp = standIns('failing-up', { docker: ['for argument do', '  if [ "$argument" = up ]; then echo "up refused by the test" >&2; exit 1; fi',
     'done', `exec ${real('docker')} "$@"`] });
   const refusedStart = await runScript(installer, ca, `${failingUp}:${process.env.PATH}`);
-  assert.equal(refusedStart.status, 0, refusedStart.output);
+  assert.equal(refusedStart.status, 1, refusedStart.output);
+  assert.match(refusedStart.output, /^PlainGym on this NAS: already installed, but the project did not start$/m, refusedStart.output);
   assert.match(refusedStart.output, /The project is not running: starting it with the files it has\./);
   assert.match(refusedStart.output, /Starting the project failed/);
+  assert.equal(readFileSync(join(staging, 'postgres', '01-roles.sh'), 'utf8'), 'kept\n', 'a staging folder with a file in it stays');
+  assert.match(refusedStart.output, /^\S+\/\.install-staging still holds files, so this script left them there\.$/m, refusedStart.output);
+  execFileSync('sudo', ['rm', '-rf', '.install-staging'], inFolder);
   assert.match(refusedStart.output, /^No setup link yet\./m, refusedStart.output);
   assert.ok(!refusedStart.output.includes(installed.link), `an earlier start's link is not reported:\n${refusedStart.output}`);
   assert.doesNotMatch(readFileSync(join(folder, 'plaingym-setup.txt'), 'utf8'), /^Setup link: /m, 'the text file holds no earlier start\'s link');
