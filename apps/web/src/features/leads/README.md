@@ -15,8 +15,9 @@ on wide screens. Lost leads stay hidden until **Show lost** adds a Lost
 section. **Search leads**, the source filter and **Follow-up due** (due today
 or earlier in the gym's time zone, open leads only) apply to every section.
 Search matches every word against the lead's first name, last name, email or
-phone as typed; digits also match the normalised phone number, so
-`202-555-0143` finds a phone saved as `(202) 555 0143`. The board searches
+phone as typed; digits also match the phone number whatever its punctuation, so
+`202-555-0143` finds a phone saved as `(202) 555 0143` and `5550101` one saved
+as `555-0101`. The board searches
 300 ms after the last key, and a section with no match says so.
 
 Each lead shows its name (a link to its lead page), source, member status and

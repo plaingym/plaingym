@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import * as Popover from '@radix-ui/react-popover';
 import { cn } from '../../lib/utils.js';
 import { Button } from './button.js';
@@ -24,7 +24,8 @@ export interface RowMenuItem {
  * arrow keys, Home and End move between items, Enter or Space chooses one, and Escape or Tab closes it with focus
  * back on the button. Choosing an item closes the menu and returns focus to the button before the item runs, so a
  * dialog the item opens gives focus back to the button when it closes. The menu renders in place, not in a portal,
- * so inside a modal `Dialog` or a disabled `fieldset` it behaves like the row's other controls.
+ * so inside a modal `Dialog` or a disabled `fieldset` it behaves like the row's other controls. An open menu closes
+ * when its button becomes disabled.
  */
 export function RowMenu({ label, items, disabled = false, className }: {
   /** Names the button and the menu, such as "More actions for Ada Alpha". */
@@ -36,6 +37,15 @@ export function RowMenu({ label, items, disabled = false, className }: {
   const [open, setOpen] = useState(false), start = useRef<'first' | 'last'>('first');
   const trigger = useRef<HTMLButtonElement>(null), menu = useRef<HTMLDivElement>(null);
   const enabled = () => [...(menu.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ?? [])];
+  // The button can turn disabled under an open menu, by its own prop or by a fieldset around it, which renders
+  // nothing here: the menu then closes rather than stay up with nothing to do.
+  useEffect(() => {
+    const button = trigger.current;
+    if (!open || !button) return;
+    const observer = new MutationObserver(() => { if (button.matches(':disabled')) setOpen(false); });
+    observer.observe(button.ownerDocument.body, { subtree: true, attributes: true, attributeFilter: ['disabled'] });
+    return () => observer.disconnect();
+  }, [open]);
   function move(event: KeyboardEvent<HTMLDivElement>) {
     const all = enabled(), at = all.indexOf(document.activeElement as HTMLButtonElement);
     const next = event.key === 'ArrowDown' ? all[(at + 1) % all.length] : event.key === 'ArrowUp' ? all.at(at < 0 ? -1 : at - 1)

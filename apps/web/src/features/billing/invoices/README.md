@@ -15,7 +15,10 @@ the action does before its button, which names the result (**Record $X payment**
 **Charge $X**, **Void invoice**); void and refund buttons are destructive, and
 **Void invoice** sits apart from the other invoice actions. Status badges are
 colored by status, and a review hold adds its own **Review hold** badge, in the
-invoice list's rows as in the invoice's details.
+invoice list's rows as in the invoice's details. The badge, and the details'
+warning, show only while the invoice is open or past due, or has a payment
+processing that can still fail: a held invoice that is then voided or paid shows
+neither.
 
 Household billing and invoice details share `CardList` for payment methods and
 their confirmations. Household billing is available before an invoice exists. Staff with
@@ -74,7 +77,7 @@ comes from the bootstrap gym summary. A typed amount converts to minor units wit
 of the currency, as Stripe does (no 1.255 KWD); a cash or check refund takes any minor unit.
 
 The one-off editor offers a custom amount only with `payments.custom` (owner, admin);
-without it, staff pick a catalog charge type. Staff who may bill a custom amount start on one when the gym has no active charge type, and on a charge type otherwise. When the gym has no active charge type and a charge type is the source, the editor says so: staff with `plans.manage` (the right to add a charge type; owners and admins) are told to add one in the billing catalog, with `or use a custom amount` when they can bill one, and other staff are told to ask an owner or admin (adding `or use a custom amount` when they can bill one). Collection controls use `payments.record`, pay links use `links.send`, and refund,
+without it, staff pick a catalog charge type. Staff who may bill a custom amount start on one when the gym has no active charge type, and on a charge type otherwise. When the gym has no active charge type and a charge type is the source, the editor says so: staff with `plans.manage` (the right to add a charge type; owners and admins) are told to add one in the billing catalog, with `or use a custom amount` when they can bill one, and other staff are told to ask an owner or admin (adding `or use a custom amount` when they can bill one). On a custom amount the editor keeps the catalog hint for staff with `plans.manage` and shows nothing for others. Collection controls use `payments.record`, pay links use `links.send`, and refund,
 void and review-release controls use `refunds.create`. Voiding an open or past-due
 invoice requires a reason and explains that dunning, retries and pay links stop,
 while memberships and future invoices stay as they are. Pending card or Checkout

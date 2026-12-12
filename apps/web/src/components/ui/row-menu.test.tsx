@@ -72,6 +72,20 @@ it('closes when a tap lands outside it', async () => {
   await waitFor(() => expect(menu()).toBeNull());
 });
 
+it.each(['the fieldset around it', 'its own prop'])('closes when %s disables its button, and stays closed once enabled again', async by => {
+  const tree = (disabled: boolean) => <fieldset disabled={disabled && by !== 'its own prop'}>
+    <RowMenu label="More actions for Ada" items={[{ label: 'Archive', onSelect: vi.fn() }]} disabled={disabled && by === 'its own prop'} />
+  </fieldset>;
+  const view = render(tree(false));
+  await userEvent.click(screen.getByRole('button', { name: 'More actions for Ada' }));
+  expect(menu()).not.toBeNull();
+  view.rerender(tree(true));
+  await waitFor(() => expect(menu()).toBeNull());
+  view.rerender(tree(false));
+  expect(menu()).toBeNull();
+  expect(screen.getByRole('button', { name: 'More actions for Ada' }).getAttribute('aria-expanded')).toBe('false');
+});
+
 it('cannot open while disabled, and renders nothing without items', () => {
   expect((mount([{ label: 'Archive', onSelect: vi.fn() }], true) as HTMLButtonElement).disabled).toBe(true);
   cleanup();

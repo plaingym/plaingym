@@ -96,6 +96,19 @@ describe('leads list and edits against PostgreSQL and forced RLS', () => {
     expect(response.status).toBe(200);
     expect(leadListResponseSchema.parse(await response.json()).data.map(row => row.memberId)).toEqual([bo.id]);
   });
+  it('finds a phone with no E.164 form by its digits, however the search or the saved number is punctuated', async () => {
+    const f = await fixture();
+    const short = await person(f, undefined, { firstName: 'Dee', email: null, phone: '555-0101', phoneE164: null });
+    const local = await person(f, undefined, { firstName: 'Eve', email: null, phone: '(030) 901 820', phoneE164: null });
+    const found = async (search: string) => (await f.service.list(f, { search })).data.map(row => row.memberId);
+    expect(await found('5550101')).toEqual([short.id]);
+    expect(await found('555.0101')).toEqual([short.id]);
+    expect(await found('(555) 0101')).toEqual([short.id]);
+    expect(await found('Dee 5550101')).toEqual([short.id]);
+    expect(await found('030-901-820')).toEqual([local.id]);
+    expect(await found('5550102')).toEqual([]);
+    expect(await found('Eve 5550101')).toEqual([]);
+  });
   it('filters repeatable stages and unknown source over HTTP without losing a repeated parameter', async () => {
     const f = await fixture();
     await person(f); await person(f, 'contacted'); await person(f, 'trial_booked');

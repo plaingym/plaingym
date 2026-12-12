@@ -18,7 +18,7 @@ import { Dialog } from '../../../components/ui/dialog.js';
 import { invoiceClient, type InvoiceClient } from './api.js';
 import { InvoiceDetails, type InvoiceAccess } from './detail.js';
 import { OneOffEditor } from './editor.js';
-import { money, statusTone, text } from './format.js';
+import { money, showsReviewHold, statusTone, text } from './format.js';
 import { HouseholdCards } from './customer-cards.js';
 
 export function InvoiceList({ gymId, householdId, access, custom, catalog, refundOwed = false, onRefundOwedChange, title, client = invoiceClient }: {
@@ -56,7 +56,7 @@ export function InvoiceList({ gymId, householdId, access, custom, catalog, refun
       <div className="min-w-0 space-y-1">
         <div className="flex min-w-0 flex-wrap items-center gap-2"><span className="font-semibold">{invoice.number === null ? text('draftInvoice') : text('invoiceNumbered', { number: invoice.number })}</span><Badge tone={statusTone(invoice.status)}>{text(invoice.status)}</Badge>
           {/* A held invoice won't charge until staff release it: the same badge as its detail, so the list shows which. */}
-          {invoice.needsReview && <Badge tone="warning">{text('reviewHold')}</Badge>}</div>
+          {showsReviewHold(invoice) && <Badge tone="warning">{text('reviewHold')}</Badge>}</div>
         {!householdId && <HouseholdName gymId={gymId} householdId={invoice.householdId} client={client}/>}
         <p>{money(invoice.amountCents, invoice.currency)} · {text('dueDate', { date: calendarDateLabel(invoice.dueOn) })}</p>
       </div>

@@ -6,7 +6,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { refundedInStripeReason, refundReleased, type Household, type Member, type InvoiceDetail } from '@plaingym/shared/contracts';
 import { AmountInputError, cardChargeIssue } from '@plaingym/shared/money';
 import { InvoiceRequestError, invoiceClient, invoiceError, type InvoiceClient } from './api.js';
-import { text, money, minorUnitsToInput, parseMinorUnits, statusTone } from './format.js';
+import { text, money, minorUnitsToInput, parseMinorUnits, showsReviewHold, statusTone } from './format.js';
 import { Button } from '../../../components/ui/button.js';
 import { useDialogOperation, useDialogSaved } from '../../../components/ui/dialog.js';
 import { t } from '../../../lib/i18n.js';
@@ -186,11 +186,11 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
       <dl className="grid min-w-0 gap-3 sm:grid-cols-2">
         <div><dt>{text('number')}</dt><dd>{invoice.number === null ? text('draft') : text('numberValue', { number: invoice.number })}</dd></div>
         <div><dt>{text('status')}</dt><dd className="flex flex-wrap gap-2"><Badge tone={statusTone(invoice.status)}>{text(invoice.status)}</Badge>
-          {invoice.needsReview && <Badge tone="warning">{text('reviewHold')}</Badge>}</dd></div>
+          {showsReviewHold(invoice) && <Badge tone="warning">{text('reviewHold')}</Badge>}</dd></div>
         <div><dt>{text('amount')}</dt><dd>{money(invoice.amountCents, invoice.currency)}</dd></div>
         <div><dt>{text('dueOn')}</dt><dd>{calendarDateLabel(invoice.dueOn)}</dd></div>
       </dl>
-      {invoice.needsReview && <Alert variant="warning">{text('needsReview')}</Alert>}
+      {showsReviewHold(invoice) && <Alert variant="warning">{text('needsReview')}</Alert>}
       {!unread && <div className="flex flex-col flex-wrap gap-2 sm:flex-row">
         {collectible && access.record && <><Button onClick={event => open({ kind: 'cash' }, event)}>{text('recordCash')}</Button><Button variant="outline" disabled={invoice.needsReview || allCards.data !== 'chargeable'}
           aria-describedby={unchargedReason || invoice.needsReview ? chargeReason : undefined} onClick={event => open({ kind: 'charge' }, event)}>{text('charge')}</Button></>}

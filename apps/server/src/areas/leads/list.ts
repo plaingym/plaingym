@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, asc, count, eq, ilike, inArray, isNotNull, isNull, lte, or } from 'drizzle-orm';
+import { and, asc, count, eq, ilike, inArray, isNotNull, isNull, like, lte, or } from 'drizzle-orm';
 import { attendances, forGym, leads, members, uuidv7, writeAudit, revisionGuard, assertRevised, RevisionConflictError, type Transaction } from '@plaingym/db';
 import { AppError, type Clock } from '@plaingym/shared';
 import * as c from '@plaingym/shared/contracts';
@@ -8,6 +8,7 @@ import { clock as defaultClock } from '../../core/clock.js';
 import type { MutationContext } from '../../core/interfaces/common.js';
 import { escapeLike } from '../../lib/escape-like.js';
 import { isLeadMember, leadMemberStatuses, openLeadStages } from './eligibility.js';
+import { phoneDigits } from './phone-digits.sql.js';
 
 export const memberFields = { memberId: members.id, householdId: members.householdId, firstName: members.firstName,
   lastName: members.lastName, email: members.email, phone: members.phone, status: members.status, createdAt: members.createdAt };
@@ -27,14 +28,15 @@ const contains = (value: string) => '%' + escapeLike(value) + '%';
 const digitsOf = (value: string) => value.replace(/\D/g, '');
 /**
  * Every word of the search matches a lead's first name, last name, email or phone as typed. A word made only of phone
- * characters with three or more digits also matches the normalised (E.164) phone number, and so does a whole search
- * made only of phone characters, so "202-555-0143" finds a lead whose phone was typed as "(202) 555 0143". Digits
- * inside a name or an email ("bo2025@example.org") don't match a phone.
+ * characters with three or more digits also matches the digits of the phone as typed and of its normalised (E.164)
+ * form, and so does a whole search made only of phone characters, so "202-555-0143" finds a lead whose phone was typed
+ * as "(202) 555 0143", and "5550101" one saved as "555-0101", which has no E.164 form. Digits inside a name or an
+ * email ("bo2025@example.org") don't match a phone.
  */
 function searchMatches(search: string) {
   const digitMatch = (value: string) => {
     const digits = digitsOf(value);
-    return digits.length >= 3 ? ilike(members.phoneE164, contains(digits)) : undefined;
+    return digits.length >= 3 ? or(ilike(members.phoneE164, contains(digits)), like(phoneDigits, contains(digits))) : undefined;
   };
   const words = search.split(/\s+/).filter(Boolean).map(word => or(ilike(members.firstName, contains(word)),
     ilike(members.lastName, contains(word)), ilike(members.email, contains(word)), ilike(members.phone, contains(word)),

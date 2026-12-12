@@ -65,7 +65,10 @@ export function OneOffEditor({ gymId, householdId, custom, catalog, client, clos
             <fieldset><legend className="text-sm font-medium">{text('taxes')}</legend>{setup.data.taxes.filter(t => t.active).map(t => <CheckboxField key={t.id} name="taxRateIds" value={t.id} label={t.name}/>)}</fieldset>
           </>}
         <Label className="block">{text('dueOn')}<Input name="dueOn" type="date" required defaultValue={localDate(new Date(), gym.timezone)}/></Label>
-        {source === 'charge_type' && !setup.data.charges.some(c => c.active) && <Alert role="status">{text(catalog ? (custom ? 'noChargeTypesManager' : 'noChargeTypesCatalog') : (custom ? 'noChargeTypesCustom' : 'noChargeTypes'))}</Alert>}
+        {/* With no active charge type: why none is listed, and on a custom amount where the people who may add one do so. */}
+        {(source === 'charge_type' || catalog) && !setup.data.charges.some(c => c.active) && <Alert role="status">{text(catalog
+          ? (source === 'charge_type' && custom ? 'noChargeTypesManager' : 'noChargeTypesCatalog')
+          : (custom ? 'noChargeTypesCustom' : 'noChargeTypes'))}</Alert>}
         <p className="text-sm text-muted-foreground">{text('createHelp')}</p>
         <DialogActions><Button type="submit">{text(busy ? 'saving' : 'create')}</Button><DialogCancel variant="outline">{text('cancel')}</DialogCancel></DialogActions>
       </fieldset>

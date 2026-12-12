@@ -43,8 +43,10 @@ lost leads are hidden unless `includeLost=true`; an explicit stage takes precede
 Due means an open stage with follow-up on or before today in the gym's timezone;
 won and lost leads never count as due. Every word of `search` must match the
 first name, last name, email or phone as typed; a word made only of digits and
-`()+.-`, with three or more digits, also matches the normalised phone number, as
-does a search made only of digits, spaces and `()+.-`. Results sort by last name, first name and
+`()+.-`, with three or more digits, also matches the digits of the normalised
+phone number and of the phone as typed (so a number with no normalised form is
+found however it is punctuated), as does a search made only of digits, spaces
+and `()+.-`. Results sort by last name, first name and
 member ID. `counts` contains all six stage totals for the same filters, before
 paging; `pagination.total` is their sum. The list performs two query-builder
 statements in one gym scope, regardless of page size or cohort size.

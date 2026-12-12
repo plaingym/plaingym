@@ -58,6 +58,21 @@ it('marks a held invoice in the list with the review hold badge, and no other ro
   expect(within(held!).getByText('Open')).toBeDefined();
   expect(within(plain!).queryByText('Review hold')).toBeNull();
 });
+it.each([
+  { status: 'open', shown: true }, { status: 'processing', shown: true }, { status: 'past_due', shown: true },
+  { status: 'void', shown: false }, { status: 'paid', shown: false },
+  { status: 'partially_refunded', shown: false }, { status: 'refunded', shown: false },
+] as const)('shows a $status held invoice\'s review hold in the list and on the invoice: $shown', async ({ status, shown }) => {
+  const f = transport({ invoice: { ...invoice, status, needsReview: true } });
+  start(<InvoiceList gymId={gymId} householdId={home} access={desk} custom catalog client={f.client}/>);
+  const row = await screen.findByRole('listitem');
+  expect(within(row).queryByText('Review hold') !== null).toBe(shown);
+  fireEvent.click(within(row).getByRole('button', { name: 'View invoice ' + invoice.number }));
+  const dialog = await screen.findByRole('dialog');
+  await within(dialog).findByRole('heading', { level: 2, name: 'Rivera household' });
+  expect(within(dialog).queryByText('Review hold') !== null).toBe(shown);
+  expect(within(dialog).queryByText('This invoice needs staff review before another charge.') !== null).toBe(shown);
+});
 it('requests Processing invoices when staff select that status', async () => {
   const f = transport();
   start(<InvoiceList gymId={gymId} householdId={home} access={desk} custom catalog client={f.client}/>);
@@ -451,17 +466,21 @@ describe('invoice and household payment UI', () => {
     expect(within(dialog).queryByText('No charge types are set up. Ask an owner or admin to add one.')).toBeNull();
     fireEvent.change(within(dialog).getByLabelText('Amount from'), { target: { value: 'custom' } });
     expect(within(dialog).queryByText('No charge types are set up. Add one in the billing catalog, or use a custom amount.')).toBeNull();
+    expect(within(dialog).getByRole('status').textContent).toBe('No charge types are set up. Add one in the billing catalog.');
   });
-  it('starts the one-off editor on a custom amount when no charge type is active', async () => {
+  it.each([
+    { name: 'with the right to add one, saying where', catalog: true, hints: ['No charge types are set up. Add one in the billing catalog.'] },
+    { name: 'without that right, with no hint', catalog: false, hints: [] },
+  ])('starts the one-off editor on a custom amount when no charge type is active, $name', async ({ catalog, hints }) => {
     const f = transport(), inactive = { id: id(21), createdAt, name: 'Old fee', amountCents: 500, currency: 'USD', active: false, revision: 1, taxRateIds: [] };
     const client = createInvoiceClient(async (path, options) => String(path).startsWith('/api/billing/charge-types')
       ? Response.json({ data: [inactive], pagination: { limit: 100, offset: 0, total: 1 } }) : f.fetcher(path, options));
-    start(<OneOffEditor gymId={gymId} householdId={home} custom catalog client={client} close={() => {}} created={() => {}}/>);
+    start(<OneOffEditor gymId={gymId} householdId={home} custom catalog={catalog} client={client} close={() => {}} created={() => {}}/>);
     const dialog = screen.getByRole('dialog');
     expect((await within(dialog).findByLabelText('Amount from') as HTMLSelectElement).value).toBe('custom');
     expect(within(dialog).getByLabelText('Amount (USD)')).toBeDefined();
     expect(within(dialog).queryByLabelText('Charge type')).toBeNull();
-    expect(within(dialog).queryByRole('status')).toBeNull();
+    expect(within(dialog).queryAllByRole('status').map(alert => alert.textContent)).toEqual(hints);
   });
   it('starts the one-off editor on a charge type when one is active', async () => {
     const f = transport(), charge = { id: id(20), createdAt, name: 'Mat fee', amountCents: 1000, currency: 'USD', active: true, revision: 1, taxRateIds: [] };
@@ -472,6 +491,9 @@ describe('invoice and household payment UI', () => {
     expect((await within(dialog).findByLabelText('Amount from') as HTMLSelectElement).value).toBe('charge_type');
     expect(within(dialog).getByLabelText('Charge type')).toBeDefined();
     expect(within(dialog).queryByLabelText('Amount (USD)')).toBeNull();
+    // With an active charge type, neither source hints at the catalog.
+    fireEvent.change(within(dialog).getByLabelText('Amount from'), { target: { value: 'custom' } });
+    expect(within(dialog).queryByRole('status')).toBeNull();
   });
   it('picks the one-off editor start from fresh charge types, not a stale cached copy without one', async () => {
     const f = transport(), charge = { id: id(20), createdAt, name: 'Mat fee', amountCents: 1000, currency: 'USD', active: true, revision: 1, taxRateIds: [] };
