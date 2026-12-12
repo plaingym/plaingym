@@ -301,9 +301,12 @@ function fixture() {
 
 test('real first release, signed tag, no push, explicit minor, and patch changelog back on next', () => {
   const f = fixture();
+  const logs = [];
+  const options = { ...f.options, log: message => logs.push(message) };
   try {
     const originHead = git(['rev-parse', 'next'], f.origin), mainHead = f.run('rev-parse', 'main');
-    assert.equal(release({ ...f.options, version: '1.0.0' }).version, '1.0.0');
+    assert.equal(release({ ...options, version: '1.0.0' }).version, '1.0.0');
+    assert.match(logs.at(-1), /pnpm release:sign v1\.0\.0/);
     assert.equal(f.run('log', '-1', '--format=%s', 'next'), 'chore(release): v1.0.0');
     assert.equal(f.run('rev-parse', 'main'), mainHead);
     assert.equal(f.run('cat-file', '-t', 'v1.0.0'), 'tag');
@@ -328,7 +331,8 @@ test('real first release, signed tag, no push, explicit minor, and patch changel
     assert.equal(f.run('rev-parse', 'HEAD'), before); assert.equal(f.run('tag', '--list', 'v1.2.1'), '');
     f.run('branch', '-f', 'next', 'origin/next');
     const nextVersion = f.run('show', 'next:package.json');
-    assert.equal(release(f.options).version, '1.2.1');
+    assert.equal(release(options).version, '1.2.1');
+    assert.match(logs.at(-1), /pnpm release:sign v1\.2\.1/);
     f.run('verify-tag', 'v1.2.1');
     assert.equal(f.run('show', 'next:package.json'), nextVersion);
     assert.equal(f.run('log', '-1', '--format=%s', 'next'), 'docs: changelog for v1.2.1');

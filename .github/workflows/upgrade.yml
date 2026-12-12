@@ -4,9 +4,9 @@ on:
   push:
     branches: [main, next, 'task/**', 'integration/**']
     tags: ['v*']
-    paths: ['e2e/upgrade/**', 'packages/db/**', 'deploy/container/**', 'deploy/compose.yaml', 'apps/server/src/core/secrets*', 'apps/server/src/cli/restore*', 'apps/server/src/core/secret-files*', 'apps/server/src/cli/init*', 'deploy/postgres/**', 'deploy/Dockerfile', 'apps/server/src/areas/health/**', 'deploy/install.sh', 'deploy/host.sh', 'deploy/lib.sh', 'deploy/update.sh', 'deploy/rotate-key.sh', 'deploy/restore.sh', '.github/workflows/upgrade.yml']
+    paths: ['e2e/upgrade/**', 'packages/db/**', 'apps/web/src/**', 'locales/**', 'deploy/container/**', 'deploy/compose.yaml', 'apps/server/src/core/secrets*', 'apps/server/src/cli/restore*', 'apps/server/src/core/secret-files*', 'apps/server/src/cli/init*', 'deploy/postgres/**', 'deploy/Dockerfile', 'apps/server/src/areas/health/**', 'deploy/install.sh', 'deploy/host.sh', 'deploy/lib.sh', 'deploy/update.sh', 'deploy/rotate-key.sh', 'deploy/restore.sh', '.github/workflows/upgrade.yml']
   pull_request:
-    paths: ['e2e/upgrade/**', 'packages/db/**', 'deploy/container/**', 'deploy/compose.yaml', 'apps/server/src/core/secrets*', 'apps/server/src/cli/restore*', 'apps/server/src/core/secret-files*', 'apps/server/src/cli/init*', 'deploy/postgres/**', 'deploy/Dockerfile', 'apps/server/src/areas/health/**', 'deploy/install.sh', 'deploy/host.sh', 'deploy/lib.sh', 'deploy/update.sh', 'deploy/rotate-key.sh', 'deploy/restore.sh', '.github/workflows/upgrade.yml']
+    paths: ['e2e/upgrade/**', 'packages/db/**', 'apps/web/src/**', 'locales/**', 'deploy/container/**', 'deploy/compose.yaml', 'apps/server/src/core/secrets*', 'apps/server/src/cli/restore*', 'apps/server/src/core/secret-files*', 'apps/server/src/cli/init*', 'deploy/postgres/**', 'deploy/Dockerfile', 'apps/server/src/areas/health/**', 'deploy/install.sh', 'deploy/host.sh', 'deploy/lib.sh', 'deploy/update.sh', 'deploy/rotate-key.sh', 'deploy/restore.sh', '.github/workflows/upgrade.yml']
   workflow_dispatch:
 permissions:
   contents: read

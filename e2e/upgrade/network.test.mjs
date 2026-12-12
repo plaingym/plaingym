@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { eventTimes, networkSettled, waitForQuietNetwork } from './network.mjs';
+import { countTentativeAddresses, eventTimes, networkSettled, tentativeAddresses, waitForQuietNetwork } from './network.mjs';
 
 /** A clock that moves only when the wait pauses, and a watcher whose changes the test schedules. */
 function host({ changesAt = [], tentativeUntil = 0 } = {}) {
@@ -57,4 +57,31 @@ test('without a network monitor the walk starts at once and reports why', async 
   const { watcher, options } = host();
   watcher.available = false;
   assert.deepEqual(await waitForQuietNetwork(watcher, options), { waitedMs: 0, settled: false, reason: 'no network monitor' });
+});
+
+test('tentative address count ignores dadfailed entries and NO-CARRIER interfaces', () => {
+  const addrs = [
+    '3: veth9bbeaa4    inet6 fe80::1/64 scope link tentative \\       valid_lft forever preferred_lft forever',
+    '4: docker0    inet6 fe80::2/64 scope link tentative dadfailed \\       valid_lft forever preferred_lft forever',
+    '5: br-idle    inet6 fe80::3/64 scope link tentative \\       valid_lft forever preferred_lft forever',
+  ].join('\n');
+  const links = [
+    '3: veth9bbeaa4@if73: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 state UP',
+    '4: docker0: <NO-CARRIER,BROADCAST,MULTICAST,UP> mtu 1500 state DOWN',
+    '5: br-idle: <NO-CARRIER,BROADCAST,MULTICAST,UP> mtu 1500 state DOWN',
+  ].join('\n');
+  assert.equal(countTentativeAddresses(addrs, links), 1);
+  assert.equal(tentativeAddresses((_bin, args) => (args[0] === '-6' ? addrs : links)), 1);
+});
+
+test('a failed tentative address check still waits for quiet and reports unknown instead of settled', async () => {
+  assert.equal(tentativeAddresses(() => { throw new Error('ip failed'); }), null);
+  const { watcher, options } = host({ changesAt: [1_000, 2_000] });
+  options.tentative = () => null;
+  assert.deepEqual(await waitForQuietNetwork(watcher, options), {
+    waitedMs: 5_000,
+    settled: false,
+    tentative: 'unknown',
+    reason: 'tentative address check failed',
+  });
 });

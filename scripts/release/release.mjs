@@ -288,8 +288,8 @@ export function release({ cwd = process.cwd(), version: explicit, notesFile, rol
   } finally { if (createdWorktree) run('worktree', 'remove', nextPath); }
   // A patch's tag must be on its release branch, a minor's on main (deploy/release/check-tag.sh --branches).
   log(isPatch
-    ? `Created v${version}. Nothing was pushed. Review, then push next, ${branch} and refs/tags/v${version}.`
-    : `Created v${version}. Nothing was pushed. Review, then push next; promote next to main once every check passed on its head, then push refs/tags/v${version}.`);
+    ? `Created v${version}. Nothing was pushed. Review, then push next, ${branch} and refs/tags/v${version}; once the Release run leaves its draft, run pnpm release:sign v${version}.`
+    : `Created v${version}. Nothing was pushed. Review, then push next; promote next to main once every check passed on its head, then push refs/tags/v${version}; once the Release run leaves its draft, run pnpm release:sign v${version}.`);
   return { version, floor, section };
 }
 
