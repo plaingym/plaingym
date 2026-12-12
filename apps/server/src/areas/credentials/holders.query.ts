@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // One batch read of every holder's standing per credential type on a day: the record that decides it and its state.
-import { and, eq, inArray, isNull, lte, or, type SQL } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, lte, or, type SQL } from 'drizzle-orm';
 import { credentialRecords, credentialTypes, staffProfiles, staffRoles, type Transaction } from '@plaingym/db';
 import type { CredentialState } from '@plaingym/shared/contracts';
 import { bestRecord, judging, type Judging } from './state.js';
@@ -47,18 +47,40 @@ function pieces<T>(values: Iterable<T>): T[][] {
   return out;
 }
 
-/** A member with the profiles linked to it, and a profile with the member it is linked to, read in batches. */
+/**
+ * A member with the profiles linked to it, and a profile with the member it is linked to and every profile linked to that
+ * member, read in batches: a linked profile reads what its member reads.
+ */
 async function identities(tx: Transaction, memberIds: readonly string[], profileIds: readonly string[]) {
   const out: { holder: CredentialHolderKey; identity: HolderIdentity }[] = [];
   const profilesOf = new Map<string, string[]>(), memberOf = new Map<string, string | null>();
-  for (const ids of pieces(memberIds)) for (const row of await tx.select({ id: staffProfiles.id, memberId: staffProfiles.memberId })
-    .from(staffProfiles).where(inArray(staffProfiles.memberId, ids))) profilesOf.set(row.memberId!, [...profilesOf.get(row.memberId!) ?? [], row.id]);
+  const linkedTo = async (ids: Iterable<string>) => {
+    for (const piece of pieces(ids)) for (const row of await tx.select({ id: staffProfiles.id, memberId: staffProfiles.memberId })
+      .from(staffProfiles).where(inArray(staffProfiles.memberId, piece))) profilesOf.set(row.memberId!, [...profilesOf.get(row.memberId!) ?? [], row.id]);
+  };
+  await linkedTo(memberIds);
   for (const ids of pieces(profileIds)) for (const row of await tx.select({ id: staffProfiles.id, memberId: staffProfiles.memberId })
     .from(staffProfiles).where(inArray(staffProfiles.id, ids))) memberOf.set(row.id, row.memberId);
+  const known = new Set(memberIds);
+  await linkedTo([...memberOf.values()].filter((id): id is string => id !== null && !known.has(id)));
   for (const id of new Set(memberIds)) out.push({ holder: { kind: 'member', id }, identity: { memberId: id, staffProfileIds: profilesOf.get(id) ?? [] } });
-  for (const id of new Set(profileIds)) if (memberOf.has(id))
-    out.push({ holder: { kind: 'staff', id }, identity: { memberId: memberOf.get(id) ?? null, staffProfileIds: [id] } });
+  for (const id of new Set(profileIds)) if (memberOf.has(id)) {
+    const memberId = memberOf.get(id) ?? null;
+    out.push({ holder: { kind: 'staff', id }, identity: { memberId, staffProfileIds: memberId ? withProfile(profilesOf.get(memberId) ?? [], id) : [id] } });
+  }
   return out;
+}
+const withProfile = (linked: readonly string[], id: string) => linked.includes(id) ? [...linked] : [...linked, id];
+
+/**
+ * The rows one holder reads as theirs: an unlinked profile's own, or the member's and every profile linked to it, for a
+ * member or a profile linked to one. `staffProfileId` is the profile asking, kept even when its link changed meanwhile.
+ */
+export async function linkedIdentity(tx: Transaction, holder: { memberId: string | null; staffProfileId?: string | null }): Promise<HolderIdentity> {
+  if (!holder.memberId) return { memberId: null, staffProfileIds: holder.staffProfileId ? [holder.staffProfileId] : [] };
+  const linked = (await tx.select({ id: staffProfiles.id }).from(staffProfiles).where(eq(staffProfiles.memberId, holder.memberId))
+    .orderBy(asc(staffProfiles.id))).map(profile => profile.id);
+  return { memberId: holder.memberId, staffProfileIds: holder.staffProfileId ? withProfile(linked, holder.staffProfileId) : linked };
 }
 
 /** Reads inside the caller's `forGym` transaction, so the gym's row-level security bounds it. */

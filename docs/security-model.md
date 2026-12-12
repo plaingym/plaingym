@@ -313,7 +313,9 @@ to their own login (none without one), so a coach never sees another coach's ID,
 name or counts.
 `GET /api/reports/members` additionally requires `billing.read`, so only owners
 and admins, or staff assigned both coach and front desk roles, can read member activity and churn.
-Front desk staff alone and member sessions cannot read reports. Reports read only the
+Front desk staff alone and member sessions cannot read these reports; `GET /api/reports/credentials`
+needs only `credentials.read`, so front desk reads that one (restricted types still need
+`credentials.restricted`). Reports read only the
 resolved gym's rows through `forGym` and forced RLS, including program names;
 responses carry `Cache-Control: no-store`. `GET /api/reports/revenue`
 requires `reports.revenue` (owners and admins) before validation. Combining

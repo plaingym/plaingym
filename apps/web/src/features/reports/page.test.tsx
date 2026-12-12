@@ -252,11 +252,15 @@ it('keeps the attendance period select while another period loads or fails, so a
 });
 
 describe('report access through production composition', () => {
-  it.each(['owner', 'admin', 'coach', 'front_desk'] as const)('gates the registered Reports navigation for %s', role => {
+  it.each(['owner', 'admin', 'coach', 'front_desk'] as const)('shows the registered Reports navigation to %s', role => {
     const navigation = visibleAdminNavigation(createRegistries().adminNav.all(), { userId: fixtureId, displayName: 'Staff', roles: [role], member: false }, []);
-    expect(navigation.some(entry => entry.href === '/admin/reports')).toBe(role !== 'front_desk');
+    expect(navigation.some(entry => entry.href === '/admin/reports')).toBe(true);
   });
-  it.each([{ roles: ['front_desk'] }, { roles: [] }] satisfies { roles: StaffRole[] }[])('refuses direct access for roles $roles before loading any report', async ({ roles }) => {
+  it('hides the Reports navigation without a staff role', () => {
+    const navigation = visibleAdminNavigation(createRegistries().adminNav.all(), { userId: fixtureId, displayName: 'Member', roles: [], member: true }, []);
+    expect(navigation.some(entry => entry.href === '/admin/reports')).toBe(false);
+  });
+  it.each([{ roles: [] }] satisfies { roles: StaffRole[] }[])('refuses direct access for roles $roles before loading any report', async ({ roles }) => {
     const attendance = vi.spyOn(reportClient, 'attendance'), members = vi.spyOn(reportClient, 'members'), revenue = vi.spyOn(reportClient, 'revenue');
     const coaching = vi.spyOn(reportClient, 'coaching');
     const services = createShellServices(async () => ({ gym: { id: fixtureId, name: 'Gym', timezone: 'UTC', currency: 'USD', enabledModules: [] },
@@ -328,9 +332,13 @@ describe.each([360, 1280])('coaching report at %i px', width => {
     expect(await screen.findByText('Your login has no staff profile, so there are no classes to count. Ask an owner to add one in Staff.')).toBeDefined();
     expect(screen.queryByRole('table')).toBeNull();
   });
-  it('keeps front desk out of Reports', async () => {
+  it('gives front desk only the Credentials report', async () => {
     const service = client(); mount(service, ['front_desk']);
-    expect(await screen.findByText('You do not have permission to view reports.')).toBeDefined();
-    expect(screen.queryByRole('tab')).toBeNull(); expect(service.coaching).not.toHaveBeenCalled();
+    expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['Credentials']);
+    expect(screen.getByText('The credentials your gym tracks: who holds them, who lapses next and who is missing one.')).toBeDefined();
+    expect(screen.queryByText('Attendance, coaching, members and revenue over time.')).toBeNull();
+    await waitFor(() => expect(service.credentials).toHaveBeenCalled());
+    expect(service.attendance).not.toHaveBeenCalled(); expect(service.coaching).not.toHaveBeenCalled();
+    expect(service.members).not.toHaveBeenCalled(); expect(service.revenue).not.toHaveBeenCalled();
   });
 });

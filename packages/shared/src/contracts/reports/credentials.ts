@@ -41,8 +41,8 @@ export const credentialTileRequestSchema = z.strictObject({ enabled: z.boolean()
 
 export const credentialReportContracts = {
   credentials: { method: 'get', path: '/api/reports/credentials',
-    permission: { kind: 'staff', capability: 'reports.read' },
-    additionalPermissions: [{ kind: 'staff', capability: 'credentials.read' }],
+    // Credentials alone open it, without the other reports' `reports.read`, so front desk sees what it records.
+    permission: { kind: 'staff', capability: 'credentials.read' },
     description: 'Restricted types and their rows are left out without `credentials.restricted`; a restricted type filter reads as not found.',
     query: credentialReportQuerySchema, response: credentialReportResponseSchema },
   credentialTile: { method: 'put', path: '/api/credentials/settings/dashboard-tile',

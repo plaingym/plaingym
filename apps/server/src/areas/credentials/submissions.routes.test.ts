@@ -146,6 +146,21 @@ describe('a staff user\'s own credentials and submissions', () => {
     expect((await send(app('admin'), 'PUT', `/api/credentials/types/${check}/submissions`, { revision: 1, allowsSelfSubmission: false })).status).toBe(200);
   });
 
+  it('a submission waiting on another profile linked to the same member blocks a second one, and shows as theirs', async () => {
+    const member = await gyms.factory('members', gyms.a.gymId, { firstName: 'Ada', lastName: 'Admin' });
+    const profile = await profileOf('admin');
+    await db.forGym(gyms.a.gymId, tx => tx.update(staffProfiles).set({ memberId: member.id }).where(eq(staffProfiles.id, profile.id)));
+    const other = await gyms.factory('staffProfiles', gyms.a.gymId, { displayName: 'Ada again' });
+    const waiting = await gyms.factory('credentialRecords', gyms.a.gymId, { typeId: certificate, staffProfileId: other.id, status: 'pending', expiresOn: '2028-01-09' });
+    await db.forGym(gyms.a.gymId, tx => tx.update(staffProfiles).set({ memberId: member.id }).where(eq(staffProfiles.id, other.id)));
+    const own = c.ownCredentialsResponseSchema.parse(await (await send(app('admin'), 'GET', '/api/credentials/own')).json()).data;
+    expect(own.credentials.find(item => item.type.id === certificate)).toMatchObject({ state: 'pending', canSubmit: false, record: { id: waiting.id } });
+    const again = await submit(app('admin'), { typeId: certificate, expiresOn: '2028-01-09' });
+    expect(again.status).toBe(409);
+    expect(await reason(again)).toEqual(['pending']);
+    // Another gym's admin can't reach gym A's type at all.
+    expect((await submit(app('admin', gyms.b), { typeId: certificate, expiresOn: '2028-01-09' })).status).toBe(404);
+  });
   it('a submission left on the profile from before it was linked to a member still blocks a second one', async () => {
     const profile = await profileOf('owner');
     const sent = await submit(app('owner'), { typeId: certificate, expiresOn: '2028-01-09' });

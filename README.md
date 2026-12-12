@@ -64,7 +64,8 @@ types it keeps, for members, coaches or both, with numbers, expiry dates and his
 reminder emails, a weekly staff digest and a dashboard tile show what is about to lapse, and
 optional rules can require a credential to check in, be promoted or coach a class. Members and staff
 send in renewals with a photo or PDF for staff to approve, a CSV import brings in existing records,
-and background checks stay with owners and admins. `CREDENTIAL_PROOF_RETENTION` decides whether a
+and background checks stay with owners and admins. Every staff role, front desk included, sees the
+Credentials report and tile. `CREDENTIAL_PROOF_RETENTION` decides whether a
 proof file is kept or deleted once its record is approved ([docs/credentials.md](docs/credentials.md)).
 
 <p align="center">

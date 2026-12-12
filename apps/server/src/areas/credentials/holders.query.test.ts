@@ -3,7 +3,9 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
+import { TestClock } from '../../core/clock.js';
 import { formerStaffProfiles, readHolderStandings } from './holders.query.js';
+import { createCredentialRecordsService } from './records.js';
 import { unmetPromotionRequirements } from './requirements.js';
 import { credentialDay } from './state.js';
 
@@ -79,6 +81,35 @@ describe('holder standings in one batch read', () => {
       factory('staffProfiles', gymA, { userId: revoked.id }), factory('staffProfiles', gymA)]);
     expect([...await db.forGym(gymA, tx => formerStaffProfiles(tx, [current.id, former.id, noLogin.id]))]).toEqual([former.id]);
     expect([...await db.forGym(gymA, tx => formerStaffProfiles(tx, []))]).toEqual([]);
+  });
+  it('gives two profiles linked to one member the same records, in the batch and in the holder view', async () => {
+    const certificate = await factory('credentialTypes', gymA, { holders: 'staff' }), membership = await factory('credentialTypes', gymA, { holders: 'both' });
+    const member = await factory('members', gymA);
+    const first = await factory('staffProfiles', gymA, { memberId: member.id }), second = await factory('staffProfiles', gymA, { memberId: member.id });
+    // Kept on the second profile from before it was linked, and on the member.
+    const kept = await factory('credentialRecords', gymA, { typeId: certificate.id, staffProfileId: second.id, expiresOn: '2027-01-01' });
+    const shared = await factory('credentialRecords', gymA, { typeId: membership.id, memberId: member.id, expiresOn: '2027-01-01' });
+    const standings = await db.forGym(gymA, tx => readHolderStandings(tx, { today: '2026-03-09', includeRestricted: true,
+      memberIds: [member.id], staffProfileIds: [first.id, second.id] }));
+    for (const holder of [{ kind: 'member', id: member.id }, { kind: 'staff', id: first.id }, { kind: 'staff', id: second.id }] as const) {
+      expect(standings.get(holder, certificate.id), holder.id).toMatchObject({ state: 'current', record: { id: kept.id } });
+      expect(standings.get(holder, membership.id), holder.id).toMatchObject({ state: 'current', record: { id: shared.id } });
+    }
+    // Asked for one profile alone, it still reads the other's.
+    const alone = await db.forGym(gymA, tx => readHolderStandings(tx, { today: '2026-03-09', includeRestricted: true, staffProfileIds: [first.id] }));
+    expect(alone.get({ kind: 'staff', id: first.id }, certificate.id)).toMatchObject({ record: { id: kept.id } });
+    const records = createCredentialRecordsService({ scope: db.forGym, clock: new TestClock('2026-03-09T15:00:00Z') });
+    const actor = { gymId: gymA, userId: uuidv7(), roles: ['owner'] as const, timezone: 'America/New_York' };
+    const views = await Promise.all([{ memberId: member.id }, { staffProfileId: first.id }, { staffProfileId: second.id }]
+      .map(input => records.holder(actor, input)));
+    for (const view of views) {
+      const ids = view.data.credentials.flatMap(item => item.history.map(record => record.id)).sort();
+      expect(ids).toEqual([kept.id, shared.id].sort());
+    }
+    // Gym B reads none of them.
+    expect((await db.forGym(gymB, tx => readHolderStandings(tx, { today: '2026-03-09', includeRestricted: true,
+      staffProfileIds: [first.id, second.id] }))).entries).toEqual([]);
+    await expect(records.holder({ ...actor, gymId: gymB }, { staffProfileId: first.id })).rejects.toMatchObject({ code: 'not_found' });
   });
   it('reads only the transaction\'s gym, whatever IDs it is given', async () => {
     const type = await factory('credentialTypes', gymB, { holders: 'both' }), member = await factory('members', gymB);

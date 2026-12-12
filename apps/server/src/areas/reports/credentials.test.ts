@@ -15,6 +15,10 @@ import { createCredentialsTileProvider } from '../dashboard/credentials.js';
 import { createCredentialReportRoutes } from './credentials.routes.js';
 import { createCredentialReportService } from './credentials.js';
 import { createCredentialTileService } from './credentials.tile.js';
+import { routes as attendanceRoutes } from './attendance.routes.js';
+import { routes as coachingRoutes } from './coaching.routes.js';
+import { routes as membersRoutes } from './members.routes.js';
+import { routes as revenueRoutes } from './revenue.routes.js';
 
 const db = useTestDatabase();
 let gyms: CredentialGyms;
@@ -157,10 +161,29 @@ describe('credentials report against PostgreSQL and forced RLS', () => {
     expect(own.rows.some(row => row.holder.id === ids.other)).toBe(false);
     expect(own.types.some(type => type.id === ids.otherType)).toBe(false);
   });
-  it('lets every role with reports.read open it, and no one else', async () => {
+  it('lets every role with credentials.read open it, reports.read or not', async () => {
+    expect(canStaff(['front_desk'], 'reports.read')).toBe(false);
     for (const role of staffRoles) {
       const response = await send(app(role), 'GET', '/api/reports/credentials');
-      expect(response.status, role).toBe(canStaff([role], 'reports.read') && canStaff([role], 'credentials.read') ? 200 : 403);
+      expect(response.status, role).toBe(canStaff([role], 'credentials.read') ? 200 : 403);
+    }
+  });
+  it('keeps every other report to reports.read', async () => {
+    const server = new OpenAPIHono<RequestEnvironment>({ defaultHook: (result, ctx) => { if (!result.success) return respondError(ctx, result.error); } });
+    let role: StaffRole = 'owner';
+    server.use('*', async (ctx, next) => {
+      ctx.set('context', { principal: { kind: 'staff', userId: gyms.a.users[role], gymId: gyms.a.gymId, roles: [role] },
+        gym: { gymId: gyms.a.gymId, timezone, enabledModules: new Set() }, requestId: 'other-reports-test', clock: gyms.clock });
+      await next();
+    });
+    server.onError(errorHandler);
+    createServerRegistry({ routes: [...attendanceRoutes, ...coachingRoutes, ...membersRoutes, ...revenueRoutes] }).mount(server, authorize, new Set());
+    for (const path of ['attendance', 'coaching', 'members', 'revenue']) for (role of staffRoles) {
+      // No range: a reader who may open the report is refused the request (400) before any read, anyone else 403.
+      const status = (await send(server, 'GET', '/api/reports/' + path)).status;
+      const allowed = canStaff([role], 'reports.read') && (path !== 'members' || canStaff([role], 'billing.read'))
+        && (path !== 'revenue' || canStaff([role], 'reports.revenue'));
+      expect(status, `${role} ${path}`).toBe(allowed ? 400 : 403);
     }
   });
 });
@@ -186,8 +209,10 @@ describe('the dashboard tile setting and provider', () => {
       states: { expiring: 3, expired: 2, missing: 12, pending: 1 } });
     // Coaches count no restricted type: five missing and one expiring background check fewer.
     expect(await read(['coach'])).toMatchObject({ count: 12, states: { expiring: 2, expired: 2, missing: 7, pending: 1 } });
-    // Front desk can't open reports, so it gets no tile.
-    await expect(read(['front_desk'])).rejects.toMatchObject({ code: 'forbidden' });
+    // Front desk reads credentials without reports.read, so it gets the tile, counting as a coach does.
+    expect(await read(['front_desk'])).toMatchObject({ count: 12, states: { expiring: 2, expired: 2, missing: 7, pending: 1 } });
+    // A reader without credentials.read (no staff role here) is refused.
+    await expect(read([])).rejects.toMatchObject({ code: 'forbidden' });
     expect(await read(['owner'], gyms.b)).toBeNull();
   });
   it('saves the switch against its revision, audited, and only in its own gym', async () => {

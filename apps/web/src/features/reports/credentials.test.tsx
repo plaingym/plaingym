@@ -101,12 +101,18 @@ describe('credentials report filters', () => {
     await open(service).catch(() => undefined);
     expect(await screen.findByText("That credential type isn't available. Choose another.")).toBeDefined();
   });
-  it('is a tab for every role that opens reports, not for front desk', async () => {
+  it('is a tab for every role that opens reports, and the only one front desk has', async () => {
     await open(client(), ['coach']);
     expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['Attendance', 'Coaching', 'Credentials']);
     cleanup();
-    mount(client(), ['front_desk']);
-    expect(screen.queryByRole('tab', { name: 'Credentials' })).toBeNull();
+    const service = client();
+    mount(service, ['front_desk']);
+    expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['Credentials']);
+    // Without a link to it, the page opens on its one tab, with no month range.
+    expect(screen.getByRole('tab', { name: 'Credentials', selected: true })).toBeDefined();
+    expect(await screen.findByRole('table', { name: 'Credentials' })).toBeDefined();
+    expect(screen.queryByLabelText('From month')).toBeNull();
+    expect(service.attendance).not.toHaveBeenCalled(); expect(service.coaching).not.toHaveBeenCalled();
   });
   it('builds a CSV table without restricted rows and with ISO dates', () => {
     const table = credentialsTable(credentialsFixture, { csv: true });

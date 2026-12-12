@@ -31,13 +31,13 @@ describe.each([360, 1280])('credentials tile at %i px', width => {
 });
 
 describe('credentials tile roles and empty state', () => {
-  it.each(['owner', 'admin', 'coach'] as const)('shows for %s', role => {
+  it.each(['owner', 'admin', 'coach', 'front_desk'] as const)('shows for %s', role => {
     mount(tile({ expiring: 0, expired: 0, missing: 0, pending: 2 }), [role]);
     expect(screen.getByRole('link', { name: 'Waiting for review2' })).toBeDefined();
   });
-  it('is hidden from front desk, who cannot open reports, and says when nothing needs action', () => {
-    mount(tile({ expiring: 1, expired: 0, missing: 0, pending: 0 }), ['front_desk']);
-    expect(screen.queryByRole('region', { name: 'Credentials' })).toBeNull();
+  it('is hidden without a staff role, and says when nothing needs action', () => {
+    mount(tile({ expiring: 1, expired: 0, missing: 0, pending: 0 }), []);
+    expect(screen.queryByRole('link', { name: 'Credentials report' })).toBeNull();
     cleanup();
     mount(tile({ expiring: 0, expired: 0, missing: 0, pending: 0 }));
     expect(screen.getByText('Nothing needs action.')).toBeDefined();

@@ -142,6 +142,28 @@ describe('reviewing submissions against PostgreSQL and forced RLS', () => {
     expect((await row(onProfile.id)).proofKey).toBeNull();
   });
 
+  it('approving one profile\'s submission clears what it replaces on another profile linked to the same member', async () => {
+    const member = await gyms.factory('members', gyms.a.gymId, { firstName: 'Ana', lastName: 'Silva' });
+    const login = await gyms.factory('authUser', gyms.a.gymId);
+    const first = await gyms.factory('staffProfiles', gyms.a.gymId, { userId: login.id, displayName: 'Ana Silva', memberId: member.id });
+    const second = await gyms.factory('staffProfiles', gyms.a.gymId, { displayName: 'Ana S.', memberId: member.id });
+    const store = await uploadsFor(gyms.a.gymId), stored = async (name: string) => {
+      const key = `${gyms.a.gymId}/credentials/${name}-${first.id}/proof`;
+      await store.put(key, new Uint8Array([5]), 'image/png');
+      return key;
+    };
+    // Each kept on its profile from before it was linked.
+    const pending = await gyms.factory('credentialRecords', gyms.a.gymId, { typeId: card, staffProfileId: first.id, status: 'pending',
+      expiresOn: '2027-06-30', proofKey: await stored('sent'), submittedBy: login.id });
+    const older = await gyms.factory('credentialRecords', gyms.a.gymId, { typeId: card, staffProfileId: second.id, status: 'current',
+      expiresOn: '2026-04-01', proofKey: await stored('older'), verifiedBy: gyms.a.users.owner, verifiedAt: new Date('2026-01-01Z') });
+    // Gym B's owner can't approve it.
+    expect((await send(app('owner', gyms.b), 'POST', `/api/credentials/submissions/${pending.id}/approve`, { revision: 1 })).status).toBe(404);
+    const response = await send(app(), 'POST', `/api/credentials/submissions/${pending.id}/approve`, { revision: 1 });
+    expect(response.status, await response.clone().text()).toBe(200);
+    expect((await row(older.id)).proofKey).toBeNull();
+    expect((await row(pending.id)).proofKey).not.toBeNull();
+  });
   it('a record without an expiry replaces only those issued on or before it, and one with an expiry never replaces one without', async () => {
     const lifetime = await gyms.factory('credentialTypes', gyms.a.gymId, { name: 'First aid', holders: 'both', expires: false, allowsProof: true, allowsSelfSubmission: true });
     const store = await uploadsFor(gyms.a.gymId);

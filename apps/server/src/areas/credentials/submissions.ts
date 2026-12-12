@@ -8,7 +8,7 @@ import { credentialRecords, credentialTypes, databaseCode, forGym, members, revi
 import { AppError, type Clock } from '@plaingym/shared';
 import * as c from '@plaingym/shared/contracts';
 import { clock as systemClock } from '../../core/clock.js';
-import { holderRecordFilter } from './holders.query.js';
+import { holderRecordFilter, linkedIdentity } from './holders.query.js';
 import { checkProof, configuredProofUploads, proofKeyFor, releaseProofs, type ProofUploads } from './proofs.js';
 import { bestRecord, credentialDay, judging, recordState } from './state.js';
 import { typeViews } from './types.js';
@@ -97,9 +97,12 @@ export function createCredentialSubmissionsService(options: { scope?: typeof for
   }
   /** Staff types and both are for a staff profile; member types too when it is linked to a member. */
   const forStaff = (memberId: string | null) => (type: Pick<OwnTypeRow, 'holders'>) => type.holders !== 'members' || memberId !== null;
+  /** Whose records are the user's: the profile's, or, linked, the member's and every profile's linked to it. */
+  const ownIdentity = (tx: Transaction, profile: { id: string; memberId: string | null }) =>
+    linkedIdentity(tx, { memberId: profile.memberId, staffProfileId: profile.id });
   async function ownRows(tx: Transaction, profile: { id: string; memberId: string | null }) {
     const types = await tx.select().from(credentialTypes).orderBy(asc(credentialTypes.name), asc(credentialTypes.id));
-    const records = (await tx.select().from(credentialRecords).where(holderRecordFilter({ memberId: profile.memberId, staffProfileIds: [profile.id] }))
+    const records = (await tx.select().from(credentialRecords).where(holderRecordFilter(await ownIdentity(tx, profile)))
       .orderBy(desc(credentialRecords.createdAt), desc(credentialRecords.id))).map(row => ({ ...row, hasProof: row.proofKey !== null }));
     return { types, records };
   }
@@ -124,9 +127,9 @@ export function createCredentialSubmissionsService(options: { scope?: typeof for
     async submitOwn(actor: CredentialActor, input: unknown, bytes: Uint8Array | null) {
       const body = c.ownCredentialSubmissionFieldsSchema.parse(input), fields = submissionFields(body);
       // Read on every row `own()` reads, so a record left on the profile from before it was linked still counts.
-      const waitingFor = (tx: Transaction, profile: { id: string; memberId: string | null }) => tx.select({ id: credentialRecords.id })
+      const waitingFor = async (tx: Transaction, profile: { id: string; memberId: string | null }) => tx.select({ id: credentialRecords.id })
         .from(credentialRecords).where(and(eq(credentialRecords.typeId, body.typeId), eq(credentialRecords.status, 'pending'),
-          holderRecordFilter({ memberId: profile.memberId, staffProfileIds: [profile.id] }))).limit(1);
+          holderRecordFilter(await ownIdentity(tx, profile)))).limit(1);
       const holderOf = (profile: { id: string; memberId: string | null }) => ({ memberId: profile.memberId, staffProfileId: profile.memberId ? null : profile.id });
       /** The type, the profile and whether one waits: read before the file is stored, and again under locks after. */
       const check = async (tx: Transaction, lock: boolean) => {

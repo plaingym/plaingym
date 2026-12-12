@@ -145,10 +145,12 @@ try {
     await page.getByRole('heading', { name: 'Classes you taught' }).waitFor(); await page.getByRole('table').first().waitFor();
     await check('coach-coaching');
     role = 'front_desk'; requested.length = 0; await page.reload();
-    await page.getByText('You do not have permission to view reports.').waitFor(); expect(requested).toEqual([]); await check('front-desk');
+    // Front desk reads credentials without reports.read: the page opens on its one Credentials tab.
+    await page.getByRole('table', { name: 'Credentials' }).waitFor(); expect(await page.getByRole('tab').count()).toBe(1);
+    expect(requested).toEqual(['credentials']); await check('front-desk');
     await context.close();
   }
-  console.log('Reports passed at 360px, 768px and 1280px: all five views, credential filters and a CSV without restricted rows, program and class tag filtering, week selection, actual CSV downloads, empty and error states, coach/front-desk access, overflow, scroll hints with the last column reachable (no table scrolling at 1280px), 44px targets and axe.');
+  console.log('Reports passed at 360px, 768px and 1280px: all five views, credential filters and a CSV without restricted rows, program and class tag filtering, week selection, actual CSV downloads, empty and error states, coach access, front desk with the Credentials report alone, overflow, scroll hints with the last column reachable (no table scrolling at 1280px), 44px targets and axe.');
 } finally {
   clearTimeout(timeout);
   await browser?.close();

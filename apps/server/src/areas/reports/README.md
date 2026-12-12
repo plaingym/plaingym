@@ -4,7 +4,8 @@
 `GET /api/reports/attendance?from=2026-01&to=2026-11&granularity=month`
 returns attendance grouped by program, by class tag and by calendar period. `reports.read` grants
 access to owners, admins and coaches; front desk staff alone and members cannot read
-reports. Responses carry `Cache-Control: no-store`.
+reports, except the Credentials report, which needs only `credentials.read` (below).
+Responses carry `Cache-Control: no-store`.
 
 `reportsContracts` in `@plaingym/shared/contracts` holds each report's route and
 response shape. `reportRangeQuerySchema` validates inclusive `YYYY-MM` months, in order,
@@ -205,9 +206,9 @@ bind count stays fixed) and checks cover requests per session.
 ## Credentials
 
 `GET /api/reports/credentials` lists credential standings on the gym's current
-local day; it takes no month range. It requires `reports.read` and
-`credentials.read` (owners, admins and coaches) and sends `Cache-Control:
-no-store`. `credentialReportContracts` (`contracts/reports/credentials.ts`)
+local day; it takes no month range. It requires only `credentials.read` (every
+staff role, front desk included, without `reports.read`) and sends
+`Cache-Control: no-store`. `credentialReportContracts` (`contracts/reports/credentials.ts`)
 holds its query and response. Every filter is optional: `typeId` (a live type
 the viewer may see, else 404), `holder` (`members` or `staff`), `state`
 (`current`, `expiring`, `expired`, `pending` or `missing`) and `withinDays`

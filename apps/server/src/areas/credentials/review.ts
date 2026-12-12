@@ -9,7 +9,7 @@ import { AppError, type Clock } from '@plaingym/shared';
 import * as c from '@plaingym/shared/contracts';
 import { clock as systemClock } from '../../core/clock.js';
 import { withJobTransaction, type Jobs } from '../../infra/jobs/index.js';
-import { holderRecordFilter, type CredentialRecordRow, type HolderIdentity } from './holders.query.js';
+import { holderRecordFilter, linkedIdentity, type CredentialRecordRow, type HolderIdentity } from './holders.query.js';
 import { applyProofRetention, clearProof, configuredProofUploads, releaseProofs, type ProofUploads } from './proofs.js';
 import { credentialDay, judging } from './state.js';
 import { recordAudit, recordView, seesRestricted, type CredentialActor, type CredentialTypeRow } from './view.js';
@@ -28,15 +28,12 @@ const recordMissing = () => new AppError('not_found', 'Credential record not fou
 
 /**
  * The rows the record's holder reads as theirs (`holderRecordFilter`): a member with the profiles linked to it, or a
- * profile with the member it is linked to.
+ * profile with the member it is linked to and every profile linked to that member.
  */
 async function holderOf(tx: Transaction, record: Pick<CredentialRecordRow, 'memberId' | 'staffProfileId'>): Promise<HolderIdentity> {
-  if (record.memberId) {
-    const profiles = await tx.select({ id: staffProfiles.id }).from(staffProfiles).where(eq(staffProfiles.memberId, record.memberId));
-    return { memberId: record.memberId, staffProfileIds: profiles.map(profile => profile.id) };
-  }
+  if (record.memberId) return linkedIdentity(tx, { memberId: record.memberId });
   const [profile] = await tx.select({ memberId: staffProfiles.memberId }).from(staffProfiles).where(eq(staffProfiles.id, record.staffProfileId!));
-  return { memberId: profile?.memberId ?? null, staffProfileIds: [record.staffProfileId!] };
+  return linkedIdentity(tx, { memberId: profile?.memberId ?? null, staffProfileId: record.staffProfileId });
 }
 /**
  * The current records an approved one replaces: those expiring on or before it; when it never expires, those issued on

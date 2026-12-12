@@ -26,5 +26,5 @@ function CredentialsTile({ widget }: { widget: DashboardWidget }) {
   </>;
 }
 export const credentialsWidgetViews: readonly DashboardView[] = [
-  { id: 'credentials', permission: 'reports.read', render: widget => <CredentialsTile widget={widget} />, help: () => label('tile.help') },
+  { id: 'credentials', permission: 'credentials.read', render: widget => <CredentialsTile widget={widget} />, help: () => label('tile.help') },
 ];

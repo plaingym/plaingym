@@ -2,6 +2,7 @@
   "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
   "title": "Reports",
   "help": "Attendance, coaching, members and revenue over time.",
+  "credentialsOnlyHelp": "The credentials your gym tracks: who holds them, who lapses next and who is missing one.",
   "noAccess": "You do not have permission to view reports.",
   "attendance": "Attendance",
   "coaching": "Coaching",

@@ -34,17 +34,19 @@ member's records first (deletion moves those a linked staff profile keeps before
   expiry first; with no record the state is `missing`. Both take the type's `judging` (its window, and whether it
   expires): a date a record kept from before its type stopped expiring is ignored, and the record stays current.
 * `holders.query.ts` reads the best record and state of many holders and types on one date in one batch, in chunks
-  of 1000. A member and the staff profiles linked to it share their records. `asOfDay` counts only records issued on
-  or before the day (or without an issue date), for a backdated promotion. `formerStaffProfiles` names the profiles
-  whose login holds no staff role any more (a profile without a login is current), the report's rule, which the
-  digest uses.
+  of 1000. A member and the staff profiles linked to it share their records: a linked profile reads the member's
+  and every profile's linked to it (`linkedIdentity` in `holders.query.ts`, which `records.ts` `holder()`,
+  `submissions.ts` and `review.ts` use, and the batch's `identities()` reads the same way), so two profiles on one
+  member see the same records. `asOfDay` counts only records issued on or before the day (or without an issue date),
+  for a backdated promotion. `formerStaffProfiles` names the profiles whose login holds no staff role any more (a
+  profile without a login is current), the report's rule, which the digest uses.
 * A record added for a staff profile linked to a member lands on the member. A member type takes member holders, a
   staff type takes staff profiles (or a member linked to one), and `both` takes either.
 * Restricted types and their records reach only `credentials.restricted` (owner, admin). Every read drops them
   otherwise, and a restricted type's or record's ID answers 404, so a coach or front desk user never learns one
   exists. A restricted record refuses a number.
 * Each change runs in one transaction with `revisionGuard` where a revision is sent, and writes its audit row
-  there: `credential.type.created|updated|archived|restored|deleted`, `credential.record.added|renewed|updated|revoked` (and `credential.record.moved` from member deletion, below).
+  there: `credential.type.created|updated|archived|restored|deleted`, `credential.record.added|renewed|updated|revoked` (and `credential.record.moved` from member deletion and staff profile link edits, below).
   Record audit rows hold type, holder, status, dates and revision, never the number, provider or reference.
 * A type with records is archived, not deleted (`in_use`). An archived type takes no new records.
 * `erasure.ts` deletes a member's records and returns their proof keys; member erasure and deletion call it. Erasure
@@ -53,7 +55,12 @@ member's records first (deletion moves those a linked staff profile keeps before
   `both` type moves to that profile, in the deletion's transaction, with its proof file, reminder sends and revision
   history, under a row lock on the profile and the record, audited as `credential.record.moved` (before and after hold
   the record audit fields, so the holder change shows). Records of a `members` type are deleted as before. A moved
-  record keeps its type, so a restricted one still reaches only `credentials.restricted`.
+  record keeps its type, so a restricted one still reaches only `credentials.restricted`. The move itself is
+  `moveStaffCredentials`, which the staff profile service also calls when an edit clears or changes a profile's
+  member (`areas/staff/profiles.ts`): the old member's `staff` and `both` records move to the profile in the save's
+  transaction, unless another profile stays linked to that member. The save locks the old member for update before
+  the profile, as deletion does, so an unlink and a deletion of that member run one after the other and the records
+  end on the profile either way.
 * The CSV import (`areas/imports/mappers/credentials.ts`) adds records on members and updates a member's records
   (including those on a staff profile linked to the member), never of a restricted type, with the same audit actions
   and an import ID.
@@ -180,7 +187,8 @@ held one and never as current).
   files. `createCredentialSubmissionsService` serves a staff user's own credentials (`own`: their staff profile, or
   the member it links to; a restricted record as status and dates only, and a restricted type with no record of it
   only to owners and admins) and their own submissions (`submitOwn`: one waiting is read on the same rows `own`
-  reads, the profile and the member it links to, so one left on the profile from before the link still counts;
+  reads, the profile, the member it links to and every other profile linked to that member, so one left on a
+  profile from before its link still counts;
   the file is stored first, then the record is inserted under locks on the type, the member and the profile, with the
   rules checked again; a failed insert releases the file). `updateType` turns submissions on or off for a type.
 * `portal/credentials.ts` (portal area) is the member side, through `forHousehold`: `credentials()` reads the

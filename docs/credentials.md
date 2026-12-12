@@ -41,7 +41,15 @@ When a type stops expiring, a record that kept its expiry date shows the date on
 can clear it.
 
 A coach or other staff member whose staff profile is linked to a member profile keeps their records on that
-member, so the same records count for both. A staff profile with no linked member keeps its own.
+member, so the same records count for both. A staff profile with no linked member keeps its own. A linked
+profile also reads any record kept on another profile linked to the same member (one added before it was
+linked), so every profile on one member shows the same records.
+
+Editing a staff profile to unlink it from its member, or to link it to another member, takes the coach's
+records with it: each record on the old member of a type staff hold (**Who holds it** is **Staff** or **Members
+and staff**) moves to the staff profile, with its proof file and history, and the audit log notes each move. The
+member keeps its records of types members hold. While another staff profile stays linked to the old member, the
+records stay on the member, where that profile reads them.
 
 To bring many records over at once, from another system or a governing body's roster export, import a CSV
 of credentials ([importing.md](importing.md#credentials-columns)). An import never takes a restricted type, and
@@ -307,7 +315,7 @@ revision and writes an audit row.
 | Set a type's promotion and coaching requirements | Owner, admin |
 | Go ahead with a promotion or a coach despite a requirement, giving a reason | Whoever may promote, set the coach or take the cover |
 | See a class's lapsed coach badge | Every staff role (restricted types unnamed except to owner and admin) |
-| Open the Credentials report and see the dashboard tile | Owner, admin, coach (restricted ones: owner and admin) |
+| Open the Credentials report and see the dashboard tile | Every staff role (restricted ones: owner and admin) |
 | Turn the dashboard tile on or off | Owner, admin |
 | Set a type's reminders and turn the staff digest on or off | Owner, admin |
 | Get the staff digest | Owner, admin, front desk |
@@ -331,11 +339,12 @@ as the member. Archived types are left out. Filter by type, by holders (members 
 (current, expiring, expired, missing or waiting for review), set **Expiring within** to a number of days in
 place of each type's own warning period, and sort by expiry date (dated rows first), name, credential or
 needs-action-first. The CSV download holds the rows shown, except restricted types: owners and admins see
-those on screen, marked, but they are never in the file. Coaches see the report without restricted types.
-Front desk can't open Reports.
+those on screen, marked, but they are never in the file. Coaches and front desk see the report without
+restricted types. Front desk, who can't open the other reports, gets a **Reports** page with only the
+**Credentials** tab.
 
 The dashboard's **Credentials** tile is off until an owner or admin turns it on in **Settings → Credentials**
-(**Dashboard tile**). It shows staff who can open reports how many people and credentials need action
+(**Dashboard tile**). It shows every staff role how many people and credentials need action
 (expiring, expired, missing or waiting for review), a line per state, each opening the report filtered to
 that state.
 

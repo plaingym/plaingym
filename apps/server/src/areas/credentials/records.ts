@@ -6,7 +6,7 @@ import { credentialRecords, credentialTypes, databaseCode, forGym, members, revi
 import { AppError, type Clock } from '@plaingym/shared';
 import * as c from '@plaingym/shared/contracts';
 import { clock as systemClock } from '../../core/clock.js';
-import { holderRecordFilter, type CredentialRecordRow, type HolderIdentity } from './holders.query.js';
+import { holderRecordFilter, linkedIdentity, type CredentialRecordRow, type HolderIdentity } from './holders.query.js';
 import { clearProof, releaseProofs, type ProofUploads } from './proofs.js';
 import { bestRecord, credentialDay, judging } from './state.js';
 import { typeViews } from './types.js';
@@ -197,7 +197,8 @@ export function createCredentialRecordsService(options: { scope?: typeof forGym;
             .from(staffProfiles).where(eq(staffProfiles.id, input.staffProfileId));
           if (!profile) throw holderMissing();
           holder = { kind: 'staff', id: profile.id, name: profile.name, memberId: profile.memberId };
-          identity = { memberId: profile.memberId, staffProfileIds: [profile.id] };
+          // A linked profile reads what its member reads, a record kept on another profile linked to it included.
+          identity = await linkedIdentity(tx, { memberId: profile.memberId, staffProfileId: profile.id });
           landingFor = { memberId: profile.memberId, staffProfileId: profile.memberId ? null : profile.id, staffLinked: true };
         }
         const restricted = seesRestricted(actor);

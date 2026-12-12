@@ -26,13 +26,24 @@ export async function keepStaffCredentials(tx: Transaction, context: MutationCon
   const [profile] = await tx.select({ id: staffProfiles.id }).from(staffProfiles).where(eq(staffProfiles.memberId, memberId))
     .orderBy(asc(staffProfiles.id)).limit(1).for('update');
   if (!profile) return [];
+  return moveStaffCredentials(tx, { gymId: context.gymId, actor: context.actor }, memberId, profile.id, now);
+}
+
+/**
+ * Moves the member's records of a type staff hold (`staff` or `both`) to the staff profile, proof file, reminder sends and
+ * history included, one `credential.record.moved` audit row each, in the caller's transaction. The caller holds the
+ * member's lock, then the profile's, the order `landing` in `records.ts` and member deletion take them; this locks the
+ * records moved. Returns their IDs.
+ */
+export async function moveStaffCredentials(tx: Transaction, context: Pick<MutationContext, 'gymId' | 'actor'>, memberId: string,
+  staffProfileId: string, now: Date): Promise<string[]> {
   const staffTypes = tx.select({ id: credentialTypes.id }).from(credentialTypes).where(inArray(credentialTypes.holders, ['staff', 'both']));
   const held = await tx.select().from(credentialRecords)
     .where(and(eq(credentialRecords.memberId, memberId), inArray(credentialRecords.typeId, staffTypes)))
     .orderBy(asc(credentialRecords.id)).for('update');
   const moved: string[] = [];
   for (const before of held) {
-    const [row] = await tx.update(credentialRecords).set({ memberId: null, staffProfileId: profile.id, revision: before.revision + 1 })
+    const [row] = await tx.update(credentialRecords).set({ memberId: null, staffProfileId, revision: before.revision + 1 })
       .where(eq(credentialRecords.id, before.id)).returning();
     await writeAudit(tx, { gymId: context.gymId, actorKind: context.actor.kind,
       ...(context.actor.kind === 'user' ? { actorUserId: context.actor.userId } : {}),

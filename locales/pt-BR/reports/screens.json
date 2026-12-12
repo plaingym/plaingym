@@ -2,6 +2,7 @@
   "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
   "title": "Relatórios",
   "help": "Frequência, aulas dadas, alunos e receita ao longo do tempo.",
+  "credentialsOnlyHelp": "As credenciais que sua academia acompanha: quem as tem, quem vence primeiro e quem não tem.",
   "noAccess": "Você não tem permissão para ver os relatórios.",
   "attendance": "Presenças",
   "coaching": "Aulas ministradas",

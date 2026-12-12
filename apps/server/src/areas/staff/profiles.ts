@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, eq, ilike } from 'drizzle-orm';
-import { forGym, staffProfiles, staffRoles, householdUsers, writeAudit, revisionGuard, assertRevised, type Transaction } from '@plaingym/db';
+import { forGym, members, staffProfiles, staffRoles, householdUsers, writeAudit, revisionGuard, assertRevised, type Transaction } from '@plaingym/db';
 import { AppError, type Clock } from '@plaingym/shared';
 import type { CreateStaffProfileRequest, UpdateStaffProfileRequest, StaffProfileListQuery, GrantStaffRoleRequest, UpdateStaffRoleRequest, Pagination } from '@plaingym/shared/contracts';
 import { lockMemberForWrite, memberWriteScope } from '../members/member-write.js';
 import { removeUnprovenPassword } from '../../infra/auth/accounts.js';
+import { moveStaffCredentials } from '../credentials/erasure.js';
 
 export interface StaffActor { gymId: string; actorUserId: string; clock: Clock; }
 /** Serialize management changes with role revocation, and recheck the caller in the write transaction. */
@@ -54,15 +55,26 @@ export function createStaffProfileService(baseScope = forGym, options: StaffProf
     if (typeof input.photoKey === 'string' && !photo) throw new AppError('invalid_request', 'Use the profile photo upload endpoint');
     return scope(actor.gymId, async (tx) => {
       await assertStaffManager(tx, actor.actorUserId);
-      // Member deletion and erasure lock the member before unlinking profiles.
-      // Keep missing-profile and stale-revision errors ahead of link validation errors.
-      const link = await links(tx, input, { allowErased: true }).catch((error: unknown) => {
+      // Member deletion and erasure lock the member before unlinking profiles, and so does this: a link cleared or moved
+      // locks the old member (for update, so two profiles leaving it at once see each other) before the profile; both
+      // members are locked in ID order, so two saves swapping members never wait on each other.
+      const [seen] = await tx.select({ memberId: staffProfiles.memberId }).from(staffProfiles).where(eq(staffProfiles.id, id));
+      const leaving = seen?.memberId && input.memberId !== undefined && input.memberId !== seen.memberId ? seen.memberId : null;
+      // A gone old member needs no lock: the profile's revision changed with its unlink, and the check below refuses.
+      const lockLeaving = async () => { if (leaving) await tx.select({ id: members.id }).from(members).where(eq(members.id, leaving)).for('update'); };
+      // Keep missing-profile and stale-revision errors ahead of link validation errors. `links` locks the new member.
+      const checkLinks = () => links(tx, input, { allowErased: true }).catch((error: unknown) => {
         if (error instanceof AppError) return error;
         throw error;
       });
+      let link: Awaited<ReturnType<typeof checkLinks>>;
+      if (leaving && input.memberId && input.memberId < leaving) { link = await checkLinks(); await lockLeaving(); }
+      else { await lockLeaving(); link = await checkLinks(); }
       const [existing] = await tx.select().from(staffProfiles).where(eq(staffProfiles.id, id)).for('update');
       if (!existing) throw new AppError('not_found', 'Staff profile not found');
       if (existing.revision !== input.revision) throw new AppError('conflict', 'The record changed; reload before saving');
+      // A member deletion that unlinked the profile while this waited also changed its revision; this is the backstop.
+      if (existing.memberId !== (seen?.memberId ?? null)) throw new AppError('conflict', 'The record changed; reload before saving');
       if (link instanceof AppError) throw link;
       if (link && link.erasedMemberId !== existing.memberId) throw new AppError('not_found', 'Member not found');
       if (input.userId && (await tx.select({ id: staffProfiles.id }).from(staffProfiles).where(eq(staffProfiles.userId, input.userId))).some((row) => row.id !== id))
@@ -70,6 +82,10 @@ export function createStaffProfileService(baseScope = forGym, options: StaffProf
       const guard = revisionGuard(staffProfiles.revision, input.revision);
       const row = assertRevised(await tx.update(staffProfiles).set({ ...input, revision: guard.next }).where(and(eq(staffProfiles.id, id), guard.matches)).returning());
       await staffAudit(tx, actor, photo ? 'staff.photo_uploaded' : 'staff.profile_updated', 'staff_profile', id);
+      // The coach's records on the old member go with the last profile to leave it, so the member's later deletion or
+      // erasure doesn't take them; while another profile stays linked they stay on the member, which it reads.
+      if (leaving && !(await tx.select({ id: staffProfiles.id }).from(staffProfiles).where(eq(staffProfiles.memberId, leaving)).limit(1)).length)
+        await moveStaffCredentials(tx, { gymId: actor.gymId, actor: { kind: 'user', userId: actor.actorUserId } }, leaving, id, actor.clock.now());
       return { data: profileRecord(row) };
     });
   }

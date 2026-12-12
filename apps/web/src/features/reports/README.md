@@ -1,12 +1,13 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # Reports
 
-`/admin/reports` registers through `reports.read`. Owners and admins see
-attendance, coaching, member activity, revenue and credentials; coaches see
-attendance, coaching and credentials. Staff assigned
+`/admin/reports` registers through `credentials.read`, which every staff role
+holds. Owners and admins see attendance, coaching, member activity, revenue and
+credentials; coaches see attendance, coaching and credentials. Staff assigned
 both coach and front desk roles also see member activity (`reports.read` plus
-`billing.read`); revenue requires `reports.revenue`. Front desk alone and
-member-only sessions cannot open the page. The server enforces access on each
+`billing.read`); revenue requires `reports.revenue`. Front desk alone, without
+`reports.read`, sees only the credentials tab, which the page opens on, with no
+month range. Member-only sessions cannot open the page. The server enforces access on each
 report route independently. The page requests only the selected report, with
 gym, user, range and granularity in its query key and cancellation on navigation.
 Queries stay fresh for one minute, so switching tabs reuses recent answers. The

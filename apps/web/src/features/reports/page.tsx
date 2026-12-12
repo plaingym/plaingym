@@ -17,17 +17,18 @@ import { AttendanceReport, CoachingReport, MembersReport, RevenueReport } from '
 import { credentialFiltersFromSearch, credentialText, CredentialsReport } from './credentials.js';
 
 export type ReportName = 'attendance' | 'coaching' | 'members' | 'revenue' | 'credentials';
+/** The other reports need `reports.read`; the Credentials report needs only `credentials.read`, so front desk has it alone. */
 export function allowedReports(roles: readonly StaffRole[]): ReportName[] {
-  if (!canStaff(roles, 'reports.read')) return [];
+  const credentials = canStaff(roles, 'credentials.read') ? ['credentials' as const] : [];
+  if (!canStaff(roles, 'reports.read')) return credentials;
   return ['attendance', 'coaching', ...(canStaff(roles, 'billing.read') ? ['members' as const] : []),
-    ...(canStaff(roles, 'reports.revenue') ? ['revenue' as const] : []),
-    ...(canStaff(roles, 'credentials.read') ? ['credentials' as const] : [])];
+    ...(canStaff(roles, 'reports.revenue') ? ['revenue' as const] : []), ...credentials];
 }
 const tabLabel = (report: ReportName) => report === 'credentials' ? credentialText('tab') : text(report);
 /** The tab a link opens (`?report=credentials`), when the viewer may see it. */
 function linkedReport(reports: readonly ReportName[], search: string): ReportName {
   const named = new URLSearchParams(search).get('report');
-  return reports.find(report => report === named) ?? 'attendance';
+  return reports.find(report => report === named) ?? reports[0]!;
 }
 interface WorkspaceProps { gymId: string; userId: string; timezone: string; roles: readonly StaffRole[]; client?: ReportClient }
 export function ReportsWorkspace(props: WorkspaceProps) {
@@ -54,7 +55,8 @@ function ReportsContent({ gymId, userId, timezone, client = reportClient, report
     document.getElementById('report-tab-' + reports[target])?.focus();
   }
   return <Page>
-    <PageHeader title={text('title')} description={text('help')} />
+    {/* Front desk has only the Credentials report, so its header doesn't name the others. */}
+    <PageHeader title={text('title')} description={text(reports.length === 1 && reports[0] === 'credentials' ? 'credentialsOnlyHelp' : 'help')} />
     {/* The credentials report is a standing on today, not a month range. */}
     {selected !== 'credentials' && <form className="space-y-3" onSubmit={event => {
       event.preventDefault();
