@@ -539,7 +539,8 @@ The setup link is built from `PUBLIC_ORIGIN`, else `https://` plus
 `GYM_HOSTNAME`, and the setup token's file, else `SETUP_TOKEN`; it is the only
 line that holds a secret. It exits `0` when every file is in place and the link
 printed, `3` when it refuses (a differing, unusable, unreadable or unwritable
-file, no root, or a missing address or token for the link), and `1` on any other
+file, a missing file while the others exist, a `--regenerate` name it doesn't
+know, no root, or a missing address or token for the link), and `1` on any other
 failure, with a message on stderr. Running it again changes nothing.
 With `HTTPS_ROUTE` set it first checks the address against the route, and with
 `PLAINGYM_ORIGIN_NONCE_FILE` set it keeps or makes the origin check's files and prints,
