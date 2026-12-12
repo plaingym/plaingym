@@ -801,23 +801,37 @@ own Compose files name no other image for it (`update.sh`, `updater_plan`):
 
 * before anything stops, `update.sh` pulls that image and checks its digest against the
   manifest; an image it can't pull or check leaves the updater as it is and never stops the
-  update;
+  update (one it pulled that fails the check is removed again). Where the install has
+  Compose files of its own, `docker compose config --images updater` must name the release's
+  image; when Compose can't read those files at all, the run shows Compose's error and says
+  so, apart from files that name another image;
 * the pin's rename writes `UPDATER_IMAGE=` to `.env` with `APP_IMAGE=` (and the PostgreSQL
   and Caddy images), so an update that rolls back changes neither;
-* as the run's last step, its exit handler starts a short-lived container of the updater's
-  current image, `PROJECT-updater-replace` (no network, the same capabilities, the socket
-  and the project folder at its path on the host), and ends. That container waits for the
-  update lock, so the replacement starts only once that run and any other have released
-  it, and none starts while it holds it; then it runs `lib.sh`'s `updater_replace`:
-  `docker compose up -d --no-deps --pull never updater`, and a check that the new
-  container still runs, never restarted, on the image `.env` names 20 seconds later. When
-  it doesn't, `UPDATER_IMAGE=` goes back to the image the updater ran before, which is on
-  the host, and the updater starts on it again. A replacement already waiting takes the
-  newest pin. A stopped updater, or a project that is down, is left alone: the project's
-  next start runs the image `.env` names;
+* as the run's last step, its exit handler starts a container of the updater's current
+  image, `PROJECT-updater-replace` (no network, the same capabilities, the socket and the
+  project folder at its path on the host, restart policy `unless-stopped`), and ends. That
+  container waits up to two hours for the update lock, so the replacement starts only once
+  that run and any other have released it, and none starts while it holds it; then it runs
+  `lib.sh`'s `updater_replace`: `docker compose up -d --no-deps --pull never updater`, and
+  a check that the new container still runs, never restarted, on the image `.env` names 20
+  seconds later. When it doesn't, `UPDATER_IMAGE=` goes back to the image the updater ran
+  before, which is on the host, and the updater starts on it again. A replacement already
+  waiting takes the newest pin. A stopped updater, or a project that is down, is left
+  alone: the project's next start runs the image `.env` names. The container removes itself
+  once it has ended;
+* while it recreates the updater, `.updater-replacing` names both images. When Docker or the
+  host restarts then, Docker starts the container again and it finishes the move first:
+  the updater recreated on the new image, which stays only if it keeps running, else back
+  on the previous one. No `update.sh` run starts while that file and its container exist
+  (one stopped by hand is started again); without the container, or with one Docker can't
+  start (which the run removes), the next run removes the file and says how to put the
+  updater back;
 * the next `update.sh` run prints how the move ended (`.updater-replaced`) to the updater's
-  log and removes the image it moved from (never forced). An update that didn't finish
-  removes the updater image it pulled.
+  log, after the result of the run that started the move (whose own log went with the
+  container the move replaced), and removes the image the updater no longer runs (never
+  forced): the one it moved from, or the new one it didn't keep. A record no run has
+  printed yet is never replaced by a later replacement's wait that ran out. An update that
+  didn't finish removes the updater image it pulled.
 
 **What it runs** is the installer's own updater, the project folder's `update.sh`, so its
 lock, signed manifests, rollback floor, snapshot, health check and rollback are the same
@@ -848,7 +862,10 @@ as on an installer install. `plaingym-updater` (the container's command):
   in the folder without `sudo`;
 * runs `update.sh --patch` at start and then every `UPDATER_PATCH_SECONDS` (3600), which
   acts once a night in the owner's window, and `update.sh --request` every
-  `UPDATER_REQUEST_SECONDS` (300). `plaingym-updater patch [--now]` and
+  `UPDATER_REQUEST_SECONDS` (300). A `--patch` run that finds the update lock taken (as the
+  moved updater's first one does while the move checks it) exits with
+  `UPDATE_BUSY_STATUS` (75, which the updater sets; 0 without it) and is tried again at the
+  next check for Update now. `plaingym-updater patch [--now]` and
   `plaingym-updater request` run one of them at once (`docker compose exec updater …`). A
   stop signal reaches the running `update.sh`, whose exit handler puts the app back;
   `stop_grace_period` is three minutes.
@@ -874,7 +891,13 @@ recovery, with when the app went down. A rollback that fails after the attempt w
 so each later run starts the pinned image again, as after a nightly run, and the recovery
 is reported once. When the failed update changed the database (`.schema-recovery`), no
 run starts the previous version again: the owner recovers by hand
-([Forward recovery](../docs/update-reference.md#forward-recovery)).
+([Forward recovery](../docs/update-reference.md#forward-recovery)). Update now's in-flight
+marker has a second line, `request` (older updaters read only the first), so whichever run
+finishes it (the nightly run, Update now's next check, a failed restore of PostgreSQL or
+Caddy, or an update by hand or `--rollback` that settles its attempt record) reports the
+outcome as Update now's: `Update now: …` on the journal and a queue line ending in
+`request`, with when the app went down taken from the marker. A run that settles the
+attempt also ends the marker with it, so no later run finishes it a second time.
 
 **Not in the sidecar:** an installer install keeps its systemd timer and `update.sh` on the
 host. The sidecar never takes a rollback or a key rotation from the app.
@@ -887,7 +910,8 @@ of Deploy tests) publishes releases v1.0.0 to v1.2.0 from the two images, relabe
 trust through `compose.override.yaml`. On v1.0.0's `compose.yaml` asset it checks that the
 nightly run installs a patch and pins it and its updater image, and the updater then runs
 on that image, that a patch whose health check fails rolls back and keeps both pins and the
-updater, that Update now installs a newer minor and the updater moves with it, that Update
+updater, that Update now installs a newer minor and the updater moves with it (each moved
+updater's log naming the result of the run before the move, then how the move ended), that Update
 now refuses and records a release whose rollback floor is above the running version, and
 requests the app never offered (written straight into its database; one for an older
 version the app ends as updated without naming it to the updater), that a patch whose
@@ -895,7 +919,10 @@ updater image exits as it starts leaves `.env` naming, and the updater running, 
 had, that after an update by hand (v1.2.0's `compose.yaml` and no pins) the updater pins
 v1.2.0 and runs v1.2.0's updater and a stop and start keeps it, and that only the updater
 holds the Docker socket and the folder. `test/patch.sh` covers `--request`
-with fixtures, including a failed rollback that is reported once.
+with fixtures, including a failed rollback that is reported once and Update now's marker
+finished by other runs, and the move's own steps: the record and the run's result, the
+images it removes, a move cut short, a wait that keeps an unprinted record, and the checks
+before a move.
 
 #### The Synology install script
 

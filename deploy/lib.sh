@@ -289,20 +289,37 @@ compose_exec_with() {
 # the updater's current image when it ends (update.sh, updater_replace_start). That container takes the update lock,
 # so it waits for the run to finish and for any other to end, and no run starts while it works, then runs
 # updater_replace from this file. The record it leaves in .updater-replaced is printed to the updater's log by the next
-# update.sh run (updater_replace_report).
+# update.sh run (updater_replace_report), with the result of the run that started the move (RUN), whose log goes with
+# the container the move replaces. While it recreates the updater, .updater-replacing names both images: when Docker or
+# the host restarts then, Docker starts that container again, and it finishes the move: the updater on the new image
+# that keeps running stays, else it goes back to the previous one.
 updater_replaced_file=.updater-replaced
-updater_replace() { # CONTAINER: the running updater it replaces
-  replace_new=$(read_env UPDATER_IMAGE) || return 1
-  # The running updater's image as Compose named it, and its ID. One that stopped, or that a start of the project
-  # already replaced, is left alone: the project's next start runs the image .env names.
-  replace_state=$(docker inspect --format '{{.State.Running}} {{.Config.Image}} {{.Image}}' "$1" 2>/dev/null) || return 0
-  case "$replace_state" in 'true '*) ;; *) return 0 ;; esac
-  [ "$(compose ps -q updater 2>/dev/null | head -n 1)" = "$1" ] || return 0
-  replace_previous=${replace_state#true }
-  replace_previous_id=${replace_previous##* }
-  replace_previous=${replace_previous% *}
-  [ -n "$replace_new" ] && [ "$replace_new" != "$replace_previous" ] || return 0
-  if compose up -d --no-deps --pull never updater && updater_replace_settled "$replace_new"; then
+updater_replacing_file=.updater-replacing
+updater_replace() { # CONTAINER RUN: the running updater it replaces, and the result of the run that started the move
+  replace_run=${2:-}
+  if [ -f "$ROOT/$updater_replacing_file" ]; then
+    replace_new=; replace_previous=; replace_previous_id=
+    IFS='	' read -r replace_new replace_previous replace_previous_id < "$ROOT/$updater_replacing_file" || true
+    replace_run=$(sed -n '2{p;q;}' "$ROOT/$updater_replacing_file")
+    if [ -z "$replace_new" ] || [ -z "$replace_previous" ]; then rm -f "$ROOT/$updater_replacing_file"; return 1; fi
+    # Recreated, so the check below counts only the restarts from now on.
+    set -- --force-recreate
+  else
+    replace_new=$(read_env UPDATER_IMAGE) || return 1
+    # The running updater's image as Compose named it, and its ID. One that stopped, or that a start of the project
+    # already replaced, is left alone: the project's next start runs the image .env names.
+    replace_state=$(docker inspect --format '{{.State.Running}} {{.Config.Image}} {{.Image}}' "$1" 2>/dev/null) || return 0
+    case "$replace_state" in 'true '*) ;; *) return 0 ;; esac
+    [ "$(compose ps -q updater 2>/dev/null | head -n 1)" = "$1" ] || return 0
+    replace_previous=${replace_state#true }
+    replace_previous_id=${replace_previous##* }
+    replace_previous=${replace_previous% *}
+    [ -n "$replace_new" ] && [ "$replace_new" != "$replace_previous" ] || return 0
+    printf '%s\t%s\t%s\n%s\n' "$replace_new" "$replace_previous" "$replace_previous_id" "$replace_run" > "$ROOT/$updater_replacing_file.next" \
+      && mv -f "$ROOT/$updater_replacing_file.next" "$ROOT/$updater_replacing_file" || return 1
+    set --
+  fi
+  if compose up -d --no-deps --pull never "$@" updater && updater_replace_settled "$replace_new"; then
     updater_replace_record moved "$replace_new" "$replace_previous" "$replace_previous_id"
     return 0
   fi
@@ -324,7 +341,7 @@ updater_replace() { # CONTAINER: the running updater it replaces
 updater_replace_settled() { # IMAGE
   settled_container=$(compose ps -a -q updater 2>/dev/null | head -n 1)
   [ -n "$settled_container" ] || return 1
-  sleep "${UPDATER_REPLACE_SETTLE_SECONDS:-20}"
+  sleep 20
   [ "$(compose ps -a -q updater 2>/dev/null | head -n 1)" = "$settled_container" ] || return 1
   [ "$(docker inspect --format '{{.State.Running}} {{.RestartCount}} {{.Config.Image}}' "$settled_container" 2>/dev/null)" = "true 0 $1" ]
 }
@@ -337,8 +354,11 @@ updater_replace_pin() { # IMAGE
   replace_owner=$(stat -c %u:%g "$ROOT/compose.yaml" 2>/dev/null) || replace_owner=
   case "$replace_owner" in ''|0:*) ;; *) chown "$replace_owner" "$ROOT/.env" || true ;; esac
 }
+# The move's record, with the run's result on a second line (older updaters read only the first), and the end of the
+# move: the marker goes only once the record is in place.
 updater_replace_record() { # RESULT NEW PREVIOUS PREVIOUS_ID
-  printf '%s\t%s\t%s\t%s\n' "$@" > "$ROOT/$updater_replaced_file.next" && mv -f "$ROOT/$updater_replaced_file.next" "$ROOT/$updater_replaced_file"
+  printf '%s\t%s\t%s\t%s\n%s\n' "$@" "$replace_run" > "$ROOT/$updater_replaced_file.next" \
+    && mv -f "$ROOT/$updater_replaced_file.next" "$ROOT/$updater_replaced_file" && rm -f "$ROOT/$updater_replacing_file"
 }
 # A release version: vX.Y.Z without leading zeros or a suffix.
 valid_version() {

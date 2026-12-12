@@ -31,7 +31,11 @@ self_lock_fd=$(readlink "/proc/$$/fd/9" 2>/dev/null || true)
 if [ -z "$self_label" ] || [ -z "$self_lock_fd" ] || [ "$self_lock_fd" != "$(readlink -f "$ROOT/.update.lock" 2>/dev/null || true)" ]; then
   exec 9>"$ROOT/.update.lock"
 fi
-flock -n 9 || { case "${1:-}" in --patch|--request) echo 'Another update is running; this run does nothing.'; exit 0 ;; esac; echo 'An update, key rotation or installer run is running.' >&2; exit 1; }
+# A scheduled run that finds the lock taken does nothing. The updater sidecar sets UPDATE_BUSY_STATUS, the status such a
+# run exits with, so it tries its nightly run again soon instead of an hour later (updater/updater.sh); else it's 0.
+busy_status=${UPDATE_BUSY_STATUS:-0}
+case "$busy_status" in ''|*[!0-9]*|???*) busy_status=0 ;; esac
+flock -n 9 || { case "${1:-}" in --patch|--request) echo 'Another update is running; this run does nothing.'; exit "$busy_status" ;; esac; echo 'An update, key rotation or installer run is running.' >&2; exit 1; }
 # self_update keeps the install's update.sh and lib.sh in .host-self-update until the update the new update.sh runs
 # finishes; the run it started, and only that one, owns it (self_journal). Any other run finds an unfinished one: the
 # kept pair goes back unless that update changed the app's pin in .env, and the restored update.sh runs. Like
@@ -201,11 +205,15 @@ infra_started=false
 # The updater image this update moves the updater sidecar to (updater_plan), or nothing, and whether this run pulled it.
 updater_next=
 updater_fresh=false
+# The journal line of this run's own result (queue_result), which the updater's move keeps for the moved updater's log.
+run_result=
 infra_step=
 recovery_notice() {
+  # The versions come from the record, which also names them when the in-flight marker beside it doesn't.
+  recovered_version=$(cut -f2 "$RECOVERY")
   failed_version=$(cut -f3 "$RECOVERY")
   restore_snapshot=$(cut -f6 "$RECOVERY")
-  echo "The failed update changed the database, and $from_version can't run on it. Retry $failed_version with ./update.sh IMAGE, or update to a newer compatible signed release. To go back, restore pre-upgrade snapshot $restore_snapshot; see docs/restoring.md." >&2
+  echo "The failed update changed the database, and $recovered_version can't run on it. Retry $failed_version with ./update.sh IMAGE, or update to a newer compatible signed release. To go back, restore pre-upgrade snapshot $restore_snapshot; see docs/restoring.md." >&2
 }
 # Stop the target before comparing migrations. An unchanged attempt never counts towards the floor.
 settle_attempt() {
@@ -379,9 +387,11 @@ swap_image() { # TARGET
   # From here on a run killed outright leaves the marker, and the next run starts the pinned image first. It holds the
   # versions, when the app stopped, and why it was left (- while the swap runs; see inflight_mark). Update now writes
   # it too: no one watches its run either, so a failed rollback is started again by a later run, as a nightly one's is.
+  # Update now's marker has a second line, `request` (its fifth field, which older updaters never read: they read only
+  # the first line), so the run that finishes it reports it as Update now's (inflight_kind).
   down_since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   if [ "$patch" = true ] || [ "$owner_request" = true ]; then
-    printf '%s %s %s -\n' "$from_version" "$to_version" "$down_since" > "$INFLIGHT"
+    { printf '%s %s %s -\n' "$from_version" "$to_version" "$down_since"; [ "$owner_request" = false ] || echo request; } > "$INFLIGHT"
   fi
   stopped=true
   compose stop app
@@ -737,9 +747,8 @@ infrastructure_restore_failed() {
   valid_published_version "$from_version" || from_version=-
   valid_published_version "$to_version" || to_version=-
   [ "${left_by:-}" != rollback_failed ] || fail "$infra_message"
-  # Reported as the automatic update it finishes, also when Update now's check started this run.
-  patch=true
-  owner_request=false
+  # Reported as the run it finishes, the nightly one or Update now, whichever run started this one.
+  inflight_kind
   requested_rollback=false
   work=$(mktemp -d)
   send_pending || true
@@ -773,7 +782,13 @@ updater_plan() { # MANIFEST: sets updater_next to the image to move to, or to no
   [ -n "$updater_current" ] || updater_current=$updater_base
   [ "$updater_new" != "$updater_current" ] || return 0
   if own_compose_files; then
-    updater_images=$(UPDATER_IMAGE=$updater_new compose config --images updater 2>/dev/null) || updater_images=
+    # Compose's own message is shown only when it can't read the files at all, which is not an image named for the
+    # updater (a ${VAR:?} whose variable isn't set, say).
+    if ! updater_images=$(UPDATER_IMAGE=$updater_new compose config --images updater 2> "$work/updater-config"); then
+      cat "$work/updater-config" >&2
+      echo "Compose could not read this install's Compose files (the error above), so the updater stays on its image. Fix them; the next release's update moves it." >&2
+      return 0
+    fi
     if ! printf '%s\n' "$updater_images" | grep -qxF -- "$updater_new"; then
       echo "This install's own Compose files name an image for the updater, so it stays on its image."
       return 0
@@ -789,24 +804,31 @@ updater_plan() { # MANIFEST: sets updater_next to the image to move to, or to no
   updater_repository=${updater_repository%:*}
   if ! docker image inspect "$updater_new" --format '{{range .RepoDigests}}{{println .}}{{end}}' | grep -qxF "$updater_repository@${updater_new##*@}"; then
     echo "The updater's image $updater_new does not match its signed digest, so the updater stays on its image." >&2
+    # One this run pulled goes again (never forced: a container that uses it keeps it).
+    [ "$updater_fresh" = false ] || remove_image "$(docker image inspect "$updater_new" --format '{{.Id}}' 2>/dev/null || true)" || true
     return 0
   fi
   updater_next=$updater_new
 }
 # The run's last step, from the exit handler once the pin named updater_next: a container of the updater's current
-# image, with the socket and the project folder at its path on the host, that waits for the update lock and then runs
-# lib.sh's updater_replace from the folder. Its name allows one at a time; a second update's pin waits for the first's.
+# image, with the socket and the project folder at its path on the host, that waits for the update lock (up to two
+# hours) and then runs lib.sh's updater_replace from the folder, with this run's own result for the moved updater's log.
+# Its name allows one at a time; a second update's pin waits for the first's. Docker starts it again when Docker or the
+# host restarts, so a move cut short is finished (lib.sh, updater_replace); it removes itself once it has ended. A record
+# no run has printed yet is never replaced by a wait's.
 # shellcheck disable=SC2016 # The container's own script, with its own arguments.
 updater_replace_script='umask 077
-exec 9>"$1/.update.lock" || exit 1
-if ! flock -w "${UPDATER_REPLACE_WAIT_SECONDS:-7200}" 9; then
-  printf "waited\t%s\t-\t-\n" "$3" > "$1/.updater-replaced"
-  exit 1
+ended() { docker rm -f "$COMPOSE_PROJECT_NAME-updater-replace" >/dev/null 2>&1; exit "$1"; }
+exec 9>"$1/.update.lock" || ended 1
+if ! flock -w 7200 9; then
+  (set -C; printf "waited\t%s\t-\t-\n%s\n" "$3" "$4" > "$1/.updater-replaced") 2>/dev/null || true
+  ended 1
 fi
 ROOT=$1
 . "$ROOT/lib.sh"
-command -v updater_replace >/dev/null 2>&1 || exit 0
-updater_replace "$2"'
+command -v updater_replace >/dev/null 2>&1 || ended 0
+updater_replace "$2" "$4"
+ended "$?"'
 updater_replace_start() {
   replace_container=$(compose ps -q updater 2>/dev/null | head -n 1) || replace_container=
   if [ -z "$replace_container" ]; then
@@ -817,29 +839,58 @@ updater_replace_start() {
   replace_image=${replace_labels%% *}
   replace_project=${replace_labels#* }
   printf '%s\n' "$replace_project" | grep -Eq '^[a-z0-9][a-z0-9_-]*$' || return 1
-  # One that no longer runs (Docker or the host stopped while it waited) is left over: it goes, so it can't block every
-  # later move.
+  # One that no longer runs (stopped by hand) is left over: it goes, so it can't block every later move. One that runs
+  # moves the updater to the image .env names when its turn comes, or finishes a move cut short first.
   replace_running=$(docker container inspect --format '{{.State.Running}}' "$replace_project-updater-replace" 2>/dev/null) || replace_running=
   if [ "$replace_running" = true ]; then
     echo "The updater's move to another image is waiting for the update lock; it moves to the image .env names, $updater_next."
     return 0
   fi
   [ -z "$replace_running" ] || docker rm "$replace_project-updater-replace" >/dev/null 2>&1 || true
-  docker run -d --rm --name "$replace_project-updater-replace" --network none --cap-drop ALL \
+  docker run -d --restart unless-stopped --name "$replace_project-updater-replace" --network none --cap-drop ALL \
     --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER --security-opt no-new-privileges:true \
     --memory 256m --pids-limit 128 --log-driver json-file --log-opt max-size=1m \
     -e "COMPOSE_PROJECT_NAME=$replace_project" -v /var/run/docker.sock:/var/run/docker.sock -v "$ROOT:$ROOT" \
-    --entrypoint sh "$replace_image" -c "$updater_replace_script" updater-replace "$ROOT" "$replace_container" "$updater_next" >/dev/null \
+    --entrypoint sh "$replace_image" -c "$updater_replace_script" updater-replace "$ROOT" "$replace_container" "$updater_next" "$run_result" >/dev/null \
     || return 1
   echo "Once this run ends, the updater moves to $updater_next."
 }
-# Prints how the last move of the updater ended, once, and removes the image it moved from.
+# A move of the updater cut short by a restart of Docker or the host (lib.sh, .updater-replacing) is finished by its
+# container, which Docker starts again; no run starts before it has, as none starts while a move runs. Without that
+# container (removed by hand, or one Docker can't start) nothing finishes it: the run says how to, and goes on.
+updater_replace_pending() {
+  [ -f "$ROOT/.updater-replacing" ] || return 0
+  pending_new=; pending_previous=
+  IFS='	' read -r pending_new pending_previous _ < "$ROOT/.updater-replacing" || true
+  # The move's container is named after the project, as the updater's own container names it.
+  pending_updater=$(compose ps -a -q updater 2>/dev/null | head -n 1) || pending_updater=
+  pending_project=
+  [ -z "$pending_updater" ] || pending_project=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}}' "$pending_updater" 2>/dev/null) || pending_project=
+  if [ -n "$pending_project" ] && docker container inspect "$pending_project-updater-replace" >/dev/null 2>&1; then
+    # One stopped by hand starts again: it finishes the move once it has the lock. One Docker can't start would make
+    # every run wait for it forever: it goes.
+    if docker start "$pending_project-updater-replace" >/dev/null 2>&1; then
+      message="The updater's move to $pending_new was cut short and is finishing; this run does nothing."
+      case "$patch:$owner_request" in *true*) echo "$message"; exit "$busy_status" ;; esac
+      fail "$message Run update.sh again in a minute."
+    fi
+    docker rm -f "$pending_project-updater-replace" >/dev/null 2>&1 || true
+  fi
+  rm -f "$ROOT/.updater-replacing"
+  echo "The updater's move to $pending_new was cut short, and nothing finishes it. If the updater doesn't keep running, set UPDATER_IMAGE=$pending_previous in .env and start the project again." >&2
+}
+# Prints how the last move of the updater ended, once, after the result of the run that started it (whose log went with
+# the container the move replaced), and removes the image the updater no longer runs: the one it moved from, or the new
+# one it didn't keep.
 updater_replace_report() {
-  # The name lib.sh's updater_replace_record writes, also when lib.sh is another generation's.
+  # The name lib.sh's updater_replace_record writes, also when lib.sh is another generation's. Its first line is the
+  # move's; the second, the run's result, which older updaters never read.
   [ -f "$ROOT/.updater-replaced" ] || return 0
   replaced_result=''; replaced_new=''; replaced_previous=''; replaced_previous_id=''
   IFS='	' read -r replaced_result replaced_new replaced_previous replaced_previous_id < "$ROOT/.updater-replaced" || true
+  replaced_run=$(sed -n '2{p;q;}' "$ROOT/.updater-replaced" | tr -cd '[:print:]')
   rm -f "$ROOT/.updater-replaced"
+  [ -z "$replaced_run" ] || echo "Before the updater's move: $replaced_run"
   case "${replaced_result:-}" in
     moved)
       echo "The updater moved to $replaced_new."
@@ -847,6 +898,13 @@ updater_replace_report() {
     kept) echo "The updater's image $replaced_new did not keep running, so the updater stays on $replaced_previous, which .env names again. The next release's update tries again." >&2 ;;
     waited) echo "Another update ran for hours, so the updater did not move to $replaced_new; it moves with the project's next start." >&2 ;;
     failed) echo "The updater's image $replaced_new did not keep running, and starting it on $replaced_previous again failed too. Check UPDATER_IMAGE in .env, then start the project again." >&2 ;;
+  esac
+  # The new image the updater didn't keep goes too, unless .env still names it (never forced: a container keeps it).
+  case "${replaced_result:-}" in
+    kept|failed)
+      if [ -n "$replaced_new" ] && [ "$(read_env UPDATER_IMAGE 2>/dev/null || true)" != "$replaced_new" ]; then
+        remove_image "$(docker image inspect "$replaced_new" --format '{{.Id}}' 2>/dev/null || true)" || true
+      fi ;;
   esac
 }
 
@@ -1009,14 +1067,17 @@ queue_result() { # RESULT REASON: stamp the result and keep it after any still u
   printf '%s %s %s %s %s %s %s%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$2" "$from_version" "$to_version" "$report_failures" "$report_down_at" \
     "$([ "$owner_request" = false ] || echo ' request')" >> "$PENDING"
   if [ "$requested_rollback" = true ]; then
-    printf 'Rollback: %s%s (from %s to %s).\n' "$1" "$([ "$2" = - ] || printf ', %s' "$2")" "$from_version" "$to_version"
+    result_line=$(printf 'Rollback: %s%s (from %s to %s).' "$1" "$([ "$2" = - ] || printf ', %s' "$2")" "$from_version" "$to_version")
   elif [ "$owner_request" = true ]; then
-    printf 'Update now: %s.\n' "$(summary "$1" "$2")"
+    result_line="Update now: $(summary "$1" "$2")."
   elif [ "$patch" = false ]; then
-    printf 'Update by hand: %s.\n' "$(summary "$1" "$2")"
+    result_line="Update by hand: $(summary "$1" "$2")."
   else
-    printf 'Automatic patch update: %s.\n' "$(summary "$1" "$2")"
+    result_line="Automatic patch update: $(summary "$1" "$2")."
   fi
+  printf '%s\n' "$result_line"
+  # The run's own result, the first it gives: the updater's move carries it to the moved updater's log.
+  [ -n "$run_result" ] || run_result=$result_line
 }
 finish() { # RESULT REASON [STATUS]: report and stop. Expected situations exit 0; problems exit 1.
   queue_result "$1" "$2"
@@ -1045,9 +1106,17 @@ clear_failures() {
 inflight_mark() { # REASON: why the marker stays. After rollback_failed the next run reports a recovery, not an interruption.
   [ -f "$INFLIGHT" ] || return 0
   read -r mark_from mark_to mark_down _ < "$INFLIGHT" || true
-  printf '%s %s %s %s\n' "${mark_from:--}" "${mark_to:--}" "${mark_down:--}" "$1" > "$INFLIGHT.next"
+  { printf '%s %s %s %s\n' "${mark_from:--}" "${mark_to:--}" "${mark_down:--}" "$1"; ! inflight_request || echo request; } > "$INFLIGHT.next"
   mv "$INFLIGHT.next" "$INFLIGHT"
 }
+# Whether Update now wrote the marker: its second line is `request` (swap_image).
+inflight_request() { [ "$(sed -n 2p "$INFLIGHT" 2>/dev/null)" = request ]; }
+# The run that finishes the marker's update reports it as that update's kind: Update now's, or the nightly run's (also
+# for a marker an older updater wrote, which has no second line).
+inflight_kind() {
+  if inflight_request; then patch=false; owner_request=true; else patch=true; owner_request=false; fi
+}
+valid_instant() { printf '%s\n' "$1" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'; }
 refused_report() { # RUNNING: after a nightly result, the newer candidates refused or held, each as its own later result.
   [ -n "$refused$held" ] || return 0
   # The exit handler's history rows still read the night's versions after this.
@@ -1325,6 +1394,7 @@ fetch_manifest() { # TAG: TAG's checked manifest in $work/manifest, or fails wit
 }
 
 rotation_check
+updater_replace_pending
 trap cleanup EXIT
 trap 'interrupted=true; exit 130' HUP INT TERM
 host_recover || fail 'Could not recover host files from an interrupted update.'
@@ -1365,10 +1435,18 @@ if [ -f "$ATTEMPT" ]; then
     # The app is down at least since now. When an earlier automatic run reported this attempt's failed rollback, it
     # kept when the app went down, and this run reports only a recovery (patch_finish).
     down_since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+    # Update now killed outright leaves its in-flight marker beside the attempt. Whatever run settles the attempt, an
+    # update by hand or --rollback too, reports it as that Update now and ends the marker with it (patch_finish), so no
+    # later run finishes it a second time; the app went down when the marker says.
+    if [ -f "$INFLIGHT" ]; then
+      inflight_kind
+      read -r _ _ inflight_down _ < "$INFLIGHT" || true
+      if valid_instant "${inflight_down:-}"; then down_since=$inflight_down; fi
+    fi
     reported=$(value_of "$STATE" attempt_rollback_failed)
     if [ -n "$reported" ] && [ "${reported%% *}" = "$(attempt_id)" ]; then
       attempt_reported=true
-      if printf '%s\n' "${reported#* }" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'; then down_since=${reported#* }; fi
+      if valid_instant "${reported#* }"; then down_since=${reported#* }; fi
     fi
     fail 'An earlier update was interrupted; checking the database, and restarting the pinned image if it can run. Run the update again afterwards.'
   fi
@@ -1389,16 +1467,15 @@ fi
 
 if [ -f "$INFLIGHT" ]; then
   # Finish the interrupted patch or Update now before accepting a separate manual update or rollback request. It is
-  # reported as the automatic update it finishes, also when Update now's check started this run.
-  patch=true
-  owner_request=false
+  # reported as the run it finishes (the marker says which), whichever run started this one.
+  inflight_kind
   requested_rollback=false
   work=$(mktemp -d)
   send_pending || true
   read -r from_version to_version down_at left_by < "$INFLIGHT" || true
   valid_published_version "$from_version" || from_version=-
   valid_published_version "$to_version" || to_version=-
-  printf '%s\n' "${down_at:-}" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' || down_at=-
+  valid_instant "${down_at:-}" || down_at=-
   [ "${left_by:-}" = rollback_failed ] || left_by=-
   # A run killed outright whose attempt a later update by hand or --rollback settled into a recovery record: its
   # failure is reported here, once, and the version stays stopped.

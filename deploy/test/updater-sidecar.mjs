@@ -87,6 +87,17 @@ async function moved() {
     await pause(2000);
   }
 }
+/** Waits for the updater's log to say how its move ended (OUTCOME), after the result of the run before the move (RUN). */
+async function movedLog(outcome, run) {
+  const before = `Before the updater's move: ${run}`;
+  for (let attempt = 0; ; attempt += 1) {
+    const log = updaterLog();
+    const at = log.indexOf(before);
+    if (at >= 0 && log.indexOf(outcome, at) > at) return;
+    assert.ok(attempt < 60, `The moved updater did not log "${before}" and then "${outcome}":\n${log}`);
+    await pause(2000);
+  }
+}
 
 /** The two values an owner fills in, on their own lines at the top of the file. */
 function fillIn(text) {
@@ -347,11 +358,9 @@ async function main() {
   // update.sh wrote .env as root; the updater gave it back to the folder's owner, who runs Compose there.
   const envFile = statSync(join(folder, '.env'));
   assert.deepEqual([envFile.uid, envFile.mode & 0o777], [process.getuid(), 0o600], '.env is the folder owner\'s again, mode 600');
-  // The moved updater's first run says so in its log.
-  for (let attempt = 0; !updaterLog().includes('The updater moved to '); attempt += 1) {
-    assert.ok(attempt < 30, `The moved updater did not log its move:\n${updaterLog()}`);
-    await pause(2000);
-  }
+  // The moved updater's first run says so in its log, after the result of the run before the move, whose log went with
+  // the container the move replaced.
+  await movedLog('The updater moved to ', 'Automatic patch update: updated from v1.0.0 to v1.0.1.');
 
   step('2. A patch whose health check fails rolls back, and the updater stays as it is');
   // v1.1.0 is listed too: a nightly run takes only patches of the running minor; the owner's Update now takes it below.
@@ -395,8 +404,10 @@ async function main() {
   await healthy('on v1.1.0');
   assert.equal(running(), 'v1.1.0');
   assertPinned('v1.1.0');
-  // The run that installed it ran in the updater it then replaced, whose log went with it.
+  // The run that installed it ran in the updater it then replaced, whose log went with it: the moved updater's log names
+  // the run's result.
   await assertUpdaterOn('v1.1.0');
+  await movedLog('The updater moved to ', 'Update now: updated from v1.0.1 to v1.1.0.');
 
   step('4. Update now refuses v1.2.0, whose rollback floor is above the running version, and records it');
   list('v1.0.0', 'v1.0.1', 'v1.0.2', 'v1.1.0', 'v1.2.0');
@@ -444,10 +455,7 @@ async function main() {
   assert.equal(updaterPinned(), keptPin, '.env names v1.1.0\'s updater image again');
   assert.equal(updaterImage(), keptPin, 'the updater runs v1.1.0\'s image again');
   assert.ok(updaterSteady(), 'the updater runs, never restarted');
-  for (let attempt = 0; !updaterLog().includes('did not keep running, so the updater stays on '); attempt += 1) {
-    assert.ok(attempt < 30, `The updater did not log that it stayed on its image:\n${updaterLog()}`);
-    await pause(2000);
-  }
+  await movedLog('did not keep running, so the updater stays on ', 'Automatic patch update: updated from v1.1.0 to v1.1.1.');
 
   step('7. An update by hand to v1.2.0: the updater pins the release the new compose.yaml names, and runs its updater');
   // install-nas.md, "Update by hand": stop the project, replace compose.yaml, delete the APP_IMAGE and UPDATER_IMAGE lines

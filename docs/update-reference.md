@@ -53,8 +53,10 @@ off (`UPDATE_CHECK=off`) or not answered yet, there is nothing to ask for.
   in-flight marker, so a run killed outright or a rollback that fails is picked up by a
   later run, which starts the pinned version again and reports the recovery once. When
   the failed update changed the database (`.schema-recovery`), no run starts the previous
-  version again: recover by hand ([Forward recovery](#forward-recovery)). The nightly
-  `update.sh --patch` ignores the line.
+  version again: recover by hand ([Forward recovery](#forward-recovery)). The marker says
+  it was Update now's, so the run that finishes it, of whatever kind, reports the outcome
+  as Update now's (`Update now: …` on the journal), and an update by hand that settles the
+  interrupted attempt ends the marker too. The nightly `update.sh --patch` ignores the line.
 * **How it ends.** The updater records its attempt with `gym-app auto-update record`, as
   for a nightly run. A result of `updated`, `rolled_back` or `failed` for the requested
   version, made after the request, clears it and keeps how it ended, which Settings →
@@ -297,6 +299,13 @@ while one does (Automatic updates shows the reason); `APP_IMAGE` in `.env` names
 image. One whose `compose.yaml`
 names its own image for a service (anything but the official pin) keeps that service, and the
 other still moves.
+
+On the one-file Compose install the updater sidecar's own image moves with releases too: the
+manifest's `updater_image`, pinned in `.env` as `UPDATER_IMAGE` in the same rename as
+`APP_IMAGE`, where `compose.yaml` takes the updater's image from it and your own Compose files
+name no other. The updater replaces itself once the update's run has ended, and goes back to
+its previous image when the new one doesn't keep running
+([The updater sidecar](../deploy/README.md#the-updater-sidecar)).
 
 ## The release signing key
 

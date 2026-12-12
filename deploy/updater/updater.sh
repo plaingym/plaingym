@@ -18,7 +18,9 @@
 # This container moves with the releases too: an update to a newer release pins that release's updater image in .env
 # (UPDATER_IMAGE) with the app's, and once its run has ended a short-lived container of this image replaces this one
 # with the project's updater service on the new image, or keeps this image when the new one doesn't keep running
-# (update.sh, updater_plan; lib.sh, updater_replace).
+# (update.sh, updater_plan; lib.sh, updater_replace). Docker starts that container again if Docker or the host restarts
+# during the move, and it finishes the move first; the moved updater's first run prints how the move ended, after the
+# result of the run before it, whose log went with the container the move replaced.
 set -eu
 umask 077
 mount=/install
@@ -159,13 +161,20 @@ pause() { # SECONDS
 case "${1:-run}:$#" in
   run:0|run:1)
     log "The updater checks for Update now every $request_seconds seconds and runs the nightly patch check every $patch_seconds seconds."
+    # A run that finds the update lock taken (another run, or the move of this updater to a release's image, which holds
+    # it until the moved updater keeps running) exits with this status, so the nightly run is tried again at the next
+    # check for Update now, not a whole patch interval later.
+    busy=75
+    UPDATE_BUSY_STATUS=$busy
+    export UPDATE_BUSY_STATUS
     next_patch=0
     while :; do
       if prepare; then
         # The first run also finishes one an earlier container left halfway (update.sh's recovery).
         if [ "$(date +%s)" -ge "$next_patch" ]; then
-          run_update --patch || true
-          next_patch=$(($(date +%s) + patch_seconds))
+          patch_status=0
+          run_update --patch || patch_status=$?
+          [ "$patch_status" = "$busy" ] || next_patch=$(($(date +%s) + patch_seconds))
         fi
         run_update --request || true
         pause "$request_seconds"

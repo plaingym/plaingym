@@ -77,6 +77,15 @@ case "$*" in
   *' ps -q app') echo container-1 ;;
   'inspect container-1 '*) if [ "${FAIL_AT:-}" = settle ]; then echo 'healthy 1'; else echo 'healthy 0'; fi ;;
   *' ps -q caddy') echo caddy-1 ;;
+  # The updater sidecar's container, and the one that moves it to another image (REPLACER=1: it exists).
+  *' ps -a -q updater') echo updater-1 ;;
+  'inspect --format {{index .Config.Labels "com.docker.compose.project"}} updater-1') echo plaingym ;;
+  'container inspect plaingym-updater-replace') [ -n "${REPLACER:-}" ] ;;
+  # REPLACER=dead: it exists, but Docker can't start it.
+  'start plaingym-updater-replace') [ "${REPLACER:-}" != dead ] ;;
+  # UPDATER_CONFIG=broken: Compose can't read the install's own files; else they name the image UPDATER_IMAGE gives.
+  *' config --images updater') if [ "${UPDATER_CONFIG:-}" = broken ]; then echo 'required variable GYM_DOMAIN is missing a value' >&2; exit 1; fi
+    printf '%s\n' "${UPDATER_IMAGE:-}" ;;
   'inspect caddy-1 '*) if [ "${FAIL_AT:-}" = caddy_settle ]; then echo 'running 1'; else echo 'running 0'; fi ;;
   'pull '*) [ "${FAIL_AT:-}" != infra_pull ] || exit 1; printf '%s\n' "$2" >> "$FIXTURES/pulled" ;;
   *' --entrypoint postgres '*) if [ "${FAIL_AT:-}" = postgres_check ]; then echo 'postgres (PostgreSQL) 19.0'; else echo 'postgres (PostgreSQL) 18.2'; fi ;;
@@ -119,6 +128,8 @@ case "$*" in
         echo "sha256:${3##*@sha256:}" ;;
       *:v1.2.1@*) echo "sha256:$(printf 'b%.0s' $(seq 64))" ;;
       *:v1.2.2@*) echo "sha256:$(printf 'e%.0s' $(seq 64))" ;;
+      # An updater image's ID is its digest.
+      */updater:*@sha256:*) echo "sha256:${3##*@sha256:}" ;;
       *@sha256:*) if [ -n "${DISTINCT_IDS:-}" ]; then id_in "$3"; else echo "$DIGEST"; fi ;;
       *) echo "$PREVIOUS_ID" ;;
     esac ;;
@@ -157,7 +168,10 @@ case "$*" in
     case "${FAIL_AT:-}:$*" in own_files:*compose.override.yaml*) : > "$FIXTURES/down"; exit 1 ;; esac
     started=true
     if [ "${APP_IMAGE:-}" = "$PREVIOUS_ID" ]; then [ "${FAIL_AT:-}" != rollback ] || started=false
-    elif [ -n "${APP_IMAGE:-}" ]; then [ "${FAIL_AT:-}" != startup ] || started=false
+    elif [ -n "${APP_IMAGE:-}" ]; then
+      [ "${FAIL_AT:-}" != startup ] || started=false
+      # startup_killed: update.sh is killed outright as the new version starts, after its attempt record.
+      [ "${FAIL_AT:-}" != startup_killed ] || { : > "$FIXTURES/down"; kill -KILL "$PPID"; exit 137; }
     else [ "${FAIL_AT:-}" != pinned ] || started=false; fi
     if [ "$started" = true ]; then rm -f "$FIXTURES/down"; else : > "$FIXTURES/down"; exit 1; fi ;;
   *' node /app/deploy/healthcheck.mjs') case "${FAIL_AT:-}" in health|rollback) exit 1 ;; health_database) : > "$FIXTURES/database_down"; exit 1 ;; esac ;;
@@ -949,6 +963,11 @@ grep -qx night_start=2 "$case_dir/auto-update.state"
 make_install locked
 if ! flock "$case_dir/.update.lock" sh "$case_dir/update.sh" --patch --now > "$temporary/output" 2>&1; then exit 1; fi
 grep -qxF 'Another update is running; this run does nothing.' "$temporary/output"
+[ ! -s "$CALLS" ]
+# The updater sidecar asks for a status of its own, so it tries its nightly run again soon.
+status=0
+UPDATE_BUSY_STATUS=75 flock "$case_dir/.update.lock" sh "$case_dir/update.sh" --patch > "$temporary/output" 2>&1 || status=$?
+[ "$status" -eq 75 ] && grep -qxF 'Another update is running; this run does nothing.' "$temporary/output"
 [ ! -s "$CALLS" ]
 # Any other run refuses, naming every command that takes the lock.
 if flock "$case_dir/.update.lock" sh "$case_dir/update.sh" --rollback > "$temporary/output" 2>&1; then exit 1; fi
@@ -2246,8 +2265,10 @@ expect_status 1 FAIL_AT=rollback --request
 grep -qx 'Update now: failed, rollback_failed (from v1.2.3 to v1.2.5).' "$temporary/output"
 [ ! -s "$RECORDS" ] && [ ! -e "$case_dir/.schema-attempt" ]
 [ "$(wc -l < "$case_dir/auto-update.result")" -eq 1 ]
-grep -Eq '^v1\.2\.3 v1\.2\.5 [0-9T:Z-]+ rollback_failed$' "$case_dir/.auto-update.inflight"
-down=$(cut -d ' ' -f 3 "$case_dir/.auto-update.inflight")
+# Update now's marker says so on its second line, which marking it keeps.
+head -n 1 "$case_dir/.auto-update.inflight" | grep -Eq '^v1\.2\.3 v1\.2\.5 [0-9T:Z-]+ rollback_failed$'
+[ "$(sed -n 2p "$case_dir/.auto-update.inflight")" = request ] && [ "$(wc -l < "$case_dir/.auto-update.inflight")" -eq 2 ]
+down=$(head -n 1 "$case_dir/.auto-update.inflight" | cut -d ' ' -f 3)
 pinned ghcr.io/example/app:v1.2.3
 : > "$CALLS"
 expect_status 1 FAIL_AT=pinned --request
@@ -2260,7 +2281,8 @@ expect_status 1 --request
 [ "$(wc -l < "$RECORDS")" -eq 2 ]
 head -n 1 "$RECORDS" | grep -Eq '^--at [0-9T:Z-]+ --result failed --reason rollback_failed --from v1\.2\.3 --to v1\.2\.5 --failures 1$'
 recorded "--result rolled_back --reason rollback_failed --from v1.2.3 --to v1.2.5 --failures 1 --down-at $down"
-grep -qx 'Automatic patch update: rolled_back, rollback_failed (running v1.2.3, newest v1.2.5).' "$temporary/output"
+# Reported as the Update now it finishes, as its marker says.
+grep -qx 'Update now: rolled_back, rollback_failed (running v1.2.3, newest v1.2.5).' "$temporary/output"
 [ ! -e "$case_dir/.auto-update.inflight" ] && [ ! -e "$case_dir/auto-update.result" ]
 pinned ghcr.io/example/app:v1.2.3
 # The rolled_back result ended the app's request.
@@ -2304,14 +2326,17 @@ down=$(sed -n 's/^attempt_rollback_failed=[a-f0-9]\{64\} \([0-9T:Z-]*\)$/\1/p' "
 [ -n "$down" ]
 # The in-flight marker stays too, marked as reported, with the same outage start.
 grep -qx "v1.2.3 v1.2.5 $down rollback_failed" "$case_dir/.auto-update.inflight"
+[ "$(sed -n 2p "$case_dir/.auto-update.inflight")" = request ]
 : > "$RECORDS"; : > "$CALLS"
 expect_status 1 --request
 expect_status 1 --patch
 [ ! -s "$RECORDS" ] && [ ! -e "$case_dir/auto-update.result" ] && [ -e "$case_dir/.schema-attempt" ]
 never 'auto-update check'
 rm -f "$FIXTURES/database_down"
-expect_status 1 --request
+expect_status 1 --patch
 recorded "--result rolled_back --reason rollback_failed --from v1.2.3 --to v1.2.5 --failures 1 --down-at $down"
+# The nightly run that settled it reports it as the Update now it was.
+grep -qx 'Update now: rolled_back, rollback_failed (running v1.2.3, newest v1.2.5).' "$temporary/output"
 [ "$(wc -l < "$RECORDS")" -eq 1 ]
 [ ! -e "$case_dir/.schema-attempt" ] && ! grep -q '^attempt_rollback_failed=' "$case_dir/auto-update.state"
 pinned ghcr.io/example/app:v1.2.3
@@ -2341,5 +2366,155 @@ checks
 expect_status 0 --request
 recorded '--result skipped --reason not_offered --from v1.2.3 --to v1.2.2 --trigger request'
 [ "$(wc -l < "$RECORDS")" -eq 1 ] && [ ! -e "$case_dir/auto-update.result" ]
+# The nightly run finishing an Update now that was killed outright reports it as that Update now, in the queue too.
+make_install patch-finishes-request
+printf 'v1.2.3 v1.2.5 2026-11-03T09:02:00Z -\nrequest\n' > "$case_dir/.auto-update.inflight"
+expect_status 1 FAIL_AT=record --patch
+grep -Eqx '[0-9T:Z-]+ rolled_back interrupted v1.2.3 v1.2.5 1 - request' "$case_dir/auto-update.result"
+grep -qx 'Update now: rolled_back, interrupted (running v1.2.3, newest v1.2.5).' "$temporary/output"
+[ ! -e "$case_dir/.auto-update.inflight" ]
+# So does a failed restore of PostgreSQL or Caddy after it, and the marker keeps saying whose it is.
+make_install infra-marker-request
+: > "$case_dir/.infrastructure-update"
+printf 'v1.2.3 v1.2.5 2026-11-20T03:00:00Z -\nrequest\n' > "$case_dir/.auto-update.inflight"
+expect_status 1 FAIL_AT=infra_restore --patch
+recorded '--result failed --reason rollback_failed --from v1.2.3 --to v1.2.5 --failures 1'
+grep -qx 'Update now: failed, rollback_failed (from v1.2.3 to v1.2.5).' "$temporary/output"
+[ "$(head -n 1 "$case_dir/.auto-update.inflight")" = 'v1.2.3 v1.2.5 2026-11-20T03:00:00Z rollback_failed' ]
+[ "$(sed -n 2p "$case_dir/.auto-update.inflight")" = request ]
+# Update now killed outright as the new version starts leaves its attempt record and its marker. An update by hand
+# settles the attempt and reports it as that Update now, and the marker goes with it, so the next run by hand runs.
+make_install request-killed-by-hand
+printf 'request=1.2.5\n' >> "$FIXTURES/check"
+expect_status 137 FAIL_AT=startup_killed --request
+[ -e "$case_dir/.schema-attempt" ] && [ "$(sed -n 2p "$case_dir/.auto-update.inflight")" = request ]
+: > "$RECORDS"
+expect_status 1 ghcr.io/example/app:v1.3.0
+recorded '--result rolled_back --reason interrupted --from v1.2.3 --to v1.2.5 --failures 1'
+grep -qx 'Update now: rolled_back, interrupted (running v1.2.3, newest v1.2.5).' "$temporary/output"
+[ ! -e "$case_dir/.auto-update.inflight" ] && [ ! -e "$case_dir/.schema-attempt" ]
+never 'IMAGE=ghcr.io/example/app:v1.3.0'
+pinned ghcr.io/example/app:v1.2.3
+: > "$RECORDS"
+expect_status 0 "$target"
+pinned "$target"
+grep -qx 'Update by hand: updated from v1.2.3 to v1.2.5.' "$temporary/output"
+if grep -q 'interrupted' "$temporary/output"; then echo 'The update by hand was taken over again.' >&2; exit 1; fi
+# One by hand whose rollback fails keeps the marker, marked as reported, with the outage start the marker had; the run
+# that puts v1.2.3 back reports the recovery from then.
+make_install request-killed-rollback-failed
+printf 'request=1.2.5\n' >> "$FIXTURES/check"
+expect_status 137 FAIL_AT=startup_killed --request
+printf 'v1.2.3 v1.2.5 2026-11-03T09:02:00Z -\nrequest\n' > "$case_dir/.auto-update.inflight"
+: > "$FIXTURES/database_down"
+: > "$RECORDS"
+expect_status 1 --rollback
+# Queued, with Update now's trigger, until the app runs again.
+grep -Eqx '[0-9T:Z-]+ failed rollback_failed v1.2.3 v1.2.5 1 - request' "$case_dir/auto-update.result"
+grep -qx 'Update now: failed, rollback_failed (from v1.2.3 to v1.2.5).' "$temporary/output"
+grep -Eqx 'attempt_rollback_failed=[a-f0-9]{64} 2026-11-03T09:02:00Z' "$case_dir/auto-update.state"
+[ "$(head -n 1 "$case_dir/.auto-update.inflight")" = 'v1.2.3 v1.2.5 2026-11-03T09:02:00Z rollback_failed' ]
+rm -f "$FIXTURES/database_down"
+: > "$RECORDS"
+expect_status 1 ghcr.io/example/app:v1.3.0
+recorded '--result rolled_back --reason rollback_failed --from v1.2.3 --to v1.2.5 --failures 1 --down-at 2026-11-03T09:02:00Z'
+head -n 1 "$RECORDS" | grep -Eq '^--at [0-9T:Z-]+ --result failed --reason rollback_failed --from v1\.2\.3 --to v1\.2\.5 --failures 1$'
+[ "$(wc -l < "$RECORDS")" -eq 2 ] && [ ! -e "$case_dir/auto-update.result" ]
+[ ! -e "$case_dir/.auto-update.inflight" ] && [ ! -e "$case_dir/.schema-attempt" ]
+pinned ghcr.io/example/app:v1.2.3
+# A marker whose first field doesn't parse, beside a recovery record: the notice names the version from the record.
+make_install request-recovery-garbled
+recovery_record
+printf 'unknown v1.2.5 2026-11-03T09:02:00Z -\n' > "$case_dir/.auto-update.inflight"
+: > "$FIXTURES/down"
+expect_status 1 --request
+grep -q "The failed update changed the database, and v1.2.3 can't run on it." "$temporary/output"
+[ ! -e "$case_dir/.auto-update.inflight" ] && [ ! -s "$RECORDS" ]
 
-echo 'PASS: patch selection,signature, digest and migration checks, setting off, skipped snapshot, rollback, window, pending results; signed host generations, tampering, partial failure, interruption and rollback; PostgreSQL and Caddy image updates, checks, restores and the marker, pulled images that never ran, a failed restore after a killed automatic update, and an edited compose.yaml image line; the nightly channel; the updater updating itself, labels it does not understand, and restoring the old updater; Update now (--request), its refusals and their trigger, its settle and rollback, its failed rollbacks and their recovery reported once, its marker beside a recovery record, and an interrupted nightly run it finishes.'
+# --- The updater sidecar's move to a release's image -----------------------------------------------------------------
+updater_v5="ghcr.io/example/updater:v1.2.5@sha256:$(printf '9%.0s' $(seq 64))"
+updater_v3="ghcr.io/example/updater:v1.2.3@sha256:$(printf '8%.0s' $(seq 64))"
+# The moved updater's first run prints the result of the run before the move, then how the move ended. An updater image
+# it didn't keep is removed, unless .env still names it.
+make_install updater-kept
+printf 'kept\t%s\t%s\t-\nUpdate now: updated from v1.2.3 to v1.2.5.\n' "$updater_v5" "$updater_v3" > "$case_dir/.updater-replaced"
+expect_status 0 --request
+grep -qxF "Before the updater's move: Update now: updated from v1.2.3 to v1.2.5." "$temporary/output"
+grep -qF "The updater's image $updater_v5 did not keep running, so the updater stays on $updater_v3" "$temporary/output"
+called "image rm sha256:${updater_v5##*@sha256:}"
+[ ! -e "$case_dir/.updater-replaced" ]
+make_install updater-failed-pinned
+printf 'UPDATER_IMAGE=%s\n' "$updater_v5" >> "$case_dir/.env"
+printf 'failed\t%s\t%s\t-\n' "$updater_v5" "$updater_v3" > "$case_dir/.updater-replaced"
+expect_status 0 --request
+grep -qF "did not keep running, and starting it on $updater_v3 again failed too" "$temporary/output"
+if grep -q "Before the updater's move" "$temporary/output"; then echo 'Printed a run result the record has none of.' >&2; exit 1; fi
+never 'image rm '
+# A move that Docker or the host cut short is finished by its container first; no run starts before it has.
+make_install updater-move-pending
+printf '%s\t%s\t%s\n\n' "$updater_v5" "$updater_v3" "$PREVIOUS_ID" > "$case_dir/.updater-replacing"
+expect_status 75 REPLACER=1 UPDATE_BUSY_STATUS=75 --patch --now
+grep -qxF "The updater's move to $updater_v5 was cut short and is finishing; this run does nothing." "$temporary/output"
+called 'start plaingym-updater-replace'
+never 'auto-update check'
+expect_status 1 REPLACER=1 "$target"
+pinned ghcr.io/example/app:v1.2.3
+# Without that container nothing finishes it: the run says how to put the updater back, and goes on.
+expect_status 0 --request
+grep -qF "set UPDATER_IMAGE=$updater_v3 in .env" "$temporary/output"
+[ ! -e "$case_dir/.updater-replacing" ]
+called 'auto-update check'
+# One Docker can't start finishes nothing either: it goes, so it can't hold up every later run.
+make_install updater-move-dead
+printf '%s\t%s\t%s\n\n' "$updater_v5" "$updater_v3" "$PREVIOUS_ID" > "$case_dir/.updater-replacing"
+expect_status 0 REPLACER=dead UPDATE_BUSY_STATUS=75 --request
+grep -qF "set UPDATER_IMAGE=$updater_v3 in .env" "$temporary/output"
+[ ! -e "$case_dir/.updater-replacing" ]
+called 'rm -f plaingym-updater-replace'
+called 'auto-update check'
+# The move's container: a wait for the update lock that ends never replaces a record no run has printed yet, and the
+# container removes itself however it ends (Docker would start it again).
+replace_script=$(sed -n "/^updater_replace_script='/,/^ended \"\$?\"'\$/p" "$source_dir/update.sh" | sed "1s/^updater_replace_script='//; \$s/'\$//")
+mkdir "$temporary/busy-lock"
+printf '#!/bin/sh\nexit 1\n' > "$temporary/busy-lock/flock"
+chmod 0755 "$temporary/busy-lock/flock"
+make_install updater-move-waited
+printf 'moved\t%s\t%s\t%s\nAutomatic patch update: updated from v1.2.3 to v1.2.5.\n' "$updater_v5" "$updater_v3" "$PREVIOUS_ID" > "$case_dir/.updater-replaced"
+cp "$case_dir/.updater-replaced" "$temporary/replaced-before"
+status=0
+PATH="$temporary/busy-lock:$PATH" COMPOSE_PROJECT_NAME=plaingym sh -c "$replace_script" updater-replace "$case_dir" updater-1 "$updater_v5" 'Update now: updated from v1.2.3 to v1.2.5.' || status=$?
+[ "$status" -eq 1 ] && cmp -s "$case_dir/.updater-replaced" "$temporary/replaced-before"
+called 'rm -f plaingym-updater-replace'
+rm -f "$case_dir/.updater-replaced"
+PATH="$temporary/busy-lock:$PATH" COMPOSE_PROJECT_NAME=plaingym sh -c "$replace_script" updater-replace "$case_dir" updater-1 "$updater_v5" 'Update now: updated from v1.2.3 to v1.2.5.' || true
+printf 'waited\t%s\t-\t-\nUpdate now: updated from v1.2.3 to v1.2.5.\n' "$updater_v5" | cmp -s - "$case_dir/.updater-replaced"
+# An update that pins the release's updater image checks it first. One this run pulled that doesn't match its signed
+# digest is removed again, and the updater stays on its image.
+updater_install() { # NAME
+  make_install "$1"
+  awk -v image="$updater_v3" '{ print } /^services:$/ { print "  updater:"; print "    image: ${UPDATER_IMAGE:-" image "}" }' \
+    "$FIXTURES/compose.yaml" > "$case_dir/compose.yaml"
+  printf 'updater_image=%s\n' "$updater_v5" >> "$FIXTURES/manifest"
+  openssl pkeyutl -sign -inkey "$temporary/release/key.pem" -rawin -in "$FIXTURES/manifest" -out "$FIXTURES/manifest.sig"
+}
+updater_install updater-digest-mismatch
+# Not on the host until a pull brings it.
+printf '%s\n' "$updater_v5" > "$FIXTURES/removed"
+expect_status 0 --patch --now
+recorded '--result updated --from v1.2.3 --to v1.2.5'
+grep -qF "The updater's image $updater_v5 does not match its signed digest, so the updater stays on its image." "$temporary/output"
+called ' pull updater'
+called "image rm sha256:${updater_v5##*@sha256:}"
+never 'updater-replace'
+if grep -q '^UPDATER_IMAGE=' "$case_dir/.env"; then echo 'Pinned an updater image that failed its check.' >&2; exit 1; fi
+# Compose files of the install's own that Compose can't read are not files that name the updater's image.
+updater_install updater-config-broken
+printf 'services: {}\n' > "$case_dir/compose.override.yaml"
+expect_status 0 UPDATER_CONFIG=broken --patch --now
+recorded '--result updated --from v1.2.3 --to v1.2.5'
+grep -qF 'required variable GYM_DOMAIN is missing a value' "$temporary/output"
+grep -qF "Compose could not read this install's Compose files (the error above), so the updater stays on its image." "$temporary/output"
+if grep -q 'name an image for the updater' "$temporary/output"; then echo 'Called a Compose error an own updater image.' >&2; exit 1; fi
+never ' pull updater'
+
+echo 'PASS:patch selection,signature, digest and migration checks, setting off, skipped snapshot, rollback, window, pending results; signed host generations, tampering, partial failure, interruption and rollback; PostgreSQL and Caddy image updates, checks, restores and the marker, pulled images that never ran, a failed restore after a killed automatic update, and an edited compose.yaml image line; the nightly channel; the updater updating itself, labels it does not understand, and restoring the old updater; Update now (--request), its refusals and their trigger, its settle and rollback, its failed rollbacks and their recovery reported once, its marker beside a recovery record, and an interrupted nightly run it finishes; Update now'"'"'s marker, reported as Update now by the run that finishes it, an update by hand settling its attempt included; the updater'"'"'s move to a release'"'"'s image, its record and the run'"'"'s result, the images it leaves, a move cut short, and an unreported record a wait keeps.'
