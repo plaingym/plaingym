@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { bootstrapSecrets } from '../core/secret-files.js';
-import { initSecretFiles, runInit, secretFileOwners } from './init.js';
+import { initRefusalStatus, initSecretFiles, runInit, secretFileOwners } from './init.js';
 
 /**
  * A link error the next links raise, as on a mount without hard links, or (`afterCheck`) only once the lock's link
@@ -122,7 +122,7 @@ describe('gym-app init', () => {
     expect(run({ AUTH_SECRET_FILE: env.AUTH_SECRET_FILE, SETUP_TOKEN: 'x'.repeat(40) }).status).toBe(0);
     const before = snapshot();
     const result = run({ ...env, AUTH_SECRET: 'd'.repeat(64) });
-    expect(result.status).toBe(1);
+    expect(result.status).toBe(initRefusalStatus);
     expect(result.stderr).toEqual(['AUTH_SECRET is set and differs from the file AUTH_SECRET_FILE names; remove one of the two. Refusing to start']);
     expect(result.stdout).toEqual([]);
     expect(snapshot()).toEqual(before);
@@ -130,7 +130,7 @@ describe('gym-app init', () => {
 
   it('refuses to create files without root, creating none', () => {
     const result = run(fileEnv(), false);
-    expect(result.status).toBe(1);
+    expect(result.status).toBe(initRefusalStatus);
     expect(result.stderr[0]).toMatch(/^Run the init as root \(user 0\)/);
     expect(() => readdirSync(join(directory, 'secrets'))).toThrow();
   });
@@ -157,14 +157,14 @@ describe('gym-app init', () => {
 
   it('writes the files but fails without an address for the setup link', () => {
     const io = { stdout: vi.fn(), stderr: vi.fn() };
-    expect(runInit({ root: true, chown: vi.fn() }, io, fileEnv())).toBe(1);
+    expect(runInit({ root: true, chown: vi.fn() }, io, fileEnv())).toBe(initRefusalStatus);
     expect(io.stderr).toHaveBeenCalledWith('Set GYM_HOSTNAME or PUBLIC_ORIGIN to print the setup link');
     expect(read('setup_token')).toMatch(/^[0-9a-f]{64}$/);
   });
 
   it('fails without a setup token rather than print a link that cannot work', () => {
     const result = run({ AUTH_SECRET_FILE: fileEnv().AUTH_SECRET_FILE });
-    expect(result.status).toBe(1);
+    expect(result.status).toBe(initRefusalStatus);
     expect(result.stdout).toEqual([`generated AUTH_SECRET_FILE ${path('auth_secret')}`]);
     expect(result.stderr).toEqual(['Set SETUP_TOKEN_FILE or SETUP_TOKEN to print the setup link']);
   });
@@ -182,7 +182,7 @@ describe('gym-app init', () => {
   ])('refuses to seed %s from a value its reader rejects, writing nothing, and seeds it once corrected', (name, value, requirement, corrected) => {
     const env = fileEnv();
     const result = run({ ...env, [name]: value });
-    expect(result.status).toBe(1);
+    expect(result.status).toBe(initRefusalStatus);
     expect(result.stderr).toEqual([
       `${name} must ${requirement} to make the file ${name}_FILE names: correct or unset it and run the init again. Refusing to start`,
     ]);
@@ -197,7 +197,7 @@ describe('gym-app init', () => {
   it('refuses two secrets on one file, whether new, spelled another way or linked, writing nothing', () => {
     const env = fileEnv();
     const shared = run({ ...env, MAINTENANCE_PASSWORD_FILE: env.APP_PASSWORD_FILE });
-    expect(shared.status).toBe(1);
+    expect(shared.status).toBe(initRefusalStatus);
     expect(shared.stderr).toEqual([
       `APP_PASSWORD_FILE and MAINTENANCE_PASSWORD_FILE name the same file: ${env.APP_PASSWORD_FILE}. Give each secret its own file. Refusing to start`,
     ]);
@@ -219,7 +219,7 @@ describe('gym-app init', () => {
     const env = fileEnv();
     links.failure = 'EPERM';
     const result = run(env);
-    expect(result.status).toBe(1);
+    expect(result.status).toBe(initRefusalStatus);
     expect(result.stderr).toEqual([
       `The directory ${join(directory, 'secrets')} doesn't support hard links (EPERM), which the init needs to put each secret file in place whole; ` +
       'some SMB and CIFS mounts lack them. Keep the secret files on a named volume or a local disk. Refusing to start',
@@ -236,7 +236,7 @@ describe('gym-app init', () => {
     links.failure = 'ENOSPC';
     links.afterCheck = true;
     const result = run(env);
-    expect(result.status).toBe(1);
+    expect(result.status).toBe(initRefusalStatus);
     expect(result.stderr).toEqual([
       `The init can't put the file ${bootstrapSecrets[0].file} names in place: ${env[bootstrapSecrets[0].file]} (ENOSPC). Refusing to start`,
     ]);
@@ -250,7 +250,7 @@ describe('gym-app init', () => {
       if (existing.endsWith('.partial')) rmSync(existing);
     };
     const result = run(env);
-    expect(result.status).toBe(1);
+    expect(result.status).toBe(initRefusalStatus);
     expect(result.stderr).toEqual([
       `The init can't put the file ${bootstrapSecrets[0].file} names in place: ${env[bootstrapSecrets[0].file]} (ENOENT). Refusing to start`,
     ]);
@@ -273,7 +273,15 @@ describe('gym-app init', () => {
     expect(result.stdout.slice(0, -1)).toEqual(bootstrapSecrets.map(secret => `kept ${secret.file} ${env[secret.file]}`));
     expect(result.stdout.at(-1)).toBe(`Setup link: https://gym.example.org/setup#token=${made}`);
     // A variable that differs from what the other init made is refused, as for any existing file.
-    expect(run({ ...env, AUTH_SECRET: 'f'.repeat(64) }).status).toBe(1);
+    expect(run({ ...env, AUTH_SECRET: 'f'.repeat(64) }).status).toBe(initRefusalStatus);
+  });
+
+  it('returns 1 rather than the refusal status on an unexpected failure', () => {
+    const io = { stdout: vi.fn<(line: string) => void>(), stderr: vi.fn<(line: string) => void>() };
+    const status = runInit({ root: true, chown: () => { throw Object.assign(new Error('EIO: i/o error'), { code: 'EIO' }); } }, io,
+      { GYM_HOSTNAME: 'gym.example.org', ...fileEnv() });
+    expect(status).toBe(1);
+    expect(io.stderr).toHaveBeenCalledWith('EIO: i/o error');
   });
 
   it.each([['an hour old', -60 * 60_000], ['dated ahead, as a network volume\'s clock may', 10 * 60_000], ['new', 0]])(
@@ -363,7 +371,7 @@ describe('gym-app init', () => {
     rmSync(env.APP_PASSWORD_FILE!);
     const before = snapshot();
     const refused = run(env, true, () => { throw new Error('The init waited'); });
-    expect(refused.status).toBe(1);
+    expect(refused.status).toBe(initRefusalStatus);
     expect(refused.stdout).toEqual([]);
     expect(refused.stderr).toEqual([
       `The file APP_PASSWORD_FILE names is missing: ${env.APP_PASSWORD_FILE}. The file APP_ENCRYPTION_KEY_FILE names is missing: ${env.APP_ENCRYPTION_KEY_FILE}. ` +
@@ -393,7 +401,7 @@ describe('gym-app init', () => {
 
   it('refuses a name --regenerate doesn\'t know, writing nothing', () => {
     const result = run({ ...fileEnv(), INIT_REGENERATE: 'APP_ENCRYPTION_KEY,APP_KEY' });
-    expect(result.status).toBe(1);
+    expect(result.status).toBe(initRefusalStatus);
     expect(result.stderr).toEqual([
       `--regenerate and INIT_REGENERATE take the names of bootstrap secrets (${bootstrapSecrets.map(secret => secret.name).join(', ')}), not "APP_KEY". Refusing to start`,
     ]);

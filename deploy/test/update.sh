@@ -350,7 +350,33 @@ awk '/^  init:/ { inside = 1 } inside && /^[^ ]/ { exit } inside' "$source_dir/c
 in_lib "$temporary" secret_files_init > "$temporary/lib-init"
 diff "$temporary/compose-init" "$temporary/lib-init" || { echo "lib.sh's init differs from compose.yaml's." >&2; exit 1; }
 # The init emulated on the case's own volume, as gym-app init does it: every value checked against its file before any
-# file is written; the app refuses to start on a file that differs from .env.
+# file is written; a refusal exits 3, any other failure exits its own status, and the effective Compose entrypoint from
+# compose.yaml overridden by .secret-files.next runs it.
+cat > "$temporary/bin/gym-app" <<'MOCK'
+#!/bin/sh
+set -eu
+[ "${1:-}" = init ] || exit 99
+names='POSTGRES_PASSWORD APP_PASSWORD MAINTENANCE_PASSWORD APP_ENCRYPTION_KEY AUTH_SECRET SETUP_TOKEN'
+env_value() { awk -v key="$1" 'index($0, key "=") == 1 { value = substr($0, length(key) + 2) } END { print value }' "$INSTALL/.env"; }
+volume_file() { printf '%s/.volume/%s\n' "$INSTALL" "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"; }
+if [ "${GYM_APP_INIT_STATUS:-0}" -ne 0 ]; then
+  [ -z "${GYM_APP_INIT_STDERR:-}" ] || printf '%s\n' "$GYM_APP_INIT_STDERR" >&2
+  exit "$GYM_APP_INIT_STATUS"
+fi
+for name in $names; do
+  if [ -f "$(volume_file "$name")" ] && [ "$(cat "$(volume_file "$name")")" != "$(env_value "$name")" ]; then
+    echo "$name is set and differs from the file ${name}_FILE names; remove one of the two. Refusing to start." >&2
+    exit 3
+  fi
+done
+mkdir -p "$INSTALL/.volume"
+for name in $names; do
+  if [ -f "$(volume_file "$name")" ]; then echo "kept ${name}_FILE"
+  else printf '%s' "$(env_value "$name")" > "$(volume_file "$name")"; echo "seeded ${name}_FILE"; fi
+done
+printf 'Setup link: https://gym.example.com/setup#token=%s\n' "$(env_value SETUP_TOKEN)"
+MOCK
+chmod 0700 "$temporary/bin/gym-app"
 cat > "$temporary/bin/docker" <<'MOCK'
 #!/bin/sh
 set -eu
@@ -358,25 +384,48 @@ printf '%s IMAGE=%s\n' "$*" "${APP_IMAGE:-configured}" >> "$CALLS"
 names='POSTGRES_PASSWORD APP_PASSWORD MAINTENANCE_PASSWORD APP_ENCRYPTION_KEY AUTH_SECRET SETUP_TOKEN'
 env_value() { awk -v key="$1" 'index($0, key "=") == 1 { value = substr($0, length(key) + 2) } END { print value }' "$INSTALL/.env"; }
 volume_file() { printf '%s/.volume/%s\n' "$INSTALL" "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"; }
+init_entrypoint() {
+  entrypoint=
+  while [ "$#" -gt 0 ]; do
+    if [ "$1" = -f ] && [ "$#" -ge 2 ]; then
+      candidate=$(awk '
+        /^  init:[[:space:]]*$/ { in_init = 1; next }
+        in_init && (/^  [^ ]/ || /^[^ ]/) { in_init = 0; in_ep = 0; in_cmd = 0 }
+        in_init && /^    entrypoint:[[:space:]]*$/ { in_ep = 1; next }
+        in_ep && /^    [^ ]/ { in_ep = 0; in_cmd = 0 }
+        in_ep && /^      - >-[[:space:]]*$/ { in_cmd = 1; next }
+        in_cmd && /^        / {
+          line = $0; sub(/^        /, "", line)
+          out = (out == "" ? line : out " " line)
+          next
+        }
+        in_cmd { in_cmd = 0 }
+        END { if (out != "") { gsub(/\$\$/, "$", out); print out } }
+      ' "$2")
+      [ -z "$candidate" ] || entrypoint=$candidate
+      shift 2
+    else
+      shift
+    fi
+  done
+  [ -n "$entrypoint" ] || { echo 'The init service has no entrypoint.' >&2; exit 96; }
+  marker="$INSTALL/lib.sh"
+  [ "${INIT_OLD_IMAGE:-false}" != true ] || marker="$INSTALL/.no-secret-files-sh"
+  printf '%s\n' "$entrypoint" | awk -v m="$marker" '
+    { i = index($0, "/app/deploy/secret-files.sh"); if (i) $0 = substr($0, 1, i - 1) m substr($0, i + length("/app/deploy/secret-files.sh")); print }
+  '
+}
 case "$*" in
   'image inspect example:v1.0.1-local --format {{.Id}}') echo sha256:next ;;
   'image inspect '*) echo sha256:previous ;;
   *' ps --status running --services') echo app ;;
+  *' exec -T app gym-app auto-update check') echo 'setup=false' ;;
   *' config app') [ "${CONFIG_STATUS:-0}" -eq 0 ] || exit "$CONFIG_STATUS"; printf '    environment:\n      TENANCY: %s\n' "${APP_TENANCY:-single}" ;;
   *' --profile init run --rm --no-deps -T init')
     case "$*" in *"-f $INSTALL/.secret-files.next "*) [ -f "$INSTALL/.secret-files.next" ] ;; *) exit 97 ;; esac
     [ "${INIT_STATUS:-0}" -eq 0 ] || exit "$INIT_STATUS"
-    for name in $names; do
-      if [ -f "$(volume_file "$name")" ] && [ "$(cat "$(volume_file "$name")")" != "$(env_value "$name")" ]; then
-        echo "$name is set and differs from the file ${name}_FILE names; remove one of the two. Refusing to start." >&2
-        exit 4
-      fi
-    done
-    mkdir -p "$INSTALL/.volume"
-    for name in $names; do
-      if [ -f "$(volume_file "$name")" ]; then echo "kept ${name}_FILE"
-      else printf '%s' "$(env_value "$name")" > "$(volume_file "$name")"; echo "seeded ${name}_FILE"; fi
-    done ;;
+    entrypoint=$(init_entrypoint "$@")
+    exec sh -c "$entrypoint" ;;
   *'up -d '*)
     case "$*" in
       *"-f $INSTALL/secret-files.yaml "*)
@@ -428,11 +477,13 @@ grep ' -T init IMAGE=' "$CALLS" | tail -n 1 | grep -q ' IMAGE=example:v1.0.1-loc
 files_adopted
 grep -qx '  init:' "$case_dir/secret-files.yaml"
 grep -qx '  secrets:' "$case_dir/secret-files.yaml"
-# Its own compose.yaml's init: secret-files.yaml only points the app at the files.
+# Its own compose.yaml's init: secret-files.yaml overrides only its entrypoint and points the app at the files.
 files_install current files
 updated
 files_adopted
-if grep -q -e '^  init:' -e '^volumes:' "$case_dir/secret-files.yaml"; then echo 'secret-files.yaml repeats compose.yaml.' >&2; exit 1; fi
+grep -qx '  init:' "$case_dir/secret-files.yaml"
+grep -qx '    entrypoint:' "$case_dir/secret-files.yaml"
+if grep -q -e '^    image:' -e '^volumes:' "$case_dir/secret-files.yaml"; then echo 'secret-files.yaml repeats compose.yaml.' >&2; exit 1; fi
 # A file that differs from .env (a key an older rotate-key.sh changed in .env alone): the update goes on, and the app
 # reads .env alone, without the warning naming a value.
 files_install differs files
@@ -451,30 +502,95 @@ grep -Eqx '[0-9a-f]{64}' "$case_dir/.secret-files.refused"
 if grep -q private- "$case_dir/.secret-files.refused"; then echo 'The refusal marker holds a secret.' >&2; exit 1; fi
 refused_digest=$(cat "$case_dir/.secret-files.refused")
 if grep -qF "$refused_digest" "$CALLS" "$temporary/output"; then echo 'The digest reached a command line or the output.' >&2; exit 1; fi
-# The next run (the hourly timer's) starts no init and logs no warning while .env and the image are unchanged.
-repeat_run() {
+# The hourly --patch run honours the marker: no init and no warning while .env and the image are unchanged.
+patch_run() {
+  : > "$CALLS"
+  env "$@" sh "$case_dir/update.sh" --patch > "$temporary/output" 2>&1 \
+    || { echo 'The patch run failed:' >&2; cat "$temporary/output" >&2; exit 1; }
+  grep -qx 'The gym is not set up yet; nothing to update.' "$temporary/output"
+  no_secret
+}
+manual_run() {
   : > "$CALLS"
   sh "$case_dir/update.sh" --unsigned example:v1.0.1-local > "$temporary/output" 2>&1 \
-    || { echo 'The repeated run failed:' >&2; cat "$temporary/output" >&2; exit 1; }
+    || { echo 'The manual run failed:' >&2; cat "$temporary/output" >&2; exit 1; }
   grep -qx 'Already on the requested image.' "$temporary/output"
   no_secret
 }
-repeat_run
-if grep -q ' -T init' "$CALLS"; then echo 'Ran the init again for a refused check.' >&2; exit 1; fi
+patch_run
+if grep -q ' -T init' "$CALLS"; then echo 'Ran the init again on a --patch run for a refused check.' >&2; exit 1; fi
 if grep -q -e 'could not be checked' -e 'differs from the file' "$temporary/output"; then echo 'Repeated the refusal warning.' >&2; exit 1; fi
 [ "$(cat "$case_dir/.secret-files.refused")" = "$refused_digest" ]
-# A changed .env checks again: here its value now equals the file, so the files are adopted and the marker goes.
-awk 'index($0, "AUTH_SECRET=") == 1 { print "AUTH_SECRET=private-other-secret"; next } { print }' "$case_dir/.env" > "$case_dir/.env.edited"
-mv "$case_dir/.env.edited" "$case_dir/.env"
-repeat_run
+# A manual run ignores the marker and checks again: while the cause stays, it warns and keeps the marker; once the cause
+# is fixed without changing .env or the image, a --patch run still skips, and a manual run adopts the files and clears it.
+manual_run
+grep -q ' -T init' "$CALLS"
+grep -q 'AUTH_SECRET is set and differs from the file AUTH_SECRET_FILE names' "$temporary/output"
+[ ! -e "$case_dir/secret-files.yaml" ]
+[ "$(cat "$case_dir/.secret-files.refused")" = "$refused_digest" ]
+printf '%s' "$(env_of AUTH_SECRET)" > "$case_dir/.volume/auth_secret"
+patch_run
+if grep -q ' -T init' "$CALLS"; then echo 'A --patch run ignored the refusal marker.' >&2; exit 1; fi
+[ ! -e "$case_dir/secret-files.yaml" ]
+manual_run
 grep -q ' -T init' "$CALLS"
 [ -f "$case_dir/secret-files.yaml" ]
 [ ! -e "$case_dir/.secret-files.refused" ]
-# After a sync that succeeded, every later run checks again: deleting secret-files.yaml has the next one run the init.
+# A changed .env makes the hourly --patch run check again: here its value now equals the file, so the files are adopted
+# and the marker goes.
 rm "$case_dir/secret-files.yaml"
-repeat_run
+printf '%s' private-other-secret > "$case_dir/.volume/auth_secret"
+patch_run
+[ -f "$case_dir/.secret-files.refused" ]
+awk 'index($0, "AUTH_SECRET=") == 1 { print "AUTH_SECRET=private-other-secret"; next } { print }' "$case_dir/.env" > "$case_dir/.env.edited"
+mv "$case_dir/.env.edited" "$case_dir/.env"
+patch_run
 grep -q ' -T init' "$CALLS"
 [ -f "$case_dir/secret-files.yaml" ]
+[ ! -e "$case_dir/.secret-files.refused" ]
+# After a sync that succeeded, every later run checks again: deleting secret-files.yaml has the next --patch run run the init.
+rm "$case_dir/secret-files.yaml"
+patch_run
+grep -q ' -T init' "$CALLS"
+[ -f "$case_dir/secret-files.yaml" ]
+# A non-refusal failure from gym-app init (a full disk, EIO, or Node's own exit 1 or 4) isn't mapped to refusal 4: no
+# marker is written, so the next --patch run tries again once the cause clears.
+files_install init-non-refusal files
+in_lib "$case_dir" secret_files_text > "$case_dir/secret-files.yaml"
+updated GYM_APP_INIT_STATUS=1 GYM_APP_INIT_STDERR='ENOSPC: no space left on device'
+[ ! -e "$case_dir/secret-files.yaml" ]
+[ ! -e "$case_dir/.secret-files.refused" ]
+grep -qF 'ENOSPC: no space left on device' "$temporary/output"
+grep -qF 'checks the bootstrap secrets in .env against their files could not run (reason above)' "$temporary/output"
+if grep -qF 'could not be checked' "$temporary/output"; then echo 'Treated a non-refusal init failure as a refusal.' >&2; exit 1; fi
+if grep -q 'secret-files.yaml up -d ' "$CALLS"; then echo 'Started the app on files after a non-refusal failure.' >&2; exit 1; fi
+patch_run GYM_APP_INIT_STATUS=4 GYM_APP_INIT_STDERR='Node internal evaluation failure'
+[ ! -e "$case_dir/secret-files.yaml" ]
+[ ! -e "$case_dir/.secret-files.refused" ]
+grep -qF 'checks the bootstrap secrets in .env against their files could not run (reason above)' "$temporary/output"
+patch_run
+grep -q ' -T init' "$CALLS"
+[ -f "$case_dir/secret-files.yaml" ]
+# An install whose compose.yaml keeps the older init (without exit 4): secret-files.yaml overrides its entrypoint with
+# lib.sh's, so a refusal still exits 4, writes the marker and removes secret-files.yaml.
+files_install older-init files
+# shellcheck disable=SC2016 # Literal Compose text, not shell expansion.
+awk 'index($0, "out=$$(gym-app init)") { print "        out=$$(gym-app init) || exit;"; next } { print }' "$case_dir/compose.yaml" > "$case_dir/compose.yaml.old"
+mv "$case_dir/compose.yaml.old" "$case_dir/compose.yaml"
+# shellcheck disable=SC2016 # Literal Compose text, not shell expansion.
+grep -qF 'out=$$(gym-app init) || exit;' "$case_dir/compose.yaml"
+mkdir "$case_dir/.volume"
+printf '%s' private-other-secret > "$case_dir/.volume/auth_secret"
+in_lib "$case_dir" secret_files_text > "$case_dir/secret-files.yaml"
+updated
+[ ! -e "$case_dir/secret-files.yaml" ]
+[ -s "$case_dir/.secret-files.refused" ]
+grep -qF 'could not be checked against their files (reason above)' "$temporary/output"
+printf '%s' "$(env_of AUTH_SECRET)" > "$case_dir/.volume/auth_secret"
+manual_run
+[ -f "$case_dir/secret-files.yaml" ]
+[ ! -e "$case_dir/.secret-files.refused" ]
+grep -qx '    entrypoint:' "$case_dir/secret-files.yaml"
 # An init that can't run at all (a Compose or volume error) isn't a refusal: no marker, so the next run tries again.
 files_install init-fails files
 in_lib "$case_dir" secret_files_text > "$case_dir/secret-files.yaml"
@@ -486,9 +602,10 @@ if grep -q 'secret-files.yaml up -d ' "$CALLS"; then echo 'Started the app on fi
 # An image from before the files changes nothing; nor does an install whose .env lacks them, nor a multi-gym app, which
 # stops reading the files.
 files_install old-image files
-updated INIT_STATUS=3
+updated INIT_OLD_IMAGE=true
 [ ! -e "$case_dir/secret-files.yaml" ]
 [ ! -e "$case_dir/.volume" ]
+[ ! -e "$case_dir/.secret-files.refused" ]
 make_install no-secrets
 export INSTALL="$case_dir"
 updated

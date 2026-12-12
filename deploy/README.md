@@ -538,8 +538,9 @@ Setup link: https://gym.example.org/setup#token=…
 The setup link is built from `PUBLIC_ORIGIN`, else `https://` plus
 `GYM_HOSTNAME`, and the setup token's file, else `SETUP_TOKEN`; it is the only
 line that holds a secret. It exits `0` when every file is in place and the link
-printed. It exits `1` with a message on stderr otherwise, including after writing
-the files when neither address variable is set. Running it again changes nothing.
+printed, `3` when it refuses (a differing, unusable, unreadable or unwritable
+file, no root, or a missing address or token for the link), and `1` on any other
+failure, with a message on stderr. Running it again changes nothing.
 With `HTTPS_ROUTE` set it first checks the address against the route, and with
 `PLAINGYM_ORIGIN_NONCE_FILE` set it keeps or makes the origin check's files and prints,
 in place of the link, that `gym-app init --setup-link` will print it once the address
@@ -563,15 +564,17 @@ a rollback; only `rotate-key.sh` changes a secret, in `.env` and in its file.
   a read-only root filesystem and only `CHOWN` and `DAC_OVERRIDE`, the six values
   from `.env` with their `<NAME>_FILE` paths, and the `secrets` volume. It exits
   `3` and writes nothing when the image predates the files, exits `4` when
-  `gym-app init` refuses (its exit `1`), so the host scripts tell a refusal from
-  a container that couldn't start or failed another way, and leaves the setup
-  link out of its output.
+  `gym-app init` refuses (its exit `3`), so the host scripts tell a refusal from
+  a container that couldn't start or failed another way (including `gym-app init`'s
+  exit `1`), and leaves the setup link out of its output.
 * The host scripts run it with `docker compose run --rm init`, which seeds each
   missing file from `.env` and keeps one that exists. Once every file equals
   `.env`, they write `secret-files.yaml` beside `compose.yaml`. It gives the app
   the five files it reads (all but `POSTGRES_PASSWORD_FILE`) and the volume,
-  read-only, beside the `.env` values; for a `compose.yaml` from before the init,
-  it brings the init and the volume too. PostgreSQL reads its passwords from
+  read-only, beside the `.env` values, and always overrides `init`'s `entrypoint`
+  with this release's (so an install whose `compose.yaml` has an older `init`
+  still reads refusals right); for a `compose.yaml` from before the init, it
+  brings the whole init service and the volume too. PostgreSQL reads its passwords from
   `.env`, as before. No `COMPOSE_FILE` lists `secret-files.yaml`: the host scripts
   add it to each of their Compose calls, after `compose.yaml` and before the
   install's own files, so the previous release's scripts never load it, and an
@@ -590,11 +593,14 @@ a rollback; only `rotate-key.sh` changes a secret, in `.env` and in its file.
 * After a refusal the scripts write `.secret-files.refused` beside `.env` (mode
   0600): a SHA-256, made by `sha256sum` on the host, of `.env`'s six secret
   lines and the image whose init refused. It holds no value. While it matches
-  `.env` and the running image, `update.sh` skips its start-of-run check, so the
-  hourly timer neither starts the init again nor repeats the warning; a changed
-  `.env` or image checks again, and a check that succeeds removes the file.
-  After you fix the cause the init named some other way (a full disk, say),
-  delete `.secret-files.refused` so the next run checks again. An
+  `.env` and the running image, `update.sh --patch` skips its start-of-run check,
+  so the hourly timer neither starts the init again nor repeats the warning; a
+  changed `.env` or image checks again, and a check that succeeds removes the
+  file. Manual `./update.sh` runs (and `--rollback` and `--request`) ignore
+  `.secret-files.refused` and check again, so after you fix the cause the init
+  named without changing `.env` or the image, running `./update.sh` (or deleting
+  `.secret-files.refused` before the next hourly run) adopts the files and
+  removes the marker. An
   init that couldn't run leaves no such file, so the next run tries again. An earlier
   release's `rotate-key.sh`, run after a rollback, leaves the key's file behind
   this way, as it changes `.env` alone; run this release's `./rotate-key.sh`

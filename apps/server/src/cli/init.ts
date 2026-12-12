@@ -350,10 +350,14 @@ export function initSetupLink(env: NodeJS.ProcessEnv): string {
 
 type Io = { stdout(line: string): void; stderr(line: string): void };
 
+/** Exit status `runInit` returns for a `SecretFileError` refusal, distinct from unexpected failures (1) and bad usage (2). */
+export const initRefusalStatus = 3;
+
 /**
  * `gym-app init`: checks the HTTPS route when `HTTPS_ROUTE` is set, prints what it did with each file, then the setup
  * link. With `PLAINGYM_ORIGIN_NONCE_FILE` set it also keeps or makes the origin check's files, and leaves the link to
- * `gym-app init --setup-link`, which prints it once the gym's address reaches this install. Returns the exit status.
+ * `gym-app init --setup-link`, which prints it once the gym's address reaches this install. Returns the exit status:
+ * 0 on success, `initRefusalStatus` (3) on a `SecretFileError` refusal, and 1 on any other failure.
  */
 export function runInit(options: InitOptions, io: Io, env: NodeJS.ProcessEnv = process.env): number {
   try {
@@ -367,7 +371,7 @@ export function runInit(options: InitOptions, io: Io, env: NodeJS.ProcessEnv = p
     return 0;
   } catch (error) {
     io.stderr(error instanceof Error ? error.message : 'The init failed');
-    return 1;
+    return error instanceof SecretFileError ? initRefusalStatus : 1;
   }
 }
 

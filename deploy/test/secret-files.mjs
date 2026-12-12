@@ -84,7 +84,7 @@ try {
   assert.deepEqual(again.slice(0, -1), Object.entries(files).map(([name, path]) => `kept ${name} ${path}`));
   assert.equal(again.at(-1), first.at(-1));
   const conflict = attempt(['run', '--rm', '-T', '-e', `AUTH_SECRET=${other}`, 'init']);
-  assert.equal(conflict.status, 1, conflict.stderr);
+  assert.equal(conflict.status, 3, conflict.stderr);
   assert.match(conflict.stderr, /AUTH_SECRET is set and differs from the file AUTH_SECRET_FILE names/);
   assert.doesNotMatch(conflict.stderr + conflict.stdout, new RegExp(other));
   assert.equal(inspect(), made, 'the init never changes a file');

@@ -89,29 +89,46 @@ secret_files_apply() {
 }
 # The file name of a secret in the volume: its variable in lower case.
 secret_file() { printf '%s/%s\n' "$secret_directory" "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"; }
+# The init service's entrypoint, shared by secret_files_init and secret_files_text so an install whose compose.yaml
+# already has an older init still gets this release's refusal mapping. An image from before the files has no init and
+# exits 3; gym-app init's own refusal (exit 3) is mapped alone to 4, and any other failure (exit 4 included, so it is
+# never mistaken for a refusal) exits non-zero other than 3 or 4. The setup link stays out of the output, and the
+# status is the init's, never grep's.
+# shellcheck disable=SC2016 # Compose and the container expand these, not this shell.
+secret_files_init_entrypoint() {
+  printf '%s\n' '    entrypoint:' '      - sh' '      - -c' '      - >-' \
+    '        [ -f /app/deploy/secret-files.sh ] || exit 3;' \
+    '        out=$$(gym-app init) || { status=$$?; [ "$$status" -ne 3 ] || exit 4; [ "$$status" -ne 4 ] || exit 1; exit "$$status"; };' \
+    '        printf "%s\n" "$$out" | grep -v "^Setup link: " || true'
+}
 # The init service, exactly as compose.yaml defines it (deploy/test/update.sh compares the two). It runs as root to
-# give each file its owner and mode, with no network; its profile keeps `docker compose up` from starting it. An image
-# from before the files has no init and exits 3, and the init's own refusal (gym-app init's 1) exits 4, so a container
-# that can't start or fails another way is told apart from it. The setup link the init prints last stays out of the
-# output, and the status is the init's, never grep's.
+# give each file its owner and mode, with no network; its profile keeps `docker compose up` from starting it.
 # shellcheck disable=SC2016 # Compose and the container expand these, not this shell.
 secret_files_init() {
   printf '%s\n' '  init:' '    image: ${APP_IMAGE:?set an explicit version or digest}' '    profiles: [init]' '    user: "0"' \
     '    network_mode: none' '    read_only: true' '    cap_drop: [ALL]' '    cap_add: [CHOWN, DAC_OVERRIDE]' \
-    '    security_opt: [no-new-privileges:true]' '    entrypoint:' '      - sh' '      - -c' '      - >-' \
-    '        [ -f /app/deploy/secret-files.sh ] || exit 3;' '        out=$$(gym-app init) || { status=$$?; [ "$$status" -ne 1 ] || exit 4; exit "$$status"; };' \
-    '        printf "%s\n" "$$out" | grep -v "^Setup link: " || true' '    environment:' '      GYM_HOSTNAME: ${GYM_HOSTNAME:?required}'
+    '    security_opt: [no-new-privileges:true]'
+  secret_files_init_entrypoint
+  printf '%s\n' '    environment:' '      GYM_HOSTNAME: ${GYM_HOSTNAME:?required}'
   for secret_name in $secret_names; do printf '      %s: ${%s:?required}\n' "$secret_name" "$secret_name"; done
   for secret_name in $secret_names; do printf '      %s_FILE: %s\n' "$secret_name" "$(secret_file "$secret_name")"; done
   printf '%s\n' '    volumes:' "      - secrets:$secret_directory"
 }
 # The text of secret-files.yaml: the app reads the five files it uses (never POSTGRES_PASSWORD's, which its user can't
-# read), beside the .env values they equal. For a compose.yaml from before the files, also the init and its volume.
+# read), beside the .env values they equal. It always overrides the init service's entrypoint with this release's, so
+# an install whose compose.yaml has an older init still reads refusals right; for a compose.yaml from before the files,
+# it adds the whole init service and its volume.
 secret_files_text() {
   printf '%s\n' "# Written by the host scripts; don't edit. The app reads its bootstrap secrets from the files the init wrote" \
     '# from .env, which keeps them too (deploy/README.md, "Secret files"). Delete it to have the app read .env alone.' 'services:'
   secret_files_own=false
-  grep -q '^  init:[[:space:]]*$' "$ROOT/compose.yaml" || { secret_files_own=true; secret_files_init; }
+  if grep -q '^  init:[[:space:]]*$' "$ROOT/compose.yaml"; then
+    printf '%s\n' '  init:'
+    secret_files_init_entrypoint
+  else
+    secret_files_own=true
+    secret_files_init
+  fi
   printf '%s\n' '  app:' '    environment:'
   for secret_name in $secret_names; do
     [ "$secret_name" = POSTGRES_PASSWORD ] || printf '      %s_FILE: %s\n' "$secret_name" "$(secret_file "$secret_name")"
@@ -128,14 +145,14 @@ secret_compose() (
   compose_exec_with "$ROOT/.secret-files.next" "$secret_compose_image" --profile init "$@"
 )
 # The refusal marker: after the init refused, the SHA-256 of .env's six secret lines and the image it ran, so update.sh's
-# expand step doesn't run the same refused check every hour (secret_files_refused). sha256sum on the host reads the
-# lines through a pipe, never a command line, and the digest goes only to the marker (mode 0600).
+# hourly --patch expand step doesn't run the same refused check every hour (secret_files_refused). sha256sum on the host
+# reads the lines through a pipe, never a command line, and the digest goes only to the marker (mode 0600).
 secret_files_digest() { # IMAGE
   { awk -v names=" $secret_names " '{ key = $0; sub(/=.*/, "", key) } key != $0 && index(names, " " key " ")' "$ROOT/.env" \
       || echo 'unreadable .env'
     printf '%s\n' "$1"; } | sha256sum | cut -c1-64
 }
-# Whether the marker holds IMAGE's digest of .env as it is now: the init would refuse again, so the check is skipped.
+# Whether the marker holds IMAGE's digest of .env as it is now: the init would refuse again, so a --patch run skips the check.
 secret_files_refused() { # IMAGE
   [ -s "$ROOT/.secret-files.refused" ] || return 1
   secret_digest=$(secret_files_digest "$1") || return 1

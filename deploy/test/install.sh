@@ -264,7 +264,9 @@ done
 init_call=$(grep -n -- "-f $root/.secret-files.next --profile init run --rm --no-deps -T init$" "$CALLS" | cut -d: -f1)
 [ -n "$init_call" ] && [ "$init_call" -lt "$(grep -n ' up -d ' "$CALLS" | head -n 1 | cut -d: -f1)" ]
 grep -qx '      APP_ENCRYPTION_KEY_FILE: /run/secrets/plaingym/app_encryption_key' "$root/secret-files.yaml"
-if grep -q '^  init:' "$root/secret-files.yaml"; then echo "secret-files.yaml repeats compose.yaml's init." >&2; exit 1; fi
+grep -qx '  init:' "$root/secret-files.yaml"
+grep -qx '    entrypoint:' "$root/secret-files.yaml"
+if grep -q -e '^    image:' -e '^volumes:' "$root/secret-files.yaml"; then echo "secret-files.yaml repeats compose.yaml's init." >&2; exit 1; fi
 grep -q -- "-f $root/secret-files.yaml up -d " "$CALLS"
 if grep '^docker' "$CALLS" | grep -q 0123456789abcdef; then echo 'A bootstrap secret reached a command line.' >&2; exit 1; fi
 # The nightly patch update timer runs this install's update.sh.

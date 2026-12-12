@@ -1509,10 +1509,11 @@ fi
 
 # The expand step of the secret files (deploy/README.md, "Secret files"): an install whose files this updater hasn't
 # written yet, such as one an older updater moved to this release, gets them now from .env through the running image's
-# init. The app reads them from its next start; .env keeps every value, and a failure only leaves the app on .env. A
-# check the init refused for this .env and image isn't run again (lib.sh, secret_files_refused): it would only be
-# refused again, every hour.
-if [ ! -f "$ROOT/secret-files.yaml" ] && secret_files_apply && ! secret_files_refused "$current"; then
+# init. The app reads them from its next start; .env keeps every value, and a failure only leaves the app on .env. On
+# a --patch run (the hourly timer), a check the init refused for this .env and image isn't run again (lib.sh,
+# secret_files_refused): it would only be refused again, every hour. Manual, --request and --rollback runs ignore the
+# marker and check again so fixing the cause without changing .env or the image adopts the files and clears it.
+if [ ! -f "$ROOT/secret-files.yaml" ] && secret_files_apply && { [ "$patch" = false ] || ! secret_files_refused "$current"; }; then
   secret_files_sync "$current" || true
 fi
 
