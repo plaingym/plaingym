@@ -235,20 +235,30 @@ describe('the nightly channel', () => {
     expect(await tile({ ...nightlyEnv, APP_VERSION: '1.2.0-nightly.3' }, offered)).toMatchObject({ status: 'healthy',
       details: { currentVersion: '1.2.0-nightly.3', available: false }, message: expect.stringContaining('the newest nightly prerelease or release') });
   });
-  it('offers v1.3.0 to an install on v1.2.0-nightly.9 as a newer minor, also once a nightly of 1.3 was held for changing the database', async () => {
+  it('offers v1.3.0 to an install on v1.2.0-nightly.9 as a newer minor, and says it changes the database once a nightly of 1.3 was held for that', async () => {
     const on = { UPDATE_CHANNEL: 'nightly', APP_VERSION: '1.2.0-nightly.9' };
     const offered = createReleaseCheck({ fetch: answer([release('v1.3.0'), release('v1.3.0-nightly.4', { prerelease: true }),
       release('v1.2.0-nightly.9', { prerelease: true })]), channel: 'nightly', major: 1 });
     expect(await settled(offered, clock.now())).toMatchObject({ version: '1.3.0' });
+    const unheld = await tile(on, offered, nightly());
+    expect(unheld).toMatchObject({ status: 'warning', details: { currentVersion: '1.2.0-nightly.9', latestVersion: '1.3.0', available: true, channel: 'nightly',
+      releaseUrl: 'https://github.com/plaingym/plaingym/releases/tag/v1.3.0' } });
+    expect(unheld.message).toContain('Version 1.3.0 is a newer minor version; this install runs 1.2.0-nightly.9. The nightly update installs it only if it doesn\'t change the database.');
+    expect(unheld.message).toContain('update.sh and the v1.3.0 image');
+    expect(unheld.message).not.toContain('installs automatically');
     const changed = nightly({ attempt: attempt({ result: 'skipped', reason: 'migrations_changed', fromVersion: 'v1.2.0-nightly.9', toVersion: 'v1.3.0-nightly.4' }) });
-    for (const state of [nightly(), changed]) {
-      const result = await tile(on, offered, state);
-      expect(result).toMatchObject({ status: 'warning', details: { currentVersion: '1.2.0-nightly.9', latestVersion: '1.3.0', available: true, channel: 'nightly',
-        releaseUrl: 'https://github.com/plaingym/plaingym/releases/tag/v1.3.0' } });
-      expect(result.message).toContain('Version 1.3.0 is a newer minor version; this install runs 1.2.0-nightly.9. The nightly update installs it only if it doesn\'t change the database.');
-      expect(result.message).toContain('update.sh and the v1.3.0 image');
-      expect(result.message).not.toContain('installs automatically');
-    }
+    const held = await tile(on, offered, changed);
+    expect(held).toMatchObject({ status: 'warning', details: { currentVersion: '1.2.0-nightly.9', latestVersion: '1.3.0', available: true, channel: 'nightly' } });
+    expect(held.message).toContain('It changes the database, so it doesn\'t install by itself');
+    // Same-minor newer nightly keeps the migrations_changed hold while fromVersion is the running version, and drops it once the server moved on.
+    const sameMinor = createReleaseCheck({ fetch: answer([release('v1.2.0-nightly.4', { prerelease: true }), release('v1.2.0-nightly.2', { prerelease: true })]), channel: 'nightly', major: 1 });
+    await settled(sameMinor, clock.now());
+    const heldSameMinor = nightly({ attempt: attempt({ result: 'skipped', reason: 'migrations_changed', fromVersion: 'v1.2.0-nightly.2', toVersion: 'v1.2.0-nightly.3' }) });
+    const kept = await tile({ UPDATE_CHANNEL: 'nightly', APP_VERSION: '1.2.0-nightly.2' }, sameMinor, heldSameMinor);
+    expect(kept).toMatchObject({ status: 'warning', details: { latestVersion: '1.2.0-nightly.4', available: true } });
+    expect(kept.message).toContain('It changes the database, so it doesn\'t install by itself');
+    const movedOn = await tile({ UPDATE_CHANNEL: 'nightly', APP_VERSION: '1.2.0-nightly.3' }, sameMinor, heldSameMinor);
+    expect(movedOn).toMatchObject({ status: 'healthy', details: { latestVersion: '1.2.0-nightly.4', available: false } });
     // The release of the running minor is still taken by itself, unless it changes the database.
     const release120 = createReleaseCheck({ fetch: answer([release('v1.2.0'), release('v1.2.0-nightly.9', { prerelease: true })]), channel: 'nightly', major: 1 });
     await settled(release120, clock.now());
@@ -389,6 +399,11 @@ describe('update_available tile', () => {
     expect(heldTile).toMatchObject({ details: { latestVersion: '1.4.0-nightly.5', available: true } });
     expect(heldTile.message).toContain('update by hand as the updating guide describes');
     expect(heldTile.message).not.toContain('Update now');
+    // A quiet updater container is what to check there too, not the host's timer.
+    const quietMajor = await tile(majorEnv, withMajor, quiet);
+    expect(quietMajor.message).toContain("project's updater container is running");
+    expect(quietMajor.message).not.toContain('systemctl');
+    expect(quietMajor.message).toContain('update by hand as the updating guide describes');
   });
   it('stays healthy for the same version and for a patch, which applies by itself', async () => {
     expect(await tile({}, check('1.2.0'))).toMatchObject({ status: 'healthy', details: { available: false } });

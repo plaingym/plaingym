@@ -13,12 +13,15 @@ updater's own mechanics (its lock, state files and exit codes) are in
 
 A transient download, pull, backup or app-check failure raises the "Patch release not
 installed" banner only after two consecutive skipped attempts. A new install gets 50 hours
-from its first health check before a missing nightly timer raises the banner, including on a
+from its first health check before a missing nightly timer (or, with `UPDATER=sidecar`, a
+quiet updater container) raises the banner, including on a
 hand-installed Compose deployment. An invalid `RELEASE_REPOSITORY` raises a warning headed
 "Updates can't install": patches cannot install until it is a valid `owner/name` and the app
 is restarted. Neither path segment may consist only of dots. A failed check for an older
 patch raises nothing once a newer one is out, because the next nightly check tries the
-newest.
+newest. A nightly skip for a database change is the exception: every later version changes
+the database too, so the banner stays while the server runs the version that check started
+from.
 
 ## Update now
 

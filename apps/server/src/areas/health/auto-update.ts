@@ -83,8 +83,17 @@ export type AutoUpdateAttempt = z.infer<typeof autoUpdateAttemptSchema>;
 
 export interface AutoUpdateOptions { scope?: typeof forGym; settings?: AutoUpdateSettings; tenancy?: TenancyMode;
   state?: (context: StaffProviderContext) => Promise<AutoUpdateState>;
+  /** What installs this server's updates; by default `UPDATER` from `env`. */
+  updater?: Updater;
   /** Where the running version is read (`APP_VERSION`), to leave off the tile a request the server already reached. */
   env?: NodeJS.ProcessEnv }
+/**
+ * What installs this server's updates (`UPDATER`): `sidecar`, the updater container, only for exactly that value; anything
+ * else, unset included, is the server's own `update.sh` (`host`).
+ */
+export function updaterMode(env: NodeJS.ProcessEnv): Updater {
+  return (env.UPDATER ?? '').trim() === 'sidecar' ? 'sidecar' : 'host';
+}
 /** Records and reads the host updater's attempts; the switch itself lives with the gym's settings. */
 /** What the tile reads: the latest attempts (newest first), the last change, and when a restore last replaced the database. */
 export interface AutoUpdateHistory { attempts: AutoUpdateAttempt[]; lastChange: AutoUpdateAttempt | null; restoredAt: string | null }
@@ -169,21 +178,23 @@ const transient = (attempt: AutoUpdateAttempt | null | undefined) => attempt?.re
 export function formatAutoUpdateTime(instant: string, timezone = 'UTC'): string {
   return new Intl.DateTimeFormat(currentFormattingLocale(), { timeZone: timezone, dateStyle: 'medium', timeStyle: 'short' }).format(new Date(instant));
 }
-function staleMessage(state: AutoUpdateState) {
-  return state.attempt ? message('tile.stale', { time: formatAutoUpdateTime(state.attempt.attemptedAt, state.timezone) }) : message('tile.neverRunStale');
+function staleMessage(state: AutoUpdateState, updater: Updater = 'host') {
+  const prefix = updater === 'sidecar' ? 'tile.sidecar.' : 'tile.';
+  return state.attempt ? message(prefix + 'stale', { time: formatAutoUpdateTime(state.attempt.attemptedAt, state.timezone) }) : message(prefix + 'neverRunStale');
 }
 /**
  * Reasons whose wording says the next nightly check tries again. Update now's own refusal ended the owner's request, and
  * the nightly run never installs a minor release, so for that run they say to ask again instead.
  */
 const askAgainReasons: readonly string[] = ['pull_failed', 'rollback_floor_above', 'release_key_copy_failed'];
-/** Whether Update now's own run reported this skip: the request it ended as failed kept the attempt's time. */
-function byUpdateNow(attempt: AutoUpdateAttempt, state: Pick<AutoUpdateState, 'lastRequest'>) {
+/** Whether Update now's own run reported this skip: the request it ended as failed kept the attempt's time, and no new request is pending. */
+function byUpdateNow(attempt: AutoUpdateAttempt, state: Pick<AutoUpdateState, 'request' | 'lastRequest'>) {
+  if (state.request) return false;
   const last = state.lastRequest;
   return attempt.result === 'skipped' && last?.result === 'failed' && last.attemptedAt === attempt.attemptedAt;
 }
 /** The attempt's reason as a sentence; a release held after repeated failures says how many. */
-function reasonText(attempt: AutoUpdateAttempt, state: Pick<AutoUpdateState, 'lastRequest'> = {}) {
+function reasonText(attempt: AutoUpdateAttempt, state: Pick<AutoUpdateState, 'request' | 'lastRequest'> = {}) {
   if (!attempt.reason) return '';
   const updateNow = askAgainReasons.includes(attempt.reason) && byUpdateNow(attempt, state);
   return message((updateNow ? 'reason.updateNow.' : 'reason.') + attempt.reason, { count: count(attempt.failures ?? 2) });
@@ -252,16 +263,16 @@ export function classifyAttempt(state: AutoUpdateState, now: Date): AttemptVerdi
   if (attempt.result === 'up_to_date' || attempt.result === 'updated' || waitingForStable(attempt) || overtaken(attempt)) return 'ok';
   return attempt.result === 'skipped' && attempt.reason === 'disabled' ? 'resumed' : 'problem';
 }
-export function describeAttempt(enabled: boolean, attempt: AutoUpdateAttempt | null, now: Date, metadata: Omit<AutoUpdateState, 'enabled' | 'attempt'> = {}): Pick<Tile, 'status' | 'message'> {
+export function describeAttempt(enabled: boolean, attempt: AutoUpdateAttempt | null, now: Date, metadata: Omit<AutoUpdateState, 'enabled' | 'attempt'> = {}, updater: Updater = 'host'): Pick<Tile, 'status' | 'message'> {
   const state = { ...metadata, enabled, attempt }, verdict = classifyAttempt(state, now);
   if (verdict === 'off') return { status: 'not_configured', message: message('tile.off') };
   if (verdict === 'stale') {
     const error = attempt?.result === 'failed' || (attempt?.result === 'skipped' && refusedReasons.includes(attempt.reason ?? ''));
     if (error && attempt) {
-      const last = describeAttempt(enabled, attempt, new Date(attempt.attemptedAt), metadata);
-      return { status: 'error', message: join(last.message, staleMessage(state)) };
+      const last = describeAttempt(enabled, attempt, new Date(attempt.attemptedAt), metadata, updater);
+      return { status: 'error', message: join(last.message, staleMessage(state, updater)) };
     }
-    return { status: 'warning', message: staleMessage(state) };
+    return { status: 'warning', message: staleMessage(state, updater) };
   }
   if (!attempt) return { status: 'not_configured', message: message('tile.neverRun') };
   // A run that rolled back or failed a later check, then reported the newer versions it refused: its own result first.
@@ -324,18 +335,25 @@ export const requestAutoUpdateState = createRequestAutoUpdateStateReader();
  * release the updater refused on purpose, not to install it by hand. A new install gets time for its first check. Where
  * the updater container installs updates (`updater` is `sidecar`), the step is Update now in Settings → Updates instead,
  * except while the updater has gone quiet: Update now waits for that updater too, so the by-hand update stays the step.
+ * `byHand` keeps that step where Update now offers another version than the held one. A hold for a database change lasts,
+ * whatever newer version is offered, while the server still runs (`running`) the version that attempt started from.
  */
-export function patchHoldReason(state: AutoUpdateState, now: Date, isOlder: (version: string) => boolean, updater: Updater = 'host'): string | null {
+export function patchHoldReason(state: AutoUpdateState, now: Date, isOlder: (version: string) => boolean, updater: Updater = 'host', running?: string,
+  byHand = false): string | null {
   const verdict = classifyAttempt(state, now), attempt = state.attempt;
-  const step = message(updater === 'sidecar' ? 'hold.updateNow' : 'hold.byHand');
+  const step = message(updater === 'sidecar' && !byHand ? 'hold.updateNow' : 'hold.byHand');
   if (verdict === 'off') return message('tile.off') + ' ' + step;
   if (verdict === 'stale') {
     const refused = attempt?.result === 'skipped' && refusedReasons.includes(attempt.reason ?? '') && (!attempt.toVersion || !isOlder(attempt.toVersion));
-    return staleMessage(state) + ' ' + (refused ? reasonText(attempt, state) + ' ' + message('hold.wait') : message('hold.byHand'));
+    return staleMessage(state, updater) + ' ' + (refused ? reasonText(attempt, state) + ' ' + message('hold.wait') : message('hold.byHand'));
   }
   // Healthy on the tile, but no release installs by itself until the next stable minor one, which the owner installs.
   if (verdict === 'ok' && attempt && waitingForStable(attempt)) return reasonText(attempt, state);
-  if (verdict !== 'problem' || !attempt?.reason || (attempt.toVersion && isOlder(attempt.toVersion))) return null;
+  const sameFrom = !!running && !!attempt?.fromVersion && atOrPast(attempt.fromVersion, running) && atOrPast(running, attempt.fromVersion);
+  const dropped = attempt?.reason === 'migrations_changed'
+    ? (running ? !sameFrom : Boolean(attempt.toVersion && isOlder(attempt.toVersion)))
+    : Boolean(attempt?.toVersion && isOlder(attempt.toVersion));
+  if (verdict !== 'problem' || !attempt?.reason || dropped) return null;
   if (transient(attempt) && !transient(state.previousAttempt)) return null;
   // A recovery from a failed rollback says what happened; the release itself is held like any other rollback.
   const reason = attempt.result === 'rolled_back' && attempt.reason === 'rollback_failed' ? message('reason.recovered') : reasonText(attempt, state);
@@ -369,8 +387,9 @@ export function createAutoUpdateHealthProvider(options: AutoUpdateOptions = {}) 
     const details: AutomaticUpdatesHealthDetails = automaticUpdatesHealthDetailsSchema.parse({ enabled,
       lastAttemptAt: lead?.attemptedAt ?? null, result: lead?.result ?? 'never_run',
       fromVersion: lead?.fromVersion ?? null, toVersion: lead?.toVersion ?? null });
-    const described = describeAttempt(enabled, attempt, context.clock.now(), state);
-    const running = runningVersion(options.env ?? process.env).version.trim();
+    const env = options.env ?? process.env, updater = options.updater ?? updaterMode(env);
+    const described = describeAttempt(enabled, attempt, context.clock.now(), state, updater);
+    const running = runningVersion(env).version.trim();
     return { id: 'automatic_updates', checkedAt, details, ...described, message: join(join(described.message, lastChangeText(state)), requestText(state, running)) };
   });
 }

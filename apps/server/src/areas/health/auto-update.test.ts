@@ -154,13 +154,25 @@ describe('automatic updates tile', () => {
     expect(stale.message).toContain('Nov 4, 2026, 3:05 AM');
     expect(stale.message).not.toContain('2026-11-03T');
   });
-  it('warns about a missing timer only after the first-seen grace period', async () => {
+  it('warns about a missing timer only after the first-seen grace period, and names the updater container when sidecar', async () => {
     const f = await fixture();
     expect((await f.tile()).status).toBe('not_configured');
     f.clock.advance(51 * 3_600_000);
-    expect(await f.tile()).toMatchObject({ status: 'warning', message: expect.stringContaining('first seen more than two days ago') });
+    expect(await f.tile()).toMatchObject({ status: 'warning', message: expect.stringContaining('systemctl status plaingym-update.timer') });
     const state = await createAutoUpdateStateReader({ scope: db.forGym })(f.gymId, f.clock);
     expect(patchHoldReason(state, f.clock.now(), () => false)).toContain('update by hand');
+    expect(patchHoldReason(state, f.clock.now(), () => false, 'sidecar')).toContain("project's updater container is running");
+    const sidecarTile = await createAutoUpdateHealthProvider({ scope: db.forGym, settings: f.settings, tenancy: 'single', env: { UPDATER: 'sidecar' } })
+      .read({ gymId: f.gymId, roles: ['owner'], clock: f.clock });
+    expect(sidecarTile).toMatchObject({ status: 'warning', message: expect.stringContaining("project's updater container is running") });
+    expect(sidecarTile.message).not.toContain('systemctl');
+    // A stale attempt also switches between timer and updater container in both languages.
+    await f.attempts.record(f.gymId, attempt({ attemptedAt: '2026-11-01T00:00:00Z' }));
+    const ptSidecar = await withLocale({ language: 'pt-BR', formattingLocale: 'pt-BR' }, () =>
+      createAutoUpdateHealthProvider({ scope: db.forGym, settings: f.settings, tenancy: 'single', env: { UPDATER: 'sidecar' } })
+        .read({ gymId: f.gymId, roles: ['owner'], clock: f.clock }));
+    expect(ptSidecar.message).toContain('contêiner de atualização do projeto está rodando');
+    expect(ptSidecar.message).not.toContain('systemctl');
   });
   it('waits for two distinct consecutive transient skips, resetting after a good check', async () => {
     const f = await fixture(), read = createAutoUpdateStateReader({ scope: db.forGym });
@@ -501,6 +513,15 @@ describe('gym-app auto-update', () => {
     const state = await createAutoUpdateStateReader({ scope: db.forGym, settings: f.settings })(f.gymId, f.clock);
     const hold = patchHoldReason({ ...state, previousAttempt: state.attempt }, f.clock.now(), () => false);
     expect(hold).toContain(askAgain.en);
+    // Once the owner asks again, the neutral reason text is used while the new request is pending.
+    await f.settings.requestUpdate({ gymId: f.gymId, actor: { kind: 'user', userId: f.user.id } }, { version: '1.3.0', revision: (await f.settings.request(f.gymId)).revision });
+    const pendingEnglish = await f.tile(), pendingPortuguese = await portuguese();
+    expect(pendingEnglish.message).toContain(nightlyText.en);
+    expect(pendingEnglish.message).not.toContain(askAgain.en);
+    expect(pendingPortuguese.message).toContain(nightlyText['pt-BR']);
+    expect(pendingPortuguese.message).not.toContain(askAgain['pt-BR']);
+    const pendingState = await createAutoUpdateStateReader({ scope: db.forGym, settings: f.settings })(f.gymId, f.clock);
+    expect(patchHoldReason({ ...pendingState, previousAttempt: pendingState.attempt }, f.clock.now(), () => false)).toContain(nightlyText.en);
   });
   it('prints the window start hour the owner picked after the timezone', async () => {
     const f = await fixture(), out = f.io();

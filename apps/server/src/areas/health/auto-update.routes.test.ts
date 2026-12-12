@@ -163,4 +163,24 @@ describe('update now routes', () => {
     expect(await b.settings.request(b.gymId)).toMatchObject({ revision: 1, request: null });
     expect(await a.settings.request(a.gymId)).toMatchObject({ revision: 2, request: { version: '1.3.0' } });
   });
+  it('leaves out a pending request the running version already reached', async () => {
+    const f = await fixture('single', { ...sidecar, APP_VERSION: '1.2.9' });
+    expect((await f.ask('owner', { version: '1.3.0', revision: 1, confirmed: true })).status).toBe(200);
+    expect(await f.read(await f.request('owner'))).toMatchObject({ request: { version: '1.3.0' }, requestRevision: 2 });
+    const atVersion = await fixture('single', { ...sidecar, APP_VERSION: '1.3.0' });
+    await atVersion.settings.requestUpdate({ gymId: atVersion.gymId, actor: { kind: 'user', userId: atVersion.user.id } }, { version: '1.3.0', revision: 1 });
+    expect(await atVersion.read(await atVersion.request('owner'))).toMatchObject({ request: null, requestRevision: 2 });
+    const pastVersion = await fixture('single', { ...sidecar, APP_VERSION: '1.3.1' });
+    await pastVersion.settings.requestUpdate({ gymId: pastVersion.gymId, actor: { kind: 'user', userId: pastVersion.user.id } }, { version: '1.3.0', revision: 1 });
+    expect(await pastVersion.read(await pastVersion.request('owner'))).toMatchObject({ request: null, requestRevision: 2 });
+  });
+  it('leaves out the earlier result too while a reached request is still pending', async () => {
+    const f = await fixture('single', { ...sidecar, APP_VERSION: '1.3.0' });
+    const context = { gymId: f.gymId, actor: { kind: 'user', userId: f.user.id } } as const;
+    await f.settings.requestUpdate(context, { version: '1.2.1', revision: 1 });
+    await f.settings.finishRequest(f.gymId, { result: 'failed', fromVersion: '1.2.0', toVersion: '1.2.1', attemptedAt: '2026-11-03T12:00:01Z' });
+    expect(await f.read(await f.request('owner'))).toMatchObject({ request: null, lastRequest: { version: '1.2.1', result: 'failed' } });
+    await f.settings.requestUpdate(context, { version: '1.3.0', revision: 3 });
+    expect(await f.read(await f.request('owner'))).toMatchObject({ request: null, lastRequest: null, requestRevision: 4 });
+  });
 });

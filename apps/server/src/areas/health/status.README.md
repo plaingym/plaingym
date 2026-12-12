@@ -309,8 +309,10 @@ expected to install it, and `warning` with `available: true` when it is not: the
 no check has run for `staleAfterHours` (`auto-update.ts`), or the last attempt skipped, rolled back or failed
 (`patchHoldReason`, which reads the same switch and attempt as the `automatic_updates` tile and shares its
 `classifyAttempt` verdict; a read that fails keeps the quiet answer). An attempt holds back only the release it was about:
-one for an older version than the newest release doesn't, since tonight's check tries the newest. The message carries the
-advice: update by hand for the switch and a stopped timer; never install by hand a release the updater refused on purpose
+one for an older version than the newest release doesn't, since tonight's check tries the newest. A skip for a database
+change (`migrations_changed`) is the exception: it holds whatever newer version is offered while the server still runs the
+version that attempt started from, since every later version changes the database too. The message carries the
+advice: update by hand for the switch and a stopped timer or updater container; never install by hand a release the updater refused on purpose
 (signature, digest, manifest, or a database change); otherwise the reason's own advice. The banner shows that message. Multi-gym mode, `UPDATE_CHECK=off`, a build whose version is not `X.Y.Z` or is `0.0.0` (a development
 build), are `not_configured`. A `RELEASE_REPOSITORY` that is not `owner/name` (or has a dots-only segment) answers `warning` with the banner, saying patches can't install. An install that has never reported a check is stale 50 hours after it was first seen (stored once, on the first read). A transient skip (`release_list_unavailable`, `manifest_unavailable`, `pull_failed`, `snapshot_failed`, `check_failed`) raises the banner only after two in a row. When an attempt targets a newer release than the cached one, the message names the attempt's target. The update tile and the banner read the auto-update state once per request. `configureUpdateRoutes({ env })`
 (`updates.routes.ts`) gives the route the runtime's environment, as `configureHealthStatus` does the tile.

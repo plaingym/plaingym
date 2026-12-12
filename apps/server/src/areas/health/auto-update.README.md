@@ -78,12 +78,13 @@ The app never holds the Docker socket. This area reports update status and sends
   severe status. The tile's details (result, versions and time) describe that lead result too. The update banner
   still explains the latest, the newer refused version. Refusals after an update
   name the new version as the running one, so they stand alone beside the "Last update" line.
-  After 50 hours without a check, a warning names the timer; an existing error retains its status and cause
+  After 50 hours without a check, a warning names the timer, or with `UPDATER=sidecar` says to check the updater
+  container and its log (`tile.sidecar.*`); an existing error retains its status and cause
   with that stale note appended. The time uses the gym's timezone. An install with no attempts gets the
   same warning 50 hours after its first observation. The message carries the reason
   (`locales/en/health/auto-update.json`).
 * **Update now.** Where the updater container installs updates (`UPDATER=sidecar`, read once when the routes are
-  created; `updates.ts`, `updaterMode`), `POST /api/health/auto-update/request` (owners, `integrations.manage`) stores an
+  created; `auto-update.ts`, `updaterMode`), `POST /api/health/auto-update/request` (owners, `integrations.manage`) stores an
   owner's confirmed request for the version the update check offers (`offeredUpdate`: on the stable channel the latest
   release, on the nightly channel a newer major's release over the running major's newest; never one that isn't newer,
   and nothing while the check is off or hasn't answered). Any other version, a host updater or a multi-gym install
@@ -91,7 +92,8 @@ The app never holds the Docker socket. This area reports update status and sends
   in the gym's `settings` as `automaticUpdateRequest: { revision, pending, last }` with its own revision (a stale one
   is a 409), never in audit rows; each request and cancel writes an audit event (`settings.automatic_updates.update_requested`,
   `…update_request_cancelled`), and nothing reads them back. `GET /api/health/auto-update` adds `updater`, `offer`
-  (only for the updater container), `request`, `lastRequest` and `requestRevision`. `request` and `lastRequest` there
+  (only for the updater container), `request`, `lastRequest` and `requestRevision`. While a pending request's version is
+  one the running version already reached, both `request` and `lastRequest` are null there. `request` and `lastRequest`
   (and in the tile) carry `requestedByName`: who asked, read from the gym's current staff after the request
   (`namedRequest`, through the staff directory's `names`: profile name, else the sign-in name on a one-gym install,
   else the email), or null for a user with no staff role in the gym ("a removed staff member"); nothing new is stored,
@@ -109,7 +111,7 @@ The app never holds the Docker socket. This area reports update status and sends
   (a nightly run got there after Update now read the request) ends it as `updated` instead, and the tile reads it as
   healthy. For Update now's refusals the `pull_failed`, `rollback_floor_above` and `release_key_copy_failed` texts say
   to ask again from Settings → Updates (`reason.updateNow.*`), since no nightly run retries them; the nightly run's
-  keep their own. A nightly run's skip of the version, which carries no trigger, leaves it. The app never acts on a
+  keep their own, and so does any reason while a new request is pending. A nightly run's skip of the version, which carries no trigger, leaves it. The app never acts on a
   request: the updater checks it against the signed release manifest itself. The tile appends the pending request
   (not one the running version already reached), or names the finished one, each with who asked and when, while the attempt that finished it is the
   one it shows.
@@ -120,6 +122,8 @@ The app never holds the Docker socket. This area reports update status and sends
   newer attempt target) and point a minor or major release, and a held patch, to Update now in Settings → Updates
   instead of the updater on the server. A held patch keeps the by-hand step while the updater has gone quiet (Update
   now waits for that updater too) and on the nightly channel while a newer major is out (Update now offers the major).
+  A skip for a database change holds the banner for any newer version while the server still runs the version that
+  attempt started from; other attempts hold only the release they were about.
 * **The update channel.** `UPDATE_CHANNEL` (Compose passes it from `.env`, default `stable`; `updates.ts`,
   `updateChannel`) is what the install follows; `nightly` also takes the nightly prereleases `vX.Y.0-nightly.N`
   (`deploy/README.md`, "Following nightly prereleases"), and a value the app doesn't know reads as `stable` (the

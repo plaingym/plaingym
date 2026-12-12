@@ -7,7 +7,9 @@ import { tenancyMode, type TenancyMode } from '../../core/tenancy.js';
 import { createContextTranslator } from '../../core/language.js';
 import { createAutoUpdateSettings, type AutoUpdateRequestState, type AutoUpdateSetting, type NamedAutoUpdateRequestState,
   type AutoUpdateSettings } from '../settings/auto-update.js';
+import { atOrPast } from './release-version.js';
 import { offeredUpdate, updateChannel, updaterMode } from './updates.js';
+import { runningVersion } from './version.js';
 
 const t = createContextTranslator();
 
@@ -37,10 +39,17 @@ export function createAutoUpdateRoutes(options: AutoUpdateRouteOptions = {}): re
   const offer = options.offer ?? ((now: Date) => offeredUpdate(env, now));
   const available = () => (options.tenancy ?? tenancyMode()) === 'single';
   /** The offer matters only where the updater can act on it, and only to an install with one gym. */
-  const present = async (value: AutoUpdateSetting, request: NamedAutoUpdateRequestState, now: Date): Promise<AutoUpdateSettingsResponse> => ({
-    enabled: value.enabled, available: available(), revision: value.revision, windowStart: value.windowStart, channel: updateChannel(env),
-    updater, offer: updater === 'sidecar' && available() ? await offer(now) : null,
-    request: request.request, lastRequest: request.lastRequest, requestRevision: request.revision });
+  const present = async (value: AutoUpdateSetting, request: NamedAutoUpdateRequestState, now: Date): Promise<AutoUpdateSettingsResponse> => {
+    const running = runningVersion(env).version.trim();
+    // A pending request the server already reached is left out until the updater ends it, and so is the result before it,
+    // which the settings page would otherwise show as the last request.
+    const reached = !!request.request && atOrPast(running, request.request.version);
+    return {
+      enabled: value.enabled, available: available(), revision: value.revision, windowStart: value.windowStart, channel: updateChannel(env),
+      updater, offer: updater === 'sidecar' && available() ? await offer(now) : null,
+      request: reached ? null : request.request, lastRequest: reached ? null : request.lastRequest, requestRevision: request.revision,
+    };
+  };
   const owner = (c: Context) => {
     const context = c.get('context');
     if (context.principal.kind !== 'staff' || context.principal.gymId !== context.gym.gymId) throw new AppError('not_found', 'Gym not found');

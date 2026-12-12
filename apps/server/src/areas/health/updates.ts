@@ -2,8 +2,8 @@
 import { runningVersion } from './version.js';
 import type { Clock, Translator } from '@plaingym/shared';
 import messages from '../../../../../locales/en/health/updates.json' with { type: 'json' };
-import type { AutoUpdateOffer, UpdateAvailableHealthDetails, UpdateChannel, Updater } from '@plaingym/shared/contracts';
-import { requestAutoUpdateState, autoUpdateMessage, patchHoldReason, type AutoUpdateState } from './auto-update.js';
+import type { AutoUpdateOffer, UpdateAvailableHealthDetails, UpdateChannel } from '@plaingym/shared/contracts';
+import { requestAutoUpdateState, autoUpdateMessage, patchHoldReason, updaterMode, type AutoUpdateState } from './auto-update.js';
 import { compareVersions, formatVersion, parseVersion, type Semver } from './release-version.js';
 import { healthProvider } from './status.js';
 import { logInfo, logWarn } from '../../core/log.js';
@@ -221,13 +221,7 @@ export interface UpdateProviderOptions {
 export function updateCheckEnabled(env: NodeJS.ProcessEnv): boolean {
   return env.TENANCY !== 'multi' && ['', 'on', 'true', '1'].includes((env.UPDATE_CHECK ?? '').trim().toLowerCase());
 }
-/**
- * What installs this server's updates (`UPDATER`): `sidecar`, the updater container, only for exactly that value; anything
- * else, unset included, is the server's own `update.sh` (`host`).
- */
-export function updaterMode(env: NodeJS.ProcessEnv): Updater {
-  return (env.UPDATER ?? '').trim() === 'sidecar' ? 'sidecar' : 'host';
-}
+export { updaterMode };
 /**
  * The newer release the update check offers this install, which "Update now" may ask the updater for, or null: nothing
  * newer, the check off or not answered yet (a read never waits on the network), an unusable `RELEASE_REPOSITORY`, a
@@ -285,7 +279,7 @@ export function createUpdateAvailableProvider(options: UpdateProviderOptions = {
     const manual = kind === 'minor' || kind === 'major', automatic = nightly ? kind === 'patch' || kind === 'minor' : kind === 'patch';
     const isOlder = (version: string) => { const target = parseVersion(version); return target !== null && compareVersions(target, newest) < 0; };
     // With a newer major on the nightly channel, Update now offers that major, not the held patch: the step stays by hand.
-    const held = automatic && state ? patchHoldReason(state, now, isOlder, nightly && latest.newerMajor ? 'host' : updater) : null;
+    const held = automatic && state ? patchHoldReason(state, now, isOlder, updater, formatVersion(current), nightly && !!latest.newerMajor) : null;
     // What the owner does for a minor or major: run the updater on the server, or with the updater container, Update now.
     const availableKey = sidecar ? 'sidecar.available' : 'available';
     // On the nightly channel a newer major waits for the owner, as on the stable channel. What holds back the running
