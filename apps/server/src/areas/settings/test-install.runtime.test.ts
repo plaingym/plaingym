@@ -8,8 +8,8 @@ import { eq } from 'drizzle-orm';
 import { gyms, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
-import { PostgresJobs } from '../infra/jobs/postgres.js';
-import { startRuntime, type Runtime } from './runtime.js';
+import { startRuntime, type Runtime } from '../../core/runtime.js';
+import { PostgresJobs } from '../../infra/jobs/postgres.js';
 
 const db = useTestDatabase(), factory = createFactories(db);
 let runtime: Runtime | undefined, directory: string | undefined;
