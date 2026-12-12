@@ -12,7 +12,7 @@ import { createShellServices } from '../../app/services.js';
 import type { CredentialClient } from './api.js';
 import WarnOption from './options/warn.type.js';
 import { typeOptionPanels } from './options.js';
-import { MemberCredentialWarnings, StaffCredentialWarnings, warningBatch } from './warning-badge.js';
+import { MemberCredentialWarnings, readCredentialWarnings, StaffCredentialWarnings, warningBatch } from './warning-badge.js';
 import { stubWarnings, warning, warningType } from './warnings.test-helper.js';
 
 const id = (n: number) => '019a0af0-9c00-7000-8000-' + String(n).padStart(12, '0');
@@ -92,9 +92,36 @@ describe('credential warning badges', () => {
     expect(await screen.findByText('Safeguarding course: expired')).toBeDefined();
     expect(screen.getByText('First aid: missing')).toBeDefined();
     expect(container.querySelector(`[data-testid="${gone}"] [data-credential-warnings]`)).toBeNull();
-    // The refused batch, then each holder apart; the server's refusal stands for the missing one.
-    expect(requests).toEqual([{ memberIds: [ada, gone, cy], staffProfileIds: [] },
-      ...[ada, gone, cy].map(memberId => ({ memberIds: [memberId], staffProfileIds: [] }))]);
+    // The refused batch, then its halves until the missing holder stands alone; the server's refusal stands for that one.
+    expect(requests).toEqual([[ada, gone, cy], [ada, gone], [cy], [ada], [gone]].map(memberIds => ({ memberIds, staffProfileIds: [] })));
+  });
+
+  it('finds one missing holder of a large batch in a few requests, members and staff alike', async () => {
+    const members = Array.from({ length: 300 }, (_, index) => id(1000 + index)), staff = Array.from({ length: 200 }, (_, index) => id(2000 + index));
+    const gone = staff[137]!;
+    const { requests } = stubWarnings([warning('member', members[0]!), warning('member', members[299]!), warning('staff', staff[199]!)],
+      { missing: [gone] });
+    const warnings = await readCredentialWarnings({ memberIds: members, staffProfileIds: staff });
+    expect(warnings.map(item => item.holderId).sort()).toEqual([members[0], members[299], staff[199]].sort());
+    // The refused batch, then two halves at each of the nine levels down to one holder.
+    expect(requests.length).toBeLessThanOrEqual(1 + 2 * 9);
+    expect(requests.filter(body => (body.memberIds?.length ?? 0) + (body.staffProfileIds?.length ?? 0) === 1).length).toBeLessThanOrEqual(2);
+  });
+
+  it('keeps the answers that succeeded when a part of a refused batch fails, and fails when none does', async () => {
+    const [ada, gone, cy, dee] = [id(2), id(3), id(4), id(5)];
+    let answer: (ids: string[]) => number = ids => ids.includes(gone) ? 404 : ids.includes(cy) ? 500 : 200;
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+      const ids = (JSON.parse(String(init?.body)) as { memberIds: string[] }).memberIds, status = answer(ids);
+      return new Response(JSON.stringify(status === 200
+        ? { data: { today: '2026-03-09', warnings: ids.map(holderId => warning('member', holderId)) } }
+        : { error: { code: status === 404 ? 'not_found' : 'internal_error', message: 'Refused' } }), { status });
+    }));
+    const read = () => readCredentialWarnings({ memberIds: [ada, gone, cy, dee], staffProfileIds: [] });
+    // The missing holder's half narrows to the one beside it; the other half fails and shows none.
+    expect((await read()).map(item => item.holderId)).toEqual([ada]);
+    answer = ids => ids.length === 4 ? 404 : 500;
+    await expect(read()).rejects.toMatchObject({ status: 500 });
   });
 
   it('asks for no warnings while no type the user sees has warnings on, archived ones aside', async () => {

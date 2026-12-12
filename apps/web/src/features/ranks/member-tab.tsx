@@ -110,7 +110,8 @@ export function MemberRanksPanel({ gymId, memberId, promote, client = ranksClien
         {progress.isFetching && <LoadingState label={text('loading')}/>}{progress.isError && <ErrorState message={text('loadFailed')} onRetry={retry}/>}
         {progress.data && <div className="space-y-2"><Badge tone={progress.data.eligible ? 'success' : 'muted'}>{text(progress.data.eligible ? 'eligible' : 'notEligible')}</Badge>
           <Criteria criteria={progress.data.criteria}/></div>}
-        <Field label={text('promotedAt')}><Input name="promotedAt" type="datetime-local" required/></Field>
+        {/* A credential is judged on the promotion's day, so another date is judged afresh. */}
+        <Field label={text('promotedAt')}><Input name="promotedAt" type="datetime-local" required onChange={() => setRefusal(null)}/></Field>
         <Field label={text('notes')}><Input name="notes"/></Field>
         {refusal && <RequirementOverride refusal={refusal} kind="promotion"/>}
         {/* Until the first answer the sub-rank isn't known yet. */}

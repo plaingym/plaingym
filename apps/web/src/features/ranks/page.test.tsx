@@ -262,6 +262,31 @@ describe('rank management', () => {
     expect(await screen.findByText('Saved.')).toBeDefined();
     expect(screen.queryByLabelText('Reason to go ahead anyway')).toBeNull();
   });
+  it('drops the refusal once the promotion date changes, and sends no reason for the new date', async () => {
+    const client = makeClient();
+    vi.mocked(client.call).mockRejectedValueOnce(new CredentialRequirementError({ typeNames: ['Mat insurance'], unnamed: false }));
+    start(<MemberRanksPanel timezone="UTC" gymId={gymId} memberId={memberId} promote client={client}/>);
+    await screen.findByText('No promotions recorded yet.');
+    fireEvent.change(screen.getByLabelText('Promotion date and time'), { target: { value: '2026-10-22T12:00' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Record promotion' }).hasAttribute('disabled')).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: 'Record promotion' }));
+    fireEvent.change(await screen.findByLabelText('Reason to go ahead anyway'), { target: { value: 'Card renewed at the desk' } });
+    fireEvent.change(screen.getByLabelText('Promotion date and time'), { target: { value: '2026-09-22T12:00' } });
+    expect(screen.queryByLabelText('Reason to go ahead anyway')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Record promotion' }));
+    await waitFor(() => expect(client.call).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(client.call).mock.calls[1]![1]).not.toHaveProperty('overrideReason');
+  });
+  it('words a refused bulk promotion about several members, naming none', async () => {
+    const client = makeClient();
+    vi.mocked(client.call).mockRejectedValueOnce(new CredentialRequirementError({ typeNames: ['Mat insurance'], unnamed: true }));
+    start(<RanksWorkspace gymId={gymId} configure promote client={client}/>);
+    fireEvent.click(await screen.findByLabelText('Ada Student — Ready (Sub-rank 0)'));
+    fireEvent.change(screen.getByLabelText('Promotion date and time'), { target: { value: '2026-10-22T12:00' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Promote selected (1)' }));
+    expect(await screen.findByText('Some of these members don\'t hold a credential required for promotion: Mat insurance. '
+      + 'Some of these members don\'t meet the gym\'s promotion requirements.')).toBeDefined();
+  });
 });
 
 describe('a member who holds a rank from another program on the system', () => {

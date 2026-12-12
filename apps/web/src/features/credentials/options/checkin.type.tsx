@@ -23,7 +23,7 @@ const same = (left: Draft, right: Draft) => left.required === right.required && 
 
 export default function CheckinOption({ type: given, saved }: CredentialTypeOptionProps) {
   const { dateLabel } = useGymTime();
-  const { type, draft: { required, grace }, setDraft, setReturned } = useTypeDraft(given, draftOf, same);
+  const { type, draft: { required, grace }, setDraft, revision, saved: setReturned } = useTypeDraft(given, draftOf, same);
   const setRequired = (value: boolean) => setDraft(draft => ({ ...draft, required: value }));
   const setGrace = (value: string) => setDraft(draft => ({ ...draft, grace: value }));
   const [busy, setBusy] = useState(false);
@@ -40,7 +40,7 @@ export default function CheckinOption({ type: given, saved }: CredentialTypeOpti
     setBusy(true); setNotice(null);
     try {
       const response = await memberRequest(c.credentialTypeResponseSchema, `/api/credentials/types/${encodeURIComponent(type.id)}/checkin`, 'PUT',
-        c.credentialTypeCheckinRequestSchema.parse({ revision: type.revision, requiredToCheckIn: required, checkInGraceDays: days }));
+        c.credentialTypeCheckinRequestSchema.parse({ revision, requiredToCheckIn: required, checkInGraceDays: days }));
       setReturned(response.data);
       setNotice({ kind: 'status', text: text('saved') });
       saved();

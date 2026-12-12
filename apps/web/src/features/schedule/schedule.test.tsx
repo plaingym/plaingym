@@ -1227,6 +1227,59 @@ describe('coaching requirements on the schedule', () => {
     expect(vi.mocked(api.POST).mock.calls[0]![1]).not.toHaveProperty('body.overrideReason');
   });
 
+  const reason = () => screen.queryByLabelText('Reason to go ahead anyway');
+
+  it.each([
+    ['moved', { startsAt: '2026-03-10T23:00:00Z', endsAt: '2026-03-11T00:00:00Z' }],
+    ['untagged', { tagIds: [] }],
+  ])('drops a swap\'s and a cover\'s refusal once the class is %s', async (_case, changes) => {
+    bootstrap(['coach', 'owner'], id, otherId);
+    const tagged = { ...upcoming, tagIds: [requestId], coverRequest: { id: requestId, requestedBy: { id: coachId, name: 'Sam Coach' }, note: null,
+      createdAt: '2026-03-02T02:00:00Z' } };
+    vi.mocked(api.POST).mockResolvedValue(refusal(['Coaching certificate']));
+    const detail = (value: ClassSession) => <SessionDetail session={value} options={{ ...options, coaches }} roles={['owner']} enabledModules={[]}
+      registries={createRegistries()} onSaved={vi.fn()}/>;
+    const view = render(detail(tagged));
+    fireEvent.click(screen.getByRole('button', { name: 'Cover this class' }));
+    await waitFor(() => expect(screen.getAllByLabelText('Reason to go ahead anyway')).toHaveLength(1));
+    fireEvent.click(screen.getByRole('button', { name: 'Swap coach' }));
+    await waitFor(() => expect(screen.getAllByLabelText('Reason to go ahead anyway')).toHaveLength(2));
+    view.rerender(detail({ ...tagged, ...changes, revision: 5 }));
+    expect(reason()).toBeNull();
+    expect(screen.getByRole('button', { name: 'Cover this class' })).toBeDefined();
+  });
+
+  it.each([
+    ['a tag', () => fireEvent.click(screen.getByRole('checkbox', { name: 'Kids' }))],
+    ['the start time', () => fireEvent.change(screen.getByLabelText('Start time'), { target: { value: '19:00' } })],
+  ])('drops the class editor\'s refusal once %s changes, and keeps it through other edits', async (_case, change) => {
+    vi.mocked(api.POST).mockResolvedValueOnce(refusal(['Coaching certificate']));
+    render(<ClassEditor options={{ ...options, coaches }} tags={[{ id: requestId, name: 'Kids', createdAt: '2026-03-01T00:00:00Z', revision: 1 }]}
+      onSaved={vi.fn(async () => {})} onClose={vi.fn()}/>);
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Kids class' } });
+    fireEvent.change(screen.getByLabelText('Coach'), { target: { value: coachId } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByLabelText('Reason to go ahead anyway');
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Juniors' } });
+    expect(reason()).not.toBeNull();
+    change();
+    expect(reason()).toBeNull();
+  });
+
+  it.each([
+    ['a tag', () => fireEvent.click(screen.getByRole('checkbox', { name: 'Kids' }))],
+    ['the date', () => fireEvent.change(screen.getByLabelText('Date'), { target: { value: '2026-03-11' } })],
+    ['the start time', () => fireEvent.change(screen.getByLabelText('Start time'), { target: { value: '19:00' } })],
+  ])('drops the session form\'s refusal once %s changes', async (_case, change) => {
+    vi.mocked(api.PUT).mockResolvedValueOnce(refusal(['Coaching certificate']) as unknown as Awaited<ReturnType<typeof api.PUT>>);
+    render(<SessionForm session={upcoming} options={{ ...options, coaches }} tags={[{ id: requestId, name: 'Kids', createdAt: '2026-03-01T00:00:00Z', revision: 1 }]}
+      siblings={[upcoming]} onSaved={vi.fn()} onCancel={vi.fn()}/>);
+    fireEvent.click(screen.getByRole('button', { name: 'Save session' }));
+    await screen.findByLabelText('Reason to go ahead anyway');
+    change();
+    expect(reason()).toBeNull();
+  });
+
   it('badges a coach whose credential lapsed after they were set, and keeps them as the coach', async () => {
     const bodies: unknown[] = [];
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {

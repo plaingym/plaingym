@@ -356,7 +356,8 @@ in `apps/web/src/features/credentials/`. The routes are in the OpenAPI document 
 any screen or job that needs standings. Screens show warnings through `warning-badge.tsx`, which reads every
 holder a screen lists with one `POST /api/credentials/warnings`; no screen computes a state itself. A screen asks
 only while the gym has a type with warnings on that the user may see. The read refuses a list naming a holder who
-isn't in the gym, so after that refusal the screen reads each holder apart and the others keep their badges. Linking
+isn't in the gym, so after that refusal the screen halves the list until that holder stands alone and the others
+keep their badges. Linking
 or unlinking a staff profile and a member, and erasing or deleting a member, read the warnings again at once.
 `requirements.ts` holds the promotion and coaching checks that ranks and the schedule call inside their own
 transactions; a refusal is a 409 `conflict` whose `details.reason` is `credential_requirement`.

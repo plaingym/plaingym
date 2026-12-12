@@ -116,9 +116,13 @@ export function SessionDetail({ session, options, roles, enabledModules, onSaved
   // The coach the swap form's select picks, for this revision of the session; the saved coach otherwise.
   const [picked, setPicked] = useState<{ revision: number; coachId: string } | null>(null);
   const pickedCoach = picked?.revision === session.revision ? picked.coachId : session.coachId;
-  // A credential requirement's refusal of the coach swap, or of taking cover: the form then asks for a reason.
-  const [coachRefusal, setCoachRefusal] = useState<RequirementRefusal | null>(null);
-  const [coverRefusal, setCoverRefusal] = useState<RequirementRefusal | null>(null);
+  // A credential requirement's refusal of the coach swap, or of taking cover: the form then asks for a reason. A swap's
+  // refusal holds for the revision it judged (a new one resets the select); a cover's until the start or tags change.
+  const [swapRefused, setSwapRefused] = useState<{ revision: number; refusal: RequirementRefusal } | null>(null);
+  const coachRefusal = swapRefused?.revision === session.revision ? swapRefused.refusal : null;
+  const judged = session.startsAt + ' ' + [...session.tagIds].sort().join();
+  const [coverRefused, setCoverRefused] = useState<{ judged: string; refusal: RequirementRefusal } | null>(null);
+  const coverRefusal = coverRefused?.judged === judged ? coverRefused.refusal : null;
   // Booking numbers come from whichever session panel publishes them (the list of bookings and check-ins), not from an import.
   const [counts, setCounts] = useState<SessionCounts | null>(null), [changed, setChanged] = useState(0);
   useDialogOperation(busy);
@@ -205,8 +209,8 @@ export function SessionDetail({ session, options, roles, enabledModules, onSaved
         setChanged(value => value + 1); return;
       }
       const refused = kind === 'coach' && result.response.status === 409 ? requirementRefusalIn(result.error) : null;
-      if (refused) { setCoachRefusal(refused); return; }
-      if (kind === 'coach') setCoachRefusal(null);
+      if (refused) { setSwapRefused({ revision, refusal: refused }); return; }
+      if (kind === 'coach') setSwapRefused(null);
       check(result.response); if (formElement) markSaved(formElement);
       onSaved(parseResponse(classSessionResponseSchema, result.data).data); setNotice(text('saved'));
       // The note belongs to this cancellation: a later cancel of the same session (after a restore) starts with an empty box.
@@ -227,8 +231,8 @@ export function SessionDetail({ session, options, roles, enabledModules, onSaved
         : kind === 'take' ? await api.POST('/api/schedule/sessions/{id}/cover', { params, body: { ...body, ...(overrideReason ? { overrideReason } : {}) } })
         : await api.POST('/api/schedule/sessions/{id}/cover-request/withdraw', { params, body });
       const refused = kind === 'take' && result.response.status === 409 ? requirementRefusalIn(result.error) : null;
-      if (refused) { setCoverRefusal(refused); return; }
-      setCoverRefusal(null);
+      if (refused) { setCoverRefused({ judged, refusal: refused }); return; }
+      setCoverRefused(null);
       const error = result.error as { error?: { details?: { reason?: unknown } } } | undefined;
       const reasons = result.response.status === 409 ? error?.error?.details?.reason : undefined;
       if (Array.isArray(reasons) && reasons.includes('session_started')) {
@@ -326,7 +330,7 @@ export function SessionDetail({ session, options, roles, enabledModules, onSaved
       <Button variant="outline" className="w-full sm:w-auto" disabled={busy} onClick={() => { setNotice(''); setEditing(true); }}>{text('editSession')}</Button>
       <form key={'coach-' + session.revision} onSubmit={(event) => void change('coach', event)} className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-end">
         <div className="flex-1"><Field label={text('coach')}><Select name="coachId" defaultValue={session.coachId ?? ''} disabled={busy}
-          onChange={(event) => { setPicked({ revision: session.revision, coachId: event.target.value }); setCoachRefusal(null); }}
+          onChange={(event) => { setPicked({ revision: session.revision, coachId: event.target.value }); setSwapRefused(null); }}
           aria-describedby={options.coaches.length ? undefined : coachHintId}>
           <option value="">{text('unassigned')}</option>{options.coaches.map((coach) => <option key={coach.id} value={coach.id}>{coach.name}</option>)}</Select></Field></div>
         <Button type="submit" variant="outline" disabled={busy}>{text('swapCoach')}</Button>
@@ -412,7 +416,9 @@ export function SessionForm({ session, options, tags, siblings, onSaved, onCance
       check(result.response); onSaved(parseResponse(classSessionResponseSchema, result.data).data);
     } catch (error) { setNotice(message(error)); } finally { setBusy(false); }
   }
-  return <form onSubmit={(event) => void save(event)} className="space-y-4" aria-label={text('editSession')}>
+  // Other tags or another start are judged afresh, as another coach is.
+  return <form onSubmit={(event) => void save(event)} className="space-y-4" aria-label={text('editSession')}
+    onChange={(event) => { if (['tagIds', 'date', 'time'].includes((event.target as Element).getAttribute('name') ?? '')) setRefusal(null); }}>
     <div className="flex items-center gap-1"><h3 className="text-base font-semibold">{text('editSession')}</h3>
       <HelpTip label={text('editSession')}>{text(session.templateId ? 'moveHelp' : 'editHelp')}</HelpTip></div>
     {notice && <p role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm">{notice}</p>}

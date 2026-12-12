@@ -12,6 +12,9 @@ import { RequirementOverride, requirementRefusalIn, withOverrideReason, type Req
 import { calendarInstant } from './calendar.js';
 import { Checkboxes, CoachHint, CoachWarnings, Field, ZoneNote, check, message, text, type ScheduleOptions } from './session.js';
 
+/** The fields, besides the coach, whose change drops a coaching refusal so the next save asks again: the tags and the start. */
+const judged: ReadonlySet<string> = new Set(['tagIds', 'startsAt', 'weekday', 'localStartTime']);
+
 /** Creates or edits a weekly class, or creates a one-off session (`standalone`), in a dialog. */
 export function ClassEditor({ template, options, tags, onSaved, onClose, standalone = false }:
   { template?: ClassTemplate; options: ScheduleOptions; tags: readonly ClassTag[]; onSaved: () => Promise<void>; onClose: () => void; standalone?: boolean }) {
@@ -61,7 +64,9 @@ export function ClassEditor({ template, options, tags, onSaved, onClose, standal
   }
   const title = text(standalone ? 'newSession' : template ? 'editTemplate' : 'newTemplate');
   return <Dialog title={title} closeLabel={text('closeDialog')} dismissible={!busy} onClose={onClose}>
-    <form onSubmit={(event) => void save(event)} className="space-y-4" aria-label={title}>
+    {/* Other tags or another start are judged afresh, as another coach is. */}
+    <form onSubmit={(event) => void save(event)} className="space-y-4" aria-label={title}
+      onChange={(event) => { if (judged.has((event.target as Element).getAttribute('name') ?? '')) setRefusal(null); }}>
       {notice && <p role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm">{notice}</p>}
       <fieldset disabled={busy} className="grid gap-4 sm:grid-cols-2">
         <div className="sm:col-span-2"><Field label={text('name')}><Input name="name" required defaultValue={template?.name}/></Field></div>

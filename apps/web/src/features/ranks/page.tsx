@@ -66,7 +66,7 @@ export function RanksWorkspace({ gymId, configure, promote, client = ranksClient
     try { await action(); await cache.invalidateQueries({ queryKey: key }); setMessage(text('saved')); setUnread(readFailed()); return true; }
     catch (error) {
       // The ready list offers only members who meet the requirements; one who lapsed since it loaded refuses the batch.
-      setMessage(error instanceof CredentialRequirementError ? refusalText(error.refusal, 'promotion')
+      setMessage(error instanceof CredentialRequirementError ? refusalText(error.refusal, 'bulk')
         : text(error instanceof ApiError && error.status === 409 ? 'conflict' : 'error'));
       await cache.invalidateQueries({ queryKey: key }); return false;
     } finally { setBusy(false); }

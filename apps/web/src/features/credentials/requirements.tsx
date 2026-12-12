@@ -17,11 +17,16 @@ import { warningsText } from './warning-badge.js';
 export const requirementsText = (key: string, values?: Record<string, string | number>) => t('credentials/requirements:' + key, values);
 export { CredentialRequirementError, requirementErrorOf, requirementRefusalIn, withOverrideReason, type RequirementRefusal } from './requirements.api.js';
 
-/** What a refusal says: the unmet types the user may read, then a sentence that names none for the rest. */
-export function refusalText(refusal: RequirementRefusal, kind: 'promotion' | 'coach'): string {
-  const named = refusal.typeNames.length ? requirementsText(kind === 'promotion' ? 'refusedPromotion' : 'refusedCoach',
-    { types: refusal.typeNames.join(', ') }) : '';
-  const unnamed = refusal.unnamed || !refusal.typeNames.length ? requirementsText(kind === 'promotion' ? 'refusedPromotionUnnamed' : 'refusedCoachUnnamed') : '';
+const refusalKeys = { promotion: 'refusedPromotion', bulk: 'refusedBulk', coach: 'refusedCoach' } as const;
+
+/**
+ * What a refusal says: the unmet types the user may read, then a sentence that names none for the rest. `bulk` is a
+ * promotion of several members, so it speaks of no one member.
+ */
+export function refusalText(refusal: RequirementRefusal, kind: keyof typeof refusalKeys): string {
+  const key = refusalKeys[kind];
+  const named = refusal.typeNames.length ? requirementsText(key, { types: refusal.typeNames.join(', ') }) : '';
+  const unnamed = refusal.unnamed || !refusal.typeNames.length ? requirementsText(key + 'Unnamed') : '';
   return [named, unnamed].filter(Boolean).join(' ');
 }
 

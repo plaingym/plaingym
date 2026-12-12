@@ -29,7 +29,7 @@ const sorted = (ids: readonly string[] | undefined) => [...new Set(ids ?? [])].s
 const pieces = (ids: readonly string[]) => Array.from({ length: Math.ceil(ids.length / c.credentialWarningHolderLimit) },
   (_, index) => ids.slice(index * c.credentialWarningHolderLimit, (index + 1) * c.credentialWarningHolderLimit));
 const notFound = (error: unknown) => error instanceof ApiError && error.status === 404;
-// Holders read apart at a time after a refused batch: a few requests in flight, never one per row at once.
+// Parts of a refused batch read at a time: a few requests in flight, never one per row at once.
 const apart = 6;
 
 type Holders = { memberIds: readonly string[]; staffProfileIds: readonly string[] };
@@ -37,19 +37,38 @@ async function readPiece(body: Holders, signal: AbortSignal | undefined, request
   const parsed = c.credentialWarningsRequestSchema.parse(body);
   return (await request(c.credentialWarningsResponseSchema, '/api/credentials/warnings', 'POST', parsed, signal)).data.warnings;
 }
+const holderCount = (holders: Holders) => holders.memberIds.length + holders.staffProfileIds.length;
+function halves({ memberIds, staffProfileIds }: Holders): Holders[] {
+  const half = Math.ceil((memberIds.length + staffProfileIds.length) / 2), staffHalf = Math.max(0, half - memberIds.length);
+  return [{ memberIds: memberIds.slice(0, half), staffProfileIds: staffProfileIds.slice(0, staffHalf) },
+    { memberIds: memberIds.slice(half), staffProfileIds: staffProfileIds.slice(staffHalf) }];
+}
 /**
- * A holder no longer in the gym (deleted while a list stayed cached) makes the server refuse the whole batch, so the batch
- * is read again one holder at a time: the others keep their warnings and the missing one shows none.
+ * A holder no longer in the gym (deleted while a list stayed cached) makes the server refuse the whole batch, so a refused
+ * batch is halved until the missing holder stands alone: a few more requests, not one per holder. The others keep their
+ * warnings and the missing one shows none. A part that fails otherwise shows none either; the read fails only when no
+ * part answered.
  */
-async function readApart(holders: Holders, signal: AbortSignal | undefined, request: typeof memberRequest) {
-  const singles: Holders[] = [...holders.memberIds.map(id => ({ memberIds: [id], staffProfileIds: [] })),
-    ...holders.staffProfileIds.map(id => ({ memberIds: [], staffProfileIds: [id] }))];
+async function readHalves(refused: Holders, signal: AbortSignal | undefined, request: typeof memberRequest) {
   const warnings: c.CredentialWarning[] = [];
-  for (let start = 0; start < singles.length; start += apart) {
-    const answers = await Promise.all(singles.slice(start, start + apart).map(single => readPiece(single, signal, request)
-      .catch((error: unknown) => { if (notFound(error)) return none; throw error; })));
-    for (const answer of answers) warnings.push(...answer);
+  let parts = halves(refused), answered = false, failure: { error: unknown } | undefined;
+  while (parts.length) {
+    const next: Holders[] = [];
+    for (let start = 0; start < parts.length; start += apart) {
+      await Promise.all(parts.slice(start, start + apart).map(async part => {
+        try {
+          warnings.push(...await readPiece(part, signal, request));
+          answered = true;
+        } catch (error) {
+          if (signal?.aborted) throw error;
+          if (!notFound(error)) failure ??= { error };
+          else if (holderCount(part) > 1) next.push(...halves(part));
+        }
+      }));
+    }
+    parts = next;
   }
+  if (failure && !answered) throw failure.error;
   return warnings;
 }
 
@@ -64,7 +83,7 @@ export async function readCredentialWarnings(holders: Holders, signal?: AbortSig
     } catch (error) {
       if (!notFound(error)) throw error;
       // A piece of one holder that isn't found has no warnings to show.
-      if (piece.memberIds.length + piece.staffProfileIds.length > 1) warnings.push(...await readApart(piece, signal, request));
+      if (holderCount(piece) > 1) warnings.push(...await readHalves(piece, signal, request));
     }
   }
   return warnings;

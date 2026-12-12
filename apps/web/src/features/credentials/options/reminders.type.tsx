@@ -10,6 +10,7 @@ import { t } from '../../../lib/i18n.js';
 import { memberRequest } from '../../members/api.js';
 import type { CredentialTypeOptionProps } from '../options.js';
 import { revisionConflict } from '../text.js';
+import { useTypeDraft } from '../type-draft.js';
 
 const text = (key: string) => t('credentials/reminders:options.reminders.' + key);
 
@@ -21,17 +22,17 @@ function parseReminderDays(value: string): number[] | null {
   return c.credentialReminderDaysSchema.safeParse(days).success ? [...days].sort((a, b) => b - a) : null;
 }
 
+interface Draft { onDay: boolean; days: string }
+const draftOf = (type: c.CredentialType): Draft => ({ onDay: type.remindOnDay, days: type.reminderDays.join(', ') });
+const same = (left: Draft, right: Draft) => left.onDay === right.onDay && left.days === right.days;
+
 /** A type's expiry reminders: the days before expiry and the day itself. A restricted type and one that never expires have none. */
-export default function CredentialRemindersPanel({ type, saved }: CredentialTypeOptionProps) {
+export default function CredentialRemindersPanel({ type: given, saved }: CredentialTypeOptionProps) {
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState('');
-  const [onDay, setOnDay] = useState(type.remindOnDay), [days, setDays] = useState(type.reminderDays.join(', '));
-  // The revision the form's values belong to: the loaded type's, then each save's here.
-  const [revision, setRevision] = useState(type.revision);
+  const { type, draft: { onDay, days }, setDraft, revision, saved: setReturned } = useTypeDraft(given, draftOf, same);
+  const setOnDay = (value: boolean) => setDraft(draft => ({ ...draft, onDay: value }));
+  const setDays = (value: string) => setDraft(draft => ({ ...draft, days: value }));
   const inFlight = useRef(false);
-  // A reloaded copy newer than the form (someone else saved) replaces its values, so a save never reverts that change.
-  if (type.revision > revision) {
-    setRevision(type.revision); setOnDay(type.remindOnDay); setDays(type.reminderDays.join(', '));
-  }
   const heading = <h3 className="text-base font-semibold">{text('title')}</h3>;
   if (type.restricted || !type.expires) return <div className="min-w-0 space-y-1">
     {heading}<p className="text-sm text-muted-foreground">{text(type.restricted ? 'restricted' : 'notExpiring')}</p>
@@ -47,7 +48,7 @@ export default function CredentialRemindersPanel({ type, saved }: CredentialType
       const body = c.updateCredentialRemindersRequestSchema.parse({ revision, reminderDays, remindOnDay: onDay });
       const updated = (await memberRequest(c.credentialTypeResponseSchema, `/api/credentials/types/${encodeURIComponent(type.id)}/reminders`,
         'PATCH', body)).data;
-      setRevision(updated.revision); setNotice(text('saved')); saved();
+      setReturned(updated); setNotice(text('saved')); saved();
     } catch (cause) {
       setError(revisionConflict(cause) ? t('credentials/settings:stale') : text('error'));
     } finally { inFlight.current = false; setBusy(false); }

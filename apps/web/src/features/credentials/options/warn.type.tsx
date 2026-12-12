@@ -17,14 +17,14 @@ const warnOf = (type: c.CredentialType) => type.warn;
 const same = (left: boolean, right: boolean) => left === right;
 
 export default function WarnOption({ type: given, saved }: CredentialTypeOptionProps) {
-  const { type, draft: warn, setDraft: setWarn, setReturned } = useTypeDraft(given, warnOf, same);
+  const { type, draft: warn, setDraft, revision, saved: setReturned } = useTypeDraft(given, warnOf, same);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ kind: 'status' | 'alert'; text: string } | null>(null);
   async function save() {
     setBusy(true); setNotice(null);
     try {
       const response = await memberRequest(c.credentialTypeResponseSchema, `/api/credentials/types/${encodeURIComponent(type.id)}/warn`, 'PUT',
-        c.credentialTypeWarnRequestSchema.parse({ revision: type.revision, warn }));
+        c.credentialTypeWarnRequestSchema.parse({ revision, warn }));
       setReturned(response.data);
       setNotice({ kind: 'status', text: text('saved') });
       saved();
@@ -34,7 +34,7 @@ export default function WarnOption({ type: given, saved }: CredentialTypeOptionP
   }
   return <fieldset className="min-w-0 space-y-2">
     <legend className="font-semibold">{text('option')}</legend>
-    <CheckboxField checked={warn} disabled={busy} onChange={event => { setWarn(event.target.checked); setNotice(null); }} label={text('warn')}/>
+    <CheckboxField checked={warn} disabled={busy} onChange={event => { const value = event.target.checked; setDraft(() => value); setNotice(null); }} label={text('warn')}/>
     <p className="text-sm text-muted-foreground">{text('warnHelp')}{type.restricted ? ' ' + text('restrictedHelp') : ''}</p>
     {notice?.kind === 'alert' && <Alert variant="error" focusOnReveal role="alert">{notice.text}</Alert>}
     {notice?.kind === 'status' && <p role="status" className="text-sm">{notice.text}</p>}

@@ -14,6 +14,7 @@ import { createRegistries } from '../../lib/registries.js';
 import { MemberTabs } from '../members/profile.js';
 import type { CredentialClient } from './api.js';
 import { HolderCredentials } from './holder-panel.js';
+import { CredentialsTab, StaffProfileCredentials } from './member-tab.js';
 import { CredentialsSettings } from './settings.js';
 import { suggestedExpiry } from './text.js';
 
@@ -196,6 +197,17 @@ describe('member credentials', () => {
     view('coach', <HolderCredentials holder={{ memberId: id(2) }} client={services}/>);
     expect(await screen.findByText('Current')).toBeDefined();
     expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  it('heads each credential a level under its caller: h3 on the member tab, h4 in the staff profile', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => Response.json(String(input).includes('/api/credentials/types')
+      ? { data: [license] } : { data: holderView([{ type: license, state: 'missing', record: null, history: [] }]) })));
+    view('coach', <CredentialsTab memberId={id(2)}/>);
+    expect(await screen.findByRole('heading', { level: 3, name: 'Coaching license' })).toBeDefined();
+    cleanup();
+    view('owner', <StaffProfileCredentials staffProfileId={id(3)}/>);
+    expect(await screen.findByRole('heading', { level: 4, name: 'Coaching license' })).toBeDefined();
+    expect(screen.getByRole('heading', { level: 3, name: 'Credentials' })).toBeDefined();
   });
 
   it('explains a staff profile linked to a member', async () => {

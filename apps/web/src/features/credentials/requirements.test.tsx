@@ -9,6 +9,7 @@ import type { StaffRole } from '@plaingym/shared';
 import type { CoachLapse, CredentialType, ShellBootstrap } from '@plaingym/shared/contracts';
 import { ShellServicesContext } from '../../app/context.js';
 import { createShellServices } from '../../app/services.js';
+import { Dialog } from '../../components/ui/dialog.js';
 import type { CredentialClient } from './api.js';
 import RequirementsOption from './options/requirements.type.js';
 import { typeOptionPanels } from './options.js';
@@ -59,6 +60,96 @@ describe('the requirements option', () => {
     expect(puts).toEqual([{ url: `/api/credentials/types/${type.id}/requirements`, method: 'PUT',
       body: { revision: 4, requiredForPromotion: true, requiredToCoach: 'tags', classTagIds: [id(20)] } }]);
     expect(saved).toHaveBeenCalledOnce();
+  });
+
+  /** A gym with 150 class tags, "Tag 001" to "Tag 150", read a page at a time and searched by name. */
+  function manyTags() {
+    const all = Array.from({ length: 150 }, (_, index) => ({ ...tags[0]!, id: id(1000 + index), name: 'Tag ' + String(index + 1).padStart(3, '0') }));
+    const reads: string[] = [], puts: unknown[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.startsWith('/api/schedule/tags')) {
+        reads.push(url);
+        const query = new URL(url, 'http://gym.test').searchParams, search = query.get('search') ?? '', offset = Number(query.get('offset'));
+        const found = all.filter(tag => tag.name.includes(search));
+        return json({ data: found.slice(offset, offset + 100), pagination: { limit: 100, offset, total: found.length } });
+      }
+      puts.push(JSON.parse(String(init?.body)));
+      return json({ data: { ...type, requiredToCoach: 'tags', classTagIds: [all[1]!.id, all[149]!.id], revision: 5 } });
+    }));
+    return { all, reads, puts };
+  }
+
+  it('shows the first page of a long tag list and finds the rest by searching', async () => {
+    const user = userEvent.setup(), { all, reads, puts } = manyTags();
+    view(<RequirementsOption type={type} client={{} as CredentialClient} saved={vi.fn()}/>);
+    await user.selectOptions(screen.getByLabelText('Required to coach'), 'tags');
+    expect(await screen.findByRole('checkbox', { name: 'Tag 100' })).toBeDefined();
+    expect(screen.queryByRole('checkbox', { name: 'Tag 150' })).toBeNull();
+    expect(screen.getByText('Not every tag is listed. Search by name to find others.')).toBeDefined();
+    expect(reads).toEqual(['/api/schedule/tags?limit=100&offset=0']);
+    const box = screen.getByRole('searchbox', { name: 'Search class tags' });
+    await user.type(box, 'Tag 150');
+    await user.click(await screen.findByRole('checkbox', { name: 'Tag 150' }));
+    expect(reads.at(-1)).toBe('/api/schedule/tags?limit=100&offset=0&search=Tag+150');
+    await user.clear(box);
+    await user.type(box, 'no such tag');
+    expect(await screen.findByText('No class tags match.')).toBeDefined();
+    // The chosen tag stays listed while a search leaves it out.
+    expect((screen.getByRole('checkbox', { name: 'Tag 150' }) as HTMLInputElement).checked).toBe(true);
+    await user.clear(box);
+    await user.click(await screen.findByRole('checkbox', { name: 'Tag 002' }));
+    await user.click(screen.getByRole('button', { name: 'Save requirements' }));
+    expect(await screen.findByText('Requirements saved.')).toBeDefined();
+    expect(puts).toEqual([{ revision: 4, requiredForPromotion: false, requiredToCoach: 'tags', classTagIds: [all[149]!.id, all[1]!.id] }]);
+  });
+
+  it('drops the search once a save leaves every tag listed', async () => {
+    const user = userEvent.setup();
+    manyTags();
+    view(<RequirementsOption type={type} client={{} as CredentialClient} saved={vi.fn()}/>);
+    await user.selectOptions(screen.getByLabelText('Required to coach'), 'tags');
+    await user.type(await screen.findByRole('searchbox', { name: 'Search class tags' }), 'Tag 150');
+    await user.click(await screen.findByRole('checkbox', { name: 'Tag 150' }));
+    // The saved type's own tag is on the last page, so naming it reads the whole list and the search box goes.
+    await user.click(screen.getByRole('button', { name: 'Save requirements' }));
+    expect(await screen.findByRole('checkbox', { name: 'Tag 100' })).toBeDefined();
+    await waitFor(() => expect(screen.queryByRole('searchbox')).toBeNull());
+    expect(screen.getAllByRole('checkbox', { name: /^Tag / })).toHaveLength(150);
+  });
+
+  it('says no tag matches only about the search that answered', async () => {
+    const user = userEvent.setup();
+    manyTags();
+    const answered = globalThis.fetch;
+    // The second search is never answered.
+    vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => url.includes('search=slow') ? new Promise<Response>(() => {}) : answered(url, init)));
+    view(<RequirementsOption type={type} client={{} as CredentialClient} saved={vi.fn()}/>);
+    await user.selectOptions(screen.getByLabelText('Required to coach'), 'tags');
+    const box = await screen.findByRole('searchbox', { name: 'Search class tags' });
+    await user.type(box, 'none');
+    expect(await screen.findByText('No class tags match.')).toBeDefined();
+    await user.clear(box);
+    await user.type(box, 'slow');
+    await waitFor(() => expect(screen.queryByText('No class tags match.')).toBeNull());
+  });
+
+  it('asks nothing about discarding when the dialog closes after only a tag search', async () => {
+    const user = userEvent.setup(), close = vi.fn(), { all } = manyTags();
+    view(<Dialog title="Edit" closeLabel="Close" onClose={close}>
+      <RequirementsOption type={{ ...type, requiredToCoach: 'tags', classTagIds: [all[0]!.id] }} client={{} as CredentialClient} saved={vi.fn()}/>
+    </Dialog>);
+    await user.type(await screen.findByRole('searchbox', { name: 'Search class tags' }), 'Tag 15');
+    await user.click(screen.getByRole('button', { name: 'Close' }));
+    expect(screen.queryByText('Discard your unsaved changes?')).toBeNull();
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it('reads on past the first page until every tag the type already has is named', async () => {
+    const { all, reads } = manyTags();
+    view(<RequirementsOption type={{ ...type, requiredToCoach: 'tags', classTagIds: [all[120]!.id] }} client={{} as CredentialClient} saved={vi.fn()}/>);
+    expect((await screen.findByRole('checkbox', { name: 'Tag 121' }) as HTMLInputElement).checked).toBe(true);
+    expect(reads).toEqual(['/api/schedule/tags?limit=100&offset=0', '/api/schedule/tags?limit=100&offset=100']);
+    expect((screen.getByRole('button', { name: 'Save requirements' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('offers only the requirement a type\'s holders can meet, and says how a restricted type shows', () => {

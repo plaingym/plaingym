@@ -173,15 +173,20 @@ function MemberTags({ gymId, memberId, manage }: { gymId: string; memberId: stri
   </Panel>;
 }
 function Anonymize({ gymId, member }: { gymId: string; member: c.Member }) {
-  const [confirmed, setConfirmed] = useState(false), state = useMemberSave(), client = useQueryClient();
+  const [confirmedFor, setConfirmedFor] = useState<boolean | null>(null), state = useMemberSave(), client = useQueryClient();
   // Credential records go with the member, so the warning names them once the gym has a type (archived ones count).
   const types = useQuery({ queryKey: credentialKeys.types(gymId, true), retry: false, staleTime: 60_000,
     queryFn: ({ signal }) => credentialClient.types(true, signal) });
   const hasTypes = (types.data?.length ?? 0) > 0;
+  // Until that read answers, the warning can't say whether credentials go too, so erasing waits for it.
+  const unread = !types.isSuccess || (types.isFetching && !types.isFetchedAfterMount);
+  // The tick holds for the wording it was given under: a first type appearing on a later read asks again.
+  const confirmed = confirmedFor === hasTypes;
   // An erased member holds no credentials: every cached warning of theirs, and of a coach linked to them, goes.
   const anonymize = async () => { await memberRequest(c.memberResponseSchema, `/api/members/${member.id}/anonymize`, 'POST', { revision: member.revision }); refreshCredentials(client, gymId); };
-  return <Panel title={text('anonymize')}><p className="text-sm">{text('anonymizeWarning')}{hasTypes && ' ' + text('anonymizeWarningCredentials')}</p><CheckboxField label={text('confirmAnonymize')} checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)}/>
-    <Button variant="outline" className="w-full border-destructive text-destructive sm:w-auto" disabled={!confirmed || state.busy} onClick={() => void state.save(anonymize)}>{text('anonymize')}</Button><ErrorMessage error={state.error}/></Panel>;
+  return <Panel title={text('anonymize')}><p className="text-sm">{text('anonymizeWarning')}{hasTypes && ' ' + text('anonymizeWarningCredentials')}</p>{types.isError && <ErrorState message={text('anonymizeTypesFailed')} retryBusy={types.isFetching} onRetry={() => void types.refetch()}/>}
+    <CheckboxField label={text(hasTypes ? 'confirmAnonymizeCredentials' : 'confirmAnonymize')} checked={confirmed} disabled={unread} onChange={(event) => setConfirmedFor(event.target.checked ? hasTypes : null)}/>
+    <Button variant="outline" className="w-full border-destructive text-destructive sm:w-auto" disabled={unread || !confirmed || state.busy} onClick={() => void state.save(anonymize)}>{text('anonymize')}</Button><ErrorMessage error={state.error}/></Panel>;
 }
 /** Compares names the way a person types them: case, and spaces between or around words, don't matter. */
 const folded = (name: string) => name.trim().replace(/\s+/g, ' ').toLocaleLowerCase();

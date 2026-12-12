@@ -43,18 +43,18 @@ function RecordDetails({ type, record, today }: { type: CredentialType; record: 
   </dl>;
 }
 
-function CredentialItem({ credential, today, manage, act, review, holderName }: {
+function CredentialItem({ credential, today, manage, act, review, holderName, headingLevel }: {
   credential: HolderCredential; today: string; manage: boolean; act(action: RecordAction): void; holderName: string;
-  review(kind: ReviewAction['kind'], record: CredentialRecord): void;
+  review(kind: ReviewAction['kind'], record: CredentialRecord): void; headingLevel: 3 | 4;
 }) {
-  const { type, state, record } = credential, open = !type.archivedAt;
+  const { type, state, record } = credential, open = !type.archivedAt, Heading = `h${headingLevel}` as const;
   const older = credential.history.filter(row => row.id !== record?.id);
   const editable = record && (record.status === 'current' || record.status === 'pending');
   // A submission the holder sent waits for review, whether or not it decides the standing yet.
   const waiting = credential.history.find(row => row.status === 'pending' && row.submittedBy !== null);
   return <StackedItem className="min-w-0 gap-3">
     <div className="flex min-w-0 flex-wrap items-center gap-2">
-      <h3 className="min-w-0 font-semibold wrap-anywhere">{type.name}</h3>
+      <Heading className="min-w-0 font-semibold wrap-anywhere">{type.name}</Heading>
       <StateBadge state={state}/>
       {type.restricted && <Badge tone="muted" title={text('restrictedHelp')}>{text('restricted')}</Badge>}
       {type.archivedAt && <Badge tone="muted" title={text('archivedHelp')}>{text('archived')}</Badge>}
@@ -94,8 +94,10 @@ function CredentialItem({ credential, today, manage, act, review, holderName }: 
  * A member's or staff profile's credentials: each type that applies with its best record's state today, the actions
  * `credentials.manage` allows, and earlier records as history. A staff profile linked to a member shows the member's records.
  */
-export function HolderCredentials({ holder, client = credentialClient, proofs, submissions }: {
+export function HolderCredentials({ holder, client = credentialClient, proofs, submissions, headingLevel = 3 }: {
   holder: CredentialHolderRef; client?: CredentialClient; proofs?: ProofClient; submissions?: SubmissionClient;
+  /** Each credential's heading level, to sit under the caller's own heading. */
+  headingLevel?: 3 | 4;
 }) {
   const bootstrap = useBootstrap(), gym = bootstrap.data?.gym, roles = bootstrap.data?.session?.roles ?? [];
   const cache = useQueryClient(), key = credentialKeys.holder(gym?.id ?? '', holder);
@@ -116,7 +118,7 @@ export function HolderCredentials({ holder, client = credentialClient, proofs, s
     {view.credentials.length === 0
       ? <EmptyState title={text('empty')} description={text('emptyHelp')}/>
       : <StackedList>{view.credentials.map(credential => <CredentialItem key={credential.type.id} credential={credential} today={view.today}
-        manage={manage} act={next => { setNotice(''); setAction(next); }} holderName={view.holder.name}
+        manage={manage} act={next => { setNotice(''); setAction(next); }} holderName={view.holder.name} headingLevel={headingLevel}
         review={(kind, record) => { setNotice(''); setReviewing({ kind, record, typeName: credential.type.name, holderName: view.holder.name }); }}/>)}</StackedList>}
     {reviewing && <ReviewDialog action={reviewing} {...(submissions ? { client: submissions } : {})} close={() => setReviewing(null)} saved={done}/>}
     {action && action.kind !== 'revoke' && <RecordDialog action={{ ...action, kind: action.kind }} holder={holder} client={client}

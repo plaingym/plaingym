@@ -803,9 +803,57 @@ describe('member admin UI', () => {
       return loaded(schema, path, method, ...rest);
     });
     view(<MemberProfile memberId={memberId}/>);
-    fireEvent.click(await screen.findByRole('checkbox', { name: /permanently erases/ }));
+    const confirm = await screen.findByRole<HTMLInputElement>('checkbox', { name: /permanently erases/ });
+    await waitFor(() => expect(confirm.disabled).toBe(false));
+    fireEvent.click(confirm);
     fireEvent.click(screen.getByRole('button', { name: 'Erase personal data' }));
     expect((await screen.findByRole('alert')).textContent).toContain('nothing was changed. Try again in a moment.');
+  });
+  it('keeps erasing off while the credential types are pending or after their read fails, then names what goes', async () => {
+    bootstrap(['owner']);
+    const loaded = vi.mocked(memberRequest).getMockImplementation()!;
+    let types = Promise.withResolvers<{ data: unknown[] }>();
+    vi.mocked(memberRequest).mockImplementation(async (schema, path, ...rest) => path.startsWith('/api/credentials/types') ? await types.promise as never
+      : path.startsWith('/api/credentials/members/') ? { data: { holder: { kind: 'member', id: memberId, name: 'Alex Smith', staffProfileId: null }, today: '2026-03-09', credentials: [] } } as never
+        : loaded(schema, path, ...rest));
+    view(<MemberProfile memberId={memberId}/>);
+    const erase = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Erase personal data' });
+    const confirm = () => screen.getByRole<HTMLInputElement>('checkbox', { name: /permanently erases/ });
+    await screen.findByRole('button', { name: 'Erase personal data' });
+    expect(confirm().disabled).toBe(true);
+    expect(erase().disabled).toBe(true);
+    types.reject(new ApiError(500, 'internal_error'));
+    expect((await screen.findByText(/credential types couldn’t load/)).closest('[role="alert"]')).not.toBeNull();
+    expect(confirm().disabled).toBe(true);
+    expect(erase().disabled).toBe(true);
+    types = Promise.withResolvers();
+    types.resolve({ data: [{ id: homeId, warn: false, archivedAt: null }] });
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(confirm().disabled).toBe(false));
+    expect(screen.queryByText(/credential types couldn’t load/)).toBeNull();
+    expect(screen.getByRole('checkbox', { name: /signed waivers, credential records and proof files/ })).toBe(confirm());
+    fireEvent.click(confirm());
+    expect(erase().disabled).toBe(false);
+  });
+  it('asks for the erasure to be confirmed again when the gym gains its first credential type', async () => {
+    bootstrap(['owner']);
+    const loaded = vi.mocked(memberRequest).getMockImplementation()!;
+    let types: unknown[] = [];
+    vi.mocked(memberRequest).mockImplementation(async (schema, path, ...rest) => path.startsWith('/api/credentials/types') ? { data: types } as never
+      : path.startsWith('/api/credentials/members/') ? { data: { holder: { kind: 'member', id: memberId, name: 'Alex Smith', staffProfileId: null }, today: '2026-03-09', credentials: [] } } as never
+        : loaded(schema, path, ...rest));
+    const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={cache}><MemberProfile memberId={memberId}/></QueryClientProvider>);
+    const confirm = await screen.findByRole<HTMLInputElement>('checkbox', { name: /permanently erases/ });
+    const erase = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Erase personal data' });
+    await waitFor(() => expect(confirm.disabled).toBe(false));
+    fireEvent.click(confirm);
+    expect(erase().disabled).toBe(false);
+    types = [{ id: homeId, warn: false, archivedAt: null }];
+    await act(() => cache.refetchQueries({ queryKey: ['credentials', homeId, 'types'] }));
+    await screen.findByRole('checkbox', { name: /credential records and proof files/ });
+    expect(confirm.checked).toBe(false);
+    expect(erase().disabled).toBe(true);
   });
   it('keeps the delete confirmation open while pending and explains a refusal for billing records', async () => {
     bootstrap(['owner']);

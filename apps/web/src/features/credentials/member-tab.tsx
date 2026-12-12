@@ -24,6 +24,6 @@ export function StaffProfileCredentials({ staffProfileId }: { staffProfileId: st
   if (!useCredentialTypesListed()) return null;
   return <section aria-labelledby={'credentials-' + staffProfileId} className="min-w-0 space-y-3 border-t border-border pt-4">
     <h3 id={'credentials-' + staffProfileId} className="font-semibold">{text('staffTitle')}</h3>
-    <HolderCredentials holder={{ staffProfileId }}/>
+    <HolderCredentials holder={{ staffProfileId }} headingLevel={4}/>
   </section>;
 }

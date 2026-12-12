@@ -10,8 +10,9 @@
 * `holder-panel.tsx`: one holder's credentials with their state badges (`state-badge.tsx`), record details and
   history, and add, renew, edit and revoke for `credentials.manage` (`record-dialog.tsx`). A staff profile linked to a
   member shows the member's records. A number or expiry date a record kept from before its type stopped taking it
-  isn't shown here or in `own-credentials.tsx`.
-* `api.ts`: the client and react-query keys; every read sits under `['credentials', gymId]`.
+  isn't shown here or in `own-credentials.tsx`. Each credential is headed `h3`, or `h4` where the caller passes
+  `headingLevel` (the staff profile's section, under its own `h3`).
+* `api.ts`: the client and react-query keys; every read its client makes sits under `['credentials', gymId]`.
 * `proofs.ts`: proof files. The install's setting (`useProofOptions`), the record dialog's file field
   (`staffAttaches`: a type that takes files and keeps them once approved, or a record waiting for review), the
   upload (a PDF as it is, a photo redrawn as a JPEG first, which drops its metadata) and removal, and `proofUrl`, the
@@ -24,26 +25,31 @@
 * `warning-badge.tsx`: credential warnings where staff act on a person. `useCredentialWarnings` reads every holder a
   screen lists in one `POST /api/credentials/warnings` (under `['credentials', gymId, 'warnings', …]`), and only once
   the cached types list (`credentialKeys.types`) shows a type with warnings on; until then no screen asks. The member
-  profile's erasure panel reads the same list (archived types included) and adds the credential records and proof
-  files to its warning once the gym has any type.
+  profile's erasure panel reads the same list (archived types included) and, once the gym has any type, adds the
+  credential records and proof files to its warning and its confirmation; erasing stays off until that read answers,
+  with a retry after a failed one.
   `MemberCredentialWarnings` and `StaffCredentialWarnings` badge one holder, and rows that pass the same `batch` share
   that one read: a screen builds its batch once per render with `warningBatch(ids)` (deduplicated and sorted) and hands
-  it to every row. The server refuses a batch naming a holder no longer in the gym (404), so the read then asks for
-  each holder of that batch apart and the rest keep their badges. `refreshCredentials` reads the gym's credentials
+  it to every row. The server refuses a batch naming a holder no longer in the gym (404), so the read then halves that
+  batch until the missing holder stands alone and the rest keep their badges; a part that fails otherwise shows none,
+  and the read fails only when no part answered. `refreshCredentials` reads the gym's credentials
   again after a change to which types apply to whom: the staff list calls it when a save links or unlinks a member,
   and the member profile after erasing or deleting a member. A failed read, or a tree without the app's query client,
   shows nothing: warnings never block.
   Used on the member profile, the staff list, a class roster and its check-in result, the ranks ready list and
   promotion form, and the schedule's coach selects and cover. The kiosk never shows them.
 * `options/warn.type.tsx`: the type editor's **Warnings** panel, which turns a type's `warn` on or off.
-* `type-draft.ts`: `useTypeDraft`, the values an option panel edits. After a save it sends the revision the save
-  returned until the types reload; when the type reloads at another revision (another admin's change) and the panel
-  holds no unsaved edit, it shows the new values. The **Warnings** and **Check-in requirement** panels use it.
+* `type-draft.ts`: `useTypeDraft`, the values the type editor's core fields and each of its option panels edit. After a
+  save it sends the revision the save returned until the types reload; when the type reloads at another revision and
+  the form holds no unsaved edit, it shows the new values. An edit in progress keeps the revision it started from if
+  the reload changed the values it edits, so saving it answers a conflict; if the reload left them alone (a save in
+  another panel), it moves to the new revision.
 * `options/checkin.type.tsx`: the type editor's **Check-in requirement** panel, which turns `requiredToCheckIn` on or
   off and sets its grace period in days; a type holding only staff gets a note instead. Staff check-in's reason
   dialog lives with the roster in `features/attendance/panels.tsx`.
 * `options/requirements.type.tsx`: the type editor's **Requirements** panel: required for promotion (a type members
-  hold) and required to coach, off, for all classes or for chosen class tags (a type staff hold).
+  hold) and required to coach, off, for all classes or for chosen class tags (a type staff hold). The tag picker reads
+  the first page of the gym's tags (and on until the type's own are named) and searches the rest by name.
 * `requirements.tsx` and `requirements.api.ts`: what the ranks and schedule screens use when a requirement refuses
   them. `requirementErrorOf` turns a 409 `credential_requirement` into a `CredentialRequirementError`;
   `RequirementOverride` shows the refusal (the type names, or only "doesn't meet the requirements" when a restricted
