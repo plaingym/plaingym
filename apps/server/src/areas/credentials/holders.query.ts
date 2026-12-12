@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // One batch read of every holder's standing per credential type on a day: the record that decides it and its state.
-import { and, eq, inArray, or, type SQL } from 'drizzle-orm';
-import { credentialRecords, credentialTypes, staffProfiles, type Transaction } from '@plaingym/db';
+import { and, eq, inArray, isNull, lte, or, type SQL } from 'drizzle-orm';
+import { credentialRecords, credentialTypes, staffProfiles, staffRoles, type Transaction } from '@plaingym/db';
 import type { CredentialState } from '@plaingym/shared/contracts';
-import { bestRecord, expiringWindow, expiringWindowDays } from './state.js';
+import { bestRecord, judging, type Judging } from './state.js';
 
 export type CredentialRecordRow = typeof credentialRecords.$inferSelect;
 export type CredentialHolderKey = { readonly kind: 'member'; readonly id: string } | { readonly kind: 'staff'; readonly id: string };
@@ -23,6 +23,12 @@ export interface HolderQuery {
   readonly typeIds?: readonly string[];
   /** Restricted types count only for a reader with `credentials.restricted`; every caller says which. */
   readonly includeRestricted: boolean;
+  /**
+   * Judges the records as they stood on `today`, for a day that may be past (a backdated promotion): a record issued
+   * after it is left out, one without an issue date counts. A revocation keeps no date, so a record revoked since is
+   * still left out.
+   */
+  readonly asOfDay?: boolean;
 }
 export interface HolderStandings {
   /** Every requested holder and type with at least one record. */
@@ -67,15 +73,17 @@ export async function readHolderStandings(tx: Transaction, query: HolderQuery): 
   const filters: SQL[] = [];
   if (query.typeIds) filters.push(inArray(credentialRecords.typeId, [...new Set(query.typeIds)]));
   if (!query.includeRestricted) filters.push(eq(credentialTypes.restricted, false));
+  if (query.asOfDay) filters.push(or(isNull(credentialRecords.issuedOn), lte(credentialRecords.issuedOn, query.today))!);
   const holderFilters = [...pieces(byMember.keys()).map(ids => inArray(credentialRecords.memberId, ids)),
     ...pieces(byProfile.keys()).map(ids => inArray(credentialRecords.staffProfileId, ids))];
-  const windows = new Map<string, number>(), grouped = new Map<string, { holder: CredentialHolderKey; typeId: string; records: CredentialRecordRow[] }>();
+  const judges = new Map<string, Judging>(), grouped = new Map<string, { holder: CredentialHolderKey; typeId: string; records: CredentialRecordRow[] }>();
   for (const holderFilter of holderFilters) {
-    const rows = await tx.select({ record: credentialRecords, reminderDays: credentialTypes.reminderDays }).from(credentialRecords)
+    const rows = await tx.select({ record: credentialRecords, reminderDays: credentialTypes.reminderDays, expires: credentialTypes.expires })
+      .from(credentialRecords)
       .innerJoin(credentialTypes, and(eq(credentialTypes.gymId, credentialRecords.gymId), eq(credentialTypes.id, credentialRecords.typeId)))
       .where(and(holderFilter, ...filters));
-    for (const { record, reminderDays } of rows) {
-      windows.set(record.typeId, expiringWindow({ reminderDays }));
+    for (const { record, reminderDays, expires } of rows) {
+      judges.set(record.typeId, judging({ reminderDays, expires }));
       const targets = new Set([...record.memberId ? byMember.get(record.memberId) ?? [] : [],
         ...record.staffProfileId ? byProfile.get(record.staffProfileId) ?? [] : []]);
       for (const holder of targets) {
@@ -86,12 +94,25 @@ export async function readHolderStandings(tx: Transaction, query: HolderQuery): 
     }
   }
   return standings([...grouped.values()].map(group => ({ holder: group.holder, typeId: group.typeId,
-    ...bestRecord(group.records, query.today, windows.get(group.typeId) ?? expiringWindowDays) })));
+    ...bestRecord(group.records, query.today, judges.get(group.typeId)!) })));
 }
 
 function standings(entries: HolderStanding[]): HolderStandings {
   const index = new Map(entries.map(entry => [key(entry.holder, entry.typeId), entry]));
   return { entries, get: (holder, typeId) => index.get(key(holder, typeId)) ?? { holder, typeId, state: 'missing', record: null } };
+}
+
+/**
+ * The staff profiles among `profileIds` that are former staff: their login holds no staff role in the gym any more. A
+ * profile without a login counts as current, as on the Credentials report. Reads inside the caller's `forGym`.
+ */
+export async function formerStaffProfiles(tx: Transaction, profileIds: Iterable<string>): Promise<Set<string>> {
+  const former = new Set<string>(), current = new Set<string>();
+  for (const ids of pieces(profileIds)) for (const row of await tx.select({ id: staffProfiles.id, userId: staffProfiles.userId, roleId: staffRoles.id })
+    .from(staffProfiles).leftJoin(staffRoles, and(eq(staffRoles.gymId, staffProfiles.gymId), eq(staffRoles.userId, staffProfiles.userId)))
+    .where(inArray(staffProfiles.id, ids))) (row.userId === null || row.roleId !== null ? current : former).add(row.id);
+  for (const id of current) former.delete(id);
+  return former;
 }
 
 /** Every record on one holder's rows, for a full history read that matches the batch. */

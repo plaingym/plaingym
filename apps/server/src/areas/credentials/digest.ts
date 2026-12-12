@@ -3,8 +3,7 @@
 // expires soon, what lapsed, what waits for review and which coaches lack a credential their classes need. Restricted
 // types are never in it, since front desk gets it too.
 import { and, asc, eq, gte, inArray, isNotNull, isNull, lt, lte } from 'drizzle-orm';
-import { classSessions, classSessionTags, credentialRecords, credentialSettings, credentialTypeClassTags, credentialTypes, forGym, members,
-  staffProfiles, type Transaction } from '@plaingym/db';
+import { classSessions, credentialRecords, credentialSettings, credentialTypes, forGym, members, staffProfiles, type Transaction } from '@plaingym/db';
 import { canStaff, staffRoles } from '@plaingym/shared';
 import { addDays, localDate, localMidnight, startOfWeek } from '@plaingym/shared/time';
 import { clock as defaultClock } from '../../core/clock.js';
@@ -12,9 +11,10 @@ import { personLocale, withLocale } from '../../core/language.js';
 import { readGymLocale } from '../../core/tenancy-locale.js';
 import { createEmailDeliveries, deliveryAcceptance, recipientDigest } from '../../infra/email/index.js';
 import { digestSections, renderCredentialDigest, type DigestLine, type DigestSection } from '../../emails/credentials/reminders.js';
-import { readHolderStandings, type CredentialHolderKey, type CredentialRecordRow } from './holders.query.js';
+import { formerStaffProfiles, readHolderStandings, type CredentialHolderKey, type CredentialRecordRow } from './holders.query.js';
 import type { CredentialNoticeOptions } from './reminders.js';
-import { credentialDay, isHeld } from './state.js';
+import { unmetCoachingBySession } from './requirements.js';
+import { credentialDay } from './state.js';
 
 export const credentialDigestJob = 'credentials.digest';
 /** Monday at 08:00 in the gym's zone. */
@@ -52,13 +52,16 @@ async function holderNames(tx: Transaction, holders: readonly CredentialHolderKe
   return names;
 }
 
-/** The members among `records`' holders who left (cancelled or erased): the digest is about the gym's own people. */
-async function formerMembers(tx: Transaction, records: readonly CredentialRecordRow[]) {
+/**
+ * Whether a record's holder is still one of the gym's own people, which the digest is about: not a member who left
+ * (cancelled or erased), nor a staff profile whose login lost its staff role (the Credentials report's rule).
+ */
+async function stillOurs(tx: Transaction, records: readonly CredentialRecordRow[]) {
   const memberIds = [...new Set(records.flatMap(record => record.memberId ? [record.memberId] : []))];
-  if (!memberIds.length) return new Set<string>();
-  const rows = await tx.select({ id: members.id, status: members.status, anonymizedAt: members.anonymizedAt }).from(members)
-    .where(inArray(members.id, memberIds));
-  return new Set(rows.filter(row => row.anonymizedAt || row.status === 'cancelled').map(row => row.id));
+  const left = new Set(memberIds.length ? (await tx.select({ id: members.id, status: members.status, anonymizedAt: members.anonymizedAt })
+    .from(members).where(inArray(members.id, memberIds))).filter(row => row.anonymizedAt || row.status === 'cancelled').map(row => row.id) : []);
+  const formerStaff = await formerStaffProfiles(tx, records.flatMap(record => record.staffProfileId ? [record.staffProfileId] : []));
+  return (record: CredentialRecordRow) => record.memberId ? !left.has(record.memberId) : !formerStaff.has(record.staffProfileId!);
 }
 
 function capped(lines: DigestLine[]) {
@@ -78,50 +81,38 @@ export async function composeDigest(tx: Transaction, today: string, now: Date, t
   const typeIds = types.map(type => type.id), expiring = types.filter(type => type.expires).map(type => type.id);
 
   // Expiring and lapsed: current records whose expiry falls within the window either side of today.
-  // A cancelled or erased member's records are left out of every section.
+  // A cancelled or erased member's records, and a former staff member's, are left out of these sections.
   const datedRows = expiring.length ? await tx.select().from(credentialRecords).where(and(inArray(credentialRecords.typeId, expiring),
     eq(credentialRecords.status, 'current'), gte(credentialRecords.expiresOn, addDays(today, -digestWindowDays)),
     lte(credentialRecords.expiresOn, addDays(today, digestWindowDays)))).orderBy(asc(credentialRecords.expiresOn), asc(credentialRecords.id)) : [];
   const pendingRows = await tx.select().from(credentialRecords).where(and(inArray(credentialRecords.typeId, typeIds),
     eq(credentialRecords.status, 'pending'))).orderBy(asc(credentialRecords.createdAt), asc(credentialRecords.id));
-  const former = await formerMembers(tx, [...datedRows, ...pendingRows]);
-  const ours = (row: CredentialRecordRow) => !row.memberId || !former.has(row.memberId);
+  const ours = await stillOurs(tx, [...datedRows, ...pendingRows]);
   const dated = datedRows.filter(ours), pending = pendingRows.filter(ours);
   const standings = await readHolderStandings(tx, { today, typeIds: expiring, includeRestricted: false,
     memberIds: dated.flatMap(row => row.memberId ? [row.memberId] : []),
     staffProfileIds: dated.flatMap(row => row.staffProfileId ? [row.staffProfileId] : []) });
   const deciding = dated.filter(row => standings.get(holderOf(row), row.typeId).record?.id === row.id);
 
-  // Coaches: each coach of a scheduled class in the next 14 days whose type requires a credential they won't hold then.
-  const coaching = types.filter(type => type.requiredToCoach !== 'off');
+  // Coaches: each coach of a scheduled class in the next 14 days who won't hold a type the class requires on its day,
+  // judged by the same rule as the class's badge and the coach refusal. Restricted types are left out.
   const coachLines: { holder: CredentialHolderKey; typeId: string; date: string; className: string; classes: number }[] = [];
-  if (coaching.length) {
+  if (types.some(type => type.requiredToCoach !== 'off')) {
     const sessions = await tx.select({ id: classSessions.id, name: classSessions.name, startsAt: classSessions.startsAt, coachId: classSessions.coachId })
       .from(classSessions).where(and(eq(classSessions.status, 'scheduled'), isNotNull(classSessions.coachId),
         gte(classSessions.startsAt, now), lt(classSessions.startsAt, localMidnight(addDays(today, digestCoachDays), timezone))))
       .orderBy(asc(classSessions.startsAt), asc(classSessions.id));
-    const tagged = coaching.some(type => type.requiredToCoach === 'tags') && sessions.length;
-    const sessionTags = tagged ? await tx.select({ sessionId: classSessionTags.sessionId, tagId: classSessionTags.tagId }).from(classSessionTags)
-      .where(inArray(classSessionTags.sessionId, sessions.map(session => session.id))) : [];
-    const typeTags = tagged ? await tx.select({ typeId: credentialTypeClassTags.typeId, tagId: credentialTypeClassTags.tagId })
-      .from(credentialTypeClassTags).where(inArray(credentialTypeClassTags.typeId, coaching.map(type => type.id))) : [];
-    const coaches = [...new Set(sessions.map(session => session.coachId!))];
-    const held = await readHolderStandings(tx, { today, typeIds: coaching.map(type => type.id), includeRestricted: false, staffProfileIds: coaches });
-    for (const type of coaching) {
-      const tags = new Set(typeTags.filter(row => row.typeId === type.id).map(row => row.tagId));
-      const lines = new Map<string, (typeof coachLines)[number]>();
-      for (const session of sessions) {
-        if (type.requiredToCoach === 'tags' && !sessionTags.some(row => row.sessionId === session.id && tags.has(row.tagId))) continue;
-        const holder: CredentialHolderKey = { kind: 'staff', id: session.coachId! }, day = localDate(session.startsAt, timezone);
-        const standing = held.get(holder, type.id), record = standing.record;
-        if (isHeld(standing.state) && (!record?.expiresOn || record.expiresOn >= day)) continue;
-        const line = lines.get(holder.id);
-        if (line) line.classes++;
-        else lines.set(holder.id, { holder, typeId: type.id, date: day, className: session.name, classes: 1 });
-      }
-      coachLines.push(...lines.values());
+    const unmet = await unmetCoachingBySession(tx, sessions.map(session => ({ id: session.id, coachId: session.coachId!, startsAt: session.startsAt })),
+      { timezone, restricted: false });
+    // One line per coach and type: its first class, and how many of the window's classes it covers.
+    const lines = new Map<string, (typeof coachLines)[number]>();
+    for (const session of sessions) for (const { type } of unmet.get(session.id) ?? []) {
+      const key = `${type.id}:${session.coachId!}`, line = lines.get(key);
+      if (line) line.classes++;
+      else lines.set(key, { holder: { kind: 'staff', id: session.coachId! }, typeId: type.id, date: localDate(session.startsAt, timezone),
+        className: session.name, classes: 1 });
     }
-    coachLines.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
+    coachLines.push(...lines.values());
   }
 
   const names = await holderNames(tx, [...deciding, ...pending].map(holderOf).concat(coachLines.map(line => line.holder)));

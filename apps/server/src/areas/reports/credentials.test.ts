@@ -207,4 +207,12 @@ describe('the dashboard tile setting and provider', () => {
     expect(await read(['owner'], gyms.b)).toMatchObject({ count: 1, states: { expiring: 1 } });
     expect((await put('owner', { enabled: 'yes', revision: 2 })).status).toBe(400);
   });
+  it('neither judges, matches nor shows a date or number a record kept after its type stopped taking it', async () => {
+    const plain = (await gyms.factory('credentialTypes', gyms.a.gymId, { name: 'Mat safety', holders: 'members', hasNumber: false,
+      expires: false })).id;
+    await gyms.factory('credentialRecords', gyms.a.gymId, { typeId: plain, memberId: ids.ana, number: 'MS-1', expiresOn: '2025-01-31' });
+    const data = await report({ typeId: plain, holder: 'members' });
+    expect(data.rows.find(row => row.holder.id === ids.ana)).toMatchObject({ state: 'current', number: null, expiresOn: null });
+    for (const state of ['expired', 'expiring']) expect((await report({ typeId: plain, state })).rows).toEqual([]);
+  });
 });

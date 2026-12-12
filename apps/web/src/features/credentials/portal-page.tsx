@@ -12,7 +12,7 @@ import { PortalRecovery } from '../portal/household/recovery.js';
 import { householdTransport, usePortalScope, type PortalScope } from '../portal/household/api.js';
 import { OwnCredentialList } from './own-credentials.js';
 import { SubmitDialog } from './submit-dialog.js';
-import { submissionForm, submissionsText as text, type SubmissionInput } from './submissions.js';
+import { linkedCredential, linkedSubmission, submissionForm, submissionsText as text, type SubmissionInput } from './submissions.js';
 
 /** The portal's two calls; the submission goes as a form through the open household's transport. */
 export function createPortalCredentialClient(scope: PortalScope, fetcher: typeof fetch = fetch) {
@@ -32,7 +32,15 @@ export function PortalCredentialsPage({ fetcher }: { fetcher?: typeof fetch }) {
   const key = [...scope.key, 'credentials'] as const;
   const data = useQuery({ queryKey: key, enabled: scope.ready, staleTime: 0, queryFn: () => client.list() });
   const [open, setOpen] = useState<{ member: PortalCredentialMember; credential: OwnCredential } | null>(null), [notice, setNotice] = useState('');
+  const [linked, setLinked] = useState(() => linkedCredential(window.location.search));
   const view = data.data;
+  // A reminder's link opens the renewal form for its member and type once the page has them, and only once.
+  if (linked && view) {
+    setLinked(null);
+    const hit = view.members.flatMap(member => linked.memberId && member.id !== linked.memberId ? [] : [member])
+      .map(member => ({ member, credential: linkedSubmission(member.credentials, linked) })).find(entry => entry.credential);
+    if (hit?.credential) setOpen({ member: hit.member, credential: hit.credential });
+  }
   // Only members something applies to: a household with none sees the empty state, not a list of names.
   const shown = view?.members.filter(member => member.credentials.length > 0) ?? [];
   return <Page className="max-w-3xl"><PortalRecovery moving={scope.moving}>

@@ -210,11 +210,57 @@ describe('expiry reminders', () => {
     const sent = new Map(f.email.messages.map(message => [message.to, message]));
     expect([...sent.keys()].sort()).toEqual(['coach@example.invalid', 'family@example.invalid', 'rui@example.invalid']);
     expect(sent.get('family@example.invalid')!.text).toContain('Mia\'s Governing body membership');
-    expect(sent.get('family@example.invalid')!.html).toContain('https://gym.example.invalid/portal');
-    expect(sent.get('coach@example.invalid')!.html).toContain('https://gym.example.invalid/admin');
+    // Each link opens the renewal form: the portal's page for the member and type, the staff user's account for the type.
+    expect(sent.get('family@example.invalid')!.text).toContain(`https://gym.example.invalid/portal/credentials?member=${minor}&type=${typeId}`);
+    expect(sent.get('coach@example.invalid')!.text).toContain(`https://gym.example.invalid/admin/account?type=${typeId}`);
     expect(sent.get('rui@example.invalid')!.subject).toBe('Governing body membership vence em 10 de junho de 2026');
     // The opted-out address took no step, so it could still get one once reachable.
     expect(await f.sends()).toHaveLength(3);
+  });
+
+  it('link only a type that takes submissions to the renewal form, and send the others to the desk', async () => {
+    const f = await fixture(), online = await f.type({ allowsSelfSubmission: true }), desk = await f.type({ name: 'First aid' });
+    const memberId = await f.member();
+    await f.record(online, { memberId, expiresOn: '2026-06-10' });
+    await f.record(desk, { memberId, expiresOn: '2026-06-10' });
+    await day(f, '2026-05-11T15:00:00Z');
+    const bySubject = new Map(f.email.messages.map(message => [message.subject.split(' expires')[0], message]));
+    expect(bySubject.get('Governing body membership')!.text).toContain(`https://gym.example.invalid/portal/credentials?member=${memberId}&type=${online}`);
+    const deskEmail = bySubject.get('First aid')!;
+    expect(deskEmail.text).not.toContain('https://gym.example.invalid');
+    expect(deskEmail.html).not.toContain('/portal');
+  });
+
+  it('a date moved earlier while a step\'s send is retrying gets that step once for the new date', async () => {
+    const f = await fixture(), typeId = await f.type(), memberId = await f.member();
+    const recordId = await f.record(typeId, { memberId, expiresOn: '2026-06-30' });
+    const editExpiry = (id: string, expiresOn: string) =>
+      db.forGym(f.gymId, tx => tx.update(credentialRecords).set({ expiresOn }).where(eq(credentialRecords.id, id)));
+    f.email.respondNext(new DeliveryError('not_accepted', 'Refused'));
+    await day(f, '2026-05-31T15:00:00Z');
+    expect(f.email.messages).toHaveLength(0);
+    // Staff move the date earlier before the retry: the retry is dropped and the step freed for the new date.
+    await editExpiry(recordId, '2026-06-20');
+    f.clock.set('2026-05-31T16:00:00Z');
+    await drain(f.queue);
+    expect(f.email.messages).toHaveLength(0);
+    expect(await f.sends()).toHaveLength(0);
+    for (const at of ['2026-05-31T17:00:00Z', '2026-06-01T15:00:00Z', '2026-06-13T15:00:00Z', '2026-06-20T15:00:00Z']) await day(f, at);
+    expect(f.email.messages.map(message => message.subject)).toEqual(['Governing body membership expires on June 20, 2026',
+      'Governing body membership expires on June 20, 2026', 'Governing body membership expires today']);
+    expect((await f.sends()).map(send => send.step).sort((a, b) => a - b)).toEqual([0, 7, 30]);
+
+    // An attempt that may have reached the holder keeps its step: a date moved before the retry never sends it again.
+    const other = await f.member({ firstName: 'Ana', email: 'ana@example.invalid' });
+    const otherRecord = await f.record(typeId, { memberId: other, expiresOn: '2026-07-31' });
+    f.email.respondNext(new DeliveryError('unknown', 'Lost reply'));
+    await day(f, '2026-07-01T15:00:00Z');
+    await editExpiry(otherRecord, '2026-07-21');
+    f.clock.set('2026-07-01T18:00:00Z');
+    await drain(f.queue);
+    await day(f, '2026-07-02T15:00:00Z');
+    expect(f.email.messages.filter(message => message.to === 'ana@example.invalid')).toHaveLength(0);
+    expect((await f.sends()).filter(send => send.recordId === otherRecord).map(send => send.step)).toEqual([30]);
   });
 
   it('send nothing for a restricted type, a type turned off, member emails off, or a gym without email settings', async () => {

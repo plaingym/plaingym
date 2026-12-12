@@ -11,12 +11,15 @@ type Sort = (typeof c.credentialReportSorts)[number];
 /** Needs-action first: expired, expiring, pending, missing, then current. */
 const stateOrder: Record<c.CredentialState, number> = { expired: 0, expiring: 1, pending: 2, missing: 3, current: 4 };
 const text = (a: string, b: string) => a.localeCompare(b, 'en', { sensitivity: 'base' });
+/** A row's expiry date and number as shown: one its type no longer takes stays stored but isn't shown. */
+const expiryOf = (row: CredentialStandingRow) => row.type.expires ? row.record?.expiresOn ?? null : null;
+const numberOf = (row: CredentialStandingRow) => row.type.hasNumber ? row.record?.number ?? null : null;
 /** Rows without an expiry date (missing, or a credential that never expires) sort after every dated row in either direction. */
 function compare(sort: Sort, direction: 1 | -1) {
   return (a: CredentialStandingRow, b: CredentialStandingRow) => {
     let order = 0;
     if (sort === 'expiresOn') {
-      const left = a.record?.expiresOn ?? null, right = b.record?.expiresOn ?? null;
+      const left = expiryOf(a), right = expiryOf(b);
       if (left === null || right === null) { if (left !== right) return left === null ? 1 : -1; }
       else order = direction * (left < right ? -1 : left > right ? 1 : 0);
     } else if (sort === 'state') order = direction * (stateOrder[a.state] - stateOrder[b.state]);
@@ -41,7 +44,7 @@ export function createCredentialReportService(scope: typeof forGym = forGym) {
       return c.credentialReportResponseSchema.parse({ data: { today,
         types: result.types.map(type => ({ id: type.id, name: type.name, holders: type.holders, restricted: type.restricted })),
         rows: rows.map(row => ({ holder: row.holder, typeId: row.type.id, state: row.state, recordId: row.record?.id ?? null,
-          number: row.record?.number ?? null, issuedOn: row.record?.issuedOn ?? null, expiresOn: row.record?.expiresOn ?? null })) } });
+          number: numberOf(row), issuedOn: row.record?.issuedOn ?? null, expiresOn: expiryOf(row) })) } });
     },
   };
 }

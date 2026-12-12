@@ -13,7 +13,7 @@ import { releaseFiles } from '../../infra/storage/release.js';
 import type { Uploads } from '../../infra/storage/index.js';
 import { validateDocumentPdf } from '../../infra/pdf/document.js';
 import type { CredentialRecordRow } from './holders.query.js';
-import { credentialDay, expiringWindow } from './state.js';
+import { credentialDay, judging } from './state.js';
 import { typeViews } from './types.js';
 import { recordView, seesRestricted, visibleType, type CredentialActor, type CredentialTypeRow } from './view.js';
 
@@ -145,7 +145,7 @@ export function createCredentialProofsService(options: { scope?: typeof forGym; 
   async function view(tx: Transaction, actor: CredentialActor, row: CredentialRecordRow, type: CredentialTypeRow) {
     const name = row.verifiedBy ? (await tx.select({ name: staffProfiles.displayName }).from(staffProfiles)
       .where(eq(staffProfiles.userId, row.verifiedBy)))[0]?.name ?? null : null;
-    return { data: recordView(row, credentialDay(clock.now(), actor.timezone), expiringWindow(type), name) };
+    return { data: recordView(row, credentialDay(clock.now(), actor.timezone), judging(type), name) };
   }
   return {
     options() {

@@ -41,7 +41,7 @@ export async function hasCheckinRequirement(tx: Transaction): Promise<boolean> {
  * those on a staff profile linked to them, as everywhere a holder's standing is read. A pending submission isn't held.
  */
 export async function checkinShortfalls(tx: Transaction, input: { memberId: string; day: string; timezone: string }): Promise<CheckinShortfall[]> {
-  const types = await tx.select({ id: credentialTypes.id, name: credentialTypes.name, restricted: credentialTypes.restricted,
+  const types = await tx.select({ id: credentialTypes.id, name: credentialTypes.name, restricted: credentialTypes.restricted, expires: credentialTypes.expires,
     graceDays: credentialTypes.checkInGraceDays, since: credentialTypes.checkInRequiredSince }).from(credentialTypes).where(requiredWhere)
     .orderBy(asc(credentialTypes.name), asc(credentialTypes.id));
   if (!types.length) return [];
@@ -56,7 +56,7 @@ export async function checkinShortfalls(tx: Transaction, input: { memberId: stri
   const joined = localDate(member.createdAt, input.timezone), out: CheckinShortfall[] = [];
   for (const type of types) {
     const own = records.filter(record => record.typeId === type.id);
-    if (isHeld(bestRecord(own, input.day, expiringWindowDays).state)) continue;
+    if (isHeld(bestRecord(own, input.day, { windowDays: expiringWindowDays, expires: type.expires }).state)) continue;
     // Not held, so every accepted record with an expiry date has expired: grace runs from the day after the latest.
     const expiries = own.flatMap(record => record.status === 'current' && record.expiresOn ? [record.expiresOn] : []).sort();
     const latest = expiries.at(-1);

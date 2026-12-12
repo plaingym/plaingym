@@ -141,6 +141,18 @@ describe('member credentials', () => {
     expect(screen.getByRole('button', { name: 'Renew Coaching license' })).toBeDefined();
   });
 
+  it('hides a number and an expiry date the record kept from before its type stopped taking them', async () => {
+    const plain = credentialType({ id: id(13), name: 'Mat safety', hasNumber: false, expires: false, validityMonths: null });
+    const kept = credentialRecord({ id: id(22), typeId: id(13), number: 'MS-7', expiresOn: '2020-01-31', state: 'current' });
+    view('owner', <HolderCredentials holder={{ memberId: id(2) }} client={client({ holder: vi.fn(async () => holderView([
+      { type: plain, state: 'current', record: kept, history: [kept] }])) })}/>);
+    const item = (await screen.findAllByRole('listitem')).find(entry => entry.textContent?.startsWith('Mat safety'))!;
+    expect(within(item).getByText('Current')).toBeDefined();
+    expect(within(item).getByText('Doesn\'t expire')).toBeDefined();
+    expect(within(item).queryByText('MS-7')).toBeNull();
+    expect(within(item).queryByText('Jan 31, 2020')).toBeNull();
+  });
+
   it('renews as a new record naming the earlier one, with the expiry the type suggests', async () => {
     const user = userEvent.setup();
     const services = client({ holder: vi.fn(async () => holderView([{ type: license, state: 'expiring', record: credentialRecord(), history: [credentialRecord()] }])) });

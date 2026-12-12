@@ -9,7 +9,8 @@
   see; the tab registers it as its `listed` hook.
 * `holder-panel.tsx`: one holder's credentials with their state badges (`state-badge.tsx`), record details and
   history, and add, renew, edit and revoke for `credentials.manage` (`record-dialog.tsx`). A staff profile linked to a
-  member shows the member's records.
+  member shows the member's records. A number or expiry date a record kept from before its type stopped taking it
+  isn't shown here or in `own-credentials.tsx`.
 * `api.ts`: the client and react-query keys; every read sits under `['credentials', gymId]`.
 * `proofs.ts`: proof files. The install's setting (`useProofOptions`), the record dialog's file field
   (`staffAttaches`: a type that takes files and keeps them once approved, or a record waiting for review), the
@@ -58,9 +59,11 @@
 * `portal-page.tsx`: the portal's **Credentials** page (`credentials.self`), registered as a portal nav entry and
   page; each household member the login reads, and a form where the server says one may be sent. The menu lists it
   only while the portal context says `memberCredentials` (the gym has a type members hold, not archived and not
-  restricted); the page still opens when reached directly.
+  restricted); the page still opens when reached directly. A reminder email's link (`?member=…&type=…`) opens that
+  member's form for the type once the page has loaded, when it may still be sent.
 * `account-panel.tsx`: **My credentials** on a staff user's account page (`features/account/page.tsx`), shown only
-  when the gym keeps a credential the user holds or could; a restricted one as status and dates.
+  when the gym keeps a credential the user holds or could; a restricted one as status and dates. A reminder's
+  `?type=…` link opens that type's form the same way (`linkedCredential` in `submissions.ts`).
 * `review.tsx`: **Credentials to review** (`/admin/credentials/review`, linked from Settings → Credentials while a
   type takes submissions or any submission waits) and the approve and reject dialog, which the holder panel also
   opens for a waiting submission. A refused approval for an expiry date the type no longer fits says how to fix it;

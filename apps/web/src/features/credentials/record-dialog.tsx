@@ -54,7 +54,7 @@ export function RecordDialog({ action, holder, client, proofs = proofClient, clo
     event.preventDefault(); if (inFlight.current || stale) return;
     const form = new FormData(event.currentTarget);
     if (type.expires && !expiresOn) { setError(text('expiryRequired')); return; }
-    if (issuedOn && expiresOn && issuedOn > expiresOn) { setError(text('datesOrder')); return; }
+    if (type.expires && issuedOn && expiresOn && issuedOn > expiresOn) { setError(text('datesOrder')); return; }
     const fields = {
       ...(type.hasNumber ? { number: field(form, 'number') || null } : {}),
       issuedOn: issuedOn || null, ...(type.expires ? { expiresOn } : keptExpiry && expiresOn !== editing?.expiresOn ? { expiresOn: expiresOn || null } : {}),

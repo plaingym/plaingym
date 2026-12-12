@@ -54,6 +54,17 @@ export function createSubmissionClient(request: typeof memberRequest = memberReq
 export const submissionClient = createSubmissionClient();
 export type SubmissionClient = ReturnType<typeof createSubmissionClient>;
 
+/** The credential a reminder email's link names (`?type=`, and `?member=` on the portal), whose form opens once loaded. */
+export interface LinkedCredential { readonly typeId: string; readonly memberId: string | null }
+export function linkedCredential(search: string): LinkedCredential | null {
+  const params = new URLSearchParams(search), typeId = params.get('type');
+  return typeId ? { typeId, memberId: params.get('member') } : null;
+}
+/** The linked credential among a holder's, while it can still be sent in; null otherwise. */
+export function linkedSubmission<T extends c.OwnCredential>(credentials: readonly T[], linked: LinkedCredential): T | null {
+  return credentials.find(credential => credential.type.id === linked.typeId && credential.canSubmit) ?? null;
+}
+
 const reasons = ['no_submission', 'pending', 'proof_required', 'no_proof', 'expiry_required', 'no_expiry', 'dates', 'holder', 'too_large', 'file_type'];
 /** What went wrong sending a credential in, in words. */
 export function submissionFailure(error: unknown) {

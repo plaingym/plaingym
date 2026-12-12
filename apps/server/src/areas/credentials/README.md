@@ -31,9 +31,13 @@ member's records first (deletion moves those a linked staff profile keeps before
 * `state.ts` computes a record's state for a gym-zone day, never stored: `pending`; `current` through its expiry
   date; `expiring` within the type's window (its longest reminder day, else 30 days); `expired` after it. Revoked and
   rejected records have none. `bestRecord` picks a holder's standing: held, then pending, then expired, latest
-  expiry first; with no record the state is `missing`.
+  expiry first; with no record the state is `missing`. Both take the type's `judging` (its window, and whether it
+  expires): a date a record kept from before its type stopped expiring is ignored, and the record stays current.
 * `holders.query.ts` reads the best record and state of many holders and types on one date in one batch, in chunks
-  of 1000. A member and the staff profiles linked to it share their records.
+  of 1000. A member and the staff profiles linked to it share their records. `asOfDay` counts only records issued on
+  or before the day (or without an issue date), for a backdated promotion. `formerStaffProfiles` names the profiles
+  whose login holds no staff role any more (a profile without a login is current), the report's rule, which the
+  digest uses.
 * A record added for a staff profile linked to a member lands on the member. A member type takes member holders, a
   staff type takes staff profiles (or a member linked to one), and `both` takes either.
 * Restricted types and their records reach only `credentials.restricted` (owner, admin). Every read drops them
@@ -77,7 +81,8 @@ member's records first (deletion moves those a linked staff profile keeps before
   cross-gym sweep always gets one. Then tags with an option other than `tags` are a 400 `tags`, and promotion needs a
   type that members hold, coaching one that staff hold (400 `holders` otherwise). An archived type requires nothing. Ranks and the schedule call its
   checks inside their own transactions: `unmetPromotionRequirements` and `unmetCoachRequirements` read through
-  `readHolderStandings` on a gym-zone day (a held standing is `current` or `expiring`; no grace period), and
+  `readHolderStandings` on a gym-zone day (a held standing is `current` or `expiring`; no grace period; for a
+  promotion only records issued by its day count, so a backdated one is judged as of that day), and
   `enforceRequirement` refuses with a 409 `conflict` whose details are `reason: ['credential_requirement']`,
   `typeNames` (the unmet types the actor may see, sorted) and `unnamed: ['true']` when a restricted type is unmet and
   the actor lacks `credentials.restricted`. With an `overrideReason` it writes `credential.requirement_overridden`
@@ -85,7 +90,8 @@ member's records first (deletion moves those a linked staff profile keeps before
   coach on the same day checks only the types the change adds; moving it to another day checks them all again.
   `coachLapses` lists, for up to 200 sessions, the scheduled ones whose coach doesn't hold a required type on the
   class's day (the gym-zone date it starts, so a past class keeps the standing it had), restricted
-  types left unnamed as above; it never changes a session.
+  types left unnamed as above; it never changes a session. It reads through `unmetCoachingBySession`, the batch form
+  the staff digest's coach section shares.
 
 ## Proof files
 
@@ -135,14 +141,20 @@ Both are off until a gym turns them on, and neither ever names a restricted type
   taken row whose step couldn't have been due for the record's current expiry (the date now falls more than that
   many days after the gym day it was taken) was taken for an earlier date that staff moved in place, so the same
   transaction deletes it and the new date's steps go once each. The send job (`credentials.reminders.send`, notices
-  lane) carries the expiry date its step was taken for and rereads the record (a different date drops it), its
+  lane) carries the expiry date its step was taken for and its `credential_reminder_sends` row id (`sendId`, optional
+  for older jobs), and rereads the record. A different date drops it and, with the record locked, deletes that row
+  unless an attempt under the old key may have reached the holder (a delivery state other than `not_accepted`), so the
+  next scan can take the step for the new date, also when the date moved earlier. It rereads its
   type's steps and its standing, resolves the recipient (an adult member's own address else the household's, a
   minor's household address, a staff profile's login), renders in their language and sends through
   `createEmailDeliveries` under the key `credentials.reminder:<record>:<expiry date>:<step>`, so each date's step
   goes at most once (a job stored without the date keeps `credentials.reminder:<record>:<step>`). Audit rows are never read to decide.
+  For a type that takes submissions the email links to the renewal form (`renewalUrl`): `/portal/credentials?member=…&type=…`
+  for a member, `/admin/account?type=…` for a staff login.
 * `digest.ts`: `composeDigest` reads the four sections for a day in one transaction (expiring in 30 days, lapsed in
-  the last 30, pending, and coaches of scheduled classes in the next 14 days who won't hold a credential the class's
-  type requires, from `required_to_coach` and `credential_type_class_tags` against `class_session_tags`). The run
+  the last 30, pending, and coaches of scheduled classes in the next 14 days who won't hold a credential the class
+  requires, read through `unmetCoachingBySession` in `requirements.ts`, the check `coachLapses` makes, without
+  restricted types). A cancelled or erased member's records and a former staff member's are left out. The run
   emails each staff login with `credentials.manage`, one message per address under
   `credentials.digest:<monday>:<address digest>`, and sends nothing while it is off or every section is empty.
 * `reminders.jobs.ts` registers the scan (`credentials.reminders.scan`, daily `20 8 * * *`, batch lane), the send

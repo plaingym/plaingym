@@ -18,14 +18,17 @@ function OwnBadge({ record }: { record: OwnCredentialRecord }) {
 function Detail({ label, value }: { label: string; value: string }) {
   return <div className="min-w-0"><dt className="text-muted-foreground">{label}</dt><dd className="wrap-anywhere">{value}</dd></div>;
 }
-/** A record's number and dates; a restricted one has dates only. Never the provider, the reference or the file itself. */
-function OwnRecordDetails({ record, expires, today }: { record: OwnCredentialRecord; expires: boolean; today: string }) {
+/**
+ * A record's number and dates; a restricted one has dates only. Never the provider, the reference or the file itself,
+ * nor a number or expiry date kept from before the type stopped taking it.
+ */
+function OwnRecordDetails({ record, type, today }: { record: OwnCredentialRecord; type: OwnCredential['type']; today: string }) {
   return <div className="min-w-0 space-y-2">
     <dl className="grid min-w-0 gap-x-4 gap-y-2 text-sm sm:grid-cols-2 lg:grid-cols-3">
-      {record.number && <Detail label={text('number')} value={record.number}/>}
+      {type.hasNumber && record.number && <Detail label={text('number')} value={record.number}/>}
       {record.issuedOn && <Detail label={text('issuedOn')} value={calendarDateLabel(record.issuedOn)}/>}
-      {record.expiresOn ? <Detail label={text(record.expiresOn < today ? 'expiredOn' : 'expiresOn')} value={calendarDateLabel(record.expiresOn)}/>
-        : !expires && <Detail label={text('expiresOn')} value={text('noExpiry')}/>}
+      {!type.expires ? <Detail label={text('expiresOn')} value={text('noExpiry')}/>
+        : record.expiresOn && <Detail label={text(record.expiresOn < today ? 'expiredOn' : 'expiresOn')} value={calendarDateLabel(record.expiresOn)}/>}
       {record.hasProof && <Detail label={proofsText('label')} value={text('proofKept')}/>}
     </dl>
     {record.status === 'pending' && <p className="text-sm text-muted-foreground">{text('waiting')}</p>}
@@ -49,14 +52,14 @@ export function OwnCredentialList({ credentials, today, holderName, submit }: {
         <StateBadge state={state}/>
         {type.restricted && <Badge tone="muted">{text('restricted')}</Badge>}
       </div>
-      {record ? <OwnRecordDetails record={record} expires={type.expires} today={today}/> : <p className="text-sm text-muted-foreground">{text('missing')}</p>}
+      {record ? <OwnRecordDetails record={record} type={type} today={today}/> : <p className="text-sm text-muted-foreground">{text('missing')}</p>}
       {waiting && <p className="text-sm text-muted-foreground">{text('waiting')}</p>}
       {credential.canSubmit && <div><Button variant="outline" className="w-full sm:w-auto"
         aria-label={text(record ? 'renewNamed' : 'submitNamed', { name })} onClick={() => submit(credential)}>{text(record ? 'renew' : 'submit')}</Button></div>}
       {older.length > 0 && <Disclosure summary={text('history')}>
         <ul className="space-y-3">{older.map(row => <li key={row.id} className="min-w-0 space-y-2 rounded-md border border-border p-3">
           <OwnBadge record={row}/>
-          <OwnRecordDetails record={row} expires={type.expires} today={today}/>
+          <OwnRecordDetails record={row} type={type} today={today}/>
         </li>)}</ul>
       </Disclosure>}
     </StackedItem>;

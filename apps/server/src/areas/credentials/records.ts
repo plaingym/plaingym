@@ -8,7 +8,7 @@ import * as c from '@plaingym/shared/contracts';
 import { clock as systemClock } from '../../core/clock.js';
 import { holderRecordFilter, type CredentialRecordRow, type HolderIdentity } from './holders.query.js';
 import { clearProof, releaseProofs, type ProofUploads } from './proofs.js';
-import { bestRecord, credentialDay, expiringWindow } from './state.js';
+import { bestRecord, credentialDay, judging } from './state.js';
 import { typeViews } from './types.js';
 import { recordAudit, recordView, seesRestricted, visibleType, type CredentialActor, type CredentialTypeRow } from './view.js';
 
@@ -66,7 +66,8 @@ function checkFields(type: CredentialTypeRow, fields: { number: string | null; e
     throw invalid(type.restricted ? 'restricted' : 'no_number', 'This credential type takes no number');
   if (expiry && type.expires && fields.expiresOn === null) throw invalid('expiry_required', 'This credential type needs an expiry date');
   if (expiry && !type.expires && fields.expiresOn !== null) throw invalid('no_expiry', 'This credential type does not expire');
-  if (fields.issuedOn && fields.expiresOn && fields.issuedOn > fields.expiresOn) throw invalid('dates', 'Issued after it expires');
+  // A date kept from before the type stopped expiring isn't judged, here either.
+  if (type.expires && fields.issuedOn && fields.expiresOn && fields.issuedOn > fields.expiresOn) throw invalid('dates', 'Issued after it expires');
 }
 
 export function createCredentialRecordsService(options: { scope?: typeof forGym; clock?: Clock; uploadsFor?: ProofUploads } = {}) {
@@ -83,7 +84,7 @@ export function createCredentialRecordsService(options: { scope?: typeof forGym;
   async function view(tx: Transaction, actor: CredentialActor, row: CredentialRecordRow, type: CredentialTypeRow) {
     const name = row.verifiedBy ? (await tx.select({ name: staffProfiles.displayName }).from(staffProfiles)
       .where(eq(staffProfiles.userId, row.verifiedBy)))[0]?.name ?? null : null;
-    return { data: recordView(row, credentialDay(clock.now(), actor.timezone), expiringWindow(type), name) };
+    return { data: recordView(row, credentialDay(clock.now(), actor.timezone), judging(type), name) };
   }
   /** The record locked for a change, with its type; a restricted one is 404 without the permission. */
   async function lockedRecord(tx: Transaction, actor: CredentialActor, id: string) {
@@ -211,9 +212,9 @@ export function createCredentialRecordsService(options: { scope?: typeof forGym;
         const shown = types.filter(type => records.some(record => record.typeId === type.id) || (!type.archivedAt && allowedFor(type, landingFor)));
         const views = await typeViews(tx, shown), today = credentialDay(clock.now(), actor.timezone);
         return { data: { holder, today, credentials: shown.map((type, index) => {
-          const window = expiringWindow(type), history = records.filter(record => record.typeId === type.id);
-          const best = bestRecord(history, today, window);
-          const toView = (record: CredentialRecordRow) => recordView(record, today, window, record.verifiedBy ? names.get(record.verifiedBy) ?? null : null);
+          const judge = judging(type), history = records.filter(record => record.typeId === type.id);
+          const best = bestRecord(history, today, judge);
+          const toView = (record: CredentialRecordRow) => recordView(record, today, judge, record.verifiedBy ? names.get(record.verifiedBy) ?? null : null);
           return { type: views[index]!, state: best.state, record: best.record ? toView(best.record) : null, history: history.map(toView) };
         }) } };
       });

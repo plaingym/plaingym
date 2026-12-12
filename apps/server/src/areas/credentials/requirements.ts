@@ -33,13 +33,15 @@ export async function promotionRequiredTypes(tx: Transaction): Promise<RequiredT
 
 /**
  * The required types each member doesn't hold current (or expiring) on `day`, restricted ones included: a requirement
- * binds whoever reads it. Members with every type held are absent; an empty map when nothing is required.
+ * binds whoever reads it. Only records issued on or before `day` (or without an issue date) count, so a backdated
+ * promotion is judged as of its day. Members with every type held are absent; an empty map when nothing is required.
  */
 export async function unmetPromotionRequirements(tx: Transaction, input: { memberIds: readonly string[]; day: string; types?: readonly RequiredType[] }) {
   const types = input.types ?? await promotionRequiredTypes(tx), unmet = new Map<string, RequiredType[]>();
   if (!types.length || !input.memberIds.length) return { types, unmet };
+  // A backdated promotion counts only the records issued by its day.
   const standings = await readHolderStandings(tx, { today: input.day, memberIds: input.memberIds, typeIds: types.map(type => type.id),
-    includeRestricted: true });
+    includeRestricted: true, asOfDay: true });
   for (const memberId of new Set(input.memberIds)) {
     const missing = types.filter(type => !isHeld(standings.get({ kind: 'member', id: memberId }, type.id).state));
     if (missing.length) unmet.set(memberId, missing);
@@ -82,6 +84,53 @@ export async function unmetCoachRequirements(tx: Transaction, input: { coachId: 
   const standings = await readHolderStandings(tx, { today: input.day, staffProfileIds: [input.coachId], typeIds: types.map(type => type.id),
     includeRestricted: true });
   return types.filter(type => !isHeld(standings.get(holder, type.id).state));
+}
+
+/** A class session as the coaching requirement judges it. */
+export interface CoachedSession { readonly id: string; readonly coachId: string; readonly startsAt: Date }
+/** A type a session's coach doesn't hold on its day, with the standing they have instead. */
+export interface UnmetCoachType { readonly type: RequiredType; readonly state: c.CredentialState }
+
+/**
+ * The batch form of `unmetCoachRequirements`, the one rule the class badge and the staff digest share: for each session,
+ * the types its tags require that its coach (a staff profile, whose linked member's records count too) doesn't hold
+ * current on the session's own gym-zone day. Sessions with every type held are absent. Without `restricted`, restricted
+ * types are left out, as for a reader who may not see them.
+ */
+export async function unmetCoachingBySession(tx: Transaction, sessions: readonly CoachedSession[],
+  options: { timezone: string; restricted: boolean }): Promise<Map<string, UnmetCoachType[]>> {
+  const out = new Map<string, UnmetCoachType[]>();
+  if (!sessions.length) return out;
+  const rules = await coachingRules(tx);
+  if (!rules.any) return out;
+  const tags = new Map<string, string[]>();
+  for (const ids of chunks(sessions.map(session => session.id)))
+    for (const row of await tx.select({ sessionId: classSessionTags.sessionId, tagId: classSessionTags.tagId }).from(classSessionTags)
+      .where(inArray(classSessionTags.sessionId, ids))) tags.set(row.sessionId, [...tags.get(row.sessionId) ?? [], row.tagId]);
+  const byDay = new Map<string, CoachedSession[]>();
+  for (const session of sessions) {
+    const day = classDay(session.startsAt, options.timezone);
+    byDay.set(day, [...byDay.get(day) ?? [], session]);
+  }
+  for (const [day, group] of byDay) {
+    const required = new Map(group.map(session => [session.id,
+      rules.forTags(tags.get(session.id) ?? []).filter(type => options.restricted || !type.restricted)]));
+    const typeIds = [...new Set([...required.values()].flat().map(type => type.id))];
+    if (!typeIds.length) continue;
+    const standings = await readHolderStandings(tx, { today: day, staffProfileIds: [...new Set(group.map(session => session.coachId))],
+      typeIds, includeRestricted: options.restricted });
+    for (const session of group) {
+      const unmet = required.get(session.id)!.map(type => ({ type, state: standings.get({ kind: 'staff', id: session.coachId }, type.id).state }))
+        .filter(entry => !isHeld(entry.state));
+      if (unmet.length) out.set(session.id, unmet);
+    }
+  }
+  return out;
+}
+function chunks<T>(values: readonly T[], size = 1000): T[][] {
+  const out: T[][] = [];
+  for (let start = 0; start < values.length; start += size) out.push(values.slice(start, start + size));
+  return out;
 }
 
 async function actorRoles(tx: Transaction, context: MutationContext): Promise<StaffRole[]> {
@@ -178,33 +227,17 @@ export function createCredentialRequirementsService(options: { scope?: typeof fo
         const sessions = ids.length ? await tx.select({ id: classSessions.id, coachId: classSessions.coachId, startsAt: classSessions.startsAt,
           status: classSessions.status }).from(classSessions).where(inArray(classSessions.id, ids)) : [];
         if (sessions.length < ids.length) throw new AppError('not_found', 'Session not found');
-        const coached = sessions.filter(session => session.status === 'scheduled' && session.coachId);
-        if (!coached.length) return { data: { lapses: [] } };
-        const rules = await coachingRules(tx);
-        if (!rules.any) return { data: { lapses: [] } };
-        const tags = new Map<string, string[]>();
-        for (const row of await tx.select({ sessionId: classSessionTags.sessionId, tagId: classSessionTags.tagId }).from(classSessionTags)
-          .where(inArray(classSessionTags.sessionId, coached.map(session => session.id)))) tags.set(row.sessionId, [...tags.get(row.sessionId) ?? [], row.tagId]);
-        const sees = seesRestricted(actor), byDay = new Map<string, typeof coached>();
+        const coached = sessions.flatMap(session => session.status === 'scheduled' && session.coachId
+          ? [{ id: session.id, coachId: session.coachId, startsAt: session.startsAt }] : []);
+        // Every type counts toward a lapse; the ones the reader may not see are only counted as unnamed.
+        const unmetBySession = await unmetCoachingBySession(tx, coached, { timezone: actor.timezone, restricted: true });
+        const sees = seesRestricted(actor), lapses: c.CoachLapse[] = [];
         for (const session of coached) {
-          const day = classDay(session.startsAt, actor.timezone);
-          byDay.set(day, [...byDay.get(day) ?? [], session]);
-        }
-        const lapses: c.CoachLapse[] = [];
-        for (const [day, group] of byDay) {
-          const required = new Map(group.map(session => [session.id, rules.forTags(tags.get(session.id) ?? [])]));
-          const typeIds = [...new Set([...required.values()].flat().map(type => type.id))];
-          if (!typeIds.length) continue;
-          const standings = await readHolderStandings(tx, { today: day, staffProfileIds: [...new Set(group.map(session => session.coachId!))],
-            typeIds, includeRestricted: true });
-          for (const session of group) {
-            const unmet = required.get(session.id)!.map(type => ({ type, state: standings.get({ kind: 'staff', id: session.coachId! }, type.id).state }))
-              .filter(entry => !isHeld(entry.state));
-            if (!unmet.length) continue;
-            const shown = unmet.filter(entry => sees || !entry.type.restricted);
-            lapses.push({ sessionId: session.id, coachId: session.coachId!, unnamed: shown.length < unmet.length,
-              types: shown.map(entry => ({ typeId: entry.type.id, typeName: entry.type.name, state: entry.state })) });
-          }
+          const unmet = unmetBySession.get(session.id);
+          if (!unmet) continue;
+          const shown = unmet.filter(entry => sees || !entry.type.restricted);
+          lapses.push({ sessionId: session.id, coachId: session.coachId, unnamed: shown.length < unmet.length,
+            types: shown.map(entry => ({ typeId: entry.type.id, typeName: entry.type.name, state: entry.state })) });
         }
         const order = new Map(ids.map((id, index) => [id, index]));
         return { data: { lapses: lapses.sort((a, b) => order.get(a.sessionId)! - order.get(b.sessionId)!) } };

@@ -3,7 +3,7 @@ import { AppError, canStaff, type StaffRole } from '@plaingym/shared';
 import * as c from '@plaingym/shared/contracts';
 import type { credentialTypes } from '@plaingym/db';
 import type { CredentialRecordRow } from './holders.query.js';
-import { recordState } from './state.js';
+import { recordState, type Judging } from './state.js';
 
 export type CredentialTypeRow = typeof credentialTypes.$inferSelect;
 /** A signed-in staff user acting in their gym, with the gym's zone for the calendar day. */
@@ -34,11 +34,11 @@ export function typeView(row: CredentialTypeRow, classTagIds: readonly string[],
   });
 }
 
-export function recordView(row: CredentialRecordRow, today: string, windowDays: number, verifiedByName: string | null): c.CredentialRecord {
+export function recordView(row: CredentialRecordRow, today: string, judge: Judging, verifiedByName: string | null): c.CredentialRecord {
   return c.credentialRecordSchema.parse({
     id: row.id, typeId: row.typeId, memberId: row.memberId, staffProfileId: row.staffProfileId, number: row.number,
     issuedOn: row.issuedOn, expiresOn: row.expiresOn, provider: row.provider, reference: row.reference, status: row.status,
-    state: recordState(row, today, windowDays), hasProof: row.proofKey !== null, submittedBy: row.submittedBy,
+    state: recordState(row, today, judge), hasProof: row.proofKey !== null, submittedBy: row.submittedBy,
     verifiedBy: row.verifiedBy, verifiedByName, verifiedAt: row.verifiedAt?.toISOString() ?? null,
     rejectionReason: row.rejectionReason, createdAt: row.createdAt.toISOString(), revision: row.revision,
   });

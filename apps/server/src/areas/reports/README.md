@@ -224,9 +224,11 @@ login still holds a staff role, or there is no login) for staff types, then thei
 linked to a listed member once, as the member, since they share records.
 Expiring and expired filters first find the holders with a current record
 whose expiry date is in range through `credential_records_expiry_idx`, so only
-those reach the holders query. The response names every live type the viewer
+those reach the holders query; a type that doesn't expire is never matched by
+them. The response names every live type the viewer
 may see, whatever the type filter, so the filter can offer them all; its rows
-carry holder, type, state and the deciding record's ID, number and dates.
+carry holder, type, state and the deciding record's ID, number and dates (a
+number or expiry date the type no longer takes is left out).
 
 `credentials.tile.ts` and `PUT /api/credentials/settings/dashboard-tile`
 (`settings.manage`) turn the dashboard's credentials tile on or off against

@@ -134,6 +134,27 @@ describe('the portal Credentials page', () => {
     expect(await within(dialog).findByRole('alert')).toHaveProperty('textContent', 'One of these is already waiting for review.');
   });
 
+  it('opens the renewal form a reminder links to, for its member and type, and nothing for a type not taking submissions', async () => {
+    const answer = { data: { today: '2026-03-09', members: [
+      { id: id(2), name: 'Alex Rivera', manageable: true, credentials: [{ type: ownType(), state: 'expiring', record: ownRecord(), history: [], canSubmit: true }] },
+      { id: id(3), name: 'Kim Rivera', manageable: true, credentials: [{ type: ownType(), state: 'expiring', record: ownRecord(), history: [], canSubmit: true },
+        { type: ownType({ id: id(11), name: 'First aid', allowsSelfSubmission: false }), state: 'expiring', record: ownRecord({ typeId: id(11) }),
+          history: [], canSubmit: false }] },
+    ] }, householdId: 'home' };
+    call.mockResolvedValue(answer);
+    try {
+      window.history.replaceState(null, '', `/portal/credentials?member=${id(3)}&type=${id(10)}`);
+      portal(<PortalCredentialsPage/>);
+      const dialog = await screen.findByRole('dialog');
+      expect(within(dialog).getByText('For Kim Rivera')).toBeDefined();
+      cleanup();
+      window.history.replaceState(null, '', `/portal/credentials?member=${id(3)}&type=${id(11)}`);
+      portal(<PortalCredentialsPage/>);
+      expect(await screen.findByRole('heading', { name: 'First aid' })).toBeDefined();
+      expect(screen.queryByRole('dialog')).toBeNull();
+    } finally { window.history.replaceState(null, '', '/'); }
+  });
+
   it('says so when nothing applies to the household', async () => {
     call.mockResolvedValue({ data: { today: '2026-03-09', members: [{ id: id(2), name: 'Alex Rivera', manageable: true, credentials: [] }] }, householdId: 'home' });
     portal(<PortalCredentialsPage/>);
@@ -161,6 +182,25 @@ describe('a staff user\'s own credentials on their account page', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Send' }));
     await waitFor(() => expect(client.submitOwn).toHaveBeenCalledWith({ typeId: id(10), number: '', issuedOn: '', expiresOn: '2027-02-28', file: null }));
     expect(await screen.findByText('Sent in. Staff will check it and you\'ll get an email.')).toBeDefined();
+  });
+
+  it('opens the renewal form a reminder links to, and hides a number or date the type no longer takes', async () => {
+    const client = submissions({ own: vi.fn(async (): Promise<OwnCredentials> => ({ today: '2026-03-09',
+      holder: { staffProfileId: id(5), memberId: null, name: 'Casey Coach' }, credentials: [
+        { type: ownType({ name: 'Coaching certificate' }), state: 'expiring', record: ownRecord(), history: [], canSubmit: true },
+        { type: ownType({ id: id(11), name: 'First aid', hasNumber: false, expires: false, validityMonths: null, allowsSelfSubmission: false }),
+          state: 'current', record: ownRecord({ id: id(23), typeId: id(11), number: 'FA-9', expiresOn: '2020-01-31', state: 'current' }),
+          history: [], canSubmit: false },
+      ] })) });
+    try {
+      window.history.replaceState(null, '', `/admin/account?type=${id(10)}`);
+      view('coach', <OwnCredentialsPanel userId={id(6)} client={client}/>);
+      const dialog = await screen.findByRole('dialog');
+      expect(within(dialog).getByLabelText('Expiry date')).toBeDefined();
+    } finally { window.history.replaceState(null, '', '/'); }
+    expect(screen.queryByText('FA-9')).toBeNull();
+    expect(screen.queryByText(/2020/)).toBeNull();
+    expect(screen.getByText('Doesn\'t expire')).toBeDefined();
   });
 
   it('shows nothing to staff the gym keeps no credential for', async () => {

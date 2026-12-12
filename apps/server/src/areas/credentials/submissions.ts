@@ -10,7 +10,7 @@ import * as c from '@plaingym/shared/contracts';
 import { clock as systemClock } from '../../core/clock.js';
 import { holderRecordFilter } from './holders.query.js';
 import { checkProof, configuredProofUploads, proofKeyFor, releaseProofs, type ProofUploads } from './proofs.js';
-import { bestRecord, credentialDay, expiringWindow, recordState } from './state.js';
+import { bestRecord, credentialDay, judging, recordState } from './state.js';
 import { typeViews } from './types.js';
 import { seesRestricted, visibleType, type CredentialActor, type CredentialTypeRow } from './view.js';
 
@@ -54,7 +54,7 @@ export interface OwnRecordRow {
 export function ownRecordView(row: OwnRecordRow, type: OwnTypeRow, today: string): c.OwnCredentialRecord {
   const restricted = type.restricted ?? false;
   return c.ownCredentialRecordSchema.parse({ id: row.id, typeId: row.typeId, number: restricted ? null : row.number,
-    issuedOn: row.issuedOn, expiresOn: row.expiresOn, status: row.status, state: recordState(row, today, expiringWindow(type)),
+    issuedOn: row.issuedOn, expiresOn: row.expiresOn, status: row.status, state: recordState(row, today, judging(type)),
     hasProof: !restricted && row.hasProof, rejectionReason: restricted ? null : row.rejectionReason,
     verifiedAt: row.verifiedAt?.toISOString() ?? null, createdAt: row.createdAt.toISOString() });
 }
@@ -67,7 +67,7 @@ export function ownCredentialsView(types: readonly OwnTypeRow[], records: readon
   options: { forHolder(type: OwnTypeRow): boolean; manageable: boolean }): c.OwnCredential[] {
   const shown = types.filter(type => records.some(record => record.typeId === type.id) || (!type.archivedAt && options.forHolder(type)));
   return shown.map(type => {
-    const history = records.filter(record => record.typeId === type.id), best = bestRecord(history, today, expiringWindow(type));
+    const history = records.filter(record => record.typeId === type.id), best = bestRecord(history, today, judging(type));
     const canSubmit = options.manageable && takesSubmissions({ ...type, restricted: type.restricted ?? false }) && options.forHolder(type)
       && !history.some(record => record.status === 'pending');
     return { type: c.ownCredentialTypeSchema.parse({ id: type.id, name: type.name, restricted: type.restricted ?? false, hasNumber: type.hasNumber,

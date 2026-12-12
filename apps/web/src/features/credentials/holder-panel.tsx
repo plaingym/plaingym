@@ -21,15 +21,17 @@ function Detail({ label, value }: { label: string; value: string }) {
   return <div className="min-w-0"><dt className="text-muted-foreground">{label}</dt><dd className="wrap-anywhere">{value}</dd></div>;
 }
 
-/** A record's number, dates, provider, reference and who checked it. A restricted record never has a number. */
+/**
+ * A record's number, dates, provider, reference and who checked it. A restricted record never has a number. A number or
+ * expiry date kept from before the type stopped taking it stays stored but isn't shown.
+ */
 function RecordDetails({ type, record, today }: { type: CredentialType; record: CredentialRecord; today: string }) {
   const { dateLabel } = useGymTime();
   const checked = record.verifiedAt && dateLabel(record.verifiedAt);
-  const expiry = record.expiresOn
-    ? <Detail label={text(record.expiresOn < today ? 'expiredOn' : 'expiresOn')} value={calendarDateLabel(record.expiresOn)}/>
-    : !type.expires && <Detail label={text('expiresOn')} value={text('noExpiry')}/>;
+  const expiry = !type.expires ? <Detail label={text('expiresOn')} value={text('noExpiry')}/>
+    : record.expiresOn && <Detail label={text(record.expiresOn < today ? 'expiredOn' : 'expiresOn')} value={calendarDateLabel(record.expiresOn)}/>;
   return <dl className="grid min-w-0 gap-x-4 gap-y-2 text-sm sm:grid-cols-2 lg:grid-cols-3">
-    {record.number && <Detail label={text('number')} value={record.number}/>}
+    {type.hasNumber && record.number && <Detail label={text('number')} value={record.number}/>}
     {record.issuedOn && <Detail label={text('issuedOn')} value={calendarDateLabel(record.issuedOn)}/>}
     {expiry}
     {record.provider && <Detail label={text('provider')} value={record.provider}/>}

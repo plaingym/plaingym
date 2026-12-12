@@ -24,8 +24,10 @@ import { credentialDay } from './state.js';
 
 export const credentialReminderJob = 'credentials.reminders.send';
 // Read from stored jobs: a newer release may add keys, which this one ignores after a rollback.
-// `expiresOn` is the date the step was taken for; a job stored without it sends for the record's date.
-export const credentialReminderPayload = z.object({ recordId: idSchema, step: z.int().min(0).max(365), expiresOn: dateSchema.optional() });
+// `expiresOn` is the date the step was taken for; a job stored without it sends for the record's date. `sendId` is the
+// step's `credential_reminder_sends` row, freed when the job is dropped for a changed date; older jobs carry none.
+export const credentialReminderPayload = z.object({ recordId: idSchema, step: z.int().min(0).max(365), expiresOn: dateSchema.optional(),
+  sendId: idSchema.optional() });
 /**
  * The send job's idempotency key and the email's delivery key: one email per record, expiry date and step, ever. A job
  * stored without the date keeps the key it was queued under, so a retry finds an email it already sent.
@@ -62,6 +64,17 @@ async function stillDeciding(tx: Transaction, record: CredentialRecordRow, today
   const standings = await readHolderStandings(tx, { today, typeIds: [record.typeId], includeRestricted: false,
     ...holder.kind === 'member' ? { memberIds: [holder.id] } : { staffProfileIds: [holder.id] } });
   return standings.get(holder, record.typeId).record?.id === record.id;
+}
+
+/**
+ * Where a reminder's holder sends a renewal, with the record's type (and a member's own id, since a portal login can read
+ * a household) chosen: the portal's Credentials page for a member, the account page for a staff login.
+ */
+export function renewalUrl(origin: string, record: Pick<CredentialRecordRow, 'typeId' | 'memberId'>, holder: 'member' | 'staff'): string {
+  const url = new URL(holder === 'member' ? '/portal/credentials' : '/admin/account', origin);
+  if (holder === 'member' && record.memberId) url.searchParams.set('member', record.memberId);
+  url.searchParams.set('type', record.typeId);
+  return url.href;
 }
 
 type Recipient = { kind: 'member'; to: string; name: string; locale: Locale }
@@ -122,7 +135,7 @@ export function createCredentialReminders(options: CredentialNoticeOptions) {
       if (!inserted) return false;
       await writeAudit(tx, { gymId, actorKind: 'system', action: 'credential.reminder.queued', targetType: 'credential_record',
         targetId: record.id, before: null, after: { typeId: record.typeId, step, expiresOn }, occurredAt: now, createdAt: now });
-      await options.jobs.enqueue(credentialReminderJob, { recordId: record.id, step, expiresOn } satisfies z.infer<typeof credentialReminderPayload>,
+      await options.jobs.enqueue(credentialReminderJob, { recordId: record.id, step, expiresOn, sendId: inserted.id } satisfies z.infer<typeof credentialReminderPayload>,
         { gymId, timezone, idempotencyKey: credentialReminderKey(record.id, expiresOn, step), maxAttempts: credentialReminderMaxAttempts },
         transaction);
       return true;
@@ -165,20 +178,36 @@ export function createCredentialReminders(options: CredentialNoticeOptions) {
   }
 
   /**
+   * Frees a step whose send was dropped because staff changed the record's expiry date, so the next scan can take it
+   * for the new date: only the row this job was queued from (a step taken again since has a row of its own), and only
+   * while no attempt under the old date's key may have reached the holder. Locks the record as `take` does.
+   */
+  async function freeStep(tx: Transaction, gymId: string, sent: { recordId: string; step: number; takenFor: string; sendId: string }) {
+    const delivery = await deliveries.state(tx, gymId, credentialReminderKey(sent.recordId, sent.takenFor, sent.step));
+    if (delivery && delivery !== 'not_accepted') return;
+    await tx.select({ id: credentialRecords.id }).from(credentialRecords).where(eq(credentialRecords.id, sent.recordId)).for('update');
+    await tx.delete(credentialReminderSends).where(and(eq(credentialReminderSends.id, sent.sendId),
+      eq(credentialReminderSends.recordId, sent.recordId), eq(credentialReminderSends.step, sent.step)));
+  }
+
+  /**
    * Sends one taken step, once: the record must still be current, unexpired, on the expiry date the step was taken for
-   * (an edited date gets its own steps) and deciding its holder's standing (a renewal recorded since cancels it), and its
-   * type must still send this step. A step whose email can't go (no address now, an opt-out, no email settings) is
-   * dropped, not retried.
+   * (an edited date gets its own steps, and the step is freed for it) and deciding its holder's standing (a renewal
+   * recorded since cancels it), and its type must still send this step. A step whose email can't go (no address now, an
+   * opt-out, no email settings) is dropped, not retried.
    */
   async function send(payload: unknown, context: JobContext) {
-    const { recordId, step, expiresOn: takenFor } = credentialReminderPayload.parse(payload), gymId = context.gymId;
+    const { recordId, step, expiresOn: takenFor, sendId } = credentialReminderPayload.parse(payload), gymId = context.gymId;
     const gym = await options.settings.get(gymId), now = clock.now(), today = credentialDay(now, gym.timezone);
     const found = await scope(gymId, async tx => {
       const [row] = await tx.select({ record: credentialRecords, type: credentialTypes }).from(credentialRecords)
         .innerJoin(credentialTypes, and(eq(credentialTypes.gymId, credentialRecords.gymId), eq(credentialTypes.id, credentialRecords.typeId)))
         .where(eq(credentialRecords.id, recordId));
+      if (row && takenFor && row.record.expiresOn !== takenFor) {
+        if (sendId) await freeStep(tx, gymId, { recordId, step, takenFor, sendId });
+        return null;
+      }
       if (!row || row.record.status !== 'current' || !row.record.expiresOn || row.record.expiresOn < today) return null;
-      if (takenFor && row.record.expiresOn !== takenFor) return null;
       if (!reminderSteps(row.type).includes(step) || !await stillDeciding(tx, row.record, today)) return null;
       const to = await recipient(tx, gymId, row.record, now, gym.timezone, gym.memberEmailsEnabled);
       return to ? { ...row, to } : null;
@@ -188,8 +217,7 @@ export function createCredentialReminders(options: CredentialNoticeOptions) {
     if (!prepared) return;
     const address = found.to.kind === 'member' ? found.to.to : await options.accounts.userEmail(gymId, found.to.userId);
     if (!address?.trim()) return;
-    const origin = new URL(prepared.origin);
-    const submitUrl = found.type.allowsSelfSubmission ? new URL(found.to.kind === 'member' ? '/portal' : '/admin', origin).href : undefined;
+    const submitUrl = found.type.allowsSelfSubmission ? renewalUrl(prepared.origin, found.record, found.to.kind) : undefined;
     const message = await withLocale(found.to.locale, () => renderCredentialReminder({ gymName: prepared.gymName, timezone: gym.timezone,
       holder: found.to.name, type: found.type.name, expiresOn: found.record.expiresOn!, onDay: step === 0, submitUrl }));
     // An accepted or possibly accepted email under this key is never sent again; a suppressed one is dropped.

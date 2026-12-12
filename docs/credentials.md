@@ -125,6 +125,12 @@ and never stored:
 When a person has several records of a type, a current or expiring one wins over one waiting for review,
 which wins over an expired one; among equals, the latest expiry wins.
 
+A type's settings decide what its records' fields mean. When a type is changed to stop expiring, an expiry date
+its records kept from before stays stored but no longer counts: the records are judged as never expiring (no
+**Expired** or **Expiring** state, no reminder, not in the digest's date sections or the report's date filters),
+and the record views, the portal and the report don't show the date. In the same way, a number a record kept
+after its type stopped taking one stays stored but isn't shown.
+
 ## Restricted types
 
 A restricted type is for something like a background check, whose details a gym keeps private. Its records
@@ -150,8 +156,9 @@ expiry date gets none. The day turns at midnight in the gym's time zone.
 Recording a renewal stops the rest: once a newer record is the holder's best, the old one gets no further
 reminder, and one already queued is dropped before it goes. Turning a type's reminders off, archiving the
 type or revoking the record drops queued ones too. Editing a record's expiry date in place drops a reminder
-still queued for the old date. Moving the date later starts the reminder days again for the new date, each
-once; a reminder already sent that still fits an earlier date counts for it.
+still queued for the old date, and frees its reminder day for the new date unless an attempt may already have
+reached the holder (then it counts as sent). Moving the date later starts the reminder days again for the new
+date, each once; a reminder already sent that still fits an earlier date counts for it.
 
 The email goes to:
 
@@ -166,7 +173,11 @@ out of email or bounced, a cancelled or erased member, and every member while th
 When the morning job finds no address it can use, it leaves the step open, so the reminder can still go on a
 later day before the expiry date.
 Nothing is sent, and no step is taken, while the gym has no email settings. When the type lets holders send
-their own records, the email links to the member portal (or the admin, for staff).
+their own records, the email's button opens the renewal form for that credential: on the member portal's
+**Credentials** page for the member (`/portal/credentials?member=…&type=…`), or on **Your account** for staff
+(`/admin/account?type=…`). The form opens when the holder follows the link while signed in, if they can still send
+that credential in; a holder who has to sign in first lands on the portal's or the admin's start page instead.
+For a type that doesn't take submissions, the email says to renew with the gym and has no button.
 
 ## Weekly staff digest
 
@@ -177,10 +188,13 @@ Monday at 08:00 in the gym's time zone it emails each owner, admin and front des
 * records that lapsed in the last 30 days and weren't renewed;
 * records waiting for review;
 * coaches assigned in the next 14 days to a class whose type requires a credential to coach (all classes, or
-  classes with the type's tags) that they won't hold on the class's day.
+  classes with the type's tags) that they won't hold on the class's day. This is the same check as the class's
+  coach badge, so the two always name the same coaches and types; each line gives the coach's first such class
+  and how many there are.
 
-Restricted types are never in it, since front desk gets it too, and neither is a cancelled or erased member's
-record. A week with nothing in any section sends
+Restricted types are never in it, since front desk gets it too. Neither is a cancelled or erased member's record,
+nor a former staff member's (a profile whose login lost its staff role, as on the Credentials report) in the
+expiring, lapsed and waiting sections. A week with nothing in any section sends
 nothing. Each address gets one digest per week: a job that retries, or a schedule catching up after a
 restart, doesn't send a second.
 
@@ -253,8 +267,9 @@ turns them on in the type's **Requirements** panel (**Settings → Credentials**
   hold it current (or expiring) isn't ready to grade: the ranks page, the member's promotion form and the
   dashboard show a **Required credentials held** criterion next to the others. Promoting such a member is refused,
   naming the types they lack. A promotion is judged on its own day in the gym's time zone: a backdated one compares
-  each record's expiry date with that day, while a record's status is the one it has now (a record added since
-  counts, a revoked one doesn't). A bulk promotion where any member lacks a required type promotes none of them.
+  each record's expiry date with that day and counts only records issued on or before it (one without an issue
+  date counts). A record's status is still the one it has now: a record keeps no revocation date, so one revoked
+  since doesn't count. A bulk promotion where any member lacks a required type promotes none of them.
 * **Required to coach** (a type that staff hold), for all classes or only for classes with chosen class tags: a
   coach who doesn't hold it current (or expiring) on the class's day can't be made a class's coach. That covers the
   coach of a weekly class (judged on today), a class's coach swap and edit form, and taking a cover request (judged on

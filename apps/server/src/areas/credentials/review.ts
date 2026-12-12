@@ -11,7 +11,7 @@ import { clock as systemClock } from '../../core/clock.js';
 import { withJobTransaction, type Jobs } from '../../infra/jobs/index.js';
 import { holderRecordFilter, type CredentialRecordRow, type HolderIdentity } from './holders.query.js';
 import { applyProofRetention, clearProof, configuredProofUploads, releaseProofs, type ProofUploads } from './proofs.js';
-import { credentialDay, expiringWindow } from './state.js';
+import { credentialDay, judging } from './state.js';
 import { recordAudit, recordView, seesRestricted, type CredentialActor, type CredentialTypeRow } from './view.js';
 
 export const reviewNoticeJob = 'credentials.review_notice';
@@ -56,7 +56,7 @@ export function createCredentialReviewService(options: { scope?: typeof forGym; 
   async function view(tx: Transaction, actor: CredentialActor, row: CredentialRecordRow, type: CredentialTypeRow) {
     const name = row.verifiedBy ? (await tx.select({ name: staffProfiles.displayName }).from(staffProfiles)
       .where(eq(staffProfiles.userId, row.verifiedBy)))[0]?.name ?? null : null;
-    return { data: recordView(row, credentialDay(clock.now(), actor.timezone), expiringWindow(type), name) };
+    return { data: recordView(row, credentialDay(clock.now(), actor.timezone), judging(type), name) };
   }
   /** The submission locked for review, with its type; a restricted or another gym's record is not found, one already reviewed is a conflict. */
   async function waiting(tx: Transaction, actor: CredentialActor, id: string, revision: number) {
@@ -90,7 +90,7 @@ export function createCredentialReviewService(options: { scope?: typeof forGym; 
         const profiles = new Map(profileIds.length ? (await tx.select({ id: staffProfiles.id, name: staffProfiles.displayName, memberId: staffProfiles.memberId })
           .from(staffProfiles).where(inArray(staffProfiles.id, profileIds))).map(row => [row.id, row]) : []);
         const data: c.CredentialSubmission[] = shown.map(({ record, type }) => ({
-          record: recordView(record, today, expiringWindow(type), null), typeName: type.name,
+          record: recordView(record, today, judging(type), null), typeName: type.name,
           holder: record.memberId
             ? { kind: 'member', id: record.memberId, name: people.get(record.memberId) ?? '', staffProfileId: linked.get(record.memberId) ?? null }
             : { kind: 'staff', id: record.staffProfileId!, name: profiles.get(record.staffProfileId!)?.name ?? '',

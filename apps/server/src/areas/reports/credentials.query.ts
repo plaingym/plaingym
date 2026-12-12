@@ -23,6 +23,10 @@ export interface CredentialStandingQuery {
 export interface CredentialStandingType {
   readonly id: string; readonly name: string; readonly holders: 'members' | 'staff' | 'both'; readonly restricted: boolean;
   readonly window: number;
+  /** False once the type doesn't expire: its records' kept dates are neither judged, shown nor matched by the date filters. */
+  readonly expires: boolean;
+  /** False once the type takes no number: its records' kept numbers aren't shown. */
+  readonly hasNumber: boolean;
 }
 export interface CredentialStandingRow {
   readonly holder: { readonly kind: 'member' | 'staff'; readonly id: string; readonly name: string };
@@ -43,12 +47,14 @@ const forStaff = (type: CredentialStandingType) => type.holders !== 'members';
 export async function readCredentialStandings(tx: Transaction, query: CredentialStandingQuery):
 Promise<{ types: CredentialStandingType[]; rows: CredentialStandingRow[] } | null> {
   const typeRows = await tx.select({ id: credentialTypes.id, name: credentialTypes.name, holders: credentialTypes.holders,
-    restricted: credentialTypes.restricted, reminderDays: credentialTypes.reminderDays }).from(credentialTypes)
+    restricted: credentialTypes.restricted, reminderDays: credentialTypes.reminderDays, expires: credentialTypes.expires,
+    hasNumber: credentialTypes.hasNumber }).from(credentialTypes)
     .where(and(isNull(credentialTypes.archivedAt), query.includeRestricted ? undefined : eq(credentialTypes.restricted, false)))
     .orderBy(asc(credentialTypes.name), asc(credentialTypes.id));
   const all: CredentialStandingType[] = typeRows.map(row => ({ id: row.id, name: row.name,
     holders: row.holders as CredentialStandingType['holders'], restricted: row.restricted,
-    window: query.withinDays ?? expiringWindow({ reminderDays: row.reminderDays }) }));
+    window: query.withinDays ?? expiringWindow({ reminderDays: row.reminderDays }), expires: row.expires,
+    hasNumber: row.hasNumber }));
   const types = query.typeId ? all.filter(type => type.id === query.typeId) : all;
   if (query.typeId && !types.length) return null;
   const result = (rows: CredentialStandingRow[]) => ({ types: all, rows });
@@ -59,12 +65,14 @@ Promise<{ types: CredentialStandingType[]; rows: CredentialStandingRow[] } | nul
   // Only a holder with a record whose expiry date falls in range can be expiring or expired.
   let narrowed: { memberIds: Set<string>; profileIds: Set<string> } | undefined;
   if (query.state === 'expiring' || query.state === 'expired') {
+    const dated = types.filter(type => type.expires);
+    if (!dated.length) return result([]);
     const range: SQL = query.state === 'expired' ? lt(credentialRecords.expiresOn, query.today)
       : and(gte(credentialRecords.expiresOn, query.today),
-        lte(credentialRecords.expiresOn, addDays(query.today, Math.max(...types.map(type => type.window)))))!;
+        lte(credentialRecords.expiresOn, addDays(query.today, Math.max(...dated.map(type => type.window)))))!;
     const hits = await tx.selectDistinct({ memberId: credentialRecords.memberId, staffProfileId: credentialRecords.staffProfileId })
       .from(credentialRecords).where(and(eq(credentialRecords.gymId, query.gymId), range, eq(credentialRecords.status, 'current'),
-        inArray(credentialRecords.typeId, types.map(type => type.id))));
+        inArray(credentialRecords.typeId, dated.map(type => type.id))));
     narrowed = { memberIds: new Set(hits.flatMap(hit => hit.memberId ? [hit.memberId] : [])),
       profileIds: new Set(hits.flatMap(hit => hit.staffProfileId ? [hit.staffProfileId] : [])) };
     if (!narrowed.memberIds.size && !narrowed.profileIds.size) return result([]);
@@ -94,7 +102,7 @@ Promise<{ types: CredentialStandingType[]; rows: CredentialStandingRow[] } | nul
     const standing = standings.get(holder, type.id);
     // A custom window moves a held record between current and expiring only; the deciding record stays the same.
     const state = standing.record && (standing.state === 'current' || standing.state === 'expiring')
-      ? recordState(standing.record, query.today, type.window) ?? standing.state : standing.state;
+      ? recordState(standing.record, query.today, { windowDays: type.window, expires: type.expires }) ?? standing.state : standing.state;
     if (!query.state || query.state === state) rows.push({ holder, type, state, record: standing.record });
   };
   for (const type of types) {
