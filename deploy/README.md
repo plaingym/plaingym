@@ -900,14 +900,18 @@ outcome as Update now's: `Update now: …` on the journal and a queue line endin
 attempt also ends the marker with it, so no later run finishes it a second time.
 
 **Not in the sidecar:** an installer install keeps its systemd timer and `update.sh` on the
-host. The sidecar never takes a rollback or a key rotation from the app.
+host. The sidecar never takes a rollback or a key rotation from the app. Rolling this
+install back by hand isn't supported (don't run `update.sh --rollback` in the updater's
+container): an update that fails before it changed the database puts the previous version
+back itself; otherwise (`.schema-recovery`, above) the way out is forward recovery or
+[restoring a backup](../docs/restoring.md), the only way back.
 
 **Tests.** `node test/updater-sidecar.mjs IMAGE UPDATER_IMAGE` (the **updater-sidecar** job
-of Deploy tests) publishes releases v1.0.0 to v1.2.0 from the two images, relabelled, with
+of Deploy tests) publishes releases v1.0.0 to v1.2.1 from the two images, relabelled, with
 `release/publish.sh` to a registry on the runner and signs them with a throwaway key;
 `test/github-stand-in.mjs` serves their release list and assets as `github.com` and
 `api.github.com`, with a certificate from a throwaway authority the app and the updater
-trust through `compose.override.yaml`. On v1.0.0's `compose.yaml` asset it checks that the
+trust through lines the test adds to `compose.yaml`. On v1.0.0's `compose.yaml` asset it checks that the
 nightly run installs a patch and pins it and its updater image, and the updater then runs
 on that image, that a patch whose health check fails rolls back and keeps both pins and the
 updater, that Update now installs a newer minor and the updater moves with it (each moved
@@ -917,12 +921,15 @@ requests the app never offered (written straight into its database; one for an o
 version the app ends as updated without naming it to the updater), that a patch whose
 updater image exits as it starts leaves `.env` naming, and the updater running, the image it
 had, that after an update by hand (v1.2.0's `compose.yaml` and no pins) the updater pins
-v1.2.0 and runs v1.2.0's updater and a stop and start keeps it, and that only the updater
-holds the Docker socket and the folder. `test/patch.sh` covers `--request`
-with fixtures, including a failed rollback that is reported once and Update now's marker
-finished by other runs, and the move's own steps: the record and the run's result, the
-images it removes, a move cut short, a wait that keeps an unprinted record, and the checks
-before a move.
+v1.2.0 and runs v1.2.0's updater and a stop and start keeps it, that a patch whose manifest
+names another Caddy moves Caddy with the app and names `infrastructure-images.yaml` in
+`.env`'s `COMPOSE_FILE`, which a stop and start keeps, and that only the updater holds the
+Docker socket and the folder. It waits for each of the updater's moves to have happened and
+reads what a run printed and what it left, not `docker compose exec`'s exit status, which a
+move can change. `test/patch.sh` covers `--request` with fixtures, including a failed
+rollback that is reported once and Update now's marker finished by other runs, and the
+move's own steps: the record and the run's result, the images it removes, a move cut short,
+a wait that keeps an unprinted record, and the checks before a move.
 
 #### The Synology install script
 
@@ -2117,16 +2124,20 @@ changes, not for a gym's live data.
 * **The last 14 kept.** After each run on `main`, whether or not it published, the
   workflow's `prune` job (`scripts/release/prune-nightlies.mjs`) keeps the 14 highest
   nightlies (published releases GitHub marks as prereleases, with a
-  `vX.Y.0-nightly.N` tag). For the older ones it deletes each `ghcr.io/OWNER/app` package
-  version whose tags all belong to those nightlies (`TAG`, `TAG-amd64`, `TAG-arm64`)
-  first, then each one's GitHub release, only once all its images are deleted, so a
-  failed image delete keeps the release and the next night tries both again. It keeps
+  `vX.Y.0-nightly.N` tag). For the older ones it deletes each `ghcr.io/OWNER/app` and
+  `ghcr.io/OWNER/updater` package version whose tags all belong to those nightlies (`TAG`,
+  `TAG-amd64`, `TAG-arm64`) first, then each one's GitHub release, only once all its images
+  are deleted, so a failed image delete keeps the release and the next night tries both
+  again. It keeps
   each older nightly's tag, so an install still on one keeps its source-code link, and
   from those tags (below the 14 kept, with no release left) it also finds and deletes
   images an earlier run left behind. It never deletes a tag, a stable release or image
   (nor a version that also carries a stable tag), a draft, or a `v0.Y.Z` prerelease. A
-  failed delete doesn't stop the others; the job then fails. Deleting needs the `app` package to give this repository's Actions the Admin
-  role. The `updater` package's nightly versions are not deleted.
+  failed delete doesn't stop the others; the job then fails. Deleting needs the `app` and
+  `updater` packages to give this repository's Actions the Admin role. Until a nightly has
+  pushed an updater image there is no `updater` package; GitHub gives the same answer when
+  the package doesn't give the repository access, so the job warns, naming both, and prunes
+  `app` alone.
 * **A night that stops after pushing images.** If a run pushes
   `ghcr.io/OWNER/app:vX.Y.0-nightly.N` but fails before creating the release, later runs
   that plan the same version refuse it, naming the commit the images carry. Re-run that

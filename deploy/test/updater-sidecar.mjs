@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The updater sidecar on the one-file Compose install (deploy/README.md, "The updater sidecar"), end to end on a plain
-// Docker host. Releases v1.0.0 to v1.2.0 are built from IMAGE and UPDATER_IMAGE (relabelled; v1.0.2's health check
-// always fails, and v1.1.1's updater image exits as it starts), published with release/publish.sh to a registry on this machine and signed with a throwaway key, and
-// served by a GitHub stand-in (github-stand-in.mjs) that the updater and the app reach as github.com and
-// api.github.com. The install is v1.0.0's compose.yaml asset in an empty folder with its two values filled in, the
-// throwaway key as release-signing.pem, and a compose.override.yaml that only makes the stand-in's certificate trusted
-// and the updater's schedule short. Then, after the gym's setup with backups to an S3 stand-in:
+// Docker host. Releases v1.0.0 to v1.2.1 are built from IMAGE and UPDATER_IMAGE (relabelled; v1.0.2's health check
+// always fails, v1.1.1's updater image exits as it starts, and v1.2.1's manifest names another Caddy), published with
+// release/publish.sh to a registry on this machine and signed with a throwaway key, and served by a GitHub stand-in
+// (github-stand-in.mjs) that the updater and the app reach as github.com and api.github.com. The install is v1.0.0's
+// compose.yaml asset in an empty folder with its two values filled in, the throwaway key as release-signing.pem, the
+// updater's schedule short in .env, and a few lines added to compose.yaml that make the stand-in's certificate trusted
+// and the settle wait short. It has no Compose file of its own, which would keep its PostgreSQL and Caddy images.
+// Then, after the gym's setup with backups to an S3 stand-in:
 //
 //   1. the nightly patch run (`plaingym-updater patch --now`) installs v1.0.1 and pins it in .env, with v1.0.1's updater
 //      image, and once the run has ended the updater replaces itself with one on that image;
@@ -21,7 +23,13 @@
 //   7. an update by hand as install-nas.md gives it (stop the project, put v1.2.0's compose.yaml in place, delete the
 //      pins, start it) runs v1.2.0 and its updater, and the updater pins v1.2.0, not the v1.1.1 container still there as
 //      it starts, so a stop and start keeps it;
-//   8. only the updater holds the Docker socket or the project folder, publishes no port and shares no network with the app.
+//   8. the nightly patch v1.2.1, whose manifest names another Caddy, moves Caddy with the app and names
+//      infrastructure-images.yaml in .env's COMPOSE_FILE, which a stop and start of the project keeps;
+//   9. only the updater holds the Docker socket or the project folder, publishes no port and shares no network with the app.
+//
+// The updater's move replaces its container, which can end a `compose exec` in it before the run's command returns, and
+// starts only once a run has ended: the steps assert on a run's output and the install's state, never the exec status,
+// and wait for a move to have happened, not only for none to be running.
 //
 //   node deploy/test/updater-sidecar.mjs IMAGE UPDATER_IMAGE
 //
@@ -69,24 +77,18 @@ const inFolder = (args, settings = {}) => run('sudo', ['-n', ...args], { ...sett
 const compose = (args, settings = {}) => inFolder(['docker', 'compose', '--project-directory', '.', '-p', project, ...args], settings);
 const container = (service) => compose(['ps', '-a', '-q', service]).stdout.trim();
 const readEnv = () => inFolder(['cat', '.env']).stdout;
-const pinned = () => /^APP_IMAGE=(.*)$/m.exec(readEnv())?.[1];
+const envValue = (key) => readEnv().split('\n').find((line) => line.startsWith(`${key}=`))?.slice(key.length + 1);
+const pinned = () => envValue('APP_IMAGE');
 /** The version the app's container runs, from its image's label. */
 const running = () => docker(['inspect', '-f', '{{index .Config.Labels "org.opencontainers.image.version"}}', container('app')]).trim();
 /** The log of the updater's current container. */
 const updaterLog = () => compose(['logs', '--no-color', '--no-log-prefix', 'updater']).stdout;
-const updaterPinned = () =>/^UPDATER_IMAGE=(.*)$/m.exec(readEnv())?.[1];
-/** The image the updater's container runs, as Compose named it, and whether it runs, never restarted. */
-const updaterImage = () => docker(['inspect', '-f', '{{.Config.Image}}', container('updater')]).trim();
-const updaterSteady = () => docker(['inspect', '-f', '{{.State.Running}} {{.RestartCount}}', container('updater')]).trim() === 'true 0';
+const updaterPinned = () => envValue('UPDATER_IMAGE');
+/** The image a service's container runs, as Compose named it. */
+const imageOf = (service) => docker(['inspect', '-f', '{{.Config.Image}}', container(service)]).trim();
 /** The short-lived container that moves the updater to the image .env names, once an update's run has ended. */
 const mover = `${project}-updater-replace`;
 const moving = () => run('docker', ['container', 'inspect', mover], { check: false }).status === 0;
-async function moved() {
-  for (let attempt = 0; moving(); attempt += 1) {
-    assert.ok(attempt < 120, `The updater's move did not end:\n${run('docker', ['logs', mover], { check: false }).stdout}`);
-    await pause(2000);
-  }
-}
 /** Waits for the updater's log to say how its move ended (OUTCOME), after the result of the run before the move (RUN). */
 async function movedLog(outcome, run) {
   const before = `Before the updater's move: ${run}`;
@@ -98,14 +100,28 @@ async function movedLog(outcome, run) {
     await pause(2000);
   }
 }
+/** An older Caddy compose.yaml once pinned, which v1.2.1's manifest names: the test needs one that isn't the current pin. */
+const otherCaddy = 'caddy:2.11.7-alpine@sha256:3095ad245c353e3bdb27a38f22a095c1cfa9e295ab21c0214c3e72b0e2960525';
 
-/** The two values an owner fills in, on their own lines at the top of the file. */
+/**
+ * The two values an owner fills in, on their own lines at the top of the file, and this test's own lines: trust for the
+ * stand-in's authority in the app and the updater, and a short wait for a start to settle.
+ */
 function fillIn(text) {
   let filled = text;
   for (const [key, anchor, value] of [['x-gym-hostname', 'gym_hostname', hostname], ['x-acme-email', 'acme_email', 'owner@example.org']]) {
     const line = new RegExp(`^${key}: &${anchor} ".*"$`, 'm');
     assert.ok(line.test(filled), `compose.yaml has its ${key} line`);
     filled = filled.replace(line, `${key}: &${anchor} "${value}"`);
+  }
+  for (const [after, added] of [
+    ['      NODE_ENV: production', ['      NODE_EXTRA_CA_CERTS: /etc/plaingym-test-ca.pem']],
+    ['      - appdata:/var/lib/plaingym', ['      - ./test-ca.pem:/etc/plaingym-test-ca.pem:ro']],
+    ['      UPDATER_PATCH_SECONDS: ${UPDATER_PATCH_SECONDS:-3600}', ['      CURL_CA_BUNDLE: /install/test-ca.pem', '      UPDATE_SETTLE_SECONDS: "5"']],
+  ]) {
+    const line = `\n${after}\n`;
+    assert.equal(filled.split(line).length, 2, `compose.yaml has one line ${after.trim()}`);
+    filled = filled.replace(line, () => `${line}${added.join('\n')}\n`);
   }
   return filled;
 }
@@ -151,13 +167,17 @@ async function updater(args) {
     const result = compose(['exec', '-T', 'updater', 'plaingym-updater', ...args], { check: false });
     const output = `${result.stdout}${result.stderr}`;
     console.log(output.trim().split('\n').map((line) => `    ${line}`).join('\n'));
-    if (!output.includes('Another update is running') || attempt >= 30) return { status: result.status, output };
+    // Not the exit status: the updater's move, which the run's end starts, can end this exec with its container.
+    if (!output.includes('Another update is running') || attempt >= 30) return output;
     await pause(5000);
   }
 }
 
-/** A release: the app's and the updater's images relabelled with its version, published and signed as a release is. */
-function publish(version, { floor, failing = false, brokenUpdater = false, revision, key, publicKey, registry }) {
+/**
+ * A release: the app's and the updater's images relabelled with its version, published and signed as a release is. With
+ * `caddy`, its manifest names that Caddy image instead of the commit's compose.yaml's.
+ */
+function publish(version, { floor, failing = false, brokenUpdater = false, caddy, revision, key, publicKey, registry }) {
   const bare = version.slice(1);
   const derive = (base, tag, lines) => {
     // Docker's own builder, which sees the images this machine holds (a CI job's buildx builder may be another).
@@ -182,6 +202,15 @@ function publish(version, { floor, failing = false, brokenUpdater = false, revis
     OUT: join(github, 'download', version) } });
   rmSync(app, { force: true });
   rmSync(sidecar, { force: true });
+  if (caddy) {
+    const assets = join(github, 'download', version), manifest = join(assets, 'release-manifest.txt');
+    const named = readFileSync(manifest, 'utf8');
+    assert.match(named, /^caddy_image=/m);
+    writeFileSync(manifest, named.replace(/^caddy_image=.*$/m, () => `caddy_image=${caddy}`));
+    // Signed again with the same key, and checked as an install checks it.
+    run('openssl', ['pkeyutl', '-sign', '-inkey', key, '-rawin', '-in', 'release-manifest.txt', '-out', 'release-manifest.txt.sig'], { cwd: assets });
+    run('openssl', ['pkeyutl', '-verify', '-pubin', '-inkey', publicKey, '-rawin', '-in', 'release-manifest.txt', '-sigfile', 'release-manifest.txt.sig'], { cwd: assets });
+  }
 }
 /** The releases GitHub lists from now on; the stand-in reads the file on every request. */
 function list(...tags) {
@@ -201,7 +230,7 @@ async function main() {
     rmSync(work, { recursive: true, force: true });
   });
 
-  step('Publish v1.0.0 to v1.2.0 to a registry on this machine, signed with a throwaway key');
+  step('Publish v1.0.0 to v1.2.1 to a registry on this machine, signed with a throwaway key');
   const port = 20000 + Math.floor(Math.random() * 12000), registry = `localhost:${port}`;
   cleanups.push(() => run('docker', ['rm', '-f', '-v', `${project}-registry`], { check: false }));
   docker(['run', '-d', '--name', `${project}-registry`, '--network', 'host', '-e', `REGISTRY_HTTP_ADDR=127.0.0.1:${port}`,
@@ -225,13 +254,28 @@ async function main() {
     const prefix = `${registry}/plaingym-sidecar/app:${version}@`, pin = pinned() ?? '';
     assert.ok(pin.startsWith(prefix) && /^sha256:[a-f0-9]{64}$/.test(pin.slice(prefix.length)), `.env pins ${version} by digest, not ${pin}`);
   };
-  /** Once a move of the updater ended: it runs VERSION's updater image by digest, which .env pins, and keeps running. */
+  /**
+   * Waits for a move of the updater to start and end: .env pins VERSION's updater image by digest, the updater's
+   * container runs that image and was never restarted, and no mover is left. The run's end starts the mover, after the
+   * app has recorded the run's result, so a missing mover alone says nothing.
+   */
   const assertUpdaterOn = async (version) => {
-    await moved();
-    const prefix = `${registry}/plaingym-sidecar/updater:${version}@`, pin = updaterPinned() ?? '';
-    assert.ok(pin.startsWith(prefix) && /^sha256:[a-f0-9]{64}$/.test(pin.slice(prefix.length)), `.env pins the updater of ${version} by digest, not ${pin}`);
-    assert.equal(updaterImage(), pin, `the updater runs the image .env pins for ${version}`);
-    assert.ok(updaterSteady(), 'the updater runs, never restarted');
+    const prefix = `${registry}/plaingym-sidecar/updater:${version}@`;
+    const settled = () => {
+      const pin = updaterPinned() ?? '';
+      if (moving() || !pin.startsWith(prefix) || !/^sha256:[a-f0-9]{64}$/.test(pin.slice(prefix.length))) return false;
+      // Unchecked: a move that starts just now may take the container away between the two commands.
+      const state = run('docker', ['inspect', '-f', '{{.Config.Image}} {{.State.Running}} {{.RestartCount}}', container('updater')], { check: false });
+      return state.stdout.trim() === `${pin} true 0`;
+    };
+    for (let attempt = 0; !settled(); attempt += 1) {
+      if (attempt >= 150) {
+        const move = run('docker', ['logs', mover], { check: false });
+        assert.fail(`The updater did not move to ${version}; .env pins ${updaterPinned()}.\nThe mover's log:\n${move.stdout}${move.stderr}\n`
+          + `The updater's log:\n${compose(['logs', '--no-color', '--tail', '80', 'updater'], { check: false }).stdout}`);
+      }
+      await pause(2000);
+    }
   };
   publish('v1.0.0', { ...release, floor: 'v1.0.0' });
   publish('v1.0.1', { ...release, floor: 'v1.0.0' });
@@ -241,6 +285,12 @@ async function main() {
   publish('v1.1.1', { ...release, floor: 'v1.0.0', brokenUpdater: true });
   // A minor whose rollback floor is above v1.1.0: going back from it would need a restore.
   publish('v1.2.0', { ...release, floor: 'v1.1.5' });
+  // A patch of it that moves Caddy.
+  publish('v1.2.1', { ...release, floor: 'v1.1.5', caddy: otherCaddy });
+  // The image the test brings in goes again, once the project that runs it is gone.
+  if (run('docker', ['image', 'inspect', otherCaddy], { check: false }).status !== 0) {
+    cleanups.push(() => run('docker', ['image', 'rm', otherCaddy], { check: false }));
+  }
   list('v1.0.0');
 
   step('The GitHub stand-in, with a certificate from a throwaway authority');
@@ -258,23 +308,8 @@ async function main() {
   writeFileSync(join(folder, 'compose.yaml'), fillIn(readFileSync(join(github, 'download/v1.0.0/nas/compose.yaml'), 'utf8')));
   writeFileSync(join(folder, 'release-signing.pem'), readFileSync(publicKey));
   writeFileSync(join(folder, 'test-ca.pem'), readFileSync(join(tls, 'ca.pem')));
-  // Only trust for the stand-in and a short schedule: a request is picked up within 15 seconds, and the hourly patch run
-  // waits for this test's own runs.
-  writeFileSync(join(folder, 'compose.override.yaml'), [
-    'services:',
-    '  app:',
-    '    environment:',
-    '      NODE_EXTRA_CA_CERTS: /etc/plaingym-test-ca.pem',
-    '    volumes:',
-    '      - ./test-ca.pem:/etc/plaingym-test-ca.pem:ro',
-    '  updater:',
-    '    environment:',
-    '      CURL_CA_BUNDLE: /install/test-ca.pem',
-    '      UPDATE_SETTLE_SECONDS: "5"',
-    '      UPDATER_REQUEST_SECONDS: "15"',
-    '      UPDATER_PATCH_SECONDS: "86400"',
-    ''].join('\n'));
-  writeFileSync(join(folder, '.env'), `HTTP_PORT=${loopback}:80\nHTTPS_PORT=${loopback}:443\n`, { mode: 0o600 });
+  // A short schedule: a request is picked up within 15 seconds, and the hourly patch run waits for this test's own runs.
+  writeFileSync(join(folder, '.env'), `HTTP_PORT=${loopback}:80\nHTTPS_PORT=${loopback}:443\nUPDATER_REQUEST_SECONDS=15\nUPDATER_PATCH_SECONDS=86400\n`, { mode: 0o600 });
   cleanups.push(() => compose(['down', '--volumes', '--remove-orphans', '--timeout', '30'], { check: false }));
   // Before the project goes: a move of the updater still under way would start it again.
   cleanups.push(() => run('docker', ['rm', '-f', mover], { check: false }));
@@ -283,11 +318,11 @@ async function main() {
     assert.ok(attempt < 60, `The updater pinned no app image in .env:\n${compose(['logs', '--no-color', 'updater'], { check: false }).stdout}`);
     await pause(2000);
   }
-  assert.equal(pinned(), docker(['inspect', '-f', '{{.Config.Image}}', container('app')]).trim(), '.env pins the image the app runs');
+  assert.equal(pinned(), imageOf('app'), '.env pins the image the app runs');
   assertPinned('v1.0.0');
   // The updater runs the image compose.yaml names, which .env doesn't name yet.
   assert.equal(updaterPinned(), undefined);
-  assert.ok(updaterImage().startsWith(`${registry}/plaingym-sidecar/updater:v1.0.0@sha256:`), `the updater runs ${updaterImage()}`);
+  assert.ok(imageOf('updater').startsWith(`${registry}/plaingym-sidecar/updater:v1.0.0@sha256:`), `the updater runs ${imageOf('updater')}`);
   // The updater put update.sh's files in the folder, and kept the release key it found there.
   assert.equal(inFolder(['cat', 'release-signing.pem']).stdout, readFileSync(publicKey, 'utf8'));
   inFolder(['test', '-f', 'update.sh', '-a', '-f', 'lib.sh']);
@@ -346,28 +381,28 @@ async function main() {
   step('1. The nightly patch run installs v1.0.1');
   list('v1.0.0', 'v1.0.1');
   const patched = await updater(['patch', '--now']);
-  assert.equal(patched.status, 0, 'the patch run succeeded');
-  assert.match(patched.output, /Automatic patch update: updated from v1\.0\.0 to v1\.0\.1\./);
+  assert.match(patched, /Automatic patch update: updated from v1\.0\.0 to v1\.0\.1\./);
   await healthy('on v1.0.1');
   assert.equal(running(), 'v1.0.1');
   assertPinned('v1.0.1');
   const patchPin = pinned();
   // The same rename pinned v1.0.1's updater image, and once the run had ended the updater moved to it.
-  assert.match(patched.output, /Once this run ends, the updater moves to /);
+  assert.match(patched, /Once this run ends, the updater moves to /);
   await assertUpdaterOn('v1.0.1');
-  // update.sh wrote .env as root; the updater gave it back to the folder's owner, who runs Compose there.
-  const envFile = statSync(join(folder, '.env'));
-  assert.deepEqual([envFile.uid, envFile.mode & 0o777], [process.getuid(), 0o600], '.env is the folder owner\'s again, mode 600');
   // The moved updater's first run says so in its log, after the result of the run before the move, whose log went with
   // the container the move replaced.
   await movedLog('The updater moved to ', 'Automatic patch update: updated from v1.0.0 to v1.0.1.');
+  // update.sh wrote .env as root; the updater gave it back to the folder's owner, who runs Compose there: at the latest
+  // as the moved updater started, before the run that logged the move.
+  const envFile = statSync(join(folder, '.env'));
+  assert.deepEqual([envFile.uid, envFile.mode & 0o777], [process.getuid(), 0o600], '.env is the folder owner\'s again, mode 600');
 
   step('2. A patch whose health check fails rolls back, and the updater stays as it is');
   // v1.1.0 is listed too: a nightly run takes only patches of the running minor; the owner's Update now takes it below.
   list('v1.0.0', 'v1.0.1', 'v1.0.2', 'v1.1.0');
   const updaterBefore = { container: container('updater'), pin: updaterPinned() };
   const failed = await updater(['patch', '--now']);
-  assert.match(failed.output, /Automatic patch update: rolled_back, [a-z_]+ \(running v1\.0\.1, newest v1\.0\.2\)\./);
+  assert.match(failed, /Automatic patch update: rolled_back, [a-z_]+ \(running v1\.0\.1, newest v1\.0\.2\)\./);
   assert.ok(!moving(), 'a rolled-back update starts no move of the updater');
   await healthy('rolled back to v1.0.1');
   assert.equal(running(), 'v1.0.1');
@@ -445,16 +480,14 @@ async function main() {
   list('v1.0.0', 'v1.0.1', 'v1.0.2', 'v1.1.0', 'v1.1.1', 'v1.2.0');
   const keptPin = updaterPinned();
   const broken = await updater(['patch', '--now']);
-  assert.equal(broken.status, 0, 'the patch run succeeded');
-  assert.match(broken.output, /Automatic patch update: updated from v1\.1\.0 to v1\.1\.1\./);
-  assert.match(broken.output, /Once this run ends, the updater moves to /);
+  assert.match(broken, /Automatic patch update: updated from v1\.1\.0 to v1\.1\.1\./);
+  assert.match(broken, /Once this run ends, the updater moves to /);
   await healthy('on v1.1.1');
   assert.equal(running(), 'v1.1.1');
   assertPinned('v1.1.1');
-  await moved();
+  // The move's end has .env name v1.1.0's updater image again, in place of v1.1.1's, and the updater run it.
+  await assertUpdaterOn('v1.1.0');
   assert.equal(updaterPinned(), keptPin, '.env names v1.1.0\'s updater image again');
-  assert.equal(updaterImage(), keptPin, 'the updater runs v1.1.0\'s image again');
-  assert.ok(updaterSteady(), 'the updater runs, never restarted');
   await movedLog('did not keep running, so the updater stays on ', 'Automatic patch update: updated from v1.1.0 to v1.1.1.');
 
   step('7. An update by hand to v1.2.0: the updater pins the release the new compose.yaml names, and runs its updater');
@@ -474,7 +507,7 @@ async function main() {
   assertPinned('v1.2.0');
   await healthy('on v1.2.0 after the update by hand');
   assert.equal(running(), 'v1.2.0');
-  assert.ok(updaterImage().startsWith(`${registry}/plaingym-sidecar/updater:v1.2.0@sha256:`), `the updater runs ${updaterImage()}`);
+  assert.ok(imageOf('updater').startsWith(`${registry}/plaingym-sidecar/updater:v1.2.0@sha256:`), `the updater runs ${imageOf('updater')}`);
   // The next start of the project reads the pin.
   compose(['stop', '--timeout', '60']);
   compose(['up', '-d']);
@@ -482,7 +515,33 @@ async function main() {
   assert.equal(running(), 'v1.2.0');
   assertPinned('v1.2.0');
 
-  step('8. Only the updater holds the Docker socket and the project folder, with no port and no network shared with the app');
+  step('8. A patch that names another Caddy moves it with the app, and a stop and start of the project keeps it');
+  // The earlier updates named their schema guard there; none has had an image to name yet.
+  const listedBefore = envValue('COMPOSE_FILE') ?? 'compose.yaml';
+  assert.ok(!listedBefore.includes('infrastructure-images.yaml'), `.env lists ${listedBefore}`);
+  assert.notEqual(imageOf('caddy'), otherCaddy);
+  list('v1.0.0', 'v1.0.1', 'v1.0.2', 'v1.1.0', 'v1.1.1', 'v1.2.0', 'v1.2.1');
+  const moved = await updater(['patch', '--now']);
+  assert.match(moved, /Automatic patch update: updated from v1\.2\.0 to v1\.2\.1\./);
+  await healthy('on v1.2.1');
+  assert.equal(running(), 'v1.2.1');
+  assertPinned('v1.2.1');
+  assert.match(moved, /Once this run ends, the updater moves to /);
+  await assertUpdaterOn('v1.2.1');
+  const assertCaddyMoved = () => {
+    assert.equal(envValue('CADDY_IMAGE'), otherCaddy, '.env names the release\'s Caddy');
+    // Compose reads it at every start of the project, so the file that gives Caddy that image is loaded.
+    assert.equal(envValue('COMPOSE_FILE'), `${listedBefore}:infrastructure-images.yaml`);
+    assert.equal(imageOf('caddy'), otherCaddy, 'Caddy runs the release\'s image');
+  };
+  assertCaddyMoved();
+  compose(['stop', '--timeout', '60']);
+  compose(['up', '-d']);
+  await healthy('on v1.2.1 after a stop and start');
+  assert.equal(running(), 'v1.2.1');
+  assertCaddyMoved();
+
+  step('9. Only the updater holds the Docker socket and the project folder, with no port and no network shared with the app');
   const services = compose(['config', '--services']).stdout.trim().split('\n');
   assert.ok(services.includes('updater') && services.includes('app'));
   // Every container of the project, the one-shots' too; a service its route leaves off (the tunnel) has none.
@@ -502,7 +561,8 @@ async function main() {
   console.log('PASS: the updater sidecar installed a nightly patch and moved to its updater image, rolled back a patch that failed '
     + 'its health check and stayed as it was, installed the newer minor an owner confirmed with Update now and moved with it, '
     + 'refused and recorded requests for a version above its rollback floor, an unlisted one and an older one, kept its image '
-    + 'when a patch\'s updater image did not keep running, pinned the release of an update by hand, and alone holds the Docker socket.');
+    + 'when a patch\'s updater image did not keep running, pinned the release of an update by hand, moved Caddy with a patch '
+    + 'that names another one and kept it across a stop and start, and alone holds the Docker socket.');
 }
 
 try {

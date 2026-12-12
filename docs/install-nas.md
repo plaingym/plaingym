@@ -479,8 +479,11 @@ runs: `compose.yaml` names it, and only a newer release's `compose.yaml` names a
 (after a security fix, for example). To take it, replace `compose.yaml` as above.
 
 Don't go back to an older release once a newer one has started: the newer release may have
-changed the database. If an update goes wrong, [restore](restoring.md) from the backup you
-took.
+changed the database. There is no command to roll this install back by hand: when an update
+fails before it changed the database, the updater puts the version before it back itself.
+When it had changed the database, recover forward
+([Forward recovery](update-reference.md#forward-recovery)), or [restore](restoring.md) from
+the backup you took, the only way back.
 
 ## If Container Manager refuses the file
 

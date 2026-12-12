@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Keeps the last 14 nightly prereleases (deploy/README.md, "Prereleases"). The Prerelease workflow's run on main
-// deletes the ghcr.io/OWNER/app versions tagged only for older nightlies, then each older nightly's GitHub release once
-// all of its versions are gone, so a failed image delete is retried the next night. Versions an earlier run left
-// behind are found from the older nightlies' tags, which stay, so the source-code link of an install still on one
-// keeps working. Stable releases, drafts, earlier v0.Y.Z prereleases and their images are never touched.
+// deletes the ghcr.io/OWNER/app and ghcr.io/OWNER/updater versions tagged only for older nightlies, then each older
+// nightly's GitHub release once all of its versions are gone, so a failed image delete is retried the next night.
+// Versions an earlier run left behind are found from the older nightlies' tags, which stay, so the source-code link of
+// an install still on one keeps working. Stable releases, drafts, earlier v0.Y.Z prereleases and their images are never
+// touched.
 //
 //   prune-nightlies.mjs OWNER/REPO
 import { pathToFileURL } from 'node:url';
@@ -11,6 +12,8 @@ import { compare, defaultGh } from './release.mjs';
 import { nightlyPattern } from './prerelease.mjs';
 
 export const keepNightlies = 14;
+/** The container packages publish.sh pushes a version's images to. */
+const imagePackages = ['app', 'updater'];
 /** The most releases `gh release list` returns here; a list this long may be cut off. */
 const releaseLimit = 1000;
 /** The image tags publish.sh pushes for a version: the multi-arch index and one per architecture. */
@@ -23,9 +26,10 @@ const nightlyOf = (imageTag) => imageTag.replace(/-(?:amd64|arm64)$/, '');
  * the nightly pattern; the `keep` highest stay and the rest are deleted. A nightly tag (from `tags`) that has no release
  * at all and sorts below the lowest kept nightly is one an earlier run deleted the release of: its images go too. A
  * package version is deleted only when it has at least one tag and every tag is TAG, TAG-amd64 or TAG-arm64 of a
- * deleted nightly or of such a tag, so a version that also carries a stable tag is never deleted.
+ * deleted nightly or of such a tag, so a version that also carries a stable tag is never deleted. The rule is the same
+ * for every package; `package` names a version's, and is kept on the versions to delete.
  * @param {{ releases: { tagName: string, isDraft?: boolean, isPrerelease?: boolean }[], tags?: string[],
- *   versions: { id: number, metadata?: { container?: { tags?: string[] } } }[], keep?: number }} input
+ *   versions: { id: number, package?: string, metadata?: { container?: { tags?: string[] } } }[], keep?: number }} input
  */
 export function planPrune({ releases, tags = [], versions, keep = keepNightlies }) {
   if (!Number.isSafeInteger(keep) || keep < 1) throw new Error('Keep at least one nightly.');
@@ -38,7 +42,7 @@ export function planPrune({ releases, tags = [], versions, keep = keepNightlies 
   const lowest = kept.length === keep ? kept.at(-1) : undefined;
   const leftover = lowest ? [...new Set(tags)].filter((tag) => nightlyPattern.test(tag) && !released.has(tag) && compare(tag, lowest) < 0).sort(compare) : [];
   const names = new Set([...pruned, ...leftover].flatMap((tag) => imageSuffixes.map((suffix) => tag + suffix)));
-  const images = versions.map((version) => ({ id: version.id, tags: version.metadata?.container?.tags ?? [] }))
+  const images = versions.map((version) => ({ id: version.id, package: version.package, tags: version.metadata?.container?.tags ?? [] }))
     .filter(({ tags: imageTags }) => imageTags.length > 0 && imageTags.every((tag) => names.has(tag)));
   return { kept, releases: pruned, leftover, versions: images };
 }
@@ -51,6 +55,23 @@ function pagedList(gh, path, what) {
 }
 
 const reason = (error) => String(error?.stderr || error?.message || error).trim().split('\n')[0];
+
+/**
+ * The versions of the `name` package. GitHub answers 404 for the updater's until a nightly has pushed an updater image,
+ * which leaves nothing to delete there, but also when the package doesn't give this repository's Actions access: a
+ * warning names both, so a package the job can't read doesn't go unnoticed.
+ */
+function packageVersions(gh, owner, name, log) {
+  try {
+    return pagedList(gh, `/orgs/${owner}/packages/container/${name}/versions?per_page=100`, 'package versions')
+      .map((version) => ({ ...version, package: name }));
+  } catch (error) {
+    if (name !== 'updater' || !reason(error).includes('(HTTP 404)')) throw error;
+    log('::warning::GitHub found no updater package, so no updater images are deleted. Once a nightly has pushed one, '
+      + 'give this repository\'s Actions the Admin role on the package.');
+    return [];
+  }
+}
 
 /**
  * Deletes the nightlies `planPrune` picks: first every package version, then each nightly's release, only when every
@@ -68,7 +89,8 @@ export function pruneNightlies({ repo, gh = (args) => defaultGh(args, process.cw
   if (releases.length >= releaseLimit) throw new Error(`The release list reached its ${releaseLimit}-entry limit, so it may be incomplete.`);
   const tags = pagedList(gh, `/repos/${repo}/tags?per_page=100`, 'tags').map((tag) => tag?.name);
   if (tags.some((name) => typeof name !== 'string')) throw new Error('The tags have no names.');
-  const versions = pagedList(gh, `/orgs/${owner}/packages/container/app/versions?per_page=100`, 'package versions');
+  // Every list is read before the first delete.
+  const versions = imagePackages.flatMap((name) => packageVersions(gh, owner, name, log));
   const plan = planPrune({ releases, tags, versions, keep });
   let failed = 0;
   const attempt = (what, args) => {
@@ -76,8 +98,8 @@ export function pruneNightlies({ repo, gh = (args) => defaultGh(args, process.cw
     catch (error) { failed += 1; log(`::error::Could not delete ${what}: ${reason(error)}`); return false; }
   };
   const left = new Set();
-  for (const { id, tags: imageTags } of plan.versions) {
-    if (!attempt(`package version ${id} (${imageTags.join(', ')})`, ['api', '-X', 'DELETE', `/orgs/${owner}/packages/container/app/versions/${id}`]))
+  for (const { id, package: name, tags: imageTags } of plan.versions) {
+    if (!attempt(`${name} package version ${id} (${imageTags.join(', ')})`, ['api', '-X', 'DELETE', `/orgs/${owner}/packages/container/${name}/versions/${id}`]))
       for (const tag of imageTags) left.add(nightlyOf(tag));
   }
   let kept = 0;
