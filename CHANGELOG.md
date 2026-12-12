@@ -6,6 +6,10 @@ and [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- If your install has a Compose file of its own (`compose.override.yaml`, or one `COMPOSE_FILE` lists), the updater of `v1.1.1` to `v1.3.0` refuses this update, saying the file names an image for the app, even when it names no image or only another service's. It refuses before it installs the new host files, so the nightly check refuses it too. Install this release's own `update.sh` and `lib.sh` first, checked against its signed manifest (docs/update-by-hand.md, "When the updater is too old for the release"), then run the update again.
+
 ## [1.3.0] - 2026-12-10
 
 ### Added

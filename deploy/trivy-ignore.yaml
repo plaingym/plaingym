@@ -18,19 +18,24 @@
 # Critical advisories get no entry here. The one reviewed critical exception is in
 # deploy/trivy-ignore-critical.yaml.
 vulnerabilities:
-  # postgres:18 (Debian packages)
+  # postgres:18 (Debian packages). The cloudflare/cloudflared pin in deploy/compose.nas.yaml has
+  # the same Debian base, so the libssl3t64 and glibc entries cover it too.
   - id: CVE-2026-124851
     purls: ['pkg:deb/debian/libzstd1@1.5.7+dfsg-1', 'pkg:deb/debian/zstd@1.5.7+dfsg-1']
     statement: No official postgres image includes the fix yet (checked sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 on 2026-12-07).
     expired_at: 2026-12-27
   - id: CVE-2026-107494
     purls: ['pkg:deb/debian/libssl3t64@3.5.9-1~deb13u1', 'pkg:deb/debian/openssl@3.5.9-1~deb13u1', 'pkg:deb/debian/openssl-provider-legacy@3.5.9-1~deb13u1']
-    statement: The flaw is in OpenSSL's QUIC code, and PostgreSQL doesn't use QUIC. No official postgres image includes the fix yet (checked sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 on 2026-12-07).
+    statement: The flaw is in OpenSSL's QUIC code, and PostgreSQL doesn't use QUIC. No official postgres image includes the fix yet (checked sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 on 2026-12-07). The cloudflared image has the same packages, and no official cloudflared image includes the fix yet (checked sha256:cfe98613e211b393c5dd7dfd7adc4d302a16d87d7601b5f193edf343cc1e0254 on 2026-12-11).
     expired_at: 2026-12-27
   - id: CVE-2026-124709
     purls: ['pkg:deb/debian/libssl3t64@3.5.9-1~deb13u1', 'pkg:deb/debian/openssl@3.5.9-1~deb13u1', 'pkg:deb/debian/openssl-provider-legacy@3.5.9-1~deb13u1']
-    statement: The flaw is in OpenSSL's QUIC code, and PostgreSQL doesn't use QUIC. No official postgres image includes the fix yet (checked sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 on 2026-12-07).
+    statement: The flaw is in OpenSSL's QUIC code, and PostgreSQL doesn't use QUIC. No official postgres image includes the fix yet (checked sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 on 2026-12-07). The cloudflared image has the same packages, and no official cloudflared image includes the fix yet (checked sha256:cfe98613e211b393c5dd7dfd7adc4d302a16d87d7601b5f193edf343cc1e0254 on 2026-12-11).
     expired_at: 2026-12-27
+  - id: CVE-2026-136270
+    purls: ['pkg:deb/debian/libc-bin@2.41-12+deb13u5', 'pkg:deb/debian/libc-l10n@2.41-12+deb13u5', 'pkg:deb/debian/libc6@2.41-12+deb13u5', 'pkg:deb/debian/locales@2.41-12+deb13u5']
+    statement: No official postgres or cloudflared image includes the fix yet (checked sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 and sha256:cfe98613e211b393c5dd7dfd7adc4d302a16d87d7601b5f193edf343cc1e0254 on 2026-12-11).
+    expired_at: 2027-01-10
   # postgres:18 (Go standard library in gosu). The gosu project doesn't rebuild for Go advisories
   # its binary can't reach (its SECURITY.md), so a newer postgres image may still list these. To
   # review them again, run `govulncheck -mode=binary` on the image's /usr/local/bin/gosu.
@@ -152,3 +157,7 @@ vulnerabilities:
     paths: [usr/bin/caddy]
     statement: No official caddy image includes the fix yet (checked sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 on 2026-12-07). Reviewed for golang.org/x/net v0.60.0 in caddy 2.11.9.
     expired_at: 2026-12-27
+  - id: CVE-2026-116591
+    paths: [usr/bin/caddy]
+    statement: No official caddy image includes the fix yet (checked sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 on 2026-12-11). Reviewed for github.com/klauspost/compress v1.20.1 in caddy 2.11.9.
+    expired_at: 2027-01-10
