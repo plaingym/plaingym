@@ -120,6 +120,10 @@ async function walkAdmin(page: Page, capture: Capture, origin: string, screens: 
         });
       }
     }
+    for (const section of screen.sections ?? []) {
+      const region = page.getByRole('region', { name: section.region, exact: true });
+      await capture.step(page, `${screen.name}-section-${section.name}`, async () => { await expect(region).toBeVisible(); }, { element: region });
+    }
     // Each action starts from the screen as it loads: a form opened in the page stays open until it is reloaded.
     const actions = [...(screen.dialogs ?? []).map((dialog) => ({ name: 'dialog-' + dialog.name, run: async () => {
       const opened = await openDialog(page, page.locator('#main-content, main').first().getByRole('button', { name: dialog.button, exact: true }));

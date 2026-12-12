@@ -51,6 +51,7 @@
   "preview": "Preview announcement",
   "previewTitle": "Preview announcement",
   "messagePreview": "Member message preview",
+  "audience": "Audience",
   "working": "Preparing preview…",
   "recipients_one": "{number} member will receive this announcement",
   "recipients_other": "{number} members will receive this announcement",

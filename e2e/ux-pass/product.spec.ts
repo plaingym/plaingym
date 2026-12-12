@@ -118,6 +118,8 @@ test('capture the seeded product screens in both themes and densities, in each l
               // The board as a gym's screen shows it: the demo's own style switcher is left out of the picture.
               await expect(page.locator('[data-board="podium"] [data-avatar] img').first()).toBeVisible();
               await page.locator('[data-style-switcher]').evaluate(element => element.remove());
+              // The board lays its rows out again for the room the switcher leaves, as after a resize.
+              await page.evaluate(() => { dispatchEvent(new Event('resize')); });
             }
             if (key === 'credentials') {
               // The report's rows, from its first, rather than its filters: the lapsed and expiring come first.

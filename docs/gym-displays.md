@@ -130,8 +130,12 @@ scrolling sideways.
 
 Nobody can scroll a TV, so on a wide screen the gym's name and the page's title share a line and the rows are set
 close: at 1920 × 1080 every style shows ten places without scrolling, with ordinary names and up to 20 check-ins a
-member, in a demo gym too, whose page also has style buttons (below). Very long names, long ties and heavier weeks
-may run past the bottom of the screen.
+member, in a demo gym too, whose page also has style buttons (below). On a smaller wide screen (at least 1024 px wide,
+in landscape, such as a 1280 × 800 tablet) a shorter screen draws the board tighter, and places that still don't fit are
+shown a page at a time: the board turns to the next page every 10 seconds, says which page shows (**1 / 2**), and
+**Pause updates** holds it on the page shown. A phone or an upright tablet scrolls instead. Very long names, long ties
+and heavier weeks may run past the bottom of the screen where no places are left to page. Without JavaScript the page
+scrolls.
 
 * **List**: a row for each place, with the place, an avatar showing the member's photo or initials, the first name and
   last initial, and the week's check-ins (under the name on a phone).

@@ -10,6 +10,8 @@ export interface AdminScreen {
   open?: (page: Page, origin: string) => Promise<void>;
   /** Capture each tab as well. */
   tabs?: boolean;
+  /** Regions of a long screen to capture on their own as well, by their accessible names, for review close up. */
+  sections?: { name: string; region: string }[];
   dialogs?: AdminDialog[];
   /** Other states of the screen, each reached from the screen itself. */
   extras?: { name: string; reach: (page: Page, origin: string) => Promise<void> }[];
@@ -80,7 +82,9 @@ export function adminScreens({ populated, owner }: { populated: boolean; owner?:
       await expect(page.getByRole('cell', { name: /Ana/ })).toBeVisible();
     } }] },
     { name: 'reports', path: '/admin/reports', tabs: true },
-    { name: 'settings', path: '/admin/settings', dialogs: [{ name: 'register-device', button: 'Register device', then: async (_dialog, page) => {
+    { name: 'settings', path: '/admin/settings',
+      sections: [{ name: 'gym-displays', region: 'Gym displays' }, { name: 'round-timers', region: 'Timers' }],
+      dialogs: [{ name: 'register-device', button: 'Register device', then: async (_dialog, page) => {
       await page.getByLabel('Device name', { exact: true }).fill('UX pass tablet');
       await page.getByRole('button', { name: 'Register device', exact: true }).click();
       await page.getByRole('button', { name: 'Show token', exact: true }).click();

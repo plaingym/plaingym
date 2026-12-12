@@ -168,7 +168,8 @@ for (const width of [360, 1280]) {
       await screen.goto(hubUrl);
       await screen.getByRole('navigation', { name: 'Pages on this display', exact: true }).locator('a[data-kind="leaderboard"]').click();
       await expect(screen).toHaveURL(boardUrl);
-      await expect(screen.getByRole('heading', { level: 1, name: "This week's check-ins", exact: true })).toBeVisible();
+      // The title's hyphen is a non-breaking one, so a phone never splits the word there.
+      await expect(screen.getByRole('heading', { level: 1, name: "This week's check‑ins", exact: true })).toBeVisible();
       await expect(screen.locator('[data-week]')).toBeVisible();
       await expect(screen.locator(`[data-board="${pickedStyle}"]`)).toHaveCount(1);
       await expect(screen.getByRole('button', { name: 'Pause updates', exact: true })).toBeVisible();

@@ -51,6 +51,7 @@
   "preview": "Pré-visualizar comunicado",
   "previewTitle": "Pré-visualização do comunicado",
   "messagePreview": "Como o aluno vê a mensagem",
+  "audience": "Público",
   "working": "Preparando a pré-visualização…",
   "recipients_one": "{number} aluno vai receber este comunicado",
   "recipients_other": "{number} alunos vão receber este comunicado",

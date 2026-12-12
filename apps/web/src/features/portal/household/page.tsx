@@ -7,6 +7,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { birthDateSchema, portalContracts as contracts, portalLeaderboardContracts, type PortalContext, type PortalEmergencyContact, type PortalHousehold, type PortalMember } from '@plaingym/shared/contracts';
 import { useBootstrap } from '../../../app/context.js';
 import { t } from '../../../lib/i18n.js';
+import { cn } from '../../../lib/utils.js';
 import { Button } from '../../../components/ui/button.js';
 import { Alert } from '../../../components/ui/alert.js';
 import { Dialog, DialogCancel } from '../../../components/ui/dialog.js';
@@ -304,7 +305,8 @@ function HouseholdForm({ household, scope, gymName, timezone, samePhone, saved, 
       <div className="min-w-0 sm:col-span-2 sm:max-w-sm"><PhoneInput id="household-phone" label={text('phone')} value={draft.values.phone ?? ''} onChange={value => { phoneInputs.current += 1; draft.set('phone', value); }} defaultCountry={country} resetKey={resets} /></div>
       {addressFields.map(field => <Field key={field} name={field} label={text('address_' + field)} value={draft.values.address[field] ?? ''}
         onChange={event => draft.set('address', { ...draft.values.address, [field]: event.target.value })}
-        {...(field === 'countryCode' ? { maxLength: 2, pattern: '[A-Za-z]{2}' } : {})} />)}
+        // A two-letter code gets a short field on a row of its own.
+        {...(field === 'countryCode' ? { maxLength: 2, pattern: '[A-Za-z]{2}', autoCapitalize: 'characters', wrapperClassName: 'sm:col-span-2', className: 'w-24 uppercase' } : {})} />)}
     </div>
     <p className="text-sm text-muted-foreground">{text('billingNote')}</p>
     <Button type="submit" disabled={busy}>{text('save')}</Button>
@@ -315,9 +317,9 @@ function HouseholdForm({ household, scope, gymName, timezone, samePhone, saved, 
       }}/>
   </>;
 }
-function Field({ name, label, value, prefix = 'household', ...props }: { name: string; label: string; value: string; prefix?: string }
+function Field({ name, label, value, prefix = 'household', wrapperClassName, ...props }: { name: string; label: string; value: string; prefix?: string; wrapperClassName?: string }
   & Omit<ComponentProps<typeof Input>, 'name' | 'value' | 'defaultValue' | 'prefix'>) {
-  return <div className="min-w-0"><Label htmlFor={`${prefix}-${name}`}>{label}</Label><Input id={`${prefix}-${name}`} name={name} value={value} {...props} /></div>;
+  return <div className={cn('min-w-0', wrapperClassName)}><Label htmlFor={`${prefix}-${name}`}>{label}</Label><Input id={`${prefix}-${name}`} name={name} value={value} {...props} /></div>;
 }
 function EditMember({ member, scope, close, pending, start, finish }: {
   member: PortalMember; scope: PortalScope; close(): void; pending: boolean; start(): boolean; finish(): void;

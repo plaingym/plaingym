@@ -89,7 +89,8 @@ export function CampaignEditor({ households, timezone, save, close, loadNeedsCar
         </Select></div>
         <div><Label htmlFor="campaign-expiry">{text('expires')}</Label><Input id="campaign-expiry" type="date" value={expires} onChange={e => setExpires(e.target.value)} required /><p className="text-sm text-muted-foreground">{text('expiryHelp')} {timezone}</p></div>
         <div><div className="flex items-center gap-1"><Label htmlFor="campaign-days">{text('days')}</Label><HelpTip label={text('days')}>{text('daysHelp')}</HelpTip></div>
-          <Input id="campaign-days" value={days} onChange={e => setDays(e.target.value)} /></div>
+          <Input id="campaign-days" value={days} aria-describedby="campaign-days-hint" onChange={e => setDays(e.target.value)} />
+          <p id="campaign-days-hint" className="text-sm text-muted-foreground">{text('daysHint')}</p></div>
         <fieldset className="min-w-0 space-y-2" aria-labelledby="campaign-recipients-title">
           <div className="flex items-center gap-1"><span id="campaign-recipients-title" className="font-medium">{text(members ? 'members' : 'recipients')} ({selected.size})</span>
             <HelpTip label={text(members ? 'members' : 'recipients')}>{text(members ? 'memberSelectionHelp' : 'selectionHelp')}</HelpTip></div>
@@ -106,7 +107,8 @@ export function CampaignEditor({ households, timezone, save, close, loadNeedsCar
             onChange={e => setSelected(previous => { const next = new Set(previous); if (e.target.checked) next.add(row.id); else next.delete(row.id); return next; })}
             label={<span className="min-w-0 break-all">{row.title}<span className="block text-sm text-muted-foreground">{row.email ?? text('noEmail')}</span></span>} />)}</div>
         </fieldset>
-        <div className="flex items-center gap-1"><p className="text-sm text-muted-foreground">{text('sendHelp')}</p>
+        <p className="text-sm text-muted-foreground">{text('sendHelp')}</p>
+        <div className="flex items-center gap-1"><span className="font-medium">{text('stripeLabel')}</span>
           <HelpTip label={text('stripeLabel')}>{text('stripeHelp')}</HelpTip></div>
         {error && <Alert variant="error" focusOnReveal role="alert">{error}</Alert>}
         <Button type="submit" className="w-full sm:w-auto" disabled={!selected.size || loading}>{text(busy ? 'saving' : 'send')}</Button>

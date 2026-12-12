@@ -114,7 +114,7 @@ for (const { title, viewport, outcome } of [
       const visitor = await claimPortal(alpha.origin, link);
       await visitor.browser(visitorContext);
       await page.goto(alpha.origin + '/portal');
-      await expect(page.getByRole('heading', { name: 'Welcome to your member portal', exact: true })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
       expect((await visitor.json<{ data: Person[] }>('/api/portal/members')).data.map(member => member.lastName)).toEqual([last]);
 
       const { data: members } = await alpha.owner.json<{ data: Person[] }>('/api/members?search=' + last);

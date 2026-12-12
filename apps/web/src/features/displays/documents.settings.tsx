@@ -118,12 +118,10 @@ function DocumentForm({ document, onSaved, onClose }: { document: DisplayDocumen
         <Textarea id={ids.body} required rows={10} maxLength={10_000} value={body} disabled={busy} aria-describedby={ids.body + '-hint'} onChange={(event) => setBody(event.target.value)}/>
         <p id={ids.body + '-hint'} className="text-sm text-muted-foreground">{text('bodyHint')}</p>
       </div> : <div className="grid gap-2">
-        <div className="flex items-center gap-1">
-          <Label htmlFor={ids.file}>{text('file')}</Label>
-          <HelpTip label={text('file')}>{text(kind === 'pdf' ? 'pdfFileHint' : 'imageFileHint')}</HelpTip>
-        </div>
-        <Input id={ids.file} key={kind} type="file" className="py-2" disabled={busy} aria-describedby={document ? ids.file + '-hint' : undefined}
+        <Label htmlFor={ids.file}>{text('file')}</Label>
+        <Input id={ids.file} key={kind} type="file" className="py-2" disabled={busy} aria-describedby={ids.file + '-limits' + (document ? ' ' + ids.file + '-hint' : '')}
           accept={kind === 'pdf' ? 'application/pdf,.pdf' : 'image/jpeg,image/png,image/webp'} onChange={(event) => setFile(event.target.files?.[0] ?? null)}/>
+        <p id={ids.file + '-limits'} className="text-sm text-muted-foreground">{text(kind === 'pdf' ? 'pdfFileHint' : 'imageFileHint')}</p>
         {document && <p id={ids.file + '-hint'} className="text-sm text-muted-foreground">{text('replaceFile')}</p>}
         {document && <p className="text-sm">{text('currentFile', { detail: detail(document) })}</p>}
       </div>}

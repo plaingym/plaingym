@@ -104,7 +104,7 @@ async function signInToPortal(page: Page, info: TestInfo, owner: Client, visitor
   const signIn = await outboxLink(owner, visitor.email, /^\/api\/auth\//, before);
   await page.goto(signIn.href);
   await page.waitForURL(url => url.pathname.startsWith('/portal') && !url.pathname.startsWith('/portal/claim'));
-  await expect(page.getByRole('heading', { name: 'Welcome to your member portal', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
   await bothWidths(page, info, 'portal-home');
 }
 
@@ -168,7 +168,7 @@ test('a visitor joins with the test card, and only the signed checkout webhook a
 /** A joined member signs in again without the owner: from the start page and the demo menu, then from /login through
  * their own sign-in link in the outbox. A used link explains itself. */
 async function signInAgain(page: Page, info: TestInfo, origin: string, visitor: Visitor) {
-  const portal = page.getByRole('heading', { name: 'Welcome to your member portal', exact: true });
+  const portal = page.getByRole('heading', { name: 'Home', exact: true });
   await page.goto(origin + '/demo');
   await expect(page.getByRole('main').getByRole('button', { name: 'Sign in as ' + visitor.fullName, exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Demo menu', exact: true }).click();

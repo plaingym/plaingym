@@ -71,7 +71,7 @@ for (const index of [0, 1] as const) {
     const { own, other } = await gymsOf();
     await own.household.browser(context);
     await page.goto(own.origin + '/portal');
-    await expect(page.getByRole('heading', { name: 'Welcome to your member portal', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
     await page.goto(own.origin + '/portal/schedule');
     await expect(page.getByRole('heading', { name: 'Class schedule', exact: true })).toBeVisible();
     // The class is in the portal's current or next week, whichever day the run starts.

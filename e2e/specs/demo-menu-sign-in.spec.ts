@@ -4,7 +4,7 @@ import { test, expect, clientAddress } from '../support.js';
 const showcase = 'https://showcase.demo.localhost';
 const destinations = [
   { name: 'Gym admin', role: 'owner', path: '/admin', heading: 'Dashboard', session: { roles: ['owner'], member: false } },
-  { name: 'Member portal', role: 'student', path: '/portal', heading: 'Welcome to your member portal', session: { roles: [], member: true } },
+  { name: 'Member portal', role: 'student', path: '/portal', heading: 'Home', session: { roles: [], member: true } },
   { name: 'Demo outbox', role: 'owner', path: '/admin/outbox', heading: 'Demo outbox', session: { roles: ['owner'], member: false } },
 ] as const;
 

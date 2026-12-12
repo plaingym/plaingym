@@ -22,6 +22,15 @@ export const displayRefreshScriptPath = '/public/displays/refresh.js';
  * `leaderboard.page.ts`), one that failed before the script ran included, so the initials show. The page's policy
  * allows no inline handlers.
  *
+ * It makes a board fit a wall screen (at least 1024 px wide and in landscape), where nobody scrolls; a phone or an
+ * upright tablet scrolls as usual:
+ *
+ * * on a screen shorter than a 1080p TV it marks the page `data-short-screen`, under which the boards draw tighter;
+ * * when the rows of a board (`[data-page-rows]`) still don't fit, it shows them a page at a time, as many rows as
+ *   fit, turning the page every 10 seconds (not while paused) and saying which page shows (`[data-page-note]`). A
+ *   row on another page is marked `data-paged-out`, which takes it off the screen but leaves it to screen readers.
+ *   A page too tall even with one row is left whole, to run past the bottom.
+ *
  * It also moves the Race board, where the region holds one (`[data-race]`, drawn by `leaderboard.race.ts`):
  *
  * * on load and every 5 minutes while the page is visible and not paused, replays the week: each bar grows day by day
@@ -49,6 +58,66 @@ export const displayRefreshBrowserScript = String.raw`// SPDX-License-Identifier
   if (!url) return;
 
   let timer = null, due = 0, reading = false, paused = false, stopped = false;
+
+  // A board on a wall screen: the pages of rows as [from, to), and the one shown.
+  const pageEvery = 10000;
+  let pages = [], pageAt = 0, turns = null;
+  const wall = () => Boolean(window.matchMedia?.('(min-width: 1024px) and (orientation: landscape)').matches);
+  const fits = () => document.documentElement.scrollHeight <= document.documentElement.clientHeight;
+  const rows = () => [...region()?.querySelectorAll('[data-page-rows] > li') ?? []];
+  const pageNote = () => root.querySelector('[data-page-note]');
+  const showRows = (all, from, to) => all.forEach((row, index) => row.toggleAttribute('data-paged-out', index < from || index >= to));
+  const showPage = () => {
+    showRows(rows(), ...pages[pageAt]);
+    const note = pageNote();
+    if (note) note.textContent = (pageAt + 1) + ' / ' + pages.length;
+  };
+  // Lays the rows out again: after a read, a resize or the fonts arriving. The page shown stays where it can.
+  const paginate = () => {
+    if (stopped) return;
+    const all = rows(), note = pageNote();
+    showRows(all, 0, all.length);
+    all[0]?.parentElement.removeAttribute('data-paged');
+    if (note) note.hidden = true;
+    root.toggleAttribute('data-short-screen', wall() && window.innerHeight < 1000);
+    pages = [];
+    let paging = wall() && all.length > 1 && !fits();
+    if (paging) {
+      // The paged layout with one row: if even that doesn't fit, something else is too tall and pages wouldn't help.
+      all[0].parentElement.setAttribute('data-paged', '');
+      if (note) { note.hidden = false; note.textContent = '1 / 1'; }
+      showRows(all, 0, 1);
+      paging = fits();
+      if (!paging) {
+        showRows(all, 0, all.length);
+        all[0].parentElement.removeAttribute('data-paged');
+        if (note) note.hidden = true;
+      }
+    }
+    if (paging) {
+      for (let from = 0; from < all.length;) {
+        let to = from + 1;
+        showRows(all, from, to);
+        while (to < all.length) {
+          showRows(all, from, to + 1);
+          if (!fits()) break;
+          to++;
+        }
+        pages.push([from, to]);
+        from = to;
+      }
+      pageAt = Math.min(pageAt, pages.length - 1);
+      showPage();
+      // Every row on one page is no paging: the tighter layout already made room.
+      if (note && pages.length < 2) note.hidden = true;
+    }
+    if (pages.length < 2) { clearInterval(turns); turns = null; return; }
+    turns ??= setInterval(() => {
+      if (paused || stopped || document.hidden || pages.length < 2) return;
+      pageAt = (pageAt + 1) % pages.length;
+      showPage();
+    }, pageEvery);
+  };
 
   // The Race board's motion. A replay started at 'replaying' (0 while none runs) draws one day every 'dayMs'.
   const dayMs = 700, replayEvery = 300000, slideMs = 900;
@@ -81,7 +150,8 @@ export const displayRefreshBrowserScript = String.raw`// SPDX-License-Identifier
   };
   // Each row that can move, with its place in the order and how far down its list it sits.
   const spots = scope => [...scope.querySelectorAll('[data-move-key]')].map((row, index) => ({ row, index, key: row.dataset.moveKey,
-    totals: totals(row), top: row.getBoundingClientRect().top - row.parentElement.getBoundingClientRect().top }));
+    totals: totals(row), out: row.hasAttribute('data-paged-out'),
+    top: row.getBoundingClientRect().top - row.parentElement.getBoundingClientRect().top }));
   // How unlike two rows' weeks are, to tell apart members the board shows alike.
   const apart = (a, b) => a.totals.reduce((sum, count, day) => sum + Math.abs(count - (b.totals[day] ?? count)), 0);
   const slide = (before, after) => {
@@ -91,7 +161,7 @@ export const displayRefreshBrowserScript = String.raw`// SPDX-License-Identifier
       if (!was) continue;
       was.taken = true;
       const by = was.top - now.top;
-      if (was.index === now.index || !by || !now.row.animate) continue;
+      if (was.index === now.index || !by || !now.row.animate || was.out || now.out) continue;
       // A row moving up passes over the ones moving down.
       const zIndex = by > 0 ? 1 : 0;
       now.row.animate([{ transform: 'translateY(' + by + 'px)', zIndex }, { transform: 'translateY(0)', zIndex }],
@@ -101,6 +171,7 @@ export const displayRefreshBrowserScript = String.raw`// SPDX-License-Identifier
   const swap = (current, next) => {
     const before = still() ? [] : spots(current);
     current.replaceWith(next);
+    paginate();
     // A replay under way carries on in the new board.
     if (replaying) draw();
     if (before.length) slide(before, spots(next));
@@ -114,7 +185,9 @@ export const displayRefreshBrowserScript = String.raw`// SPDX-License-Identifier
   const stop = () => {
     stopped = true; clearTimeout(timer); timer = null;
     clearInterval(replays); cancelAnimationFrame(frame); replaying = 0;
+    clearInterval(turns);
     region()?.remove();
+    if (pageNote()) pageNote().hidden = true;
     if (toggle) toggle.hidden = true;
     if (note) { note.textContent = message('gone'); note.hidden = false; }
   };
@@ -156,6 +229,9 @@ export const displayRefreshBrowserScript = String.raw`// SPDX-License-Identifier
     if (document.hidden) { clearTimeout(timer); timer = null; return; }
     if (!stopped && !paused && !reading) schedule(Math.max(0, due - Date.now()));
   });
+  paginate();
+  window.addEventListener('resize', paginate);
+  document.fonts?.ready.then(paginate);
   schedule(interval);
   replays = setInterval(replay, replayEvery);
   replay();

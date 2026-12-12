@@ -4,6 +4,7 @@ import { instantLabel } from '../../lib/instant.js';
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { canStaff } from '@plaingym/shared';
+import { t } from '../../lib/i18n.js';
 import type { CampaignRecipientState, LinkCampaignDetail } from '@plaingym/shared/contracts';
 import { useBootstrap } from '../../app/context.js';
 import { Page, PageHeader } from '../../components/ui/page.js';
@@ -61,9 +62,10 @@ export function CampaignWorkspace({ gymId, timezone, client = campaignClient }: 
       {detail.isPending && <LoadingState />}
       {detail.isError && <ErrorState onRetry={() => void detail.refetch()} />}
       {detail.data && <Card className="space-y-4"><Progress detail={detail.data} />
-        <div className="flex items-center gap-1">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <Button disabled={busy || !detail.data.progress.pending} onClick={() => void remind()}>{text('remind')}</Button>
-          <HelpTip label={text('remindLabel')}>{text('remindHelp')}</HelpTip>
+          <div className="flex items-center gap-1"><span className="font-medium">{text('remindLabel')}</span>
+            <HelpTip label={text('remindLabel')}>{text('remindHelp')}</HelpTip></div>
         </div>
       </Card>}
       <div><Label htmlFor="recipient-state">{text('whoLeft')}</Label><Select id="recipient-state" value={filter} onChange={e => { setFilter(e.target.value as typeof filter); setRecipientOffset(0); }}>
@@ -74,7 +76,10 @@ export function CampaignWorkspace({ gymId, timezone, client = campaignClient }: 
       {recipients.data && <>
         {!recipients.data.data.length && <EmptyState title={text('noRecipients')} />}
         <ul className="space-y-3">{recipients.data.data.map(r => <li key={r.link.id} className="min-w-0 space-y-2 rounded-xl border p-4">
-          <h2 className="break-all font-medium">{names.get(r.link.householdId) ?? text('unknownHousehold')}</h2><p>{text(r.state)}</p>
+          {/* While the households load a placeholder stands for the name; if they can't be read, the alert above says so. */}
+          {households.isPending ? <p className="text-muted-foreground">{t('shell/shell:loading')}</p>
+            : households.data && <h2 className="break-all font-medium">{names.get(r.link.householdId) ?? text('unknownHousehold')}</h2>}
+          <p>{text(r.state)}</p>
           {r.customerMatchHeld && <Alert role="note">{text('customerMatchHeld')}</Alert>}
           {r.smsState && <p className="text-sm">{text('sms.' + r.smsState)}</p>}
           <p className="text-sm text-muted-foreground">{text('expires')}: {instantLabel(r.link.expiresAt, timezone)}</p>

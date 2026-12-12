@@ -27,7 +27,7 @@ export function displayLayout(input: { gymName: string; title: string; t: Transl
           h('p', { class: 'min-w-0 break-words text-lg font-semibold sm:text-2xl' }, input.gymName),
           h('h1', { class: 'min-w-0 break-words text-3xl font-bold sm:text-5xl lg:text-4xl' }, input.title)),
         input.content,
-        h('footer', { class: 'flex flex-wrap gap-3 pt-4 text-lg lg:pt-0' },
+        h('footer', { class: 'flex flex-wrap gap-3 pt-4 text-lg lg:pt-0 lg:text-2xl' },
           h('a', { href: '/source', class: 'inline-flex min-h-11 items-center underline', rel: 'noreferrer' }, input.t('displays/link:source')))))).toString();
 }
 

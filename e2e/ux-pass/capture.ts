@@ -21,6 +21,7 @@ export interface Shot {
   sameAs?: string;
 }
 export interface Gap { surface: string; screen: string; state: 'populated' | 'empty'; reason: string }
+export interface ShotOptions { scrollTop?: boolean; fullPage?: boolean; element?: Locator }
 export interface Video { name: string; file: string }
 interface Manifest { generatedAt: string; sizes: typeof sizes; themes: readonly Theme[]; shots: Shot[]; gaps: Gap[]; videos: Video[] }
 
@@ -73,13 +74,38 @@ export async function settle(page: Page) {
 }
 
 /**
+ * A picture of one part of the page. A part taller than the screen would get the sticky header and any floating button
+ * painted across its middle, so whatever is fixed or sticky outside it is hidden for the shot.
+ */
+async function shootPart(page: Page, part: Locator): Promise<Buffer> {
+  await part.evaluate((part) => {
+    for (const other of document.querySelectorAll<HTMLElement>('body *')) {
+      if (part.contains(other) || other.contains(part) || !['fixed', 'sticky'].includes(getComputedStyle(other).position)) continue;
+      other.dataset.uxHidden = other.style.visibility;
+      other.style.visibility = 'hidden';
+    }
+  });
+  try {
+    return await part.screenshot({ animations: 'disabled', caret: 'hide' });
+  } finally {
+    await page.evaluate(() => {
+      for (const other of document.querySelectorAll<HTMLElement>('[data-ux-hidden]')) {
+        other.style.visibility = other.dataset.uxHidden ?? '';
+        delete other.dataset.uxHidden;
+      }
+    });
+  }
+}
+
+/**
  * Captures screens: each one full-page at the three sizes in `responsive.ts`, in light and dark, named
  * `<surface>/<screen>-<size>-<theme>.png`, and listed in `manifest.json`. A screen that can't be reached is listed as a gap.
  */
 export class Capture {
   constructor(readonly surface: string, readonly state: 'populated' | 'empty' = 'populated') {}
 
-  async shoot(page: Page, screen: string, options: { scrollTop?: boolean; fullPage?: boolean } = {}) {
+  /** With `element`, each image is that part of the page alone, whole, however tall it is. */
+  async shoot(page: Page, screen: string, options: ShotOptions = {}) {
     const shots: Shot[] = [];
     const original = page.viewportSize();
     await mkdir(new URL(this.surface + '/', outputRoot), { recursive: true });
@@ -105,7 +131,8 @@ export class Capture {
         const file = `${this.surface}/${screen}-${sizeName(size.width)}-${theme}.png`;
         // An open dialog is fixed to the screen: by default, capture what the screen shows rather than the page behind it.
         const fullPage = options.fullPage ?? !await page.getByRole('dialog').count();
-        const buffer = await page.screenshot({ fullPage, animations: 'disabled', caret: 'hide' });
+        const buffer = options.element ? await shootPart(page, options.element)
+          : await page.screenshot({ fullPage, animations: 'disabled', caret: 'hide' });
         await writeFile(new URL(file, outputRoot), buffer);
         const shot: Shot = { surface: this.surface, screen, state: this.state, size: sizeName(size.width), width: size.width, height: size.height,
           theme, file, bytes: buffer.length };
@@ -143,7 +170,7 @@ export class Capture {
   }
 
   /** Runs one screen's steps and captures it; a failure is recorded as a gap and the walk goes on to the next screen. */
-  async step(page: Page, screen: string, reach: () => Promise<void>, options?: { scrollTop?: boolean; fullPage?: boolean }) {
+  async step(page: Page, screen: string, reach: () => Promise<void>, options?: ShotOptions) {
     try {
       await reach();
       await this.shoot(page, screen, options);

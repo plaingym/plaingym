@@ -22,10 +22,10 @@ function comparison(t: Translator, difference: number) {
 
 /** A headline number under its label. */
 function figure(name: string, label: string, value: string) {
-  return h('p', { class: 'flex min-w-0 flex-col gap-1 rounded-xl border border-border bg-card px-4 py-3 text-card-foreground sm:px-8 sm:py-5',
+  return h('p', { class: 'flex min-w-0 flex-col gap-1 rounded-xl border border-border bg-card px-4 py-3 text-card-foreground sm:px-8 sm:py-5 lg:in-data-short-screen:gap-0 lg:in-data-short-screen:py-2',
     [name]: '' },
   h('span', { class: 'text-lg text-muted-foreground sm:text-2xl' }, label),
-  h('span', { class: 'break-words text-3xl font-bold tabular-nums sm:text-6xl' }, value));
+  h('span', { class: 'break-words text-3xl font-bold tabular-nums sm:text-6xl lg:in-data-short-screen:text-5xl' }, value));
 }
 
 /**
@@ -37,7 +37,7 @@ function figure(name: string, label: string, value: string) {
 export const pulseBoard: BoardRenderer = ({ board, t, locale }) => {
   const { thisWeek, lastWeek, lastWeekToDate } = board.totals, today = todayIndex(board);
   const soFar = sum(thisWeek), compared = sum(lastWeek) > 0, tallest = Math.max(1, ...thisWeek, ...lastWeek);
-  const summary = h('div', { class: 'space-y-3', 'data-summary': '' },
+  const summary = h('div', { class: 'space-y-3 lg:in-data-short-screen:space-y-2', 'data-summary': '' },
     h('div', { class: 'grid gap-3 lg:grid-cols-2' },
       figure('data-this-week', boardText(t, 'pulse.thisWeek'), checkinsText(t, soFar)),
       compared ? figure('data-last-week-to-date', boardText(t, 'pulse.lastWeekPoint'), checkinsText(t, lastWeekToDate)) : null),
@@ -51,14 +51,14 @@ export const pulseBoard: BoardRenderer = ({ board, t, locale }) => {
       ...(compared ? { 'data-last-week': String(lastWeek[day]) } : {}) },
     // A day still to come has no number yet; the space keeps the columns level.
     h('span', { class: 'text-sm font-bold tabular-nums sm:text-3xl', 'data-number': '' }, toCome ? ' ' : formatCount(thisWeek[day]!, locale)),
-    h('svg', { class: 'h-40 w-full overflow-visible border-b-2 border-border sm:h-80', focusable: 'false' },
+    h('svg', { class: 'h-40 w-full overflow-visible border-b-2 border-border sm:h-80 lg:in-data-short-screen:h-36', focusable: 'false' },
       toCome || bar === 0 ? null : h('rect', { x: '10%', width: '80%', y: (full - bar) + '%', height: bar + '%', 'data-bar': '',
         ...(now ? { class: partial, 'stroke-width': '3', 'stroke-dasharray': '6 4' } : { class: 'fill-primary' }) }),
       compared ? h('line', { x1: '0', x2: '100%', y1: marker + '%', y2: marker + '%', class: 'stroke-foreground', 'stroke-width': '4',
         'data-marker': '' }) : null),
-    h('span', { class: 'flex min-w-0 flex-col text-sm sm:text-xl ' + (now ? 'font-bold' : 'text-muted-foreground') },
+    h('span', { class: 'flex min-w-0 flex-col text-sm sm:text-xl lg:text-2xl ' + (now ? 'font-bold' : 'text-muted-foreground') },
       h('span', null, weekdayName(date, locale)),
-      now ? h('span', { class: 'text-xs sm:text-lg ' + checkinColour.text }, boardText(t, 'pulse.soFar')) : null));
+      now ? h('span', { class: 'text-xs sm:text-lg lg:text-2xl ' + checkinColour.text }, boardText(t, 'pulse.soFar')) : null));
   };
   const key = (name: string, look: string) => h('li', { key: name, class: 'flex items-center gap-2' },
     h('span', { class: swatch + ' ' + look }), boardText(t, 'pulse.' + name));
@@ -72,8 +72,8 @@ export const pulseBoard: BoardRenderer = ({ board, t, locale }) => {
     if (day > today) return boardText(t, 'pulse.dayToCome', values);
     return boardText(t, day === today ? 'pulse.today' : 'pulse.day', { ...values, checkins: checkinsText(t, thisWeek[day]!) });
   };
-  return h('div', { class: 'space-y-4' }, summary,
-    h('div', { 'aria-hidden': 'true', class: 'space-y-4 rounded-xl border border-border bg-card px-3 py-4 text-card-foreground sm:px-6 sm:py-6' },
+  return h('div', { class: 'space-y-4 lg:in-data-short-screen:space-y-2' }, summary,
+    h('div', { 'aria-hidden': 'true', class: 'space-y-4 rounded-xl border border-border bg-card px-3 py-4 text-card-foreground sm:px-6 sm:py-6 lg:in-data-short-screen:space-y-2 lg:in-data-short-screen:py-3' },
       h('ol', { class: 'm-0 grid list-none grid-cols-7 gap-1 p-0 sm:gap-4' }, ...board.days.map(column)),
       legend),
     chartText(boardText(t, 'pulse.chart'), board.days.map(dayText)));

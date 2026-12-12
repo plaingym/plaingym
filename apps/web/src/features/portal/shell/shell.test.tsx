@@ -19,7 +19,7 @@ import { createRegistries } from '../../../lib/registries.js';
 import { portalNavigation, portalNavigationFacts } from './shell.js';
 
 // Keep shell request-order assertions independent of home summaries, covered in home.test.tsx and End-to-end.
-vi.mock('./home.js', () => ({ PortalHome: () => <h1>Welcome to your member portal</h1> }));
+vi.mock('./home.js', () => ({ PortalHome: () => <h1>Home</h1> }));
 // jsdom has no canvas, so the photo resize answers a fixed JPEG body.
 vi.mock('../../members/api.js', async original => ({ ...await original<typeof import('../../members/api.js')>(), resizeMemberPhoto: async () => 'cGhvdG8=' }));
 vi.mock('../../../lib/reload.js', () => ({ reloadPage: vi.fn() }));
@@ -77,7 +77,7 @@ it('loads member context, renders the portal, and clears access when signing out
   vi.stubGlobal('fetch', fetcher);
   const services: ShellServices = { loadBootstrap: async () => ({ gym: { id: userId, name: 'Test Gym', timezone: 'UTC', currency: 'USD', enabledModules: [] }, session: { userId, displayName: 'Test User', roles: [], member: true }, login: { password: true, magicLink: false } }), signOut: vi.fn(async () => undefined), signInWithPassword: vi.fn(), requestMagicLink: vi.fn() };
   const router = createAppRouter(createMemoryHistory({ initialEntries: ['/portal'] })); render(<App services={services} router={router} />);
-  expect(await screen.findByRole('heading', { name: 'Welcome to your member portal' })).toBeDefined();
+  expect(await screen.findByRole('heading', { name: 'Home' })).toBeDefined();
   expect(fetcher).toHaveBeenCalledWith('/api/portal/context', expect.objectContaining({ credentials: 'same-origin' }));
   // The header names the gym, then the signed-in person and their scope in this household, outside the collapsed menu.
   const identity = screen.getByTestId('signed-in-identity');
@@ -230,12 +230,12 @@ it('asks a login with several households to choose one before showing the portal
   const f = portal(null), user = userEvent.setup();
   expect(await screen.findByRole('heading', { name: 'Choose a household' })).toBeDefined();
   expect(f.fetcher.mock.calls.some(([path]) => path === '/api/portal/context')).toBe(false);
-  expect(screen.queryByRole('heading', { name: 'Welcome to your member portal' })).toBeNull();
+  expect(screen.queryByRole('heading', { name: 'Home' })).toBeNull();
   await user.click(screen.getByRole('button', { name: 'Account' }));
   expect(screen.queryByRole('link', { name: 'Your account' })).toBeNull();
   expect(screen.getByRole('group', { name: 'Theme' })).toBeDefined();
   await user.click(screen.getByRole('button', { name: /Birch household/ }));
-  expect(await screen.findByRole('heading', { name: 'Welcome to your member portal' })).toBeDefined();
+  expect(await screen.findByRole('heading', { name: 'Home' })).toBeDefined();
   expect(f.selections()).toEqual([{ householdId: ids.second }]);
   expect((screen.getByRole('combobox') as HTMLSelectElement).value).toBe(ids.second);
 });
@@ -259,7 +259,7 @@ it('shows System by default and remembers the theme when the portal account menu
 });
 it('switches households from the header and reloads the portal for the new household only', async () => {
   const f = portal(ids.first), user = userEvent.setup();
-  expect(await screen.findByRole('heading', { name: 'Welcome to your member portal' })).toBeDefined();
+  expect(await screen.findByRole('heading', { name: 'Home' })).toBeDefined();
   await waitFor(() => expect(screen.getByTestId('signed-in-identity').textContent).toBe('Test User · Account holder'));
   const contextCalls = () => f.fetcher.mock.calls.filter(([path]) => path === '/api/portal/context').length, before = contextCalls();
   await user.selectOptions(screen.getByRole('combobox'), ids.second);
@@ -401,7 +401,7 @@ async function switchWhileSending(what: keyof typeof sends, checkoutUrl?: string
     if (path.startsWith('/api/portal/privates/open-times')) return answered([{ startsAt, instructors: [instructor] }]);
     return fallback(path, init);
   });
-  await screen.findByRole('heading', { name: 'Welcome to your member portal' });
+  await screen.findByRole('heading', { name: 'Home' });
   await act(() => f.router.navigate({ to: sends[what].page }));
   await sends[what].start(user);
   await waitFor(() => expect(f.fetcher.mock.calls.some(([path, init]) => path === sends[what].request && init?.method === 'POST')).toBe(true));
@@ -465,7 +465,7 @@ it('loads the page again for a switch made after a failed sign-out', async () =>
 });
 it('updates the header name when the server opens another household on its own', async () => {
   const f = portal(ids.first);
-  expect(await screen.findByRole('heading', { name: 'Welcome to your member portal' })).toBeDefined();
+  expect(await screen.findByRole('heading', { name: 'Home' })).toBeDefined();
   await waitFor(() => expect(screen.getByTestId('signed-in-identity').textContent).toBe('Test User · Account holder'));
   // A revoked link makes the server fall back to the other household; the next households load reports it.
   f.serverOpens(ids.second);
@@ -562,7 +562,7 @@ it('shows the generic label, not the previous household\'s member name, when the
   f.bootstrapGates[0]!.fail();
   await waitFor(() => expect(identity()).toBe('Signed in · Member'));
   expect(document.body.textContent).not.toContain('Test User');
-  expect(screen.getByRole('heading', { name: 'Welcome to your member portal' })).toBeDefined();
+  expect(screen.getByRole('heading', { name: 'Home' })).toBeDefined();
   // The next successful load names the person again.
   await user.selectOptions(screen.getByRole('combobox'), ids.first);
   await waitFor(() => expect(f.bootstrapGates).toHaveLength(2));
@@ -762,7 +762,7 @@ function browserConnection() {
 }
 it('holds a section\'s reads while offline, under the banner, and runs them once the browser is online', async () => {
   const connect = browserConnection(), f = portal(ids.first);
-  await screen.findByRole('heading', { name: 'Welcome to your member portal' });
+  await screen.findByRole('heading', { name: 'Home' });
   const answer = f.fetcher.getMockImplementation()!;
   f.fetcher.mockImplementation(async (path, init) => {
     if (!navigator.onLine) throw new TypeError('Failed to fetch');
@@ -783,7 +783,7 @@ it('holds a section\'s reads while offline, under the banner, and runs them once
 });
 it.each([false, true])('checks the browser again on navigation when no event announced the change (online: %s)', async next => {
   const connect = browserConnection(), f = portal(ids.first);
-  await screen.findByRole('heading', { name: 'Welcome to your member portal' });
+  await screen.findByRole('heading', { name: 'Home' });
   if (next) connect(false);
   connect(next, { event: false });
   expect(onlineManager.isOnline()).toBe(!next);
@@ -831,7 +831,7 @@ it('lets other pages read after leaving an open portal while offline', async () 
   const connect = browserConnection();
   window.history.replaceState(null, '', '/portal');
   const f = portal(ids.first, { app: true });
-  await screen.findByRole('heading', { name: 'Welcome to your member portal' });
+  await screen.findByRole('heading', { name: 'Home' });
   connect(false);
   expect(onlineManager.isOnline()).toBe(false);
   await act(() => f.router.navigate({ to: '/kiosk' }));
@@ -840,7 +840,7 @@ it('lets other pages read after leaving an open portal while offline', async () 
 });
 it('fails a household switch made while offline at once, under the header and banner, and never sends it later', async () => {
   const connect = browserConnection(), f = portal(ids.first), user = userEvent.setup();
-  await screen.findByRole('heading', { name: 'Welcome to your member portal' });
+  await screen.findByRole('heading', { name: 'Home' });
   const answer = f.fetcher.getMockImplementation()!;
   f.fetcher.mockImplementation(async (path, init) => {
     if (!navigator.onLine) throw new TypeError('Failed to fetch');
@@ -870,7 +870,7 @@ it.each(['picker', 'failed load', 'open portal'] as const)('says a sign-out made
   const user = userEvent.setup();
   if (view === 'picker') await screen.findByRole('heading', { name: 'Choose a household' });
   else if (view === 'failed load') await screen.findByText(/couldn.t load your portal/);
-  else await screen.findByRole('heading', { name: 'Welcome to your member portal' });
+  else await screen.findByRole('heading', { name: 'Home' });
   expect(screen.queryByText(signOutFailed)).toBeNull();
   connect(false);
   if (view !== 'failed load') await user.click(screen.getByRole('button', { name: 'Account' }));
@@ -883,7 +883,7 @@ it.each(['picker', 'failed load', 'open portal'] as const)('says a sign-out made
 });
 it('says a sign-out failed after a household switch failed too, and brings it into view', async () => {
   const connect = browserConnection(), f = portal(ids.first), user = userEvent.setup();
-  await screen.findByRole('heading', { name: 'Welcome to your member portal' });
+  await screen.findByRole('heading', { name: 'Home' });
   const answer = f.fetcher.getMockImplementation()!;
   f.fetcher.mockImplementation(async (path, init) => {
     if (!navigator.onLine) throw new TypeError('Failed to fetch');
@@ -910,13 +910,13 @@ it('closes the account menu for a failed sign-out, and a household choice clears
   expect(account.getAttribute('aria-expanded')).toBe('false');
   expect(document.activeElement).toBe(failure);
   await user.click(screen.getByRole('button', { name: /Alder household/ }));
-  await screen.findByRole('heading', { name: 'Welcome to your member portal' });
+  await screen.findByRole('heading', { name: 'Home' });
   expect(screen.queryByText(signOutFailed)).toBeNull();
 });
 it('says it is signing out once the account menu has closed', async () => {
   const f = portal(ids.first), user = userEvent.setup();
   f.signOut.mockImplementation(() => new Promise(() => undefined));
-  await screen.findByRole('heading', { name: 'Welcome to your member portal' });
+  await screen.findByRole('heading', { name: 'Home' });
   const account = screen.getByRole('button', { name: 'Account' });
   expect(screen.queryByText('Signing out…')).toBeNull();
   await user.click(account);
@@ -928,7 +928,7 @@ it('says it is signing out once the account menu has closed', async () => {
 it('clears a failed sign-out when the household switcher chooses another household', async () => {
   const f = portal(ids.first), user = userEvent.setup();
   f.signOut.mockRejectedValue(new TypeError('Failed to fetch'));
-  await screen.findByRole('heading', { name: 'Welcome to your member portal' });
+  await screen.findByRole('heading', { name: 'Home' });
   await user.click(screen.getByRole('button', { name: 'Account' }));
   await user.click(screen.getByRole('button', { name: 'Sign out' }));
   await screen.findByText(signOutFailed);
@@ -952,18 +952,18 @@ it('holds the household picker while a sign-out is being sent, and frees it once
   expect(await screen.findByText(signOutFailed)).toBeDefined();
   expect(choices().every(button => !button.disabled)).toBe(true);
   await user.click(screen.getByRole('button', { name: /Alder household/ }));
-  await screen.findByRole('heading', { name: 'Welcome to your member portal' });
+  await screen.findByRole('heading', { name: 'Home' });
   expect(screen.queryByText(signOutFailed)).toBeNull();
 });
 it('holds the household switcher while a sign-out is being sent', async () => {
   const f = portal(ids.first), user = userEvent.setup();
   f.signOut.mockImplementation(() => new Promise(() => undefined));
-  await screen.findByRole('heading', { name: 'Welcome to your member portal' });
+  await screen.findByRole('heading', { name: 'Home' });
   await user.click(screen.getByRole('button', { name: 'Account' }));
   await user.click(screen.getByRole('button', { name: 'Sign out' }));
   expect((await screen.findByText('Signing out…')).getAttribute('role')).toBe('status');
   expect(screen.getByRole<HTMLSelectElement>('combobox').disabled).toBe(true);
-  expect(screen.getByRole('heading', { name: 'Welcome to your member portal' })).toBeDefined();
+  expect(screen.getByRole('heading', { name: 'Home' })).toBeDefined();
 });
 it('clears a failed sign-out on a retry of the failed-load view', async () => {
   const f = portal(ids.first), user = userEvent.setup();
@@ -976,13 +976,13 @@ it('clears a failed sign-out on a retry of the failed-load view', async () => {
   await screen.findByText(signOutFailed);
   failing = false;
   await user.click(screen.getByRole('button', { name: 'Try again' }));
-  await screen.findByRole('heading', { name: 'Welcome to your member portal' });
+  await screen.findByRole('heading', { name: 'Home' });
   expect(screen.queryByText(signOutFailed)).toBeNull();
 });
 it('keeps the signing-out status mounted while a household the server opened loads', async () => {
   const f = portal(ids.first), user = userEvent.setup();
   f.signOut.mockImplementation(() => new Promise(() => undefined));
-  await screen.findByRole('heading', { name: 'Welcome to your member portal' });
+  await screen.findByRole('heading', { name: 'Home' });
   const account = screen.getByRole('button', { name: 'Account' });
   await user.click(account);
   await user.click(screen.getByRole('button', { name: 'Sign out' }));
@@ -993,7 +993,7 @@ it('keeps the signing-out status mounted while a household the server opened loa
   act(() => { focusManager.setFocused(false); focusManager.setFocused(true); });
   await waitFor(() => {
     expect(document.querySelector('main [data-loading]')).not.toBeNull();
-    expect(screen.queryByRole('heading', { name: 'Welcome to your member portal' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Home' })).toBeNull();
   });
   expect(status.isConnected).toBe(true);
   expect(screen.getByText('Signing out…')).toBe(status);
@@ -1021,7 +1021,7 @@ it('says it is signing out on the failed-load view, and holds the retry until th
   expect(retry().disabled).toBe(false);
   failing = false;
   await user.click(retry());
-  await screen.findByRole('heading', { name: 'Welcome to your member portal' });
+  await screen.findByRole('heading', { name: 'Home' });
   expect(screen.queryByText(signOutFailed)).toBeNull();
 });
 /** Long enough for a read that a focus or reconnect starts to be sent, and for the view to render it. */
@@ -1033,7 +1033,7 @@ it('says a sign-out failed above the loading state while a household the server 
   const f = portal(ids.first), user = userEvent.setup();
   let fail!: (cause: unknown) => void;
   f.signOut.mockImplementation(() => new Promise((_resolve, reject) => { fail = reject; }));
-  await screen.findByRole('heading', { name: 'Welcome to your member portal' });
+  await screen.findByRole('heading', { name: 'Home' });
   const account = screen.getByRole('button', { name: 'Account' });
   await user.click(account);
   await user.click(screen.getByRole('button', { name: 'Sign out' }));
@@ -1044,7 +1044,7 @@ it('says a sign-out failed above the loading state while a household the server 
   await focusAgain();
   await waitFor(() => {
     expect(loadingInside()).not.toBeNull();
-    expect(screen.queryByRole('heading', { name: 'Welcome to your member portal' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Home' })).toBeNull();
   });
   await act(async () => fail(new TypeError('Failed to fetch')));
   const failure = await screen.findByText(signOutFailed);
@@ -1113,7 +1113,7 @@ it('shows no menu on the household picker, which has no section to list', async 
   expect(screen.queryByRole('button', { name: 'Menu' })).toBeNull();
   expect(screen.queryByRole('navigation', { name: 'Member navigation' })).toBeNull();
   await user.click(screen.getByRole('button', { name: /Birch household/ }));
-  await screen.findByRole('heading', { name: 'Welcome to your member portal' });
+  await screen.findByRole('heading', { name: 'Home' });
   expect(f.selections()).toEqual([{ householdId: ids.second }]);
   expect(screen.getByRole('button', { name: 'Menu' }).getAttribute('aria-expanded')).toBe('false');
   expect(screen.getByRole('navigation', { name: 'Member navigation' })).toBeDefined();
@@ -1121,7 +1121,7 @@ it('shows no menu on the household picker, which has no section to list', async 
 it('closes an open phone menu when a household the server opened has nothing to list yet', async () => {
   const f = portal(ids.first), user = userEvent.setup();
   f.signOut.mockImplementation(() => new Promise(() => undefined));
-  await screen.findByRole('heading', { name: 'Welcome to your member portal' });
+  await screen.findByRole('heading', { name: 'Home' });
   await user.click(screen.getByRole('button', { name: 'Account' }));
   await user.click(screen.getByRole('button', { name: 'Sign out' }));
   await screen.findByText('Signing out…');
@@ -1146,7 +1146,7 @@ it('closes an open phone menu when a household the server opened has nothing to 
 it.each(['names another household', 'is not found'] as const)('keeps the loading layout and its signing-out status when the server moves again and the context read %s', async second => {
   const f = portal(ids.first), user = userEvent.setup();
   f.signOut.mockImplementation(() => new Promise(() => undefined));
-  await screen.findByRole('heading', { name: 'Welcome to your member portal' });
+  await screen.findByRole('heading', { name: 'Home' });
   await user.click(screen.getByRole('button', { name: 'Account' }));
   await user.click(screen.getByRole('button', { name: 'Sign out' }));
   const status = await screen.findByText('Signing out…');
@@ -1171,7 +1171,7 @@ it.each(['names another household', 'is not found'] as const)('keeps the loading
   expect(loadingInside()).not.toBeNull();
   expect(screen.getByText('Signing out…')).toBe(status);
   await act(async () => lists.settle());
-  expect(await screen.findByRole('heading', { name: 'Welcome to your member portal' })).toBeDefined();
+  expect(await screen.findByRole('heading', { name: 'Home' })).toBeDefined();
   expect(screen.getByText('Signing out…')).toBe(status);
 });
 /** Holds every context read until the returned gate settles, then has the server open the other household on its own. */
@@ -1187,7 +1187,7 @@ const sidebarLink = () => within(screen.getByRole('navigation', { name: 'Member 
 it.each(['a sidebar link', 'the closed Menu button'] as const)('moves the focus from %s to Account when a household the server opened loads during a sign-out', async from => {
   const f = portal(ids.first), user = userEvent.setup();
   f.signOut.mockImplementation(() => new Promise(() => undefined));
-  await screen.findByRole('heading', { name: 'Welcome to your member portal' });
+  await screen.findByRole('heading', { name: 'Home' });
   await user.click(accountButton());
   await user.click(screen.getByRole('button', { name: 'Sign out' }));
   await screen.findByText('Signing out…');
@@ -1202,7 +1202,7 @@ it.each(['a sidebar link', 'the closed Menu button'] as const)('moves the focus 
 it('moves the focus from the switcher to Account when a household the server opened loads after a failed sign-out', async () => {
   const f = portal(ids.first), user = userEvent.setup();
   f.signOut.mockRejectedValue(new TypeError('Failed to fetch'));
-  await screen.findByRole('heading', { name: 'Welcome to your member portal' });
+  await screen.findByRole('heading', { name: 'Home' });
   await user.click(accountButton());
   await user.click(screen.getByRole('button', { name: 'Sign out' }));
   await screen.findByText(signOutFailed);
@@ -1216,7 +1216,7 @@ it('moves the focus from the switcher to Account when a household the server ope
 });
 it('moves the focus to Account once a view with the header shows again after a household the server opened', async () => {
   const f = portal(ids.first);
-  await screen.findByRole('heading', { name: 'Welcome to your member portal' });
+  await screen.findByRole('heading', { name: 'Home' });
   const switcher = screen.getByRole('combobox');
   act(() => switcher.focus());
   const held = await moveWithContextHeld(f);
@@ -1229,7 +1229,7 @@ it('moves the focus to Account once a view with the header shows again after a h
 });
 it('moves the focus to Account once a household chosen with the switcher shows', async () => {
   const f = portal(ids.first), user = userEvent.setup();
-  await screen.findByRole('heading', { name: 'Welcome to your member portal' });
+  await screen.findByRole('heading', { name: 'Home' });
   const switcher = screen.getByRole('combobox');
   await user.selectOptions(switcher, ids.second);
   await waitFor(() => expect(identity()).toBe('Noa Second · Member'));
@@ -1239,7 +1239,7 @@ it('moves the focus to Account once a household chosen with the switcher shows',
 });
 it.each(['', ', although a header control had it before'] as const)('leaves Account alone when a move removes a focused page control%s', async before => {
   const f = portal(ids.first);
-  await screen.findByRole('heading', { name: 'Welcome to your member portal' });
+  await screen.findByRole('heading', { name: 'Home' });
   if (before) act(() => screen.getByRole('combobox').focus());
   // The stand-in home page has no control of its own.
   const control = screen.getByRole('main').appendChild(document.createElement('button'));
@@ -1257,7 +1257,7 @@ it.each([
   ['the gym name in the header', 'the switcher'], ['the gym name in the header', 'a theme choice the closing menu removes'],
 ] as const)('leaves Account alone after a press on %s took the focus from %s', async (on, from) => {
   const f = portal(ids.first), user = userEvent.setup();
-  const heading = await screen.findByRole('heading', { name: 'Welcome to your member portal' });
+  const heading = await screen.findByRole('heading', { name: 'Home' });
   if (from === 'the switcher') act(() => screen.getByRole('combobox').focus());
   else {
     await user.click(accountButton());
@@ -1275,7 +1275,7 @@ it.each([
 });
 it('moves no focus on the first load', async () => {
   portal(ids.first);
-  await screen.findByRole('heading', { name: 'Welcome to your member portal' });
+  await screen.findByRole('heading', { name: 'Home' });
   await waitFor(() => expect(identity()).toBe('Test User · Account holder'));
   expect(document.activeElement).toBe(document.body);
 });
@@ -1306,7 +1306,7 @@ it('keeps a failed-load view already shown while the lists are read again during
 it('keeps a sign-out failure the same alert, and the focus where it is, while a household the server opened loads', async () => {
   const f = portal(ids.first), user = userEvent.setup();
   f.signOut.mockRejectedValue(new TypeError('Failed to fetch'));
-  await screen.findByRole('heading', { name: 'Welcome to your member portal' });
+  await screen.findByRole('heading', { name: 'Home' });
   const account = screen.getByRole('button', { name: 'Account' });
   await user.click(account);
   await user.click(screen.getByRole('button', { name: 'Sign out' }));
@@ -1320,14 +1320,14 @@ it('keeps a sign-out failure the same alert, and the focus where it is, while a 
   expect(screen.getByText(signOutFailed).closest('[role="alert"]')).toBe(failure);
   expect(document.activeElement).toBe(account);
   await act(async () => held.settle());
-  expect(await screen.findByRole('heading', { name: 'Welcome to your member portal' })).toBeDefined();
+  expect(await screen.findByRole('heading', { name: 'Home' })).toBeDefined();
   expect(screen.getByText(signOutFailed).closest('[role="alert"]')).toBe(failure);
   expect(document.activeElement).toBe(account);
 });
 it.each(['a link', 'the Menu button'] as const)('moves the focus from %s to Account when the phone menu closes with nothing to list', async from => {
   const f = portal(ids.first), user = userEvent.setup();
   f.signOut.mockImplementation(() => new Promise(() => undefined));
-  await screen.findByRole('heading', { name: 'Welcome to your member portal' });
+  await screen.findByRole('heading', { name: 'Home' });
   const account = screen.getByRole('button', { name: 'Account' });
   await user.click(account);
   await user.click(screen.getByRole('button', { name: 'Sign out' }));
@@ -1357,7 +1357,7 @@ function emptyLists(f: ReturnType<typeof portal>) {
 it('mounts the failed-load view\'s status empty during a sign-out and fills it 100 ms later', async () => {
   const f = portal(ids.first), user = userEvent.setup();
   f.signOut.mockImplementation(() => new Promise(() => undefined));
-  await screen.findByRole('heading', { name: 'Welcome to your member portal' });
+  await screen.findByRole('heading', { name: 'Home' });
   await user.click(accountButton());
   await user.click(screen.getByRole('button', { name: 'Sign out' }));
   await screen.findByText('Signing out…');
@@ -1394,7 +1394,7 @@ const menuToggle = () => screen.getByRole('button', { name: 'Menu' });
 it.each(['the page already open', 'another page'] as const)('leaves the focus on Menu after a phone-menu link chosen with the keyboard (%s)', async page => {
   const f = portal(ids.first), user = userEvent.setup();
   f.signOut.mockImplementation(() => new Promise(() => undefined));
-  await screen.findByRole('heading', { name: 'Welcome to your member portal' });
+  await screen.findByRole('heading', { name: 'Home' });
   await user.click(accountButton());
   await user.click(screen.getByRole('button', { name: 'Sign out' }));
   await screen.findByText('Signing out…');
@@ -1417,7 +1417,7 @@ it.each(['the page already open', 'another page'] as const)('leaves the focus on
 it('leaves the focus on the link of the sidebar, which no phone menu holds, when it is chosen', async () => {
   portal(ids.first);
   const user = userEvent.setup();
-  await screen.findByRole('heading', { name: 'Welcome to your member portal' });
+  await screen.findByRole('heading', { name: 'Home' });
   act(() => sidebarLink().focus());
   await user.keyboard('{Enter}');
   await settled();
@@ -1425,7 +1425,7 @@ it('leaves the focus on the link of the sidebar, which no phone menu holds, when
 });
 it('moves the focus to Account at once when a closing account menu removes the focused theme choice', async () => {
   const f = portal(ids.first), user = userEvent.setup();
-  await screen.findByRole('heading', { name: 'Welcome to your member portal' });
+  await screen.findByRole('heading', { name: 'Home' });
   await act(() => f.router.navigate({ to: '/portal/account' }));
   await act(() => f.router.navigate({ to: '/portal/household' }));
   await user.click(accountButton());
@@ -1456,7 +1456,7 @@ function listsBecome(f: ReturnType<typeof portal>, households: { householdId: st
 }
 it('moves the focus to Account when a read of the lists leaves one household and removes the focused switcher', async () => {
   const f = portal(ids.first);
-  await screen.findByRole('heading', { name: 'Welcome to your member portal' });
+  await screen.findByRole('heading', { name: 'Home' });
   const switcher = screen.getByRole('combobox');
   act(() => switcher.focus());
   await listsBecome(f, [{ householdId: ids.first, name: 'Alder household', role: 'payer' }]);
@@ -1465,7 +1465,7 @@ it('moves the focus to Account when a read of the lists leaves one household and
 });
 it('leaves the focus on a control that stays when the same view renders again', async () => {
   const f = portal(ids.first);
-  await screen.findByRole('heading', { name: 'Welcome to your member portal' });
+  await screen.findByRole('heading', { name: 'Home' });
   const switcher = screen.getByRole('combobox');
   act(() => switcher.focus());
   await listsBecome(f, [{ householdId: ids.first, name: 'Alder household', role: 'payer' }, { householdId: ids.second, name: 'Cedar household', role: 'member' }]);
@@ -1476,7 +1476,7 @@ it.each(['the focused payer-only link', 'a page button'] as const)('handles a ro
   // No built-in section is the account holder's alone, so one is added.
   added.portalNav = [{ id: 'portalNav.payer-only', href: '/portal/billing', labelKey: 'portal/shell:rolePayer', enabled: true, order: 100, permission: { kind: 'member', capability: 'billing.manage' } }];
   const f = portal(ids.first);
-  await screen.findByRole('heading', { name: 'Welcome to your member portal' });
+  await screen.findByRole('heading', { name: 'Home' });
   const link = within(screen.getByRole('navigation', { name: 'Member navigation' })).getByRole('link', { name: 'Account holder' });
   // The stand-in home page has no control of its own.
   const control = focused === 'a page button' ? screen.getByRole('main').appendChild(document.createElement('button')) : link;
@@ -1492,7 +1492,7 @@ it.each(['the focused payer-only link', 'a page button'] as const)('handles a ro
 });
 it('leaves the focus on Menu when browser Back closes the phone menu that holds it', async () => {
   const f = portal(ids.first), user = userEvent.setup();
-  await screen.findByRole('heading', { name: 'Welcome to your member portal' });
+  await screen.findByRole('heading', { name: 'Home' });
   await act(() => f.router.navigate({ to: '/portal/account' }));
   act(() => menuToggle().focus());
   await user.keyboard('{Enter}');
@@ -1506,7 +1506,7 @@ it('leaves the focus on Menu when browser Back closes the phone menu that holds 
 });
 it('leaves the focus on a sidebar link, with no phone menu open, when browser Back changes the page', async () => {
   const f = portal(ids.first);
-  await screen.findByRole('heading', { name: 'Welcome to your member portal' });
+  await screen.findByRole('heading', { name: 'Home' });
   await act(() => f.router.navigate({ to: '/portal/account' }));
   act(() => sidebarLink().focus());
   await act(async () => { f.router.history.back(); });
@@ -1516,7 +1516,7 @@ it('leaves the focus on a sidebar link, with no phone menu open, when browser Ba
 });
 it('keeps the mark through the failed-load view for the next view with a header', async () => {
   const f = portal(ids.first);
-  await screen.findByRole('heading', { name: 'Welcome to your member portal' });
+  await screen.findByRole('heading', { name: 'Home' });
   const switcher = screen.getByRole('combobox');
   act(() => switcher.focus());
   const restore = emptyLists(f);
@@ -1528,7 +1528,7 @@ it('keeps the mark through the failed-load view for the next view with a header'
   expect(document.activeElement).toBe(document.body);
   restore();
   await focusAgain();
-  await screen.findByRole('heading', { name: 'Welcome to your member portal' });
+  await screen.findByRole('heading', { name: 'Home' });
   await waitFor(() => expect(document.activeElement).toBe(accountButton()));
 });
 it.each(['never answers', 'fails'] as const)('pads the first load, which has no portal layout around it, when the bootstrap %s', async load => {
@@ -1600,7 +1600,7 @@ it('shows the offline banner with the loading state when the portal opens offlin
   expect(f.cache.getQueryState(bootstrapKey)).toMatchObject({ status: 'pending', fetchStatus: 'paused' });
   expect(f.fetcher.mock.calls.filter(([path]) => path.startsWith('/api/portal/'))).toEqual([]);
   connect(true);
-  expect(await screen.findByRole('heading', { name: 'Welcome to your member portal' })).toBeDefined();
+  expect(await screen.findByRole('heading', { name: 'Home' })).toBeDefined();
   expect(screen.queryByText(offlineBanner)).toBeNull();
 });
 it.each(['/api/portal/households', '/api/portal/context'])('shows the offline banner while %s is still loading', async held => {
@@ -1623,7 +1623,7 @@ function keepMaxHeight(element: HTMLElement) {
   Object.defineProperty(element.style, 'maxHeight', { configurable: true, get: () => written, set: (value: string) => { written = value; } });
 }
 const portalMenu = async () => {
-  await screen.findByRole('heading', { name: 'Welcome to your member portal' });
+  await screen.findByRole('heading', { name: 'Home' });
   return { menu: screen.getByRole('button', { name: 'Menu' }), nav: screen.getByRole('navigation', { name: 'Member navigation' }),
     backdrop: () => document.querySelector<HTMLElement>('div[aria-hidden="true"].fixed') };
 };
@@ -1790,7 +1790,7 @@ it('pads the page\'s scrolling by the docked header\'s height, and not once the 
   root.scrollPaddingTop = '3px';
   try {
     portal(ids.first);
-    await screen.findByRole('heading', { name: 'Welcome to your member portal' });
+    await screen.findByRole('heading', { name: 'Home' });
     const header = screen.getByRole('banner'), height = () => header.parentElement!.style.getPropertyValue('--portal-header-height');
     expect(header.classList).toContain('[@media(max-height:500px)]:static');
     await waitFor(() => expect(root.scrollPaddingTop).toBe('129px'));
@@ -1814,7 +1814,7 @@ it('pads the page\'s scrolling by the docked header\'s height, and not once the 
 it('docks the header and opens the phone menu as a panel under it, closed by a link, Escape or the backdrop', async () => {
   portal(ids.first);
   const user = userEvent.setup();
-  await screen.findByRole('heading', { name: 'Welcome to your member portal' });
+  await screen.findByRole('heading', { name: 'Home' });
   const header = screen.getByRole('banner');
   for (const name of ['sticky', 'top-0', 'z-30', 'bg-background']) expect(header.classList).toContain(name);
   const menu = screen.getByRole('button', { name: 'Menu' }), nav = screen.getByRole('navigation', { name: 'Member navigation' });

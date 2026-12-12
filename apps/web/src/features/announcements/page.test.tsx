@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { StaffRole } from '@plaingym/shared';
 import { AnnouncementWorkspace, AnnouncementPage, historyPollInterval } from './page.js';
 import { AnnouncementEditor, type AnnouncementAttempt } from './editor.js';
@@ -413,6 +413,33 @@ describe('announcement screens', () => {
     cleanup(); vi.mocked(service.senders).mockResolvedValue([]); mount(service);
     expect(await screen.findByText('Unknown sender')).toBeDefined();
     expect(screen.queryByText(senderId, { exact: false })).toBeNull();
+  });
+
+  it('shows a placeholder, not Unknown sender, while the profiles load, and no sender when they cannot be read', async () => {
+    const service = client();
+    vi.mocked(service.senders).mockReturnValue(new Promise(() => {}));
+    mount(service);
+    expect(await screen.findByText('Winter classes')).toBeDefined();
+    expect(screen.getByText('Sender').nextElementSibling!.textContent).toBe('Loading...');
+    expect(screen.queryByText('Unknown sender')).toBeNull();
+    cleanup(); vi.mocked(service.senders).mockRejectedValue(new Error('offline')); mount(service);
+    expect((await screen.findByRole('alert')).textContent).toContain('Sender names could not be loaded');
+    expect(await screen.findByText('Winter classes')).toBeDefined();
+    expect(screen.queryByText('Sender')).toBeNull();
+    expect(screen.queryByText('Unknown sender')).toBeNull();
+  });
+
+  it('keeps the sender names it has when reading the profiles again fails', async () => {
+    const service = client();
+    mount(service);
+    expect(await screen.findByText('Jo Owner')).toBeDefined();
+    vi.mocked(service.senders).mockRejectedValue(new Error('offline'));
+    try {
+      // Coming back to the window reads the profiles again.
+      act(() => { focusManager.setFocused(false); focusManager.setFocused(true); });
+      expect((await screen.findByRole('alert')).textContent).toContain('Sender names could not be loaded');
+      expect(screen.getByText('Jo Owner')).toBeDefined();
+    } finally { focusManager.setFocused(undefined); }
   });
 
   it('polls history only while a shown announcement is still delivering', async () => {

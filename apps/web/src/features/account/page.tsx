@@ -35,6 +35,9 @@ const formatTime = (instant: string) => instantLabel(instant);
 const pendingText = (pending: { email: string; expiresAt: string; awaiting: 'current_address' | 'new_address' }) =>
   text(pending.awaiting === 'current_address' ? 'pendingCurrent' : 'pending', { email: pending.email, time: formatTime(pending.expiresAt) });
 
+/** Each section of the page is a card, as on the portal's other pages. */
+const card = 'min-w-0 rounded-xl border border-border p-4';
+
 function Row({ label, children }: { label: ReactNode; children: ReactNode }) {
   return <div className="flex flex-col gap-1 border-b border-border py-3 last:border-b-0 sm:flex-row sm:gap-4">
     <dt className="text-sm font-medium sm:w-40 sm:shrink-0">{label}</dt>
@@ -152,31 +155,31 @@ export function AccountPage({ login, userId, client = defaultClient, credentials
   const households = data.households.map((household) => text(household.scope === 'payer' ? 'householdPayer' : 'householdMember', { name: household.name })).join(', ');
   return <Page className="max-w-3xl">
     <PageHeader title={text('title')} description={text('description')} />
-    <PageSection>
+    <PageSection className={card}>
       <dl>
         <Row label={text('emailLabel')}><span className="font-medium text-foreground">{data.email}</span></Row>
       </dl>
     </PageSection>
-    <PageSection title={text('methodsTitle')}>
+    <PageSection className={card} title={text('methodsTitle')}>
       <dl>
         <Row label={text('methodEmailLink')}>{text(login.magicLink ? 'emailLinkOn' : 'emailLinkOff')}</Row>
         <Row label={text('methodPassword')}>{text(!data.password ? 'passwordNone' : login.password ? 'passwordOn' : 'passwordOff')}</Row>
         {(login.google || data.googleLinked) && <Row label={text('methodGoogle')}>{text(data.googleLinked ? 'googleLinked' : 'googleNotLinked')}</Row>}
       </dl>
     </PageSection>
-    {data.password && login.password && <PageSection title={text('passwordTitle')}>
+    {data.password && login.password && <PageSection className={card} title={text('passwordTitle')}>
       <ChangePassword client={client} />
     </PageSection>}
-    <PageSection title={text('accessTitle')}>
+    <PageSection className={card} title={text('accessTitle')}>
       {data.roles.length === 0 && data.households.length === 0 ? <p className="text-sm text-muted-foreground">{text('noAccess')}</p> : <dl>
         {data.roles.length > 0 && <Row label={text('rolesLabel')}>{roles}</Row>}
         {data.households.length > 0 && <Row label={text('householdsLabel')}>{households}</Row>}
       </dl>}
     </PageSection>
-    <PageSection title={text('changeTitle')}>
+    <PageSection className={card} title={text('changeTitle')}>
       <ChangeEmail account={data} client={client} userId={userId} />
     </PageSection>
     {/* Shows only for a staff user the gym keeps a credential for, or could. */}
-    {data.roles.length > 0 && <OwnCredentialsPanel userId={userId} client={credentials} />}
+    {data.roles.length > 0 && <OwnCredentialsPanel userId={userId} client={credentials} className={card} />}
   </Page>;
 }

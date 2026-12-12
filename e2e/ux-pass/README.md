@@ -28,6 +28,8 @@ Everything goes to the git-ignored `e2e/coverage/ux-pass/`; never commit the ima
 * `manifest.json`: every image, with its surface, screen, state (`populated` from the demo sandbox's seed, `empty` from
   a fresh gym), size and theme; the **gaps**, screens the walk couldn't reach and why; and the videos.
 * `buttons.json`: the buttons each admin screen shows, so a reviewer can see what the walk didn't open.
+* `<surface>/<screen>-section-<name>-<size>-<theme>.png`: one section of a long screen on its own (Settings → Gym displays
+  and Timers), whole, so it reads close up.
 * `<surface>/<screen>-scroll-<n>-<size>-<theme>.png`: overlapping views through tall dialogs to the end of their scrolling bodies,
   also listed in the manifest. Each theme and size starts with the dialog at the top.
 * `videos/demo-walk-phone.webm` and `videos/demo-walk-desktop.webm`: the demo played through at phone and desktop size

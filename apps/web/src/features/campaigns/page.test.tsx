@@ -57,6 +57,36 @@ describe('campaign admin screens', () => {
     }
     for (const value of Object.values(campaignLimits)) expect(text('limits')).toContain(value.toLocaleString('en'));
   });
+  it('names each recipient once the households load, a placeholder standing in meanwhile', async () => {
+    const service = client();
+    let loaded!: (households: Household[]) => void;
+    service.households = vi.fn(() => new Promise<Household[]>(resolve => { loaded = resolve; }));
+    mount(service);
+    await userEvent.click(await screen.findByRole('button', { name: 'View October welcome' }));
+    const row = await screen.findByRole('listitem');
+    expect(within(row).getByText('Loading...')).toBeDefined();
+    expect(screen.queryByText('Unknown household')).toBeNull();
+    loaded([household]);
+    expect(await screen.findByRole('heading', { level: 2, name: 'Chen household' })).toBeDefined();
+    expect(within(screen.getByRole('listitem')).queryByText('Loading...')).toBeNull();
+  });
+  it('names no recipient Unknown household when the households cannot be read, and offers to try again', async () => {
+    const service = client();
+    service.households = vi.fn(async () => { throw new Error('offline'); });
+    mount(service);
+    await userEvent.click(await screen.findByRole('button', { name: 'View October welcome' }));
+    const row = await screen.findByRole('listitem');
+    expect((await screen.findByRole('alert')).textContent).toContain('Households could not be loaded');
+    expect(screen.queryByText('Unknown household')).toBeNull();
+    expect(within(row).queryByRole('heading')).toBeNull();
+  });
+  it('says Unknown household only for a household the loaded list lacks', async () => {
+    const service = client();
+    service.households = vi.fn(async () => []);
+    mount(service);
+    await userEvent.click(await screen.findByRole('button', { name: 'View October welcome' }));
+    expect(await screen.findByRole('heading', { level: 2, name: 'Unknown household' })).toBeDefined();
+  });
   it('shows the customer matching hold to staff', async () => {
     const service = client(), recipients = await service.recipients(id, undefined);
     service.recipients = vi.fn(async () => ({ ...recipients, data: recipients.data.map(row => ({ ...row, customerMatchHeld: true })) }));

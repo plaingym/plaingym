@@ -127,7 +127,10 @@ const verticalSize = (page: Page) => page.evaluate(async () => {
   return { page: document.documentElement.scrollHeight, screen: document.documentElement.clientHeight };
 });
 
-test('every leaderboard style fits ten places on a 1080p screen, and a phone without sideways scroll', async ({ browser, install }, info) => {
+/** The rows a board holds back for another page; a TV holds none back. */
+const pagedOut = (page: Page) => page.locator('[data-board] [data-paged-out]');
+
+test('every leaderboard style fits ten places on a 1080p screen, pages them at 1280×800, and a phone without sideways scroll', async ({ browser, install }, info) => {
   const limit = 240_000;
   test.setTimeout(limit);
   const owner = another(install.clients.owner);
@@ -143,7 +146,7 @@ test('every leaderboard style fits ten places on a 1080p screen, and a phone wit
     const page = await screen.newPage();
     for (const style of styles) {
       await setLeaderboard(owner, { style });
-      for (const [width, height] of [[1920, 1080], [360, 740]] as const) {
+      for (const [width, height] of [[1920, 1080], [1280, 800], [360, 740]] as const) {
         await page.setViewportSize({ width, height });
         const response = await page.goto(`${gymOrigin}/display/${link.token}/leaderboard`);
         expect(response!.headers()['content-security-policy'], style).toContain("style-src 'self'");
@@ -159,11 +162,22 @@ test('every leaderboard style fits ten places on a 1080p screen, and a phone wit
             await expect(places.filter({ hasText: `${name} W.` }), `${style}: ${name}`).toContainText(`${counts[place]} check-ins`);
         }
         await expect(page.getByRole('button', { name: 'Pause updates', exact: true })).toBeVisible();
-        if (width === 1920) {
+        if (width > 360) {
           const size = await verticalSize(page);
           expect(size.page, `${style}: the page is ${size.page}px tall on a ${size.screen}px screen`).toBeLessThanOrEqual(size.screen);
         }
-        // No sideways scroll, touch targets and contrast, at both widths.
+        // A TV shows every row at once, and so does a phone, which scrolls.
+        if (width !== 1280) await expect(pagedOut(page), `${style} at ${width}`).toHaveCount(0);
+        // The list's last place is on a later page of the shorter screen, which the page turns to by itself.
+        else if (style === 'list') {
+          const last = board.locator('li[data-place]').last();
+          // The pages keep turning while a slow run checks the places above, so any page number will do, and the wait
+          // is long enough for the turn back to a page without the last place.
+          await expect(last).toHaveAttribute('data-paged-out', '', { timeout: 30_000 });
+          await expect(page.locator('[data-page-note]')).toHaveText(/^\d+ \/ \d+$/);
+          await expect(last).not.toHaveAttribute('data-paged-out', '', { timeout: 30_000 });
+        }
+        // No sideways scroll, touch targets and contrast, at every width.
         await accessibleLayout(page, info, `leaderboard-${style}-${width}`);
         await info.attach(`leaderboard-${style}-${width}`, { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' });
       }
@@ -272,6 +286,7 @@ test('the podium fits a 1080p screen with long names, tied or not, and a phone w
           if (width === 1920) {
             const size = await verticalSize(page);
             expect(size.page, `${label}: the page is ${size.page}px tall on a ${size.screen}px screen`).toBeLessThanOrEqual(size.screen);
+            await expect(pagedOut(page), label).toHaveCount(0);
           }
           // At both widths: a board with long names is wider than the page's column on the TV.
           expect(await horizontalOverflow(page), label).toBeUndefined();

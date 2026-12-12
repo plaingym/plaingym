@@ -1,7 +1,7 @@
 {
   "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
   "title": "Cronômetros",
-  "help": "Cronômetros de rounds para as telas da academia. Cada um tem um link público que qualquer pessoa pode abrir, sem login.",
+  "help": "Cronômetros de rounds para as telas da academia, cada um com um link público que abre sem login.",
   "loading": "Carregando cronômetros...",
   "error": "Não foi possível carregar os cronômetros. Tente de novo em instantes.",
   "readLost": "Não foi possível atualizar os cronômetros. O que você vê pode estar desatualizado.",

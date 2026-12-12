@@ -62,7 +62,8 @@ export function PortalHome({ client = portalClient }: { client?: PortalClient })
   }, [next, schedule.refetch]);
   const waiting = (query: { isPending: boolean; data: unknown }) => query.isPending || (query.data === undefined && scope.settling);
   return <Page className="max-w-3xl"><PortalRecovery moving={scope.moving}>
-    <PageHeader title={text('welcome')} description={text('homeDescription')} />
+    {/* The title is the menu entry's own name. */}
+    <PageHeader title={text('home')} description={text('homeDescription')} />
     <div className="grid gap-4 sm:grid-cols-2">
       <PageSection className={card} title={text('nextClass')}>
         {waiting(schedule) ? <LoadingState /> : next === undefined ? <ErrorState onRetry={() => void schedule.refetch()} />

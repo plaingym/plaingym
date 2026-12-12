@@ -274,7 +274,7 @@ test('a Portuguese member reads the portal in Portuguese, and a member set to En
   const member = await openPhone(browser, signedIn(gym.cookies.portuguese));
   try {
     const page = member.page;
-    await visit(page, info, '/portal', 'portal-home', () => expect(page.getByRole('heading', { name: pt('portal/shell:welcome'), exact: true })).toBeVisible());
+    await visit(page, info, '/portal', 'portal-home', () => expect(page.getByRole('heading', { name: pt('portal/shell:home'), exact: true })).toBeVisible());
     for (const [path, name] of [['/portal/schedule', 'portal-schedule'], ['/portal/checkin', 'portal-checkin'], ['/portal/progress', 'portal-progress'],
       ['/portal/billing', 'portal-billing'], ['/portal/waivers', 'portal-waivers'], ['/portal/household', 'portal-household'], ['/portal/account', 'portal-account'],
       ['/portal/privates', 'portal-privates'], ['/portal/privates/packs', 'portal-private-packs']] as const) {
@@ -292,7 +292,7 @@ test('a Portuguese member reads the portal in Portuguese, and a member set to En
   try {
     const page = english.page;
     await page.goto(origin + '/portal');
-    await expect(page.getByRole('heading', { name: message('en', 'portal/shell:welcome'), exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: message('en', 'portal/shell:home'), exact: true })).toBeVisible();
     await expect(page.locator('html')).toHaveAttribute('lang', 'en');
     await accessibleLayout(page, info, 'portal-home-english');
     await info.attach('portal-home-english', { body: await page.screenshot({ fullPage: true, mask: checkInCodes(page) }), contentType: 'image/png' });

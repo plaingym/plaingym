@@ -346,3 +346,80 @@ describe('the Race board\'s motion', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 });
+
+describe('a board that does not fit a wall screen', () => {
+  const ten = board('Ana', 'Ben', 'Cy', 'Dee', 'Eve', 'Fay', 'Gil', 'Hal', 'Ida', 'Jo');
+  const wall = (matches: boolean) => vi.stubGlobal('matchMedia', (query: string) =>
+    ({ matches: matches && query === '(min-width: 1024px) and (orientation: landscape)' }));
+  const rows = () => [...document.querySelectorAll('[data-page-rows] > li')];
+  const onScreen = () => rows().filter((row) => !row.hasAttribute('data-paged-out')).map((row) => row.getAttribute('data-place'));
+  const pageShown = () => document.querySelector<HTMLElement>('[data-page-note]')!;
+  /** A screen 800 px tall on which the page is 400 px tall plus 100 px for each row shown: four rows fit. */
+  beforeEach(() => {
+    Object.defineProperty(document.documentElement, 'clientHeight', { configurable: true, get: () => 800 });
+    Object.defineProperty(document.documentElement, 'scrollHeight', { configurable: true, get: () => 400 + 100 * onScreen().length });
+  });
+  afterEach(() => {
+    Reflect.deleteProperty(document.documentElement, 'clientHeight');
+    Reflect.deleteProperty(document.documentElement, 'scrollHeight');
+  });
+
+  it('shows as many rows as fit and turns the page every 10 seconds, round to the first', async () => {
+    wall(true);
+    load(ten, () => ({ status: 200, html: page(ten) }));
+    expect(onScreen()).toEqual(['1', '2', '3', '4']);
+    expect(pageShown().hidden).toBe(false);
+    expect(pageShown().textContent).toBe('1 / 3');
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(onScreen()).toEqual(['5', '6', '7', '8']);
+    expect(pageShown().textContent).toBe('2 / 3');
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(onScreen()).toEqual(['9', '10']);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(onScreen()).toEqual(['1', '2', '3', '4']);
+    // Every row stays in the page: a paged-out one leaves only the screen.
+    expect(rows()).toHaveLength(10);
+  });
+  it('turns no page while updates are paused', async () => {
+    wall(true);
+    load(ten, () => ({ status: 200, html: page(ten) }));
+    toggle().click();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(pageShown().textContent).toBe('1 / 3');
+    expect(onScreen()).toEqual(['1', '2', '3', '4']);
+  });
+  it('pages the board a read swaps in, staying on the page shown', async () => {
+    wall(true);
+    load(ten, () => ({ status: 200, html: page(ten) }));
+    await vi.advanceTimersByTimeAsync(interval);
+    expect(reads()).toBe(1);
+    // Six turns went by, so the screen is back on the first page; the next turn carries on from the new board.
+    expect(onScreen()).toEqual(['1', '2', '3', '4']);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(onScreen()).toEqual(['5', '6', '7', '8']);
+    expect(pageShown().textContent).toBe('2 / 3');
+  });
+  it('shows every row and no page number when they fit', () => {
+    wall(true);
+    load(board('Ana', 'Ben'), () => ({ status: 200, html: page(ten) }));
+    expect(onScreen()).toEqual(['1', '2']);
+    expect(pageShown().hidden).toBe(true);
+  });
+  it('keeps every row when the page is too tall even with one, since pages would not help', async () => {
+    wall(true);
+    Object.defineProperty(document.documentElement, 'scrollHeight', { configurable: true, get: () => 900 + 100 * onScreen().length });
+    load(ten, () => ({ status: 200, html: page(ten) }));
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(onScreen()).toHaveLength(10);
+    expect(pageShown().hidden).toBe(true);
+    expect(document.querySelector('[data-page-rows]')!.hasAttribute('data-paged')).toBe(false);
+  });
+  it('leaves a phone to scroll: every row at once', async () => {
+    wall(false);
+    load(ten, () => ({ status: 200, html: page(ten) }));
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(onScreen()).toHaveLength(10);
+    expect(pageShown().hidden).toBe(true);
+    expect(document.querySelector('[data-display-refresh]')!.hasAttribute('data-short-screen')).toBe(false);
+  });
+});

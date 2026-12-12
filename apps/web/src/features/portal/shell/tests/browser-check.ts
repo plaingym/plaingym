@@ -78,7 +78,7 @@ try {
     };
     current = null; await page.goto(origin + '/portal/'); await expect(page.getByRole('heading', { name: 'Choose a household' })).toBeVisible();
     await check('picker');
-    await page.getByRole('button', { name: /Second household/ }).click(); await expect(page.getByRole('heading', { name: 'Welcome to your member portal' })).toBeVisible();
+    await page.getByRole('button', { name: /Second household/ }).click(); await expect(page.getByRole('heading', { name: 'Home' })).toBeVisible();
     await expect(page.getByRole('combobox', { name: 'Household' })).toHaveValue(second); await check('switcher');
     // The header names the person and their scope in the open household beside the gym, inside the viewport with the menu closed.
     const identity = page.getByTestId('signed-in-identity');
@@ -95,7 +95,7 @@ try {
     expect((await cdp.send('Page.getInstallabilityErrors')).installabilityErrors).toEqual([]);
     expect(await page.evaluate(() => caches.keys())).toEqual([]);
     // By keyboard: a page change that removes or hides the focused control leaves the focus on Account or Menu.
-    await page.goto(origin + '/portal/'); await expect(page.getByRole('heading', { name: 'Welcome to your member portal' })).toBeVisible();
+    await page.goto(origin + '/portal/'); await expect(page.getByRole('heading', { name: 'Home' })).toBeVisible();
     const account = page.getByRole('button', { name: 'Account' }), menu = page.getByRole('button', { name: 'Menu' }), nav = page.getByRole('navigation', { name: 'Member navigation' });
     for (const section of ['household', 'billing']) {
       if (width === 360) { await menu.focus(); await page.keyboard.press('Enter'); }

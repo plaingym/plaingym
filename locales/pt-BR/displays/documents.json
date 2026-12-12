@@ -23,7 +23,7 @@
   "bodyHint": "Até 10.000 caracteres. Deixe uma linha em branco entre os parágrafos.",
   "file": "Arquivo",
   "pdfFileHint": "Um PDF de no máximo 10 MiB e 20 páginas, sem formulários nem scripts.",
-  "imageFileHint": "Uma foto ou um cartaz em PNG, JPEG ou WebP. A imagem é redesenhada em JPEG com no máximo 3840 pixels no lado maior.",
+  "imageFileHint": "Um PNG, JPEG ou WebP, salvo em JPEG com até 3840 pixels no lado maior.",
   "replaceFile": "Escolha um novo arquivo para substituir o atual, ou deixe em branco para mantê-lo.",
   "currentFile": "Arquivo atual: {detail}",
   "save": "Salvar",

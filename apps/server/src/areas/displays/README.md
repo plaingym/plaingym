@@ -89,9 +89,16 @@ load, so the initials under it show (the policy allows no inline handlers). The 
 board: it replays the week on load and every 5 minutes (not while paused or hidden), slides rows that change
 places after a read, and moves nothing under `prefers-reduced-motion`.
 
+It also fits a board to a wall screen (at least 1024 px wide, in landscape). On one shorter than 1000 px it marks the
+page `data-short-screen`, under which the styles draw tighter (`lg:in-data-short-screen:` classes). A list of rows
+marked `data-page-rows` whose page still doesn't fit is shown a page at a time, turned every 10 seconds: the rows of
+other pages carry `data-paged-out`, which `pageRow` styles as screen-reader-only, so no place leaves the document. A
+two-column list adds `pagedColumns`, so a page's rows fill row by row. A new board style with a list of places marks
+both.
+
 From `lg` the display pages' header is one line (`displayLayout`) and each board's rows are tighter, with Pips in
 two columns, so ten places fit a 1920 × 1080 screen with ordinary names and up to 20 check-ins a member;
-`e2e/specs/display-leaderboard.spec.ts` draws every style at that size and at 360 px. On the podium, a step holding
+`e2e/specs/display-leaderboard.spec.ts` draws every style at that size, at 1280 × 800 and at 360 px. On the podium, a step holding
 seven or more members while another step or the bars share the board is drawn smaller from `lg` (every member still
 shows), so a long tie fits that screen too; one step holding the whole board is not drawn smaller for its size. A first
 name taking more room than eleven plain lowercase letters anywhere on the podium (`isLongName`: capitals and `m`, `w`,

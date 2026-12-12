@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { formatCount } from '../../lib/count.js';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { languagePacks, resolveLanguage } from '@plaingym/shared';
 import { announcementDraftSchema, type AnnouncementDraft, type Program } from '@plaingym/shared/contracts';
 import { useSmsVersions } from './sms-versions.js';
@@ -30,6 +30,7 @@ export function AnnouncementEditor({ gymName, gymLanguage, programs, client, clo
   const [subject, setSubject] = useState(attempt?.draft.subject ?? ''), [body, setBody] = useState(attempt?.draft.body ?? '');
   const [smsEnabled, setSmsEnabled] = useState(!!attempt?.draft.sms), [smsBody, setSmsBody] = useState(attempt?.draft.sms?.body ?? '');
   const [testTo, setTestTo] = useState('');
+  const previewHeading = useId();
   const smsVersions = useSmsVersions(smsEnabled, gymName, gymLanguage), composed = smsVersions(smsBody);
   // Another language's opt-out line is worth a line of its own only when it changes the segment count or the limit.
   const otherCounts = composed.all.filter(version => version.segments !== composed.main.segments
@@ -137,9 +138,10 @@ export function AnnouncementEditor({ gymName, gymLanguage, programs, client, clo
           </DialogActions>
         </fieldset>
       </form> : <>
-        <div className="flex items-center gap-1">
-          <p className="font-medium">{text(preview.draft.sms ? 'emailRecipients' : 'recipients', { count: preview.count, number: formatCount(preview.count) })}</p>
-          <HelpTip label={text('previewTitle')}>{text('audienceHelp')}</HelpTip>
+        <div>
+          <div className="flex items-center gap-1"><h3 className="font-medium">{text('audience')}</h3>
+            <HelpTip label={text('audience')}>{text('audienceHelp')}</HelpTip></div>
+          <p>{text(preview.draft.sms ? 'emailRecipients' : 'recipients', { count: preview.count, number: formatCount(preview.count) })}</p>
         </div>
         {preview.draft.sms && <section className="min-w-0 space-y-2 rounded-xl border p-4">
           {/* The server counts each language's readers; with no text recipient yet the list is empty and the count is the largest. */}
@@ -165,9 +167,9 @@ export function AnnouncementEditor({ gymName, gymLanguage, programs, client, clo
           <p className="whitespace-pre-wrap wrap-anywhere">{smsVersions(preview.draft.sms.body).main.text}</p>
           <p className="text-sm text-muted-foreground">{text('smsQuietHours')}</p>
         </section>}
-        <div className="flex items-center gap-1"><h3 className="font-medium">{text('messagePreview')}</h3>
+        <div className="flex items-center gap-1"><h3 id={previewHeading} className="font-medium">{text('messagePreview')}</h3>
           <HelpTip label={text('messagePreview')}>{text('testHelp')}</HelpTip></div>
-        <section aria-label={text('messagePreview')} className="min-w-0 space-y-4 rounded-xl border border-border p-4">
+        <section aria-labelledby={previewHeading} className="min-w-0 space-y-4 rounded-xl border border-border p-4">
           <h3 className="font-semibold">{preview.draft.subject}</h3>
           <p>{gymName}</p>
           <p className="whitespace-pre-wrap">{preview.draft.body}</p>

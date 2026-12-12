@@ -2,13 +2,14 @@
 import { jsx as h } from 'hono/jsx';
 import type { Translator } from '@plaingym/shared';
 import type { LeaderboardEntry } from './leaderboard.js';
-import { avatar, boardText, checkinColour, checkinsText, emptyBoard, entryName, placesText, type BoardRenderer } from './leaderboard.page.js';
+import { avatar, boardText, checkinColour, checkinsText, emptyBoard, entryName, pagedColumns, pageRow, placesText, type BoardRenderer }
+  from './leaderboard.page.js';
 
 /** The three steps by place. Gold, silver and bronze are the only colours besides the check-in colour, and only here. */
 const steps = [
-  { place: 1, medal: 'gold', riser: 'bg-amber-300 text-amber-950', ring: 'bg-amber-400', height: 'h-16 lg:h-36', order: 'lg:order-2' },
-  { place: 2, medal: 'silver', riser: 'bg-slate-300 text-slate-950', ring: 'bg-slate-400', height: 'h-14 lg:h-28', order: 'lg:order-1' },
-  { place: 3, medal: 'bronze', riser: 'bg-amber-800 text-white', ring: 'bg-amber-700', height: 'h-12 lg:h-20', order: 'lg:order-3' },
+  { place: 1, medal: 'gold', riser: 'bg-amber-300 text-amber-950', ring: 'bg-amber-400', height: 'h-16 lg:h-36 lg:in-data-short-screen:h-20', order: 'lg:order-2' },
+  { place: 2, medal: 'silver', riser: 'bg-slate-300 text-slate-950', ring: 'bg-slate-400', height: 'h-14 lg:h-28 lg:in-data-short-screen:h-16', order: 'lg:order-1' },
+  { place: 3, medal: 'bronze', riser: 'bg-amber-800 text-white', ring: 'bg-amber-700', height: 'h-12 lg:h-20 lg:in-data-short-screen:h-12', order: 'lg:order-3' },
 ] as const;
 /** A step's share of the row on a wide screen, by how many members stand on it (three or more alike). */
 const stepWidths = ['lg:grow lg:max-w-sm', 'lg:grow-[2] lg:max-w-3xl', 'lg:grow-[3]'] as const;
@@ -78,7 +79,7 @@ function podium(t: Translator, entries: readonly LeaderboardEntry[]) {
         class: `flex min-w-0 flex-col gap-2 lg:min-w-44 lg:basis-0 ${stepWidths[Math.min(members.length, stepWidths.length) - 1]} ${step.order}` },
       h('ul', { class: 'm-0 flex list-none flex-wrap items-end justify-center gap-2 p-0 sm:gap-4' + size.list },
         ...members.map((entry, index) => standing(t, entry, step.ring, size, index))),
-      h('div', { class: `flex items-center justify-center rounded-t-xl text-3xl font-bold tabular-nums lg:text-6xl ${step.height} ${step.riser}` },
+      h('div', { class: `flex items-center justify-center rounded-t-xl text-3xl font-bold tabular-nums lg:text-6xl lg:in-data-short-screen:text-4xl ${step.height} ${step.riser}` },
         boardText(t, 'place', { place: step.place })));
     }));
 }
@@ -93,16 +94,16 @@ const bar = (count: number, leader: number) =>
  * wide screen sets them in two columns, so a TV shows all ten places.
  */
 function bars(t: Translator, entries: readonly LeaderboardEntry[], leader: number) {
-  return h('ol', { class: 'm-0 grid list-none grid-cols-1 gap-2 p-0 sm:gap-3 lg:grid-flow-col lg:grid-cols-2 lg:gap-2 '
-    + barRows[Math.ceil(entries.length / 2) - 1], 'data-bars': '' },
+  return h('ol', { class: `m-0 grid list-none grid-cols-1 gap-2 p-0 sm:gap-3 lg:grid-flow-col lg:grid-cols-2 lg:gap-2 ${pagedColumns} `
+    + barRows[Math.ceil(entries.length / 2) - 1], 'data-bars': '', 'data-page-rows': '' },
   ...entries.map((entry, index) => h('li', { key: String(index), 'data-place': String(entry.place),
-    class: 'flex min-w-0 items-center gap-3 rounded-xl border border-border bg-card px-3 py-2 text-card-foreground sm:px-4 sm:py-3 lg:py-1.5' },
+    class: 'flex min-w-0 items-center gap-3 rounded-xl border border-border bg-card px-3 py-2 text-card-foreground sm:px-4 sm:py-3 lg:py-1.5 ' + pageRow },
   h('span', { class: 'w-9 shrink-0 text-xl font-bold tabular-nums sm:w-12 sm:text-3xl' }, boardText(t, 'place', { place: entry.place })),
   avatar(entry),
   h('span', { class: 'flex min-w-0 flex-1 flex-col gap-1' },
     h('span', { class: 'flex min-w-0 flex-col sm:flex-row sm:items-baseline sm:justify-between sm:gap-4' },
       h('span', { class: 'min-w-0 break-words text-xl font-semibold sm:text-3xl lg:text-2xl' }, entryName(t, entry)),
-      h('span', { class: 'shrink-0 text-base tabular-nums sm:text-2xl lg:text-xl' }, checkinsText(t, entry.count))),
+      h('span', { class: 'shrink-0 text-base tabular-nums sm:text-2xl' }, checkinsText(t, entry.count))),
     bar(entry.count, leader)))));
 }
 

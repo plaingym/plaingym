@@ -12,6 +12,8 @@ type Node = ReturnType<typeof h>;
 /** The page reads its board again this often, by script (`refresh.browser.ts`), without reloading the document. */
 export const leaderboardRefreshSeconds = 60;
 const tool = 'inline-flex min-h-11 items-center justify-center rounded-lg border border-border bg-background px-4 py-2 text-lg font-semibold text-foreground hover:bg-muted outline-offset-2 focus-visible:outline-2 focus-visible:outline-ring';
+/** The pause button reads across the room on a wall screen; the style switcher's links stay compact. */
+const pause = tool + ' lg:text-2xl lg:leading-tight';
 
 /** What every board style draws from: the week's board, and the page's translator and locale. */
 export interface BoardInput {
@@ -51,10 +53,20 @@ export const todayIndex = (board: Pick<Leaderboard, 'days' | 'today'>) => board.
  */
 export const checkinColour = { fill: 'bg-primary', onFill: 'text-primary-foreground', text: 'text-primary', border: 'border-primary' } as const;
 
+/**
+ * A board's rows fill a wall screen a page at a time when they don't all fit it: the list marked `data-page-rows` holds
+ * rows with `pageRow`, which the page's script marks `data-paged-out` while another page shows (`refresh.browser.ts`).
+ * A paged-out row leaves the screen but not a screen reader.
+ */
+export const pageRow = 'data-paged-out:sr-only';
+/** A two-column list of rows drops its fixed rows while paged (`data-paged`), so a page's rows stay together. */
+export const pagedColumns = 'lg:data-paged:grid-flow-row lg:data-paged:grid-rows-none';
+
 // A row's avatar is a little smaller from `lg`, so ten rows fit a TV; so is one on a crowded podium step (`crowded`).
+// A screen shorter than a TV (`data-short-screen`) draws the podium's large ones smaller.
 const avatarSizes = {
   small: 'size-10 text-base sm:size-16 sm:text-2xl lg:size-14 lg:text-xl',
-  large: 'size-20 text-3xl sm:size-36 sm:text-6xl',
+  large: 'size-20 text-3xl sm:size-36 sm:text-6xl lg:in-data-short-screen:size-24 lg:in-data-short-screen:text-4xl',
   crowded: 'size-20 text-3xl sm:size-36 sm:text-6xl lg:size-20 lg:text-3xl',
 } as const;
 /**
@@ -92,9 +104,9 @@ export function emptyBoard(t: Translator): Node {
 
 /** The List board: each place with the member's avatar, first name, last initial and check-ins. */
 export const listBoard: BoardRenderer = ({ board, t }) => board.entries.length === 0 ? emptyBoard(t)
-  : h('ol', { class: 'm-0 list-none space-y-3 p-0 lg:space-y-1.5', 'aria-label': boardText(t, 'entries') },
+  : h('ol', { class: 'm-0 list-none space-y-3 p-0 lg:space-y-1.5', 'aria-label': boardText(t, 'entries'), 'data-page-rows': '' },
     ...board.entries.map((entry, index) => h('li', { key: String(index), 'data-place': String(entry.place),
-      class: 'flex min-w-0 items-center gap-3 rounded-xl border border-border bg-card px-4 py-3 text-card-foreground sm:gap-8 sm:px-8 sm:py-5 lg:py-1.5' },
+      class: 'flex min-w-0 items-center gap-3 rounded-xl border border-border bg-card px-4 py-3 text-card-foreground sm:gap-8 sm:px-8 sm:py-5 lg:py-1.5 ' + pageRow },
     h('span', { class: 'w-10 shrink-0 text-2xl font-bold tabular-nums sm:w-20 sm:text-5xl lg:text-4xl', 'aria-label': boardText(t, 'placeLabel', { place: entry.place }) },
       boardText(t, 'place', { place: entry.place })),
     avatar(entry),
@@ -130,7 +142,7 @@ function styleSwitcher(t: Translator, path: string, current: LeaderboardStyle): 
 export function leaderboardPage(input: { gymName: string; board: Leaderboard; path: string; t: Translator;
   style: LeaderboardStyle; draw: BoardRenderer; switcher?: { path: string } }) {
   const { t, board } = input, locale = currentFormattingLocale();
-  const week = h('p', { class: 'text-lg text-muted-foreground sm:text-2xl lg:text-xl', 'data-week': board.weekStart },
+  const week = h('p', { class: 'text-lg text-muted-foreground sm:text-2xl', 'data-week': board.weekStart },
     boardText(t, 'week', { start: dayLabel(board.weekStart, locale), end: dayLabel(board.weekEnd, locale) }));
   const message = (name: string, key: string) => h('span', { 'data-message': name }, t('displays/link:' + key));
   return displayLayout({ gymName: input.gymName, title: boardText(t, 'title'), t,
@@ -141,8 +153,10 @@ export function leaderboardPage(input: { gymName: string; board: Leaderboard; pa
     input.switcher ? styleSwitcher(t, input.switcher.path, input.style) : null,
     h('div', { class: 'space-y-6 lg:space-y-3', 'data-refresh-region': '' }, week,
       h('div', { class: 'min-w-0', 'data-board': input.style }, input.draw({ board, t, locale }))),
-    h('div', { class: 'flex flex-wrap gap-3' },
-      h('button', { type: 'button', 'data-refresh-toggle': '', hidden: true, class: tool }, t('displays/link:pauseUpdates'))),
+    h('div', { class: 'flex flex-wrap items-center gap-3' },
+      h('button', { type: 'button', 'data-refresh-toggle': '', hidden: true, class: pause }, t('displays/link:pauseUpdates')),
+      // Which page of a board shows, when its rows don't fit the screen.
+      h('p', { 'data-page-note': '', 'aria-hidden': 'true', hidden: true, class: 'm-0 text-2xl font-semibold tabular-nums' })),
     h('noscript', null, h('p', { class: 'text-xl text-muted-foreground' }, boardText(t, 'noScript'))),
     h('div', { hidden: true, 'data-messages': '' },
       message('pause', 'pauseUpdates'), message('resume', 'resumeUpdates'), message('gone', 'pageGone'))),

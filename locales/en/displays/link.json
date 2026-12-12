@@ -1,7 +1,7 @@
 {
   "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
   "title": "Gym displays",
-  "help": "One private link shows the leaderboard, documents and timers on your gym's screens. Anyone with the link can open them.",
+  "help": "Anyone with this private link can see your gym's leaderboard, documents and timers.",
   "linkTitle": "Display link",
   "off": "The display link is off. Create it to show the gym's pages on a screen.",
   "create": "Create display link",

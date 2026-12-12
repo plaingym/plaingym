@@ -3,10 +3,9 @@ import { readableZone } from '@plaingym/shared/time';
 import { useBootstrap } from '../app/context.js';
 import { displayLocale } from './i18n.js';
 
-type Style = 'instant' | 'date' | 'time' | 'rangeEnd' | 'month' | 'fullDate' | 'day' | 'dayShort';
+type Style = 'instant' | 'date' | 'time' | 'rangeEnd' | 'month' | 'fullDate' | 'day';
 const options: Record<Style, Intl.DateTimeFormatOptions> = {
   fullDate: { dateStyle: 'full' }, day: { weekday: 'long', month: 'long', day: 'numeric' },
-  dayShort: { weekday: 'short', month: 'short', day: 'numeric' },
   instant: { dateStyle: 'medium', timeStyle: 'short' }, date: { dateStyle: 'medium' },
   time: { hour: 'numeric', minute: '2-digit' }, rangeEnd: { timeStyle: 'short' }, month: { month: 'long', year: 'numeric' },
 };

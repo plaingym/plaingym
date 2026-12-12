@@ -255,6 +255,8 @@ test('on a 1080p screen the showcase leaderboard fits under the switcher in ever
     const height = await page.evaluate(() => document.documentElement.scrollHeight);
     await info.attach(`leaderboard-${style}-1920`, { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' });
     expect(height, style).toBeLessThanOrEqual(1080);
+    // Every row shows at once: none waits on a later page.
+    await expect(shown.locator('[data-paged-out]'), style).toHaveCount(0);
   }
 });
 

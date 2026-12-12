@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { jsx as h } from 'hono/jsx';
 import type { LeaderboardEntry } from './leaderboard.js';
-import { avatar, boardText, chartText, checkinColour, checkinsText, emptyBoard, entryName, todayIndex, weekdayName, type BoardInput,
-  type BoardRenderer } from './leaderboard.page.js';
+import { avatar, boardText, chartText, checkinColour, checkinsText, emptyBoard, entryName, pageRow, todayIndex, weekdayName,
+  type BoardInput, type BoardRenderer } from './leaderboard.page.js';
 
 /** A member's check-ins so far at the end of each day, from Monday to today. */
 export function runningTotals(days: readonly number[], today: number): number[] {
@@ -24,7 +24,7 @@ const barWidth = (count: number, most: number) => share.format(count / most);
 /** The week's days above the bars, today marked; the page's script moves the mark along while it replays the week. */
 function weekStrip({ board, locale }: Pick<BoardInput, 'board' | 'locale'>) {
   const today = todayIndex(board);
-  return h('ol', { class: 'm-0 flex list-none gap-1 p-0 text-sm font-semibold sm:gap-3 sm:text-2xl lg:text-xl', 'data-race-week': '' },
+  return h('ol', { class: 'm-0 flex list-none gap-1 p-0 text-sm font-semibold sm:gap-3 sm:text-2xl', 'data-race-week': '' },
     ...board.days.map((date, index) => h('li', { key: date, 'data-race-day': String(index),
       ...(index === today ? { 'data-race-current': '' } : {}),
       class: 'min-w-0 flex-1 rounded-lg border border-border py-1 text-center data-race-current:border-primary data-race-current:bg-primary data-race-current:text-primary-foreground'
@@ -40,7 +40,7 @@ function lane(entry: LeaderboardEntry, index: number, most: number, { board, t }
   const name = entryName(t, entry);
   return h('li', { key: String(index), 'data-place': String(entry.place), 'data-move-key': name,
     'data-race-totals': runningTotals(entry.days, todayIndex(board)).join(','),
-    class: 'relative flex min-w-0 items-center gap-3 rounded-xl border border-border bg-card px-3 py-3 text-card-foreground sm:gap-6 sm:px-6 sm:py-4 lg:py-1' },
+    class: 'relative flex min-w-0 items-center gap-3 rounded-xl border border-border bg-card px-3 py-3 text-card-foreground sm:gap-6 sm:px-6 sm:py-4 lg:py-1 ' + pageRow },
   h('span', { class: 'w-8 shrink-0 text-2xl font-bold tabular-nums sm:w-20 sm:text-5xl lg:w-16 lg:text-4xl' }, boardText(t, 'place', { place: entry.place })),
   avatar(entry),
   h('div', { class: 'min-w-0 flex-1 space-y-2 lg:space-y-1' },
@@ -65,7 +65,8 @@ export const raceBoard: BoardRenderer = ({ board, t, locale }) => {
   return h('div', null,
     h('div', { class: 'flex flex-col gap-3 sm:gap-5 lg:gap-2', 'aria-hidden': 'true', 'data-race': '', 'data-race-days': String(days.length), 'data-race-most': String(most) },
       weekStrip({ board, locale }),
-      h('ol', { class: 'm-0 list-none space-y-3 p-0 lg:space-y-1' }, ...board.entries.map((entry, index) => lane(entry, index, most, { board, t })))),
+      h('ol', { class: 'm-0 list-none space-y-3 p-0 lg:space-y-1', 'data-page-rows': '' },
+        ...board.entries.map((entry, index) => lane(entry, index, most, { board, t })))),
     chartText(boardText(t, 'entries'), board.entries.map((entry) => boardText(t, 'raceText', {
       place: entry.place, name: entryName(t, entry), checkins: checkinsText(t, entry.count),
       days: dayList.format(days.map((date, index) => boardText(t, 'raceDay', { day: weekdayName(date, locale, 'long'),

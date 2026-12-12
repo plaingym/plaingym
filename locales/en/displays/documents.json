@@ -23,7 +23,7 @@
   "bodyHint": "Up to 10,000 characters. Leave an empty line between paragraphs.",
   "file": "File",
   "pdfFileHint": "A PDF of at most 10 MiB and 20 pages, with no forms or scripts.",
-  "imageFileHint": "A PNG, JPEG or WebP photo or poster. It is redrawn as a JPEG of at most 3840 pixels on its long side.",
+  "imageFileHint": "A PNG, JPEG or WebP, saved as a JPEG up to 3840 pixels on its long side.",
   "replaceFile": "Choose a new file to replace the current one, or leave it to keep it.",
   "currentFile": "Current file: {detail}",
   "save": "Save",
