@@ -16,6 +16,12 @@ before the write transaction. After the revision guard, a missing or unreadable
 provider returns `no_provider` and a failed read returns `unavailable` with
 `details.memberSmsEnabled: ["read_failed"]`. Disabling needs no provider.
 `settings.go_live.updated` audits all three switches.
+A local test install (`testInstall`, from `LOCAL_TEST_MODE`) refuses turning any of them on as `test_install`.
+At start, `turnOffSwitchesForTestInstall` turns off the ones on in each gym (a restored live backup, or an
+install that was already live), under the gym row's lock, with a `settings.go_live.updated` audit whose actor
+is the system, and keeps the names in the gym's `testInstallSwitchedOff` setting. The checklist's
+`test_install` item names them. A gym with every switch off is left alone, and removing the flag later
+leaves the switches off.
 The `sms_ready` item needs attention when either SMS configuration reader fails,
 using the `check.sms_ready.read_failed` message. `smsStatus` also reports unreadable
 saved settings as needing attention. A missing provider is not applicable with

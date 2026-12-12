@@ -206,7 +206,8 @@ releases with rollback there too. Where the updater container installs updates
 **Settings → Updates** with "Update now", and see how it went on the Health page; the updater
 checks the release's signature and rollback floor itself before installing it.
 A test install (`LOCAL_TEST_MODE=true`) lets you try the app on your own network first: every
-screen says so, and it takes no real payment and keeps member emails and texts off until the full setup
+screen says so, and it takes no real payment and keeps member emails and texts off until the full setup,
+turning billing, member emails and member texts off at start if they were already on
 ([configuration](docs/configuration.md#address-and-network)).
 
 <p align="center">

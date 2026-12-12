@@ -55,7 +55,7 @@ import { createCoverRequestsProvider } from '../areas/dashboard/cover.js';
 import { configureCoverNotice, createCoverNotice } from '../areas/schedule/cover.notices.js';
 import { configureImportStep } from '../areas/setup/import-step.js';
 import { createSetupRoutes } from '../areas/setup/setup.routes.js';
-import { configureGoLive } from '../areas/settings/go-live.js';
+import { configureGoLive, turnOffSwitchesForTestInstall } from '../areas/settings/go-live.js';
 import { checkIntegrationsEnvironment, configureIntegrations } from '../areas/settings/integrations.js';
 import { createRanksService } from '../areas/ranks/ranks.service.js';
 import { configureCheckinCodes } from '../areas/members/checkin-code.routes.js';
@@ -418,6 +418,14 @@ export async function startRuntime(env: NodeJS.ProcessEnv = process.env, composi
   const restoreCheckLease = createRestoreCheckLease(() => env.DATABASE_URL);
   configureGoLive({ clock, smtpConfigured, restoreCheckLease, testInstall, smsConfigured: gymId => smsResolver.configured(gymId),
     smsStatus: gymId => smsResolver.status(gymId), paymentsConfigured: async gymId => Boolean(await paymentsFor(gymId)) });
+  // A test install turns off go-live switches already on before the app serves or a job runs, so nothing is charged or
+  // sent first; a failure stops the start. A closed restore gate leaves the database alone: a restore ends with every
+  // switch off.
+  if (testInstall && !demo) {
+    const turnOff = () => turnOffSwitchesForTestInstall({ clock, gyms: () => listGyms() });
+    if (!gate) await turnOff();
+    else if (!await gate.isClosed()) await gate.activity(turnOff);
+  }
   // Settings → Integrations (Email, SMS, Payments and Backups) reuses the setup steps' services with the runtime's key, auth rules and gym origins.
   // A confirmed backup change queues one snapshot through the backup job registered below (installs that take snapshots).
   configureIntegrations({ key, env, config, origin: gymOrigin, hasPassword: (userId) => accounts.hasPassword(userId), sandbox: Boolean(demo), clock,

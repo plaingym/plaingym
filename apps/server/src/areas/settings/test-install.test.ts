@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { eq } from 'drizzle-orm';
-import { gyms, uuidv7 } from '@plaingym/db';
+import { auditEvents, gyms, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { canStaff } from '@plaingym/shared';
@@ -24,7 +24,7 @@ import { createStripeEndpointCheck } from '../setup/stripe-step.endpoints.js';
 import { setLogSink } from '../../core/log.js';
 import { createSetupService } from '../setup/setup.js';
 import { encryptSecret } from '../../core/secrets.js';
-import { createGoLiveService } from './go-live.js';
+import { createGoLiveService, turnOffSwitchesForTestInstall } from './go-live.js';
 import { createGoLiveRoutes } from './go-live.routes.js';
 import { createIntegrationsService, type IntegrationsOptions } from './integrations.js';
 import { createIntegrationsRoutes } from './integrations.routes.js';
@@ -50,7 +50,12 @@ const account = (apiKey: string) => {
   if (!accounts.has(apiKey)) accounts.set(apiKey, new Account(apiKey.startsWith('rk_live_'), (accounts.size + 1) * 1000));
   return accounts.get(apiKey)!;
 };
-const provisioner = (apiKey: string) => stripeProvisioner(account(apiKey), apiKey.startsWith('rk_live_') ? 'live' : 'test');
+/** As the real transport does, a test-only provisioner refuses a live key before any request. */
+const provisioner = (apiKey: string, testOnly?: boolean) => {
+  if (testOnly && apiKey.startsWith('rk_live_')) throw new Error('Only Stripe test-mode keys are supported in this context');
+  return stripeProvisioner(account(apiKey), apiKey.startsWith('rk_live_') ? 'live' : 'test');
+};
+const endpoints = (apiKey: string) => [...account(apiKey).objects.values()].filter(object => object.object === 'webhook_endpoint').map(object => object.id);
 const requests = () => [...accounts.values()].reduce((sum, each) => sum + each.requests.length, 0);
 const env = { AUTH_SECRET: 'local-test-mode-settings-secret-32-characters', TENANCY: 'single', AUTH_PASSWORD_LOGIN: 'auto' };
 const testEnv = { ...env, LOCAL_TEST_MODE: 'true' };
@@ -70,6 +75,8 @@ async function call(app: OpenAPIHono<RequestEnvironment>, method: string, path: 
   return { status: response.status, json, details: json.error?.details };
 }
 const row = async (gymId: string) => (await database.forGym(gymId, tx => tx.select().from(gyms).where(eq(gyms.id, gymId))))[0]!;
+const switchesOf = ({ billingEnabled, memberEmailsEnabled, memberSmsEnabled }: Awaited<ReturnType<typeof row>>) =>
+  ({ billingEnabled, memberEmailsEnabled, memberSmsEnabled });
 const storedConfig = async (gymId: string) => {
   const gym = await row(gymId);
   return gym.stripeConfig ? JSON.parse(decryptSecret(key, { secretClass: 'stripe_config', owner: gymId }, gym.stripeConfig)) as StripeConfig : null;
@@ -137,6 +144,22 @@ describe('Settings → Payments', () => {
     const result = await save(false, liveKey);
     expect(result.status).toBe(200);
     expect(await storedConfig(result.gymId)).toMatchObject({ apiKey: liveKey, mode: 'live' });
+  });
+  it('removes a stored live key’s webhook endpoint when a test key replaces it', async () => {
+    const f = await owner();
+    await call(server(f.gymId, f.principal, routes(false)), 'PUT', '/api/settings/integrations/stripe', { revision: (await row(f.gymId)).revision, restrictedKey: liveKey });
+    const live = (await storedConfig(f.gymId))!;
+    expect(live.mode).toBe('live');
+    expect(endpoints(liveKey)).toContain(live.endpointId);
+    const lines: string[] = [], previous = setLogSink(line => { lines.push(line); });
+    let saved: Awaited<ReturnType<typeof call>>;
+    try {
+      saved = await call(server(f.gymId, f.principal, routes(true)), 'PUT', '/api/settings/integrations/stripe', { revision: (await row(f.gymId)).revision, restrictedKey: testKey });
+    } finally { setLogSink(previous); }
+    expect(saved.status).toBe(200);
+    expect(await storedConfig(f.gymId)).toMatchObject({ apiKey: testKey, mode: 'test' });
+    expect(endpoints(liveKey)).not.toContain(live.endpointId);
+    expect(lines.join('\n')).not.toContain('payments.webhook_endpoint_remove_failed');
   });
 });
 
@@ -224,6 +247,72 @@ describe('go-live switches', () => {
     const result = await patch(false, Object.fromEntries([[name, true]]));
     expect(result.status).toBe(200);
     expect((await row(result.gymId))[name]).toBe(true);
+  });
+});
+
+describe('at start', () => {
+  const names = ['billingEnabled', 'memberEmailsEnabled', 'memberSmsEnabled'] as const;
+  const start = (...gymIds: string[]) => turnOffSwitchesForTestInstall({ scope: database.forGym, clock, gyms: async () => gymIds.map(gymId => ({ gymId })) });
+  const service = (testInstall: boolean) => createGoLiveService({ scope: database.forGym, clock, smtpConfigured: async () => true,
+    smsConfigured: async () => true, paymentsConfigured: async () => true, testInstall });
+  const audits = (gymId: string) => database.forGym(gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, 'settings.go_live.updated')));
+  const note = async (f: Awaited<ReturnType<typeof owner>>) => goLiveChecklistResponseSchema.parse((await call(server(f.gymId, f.principal,
+    createGoLiveRoutes(service(true))), 'GET', '/api/settings/go-live')).json).data.items[0]!;
+  const labels = { billingEnabled: 'billing', memberEmailsEnabled: 'member emails', memberSmsEnabled: 'member texts' };
+
+  it.each(names)('turns %s off, audited as a system change, and the checklist names it', async (name) => {
+    const f = await owner(Object.fromEntries([[name, true]])), revision = (await row(f.gymId)).revision;
+    expect(await start(f.gymId)).toEqual([{ gymId: f.gymId, switches: [name] }]);
+    const after = await row(f.gymId);
+    expect(switchesOf(after)).toEqual({ billingEnabled: false, memberEmailsEnabled: false, memberSmsEnabled: false });
+    expect(after.revision).toBe(revision + 1);
+    expect(await audits(f.gymId)).toEqual([expect.objectContaining({ actorKind: 'system', actorUserId: null, targetType: 'gym', targetId: f.gymId,
+      before: { billingEnabled: false, memberEmailsEnabled: false, memberSmsEnabled: false, [name]: true },
+      after: { billingEnabled: false, memberEmailsEnabled: false, memberSmsEnabled: false } })]);
+    expect(await note(f)).toMatchObject({ id: 'test_install', message: expect.stringContaining(`it turned off what was on: ${labels[name]}.`) });
+  });
+  it('names every switch it turned off', async () => {
+    const f = await owner({ billingEnabled: true, memberEmailsEnabled: true, memberSmsEnabled: true });
+    await start(f.gymId);
+    expect((await note(f)).message).toContain('it turned off what was on: billing, member emails, and member texts.');
+  });
+  it('leaves a fresh test install alone: no write, no audit, no note', async () => {
+    const f = await owner(), before = await row(f.gymId);
+    expect(await start(f.gymId)).toEqual([]);
+    expect((await row(f.gymId)).revision).toBe(before.revision);
+    expect(await audits(f.gymId)).toEqual([]);
+    expect((await note(f)).message).not.toContain('what was on');
+  });
+  it('turns nothing back on with the flag off later, and staff can turn the switches on again', async () => {
+    const f = await owner({ memberEmailsEnabled: true });
+    await start(f.gymId);
+    const live = server(f.gymId, f.principal, createGoLiveRoutes(service(false)));
+    const read = goLiveChecklistResponseSchema.parse((await call(live, 'GET', '/api/settings/go-live')).json).data;
+    expect(read).toMatchObject({ memberEmailsEnabled: false });
+    expect(read.items.map(item => item.id)).not.toContain('test_install');
+    expect((await call(live, 'PATCH', '/api/settings/go-live', { revision: read.revision, memberEmailsEnabled: true })).status).toBe(200);
+    expect((await row(f.gymId)).memberEmailsEnabled).toBe(true);
+    // Turning a switch on ends the note, so a later test-install start that changes nothing names nothing.
+    expect((await row(f.gymId)).settings).not.toHaveProperty('testInstallSwitchedOff');
+    const later = await call(live, 'PATCH', '/api/settings/go-live', { revision: (await row(f.gymId)).revision, memberEmailsEnabled: false });
+    expect(later.status).toBe(200);
+    expect(await start(f.gymId)).toEqual([]);
+    expect((await note(f)).message).not.toContain('what was on');
+  });
+  it('turns off each gym of a multi-gym install in its own scope, with its own audit and note', async () => {
+    const a = await owner({ billingEnabled: true }), b = await owner({ memberSmsEnabled: true }), c = await owner();
+    expect(await start(a.gymId, b.gymId, c.gymId)).toEqual([{ gymId: a.gymId, switches: ['billingEnabled'] }, { gymId: b.gymId, switches: ['memberSmsEnabled'] }]);
+    for (const f of [a, b]) {
+      expect(switchesOf(await row(f.gymId))).toEqual({ billingEnabled: false, memberEmailsEnabled: false, memberSmsEnabled: false });
+      expect((await audits(f.gymId)).map(audit => audit.targetId)).toEqual([f.gymId]);
+    }
+    expect(await audits(c.gymId)).toEqual([]);
+    expect((await note(a)).message).toContain('what was on: billing.');
+    expect((await note(b)).message).toContain('what was on: member texts.');
+    // Gym A's owner never reads gym B's checklist or its note: the route refuses a principal of another gym.
+    const crossed = await call(server(b.gymId, a.principal, createGoLiveRoutes(service(true))), 'GET', '/api/settings/go-live');
+    expect(crossed.status).toBe(403);
+    expect(JSON.stringify(crossed.json)).not.toContain('what was on');
   });
 });
 

@@ -24,7 +24,7 @@ import { StripePayments, stripeTransport } from '../../infra/payments/stripe.js'
 import type { PaymentTransport } from '../../infra/payments/transport.js';
 import { setupTestMessage } from '../../emails/setup/setup.js';
 import { localTestMode } from '../../core/local-test-mode.js';
-import { createStripeConnection, readStripeConfig, restrictedKeyMode, stripeFailure, type StripeConfig, type StripeProvisioner } from '../setup/stripe-step.js';
+import { createStripeConnection, readStripeConfig, restrictedKeyMode, stripeFailure, type StripeConfig, type StripeProvisionerFactory } from '../setup/stripe-step.js';
 import { ensureCaughtUp } from '../../core/ensure-caught-up.js';
 import { pauseRestoredBillingForStripe } from './go-live.restore.js';
 import { backupColumns, backupKeyPair, newBlobKey, recipientOf } from '../setup/backup-key.js';
@@ -98,7 +98,7 @@ export interface IntegrationsOptions {
   checkDestination?: CheckBackupDestination;
   clock?: Clock; scope?: typeof forGym;
   /** Tests replace SMTP delivery, Stripe provisioning and the Stripe transport used to identify an account. */
-  sendTest?: SendSmtpTest; provisioner?: (key: string) => StripeProvisioner; transport?: (key: string) => PaymentTransport;
+  sendTest?: SendSmtpTest; provisioner?: StripeProvisionerFactory; transport?: (key: string) => PaymentTransport;
   /** Tests fake Google's token endpoint; production asks it about each client before saving. */
   checkGoogle?: CheckGoogle;
   smsFactory?: SmsIntegrationOptions['smsFactory'];

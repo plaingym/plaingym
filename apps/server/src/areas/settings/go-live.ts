@@ -7,8 +7,8 @@ import { localDate } from '@plaingym/shared/time';
 import { goLiveChecklistResponseSchema, maxJoinDocuments, updateGoLiveRequestSchema, type GoLiveChecklistItem, type UpdateGoLiveRequest } from '@plaingym/shared/contracts';
 import { clock as defaultClock } from '../../core/clock.js';
 import { ensureCaughtUp } from '../../core/ensure-caught-up.js';
-import { createContextTranslator } from '../../core/language.js';
-import { logWarn } from '../../core/log.js';
+import { createContextTranslator, currentLanguage } from '../../core/language.js';
+import { logInfo, logWarn } from '../../core/log.js';
 import type { MutationContext } from '../../core/interfaces/common.js';
 import type { WebhookHealthQuery } from '../../core/interfaces/webhook-health.js';
 import { createWebhookHealthQuery } from '../billing/webhooks/inbox.js';
@@ -49,6 +49,51 @@ const projection = {
 };
 const switches = (row: { billingEnabled: boolean; memberEmailsEnabled: boolean; memberSmsEnabled: boolean }) =>
   ({ billingEnabled: row.billingEnabled, memberEmailsEnabled: row.memberEmailsEnabled, memberSmsEnabled: row.memberSmsEnabled });
+const switchNames = ['billingEnabled', 'memberEmailsEnabled', 'memberSmsEnabled'] as const;
+type SwitchName = typeof switchNames[number];
+/** The gym setting `testInstallSwitchedOff` keeps which switches a test install's start turned off, for the checklist's note. */
+function switchedOffAtStart(settings: unknown): SwitchName[] {
+  const stored = (settings as { testInstallSwitchedOff?: { switches?: unknown } } | null)?.testInstallSwitchedOff?.switches;
+  return Array.isArray(stored) ? switchNames.filter(name => stored.includes(name)) : [];
+}
+function switchedOffNote(names: readonly SwitchName[]): string {
+  const list = new Intl.ListFormat(currentLanguage(), { style: 'long', type: 'conjunction' });
+  return t('settings/go-live:check.test_install.switched_off', { switches: list.format(names.map(name => t(`settings/go-live:switch.${name}`))) });
+}
+
+/**
+ * At start, a local test install (`LOCAL_TEST_MODE`) turns off billing, member emails and member texts in each gym that
+ * has one on: a backup restored from a live gym, or an install that was already live, takes no real payment and reaches
+ * no member. Each change is audited as a system change and kept in the gym's settings, so the go-live checklist says
+ * which switches were turned off. Turning the flag off later leaves them off until staff turn them on. A gym with every
+ * switch already off is left alone. Returns the gyms it changed.
+ */
+export async function turnOffSwitchesForTestInstall(options: {
+  gyms: () => Promise<readonly { gymId: string }[]>; scope?: typeof forGym; clock?: Clock;
+}): Promise<{ gymId: string; switches: SwitchName[] }[]> {
+  const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
+  const changed: { gymId: string; switches: SwitchName[] }[] = [];
+  for (const { gymId } of await options.gyms()) {
+    const names = await scope(gymId, async (tx) => {
+      const [before] = await tx.select(projection).from(gyms).where(eq(gyms.id, gymId)).for('update');
+      const on = before ? switchNames.filter(name => before[name]) : [];
+      if (!before || !on.length) return [];
+      const now = clock.now();
+      const [after] = await tx.update(gyms).set({ billingEnabled: false, memberEmailsEnabled: false, memberSmsEnabled: false,
+        settings: { ...before.settings as object, testInstallSwitchedOff: { switches: on, at: now.toISOString() } },
+        revision: before.revision + 1, updatedAt: now }).where(eq(gyms.id, gymId)).returning(projection);
+      // The switches' own action, so whatever reads billing's history sees this pause as it sees a staff save.
+      await writeAudit(tx, { gymId, actorKind: 'system', action: 'settings.go_live.updated', targetType: 'gym',
+        targetId: gymId, before: switches(before), after: switches(after!), occurredAt: now });
+      return on;
+    });
+    if (names.length) {
+      logInfo('settings.go_live.test_install_switched_off', { gymId, switches: names.join(',') });
+      changed.push({ gymId, switches: names });
+    }
+  }
+  return changed;
+}
 const dates = (rows: readonly { id: string; revision: number; nextDueOn: string }[]) =>
   rows.map(({ id, revision, nextDueOn }) => ({ id, revision, nextDueOn })).sort((a, b) => a.id.localeCompare(b.id));
 
@@ -101,7 +146,8 @@ export function createGoLiveService(options: {
   caughtUp?: (gymId: string) => Promise<readonly string[]>;
   /**
    * A local test install (`LOCAL_TEST_MODE`): billing, member emails and member texts are refused as `test_install`
-   * when turned on, and the checklist says why. Turning one off is still allowed.
+   * when turned on, and the checklist says why (and which ones `turnOffSwitchesForTestInstall` turned off at start).
+   * Turning one off is still allowed.
    */
   testInstall?: boolean;
 }) {
@@ -166,10 +212,13 @@ export function createGoLiveService(options: {
       const setup = (gym.settings as { setup?: { completed?: boolean } }).setup;
       // The same phone and email the public pages and signed links show; advice only, it blocks no switch.
       const contact = publicContact((await readModuleSettings(tx, gymId, 'website')).value);
+      const offAtStart = options.testInstall ? switchedOffAtStart(gym.settings) : [];
       const result = goLiveChecklistResponseSchema.shape.data.parse({ revision: gym.revision, ...switches(gym), pastDueMemberships,
         restoreReconciliation: recovery.detail, items: [
         // First, since it decides the switches: a test install keeps them off whatever else is ready.
-        ...options.testInstall ? [item('test_install', 'needs_attention')] : [],
+        // It names the switches its start turned off, if any were on.
+        ...options.testInstall ? [item('test_install', 'needs_attention', offAtStart.length
+          ? t('settings/go-live:check.test_install.needs_attention') + ' ' + switchedOffNote(offAtStart) : undefined)] : [],
         item('gym_details', ready(!setup || setup.completed)),
         item('members_imported', ready(member)),
         item('schedule_ready', ready(template)),
@@ -274,7 +323,11 @@ export function createGoLiveService(options: {
               throw new AppError('conflict', t('settings/go-live:confirmChanged'));
           }
         }
-        const after = assertRevised(await tx.update(gyms).set({ ...changes, revision: guard.next, updatedAt: clock.now() })
+        // Turning a switch on ends the note of what a test install's start turned off; a later start writes a new one.
+        const settings = before.settings as Record<string, unknown> | null;
+        const endsNote = switchNames.some(name => changes[name] && !before[name]) && settings?.testInstallSwitchedOff !== undefined;
+        const after = assertRevised(await tx.update(gyms).set({ ...changes, revision: guard.next, updatedAt: clock.now(),
+          ...endsNote ? { settings: Object.fromEntries(Object.entries(settings).filter(([name]) => name !== 'testInstallSwitchedOff')) } : {} })
           .where(and(eq(gyms.id, context.gymId), guard.matches)).returning(projection));
         await writeAudit(tx, { gymId: context.gymId, actorKind: context.actor.kind,
           ...(context.actor.kind === 'user' ? { actorUserId: context.actor.userId } : {}),

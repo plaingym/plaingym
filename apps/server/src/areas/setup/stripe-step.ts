@@ -19,9 +19,14 @@ import { setupError } from './setup.language.js';
 
 export interface StripeConfig { apiKey: string; endpointId: string; webhookSecret: string; mode: 'test' | 'live' }
 export type StripeProvisioner = ReturnType<typeof stripeProvisioner>;
-/** The provisioner for one Stripe key: tests supply fakes, production talks to Stripe (test-mode keys only with `testOnly`). */
-export function provisionerFor(factory: ((key: string) => StripeProvisioner) | undefined, apiKey: string, mode: 'test' | 'live', testOnly = false): StripeProvisioner {
-  return factory?.(apiKey) ?? stripeProvisioner(stripeTransport(apiKey, { testOnly }), mode);
+/** A test's fake provisioner for a key; it's told `testOnly`, so it can refuse a live key as the real transport does. */
+export type StripeProvisionerFactory = (key: string, testOnly: boolean) => StripeProvisioner;
+/**
+ * The provisioner for one Stripe key: tests supply fakes, production talks to Stripe (test-mode keys only with `testOnly`;
+ * `retireStale` leaves it off to remove a previous live key's endpoint).
+ */
+export function provisionerFor(factory: StripeProvisionerFactory | undefined, apiKey: string, mode: 'test' | 'live', testOnly = false): StripeProvisioner {
+  return factory?.(apiKey, testOnly) ?? stripeProvisioner(stripeTransport(apiKey, { testOnly }), mode);
 }
 /** What refuses a live key: a sandbox, and a local test install (`LOCAL_TEST_MODE`). */
 export interface LiveKeyRefusal { demoMode?: boolean | undefined; testInstall?: boolean | undefined }
@@ -51,8 +56,9 @@ export function restrictedKeyMode(restrictedKey: string, refuse: LiveKeyRefusal 
  * permissions and registers (or reuses) the gym's webhook endpoint, all outside any transaction; the caller saves the
  * result, then calls `retireStale`.
  */
-export function createStripeConnection(options: { provisioner?: ((key: string) => StripeProvisioner) | undefined } & LiveKeyRefusal) {
-  // A local test install talks to Stripe with test-mode keys only: its transport refuses any other, whatever the caller checked.
+export function createStripeConnection(options: { provisioner?: StripeProvisionerFactory | undefined } & LiveKeyRefusal) {
+  // A local test install connects test-mode keys only: its transport refuses any other, whatever the caller checked. The one
+  // exception is `retireStale` removing a previous live key's endpoint (a read and a delete, never a charge).
   const testOnly = options.testInstall === true;
   return {
     /** `checked` runs after the permission probe and before any endpoint is registered (Settings checks the account there). */
@@ -79,8 +85,9 @@ export function createStripeConnection(options: { provisioner?: ((key: string) =
       }
       if (previous && !kept) {
         try {
-          // The previous key may belong to another account, or no longer be accepted.
-          if (await provisionerFor(options.provisioner, previous.apiKey, previous.mode, testOnly).remove(gymId, origin, previous.endpointId))
+          // The previous key may belong to another account, or no longer be accepted. A test install still removes a
+          // previous live key's endpoint (only a read and a delete, never a charge), so it doesn't stay registered at Stripe.
+          if (await provisionerFor(options.provisioner, previous.apiKey, previous.mode).remove(gymId, origin, previous.endpointId))
             logInfo('payments.webhook_endpoints_retired', { gymId, count: 1 });
         } catch (error) { logError('payments.webhook_endpoint_remove_failed', { gymId }, error); }
       }
@@ -100,7 +107,7 @@ export function stripeFailure(gymId: string, error: unknown, event: string): App
 }
 export function createStripeStep(options: { key: Buffer; origin: string; clock?: Clock; scope?: typeof forGym;
   /** A sandbox, and a local test install (refused as `test_install`), accept test-mode keys only. */
-  demoMode?: boolean; testInstall?: boolean; provisioner?: (key: string) => StripeProvisioner;
+  demoMode?: boolean; testInstall?: boolean; provisioner?: StripeProvisionerFactory;
   /** The transport that reads the gym's Stripe references with a new key: tests supply fakes, production talks to Stripe. */
   transport?: (key: string) => PaymentTransport }) {
   const scope = options.scope ?? forGym, clock = options.clock ?? systemClock;

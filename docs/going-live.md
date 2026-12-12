@@ -45,7 +45,9 @@ payment starts the membership. A later failure enters the usual billing follow-u
 
 A test install (`LOCAL_TEST_MODE=true`, [configuration](configuration.md#address-and-network)) takes a
 test-mode key but keeps **Billing**, **Member emails** and **Member texts** off, so the test charges above wait
-for the full setup: a Cloudflare Tunnel or router ports, then the variable removed.
+for the full setup: a Cloudflare Tunnel or router ports, then the variable removed. If any of the three
+is on when it starts (a live gym's backup restored into it, say), it turns them off and the checklist names them;
+they stay off after the variable is removed until you turn them on.
 
 ## 2. Prepare
 
