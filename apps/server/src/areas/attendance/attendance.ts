@@ -236,6 +236,8 @@ export function createAttendanceService(options: AttendanceOptions = {}) {
         await writeAudit(tx, { gymId, createdAt: now, occurredAt: now, ...auditActor(context.actor),
           action: 'attendance.recorded', targetType: 'attendance', targetId: inserted.id,
           after: origin.source === 'import' ? data : { ...data, creditSpent } });
+        // Only the request whose insert recorded the visit writes its override; one that replays a visit another request
+        // recorded returned above, so the visit keeps exactly the override row of the request that made it.
         if (overridden.length) await writeAudit(tx, { gymId, createdAt: now, occurredAt: now, ...auditActor(context.actor),
           action: 'attendance.credential_override', targetType: 'attendance', targetId: inserted.id,
           after: { memberId: value.memberId, reason: value.overrideReason ?? null, typeIds: overridden.map(item => item.typeId) } });

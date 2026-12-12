@@ -5,7 +5,7 @@ import {
   members, staffProfiles, uuidv7, writeAudit,
 } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
-import { addDays, localDate } from '@plaingym/shared/time';
+import { addDays, localDate, localMidnight } from '@plaingym/shared/time';
 import { clock as defaultClock } from '../../core/clock.js';
 import {
   checkProof, effectiveRetention, installProofRetention, proofKeyFor, releaseProofs, type ProofInstallRetention, type ProofUploads,
@@ -23,6 +23,9 @@ export const demoCredentialTypes = { background: 'Background check', safeguardin
 export const demoReminderDays = [30, 7];
 /** The first governing body is needed to check in, with two weeks' grace. */
 export const demoCheckInGraceDays = 14;
+/** Days before the seed's day the requirement turned on: before Owen's record lapsed, so his grace is long past. Every
+ * active sample member holds the type, so nobody else is refused. */
+export const demoCheckInRequiredDays = 60;
 /** Days from the seed's day to each coach's expiry date, by type: one first aid lapsed and a few expiring within 30 days. */
 export const demoStaffExpiry: Readonly<Record<DemoCoach, { background: number; safeguarding: number; firstAid: number }>> = {
   'Ana Ribeiro': { background: 610, safeguarding: 420, firstAid: 500 },
@@ -97,7 +100,8 @@ export function credentialsSeed(options: SeedOptions): SeedStep {
       allowsProof: true, allowsSelfSubmission: true, proofRetention: keep, ...reminding });
     const bodies = flavour.credentials.governingBodies.map((name, index) => row({ name, holders: 'members', hasNumber: true, expires: true,
       validityMonths: 12, allowsSelfSubmission: true, ...reminding,
-      ...index === 0 ? { requiredToCheckIn: true, checkInGraceDays: demoCheckInGraceDays, checkInRequiredSince: now } : {} }));
+      ...index === 0 ? { requiredToCheckIn: true, checkInGraceDays: demoCheckInGraceDays,
+        checkInRequiredSince: localMidnight(on(-demoCheckInRequiredDays), context.timezone) } : {} }));
 
     const records: (RecordRow & { id: string })[] = [];
     const record = (typeId: string, holder: { memberId: string } | { staffProfileId: string }, expiresIn: number, months: number,

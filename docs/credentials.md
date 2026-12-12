@@ -220,17 +220,18 @@ linked to the member counts, and a submission waiting for review doesn't. A memb
 period, counted on the gym's calendar days in its time zone:
 
 * after an expired record, from the day after its expiry date (the latest one when there are several);
-* for a member who never held the type (or whose records were revoked), from the later of the day the
-  requirement turned on and the day the member joined.
+* for a member who never held the type (or whose records were revoked), from the day the member joined.
 
-A grace period after an expiry counts from the expiry even when the requirement turned on later, so a member whose
-record expired long before is refused as soon as the requirement is on.
+Either way it never counts from before the day the requirement turned on: each grace period counts from the later of
+its own start and that day, so turning the requirement on refuses nobody at once, and a member whose record expired
+long before gets the full grace period from then.
 
 During the grace period nothing changes. Once it has passed:
 
 * the check-in kiosk sends the member to the front desk, by name and PIN and by QR code alike. The kiosk says only
-  "see the front desk", never which credential, and the member's **Kiosk check-in** tab tells staff that a required
-  credential is missing or expired; their **Credentials** tab shows which;
+  "see the front desk", never which credential. The member's **Kiosk check-in** tab tells staff that a required
+  credential is missing or expired and names the missing types the staff user may see (a restricted type only to
+  owners and admins);
 * a staff check-in, from a class's roster (a walk-in included) or as an open training visit on the member's
   profile, opens a dialog asking for a reason, listing the required types the staff user may see (a restricted
   type only to owners and admins). With a reason the visit is recorded and an `attendance.credential_override` audit
@@ -238,9 +239,10 @@ During the grace period nothing changes. Once it has passed:
 
 A staff check-in is judged on the visit's own day, so a visit recorded late for a day still within the grace period
 needs no reason. A renewal recorded at the desk ends the refusal at once. Turning the requirement on records when, so
-members who never held the type get their grace period from then; turning it off clears that, and nothing is refused
-while it's off. Changing the requirement is a change to the type: it needs the type's current revision and writes an
-audit row.
+every grace period counts from then at the earliest; turning it off clears that, and nothing is refused while it's
+off. Changing a type to hold only staff turns its requirement off. A requirement still on starts again from the day
+the type is restored after an archive, or holds members again, so nobody is judged from a time it covered no member.
+Changing the requirement is a change to the type: it needs the type's current revision and writes an audit row.
 
 ## Promotion and coaching requirements
 

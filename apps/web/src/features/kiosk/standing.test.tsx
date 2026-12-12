@@ -27,6 +27,23 @@ it('shows staff without billing access the generic front-desk reason in place of
   expect(screen.getByText('A current waiver isn\'t signed.')).toBeDefined();
   expect(screen.queryByText(/Another check needs attention|past-due/)).toBeNull();
 });
+it('names the missing credentials the staff user may read, and says only that one is missing when they may read none', async () => {
+  const memberId = '00000000-0000-7000-8000-000000000001';
+  const request = vi.fn()
+    .mockResolvedValueOnce(Response.json({ data: { memberId, status: 'front_desk', reasons: ['credential'], credentialTypes: ['Governing body membership'] } }))
+    .mockResolvedValueOnce(Response.json({ data: { memberId, status: 'front_desk', reasons: ['credential'], credentialTypes: [] } }));
+  vi.stubGlobal('fetch', request);
+  const view = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <KioskStandingTab memberId={memberId}/></QueryClientProvider>);
+  view();
+  const list = await screen.findByRole('list', { name: 'Missing credentials' });
+  expect(list.textContent).toBe('Governing body membership');
+  expect(screen.getByText(/its grace period has passed:/)).toBeDefined();
+  cleanup();
+  view();
+  expect(await screen.findByText('A credential the gym requires to check in is missing or expired, and its grace period has passed.')).toBeDefined();
+  expect(screen.queryByRole('list', { name: 'Missing credentials' })).toBeNull();
+});
 it('loads only when opened and refreshes after a credit mutation while another tab was open', async () => {
   const memberId = '00000000-0000-7000-8000-000000000001';
   const request = vi.fn()

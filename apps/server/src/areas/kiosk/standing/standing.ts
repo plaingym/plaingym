@@ -38,13 +38,19 @@ export function waiverStanding(scope: typeof forGym = forGym): KioskStandingChec
 }
 /**
  * Every credential the gym requires to check in must be held, or the member still within its grace period, judged on
- * the gym's day. The reason names no type: staff read which on the member's credentials.
+ * the gym's day. The reason names no type: the staff standing read adds which (`refusedCredentialNames`).
  */
 export function credentialStanding(scope: typeof forGym = forGym): KioskStandingCheck {
   return { id: 'credential', async check(context) {
     const refused = await scope(context.gymId, (tx) => checkinRefusals(tx, { gymId: context.gymId, memberId: context.memberId, at: context.clock.now() }));
     return refused.length ? { status: 'front_desk', reasonCode: 'credential' } : { status: 'ok' };
   } };
+}
+/** For staff only: the names of the required types refusing the member's check-in now, a restricted one only when
+ * `restricted` (the caller holds `credentials.restricted`). */
+export async function refusedCredentialNames(scope: typeof forGym, context: StandingContext, restricted: boolean): Promise<string[]> {
+  const refused = await scope(context.gymId, (tx) => checkinRefusals(tx, { gymId: context.gymId, memberId: context.memberId, at: context.clock.now() }));
+  return refused.filter((item) => restricted || !item.restricted).map((item) => item.typeName);
 }
 
 export interface MemberStanding { readonly status: 'ok' | 'front_desk'; readonly reasons: readonly string[]; }

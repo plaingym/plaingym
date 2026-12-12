@@ -65,7 +65,7 @@ The credential check (`credentialStanding`, reason `credential`) sends an active
 member to the front desk once a credential type the gym requires to check in has
 been missing or expired for longer than its grace period, judged on the gym's
 calendar day (`checkinRefusals` in `areas/credentials/checkin.ts`); its reason
-names no type, and a gym requiring none pays one read. The inactive check (`inactiveStanding`)
+names no type on the device, and a gym requiring none pays one read. The inactive check (`inactiveStanding`)
 decides by the portal's booking rule (`portalMayBook` in `areas/bookings`), so
 check-in, portal booking and waitlist promotion agree: it
 passes an `active`, `trial` or `visitor` member who isn't erased, and a
@@ -80,7 +80,10 @@ text or billing fields. `GET /api/kiosk/standing/{memberId}` gives the billing
 reasons (`past_due`, `no_credits`; `billingStandingReasons` in
 `areas/billing/kiosk-standing.ts`) only to staff with `billing.read`; for others
 they become one `see_front_desk` in the first one's place, and the profile's kiosk
-tab says another check sends the member to the front desk.
+tab says another check sends the member to the front desk. With the `credential`
+reason it adds `credentialTypes`, the names of the refusing types the caller may
+read (`refusedCredentialNames` in `standing.ts`; a restricted type only with
+`credentials.restricted`, so the list can be empty), and the kiosk tab lists them.
 
 Sessions open for check-in one hour before starting and close at their end.
 A single booking is selected automatically; otherwise the member chooses among

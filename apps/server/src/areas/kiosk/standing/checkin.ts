@@ -14,7 +14,9 @@ import { createKioskCheckinHelpers, type KioskMemberRow } from '../checkin.js';
 import type { KioskPinCheck } from '../pin-check.js';
 import { verifyHouseholdPin, type HouseholdPinSecret } from '../../members/pin.js';
 import { billingStandingReasons, createBillingStanding, createCreditsStanding } from '../../billing/kiosk-standing.js';
-import { createStandingChecks, credentialStanding, inactiveStanding, waiverStanding, type StandingChecks } from './standing.js';
+import {
+  createStandingChecks, credentialStanding, inactiveStanding, refusedCredentialNames, waiverStanding, type StandingChecks,
+} from './standing.js';
 
 export { checkinOpensBeforeMs } from '../checkin.js';
 /**
@@ -165,14 +167,16 @@ export function createKioskCheckin(options: KioskCheckinOptions = {}) {
     /**
      * Staff view of why the kiosk would send a member to the front desk. Without `billing`, billing reasons become one
      * `see_front_desk` in the first one's place, so staff who can't read billing don't learn who is behind on payments.
+     * A `credential` reason comes with the missing types' names, a restricted one only for `restricted` staff.
      */
-    async memberStanding(gymId: string, memberId: string, billing: boolean): Promise<KioskStanding> {
+    async memberStanding(gymId: string, memberId: string, billing: boolean, restricted = false): Promise<KioskStanding> {
       const [row] = await scope(gymId, (tx) => tx.select({ id: members.id }).from(members).where(eq(members.id, memberId)));
       if (!row) throw new AppError('not_found', 'Resource not found');
       const result = await standing.evaluate({ gymId, memberId, clock });
       const reasons = billing ? [...result.reasons] : result.reasons.flatMap((reason, index) => !billingStandingReasons.includes(reason) ? [reason]
         : result.reasons.findIndex((other) => billingStandingReasons.includes(other)) === index ? ['see_front_desk'] : []);
-      return { memberId, status: result.status, reasons };
+      if (!reasons.includes('credential')) return { memberId, status: result.status, reasons };
+      return { memberId, status: result.status, reasons, credentialTypes: await refusedCredentialNames(scope, { gymId, memberId, clock }, restricted) };
     },
   };
 }

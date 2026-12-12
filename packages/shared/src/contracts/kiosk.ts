@@ -78,9 +78,12 @@ export const kioskContracts = {
 } as const satisfies Record<string, EndpointContract>;
 
 /** Why the kiosk sends a member to the front desk, for staff only; the kiosk itself never shows a reason.
- * Codes come from standing checks (`missing_waiver`, `inactive`, `billing`, and any a module adds). */
+ * Codes come from standing checks (`missing_waiver`, `inactive`, `billing`, and any a module adds). With the `credential`
+ * reason, `credentialTypes` names the missing required types the caller may read (a restricted one only with
+ * `credentials.restricted`), so it can be empty. */
 export const kioskStandingSchema = z.strictObject({
   memberId: idSchema, status: z.enum(['ok', 'front_desk']), reasons: z.array(z.string().min(1)),
+  credentialTypes: z.array(z.string().min(1)).optional(),
 });
 export const kioskStandingResponseSchema = z.strictObject({ data: kioskStandingSchema });
 export const kioskStandingContracts = {

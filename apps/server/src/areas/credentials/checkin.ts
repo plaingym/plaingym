@@ -17,8 +17,8 @@ export interface CheckinShortfall {
   readonly typeId: string;
   readonly typeName: string;
   readonly restricted: boolean;
-  /** The first gym day the member lacks it: the day after their latest record expired, else the later of the day the
-   * requirement turned on and the day they joined. */
+  /** The first gym day the member's grace counts from: the later of the day the requirement turned on and the day after
+   * their latest record expired (the day they joined when they never held it). */
   readonly lackingSince: string;
   /** `lackingSince` plus the type's grace days: from this day on check-in is refused. */
   readonly refusedFrom: string;
@@ -62,8 +62,10 @@ export async function checkinShortfalls(tx: Transaction, input: { memberId: stri
     const latest = expiries.at(-1);
     // The database keeps when a requirement turned on while it is on; join day alone is the fallback.
     const since = type.since ? localDate(type.since, input.timezone) : joined;
-    // After an expiry, grace counts from it even when the requirement turned on later (`docs/credentials.md`).
-    const lackingSince = latest ? addDays(latest, 1) : since > joined ? since : joined;
+    // Grace counts from the day after the latest expiry, else the join day, but never from before the requirement turned
+    // on, so turning it on refuses nobody at once (`docs/credentials.md`).
+    const start = latest ? addDays(latest, 1) : joined;
+    const lackingSince = since > start ? since : start;
     const refusedFrom = addDays(lackingSince, type.graceDays);
     out.push({ typeId: type.id, typeName: type.name, restricted: type.restricted, lackingSince, refusedFrom, refused: input.day >= refusedFrom });
   }

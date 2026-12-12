@@ -16,6 +16,12 @@ async function guardName<T>(work: () => Promise<T>): Promise<T> {
   }
 }
 
+/** A type's audit, with its check-in requirement when the change moved it. */
+function withRequirement(row: CredentialTypeRow, requirement: object) {
+  return Object.keys(requirement).length ? { ...typeAudit(row), requiredToCheckIn: row.requiredToCheckIn,
+    checkInRequiredSince: row.checkInRequiredSince?.toISOString() ?? null } : typeAudit(row);
+}
+
 /** Each type with its class tags and whether a record names it. */
 export async function typeViews(tx: Transaction, rows: readonly CredentialTypeRow[]): Promise<c.CredentialType[]> {
   if (!rows.length) return [];
@@ -71,10 +77,16 @@ export function createCredentialTypesService(options: { scope?: typeof forGym; c
         const expires = changes.expires ?? before.expires;
         const validityMonths = !expires ? null : changes.validityMonths !== undefined ? changes.validityMonths : before.validityMonths;
         if (!expires && changes.validityMonths) throw new AppError('invalid_request', 'Only an expiring type has a validity');
+        const now = clock.now(), holders = changes.holders ?? before.holders;
+        // A type that holds only staff can't be required to check in, so moving it to staff turns the requirement off;
+        // one that holds members again starts it afresh, so nobody is judged from a day it covered no member.
+        const requirement = !before.requiredToCheckIn ? {}
+          : holders === 'staff' ? { requiredToCheckIn: false, checkInRequiredSince: null }
+          : before.holders === 'staff' ? { checkInRequiredSince: now } : {};
         const guard = revisionGuard(credentialTypes.revision, revision);
-        const row = assertRevised(await tx.update(credentialTypes).set({ ...changes, validityMonths, revision: guard.next })
+        const row = assertRevised(await tx.update(credentialTypes).set({ ...changes, validityMonths, ...requirement, revision: guard.next })
           .where(and(eq(credentialTypes.id, id), guard.matches)).returning());
-        await audit(tx, actor, 'credential.type.updated', id, typeAudit(before), typeAudit(row), clock.now());
+        await audit(tx, actor, 'credential.type.updated', id, withRequirement(before, requirement), withRequirement(row, requirement), now);
         return one(tx, row);
       }));
     },
@@ -96,10 +108,12 @@ export function createCredentialTypesService(options: { scope?: typeof forGym; c
       return guardName(() => scope(actor.gymId, async tx => {
         const before = await locked(tx, actor, id);
         if (!before.archivedAt) throw new AppError('conflict', 'The type is not archived', { reason: ['not_archived'] });
+        // An archived type refused nobody, so a requirement still on starts afresh from the restore.
+        const now = clock.now(), requirement = before.requiredToCheckIn ? { checkInRequiredSince: now } : {};
         const guard = revisionGuard(credentialTypes.revision, revision);
-        const row = assertRevised(await tx.update(credentialTypes).set({ archivedAt: null, revision: guard.next })
+        const row = assertRevised(await tx.update(credentialTypes).set({ archivedAt: null, ...requirement, revision: guard.next })
           .where(and(eq(credentialTypes.id, id), guard.matches, isNotNull(credentialTypes.archivedAt))).returning());
-        await audit(tx, actor, 'credential.type.restored', id, typeAudit(before), typeAudit(row), clock.now());
+        await audit(tx, actor, 'credential.type.restored', id, withRequirement(before, requirement), withRequirement(row, requirement), now);
         return one(tx, row);
       }));
     },

@@ -20,7 +20,10 @@ with `credentials.restricted`), after the replay checks. The same request with a
 `overrideReason` (1 to 500 characters) records it and writes an
 `attendance.credential_override` audit row (the member, the reason, the type IDs)
 beside `attendance.recorded`; the roster and the open-mat form ask for the reason in a
-dialog. A reason sent when nothing refuses is ignored. Imports may supply
+dialog. A reason sent when nothing refuses is ignored. Only the request whose insert records
+the visit writes the override row: a request that replays a visit already recorded (a
+retry, or a concurrent check-in that came second) writes none, so its reason isn't kept, and
+the visit is never recorded twice. Imports may supply
 a trusted source key, which is unique within the gym. HTTP forms always record `coach`
 as the source. Kiosk callers pass a device audit actor and `kiosk` source directly to
 the service after device authorization.

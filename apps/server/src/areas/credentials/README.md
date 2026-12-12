@@ -63,11 +63,14 @@ member's records first (deletion moves those a linked staff profile keeps before
 * `checkin.ts` sets a type's check-in requirement (`PUT …/checkin`: `requiredToCheckIn` and `checkInGraceDays`,
   revision-guarded, audited as `credential.type.updated`; turning it on stores `check_in_required_since`, turning it
   off clears it; a type holding only staff is refused) and judges it. `checkinShortfalls` lists the required types
-  (on, not archived, holding members) an active member doesn't hold on a gym-zone day, with the first day they lack
-  each (the day after their latest expiry, else the later of the requirement's day and their join day) and the day
-  its grace ends; restricted types count, whoever asks. `checkinRefusals` reads one row when the gym requires
+  (on, not archived, holding members) an active member doesn't hold on a gym-zone day, with the day their grace
+  counts from (the later of the requirement's day and the day after their latest expiry, else their join day) and
+  the day it ends; restricted types count, whoever asks. `checkinRefusals` reads one row when the gym requires
   nothing, else the gym's zone and the shortfalls past their grace. The kiosk's `credentialStanding` (reason
-  `credential`, naming no type) and staff check-in in `areas/attendance` call it.
+  `credential`, naming no type), the staff standing read (`refusedCredentialNames`) and staff check-in in
+  `areas/attendance` call it. In `types.ts`, an edit that leaves a type holding only staff turns its requirement off
+  and clears `check_in_required_since`; a requirement still on restarts it at now when the type holds members again or
+  is restored, audited with the requirement fields.
 * `requirements.ts` sets a type's `required_for_promotion`, `required_to_coach` (`off`, `all`, `tags`) and its class
   tags (revision-guarded under the type's row lock, audited as `credential.type.updated` with the requirement fields
   and `classTagIds`). A tag not in the gym answers 404, checked before anything else in the body, so the

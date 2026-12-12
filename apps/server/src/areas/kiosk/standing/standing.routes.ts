@@ -24,8 +24,8 @@ function staff(c: Context<RequestEnvironment>) {
   const { gym, principal } = c.get('context');
   if (principal.kind !== 'staff' || principal.gymId !== gym.gymId) throw new AppError('not_found', 'Gym not found');
   c.header('Cache-Control', 'no-store');
-  // Billing reasons go only to staff who can read billing.
-  return { gymId: gym.gymId, billing: canStaff(principal.roles, 'billing.read') };
+  // Billing reasons go only to staff who can read billing, a restricted credential's name only to those who read them.
+  return { gymId: gym.gymId, billing: canStaff(principal.roles, 'billing.read'), restricted: canStaff(principal.roles, 'credentials.restricted') };
 }
 /** Tests pass a service; otherwise routes use the runtime composition, and without one PIN check-in fails closed. */
 export function createKioskCheckinRoutes(service?: KioskCheckin): readonly RouteRegistration[] {
@@ -41,7 +41,10 @@ export function createKioskCheckinRoutes(service?: KioskCheckin): readonly Route
     }, async (c) => { const { gymId, deviceId } = device(c); return c.json({ data: await current().checkin(gymId, deviceId, c.req.valid('json'), (check) => markKioskPinChecked(c.req.raw, check)) }, 200); }),
     route({ ...standing, request: { params: standing.params },
       responses: { 200: { description: 'Kiosk standing and its reasons', content: { 'application/json': { schema: standing.response } } } },
-    }, async (c) => { const { gymId, billing } = staff(c); return c.json({ data: await current().memberStanding(gymId, c.req.valid('param').memberId, billing) }, 200); }),
+    }, async (c) => {
+      const { gymId, billing, restricted } = staff(c);
+      return c.json({ data: await current().memberStanding(gymId, c.req.valid('param').memberId, billing, restricted) }, 200);
+    }),
   ];
 }
 export const routes = createKioskCheckinRoutes();

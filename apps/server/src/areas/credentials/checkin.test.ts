@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { and, eq } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 import { attendances, auditEvents, credentialTypes, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
@@ -14,12 +14,14 @@ import { createServerRegistry, type RouteRegistration } from '../../core/registr
 import { createAttendanceRoutes } from '../attendance/attendance.routes.js';
 import { createAttendanceService } from '../attendance/attendance.js';
 import { createKioskCheckin } from '../kiosk/standing/checkin.js';
+import { createKioskCheckinRoutes } from '../kiosk/standing/standing.routes.js';
 import { createQrCheckin } from '../kiosk/qr.js';
 import type { CheckinCodeService } from '../members/checkin-code.js';
 import { hashHouseholdPin } from '../members/pin.js';
 import { authorize } from '../staff/auth.permissions.js';
 import { checkinShortfalls, createCredentialCheckinService } from './checkin.js';
 import { createCredentialCheckinRoutes } from './checkin.routes.js';
+import { createCredentialTypesService } from './types.js';
 
 // New York is on daylight time (UTC-4) from 2026-03-08: its 2026-03-16 starts at 04:00 UTC.
 const db = useTestDatabase(), factory = createFactories(db), clock = new TestClock('2026-03-10T15:00:00Z');
@@ -141,8 +143,11 @@ describe('the credential check-in requirement against PostgreSQL and forced RLS'
     clock.set('2026-03-20T15:00:00Z');
     expect(await bothKioskPaths(target, person)).toEqual(['see_front_desk', 'see_front_desk']);
     expect(await visits(target, person.id)).toHaveLength(0);
-    // The staff view says why with a code that names no type.
-    expect(await kiosk.memberStanding(target.gymId, person.id, true)).toEqual({ memberId: person.id, status: 'front_desk', reasons: ['credential'] });
+    // The device's answer names no type; the staff view names the type.
+    const [answer] = await kiosk.checkin(target.gymId, target.deviceId, { name: person.household, pin, checkins: [{ memberId: person.id, sessionId: null }] });
+    expect(answer).toEqual({ status: 'see_front_desk' });
+    expect(await kiosk.memberStanding(target.gymId, person.id, true)).toEqual({ memberId: person.id, status: 'front_desk', reasons: ['credential'],
+      credentialTypes: [type.name] });
     // A renewal lets them in again at once.
     await held(target, type.id, person.id, '2027-03-01');
     expect(await bothKioskPaths(target, person)).toEqual(['checked_in', 'checked_in']);
@@ -182,10 +187,90 @@ describe('the credential check-in requirement against PostgreSQL and forced RLS'
     clock.set('2026-03-20T15:00:00Z');
     expect(await namePin(target, early)).toBe('see_front_desk');
     expect(await namePin(target, late)).toBe('checked_in');
-    // A record that expired before the requirement turned on counts from its expiry, so its holder is refused already.
+    // A record that expired before the requirement turned on gets its grace from the turn-on, not the expiry.
     const lapsed = await member(target, {}, '2025-06-01T15:00:00Z');
     await held(target, type.id, lapsed.id, '2025-12-01');
+    expect(await db.forGym(target.gymId, async tx => (await checkinShortfalls(tx, { memberId: lapsed.id, day: '2026-03-14', timezone }))
+      .map(item => [item.lackingSince, item.refusedFrom, item.refused]))).toEqual([['2026-03-01', '2026-03-15', false]]);
     expect(await namePin(target, lapsed)).toBe('see_front_desk');
+    // One that expired after the turn-on counts from the day after its expiry.
+    const later = await member(target, {}, '2025-06-01T15:00:00Z');
+    await held(target, type.id, later.id, '2026-03-05');
+    expect(await db.forGym(target.gymId, async tx => (await checkinShortfalls(tx, { memberId: later.id, day: '2026-03-20', timezone }))
+      .map(item => [item.lackingSince, item.refusedFrom, item.refused]))).toEqual([['2026-03-06', '2026-03-20', true]]);
+  });
+
+  it('refuses nobody on the day the requirement turns on, however long ago their record expired', async () => {
+    const target = await gym(), type = await factory('credentialTypes', target.gymId, { name: 'Turned on late', holders: 'members' });
+    const lapsed = await member(target, {}, '2024-01-05T15:00:00Z');
+    await held(target, type.id, lapsed.id, '2025-06-01');
+    clock.set('2026-03-20T15:00:00Z');
+    expect((await setOption(target, 'owner', type.id, { revision: type.revision, requiredToCheckIn: true, checkInGraceDays: 14 })).status).toBe(200);
+    expect(await namePin(target, lapsed)).toBe('checked_in');
+    await clearVisits(target, lapsed.id);
+    // Grace counts from 03-20 New York: the last day is 04-02, and 04-03 refuses.
+    clock.set('2026-04-03T03:59:00Z');
+    expect(await namePin(target, lapsed)).toBe('checked_in');
+    await clearVisits(target, lapsed.id);
+    clock.set('2026-04-03T04:00:00Z');
+    expect(await namePin(target, lapsed)).toBe('see_front_desk');
+  });
+
+  it('turns the requirement off when a type comes to hold only staff, and restarts it when it holds members again or is restored', async () => {
+    const target = await gym(), types = createCredentialTypesService({ scope: db.forGym, clock });
+    const owner = { gymId: target.gymId, userId: target.users.owner, roles: ['owner'] as StaffRole[], timezone };
+    const person = await member(target);
+    const option = async (id: string) => (await db.forGym(target.gymId, tx => tx.select().from(credentialTypes).where(eq(credentialTypes.id, id))))[0]!;
+    const audits = (id: string) => db.forGym(target.gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.targetId, id))
+      .orderBy(asc(auditEvents.createdAt), asc(auditEvents.id)));
+    const turnOff = (id: string) => db.forGym(target.gymId, tx => tx.update(credentialTypes)
+      .set({ requiredToCheckIn: false, checkInRequiredSince: null }).where(eq(credentialTypes.id, id)));
+
+    // Holders set to staff in June: the requirement goes off, and back to members in September it stays off.
+    const moved = await required(target);
+    clock.set('2026-06-10T15:00:00Z');
+    const toStaff = (await types.update(owner, moved.id, { revision: moved.revision, holders: 'staff' })).data;
+    expect(toStaff).toMatchObject({ holders: 'staff', requiredToCheckIn: false, checkInRequiredSince: null });
+    expect((await audits(moved.id)).at(-1)).toMatchObject({ action: 'credential.type.updated',
+      before: { holders: 'members', requiredToCheckIn: true, checkInRequiredSince: '2026-01-01T15:00:00.000Z' },
+      after: { holders: 'staff', requiredToCheckIn: false, checkInRequiredSince: null } });
+    clock.set('2026-09-01T15:00:00Z');
+    expect((await types.update(owner, moved.id, { revision: toStaff.revision, holders: 'members' })).data)
+      .toMatchObject({ holders: 'members', requiredToCheckIn: false, checkInRequiredSince: null });
+    expect(await namePin(target, person)).toBe('checked_in');
+    await clearVisits(target, person.id);
+    // An edit that leaves the holders alone leaves the date alone.
+    const kept = await required(target);
+    expect((await types.update(owner, kept.id, { revision: kept.revision, name: 'Renamed ' + kept.id.slice(-6) })).data)
+      .toMatchObject({ requiredToCheckIn: true, checkInRequiredSince: '2026-01-01T15:00:00.000Z' });
+    expect((await audits(kept.id)).at(-1)!.after).not.toHaveProperty('checkInRequiredSince');
+    await turnOff(kept.id);
+
+    // A staff type still carrying a requirement from before starts it afresh once it holds members.
+    const legacy = await required(target, { holders: 'staff' });
+    const toBoth = (await types.update(owner, legacy.id, { revision: legacy.revision, holders: 'both' })).data;
+    expect(toBoth).toMatchObject({ holders: 'both', requiredToCheckIn: true, checkInRequiredSince: '2026-09-01T15:00:00.000Z' });
+    expect(await namePin(target, person)).toBe('checked_in');
+    await clearVisits(target, person.id);
+    await turnOff(legacy.id);
+
+    // Archived in March and restored in September: the date restarts at the restore.
+    const archived = await required(target);
+    clock.set('2026-03-01T15:00:00Z');
+    const off = (await types.archive(owner, archived.id, { revision: archived.revision })).data;
+    expect((await option(archived.id)).checkInRequiredSince).toEqual(new Date('2026-01-01T15:00:00Z'));
+    clock.set('2026-09-01T15:00:00Z');
+    expect((await types.restore(owner, archived.id, { revision: off.revision })).data)
+      .toMatchObject({ archivedAt: null, requiredToCheckIn: true, checkInRequiredSince: '2026-09-01T15:00:00.000Z' });
+    expect((await audits(archived.id)).at(-1)).toMatchObject({ action: 'credential.type.restored',
+      after: { requiredToCheckIn: true, checkInRequiredSince: '2026-09-01T15:00:00.000Z' } });
+    expect(await namePin(target, person)).toBe('checked_in');
+    await clearVisits(target, person.id);
+    clock.set('2026-09-15T15:00:00Z');
+    expect(await namePin(target, person)).toBe('see_front_desk');
+    // A type restored without the requirement keeps no date.
+    const plain = await factory('credentialTypes', target.gymId, { holders: 'members', archivedAt: new Date('2026-02-01T15:00:00Z') });
+    expect((await types.restore(owner, plain.id, { revision: plain.revision })).data).toMatchObject({ requiredToCheckIn: false, checkInRequiredSince: null });
   });
 
   it('counts only a held record: a pending submission or a revoked record is not, a linked staff profile\'s record is', async () => {
@@ -255,6 +340,52 @@ describe('the credential check-in requirement against PostgreSQL and forced RLS'
     expect((await staffCheckIn(target, 'front_desk', { memberId: person.id, occurredAt: '2026-03-16T03:59:00.000Z' })).status).toBe(200);
     expect((await staffCheckIn(target, 'front_desk', { memberId: person.id, occurredAt: '2026-03-16T04:00:00.000Z' })).status).toBe(409);
     expect(await overrides(target)).toHaveLength(0);
+  });
+
+  it('names the missing types in the staff standing view, a restricted one only to roles that read it', async () => {
+    const target = await gym(), open = await required(target, { name: 'Governing body membership' });
+    const check = await required(target, { name: 'Background check', restricted: true });
+    const both = await member(target), onlyRestricted = await member(target);
+    await held(target, open.id, onlyRestricted.id, '2027-01-01');
+    clock.set('2026-03-20T15:00:00Z');
+    const standing = async (role: StaffRole, memberId: string) => {
+      const response = await app(target, role, createKioskCheckinRoutes(kiosk)).request(`/api/kiosk/standing/${memberId}`);
+      return { status: response.status, body: response.status === 200 ? c.kioskStandingResponseSchema.parse(await response.json()).data : null };
+    };
+    for (const role of staffRoles) {
+      const restricted = canStaff([role], 'credentials.restricted');
+      const missing = await standing(role, both.id), hidden = await standing(role, onlyRestricted.id);
+      expect(missing.status, role).toBe(canStaff([role], 'members.read') ? 200 : 403);
+      if (missing.status !== 200) continue;
+      expect(missing.body, role).toMatchObject({ status: 'front_desk', reasons: ['credential'],
+        credentialTypes: restricted ? [check.name, open.name] : [open.name] });
+      // Only the restricted type is missing: a role that can't read it learns that a requirement refuses, never which.
+      expect(hidden.body, role).toMatchObject({ status: 'front_desk', reasons: ['credential'], credentialTypes: restricted ? [check.name] : [] });
+    }
+    // A member the requirement doesn't refuse carries no list.
+    await held(target, open.id, both.id, '2027-01-01');
+    await held(target, check.id, both.id, '2027-01-01');
+    expect((await standing('owner', both.id)).body).toEqual({ memberId: both.id, status: 'ok', reasons: [] });
+    // Another gym's member is not found.
+    const other = await gym(), foreign = await member(other);
+    expect((await standing('owner', foreign.id)).status).toBe(404);
+  });
+
+  it('records one visit and one override row when two staff check-ins with a reason race', async () => {
+    const target = await gym(), type = await required(target), person = await member(target);
+    await held(target, type.id, person.id, '2026-01-31');
+    clock.set('2026-03-20T15:00:00Z');
+    const reasons = ['Renewal shown on paper', 'Card at home', 'Head coach approved'];
+    const responses = await Promise.all(reasons.map(overrideReason => staffCheckIn(target, 'front_desk', { memberId: person.id, overrideReason })));
+    expect(responses.map(response => response.status)).toEqual([200, 200, 200]);
+    const ids = new Set(await Promise.all(responses.map(async response => c.recordAttendanceResponseSchema.parse(await response.json()).data.id)));
+    const recorded = await visits(target, person.id);
+    expect(recorded).toHaveLength(1);
+    expect([...ids]).toEqual([recorded[0]!.id]);
+    const audits = await overrides(target);
+    expect(audits).toHaveLength(1);
+    expect(audits[0]).toMatchObject({ targetId: recorded[0]!.id, after: { memberId: person.id, typeIds: [type.id] } });
+    expect(reasons).toContain((audits[0]!.after as { reason: string }).reason);
   });
 
   it('keeps another gym\'s requirement and members apart', async () => {
