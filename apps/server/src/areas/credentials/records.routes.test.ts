@@ -83,6 +83,19 @@ describe('credential records against PostgreSQL and forced RLS', () => {
     expect((await db.forGym(gyms.a.gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.targetId, record.id)))).map(event => event.action))
       .toEqual(['credential.record.added', 'credential.record.updated', 'credential.record.revoked']);
   });
+  it('clears an expiry date a waiting submission kept from before its type stopped expiring, and keeps it otherwise', async () => {
+    const sam = await coach();
+    const pending = await gyms.factory('credentialRecords', gyms.a.gymId, { typeId: coachCert, staffProfileId: sam.id, status: 'pending',
+      expiresOn: '2027-06-30', submittedBy: gyms.a.users.coach });
+    const owner = app();
+    // Another date is refused; an edit that leaves the date alone keeps it; clearing it is allowed.
+    expect((await send(owner, 'PATCH', `/api/credentials/records/${pending.id}`, { revision: 1, expiresOn: '2028-01-01' })).status).toBe(400);
+    const kept = await send(owner, 'PATCH', `/api/credentials/records/${pending.id}`, { revision: 1, issuedOn: '2025-06-30' });
+    expect(c.credentialRecordResponseSchema.parse(await kept.json()).data).toMatchObject({ expiresOn: '2027-06-30', revision: 2 });
+    const cleared = await send(owner, 'PATCH', `/api/credentials/records/${pending.id}`, { revision: 2, expiresOn: null });
+    expect(c.credentialRecordResponseSchema.parse(await cleared.json()).data).toMatchObject({ expiresOn: null, status: 'pending', revision: 3 });
+    expect((await send(app('owner', gyms.b), 'PATCH', `/api/credentials/records/${pending.id}`, { revision: 3, expiresOn: null })).status).toBe(404);
+  });
   it('refuses a number on a type without one, a number or file on a restricted type, and a wrong holder or expiry', async () => {
     const kim = await member(), sam = await coach();
     const refused = async (body: Record<string, unknown>, status = 400) => {

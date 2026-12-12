@@ -33,11 +33,10 @@ export function createPortalCredentialService(options: {
   return {
     /**
      * Whether the gym keeps credentials for members: a type members hold that isn't archived. Restricted types never
-     * reach the portal, so they don't count. The portal lists its Credentials page only then.
+     * reach the portal, so they don't count. The portal lists its Credentials page only then. No record is read.
      */
     async keptForMembers(identity: PortalIdentity): Promise<boolean> {
-      const { types } = await read(identity, queries => queries.credentials());
-      return types.some(type => type.archivedAt === null && forHolder(type));
+      return read(identity, queries => queries.keepsMemberCredentials());
     },
     /** Each member the login reads, with their credentials; restricted types never reach the portal. */
     async list(identity: PortalIdentity, timezone: string): Promise<{ data: { today: string; members: PortalCredentialMember[] } }> {
@@ -60,12 +59,13 @@ export function createPortalCredentialService(options: {
       const body = portalCredentialSubmissionFieldsSchema.parse(input), fields = submissionFields(body);
       const context = await households.requireMember(identity, body.memberId, 'credentials.self');
       const now = clock.now(), today = localDate(now, timezone);
-      const { member, types, records } = await read(identity, async queries => ({ member: (await queries.member(body.memberId))[0], ...await queries.credentials() }));
+      // A submission waiting on a staff profile linked to the member counts: the holder has one waiting at a time.
+      const { member, types, waiting } = await read(identity, async queries => ({ member: (await queries.member(body.memberId))[0],
+        types: (await queries.credentials()).types, waiting: await queries.credentialWaiting(body.memberId, body.typeId) }));
       if (!member) notFound();
       if (!(await manager(identity, context, today))(member)) throw new AppError('forbidden', 'Adults send their own credentials; the payer sends a child\'s');
       const type = types.find(row => row.id === body.typeId);
       if (!type) throw new AppError('not_found', 'Credential type not found');
-      const waiting = records.some(record => record.memberId === member.id && record.typeId === type.id && record.status === 'pending');
       checkSubmission({ ...type, restricted: false }, fields, { hasFile: bytes !== null, waiting, holder: forHolder(type) });
       const id = uuidv7(now.getTime());
       const uploads = bytes ? await uploadsFor()(identity.gymId) : null;

@@ -112,6 +112,23 @@ describe('portal credentials through the household boundary', () => {
     expect(await reason(bad)).toEqual(['file_type']);
     expect((await (await uploadsFor(f.gymId)).list(`${f.gymId}/credentials/`)).length).toBe(before);
   });
+
+  it('refuses a submission while one waits on a staff profile linked to the member, before storing its file, and only for that member', async () => {
+    const licence = (await factory('credentialTypes', f.gymId, { name: 'Coaching licence', holders: 'both', expires: false,
+      allowsProof: true, allowsSelfSubmission: true })).id;
+    const login = await factory('authUser', f.gymId);
+    const profile = await factory('staffProfiles', f.gymId, { userId: login.id, memberId: f.payer.id });
+    await factory('credentialRecords', f.gymId, { typeId: licence, staffProfileId: profile.id, status: 'pending', submittedBy: login.id });
+    const files = async () => (await (await uploadsFor(f.gymId)).list(`${f.gymId}/credentials/`)).length, before = await files();
+    const refused = await submit(app(payerPrincipal(f)), { memberId: f.payer.id, typeId: licence });
+    expect(refused.status).toBe(409);
+    expect(await reason(refused)).toEqual(['pending']);
+    expect(await files()).toBe(before);
+    // The child has nothing waiting; another household's login can't send for this household's member, nor learn of it.
+    expect((await submit(app(payerPrincipal(f)), { memberId: f.child.id, typeId: licence })).status).toBe(200);
+    expect((await submit(app(otherPayerPrincipal(f)), { memberId: f.payer.id, typeId: licence })).status).toBe(404);
+    expect((await submit(app(otherPayerPrincipal(f)), { memberId: f.outsider.id, typeId: licence })).status).toBe(200);
+  });
 });
 
 describe('whether the portal lists its Credentials page', () => {

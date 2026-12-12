@@ -153,19 +153,27 @@ export function createCredentialRecordsService(options: { scope?: typeof forGym;
         return view(tx, actor, row, type);
       });
     },
-    /** A revoked record stays in the history and no longer counts. */
+    /**
+     * A revoked record stays in the history and no longer counts. One revoked while it waited for review was never
+     * checked, so its file is deleted like a rejected submission's.
+     */
     async revoke(actor: CredentialActor, id: string, input: { revision: number }) {
       const { revision } = c.credentialRecordRevisionRequestSchema.parse(input);
-      return scope(actor.gymId, async tx => {
+      const { result, released } = await scope(actor.gymId, async tx => {
         const { row: before, type } = await lockedRecord(tx, actor, id);
         if (before.status !== 'current' && before.status !== 'pending')
           throw new AppError('conflict', 'The record is already revoked or rejected', { reason: ['closed'] });
-        const guard = revisionGuard(credentialRecords.revision, revision);
-        const row = assertRevised(await tx.update(credentialRecords).set({ status: 'revoked', revision: guard.next })
+        const guard = revisionGuard(credentialRecords.revision, revision), now = clock.now();
+        const revoked = assertRevised(await tx.update(credentialRecords).set({ status: 'revoked', revision: guard.next })
           .where(and(eq(credentialRecords.id, id), guard.matches)).returning());
-        await audit(tx, actor, 'credential.record.revoked', row, recordAudit(before), clock.now());
-        return view(tx, actor, row, type);
+        await audit(tx, actor, 'credential.record.revoked', revoked, recordAudit(before), now);
+        if (before.status !== 'pending') return { result: await view(tx, actor, revoked, type), released: [] };
+        const released = await clearProof(tx, { gymId: actor.gymId, recordId: id, reason: 'revoked', actorUserId: actor.userId, now });
+        const [row] = await tx.select().from(credentialRecords).where(eq(credentialRecords.id, id));
+        return { result: await view(tx, actor, row!, type), released };
       });
+      await releaseProofs(actor.gymId, released, options.uploadsFor);
+      return result;
     },
     /**
      * A member's or a staff profile's credentials: every type that applies to the holder or that it has a record of, each

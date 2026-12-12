@@ -327,3 +327,66 @@ it('reads and submits credentials only for the grant\'s members, never a restric
     await expect(queries.submitCredential(submission(child.id), () => undefined)).rejects.toThrow('access denied');
   });
 });
+it('counts a submission waiting on a staff profile linked to the member, only for the grant\'s members and the gym\'s own', async () => {
+  const here = uuidv7(), there = uuidv7();
+  await factory('gyms', here); await factory('gyms', there);
+  const first = await factory('households', here), second = await factory('households', here), foreign = await factory('households', there);
+  const payer = await factory('authUser', here), adult = await factory('authUser', here), otherPayer = await factory('authUser', here);
+  const member = await factory('members', here, { householdId: first.id }), child = await factory('members', here, { householdId: first.id });
+  const outsider = await factory('members', here, { householdId: second.id }), stranger = await factory('members', there, { householdId: foreign.id });
+  await factory('householdUsers', here, { householdId: first.id, userId: payer.id, scope: 'payer' });
+  await factory('householdUsers', here, { householdId: first.id, userId: adult.id, scope: 'member', memberId: member.id });
+  await factory('householdUsers', here, { householdId: second.id, userId: otherPayer.id, scope: 'payer' });
+  const type = await factory('credentialTypes', here, { name: 'Coaching licence', holders: 'both', allowsSelfSubmission: true });
+  const foreignType = await factory('credentialTypes', there, { name: 'Coaching licence', holders: 'both', allowsSelfSubmission: true });
+  // The member's linked staff profile and the outsider's each hold a waiting submission; so does the other gym's member's.
+  const profileOf = async (gymId: string, memberId: string) => factory('staffProfiles', gymId, { userId: (await factory('authUser', gymId)).id, memberId });
+  for (const [gymId, typeId, memberId] of [[here, type.id, member.id], [here, type.id, outsider.id], [there, foreignType.id, stranger.id]] as const) {
+    const profile = await profileOf(gymId, memberId);
+    await factory('credentialRecords', gymId, { typeId, staffProfileId: profile.id, status: 'pending' });
+  }
+  const user = (userId: string, householdId = first.id) => ({ kind: 'user' as const, gymId: here, householdId, userId });
+  const submission = (memberId: string) => ({ id: uuidv7(), memberId, typeId: type.id, number: null, issuedOn: null, expiresOn: null,
+    proofKey: null, now: new Date('2026-03-01Z') });
+  await database.forHousehold(user(payer.id), async (queries) => {
+    expect(await queries.credentialWaiting(member.id, type.id)).toBe(true);
+    expect(await queries.credentialWaiting(child.id, type.id)).toBe(false);
+    // Another household's member, and another gym's, are outside the grant: nothing is said about them.
+    expect(await queries.credentialWaiting(outsider.id, type.id)).toBe(false);
+    expect(await queries.credentialWaiting(stranger.id, foreignType.id)).toBe(false);
+    const seen: boolean[] = [];
+    await expect(queries.submitCredential(submission(member.id), (_type, waiting) => { seen.push(waiting); if (waiting) throw new Error('waiting'); }))
+      .rejects.toThrow('waiting');
+    expect(seen).toEqual([true]);
+  });
+  await database.forHousehold(user(adult.id), async (queries) => {
+    expect(await queries.credentialWaiting(member.id, type.id)).toBe(true);
+    expect(await queries.credentialWaiting(child.id, type.id)).toBe(false);
+  });
+  await database.forHousehold(user(otherPayer.id, second.id), async (queries) => {
+    expect(await queries.credentialWaiting(outsider.id, type.id)).toBe(true);
+    expect(await queries.credentialWaiting(member.id, type.id)).toBe(false);
+  });
+  // A revoked record on the profile no longer waits.
+  await database.forGym(here, (tx) => tx.update(credentialRecords).set({ status: 'revoked' }).where(eq(credentialRecords.typeId, type.id)));
+  await database.forHousehold(user(payer.id), async (queries) => {
+    expect(await queries.credentialWaiting(member.id, type.id)).toBe(false);
+  });
+});
+it('says whether the gym keeps credentials for members from its types alone, never another gym\'s', async () => {
+  const here = uuidv7(), there = uuidv7();
+  await factory('gyms', here); await factory('gyms', there);
+  const household = await factory('households', here), payer = await factory('authUser', here);
+  await factory('members', here, { householdId: household.id });
+  await factory('householdUsers', here, { householdId: household.id, userId: payer.id, scope: 'payer' });
+  const scope = { kind: 'user' as const, gymId: here, householdId: household.id, userId: payer.id };
+  const kept = () => database.forHousehold(scope, (queries) => queries.keepsMemberCredentials());
+  await factory('credentialTypes', there, { holders: 'members' });
+  expect(await kept()).toBe(false);
+  for (const values of [{ holders: 'staff' }, { holders: 'members', restricted: true }, { holders: 'both', archivedAt: new Date('2026-01-01Z') }]) {
+    await factory('credentialTypes', here, values);
+    expect(await kept()).toBe(false);
+  }
+  await factory('credentialTypes', here, { holders: 'both' });
+  expect(await kept()).toBe(true);
+});

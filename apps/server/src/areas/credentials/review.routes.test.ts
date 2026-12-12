@@ -142,16 +142,37 @@ describe('reviewing submissions against PostgreSQL and forced RLS', () => {
     expect((await row(onProfile.id)).proofKey).toBeNull();
   });
 
-  it('a record without an expiry replaces every earlier one, and one with an expiry never replaces one without', async () => {
-    const lifetime = await gyms.factory('credentialTypes', gyms.a.gymId, { name: 'First aid', holders: 'both', allowsProof: true, allowsSelfSubmission: true });
+  it('a record without an expiry replaces only those issued on or before it, and one with an expiry never replaces one without', async () => {
+    const lifetime = await gyms.factory('credentialTypes', gyms.a.gymId, { name: 'First aid', holders: 'both', expires: false, allowsProof: true, allowsSelfSubmission: true });
+    const store = await uploadsFor(gyms.a.gymId);
     const { member, record } = await submitted(lifetime.id, {}, gyms.a.gymId);
-    await db.forGym(gyms.a.gymId, tx => tx.update(credentialRecords).set({ expiresOn: null }).where(eq(credentialRecords.id, record.id)));
-    const key = `${gyms.a.gymId}/credentials/lifetime-${record.id}/proof`;
-    await (await uploadsFor(gyms.a.gymId)).put(key, new Uint8Array([6]), 'image/png');
-    const earlier = await gyms.factory('credentialRecords', gyms.a.gymId, { typeId: lifetime.id, memberId: member.id, status: 'current',
-      proofKey: key, verifiedBy: gyms.a.users.owner, verifiedAt: new Date('2025-01-01Z') });
+    await db.forGym(gyms.a.gymId, tx => tx.update(credentialRecords).set({ expiresOn: null, issuedOn: '2025-06-01' }).where(eq(credentialRecords.id, record.id)));
+    const current = async (name: string, issuedOn: string | null) => {
+      const key = `${gyms.a.gymId}/credentials/${name}-${record.id}/proof`;
+      await store.put(key, new Uint8Array([6]), 'image/png');
+      return gyms.factory('credentialRecords', gyms.a.gymId, { typeId: lifetime.id, memberId: member.id, status: 'current', issuedOn,
+        proofKey: key, verifiedBy: gyms.a.users.owner, verifiedAt: new Date('2025-01-01Z') });
+    };
+    // The submission was issued 2025-06-01: an older certificate and one the same day give up their scans; a newer one,
+    // sent in by mistake before the older one was approved, and one with no issue date keep theirs.
+    const older = await current('older', '2024-06-01'), sameDay = await current('same', '2025-06-01');
+    const newer = await current('newer', '2026-06-01'), undatedIssue = await current('undated', null);
     expect((await send(app(), 'POST', `/api/credentials/submissions/${record.id}/approve`, { revision: 1 })).status).toBe(200);
-    expect((await row(earlier.id)).proofKey).toBeNull();
+    expect((await row(older.id)).proofKey).toBeNull();
+    expect((await row(sameDay.id)).proofKey).toBeNull();
+    expect((await row(newer.id)).proofKey).not.toBeNull();
+    expect((await store.head((await row(newer.id)).proofKey!))?.deletedAt).toBeFalsy();
+    expect((await row(undatedIssue.id)).proofKey).not.toBeNull();
+
+    // Without an issue date of its own, it replaces none.
+    const noDates = await submitted(lifetime.id);
+    await db.forGym(gyms.a.gymId, tx => tx.update(credentialRecords).set({ expiresOn: null }).where(eq(credentialRecords.id, noDates.record.id)));
+    const keptKey = `${gyms.a.gymId}/credentials/kept-${noDates.record.id}/proof`;
+    await store.put(keptKey, new Uint8Array([6]), 'image/png');
+    const kept = await gyms.factory('credentialRecords', gyms.a.gymId, { typeId: lifetime.id, memberId: noDates.member.id, status: 'current',
+      issuedOn: '2020-01-01', proofKey: keptKey, verifiedBy: gyms.a.users.owner, verifiedAt: new Date('2025-01-01Z') });
+    expect((await send(app(), 'POST', `/api/credentials/submissions/${noDates.record.id}/approve`, { revision: 1 })).status).toBe(200);
+    expect((await row(kept.id)).proofKey).toBe(keptKey);
 
     const dated = await submitted(card);
     const keep = `${gyms.a.gymId}/credentials/undated-${dated.record.id}/proof`;
@@ -160,6 +181,35 @@ describe('reviewing submissions against PostgreSQL and forced RLS', () => {
       proofKey: keep, verifiedBy: gyms.a.users.owner, verifiedAt: new Date('2025-01-01Z') });
     expect((await send(app(), 'POST', `/api/credentials/submissions/${dated.record.id}/approve`, { revision: 1 })).status).toBe(200);
     expect((await row(undated.id)).proofKey).toBe(keep);
+  });
+
+  it('refuses to approve a submission whose expiry no longer fits its type, clearing nothing, until staff correct it', async () => {
+    const store = await uploadsFor(gyms.a.gymId);
+    // Sent with no expiry before its type started expiring: approving it would clear every dated record's scan.
+    const { member, record } = await submitted(card);
+    await db.forGym(gyms.a.gymId, tx => tx.update(credentialRecords).set({ expiresOn: null }).where(eq(credentialRecords.id, record.id)));
+    const datedKey = `${gyms.a.gymId}/credentials/dated-${record.id}/proof`;
+    await store.put(datedKey, new Uint8Array([8]), 'image/png');
+    const dated = await gyms.factory('credentialRecords', gyms.a.gymId, { typeId: card, memberId: member.id, status: 'current',
+      expiresOn: '2026-12-31', proofKey: datedKey, verifiedBy: gyms.a.users.owner, verifiedAt: new Date('2025-01-01Z') });
+    const refused = await send(app(), 'POST', `/api/credentials/submissions/${record.id}/approve`, { revision: 1 });
+    expect(refused.status).toBe(409);
+    expect(await reasonOf(refused)).toEqual(['expiry_required']);
+    expect(await row(record.id)).toMatchObject({ status: 'pending', revision: 1 });
+    expect((await row(dated.id)).proofKey).toBe(datedKey);
+    expect(queued(record.id)).toHaveLength(0);
+    // Staff add the expiry date; then it approves and replaces what expires on or before it.
+    await db.forGym(gyms.a.gymId, tx => tx.update(credentialRecords).set({ expiresOn: '2027-06-30', revision: 2 }).where(eq(credentialRecords.id, record.id)));
+    expect((await send(app(), 'POST', `/api/credentials/submissions/${record.id}/approve`, { revision: 2 })).status).toBe(200);
+    expect((await row(dated.id)).proofKey).toBeNull();
+
+    // Sent with an expiry before its type stopped expiring.
+    const lifetime = await gyms.factory('credentialTypes', gyms.a.gymId, { name: 'Lifetime card', holders: 'both', expires: false, allowsProof: true, allowsSelfSubmission: true });
+    const stale = await submitted(lifetime.id);
+    const noExpiry = await send(app(), 'POST', `/api/credentials/submissions/${stale.record.id}/approve`, { revision: 1 });
+    expect(noExpiry.status).toBe(409);
+    expect(await reasonOf(noExpiry)).toEqual(['no_expiry']);
+    expect((await row(stale.record.id)).status).toBe('pending');
   });
 
   it('applies the type\'s retention at approval', async () => {

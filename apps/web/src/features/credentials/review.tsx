@@ -40,7 +40,11 @@ export function ReviewDialog({ action, client = submissionClient, close, saved }
       saved(text(kind === 'approve' ? 'approved' : 'rejected'));
     } catch (cause) {
       const conflict = revisionConflict(cause) || (cause instanceof ApiError && cause.reason.includes('not_pending'));
-      if (conflict) { setStale(true); setError(text('stale')); } else setError(text('reviewFailed'));
+      // A submission whose expiry date no longer fits its type: staff correct the date on the holder's credentials first.
+      const expiry = cause instanceof ApiError ? (['expiry_required', 'no_expiry'] as const).find(value => cause.reason.includes(value)) : undefined;
+      if (conflict) { setStale(true); setError(text('stale')); }
+      else if (expiry) setError(text(expiry === 'expiry_required' ? 'approveExpiryRequired' : 'approveNoExpiry', { holder: holderName }));
+      else setError(text('reviewFailed'));
     } finally { inFlight.current = false; setBusy(false); }
   }
   return <Dialog title={text(kind === 'approve' ? 'approveTitle' : 'rejectTitle', { name: typeName })} closeLabel={text('close')} onClose={close} dismissible={!busy}>

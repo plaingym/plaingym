@@ -38,9 +38,13 @@ async function holderOf(tx: Transaction, record: Pick<CredentialRecordRow, 'memb
   const [profile] = await tx.select({ memberId: staffProfiles.memberId }).from(staffProfiles).where(eq(staffProfiles.id, record.staffProfileId!));
   return { memberId: profile?.memberId ?? null, staffProfileIds: [record.staffProfileId!] };
 }
-/** The current records an approved one replaces: those expiring on or before it, or every one when it never expires. */
-const replacedBy = (expiresOn: string | null) => expiresOn === null ? undefined
-  : and(isNotNull(credentialRecords.expiresOn), lte(credentialRecords.expiresOn, expiresOn));
+/**
+ * The current records an approved one replaces: those expiring on or before it; when it never expires, those issued on
+ * or before it (none when either has no issue date), so approving an older certificate never takes a newer one's file.
+ */
+const replacedBy = (approved: Pick<CredentialRecordRow, 'expiresOn' | 'issuedOn'>) => approved.expiresOn !== null
+  ? and(isNotNull(credentialRecords.expiresOn), lte(credentialRecords.expiresOn, approved.expiresOn))
+  : approved.issuedOn !== null ? and(isNotNull(credentialRecords.issuedOn), lte(credentialRecords.issuedOn, approved.issuedOn)) : null;
 
 export function createCredentialReviewService(options: { scope?: typeof forGym; clock?: Clock; jobs?: Jobs; uploadsFor?: ProofUploads } = {}) {
   const scope = options.scope ?? forGym, clock = options.clock ?? systemClock;
@@ -97,20 +101,26 @@ export function createCredentialReviewService(options: { scope?: typeof forGym; 
     },
     /**
      * The submission becomes current, checked by the reviewer now. The type's retention may delete its file, and each
-     * current record of the same type on the holder that it replaces gives up its file: one expiring on or before it
-     * (any when it has no expiry). A record expiring after it, or never when it does, keeps its file.
+     * current record of the same type on the holder that it replaces gives up its file: one expiring on or before it, or,
+     * when it has no expiry, one issued on or before it. A record expiring after it, or never when it does, keeps its
+     * file. A submission whose expiry date no longer fits its type (sent before the type started or stopped expiring)
+     * is refused until staff correct the date.
      */
     async approve(actor: CredentialActor, id: string, input: { revision: number }) {
       const { revision } = c.approveCredentialSubmissionRequestSchema.parse(input);
       const { result, keys } = await withJobTransaction(scope, actor.gymId, async transaction => {
         const { tx } = transaction, now = clock.now();
         const { row: before, type, guard } = await waiting(tx, actor, id, revision);
+        if (type.expires !== (before.expiresOn !== null)) throw new AppError('conflict', type.expires
+          ? 'This credential type now needs an expiry date; add one before approving' : 'This credential type no longer expires; clear the expiry date before approving',
+        { reason: [type.expires ? 'expiry_required' : 'no_expiry'] });
         const updated = assertRevised(await tx.update(credentialRecords).set({ status: 'current', verifiedBy: actor.userId, verifiedAt: now,
           revision: guard.next }).where(and(eq(credentialRecords.id, id), guard.matches)).returning());
         await audit(tx, actor, 'credential.record.approved', updated, before, now);
-        const superseded = await tx.select({ id: credentialRecords.id }).from(credentialRecords).where(and(eq(credentialRecords.typeId, type.id),
+        const replaced = replacedBy(updated);
+        const superseded = replaced ? await tx.select({ id: credentialRecords.id }).from(credentialRecords).where(and(eq(credentialRecords.typeId, type.id),
           holderRecordFilter(await holderOf(tx, updated)), eq(credentialRecords.status, 'current'), ne(credentialRecords.id, id),
-          isNotNull(credentialRecords.proofKey), replacedBy(updated.expiresOn)));
+          isNotNull(credentialRecords.proofKey), replaced)) : [];
         const keys: string[] = [];
         for (const earlier of superseded) keys.push(...await clearProof(tx, { gymId: actor.gymId, recordId: earlier.id, reason: 'superseded', actorUserId: actor.userId, now }));
         keys.push(...await applyProofRetention(tx, { gymId: actor.gymId, recordId: id, type, actorUserId: actor.userId, now }));

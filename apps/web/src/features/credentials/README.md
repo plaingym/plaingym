@@ -18,7 +18,8 @@
   file leaves the record saved and the notice says why.
 * `options/retention.type.tsx`: the type editor's **Proof files** panel (whether staff attach a file, and keep or
   delete it once approved). A type that takes no file yet starts from the install's choice; under the install's forced
-  mode the choice shows fixed; a restricted type shows that it takes none.
+  mode the choice shows fixed; a restricted type shows that it takes none. Turning files off on a type in use says the
+  files its records hold stay.
 * `warning-badge.tsx`: credential warnings where staff act on a person. `useCredentialWarnings` reads every holder a
   screen lists in one `POST /api/credentials/warnings` (under `['credentials', gymId, 'warnings', …]`), and only once
   the cached types list (`credentialKeys.types`) shows a type with warnings on; until then no screen asks. The member
@@ -62,7 +63,9 @@
   when the gym keeps a credential the user holds or could; a restricted one as status and dates.
 * `review.tsx`: **Credentials to review** (`/admin/credentials/review`, linked from Settings → Credentials while a
   type takes submissions or any submission waits) and the approve and reject dialog, which the holder panel also
-  opens for a waiting submission. `CredentialsToReviewLink` ("Credentials to review (n)", on the Members list) and
+  opens for a waiting submission. A refused approval for an expiry date the type no longer fits says how to fix it;
+  the holder panel's waiting submission has its own **Edit**, and the record dialog shows an expiry date a type that
+  stopped expiring kept, so staff can clear it. `CredentialsToReviewLink` ("Credentials to review (n)", on the Members list) and
   `useWaitingSubmissions` count the waiting submissions the user may read from the review list's own read, so a
   restricted type's count only for owners and admins; with none waiting they show nothing.
 

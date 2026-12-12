@@ -104,13 +104,16 @@ only through the staff route, never a public or signed address.
   `always-delete-on-approval`, which makes every type delete on approval and refuses `keep` (`forced`). A
   staff-recorded record is approved when recorded, so under delete on approval it takes no file (`retention`).
 * **Deletion**: `clearProof` clears the key, bumps the record's revision and audits `credential.proof.deleted` with a
-  reason (`superseded`, `approved`, `rejected`, `removed`, `retention`) in the caller's transaction, and
-  `releaseProofs` marks the object deleted after commit. A renewal clears the record it renews (`records.ts`).
+  reason (`superseded`, `approved`, `rejected`, `revoked`, `removed`, `retention`) in the caller's transaction, and
+  `releaseProofs` marks the object deleted after commit. A renewal clears the record it renews, and revoking a pending
+  record clears its file as a rejection does (`revoked`; `records.ts`).
   `applyProofRetention` is the approval hook: in the approving transaction it clears the record's file when its
   retention deletes on approval. Switching a type to delete on approval clears its approved records' files, a hundred
-  in its own transaction and the rest in the sweep.
+  in its own transaction and the rest in the sweep. Turning `allowsProof` off clears none by itself: the files records
+  hold stay until one of the paths above clears them, and the type panel says so.
 * **Sweep** (`proofs.jobs.ts`, `credentials.proofs.sweep`, hourly): clears files that retention no longer keeps
-  (rejected records; approved ones of a deleting type, or every type under the forced mode), then marks deleted every
+  (rejected records; revoked ones a holder sent that were never checked, `submitted_by` set and `verified_at` null;
+  approved ones of a deleting type, or every type under the forced mode), then marks deleted every
   object under the gym's prefix that no record names and that is over an hour old. That retries a delete that failed
   after commit and removes an upload whose save failed. Erasure keeps its own release job (`members`).
 
@@ -167,19 +170,22 @@ held one and never as current).
   rules checked again; a failed insert releases the file). `updateType` turns submissions on or off for a type.
 * `portal/credentials.ts` (portal area) is the member side, through `forHousehold`: `credentials()` reads the
   household's non-restricted types and the grant's members' records without provider, reference, verifier or proof key,
-  and `submitCredential` inserts a pending record for a member the grant reads, under the same locks. An adult member
+  and `submitCredential` inserts a pending record for a member the grant reads, under the same locks. One waiting is
+  read by `credentialWaiting` on the member and the staff profiles linked to it (only a yes or no leaves the boundary),
+  before the file is stored and again in the inserting transaction. An adult member
   submits for themselves, the payer for the household's children (`managesMember`); another household's member answers
   404. `keptForMembers` answers whether the gym has a type members hold that isn't archived (restricted types never
-  reach it); `GET /api/portal/context` reports it as `memberCredentials`, so the portal lists its Credentials page only
-  then.
+  reach it) with `keepsMemberCredentials`, which reads types only, no records; `GET /api/portal/context` reports it as
+  `memberCredentials`, so the portal lists its Credentials page only then.
 * `review.ts`: `list` (pending records, oldest first, at most 200; restricted ones only for
   `credentials.restricted`), `approve` (status `current`, verified by the reviewer now; clears the proof files of the
   holder's current records of the type it replaces, read with `holderRecordFilter` so a linked member's or profile's
-  rows count: those expiring on or before it, or all of them when it has no expiry, never one expiring later or not
-  at all; then `applyProofRetention`) and `reject` (status `rejected` with a
-  reason; its file is cleared). Each runs in one `withJobTransaction` with `revisionGuard`, audits
+  rows count: those expiring on or before it, or, when it has no expiry, those issued on or before it (none when either
+  has no issue date), never one expiring later or not at all; then `applyProofRetention`) and `reject` (status
+  `rejected` with a reason; its file is cleared). Each runs in one `withJobTransaction` with `revisionGuard`, audits
   `credential.record.approved|rejected`, and enqueues `credentials.review_notice` in the same transaction. A record no
-  longer pending answers 409 `not_pending`.
+  longer pending answers 409 `not_pending`; one whose expiry date no longer fits its type answers 409
+  `expiry_required` or `no_expiry` until staff edit the date.
 * `review.notices.ts` and `review.jobs.ts`: the notice job (lane `notices`) emails the holder in their language
   (`emails/credentials/submissions.ts`): a member through the member notice address rules (no email to an anonymized,
   opted-out or undeliverable address), a staff profile with no linked member at its user's sign-in email. The delivery

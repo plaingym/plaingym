@@ -230,6 +230,74 @@ describe('credential proof files against PostgreSQL and forced RLS', () => {
     expect(erased.files).toEqual([kept]);
   });
 
+  it('revoking a waiting submission deletes its file like a rejection; a revoked checked record keeps its own', async () => {
+    const uploads = await uploadsFor(gyms.a.gymId);
+    const holder = await gyms.factory('members', gyms.a.gymId, { firstName: 'Di', lastName: 'Lo', status: 'active' });
+    const login = await gyms.factory('authUser', gyms.a.gymId);
+    const pending = await gyms.factory('credentialRecords', gyms.a.gymId, { typeId: card, memberId: holder.id, status: 'pending',
+      expiresOn: '2027-06-30', submittedBy: login.id });
+    const sent = await attached(pending.id, pending.revision), key = (await keyOf(pending.id))!;
+    // Another gym's staff find nothing to revoke, and the file stays.
+    expect((await send(app('owner', gyms.b), 'POST', `/api/credentials/records/${pending.id}/revoke`, { revision: sent.revision })).status).toBe(404);
+    expect(await keyOf(pending.id)).toBe(key);
+    const response = await send(app('front_desk'), 'POST', `/api/credentials/records/${pending.id}/revoke`, { revision: sent.revision });
+    expect(response.status, await response.clone().text()).toBe(200);
+    expect(c.credentialRecordResponseSchema.parse(await response.json()).data).toMatchObject({ status: 'revoked', hasProof: false, revision: sent.revision + 2 });
+    expect(await keyOf(pending.id)).toBeNull();
+    expect((await uploads.head(key))?.deletedAt).toBeTruthy();
+    expect(await deletions(pending.id)).toEqual([{ after: { reason: 'revoked' } }]);
+    // A record staff recorded (checked when recorded) keeps its file when revoked, under a type that keeps files.
+    const { record: saved } = await record(card);
+    const withFile = await attached(saved.id, saved.revision), keptKey = (await keyOf(saved.id))!;
+    expect((await send(app(), 'POST', `/api/credentials/records/${saved.id}/revoke`, { revision: withFile.revision })).status).toBe(200);
+    expect(await keyOf(saved.id)).toBe(keptKey);
+    expect(await deletions(saved.id)).toEqual([]);
+  });
+
+  it('the sweep deletes a file a submission revoked while waiting still holds, and keeps an approved record\'s', async () => {
+    const uploads = await uploadsFor(gyms.a.gymId);
+    const holder = await gyms.factory('members', gyms.a.gymId, { firstName: 'Ed', lastName: 'Ma', status: 'active' });
+    const login = await gyms.factory('authUser', gyms.a.gymId);
+    const submission = (values: Record<string, unknown>) => gyms.factory('credentialRecords', gyms.a.gymId, { typeId: card, memberId: holder.id,
+      status: 'pending', expiresOn: '2027-06-30', submittedBy: login.id, ...values });
+    // Revoked before this change cleared files at revoking: never checked, so its file goes.
+    const withdrawn = await submission({});
+    await attached(withdrawn.id, withdrawn.revision);
+    const withdrawnKey = (await keyOf(withdrawn.id))!;
+    // Approved (checked by staff), then revoked: a type that keeps files keeps it.
+    const approved = await submission({});
+    await attached(approved.id, approved.revision);
+    const approvedKey = (await keyOf(approved.id))!;
+    await db.forGym(gyms.a.gymId, async tx => {
+      await tx.update(credentialRecords).set({ status: 'revoked' }).where(eq(credentialRecords.id, withdrawn.id));
+      await tx.update(credentialRecords).set({ status: 'revoked', verifiedBy: gyms.a.users.owner, verifiedAt: gyms.clock.now() })
+        .where(eq(credentialRecords.id, approved.id));
+    });
+    gyms.clock.advance(2 * 3_600_000);
+    const [job] = createCredentialProofJobs(uploadsFor, db.forGym);
+    await job!.handler({}, { jobId: 'sweep', gymId: gyms.a.gymId, timezone, attempt: 1, clock: gyms.clock });
+    expect(await keyOf(withdrawn.id)).toBeNull();
+    expect((await uploads.head(withdrawnKey))?.deletedAt).toBeTruthy();
+    expect(await deletions(withdrawn.id)).toEqual([{ after: { reason: 'revoked' } }]);
+    expect(await keyOf(approved.id)).toBe(approvedKey);
+    expect((await uploads.head(approvedKey))?.deletedAt).toBeFalsy();
+    expect(await deletions(approved.id)).toEqual([]);
+  });
+
+  it('a type that stops taking files keeps the files its records already hold', async () => {
+    const type = await gyms.factory('credentialTypes', gyms.a.gymId, { name: 'Stopping type', holders: 'members', hasNumber: true, expires: true, allowsProof: true });
+    const { record: saved } = await record(type.id);
+    await attached(saved.id, saved.revision);
+    const key = (await keyOf(saved.id))!;
+    const response = await send(app(), 'PUT', `/api/credentials/types/${type.id}/proofs`, { revision: type.revision, allowsProof: false, proofRetention: 'keep' });
+    expect(c.credentialTypeResponseSchema.parse(await response.json()).data).toMatchObject({ allowsProof: false });
+    expect(await keyOf(saved.id)).toBe(key);
+    expect((await (await uploadsFor(gyms.a.gymId)).head(key))?.deletedAt).toBeFalsy();
+    expect(await deletions(saved.id)).toEqual([]);
+    // Staff still read the file, and can remove it.
+    expect((await app('coach').request(`/api/credentials/proofs/${saved.id}`)).status).toBe(200);
+  });
+
   it('reads the install setting once at start', () => {
     expect(proofRetentionFromEnv({})).toBe('keep');
     expect(proofRetentionFromEnv({ CREDENTIAL_PROOF_RETENTION: ' ' })).toBe('keep');

@@ -35,7 +35,9 @@ export function RecordDialog({ action, holder, client, proofs = proofClient, clo
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [stale, setStale] = useState(false);
   const [issuedOn, setIssuedOn] = useState(editing?.issuedOn ?? ''), [expiresOn, setExpiresOn] = useState(editing?.expiresOn ?? '');
   const [suggested, setSuggested] = useState(false);
-  const inFlight = useRef(false), providerHelp = useId(), proofHelp = useId();
+  // An expiry date kept from before the type stopped expiring shows, so staff can clear it; it is sent only when changed.
+  const keptExpiry = !type.expires && !!editing?.expiresOn;
+  const inFlight = useRef(false), providerHelp = useId(), proofHelp = useId(), expiryHelp = useId();
   const title = text(kind + 'Title', { name: type.name });
   // A file goes with the record when the type keeps it: a record staff add is approved as they add it.
   const proofOptions = useProofOptions(type.allowsProof && !type.restricted, proofs);
@@ -55,7 +57,7 @@ export function RecordDialog({ action, holder, client, proofs = proofClient, clo
     if (issuedOn && expiresOn && issuedOn > expiresOn) { setError(text('datesOrder')); return; }
     const fields = {
       ...(type.hasNumber ? { number: field(form, 'number') || null } : {}),
-      issuedOn: issuedOn || null, ...(type.expires ? { expiresOn } : {}),
+      issuedOn: issuedOn || null, ...(type.expires ? { expiresOn } : keptExpiry && expiresOn !== editing?.expiresOn ? { expiresOn: expiresOn || null } : {}),
       provider: field(form, 'provider') || null, reference: field(form, 'reference') || null,
     };
     inFlight.current = true; setBusy(true); setError('');
@@ -89,6 +91,10 @@ export function RecordDialog({ action, holder, client, proofs = proofClient, clo
         {type.expires && <Label className="block min-w-0">{text('expiresOnLabel')}
           <Input name="expiresOn" type="date" min="1900-01-01" max="9999-12-31" required value={expiresOn}
             onChange={event => { setExpiresOn(event.target.value); setSuggested(false); }}/></Label>}
+        {keptExpiry && <div className="min-w-0 space-y-1"><Label className="block min-w-0">{text('expiresOnLabel')}
+          <Input name="expiresOn" type="date" min="1900-01-01" max="9999-12-31" value={expiresOn} aria-describedby={expiryHelp}
+            onChange={event => setExpiresOn(event.target.value)}/></Label>
+          <p id={expiryHelp} className="text-sm text-muted-foreground">{text('keptExpiryHelp')}</p></div>}
         {suggested && <p role="status" className="text-sm text-muted-foreground sm:col-span-2">{text('expirySuggested')}</p>}
         <div className="min-w-0 space-y-1"><Label className="block min-w-0">{text('providerLabel')}
           <Input name="provider" maxLength={200} aria-describedby={providerHelp} defaultValue={editing?.provider ?? ''}/></Label>

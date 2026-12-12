@@ -74,6 +74,9 @@ function CredentialItem({ credential, today, manage, act, review, holderName }: 
       <div className="grid grid-cols-2 gap-2 sm:flex">
         <Button aria-label={submissionsText('approveNamed', { name: type.name, holder: holderName })} onClick={() => review('approve', waiting)}>{submissionsText('approve')}</Button>
         <Button variant="outline" aria-label={submissionsText('rejectNamed', { name: type.name, holder: holderName })} onClick={() => review('reject', waiting)}>{submissionsText('reject')}</Button>
+        {/* Staff correct what was sent (an expiry date the type no longer fits, say) before approving it. */}
+        {waiting.id !== record?.id && <Button variant="outline" aria-label={submissionsText('editNamed', { name: type.name, holder: holderName })}
+          onClick={() => act({ kind: 'edit', type, record: waiting })}>{text('edit')}</Button>}
       </div>
     </div>}
     {older.length > 0 && <Disclosure summary={text('history')}>

@@ -180,6 +180,16 @@ export async function householdQueries(tx: Transaction, scope: HouseholdScope) {
     templateIds ? inArray(waiverSignatures.templateId, [...templateIds]) : undefined);
   const privateBookingPredicate = (requested: readonly string[], ...rest: (SQL | undefined)[]) => and(eq(privateBookings.gymId, grant.gymId),
     inArray(privateBookings.memberId, memberIds), inArray(privateBookings.memberId, [...requested]), ...rest);
+  /** Whether a pending record of the type waits on this granted member or on a staff profile linked to it. */
+  const credentialWaitingFor = async (memberId: string, typeId: string) => {
+    const linkedProfiles = tx.select({ id: staffProfiles.id }).from(staffProfiles).where(and(eq(staffProfiles.gymId, grant.gymId),
+      eq(staffProfiles.memberId, memberId), inArray(staffProfiles.memberId, memberIds)));
+    const [waiting] = await tx.select({ id: credentialRecords.id }).from(credentialRecords).where(and(eq(credentialRecords.gymId, grant.gymId),
+      eq(credentialRecords.typeId, typeId), eq(credentialRecords.status, 'pending'),
+      or(and(eq(credentialRecords.memberId, memberId), inArray(credentialRecords.memberId, memberIds)),
+        inArray(credentialRecords.staffProfileId, linkedProfiles)))).limit(1);
+    return !!waiting;
+  };
   /**
    * A household's private lesson rows: the price and how it was paid only for the household that paid, and the invoice,
    * the payer's, only for a payer login of that household. `paidHere` says whether this household paid. `creditExpiresAt`
@@ -523,9 +533,27 @@ export async function householdQueries(tx: Transaction, scope: HouseholdScope) {
       return { types, records };
     },
     /**
+     * Whether the gym keeps credentials for members: one type members hold that is neither archived nor restricted.
+     * No record is read.
+     */
+    keepsMemberCredentials: async () => {
+      requireAccess(grant.members.kind !== 'none');
+      const [type] = await tx.select({ id: credentialTypes.id }).from(credentialTypes).where(and(eq(credentialTypes.gymId, grant.gymId),
+        eq(credentialTypes.restricted, false), isNull(credentialTypes.archivedAt), ne(credentialTypes.holders, 'staff'))).limit(1);
+      return !!type;
+    },
+    /**
+     * Whether a submission of this type already waits for this granted member, on the member or on a staff profile linked
+     * to it: the holder has one waiting at a time. Only the answer leaves here; a member outside the grant has none.
+     */
+    credentialWaiting: async (memberId: string, typeId: string) => {
+      requireAccess(grant.members.kind !== 'none');
+      return credentialWaitingFor(memberId, typeId);
+    },
+    /**
      * A logged-in household user's submission for one granted member: inserted `pending`, sent by this login, and
      * audited. The type is locked and read here (a restricted or another gym's type is not found) and handed to `check`,
-     * with whether a submission of it already waits for the member, so the caller refuses what the type doesn't take
+     * with whether a submission of it already waits for the member (on it or a staff profile linked to it), so the caller refuses what the type doesn't take
      * in the same transaction. The member is locked, so erasure waits and two submissions don't pass the check together.
      */
     submitCredential: async (input: HouseholdCredentialSubmission, check: (type: HouseholdCredentialType, waiting: boolean) => void) => {
@@ -536,9 +564,7 @@ export async function householdQueries(tx: Transaction, scope: HouseholdScope) {
       const [member] = await tx.select({ id: members.id, anonymizedAt: members.anonymizedAt }).from(members)
         .where(and(memberPredicate, eq(members.id, input.memberId))).for('update');
       requireAccess(!!member && member.anonymizedAt === null);
-      const [waiting] = await tx.select({ id: credentialRecords.id }).from(credentialRecords).where(and(eq(credentialRecords.gymId, grant.gymId),
-        eq(credentialRecords.memberId, input.memberId), eq(credentialRecords.typeId, input.typeId), eq(credentialRecords.status, 'pending'))).limit(1);
-      check(type!, !!waiting);
+      check(type!, await credentialWaitingFor(input.memberId, input.typeId));
       const [row] = await tx.insert(credentialRecords).values({ id: input.id, gymId: grant.gymId, createdAt: input.now, typeId: input.typeId,
         memberId: input.memberId, number: input.number, issuedOn: input.issuedOn, expiresOn: input.expiresOn, status: 'pending',
         proofKey: input.proofKey, submittedBy: scope.kind === 'user' ? scope.userId : null }).returning();

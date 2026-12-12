@@ -54,6 +54,8 @@ function ProofForm({ type, install, name, saved, proofs }: Pick<CredentialTypeOp
     {error && <Alert variant="error" focusOnReveal role="alert">{error}</Alert>}
     {notice && <p role="status" className="text-sm text-muted-foreground">{notice}</p>}
     <CheckboxField checked={allows} disabled={busy} onChange={event => setAllows(event.target.checked)} label={text('allows')}/>
+    {/* Turning files off deletes none by itself: those already held stay until another path clears them. */}
+    {!allows && type.inUse && <p className="text-sm text-muted-foreground">{text('filesStay')}</p>}
     {allows && <fieldset className="min-w-0 space-y-1">
       <legend className="mb-1 text-sm font-medium">{text('retentionLegend')}</legend>
       {choice('keep')}

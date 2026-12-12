@@ -146,6 +146,23 @@ describe('the type editor\'s proof files panel', () => {
     expect(screen.getByText('Saving deletes the files this type\'s approved records still hold.')).toBeDefined();
   });
 
+  it('says the files records already hold stay when a type in use stops taking files', async () => {
+    const user = userEvent.setup(), files = proofs(), type = credentialType({ inUse: true });
+    const stay = 'Turning files off deletes none. Files this type\'s records already hold stay until removed from their record or deleted the usual way, such as by a renewal or the holder\'s erasure.';
+    view('owner', <ProofRetentionPanel type={type} client={{} as CredentialClient} saved={vi.fn()} proofs={files}/>);
+    const allows = await screen.findByLabelText('Staff can attach a photo or PDF of the card or certificate');
+    expect(screen.queryByText(stay)).toBeNull();
+    await user.click(allows);
+    expect(screen.getByText(stay)).toBeDefined();
+    await user.click(screen.getByRole('button', { name: 'Save proof files' }));
+    await waitFor(() => expect(files.updateType).toHaveBeenCalledWith(type, { allowsProof: false, proofRetention: 'keep' }));
+    cleanup();
+    // A type no record uses has no files to keep.
+    view('owner', <ProofRetentionPanel type={credentialType({ allowsProof: false })} client={{} as CredentialClient} saved={vi.fn()} proofs={proofs()}/>);
+    await screen.findByLabelText('Staff can attach a photo or PDF of the card or certificate');
+    expect(screen.queryByText(stay)).toBeNull();
+  });
+
   it('shows the forced mode as fixed, and a restricted type as taking no file', async () => {
     const user = userEvent.setup(), files = proofs('always-delete-on-approval'), type = credentialType();
     view('owner', <ProofRetentionPanel type={type} client={{} as CredentialClient} saved={vi.fn()} proofs={files}/>);

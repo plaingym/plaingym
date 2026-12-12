@@ -3,7 +3,7 @@
 // read only through the staff route. A file goes when a renewal supersedes its record, when its type deletes on approval,
 // when a submission is rejected, and with the record's erasure; the record's key is cleared in the same transaction and
 // the object is marked deleted after commit. The hourly sweep retries a delete that failed and removes orphaned uploads.
-import { and, eq, inArray, isNotNull, or } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull, or } from 'drizzle-orm';
 import { credentialRecords, credentialTypes, forGym, revisionGuard, assertRevised, RevisionConflictError, staffProfiles, uuidv7,
   writeAudit, type Transaction } from '@plaingym/db';
 import { AppError, type Clock } from '@plaingym/shared';
@@ -72,7 +72,7 @@ export const proofUploadBytes = c.credentialProofMaxBytes + 64 * 1024;
 export const proofPrefix =(gymId: string) => `${gymId}/credentials/`;
 export const proofKeyFor = (gymId: string, recordId: string, now: Date) => `${proofPrefix(gymId)}${recordId}/${uuidv7(now.getTime())}`;
 
-export type ProofDeletion = 'superseded' | 'approved' | 'rejected' | 'removed' | 'retention';
+export type ProofDeletion = 'superseded' | 'approved' | 'rejected' | 'revoked' | 'removed' | 'retention';
 /**
  * In the caller's transaction: clears the record's proof key, bumps its revision and audits why. Returns the key to
  * release with `releaseProofs` after commit (none when the record holds no file). The audit row never carries the key.
@@ -102,21 +102,29 @@ export async function releaseProofs(gymId: string, keys: readonly string[], uplo
   await releaseFiles(gymId, keys, uploadsFor, 'credentials.proof.release_failed');
 }
 
-/** Approved records (current or revoked since) that still hold a file their retention deletes, and rejected ones. */
+/**
+ * A submission revoked while it waited for review: sent by a holder and never checked. Its file goes like a rejected
+ * one's. A record staff recorded or approved has a checker, and an imported one has no sender.
+ */
+const withdrawn = and(eq(credentialRecords.status, 'revoked'), isNotNull(credentialRecords.submittedBy), isNull(credentialRecords.verifiedAt));
+/** Approved records (current or revoked since) that still hold a file their retention deletes, and rejected or withdrawn submissions. */
 function retiredFilter(install: ProofInstallRetention, typeIds?: readonly string[]) {
   const approved = and(inArray(credentialRecords.status, ['current', 'revoked']),
     install === 'always-delete-on-approval' ? undefined : eq(credentialTypes.proofRetention, 'delete_on_approval'));
   return and(isNotNull(credentialRecords.proofKey), typeIds ? inArray(credentialRecords.typeId, [...typeIds]) : undefined,
-    typeIds ? approved : or(eq(credentialRecords.status, 'rejected'), approved));
+    typeIds ? approved : or(eq(credentialRecords.status, 'rejected'), withdrawn, approved));
 }
+/** Why the sweep or a type switch deletes this record's file. */
+const retiredReason = (row: { status: string; submittedBy: string | null; verifiedAt: Date | null }): ProofDeletion =>
+  row.status === 'rejected' ? 'rejected' : row.status === 'revoked' && row.submittedBy !== null && row.verifiedAt === null ? 'revoked' : 'retention';
 /** Records cleared per transaction, so a type switch or the sweep never holds many record locks at once; the sweep takes the rest. */
 const retireBatch = 100;
 async function clearRetired(tx: Transaction, gymId: string, install: ProofInstallRetention, now: Date, actorUserId: string | null, typeIds?: readonly string[]) {
-  const rows = await tx.select({ id: credentialRecords.id, status: credentialRecords.status }).from(credentialRecords)
+  const rows = await tx.select({ id: credentialRecords.id, status: credentialRecords.status, submittedBy: credentialRecords.submittedBy,
+    verifiedAt: credentialRecords.verifiedAt }).from(credentialRecords)
     .innerJoin(credentialTypes, eq(credentialTypes.id, credentialRecords.typeId)).where(retiredFilter(install, typeIds)).limit(retireBatch);
   const keys: string[] = [];
-  for (const row of rows) keys.push(...await clearProof(tx, { gymId, recordId: row.id, actorUserId, now,
-    reason: row.status === 'rejected' ? 'rejected' : 'retention' }));
+  for (const row of rows) keys.push(...await clearProof(tx, { gymId, recordId: row.id, actorUserId, now, reason: retiredReason(row) }));
   return keys;
 }
 
@@ -148,7 +156,10 @@ export function createCredentialProofsService(options: { scope?: typeof forGym; 
     async exists(actor: CredentialActor, recordId: string) {
       await scope(actor.gymId, tx => found(tx, actor, recordId, false));
     },
-    /** Whether a type takes files and what happens to them. Switching to delete on approval deletes approved records' files. */
+    /**
+     * Whether a type takes files and what happens to them. Switching to delete on approval deletes approved records' files;
+     * turning files off deletes none by itself: the files records already hold stay until another path clears them.
+     */
     async updateType(actor: CredentialActor, typeId: string, input: c.UpdateCredentialTypeProofsRequest) {
       const body = c.updateCredentialTypeProofsRequestSchema.parse(input), mode = install();
       const { result, keys } = await scope(actor.gymId, async tx => {
@@ -227,7 +238,7 @@ export function createCredentialProofsService(options: { scope?: typeof forGym; 
     },
     /**
      * The hourly sweep for one gym: files that retention deletes but a record still names (a type switched to delete on
-     * approval, the forced mode set later, a rejected submission), then objects under the gym's prefix no record names and
+     * approval, the forced mode set later, a rejected submission or one revoked while it waited), then objects under the gym's prefix no record names and
      * older than an hour (a delete that failed after commit, or an upload whose save failed).
      */
     async sweep(gymId: string) {

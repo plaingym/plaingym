@@ -203,6 +203,22 @@ describe('reviewing what holders send in', () => {
     expect(await within(dialog).findByText('Someone else reviewed or changed this meanwhile. Close and look again.')).toBeDefined();
   });
 
+  it('says how to fix a submission whose expiry date no longer fits its type, and lets staff approve after', async () => {
+    const user = userEvent.setup();
+    for (const [reason, message] of [['expiry_required', 'This type now needs an expiry date. Add one in Sam Member\'s credentials, then approve.'],
+      ['no_expiry', 'This type no longer expires. Clear the expiry date in Sam Member\'s credentials, then approve.']] as const) {
+      const client = submissions({ list: list(), approve: vi.fn(async () => { throw new ApiError(409, 'conflict', [reason]); }) });
+      view('owner', <CredentialReviewPage client={client}/>);
+      await user.click(await screen.findByRole('button', { name: 'Approve Governing body membership for Sam Member' }));
+      const dialog = await screen.findByRole('dialog');
+      await user.click(within(dialog).getByRole('button', { name: 'Approve' }));
+      expect(await within(dialog).findByRole('alert')).toHaveProperty('textContent', message);
+      // Not a stale review: the button stays, so staff can approve once the date is fixed.
+      expect((within(dialog).getByRole('button', { name: 'Approve' }) as HTMLButtonElement).disabled).toBe(false);
+      cleanup();
+    }
+  });
+
   it('shows a coach the list without review actions', async () => {
     view('coach', <CredentialReviewPage client={submissions({ list: list() })}/>);
     expect(await screen.findByText('M-200')).toBeDefined();
@@ -218,6 +234,22 @@ describe('reviewing what holders send in', () => {
     await user.click(screen.getByRole('button', { name: 'Approve Governing body membership for Sam Member' }));
     await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Approve' }));
     await waitFor(() => expect(client.approve).toHaveBeenCalledWith(waiting));
+  });
+
+  it('lets staff clear an expiry date a submission kept from before its type stopped expiring', async () => {
+    const user = userEvent.setup(), lifetime = credentialType({ expires: false, validityMonths: null, allowsProof: false });
+    const current = credentialRecord({ id: id(31), status: 'current', state: 'current', expiresOn: null, submittedBy: null, hasProof: false });
+    const updateRecord = vi.fn(async () => ({ ...waiting, expiresOn: null, revision: 2 }));
+    const holder = { holder: vi.fn(async () => ({ holder: { kind: 'member', id: id(2), name: 'Sam Member', staffProfileId: null }, today: '2026-03-09',
+      credentials: [{ type: lifetime, state: 'current', record: current, history: [waiting, current] }] })), updateRecord } as unknown as CredentialClient;
+    view('owner', <HolderCredentials holder={{ memberId: id(2) }} client={holder} submissions={submissions()}/>);
+    await user.click(await screen.findByRole('button', { name: 'Edit Governing body membership sent in for Sam Member' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('This type no longer expires. Clear the date to remove it.')).toBeDefined();
+    await user.clear(within(dialog).getByLabelText('Expires on'));
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(updateRecord).toHaveBeenCalledWith(waiting, { number: 'M-200', issuedOn: '2026-03-01', expiresOn: null,
+      provider: null, reference: null }));
   });
 
   it('links Settings → Credentials to the review list while one waits, even with no type taking submissions', async () => {

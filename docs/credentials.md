@@ -34,7 +34,11 @@ record shows who checked it and when.
 
 **Renew** adds a new record for the same type; the earlier one stays unchanged in the history. **Edit**
 corrects a record's details. **Revoke** keeps a record in the history and stops it counting. A revoked
-record doesn't change again.
+record doesn't change again. Revoking a submission still waiting for review deletes its proof file, as
+rejecting it would.
+
+When a type stops expiring, a record that kept its expiry date shows the date on **Edit** with a note, so staff
+can clear it.
 
 A coach or other staff member whose staff profile is linked to a member profile keeps their records on that
 member, so the same records count for both. A staff profile with no linked member keeps its own.
@@ -54,6 +58,11 @@ the file:
 * **Delete it once the record is approved.** The file is only for checking: once a record is approved its
   file is deleted, and the record keeps its number and dates. A record staff add is approved as they add it,
   so it takes no file. Switching a type to this deletes the files its approved records still hold.
+
+Turning proof files off for a type deletes no file by itself: the files its records already hold stay, and staff
+can still open them, until one goes the usual way above (staff remove it, a renewal replaces its record, a
+submission is rejected or revoked while it waits, its type deletes on approval, or the person is erased). The **Proof files**
+panel says so when a type in use is turned off.
 
 A file is a PNG, JPEG, WebP or PDF of at most 10 MB. The server checks the file's contents, not its name, and
 refuses a PDF with scripts, forms or attached files. The admin redraws a photo before sending it, which drops
@@ -81,7 +90,8 @@ A submission carries the number (when the type has one), the dates, and a photo 
 certificate when the type takes proof files, which it then requires. A type that takes no file refuses one.
 It waits for review and never counts as held until approved: a holder with a current or expiring record
 keeps it, and one whose record has expired shows as waiting for review. Each holder
-has at most one submission of a type waiting at a time.
+has at most one submission of a type waiting at a time; a member and the staff profiles linked to it count as
+one holder, so a submission waiting on either side blocks one from the other.
 
 Staff review submissions at **Credentials to review** (`/admin/credentials/review`, oldest first), or on the
 holder's **Credentials** tab, where a waiting one shows with its details. While any submission the user may see
@@ -90,9 +100,12 @@ Credentials** links **Review credentials sent in** (also while a type takes subm
 neither shows anything new. Owners, admins and front desk staff approve or reject (a restricted type's records:
 owners and admins only). Approving makes the record current, checked by the reviewer at that moment, and applies
 the type's proof file choice. It also deletes the files of the holder's current records of that type it
-replaces: those expiring on or before it (all of them when it has no expiry). A record expiring later, or one
-with no expiry when the approved one has one, keeps its file, so approving an older card sent in by mistake
-never deletes the scan of one that expires later. Rejecting needs a reason. The
+replaces: those expiring on or before it, or, when it has no expiry, those issued on or before it (none when
+either has no issue date). A record expiring later, one issued later, or one with no expiry when the approved
+one has one, keeps its file, so approving an older card sent in by mistake never deletes the scan of a newer
+one. A submission whose expiry date no longer fits its type (sent before the type started or stopped expiring)
+can't be approved until staff correct the date: **Edit** it in the waiting submission on the holder's
+**Credentials** tab, then approve. Rejecting needs a reason. The
 holder gets an email either way, in their language, with the reason when rejected; nobody is emailed when the
 holder has no address that takes email.
 
