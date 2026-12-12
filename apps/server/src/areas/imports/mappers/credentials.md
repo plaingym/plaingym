@@ -43,8 +43,9 @@ import's ID and the same fields as a record changed by hand (`recordAudit`), nev
 
 * **Updating a pending record verifies it**, as approving a submission does (`areas/credentials/review.ts`): it
   becomes `current`, verified by the importer, audited `credential.record.approved`; the holder's current records
-  of the type that expire on or before it (all, when it never expires) give up their proof files, and its own
-  goes if its type deletes on approval. No review notice is emailed.
+  of the type that expire on or before it give up their proof files (when it never expires, those issued on or
+  before it; none when either has no issue date), and its own goes if its type deletes on approval. No review notice
+  is emailed.
 * **A later record renews.** A new record renews the holder's latest current record of the type that expires
   before it (any dated one, when the new one never does): audited `credential.record.renewed` with `renews`, and
   that record gives up its proof file, as a renewal recorded by hand does (`records.ts`). Updates in a chunk run

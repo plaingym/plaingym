@@ -116,6 +116,16 @@ function renewedBy<T extends CredentialRecord & { holder: string }>(records: rea
     .sort((a, b) => b.expiresOn!.localeCompare(a.expiresOn!) || b.createdAt.getTime() - a.createdAt.getTime())[0];
 }
 
+/**
+ * Whether approving `approved` replaces `held`, as review decides it (`areas/credentials/review.ts`): one expiring on
+ * or before it, or, when it never expires, one issued on or before it (none when either has no issue date), so verifying
+ * an older certificate never takes a newer one's file.
+ */
+function replacedByApproval(approved: CredentialRecord, held: CredentialRecord): boolean {
+  if (approved.expiresOn !== null) return held.expiresOn !== null && held.expiresOn <= approved.expiresOn;
+  return approved.issuedOn !== null && held.issuedOn !== null && held.issuedOn <= approved.issuedOn;
+}
+
 async function analyze(tx: Reader, rows: readonly CsvRow[], plan: ImportPlanRequest, context: MapperContext): Promise<PlannedRow[]> {
   const file = sourceFile(context, plan), chunk = rows.map(row => file.rows.get(row.rowNumber) ?? parseCredential(row, plan));
   const types = await tx.select().from(credentialTypes).where(and(eq(credentialTypes.gymId, context.gymId), isNull(credentialTypes.archivedAt)));
@@ -243,8 +253,7 @@ async function commit(tx: Transaction, rows: readonly PlannedRow[], context: Map
         if (pending) {
           // As approving it does: the current records it replaces give up their files, then its type's retention applies.
           for (const earlier of records.filter(held => held.id !== record.id && held.holder === record.holder
-            && held.typeId === record.typeId && held.status === 'current'
-            && (record.expiresOn === null || (held.expiresOn !== null && held.expiresOn <= record.expiresOn)))) await supersede(earlier);
+            && held.typeId === record.typeId && held.status === 'current' && replacedByApproval(record, held))) await supersede(earlier);
           const type = types.find(row => row.id === record.typeId)!;
           cleared(record, await applyProofRetention(tx, { gymId, recordId: record.id, type, actorUserId, now }));
         }

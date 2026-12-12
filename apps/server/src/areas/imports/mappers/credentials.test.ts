@@ -195,6 +195,18 @@ describe('credential records from a CSV', () => {
     expect(await audited('credential.record.updated')).toEqual([]);
   });
 
+  it('keeps a newer record\'s file when the waiting one it verifies never expires', async () => {
+    const f = await fixture(), source = services();
+    // The course stopped expiring, and its earlier records kept the dates they had.
+    const record = (issuedOn: string, expiresOn: string | null, status: 'current' | 'pending' = 'current') =>
+      withProof(source.storage, { typeId: f.course.id, memberId: f.member.id, issuedOn, expiresOn, status });
+    const older = await record('2024-03-01', '2025-03-01'), newer = await record('2026-03-01', '2027-03-01');
+    const pending = await record('2025-03-01', null, 'pending');
+    const { job } = await (await source.load([{ email: f.member.email!, credentialType: f.course.id }], { policy: 'update' })).run();
+    expect(job).toMatchObject({ committedRows: 1, errorCount: 0 });
+    expect([await older.deleted(), await pending.deleted(), await newer.deleted()]).toEqual([true, false, false]);
+  });
+
   it('deletes a verified record\'s own file when its type deletes on approval', async () => {
     const f = await fixture(), source = services();
     await database.forGym(gymId, tx => tx.update(credentialTypes).set({ proofRetention: 'delete_on_approval' }).where(eq(credentialTypes.id, f.body.id)));
