@@ -2,6 +2,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { mkdir, writeFile } from 'node:fs/promises';
 import type { Page, TestInfo } from '@playwright/test';
+import { withoutTransitions } from '../responsive.js';
 import { test, expect, gymOrigin, type Person, type RecordId } from '../support.js';
 
 async function check(page: Page, info: TestInfo, name: string) {
@@ -11,7 +12,7 @@ async function check(page: Page, info: TestInfo, name: string) {
       .filter(element => { const box = element.getBoundingClientRect(); return box.width > 0 && (box.height < 44 || (element.matches('button, select') && box.width < 44)); })
       .map(element => element.getAttribute('name') || element.textContent) }));
   expect(sizes.scroll).toBeLessThanOrEqual(sizes.width); expect(sizes.small).toEqual([]);
-  const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
+  const axe = await withoutTransitions(page, () => new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze());
   expect(axe.violations.map(row => row.id)).toEqual([]);
   await mkdir('coverage/discounts', { recursive: true });
   const dialog = page.getByRole('dialog');

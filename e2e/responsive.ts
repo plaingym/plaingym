@@ -153,6 +153,28 @@ export async function accessibleThemes(page: Page, info: TestInfo, name: string,
   }
 }
 
+/**
+ * Run a check with CSS transitions turned off, so axe measures resting colours and not a control
+ * still fading after a save. Waiting for running animations would miss one that starts during the
+ * scan. The rule goes into a same-origin stylesheet through CSSOM (the CSP refuses inline styles).
+ */
+export async function withoutTransitions<T>(page: Page, check: () => Promise<T>): Promise<T> {
+  await page.waitForFunction(() => [...document.styleSheets].some(sheet => !sheet.href || new URL(sheet.href).origin === location.origin), undefined, { timeout: 10_000 });
+  const resting = await page.evaluateHandle(() => {
+    const sheet = [...document.styleSheets].find(sheet => !sheet.href || new URL(sheet.href).origin === location.origin);
+    if (!sheet) throw new Error('No same-origin stylesheet to turn transitions off');
+    const rule = sheet.cssRules[sheet.insertRule('*, *::before, *::after { transition: none !important; }', sheet.cssRules.length)];
+    return { sheet, rule };
+  });
+  try {
+    return await check();
+  } finally {
+    await resting.evaluate(({ sheet, rule }) => { const index = [...sheet.cssRules].indexOf(rule); if (index >= 0) sheet.deleteRule(index); })
+      .catch((error: unknown) => { if (!/Execution context was destroyed|Target .*closed/.test(String(error))) throw error; });
+    await resting.dispose();
+  }
+}
+
 /** Reach a control by Tab alone, with a bounded search that fails on a keyboard trap. */
 export async function tabTo(page: Page, target: Locator) {
   await expect(target).toBeVisible();
