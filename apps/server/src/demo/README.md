@@ -296,8 +296,12 @@ sessions and audits. Deleting a sandbox also removes its three deterministic
 `owner/coach/student.<gym-id>@example.invalid` identities in the same transaction,
 after the gym's rows and each in its own savepoint: an identity that another gym
 still references (a staff role, a household login or a portal invitation) stays,
-so it never blocks or rolls back the deletion. The `demo.sandbox_deleted` log line
-names the kept ones (`keptLogins`, e.g. `owner,student`). Ordinary install-wide
+so it never blocks or rolls back the deletion; so does one whose delete deadlocks
+with another deletion. The `demo.sandbox_deleted` log line names the kept ones
+(`keptLogins`, e.g. `owner,student`). The same deletion then sweeps up to 50
+seeded-form logins, in ID order, whose gym no longer exists and that nothing
+references, each in its own savepoint, so a login kept for another sandbox goes
+once that sandbox is deleted too. Ordinary install-wide
 identities remain shared. So that no gym comes to reference another sandbox's
 identity, demo mode refuses an address in another sandbox's seeded form wherever a
 visitor names a login's address (staff invitations, household logins and `/join`),
@@ -459,7 +463,8 @@ tags, coaches and capacities, the class whose next session is cancelled, the cri
 each sample member's promotions, the student's promotions and waitlist class, the coaches' ranks and bios, the cover
 requests, the website text and contact details, the private lesson descriptions, the round timers, the display's
 creed and rules sheet, and its credentials (`credentials`: its governing bodies, none in `functional-fitness` and two in
-`judo`, and the class tag of a kids class whose coaches need the safeguarding course). Members, households, ages, attendance patterns, billing, waivers, SMS and the coaches' names are
+`judo`, and the class tag whose coaches need the safeguarding course: **Kids**, which every kids or teen class carries and
+no adult class does; the mat seed creates it when the pack has no such tag). Members, households, ages, attendance patterns, billing, waivers, SMS and the coaches' names are
 the same in every flavour.
 
 A class belongs to its track's program unless its template names others (`programs`; the open session names none).

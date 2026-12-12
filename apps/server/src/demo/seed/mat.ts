@@ -89,6 +89,10 @@ export function matSeed(options: { scope?: typeof forGym; clock?: Clock } = {}):
 
     const coaches = new Map((await createStaffProfileService(scope).listProfiles(gymId, page)).data.map((row) => [row.displayName, row.id]));
     const tags = new Map((await schedule.listTags(gymId, page)).data.map((row) => [row.name, row.id]));
+    if (!tags.has(flavour.credentials.kidsTag)) {
+      const created = await schedule.createTag(actor, { name: flavour.credentials.kidsTag });
+      tags.set(created.name, created.id);
+    }
     const existing = (await schedule.listTemplates(gymId, page)).data;
     for (const item of flavour.templates) for (const weekday of item.weekdays) {
       if (existing.some((row) => row.name === item.name && row.weekday === weekday && row.localStartTime === item.time)) continue;

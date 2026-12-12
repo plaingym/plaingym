@@ -55,7 +55,7 @@ use a test Stripe key ([going-live.md](going-live.md#1-try-it-in-test-mode-optio
 * **Credentials are kept** ([credentials.md](credentials.md)). Every coach has a **Background check**
   (restricted: only the owner and admins see it), a **Safeguarding course** and **First aid**; one coach's
   first aid has lapsed and a few records expire within 30 days. The safeguarding course is needed to coach
-  classes with one of the kids classes' tags, and every coach holds it. In the martial arts flavours members
+  classes tagged **Kids** (every kids or teen class, and no adult class), and every coach holds it. In the martial arts flavours members
   hold a **National governing body** membership (the judo club also a **Regional governing body**), needed to
   check in after two weeks' grace: a few expire soon, and Owen Murphy's lapsed weeks ago, so the kiosk
   refuses him. Warnings, reminders 30 and 7 days ahead, the weekly staff digest and the dashboard tile are on,

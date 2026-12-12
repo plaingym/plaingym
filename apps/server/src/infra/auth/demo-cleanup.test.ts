@@ -20,7 +20,7 @@ import { FakeEmail } from '../email/index.js';
 import { createAccountService } from './accounts.js';
 import { authConfig } from './config.js';
 import { createAuthService } from './service.js';
-import { isOtherSandboxLogin } from './demo-cleanup.js';
+import { deleteDemoIdentities, isOtherSandboxLogin } from './demo-cleanup.js';
 
 const db = useTestDatabase(), factory = createFactories(db);
 const env = { AUTH_SECRET: 'demo-cleanup-secret-with-more-than-32-characters', TENANCY: 'multi', AUTH_PASSWORD_LOGIN: 'off', NODE_ENV: 'production' };
@@ -63,19 +63,64 @@ describe('deleting a sandbox', () => {
     expect(await f.service.expire(b.gymId)).toBe('removed');
     expect(await db.system.sql`select id from gyms where id in (${a.gymId}, ${b.gymId})`).toHaveLength(0);
     const deleted = lines.map(line => JSON.parse(line) as Record<string, unknown>).filter(line => line.event === 'demo.sandbox_deleted');
-    // Sandbox A's owner and student stay while B references them; B's own logins went, as A's references went with A.
+    // Sandbox A's owner and student stayed while B referenced them; once B is gone too, no seeded login of either remains.
     expect(deleted).toEqual([expect.objectContaining({ gymId: a.gymId, keptLogins: 'owner,student' }),
       expect.objectContaining({ gymId: b.gymId, keptLogins: '' })]);
-    expect(await accounts().findUserByEmail(demoEmail(a.gymId, 'owner'))).toEqual({ id: ownerA.id });
-    expect(await accounts().findUserByEmail(demoEmail(a.gymId, 'student'))).toEqual({ id: studentA.id });
-    for (const role of ['owner', 'coach', 'student'] as const) expect(await accounts().findUserByEmail(demoEmail(b.gymId, role))).toBeNull();
-    expect(await accounts().findUserByEmail(demoEmail(a.gymId, 'coach'))).toBeNull();
+    for (const gymId of [a.gymId, b.gymId])
+      for (const role of ['owner', 'coach', 'student'] as const) expect(await accounts().findUserByEmail(demoEmail(gymId, role))).toBeNull();
     // Both slots are free again.
     const c = await f.service.create(), d = await f.service.create();
     for (const gymId of [c.gymId, d.gymId]) {
       const [gym] = await db.system.sql<{ revision: number }[]>`select revision from gyms where id = ${gymId}`;
       expect(await f.deletion.remove(gymId, gym!.revision)).toBe('removed');
     }
+  });
+
+  it('keeps a seeded login when deleting it hits a deadlock (40P01), without rolling back the rest', async () => {
+    const f = demoFixture(1), a = await f.service.create();
+    const ownerA = await login(a.gymId, 'owner');
+    await db.system.sql`delete from gyms where id = ${a.gymId}`;
+    const kept = await db.forSystem(async (tx) => {
+      let first = true;
+      const proxy = new Proxy(tx, {
+        get(target, prop, receiver) {
+          if (prop !== 'transaction') return Reflect.get(target, prop, receiver);
+          return async (fn: (sp: typeof tx) => Promise<unknown>) => target.transaction(async (sp) => {
+            if (first) {
+              first = false;
+              throw Object.assign(new Error('deadlock detected'), { code: '40P01' });
+            }
+            return fn(sp);
+          });
+        },
+      });
+      return deleteDemoIdentities(proxy, a.gymId);
+    });
+    expect(kept).toEqual(['owner']);
+    expect(await accounts().findUserByEmail(demoEmail(a.gymId, 'owner'))).toEqual({ id: ownerA.id });
+    expect(await accounts().findUserByEmail(demoEmail(a.gymId, 'coach'))).toBeNull();
+    expect(await accounts().findUserByEmail(demoEmail(a.gymId, 'student'))).toBeNull();
+    await db.system.sql`delete from auth_user where id = ${ownerA.id}`;
+  });
+
+  it('sweeps at most 50 orphaned seeded logins per pass', async () => {
+    const f = demoFixture(1), orphanEmails: string[] = [];
+    for (let i = 0; i < 51; i++) {
+      const email = demoEmail(uuidv7(), 'owner');
+      orphanEmails.push(email);
+      await db.system.sql`insert into auth_user (id, name, email, email_verified, created_at, updated_at)
+        values (${uuidv7()}, 'Orphan', ${email}, false, now(), now())`;
+    }
+    const a = await f.service.create();
+    f.clock.advance(24 * 60 * 60 * 1000);
+    expect(await f.service.expire(a.gymId)).toBe('removed');
+    const afterFirst = await db.system.sql<{ email: string }[]>`select email from auth_user where email = any(${orphanEmails})`;
+    expect(afterFirst).toHaveLength(1);
+    const b = await f.service.create();
+    f.clock.advance(24 * 60 * 60 * 1000);
+    expect(await f.service.expire(b.gymId)).toBe('removed');
+    const afterSecond = await db.system.sql<{ email: string }[]>`select email from auth_user where email = any(${orphanEmails})`;
+    expect(afterSecond).toHaveLength(0);
   });
 });
 

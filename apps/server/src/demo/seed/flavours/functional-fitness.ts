@@ -17,8 +17,8 @@ const templates: readonly DemoClassTemplate[] = [
   template('Lunchtime Conditioning', [1, 3], '12:00', 60, 'adult', ['Conditioning'], 'Sam Okafor'),
   template('All Levels', [1, 2, 3, 4], '18:00', 75, 'adult', ['Strength', 'Conditioning'], 'Ana Ribeiro', { capacity: 30 }),
   template('Weightlifting', [2, 4], '19:30', 60, 'adult', ['Weightlifting'], 'Sam Okafor'),
-  template('Teen Strength', [2, 4], '17:00', 45, 'kids', ['Strength'], 'Priya Nair', { capacity: 20 }),
-  template('Teen Strength', [6], '09:00', 45, 'kids', ['Strength'], 'Priya Nair', { capacity: 20 }),
+  template('Teen Strength', [2, 4], '17:00', 45, 'kids', ['Strength', 'Kids'], 'Priya Nair', { capacity: 20 }),
+  template('Teen Strength', [6], '09:00', 45, 'kids', ['Strength', 'Kids'], 'Priya Nair', { capacity: 20 }),
   template('Open Gym', [6], '10:30', 120, 'adult', ['Open Gym'], null, { programs: [] }),
 ];
 
@@ -83,5 +83,5 @@ export const flavour: DemoFlavour = {
     ],
   },
   // Its members join no governing body; its staff keep the credentials every flavour does.
-  credentials: { governingBodies: [], kidsTag: 'Strength' },
+  credentials: { governingBodies: [], kidsTag: 'Kids' },
 };

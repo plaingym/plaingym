@@ -20,8 +20,9 @@ export async function expectValidFlavour(flavour: DemoFlavour, file: string) {
   for (const name of Object.values(flavour.programs)) expect(program(name), name).toBeDefined();
 
   const tags = new Set(pack.classTags.map((tag) => tag.name)), coaches: readonly string[] = demoStaff.map((row) => row.displayName);
+  const allowedTags = new Set([...tags, flavour.credentials.kidsTag]);
   for (const item of flavour.templates) {
-    for (const tag of item.tags) expect(tags.has(tag), `${item.name}: ${tag}`).toBe(true);
+    for (const tag of item.tags) expect(allowedTags.has(tag), `${item.name}: ${tag}`).toBe(true);
     // A martial arts pack's class levels are class tags: each class has exactly one.
     if (tags.has('Fundamentals'))
       expect(item.tags.filter((tag) => tag === 'Fundamentals' || tag === 'All Levels'), item.name).toHaveLength(1);
@@ -67,8 +68,12 @@ export async function expectValidFlavour(flavour: DemoFlavour, file: string) {
     expect(flavour.student.promotions.length).toBeGreaterThan(0);
   }
 
-  // The safeguarding requirement covers a tag of a kids class; no governing body is named twice or after a real one.
-  expect(flavour.templates.some((row) => row.track === 'kids' && row.tags.includes(flavour.credentials.kidsTag)), flavour.credentials.kidsTag).toBe(true);
+  // The safeguarding requirement covers a tag that every kids class carries and no adult class has; no governing body is named twice or after a real one.
+  expect(flavour.templates.some((row) => row.track === 'kids')).toBe(true);
+  for (const row of flavour.templates) {
+    if (row.track === 'kids') expect(row.tags, `${row.name} (${row.track})`).toContain(flavour.credentials.kidsTag);
+    else expect(row.tags, `${row.name} (${row.track})`).not.toContain(flavour.credentials.kidsTag);
+  }
   expect(new Set(flavour.credentials.governingBodies).size).toBe(flavour.credentials.governingBodies.length);
   for (const name of flavour.credentials.governingBodies) expect(name).toMatch(/ governing body$/);
 

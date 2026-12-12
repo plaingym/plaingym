@@ -13,8 +13,8 @@ export const demoTemplates: readonly DemoClassTemplate[] = [
   template('No-Gi All Levels', [1, 3], '12:00', 60, 'adult', ['No-Gi', 'All Levels'], 'Sam Okafor'),
   template('Gi All Levels', [1, 2, 3, 4], '18:00', 75, 'adult', ['Gi', 'All Levels'], 'Ana Ribeiro', { capacity: 30 }),
   template('Competition Training', [2, 4], '19:30', 60, 'adult', ['Competition Training', 'No-Gi', 'All Levels'], 'Sam Okafor'),
-  template('Kids BJJ', [2, 4], '17:00', 45, 'kids', ['Gi', 'Fundamentals'], 'Priya Nair', { capacity: 20 }),
-  template('Kids BJJ', [6], '09:00', 45, 'kids', ['Gi', 'All Levels'], 'Priya Nair', { capacity: 20 }),
+  template('Kids BJJ', [2, 4], '17:00', 45, 'kids', ['Gi', 'Fundamentals', 'Kids'], 'Priya Nair', { capacity: 20 }),
+  template('Kids BJJ', [6], '09:00', 45, 'kids', ['Gi', 'All Levels', 'Kids'], 'Priya Nair', { capacity: 20 }),
   template('Open Mat', [6], '10:30', 120, 'adult', ['Open Mat', 'All Levels'], null, { programs: [] }),
 ];
 /** Promotion-ready with the criteria below: Marcus, Sofia, Tom, Ava, and Leo. */
@@ -113,5 +113,5 @@ export const flavour: DemoFlavour = {
   timers: demoTimers,
   creed: demoCreed,
   rules: demoRules,
-  credentials: { governingBodies: ['National governing body'], kidsTag: 'Gi' },
+  credentials: { governingBodies: ['National governing body'], kidsTag: 'Kids' },
 };

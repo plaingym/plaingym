@@ -13,8 +13,8 @@ const templates: readonly DemoClassTemplate[] = [
   template('Lunchtime Pads and Bags', [1, 3], '12:00', 60, 'adult', ['Pad Work', 'Bag Work', 'All Levels'], 'Sam Okafor'),
   template('Muay Thai All Levels', [1, 2, 3, 4], '18:00', 75, 'adult', ['Pad Work', 'Clinch', 'All Levels'], 'Ana Ribeiro', { capacity: 30 }),
   template('Technical Sparring', [2, 4], '19:30', 60, 'adult', ['Sparring', 'All Levels'], 'Sam Okafor'),
-  template('Kids Muay Thai', [2, 4], '17:00', 45, 'kids', ['Pad Work', 'Fundamentals'], 'Priya Nair', { capacity: 20 }),
-  template('Kids Muay Thai', [6], '09:00', 45, 'kids', ['Pad Work', 'All Levels'], 'Priya Nair', { capacity: 20 }),
+  template('Kids Muay Thai', [2, 4], '17:00', 45, 'kids', ['Pad Work', 'Fundamentals', 'Kids'], 'Priya Nair', { capacity: 20 }),
+  template('Kids Muay Thai', [6], '09:00', 45, 'kids', ['Pad Work', 'All Levels', 'Kids'], 'Priya Nair', { capacity: 20 }),
   template('Open Gym', [6], '10:30', 120, 'adult', ['Bag Work', 'All Levels'], null, { programs: [] }),
 ];
 
@@ -80,5 +80,5 @@ export const flavour: DemoFlavour = {
       'Wipe down shared equipment and take your things home.',
     ],
   },
-  credentials: { governingBodies: ['National governing body'], kidsTag: 'Pad Work' },
+  credentials: { governingBodies: ['National governing body'], kidsTag: 'Kids' },
 };

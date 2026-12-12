@@ -13,8 +13,8 @@ const templates: readonly DemoClassTemplate[] = [
   template('Kata All Levels', [1, 3], '12:00', 60, 'adult', ['Kata', 'All Levels'], 'Sam Okafor'),
   template('Karate All Levels', [1, 2, 3, 4], '18:00', 75, 'adult', ['Kihon', 'Kata', 'All Levels'], 'Ana Ribeiro', { capacity: 30 }),
   template('Competition Kumite', [2, 4], '19:30', 60, 'adult', ['Kumite', 'All Levels'], 'Sam Okafor'),
-  template('Kids Karate', [2, 4], '17:00', 45, 'kids', ['Kihon', 'Fundamentals'], 'Priya Nair', { capacity: 20 }),
-  template('Kids Karate', [6], '09:00', 45, 'kids', ['Kata', 'All Levels'], 'Priya Nair', { capacity: 20 }),
+  template('Kids Karate', [2, 4], '17:00', 45, 'kids', ['Kihon', 'Fundamentals', 'Kids'], 'Priya Nair', { capacity: 20 }),
+  template('Kids Karate', [6], '09:00', 45, 'kids', ['Kata', 'All Levels', 'Kids'], 'Priya Nair', { capacity: 20 }),
   template('Open Mat', [6], '10:30', 120, 'adult', ['Kumite', 'All Levels'], null, { programs: [] }),
 ];
 
@@ -107,5 +107,5 @@ export const flavour: DemoFlavour = {
       'Control every strike and kick, and wear the protective gear your coach asks for.',
     ],
   },
-  credentials: { governingBodies: ['National governing body'], kidsTag: 'Kihon' },
+  credentials: { governingBodies: ['National governing body'], kidsTag: 'Kids' },
 };

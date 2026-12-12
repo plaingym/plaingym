@@ -54,8 +54,10 @@ export function createGymDeleteService(options: {
       await removeGymInvitees(tx, gymId);
       const removed = await tx.delete(gyms).where(and(eq(gyms.id, gymId), eq(gyms.revision, deletingRevision.revision), eq(gyms.status, 'deleting'))).returning({ id: gyms.id });
       if (removed.length !== 1) throw new RevisionConflictError();
+      if (!deletingRevision.sandbox) return null;
+      const liveGyms = new Set((await tx.select({ id: gyms.id }).from(gyms)).map((row) => row.id.toLowerCase()));
       // After the gym's rows, each seeded login in its own savepoint: one another gym still references stays, and the gym still goes.
-      return deletingRevision.sandbox ? deleteDemoIdentities(tx, gymId) : null;
+      return deleteDemoIdentities(tx, gymId, liveGyms);
     });
     if (keptLogins) logInfo('demo.sandbox_deleted', { gymId, keptLogins: keptLogins.join(',') });
     return 'removed';
