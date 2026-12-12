@@ -129,6 +129,7 @@ alone ([installs made by the installer](../deploy/README.md#secret-files)).
 | `APP_ENCRYPTION_KEY_FILE` | unset | A file holding `APP_ENCRYPTION_KEY`. |
 | `AUTH_SECRET_FILE` | unset | A file holding `AUTH_SECRET`. |
 | `SETUP_TOKEN_FILE` | unset | A file holding `SETUP_TOKEN`. |
+| `INIT_REGENERATE` | unset | Read by `gym-app init` only: names of bootstrap secrets, separated by commas, whose missing file it may make with a new random value although other secret files exist (as `--regenerate <NAME>` does). Without it the init refuses, naming the file, since the install already uses the value the file held. It never replaces a file that exists. |
 
 ## File storage
 

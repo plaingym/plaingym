@@ -47,8 +47,9 @@ x-secret-files:
 x-origin-nonce-file: &origin_nonce_file /run/plaingym-origin/nonce
 services:
   init:
-    # gym-app init, in the app's own image: keeps every secret file that exists, makes a missing one from 32 random
-    # bytes, checks the HTTPS route and the gym's address, and makes the origin check's value (deploy/README.md,
+    # gym-app init, in the app's own image: keeps every secret file that exists, makes the missing ones from 32 random
+    # bytes on the first start (later, while the other files exist, it refuses to make one unless INIT_REGENERATE names
+    # it), checks the HTTPS route and the gym's address, and makes the origin check's value (deploy/README.md,
     # "Secret files"). It runs before PostgreSQL and the app on every start and exits; it never replaces a secret. As
     # root, so each file gets its reader's owner and mode. The setup-link service prints the link.
     image: ${APP_IMAGE:?set an explicit version or digest}

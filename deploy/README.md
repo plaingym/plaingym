@@ -498,20 +498,30 @@ files. The entrypoint passes it straight through, so a service can run it as
 `POSTGRES_PASSWORD_FILE`. For each secret whose
 `<NAME>_FILE` is set, it keeps an existing file unchanged; a missing one is
 seeded from the variable when that is set, otherwise made from 32 random bytes
-as 64 hex characters (the installer's length). It checks every secret before
+as 64 hex characters (the installer's length). Once any of the other files
+exists, the install already uses the value a missing file held, so the init
+refuses to make a new one, naming the file, unless
+`gym-app init --regenerate <NAME>` (repeated for each, or
+`INIT_REGENERATE=<NAME>,<NAME>` in its environment) names that secret; the
+flag only allows a new value for a missing file and never replaces one. It checks every secret before
 writing the first file, and refuses, naming the variable but never its value: a
 variable that differs from an existing file; a variable that would seed a file
 its reader can't use (an `APP_PASSWORD` or `MAINTENANCE_PASSWORD` that isn't
 URL-safe, an `APP_ENCRYPTION_KEY` that isn't 64 hex characters, an `AUTH_SECRET`
 or `SETUP_TOKEN` under 32 characters, or any value ending in a newline, which its
 file is read without), so correcting it and running the init again
-works; and two `<NAME>_FILE` variables naming one file. A file is written whole
+works; two `<NAME>_FILE` variables naming one file; and a `--regenerate` name
+that isn't a bootstrap secret. A file is written whole
 beside its target and then linked into place, so it never replaces one and a
 stopped run never leaves part of a secret; a directory without hard links (some
 SMB and CIFS mounts) is refused by name before any file is written. Two inits at
-once take turns through a lock file in the directory (`.gym-app-init.lock`, removed
-when each finishes, and by a waiting init once it is a minute old or held for a
-minute), so both end with the one set of files. The init runs
+once take turns through a lock file in each directory (`.gym-app-init.lock`,
+holding a random token, removed when each finishes), so both end with the one set
+of files; a symlinked spelling of a directory shares its lock. An init never waits
+while holding a lock, and removes one it has waited on unchanged for a minute of
+its own time (left by an init that stopped), whatever the file's timestamp says.
+The origin check's files ([HTTPS routes](#https-routes)) are made under their
+directory's lock too. The init runs
 as root (`user: "0"`) with Docker's default capabilities, or at least `CHOWN` and
 `DAC_OVERRIDE`, so each new file gets the owner and mode above and it can read
 every existing one; without root it refuses to create a file.
@@ -537,7 +547,11 @@ reaches the install ([HTTPS routes](#https-routes)).
 Never delete a file the init made: a new one would hold a new value. The roles
 keep the passwords they were created with, and a new `APP_ENCRYPTION_KEY` can't
 read the stored secrets the old one encrypted (only a restore from a backup
-recovers them).
+recovers them). That is why the init refuses to make one while the other files
+exist; `--regenerate` is for a value nothing depends on yet, such as an install
+whose first start stopped part way through making its files, and for a lost
+database password, which PostgreSQL can be given again (`docs/install-nas.md`,
+Backups).
 
 **Installs made by the installer.** `install.sh` writes the six secrets to `.env`
 and as files, and `update.sh` writes the files for an install made before them.
@@ -756,10 +770,11 @@ their owners and modes, the updater pins the app's image in an `.env` this user 
 page and its token answer through Caddy, which stands in for the certificate authority
 with its internal one for a `.localhost` name. A second `up`, a restart, and `down` and
 `up` keep every secret and the pin. With `app_password` and `maintenance_password` deleted,
-the next start's init makes new ones and PostgreSQL refuses the roles until the line
-`docs/install-nas.md` gives under Backups (`ALTER ROLE` for each role, run in the `postgres`
-container) sets their passwords to the files'; the project stopped and started again, setup
-answers again. `node test/nas-https.mjs IMAGE UPDATER_IMAGE` (the same
+the next start's init refuses, naming them; with the `INIT_REGENERATE` line
+`docs/install-nas.md` gives under Backups it makes new ones and PostgreSQL refuses the roles
+until the guide's next line (`ALTER ROLE` for each role, run in the `postgres` container)
+sets their passwords to the files'; the project stopped, the line removed and started again,
+setup answers again. `node test/nas-https.mjs IMAGE UPDATER_IMAGE` (the same
 jobs, amd64) starts each route in turn, with a Caddy standing in for the NAS's proxy (on
 the host's network, appending the visitor as DSM's does) and for `cloudflared` (in the
 tunnel service's place, writing `CF-Connecting-IP`): the setup-link service logs what to

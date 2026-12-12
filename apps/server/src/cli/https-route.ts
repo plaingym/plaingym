@@ -108,44 +108,57 @@ export const opensslCertificate: MakeCertificate = (address, files) => {
 };
 
 /**
- * Keeps local test mode's certificate while it names the address, has 30 days left and matches the key beside it (a
- * start stopped between the two renames leaves a new key beside the old certificate), else makes a new one.
+ * Whether local test mode's certificate can be kept: it names the address, has 30 days left and matches the key beside
+ * it (a start stopped between the two renames leaves a new key beside the old certificate).
  */
-function localCertificate(directory: string, address: string, now: Date, make: MakeCertificate): string {
-  const files = localCertificateFiles(directory);
+function certificateKept(files: LocalCertificateFiles, address: string, now: Date): boolean {
   try {
     const certificate = new X509Certificate(readFileSync(files.certificate));
     const key = createPrivateKey(readFileSync(files.key));
-    if (certificate.checkIP(address) && Date.parse(certificate.validTo) - now.getTime() > 30 * day && certificate.checkPrivateKey(key))
-      return `kept the local test certificate for ${address} ${files.certificate}`;
-  } catch { /* Missing or unreadable: made below. */ }
-  make(address, files);
-  return `made the local test certificate for ${address} ${files.certificate}`;
+    return certificate.checkIP(address) !== undefined && Date.parse(certificate.validTo) - now.getTime() > 30 * day && certificate.checkPrivateKey(key);
+  } catch { return false; }
+}
+
+/** Whether the origin check's file holds a value. */
+function nonceKept(path: string): boolean {
+  try { return nonceShape.test(readFileSync(path, 'utf8').trim()); } catch { return false; }
 }
 
 export interface OriginFileOptions {
   readonly now?: () => Date;
   readonly makeCertificate?: MakeCertificate;
+  /** Makes the directory and takes its init lock before any file is written, returning the release (`gym-app init`'s). */
+  readonly lock?: (directory: string) => () => void;
 }
 
 /**
  * With `PLAINGYM_ORIGIN_NONCE_FILE` set: keeps the origin check's value, or makes a new random one (it is no secret, so
- * a damaged file is replaced), and in local test mode keeps or makes the certificate beside it. One line each.
+ * a damaged file is replaced), and in local test mode keeps or makes the certificate beside it. One line each. When
+ * something is to be made, it checks again and makes it under the directory's lock, so two inits at once never pair
+ * one's certificate with the other's key.
  */
 export function initOriginFiles(env: NodeJS.ProcessEnv, checked: ReturnType<typeof checkRoute>, options: OriginFileOptions = {}): string[] {
   const path = env.PLAINGYM_ORIGIN_NONCE_FILE;
   if (!path) return [];
-  const lines: string[] = [];
-  let existing: string | undefined;
-  try { existing = readFileSync(path, 'utf8').trim(); } catch { existing = undefined; }
-  if (existing !== undefined && nonceShape.test(existing)) lines.push(`kept PLAINGYM_ORIGIN_NONCE_FILE ${path}`);
-  else {
-    replaceFile(path, randomBytes(16).toString('hex'), 0o644);
-    lines.push(`generated PLAINGYM_ORIGIN_NONCE_FILE ${path}`);
-  }
-  if (checked?.route === 'local')
-    lines.push(localCertificate(dirname(path), bareHost(checked.origin), (options.now ?? (() => new Date()))(), options.makeCertificate ?? opensslCertificate));
-  return lines;
+  const directory = dirname(path), files = localCertificateFiles(directory), now = (options.now ?? (() => new Date()))();
+  const address = checked?.route === 'local' ? bareHost(checked.origin) : undefined;
+  const kept = () => nonceKept(path) && (address === undefined || certificateKept(files, address, now));
+  const release = kept() ? undefined : options.lock?.(directory);
+  try {
+    const lines: string[] = [];
+    if (nonceKept(path)) lines.push(`kept PLAINGYM_ORIGIN_NONCE_FILE ${path}`);
+    else {
+      replaceFile(path, randomBytes(16).toString('hex'), 0o644);
+      lines.push(`generated PLAINGYM_ORIGIN_NONCE_FILE ${path}`);
+    }
+    if (address === undefined) return lines;
+    if (certificateKept(files, address, now)) lines.push(`kept the local test certificate for ${address} ${files.certificate}`);
+    else {
+      (options.makeCertificate ?? opensslCertificate)(address, files);
+      lines.push(`made the local test certificate for ${address} ${files.certificate}`);
+    }
+    return lines;
+  } finally { release?.(); }
 }
 
 /** One answer from the gym's address. */

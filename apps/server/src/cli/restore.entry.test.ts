@@ -106,6 +106,15 @@ it('runs the init before the secret files exist, as root only when the process i
   } finally { vi.unstubAllEnvs(); }
 });
 
+it('passes each --regenerate name to the init', async () => {
+  vi.resetModules();
+  process.argv = ['node', 'maintenance.mjs', 'init', '--regenerate', 'AUTH_SECRET', '--regenerate', 'SETUP_TOKEN'];
+  mocks.init.mockReturnValueOnce(0);
+  await import('./restore.entry.js');
+  expect(process.exitCode).toBe(0);
+  expect(mocks.init).toHaveBeenCalledExactlyOnceWith({ root: process.getuid?.() === 0, regenerate: ['AUTH_SECRET', 'SETUP_TOKEN'] }, expect.anything());
+});
+
 it('waits for the setup link with --setup-link, reading no secret file first', async () => {
   vi.resetModules();
   stubSecrets({ SETUP_TOKEN_FILE: join(tmpdir(), 'plaingym-entry-missing', 'setup-token') });
@@ -120,14 +129,14 @@ it('waits for the setup link with --setup-link, reading no secret file first', a
   } finally { vi.unstubAllEnvs(); }
 });
 
-it('refuses any other init argument', async () => {
+it.each([[['--link']], [['--regenerate']], [['--regenerate', 'AUTH_SECRET', '--setup-link']]])('refuses any other init arguments: %j', async extra => {
   vi.resetModules();
   const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
   try {
-    process.argv = ['node', 'maintenance.mjs', 'init', '--link'];
+    process.argv = ['node', 'maintenance.mjs', 'init', ...extra];
     await import('./restore.entry.js');
     expect(process.exitCode).toBe(2);
-    expect(stderr).toHaveBeenCalledWith('Usage: gym-app init [--setup-link]\n');
+    expect(stderr).toHaveBeenCalledWith('Usage: gym-app init [--regenerate <NAME>]... | gym-app init --setup-link\n');
     expect(mocks.init).not.toHaveBeenCalled();
     expect(mocks.setupLink).not.toHaveBeenCalled();
   } finally { stderr.mockRestore(); }

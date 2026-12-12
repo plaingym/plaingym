@@ -393,21 +393,22 @@ holds only the address check's value and local test mode's certificate; the init
 ones if it goes.)
 
 **Never delete a file in the `secrets` volume either**, not even one that looks unused, and
-don't empty it from a shell or another container. The `init` container only checks whether
-each file is there, so on the next start it makes a new value for a missing one without a
-warning. What that breaks depends on the file:
+don't empty it from a shell or another container. While other files are there, the `init`
+container refuses to make a new value for a missing one: its log names the file, and the
+project doesn't start. With every file gone it can't tell that the gym exists, and makes
+all of them new. Put a missing file back if you have a copy. Otherwise it depends on the
+file:
 
-* **The encryption key** (`app_encryption_key`): a new key can't open the payment, email
-  and other settings stored with the old one. Only a [restore](restoring.md) from a backup,
-  with the backup private key, gets the gym back from there.
 * **A database password** (`postgres_password`, `app_password` or `maintenance_password`):
-  PostgreSQL still has the old password. For `app_password` or `maintenance_password` the app
-  can't connect (the `app` container keeps restarting, and the `postgres` container's log says
-  `password authentication failed`); the app never uses `postgres_password`, so a new one
-  shows no sign, but its role's password no longer matches the file either. The
-  database itself is untouched, so don't restore: give PostgreSQL the files' passwords. In
-  Container Manager, select the project's `postgres` container, choose **Action → Open
-  terminal**, and run this line (on another machine, run
+  PostgreSQL still has the old password, and you can give it a new one with nothing lost.
+  Add `INIT_REGENERATE: <NAME>` (the name the log gives, such as `APP_PASSWORD`; separate
+  several with commas) to the `init` service's `environment:` in `compose.yaml`, and start
+  the project. The new file doesn't match PostgreSQL yet: for `app_password` or
+  `maintenance_password` the app can't connect (the `app` container keeps restarting, and
+  the `postgres` container's log says `password authentication failed`); the app never uses
+  `postgres_password`, so a new one shows no sign. Don't restore: give PostgreSQL the
+  files' passwords. In Container Manager, select the project's `postgres` container, choose
+  **Action → Open terminal**, and run this line (on another machine, run
   `docker compose exec postgres sh` in the project folder first):
 
   ```sh
@@ -415,10 +416,19 @@ warning. What that breaks depends on the file:
   ```
 
   It sets each of the three roles' passwords to its file's value (one that already matched
-  stays the same) and prints a line for each. Then stop the project and start it again
-  (Container Manager's **Project** page, **Action → Stop**, then **Action → Start**; on
-  another machine, `docker compose stop` and `docker compose up -d`): the gym is back as it
-  was, with nothing lost.
+  stays the same) and prints a line for each. Then stop the project, remove the
+  `INIT_REGENERATE` line, and start it again (Container Manager's **Project** page,
+  **Action → Stop**, then **Action → Start**; on another machine, `docker compose stop` and
+  `docker compose up -d`): the gym is back as it was.
+* **The encryption key** (`app_encryption_key`): a new key can't open the payment, email
+  and other settings stored with the old one. Only a [restore](restoring.md) from a backup,
+  with the backup private key, gets the gym back from there.
+* **Any other file**: only a [restore](restoring.md) from a backup, with the backup private
+  key, gets the gym back.
+
+If the project's very first start stopped before the setup page ever opened, nothing uses
+the values yet: add `INIT_REGENERATE` with the names the log gives (for any of the files)
+for one start, then remove it.
 
 ## Updates
 
@@ -505,7 +515,7 @@ beside it. Unpack it into the project's folder on the NAS, fill in that `compose
 | The result says `Stopped: this script was saved with Windows line endings` | The editor saved the script with Windows line endings (CRLF). Download it again, fill in its values in DSM's **Text Editor** or an editor set to Unix (LF) line endings ([step 2](#install-with-the-script)), and run the task again. |
 | There's no `plaingym-setup.txt` in the project folder | The script stopped before it made the folder, or before it started the project: read its result as above. |
 | The project folder holds only a `.install-staging` folder, or a `Caddyfile` and `postgres` folder but no `compose.yaml` | A first run stopped partway (the task stopped, or the volume was full). Free space if needed and run the task again: when its `.install-staging` folder is there (File Station or your computer may hide a name starting with a dot), the script removes it and those files and installs. If it stops saying the folder holds files of another install, they aren't its own: choose an empty folder. An empty `.install-staging` folder beside a `compose.yaml` is left by a first run stopped at its very end; the next run removes it. |
-| The `app` container keeps restarting, and the `postgres` container's log says `password authentication failed` | A database password file in the `secrets` volume was deleted, and the `init` container made a new one. Don't restore: give PostgreSQL the files' passwords as [Backups](#backups) shows, then stop the project and start it again. |
+| The `app` container keeps restarting, and the `postgres` container's log says `password authentication failed` | A database password file in the `secrets` volume no longer matches PostgreSQL (one made anew with `INIT_REGENERATE`, say). Give PostgreSQL the files' passwords as [Backups](#backups) shows, then stop the project and start it again. If the whole volume was emptied, the encryption key is new too: see [Backups](#backups) before anything else. |
 | `plaingym-setup.txt` says the setup link is not ready yet | Fix what its `Not yet:` line says for your way in, then run the task again; it keeps everything and writes the link once the address works. |
 | The project doesn't start, saying `GYM_HOSTNAME` or `ACME_EMAIL` "is missing a value" | Fill in the line it names (step 2) and start the project again. |
 | A port is already in use | With the gym's own certificate, the NAS uses ports 80 and 443 itself: see [its step 3](#with-the-gyms-own-certificate), or take the [NAS's proxy](#behind-the-nass-reverse-proxy). In local test mode, port 8443 is taken: stop what uses it. |

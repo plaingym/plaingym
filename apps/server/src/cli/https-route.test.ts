@@ -89,6 +89,31 @@ describe('the origin check files', () => {
     expect(makeCertificate).toHaveBeenCalledTimes(1);
   });
 
+  it('checks again and makes the files under the directory\'s lock, taking none when it keeps them', () => {
+    const env = { ...routeEnv('local', '192.168.1.20:8443'), PLAINGYM_ORIGIN_NONCE_FILE: nonceFile() };
+    const release = vi.fn(), events: string[] = [];
+    const lock = vi.fn((origin: string) => {
+      events.push('lock');
+      // Another init made the value while this one waited: it is kept, and only the certificate is made.
+      mkdirSync(origin, { recursive: true });
+      writeFileSync(nonceFile(), 'a'.repeat(32));
+      return () => { events.push('release'); release(); };
+    });
+    const makeCertificate = vi.fn<MakeCertificate>((_address, files) => {
+      events.push('make');
+      writeFileSync(files.certificate, 'certificate');
+      writeFileSync(files.key, 'key');
+    });
+    expect(initOriginFiles(env, checkRoute(env), { lock, makeCertificate })).toEqual([
+      `kept PLAINGYM_ORIGIN_NONCE_FILE ${nonceFile()}`, `made the local test certificate for 192.168.1.20 ${join(directory, 'origin', 'local-test.crt')}`,
+    ]);
+    expect(lock).toHaveBeenCalledExactlyOnceWith(join(directory, 'origin'));
+    expect(events).toEqual(['lock', 'make', 'release']);
+    const tunnel = { ...routeEnv('tunnel', 'gym.example.org'), PLAINGYM_ORIGIN_NONCE_FILE: nonceFile() };
+    expect(initOriginFiles(tunnel, checkRoute(tunnel), { lock })).toEqual([`kept PLAINGYM_ORIGIN_NONCE_FILE ${nonceFile()}`]);
+    expect(lock).toHaveBeenCalledOnce();
+  });
+
   it.skipIf(!hasOpenssl)('keeps the certificate while it names the address and has 30 days left', () => {
     const env = { ...routeEnv('local', '192.168.1.20:8443'), PLAINGYM_ORIGIN_NONCE_FILE: nonceFile() };
     const files = localCertificateFiles(join(directory, 'origin'));

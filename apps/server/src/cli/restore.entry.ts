@@ -9,12 +9,15 @@ import { runInit, runSetupLink } from './init.js';
 const args = process.argv.slice(2);
 if (args[0] === 'init') {
   // `gym-app init` creates the secret files, so it runs before they exist and reads none of them first; with
-  // `--setup-link` it waits for the gym's address to reach the install, then prints the setup link.
+  // `--setup-link` it waits for the gym's address to reach the install, then prints the setup link. Each
+  // `--regenerate <NAME>` lets it make a new value for that secret's missing file though the other files exist.
   const io = { stdout: (line: string) => process.stdout.write(line + '\n'), stderr: (line: string) => process.stderr.write(line + '\n') };
-  if (args.length === 1) process.exitCode = runInit({ root: process.getuid?.() === 0 }, io);
-  else if (args.length === 2 && args[1] === '--setup-link') process.exitCode = await runSetupLink(io);
+  const options = args.slice(1), regenerate = options.filter((_, index) => index % 2 === 1);
+  if (args.length === 2 && args[1] === '--setup-link') process.exitCode = await runSetupLink(io);
+  else if (options.length % 2 === 0 && options.every((option, index) => index % 2 === 1 || option === '--regenerate'))
+    process.exitCode = runInit({ root: process.getuid?.() === 0, ...(regenerate.length ? { regenerate } : {}) }, io);
   else {
-    io.stderr('Usage: gym-app init [--setup-link]');
+    io.stderr('Usage: gym-app init [--regenerate <NAME>]... | gym-app init --setup-link');
     process.exitCode = 2;
   }
 } else {
