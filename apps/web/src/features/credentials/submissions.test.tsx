@@ -134,7 +134,7 @@ describe('the portal Credentials page', () => {
     expect(await within(dialog).findByRole('alert')).toHaveProperty('textContent', 'One of these is already waiting for review.');
   });
 
-  it('opens the renewal form a reminder links to, for its member and type, and nothing for a type not taking submissions', async () => {
+  it('opens the renewal form a reminder links to, clears its query so a reload does not reopen it, and opens nothing for a type not taking submissions', async () => {
     const answer = { data: { today: '2026-03-09', members: [
       { id: id(2), name: 'Alex Rivera', manageable: true, credentials: [{ type: ownType(), state: 'expiring', record: ownRecord(), history: [], canSubmit: true }] },
       { id: id(3), name: 'Kim Rivera', manageable: true, credentials: [{ type: ownType(), state: 'expiring', record: ownRecord(), history: [], canSubmit: true },
@@ -143,15 +143,23 @@ describe('the portal Credentials page', () => {
     ] }, householdId: 'home' };
     call.mockResolvedValue(answer);
     try {
-      window.history.replaceState(null, '', `/portal/credentials?member=${id(3)}&type=${id(10)}`);
+      window.history.replaceState(null, '', `/portal/credentials?member=${id(3)}&type=${id(10)}&keep=1`);
       portal(<PortalCredentialsPage/>);
       const dialog = await screen.findByRole('dialog');
       expect(within(dialog).getByText('For Kim Rivera')).toBeDefined();
+      expect(window.location.pathname).toBe('/portal/credentials');
+      expect(window.location.search).toBe('?keep=1');
+      // A reload (fresh mount at the replaced address) must not reopen the renewal form.
+      cleanup();
+      portal(<PortalCredentialsPage/>);
+      expect(await screen.findByRole('heading', { name: 'First aid' })).toBeDefined();
+      expect(screen.queryByRole('dialog')).toBeNull();
       cleanup();
       window.history.replaceState(null, '', `/portal/credentials?member=${id(3)}&type=${id(11)}`);
       portal(<PortalCredentialsPage/>);
       expect(await screen.findByRole('heading', { name: 'First aid' })).toBeDefined();
       expect(screen.queryByRole('dialog')).toBeNull();
+      expect(window.location.search).toBe('');
     } finally { window.history.replaceState(null, '', '/'); }
   });
 
@@ -184,7 +192,7 @@ describe('a staff user\'s own credentials on their account page', () => {
     expect(await screen.findByText('Sent in. Staff will check it and you\'ll get an email.')).toBeDefined();
   });
 
-  it('opens the renewal form a reminder links to, and hides a number or date the type no longer takes', async () => {
+  it('opens the renewal form a reminder links to, clears its query so a reload does not reopen it, and hides a number or date the type no longer takes', async () => {
     const client = submissions({ own: vi.fn(async (): Promise<OwnCredentials> => ({ today: '2026-03-09',
       holder: { staffProfileId: id(5), memberId: null, name: 'Casey Coach' }, credentials: [
         { type: ownType({ name: 'Coaching certificate' }), state: 'expiring', record: ownRecord(), history: [], canSubmit: true },
@@ -197,10 +205,28 @@ describe('a staff user\'s own credentials on their account page', () => {
       view('coach', <OwnCredentialsPanel userId={id(6)} client={client}/>);
       const dialog = await screen.findByRole('dialog');
       expect(within(dialog).getByLabelText('Expiry date')).toBeDefined();
+      expect(window.location.pathname).toBe('/admin/account');
+      expect(window.location.search).toBe('');
+      expect(screen.queryByText('FA-9')).toBeNull();
+      expect(screen.queryByText(/2020/)).toBeNull();
+      expect(screen.getByText('Doesn\'t expire')).toBeDefined();
+      // A reload (fresh mount at the replaced address) must not reopen the renewal form.
+      cleanup();
+      view('coach', <OwnCredentialsPanel userId={id(6)} client={client}/>);
+      expect(await screen.findByRole('heading', { name: 'Coaching certificate' })).toBeDefined();
+      expect(screen.queryByRole('dialog')).toBeNull();
     } finally { window.history.replaceState(null, '', '/'); }
-    expect(screen.queryByText('FA-9')).toBeNull();
-    expect(screen.queryByText(/2020/)).toBeNull();
-    expect(screen.getByText('Doesn\'t expire')).toBeDefined();
+  });
+
+  it('keeps a reminder link\'s query while the credentials could not be read, so a reload still opens the form', async () => {
+    const client = submissions({ own: vi.fn(async (): Promise<OwnCredentials> => { throw new Error('offline'); }) });
+    try {
+      window.history.replaceState(null, '', `/admin/account?type=${id(10)}`);
+      view('coach', <OwnCredentialsPanel userId={id(6)} client={client}/>);
+      await waitFor(() => expect(client.own).toHaveBeenCalled());
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(window.location.search).toBe(`?type=${id(10)}`);
+    } finally { window.history.replaceState(null, '', '/'); }
   });
 
   it('shows nothing to staff the gym keeps no credential for', async () => {

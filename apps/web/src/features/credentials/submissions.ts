@@ -60,6 +60,27 @@ export function linkedCredential(search: string): LinkedCredential | null {
   const params = new URLSearchParams(search), typeId = params.get('type');
   return typeId ? { typeId, memberId: params.get('member') } : null;
 }
+function stripQuery(pathname: string, search: string, hash: string, names: readonly string[]): string | null {
+  if (!search) return null;
+  const params = new URLSearchParams(search);
+  let changed = false;
+  for (const name of names) if (params.has(name)) { params.delete(name); changed = true; }
+  if (!changed) return null;
+  const query = params.toString();
+  const fragment = hash ? (hash.startsWith('#') ? hash : '#' + hash) : '';
+  return pathname + (query ? '?' + query : '') + fragment;
+}
+/** Removes the reminder link's query parameters from history once read so reloading or Back does not reopen the form. */
+export function clearLinkedQuery(names: readonly string[], router?: {
+  readonly state: { readonly location: { readonly pathname: string; readonly searchStr: string; readonly hash: string } };
+  readonly history: { replace(path: string): void };
+}): void {
+  const cleanWindow = stripQuery(window.location.pathname, window.location.search, window.location.hash, names);
+  if (cleanWindow !== null) window.history.replaceState(window.history.state, '', cleanWindow);
+  const loc = router?.state.location;
+  const cleanRouter = loc ? stripQuery(loc.pathname, loc.searchStr, loc.hash, names) : null;
+  if (cleanRouter !== null) router!.history.replace(cleanRouter);
+}
 /** The linked credential among a holder's, while it can still be sent in; null otherwise. */
 export function linkedSubmission<T extends c.OwnCredential>(credentials: readonly T[], linked: LinkedCredential): T | null {
   return credentials.find(credential => credential.type.id === linked.typeId && credential.canSubmit) ?? null;

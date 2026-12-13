@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { focusManager } from '@tanstack/react-query';
 import { createMemoryHistory } from '@tanstack/react-router';
@@ -12,8 +12,11 @@ import { ApiError } from '../lib/api.js';
 
 const discovery = vi.hoisted(() => ({ mode: 'disabled' as 'disabled' | 'sandbox' | 'showcase', link: (_body: unknown) => Response.json({}, { status: 404 }),
   // Replaces the answer for the current mode, to hold or fail discovery.
-  respond: undefined as undefined | (() => Response | Promise<Response>) }));
+  respond: undefined as undefined | (() => Response | Promise<Response>),
+  extra: undefined as undefined | ((path: string, init?: RequestInit) => Response | undefined) }));
 const fetcher = vi.hoisted(() => vi.fn(async (path: string, init?: RequestInit) => {
+  const custom = discovery.extra?.(path, init);
+  if (custom) return custom;
   if (path === '/api/demo' && discovery.respond) return discovery.respond();
   if (path === '/api/demo') return discovery.mode !== 'disabled'
     ? Response.json({ data: { mode: discovery.mode, expiresAt: new Date(Date.now() + 3600_000).toISOString(), join: discovery.mode === 'sandbox' } })
@@ -38,8 +41,8 @@ beforeEach(() => {
   // The app reloads a page restored from the back-forward cache, which a test below dispatches.
   assign = vi.fn(); vi.stubGlobal('location', { ...window.location, assign, reload: vi.fn() });
 });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.stubGlobal('fetch', fetcher); fetcher.mockClear(); discovery.mode = 'disabled';
-  discovery.link = () => Response.json({}, { status: 404 }); discovery.respond = undefined; });
+afterEach(() => { cleanup(); sessionStorage.clear(); localStorage.clear(); vi.unstubAllGlobals(); vi.stubGlobal('fetch', fetcher); fetcher.mockClear(); discovery.mode = 'disabled';
+  discovery.link = () => Response.json({}, { status: 404 }); discovery.respond = undefined; discovery.extra = undefined; });
 
 describe('the test install banner', () => {
   it.each([[true, true], [false, false], [undefined, false]])('shows the shared banner when the bootstrap says testInstall %s', async (testInstall, shown) => {
@@ -440,4 +443,171 @@ it('keeps the typed email when a background read of the gym fails', async () => 
     expect(field.value).toBe('owner@example.test');
     expect(screen.queryByText('Unable to load your gym. Please try again.')).toBeNull();
   } finally { focusManager.setFocused(undefined); vi.useRealTimers(); }
+});
+
+describe('return-to through sign-in', () => {
+  const householdId = '019a0af0-9c00-7000-8000-000000000001';
+  const childId = '019a0af0-9c00-7000-8000-000000000003';
+  const typeId = '019a0af0-9c00-7000-8000-000000000010';
+  const recordId = '019a0af0-9c00-7000-8000-000000000020';
+  const staffUserId = '019a0af0-9c00-7000-8000-000000000006';
+  const staffProfileId = '019a0af0-9c00-7000-8000-000000000005';
+  const credentialType = { id: typeId, name: 'Governing body membership', restricted: false, hasNumber: true, expires: true,
+    validityMonths: 12, allowsProof: false, allowsSelfSubmission: true, archived: false };
+  const credentialRecord = { id: recordId, typeId, number: 'M-100', issuedOn: '2025-04-01', expiresOn: '2026-03-31', status: 'current',
+    state: 'expiring', hasProof: false, rejectionReason: null, verifiedAt: '2025-04-02T15:00:00Z', createdAt: '2026-03-01T15:00:00Z' };
+  const portalMember: ShellBootstrap = { ...anonymous, login: { password: true, magicLink: true, google: true },
+    session: { userId: 'member-1', displayName: 'Alex Rivera', roles: [], member: true } };
+  const staffCoach: ShellBootstrap = { ...anonymous, login: { password: true, magicLink: true, google: true },
+    session: { userId: staffUserId, displayName: 'Casey Coach', roles: ['coach'], member: false } };
+  const withPassword: ShellBootstrap = { ...anonymous, login: { password: true, magicLink: true, google: true } };
+
+  function stubCredentialApis() {
+    discovery.extra = (path) => {
+      if (path === '/api/portal/households') return Response.json({ data: { current: householdId, households: [{ householdId, name: 'Rivera Household', role: 'payer' }] } });
+      if (path === '/api/portal/context') return Response.json({ data: { role: 'payer', memberId: null, memberCredentials: true }, householdId });
+      if (path === '/api/portal/credentials') return Response.json({ data: { today: '2026-03-09', members: [
+        { id: childId, name: 'Kim Rivera', manageable: true, credentials: [{ type: credentialType, state: 'expiring', record: credentialRecord, history: [], canSubmit: true }] },
+      ] }, householdId });
+      if (path === '/api/account') return Response.json({ data: { email: 'coach@gym.test', password: true, googleLinked: false, roles: ['coach'],
+        households: [], pendingEmail: null, emailChange: 'available', emailChangeProof: 'current_address' } });
+      if (path === '/api/credentials/own') return Response.json({ data: { today: '2026-03-09', holder: { staffProfileId, memberId: null, name: 'Casey Coach' },
+        credentials: [{ type: credentialType, state: 'expiring', record: credentialRecord, history: [], canSubmit: true }] } });
+      return undefined;
+    };
+  }
+
+  it('carries a signed-out member from a credential reminder link through sign-in to the renewal form, and a reload does not reopen it', async () => {
+    stubCredentialApis();
+    const shell = services();
+    shell.loadBootstrap = vi.fn().mockResolvedValueOnce(withPassword).mockResolvedValue(portalMember);
+    const router = createAppRouter(createMemoryHistory({ initialEntries: [`/portal/credentials?member=${childId}&type=${typeId}`] }));
+    render(<App services={shell} router={router} />);
+    await userEvent.type(await screen.findByLabelText('Email address'), 'alex@gym.test');
+    expect(router.state.location.pathname).toBe('/login');
+    await userEvent.type(screen.getByLabelText('Password'), 'a-password-123');
+    await userEvent.click(screen.getByRole('button', { name: /^sign in$/i }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('For Kim Rivera')).toBeDefined();
+    expect(router.state.location.pathname).toBe('/portal/credentials');
+    expect(router.state.location.searchStr).toBe('');
+    // Simulating a reload at the replaced URL must not reopen the dialog.
+    const reloadedHref = router.state.location.href;
+    cleanup();
+    const reloadedRouter = createAppRouter(createMemoryHistory({ initialEntries: [reloadedHref] }));
+    render(<App services={{ ...services(), loadBootstrap: vi.fn().mockResolvedValue(portalMember) }} router={reloadedRouter} />);
+    expect(await screen.findByRole('heading', { name: 'Governing body membership' })).toBeDefined();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('carries a signed-out staff holder from a credential reminder link through sign-in to the renewal form, and a reload does not reopen it', async () => {
+    stubCredentialApis();
+    const shell = services();
+    shell.loadBootstrap = vi.fn().mockResolvedValueOnce(withPassword).mockResolvedValue(staffCoach);
+    const router = createAppRouter(createMemoryHistory({ initialEntries: [`/admin/account?type=${typeId}`] }));
+    expect(router.state.location.href).toBe(`/admin/account?type=${typeId}`);
+    render(<App services={shell} router={router} />);
+    await userEvent.type(await screen.findByLabelText('Email address'), 'coach@gym.test');
+    expect(router.state.location.pathname).toBe('/login');
+    expect(router.state.location.search).toEqual({ returnTo: `/admin/account?type=${typeId}` });
+    await userEvent.type(screen.getByLabelText('Password'), 'a-password-123');
+    await userEvent.click(screen.getByRole('button', { name: /^sign in$/i }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByLabelText('Expiry date')).toBeDefined();
+    expect(router.state.location.pathname).toBe('/admin/account');
+    expect(router.state.location.searchStr).toBe('');
+    const reloadedHref = router.state.location.href;
+    cleanup();
+    const reloadedRouter = createAppRouter(createMemoryHistory({ initialEntries: [reloadedHref] }));
+    render(<App services={{ ...services(), loadBootstrap: vi.fn().mockResolvedValue(staffCoach) }} router={reloadedRouter} />);
+    expect(await screen.findByRole('heading', { name: 'Governing body membership' })).toBeDefined();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('reloads into the return-to path when password sign-in answers in another language', async () => {
+    const replace = vi.fn();
+    vi.stubGlobal('location', { ...window.location, assign, replace, reload: vi.fn() });
+    const shell = services();
+    shell.loadBootstrap = vi.fn().mockResolvedValueOnce(withPassword).mockResolvedValue({ ...portalMember, language: 'pt-BR' });
+    const link = `/portal/credentials?member=${childId}&type=${typeId}`;
+    const router = createAppRouter(createMemoryHistory({ initialEntries: ['/login?returnTo=' + encodeURIComponent(link)] }));
+    render(<App services={shell} router={router} />);
+    await userEvent.type(await screen.findByLabelText('Email address'), 'alex@gym.test');
+    await userEvent.type(screen.getByLabelText('Password'), 'a-password-123');
+    await userEvent.click(screen.getByRole('button', { name: /^sign in$/i }));
+    await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith(link));
+  });
+
+  it.each([
+    'https://evil.example/portal',
+    '//evil.example/admin',
+    '/\\evil.example/portal',
+    '/admin/../login',
+    '/administrator',
+    '/portals',
+    '/login',
+    '/admin/account?type=t1',
+  ])('ignores outside, malformed or wrong-area return-to %s for a member and goes to /portal', async (bad) => {
+    const shell = services();
+    shell.loadBootstrap = vi.fn().mockResolvedValueOnce(withPassword).mockResolvedValue(portalMember);
+    const router = createAppRouter(createMemoryHistory({ initialEntries: ['/login?returnTo=' + encodeURIComponent(bad)] }));
+    render(<App services={shell} router={router} />);
+    await userEvent.type(await screen.findByLabelText('Email address'), 'alex@gym.test');
+    await userEvent.type(screen.getByLabelText('Password'), 'a-password-123');
+    await userEvent.click(screen.getByRole('button', { name: /^sign in$/i }));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/portal'));
+    expect(router.state.location.searchStr).toBe('');
+  });
+
+  it('carries a reminder link across Google sign-in and a magic-link sign-in opened in a new tab', async () => {
+    stubCredentialApis();
+    const link = `/portal/credentials?member=${childId}&type=${typeId}`;
+    const googleShell: ShellServices = {
+      ...services(),
+      loadBootstrap: vi.fn().mockResolvedValue(withPassword),
+      signInWithGoogle: vi.fn().mockResolvedValue('https://accounts.google.test/auth?state=ret'),
+    };
+    const router = createAppRouter(createMemoryHistory({ initialEntries: [link] }));
+    render(<App services={googleShell} router={router} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Sign in with Google' }));
+    await waitFor(() => expect(assign).toHaveBeenCalledWith('https://accounts.google.test/auth?state=ret'));
+    // Google callback returns to /admin in the same tab; AdminLayout forwards the member straight to the renewal form.
+    cleanup();
+    const afterGoogle = createAppRouter(createMemoryHistory({ initialEntries: ['/admin'] }));
+    render(<App services={{ ...services(), loadBootstrap: vi.fn().mockResolvedValue(portalMember) }} router={afterGoogle} />);
+    expect(within(await screen.findByRole('dialog')).getByText('For Kim Rivera')).toBeDefined();
+    expect(afterGoogle.state.location.pathname).toBe('/portal/credentials');
+    cleanup();
+
+    // Magic-link sign-in for staff: requested in one tab, link opened in a new tab (empty sessionStorage).
+    const staffLink = `/admin/account?type=${typeId}`;
+    const magicShell: ShellServices = { ...services(), loadBootstrap: vi.fn().mockResolvedValue(withPassword) };
+    const firstTab = createAppRouter(createMemoryHistory({ initialEntries: [staffLink] }));
+    render(<App services={magicShell} router={firstTab} />);
+    await userEvent.type(await screen.findByLabelText('Email address'), 'coach@gym.test');
+    await userEvent.click(screen.getByRole('button', { name: 'Email me a sign-in link' }));
+    await screen.findByText(/If this address can sign in/);
+    cleanup();
+    sessionStorage.clear();
+    const newTab = createAppRouter(createMemoryHistory({ initialEntries: ['/admin'] }));
+    render(<App services={{ ...services(), loadBootstrap: vi.fn().mockResolvedValue(staffCoach) }} router={newTab} />);
+    expect(within(await screen.findByRole('dialog')).getByLabelText('Expiry date')).toBeDefined();
+    expect(newTab.state.location.pathname).toBe('/admin/account');
+  });
+
+  it('sends an already-signed-in staff user on /login to a valid admin return-to and ignores outside or portal return-to', async () => {
+    stubCredentialApis();
+    const valid = createAppRouter(createMemoryHistory({ initialEntries: ['/login?returnTo=' + encodeURIComponent(`/admin/account?type=${typeId}`)] }));
+    render(<App services={{ ...services(), loadBootstrap: vi.fn().mockResolvedValue(staffCoach) }} router={valid} />);
+    expect(within(await screen.findByRole('dialog')).getByLabelText('Expiry date')).toBeDefined();
+    expect(valid.state.location.pathname).toBe('/admin/account');
+    cleanup();
+    for (const bad of ['https://evil.example/admin', `/portal/credentials?member=${childId}&type=${typeId}`]) {
+      const router = createAppRouter(createMemoryHistory({ initialEntries: ['/login?returnTo=' + encodeURIComponent(bad)] }));
+      render(<App services={{ ...services(), loadBootstrap: vi.fn().mockResolvedValue(staffCoach) }} router={router} />);
+      await waitFor(() => expect(router.state.location.pathname).toBe('/admin'));
+      expect(router.state.location.searchStr).toBe('');
+      cleanup();
+    }
+  });
 });

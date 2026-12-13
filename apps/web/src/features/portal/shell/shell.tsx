@@ -8,6 +8,7 @@ import { AccountMenu, useDismiss } from '../../../app/account-menu.js';
 import { useMenuCovers } from '../../../app/menu-covers.js';
 import { DemoHeaderControl, useDemoSandbox } from '../../demo/notice.js';
 import { bootstrapKey, useBootstrap, useShellServices } from '../../../app/context.js';
+import { clearStoredReturnTo, destinationOptions, isAreaStart, locationPath, loginRedirect, storedAreaReturnTo, underArea } from '../../../app/return-to.js';
 import { sessionName } from '../../../app/identity.js';
 import { useAfterMount } from '../../../lib/after-mount.js';
 import { createRegistries } from '../../../lib/registries.js';
@@ -294,6 +295,14 @@ function AuthenticatedPortal() {
   const session = bootstrap.data?.session, member = !!session?.member && session.roles.length === 0;
   const gymId = bootstrap.data?.gym.id, userId = session?.userId, login = portalLoginKey(gymId, userId);
   const pathname = useRouterState({ select: state => state.location.pathname });
+  const currentPath = useRouterState({ select: state => locationPath(state.location) });
+  const atStart = isAreaStart(currentPath, '/portal');
+  const forwarded = useRef<string | null>(null);
+  const hasSession = Boolean(session);
+  useEffect(() => {
+    if (hasSession) clearStoredReturnTo();
+    if (!atStart) forwarded.current = null;
+  }, [hasSession, atStart]);
   const previousPath = useRef(pathname);
   useEffect(() => {
     if (previousPath.current !== pathname) clearPortalRecoveryNotice(cache, portalLoginKey(gymId, userId));
@@ -302,7 +311,7 @@ function AuthenticatedPortal() {
   // Set from the moment a sign-out is sent until its failure is put away, for a language reload that comes later: one that
   // works leaves the portal, and one that fails keeps its message.
   const signOutHolds = useRef(false);
-  const signOut = useMutation({ mutationKey: signOutKey, mutationFn: async () => { await services.signOut(); await cache.cancelQueries(); cache.clear(); location.assign('/login'); },
+  const signOut = useMutation({ mutationKey: signOutKey, mutationFn: async () => { await services.signOut(); clearStoredReturnTo(); await cache.cancelQueries(); cache.clear(); location.assign('/login'); },
     onMutate: () => { signOutHolds.current = true; } });
   // The household switch made here last: only its answer may load the page again.
   const lastSwitch = useRef<symbol | undefined>(undefined);
@@ -413,8 +422,13 @@ function AuthenticatedPortal() {
   const failedStatus = useRef<HTMLParagraphElement>(null);
   // A refetch that fails keeps the portal up: only a first load with nothing to show is an error page.
   if (!bootstrap.data) return bootstrap.isError ? <div className="px-4 py-6 sm:px-6"><ErrorState onRetry={() => void bootstrap.refetch()} /></div> : <PortalLoading />;
-  if (session?.roles.length) return <Navigate to="/admin" replace />;
-  if (!session?.member) return <Navigate to="/login" replace />;
+  // The location turns to the next page as soon as it starts loading. While a redirect below is under way, render
+  // nothing, so a re-render can't replace it with another; a member's portal stays up until the next page is ready.
+  const leaving = !underArea(currentPath, '/portal');
+  if (session?.roles.length) return leaving ? null : <Navigate to="/admin" replace />;
+  if (!session?.member) return leaving ? null : <Navigate {...loginRedirect(currentPath)} />;
+  if (atStart && !forwarded.current) forwarded.current = storedAreaReturnTo(bootstrap.data.gym.id, session, '/portal');
+  if (atStart && forwarded.current) return <Navigate {...destinationOptions(forwarded.current)} />;
   // While the refetch after a change is pending, and after one that failed, the name is the previous household's (or an older
   // load's), so the generic label stands in until one succeeds.
   // The same holds for the one render in which the lists first name another household, before the effect above has marked it.

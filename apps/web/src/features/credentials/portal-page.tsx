@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The portal's Credentials page: each household member the login reads, with their credentials, states and history; an
 // adult sends their own in, the payer a child's.
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useRouter } from '@tanstack/react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { portalCredentialContracts, type OwnCredential, type PortalCredentialMember } from '@plaingym/shared/contracts';
 import { refusalError } from '../../lib/api.js';
@@ -12,7 +13,7 @@ import { PortalRecovery } from '../portal/household/recovery.js';
 import { householdTransport, usePortalScope, type PortalScope } from '../portal/household/api.js';
 import { OwnCredentialList } from './own-credentials.js';
 import { SubmitDialog } from './submit-dialog.js';
-import { linkedCredential, linkedSubmission, submissionForm, submissionsText as text, type SubmissionInput } from './submissions.js';
+import { clearLinkedQuery, linkedCredential, linkedSubmission, submissionForm, submissionsText as text, type SubmissionInput } from './submissions.js';
 
 /** The portal's two calls; the submission goes as a form through the open household's transport. */
 export function createPortalCredentialClient(scope: PortalScope, fetcher: typeof fetch = fetch) {
@@ -31,8 +32,12 @@ export function PortalCredentialsPage({ fetcher }: { fetcher?: typeof fetch }) {
   const scope = usePortalScope(), cache = useQueryClient(), client = createPortalCredentialClient(scope, fetcher);
   const key = [...scope.key, 'credentials'] as const;
   const data = useQuery({ queryKey: key, enabled: scope.ready, staleTime: 0, queryFn: () => client.list() });
+  const router = useRouter({ warn: false }) as ReturnType<typeof useRouter> | undefined;
   const [open, setOpen] = useState<{ member: PortalCredentialMember; credential: OwnCredential } | null>(null), [notice, setNotice] = useState('');
-  const [linked, setLinked] = useState(() => linkedCredential(window.location.search));
+  const [linked, setLinked] = useState(() => linkedCredential(router?.state.location.searchStr || window.location.search));
+  const hadLinked = useRef(linked !== null);
+  // Cleared once the link is used, not on arrival: a reload after a failed read still opens the form.
+  useEffect(() => { if (hadLinked.current && !linked) clearLinkedQuery(['member', 'type'], router); }, [linked, router]);
   const view = data.data;
   // A reminder's link opens the renewal form for its member and type once the page has them, and only once.
   if (linked && view) {

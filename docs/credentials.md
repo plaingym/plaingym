@@ -185,8 +185,9 @@ later day before the expiry date.
 Nothing is sent, and no step is taken, while the gym has no email settings. When the type lets holders send
 their own records, the email's button opens the renewal form for that credential: on the member portal's
 **Credentials** page for the member (`/portal/credentials?member=…&type=…`), or on **Your account** for staff
-(`/admin/account?type=…`). The form opens when the holder follows the link while signed in, if they can still send
-that credential in; a holder who has to sign in first lands on the portal's or the admin's start page instead.
+(`/admin/account?type=…`). The form opens once the holder is signed in, if they can still send that credential
+in — carrying the link through sign-in when they start signed out (in the same browser for Google and email
+sign-in links) — and the query is cleared so reloading doesn't open it again.
 For a type that doesn't take submissions, the email says to renew with the gym and has no button.
 
 ## Weekly staff digest

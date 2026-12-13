@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { createFileRoute, Link, Navigate, useNavigate } from '@tanstack/react-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Button } from '../components/ui/button.js';
@@ -13,7 +13,7 @@ import { TestInstallBanner } from '../components/test-install-banner.js';
 import { ApiError } from '../lib/api.js';
 import { t } from '../lib/i18n.js';
 import { bootstrapKey, useBootstrap, useShellServices } from '../app/context.js';
-import { sessionDestination } from '../app/services.js';
+import { clearStoredReturnTo, destinationOptions, readStoredReturnTo, rememberReturnTo, resolveDestination, safeReturnTo } from '../app/return-to.js';
 import { useDemoDiscoveryStatus, useDemoMode } from '../features/demo/notice.js';
 import { DemoShowcaseSignIn, DemoSignInLink } from '../features/demo/sign-in-link.js';
 import { openInAnsweredLanguage, VisitorLanguageChoice } from '../features/account/language.js';
@@ -58,10 +58,25 @@ function LoginPage() {
   // Signed in, and on the way to a new page in the login's language.
   const [reopening, setReopening] = useState(false);
   // A failed Google or email link sign-in returns here with an error code; only known codes pick their message.
-  const returned = (Route.useSearch() as { error?: unknown }).error;
+  const search = Route.useSearch() as { error?: unknown; returnTo?: unknown };
+  const returned = search.error;
+  const queryReturnTo = safeReturnTo(search.returnTo);
   // Own keys only: a code such as `constructor` names nothing here.
   const knownError = typeof returned === 'string' && Object.hasOwn(returnedErrors, returned) ? returnedErrors[returned] : undefined;
   const returnedError = typeof returned === 'string' && returned ? knownError ?? 'auth/google:failed' : null;
+  const gymId = bootstrap.data?.gym.id;
+  const loaded = Boolean(bootstrap.data);
+  const signedIn = Boolean(bootstrap.data?.session);
+  const remembered = useRef<string | null>(null);
+  if (!queryReturnTo && !remembered.current && gymId && (returnedError || signedIn)) {
+    remembered.current = readStoredReturnTo(gymId);
+  }
+  const effectiveReturnTo = queryReturnTo ?? remembered.current;
+  useEffect(() => {
+    if (!loaded) return;
+    if (signedIn && !knownError) clearStoredReturnTo();
+    else if (!signedIn && !effectiveReturnTo && returned === undefined) clearStoredReturnTo();
+  }, [loaded, signedIn, knownError, effectiveReturnTo, returned]);
   const clearReturnedError = async () => {
     if (returned === undefined) return;
     await navigate({ to: '/login', replace: true,
@@ -71,6 +86,8 @@ function LoginPage() {
     mutationFn: async () => {
       if (!services.signInWithGoogle) throw new Error('Google sign-in is not available');
       const url = await services.signInWithGoogle();
+      if (effectiveReturnTo && gymId) rememberReturnTo(gymId, effectiveReturnTo, 'tab');
+      else clearStoredReturnTo();
       await clearReturnedError();
       setLeaving(true);
       window.location.assign(url);
@@ -81,39 +98,45 @@ function LoginPage() {
   const googleBusy = google.isPending || leaving;
   const login = useMutation({
     mutationFn: async (mode: 'password' | 'magic') => {
-      if (mode === 'magic') { await services.requestMagicLink(email); return null; }
+      if (mode === 'magic') {
+        await services.requestMagicLink(email);
+        if (effectiveReturnTo && gymId) rememberReturnTo(gymId, effectiveReturnTo, 'browser');
+        else clearStoredReturnTo();
+        return null;
+      }
       await services.signInWithPassword(email, password);
       setPassword('');
       // Clear all gym/user data before another identity's session is loaded.
       await queryClient.cancelQueries();
       queryClient.clear();
       const state = await queryClient.fetchQuery({ queryKey: bootstrapKey, queryFn: ({ signal }) => services.loadBootstrap(signal) });
-      const destination = state.session && sessionDestination(state.session);
+      const destination = state.session && resolveDestination(state.session, effectiveReturnTo);
       if (!destination) throw new Error('No account access');
+      clearStoredReturnTo();
       if (!openInAnsweredLanguage(state.language, destination)) return destination;
       setReopening(true);
       return null;
     },
     onSuccess: (destination, mode) => {
       if (mode === 'magic') setSent(true);
-      else if (destination) void navigate({ to: destination, replace: true });
+      else if (destination) void navigate(destinationOptions(destination));
     },
     onError: () => setPassword(''),
   });
   if (bootstrap.isPending || reopening) return <main id="main-content" className="mx-auto w-full max-w-md p-4 sm:p-6"><LoadingState /></main>;
   if (!bootstrap.data) return <main id="main-content" className="mx-auto w-full max-w-md p-4 sm:p-6">
     <ErrorState message={t('shell/shell:loadFailed')} onRetry={() => void bootstrap.refetch()} /></main>;
-  const destination = bootstrap.data.session && sessionDestination(bootstrap.data.session);
+  const destination = bootstrap.data.session && resolveDestination(bootstrap.data.session, effectiveReturnTo);
   // A signed-in browser sent back here with a known code sees it, with a link on to its own page; with none it goes on.
   if (destination && knownError) return <><TestInstallBanner shown={bootstrap.data.testInstall} />
   <main id="main-content" className="flex flex-1 items-start justify-center px-4 py-6 sm:items-center sm:p-6">
     <Card className="w-full min-w-0 max-w-md space-y-6 p-4 sm:p-6">
       <PageHeader title={t('shell/shell:title')} description={bootstrap.data.gym.name} />
       <Alert variant="error" focusOnReveal>{t(signedInErrors[knownError] ?? knownError)}</Alert>
-      <Button asChild className="w-full"><Link to={destination} replace>{t('shell/shell:continueTo')}</Link></Button>
+      <Button asChild className="w-full"><Link {...destinationOptions(destination)}>{t('shell/shell:continueTo')}</Link></Button>
     </Card>
   </main></>;
-  if (destination) return <Navigate to={destination} replace />;
+  if (destination) return <Navigate {...destinationOptions(destination)} />;
   // Until demo discovery answers, a showcase can't be told from a gym, and a showcase must never show the gym's sign-in form.
   if (discovery === 'pending') return <main id="main-content" className="mx-auto w-full max-w-md p-4 sm:p-6"><LoadingState /></main>;
   const methods = bootstrap.data.login;
