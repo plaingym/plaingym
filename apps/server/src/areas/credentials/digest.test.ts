@@ -83,4 +83,45 @@ describe('the staff digest and the coaching requirement', () => {
     expect(holders('expiring')).toEqual(['Coach Staying', 'Visiting Coach']);
     expect(holders('pending')).toEqual([]);
   });
+
+  it('keeps a former coach\'s records under their linked active member for types members hold', async () => {
+    const shared = await type({ name: 'CPR', holders: 'both' });
+    const lapsed = await type({ name: 'AED', holders: 'both' });
+    const renewal = await type({ name: 'Water safety', holders: 'both' });
+    const staffOnly = await type({ name: 'Coaching license', holders: 'staff' });
+    const [activeUser, cancelledUser, erasedUser] = await Promise.all([
+      factory('authUser', gymId, { email: `active.${gymId.slice(-12)}@example.invalid` }),
+      factory('authUser', gymId, { email: `cancelled.${gymId.slice(-12)}@example.invalid` }),
+      factory('authUser', gymId, { email: `erased.${gymId.slice(-12)}@example.invalid` }),
+    ]);
+    const [activeMember, cancelledMember, erasedMember] = await Promise.all([
+      factory('members', gymId, { firstName: 'Maya', lastName: 'Lin', status: 'active' }),
+      factory('members', gymId, { firstName: 'Sam', lastName: 'West', status: 'cancelled' }),
+      factory('members', gymId, { firstName: 'Pat', lastName: 'Void', status: 'active', anonymizedAt: new Date('2026-03-01T12:00:00Z') }),
+    ]);
+    const [activeProfile, cancelledProfile, erasedProfile] = await Promise.all([
+      coach('Former Coach Maya', { userId: activeUser.id, memberId: activeMember.id }),
+      coach('Former Coach Sam', { userId: cancelledUser.id, memberId: cancelledMember.id }),
+      coach('Former Coach Pat', { userId: erasedUser.id, memberId: erasedMember.id }),
+    ]);
+    await record({ typeId: shared.id, staffProfileId: activeProfile.id, expiresOn: '2026-03-20' });
+    await record({ typeId: shared.id, staffProfileId: activeProfile.id, status: 'pending', expiresOn: '2027-03-20' });
+    await record({ typeId: lapsed.id, staffProfileId: activeProfile.id, expiresOn: '2026-03-01' });
+    await record({ typeId: renewal.id, staffProfileId: activeProfile.id, expiresOn: '2026-03-01' });
+    await record({ typeId: renewal.id, memberId: activeMember.id, expiresOn: '2027-06-01' });
+    await record({ typeId: staffOnly.id, staffProfileId: activeProfile.id, expiresOn: '2026-03-20' });
+    for (const profile of [cancelledProfile, erasedProfile]) {
+      await record({ typeId: shared.id, staffProfileId: profile.id, expiresOn: '2026-03-20' });
+      await record({ typeId: lapsed.id, staffProfileId: profile.id, expiresOn: '2026-03-01' });
+      await record({ typeId: shared.id, staffProfileId: profile.id, status: 'pending', expiresOn: '2027-03-20' });
+    }
+    const sections = await digest();
+    const lines = (section: keyof typeof sections, typeName: string) =>
+      sections[section].lines.filter(line => line.type === typeName).map(line => line.holder);
+    expect(lines('expiring', 'CPR')).toEqual(['Maya Lin']);
+    expect(lines('pending', 'CPR')).toEqual(['Maya Lin']);
+    expect(lines('lapsed', 'AED')).toEqual(['Maya Lin']);
+    expect(lines('lapsed', 'Water safety')).toEqual([]);
+    expect(lines('expiring', 'Coaching license')).toEqual([]);
+  });
 });

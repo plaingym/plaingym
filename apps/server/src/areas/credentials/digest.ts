@@ -36,8 +36,6 @@ export async function digestOn(tx: Transaction) {
   return row?.on ?? false;
 }
 
-const holderOf = (record: CredentialRecordRow): CredentialHolderKey =>
-  record.memberId ? { kind: 'member', id: record.memberId } : { kind: 'staff', id: record.staffProfileId! };
 const nameKey = (holder: CredentialHolderKey) => `${holder.kind}:${holder.id}`;
 
 /** Every holder's display name: a member's full name, a staff profile's display name. */
@@ -53,15 +51,31 @@ async function holderNames(tx: Transaction, holders: readonly CredentialHolderKe
 }
 
 /**
- * Whether a record's holder is still one of the gym's own people, which the digest is about: not a member who left
- * (cancelled or erased), nor a staff profile whose login lost its staff role (the Credentials report's rule).
+ * Resolves each record's digest holder, or null when the holder left the gym: a cancelled or erased member, or a former
+ * staff profile (whose login lost its staff role) unless it is linked to an active or frozen non-erased member and the
+ * credential's type is one members hold — in which case the line names the member, as the Credentials report does.
  */
-async function stillOurs(tx: Transaction, records: readonly CredentialRecordRow[]) {
-  const memberIds = [...new Set(records.flatMap(record => record.memberId ? [record.memberId] : []))];
-  const left = new Set(memberIds.length ? (await tx.select({ id: members.id, status: members.status, anonymizedAt: members.anonymizedAt })
-    .from(members).where(inArray(members.id, memberIds))).filter(row => row.anonymizedAt || row.status === 'cancelled').map(row => row.id) : []);
-  const formerStaff = await formerStaffProfiles(tx, records.flatMap(record => record.staffProfileId ? [record.staffProfileId] : []));
-  return (record: CredentialRecordRow) => record.memberId ? !left.has(record.memberId) : !formerStaff.has(record.staffProfileId!);
+async function digestHolders(tx: Transaction, records: readonly CredentialRecordRow[], memberTypes: ReadonlySet<string>) {
+  const profileIds = [...new Set(records.flatMap(record => record.staffProfileId ? [record.staffProfileId] : []))];
+  const formerStaff = await formerStaffProfiles(tx, profileIds);
+  const linkedMemberOf = new Map<string, string>();
+  if (formerStaff.size) for (const row of await tx.select({ id: staffProfiles.id, memberId: staffProfiles.memberId })
+    .from(staffProfiles).where(and(inArray(staffProfiles.id, [...formerStaff]), isNotNull(staffProfiles.memberId))))
+    linkedMemberOf.set(row.id, row.memberId!);
+  const memberIds = [...new Set([...records.flatMap(record => record.memberId ? [record.memberId] : []), ...linkedMemberOf.values()])];
+  const left = new Set<string>(), activeLinked = new Set<string>();
+  if (memberIds.length) for (const row of await tx.select({ id: members.id, status: members.status, anonymizedAt: members.anonymizedAt })
+    .from(members).where(inArray(members.id, memberIds))) {
+    if (row.anonymizedAt || row.status === 'cancelled') left.add(row.id);
+    if (!row.anonymizedAt && (row.status === 'active' || row.status === 'frozen')) activeLinked.add(row.id);
+  }
+  return (record: CredentialRecordRow): CredentialHolderKey | null => {
+    if (record.memberId) return left.has(record.memberId) ? null : { kind: 'member', id: record.memberId };
+    const profileId = record.staffProfileId!;
+    if (!formerStaff.has(profileId)) return { kind: 'staff', id: profileId };
+    const linked = linkedMemberOf.get(profileId);
+    return linked && activeLinked.has(linked) && memberTypes.has(record.typeId) ? { kind: 'member', id: linked } : null;
+  };
 }
 
 function capped(lines: DigestLine[]) {
@@ -79,20 +93,23 @@ export async function composeDigest(tx: Transaction, today: string, now: Date, t
   const empty = Object.fromEntries(digestSections.map(section => [section, { lines: [], more: 0 }])) as unknown as DigestSections;
   if (!types.length) return empty;
   const typeIds = types.map(type => type.id), expiring = types.filter(type => type.expires).map(type => type.id);
+  const memberTypes = new Set(types.filter(type => type.holders !== 'staff').map(type => type.id));
 
   // Expiring and lapsed: current records whose expiry falls within the window either side of today.
-  // A cancelled or erased member's records, and a former staff member's, are left out of these sections.
+  // A cancelled or erased member's records, and an unlinked former staff member's, are left out of these sections.
   const datedRows = expiring.length ? await tx.select().from(credentialRecords).where(and(inArray(credentialRecords.typeId, expiring),
     eq(credentialRecords.status, 'current'), gte(credentialRecords.expiresOn, addDays(today, -digestWindowDays)),
     lte(credentialRecords.expiresOn, addDays(today, digestWindowDays)))).orderBy(asc(credentialRecords.expiresOn), asc(credentialRecords.id)) : [];
   const pendingRows = await tx.select().from(credentialRecords).where(and(inArray(credentialRecords.typeId, typeIds),
     eq(credentialRecords.status, 'pending'))).orderBy(asc(credentialRecords.createdAt), asc(credentialRecords.id));
-  const ours = await stillOurs(tx, [...datedRows, ...pendingRows]);
-  const dated = datedRows.filter(ours), pending = pendingRows.filter(ours);
+  const holderOf = await digestHolders(tx, [...datedRows, ...pendingRows], memberTypes);
+  const keep = (rows: readonly CredentialRecordRow[]) =>
+    rows.flatMap(row => { const holder = holderOf(row); return holder ? [{ row, holder }] : []; });
+  const dated = keep(datedRows), pending = keep(pendingRows);
   const standings = await readHolderStandings(tx, { today, typeIds: expiring, includeRestricted: false,
-    memberIds: dated.flatMap(row => row.memberId ? [row.memberId] : []),
-    staffProfileIds: dated.flatMap(row => row.staffProfileId ? [row.staffProfileId] : []) });
-  const deciding = dated.filter(row => standings.get(holderOf(row), row.typeId).record?.id === row.id);
+    memberIds: dated.flatMap(({ holder }) => holder.kind === 'member' ? [holder.id] : []),
+    staffProfileIds: dated.flatMap(({ holder }) => holder.kind === 'staff' ? [holder.id] : []) });
+  const deciding = dated.filter(({ row, holder }) => standings.get(holder, row.typeId).record?.id === row.id);
 
   // Coaches: each coach of a scheduled class in the next 14 days who won't hold a type the class requires on its day,
   // judged by the same rule as the class's badge and the coach refusal. Restricted types are left out.
@@ -115,13 +132,13 @@ export async function composeDigest(tx: Transaction, today: string, now: Date, t
     coachLines.push(...lines.values());
   }
 
-  const names = await holderNames(tx, [...deciding, ...pending].map(holderOf).concat(coachLines.map(line => line.holder)));
+  const names = await holderNames(tx, [...deciding, ...pending].map(entry => entry.holder).concat(coachLines.map(line => line.holder)));
   const line = (holder: CredentialHolderKey, typeId: string, date: string): DigestLine =>
     ({ holder: names.get(nameKey(holder)) ?? '', type: typeName.get(typeId) ?? '', date });
   return {
-    expiring: capped(deciding.filter(row => row.expiresOn! >= today).map(row => line(holderOf(row), row.typeId, row.expiresOn!))),
-    lapsed: capped(deciding.filter(row => row.expiresOn! < today).reverse().map(row => line(holderOf(row), row.typeId, row.expiresOn!))),
-    pending: capped(pending.map(row => line(holderOf(row), row.typeId, localDate(row.createdAt, timezone)))),
+    expiring: capped(deciding.filter(({ row }) => row.expiresOn! >= today).map(({ row, holder }) => line(holder, row.typeId, row.expiresOn!))),
+    lapsed: capped(deciding.filter(({ row }) => row.expiresOn! < today).reverse().map(({ row, holder }) => line(holder, row.typeId, row.expiresOn!))),
+    pending: capped(pending.map(({ row, holder }) => line(holder, row.typeId, localDate(row.createdAt, timezone)))),
     coaches: capped(coachLines.map(entry => ({ ...line(entry.holder, entry.typeId, entry.date), className: entry.className, classes: entry.classes }))),
   };
 }

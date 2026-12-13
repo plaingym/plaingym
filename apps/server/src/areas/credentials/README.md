@@ -161,8 +161,9 @@ Both are off until a gym turns them on, and neither ever names a restricted type
 * `digest.ts`: `composeDigest` reads the four sections for a day in one transaction (expiring in 30 days, lapsed in
   the last 30, pending, and coaches of scheduled classes in the next 14 days who won't hold a credential the class
   requires, read through `unmetCoachingBySession` in `requirements.ts`, the check `coachLapses` makes, without
-  restricted types). A cancelled or erased member's records and a former staff member's are left out. The run
-  emails each staff login with `credentials.manage`, one message per address under
+  restricted types). A cancelled or erased member's records, and those kept on a former staff member's profile, are
+  left out; a profile linked to an active or frozen non-erased member keeps its records of types members hold, listed
+  under the member. The run emails each staff login with `credentials.manage`, one message per address under
   `credentials.digest:<monday>:<address digest>`, and sends nothing while it is off or every section is empty.
 * `reminders.jobs.ts` registers the scan (`credentials.reminders.scan`, daily `20 8 * * *`, batch lane), the send
   job and the digest (`credentials.digest`, `0 8 * * 1`, notices lane). Both schedules are per-gym cron jobs, so the
