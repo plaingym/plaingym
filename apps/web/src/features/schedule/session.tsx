@@ -2,7 +2,7 @@
 import { formatCount } from '../../lib/count.js';
 import { dateFormatter, timeLabel } from '../../lib/instant.js';
 import { parseResponse } from '../../lib/response.js';
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { canStaff, type StaffRole } from '@plaingym/shared';
 import { classSessionResponseSchema, restoreSessionResponseSchema, updateClassSessionRequestSchema, type ClassSession, type ClassTag } from '@plaingym/shared/contracts';
 import { api } from '../../lib/api.js';
@@ -128,7 +128,6 @@ export function SessionDetail({ session, options, roles, enabledModules, onSaved
   const [counts, setCounts] = useState<SessionCounts | null>(null), [changed, setChanged] = useState(0);
   useDialogOperation(busy);
   const markSaved = useDialogSaved();
-  const notify = useCallback(() => setChanged((value) => value + 1), []);
   const manage = canStaff(roles, 'schedule.manage'), notes = canStaff(roles, 'class_notes.manage');
   const manager = roles.some(role => role === 'owner' || role === 'admin');
   const ownClass = !!staffProfileId && staffProfileId === session.coachId;
@@ -373,7 +372,7 @@ export function SessionDetail({ session, options, roles, enabledModules, onSaved
     {notes && <form key={'notes-' + session.revision} onSubmit={(event) => void change('notes', event)} className="space-y-2">
       <Field label={text('notes')}><Textarea name="notes" defaultValue={session.notes ?? ''} disabled={busy}/></Field>
       <Button type="submit" variant="outline" className="w-full sm:w-auto" disabled={busy}>{text('saveNotes')}</Button></form>}
-    <SessionCountsProvider publish={setCounts} counts={counts} changed={changed} notify={notify}><SessionPanels sessionId={session.id} roles={roles} enabledModules={enabledModules} {...(registries ? { registries } : {})}/></SessionCountsProvider>
+    <SessionCountsProvider publish={setCounts} changed={changed}><SessionPanels sessionId={session.id} roles={roles} enabledModules={enabledModules} {...(registries ? { registries } : {})}/></SessionCountsProvider>
   </div>;
 }
 /** Edits or moves one session through the full, revision-checked session update. Notes keep their own form. */

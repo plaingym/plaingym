@@ -14,9 +14,6 @@ async function request(path: string, query: Record<string, string | number> = {}
   return response.json() as Promise<unknown>;
 }
 export const bookingClient = {
-  async roster(sessionId: string, offset: number) {
-    return parseResponse(bookingsContracts.roster.response, await request(`/api/bookings/sessions/${sessionId}/roster`, { limit: 50, offset }));
-  },
   async list(memberId: string, offset: number) {
     return parseResponse(bookingsContracts.list.response, await request(bookingsContracts.list.path, { memberId, limit: 50, offset }));
   },

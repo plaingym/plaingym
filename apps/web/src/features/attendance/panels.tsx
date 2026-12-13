@@ -166,6 +166,7 @@ function sessionCounts(page: RosterPage) {
 }
 /** A cancelled booking leaves its row: a walk-in who checked in keeps the row without the booking. */
 function withoutBooking(page: RosterPage, booking: ClassBooking): RosterPage {
+  // `total` counts the eligible roster alone, so a booking that roster leaves out goes without lowering it.
   if (page.unlisted.some(item => item.booking?.id === booking.id))
     return { ...page, unlisted: page.unlisted.filter(item => item.booking?.id !== booking.id) };
   const entry = page.data.find(item => item.booking?.id === booking.id);
@@ -185,6 +186,8 @@ function SessionList({ sessionId }: { sessionId: string }) {
   const [offset, setOffset] = useState(0), [reload, setReload] = useState(0), [follow, setFollow] = useState(0);
   // Keep the page's offset alongside its rows so a page change hides the old rows until the new page arrives.
   const [shown, setShown] = useState<{ page: RosterPage; offset: number } | null>(null);
+  const shownRef = useRef(shown);
+  shownRef.current = shown;
   // Booked members whose visit was optimistically undone stay non-checkable until a successful read confirms eligibility.
   const [unconfirmed, setUnconfirmed] = useState<Set<string>>(new Set());
   // The attendance IDs whose check-in was recorded here without spending a credit.
@@ -375,11 +378,14 @@ function SessionList({ sessionId }: { sessionId: string }) {
       changedAt.current = readsStarted.current;
       // The cancelled row may leave the list, so focus goes to the heading.
       returnTo.current = '';
-      setShown(current => current && { ...current, page: withoutBooking(current.page, booking) });
+      const current = shownRef.current;
+      const nextPage = current ? withoutBooking(current.page, booking) : null;
+      setShown(latest => latest && { ...latest, page: latest === current && nextPage ? nextPage : withoutBooking(latest.page, booking) });
       // A page the removal empties has nothing to show: step back to the last page that still has rows, as a read does.
-      const emptied = shown && shown.offset === offset && offset > 0 ? withoutBooking(shown.page, booking) : null;
-      if (emptied && emptied.data.length === 0 && emptied.unlisted.length === 0)
-        setOffset(Math.max(0, Math.floor((emptied.pagination.total - 1) / 50) * 50));
+      if (current && nextPage && current.offset === offset && offset > 0 && nextPage.data.length === 0 && nextPage.unlisted.length === 0) {
+        const target = Math.max(0, Math.floor((nextPage.pagination.total - 1) / 50) * 50);
+        if (target !== offset) setOffset(target);
+      }
       setConfirming(null); setNotice(bookingText('cancelledSaved')); refresh();
     } catch (error) { setBookingFailure(bookingError(error)); }
     finally { savingRef.current = false; setSaving(false); }

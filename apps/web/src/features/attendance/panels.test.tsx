@@ -1480,6 +1480,98 @@ describe('one session list of bookings and check-ins', () => {
     expect(await screen.findByText('Person 0')).toBeDefined();
     expect(screen.queryByText('No one is booked yet')).toBeNull();
   });
+  it('decides the step-back from a read that landed mid-cancel, and once the last unlisted booking goes', async () => {
+    const first = Array.from({ length: 50 }, (_, index) => booked('p' + index, 'Person ' + index));
+    const last = booked('last', 'Last One'), extra = booked('extra', 'Late Arrival');
+    // 1. A quiet read adds a row while cancel is in flight: the page is not empty after cancel, so it stays on page 2.
+    let resolveCancel!: (value: { id: string; status: string }) => void;
+    let midRead = false;
+    client.roster.mockImplementation(async (_id: string, offset = 0) => {
+      if (offset === 0) return { data: entries(first), pagination: { total: 51 }, counts: { booked: 0, waitlisted: 0, checkedIn: 0 } };
+      if (midRead) return { data: entries([last, extra]), pagination: { total: 52 }, counts: { booked: 0, waitlisted: 0, checkedIn: 0 } };
+      return { data: entries([last]), pagination: { total: 51 }, counts: { booked: 0, waitlisted: 0, checkedIn: 0 } };
+    });
+    bookings.cancel.mockImplementationOnce(() => new Promise(resolve => { resolveCancel = resolve; }));
+    const user = userEvent.setup(); render(<AttendanceRosterPanel sessionId={sessionId}/>);
+    await screen.findByText('Person 0');
+    await user.click(screen.getByRole('button', { name: 'Next page' }));
+    await user.click(await screen.findByRole('button', { name: 'Cancel booking for Last One' }));
+    await user.click(within(await screen.findByRole('form', { name: 'Cancel this booking?' })).getByRole('button', { name: 'Cancel booking' }));
+    midRead = true;
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    await waitFor(() => expect(client.roster).toHaveBeenCalledWith(sessionId, 50));
+    await waitFor(() => expect(client.roster.mock.calls.filter(([, o]) => o === 50)).toHaveLength(2));
+    client.roster.mockRejectedValueOnce(new Error('offline'));
+    resolveCancel({ id: 'booking-last', status: 'cancelled' });
+    await waitFor(() => expect(screen.queryByText('Last One')).toBeNull());
+    expect(screen.getByText('Late Arrival')).toBeDefined();
+    expect(screen.queryByText('Person 0')).toBeNull();
+
+    // 2. A quiet read leaves only the cancelled row while cancel is in flight: the page empties, so it steps back to page 1.
+    cleanup();
+    let page2Rows = [last, extra], cancelled = false;
+    client.roster.mockImplementation(async (_id: string, offset = 0) => {
+      if (offset === 0) return { data: entries(first), pagination: { total: cancelled ? 50 : 52 }, counts: { booked: 0, waitlisted: 0, checkedIn: 0 } };
+      if (cancelled) throw new Error('offline');
+      return { data: entries(page2Rows), pagination: { total: 50 + page2Rows.length }, counts: { booked: 0, waitlisted: 0, checkedIn: 0 } };
+    });
+    bookings.cancel.mockImplementationOnce(() => new Promise(resolve => { resolveCancel = resolve; }));
+    render(<AttendanceRosterPanel sessionId={sessionId}/>);
+    await screen.findByText('Person 0');
+    await user.click(screen.getByRole('button', { name: 'Next page' }));
+    await user.click(await screen.findByRole('button', { name: 'Cancel booking for Last One' }));
+    await user.click(within(await screen.findByRole('form', { name: 'Cancel this booking?' })).getByRole('button', { name: 'Cancel booking' }));
+    page2Rows = [last];
+    const beforeFocus = client.roster.mock.calls.length;
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    await waitFor(() => expect(client.roster.mock.calls.length).toBe(beforeFocus + 1));
+    cancelled = true;
+    resolveCancel({ id: 'booking-last', status: 'cancelled' });
+    expect(await screen.findByText('Person 0')).toBeDefined();
+    expect(screen.queryByText('No one is booked yet')).toBeNull();
+
+    // 3. The last page empties of listed rows, then of the only booking the eligible roster leaves out (which its total
+    // never counted): the list steps back to page 1.
+    cleanup();
+    const gone = booked('gone', 'Cy Gone');
+    cancelled = false;
+    client.roster.mockImplementation(async (_id: string, offset = 0) => {
+      if (offset === 0) return { data: entries(first), pagination: { total: cancelled ? 50 : 51 }, counts: { booked: 0, waitlisted: 0, checkedIn: 0 } };
+      if (cancelled) throw new Error('offline');
+      return { data: entries([last]), unlisted: entries([gone]), pagination: { total: 51 }, counts: { booked: 0, waitlisted: 0, checkedIn: 0 } };
+    });
+    bookings.cancel.mockImplementation(async () => ({ id: 'booking-any', status: 'cancelled' }));
+    render(<AttendanceRosterPanel sessionId={sessionId}/>);
+    await screen.findByText('Person 0');
+    await user.click(screen.getByRole('button', { name: 'Next page' }));
+    await screen.findByText('Cy Gone');
+    cancelled = true;
+    await user.click(await screen.findByRole('button', { name: 'Cancel booking for Last One' }));
+    await user.click(within(await screen.findByRole('form', { name: 'Cancel this booking?' })).getByRole('button', { name: 'Cancel booking' }));
+    await waitFor(() => expect(screen.queryByText('Last One')).toBeNull());
+    await user.click(screen.getByRole('button', { name: 'Cancel booking for Cy Gone' }));
+    await user.click(within(await screen.findByRole('form', { name: 'Cancel this booking?' })).getByRole('button', { name: 'Cancel booking' }));
+    expect(await screen.findByText('Person 0')).toBeDefined();
+    expect(screen.queryByText('No one is booked yet')).toBeNull();
+  });
+  it('keeps the eligible total when a booking that roster leaves out is cancelled', async () => {
+    const first = Array.from({ length: 50 }, (_, index) => booked('p' + index, 'Person ' + index));
+    const counts = { booked: 0, waitlisted: 0, checkedIn: 0 };
+    let total = 50, resolveCancel!: (value: { id: string; status: string }) => void;
+    client.roster.mockImplementation(async () => ({ data: entries(first), unlisted: entries([booked('gone', 'Cy Gone')]), pagination: { total }, counts }));
+    bookings.cancel.mockImplementationOnce(() => new Promise(resolve => { resolveCancel = resolve; }));
+    const user = userEvent.setup(); render(<AttendanceRosterPanel sessionId={sessionId}/>);
+    await user.click(await screen.findByRole('button', { name: 'Cancel booking for Cy Gone' }));
+    await user.click(within(await screen.findByRole('form', { name: 'Cancel this booking?' })).getByRole('button', { name: 'Cancel booking' }));
+    // A quiet read mid-cancel finds a 51st eligible person: the second page must stay reachable if the next read fails.
+    total = 51;
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    await waitFor(() => expect(client.roster).toHaveBeenCalledTimes(2));
+    client.roster.mockRejectedValueOnce(new Error('offline'));
+    await act(async () => resolveCancel({ id: 'booking-gone', status: 'cancelled' }));
+    await waitFor(() => expect(client.roster).toHaveBeenCalledTimes(3));
+    expect(screen.getByRole('button', { name: 'Next page' })).toBeDefined();
+  });
   it('holds the dialog and the row actions while a booking saves', async () => {
     everyKind();
     let finish!: (value: unknown) => void;
