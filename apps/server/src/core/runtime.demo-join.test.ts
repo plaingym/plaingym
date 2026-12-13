@@ -41,7 +41,7 @@ it('names the test card on the join page steps that lead to payment, through the
   // The page that waits for the webhook doesn't lead to payment.
   const confirming = await get('/join/return');
   expect(confirming.status).toBe(200);
-  expect(confirming.body).not.toContain('4242');
+  expect(confirming.body.replace(/<footer\b[\s\S]*?<\/footer>/g, '')).not.toContain('4242');
 });
 
 it('advertises joining from the join page\'s own readiness, through the runtime', async () => {

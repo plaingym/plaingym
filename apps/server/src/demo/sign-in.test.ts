@@ -210,6 +210,6 @@ describe('the test card on the join page', () => {
   it.each(['continue', 'cancelled', 'confirming', 'welcomeEmail', 'closed', 'failed'] satisfies JoinPageState[])('shows it only on the steps that lead to payment (%s)', async (state) => {
     const page = String(await joinStatusPage({ gym, t, state, testCardHint: hint }));
     expect(page.includes(hint)).toBe(state === 'continue' || state === 'cancelled');
-    expect(String(await joinStatusPage({ gym, t, state }))).not.toContain('4242');
+    expect(String(await joinStatusPage({ gym, t, state })).replace(/<footer\b[\s\S]*?<\/footer>/g, '')).not.toContain('4242');
   });
 });

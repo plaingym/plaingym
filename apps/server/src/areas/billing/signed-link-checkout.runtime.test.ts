@@ -159,7 +159,8 @@ it('routes all browser link actions and webhook completion through startRuntime 
     const recoveryData = await app.request(origin + '/api/links/onboarding', { headers: { authorization: 'Bearer ' + recoveryLink.token } });
     expect((await recoveryData.json()).data.paymentMethods).toMatchObject([{ last4: '4242' }]);
     const recoveryPage = await app.request(origin + '/l/' + recoveryLink.token);
-    expect(recoveryPage.status).toBe(200); expect(await recoveryPage.text()).toContain('4242');
+    expect(recoveryPage.status).toBe(200);
+    expect(await recoveryPage.text()).toMatch(/data-card-status[^>]*>Card ending in 4242</);
     const renewed = await post('/api/links/onboarding/checkout', recoveryLink.token);
     expect(renewed.status).toBe(200);
     const newSession = await createRecovery.mock.results[1]!.value as CheckoutSession;

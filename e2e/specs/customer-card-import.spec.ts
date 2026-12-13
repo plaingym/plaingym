@@ -46,7 +46,7 @@ for (const width of [360, 1280]) {
         removed = true; return route.fulfill({ status: 503, json: {} });
       });
       await page.getByRole('button', { name: 'Refresh payment methods', exact: true }).click();
-      await expect(page.getByText(/4242/)).toBeVisible();
+      await expect(page.getByRole('listitem').getByText('Visa ending 4242 · 12/2035', { exact: true })).toBeVisible();
       await expect(page.getByText('Default payment method', { exact: true })).toBeVisible();
       await page.getByRole('button', { name: 'Make default', exact: true }).click();
       await page.getByRole('button', { name: 'Confirm', exact: true }).click();
@@ -81,7 +81,7 @@ for (const width of [360, 1280]) {
       const dialog = page.getByRole('dialog');
       await expect(dialog.getByRole('button', { name: 'Import cards from Stripe', exact: true })).toHaveCount(0);
       await expect(page.locator('button').filter({ hasText: /^Import cards from Stripe$/ })).toHaveCount(1);
-      await expect(dialog.getByText(/4242/)).toBeVisible();
+      await expect(dialog.getByRole('listitem').getByText('Visa ending 4242 · 12/2035', { exact: true })).toBeVisible();
       await accessibleLayout(page, info, 'household-card-invoice-' + width);
       await writeFile(`coverage/customer-card-import/${width}-household-invoice.png`, await page.screenshot({ fullPage: true }));
     } finally { await context.close(); }
