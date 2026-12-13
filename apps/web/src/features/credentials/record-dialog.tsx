@@ -138,6 +138,7 @@ export function RevokeDialog({ type, record, client, close, saved }: {
     <div className="space-y-4">
       {error && <Alert variant="error" focusOnReveal role="alert">{error}</Alert>}
       <p className="text-sm">{text('revokeConfirm')}</p>
+      {record.status === 'pending' && record.hasProof && <p className="text-sm text-muted-foreground">{text('revokeDeletesProof')}</p>}
       <DialogActions>
         <Button variant="destructive" disabled={busy || stale} onClick={() => void revoke()}>{text(busy ? 'saving' : 'revoke')}</Button>
         <DialogCancel variant="outline" disabled={busy}>{text(stale ? 'closeReload' : 'cancel')}</DialogCancel>

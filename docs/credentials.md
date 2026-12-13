@@ -139,7 +139,8 @@ A type's settings decide what its records' fields mean. When a type is changed t
 its records kept from before stays stored but no longer counts: the records are judged as never expiring (no
 **Expired** or **Expiring** state, no reminder, not in the digest's date sections or the report's date filters),
 and the record views, the portal and the report don't show the date. In the same way, a number a record kept
-after its type stopped taking one stays stored but isn't shown.
+after its type stopped taking one stays stored but isn't shown. **Credentials to review** is the exception for a
+date: a submission waiting there still shows it, with a note, because it must be cleared before approval.
 
 ## Restricted types
 

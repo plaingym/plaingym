@@ -55,12 +55,19 @@ export function createCredentialReviewService(options: { scope?: typeof forGym; 
       .where(eq(staffProfiles.userId, row.verifiedBy)))[0]?.name ?? null : null;
     return { data: recordView(row, credentialDay(clock.now(), actor.timezone), judging(type), name) };
   }
-  /** The submission locked for review, with its type; a restricted or another gym's record is not found, one already reviewed is a conflict. */
+  /**
+   * The submission locked for review, with its type; a restricted or another gym's record is not found, one already
+   * reviewed is a conflict. Locks the type `FOR SHARE`, so a concurrent expiry change waits, and only then the record:
+   * a type switched to delete on approval locks its type, then its records, so the other order would deadlock with it.
+   */
   async function waiting(tx: Transaction, actor: CredentialActor, id: string, revision: number) {
+    // Read without a lock only to find the type: a record never changes type.
+    const [found] = await tx.select({ typeId: credentialRecords.typeId }).from(credentialRecords).where(eq(credentialRecords.id, id));
+    if (!found) throw recordMissing();
+    const [type] = await tx.select().from(credentialTypes).where(eq(credentialTypes.id, found.typeId)).for('share');
+    if (!type || (type.restricted && !seesRestricted(actor))) throw recordMissing();
     const [row] = await tx.select().from(credentialRecords).where(eq(credentialRecords.id, id)).for('update');
     if (!row) throw recordMissing();
-    const [type] = await tx.select().from(credentialTypes).where(eq(credentialTypes.id, row.typeId));
-    if (!type || (type.restricted && !seesRestricted(actor))) throw recordMissing();
     if (row.status !== 'pending') throw new AppError('conflict', 'This record is not waiting for review', { reason: ['not_pending'] });
     return { row, type, guard: revisionGuard(credentialRecords.revision, revision) };
   }
@@ -87,7 +94,7 @@ export function createCredentialReviewService(options: { scope?: typeof forGym; 
         const profiles = new Map(profileIds.length ? (await tx.select({ id: staffProfiles.id, name: staffProfiles.displayName, memberId: staffProfiles.memberId })
           .from(staffProfiles).where(inArray(staffProfiles.id, profileIds))).map(row => [row.id, row]) : []);
         const data: c.CredentialSubmission[] = shown.map(({ record, type }) => ({
-          record: recordView(record, today, judging(type), null), typeName: type.name,
+          record: recordView(type.hasNumber ? record : { ...record, number: null }, today, judging(type), null), typeName: type.name,
           holder: record.memberId
             ? { kind: 'member', id: record.memberId, name: people.get(record.memberId) ?? '', staffProfileId: linked.get(record.memberId) ?? null }
             : { kind: 'staff', id: record.staffProfileId!, name: profiles.get(record.staffProfileId!)?.name ?? '',

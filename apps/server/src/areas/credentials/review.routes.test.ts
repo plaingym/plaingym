@@ -2,7 +2,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { and, eq } from 'drizzle-orm';
-import { auditEvents, credentialRecords } from '@plaingym/db';
+import { auditEvents, credentialRecords, credentialTypes } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import type { StaffRole } from '@plaingym/shared';
 import * as c from '@plaingym/shared/contracts';
@@ -84,6 +84,43 @@ describe('reviewing submissions against PostgreSQL and forced RLS', () => {
     expect(owner.data.map(item => item.record.id)).toContain(restricted.id);
     expect(c.credentialSubmissionListResponseSchema.parse(await (await send(app('owner', gyms.b), 'GET', '/api/credentials/submissions')).json())
       .data.map(item => item.record.id)).not.toContain(first.record.id);
+  });
+
+  it('hides a kept number in the review list when the type takes none, while keeping a kept expiry visible', async () => {
+    const plain = await gyms.factory('credentialTypes', gyms.a.gymId, { name: 'Plain check', holders: 'both', hasNumber: false, expires: false,
+      allowsProof: true, allowsSelfSubmission: true });
+    const { record } = await submitted(plain.id);
+    const list = c.credentialSubmissionListResponseSchema.parse(await (await send(app('owner'), 'GET', '/api/credentials/submissions')).json());
+    const found = list.data.find(item => item.record.id === record.id);
+    expect(found?.record).toMatchObject({ number: null, expiresOn: '2027-06-30' });
+  });
+
+  it('locks the type FOR SHARE during approval so a concurrent expiry change is seen before approving', async () => {
+    const type = await gyms.factory('credentialTypes', gyms.a.gymId, { name: 'Concurrent toggle', holders: 'both', expires: false,
+      allowsProof: false, allowsSelfSubmission: true });
+    const member = await gyms.factory('members', gyms.a.gymId, { firstName: 'Leo', lastName: 'Costa' });
+    const record = await gyms.factory('credentialRecords', gyms.a.gymId, { typeId: type.id, memberId: member.id, status: 'pending', expiresOn: null });
+    let markLocked!: () => void, release!: () => void;
+    const locked = new Promise<void>(resolve => { markLocked = resolve; });
+    const hold = new Promise<void>(resolve => { release = resolve; });
+    const typeUpdate = db.forGym(gyms.a.gymId, async tx => {
+      await tx.select().from(credentialTypes).where(eq(credentialTypes.id, type.id)).for('update');
+      await tx.update(credentialTypes).set({ expires: true, revision: 2 }).where(eq(credentialTypes.id, type.id));
+      markLocked();
+      await hold;
+      // As a switch to delete on approval goes on to do: an approval waiting for the type must not hold the record.
+      await tx.select().from(credentialRecords).where(eq(credentialRecords.id, record.id)).for('update', { noWait: true });
+    });
+    await locked;
+    const approval = send(app(), 'POST', `/api/credentials/submissions/${record.id}/approve`, { revision: 1 });
+    const raced = await Promise.race([Promise.resolve(approval).then(() => 'done'),
+      new Promise<string>(resolve => { setTimeout(() => resolve('waiting'), 500); })]);
+    expect(raced).toBe('waiting');
+    release();
+    await typeUpdate;
+    const response = await approval;
+    expect(response.status).toBe(409);
+    expect(await reasonOf(response)).toEqual(['expiry_required']);
   });
 
   it('approves a renewal: current, checked now, the earlier file superseded, and the holder emailed in their language', async () => {

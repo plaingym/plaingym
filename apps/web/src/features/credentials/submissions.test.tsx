@@ -360,4 +360,47 @@ describe('reviewing what holders send in', () => {
     expect(screen.getByText('A restricted type is never sent in by its holder.')).toBeDefined();
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
   });
+
+  it('notes a kept expiry date on the review list when its type no longer expires', async () => {
+    const lifetime = credentialType({ expires: false, validityMonths: null });
+    const types = { types: vi.fn(async () => [lifetime]) } as unknown as CredentialClient;
+    view('admin', <CredentialReviewPage client={submissions({ list: list() })} types={types}/>);
+    expect(await screen.findByText('This type no longer expires. The date must be cleared in the holder\'s credentials before approval.')).toBeDefined();
+    expect(screen.getByText('Feb 28, 2027')).toBeDefined();
+  });
+
+  it('tells staff when rejecting or revoking a submission deletes its sent file', async () => {
+    const user = userEvent.setup();
+    view('admin', <CredentialReviewPage client={submissions({ list: list() })}/>);
+    await user.click(await screen.findByRole('button', { name: 'Reject Governing body membership for Sam Member' }));
+    let dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('The sent file is deleted.')).toBeDefined();
+    cleanup();
+
+    const noFileList = vi.fn(async () => ({ data: [{ record: credentialRecord({ hasProof: false }), typeName: 'Governing body membership',
+      holder: { kind: 'member' as const, id: id(2), name: 'Sam Member', staffProfileId: null } }], more: false }));
+    view('admin', <CredentialReviewPage client={submissions({ list: noFileList })}/>);
+    await user.click(await screen.findByRole('button', { name: 'Reject Governing body membership for Sam Member' }));
+    dialog = await screen.findByRole('dialog');
+    expect(within(dialog).queryByText('The sent file is deleted.')).toBeNull();
+    cleanup();
+
+    const type = credentialType();
+    const current = credentialRecord({ id: id(31), status: 'current', state: 'current', hasProof: true });
+    const holder = { holder: vi.fn(async () => ({ holder: { kind: 'member', id: id(2), name: 'Sam Member', staffProfileId: null }, today: '2026-03-09',
+      credentials: [{ type, state: 'current', record: current, history: [waiting, current] }] })) } as unknown as CredentialClient;
+    view('owner', <HolderCredentials holder={{ memberId: id(2) }} client={holder} submissions={submissions()}/>);
+    await user.click(await screen.findByRole('button', { name: 'Revoke Governing body membership' }));
+    dialog = await screen.findByRole('dialog');
+    expect(within(dialog).queryByText('The sent file is deleted.')).toBeNull();
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+
+    const pendingOnly = { holder: vi.fn(async () => ({ holder: { kind: 'member', id: id(2), name: 'Sam Member', staffProfileId: null }, today: '2026-03-09',
+      credentials: [{ type, state: 'pending', record: waiting, history: [waiting] }] })) } as unknown as CredentialClient;
+    cleanup();
+    view('owner', <HolderCredentials holder={{ memberId: id(2) }} client={pendingOnly} submissions={submissions()}/>);
+    await user.click(await screen.findByRole('button', { name: 'Revoke Governing body membership' }));
+    dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('The sent file is deleted.')).toBeDefined();
+  });
 });

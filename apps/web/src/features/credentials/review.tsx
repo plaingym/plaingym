@@ -17,7 +17,7 @@ import { Label } from '../../components/ui/label.js';
 import { Page, PageHeader } from '../../components/ui/page.js';
 import { EmptyState, ErrorState, LoadingState } from '../../components/ui/states.js';
 import { StackedItem, StackedList } from '../../components/ui/table.js';
-import { credentialKeys } from './api.js';
+import { credentialClient, credentialKeys, type CredentialClient } from './api.js';
 import { ProofLink } from './record-dialog.js';
 import { submissionClient, submissionsText as text, type SubmissionClient } from './submissions.js';
 import { recordsText, revisionConflict } from './text.js';
@@ -53,7 +53,8 @@ export function ReviewDialog({ action, client = submissionClient, close, saved }
       {kind === 'approve' ? <p className="text-sm wrap-anywhere">{text('approveConfirm', { holder: holderName })}</p>
         : <div className="min-w-0 space-y-1"><Label className="block min-w-0">{text('rejectReason')}
           <Input name="reason" maxLength={500} required value={reason} disabled={busy} onChange={event => setReason(event.target.value)}/></Label>
-          <p className="text-sm text-muted-foreground wrap-anywhere">{text('rejectHelp', { holder: holderName })}</p></div>}
+          <p className="text-sm text-muted-foreground wrap-anywhere">{text('rejectHelp', { holder: holderName })}</p>
+          {record.hasProof && <p className="text-sm text-muted-foreground wrap-anywhere">{text('rejectDeletesProof')}</p>}</div>}
       <DialogActions>
         <Button type="submit" variant={kind === 'reject' ? 'destructive' : 'default'} disabled={busy || stale}>{busy ? text('saving') : text(kind)}</Button>
         <DialogCancel variant="outline" disabled={busy}>{text('cancel')}</DialogCancel>
@@ -62,7 +63,9 @@ export function ReviewDialog({ action, client = submissionClient, close, saved }
   </Dialog>;
 }
 
-function SubmissionItem({ submission, manage, act }: { submission: CredentialSubmission; manage: boolean; act(action: ReviewAction): void }) {
+function SubmissionItem({ submission, keptExpiry = false, manage, act }: {
+  submission: CredentialSubmission; keptExpiry?: boolean; manage: boolean; act(action: ReviewAction): void;
+}) {
   const { record, typeName, holder } = submission, { dateLabel } = useGymTime();
   const named = { name: typeName, holder: holder.name };
   const action = (kind: ReviewAction['kind']) => act({ kind, record, typeName, holderName: holder.name });
@@ -79,6 +82,7 @@ function SubmissionItem({ submission, manage, act }: { submission: CredentialSub
       {record.issuedOn && <div><dt className="text-muted-foreground">{recordsText('issuedOn')}</dt><dd>{calendarDateLabel(record.issuedOn)}</dd></div>}
       {record.expiresOn && <div><dt className="text-muted-foreground">{recordsText('expiresOn')}</dt><dd>{calendarDateLabel(record.expiresOn)}</dd></div>}
     </dl>
+    {keptExpiry && <p className="text-sm text-muted-foreground wrap-anywhere">{text('keptExpiryNote')}</p>}
     {record.hasProof && <ProofLink recordId={record.id}/>}
     {manage && <div className="grid grid-cols-2 gap-2 sm:flex">
       <Button aria-label={text('approveNamed', named)} onClick={() => action('approve')}>{text('approve')}</Button>
@@ -109,10 +113,15 @@ export function CredentialsToReviewLink({ client }: { client?: SubmissionClient 
 }
 
 /** Every submission waiting for review, oldest first; staff who manage credentials approve or reject each one. */
-export function CredentialReviewPage({ client = submissionClient }: { client?: SubmissionClient }) {
+export function CredentialReviewPage({ client = submissionClient, types = credentialClient }: {
+  client?: SubmissionClient; types?: Pick<CredentialClient, 'types'>;
+}) {
   const bootstrap = useBootstrap(), gym = bootstrap.data?.gym, roles = bootstrap.data?.session?.roles ?? [];
   const cache = useQueryClient(), key = reviewKey(gym?.id ?? '');
   const list = useQuery({ queryKey: key, enabled: Boolean(gym), queryFn: ({ signal }) => client.list(signal) });
+  const typeList = useQuery({ queryKey: credentialKeys.types(gym?.id ?? '', true), enabled: Boolean(gym),
+    queryFn: ({ signal }) => types.types(true, signal) });
+  const typeById = new Map((typeList.data ?? []).map(type => [type.id, type]));
   const [action, setAction] = useState<ReviewAction | null>(null), [notice, setNotice] = useState('');
   const manage = canStaff(roles, 'credentials.manage');
   return <Page className="max-w-4xl">
@@ -122,8 +131,9 @@ export function CredentialReviewPage({ client = submissionClient }: { client?: S
       : !list.data ? <ErrorState message={text('error')} onRetry={() => void list.refetch()}/>
         : !list.data.data.length ? <EmptyState title={text('reviewEmpty')} description={text('reviewEmptyHelp')}/>
           : <>
-            <StackedList>{list.data.data.map(submission => <SubmissionItem key={submission.record.id} submission={submission} manage={manage}
-              act={next => { setNotice(''); setAction(next); }}/>)}</StackedList>
+            <StackedList>{list.data.data.map(submission => <SubmissionItem key={submission.record.id} submission={submission}
+              keptExpiry={Boolean(submission.record.expiresOn && typeById.get(submission.record.typeId)?.expires === false)}
+              manage={manage} act={next => { setNotice(''); setAction(next); }}/>)}</StackedList>
             {list.data.more && <p className="text-sm text-muted-foreground">{text('reviewMore')}</p>}
           </>}
     {action && <ReviewDialog action={action} client={client} close={() => setAction(null)}
