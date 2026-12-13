@@ -62,7 +62,8 @@ describe('the Pips board', () => {
       const list = draw(week(...Array.from({ length: places }, () => [1, 0, 0] as const))).querySelector('ol')!;
       expect(list.classList, String(places)).toContain('lg:grid-flow-col');
       expect(list.classList, String(places)).toContain('lg:grid-cols-2');
-      expect([...list.classList].filter((name) => name.startsWith('lg:grid-rows-')), String(places)).toEqual([`lg:grid-rows-${rowCount}`]);
+      expect([...list.classList].filter((name) => name.startsWith('lg:grid-rows-')), String(places))
+        .toEqual([`lg:grid-rows-[${Array.from({ length: rowCount }, () => 'auto').join('_')}]`]);
     }
   });
   it('wraps a long week of dots onto more lines', () => {

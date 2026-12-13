@@ -5,7 +5,13 @@ import { avatar, boardText, chartText, checkinColour, checkinsText, emptyBoard, 
   type BoardRenderer } from './leaderboard.page.js';
 
 /** The places' rows on a wide screen, filled down one column and then the next: half of up to ten places, rounded up. */
-const placeRows = ['lg:grid-rows-1', 'lg:grid-rows-2', 'lg:grid-rows-3', 'lg:grid-rows-4', 'lg:grid-rows-5'] as const;
+const placeRows = [
+  'lg:grid-rows-[auto]',
+  'lg:grid-rows-[auto_auto]',
+  'lg:grid-rows-[auto_auto_auto]',
+  'lg:grid-rows-[auto_auto_auto_auto]',
+  'lg:grid-rows-[auto_auto_auto_auto_auto]',
+] as const;
 
 /**
  * One check-in. Today's carry a ring in the same colour, an outline. Forced colours replace background colours with

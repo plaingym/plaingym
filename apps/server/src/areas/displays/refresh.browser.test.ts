@@ -404,6 +404,19 @@ describe('a board that does not fit a wall screen', () => {
     load(board('Ana', 'Ben'), () => ({ status: 200, html: page(ten) }));
     expect(onScreen()).toEqual(['1', '2']);
     expect(pageShown().hidden).toBe(true);
+    // Not marked as paged, so a two-column board still reads down its columns.
+    expect(document.querySelector('[data-page-rows]')!.hasAttribute('data-paged')).toBe(false);
+  });
+  it('keeps data-paged without a page note when every row fits on one page only in row order', async () => {
+    wall(true);
+    Object.defineProperty(document.documentElement, 'scrollHeight', { configurable: true, get: () =>
+      document.querySelector('[data-page-rows]')?.hasAttribute('data-paged') ? 400 + 40 * onScreen().length : 900 });
+    load(ten, () => ({ status: 200, html: page(ten) }));
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(onScreen()).toHaveLength(10);
+    expect(pageShown().hidden).toBe(true);
+    expect(document.querySelector('[data-page-rows]')!.hasAttribute('data-paged')).toBe(true);
+    expect(document.documentElement.scrollHeight).toBeLessThanOrEqual(document.documentElement.clientHeight);
   });
   it('keeps every row when the page is too tall even with one, since pages would not help', async () => {
     wall(true);

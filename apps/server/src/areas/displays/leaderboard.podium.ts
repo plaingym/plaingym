@@ -14,7 +14,12 @@ const steps = [
 /** A step's share of the row on a wide screen, by how many members stand on it (three or more alike). */
 const stepWidths = ['lg:grow lg:max-w-sm', 'lg:grow-[2] lg:max-w-3xl', 'lg:grow-[3]'] as const;
 /** The bars' rows on a wide screen, filled down one column and then the next: half of up to seven bars, rounded up. */
-const barRows = ['lg:grid-rows-1', 'lg:grid-rows-2', 'lg:grid-rows-3', 'lg:grid-rows-4'] as const;
+const barRows = [
+  'lg:grid-rows-[auto]',
+  'lg:grid-rows-[auto_auto]',
+  'lg:grid-rows-[auto_auto_auto]',
+  'lg:grid-rows-[auto_auto_auto_auto]',
+] as const;
 
 /** The fewest members that crowd a step, when another step or the bars share the board with it. */
 const crowd = 7;
