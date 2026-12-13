@@ -47,8 +47,9 @@ optional website.
 
 Families, contact details and member records in one place. One payer per household,
 statuses, tags, photos, emergency contacts, staff-only notes and medical notes. Each
-profile shows the member's age beside their birth date and marks their birthday, and
-the dashboard's **Birthdays today** lists the active members celebrating one.
+profile shows the member's age beside their birth date and marks their birthday, the
+dashboard's **Birthdays today** lists the active members celebrating one, and a
+session's staff roster marks members whose birthday falls on that session's date.
 
 <p align="center">
 <a href="apps/server/src/demo/screenshots/members-light-2x-61df464679d30359.webp">

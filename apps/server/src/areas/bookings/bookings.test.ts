@@ -285,9 +285,9 @@ describe('booking transactions', () => {
     const read = async (gymId: string, sessionId: string, query: Parameters<typeof f.service.roster>[2]) => {
       const run = interleaved(Infinity);
       const roster = await createBookingService({ ...f.options, scope: run.scope }).roster(gymId, sessionId, query);
-      // The session check, then the roster statement.
-      expect(run.rows).toHaveLength(2);
-      return { roster, transferred: run.rows[1] };
+      // The session check, gym timezone, then the roster statement.
+      expect(run.rows).toHaveLength(3);
+      return { roster, transferred: run.rows[2] };
     };
     for (const { query, order, counts } of modes) {
       const whole = await read(f.gymId, f.session.id, { ...page, ...query });
@@ -645,5 +645,47 @@ describe('waitlist promotion and the portal status rule', () => {
     expect(await portalBook(f, prospect.id)).toMatchObject({ status: 'booked', bookedByKind: 'member' });
     const frozen = await factory('members', f.gymId, { status: 'frozen' });
     await expect(portalBook(f, frozen.id)).rejects.toMatchObject({ code: 'conflict', details: { reason: ['inactiveMember'] } });
+  });
+
+  it('marks a birthday on the session roster on the session\'s gym-local date, including 29 February, without exposing birth dates', async () => {
+    const f = await fixture(5);
+    // Session starts at 2026-10-30 20:00 in America/Vancouver (2026-10-31T03:00:00Z, already 31 Oct in UTC).
+    const lateSession = await factory('classSessions', f.gymId, {
+      startsAt: new Date('2026-10-31T03:00:00Z'), endsAt: new Date('2026-10-31T04:00:00Z'), capacity: 10,
+    });
+    const onDay = await factory('members', f.gymId, { dateOfBirth: '1995-10-30' });
+    const dayBefore = await factory('members', f.gymId, { dateOfBirth: '1995-10-31' });
+    const newborn = await factory('members', f.gymId, { dateOfBirth: '2026-10-30' });
+    const noDob = await factory('members', f.gymId, { dateOfBirth: null });
+    for (const member of [onDay, dayBefore, newborn, noDob]) {
+      await f.service.book(f.actor, { sessionId: lateSession.id, memberId: member.id, allowWaitlist: true });
+    }
+    const lateRoster = await f.service.roster(f.gymId, lateSession.id, page);
+    const byMember = new Map(lateRoster.data.map(row => [row.booking!.memberId, row]));
+    expect(byMember.get(onDay.id)?.birthday).toBe(true);
+    expect(byMember.get(dayBefore.id)?.birthday).toBe(false);
+    expect(byMember.get(newborn.id)?.birthday).toBe(false);
+    expect(byMember.get(noDob.id)?.birthday).toBe(false);
+    for (const row of lateRoster.data) {
+      expect(Object.keys(row).sort()).toEqual(['attendance', 'birthday', 'booking', 'displayName']);
+    }
+
+    // 29 February counts on 28 February in non-leap years, and on 29 February only in leap years.
+    const leapMember = await factory('members', f.gymId, { dateOfBirth: '2004-02-29' });
+    const feb28NonLeap = await factory('classSessions', f.gymId, {
+      startsAt: new Date('2027-02-28T18:00:00Z'), endsAt: new Date('2027-02-28T19:00:00Z'), capacity: 5,
+    });
+    const feb28Leap = await factory('classSessions', f.gymId, {
+      startsAt: new Date('2028-02-28T18:00:00Z'), endsAt: new Date('2028-02-28T19:00:00Z'), capacity: 5,
+    });
+    const feb29Leap = await factory('classSessions', f.gymId, {
+      startsAt: new Date('2028-02-29T18:00:00Z'), endsAt: new Date('2028-02-29T19:00:00Z'), capacity: 5,
+    });
+    await factory('classBookings', f.gymId, { memberId: leapMember.id, sessionId: feb28NonLeap.id, bookedBy: f.user.id });
+    await factory('classBookings', f.gymId, { memberId: leapMember.id, sessionId: feb28Leap.id, bookedBy: f.user.id });
+    await factory('classBookings', f.gymId, { memberId: leapMember.id, sessionId: feb29Leap.id, bookedBy: f.user.id });
+    expect((await f.service.roster(f.gymId, feb28NonLeap.id, page)).data[0]?.birthday).toBe(true);
+    expect((await f.service.roster(f.gymId, feb28Leap.id, page)).data[0]?.birthday).toBe(false);
+    expect((await f.service.roster(f.gymId, feb29Leap.id, page)).data[0]?.birthday).toBe(true);
   });
 });

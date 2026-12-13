@@ -19,6 +19,7 @@ import { demoStudent } from '../identities.js';
 import { checkInTimes, demoAvatars, demoBoardCounts, demoHiddenMember, demoKioskMembers, demoPoster,
   demoStudentName, demoVisitsPerDay, displaysSeed, displaysSeeded, displaysToppedUp, topUpBoardCheckIns } from './displays.js';
 import { demoCreed, demoRules, demoTimers } from './flavours/bjj.js';
+import { topUpBirthday } from './member-notes.js';
 import { demoPin, memberKey } from './members.js';
 import { matHarness } from './mat.fixture.test-helper.js';
 import { baseEnv, pinKey, portalFixture, studentRows } from './portal.fixture.test-helper.js';
@@ -294,6 +295,7 @@ describe('demo gyms seeded one week and shown the next', { timeout: 120_000 }, (
     const { clock, demo, gymId, pool } = await waitingGym();
     // A second top-up of the same waiting gym finds its week complete.
     await topUpBoardCheckIns(gymId, { scope: db.forGym, clock });
+    await topUpBirthday(gymId, { scope: db.forGym, clock });
     const first = await expectFullBoard(gymId, clock.now());
     clock.advance(3_600_000);
     await pool.refill();

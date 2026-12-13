@@ -63,7 +63,7 @@ export function readRosterPage(tx: Transaction, sessionId: string, { limit, offs
   return tx.with(sessionBookings, sessionCheckIns, participants, listed, totals, rosterPage).select({
     total: totals.total, booked: totals.booked, waitlisted: totals.waitlisted, checkedIn: totals.checkedIn,
     memberId: rosterPage.memberId, queueRank: rosterPage.queueRank, firstName: members.firstName, lastName: members.lastName,
-    booking: classBookings, attendance: attendances,
+    dateOfBirth: members.dateOfBirth, booking: classBookings, attendance: attendances,
   }).from(totals)
     .leftJoin(rosterPage, sql`true`)
     .leftJoin(members, sql`${members.id} = ${rosterPage.memberId}`)

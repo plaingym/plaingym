@@ -336,10 +336,11 @@ A refused request shows its error beside the
 kept choices and note, ready to retry. The member tab cancels straight away,
 without a notice.
 The member tab chooses classes by a gym-local date. Views use paginated booking
-contracts: the roster includes `displayName` (first and last name) from a
-gym-scoped query; the member tab uses the schedule projection for class names.
-No additional member profile fields are exposed. A list page needs one request;
-its booking form separately reads the session detail for the cancellation cutoff.
+contracts: the roster includes `displayName` (first and last name) and `birthday`
+(whether the session's gym-local date is the member's birthday, with 29 February
+counting on 28 February in other years) from a gym-scoped query; the member tab
+uses the schedule projection for class names. No birth date, age or additional
+member profile fields are exposed. A list page needs one request; its booking form separately reads the session detail for the cancellation cutoff.
 
 The roster response carries `counts` for the whole session, not the page:
 `booked`, `waitlisted` (active bookings) and `checkedIn` (every check-in, walk-ins

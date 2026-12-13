@@ -31,6 +31,7 @@ import { billingSeedState, demoPlans, seedCalendar, seedTestCard, settleSeedPeri
 import { restoreSeedBilling } from './billing-switch.js';
 import type { BillingSeedProvider } from './billing-payments.js';
 import { seededPromotions, sessionsBetween } from './mat.js';
+import { seedBirthdaySession } from './member-notes.js';
 import { day, demoPin, environmentPinSecret, findDemoMembers, settableClock } from './members.js';
 import { demoSignaturePng } from './waivers-image.js';
 import { flavourOf } from './flavours/index.js';
@@ -152,6 +153,7 @@ function studentParts(options: PortalSeedOptions) {
       && !row.programIds.includes(program.id) && ahead(row));
     await bookings(scope, fixed, gymId, student, { name: flavour.student.waitlistClass, elsewhere: waitlistElsewhere },
       classes.filter(ahead));
+    await seedBirthdaySession(gymId, context.timezone, { scope, clock: fixed });
   }
   async function bill(context: SeedContext) {
     if (!options.billingPaymentsFor) return;

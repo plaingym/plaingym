@@ -124,7 +124,7 @@ function WalkIn({ disabled, listedIds, onChoose }: { disabled: boolean; listedId
 type RosterPage = Awaited<ReturnType<typeof attendanceClient.roster>>;
 /** Who is on the page and in what state: each member with their booking's ID, status and place, and their check-in. */
 const participants = (page: RosterPage) => JSON.stringify([page.pagination.total, page.counts, ...[page.data, page.unlisted].map(rows => rows.map(row => [
-  row.booking?.memberId ?? row.attendance?.memberId, row.displayName, row.booking?.id, row.booking?.status, row.booking?.queueRank, row.attendance?.id]))]);
+  row.booking?.memberId ?? row.attendance?.memberId, row.displayName, row.birthday, row.booking?.id, row.booking?.status, row.booking?.queueRank, row.attendance?.id]))]);
 const sameParticipants = (a: RosterPage, b: RosterPage) => participants(a) === participants(b);
 const noEntries: RosterPage['unlisted'] = [];
 /**
@@ -441,7 +441,8 @@ function SessionList({ sessionId }: { sessionId: string }) {
       const memberId = entry.booking?.memberId ?? entry.attendance!.memberId, name = entry.displayName, attendance = entry.attendance, done = !!attendance;
       const booking = entry.booking;
       return <li key={memberId} className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="min-w-0 space-y-1"><p className="font-medium">{name}</p>
+        <div className="min-w-0 space-y-1"><div className="flex flex-wrap items-center gap-2"><p className="font-medium">{name}</p>
+          {entry.birthday && <Badge tone="success" className="shrink-0">{text('birthday')}</Badge>}</div>
           {booking?.status === 'waitlisted' ? <Badge>{text('waitlisted', { rank: formatCount(booking.queueRank) })}</Badge>
             : <p className="text-sm">{bookingText(booking ? booking.status : 'walkIn')}</p>}
           {/* A booking the eligible roster leaves out belongs to an erased or Cancelled member: it can only be cancelled. */}

@@ -2,10 +2,13 @@
 import { describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { gyms, members } from '@plaingym/db';
+import { localDate } from '@plaingym/shared/time';
 import { TestClock } from '../../core/clock.js';
+import { createBookingService } from '../../areas/bookings/bookings.js';
 import { createMembersService } from '../../areas/members/members.js';
 import { createDashboardService } from '../../areas/dashboard/dashboard.js';
 import { createNotSeenRead } from '../../areas/dashboard/not-seen.js';
+import { createScheduleService } from '../../areas/schedule/schedule.js';
 import { useUnconfiguredSandbox } from './portal.fixture.test-helper.js';
 import { demoBirthday, demoStaffNotes, memberNotesSeed, topUpBirthday } from './member-notes.js';
 import { findDemoMembers } from './members.js';
@@ -31,6 +34,15 @@ describe('demo member notes seed', () => {
     for (const role of ['owner', 'coach'] as const)
       expect(await birthdaysFor(gymId, role, seededAt)).toMatchObject({ count: 1,
         members: [{ memberId: kenji.id, firstName: 'Kenji', lastName: 'Watanabe', age: demoBirthday.age }] });
+    const timezone = await timezoneOf(gymId), today = localDate(seededAt.now(), timezone);
+    const sessions = (await createScheduleService({ scope: db.forGym, clock: seededAt }).listSessions(gymId, {
+      from: new Date(seededAt.now().getTime() - 86_400_000).toISOString(),
+      until: new Date(seededAt.now().getTime() + 86_400_000).toISOString(),
+      limit: 100, offset: 0,
+    })).data.filter(row => row.status === 'scheduled' && localDate(new Date(row.startsAt), timezone) === today);
+    const rosters = await Promise.all(sessions.map(session => createBookingService({ scope: db.forGym, clock: seededAt })
+      .roster(gymId, session.id, { limit: 50, offset: 0, checkInEligible: true })));
+    expect(rosters.some(roster => roster.data.some(row => row.displayName === 'Kenji Watanabe' && row.birthday))).toBe(true);
   });
 
   it('changes nothing when run again the same day, and the pool\'s top-up moves a waiting gym\'s birthday to a later day', { timeout: 120_000 }, async () => {
@@ -56,5 +68,14 @@ describe('demo member notes seed', () => {
     const [kenji] = await db.forGym(gymId, tx => tx.select({ dateOfBirth: members.dateOfBirth }).from(members)
       .where(eq(members.firstName, 'Kenji')));
     expect(kenji?.dateOfBirth).toBe('1999-11-03');
+    const laterZone = await timezoneOf(gymId), today = localDate(later.now(), laterZone);
+    const sessions = (await createScheduleService({ scope: db.forGym, clock: later }).listSessions(gymId, {
+      from: new Date(later.now().getTime() - 86_400_000).toISOString(),
+      until: new Date(later.now().getTime() + 86_400_000).toISOString(),
+      limit: 100, offset: 0,
+    })).data.filter(row => row.status === 'scheduled' && localDate(new Date(row.startsAt), laterZone) === today);
+    const rosters = await Promise.all(sessions.map(session => createBookingService({ scope: db.forGym, clock: later })
+      .roster(gymId, session.id, { limit: 50, offset: 0, checkInEligible: true })));
+    expect(rosters.some(roster => roster.data.some(row => row.displayName === 'Kenji Watanabe' && row.birthday))).toBe(true);
   });
 });

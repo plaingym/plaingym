@@ -66,9 +66,12 @@ describe('portal schedule', () => {
     expect(open).toMatchObject({ capacity: null, placesLeft: null, bookings: [] });
     // A full class waitlists the next household member, and the queue rank is shown without other identities.
     const waiting = await post(server, '/api/portal/bookings', { sessionId: f.session.id });
-    expect(bookingsContracts.createSelf.response.parse(await waiting.json()).data).toMatchObject({ status: 'waitlisted', queueRank: 1 });
+    const waitingBody = await waiting.json() as { data: Record<string, unknown> };
+    expect('birthday' in waitingBody.data).toBe(false);
+    expect(bookingsContracts.createSelf.response.parse(waitingBody).data).toMatchObject({ status: 'waitlisted', queueRank: 1 });
     const after = (await schedule(f, f.principal('payer'))).data[0]!;
     expect(after.bookings.map(row => [row.memberId, row.status, row.queueRank])).toEqual([[f.child.id, 'booked', null], [f.parent.id, 'waitlisted', 1]]);
+    expect(after.bookings.every(row => !('birthday' in row))).toBe(true);
   });
   it('cancelBefore is the last instant the engine accepts a cancellation', async () => {
     clock.set('2026-10-29T16:00:00Z');

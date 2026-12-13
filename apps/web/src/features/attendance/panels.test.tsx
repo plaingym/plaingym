@@ -37,14 +37,14 @@ const tagId = '00000000-0000-7000-8000-000000000004';
 const walkInId = '00000000-0000-7000-8000-000000000005';
 
 /** A small in-memory session roster: the server's eligible order is the order rows are kept in. */
-type Row = { memberId: string; displayName: string; booking: { status: 'booked' | 'waitlisted'; queueRank: number | null } | null;
+type Row = { memberId: string; displayName: string; birthday?: boolean; booking: { status: 'booked' | 'waitlisted'; queueRank: number | null } | null;
   attendance: { id: string; source: string } | null };
 let rows: Row[] = [], total: number | null = null;
 /** Active bookings the eligible roster leaves out: Cancelled members who hold a place and haven't checked in. */
 let unlisted: Row[] = [];
-const booked = (id: string, displayName: string): Row => ({ memberId: id, displayName, booking: { status: 'booked', queueRank: null }, attendance: null });
+const booked = (id: string, displayName: string, birthday = false): Row => ({ memberId: id, displayName, birthday, booking: { status: 'booked', queueRank: null }, attendance: null });
 const waitlisted = (id: string, displayName: string, queueRank: number): Row => ({ memberId: id, displayName, booking: { status: 'waitlisted', queueRank }, attendance: null });
-const entries = (list: Row[]) => list.map(row => ({ displayName: row.displayName, booking: row.booking && { ...row.booking, id: 'booking-' + row.memberId, memberId: row.memberId },
+const entries = (list: Row[]) => list.map(row => ({ displayName: row.displayName, birthday: row.birthday ?? false, booking: row.booking && { ...row.booking, id: 'booking-' + row.memberId, memberId: row.memberId },
   attendance: row.attendance && { ...row.attendance, memberId: row.memberId } }));
 function page() {
   return { data: entries(rows), pagination: { total: total ?? rows.length },
@@ -262,6 +262,18 @@ describe('registered attendance panels', () => {
     } finally {
       shell.data = { gym: { timezone: 'America/New_York' } }; vi.unstubAllGlobals();
     }
+  });
+  it.each([360, 1280])('marks a member\'s birthday beside their name on the roster at %i px', async width => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+    rows = [booked(memberId, 'River Lee', true), booked('00000000-0000-7000-8000-000000000006', 'Ada One', false)];
+    render(<AttendanceRosterPanel sessionId={sessionId}/>);
+    const badge = await screen.findByText('Birthday');
+    const row = badge.closest('li')!;
+    expect(row.textContent).toContain('River Lee');
+    expect(badge.parentElement?.className).toContain('flex-wrap');
+    expect(screen.getAllByText('Birthday')).toHaveLength(1);
+    const otherRow = screen.getByText('Ada One').closest('li')!;
+    expect(within(otherRow).queryByText('Birthday')).toBeNull();
   });
   it('checks in a walk-in chosen from the eligible picker, lists them, and undo removes them', async () => {
     const user = userEvent.setup(); render(<AttendanceRosterPanel sessionId={sessionId}/>);

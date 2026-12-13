@@ -19,6 +19,14 @@ export function birthdayDays(date: string): readonly (readonly [month: number, d
   return days;
 }
 
+/** Whether `date` (a gym-local calendar date) is the birthday of someone born on `dateOfBirth`. */
+export function isBirthdayOn(dateOfBirth: string | null, date: string): boolean {
+  // The day of birth itself isn't a birthday.
+  if (!dateOfBirth || dateOfBirth >= date) return false;
+  const [, month, day] = dateOfBirth.split('-').map(Number) as [number, number, number];
+  return birthdayDays(date).some(([m, d]) => m === month && d === day);
+}
+
 /**
  * Active members whose birthday is `date` (a gym-local calendar date), by name, at most `birthdayListLimit`, each with
  * the age the birthday marks, and how many there are in all.

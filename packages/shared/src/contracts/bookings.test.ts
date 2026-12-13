@@ -78,13 +78,14 @@ describe('booking and waitlist contracts', () => {
   });
   it('ties checked-in roster entries to the same member and session as the booking', () => {
     const attendance = { id: otherId, memberId: id, sessionId: id, programId: null, occurredAt: createdAt, createdAt, source: 'coach' };
-    expect(bookingRosterEntrySchema.parse({ displayName: 'River Lee', booking, attendance }).attendance?.id).toBe(otherId);
-    expect(bookingRosterEntrySchema.parse({ displayName: 'River Lee', booking, attendance: null }).attendance).toBeNull();
-    expect(bookingRosterEntrySchema.parse({ displayName: 'River Lee', booking: null, attendance }).booking).toBeNull();
-    expect(bookingRosterEntrySchema.safeParse({ displayName: 'River Lee', booking: null, attendance: null }).success).toBe(false);
-    expect(bookingRosterEntrySchema.safeParse({ displayName: 'River Lee', booking: null, attendance: { ...attendance, sessionId: null } }).success).toBe(false);
+    expect(bookingRosterEntrySchema.parse({ displayName: 'River Lee', birthday: false, booking, attendance }).attendance?.id).toBe(otherId);
+    expect(bookingRosterEntrySchema.parse({ displayName: 'River Lee', birthday: true, booking, attendance: null })).toMatchObject({ birthday: true, attendance: null });
+    expect(bookingRosterEntrySchema.parse({ displayName: 'River Lee', birthday: false, booking: null, attendance }).booking).toBeNull();
+    expect(bookingRosterEntrySchema.safeParse({ displayName: 'River Lee', booking, attendance }).success).toBe(false);
+    expect(bookingRosterEntrySchema.safeParse({ displayName: 'River Lee', birthday: false, booking: null, attendance: null }).success).toBe(false);
+    expect(bookingRosterEntrySchema.safeParse({ displayName: 'River Lee', birthday: false, booking: null, attendance: { ...attendance, sessionId: null } }).success).toBe(false);
     for (const change of [{ memberId: otherId }, { sessionId: otherId }, { sessionId: null }]) {
-      expect(bookingRosterEntrySchema.safeParse({ displayName: 'River Lee', booking, attendance: { ...attendance, ...change } }).success).toBe(false);
+      expect(bookingRosterEntrySchema.safeParse({ displayName: 'River Lee', birthday: false, booking, attendance: { ...attendance, ...change } }).success).toBe(false);
     }
   });
   it('pages the roster with an optional check-in eligible flag that parses twice', () => {

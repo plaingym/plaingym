@@ -8,6 +8,7 @@
   "walkInRecorded": "Check-in de {name} feito.",
   "checkInRecordedAt": "Check-in de {name} feito às {time}.",
   "waitlisted": "Lista de espera · nº {rank}",
+  "birthday": "Aniversário",
   "refresh": "Atualizar presença",
   "loading": "Carregando a presença…",
   "listLoading": "Carregando reservas e check-ins…",

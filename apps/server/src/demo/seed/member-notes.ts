@@ -5,9 +5,12 @@ import type { Clock } from '@plaingym/shared';
 import { latestBirthDateForAge, localDate } from '@plaingym/shared/time';
 import { clock as defaultClock } from '../../core/clock.js';
 import type { MutationContext } from '../../core/interfaces/common.js';
+import { createAttendanceService } from '../../areas/attendance/attendance.js';
 import { createMembersService } from '../../areas/members/members.js';
+import { createScheduleService } from '../../areas/schedule/schedule.js';
 import { sandboxSettings } from '../config.js';
 import type { SeedStep } from './index.js';
+import { demoFlavours } from './flavours/index.js';
 import { demoHouseholds, findDemoMembers, findHousehold, memberKey } from './members.js';
 
 /** Staff notes on two sample members, which the owner and coach logins read on their profiles. */
@@ -53,6 +56,43 @@ async function seedBirthday(gymId: string, timezone: string, options: Required<O
   const age = today.endsWith('-02-29') ? demoBirthday.age - (demoBirthday.age % 4) : demoBirthday.age;
   const dateOfBirth = latestBirthDateForAge(age, today);
   if (member.dateOfBirth !== dateOfBirth) await service.updateMember(actor(gymId), member.id, { dateOfBirth, revision: member.revision });
+  return member.id;
+}
+
+const dayMs = 24 * 60 * 60_000;
+/** Every flavour's youth class names (Kids BJJ, Teen Strength), read when called: the flavours import this module's importers. */
+const youthClasses = () => new Set([...demoFlavours.values()].flatMap(flavour => flavour.templates)
+  .filter(item => item.track === 'kids').map(item => item.name));
+
+/**
+ * Checks the sample birthday member in to one of today's scheduled sessions (when the gym has sessions seeded), so the
+ * session roster shows their birthday mark to the owner and coach logins. Repeating it changes nothing.
+ */
+export async function seedBirthdaySession(gymId: string, timezone: string, options: Options = {}): Promise<void> {
+  const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
+  const service = createMembersService({ scope, clock }), home = demoHouseholds.find(row => row.members.some(person => memberKey(person) === demoBirthday.member))!;
+  const household = await findHousehold(service, gymId, home);
+  if (!household) return;
+  const member = (await service.listMembers(gymId, { householdId: household.id, limit: 100, offset: 0 })).data
+    .find(row => memberKey(row) === demoBirthday.member);
+  if (!member) return;
+  const now = clock.now(), today = localDate(now, timezone);
+  const schedule = createScheduleService({ scope, clock });
+  const sessions = (await schedule.listSessions(gymId, {
+    from: new Date(now.getTime() - dayMs).toISOString(),
+    until: new Date(now.getTime() + dayMs).toISOString(),
+    limit: 100, offset: 0,
+  })).data.filter(row => row.status === 'scheduled' && localDate(new Date(row.startsAt), timezone) === today);
+  // An adult's class: never one of a flavour's youth classes.
+  const youth = youthClasses(), adult = sessions.filter(row => !youth.has(row.name));
+  const target = adult.find(row => row.programIds.length > 0) ?? adult[0];
+  if (!target) return;
+  const attendance = createAttendanceService({ scope, clock });
+  const existing = await attendance.list(gymId, { memberId: member.id, sessionId: target.id, limit: 1, offset: 0 });
+  if (existing.data.length > 0) return;
+  await attendance.record(actor(gymId), {
+    memberId: member.id, sessionId: target.id, programId: target.programIds[0] ?? null, occurredAt: now.toISOString(),
+  }, { source: 'coach' });
 }
 
 /**
@@ -60,9 +100,10 @@ async function seedBirthday(gymId: string, timezone: string, options: Required<O
  * visitor: a visitor's copy and the showcase are never changed.
  */
 export async function topUpBirthday(gymId: string, options: Options = {}): Promise<void> {
-  const scope = options.scope ?? forGym;
+  const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
   const [gym] = await scope(gymId, tx => tx.select({ timezone: gyms.timezone, settings: gyms.settings }).from(gyms).where(eq(gyms.id, gymId)));
   const kind = sandboxSettings(gym?.settings)?.kind;
   if (!gym || (kind !== 'pool' && kind !== 'queued')) return;
-  await seedBirthday(gymId, gym.timezone, { scope, clock: options.clock ?? defaultClock });
+  await seedBirthday(gymId, gym.timezone, { scope, clock });
+  await seedBirthdaySession(gymId, gym.timezone, { scope, clock });
 }

@@ -110,7 +110,9 @@ describe('QR check-in and revocable member codes', () => {
     expect(foreignResponse.status).toBe(200); expect(await foreignResponse.json()).toEqual({ data: { status: 'see_front_desk' } });
     const response = await app().request('/api/kiosk/checkin/qr', request(issued.code!));
     expect(response.status).toBe(200); expect(response.headers.get('cache-control')).toBe('no-store');
-    expect(kioskCheckinResponseSchema.parse(await response.json())).toMatchObject({ data: { status: 'checked_in', member: { firstName: 'Dana', lastInitial: 'P' } } });
+    const body = await response.json() as { data: { member: Record<string, unknown> } };
+    expect('birthday' in body.data.member).toBe(false);
+    expect(kioskCheckinResponseSchema.parse(body)).toMatchObject({ data: { status: 'checked_in', member: { firstName: 'Dana', lastInitial: 'P' } } });
     expect(await visits(sibling.id)).toHaveLength(0);
     const tampered = request(issued.code!); tampered.body = JSON.stringify({ code: issued.code, memberId: sibling.id, sessionId: null });
     expect((await app().request('/api/kiosk/checkin/qr', tampered)).status).toBe(400);

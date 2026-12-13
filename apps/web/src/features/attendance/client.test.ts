@@ -20,7 +20,7 @@ describe('attendance HTTP client', () => {
   });
   it('reads the eligible session roster page and validates the session ID and response', async () => {
     const counts = { booked: 0, waitlisted: 0, checkedIn: 1 };
-    const fetcher = vi.fn().mockImplementation(async () => Response.json({ data: [{ displayName: 'River Lee', booking: null, attendance: entry(10) }],
+    const fetcher = vi.fn().mockImplementation(async () => Response.json({ data: [{ displayName: 'River Lee', birthday: false, booking: null, attendance: entry(10) }],
       pagination: { limit: 50, offset: 50, total: 51 }, counts }));
     vi.stubGlobal('fetch', fetcher);
     const read = await attendanceClient.roster(id(2), 50);
@@ -39,7 +39,7 @@ describe('attendance HTTP client', () => {
     const booking = (n: number, status: 'booked' | 'waitlisted', rank: number | null = null) => ({ id: id(100 + n), memberId: id(n), sessionId: id(2),
       createdAt: '2026-10-22T12:00:00Z', bookedBy: id(n), bookedByKind: 'member', status, waitlistPosition: rank, queueRank: rank, cancelledAt: null });
     const row = (n: number, status: 'booked' | 'waitlisted', rank: number | null = null, attendance: ReturnType<typeof entry> | null = null) =>
-      ({ displayName: `Member ${n}`, booking: booking(n, status, rank), attendance: attendance && { ...attendance, memberId: id(n) } });
+      ({ displayName: `Member ${n}`, birthday: false, booking: booking(n, status, rank), attendance: attendance && { ...attendance, memberId: id(n) } });
     // Eligible: 60 booked members on two pages. Everyone: those, a checked-in Cancelled member who is listed, and three
     // bookings held by Cancelled members who haven't checked in, on the unflagged roster's two pages by member ID.
     const eligible = Array.from({ length: 60 }, (_, n) => row(200 + n, 'booked'));
@@ -65,7 +65,7 @@ describe('attendance HTTP client', () => {
   it('reads again when a roster changes during its scan, and never lists a listed member as left out', async () => {
     const booking = (n: number) => ({ id: id(100 + n), memberId: id(n), sessionId: id(2), createdAt: '2026-10-22T12:00:00Z',
       bookedBy: id(n), bookedByKind: 'member', status: 'booked', waitlistPosition: null, queueRank: null, cancelledAt: null });
-    const row = (n: number) => ({ displayName: `Member ${n}`, booking: booking(n), attendance: null });
+    const row = (n: number) => ({ displayName: `Member ${n}`, birthday: false, booking: booking(n), attendance: null });
     const eligible = Array.from({ length: 60 }, (_, n) => row(200 + n));
     const everyone = [row(10), ...eligible];
     const counts = { booked: 60, waitlisted: 0, checkedIn: 0 };

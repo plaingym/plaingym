@@ -91,8 +91,10 @@ check-ins to what a gym seeded that day would have (`topUpBoardCheckIns`,
 `demo.displays_topped_up`), removing none. It writes only a gym still in the pool or
 claimed and not yet handed out, and adds nothing when the seed or an earlier top-up
 already filled it that day. It then moves the sample birthday member's birth date to
-the gym's today, keeping their age (`topUpBirthday`, `seed/member-notes.ts`), so the
-dashboard's **Birthdays today** has someone; it too changes only a gym still in the
+the gym's today, keeping their age (`topUpBirthday`, `seed/member-notes.ts`), and checks
+them in to one of that day's adult classes when they have no check-in there yet
+(`seedBirthdaySession`), so the dashboard's **Birthdays today** has someone and that
+session's roster marks the birthday; it too changes only a gym still in the
 pool or claimed and not yet handed out. A failure is logged (`demo.top_up_failed`)
 and the gym is shown anyway.
 
@@ -612,7 +614,9 @@ Runtime and shared composition use these exports:
   The member notes seed (`seed/member-notes.ts`) saves staff notes on Marcus Rivera and Grace O'Neill through the
   members service when they have none, and moves Kenji Watanabe's birth date to the gym's today at age 27 (24 on
   29 February, so the birth date is a leap year's), so the dashboard's **Birthdays today** lists him and his profile shows the
-  birthday mark; the pool repeats the birthday just before a waiting gym is shown.
+  birthday mark. The student seed's last step checks him in to one of the gym's adult classes that day
+  (`seedBirthdaySession`, never a youth class), so that session's roster marks his birthday for the owner and coach
+  logins; the pool repeats the birthday and the check-in just before a waiting gym is shown.
   The private lesson seed turns private lessons on and adds a 30-minute and a 1-hour lesson type with the flavour's
   descriptions, taught by two sample coaches at their own prices, with weekday availability (rows written directly, once).
   The cover seed (`seed/cover.ts`) asks for cover through the schedule service as the owner or the class's coach

@@ -2,6 +2,7 @@
 import { and, asc, desc, eq, gt, inArray, lt, ne } from 'drizzle-orm';
 import { classBookings, classSessions, forGym, householdUsers, members, type Transaction } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
+import { localDate } from '@plaingym/shared/time';
 import { attendanceSchema, bookingListQuerySchema, bookingRosterQuerySchema, classBookingSchema, createBookingRequestSchema,
   type BookingListQuery, type BookingRosterQuery, type ClassBooking, type CreateBookingRequest, type Pagination } from '@plaingym/shared/contracts';
 import { clock as defaultClock } from '../../core/clock.js';
@@ -9,8 +10,9 @@ import { logError } from '../../core/log.js';
 import { notFound, type MutationContext } from '../../core/interfaces/common.js';
 import type { PortalIdentity } from '../../core/interfaces/member-household.js';
 import type { GymSettingsAccessor } from '../../core/interfaces/gym-settings.js';
+import { isBirthdayOn } from '../members/birthdays.js';
 import { lockMemberForWrite, memberWriteScope } from '../members/member-write.js';
-import { createGymSettingsAccessor, readBookingRules } from '../settings/settings.js';
+import { createGymSettingsAccessor, readBookingRules, readGymTimezone } from '../settings/settings.js';
 import { lacksClassEligibility } from '../billing/packs/index.js';
 import { withJobTransaction, type JobTransaction } from '../../infra/jobs/index.js';
 import { activeBookings, assertBookable, assertCancellable, bookablePlaces, bookingAudit, bookingConflict, cutoffPassed, openPlaces,
@@ -196,12 +198,16 @@ export function createBookingService(options: BookingOptions = {}) {
     async roster(gymId: string, sessionId: string, input: BookingRosterQuery) {
       const { checkInEligible, ...page } = bookingRosterQuerySchema.parse(input);
       return scope(gymId, async tx => {
-        await references(tx, { sessionId });
+        const [session] = await tx.select({ id: classSessions.id, startsAt: classSessions.startsAt })
+          .from(classSessions).where(eq(classSessions.id, sessionId));
+        if (!session) notFound();
+        const sessionDate = localDate(session.startsAt, await readGymTimezone(tx, gymId));
         // One statement: the page's rows, places in line, the total and the whole-session counts share one snapshot.
         const rows = await readRosterPage(tx, sessionId, { ...page, checkInEligible: checkInEligible === true });
         const { total, booked, waitlisted, checkedIn } = rows[0]!;
-        const data = rows.flatMap(({ memberId, queueRank, firstName, lastName, booking, attendance }) => memberId === null ? [] : [{
-          displayName: `${firstName} ${lastName}`, booking: booking ? bookingRecord(booking, queueRank) : null,
+        const data = rows.flatMap(({ memberId, queueRank, firstName, lastName, dateOfBirth, booking, attendance }) => memberId === null ? [] : [{
+          displayName: `${firstName} ${lastName}`, birthday: isBirthdayOn(dateOfBirth, sessionDate),
+          booking: booking ? bookingRecord(booking, queueRank) : null,
           attendance: attendance ? attendanceSchema.parse({ id: attendance.id, memberId, sessionId, programId: attendance.programId,
             source: attendance.source, occurredAt: attendance.occurredAt.toISOString(), createdAt: attendance.createdAt.toISOString() }) : null,
         }]);
