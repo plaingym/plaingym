@@ -462,7 +462,12 @@ it('swaps the showcase without locking an unrelated private gym', async () => {
 it('keeps one showcase and a ready pool inside the cap; two processes cannot claim the same ready gym', async () => {
   const f = fixture(); await f.pool.refill();
   expect(await f.pool.showcase()).toContain('https://showcase.demo.example.test/demo#kioskToken=');
-  const results = await Promise.all([f.pool.request({}), f.makePool().request({})]);
+  // The winner's claim stays unfinished, in its top-up, while the other request reads its place in line.
+  const held = latch(), topUp = () => held.promise;
+  const requests = [f.makePool({ topUp }).request({}), f.makePool({ topUp }).request({})];
+  try { await Promise.race(requests); }
+  finally { held.resolve(); }
+  const results = await Promise.all(requests);
   expect(results.filter(value => 'pending' in value)).toHaveLength(1);
   expect(results.filter(value => 'gymId' in value)).toHaveLength(1);
   for (const result of results) expect(demoCreationResponse.safeParse({ data: result }).success).toBe(true);
@@ -880,6 +885,28 @@ it('replaces the showcase when a new week starts, and no pool gym outlives a day
   expect(sandboxSettings(monday.settings)?.promotedAt).toBe(f.clock.now().toISOString());
   await f.pool.refill();
   expect(await f.pool.showcase()).toContain(f.service.kioskTokenFor(monday.id));
+});
+
+it('replaces the showcase when its local date changes across midnight, keeping today topped up', async () => {
+  const seen: { gymId: string; date: string }[] = [];
+  const f = fixture();
+  const pool = f.makePool({ topUp: async gymId => { seen.push({ gymId, date: f.clock.now().toISOString().slice(0, 10) }); } });
+  await pool.refill();
+  const saturday = (await rows()).find(gym => sandboxSettings(gym.settings)?.kind === 'showcase')!;
+  expect(seen).toEqual([{ gymId: saturday.id, date: '2026-11-14' }]);
+  // Still Saturday just before midnight: the showcase stays up.
+  f.clock.advance(11 * 3_600_000 + 55 * 60_000);
+  await pool.refill();
+  expect(await pool.showcase()).toContain(f.service.kioskTokenFor(saturday.id));
+  // Five minutes into Sunday (same week, ~12h after promotion): local date changed, so a topped-up showcase replaces it.
+  f.clock.advance(10 * 60_000);
+  await pool.refill();
+  const sunday = (await rows()).find(gym => sandboxSettings(gym.settings)?.kind === 'showcase')!;
+  expect(sunday.id).not.toBe(saturday.id);
+  expect(sandboxSettings(sunday.settings)?.promotedAt).toBe('2026-11-15T00:05:00.000Z');
+  expect(await pool.showcase()).toContain(f.service.kioskTokenFor(sunday.id));
+  expect(seen).toContainEqual({ gymId: sunday.id, date: '2026-11-15' });
+  expect((await rows()).some(gym => gym.id === saturday.id)).toBe(false);
 });
 
 it('tops a waiting gym up before it is shown, and shows it even when that fails', async () => {

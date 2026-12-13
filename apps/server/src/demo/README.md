@@ -79,10 +79,11 @@ intake, signed links and gym deletion. One-click demo login and sign-out remain
 available. Magic-link requests are refused so visitors cannot change the shared
 outbox. The SPA and public intake forms offer a private copy. Scheduled gym
 enumeration, job execution and shared payment webhooks exclude the showcase and
-pooled gyms. A ready seed replaces the fixed hostname 24 hours after promotion,
-or when a new week starts in the gym's timezone (UTC for demo gyms): the
-leaderboard counts only the current week, and the showcase gains no check-ins.
-If the cap delays replacement, the current showcase keeps serving until the swap.
+pooled gyms. A ready seed replaces the fixed hostname when the date changes in the
+gym's timezone (UTC for demo gyms), and at the latest 24 hours after promotion:
+**Birthdays today** stays current, and a new week doesn't leave the board empty,
+since it counts only the current week and the showcase gains no check-ins. If the
+cap delays replacement, the current showcase keeps serving until the swap.
 
 A pool gym waits up to a day, so it may have been seeded yesterday, or last week.
 Just before one is handed out or becomes the showcase, the pool tops up its sample

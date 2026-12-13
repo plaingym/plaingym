@@ -128,8 +128,8 @@ use a test Stripe key ([going-live.md](going-live.md#1-try-it-in-test-mode-optio
   showcase, pool and queued reservations.
 
 The showcase uses `showcase.<DEMO_DOMAIN>` (another flavour's, `showcase-<id>.<DEMO_DOMAIN>`), one level below the demo domain, and
-is replaced 24 hours after promotion, or when a new week starts on Monday (demo gyms
-run on UTC), remaining available until the replacement is ready if capacity delays
+is replaced when the date changes (demo gyms run on UTC), so its sample birthday stays
+on today, remaining available until the replacement is ready if capacity delays
 the swap. Each gym records the release whose seed filled
 it, so after an update the showcase is replaced as soon as a gym the running release
 seeded is ready, and visitors get such gyms first; older pool gyms are removed once

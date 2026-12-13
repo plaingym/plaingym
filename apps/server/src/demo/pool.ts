@@ -3,7 +3,7 @@ import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { and, asc, eq, gt, inArray, or } from 'drizzle-orm';
 import { forGym, forSystem, gyms, gymDomains, writeAudit, type Transaction } from '@plaingym/db';
 import { AppError, type Clock } from '@plaingym/shared';
-import { localDate, startOfWeek } from '@plaingym/shared/time';
+import { localDate } from '@plaingym/shared/time';
 import { demoCopyRequest, idSchema, type DemoRole } from '@plaingym/shared/contracts';
 import type { DemoService } from './service.js';
 import { logError, logWarn } from '../core/log.js';
@@ -27,7 +27,6 @@ const handoffWindowMs = 600_000;
 const hash = (token: string) => createHash('sha256').update(token).digest('hex');
 type Gym = typeof gyms.$inferSelect;
 const settingsOf = (gym: Gym) => gym.settings as Record<string, unknown>;
-const weekOf = (instant: Date, timezone: string) => startOfWeek(localDate(instant, timezone));
 const queueOrder = (gym: Gym) => sandboxSettings(gym.settings)?.ticketOrder ?? `${gym.createdAt.toISOString()}:${gym.id}`;
 /** Reservations, ready claims and bearer consumption commit under row locks. No seed holds a transaction. */
 export function createDemoPool(options: {
@@ -366,15 +365,17 @@ export function createDemoPool(options: {
       catch (error) { logError('demo.ticket_keep_failed', { gymId: row.id }, error); }
     }
     const waiting = await system(tx => tx.select({ id: gyms.id, createdAt: gyms.createdAt, order: demoText('ticketOrder'),
-      ready: demoText('ready'), started: demoText('seedStartedAt'), flavour: demoText('flavour') }).from(gyms)
+      ready: demoText('ready'), started: demoText('seedStartedAt'), flavour: demoText('flavour'),
+      allocationPending: demoText('allocationPending') }).from(gyms)
       .where(and(eq(gyms.status, 'active'), gt(demoText('expiresAt'), new Date(now).toISOString()), or(
         and(eq(demoText('kind'), 'queued'), gt(demoText('ticketExpiresAt'), new Date(now).toISOString())),
         and(eq(demoText('kind'), 'pool'), eq(demoText('ready'), 'false')))))
       .orderBy(asc(gyms.createdAt), asc(gyms.id)));
     waiting.sort((a, b) => (a.order ?? `${a.createdAt.toISOString()}:${a.id}`).localeCompare(b.order ?? `${b.createdAt.toISOString()}:${b.id}`));
     if (!waiting.some(gym => gym.started && gym.ready === 'false')) await nudge();
-    // The place in line counts only the ticket's own flavour: other flavours' tickets wait for other gyms.
-    const line = waiting.filter(gym => sandboxFlavourId({ flavour: gym.flavour ?? undefined }) === flavourOf(row));
+    // The place in line counts only the ticket's own flavour and excludes claims already being finalized.
+    const line = waiting.filter(gym => gym.allocationPending !== 'true'
+      && sandboxFlavourId({ flavour: gym.flavour ?? undefined }) === flavourOf(row));
     return pendingTicket(ticket, Math.max(1, line.findIndex(gym => gym.id === row.id) + 1));
   }
   async function recoverSeed(payload: unknown) {
@@ -566,11 +567,12 @@ export function createDemoPool(options: {
           const hostname = showcaseHostnameOf(options.config, flavour);
           const showcase = inventory.find(gym => sandboxSettings(gym.settings)?.kind === 'showcase' && flavourOf(gym) === flavour);
           const since = showcase && shownSince(showcase);
-          // After an update, a showcase an older release seeded is replaced as soon as a current gym is ready. A new week
-          // replaces it too: the leaderboard counts only the current week, and the read-only showcase gains no check-ins.
+          // After an update, a showcase an older release seeded is replaced as soon as a current gym is ready. A new local
+          // date replaces it too, which covers a new week: today's sample birthday stays on today, the leaderboard counts
+          // only the current week, and the read-only showcase gains no check-ins.
           // A showcase off its flavour's host (the install's default flavour changed) moves to a gym on the right one.
           const replace = !showcase || outdated(showcase) || now.getTime() - since!.getTime() >= day
-            || weekOf(since!, showcase.timezone) !== weekOf(now, showcase.timezone) || hosts.get(showcase.id) !== hostname;
+            || localDate(since!, showcase.timezone) !== localDate(now, showcase.timezone) || hosts.get(showcase.id) !== hostname;
           const pool = inventory.filter(gym => gym.status === 'active' && sandboxSettings(gym.settings)?.kind === 'pool' && flavourOf(gym) === flavour);
           // Outdated pool gyms don't count toward the pool size and never become the showcase.
           const current = pool.filter(gym => !outdated(gym));

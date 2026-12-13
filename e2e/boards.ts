@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { Page } from '@playwright/test';
-import { weekStartOf } from './dates.js';
+import { localDate, weekStartOf } from './dates.js';
 import { Client, expect, test } from './support.js';
 
-// The demo's leaderboards in a run that crosses into a new week. A board counts only its own week; demo gyms keep UTC.
+// The demo's showcase in a run that crosses into a new day or week. A board counts only its own week; demo gyms keep UTC.
 
 export const showcase = 'https://showcase.demo.localhost';
 
@@ -33,14 +33,14 @@ export async function listsPlaces(page: Page, filledAt?: number, timeout?: numbe
 }
 
 /**
- * Waits, once a showcase is ready, for one that lasts `limit` more: the demo replaces it when a week turns, which changes
- * its display links under a test that holds one. A wait adds to the test's time limit.
+ * Waits, once a showcase is ready, for one that lasts `limit` more: the demo replaces it when the date turns, which
+ * changes its display links under a test that holds one. A wait adds to the test's time limit.
  */
 export async function awaitLastingShowcase(limit: number) {
-  const lasts = async () => weekStartOf(await showcaseFilledAt(), 'UTC') === weekStartOf(Date.now() + limit, 'UTC');
+  const lasts = async () => localDate(await showcaseFilledAt(), 'UTC') === localDate(Date.now() + limit, 'UTC');
   if (await lasts()) return;
-  // Up to `limit` for the week to end, then as long as a showcase may take to be ready.
+  // Up to `limit` for the day to end, then as long as a showcase may take to be ready.
   const wait = limit + 150_000;
   test.setTimeout(test.info().timeout + wait);
-  await expect.poll(lasts, { timeout: wait, intervals: [5_000], message: 'The new week\'s showcase takes over' }).toBe(true);
+  await expect.poll(lasts, { timeout: wait, intervals: [5_000], message: 'The new day\'s showcase takes over' }).toBe(true);
 }
