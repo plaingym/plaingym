@@ -10,6 +10,7 @@ import { gates, history, currentJournal, checkChain, contractExceptions, contrac
 import { fixture } from './fixture.mjs';
 import { readPages } from './browser.mjs';
 import { waitForQuietNetwork, watchNetwork } from './network.mjs';
+import { sweepLeftovers } from './sweep.mjs';
 
 const image = process.argv[2];
 assert.ok(image, 'Usage: node e2e/upgrade/run.mjs IMAGE');
@@ -43,6 +44,7 @@ try {
     removedColumns: [{ table: 'members', column: 'first_name' }] } };
   checkChain(pathToFileURL(scratch + '/'), probeExceptions);
   const probeRemovals = contractRemovals(journal.entries.slice(-1), probeExceptions);
+  sweepLeftovers();
   for (const gate of gates) {
     const started = Date.now();
     const project = `plaingym-upgrade-${gate.gate.toLowerCase()}-${randomUUID()}`;

@@ -137,7 +137,9 @@ may never report an end; their reported failures still count. Each failed URL an
 method must subsequently succeed, and the report records recovered requests.
 An HTTP error, timeout, another transport error, or an unrecovered request fails.
 The runner removes its containers, volumes and networks on success or failure and
-reports anything left. The caller owns the image passed to it; the workflow removes
+reports anything left. At startup, before its first gate, it also sweeps any leftover
+`plaingym-upgrade-*` Compose projects and temporary folders older than two hours. The
+caller owns the image passed to it; the workflow removes
 the image it builds. Never point this harness at an existing installation.
 
 ## Installer installs
