@@ -371,6 +371,57 @@ it('counts a submission waiting on a staff profile linked to the member, only fo
   await database.forGym(here, (tx) => tx.update(credentialRecords).set({ status: 'revoked' }).where(eq(credentialRecords.typeId, type.id)));
   await database.forHousehold(user(payer.id), async (queries) => {
     expect(await queries.credentialWaiting(member.id, type.id)).toBe(false);
+    expect((await queries.credentials()).linkedWaiting).toEqual([]);
+  });
+});
+it('lists waiting linked-profile pairs in credentials() only for the grant\'s members, non-restricted types and the gym\'s own', async () => {
+  const here = uuidv7(), there = uuidv7();
+  await factory('gyms', here); await factory('gyms', there);
+  const first = await factory('households', here), second = await factory('households', here), foreign = await factory('households', there);
+  const payer = await factory('authUser', here), adult = await factory('authUser', here), otherPayer = await factory('authUser', here);
+  const foreignPayer = await factory('authUser', there);
+  const member = await factory('members', here, { householdId: first.id }), secondMember = await factory('members', here, { householdId: first.id });
+  const outsider = await factory('members', here, { householdId: second.id }), stranger = await factory('members', there, { householdId: foreign.id });
+  await factory('householdUsers', here, { householdId: first.id, userId: payer.id, scope: 'payer' });
+  await factory('householdUsers', here, { householdId: first.id, userId: adult.id, scope: 'member', memberId: member.id });
+  await factory('householdUsers', here, { householdId: second.id, userId: otherPayer.id, scope: 'payer' });
+  await factory('householdUsers', there, { householdId: foreign.id, userId: foreignPayer.id, scope: 'payer' });
+  const open = await factory('credentialTypes', here, { name: 'Coaching licence', holders: 'both', allowsSelfSubmission: true });
+  const hidden = await factory('credentialTypes', here, { name: 'Background check', holders: 'both', restricted: true });
+  const foreignType = await factory('credentialTypes', there, { name: 'Coaching licence', holders: 'both', allowsSelfSubmission: true });
+  const profileOf = async (gymId: string, memberId: string | null) =>
+    factory('staffProfiles', gymId, { userId: (await factory('authUser', gymId)).id, memberId });
+  // Two profiles linked to `member` both wait on `open` (deduplicated to one pair), plus a restricted pending and a current record.
+  const memberProfileA = await profileOf(here, member.id), memberProfileB = await profileOf(here, member.id);
+  const secondProfile = await profileOf(here, secondMember.id), unlinked = await profileOf(here, null);
+  const outsiderProfile = await profileOf(here, outsider.id), strangerProfile = await profileOf(there, stranger.id);
+  await factory('credentialRecords', here, { typeId: open.id, staffProfileId: memberProfileA.id, status: 'pending', number: 'STF-1',
+    expiresOn: '2028-01-01', proofKey: `${here}/credentials/staff/a` });
+  await factory('credentialRecords', here, { typeId: open.id, staffProfileId: memberProfileB.id, status: 'pending' });
+  await factory('credentialRecords', here, { typeId: hidden.id, staffProfileId: memberProfileA.id, status: 'pending' });
+  await factory('credentialRecords', here, { typeId: open.id, staffProfileId: secondProfile.id, status: 'pending' });
+  await factory('credentialRecords', here, { typeId: open.id, staffProfileId: secondProfile.id, status: 'current' });
+  await factory('credentialRecords', here, { typeId: open.id, staffProfileId: unlinked.id, status: 'pending' });
+  await factory('credentialRecords', here, { typeId: open.id, staffProfileId: outsiderProfile.id, status: 'pending' });
+  await factory('credentialRecords', there, { typeId: foreignType.id, staffProfileId: strangerProfile.id, status: 'pending' });
+  const user = (gymId: string, householdId: string, userId: string) => ({ kind: 'user' as const, gymId, householdId, userId });
+  await database.forHousehold(user(here, first.id, payer.id), async (queries) => {
+    const { linkedWaiting } = await queries.credentials();
+    expect(linkedWaiting).toEqual([{ memberId: member.id, typeId: open.id }, { memberId: secondMember.id, typeId: open.id }]
+      .sort((a, b) => (a.memberId < b.memberId ? -1 : 1)));
+    // Only the member and type IDs leave the household boundary: never profile IDs, record fields, dates or files.
+    for (const row of linkedWaiting) expect(Object.keys(row).sort()).toEqual(['memberId', 'typeId']);
+  });
+  // An adult member sees only their own linked waiting pair, never another member in the same household.
+  await database.forHousehold(user(here, first.id, adult.id), async (queries) => {
+    expect((await queries.credentials()).linkedWaiting).toEqual([{ memberId: member.id, typeId: open.id }]);
+  });
+  // Another household sees only its own; another gym sees only its own.
+  await database.forHousehold(user(here, second.id, otherPayer.id), async (queries) => {
+    expect((await queries.credentials()).linkedWaiting).toEqual([{ memberId: outsider.id, typeId: open.id }]);
+  });
+  await database.forHousehold(user(there, foreign.id, foreignPayer.id), async (queries) => {
+    expect((await queries.credentials()).linkedWaiting).toEqual([{ memberId: stranger.id, typeId: foreignType.id }]);
   });
 });
 it('says whether the gym keeps credentials for members from its types alone, never another gym\'s', async () => {

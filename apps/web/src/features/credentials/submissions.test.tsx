@@ -80,8 +80,8 @@ describe('the portal Credentials page', () => {
     const user = userEvent.setup();
     const answer = { data: { today: '2026-03-09', members: [
       { id: id(2), name: 'Alex Rivera', manageable: true, credentials: [{ type: ownType(), state: 'expiring', record: ownRecord(),
-        history: [ownRecord(), ownRecord({ id: id(21), status: 'rejected', state: null, rejectionReason: 'Photo is blurry' })], canSubmit: true }] },
-      { id: id(3), name: 'Kim Rivera', manageable: true, credentials: [{ type: ownType(), state: 'missing', record: null, history: [], canSubmit: true }] },
+        history: [ownRecord(), ownRecord({ id: id(21), status: 'rejected', state: null, rejectionReason: 'Photo is blurry' })], waiting: false, canSubmit: true }] },
+      { id: id(3), name: 'Kim Rivera', manageable: true, credentials: [{ type: ownType(), state: 'missing', record: null, history: [], waiting: false, canSubmit: true }] },
       { id: id(4), name: 'Pat Rivera', manageable: false, credentials: [] },
     ] }, householdId: 'home' };
     call.mockResolvedValue(answer);
@@ -118,8 +118,8 @@ describe('the portal Credentials page', () => {
   it('shows the server\'s refusal in words and offers nothing for a type not taking submissions', async () => {
     const user = userEvent.setup();
     call.mockResolvedValue({ data: { today: '2026-03-09', members: [{ id: id(2), name: 'Alex Rivera', manageable: true, credentials: [
-      { type: ownType(), state: 'missing', record: null, history: [], canSubmit: true },
-      { type: ownType({ id: id(11), name: 'First aid', allowsSelfSubmission: false }), state: 'missing', record: null, history: [], canSubmit: false },
+      { type: ownType(), state: 'missing', record: null, history: [], waiting: false, canSubmit: true },
+      { type: ownType({ id: id(11), name: 'First aid', allowsSelfSubmission: false }), state: 'missing', record: null, history: [], waiting: false, canSubmit: false },
     ] }] }, householdId: 'home' });
     const fetcher = vi.fn(async () => new Response(JSON.stringify({ error: { code: 'conflict', details: { reason: ['pending'] } } }),
       { status: 409, headers: { 'Content-Type': 'application/json' } }));
@@ -136,10 +136,10 @@ describe('the portal Credentials page', () => {
 
   it('opens the renewal form a reminder links to, clears its query so a reload does not reopen it, and opens nothing for a type not taking submissions', async () => {
     const answer = { data: { today: '2026-03-09', members: [
-      { id: id(2), name: 'Alex Rivera', manageable: true, credentials: [{ type: ownType(), state: 'expiring', record: ownRecord(), history: [], canSubmit: true }] },
-      { id: id(3), name: 'Kim Rivera', manageable: true, credentials: [{ type: ownType(), state: 'expiring', record: ownRecord(), history: [], canSubmit: true },
+      { id: id(2), name: 'Alex Rivera', manageable: true, credentials: [{ type: ownType(), state: 'expiring', record: ownRecord(), history: [], waiting: false, canSubmit: true }] },
+      { id: id(3), name: 'Kim Rivera', manageable: true, credentials: [{ type: ownType(), state: 'expiring', record: ownRecord(), history: [], waiting: false, canSubmit: true },
         { type: ownType({ id: id(11), name: 'First aid', allowsSelfSubmission: false }), state: 'expiring', record: ownRecord({ typeId: id(11) }),
-          history: [], canSubmit: false }] },
+          history: [], waiting: false, canSubmit: false }] },
     ] }, householdId: 'home' };
     call.mockResolvedValue(answer);
     try {
@@ -168,6 +168,36 @@ describe('the portal Credentials page', () => {
     portal(<PortalCredentialsPage/>);
     expect(await screen.findByText('Nothing on file.')).toBeDefined();
   });
+
+  it('shows a type waiting on a linked staff profile as waiting with no Send, with or without an earlier member record', async () => {
+    const user = userEvent.setup();
+    const expired = ownRecord({ id: id(24), typeId: id(12), number: 'OLD-SG', expiresOn: '2026-01-15', state: 'expired' });
+    const pendingOwn = ownRecord({ id: id(25), typeId: id(13), number: 'OWN-P', status: 'pending', state: 'pending', verifiedAt: null });
+    call.mockResolvedValue({ data: { today: '2026-03-09', members: [{ id: id(2), name: 'Alex Rivera', manageable: true, credentials: [
+      { type: ownType({ id: id(10), name: 'Coaching licence' }), state: 'pending', record: null, history: [], waiting: true, canSubmit: false },
+      { type: ownType({ id: id(11), name: 'First aid' }), state: 'expiring', record: ownRecord({ typeId: id(11), number: 'FA-1' }),
+        history: [ownRecord({ typeId: id(11), number: 'FA-1' })], waiting: true, canSubmit: false },
+      { type: ownType({ id: id(12), name: 'Safeguarding' }), state: 'pending', record: null, history: [expired], waiting: true, canSubmit: false },
+      { type: ownType({ id: id(13), name: 'Membership card' }), state: 'pending', record: pendingOwn, history: [pendingOwn], waiting: true, canSubmit: false },
+    ] }] }, householdId: 'home' });
+    try {
+      // A reminder link for the waiting type does not open the form.
+      window.history.replaceState(null, '', `/portal/credentials?member=${id(2)}&type=${id(10)}`);
+      portal(<PortalCredentialsPage/>);
+      expect(await screen.findByRole('heading', { name: 'Coaching licence' })).toBeDefined();
+      expect(screen.queryByRole('dialog')).toBeNull();
+      // Every waiting credential shows the waiting message once, never "None on file." and never a Send button.
+      expect(screen.getAllByText('Waiting for review')).toHaveLength(3);
+      expect(screen.getAllByText('Expiring')).toHaveLength(1);
+      expect(screen.getAllByText('Sent in, waiting for review.')).toHaveLength(4);
+      expect(screen.queryByText('None on file.')).toBeNull();
+      expect(screen.queryByRole('button', { name: /Send in/ })).toBeNull();
+      // The expiring record stays shown beside the waiting notice, and the earlier expired record stays in history.
+      expect(screen.getByText('FA-1')).toBeDefined();
+      await user.click(screen.getByText('Earlier records'));
+      expect(screen.getByText('OLD-SG')).toBeDefined();
+    } finally { window.history.replaceState(null, '', '/'); }
+  });
 });
 
 describe('a staff user\'s own credentials on their account page', () => {
@@ -175,8 +205,8 @@ describe('a staff user\'s own credentials on their account page', () => {
     const user = userEvent.setup(), client = submissions({ own: vi.fn(async (): Promise<OwnCredentials> => ({ today: '2026-03-09',
       holder: { staffProfileId: id(5), memberId: null, name: 'Casey Coach' }, credentials: [
         { type: ownType({ id: id(12), name: 'Background check', restricted: true, hasNumber: false, allowsProof: false, allowsSelfSubmission: false }),
-          state: 'current', record: ownRecord({ id: id(22), typeId: id(12), number: null, state: 'current', expiresOn: '2027-01-01' }), history: [], canSubmit: false },
-        { type: ownType({ name: 'Coaching certificate', allowsProof: false }), state: 'missing', record: null, history: [], canSubmit: true },
+          state: 'current', record: ownRecord({ id: id(22), typeId: id(12), number: null, state: 'current', expiresOn: '2027-01-01' }), history: [], waiting: false, canSubmit: false },
+        { type: ownType({ name: 'Coaching certificate', allowsProof: false }), state: 'missing', record: null, history: [], waiting: false, canSubmit: true },
       ] })) });
     view('coach', <OwnCredentialsPanel userId={id(6)} client={client}/>);
     expect(await screen.findByRole('heading', { name: 'Background check' })).toBeDefined();
@@ -195,10 +225,10 @@ describe('a staff user\'s own credentials on their account page', () => {
   it('opens the renewal form a reminder links to, clears its query so a reload does not reopen it, and hides a number or date the type no longer takes', async () => {
     const client = submissions({ own: vi.fn(async (): Promise<OwnCredentials> => ({ today: '2026-03-09',
       holder: { staffProfileId: id(5), memberId: null, name: 'Casey Coach' }, credentials: [
-        { type: ownType({ name: 'Coaching certificate' }), state: 'expiring', record: ownRecord(), history: [], canSubmit: true },
+        { type: ownType({ name: 'Coaching certificate' }), state: 'expiring', record: ownRecord(), history: [], waiting: false, canSubmit: true },
         { type: ownType({ id: id(11), name: 'First aid', hasNumber: false, expires: false, validityMonths: null, allowsSelfSubmission: false }),
           state: 'current', record: ownRecord({ id: id(23), typeId: id(11), number: 'FA-9', expiresOn: '2020-01-31', state: 'current' }),
-          history: [], canSubmit: false },
+          history: [], waiting: false, canSubmit: false },
       ] })) });
     try {
       window.history.replaceState(null, '', `/admin/account?type=${id(10)}`);

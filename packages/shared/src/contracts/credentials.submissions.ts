@@ -42,10 +42,14 @@ export const ownCredentialRecordSchema = z.strictObject({
   status: credentialRecordStatusSchema, state: credentialStateSchema.exclude(['missing']).nullable(), hasProof: z.boolean(),
   rejectionReason: z.string().nullable(), verifiedAt: instantSchema.nullable(), createdAt: instantSchema,
 });
-/** One type on the holder: its standing, the record deciding it, every record newest first, and whether one may be sent now. */
+/** One type on the holder: its standing, the record deciding it, every record newest first, whether one is waiting, and whether one may be sent now. */
 export const ownCredentialSchema = z.strictObject({
-  type: ownCredentialTypeSchema, state: credentialStateSchema, record: ownCredentialRecordSchema.nullable(),
+  type: ownCredentialTypeSchema, state: credentialStateSchema,
+  /** The record deciding the standing; none when the holder has no record, or when the standing is pending on a submission waiting on a linked staff profile. */
+  record: ownCredentialRecordSchema.nullable(),
   history: z.array(ownCredentialRecordSchema),
+  /** Whether a submission of this type is waiting for review, including on a linked staff profile whose record stays staff-side. */
+  waiting: z.boolean(),
   /** The type takes submissions, this login decides for the holder, and no earlier submission is waiting for review. */
   canSubmit: z.boolean(),
 });

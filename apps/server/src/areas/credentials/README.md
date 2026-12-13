@@ -193,8 +193,10 @@ held one and never as current).
   the file is stored first, then the record is inserted under locks on the type, the member and the profile, with the
   rules checked again; a failed insert releases the file). `updateType` turns submissions on or off for a type.
 * `portal/credentials.ts` (portal area) is the member side, through `forHousehold`: `credentials()` reads the
-  household's non-restricted types and the grant's members' records without provider, reference, verifier or proof key,
-  and `submitCredential` inserts a pending record for a member the grant reads, under the same locks. One waiting is
+  household's non-restricted types, the grant's members' records without provider, reference, verifier or proof key,
+  and which granted member and non-restricted type pairs have a pending submission on a linked staff profile (only the
+  pair, never the profile's record), so `list` shows those types as waiting with no Send; `submitCredential` inserts a
+  pending record for a member the grant reads, under the same locks. One waiting is
   read by `credentialWaiting` on the member and the staff profiles linked to it (only a yes or no leaves the boundary),
   before the file is stored and again in the inserting transaction. An adult member
   submits for themselves, the payer for the household's children (`managesMember`); another household's member answers

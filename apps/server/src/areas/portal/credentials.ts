@@ -41,14 +41,15 @@ export function createPortalCredentialService(options: {
     /** Each member the login reads, with their credentials; restricted types never reach the portal. */
     async list(identity: PortalIdentity, timezone: string): Promise<{ data: { today: string; members: PortalCredentialMember[] } }> {
       const context = await households.resolve(identity), today = localDate(clock.now(), timezone);
-      const { people, types, records } = await read(identity, async queries => ({ people: await queries.members(), ...await queries.credentials() }));
+      const { people, types, records, linkedWaiting } = await read(identity, async queries => ({ people: await queries.members(), ...await queries.credentials() }));
       const manages = await manager(identity, context, today);
       const visible = people.filter(person => context.visibleMemberIds.includes(person.id))
         .sort((a, b) => a.firstName.localeCompare(b.firstName) || a.lastName.localeCompare(b.lastName) || (a.id < b.id ? -1 : 1));
       return { data: { today, members: visible.map(person => {
         const manageable = manages(person);
+        const waiting = new Set(linkedWaiting.filter(row => row.memberId === person.id).map(row => row.typeId));
         return { id: person.id, name: `${person.firstName} ${person.lastName}`, manageable,
-          credentials: ownCredentialsView(types, records.filter(record => record.memberId === person.id), today, { forHolder, manageable }) };
+          credentials: ownCredentialsView(types, records.filter(record => record.memberId === person.id), today, { forHolder, manageable, waiting }) };
       }) } };
     },
     /**

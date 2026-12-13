@@ -129,6 +129,78 @@ describe('portal credentials through the household boundary', () => {
     expect((await submit(app(otherPayerPrincipal(f)), { memberId: f.payer.id, typeId: licence })).status).toBe(404);
     expect((await submit(app(otherPayerPrincipal(f)), { memberId: f.outsider.id, typeId: licence })).status).toBe(200);
   });
+
+  it('shows a type waiting on a linked staff profile as waiting with no Send, never leaking the profile record across households or gyms', async () => {
+    const gymA = await portalFixture(factory), gymB = await portalFixture(factory);
+    const listOf = async (gym: PortalFixture, principal: Principal) => c.portalCredentialsResponseSchema.parse(
+      await answerFor(await send(portalApp(db, gym, principal, createPortalCredentialRoutes(service()), clock), 'GET', '/api/portal/credentials'),
+        principal.kind === 'member' ? principal.scope.householdId : '', 'linked-list')).data;
+    const missingType = (await factory('credentialTypes', gymA.gymId, { name: 'Coaching licence', holders: 'both', expires: false, allowsSelfSubmission: true })).id;
+    const expiringType = (await factory('credentialTypes', gymA.gymId, { name: 'First aid', holders: 'both', expires: true, allowsSelfSubmission: true })).id;
+    const expiredType = (await factory('credentialTypes', gymA.gymId, { name: 'Safeguarding', holders: 'both', expires: true, allowsSelfSubmission: true })).id;
+    const staffOnly = (await factory('credentialTypes', gymA.gymId, { name: 'Key holder', holders: 'staff', expires: false, allowsSelfSubmission: true })).id;
+    const restrictedType = (await factory('credentialTypes', gymA.gymId, { name: 'Background check', holders: 'both', restricted: true })).id;
+    const otherGymType = (await factory('credentialTypes', gymB.gymId, { name: 'Coaching licence', holders: 'both', expires: false, allowsSelfSubmission: true })).id;
+
+    // Member has an expiring First aid record and an expired Safeguarding record on the member side.
+    const heldRecord = await factory('credentialRecords', gymA.gymId, { typeId: expiringType, memberId: gymA.payer.id, status: 'current',
+      number: 'MEM-FA', expiresOn: '2026-03-25', createdAt: new Date('2025-03-25Z') });
+    const oldRecord = await factory('credentialRecords', gymA.gymId, { typeId: expiredType, memberId: gymA.payer.id, status: 'current',
+      number: 'MEM-SG', expiresOn: '2026-01-01', createdAt: new Date('2025-01-01Z') });
+
+    // A staff profile linked to gymA.payer holds pending submissions across every shape, plus staff-only and restricted types.
+    const staffLogin = await factory('authUser', gymA.gymId);
+    const linked = await factory('staffProfiles', gymA.gymId, { userId: staffLogin.id, memberId: gymA.payer.id });
+    const staffMissing = await factory('credentialRecords', gymA.gymId, { typeId: missingType, staffProfileId: linked.id, status: 'pending',
+      number: 'STF-LIC-SECRET', issuedOn: '2026-03-02', proofKey: `${gymA.gymId}/credentials/stf/1`, submittedBy: staffLogin.id });
+    await factory('credentialRecords', gymA.gymId, { typeId: expiringType, staffProfileId: linked.id, status: 'pending',
+      number: 'STF-FA-SECRET', expiresOn: '2027-03-25', submittedBy: staffLogin.id });
+    await factory('credentialRecords', gymA.gymId, { typeId: expiredType, staffProfileId: linked.id, status: 'pending',
+      number: 'STF-SG-SECRET', expiresOn: '2027-01-01', submittedBy: staffLogin.id });
+    await factory('credentialRecords', gymA.gymId, { typeId: staffOnly, staffProfileId: linked.id, status: 'pending', submittedBy: staffLogin.id });
+    await factory('credentialRecords', gymA.gymId, { typeId: restrictedType, staffProfileId: linked.id, status: 'pending', submittedBy: staffLogin.id });
+
+    // Another gym's linked staff profile waits too, to confirm cross-gym isolation.
+    const otherLogin = await factory('authUser', gymB.gymId);
+    const otherProfile = await factory('staffProfiles', gymB.gymId, { userId: otherLogin.id, memberId: gymB.payer.id });
+    await factory('credentialRecords', gymB.gymId, { typeId: otherGymType, staffProfileId: otherProfile.id, status: 'pending', submittedBy: otherLogin.id });
+
+    const payerView = await listOf(gymA, payerPrincipal(gymA));
+    const pat = payerView.members.find(member => member.id === gymA.payer.id)!;
+    const byType = (member: typeof pat, typeId: string) => member.credentials.find(item => item.type.id === typeId)!;
+    // Missing + linked pending -> pending standing, no record, waiting, no Send.
+    expect(byType(pat, missingType)).toMatchObject({ state: 'pending', record: null, history: [], waiting: true, canSubmit: false });
+    // Expiring + linked pending -> keeps expiring standing and member's own record, shows waiting, no Send.
+    expect(byType(pat, expiringType)).toMatchObject({ state: 'expiring', record: { id: heldRecord.id, number: 'MEM-FA' }, waiting: true, canSubmit: false });
+    expect(byType(pat, expiringType).history.map(row => row.id)).toEqual([heldRecord.id]);
+    // Expired + linked pending -> pending standing, no deciding record, earlier expired member record kept in history, waiting, no Send.
+    expect(byType(pat, expiredType)).toMatchObject({ state: 'pending', record: null, waiting: true, canSubmit: false });
+    expect(byType(pat, expiredType).history.map(row => row.id)).toEqual([oldRecord.id]);
+    // Staff-only and restricted types never appear on the portal.
+    expect(pat.credentials.map(item => item.type.id).sort()).toEqual([missingType, expiringType, expiredType].sort());
+    // No staff profile ID, record ID, number, date or file leaves the household boundary.
+    const serialized = JSON.stringify(payerView);
+    for (const secret of [linked.id, staffMissing.id, 'STF-LIC-SECRET', 'STF-FA-SECRET', 'STF-SG-SECRET', '2026-03-02', '2027-03-25', 'Key holder', 'Background check', otherGymType])
+      expect(serialized).not.toContain(secret);
+
+    // Another member in the same household (child) and another household's login see none of Pat's waiting state.
+    const kim = payerView.members.find(member => member.id === gymA.child.id)!;
+    expect(byType(kim, missingType)).toMatchObject({ state: 'missing', waiting: false, canSubmit: true });
+    const adultView = await listOf(gymA, adultPrincipal(gymA));
+    expect(adultView.members.map(member => member.id)).toEqual([gymA.adult.id]);
+    expect(byType(adultView.members[0]!, missingType)).toMatchObject({ state: 'missing', waiting: false, canSubmit: true });
+    const outsiderView = await listOf(gymA, otherPayerPrincipal(gymA));
+    expect(byType(outsiderView.members[0]!, missingType)).toMatchObject({ state: 'missing', waiting: false, canSubmit: true });
+    // Gym B sees only its own waiting type, never Gym A's.
+    const gymBView = await listOf(gymB, payerPrincipal(gymB));
+    expect(byType(gymBView.members.find(member => member.id === gymB.payer.id)!, otherGymType)).toMatchObject({ state: 'pending', waiting: true, canSubmit: false });
+    expect(JSON.stringify(gymBView)).not.toContain(missingType);
+
+    // Once the linked submission is no longer pending, the portal offers Send again.
+    await db.forGym(gymA.gymId, tx => tx.update(credentialRecords).set({ status: 'revoked' }).where(eq(credentialRecords.id, staffMissing.id)));
+    const after = (await listOf(gymA, payerPrincipal(gymA))).members.find(member => member.id === gymA.payer.id)!;
+    expect(byType(after, missingType)).toMatchObject({ state: 'missing', record: null, waiting: false, canSubmit: true });
+  });
 });
 
 describe('whether the portal lists its Credentials page', () => {

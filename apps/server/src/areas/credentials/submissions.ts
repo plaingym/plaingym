@@ -60,21 +60,27 @@ export function ownRecordView(row: OwnRecordRow, type: OwnTypeRow, today: string
 }
 /**
  * The holder's credentials: each type they have a record of, and each open type meant for them, with its standing on
- * `today`, the record deciding it and every record newest first. `canSubmit` needs the type to take submissions, the
- * reader to decide for the holder (`manageable`) and no submission of it already waiting.
+ * `today`, the record deciding it, every record newest first, and whether a submission waits (on these records or on a
+ * linked staff profile named in `options.waiting`). `canSubmit` needs the type to take submissions, the reader to
+ * decide for the holder (`manageable`) and no submission of it already waiting.
  */
 export function ownCredentialsView(types: readonly OwnTypeRow[], records: readonly OwnRecordRow[], today: string,
-  options: { forHolder(type: OwnTypeRow): boolean; manageable: boolean }): c.OwnCredential[] {
+  options: { forHolder(type: OwnTypeRow): boolean; manageable: boolean; waiting?: ReadonlySet<string> }): c.OwnCredential[] {
   const shown = types.filter(type => records.some(record => record.typeId === type.id) || (!type.archivedAt && options.forHolder(type)));
   return shown.map(type => {
     const history = records.filter(record => record.typeId === type.id), best = bestRecord(history, today, judging(type));
+    const waiting = history.some(record => record.status === 'pending') || Boolean(options.waiting?.has(type.id));
+    // A pending submission outranks expired and missing (never a held record); when it sits on a linked staff profile
+    // outside these records, no member record decides the pending standing.
+    const linkedPending = waiting && (best.state === 'missing' || best.state === 'expired');
+    const state = linkedPending ? 'pending' : best.state, deciding = linkedPending ? null : best.record;
     const canSubmit = options.manageable && takesSubmissions({ ...type, restricted: type.restricted ?? false }) && options.forHolder(type)
-      && !history.some(record => record.status === 'pending');
+      && !waiting;
     return { type: c.ownCredentialTypeSchema.parse({ id: type.id, name: type.name, restricted: type.restricted ?? false, hasNumber: type.hasNumber,
       expires: type.expires, validityMonths: type.validityMonths, allowsProof: type.allowsProof && !type.restricted,
       allowsSelfSubmission: type.allowsSelfSubmission && !type.restricted, archived: type.archivedAt !== null }),
-      state: best.state, record: best.record ? ownRecordView(best.record, type, today) : null,
-      history: history.map(record => ownRecordView(record, type, today)), canSubmit };
+      state, record: deciding ? ownRecordView(deciding, type, today) : null,
+      history: history.map(record => ownRecordView(record, type, today)), waiting, canSubmit };
   });
 }
 /** Who a type is for, for a member's portal: member types and both; a member linked to a staff profile takes staff types too. */

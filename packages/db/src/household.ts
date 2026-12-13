@@ -510,8 +510,9 @@ export async function householdQueries(tx: Transaction, scope: HouseholdScope) {
         .orderBy(waiverSignatures.memberId, waiverSignatures.templateId, desc(waiverSignatures.signedAt), desc(waiverSignatures.id));
     },
     /**
-     * The gym's credential types that aren't restricted, and the granted members' records of them, newest first: the
-     * household's credentials and their history. Restricted types and their records never leave here, nor a record's
+     * The gym's credential types that aren't restricted, the granted members' records of them newest first, and which
+     * granted member and non-restricted type pairs have a pending submission on a linked staff profile. Restricted
+     * types and their records never leave here, nor any staff profile record, date, file or identifier, nor a record's
      * provider, reference, checker or file key (only whether it has a file).
      */
     credentials: async () => {
@@ -530,7 +531,15 @@ export async function householdQueries(tx: Transaction, scope: HouseholdScope) {
         .innerJoin(credentialTypes, and(eq(credentialTypes.gymId, credentialRecords.gymId), eq(credentialTypes.id, credentialRecords.typeId)))
         .where(and(eq(credentialRecords.gymId, grant.gymId), eq(credentialTypes.restricted, false), inArray(credentialRecords.memberId, memberIds)))
         .orderBy(desc(credentialRecords.createdAt), desc(credentialRecords.id));
-      return { types, records };
+      const linkedWaiting = (await tx.selectDistinct({ memberId: staffProfiles.memberId, typeId: credentialRecords.typeId })
+        .from(credentialRecords)
+        .innerJoin(staffProfiles, and(eq(staffProfiles.gymId, credentialRecords.gymId), eq(staffProfiles.id, credentialRecords.staffProfileId)))
+        .innerJoin(credentialTypes, and(eq(credentialTypes.gymId, credentialRecords.gymId), eq(credentialTypes.id, credentialRecords.typeId)))
+        .where(and(eq(credentialRecords.gymId, grant.gymId), eq(credentialRecords.status, 'pending'),
+          eq(credentialTypes.restricted, false), inArray(staffProfiles.memberId, memberIds)))
+        .orderBy(asc(staffProfiles.memberId), asc(credentialRecords.typeId)))
+        .flatMap(row => row.memberId ? [{ memberId: row.memberId, typeId: row.typeId }] : []);
+      return { types, records, linkedWaiting };
     },
     /**
      * Whether the gym keeps credentials for members: one type members hold that is neither archived nor restricted.

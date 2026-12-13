@@ -43,8 +43,8 @@ export function OwnCredentialList({ credentials, today, holderName, submit }: {
   if (!credentials.length) return <p className="text-sm text-muted-foreground">{text('noneMember')}</p>;
   return <StackedList>{credentials.map(credential => {
     const { type, state, record } = credential, older = credential.history.filter(row => row.id !== record?.id);
-    // A waiting submission shows under the standing it doesn't change yet.
-    const waiting = credential.history.find(row => row.status === 'pending' && row.id !== record?.id);
+    // A waiting submission shows once: inside OwnRecordDetails when `record` is pending, else below it (or instead of "None on file.").
+    const waiting = credential.waiting && record?.status !== 'pending';
     const name = holderName ? `${type.name} (${holderName})` : type.name;
     return <StackedItem key={type.id} className="min-w-0 gap-3">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -52,7 +52,8 @@ export function OwnCredentialList({ credentials, today, holderName, submit }: {
         <StateBadge state={state}/>
         {type.restricted && <Badge tone="muted">{text('restricted')}</Badge>}
       </div>
-      {record ? <OwnRecordDetails record={record} type={type} today={today}/> : <p className="text-sm text-muted-foreground">{text('missing')}</p>}
+      {record ? <OwnRecordDetails record={record} type={type} today={today}/>
+        : !waiting && <p className="text-sm text-muted-foreground">{text('missing')}</p>}
       {waiting && <p className="text-sm text-muted-foreground">{text('waiting')}</p>}
       {credential.canSubmit && <div><Button variant="outline" className="w-full sm:w-auto"
         aria-label={text(record ? 'renewNamed' : 'submitNamed', { name })} onClick={() => submit(credential)}>{text(record ? 'renew' : 'submit')}</Button></div>}
