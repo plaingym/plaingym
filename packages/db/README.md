@@ -611,6 +611,9 @@ type or tag, and reminder sends with their record (`on delete cascade`); a remin
 Migration `0085_member_staff_notes.sql` adds `members.staff_notes`, nullable text for staff-only notes on a member, at
 most 5,000 characters (`members_staff_notes_length_check`). Member erasure clears it.
 
+Migration `0086_promotion_certificate_number.sql` adds `member_ranks.certificate_number`, nullable text for a
+promotion's certificate number, 1 to 100 characters (`member_ranks_certificate_number_check`). Member erasure clears it.
+
 `databaseCode(error)` returns a database error's SQLSTATE code, also when Drizzle wraps the driver
 error as a cause. `isConnectionError(error)` says whether an error, or one of its causes, means the
 database itself is unusable: a lost, refused or timed-out connection (SQLSTATE class `08`, the

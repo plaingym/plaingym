@@ -596,6 +596,13 @@
       "when": 1797121810528,
       "tag": "0085_member_staff_notes",
       "breakpoints": true
+    },
+    {
+      "idx": 86,
+      "version": "7",
+      "when": 1797131124265,
+      "tag": "0086_promotion_certificate_number",
+      "breakpoints": true
     }
   ]
 }
