@@ -389,7 +389,7 @@ describe('update_available tile', () => {
     // Not while the updater has gone quiet (Update now waits for it too), nor while Update now offers a newer major instead.
     const quiet = nightly({ attempt: attempt({ attemptedAt: new Date(clock.now().getTime() - (staleAfterHours + 1) * hour).toISOString() }) });
     const quietTile = await tile({ UPDATER: 'sidecar' }, check('1.2.5'), quiet);
-    expect(quietTile.message).toContain('update by hand as the updating guide describes');
+    expect(quietTile.message).toContain("update by hand as the NAS guide's Updates section describes");
     expect(quietTile.message).not.toContain('Update now');
     const withMajor: ReleaseCheck = { latest: async (at) => ({ version: '1.4.0-nightly.5', url: 'https://github.com/plaingym/plaingym/releases/tag/v1.4.0-nightly.5',
       checkedAt: at, newerMajor: { version: '2.0.0', url: 'https://github.com/plaingym/plaingym/releases/tag/v2.0.0' } }) };
@@ -397,13 +397,13 @@ describe('update_available tile', () => {
     expect(await offeredUpdate(majorEnv, clock.now(), withMajor)).toMatchObject({ version: '2.0.0' });
     const heldTile = await tile(majorEnv, withMajor, off);
     expect(heldTile).toMatchObject({ details: { latestVersion: '1.4.0-nightly.5', available: true } });
-    expect(heldTile.message).toContain('update by hand as the updating guide describes');
+    expect(heldTile.message).toContain("update by hand as the NAS guide's Updates section describes");
     expect(heldTile.message).not.toContain('Update now');
     // A quiet updater container is what to check there too, not the host's timer.
     const quietMajor = await tile(majorEnv, withMajor, quiet);
     expect(quietMajor.message).toContain("project's updater container is running");
     expect(quietMajor.message).not.toContain('systemctl');
-    expect(quietMajor.message).toContain('update by hand as the updating guide describes');
+    expect(quietMajor.message).toContain("update by hand as the NAS guide's Updates section describes");
   });
   it('stays healthy for the same version and for a patch, which applies by itself', async () => {
     expect(await tile({}, check('1.2.0'))).toMatchObject({ status: 'healthy', details: { available: false } });

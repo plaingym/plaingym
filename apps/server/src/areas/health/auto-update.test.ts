@@ -14,7 +14,7 @@ import portugueseMessages from '../../../../../locales/pt-BR/health/auto-update.
 import { withLocale } from '../../core/language.js';
 import {
   autoUpdateAttemptAction, autoUpdateAttemptSchema, autoUpdateReasons, createAutoUpdateAttempts, createAutoUpdateHealthProvider, createAutoUpdateStateReader, createRequestAutoUpdateStateReader, classifyAttempt, patchHoldReason,
-  type AutoUpdateAttempt, type AutoUpdateState,
+  describeAttempt, type AutoUpdateAttempt, type AutoUpdateState,
 } from './auto-update.js';
 import { createAutoUpdateCommand } from './auto-update.cli.js';
 import { createAutoUpdateNotices } from './auto-update.notices.js';
@@ -173,6 +173,71 @@ describe('automatic updates tile', () => {
         .read({ gymId: f.gymId, roles: ['owner'], clock: f.clock }));
     expect(ptSidecar.message).toContain('contêiner de atualização do projeto está rodando');
     expect(ptSidecar.message).not.toContain('systemctl');
+  });
+  // Each message that names a step on the server, in both updater modes: the installer's text stays, and the updater
+  // container's names Update now, the container's command or the NAS guide's step instead.
+  const command = 'docker compose exec updater plaingym-updater patch --now', nasGuide = "the NAS guide's Updates section";
+  const skipped = (reason: AutoUpdateAttempt['reason'], more: Partial<AutoUpdateAttempt> = {}) => attempt({ result: 'skipped', reason, toVersion: 'v1.2.4', ...more });
+  const rolledBack = (failures: number) => attempt({ result: 'rolled_back', reason: 'health_check_failed', toVersion: 'v1.2.4', failures });
+  const now = new Date('2026-11-03T17:00:00Z');
+  const stepTexts: [string, AutoUpdateAttempt | null, string, string][] = [
+    ['tile.neverRun', null, 'Installs set up with the installer check for patch releases each night.', 'The updater container checks each hour and installs in the nightly window.'],
+    ['held.twice', rolledBack(2), 'sudo ./update.sh --patch --now', command],
+    ['held.times', rolledBack(3), 'sudo ./update.sh --patch --now', command],
+    ['reason.repeated_failure', skipped('repeated_failure', { failures: 2 }), 'sudo ./update.sh --patch --now', command],
+    ['reason.migrations_changed', skipped('migrations_changed'), 'Install it by hand with update.sh', 'Update now in Settings → Updates installs it'],
+    ['reason.no_signing_key', skipped('no_signing_key', { toVersion: null }), 'Re-run install.sh', 'The updater container puts release-signing.pem back'],
+    ['reason.no_prerelease_key', skipped('no_prerelease_key', { toVersion: null }), 'as the updating guide describes', 'The updater container puts prerelease-signing.pem'],
+    ['reason.rollback_floor_above', skipped('rollback_floor_above'), 'install it by hand with update.sh', nasGuide],
+    ['tile.waitingForStable', skipped('waiting_for_stable', { toVersion: null, fromVersion: 'v1.2.0-nightly.3' }), 'by hand with update.sh when it ships', nasGuide],
+  ];
+  it.each(stepTexts)('words %s for each way updates are installed', (key, recorded, host, sidecar) => {
+    const text = (updater: 'host' | 'sidecar') => describeAttempt(true, recorded, now, {}, updater).message;
+    expect(text('host'), key).toContain(host);
+    expect(text('sidecar'), key).toContain(sidecar);
+    expect(text('sidecar'), key).not.toMatch(/update\.sh|install\.sh|installer|updating guide/);
+  });
+  it('words the by-hand step, and Update now\'s refusal, for the updater container', async () => {
+    const off: AutoUpdateState = { enabled: false, attempt: null };
+    expect(patchHoldReason(off, now, () => false, 'host')).toContain('update by hand as the updating guide describes');
+    // Update now is the step, except where it offers another version than the held one.
+    expect(patchHoldReason(off, now, () => false, 'sidecar')).toContain('use Update now in Settings → Updates');
+    expect(patchHoldReason(off, now, () => false, 'sidecar', undefined, true)).toContain('update by hand as ' + nasGuide);
+    const quiet = { enabled: true, attempt: attempt({ attemptedAt: at('2026-11-01T00:00:00Z') }) };
+    expect(patchHoldReason(quiet, now, () => false, 'sidecar')).toContain('update by hand as ' + nasGuide);
+    const refusedNow: AutoUpdateState = { enabled: true, attempt: skipped('rollback_floor_above'),
+      lastRequest: { version: '1.2.4', requestedBy: uuidv7(), requestedByName: 'Sam', requestedAt: at('2026-11-03T15:00:00Z'), attemptedAt: at('2026-11-03T16:05:00Z'), result: 'failed' } };
+    const asked = (updater: 'host' | 'sidecar') => describeAttempt(true, refusedNow.attempt, now, refusedNow, updater).message;
+    expect(asked('host')).toContain('by hand with update.sh');
+    expect(asked('sidecar')).toContain('then ask again from Settings → Updates');
+    expect(asked('sidecar')).toContain(nasGuide);
+    expect(asked('sidecar')).not.toContain('update.sh');
+    // Every sidecar text has its Portuguese, and the tile reads it.
+    const f = await fixture();
+    const portuguese = () => withLocale({ language: 'pt-BR', formattingLocale: 'pt-BR' }, () =>
+      createAutoUpdateHealthProvider({ scope: db.forGym, settings: f.settings, tenancy: 'single', env: { UPDATER: 'sidecar' } })
+        .read({ gymId: f.gymId, roles: ['owner'], clock: f.clock }));
+    expect((await portuguese()).message).toBe(portugueseMessages['tile.sidecar.neverRun']);
+    const sidecarKeys = Object.keys(messages).filter(key => key.includes('.sidecar.'));
+    expect(sidecarKeys).toHaveLength(13);
+    for (const key of sidecarKeys) expect(portugueseMessages, key).toHaveProperty([key]);
+  });
+  it.each([
+    ['stable', 'host', 'Version v1.2.3 is the newest patch release.', 'Installs set up with the installer check for patch releases each night.'],
+    ['stable', 'sidecar', 'Version v1.2.3 is the newest patch release.', 'The updater container checks each hour'],
+    ['nightly', 'host', 'Version v1.2.3 is the newest nightly.', 'Installs set up with the installer check for patch releases each night.'],
+    ['nightly', 'sidecar', 'Version v1.2.3 is the newest nightly.', 'The updater container checks each hour'],
+  ] as const)('words the never-run and up-to-date tiles on the %s channel with a %s updater', async (channel, updater, upToDate, neverRun) => {
+    const f = await fixture();
+    const provider = createAutoUpdateHealthProvider({ scope: db.forGym, settings: f.settings, tenancy: 'single',
+      env: { APP_VERSION: '1.2.3', UPDATE_CHANNEL: channel, UPDATER: updater } });
+    const tile = () => provider.read({ gymId: f.gymId, roles: ['owner'], clock: f.clock });
+    expect((await tile()).message).toContain(neverRun);
+    await f.attempts.record(f.gymId, attempt({}));
+    expect(await tile()).toMatchObject({ status: 'healthy', message: upToDate });
+    const translated = await withLocale({ language: 'pt-BR', formattingLocale: 'pt-BR' }, tile);
+    const key = channel === 'nightly' ? 'tile.upToDateNightly' : 'tile.upToDate';
+    expect(translated.message).toBe(portugueseMessages[key].replace('{version}', 'v1.2.3'));
   });
   it('waits for two distinct consecutive transient skips, resetting after a good check', async () => {
     const f = await fixture(), read = createAutoUpdateStateReader({ scope: db.forGym });

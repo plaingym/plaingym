@@ -1101,7 +1101,10 @@ send_notices() {
 summary() { # RESULT REASON: the journal's words for one result
   case "$1:$2" in
     updated:*) printf 'updated from %s to %s' "$from_version" "$to_version" ;;
-    up_to_date:*) printf 'up to date (%s; no newer patch)' "$from_version" ;;
+    up_to_date:*)
+      newer='patch'
+      [ "$channel" != nightly ] || newer='nightly or patch'
+      printf 'up to date (%s; no newer %s)' "$from_version" "$newer" ;;
     failed:*) printf 'failed, %s (from %s to %s)' "$2" "$from_version" "$to_version" ;;
     *:-) printf '%s (running %s, newest %s)' "$1" "$from_version" "$to_version" ;;
     *) printf '%s, %s (running %s, newest %s)' "$1" "$2" "$from_version" "$to_version" ;;

@@ -3,7 +3,7 @@ import { runningVersion } from './version.js';
 import type { Clock, Translator } from '@plaingym/shared';
 import messages from '../../../../../locales/en/health/updates.json' with { type: 'json' };
 import type { AutoUpdateOffer, UpdateAvailableHealthDetails, UpdateChannel } from '@plaingym/shared/contracts';
-import { requestAutoUpdateState, autoUpdateMessage, patchHoldReason, updaterMode, type AutoUpdateState } from './auto-update.js';
+import { requestAutoUpdateState, autoUpdateMessage, patchHoldReason, updateChannel, updaterMode, type AutoUpdateState } from './auto-update.js';
 import { compareVersions, formatVersion, parseVersion, type Semver } from './release-version.js';
 import { healthProvider } from './status.js';
 import { logInfo, logWarn } from '../../core/log.js';
@@ -27,14 +27,6 @@ const day = 24 * 60 * 60 * 1000, hour = 60 * 60 * 1000;
 const maxBodyBytes = 256 * 1024;
 /** A list of a hundred releases with their notes, as the host's updater also allows for one page. */
 const maxListBytes = 5_000_000;
-
-/**
- * The install's update channel (`UPDATE_CHANNEL`, which Compose passes from `.env`): `nightly` also offers nightly
- * prereleases. Anything else checks stable releases, as before the setting; the host's updater refuses a value it doesn't know.
- */
-export function updateChannel(env: NodeJS.ProcessEnv): UpdateChannel {
-  return (env.UPDATE_CHANNEL ?? '').trim() === 'nightly' ? 'nightly' : 'stable';
-}
 
 /** The repository named by `RELEASE_REPOSITORY` (unset or empty means the default), or null when it isn't `owner/name`. */
 export function releaseRepository(env: NodeJS.ProcessEnv): string | null {
@@ -221,7 +213,7 @@ export interface UpdateProviderOptions {
 export function updateCheckEnabled(env: NodeJS.ProcessEnv): boolean {
   return env.TENANCY !== 'multi' && ['', 'on', 'true', '1'].includes((env.UPDATE_CHECK ?? '').trim().toLowerCase());
 }
-export { updaterMode };
+export { updateChannel, updaterMode };
 /**
  * The newer release the update check offers this install, which "Update now" may ask the updater for, or null: nothing
  * newer, the check off or not answered yet (a read never waits on the network), an unusable `RELEASE_REPOSITORY`, a

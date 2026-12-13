@@ -79,10 +79,17 @@ The app never holds the Docker socket. This area reports update status and sends
   still explains the latest, the newer refused version. Refusals after an update
   name the new version as the running one, so they stand alone beside the "Last update" line.
   After 50 hours without a check, a warning names the timer, or with `UPDATER=sidecar` says to check the updater
-  container and its log (`tile.sidecar.*`); an existing error retains its status and cause
+  container and its log; an existing error retains its status and cause
   with that stale note appended. The time uses the gym's timezone. An install with no attempts gets the
   same warning 50 hours after its first observation. The message carries the reason
   (`locales/en/health/auto-update.json`).
+* **Server steps.** The messages listed in `sidecarKeys` (`auto-update.ts`) name a step on the server, and each has
+  a second text for `UPDATER=sidecar` (`*.sidecar.*`), which names Update now, the updater container's command
+  (`docker compose exec updater plaingym-updater patch --now`) or the NAS guide's step instead. The tile, the
+  update banner's hold reason and the owner notices all choose it. A few others still give the installer's
+  wording on both installs: `reason.rollback_failed` (`sudo docker compose ps`), the release key copy's
+  "install directory", and `hold.badRepository`'s updating guide. On the nightly channel
+  (`UPDATE_CHANNEL=nightly`) the up-to-date tile says the version is the newest nightly.
 * **Update now.** Where the updater container installs updates (`UPDATER=sidecar`, read once when the routes are
   created; `auto-update.ts`, `updaterMode`), `POST /api/health/auto-update/request` (owners, `integrations.manage`) stores an
   owner's confirmed request for the version the update check offers (`offeredUpdate`: on the stable channel the latest

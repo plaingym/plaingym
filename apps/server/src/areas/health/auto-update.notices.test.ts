@@ -27,7 +27,7 @@ async function fixture(smtp = true, overrides: { timezone?: string; branding?: u
   await factory('staffRoles', gymId, { role: 'owner' });
   await factory('staffRoles', gymId, { role: 'admin' });
   const email = new FakeEmail(), configs: string[] = [];
-  const build = () => createAutoUpdateNotices({ env, scope: db.forGym, clock,
+  const build = (settings: NodeJS.ProcessEnv = {}) => createAutoUpdateNotices({ env: { ...env, ...settings }, scope: db.forGym, clock,
     owners: id => accounts.staffEmails(id, ['owner']), userEmail: (id, userId) => accounts.userEmail(id, userId),
     transport: config => { configs.push(config.host); return email; } });
   return { gymId, email, configs, build };
@@ -74,6 +74,12 @@ it('tells owners how long the site was down after a failed rollback, and when a 
   expect(f.email.messages[0]!.text).toContain('Version v1.2.4 failed twice, so automatic updates will wait for a newer patch release.');
   // The recovery's times read in the gym's timezone, like the attempt time below them.
   expect(f.email.messages[2]!.text).toContain('The update to v1.2.4 and its rollback failed, so the site was down from Nov 4, 2026, 2:02 AM until Nov 4, 2026, 3:30 AM, when the hourly check started v1.2.3 again.');
+});
+it('names the updater container\'s step in a notice where that container installs updates', async () => {
+  const f = await fixture();
+  await f.build({ UPDATER: 'sidecar' })(f.gymId, { ...attempt, failures: 2 });
+  expect(f.email.messages[0]!.text).toContain('docker compose exec updater plaingym-updater patch --now');
+  expect(f.email.messages[0]!.text).not.toContain('update.sh');
 });
 it('does not send without SMTP, for successful or skipped updates, or in multi mode', async () => {
   const missing = await fixture(false), f = await fixture();

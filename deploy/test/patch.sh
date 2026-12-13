@@ -2225,6 +2225,7 @@ tag_manifest v2.0.0-nightly.1 c
 expect_status 0 CURRENT_LABEL=v1.2.0-nightly.1 --patch --now
 recorded '--result up_to_date --from v1.2.0-nightly.1'
 never 'releases/download/'; never ' pull app'
+grep -q '^Automatic patch update: up to date (v1.2.0-nightly.1; no newer nightly or patch).$' "$temporary/output"
 # A nightly not marked prerelease, a release marked so and a draft are no candidates.
 nightly_install nightly-flags
 printf '[{"tag_name": "v1.2.0-nightly.2", "draft": false, "prerelease": false}, {"prerelease": true, "draft": false, "tag_name": "v1.2.1"},\n {"tag_name": "v1.2.0", "draft": true, "prerelease": false}]\n' > "$FIXTURES/releases.json"

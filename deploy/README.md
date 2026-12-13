@@ -1454,9 +1454,9 @@ Each night, in order, the updater:
    untouched.
 
 The journal line for each result names what happened: "updated from v1.2.3 to
-v1.2.4", "up to date (v1.2.4; no newer patch)", "failed, rollback_failed (from
-v1.2.3 to v1.2.4)", or the result and reason with the running and newest versions
-for a skip or a rollback.
+v1.2.4", "up to date (v1.2.4; no newer patch)" (on the nightly channel, "no newer
+nightly or patch"), "failed, rollback_failed (from v1.2.3 to v1.2.4)", or the
+result and reason with the running and newest versions for a skip or a rollback.
 
 A run that is stopped (the unit's 90-minute limit, a shutdown) restarts the
 previous image before it exits. One killed outright leaves `.auto-update.inflight`,
