@@ -208,6 +208,8 @@ export function createMembersRoutes(service?: MembersService, uploadsFor?: Membe
     }),
     jsonRoute(contracts.getMedicalNotes, async (ctx, p) => ({ data: await current().service.getMedicalNotes(ctx.gym.gymId, p.memberId!) })),
     jsonRoute(contracts.updateMedicalNotes, async (ctx, p, _q, b) => ({ data: await current().service.updateMedicalNotes(mutation(ctx), p.memberId!, c.updateMemberMedicalNotesRequestSchema.parse(b)) })),
+    jsonRoute(contracts.getStaffNotes, async (ctx, p) => ({ data: await current().service.getStaffNotes(ctx.gym.gymId, p.memberId!) })),
+    jsonRoute(contracts.updateStaffNotes, async (ctx, p, _q, b) => ({ data: await current().service.updateStaffNotes(mutation(ctx), p.memberId!, c.updateMemberStaffNotesRequestSchema.parse(b)) })),
     jsonRoute(contracts.listHouseholds, async (ctx, _p, q) => current().service.listHouseholds(ctx.gym.gymId, c.householdListQuerySchema.parse(q))),
     jsonRoute(contracts.getHousehold, async (ctx, p) => ({ data: await current().service.getHousehold(ctx.gym.gymId, p.householdId!) })),
     jsonRoute(contracts.createHousehold, async (ctx, _p, _q, b) => ({ data: await current().service.createHousehold(mutation(ctx), c.createHouseholdRequestSchema.parse(b),

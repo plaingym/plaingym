@@ -24,7 +24,7 @@ it('keeps an upgraded gym in English with no country and the switcher on, and it
     await migrateDatabase(database.maintenanceUrl);
     expect(await read()).toEqual(before.map(row => ({ ...row,
       gym: { ...row.gym, language: 'en', region: null, language_switcher: true },
-      member: { ...row.member, language: null }, staff: { ...row.staff, language: null }, lead: { ...row.lead, language: null } })));
+      member: { ...row.member, language: null, staff_notes: null }, staff: { ...row.staff, language: null }, lead: { ...row.lead, language: null } })));
     await maintenance.sql`update gyms set language = 'pt-BR', region = 'BR', language_switcher = false where id = ${gymId}`;
     for (const region of ['br', 'BRA', ''])
       await expect(maintenance.sql`update gyms set region = ${region} where id = ${gymId}`)

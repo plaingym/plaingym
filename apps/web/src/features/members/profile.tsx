@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { canStaff, listedLanguage, type StaffRole } from '@plaingym/shared';
@@ -8,6 +8,10 @@ import { useBootstrap } from '../../app/context.js';
 import { createRegistries } from '../../lib/registries.js';
 import { t } from '../../lib/i18n.js';
 import { calendarDateLabel } from '../../lib/instant.js';
+import { formatCount } from '../../lib/count.js';
+import { localDate } from '@plaingym/shared/time';
+import { Badge } from '../../components/ui/table.js';
+import { birthdayAge, memberAge } from './birthday.js';
 import { cn } from '../../lib/utils.js';
 import { Alert } from '../../components/ui/alert.js';
 import { Button } from '../../components/ui/button.js';
@@ -80,10 +84,12 @@ export function MemberProfile({ memberId }: { memberId: string }) {
   if (bootstrap.isError && !bootstrap.data) return <Page><ErrorState message={text('loadFailed')} onRetry={() => void bootstrap.refetch()}/></Page>;
   if (!bootstrap.data.session || !canStaff(bootstrap.data.session.roles, 'members.read')) return <Page><Alert variant="error">{text('noAccess')}</Alert></Page>;
   // Keyed by member, so switching profiles never carries one member's drafts to another.
-  return <Profile key={memberId} memberId={memberId} gymId={bootstrap.data.gym.id} roles={bootstrap.data.session.roles} enabledModules={new Set(bootstrap.data.gym.enabledModules)}/>;
+  return <Profile key={memberId} memberId={memberId} gymId={bootstrap.data.gym.id} timezone={bootstrap.data.gym.timezone} roles={bootstrap.data.session.roles} enabledModules={new Set(bootstrap.data.gym.enabledModules)}/>;
 }
-function Profile({ memberId, gymId, roles, enabledModules }: { memberId: string; gymId: string; roles: readonly StaffRole[]; enabledModules: ReadonlySet<string> }) {
+function Profile({ memberId, gymId, timezone, roles, enabledModules }: { memberId: string; gymId: string; timezone: string; roles: readonly StaffRole[]; enabledModules: ReadonlySet<string> }) {
   const client = useQueryClient();
+  // The gym's today, for the member's age and the birthday mark.
+  const today = localDate(new Date(), timezone);
   const query = useQuery({ queryKey: ['members', gymId, memberId], queryFn: ({ signal }) => memberRequest(c.memberResponseSchema, `/api/members/${memberId}`, 'GET', undefined, signal) });
   const member = query.data?.data, manage = canStaff(roles, 'members.manage'), householdId = member?.householdId;
   // The same cached read HouseholdDetails shows, so the member's panel can say when the number is also the billing phone.
@@ -105,14 +111,14 @@ function Profile({ memberId, gymId, roles, enabledModules }: { memberId: string;
     <Link to="/admin/members" className="-my-2 inline-flex min-h-11 items-center gap-1 text-sm font-medium underline underline-offset-4"><span aria-hidden="true">‹</span>{text('backToMembers')}</Link>
     {query.isPending ? <LoadingState label={text('loading')}/> : !query.data ? <ErrorState message={text('loadFailed')} onRetry={() => void query.refetch()}/> : member && <>
       <PageHeader title={`${member.firstName} ${member.lastName}`} description={member.anonymizedAt ? undefined : <span className="flex flex-wrap items-center gap-1"><StatusBadge status={member.status}/>
-        <MemberCredentialWarnings memberId={member.id}/></span>}
+        <BirthdayMark dateOfBirth={member.dateOfBirth} today={today}/><MemberCredentialWarnings memberId={member.id}/></span>}
         actions={<Button variant="outline" onClick={() => void client.invalidateQueries({ queryKey: ['members', gymId] })}>{text('refresh')}</Button>}/>
       {unread && <ErrorState title={text('savedUnread')} message={text('savedUnreadHelp')} onRetry={() => void reread()}/>}
       {member.anonymizedAt && <Alert>{text('anonymized')}</Alert>}
       <MemberTabs memberId={memberId} roles={roles} enabledModules={enabledModules} overview={!member.anonymizedAt && <div className="space-y-6"><div className="grid items-start gap-6 lg:grid-cols-2"><div className="min-w-0 space-y-6">
         <Panel title={text('profile')}>{manage ? <MemberForm member={member} householdId={member.householdId}/> : <>
           <dl className="grid gap-3 sm:grid-cols-2">{(['status', 'email', 'phone', 'dateOfBirth'] as const).map((field) => <div key={field} className="min-w-0"><dt className="text-sm text-muted-foreground">{text(field)}</dt>
-            <dd>{field === 'status' ? text('status.' + member.status) : field === 'dateOfBirth' && member.dateOfBirth ? calendarDateLabel(member.dateOfBirth) : member[field] || '—'}</dd></div>)}<MemberLanguage language={member.language ?? null} fallback={member.leadLanguage ?? null}/></dl>
+            <dd>{field === 'status' ? text('status.' + member.status) : field === 'dateOfBirth' && member.dateOfBirth ? <BirthDate dateOfBirth={member.dateOfBirth} today={today}/> : member[field] || '—'}</dd></div>)}<MemberLanguage language={member.language ?? null} fallback={member.leadLanguage ?? null}/></dl>
           <h3 className="font-medium">{text('emergencyContacts')}</h3>
           {member.emergencyContacts.length ? <ul className="space-y-2">{member.emergencyContacts.map((contact, index) => <li key={index} className="rounded-lg border border-border p-3">
             <p className="font-medium">{contact.name}{contact.relationship && <span className="font-normal text-muted-foreground"> · {contact.relationship}</span>}</p>
@@ -123,6 +129,7 @@ function Profile({ memberId, gymId, roles, enabledModules }: { memberId: string;
         {manage && <StaffLeaderboardChoices member={member}/>}
         <Photo member={member} manage={manage}/><MemberTags gymId={gymId} memberId={memberId} manage={canStaff(roles, 'tags.manage')}/>
       </div><div className="min-w-0 space-y-6">{manage && <HouseholdDetails key={member.householdId} gymId={gymId} householdId={member.householdId} member={member} pricing={canStaff(roles, 'plans.manage')}/>}
+        <StaffNotes gymId={gymId} memberId={memberId} manage={manage}/>
         {canStaff(roles, 'medical.read') && <MedicalNotes gymId={gymId} memberId={memberId} manage={manage}/>}
       </div></div>{dataSection}</div>}/>
       {member.anonymizedAt && dataSection}
@@ -164,6 +171,34 @@ function MedicalForm({ notes, manage }: { notes: c.MemberMedicalNotes; manage: b
     await memberRequest(c.memberMedicalNotesResponseSchema, `/api/members/${notes.id}/medical-notes`, 'PATCH', c.updateMemberMedicalNotesRequestSchema.parse({ revision: notes.revision, medicalNotes: medicalNotes || null }));
   }, draft.reset); }}>
     <Label className="grid gap-2">{text('medicalNotes')}<Textarea className="min-h-32" value={value} onChange={(event) => draft.set('medicalNotes', event.target.value)}/></Label>
+    <Button type="submit" className="w-full sm:w-auto" disabled={state.busy}>{text('save')}</Button><ErrorMessage error={state.error}/></form>;
+}
+/** The birth date with the age beside it, in completed years on the gym's today. */
+function BirthDate({ dateOfBirth, today }: { dateOfBirth: string; today: string }) {
+  const age = memberAge(dateOfBirth, today);
+  return <>{calendarDateLabel(dateOfBirth)}{age !== null && <span className="text-muted-foreground"> · {t('members/members:age', { count: age, age: formatCount(age) })}</span>}</>;
+}
+/** A small mark beside the member's status on their birthday (the gym's today). */
+function BirthdayMark({ dateOfBirth, today }: { dateOfBirth: string | null; today: string }) {
+  const age = birthdayAge(dateOfBirth, today);
+  return age === null ? null : <Badge tone="success" className="shrink-0">{t('members/members:birthdayTurns', { count: age, age: formatCount(age) })}</Badge>;
+}
+/** Staff-only notes: every staff role reads them, member editors change them. */
+function StaffNotes({ gymId, memberId, manage }: { gymId: string; memberId: string; manage: boolean }) {
+  const query = useQuery({ queryKey: ['members', gymId, memberId, 'staff-notes'], queryFn: ({ signal }) => memberRequest(c.memberStaffNotesResponseSchema, `/api/members/${memberId}/staff-notes`, 'GET', undefined, signal) });
+  return <Panel title={text('staffNotes')}><p className="text-sm text-muted-foreground">{text('staffNotesHelp')}</p><ErrorMessage error={query.error}/>
+    {query.isPending && <LoadingState label={text('loading')}/>}{query.data && <StaffNotesForm notes={query.data.data} manage={manage}/>}</Panel>;
+}
+function StaffNotesForm({ notes, manage }: { notes: c.MemberStaffNotes; manage: boolean }) {
+  const draft = useDraft({ staffNotes: notes.staffNotes ?? '' }), state = useMemberSave(), value = draft.values.staffNotes, hintId = useId();
+  if (!manage) return value ? <p className="whitespace-pre-wrap">{value}</p> : <p className="text-sm text-muted-foreground">{text('noStaffNotes')}</p>;
+  return <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); void state.save(async () => {
+    const { staffNotes } = draft.changes();
+    if (staffNotes === undefined) return;
+    await memberRequest(c.memberStaffNotesResponseSchema, `/api/members/${notes.id}/staff-notes`, 'PATCH', c.updateMemberStaffNotesRequestSchema.parse({ revision: notes.revision, staffNotes: staffNotes || null }));
+  }, draft.reset); }}>
+    <Label className="grid gap-2">{text('staffNotes')}<Textarea className="min-h-32" maxLength={c.STAFF_NOTES_MAX_LENGTH} aria-describedby={hintId} value={value} onChange={(event) => draft.set('staffNotes', event.target.value)}/></Label>
+    <p id={hintId} className="text-sm text-muted-foreground">{t('members/members:staffNotesLimit', { count: formatCount(c.STAFF_NOTES_MAX_LENGTH) })}</p>
     <Button type="submit" className="w-full sm:w-auto" disabled={state.busy}>{text('save')}</Button><ErrorMessage error={state.error}/></form>;
 }
 function MemberTags({ gymId, memberId, manage }: { gymId: string; memberId: string; manage: boolean }) {

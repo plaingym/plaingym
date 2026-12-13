@@ -20,6 +20,10 @@ export const matDashboardWidgetSchema = z.discriminatedUnion('id', [
   // among active members or staff, or waiting for review; each state has its own count.
   z.strictObject({ ...common, id: z.literal('credentials'), count,
     states: z.strictObject({ expiring: count, expired: count, missing: count, pending: count }) }),
+  // Active members whose birthday is the gym's today (29 February birthdays on 28 February in other years), each with the
+  // age the birthday marks. Not shown while nobody has one.
+  z.strictObject({ ...common, id: z.literal('birthdays_today'), count,
+    members: z.array(z.strictObject({ memberId: idSchema, firstName: z.string(), lastName: z.string(), age: count })).max(100) }),
 ]);
 export const billingDashboardWidgetSchema = z.discriminatedUnion('id', [
   z.strictObject({ ...common, id: z.literal('mrr'), money: metricMoney }),
@@ -79,6 +83,7 @@ export const dashboardContracts = {
 
 export type DashboardWidget = z.infer<typeof dashboardWidgetSchema>;
 export type MatDashboardWidget = z.infer<typeof matDashboardWidgetSchema>;
+export type BirthdaysDashboardWidget = Extract<MatDashboardWidget, { id: 'birthdays_today' }>;
 export type BillingDashboardWidget = z.infer<typeof billingDashboardWidgetSchema>;
 export type MatDashboardResponse = z.infer<typeof matDashboardResponseSchema>;
 export type BillingDashboardResponse = z.infer<typeof billingDashboardResponseSchema>;

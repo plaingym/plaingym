@@ -247,7 +247,8 @@ it.each([undefined, 'not json'])('rejects a missing or non-JSON member body: %s'
 });
 
 async function routeFixture(gymId: string) {
-  const home = await factory('households', gymId), person = await factory('members', gymId, { householdId: home.id, medicalNotes: 'private health detail' });
+  const home = await factory('households', gymId), person = await factory('members', gymId, { householdId: home.id, medicalNotes: 'private health detail',
+    staffNotes: 'private staff remark' });
   const tag = await factory('memberTags', gymId);
   return { home, person, tag };
 }
@@ -263,6 +264,7 @@ async function requestFor(definition: ReturnType<typeof createMembersRoutes>[num
       : definition.path === '/api/households' ? { name: 'Family' }
       : definition.path === '/api/member-tags' ? { name: uuidv7() }
       : definition.path.endsWith('/medical-notes') ? { revision: 1, medicalNotes: 'Updated medical' }
+      : definition.path.endsWith('/staff-notes') ? { revision: 1, staffNotes: 'Updated staff remark' }
       : definition.path.endsWith('/anonymize') ? { revision: 1 }
       : definition.path.endsWith('/billing-settings') ? { revision: 1, billingDay: 31, familyDiscountBasisPoints: 0, collection: 'automatic' }
       : definition.path.endsWith('/pin') ? { revision: 1, pin: '1234' }
@@ -372,6 +374,7 @@ describe('member route access boundaries', () => {
       if (response.ok && !request.path.endsWith('/photo')) {
         const text = await response.text();
         if (!request.path.endsWith('/medical-notes')) expect(text).not.toMatch(/medicalNotes|private health detail/);
+        if (!request.path.endsWith('/staff-notes')) expect(text).not.toMatch(/staffNotes|private staff remark/);
         expect(text).not.toMatch(/pinHash|checkinCodeHash|stripeCustomerId/);
       }
     }

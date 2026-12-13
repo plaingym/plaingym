@@ -44,6 +44,8 @@ export const members = pgTable('members', {
   smsAnnouncementsConsentAt: instant('sms_announcements_consent_at'), smsAnnouncementsConsentSource: text('sms_announcements_consent_source'),
   status: text('status').notNull().default('prospect'),
   emergencyContacts: jsonb('emergency_contacts').notNull().default([]), medicalNotes: text('medical_notes'),
+  /** Staff-only notes on the member: never in the portal, the kiosk, a display, a public page or a household's export. */
+  staffNotes: text('staff_notes'),
   emailOptOut: boolean('email_opt_out').notNull().default(false), emailDeliverable: boolean('email_deliverable').notNull().default(true),
   checkinCodeVersion: integer('checkin_code_version').notNull().default(1),
   checkinCodeHash: text('checkin_code_hash'), anonymizedAt: instant('anonymized_at'),
@@ -68,6 +70,7 @@ export const members = pgTable('members', {
   check('members_sms_announcements_consent_check', sql`(${t.smsAnnouncementsConsentAt} is null) = (${t.smsAnnouncementsConsentSource} is null) and (${t.smsAnnouncementsConsentAt} is null or ${t.phoneE164} is not null)`),
   choice('members_status_check', t.status, ['prospect', 'trial', 'active', 'frozen', 'cancelled', 'visitor']),
   check('members_checkin_version_check', sql`${t.checkinCodeVersion} > 0`),
+  check('members_staff_notes_length_check', sql`char_length(${t.staffNotes}) <= 5000`),
   sha256Check('members_checkin_hash_check', t.checkinCodeHash),
   revisionCheck('members_revision_check', t.revision),
 ]).enableRLS();

@@ -148,6 +148,15 @@ target in the same gym transaction. Audits deliberately omit personal details,
 medical notes and credentials so anonymization does not leave copies in the
 append-only log. Normal member projections exclude medical notes and check-in
 credentials. Medical writes require both `members.manage` and `medical.read`.
+Staff notes (`members.staff_notes`, at most 5,000 characters) are general notes only staff
+see: `GET /api/members/{memberId}/staff-notes` needs `members.read` and `PATCH` needs
+`members.manage` and the notes' `revision`; blank text clears them. They have their own
+projection like medical notes, so no roster, portal, kiosk, display or public read
+returns them, and their audit (`member.staff_notes.updated`) leaves the text out.
+`birthdaysOn(gymId, date)` lists the active members whose birthday is a gym-local
+date (`birthdays.ts`: a 29 February birthday counts on 28 February in other years,
+the day of birth itself doesn't), at most 100 by name with the full count, each with
+the age the birthday marks; the dashboard's birthdays widget reads it.
 Changing a household's family discount, or creating a household with one, also
 requires `plans.manage` (the routes pass it as `mayChangeDiscount`), and the
 `household.billing.updated` audit holds the billing day, discount and collection before and after.
@@ -197,7 +206,7 @@ Anonymization erases a member's personal data on request; ordinary off-boarding 
 the status to `cancelled` instead. It keeps member, household, invoice and attendance
 identifiers. It
 clears the member's contact details, birth date, emergency contacts, medical
-notes, own language, photo and check-in hash, clears the notes on its promotion history (ranks
+notes, staff notes, own language, photo and check-in hash, clears the notes on its promotion history (ranks
 and dates stay), deletes the public request IDs it was made under (`public_requests`, so a
 repeated public request makes a new person), clears its lead's lost reason and language and deletes its lead contact rows
 (the lead row stays for aggregate history), clears the reasons on its class credit adjustments and private lesson credit removals (the credit ledger rows stay), clears the commitment override reason on its memberships, deletes the member's signed waivers and their signature images,

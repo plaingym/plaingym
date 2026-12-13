@@ -89,8 +89,11 @@ Just before one is handed out or becomes the showcase, the pool tops up its samp
 check-ins to what a gym seeded that day would have (`topUpBoardCheckIns`,
 `demo.displays_topped_up`), removing none. It writes only a gym still in the pool or
 claimed and not yet handed out, and adds nothing when the seed or an earlier top-up
-already filled it that day. A failure is logged (`demo.top_up_failed`) and the gym
-is shown anyway.
+already filled it that day. It then moves the sample birthday member's birth date to
+the gym's today, keeping their age (`topUpBirthday`, `seed/member-notes.ts`), so the
+dashboard's **Birthdays today** has someone; it too changes only a gym still in the
+pool or claimed and not yet handed out. A failure is logged (`demo.top_up_failed`)
+and the gym is shown anyway.
 
 Each seed records the running release (`seedRevision`, the version and commit
 `createDemoRuntime` passes to the service) when the gym becomes ready. A ready
@@ -546,8 +549,8 @@ Its response is `demoFlavoursResponse` in `@plaingym/shared/contracts`, which th
 Each seed step is `shared` or `flavour` (`SeedStep.kind`). Shared steps never read the flavour, and every one of them
 runs before every flavour step, so `runSeeds(context, steps, { part: 'shared' })` fills a gym that a later
 `{ part: 'flavour' }` run turns into any flavour, row for row the gym one run would have written. Shared: the
-households and members, billing, waivers, the student's PIN, waiver, check-in code and billing (`portal`), SMS and the
-display settings and avatars (`displays`). Flavour: the content pack (`foundation`), the staff profiles (`staff`),
+households and members, billing, waivers, the student's PIN, waiver, check-in code and billing (`portal`), SMS, the
+display settings and avatars (`displays`), and the staff notes and today's birthday (`memberNotes`). Flavour: the content pack (`foundation`), the staff profiles (`staff`),
 the schedule, promotions and attendance history (`mat`), the student's promotions, visits and bookings
 (`portal-training`), the website, private lessons, cover requests, private lesson bookings, the credentials and the display's timers,
 documents and week of check-ins (`display-content`). A module's whole factory (`membersSeed`, `portalSeed`,
@@ -587,7 +590,7 @@ Runtime and shared composition use these exports:
   join page shows the note on its `continue` and `cancelled` steps.
 - `createSeedCommand()` for the CLI registry and a root `pnpm seed <gym-uuid> [--flavour <id>]` script.
   `runSeeds(context)` applies the shared steps (members, billing, waivers, the student's portal setup, SMS, display
-  settings), then the flavour steps (foundation, staff, mat, the student's training, website, private lesson, cover,
+  settings, member notes), then the flavour steps (foundation, staff, mat, the student's training, website, private lesson, cover,
   private lesson booking, credentials and display content seeds); see **Flavours**.
   The credentials seed (`seed/credentials.ts`) writes its rows directly in one transaction, only in a gym with no
   credential type yet: a restricted **Background check** (provider and reference only), a **Safeguarding course**
@@ -603,6 +606,10 @@ Runtime and shared composition use these exports:
   out when `CREDENTIAL_PROOF_RETENTION` deletes files on approval) and on the student's submission. A run that finds
   types already there, or fails, releases them. Its tests (`credentials.test.ts`, and every flavour's sandbox test
   through `credentials.test-helper.ts`) read the seed as the owner, coach and student logins do.
+  The member notes seed (`seed/member-notes.ts`) saves staff notes on Marcus Rivera and Grace O'Neill through the
+  members service when they have none, and moves Kenji Watanabe's birth date to the gym's today at age 27 (24 on
+  29 February, so the birth date is a leap year's), so the dashboard's **Birthdays today** lists him and his profile shows the
+  birthday mark; the pool repeats the birthday just before a waiting gym is shown.
   The private lesson seed turns private lessons on and adds a 30-minute and a 1-hour lesson type with the flavour's
   descriptions, taught by two sample coaches at their own prices, with weekday availability (rows written directly, once).
   The cover seed (`seed/cover.ts`) asks for cover through the schedule service as the owner or the class's coach

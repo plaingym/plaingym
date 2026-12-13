@@ -64,8 +64,8 @@ export function DashboardWidgets({ widgets, roles, views = [], timezone, hideZer
             {widget.members.length === 0 ? <p className="mt-4 rounded-lg border border-dashed border-border p-4 text-sm">{label('empty.' + widget.id)}</p>
               : <ul className="mt-3 divide-y divide-border">{widget.members.map((member) => <li key={member.memberId} className="py-2">
                 <a className="flex min-h-11 items-center font-medium underline underline-offset-4" href={'/admin/members/' + encodeURIComponent(member.memberId)}>{member.firstName} {member.lastName}</a>
-                <p className="text-sm text-muted-foreground">{label('lastSeen')}: {member.lastSeenAt
-                  ? <time dateTime={member.lastSeenAt}>{dateLabel(member.lastSeenAt, timezone)}</time> : label('neverSeen')}</p>
+                {'lastSeenAt' in member && <p className="text-sm text-muted-foreground">{label('lastSeen')}: {member.lastSeenAt
+                  ? <time dateTime={member.lastSeenAt}>{dateLabel(member.lastSeenAt, timezone)}</time> : label('neverSeen')}</p>}
               </li>)}</ul>}
             {widget.count > widget.members.length && <p className="mt-4 text-sm text-muted-foreground">{t('dashboard/dashboard:showing', { shown: formatCount(widget.members.length), total: formatCount(widget.count) })}</p>}
           </>}

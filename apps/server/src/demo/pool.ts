@@ -12,6 +12,7 @@ import { chosenFlavour, enabledFlavours, flavourPoolSize, installFlavour, requir
   storedFlavour, type DemoConfig, type SandboxSettings, type SeedRecovery } from './config.js';
 import { demoText } from './queries.js';
 import { topUpBoardCheckIns } from './seed/displays.js';
+import { topUpBirthday } from './seed/member-notes.js';
 import { defaultFlavourId, demoFlavours } from './seed/flavours/index.js';
 
 const day = 86_400_000;
@@ -32,11 +33,17 @@ const queueOrder = (gym: Gym) => sandboxSettings(gym.settings)?.ticketOrder ?? `
 export function createDemoPool(options: {
   config: DemoConfig; service: DemoService; key: Buffer; clock: Clock;
   scope?: typeof forGym; system?: typeof forSystem;
-  /** Brings a waiting gym's sample check-ins into the current week; the demo's leaderboard top-up by default. */
+  /**
+   * Brings a waiting gym's sample check-ins into the current week and its sample birthday to today; the demo's leaderboard
+   * and birthday top-ups by default.
+   */
   topUp?: (gymId: string) => Promise<void>;
 }) {
   const scope = options.scope ?? forGym, system = options.system ?? forSystem;
-  const topUp = options.topUp ?? ((gymId: string) => topUpBoardCheckIns(gymId, { scope, clock: options.clock }));
+  const topUp = options.topUp ?? (async (gymId: string) => {
+    await topUpBoardCheckIns(gymId, { scope, clock: options.clock });
+    await topUpBirthday(gymId, { scope, clock: options.clock });
+  });
   /** Runs just before a waiting gym is first shown: it may have been seeded last week. A failure costs only those check-ins. */
   async function freshen(gymId: string) {
     try { await topUp(gymId); }

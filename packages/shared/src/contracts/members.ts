@@ -90,6 +90,14 @@ export const memberMedicalNotesSchema = z.strictObject({
   medicalNotes: nullableTextSchema,
   revision: revisionSchema,
 });
+/** The most characters a member's staff notes hold (the database checks the same bound). */
+export const STAFF_NOTES_MAX_LENGTH = 5000;
+/** Staff-only notes on a member: never in the portal, the kiosk, a display, a public page or a household's export. */
+export const memberStaffNotesSchema = z.strictObject({
+  id: idSchema,
+  staffNotes: nullableTextSchema,
+  revision: revisionSchema,
+});
 
 const memberEditableFieldsSchema = householdMemberSchema.pick({
   firstName: true, lastName: true, email: true, phone: true, photoKey: true,
@@ -114,6 +122,11 @@ export const updateMemberMedicalNotesRequestSchema = z.strictObject({
   medicalNotes: nullableTextSchema,
   revision: revisionSchema,
 });
+/** Null, empty or blank text clears the notes. */
+export const updateMemberStaffNotesRequestSchema = z.strictObject({
+  staffNotes: z.string().max(STAFF_NOTES_MAX_LENGTH).nullable(),
+  revision: revisionSchema,
+});
 export const anonymizeMemberRequestSchema = z.strictObject({ revision: revisionSchema });
 export const memberParamsSchema = z.strictObject({ memberId: idSchema });
 /**
@@ -131,6 +144,7 @@ export const memberListQuerySchema = paginationSchema.extend({
 export const memberResponseSchema = z.strictObject({ data: memberSchema });
 export const memberListResponseSchema = listResponseSchema(memberSchema);
 export const memberMedicalNotesResponseSchema = z.strictObject({ data: memberMedicalNotesSchema });
+export const memberStaffNotesResponseSchema = z.strictObject({ data: memberStaffNotesSchema });
 
 /** Contact details only. Billing settings and the household PIN have separate grants. */
 export const householdSchema = z.strictObject({
@@ -271,6 +285,11 @@ export const membersContracts = {
   updateMedicalNotes: { method: 'patch', path: '/api/members/{memberId}/medical-notes', permission: { kind: 'staff', capability: 'members.manage' },
     additionalPermissions: [{ kind: 'staff', capability: 'medical.read' }],
     params: memberParamsSchema, body: updateMemberMedicalNotesRequestSchema, response: memberMedicalNotesResponseSchema },
+  /** Staff-only notes: read with member read access, written with member edit access. */
+  getStaffNotes: { method: 'get', path: '/api/members/{memberId}/staff-notes', permission: { kind: 'staff', capability: 'members.read' },
+    params: memberParamsSchema, response: memberStaffNotesResponseSchema },
+  updateStaffNotes: { method: 'patch', path: '/api/members/{memberId}/staff-notes', permission: { kind: 'staff', capability: 'members.manage' },
+    params: memberParamsSchema, body: updateMemberStaffNotesRequestSchema, response: memberStaffNotesResponseSchema },
   listHouseholds: { method: 'get', path: '/api/households', permission: { kind: 'staff', capability: 'households.manage' },
     query: householdListQuerySchema, response: householdListResponseSchema },
   getHousehold: { method: 'get', path: '/api/households/{householdId}', permission: { kind: 'staff', capability: 'households.manage' },
@@ -327,6 +346,8 @@ export type MemberMedicalNotes = z.infer<typeof memberMedicalNotesSchema>;
 export type CreateMemberRequest = z.infer<typeof createMemberRequestSchema>;
 export type UpdateMemberRequest = z.infer<typeof updateMemberRequestSchema>;
 export type UpdateMemberMedicalNotesRequest = z.infer<typeof updateMemberMedicalNotesRequestSchema>;
+export type MemberStaffNotes = z.infer<typeof memberStaffNotesSchema>;
+export type UpdateMemberStaffNotesRequest = z.infer<typeof updateMemberStaffNotesRequestSchema>;
 export type AnonymizeMemberRequest = z.infer<typeof anonymizeMemberRequestSchema>;
 export type MemberListQuery = z.infer<typeof memberListQuerySchema>;
 export type MemberResponse = z.infer<typeof memberResponseSchema>;

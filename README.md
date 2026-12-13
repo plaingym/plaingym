@@ -46,7 +46,9 @@ optional website.
 ### Members and households
 
 Families, contact details and member records in one place. One payer per household,
-statuses, tags, photos, emergency contacts and staff-only medical notes.
+statuses, tags, photos, emergency contacts, staff-only notes and medical notes. Each
+profile shows the member's age beside their birth date and marks their birthday, and
+the dashboard's **Birthdays today** lists the active members celebrating one.
 
 <p align="center">
 <a href="apps/server/src/demo/screenshots/members-light-2x-61df464679d30359.webp">

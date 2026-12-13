@@ -41,6 +41,7 @@ beforeEach(() => {
   bootstrap(['front_desk']);
   vi.mocked(memberRequest).mockImplementation(async (_schema, path) => {
     if (path.endsWith('/medical-notes')) return { data: { id: memberId, medicalNotes: 'Private medical note', revision: 1 } };
+    if (path.endsWith('/staff-notes')) return { data: { id: memberId, staffNotes: 'Prefers evening classes.', revision: 1 } };
     if (path.endsWith('/billing-settings')) return { data: { id: homeId, billingDay: 1, familyDiscountBasisPoints: 0, collection: 'automatic', revision: 1 } };
     // The Portal access tab, shown to managers, lists the household's logins and invitations.
     if (path.includes('/portal-logins') || path.endsWith('/portal-invitations')) return { data: [], pagination: { limit: 20, offset: 0, total: 0 } };
@@ -203,6 +204,46 @@ describe('member admin UI', () => {
     expect(screen.queryByRole('textbox')).toBeNull();
     expect(vi.mocked(memberRequest).mock.calls.some((call) => call[1].includes('billing-settings'))).toBe(false);
   });
+  it('shows coaches the staff notes read-only, the age beside the birth date and the birthday mark on the gym\'s day', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      // 05:30 UTC on 13 December is still the 12th in Chicago: the member's birthday there.
+      vi.setSystemTime(new Date('2026-12-13T05:30:00Z')); bootstrap(['coach'], undefined, 'America/Chicago');
+      const fallback = vi.mocked(memberRequest).getMockImplementation()!;
+      vi.mocked(memberRequest).mockImplementation(async (schema, path, ...rest) => path === '/api/members/' + memberId
+        ? { data: { ...member, dateOfBirth: '1990-12-12' } } : fallback(schema, path, ...rest));
+      view(<MemberProfile memberId={memberId}/>);
+      await screen.findByText('Prefers evening classes.');
+      expect(screen.getByRole('heading', { name: 'Notes' })).toBeTruthy();
+      expect(screen.getByText('Birthday today: turns 36')).toBeTruthy();
+      expect((await screen.findByText('Date of birth', { selector: 'dt' })).nextElementSibling!.textContent).toContain('Age 36');
+      expect(screen.queryByRole('textbox')).toBeNull();
+    } finally { vi.useRealTimers(); }
+  });
+  it('shows no birthday mark on another day, and the age in the editor for member editors', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      // 06:00 UTC on 13 December is the 13th in Chicago: the day after the birthday.
+      vi.setSystemTime(new Date('2026-12-13T06:00:00Z')); bootstrap(['front_desk'], undefined, 'America/Chicago');
+      const fallback = vi.mocked(memberRequest).getMockImplementation()!;
+      vi.mocked(memberRequest).mockImplementation(async (schema, path, ...rest) => path === '/api/members/' + memberId
+        ? { data: { ...member, dateOfBirth: '1990-12-12' } } : fallback(schema, path, ...rest));
+      view(<MemberProfile memberId={memberId}/>);
+      await screen.findByRole('heading', { name: 'Alex Smith' });
+      expect(await screen.findByText('Age 36')).toBeTruthy();
+      expect(screen.queryByText(/Birthday today/)).toBeNull();
+    } finally { vi.useRealTimers(); }
+  });
+  it('lets member editors save the staff notes with their revision', async () => {
+    view(<MemberProfile memberId={memberId}/>);
+    const notes = await screen.findByRole('textbox', { name: 'Notes' });
+    expect((notes as HTMLTextAreaElement).value).toBe('Prefers evening classes.');
+    expect(notes.getAttribute('maxlength')).toBe('5000');
+    fireEvent.change(notes, { target: { value: 'Moved to the morning class.' } });
+    fireEvent.click(within(screen.getByRole('heading', { name: 'Notes' }).closest('section')!).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(memberRequest).toHaveBeenCalledWith(expect.anything(), `/api/members/${memberId}/staff-notes`, 'PATCH',
+      { revision: 1, staffNotes: 'Moved to the morning class.' }));
+  });
   it.each([
     ['en', 'Language', 'Gym default (English)', 'Gym default; notices in Português (Brasil), chosen on a public form'],
     ['pt-BR', 'Idioma', 'Padrão da academia (English)', 'Padrão da academia; avisos em Português (Brasil), idioma escolhido em um formulário público'],
@@ -246,8 +287,9 @@ describe('member admin UI', () => {
       await loadLanguage(page, region);
       // A gym west of UTC: formatting the date as an instant in the gym's zone would show the day before.
       bootstrap(['coach'], undefined, 'America/Los_Angeles');
-      expect(await shown('2012-01-01')).toBe(first);
-      expect(await shown('2012-12-31')).toBe(last);
+      // The age follows the date, after a separator.
+      expect((await shown('2012-01-01'))?.split(' · ')[0]).toBe(first);
+      expect((await shown('2012-12-31'))?.split(' · ')[0]).toBe(last);
       expect(await shown(null)).toBe('—');
     } finally { await loadLanguage('en'); }
   });

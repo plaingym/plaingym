@@ -1066,8 +1066,8 @@ or signed copies.
   and restoring it installs their database and accounts. Treat the bucket's write credentials as being
   as sensitive as the server.
 * **Erasure.** Staff with `members.anonymize` can erase a member's personal data
-  on request: contact details, birth date, emergency contacts, medical notes,
-  photo, signed waivers and signature images, lead contacts and lost reasons,
+  on request: contact details, birth date, emergency contacts, medical notes, staff
+  notes, photo, signed waivers and signature images, lead contacts and lost reasons,
   logins and links, the reasons on class credit adjustments and private lesson
   credit removals, the commitment override reason on their memberships, and the language saved on the member and
   on their lead (language changes are audited without the language itself,
@@ -1305,6 +1305,10 @@ or signed copies.
   and are checked again immediately before provider delivery.
 * **Medical notes** are readable only by owners, admins and coaches, and are never
   returned to signed links or the portal's household view.
+* **Staff notes** on a member are readable by every staff role (`members.read`) and
+  changed with `members.manage`. Like medical notes they never reach the portal,
+  signed links, the kiosk, the gym's display pages or a public page; the gym's
+  data export includes them.
 * **Audit.** State-changing actions write an `audit_events` row (the app role can
   insert and read audits, never change or delete them), with secrets and
   sensitive fields left out. The one exception is a round timer's run actions

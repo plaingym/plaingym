@@ -16,6 +16,7 @@ import { privatesSeed } from './privates.js';
 import { coverSeed } from './cover.js';
 import { privateBookingsSeed } from './private-bookings.js';
 import { credentialsSeed } from './credentials.js';
+import { memberNotesSeed } from './member-notes.js';
 import { displayContentSeed, displaySettingsSeed } from './displays.js';
 import { flavourOf, type DemoFlavour } from './flavours/index.js';
 import type { WaiverOptions } from '../../areas/waivers/waivers.js';
@@ -48,7 +49,7 @@ export function createSeeds(options: SeedOptions): readonly SeedStep[] {
       (options.log ?? (line => process.stderr.write(line + '\n')))('Demo billing seed skipped: DEMO_STRIPE_TEST_KEY is not configured; sandbox billing is not configured.');
     },
   };
-  return [householdsSeed(options), billing, waiversSeed(options), studentSeed(options), smsSeed(options), displaySettingsSeed(options),
+  return [householdsSeed(options), billing, waiversSeed(options), studentSeed(options), smsSeed(options), displaySettingsSeed(options), memberNotesSeed(options),
     foundationSeed(options), staffSeed(options), matSeed(options), studentTrainingSeed(options), websiteSeed(options),
     privatesSeed(options), coverSeed(options), privateBookingsSeed(options), credentialsSeed(options), displayContentSeed(options)];
 }

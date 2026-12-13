@@ -608,6 +608,9 @@ type or tag, and reminder sends with their record (`on delete cascade`); a remin
 `credential_types` holds every per-type option column with its default. The rules are in
 `apps/server/src/areas/credentials/README.md`.
 
+Migration `0085_member_staff_notes.sql` adds `members.staff_notes`, nullable text for staff-only notes on a member, at
+most 5,000 characters (`members_staff_notes_length_check`). Member erasure clears it.
+
 `databaseCode(error)` returns a database error's SQLSTATE code, also when Drizzle wraps the driver
 error as a cause. `isConnectionError(error)` says whether an error, or one of its causes, means the
 database itself is unusable: a lost, refused or timed-out connection (SQLSTATE class `08`, the

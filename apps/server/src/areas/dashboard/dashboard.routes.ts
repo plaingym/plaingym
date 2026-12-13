@@ -25,7 +25,7 @@ export function createDashboardRoutes(read: () => DashboardService = runtimeServ
       throw new AppError('not_found', 'Gym not found');
     c.header('Cache-Control', 'no-store');
     return c.json(await read().get({ gymId: context.gym.gymId, roles: principal.roles,
-      clock: context.clock, enabledModules: context.gym.enabledModules }), 200);
+      clock: context.clock, enabledModules: context.gym.enabledModules, timezone: context.gym.timezone }), 200);
   })];
 }
 export const routes = createDashboardRoutes();

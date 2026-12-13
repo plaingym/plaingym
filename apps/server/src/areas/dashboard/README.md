@@ -38,6 +38,13 @@ at least fourteen elapsed days ago. Never-attended members receive fourteen days
 from creation; future attendance is ignored. Both detail widgets expose at most
 100 members while their counts cover the full roster.
 
+Birthdays today (`birthdays_today`, `members.read`, so every staff role) lists the
+active members whose birthday is the gym's today (the route passes the gym's time
+zone; without it, or without a members service that has `birthdaysOn`, there is no
+widget), each with the age the birthday marks, at most 100 with the full count. It
+isn't shown while nobody has a birthday. A 29 February birthday counts on
+28 February in other years.
+
 Promotion-ready delegates to ranks `dashboardEligibility`, considering the first
 available rank/sub-rank in rank-position order for each active program. An unmet
 next step cannot be skipped in favor of an easier higher rank. A next step whose

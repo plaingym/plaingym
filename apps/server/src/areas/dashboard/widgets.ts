@@ -6,6 +6,8 @@ import type { DashboardWidgetProvider, StaffProviderContext } from '../../core/i
 
 export interface DashboardContext extends StaffProviderContext {
   readonly enabledModules?: ReadonlySet<string>;
+  /** The gym's IANA time zone, for widgets about the gym's today (birthdays); they don't show without it. */
+  readonly timezone?: string;
 }
 
 /** Both dashboard surfaces use the frozen provider interface and validate every payload. */

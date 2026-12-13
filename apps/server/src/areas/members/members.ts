@@ -27,6 +27,7 @@ import { portalMayBook } from '../bookings/bookings.rules.js';
 import { queueErasedMemberCancellations } from '../privates/erasure.js';
 import { eraseMemberCredentials, keepStaffCredentials } from '../credentials/erasure.js';
 import type { PhotoSource } from './photos.js';
+import { readBirthdays } from './birthdays.js';
 import { lockMemberForWrite, memberWriteScope, smsState, smsPhoneChange, readPhoneCountry, withoutSmsColumns, clearedMemberSms, clearedHouseholdSms, auditSmsCleared, auditSmsConsent, type SmsSource } from './member-write.js';
 import { readGymSettings, readGymTimezone } from '../settings/settings.js';
 import { clearSmsOptOut, forgetUnheldSmsOptOut, readSmsOptedOut } from './sms-opt-out.js';
@@ -47,6 +48,7 @@ const memberFields = { id: members.id, householdId: members.householdId, firstNa
   dateOfBirth: members.dateOfBirth, status: members.status, emergencyContacts: members.emergencyContacts,
   emailOptOut: members.emailOptOut, emailDeliverable: members.emailDeliverable, leaderboardHidden: members.leaderboardHidden,
   leaderboardPhoto: members.leaderboardPhoto, language: members.language, anonymizedAt: members.anonymizedAt, revision: members.revision, createdAt: members.createdAt };
+const staffNotesFields = { id: members.id, staffNotes: members.staffNotes, revision: members.revision };
 const householdFields = { id: households.id, name: households.name, email: households.email,
   phoneE164: households.phoneE164, smsNoticesConsentAt: households.smsNoticesConsentAt, smsNoticesConsentSource: households.smsNoticesConsentSource,
   phone: households.phone, address: households.address, revision: households.revision, createdAt: households.createdAt,
@@ -331,6 +333,24 @@ export function createMembersService(options: MembersOptions = {}) {
         await audit(tx, context, 'member.medical_notes.updated', 'member', id); return c.memberMedicalNotesSchema.parse(row);
       });
     },
+    /** Active members whose birthday is `date`, a gym-local calendar date (`birthdays.ts`). */
+    async birthdaysOn(gymId: string, date: string) {
+      return scope(gymId, (tx) => readBirthdays(tx, date));
+    },
+    /** Staff-only notes on a member. No roster, portal, kiosk, display or public read selects them. */
+    async getStaffNotes(gymId: string, id: string) {
+      return scope(gymId, async (tx) => c.memberStaffNotesSchema.parse(missing((await tx.select(staffNotesFields).from(members).where(eq(members.id, id)))[0])));
+    },
+    /** Saves the notes; blank text clears them. Refused for an erased member. */
+    async updateStaffNotes(context: MutationContext, id: string, input: c.UpdateMemberStaffNotesRequest) {
+      const { revision, staffNotes } = c.updateMemberStaffNotesRequestSchema.parse(input);
+      return scope(context.gymId, async (tx) => {
+        editable(await getMemberRow(tx, id)); const guard = revisionGuard(members.revision, revision);
+        const row = assertRevised(await tx.update(members).set({ staffNotes: staffNotes?.trim() ? staffNotes : null, revision: guard.next })
+          .where(and(eq(members.id, id), guard.matches, isNull(members.anonymizedAt))).returning(staffNotesFields));
+        await audit(tx, context, 'member.staff_notes.updated', 'member', id); return c.memberStaffNotesSchema.parse(row);
+      });
+    },
     /**
      * Erases a member's personal data. Every cleanup outside the database (each revoked card's detach, each held invoice's
      * stored Checkout, the released files and the provider customer's redaction) is queued in the erasure's own transaction, so the queue is required: the erasure and
@@ -353,7 +373,7 @@ export function createMembersService(options: MembersOptions = {}) {
         editable(before); const guard = revisionGuard(members.revision, revision), now = clock.now();
         let row = assertRevised(await tx.update(members).set({ firstName: 'Anonymized', lastName: 'Member', email: null, phone: null, dateOfBirth: null,
           phoneE164: null, smsNoticesConsentAt: null, smsNoticesConsentSource: null, smsAnnouncementsConsentAt: null, smsAnnouncementsConsentSource: null,
-          photoKey: null, emergencyContacts: [], medicalNotes: null, language: null, emailOptOut: true, emailDeliverable: false, status: 'cancelled',
+          photoKey: null, emergencyContacts: [], medicalNotes: null, staffNotes: null, language: null, emailOptOut: true, emailDeliverable: false, status: 'cancelled',
           checkinCodeHash: null, anonymizedAt: now, revision: guard.next })
           .where(and(eq(members.id, id), guard.matches, isNull(members.anonymizedAt))).returning(memberFields));
         await tx.delete(memberTagLinks).where(eq(memberTagLinks.memberId, id));

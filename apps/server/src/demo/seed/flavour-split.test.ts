@@ -30,6 +30,7 @@ import { coverSeed } from './cover.js';
 import { privateBookingsSeed } from './private-bookings.js';
 import { displaysSeed } from './displays.js';
 import { credentialsSeed } from './credentials.js';
+import { memberNotesSeed } from './member-notes.js';
 
 const db = useTestDatabase();
 const env = { ...baseEnv, DEMO_STRIPE_TEST_KEY: 'rk_test_SYNTHETIC', DEMO_STRIPE_WEBHOOK_SECRET: 'whsec_SYNTHETIC' };
@@ -37,7 +38,7 @@ type Fixture = Parameters<typeof demoServiceFixture>[1];
 const sandboxes = (options: Pick<Fixture, 'seedPart' | 'seedSteps'> = {}) => demoServiceFixture(db, { env,
   clock: new TestClock('2026-10-26T12:00:00Z'), pinSecret: async () => pinKey, uploads: new Map<string, FakeUploads>(), ...options });
 /** The steps in the order they ran before they were split into shared and flavour steps. */
-const unsplit: NonNullable<Fixture['seedSteps']> = (options) => [foundationSeed(options), membersSeed(options),
+const unsplit: NonNullable<Fixture['seedSteps']> = (options) => [foundationSeed(options), membersSeed(options), memberNotesSeed(options),
   billingSeed({ ...options, paymentsFor: options.billingPaymentsFor! }), waiversSeed(options),
   matSeed(options), portalSeed(options), websiteSeed(options), smsSeed(options), privatesSeed(options), coverSeed(options),
   privateBookingsSeed(options), credentialsSeed(options), displaysSeed(options)];

@@ -15,6 +15,7 @@ import { DashboardWidgets, isZeroTile } from './widgets.js';
 import { BillingDashboardPanel, billingWidgetViews } from './billing.widgets.js';
 import { leadsWidgetViews } from './leads.widgets.js';
 import { credentialsWidgetViews } from './credentials.widgets.js';
+import { birthdaysWidgetViews } from './birthdays.widgets.js';
 import { scheduleWidgetViews } from './schedule.widgets.js';
 import { GettingStarted } from './getting-started.js';
 
@@ -39,7 +40,7 @@ function DashboardPanel({ gymId, roles }: { gymId: string; roles: readonly Staff
         action={canStaff(roles, 'members.manage') && <Button asChild variant="outline"><a href="/admin/members">{label('addMember')}</a></Button>}/>}/>}
     {query.isPending ? <LoadingState label={label('loading')}/> : !query.data ? <ErrorState message={label('loadFailed')} onRetry={() => void query.refetch()}/>
       : widgets.length === 0 ? <EmptyState title={label('empty')} description={label('emptyHelp')}/>
-      : !onlyZeros && <DashboardWidgets timezone={timezone} widgets={widgets} roles={roles} hideZeros={!!newGym} views={[...billingWidgetViews, ...scheduleWidgetViews, ...leadsWidgetViews, ...credentialsWidgetViews]}/>}
+      : !onlyZeros && <DashboardWidgets timezone={timezone} widgets={widgets} roles={roles} hideZeros={!!newGym} views={[...billingWidgetViews, ...scheduleWidgetViews, ...leadsWidgetViews, ...credentialsWidgetViews, ...birthdaysWidgetViews]}/>}
     {canStaff(roles, 'billing.read') && <BillingDashboardPanel timezone={timezone} gymId={gymId} roles={roles} newGym={newGym ?? null}/>}
   </Page>;
 }

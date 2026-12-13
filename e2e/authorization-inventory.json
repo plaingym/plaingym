@@ -537,6 +537,8 @@
       }
     ]
   },
+  {"method": "GET", "path": "/api/members/{memberId}/staff-notes", "permission": {"kind": "staff", "capability": "members.read"}},
+  {"method": "PATCH", "path": "/api/members/{memberId}/staff-notes", "permission": {"kind": "staff", "capability": "members.manage"}},
   {
     "method": "GET",
     "path": "/api/members/{memberId}/photo",

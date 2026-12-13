@@ -40,7 +40,7 @@ it('adds three empty discount tables to a populated database without changing ex
         private_start_step_minutes: 30, language: 'en', region: null, language_switcher: true },
       household: { ...row.household, ...consent, pin_failed_count: 0, pin_locked_until: null, pin_failed_at: null, collection: 'automatic' },
       member: { ...row.member, ...consent, sms_announcements_consent_at: null, sms_announcements_consent_source: null, leaderboard_hidden: false,
-        leaderboard_photo: false, language: null },
+        leaderboard_photo: false, language: null, staff_notes: null },
       membership: { ...row.membership, scheduled_origin: null },
       invoice: { ...row.invoice, dunning_started_at: null, dunning_retry_days: null, retries_stopped_at: null, first_refunded_at: null },
     })));
