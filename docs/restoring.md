@@ -100,9 +100,8 @@ them the same emails, and both take and prune backups in the same bucket.
    cd /opt/plaingym
    sudo docker compose exec -T app gym-app setup-link
    ```
-2. The wizard first asks **Where is your gym?**: choose your gym's country and **Continue**
-   (a restore keeps the backup's own settings, whatever you pick). Then, on **Start fresh or
-   restore a backup**, choose **Restore a backup**.
+2. On the first screen, **Start fresh or restore a backup**, choose **Restore a backup**. The
+   wizard doesn't ask for a country: a restore keeps the backup's own settings.
 3. Enter the storage endpoint, region, bucket and access key (ID and secret), the snapshot
    (its ID, or the `snapshots/ID/` prefix) and the backup private key, and start the restore.
    Keep the page open: it shows progress.
