@@ -4,8 +4,9 @@ import type { programs, ranks, rankSystems, memberRanks, installedPacks } from '
 import {
   ranksContracts, promotionCriterionSchema, programSchema, rankSchema, rankSystemSchema, promotionSchema,
   createRankRequestSchema, updateProgramRequestSchema, updateRankRequestSchema, updateRankSystemRequestSchema,
-  bulkPromoteRequestSchema, promotionEligibilitySchema, applyContentPackRequestSchema,
-  programListQuerySchema, rankReadSchema, type Program, type Rank, type RankSystem, type Promotion, type InstalledPack,
+  createPromotionRequestSchema, updatePromotionRequestSchema, bulkPromoteRequestSchema, promotionEligibilitySchema,
+  applyContentPackRequestSchema, programListQuerySchema, rankReadSchema,
+  type Program, type Rank, type RankSystem, type Promotion, type InstalledPack,
 } from './index.js';
 import { canStaff, staffRoles } from '../permissions.js';
 
@@ -16,7 +17,7 @@ const base = { id, gymId: id, createdAt: now, revision: 1 };
 const program = { ...base, name: 'Adults', rankSystemId: id, active: true };
 const rank = { ...base, rankSystemId: id, name: 'Level one', position: 0, color: null, subRanks: [], criteria: [] };
 const appendOnlyPromotion = { id, gymId: id, createdAt: now, memberId: id, programId: id, rankId: id, rankSystemId: id,
-  subRank: 0, promotedAt: now, promotedBy: null, notes: null };
+  subRank: 0, promotedAt: now, promotedBy: null, notes: null, certificateNumber: null };
 const promotion = { ...appendOnlyPromotion, revision: 1 };
 
 // Wire instants are strings; every other stored field is assignable to the locked row.
@@ -88,6 +89,21 @@ describe('rank and promotion contracts', () => {
     expect(bulkPromoteRequestSchema.parse(request).memberIds).toEqual([id]);
     expect(bulkPromoteRequestSchema.safeParse({ ...request, memberIds: [] }).success).toBe(false);
     expect(bulkPromoteRequestSchema.safeParse({ ...request, memberIds: [id, id] }).success).toBe(false);
+    expect(bulkPromoteRequestSchema.safeParse({ ...request, certificateNumber: 'REG-1' }).success).toBe(false);
+  });
+  it('validates optional certificate numbers on promotions, promote requests and promotion edits', () => {
+    const basePromote = { memberId: id, programId: id, rankId: id, rankSystemId: id, subRank: 0, promotedAt: now };
+    expect(createPromotionRequestSchema.parse({ ...basePromote, certificateNumber: '  REG-2026-01  ' }).certificateNumber).toBe('REG-2026-01');
+    expect(createPromotionRequestSchema.parse({ ...basePromote, certificateNumber: '   ' }).certificateNumber).toBeNull();
+    expect(createPromotionRequestSchema.parse({ ...basePromote, certificateNumber: '🥋'.repeat(100) }).certificateNumber).toBe('🥋'.repeat(100));
+    expect(createPromotionRequestSchema.safeParse({ ...basePromote, certificateNumber: 'a'.repeat(101) }).success).toBe(false);
+    expect(updatePromotionRequestSchema.parse({ certificateNumber: '  CERT-9  ' })).toEqual({ certificateNumber: 'CERT-9' });
+    expect(updatePromotionRequestSchema.parse({ certificateNumber: '   ' })).toEqual({ certificateNumber: null });
+    expect(updatePromotionRequestSchema.parse({ certificateNumber: null })).toEqual({ certificateNumber: null });
+    expect(updatePromotionRequestSchema.parse({ notes: 'Corrected' })).toEqual({ notes: 'Corrected' });
+    expect(updatePromotionRequestSchema.safeParse({}).success).toBe(false);
+    expect(updatePromotionRequestSchema.safeParse({ certificateNumber: 'a'.repeat(101) }).success).toBe(false);
+    expect(promotionSchema.parse({ ...appendOnlyPromotion, certificateNumber: 'REG-2026-01' }).certificateNumber).toBe('REG-2026-01');
   });
   it('uses the existing pack format and rejects broken program references', () => {
     const pack = { version: 1, id: 'general', name: 'General', rankSystems: [], programs: [], classTags: [] };
@@ -107,7 +123,7 @@ describe('rank and promotion contracts', () => {
       expect(operation).toBe('catalog');
       return;
     }
-    const expected = ['promote', 'bulkPromote', 'eligibility'].includes(operation)
+    const expected = ['promote', 'updatePromotion', 'bulkPromote', 'eligibility'].includes(operation)
       ? ['owner', 'admin', 'coach']
       : ['listPrograms', 'listRankSystems', 'listRanks', 'listPromotions'].includes(operation)
         ? ['owner', 'admin', 'coach', 'front_desk'] : ['owner', 'admin'];

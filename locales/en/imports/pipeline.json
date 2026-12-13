@@ -29,7 +29,7 @@
   "field.record": "Record", "record.attendance": "Attendance", "record.promotion": "Promotion", "value.yes": "Yes", "value.no": "No","field.billingDay": "Billing day", "field.collection": "How the household pays", "field.emailOptOut": "Email opt-out", "field.tags": "Tags",
   "field.medicalNotes": "Medical notes", "field.emergencyContacts": "Emergency contacts", "field.stripeCustomerId": "Stripe customer ID",
   "field.stripePaymentMethodId": "Stripe payment method ID", "field.program": "Program", "field.rank": "Rank", "field.subRank": "Sub-rank",
-  "field.promotedAt": "Promotion date", "field.occurredAt": "Attendance date", "field.classTags": "Class tags", "field.plan": "Plan",
+  "field.promotedAt": "Promotion date", "field.certificateNumber": "Certificate number", "field.occurredAt": "Attendance date", "field.classTags": "Class tags", "field.plan": "Plan",
   "field.amountCents": "Amount in cents", "field.currency": "Currency", "field.interval": "Billing interval", "field.nextDueOn": "Next due date",
   "field.commitmentEndsOn": "Commitment end date", "field.credentialType": "Credential type", "field.credentialNumber": "Credential number",
   "field.issuedOn": "Issue date", "field.expiresOn": "Expiry date", "field.member": "Matched member",

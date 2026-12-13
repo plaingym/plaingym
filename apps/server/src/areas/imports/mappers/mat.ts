@@ -12,10 +12,10 @@ import { escapeLike } from '../../../lib/escape-like.js';
 
 type Reader = Pick<Transaction, 'select'>;
 type Values = PlannedRow['values'];
-const fields = ['externalId', 'firstName', 'lastName', 'email', 'dateOfBirth', 'program', 'rank', 'subRank', 'promotedAt', 'occurredAt', 'classTags'] as const;
+const fields = ['externalId', 'firstName', 'lastName', 'email', 'dateOfBirth', 'program', 'rank', 'subRank', 'promotedAt', 'certificateNumber', 'occurredAt', 'classTags'] as const;
 type Field = (typeof fields)[number] & ImportTargetField;
 interface Identity { email: string; firstName: string; lastName: string; dateOfBirth: string }
-interface Parsed { kind: 'promotion' | 'attendance'; identity: Identity; at: Date; program: string; rank: string; subRank: string; openMat: boolean; externalId: string }
+interface Parsed { kind: 'promotion' | 'attendance'; identity: Identity; at: Date; program: string; rank: string; subRank: string; certificateNumber: string | null; openMat: boolean; externalId: string }
 interface Source { row: CsvRow; values: Values; issues: ImportIssue[]; parsed?: Parsed }
 interface Rung { id: string | null; rowNumber: number | null; position: number; subRank: number; at: number }
 
@@ -24,7 +24,9 @@ const normalize = (value: string) => value.normalize('NFKC').trim().toLowerCase(
 const compact = (value: string) => normalize(value).replace(/[^\p{L}\p{N}]/gu, '');
 const committedSchema = z.discriminatedUnion('record', [
   z.object({ record: z.literal('promotion'), memberId: idSchema, programId: idSchema, rankId: idSchema, rankSystemId: idSchema,
-    subRank: z.int().nonnegative(), promotedAt: instantSchema, memberRevision: z.int().positive(), programRevision: z.int().positive(), rankRevision: z.int().positive() }),
+    subRank: z.int().nonnegative(), promotedAt: instantSchema,
+    certificateNumber: z.string().min(1).refine((value) => [...value].length <= 100).nullable().optional(),
+    memberRevision: z.int().positive(), programRevision: z.int().positive(), rankRevision: z.int().positive() }),
   z.object({ record: z.literal('attendance'), memberId: idSchema, programId: idSchema.nullable(), occurredAt: instantSchema,
     sourceKey: z.string().min(1), memberRevision: z.int().positive(), programRevision: z.int().positive().nullable() }),
 ]);
@@ -73,7 +75,8 @@ function parseRow(row: CsvRow, plan: ImportPlanRequest, timezone: string): Sourc
     issue(identity.firstName ? 'lastName' : identity.lastName ? 'firstName' : 'email', 'missing_required', 'missingMember');
   if (identity.dateOfBirth && !readDate(identity.dateOfBirth)) issue('dateOfBirth', 'invalid_value', 'invalidBirthDate');
   const rank = read('rank'), promotedAt = read('promotedAt'), occurredAt = read('occurredAt'), program = read('program');
-  const promotion = Boolean(rank || promotedAt || read('subRank'));
+  const certificateNumber = read('certificateNumber');
+  const promotion = Boolean(rank || promotedAt || read('subRank') || certificateNumber);
   if (promotion && occurredAt) { issue(null, 'invalid_value', 'bothKinds'); return { row, values, issues }; }
   if (!promotion && !occurredAt) { issue(null, 'missing_required', 'recordKind'); return { row, values, issues }; }
   const field = promotion ? 'promotedAt' : 'occurredAt', text = promotion ? promotedAt : occurredAt, at = parseInstant(text, timezone);
@@ -81,11 +84,13 @@ function parseRow(row: CsvRow, plan: ImportPlanRequest, timezone: string): Sourc
   else if (!at) issue(field, 'invalid_value', 'invalidDate');
   if (promotion && !rank) issue('rank', 'missing_required', 'missingRank');
   if (promotion && !program) issue('program', 'missing_required', 'missingProgram');
+  if (promotion && [...certificateNumber].length > 100) issue('certificateNumber', 'invalid_value', 'invalidCertificateNumber');
   const openMat = !promotion && (compact(program) === 'openmat'
     || read('classTags').split(/[,;|]/).some((tag) => compact(tag) === 'openmat'));
   if (at) values[field] = at.toISOString();
   return { row, values, issues, ...(issues.length || !at ? {} : {
-    parsed: { kind: promotion ? 'promotion' : 'attendance', identity, at, program, rank, subRank: read('subRank'), openMat, externalId: read('externalId') },
+    parsed: { kind: promotion ? 'promotion' : 'attendance', identity, at, program, rank, subRank: read('subRank'),
+      certificateNumber: certificateNumber || null, openMat, externalId: read('externalId') },
   }) };
 }
 /** Source IDs distinguish visits at the same time; otherwise use the visit's complete identity. */
@@ -218,7 +223,7 @@ async function analyze(tx: Reader, rows: readonly CsvRow[], plan: ImportPlanRequ
       fail(source, 'subRank', 'invalid_value', 'invalidSubRank', { max: subRanks.length }); continue;
     }
     Object.assign(source.values, { record: 'promotion', programId: program.id, rankId: rank.id, rankSystemId: program.rankSystemId, subRank,
-      programRevision: program.revision, rankRevision: rank.revision });
+      certificateNumber: source.parsed.certificateNumber, programRevision: program.revision, rankRevision: rank.revision });
   }
   let ready = pending().filter((source) => source.values.record !== undefined);
   const resolved = new Map<string, number>();
@@ -332,16 +337,17 @@ async function commit(tx: Transaction, rows: readonly PlannedRow[], context: Map
     }
     promoted = fresh.length ? await tx.insert(memberRanks).values(fresh.map((item) => ({ id: uuidv7(now.getTime()), gymId, createdAt: now,
       memberId: item.memberId, programId: item.programId, rankId: item.rankId, rankSystemId: item.rankSystemId, subRank: item.subRank,
-      promotedAt: new Date(item.promotedAt), promotedBy: null, notes: null }))).returning() : [];
+      promotedAt: new Date(item.promotedAt), promotedBy: null, notes: null, certificateNumber: item.certificateNumber ?? null }))).returning() : [];
   }
-  // IDs and times only: audit rows are append-only and must not copy names or emails.
+  // IDs and times only: audit rows are append-only and must not copy names, emails or certificate numbers.
   const events = [
     ...inserted.map((row) => ({ ...actor, action: 'attendance.recorded', targetType: 'attendance', targetId: row.id,
       after: { importId: context.runId, memberId: row.memberId, programId: row.programId, occurredAt: row.occurredAt.toISOString(),
         source: row.source } })),
     ...promoted.map((row) => ({ ...actor, action: 'promotion.created', targetType: 'promotion', targetId: row.id,
       after: { importId: context.runId, memberId: row.memberId, programId: row.programId, rankId: row.rankId,
-        rankSystemId: row.rankSystemId, subRank: row.subRank, promotedAt: row.promotedAt.toISOString() } })),
+        rankSystemId: row.rankSystemId, subRank: row.subRank, promotedAt: row.promotedAt.toISOString(),
+        hasCertificateNumber: row.certificateNumber !== null } })),
   ];
   if (events.length) await tx.insert(auditEvents).values(events);
   return inserted.length + promoted.length;

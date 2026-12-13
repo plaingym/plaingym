@@ -206,11 +206,13 @@ describe('rank management', () => {
     const registries = createWebRegistries([registration]);
     expect(registries.memberTabs.all()[0]).toMatchObject({ enabled: true, component: MemberRanksTab });
     const client = makeClient(); client.history.mockResolvedValue([{ id: id(10), gymId, memberId, programId: program.id, rankId: rank.id,
-      rankSystemId: system.id, subRank: 1, promotedAt: createdAt, promotedBy: null, notes: 'Excellent work', createdAt }]);
+      rankSystemId: system.id, subRank: 1, promotedAt: createdAt, promotedBy: null, notes: 'Excellent work', certificateNumber: 'REG-2026-0412', createdAt }]);
     start(<MemberRanksPanel timezone="UTC" gymId={gymId} memberId={memberId} promote={false} client={client}/>);
     await screen.findByText('Adults — Foundation Tip');
     expect(screen.getByText('Rank system: Adult progression').closest('li')?.getAttribute('data-rank-system')).toBe(system.id);
+    expect(screen.getByText('REG-2026-0412')).toBeDefined();
     expect(screen.getByText('Excellent work')).toBeDefined();
+    expect(screen.queryByRole('button', { name: /Edit/ })).toBeNull();
     expect(client.history).toHaveBeenCalledWith(memberId);
     expect(client.eligibility).not.toHaveBeenCalled();
   });
@@ -235,15 +237,65 @@ describe('rank management', () => {
       await waitFor(() => expect(client.call).toHaveBeenCalledWith('promote', expect.objectContaining({ memberId })));
     } finally { vi.unstubAllGlobals(); }
   });
-  it('records a single promotion from the member profile with the selected sub-rank', async () => {
+  it('records a single promotion from the member profile with the selected sub-rank and optional certificate number', async () => {
     const client = makeClient(); start(<MemberRanksPanel timezone="UTC" gymId={gymId} memberId={memberId} promote client={client}/>);
     await screen.findByText('No promotions recorded yet.');
     fireEvent.change(screen.getByLabelText('Sub-rank'), { target: { value: '1' } });
     fireEvent.change(screen.getByLabelText('Promotion date and time'), { target: { value: '2026-10-22T12:00' } });
+    fireEvent.change(screen.getByLabelText('Certificate number'), { target: { value: 'USJ-2026-100' } });
     fireEvent.change(screen.getByLabelText('Notes'), { target: { value: 'Coach reviewed' } });
     await waitFor(() => expect(screen.getByRole('button', { name: 'Record promotion' }).hasAttribute('disabled')).toBe(false));
     fireEvent.click(screen.getByRole('button', { name: 'Record promotion' }));
-    await waitFor(() => expect(client.call).toHaveBeenCalledWith('promote', expect.objectContaining({ memberId, rankSystemId: system.id, subRank: 1, notes: 'Coach reviewed' })));
+    await waitFor(() => expect(client.call).toHaveBeenCalledWith('promote', expect.objectContaining({ memberId, rankSystemId: system.id, subRank: 1,
+      certificateNumber: 'USJ-2026-100', notes: 'Coach reviewed' })));
+    expect((screen.getByLabelText('Certificate number') as HTMLInputElement).value).toBe('');
+  });
+  it('edits a recorded promotion certificate number inline at 360 px and desktop', async () => {
+    const entry: Promotion = { id: id(10), gymId, memberId, programId: program.id, rankId: rank.id,
+      rankSystemId: system.id, subRank: 0, promotedAt: createdAt, promotedBy: null, notes: 'Initial note',
+      certificateNumber: 'CERT-' + '9'.repeat(95), createdAt };
+    const originalWidth = window.innerWidth;
+    try {
+      for (const width of [360, 1280]) {
+        Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+        const client = makeClient();
+        client.history.mockResolvedValue([entry]);
+        const view = start(<MemberRanksPanel timezone="UTC" gymId={gymId} memberId={memberId} promote client={client}/>);
+        const displayed = await screen.findByText(entry.certificateNumber!);
+        expect(displayed.parentElement?.className).toContain('wrap-anywhere');
+        fireEvent.click(screen.getByRole('button', { name: 'Edit Adults — Foundation' }));
+        const historyItem = screen.getByText('Adults — Foundation').closest('li')!;
+        const numberField = within(historyItem).getByLabelText('Certificate number') as HTMLInputElement;
+        expect(numberField.value).toBe(entry.certificateNumber);
+        fireEvent.change(numberField, { target: { value: '  USJ-2026-200  ' } });
+        fireEvent.change(within(historyItem).getByLabelText('Notes'), { target: { value: 'Updated note' } });
+        fireEvent.click(within(historyItem).getByRole('button', { name: 'Save' }));
+        await waitFor(() => expect(client.call).toHaveBeenCalledWith('updatePromotion',
+          { certificateNumber: 'USJ-2026-200', notes: 'Updated note' }, entry.id));
+        expect(await screen.findByText('Saved.')).toBeDefined();
+        view.unmount();
+      }
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth });
+    }
+  });
+
+  it('sends only the changed field when editing, so multi-line notes stay as stored', async () => {
+    const entry: Promotion = { id: id(11), gymId, memberId, programId: program.id, rankId: rank.id,
+      rankSystemId: system.id, subRank: 0, promotedAt: createdAt, promotedBy: null, notes: 'Panel: A, B\nFee paid',
+      certificateNumber: null, createdAt };
+    const client = makeClient();
+    client.history.mockResolvedValue([entry]);
+    start(<MemberRanksPanel timezone="UTC" gymId={gymId} memberId={memberId} promote client={client}/>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Adults — Foundation' }));
+    const historyItem = screen.getByText('Adults — Foundation').closest('li')!;
+    fireEvent.change(within(historyItem).getByLabelText('Certificate number'), { target: { value: 'REG-77' } });
+    fireEvent.click(within(historyItem).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(client.call).toHaveBeenCalledWith('updatePromotion', { certificateNumber: 'REG-77' }, entry.id));
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Adults — Foundation' }));
+    fireEvent.click(within(screen.getByText('Adults — Foundation').closest('li')!).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Save' })).toBeNull());
+    expect(vi.mocked(client.call).mock.calls.filter(([operation]) => operation === 'updatePromotion')).toHaveLength(1);
   });
 
   it('asks for a reason when a required credential refuses the promotion, and records it with the reason', async () => {
@@ -294,7 +346,7 @@ describe('a member who holds a rank from another program on the system', () => {
   const blue: Rank = { ...rank, id: id(21), name: 'Blue', position: 1, subRanks: [{ id: 'one', name: 'Stripe 1' }, { id: 'two', name: 'Stripe 2' }] };
   const other: Program = { ...program, id: id(22), name: 'Fundamentals' };
   const held: Promotion = { id: id(23), gymId, memberId, programId: other.id, rankId: blue.id, rankSystemId: system.id,
-    subRank: 0, promotedAt: createdAt, promotedBy: null, notes: null, createdAt };
+    subRank: 0, promotedAt: createdAt, promotedBy: null, notes: null, certificateNumber: null, createdAt };
   const warning = 'The member already holds this rank or a higher one. Record it only to correct or add to their history.';
   const select = (label: string) => screen.getByLabelText(label) as HTMLSelectElement;
   const button = () => screen.getByRole('button', { name: 'Record promotion' }) as HTMLButtonElement;
@@ -443,7 +495,7 @@ describe('a gym without ranks', () => {
   it('keeps the history of a member promoted before no program used ranks any more', async () => {
     const client = makeClient(); client.programs.mockResolvedValue([{ ...program, rankSystemId: null }]);
     client.history.mockResolvedValue([{ id: id(10), gymId, memberId, programId: program.id, rankId: rank.id,
-      rankSystemId: system.id, subRank: 0, promotedAt: createdAt, promotedBy: null, notes: null, createdAt }]);
+      rankSystemId: system.id, subRank: 0, promotedAt: createdAt, promotedBy: null, notes: null, certificateNumber: null, createdAt }]);
     start(<MemberRanksPanel timezone="UTC" gymId={gymId} memberId={memberId} promote client={client}/>);
     await screen.findByText('Adults — Foundation');
     expect(screen.getByText('No programs with ranks')).toBeDefined();

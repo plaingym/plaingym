@@ -14,7 +14,7 @@ export const importMapperSchema = z.enum(['people', 'mat', 'memberships', 'crede
 export const importTargetFieldSchema = z.enum([
   'externalId', 'firstName', 'lastName', 'email', 'dateOfBirth', 'status', 'phone',
   'householdExternalId', 'householdName', 'billingDay', 'collection', 'emailOptOut', 'tags', 'medicalNotes', 'emergencyContacts',
-  'stripeCustomerId', 'stripePaymentMethodId', 'program', 'rank', 'subRank', 'promotedAt',
+  'stripeCustomerId', 'stripePaymentMethodId', 'program', 'rank', 'subRank', 'promotedAt', 'certificateNumber',
   'occurredAt', 'classTags', 'plan', 'amountCents', 'currency', 'interval', 'nextDueOn', 'commitmentEndsOn',
   'credentialType', 'credentialNumber', 'issuedOn', 'expiresOn',
 ]);

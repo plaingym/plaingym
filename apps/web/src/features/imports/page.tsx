@@ -45,7 +45,7 @@ const previewColumns: Record<ImportMapper, readonly string[]> = {
     'householdExternalId', 'householdName', 'householdEmail', 'householdPhone', 'billingDay', 'collection', 'stripeCustomerId',
     'stripePaymentMethodId'],
   mat: ['record', 'externalId', 'firstName', 'lastName', 'email', 'dateOfBirth', 'program', 'rank', 'subRank', 'promotedAt',
-    'occurredAt', 'classTags'],
+    'certificateNumber', 'occurredAt', 'classTags'],
   memberships: ['plan', 'amountCents', 'currency', 'interval', 'nextDueOn', 'billingDay', 'commitmentEndsOn'],
   credentials: ['member', 'credentialType', 'credentialNumber', 'issuedOn', 'expiresOn'],
 };

@@ -23,6 +23,7 @@ export function MemberRanksPanel({ gymId, memberId, promote, client = ranksClien
   const cache = useQueryClient(), key = ['ranks', gymId];
   const [programChoice, setProgram] = useState(''), [rankChoice, setRank] = useState('');
   const [message, setMessage] = useState(''), [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState<string | null>(null), [editMessage, setEditMessage] = useState('');
   // A credential requirement's refusal of the last promotion: the form then asks for a reason to record it anyway.
   const [refusal, setRefusal] = useState<RequirementRefusal | null>(null);
   const catalog = useQuery({ queryKey: [...key, 'profile-catalog'], queryFn: async () => {
@@ -56,10 +57,12 @@ export function MemberRanksPanel({ gymId, memberId, promote, client = ranksClien
     const overrideReason = refusal ? String(form.get('overrideReason') ?? '').trim() : '';
     try {
       await client.call('promote', { memberId, programId, rankId, rankSystemId: program.rankSystemId,
-        subRank, promotedAt: new Date(String(form.get('promotedAt'))).toISOString(), notes: String(form.get('notes') ?? '').trim() || null,
+        subRank, promotedAt: new Date(String(form.get('promotedAt'))).toISOString(),
+        certificateNumber: String(form.get('certificateNumber') ?? '').trim() || null,
+        notes: String(form.get('notes') ?? '').trim() || null,
         ...(overrideReason ? { overrideReason } : {}) });
       // The sub-rank moves on to the next step, so the emptied date keeps a second press from recording that one too.
-      for (const name of ['promotedAt', 'notes']) (element.elements.namedItem(name) as HTMLInputElement).value = '';
+      for (const name of ['promotedAt', 'certificateNumber', 'notes']) (element.elements.namedItem(name) as HTMLInputElement).value = '';
       setSubChoice(null); setRefusal(null);
       await cache.invalidateQueries({ queryKey: key }); setMessage(text('saved'));
     } catch (error) {
@@ -67,6 +70,27 @@ export function MemberRanksPanel({ gymId, memberId, promote, client = ranksClien
       else setMessage(text(error instanceof ApiError && error.status === 409 ? 'conflict' : 'error'));
     }
     finally { setBusy(false); }
+  }
+  async function saveEdit(entry: { id: string; certificateNumber: string | null; notes: string | null }, event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    // Send only the fields staff changed, so an untouched field keeps its stored value (a one-line input drops
+    // line breaks) and an edit of the other field by someone else isn't overwritten.
+    const shown = (value: string | null) => (value ?? '').replace(/[\r\n]/g, '');
+    const certificateNumber = String(form.get('certificateNumber') ?? ''), notes = String(form.get('notes') ?? '');
+    const changes = {
+      ...(certificateNumber !== shown(entry.certificateNumber) ? { certificateNumber: certificateNumber.trim() || null } : {}),
+      ...(notes !== shown(entry.notes) ? { notes: notes.trim() || null } : {}),
+    };
+    if (!Object.keys(changes).length) { setEditing(null); return; }
+    setBusy(true); setEditMessage('');
+    try {
+      await client.call('updatePromotion', changes, entry.id);
+      setEditing(null);
+      await cache.invalidateQueries({ queryKey: key }); setEditMessage(text('saved'));
+    } catch (error) {
+      setEditMessage(text(error instanceof ApiError && error.status === 409 ? 'conflict' : 'error'));
+    } finally { setBusy(false); }
   }
   const retry = () => void cache.invalidateQueries({ queryKey: key });
   if (history.isPending || catalog.isPending) return <LoadingState label={text('loading')}/>;
@@ -77,14 +101,36 @@ export function MemberRanksPanel({ gymId, memberId, promote, client = ranksClien
   return <section className="grid items-start gap-6 lg:grid-cols-2">
     <div className="min-w-0 space-y-4">
       <h2 className="text-lg font-semibold">{text('history')}</h2>
+      {editMessage && <p role="status" className="rounded-md border border-border bg-muted p-3 text-sm">{editMessage}</p>}
       {!history.data.length && <p className="text-sm text-muted-foreground">{text('noHistory')}</p>}
       <ol className="space-y-3">{history.data.map((entry) => {
-        const rank = catalog.data.ranks.find((item) => item.id === entry.rankId);
-        return <li key={entry.id} className="space-y-1 rounded-lg border border-border p-3" data-rank-system={entry.rankSystemId}>
-          <p className="font-medium">{catalog.data.programs.find((item) => item.id === entry.programId)?.name} — {rank?.name} {entry.subRank > 0 ? rank?.subRanks[entry.subRank - 1]?.name ?? entry.subRank : ''}</p>
-          <p className="text-sm text-muted-foreground">{text('system')}: {catalog.data.systems.find((item) => item.id === entry.rankSystemId)?.name}</p>
-          <p className="text-sm"><time dateTime={entry.promotedAt}>{instantLabel(entry.promotedAt, timezone)}</time></p>
-          {entry.notes && <p className="whitespace-pre-wrap">{entry.notes}</p>}
+        const entryProgram = catalog.data.programs.find((item) => item.id === entry.programId)?.name ?? '';
+        const entryRank = catalog.data.ranks.find((item) => item.id === entry.rankId);
+        const subName = entry.subRank > 0 ? entryRank?.subRanks[entry.subRank - 1]?.name ?? String(entry.subRank) : '';
+        const heading = `${entryProgram} — ${entryRank?.name ?? ''}${subName ? ' ' + subName : ''}`;
+        return <li key={entry.id} className="space-y-2 rounded-lg border border-border p-3" data-rank-system={entry.rankSystemId}>
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="min-w-0 flex-1 space-y-1">
+              <p className="font-medium wrap-anywhere">{heading}</p>
+              <p className="text-sm text-muted-foreground">{text('system')}: {catalog.data.systems.find((item) => item.id === entry.rankSystemId)?.name}</p>
+              <p className="text-sm"><time dateTime={entry.promotedAt}>{instantLabel(entry.promotedAt, timezone)}</time></p>
+            </div>
+            {promote && editing !== entry.id && <Button type="button" variant="outline" size="sm" className="shrink-0" disabled={busy}
+              aria-label={text('edit') + ' ' + heading} onClick={() => { setEditMessage(''); setEditing(entry.id); }}>{text('edit')}</Button>}
+          </div>
+          {editing === entry.id ? <form onSubmit={(event) => void saveEdit(entry, event)} className="space-y-3 border-t border-border pt-3">
+            <fieldset disabled={busy} className="min-w-0 space-y-3">
+              <Field label={text('certificateNumber')}><Input name="certificateNumber" maxLength={100} defaultValue={entry.certificateNumber ?? ''}/></Field>
+              <Field label={text('notes')}><Input name="notes" defaultValue={entry.notes ?? ''}/></Field>
+              <div className="flex flex-wrap gap-2">
+                <Button type="submit" className="w-full sm:w-auto">{text('save')}</Button>
+                <Button type="button" variant="outline" className="w-full sm:w-auto" onClick={() => setEditing(null)}>{text('cancel')}</Button>
+              </div>
+            </fieldset>
+          </form> : <>
+            {entry.certificateNumber && <p className="text-sm wrap-anywhere"><span className="text-muted-foreground">{text('certificateNumber')}: </span><span className="font-mono">{entry.certificateNumber}</span></p>}
+            {entry.notes && <p className="whitespace-pre-wrap wrap-anywhere">{entry.notes}</p>}
+          </>}
         </li>;
       })}</ol>
     </div>
@@ -112,6 +158,7 @@ export function MemberRanksPanel({ gymId, memberId, promote, client = ranksClien
           <Criteria criteria={progress.data.criteria}/></div>}
         {/* A credential is judged on the promotion's day, so another date is judged afresh. */}
         <Field label={text('promotedAt')}><Input name="promotedAt" type="datetime-local" required onChange={() => setRefusal(null)}/></Field>
+        <Field label={text('certificateNumber')}><Input name="certificateNumber" maxLength={100}/></Field>
         <Field label={text('notes')}><Input name="notes"/></Field>
         {refusal && <RequirementOverride refusal={refusal} kind="promotion"/>}
         {/* Until the first answer the sub-rank isn't known yet. */}

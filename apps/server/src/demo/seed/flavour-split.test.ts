@@ -22,6 +22,7 @@ import { membersSeed } from './members.js';
 import { billingSeed } from './billing.js';
 import { waiversSeed } from './waivers.js';
 import { matSeed } from './mat.js';
+import { promotionCertificatesSeed } from './promotion-certificates.js';
 import { portalSeed } from './portal.js';
 import { websiteSeed } from './website.js';
 import { smsSeed } from './sms.js';
@@ -40,7 +41,7 @@ const sandboxes = (options: Pick<Fixture, 'seedPart' | 'seedSteps'> = {}) => dem
 /** The steps in the order they ran before they were split into shared and flavour steps. */
 const unsplit: NonNullable<Fixture['seedSteps']> = (options) => [foundationSeed(options), membersSeed(options), memberNotesSeed(options),
   billingSeed({ ...options, paymentsFor: options.billingPaymentsFor! }), waiversSeed(options),
-  matSeed(options), portalSeed(options), websiteSeed(options), smsSeed(options), privatesSeed(options), coverSeed(options),
+  matSeed(options), promotionCertificatesSeed(options), portalSeed(options), websiteSeed(options), smsSeed(options), privatesSeed(options), coverSeed(options),
   privateBookingsSeed(options), credentialsSeed(options), displaysSeed(options)];
 
 /** Every gym-owned table the seed writes, read row by row. */

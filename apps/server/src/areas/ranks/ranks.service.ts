@@ -10,7 +10,7 @@ import {
   programSchema, rankSystemSchema, rankReadSchema, promotionSchema, paginationSchema,
   createProgramRequestSchema, updateProgramRequestSchema, createRankSystemRequestSchema,
   updateRankSystemRequestSchema, createRankRequestSchema, updateRankRequestSchema,
-  createPromotionRequestSchema, bulkPromoteRequestSchema, eligibilityListQuerySchema,
+  createPromotionRequestSchema, updatePromotionRequestSchema, bulkPromoteRequestSchema, eligibilityListQuerySchema,
   programListQuerySchema, rankListQuerySchema, promotionListQuerySchema,
   type PaginationInput, type CreatePromotionRequest, type PromotionEligibility,
 } from '@plaingym/shared/contracts';
@@ -65,6 +65,10 @@ function currentRanks(history: Awaited<ReturnType<typeof latestOnSystems>>) {
 const present = <T extends { createdAt: Date }>(row: T) => ({ ...row, createdAt: row.createdAt.toISOString() });
 const presentPromotion = (row: typeof memberRanks.$inferSelect) => promotionSchema.parse({
   ...present(row), promotedAt: row.promotedAt.toISOString(),
+});
+/** Notes and governing-body certificate numbers can identify a member, and audit rows are append-only. */
+const auditedPromotion = ({ notes, certificateNumber, ...rest }: ReturnType<typeof presentPromotion>) => ({
+  ...rest, hasNotes: notes !== null, hasCertificateNumber: certificateNumber !== null,
 });
 function page<T>(data: T[], input: PaginationInput) {
   // List queries carry filters too; the strict pagination schema takes only its own keys.
@@ -123,11 +127,10 @@ export function createRanksService(options: { scope?: typeof forGym; clock: Cloc
     const [staff] = context.actor.kind === 'user'
       ? await tx.select({ id: staffProfiles.id }).from(staffProfiles).where(eq(staffProfiles.userId, context.actor.userId)) : [];
     const [row] = await tx.insert(memberRanks).values({ ...base(context.gymId), ...input,
-      promotedAt: new Date(input.promotedAt), promotedBy: staff?.id ?? null, notes: input.notes ?? null }).returning();
+      promotedAt: new Date(input.promotedAt), promotedBy: staff?.id ?? null, notes: input.notes ?? null,
+      certificateNumber: input.certificateNumber ?? null }).returning();
     const result = presentPromotion(row!);
-    // Notes can hold personal details, and audit rows are append-only: record only whether there were any.
-    const { notes, ...audited } = result;
-    await audit(tx, context, 'promotion.created', row!.id, null, { ...audited, hasNotes: notes !== null });
+    await audit(tx, context, 'promotion.created', row!.id, null, auditedPromotion(result));
     // A required credential is judged on the promotion's own day in the gym's zone; a refusal rolls the promotion back.
     await assertPromotionCredentials(tx, context, { memberIds: [input.memberId], day: credentialDay(new Date(input.promotedAt), timezone),
       overrideReason, now: clock.now(), subject: { promotionId: row!.id, programId: input.programId, rankId: input.rankId, subRank: input.subRank } });
@@ -296,6 +299,25 @@ export function createRanksService(options: { scope?: typeof forGym; clock: Cloc
       const body = createPromotionRequestSchema.parse(input);
       const { timezone } = await settings.get(context.gymId);
       return safe(() => scope(context.gymId, (tx) => promoteInTransaction(tx, context, body, timezone)));
+    },
+    async updatePromotion(context: MutationContext, id: string, input: unknown) {
+      const body = updatePromotionRequestSchema.parse(input);
+      return safe(() => scope(context.gymId, async (tx) => {
+        const [located] = await tx.select({ memberId: memberRanks.memberId }).from(memberRanks).where(eq(memberRanks.id, id));
+        if (!located) notFound();
+        // Lock the member first, then the promotion row, matching promote and member erasure.
+        const member = await lockMemberForWrite(tx, located.memberId, 'update');
+        if (member.anonymizedAt) conflict('An anonymized member\'s promotion cannot be edited');
+        const [before] = await tx.select().from(memberRanks).where(eq(memberRanks.id, id)).for('update');
+        if (!before) notFound();
+        const [row] = await tx.update(memberRanks).set({
+          ...(body.certificateNumber !== undefined ? { certificateNumber: body.certificateNumber } : {}),
+          ...(body.notes !== undefined ? { notes: body.notes } : {}),
+        }).where(eq(memberRanks.id, id)).returning();
+        const result = presentPromotion(row!);
+        await audit(tx, context, 'promotion.updated', id, auditedPromotion(presentPromotion(before)), auditedPromotion(result));
+        return result;
+      }));
     },
     async bulkPromote(context: MutationContext, input: unknown) {
       const { memberIds, ...body } = bulkPromoteRequestSchema.parse(input);

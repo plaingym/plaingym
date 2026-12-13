@@ -4,9 +4,9 @@
 `matMapper` imports promotion history and attendance history for existing members.
 Each CSV row is one record:
 
-* **Promotion:** `rank` and `promotedAt` (plus `program`, required, and an optional
-  `subRank`). `subRank` is a count of sub-ranks reached (`0` = none) or the name or
-  ID of one of the rank's sub-ranks.
+* **Promotion:** `rank` and `promotedAt` (plus `program`, required, and optional
+  `subRank` and `certificateNumber`, at most 100 code points). `subRank` is a count
+  of sub-ranks reached (`0` = none) or the name or ID of one of the rank's sub-ranks.
 * **Attendance:** `occurredAt`, with an optional `program`. A visit is open mat when
   `program` or one of its `classTags` reads "open mat" (in any case or spacing); it
   is then imported without a program, so it counts toward no program's promotion
@@ -66,9 +66,13 @@ programs and ranks before writing. History rows are inserts only; existing histo
 is never edited. Attendance uses `ON CONFLICT DO NOTHING` on the source key and
 counts only inserted visits. Promotions recheck exact matches and chronology under
 the member lock so concurrent imports never insert duplicates or contradict a
-promotion committed since analysis, and record no promoter or notes. Each inserted row gets an `attendance.recorded` or
-`promotion.created` audit event with IDs, times, kind and the import ID only; no
-names or emails reach the append-only audit log. The mapper never calls storage, HTTP
+promotion committed since analysis, and record no promoter or notes (keeping any
+imported `certificateNumber`). A row matching an existing promotion is skipped as a
+duplicate even when it carries a certificate number; set the number on an existing
+promotion by editing it from the member's ranks tab. Each inserted row gets an `attendance.recorded` or
+`promotion.created` audit event with IDs, times, kind, `hasCertificateNumber` and
+the import ID only; no names, emails or certificate numbers reach the append-only
+audit log. The mapper never calls storage, HTTP
 or a nested scope.
 
 Eligibility counts classes since a member's latest promotion in the program (or since

@@ -82,7 +82,8 @@ proof file is kept or deleted once its record is approved ([docs/credentials.md]
 ### Ranks and promotions
 
 Belts and stripes, or kyu and dan. Set criteria for classes, time at rank and age,
-see who is ready, and promote several members together.
+see who is ready, promote several members together, and keep an optional certificate
+or registration number on any promotion.
 
 <p align="center">
 <a href="apps/server/src/demo/screenshots/ranks-light-2x-820ccb57fcd23e09.webp">

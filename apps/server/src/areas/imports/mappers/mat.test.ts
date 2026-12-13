@@ -18,7 +18,7 @@ import { matMapper } from './mat.js';
 
 const database = useTestDatabase(), factory = createFactories(database);
 const gymA = uuidv7(), gymB = uuidv7(), clock = new TestClock('2026-10-22T12:00:00Z');
-const columns: ImportTargetField[] = ['externalId', 'email', 'firstName', 'lastName', 'dateOfBirth', 'program', 'rank', 'subRank', 'promotedAt', 'occurredAt', 'classTags'];
+const columns: ImportTargetField[] = ['externalId', 'email', 'firstName', 'lastName', 'dateOfBirth', 'program', 'rank', 'subRank', 'promotedAt', 'certificateNumber', 'occurredAt', 'classTags'];
 const mapping = columns.map((field) => ({ sourceColumn: field, targetField: field }));
 type Input = Partial<Record<ImportTargetField, string>>;
 const plan = (duplicatePolicy: ImportPlanRequest['duplicatePolicy'] = 'skip'): ImportPlanRequest => ({ uploadId: uuidv7(), mapper: 'mat', mapping, duplicatePolicy });
@@ -294,5 +294,26 @@ describe('mat CSV mapper with PostgreSQL', () => {
     await expect(commit(Array.from({ length: 101 }, () => batch.planned[0]!), batch.ctx)).rejects.toThrow('100');
     expect(await database.forGym(gymA, (tx) => tx.select().from(attendances)
       .where(and(eq(attendances.gymId, gymA), eq(attendances.memberId, member.id))))).toHaveLength(0);
+  });
+
+  it('imports optional promotion certificate numbers, rejects overly long ones and omits them from audits', async () => {
+    const member = await person();
+    const batch = await analyze([
+      { email: member.email!, program: programA.name, rank: rankA.name, promotedAt: '2024-01-01', certificateNumber: '  REG-2024-77  ' },
+      { email: member.email!, program: programA.name, rank: nextRank.name, promotedAt: '2024-06-01', certificateNumber: '   ' },
+      { email: member.email!, program: programB.name, rank: rankA.name, promotedAt: '2024-02-01', certificateNumber: 'a'.repeat(101) },
+    ]);
+    expect(batch.planned[0]!.action).toBe('create');
+    expect(batch.planned[1]!.action).toBe('create');
+    expect(batch.planned[2]!.action).toBe('error');
+    expect(batch.planned[2]!.issues[0]).toMatchObject({ column: 'certificateNumber', code: 'invalid_value' });
+    expect(await commit(batch.planned, batch.ctx)).toBe(2);
+    const saved = await database.forGym(gymA, (tx) => tx.select().from(memberRanks).where(eq(memberRanks.memberId, member.id)));
+    expect(saved.find((row) => row.rankId === rankA.id)?.certificateNumber).toBe('REG-2024-77');
+    expect(saved.find((row) => row.rankId === nextRank.id)?.certificateNumber).toBeNull();
+    const audits = await database.forGym(gymA, (tx) => tx.select().from(auditEvents).where(eq(auditEvents.action, 'promotion.created')));
+    const matching = audits.filter((row) => saved.some((p) => p.id === row.targetId));
+    expect(matching).toHaveLength(2);
+    for (const audit of matching) expect(JSON.stringify(audit.after)).not.toContain('REG-2024-77');
   });
 });

@@ -59,6 +59,7 @@
   "noEligible": "Nenhum aluno corresponde a esta seleção",
   "namesUnavailable": "Os nomes dos alunos não estão disponíveis. Os IDs aparecem até a lista carregar.",
   "promotedAt": "Data e hora da promoção",
+  "certificateNumber": "Número do certificado",
   "notes": "Anotações",
   "bulkPromote": "Promover selecionados",
   "bulkHelp": "Cada promoção é salva separadamente. Se um lote parar, confira o histórico antes de tentar de novo.",

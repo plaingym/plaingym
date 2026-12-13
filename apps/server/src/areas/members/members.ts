@@ -403,8 +403,8 @@ export function createMembersService(options: MembersOptions = {}) {
             .where(eq(memberships.id, membership.id));
           await audit(tx, context, 'billing.membership.cancelled', 'membership', membership.id);
         }
-        // Promotion history stays (ranks, dates, IDs); its free-text notes can name or describe the member.
-        await tx.update(memberRanks).set({ notes: null }).where(eq(memberRanks.memberId, id));
+        // Promotion history stays (ranks, dates, IDs); its free-text notes and governing-body certificate numbers can identify the member.
+        await tx.update(memberRanks).set({ notes: null, certificateNumber: null }).where(eq(memberRanks.memberId, id));
         // Erasure on request removes signed waivers too: their snapshot, signature image and IP address.
         const waivers = await tx.delete(waiverSignatures).where(eq(waiverSignatures.memberId, id)).returning({ key: waiverSignatures.signatureImageKey });
         // And every credential record, with its proof file: numbers and dates that identify the person.

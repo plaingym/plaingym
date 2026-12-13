@@ -18,5 +18,6 @@
   "unknownRank": "Não há graduação com este nome no sistema de graduação do programa.",
   "ambiguousRank": "Várias graduações do sistema do programa têm este nome.",
   "invalidSubRank": "Use um número de subgraduação de 0 a {max}, ou o nome de uma das subgraduações desta graduação.",
+  "invalidCertificateNumber": "Use no máximo 100 caracteres.",
   "historyConflict": "Esta promoção conflita com o histórico de promoções do aluno neste programa."
 }

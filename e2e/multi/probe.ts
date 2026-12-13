@@ -88,9 +88,15 @@ export async function targetOf(gym: Context): Promise<Target> {
   const documents = (await owner.json<{ data: (RecordId & { title: string })[] }>('/api/displays/documents')).data;
   const displayDocument = documents.find((row) => row.title === documentTitle) ?? (await owner.json<{ data: RecordId }>('/api/displays/documents', 'POST',
     { kind: 'text', title: documentTitle, body: 'Be kind to every training partner.' })).data;
+  // A promotion for the gym's student, reused across sweep slices so PATCH /api/promotions/{id} targets a real record.
+  const promotions = (await owner.json<{ data: RecordId[] }>(`/api/promotions?memberId=${gym.student.id}&limit=100`)).data;
+  const promotion = promotions[0] ?? (await owner.json<{ data: RecordId }>('/api/promotions', 'POST', {
+    memberId: gym.student.id, programId: gym.program.id, rankId: gym.rankId, rankSystemId: gym.rankSystemId,
+    subRank: 0, promotedAt: new Date(Date.now() - 86_400_000).toISOString(),
+  })).data;
   const ids: Record<string, string> = { memberId: gym.student.id, householdId: gym.householdId, sessionId: gym.sessionId, bookingId: gym.bookingId,
     invoiceId: gym.invoiceId, signatureId: gym.signatureId, deviceId: gym.deviceId, tagId: gym.tagId, programId: gym.program.id, rankSystemId: gym.rankSystemId,
-    rankId: gym.rankId, staffRoleId: roles.at(-1)?.id ?? missingId, userId: roles.at(-1)?.userId ?? missingId, staffProfileId: profiles[0]?.id ?? missingId,
+    rankId: gym.rankId, promotionId: promotion.id, staffRoleId: roles.at(-1)?.id ?? missingId, userId: roles.at(-1)?.userId ?? missingId, staffProfileId: profiles[0]?.id ?? missingId,
     templateId: gym.templateId, planId: gym.planId, householdUserId: householdUsers[0]?.id ?? missingId, invitationId: invitations[0]?.id ?? missingId,
     chargeTypeId: gym.chargeTypeId, packId: gym.classPackId, discountId: discount.id, taxRateId: gym.taxRateId, membershipId: gym.membershipId, paymentId: gym.paymentId, refundId: gym.refundId,
     paymentMethodId: gym.paymentMethodId, linkId: gym.linkId, campaignId: gym.campaignId, announcementId: gym.announcementId, attendanceId: gym.attendanceId, scheduleTemplateId: gym.scheduleTemplateId, classTagId: gym.classTagId,
@@ -121,7 +127,7 @@ export function idFor(route: Route, name: string, target: Target) {
   if (name === 'id' && coverActions.has(routeKey(route))) return ids.coverSessionId ?? missingId;
   if (name !== 'id') return ids[name] ?? missingId;
   const kinds: [RegExp, string][] = [[/^\/api\/(portal\/)?bookings(\/|$)|\/bookings\/\{id\}/, 'bookingId'], [/^\/api\/attendance/, 'attendanceId'],[/^\/api\/programs/, 'programId'], [/^\/api\/rank-systems/, 'rankSystemId'],
-    [/^\/api\/ranks/, 'rankId'], [/^\/api\/schedule\/sessions/, 'sessionId'], [/^\/api\/schedule\/templates/, 'scheduleTemplateId'], [/^\/api\/schedule\/tags/, 'classTagId'],
+    [/^\/api\/ranks/, 'rankId'], [/^\/api\/promotions/, 'promotionId'], [/^\/api\/schedule\/sessions/, 'sessionId'], [/^\/api\/schedule\/templates/, 'scheduleTemplateId'], [/^\/api\/schedule\/tags/, 'classTagId'],
     [/^\/api\/kiosk\/devices/, 'deviceId'], [/^\/api\/exports/, 'exportId'], [/^\/api\/imports/, 'importId'], [/^\/api\/timers/, 'timerId'], [/^\/api\/displays\/documents/, 'displayDocumentId']];
   const kind = kinds.find(([pattern]) => pattern.test(route.path));
   return (kind && ids[kind[1]]) ?? missingId;

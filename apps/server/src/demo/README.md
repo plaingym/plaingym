@@ -550,8 +550,10 @@ Each seed step is `shared` or `flavour` (`SeedStep.kind`). Shared steps never re
 runs before every flavour step, so `runSeeds(context, steps, { part: 'shared' })` fills a gym that a later
 `{ part: 'flavour' }` run turns into any flavour, row for row the gym one run would have written. Shared: the
 households and members, billing, waivers, the student's PIN, waiver, check-in code and billing (`portal`), SMS, the
-display settings and avatars (`displays`), and the staff notes and today's birthday (`memberNotes`). Flavour: the content pack (`foundation`), the staff profiles (`staff`),
-the schedule, promotions and attendance history (`mat`), the student's promotions, visits and bookings
+display settings and avatars (`displays`), and the staff notes and today's birthday (`memberNotes`). Flavour: the
+content pack (`foundation`), the staff profiles (`staff`), the schedule, promotions and attendance history (`mat`), a
+certificate number on a black belt promotion (`promotion-certificates`, in flavours with ranks), the student's
+promotions, visits and bookings
 (`portal-training`), the website, private lessons, cover requests, private lesson bookings, the credentials and the display's timers,
 documents and week of check-ins (`display-content`). A module's whole factory (`membersSeed`, `portalSeed`,
 `displaysSeed`) still runs both of its parts as one step for its own tests; a split run refuses a step without a kind.

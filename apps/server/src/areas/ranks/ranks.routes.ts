@@ -97,6 +97,12 @@ export function createRanksRoutes(read: () => RanksService = runtimeService) {
       const context = staffContext(c);
       return c.json({ data: await read().promote(context, c.req.valid('json')) }, 200);
     }),
+    route({ ...ranksContracts.updatePromotion, request: { params: ranksContracts.updatePromotion.params, body: { required: true, content: { 'application/json': { schema: ranksContracts.updatePromotion.body } } } },
+      responses: { 200: { description: 'updatePromotion', content: { 'application/json': { schema: ranksContracts.updatePromotion.response } } } },
+    }, async (c) => {
+      const context = staffContext(c);
+      return c.json({ data: await read().updatePromotion(context, c.req.valid('param').id, c.req.valid('json')) }, 200);
+    }),
     route({ ...ranksContracts.bulkPromote, request: { body: { required: true, content: { 'application/json': { schema: ranksContracts.bulkPromote.body } } } },
       responses: { 200: { description: 'bulkPromote', content: { 'application/json': { schema: ranksContracts.bulkPromote.response } } } },
     }, async (c) => {

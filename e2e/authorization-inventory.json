@@ -677,6 +677,14 @@
   },
   {
     "method": "PATCH",
+    "path": "/api/promotions/{id}",
+    "permission": {
+      "kind": "staff",
+      "capability": "promotions.manage"
+    }
+  },
+  {
+    "method": "PATCH",
     "path": "/api/rank-systems/{id}",
     "permission": {
       "kind": "staff",

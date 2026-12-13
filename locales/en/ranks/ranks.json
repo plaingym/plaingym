@@ -59,6 +59,7 @@
   "noEligible": "No members match this selection",
   "namesUnavailable": "Member names are unavailable. Member IDs are shown until the roster loads.",
   "promotedAt": "Promotion date and time",
+  "certificateNumber": "Certificate number",
   "notes": "Notes",
   "bulkPromote": "Promote selected",
   "bulkHelp": "Each promotion is saved separately. If a batch stops, check history before retrying.",

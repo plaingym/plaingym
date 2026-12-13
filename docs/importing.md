@@ -102,7 +102,8 @@ the import's audit event records the cleared plan and date.
 
 ### Ranks and attendance columns
 
-Each row is either a **promotion** (program, rank, promotion date, optional sub-rank)
+Each row is either a **promotion** (program, rank, promotion date, optional sub-rank
+and optional certificate number up to 100 characters)
 or an **attendance** record (attendance date, optional program and class tags), never
 both. Rows are matched to existing members by email or by first and last name
 (plus date of birth if you map it); a row that matches nobody, or several people,

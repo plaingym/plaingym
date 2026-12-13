@@ -10,6 +10,11 @@ import { credentialOverrideReasonSchema } from './credentials.requirements.js';
 
 const nameSchema = z.string().trim().min(1);
 const nonnegativeInt = z.int32().nonnegative();
+const codePoints = (max: number) => (value: string) => [...value].length <= max;
+/** Trimmed; blank means none. Matches PostgreSQL char_length(certificate_number) between 1 and 100. */
+export const promotionCertificateNumberSchema = z.string().trim()
+  .refine(codePoints(100), 'Certificate number is too long')
+  .transform((value) => value || null);
 const recordFields = { id: idSchema, gymId: idSchema, createdAt: instantSchema };
 const read = { kind: 'staff', capability: 'members.read' } as const satisfies RoutePermission;
 const manage = { kind: 'staff', capability: 'promotions.manage' } as const satisfies RoutePermission;
@@ -52,6 +57,7 @@ export const rankReadSchema = rankSchema.extend({
 export const promotionSchema = z.strictObject({
   ...recordFields, memberId: idSchema, programId: idSchema, rankId: idSchema, rankSystemId: idSchema,
   subRank: nonnegativeInt, promotedAt: instantSchema, promotedBy: idSchema.nullable(), notes: z.string().nullable(),
+  certificateNumber: z.string().nullable(),
 });
 export const createProgramRequestSchema = programSchema.pick({ name: true, rankSystemId: true, active: true });
 export const updateProgramRequestSchema = createProgramRequestSchema.partial().extend({ revision: revisionSchema })
@@ -73,9 +79,16 @@ export const updateRankRequestSchema = createRankRequestSchema.omit({ rankSystem
 export const createPromotionRequestSchema = z.strictObject({
   memberId: idSchema, programId: idSchema, rankId: idSchema, rankSystemId: idSchema,
   subRank: nonnegativeInt, promotedAt: instantSchema, notes: z.string().nullable().optional(),
+  certificateNumber: promotionCertificateNumberSchema.nullable().optional(),
   overrideReason: credentialOverrideReasonSchema.optional(),
 });
-export const bulkPromoteRequestSchema = createPromotionRequestSchema.omit({ memberId: true }).extend({
+/** Staff with promotions.manage may edit a recorded promotion's certificate number or notes. */
+export const updatePromotionRequestSchema = z.strictObject({
+  certificateNumber: promotionCertificateNumberSchema.nullable().optional(),
+  notes: z.string().nullable().optional(),
+}).refine((value) => value.certificateNumber !== undefined || value.notes !== undefined, 'Supply at least one change');
+/** A certificate number belongs to one member's promotion, so bulk promotion leaves it out. */
+export const bulkPromoteRequestSchema = createPromotionRequestSchema.omit({ memberId: true, certificateNumber: true }).extend({
   memberIds: z.array(idSchema).min(1).max(100).refine(
     (ids) => new Set(ids).size === ids.length, 'A member may be promoted only once per request',
   ),
@@ -148,6 +161,8 @@ export const ranksContracts = {
     query: promotionListQuerySchema, response: listResponseSchema(promotionSchema) },
   promote: { method: 'post', path: '/api/promotions', permission: manage,
     body: createPromotionRequestSchema, response: z.strictObject({ data: promotionSchema }) },
+  updatePromotion: { method: 'patch', path: '/api/promotions/{id}', permission: manage,
+    params: idParams, body: updatePromotionRequestSchema, response: z.strictObject({ data: promotionSchema }) },
   bulkPromote: { method: 'post', path: '/api/promotions/bulk', permission: manage,
     body: bulkPromoteRequestSchema, response: z.strictObject({ data: z.array(promotionSchema).min(1).max(100) }) },
   eligibility: { method: 'get', path: '/api/promotions/eligibility', permission: manage,
@@ -175,5 +190,6 @@ export type UpdateRankSystemRequest = z.infer<typeof updateRankSystemRequestSche
 export type CreateRankRequest = z.infer<typeof createRankRequestSchema>;
 export type UpdateRankRequest = z.infer<typeof updateRankRequestSchema>;
 export type CreatePromotionRequest = z.infer<typeof createPromotionRequestSchema>;
+export type UpdatePromotionRequest = z.infer<typeof updatePromotionRequestSchema>;
 export type BulkPromoteRequest = z.infer<typeof bulkPromoteRequestSchema>;
 export type ApplyContentPackRequest = z.infer<typeof applyContentPackRequestSchema>;

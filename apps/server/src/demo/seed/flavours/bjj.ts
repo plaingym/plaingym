@@ -30,7 +30,7 @@ const promotions: Readonly<Record<string, readonly DemoPromotion[]>> = {
   'Leo Becker': [['White belt', 0, 250]],
   'Tobi Adeyemi': [['White belt', 0, 500], ['Blue belt', 0, 300], ['Blue belt', 1, 150], ['Blue belt', 2, 50]],
   'Kemi Adeyemi': [['White belt', 0, 300], ['Grey and white belt', 0, 200], ['Grey belt', 0, 120], ['Grey and black belt', 0, 40]],
-  'Elena Petrova': [['White belt', 0, 1500], ['Blue belt', 0, 1200], ['Purple belt', 0, 800], ['Brown belt', 0, 400], ['Brown belt', 1, 200]],
+  'Elena Petrova': [['White belt', 0, 1500], ['Blue belt', 0, 1200], ['Purple belt', 0, 800], ['Brown belt', 0, 400], ['Black belt', 0, 200]],
   'Kenji Watanabe': [['White belt', 0, 400], ['White belt', 2, 250], ['Blue belt', 0, 60]],
   "Grace O'Neill": [['White belt', 0, 180], ['White belt', 1, 120], ['White belt', 2, 75]],
   'Owen Murphy': [['White belt', 0, 220], ['White belt', 1, 100]],

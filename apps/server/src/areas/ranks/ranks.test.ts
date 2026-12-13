@@ -55,8 +55,8 @@ function server(f: Fixture, role: StaffRole = 'owner', principal?: Principal, en
 }
 type Operation = Exclude<keyof typeof ranksContracts, 'catalog' | 'listPacks' | 'applyPack'>;
 const operations: Operation[] = ['listPrograms', 'createProgram', 'updateProgram', 'listRankSystems', 'createRankSystem',
-  'updateRankSystem', 'listRanks', 'createRank', 'updateRank', 'listPromotions', 'promote', 'bulkPromote', 'eligibility'];
-function request(app: ReturnType<typeof server>, operation: Operation, f: Fixture) {
+  'updateRankSystem', 'listRanks', 'createRank', 'updateRank', 'listPromotions', 'promote', 'updatePromotion', 'bulkPromote', 'eligibility'];
+function request(app: ReturnType<typeof server>, operation: Operation, f: Fixture, promotionId?: string) {
   const contract = ranksContracts[operation];
   const bodies: Partial<Record<Operation, unknown>> = {
     createProgram: { name: 'New program', rankSystemId: f.system.id, active: true },
@@ -64,6 +64,7 @@ function request(app: ReturnType<typeof server>, operation: Operation, f: Fixtur
     createRankSystem: { name: 'New system' }, updateRankSystem: { revision: f.system.revision, name: 'Edited system' },
     createRank: { rankSystemId: f.system.id, name: 'Advanced', position: 1, color: '#123456', subRanks: [], criteria: [] },
     updateRank: { revision: f.rank.revision, color: '#654321' }, promote: f.promotion,
+    updatePromotion: { certificateNumber: 'REG-2026-01' },
     bulkPromote: { ...f.promotion, memberId: undefined, memberIds: [f.member.id] },
   };
   const suffix: Partial<Record<Operation, string>> = {
@@ -71,7 +72,8 @@ function request(app: ReturnType<typeof server>, operation: Operation, f: Fixtur
     listPromotions: '?memberId=' + f.member.id + '&programId=' + f.program.id,
     eligibility: '?programId=' + f.program.id + '&rankId=' + f.rank.id + '&readyOnly=true',
   };
-  const id = operation === 'updateProgram' ? f.program.id : operation === 'updateRankSystem' ? f.system.id : f.rank.id;
+  const id = operation === 'updateProgram' ? f.program.id : operation === 'updateRankSystem' ? f.system.id
+    : operation === 'updatePromotion' ? (promotionId ?? f.rank.id) : f.rank.id;
   return app.request(contract.path.replace('{id}', id) + (suffix[operation] ?? ''), { method: contract.method.toUpperCase(),
     ...(bodies[operation] ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(bodies[operation]) } : {}) });
 }
@@ -126,12 +128,14 @@ describe('rank routes with real permissions and Postgres RLS', () => {
   for (const operation of operations) {
     for (const role of staffRoles) it(`${operation}: ${role} follows the declared permission`, async () => {
       const f = await fixture(), contract = ranksContracts[operation];
-      const response = await request(server(f, role), operation, f);
+      const promotionId = operation === 'updatePromotion' ? (await f.service.promote(f.context, f.promotion)).id : undefined;
+      const response = await request(server(f, role), operation, f, promotionId);
       expect(response.status).toBe(canStaff([role], contract.permission.capability) ? 200 : 403);
     });
     it(`${operation}: never accesses another gym's references or list`, async () => {
       const a = await fixture(), b = await fixture();
-      const response = await request(server(a), operation, b);
+      const promotionId = operation === 'updatePromotion' ? (await b.service.promote(b.context, b.promotion)).id : undefined;
+      const response = await request(server(a), operation, b, promotionId);
       // Lists without resource references return only this gym's own records.
       if (operation === 'listRankSystems') {
         expect(response.status).toBe(200);
@@ -143,10 +147,11 @@ describe('rank routes with real permissions and Postgres RLS', () => {
     });
     it(`${operation}: rejects an anonymous or member principal`, async () => {
       const f = await fixture();
-      expect((await request(server(f, 'owner', { kind: 'anonymous' }), operation, f)).status).toBe(401);
+      const promotionId = operation === 'updatePromotion' ? (await f.service.promote(f.context, f.promotion)).id : undefined;
+      expect((await request(server(f, 'owner', { kind: 'anonymous' }), operation, f, promotionId)).status).toBe(401);
       const household = await factory('households', f.gymId);
       const principal: Principal = { kind: 'member', userId, scope: { gymId: f.gymId, householdId: household.id, role: 'payer' } };
-      expect((await request(server(f, 'owner', principal), operation, f)).status).toBe(403);
+      expect((await request(server(f, 'owner', principal), operation, f, promotionId)).status).toBe(403);
     });
   }
   it('generates OpenAPI for JSON-configured criteria without recursion', async () => {
@@ -304,5 +309,36 @@ describe('rank editing and promotion services', () => {
     const before = await database.forGym(f.gymId, (tx) => tx.select().from(ranks));
     await expect(f.service.createRank(f.context, { rankSystemId: f.system.id, name: 'Collision', position: 0, subRanks: [], criteria: [] })).rejects.toMatchObject({ code: 'conflict' });
     expect(await database.forGym(f.gymId, (tx) => tx.select().from(ranks))).toEqual(before);
+  });
+  it('stores, updates and clears optional certificate numbers without leaking them into audit rows', async () => {
+    const f = await fixture();
+    const created = await f.service.promote(f.context, { ...f.promotion, certificateNumber: '  USJ-2026-8841  ', notes: 'Panel approved' });
+    expect(created.certificateNumber).toBe('USJ-2026-8841');
+    expect((await f.service.listPromotions(f.gymId, { memberId: f.member.id })).data).toEqual([created]);
+
+    const updated = await f.service.updatePromotion(f.context, created.id, { certificateNumber: '  USJ-2026-9900  ', notes: 'Updated note' });
+    expect(updated).toMatchObject({ id: created.id, certificateNumber: 'USJ-2026-9900', notes: 'Updated note' });
+
+    const cleared = await f.service.updatePromotion(f.context, created.id, { certificateNumber: '   ' });
+    expect(cleared).toMatchObject({ id: created.id, certificateNumber: null, notes: 'Updated note' });
+    expect((await f.service.listPromotions(f.gymId, { memberId: f.member.id })).data[0]).toEqual(cleared);
+
+    const audits = await database.forGym(f.gymId, (tx) => tx.select().from(auditEvents).where(eq(auditEvents.targetId, created.id)));
+    expect(audits.map((row) => row.action)).toEqual(['promotion.created', 'promotion.updated', 'promotion.updated']);
+    for (const audit of audits) {
+      const text = JSON.stringify([audit.before, audit.after]);
+      expect(text).not.toContain('USJ-2026-8841');
+      expect(text).not.toContain('USJ-2026-9900');
+      expect(text).not.toContain('Panel approved');
+      expect(text).not.toContain('Updated note');
+    }
+    expect(audits[0]?.after).toMatchObject({ hasNotes: true, hasCertificateNumber: true });
+    expect(audits[2]?.before).toMatchObject({ hasCertificateNumber: true });
+    expect(audits[2]?.after).toMatchObject({ hasCertificateNumber: false });
+
+    const anonymized = await factory('members', f.gymId, { anonymizedAt: clock.now() });
+    const anonymizedPromotion = await factory('memberRanks', f.gymId, { memberId: anonymized.id, programId: f.program.id,
+      rankId: f.rank.id, rankSystemId: f.system.id, subRank: 0, promotedAt: new Date('2026-10-01Z') });
+    await expect(f.service.updatePromotion(f.context, anonymizedPromotion.id, { certificateNumber: 'REG-1' })).rejects.toMatchObject({ code: 'conflict' });
   });
 });

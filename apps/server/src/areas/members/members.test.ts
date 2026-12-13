@@ -614,8 +614,8 @@ describe('members and households', () => {
     const invoice = await factory('invoices', gymA, { householdId: home.id });
     const line = await factory('invoiceLineItems', gymA, { householdId: home.id, invoiceId: invoice.id });
     const attendance = await factory('attendances', gymA, { memberId: person.id });
-    const promotion = await factory('memberRanks', gymA, { memberId: person.id, notes: 'Private Person, 555-0100, asthma' });
-    const otherPromotion = await factory('memberRanks', gymA, { notes: 'Someone else' });
+    const promotion = await factory('memberRanks', gymA, { memberId: person.id, notes: 'Private Person, 555-0100, asthma', certificateNumber: 'REG-PRIVATE-1' });
+    const otherPromotion = await factory('memberRanks', gymA, { notes: 'Someone else', certificateNumber: 'REG-OTHER-2' });
     // The languages the member and their lead chose go too; another person keeps theirs.
     await database.forGym(gymA, tx => tx.update(members).set({ language: 'pt-BR' }).where(eq(members.id, person.id)));
     const lead = await factory('leads', gymA, { memberId: person.id, language: 'pt-BR', lostReason: 'Private Person moved' });
@@ -656,8 +656,8 @@ describe('members and households', () => {
     expect(raw.home).toMatchObject({ phoneE164: null, smsNoticesConsentAt: null, smsNoticesConsentSource: null });
     expect(raw.invoice[0]).toEqual(invoice); expect(raw.line[0]).toEqual(line); expect(raw.attendance[0]).toEqual(attendance);
     expect(raw.users).toHaveLength(0); expect(raw.signed.revokedAt).toEqual(clock.now());
-    // Promotion history is kept with its rank and date; only the notes are cleared, and only for this member.
-    expect(raw.promotions).toEqual(expect.arrayContaining([{ ...promotion, notes: null }, otherPromotion]));
+    // Promotion history is kept with its rank and date; only the notes and certificate number are cleared, and only for this member.
+    expect(raw.promotions).toEqual(expect.arrayContaining([{ ...promotion, notes: null, certificateNumber: null }, otherPromotion]));
     // Signed waivers are erased with the member (rows and signature image); other members keep theirs.
     expect(raw.waivers.map((waiver) => waiver.id)).toEqual([otherWaiver.id]);
     expect((await (await uploadsFor(gymA)).head(signatureKey))!.deletedAt).toEqual(clock.now());
