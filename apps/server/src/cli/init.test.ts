@@ -17,14 +17,15 @@ import { initRefusalStatus, initSecretFiles, runInit, secretFileOwners } from '.
  */
 const links = vi.hoisted(() => ({
   failure: undefined as string | undefined, afterCheck: false, beforeRename: undefined as ((from: string) => void) | undefined,
-  beforeLink: undefined as ((existing: string) => void) | undefined,
+  beforeLink: undefined as ((existing: string, target: string) => void) | undefined,
+  beforeRead: undefined as ((path: string) => void) | undefined,
 }));
 vi.mock('node:fs', async importOriginal => {
   const fs = await importOriginal<typeof import('node:fs')>();
   return {
     ...fs,
     linkSync: (existing: string, target: string) => {
-      links.beforeLink?.(existing);
+      links.beforeLink?.(existing, target);
       if (links.failure && !(links.afterCheck && target.endsWith('.link')))
         throw Object.assign(new Error(`${links.failure}: operation not supported, link`), { code: links.failure });
       fs.linkSync(existing, target);
@@ -33,6 +34,10 @@ vi.mock('node:fs', async importOriginal => {
       links.beforeRename?.(from);
       fs.renameSync(from, to);
     },
+    readFileSync: ((...args: Parameters<typeof fs.readFileSync>) => {
+      if (typeof args[0] === 'string') links.beforeRead?.(args[0]);
+      return fs.readFileSync(...args);
+    }) as typeof fs.readFileSync,
   };
 });
 
@@ -43,6 +48,7 @@ afterEach(() => {
   links.afterCheck = false;
   links.beforeRename = undefined;
   links.beforeLink = undefined;
+  links.beforeRead = undefined;
   rmSync(directory, { recursive: true, force: true });
 });
 
@@ -52,6 +58,8 @@ const fileEnv = (): NodeJS.ProcessEnv => Object.fromEntries(bootstrapSecrets.map
 const read = (name: string) => readFileSync(path(name), 'utf8');
 const snapshot = () => Object.fromEntries(readdirSync(join(directory, 'secrets')).map(name => [name, { content: read(name), mtime: statSync(path(name)).mtimeMs }]));
 const lock = () => join(directory, 'secrets', '.gym-app-init.lock');
+const tookOver = (locked: string) => `Another init took over the lock on ${locked}, having waited a minute on this one (a slow disk, say), ` +
+  'and makes the secret files itself; this init stops without putting any more in place. Run the init again';
 const run = (env: NodeJS.ProcessEnv, root = true, sleep: (ms: number) => void = () => { throw new Error('The init waited'); }) => {
   const io = { stdout: vi.fn<(line: string) => void>(), stderr: vi.fn<(line: string) => void>() };
   const status = runInit({ root, chown: vi.fn(), sleep }, io, { GYM_HOSTNAME: 'gym.example.org', ...env });
@@ -240,21 +248,82 @@ describe('gym-app init', () => {
     expect(result.stderr).toEqual([
       `The init can't put the file ${bootstrapSecrets[0].file} names in place: ${env[bootstrapSecrets[0].file]} (ENOSPC). Refusing to start`,
     ]);
-    expect(readdirSync(join(directory, 'secrets'))).toEqual([]);
+    // No secret file and no partial file: only the list of the files it was putting in place.
+    expect(readdirSync(join(directory, 'secrets'))).toEqual(['.gym-app-init.pending']);
+    links.failure = undefined;
+    expect(run(env).status).toBe(0);
+    expect(readdirSync(join(directory, 'secrets')).sort()).toEqual(bootstrapSecrets.map(secret => secret.name.toLowerCase()).sort());
   });
 
-  it('names the failed link, not the cleanup, when another init removed the partial file first', () => {
+  it('writes every file before linking any, so a link failing on the third leaves a set the next run completes', () => {
+    const env = fileEnv(), third = env[bootstrapSecrets[2].file]!;
+    const partials: string[] = [];
+    links.beforeLink = (existing, target) => {
+      if (!existing.endsWith('.partial')) return;
+      // Every partial file is there before the first link.
+      if (!partials.length) partials.push(...readdirSync(join(directory, 'secrets')).filter(name => name.endsWith('.partial')));
+      if (target === third) throw Object.assign(new Error('EIO: i/o error, link'), { code: 'EIO' });
+    };
+    const failed = run(env);
+    expect(partials).toHaveLength(bootstrapSecrets.length);
+    expect(failed.status).toBe(initRefusalStatus);
+    expect(failed.stderr).toEqual([`The init can't put the file ${bootstrapSecrets[2].file} names in place: ${third} (EIO). Refusing to start`]);
+    const linked = bootstrapSecrets.slice(0, 2).map(secret => secret.name.toLowerCase());
+    expect(readdirSync(join(directory, 'secrets')).sort()).toEqual(['.gym-app-init.pending', ...linked].sort());
+    const before = snapshot();
+    links.beforeLink = undefined;
+    // The rerun needs no INIT_REGENERATE: the two files are new, and it keeps them.
+    const rerun = run(env);
+    expect(rerun.status).toBe(0);
+    expect(rerun.stdout.slice(0, -1)).toEqual(bootstrapSecrets.map((secret, index) => `${index < 2 ? 'kept' : 'generated'} ${secret.file} ${env[secret.file]}`));
+    expect(readdirSync(join(directory, 'secrets')).sort()).toEqual(bootstrapSecrets.map(secret => secret.name.toLowerCase()).sort());
+    for (const name of linked) expect(snapshot()[name]).toEqual(before[name]);
+    // With the list gone, a missing file is refused again.
+    rmSync(env.APP_PASSWORD_FILE!);
+    expect(run(env).stderr[0]).toMatch(/^The file APP_PASSWORD_FILE names is missing: /);
+  });
+
+  it('completes the set of a first start stopped among its links, and only the files that start was making', () => {
+    const env = fileEnv();
+    mkdirSync(join(directory, 'secrets'));
+    // A first start killed after two links: two files, the partial files of the rest, and its list without AUTH_SECRET.
+    writeFileSync(path('postgres_password'), 'a'.repeat(64));
+    writeFileSync(path('app_password'), 'b'.repeat(64));
+    writeFileSync(join(directory, 'secrets', '.setup_token.0123456789ab.partial'), 'c'.repeat(64));
+    const listed = bootstrapSecrets.map(secret => secret.name.toLowerCase()).filter(name => name !== 'auth_secret');
+    writeFileSync(join(directory, 'secrets', '.gym-app-init.pending'), `${listed.join('\n')}\n`);
+    const refused = run(env);
+    expect(refused.status).toBe(initRefusalStatus);
+    expect(refused.stderr[0]).toMatch(/^The file AUTH_SECRET_FILE names is missing: /);
+    expect(run({ ...env, INIT_REGENERATE: 'AUTH_SECRET' }).status).toBe(0);
+    expect(readdirSync(join(directory, 'secrets')).sort()).toEqual(bootstrapSecrets.map(secret => secret.name.toLowerCase()).sort());
+    expect(read('postgres_password')).toBe('a'.repeat(64));
+    expect(read('setup_token')).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it('removes a stopped init\'s list once every file is in place, so a file lost later is refused', () => {
+    const env = fileEnv();
+    expect(run(env).status).toBe(0);
+    // Stopped after its last link, before removing its list.
+    writeFileSync(join(directory, 'secrets', '.gym-app-init.pending'), 'app_password\n');
+    expect(run(env, false).status).toBe(0);
+    expect(existsSync(join(directory, 'secrets', '.gym-app-init.pending'))).toBe(true);
+    expect(run(env).status).toBe(0);
+    expect(readdirSync(join(directory, 'secrets')).sort()).toEqual(bootstrapSecrets.map(secret => secret.name.toLowerCase()).sort());
+    rmSync(env.APP_PASSWORD_FILE!);
+    expect(run(env).stderr[0]).toMatch(/^The file APP_PASSWORD_FILE names is missing: /);
+  });
+
+  it('stops, naming the takeover, when another init removed its partial file', () => {
     const env = fileEnv();
     links.beforeLink = existing => {
       // An init that judged this one stopped took over its lock and removed its partial file.
       if (existing.endsWith('.partial')) rmSync(existing);
     };
     const result = run(env);
-    expect(result.status).toBe(initRefusalStatus);
-    expect(result.stderr).toEqual([
-      `The init can't put the file ${bootstrapSecrets[0].file} names in place: ${env[bootstrapSecrets[0].file]} (ENOENT). Refusing to start`,
-    ]);
-    expect(readdirSync(join(directory, 'secrets'))).toEqual([]);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toEqual([tookOver(join(directory, 'secrets'))]);
+    expect(readdirSync(join(directory, 'secrets'))).toEqual(['.gym-app-init.pending']);
   });
 
   it('waits while another init holds the lock, then keeps the files it made', () => {
@@ -408,18 +477,121 @@ describe('gym-app init', () => {
     expect(existsSync(join(directory, 'secrets'))).toBe(false);
   });
 
-  it('leaves a lock a later init took over, rather than release another init\'s lock', () => {
+  it('stops without linking a file when a later init took its lock over, and leaves that init\'s lock', () => {
     const env = fileEnv();
     let replaced = false;
     const chown = vi.fn(() => {
       if (replaced) return;
-      // A later init judged this one stopped, removed its lock and took its own.
+      // A later init judged this slow one stopped, removed its lock and took its own.
       rmSync(lock());
       writeFileSync(lock(), 'later');
       replaced = true;
     });
-    expect(initSecretFiles(env, { root: true, chown, sleep: () => { throw new Error('The init waited'); } })).toHaveLength(bootstrapSecrets.length);
+    expect(() => initSecretFiles(env, { root: true, chown, sleep: () => { throw new Error('The init waited'); } })).toThrow(tookOver(join(directory, 'secrets')));
     expect(readFileSync(lock(), 'utf8')).toBe('later');
+    // No secret file and no partial file of its own.
+    expect(readdirSync(join(directory, 'secrets'))).toEqual(['.gym-app-init.lock']);
+  });
+
+  it('stops and leaves no list when a later init took its lock over and has finished', () => {
+    const env = fileEnv();
+    let finished = false;
+    const chown = vi.fn(() => {
+      if (finished) return;
+      // A later init judged this slow one stopped, took its lock over, made the files and let go of the lock.
+      rmSync(lock());
+      finished = true;
+    });
+    expect(() => initSecretFiles(env, { root: true, chown, sleep: () => { throw new Error('The init waited'); } })).toThrow(tookOver(join(directory, 'secrets')));
+    // No secret file, no partial file and no list that would let a later init make a file the install already uses.
+    expect(readdirSync(join(directory, 'secrets'))).toEqual([]);
+  });
+
+  it('stops rather than share the place when a third init took it while it put back another\'s new lock', () => {
+    const env = fileEnv();
+    mkdirSync(join(directory, 'secrets'));
+    writeFileSync(lock(), 'stopped');
+    let other: string | undefined;
+    links.beforeRename = from => {
+      if (from !== lock() || other !== undefined) return;
+      // The other init removed the stopped lock and took its own, just before this one renames what it judged stale.
+      rmSync(lock());
+      writeFileSync(lock(), other = 'other');
+    };
+    links.beforeLink = (existing, target) => {
+      // A third init took the empty place before the put-back.
+      if (existing.endsWith('.stale') && target === lock()) writeFileSync(lock(), 'third');
+    };
+    let waited = 0;
+    const result = run(env, true, ms => { waited += ms; });
+    expect(waited).toBe(60_000);
+    expect(result.status).toBe(1);
+    expect(result.stderr[0]).toMatch(/^The init moved another init's new lock .* \(EEXIST\): a third init has taken the place\. This init stops/);
+    expect(readdirSync(join(directory, 'secrets'))).toEqual(['.gym-app-init.lock']);
+    expect(readFileSync(lock(), 'utf8')).toBe('third');
+  });
+
+  it('reads a stale lock again before removing it, and leaves one another init took meanwhile', () => {
+    const env = fileEnv();
+    mkdirSync(join(directory, 'secrets'));
+    writeFileSync(lock(), 'stopped');
+    let waited = 0, reads = 0, renamed = false;
+    links.beforeRename = () => { renamed = true; };
+    links.beforeRead = path => {
+      // Between this init's last look at the stopped lock and its removal, another removes it and takes its own.
+      if (path === lock() && waited >= 60_000 && ++reads === 2) writeFileSync(lock(), 'other');
+    };
+    const result = run(env, true, ms => {
+      waited += ms;
+      // Then the other finishes.
+      if (waited === 60_100) rmSync(lock());
+    });
+    expect(result.status).toBe(0);
+    expect(renamed).toBe(false);
+  });
+
+  it('tries again, rather than report a mount without links, when its lock was moved away during the link check', () => {
+    const env = fileEnv();
+    const moved = join(directory, 'moved');
+    let reads = 0;
+    links.beforeLink = (existing, target) => {
+      // Another init judging the lock stale moves it away for a moment, just as this one checks links with it.
+      if (existing !== lock() || !target.endsWith('.link') || existsSync(moved)) return;
+      linkSync(lock(), moved);
+      rmSync(lock());
+    };
+    links.beforeRead = path => {
+      // The other init puts this one's lock back only after this one let go of it and looks at the lock again.
+      if (path === lock() && existsSync(moved) && ++reads === 2) linkSync(moved, lock());
+    };
+    const result = run(env);
+    expect(result.status).toBe(0);
+    expect(readdirSync(join(directory, 'secrets')).sort()).toEqual(bootstrapSecrets.map(secret => secret.name.toLowerCase()).sort());
+  });
+
+  it('locks the directory of a file removed between its two plans before making it', () => {
+    const env = fileEnv();
+    const other = join(directory, 'z-other');
+    env.SETUP_TOKEN_FILE = join(other, 'setup_token');
+    expect(run(env).status).toBe(0);
+    rmSync(env.APP_ENCRYPTION_KEY_FILE!);
+    links.beforeLink = (existing, target) => {
+      // Once this init holds the first directory's lock, the setup token in the other directory is removed.
+      if (existing === lock() && target.endsWith('.link') && existsSync(env.SETUP_TOKEN_FILE!)) rmSync(env.SETUP_TOKEN_FILE!);
+      if (target === env.SETUP_TOKEN_FILE) expect(existsSync(join(other, '.gym-app-init.lock'))).toBe(true);
+    };
+    const result = run({ ...env, INIT_REGENERATE: 'APP_ENCRYPTION_KEY,SETUP_TOKEN' });
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain(`generated SETUP_TOKEN_FILE ${env.SETUP_TOKEN_FILE}`);
+    expect(readdirSync(other)).toEqual(['setup_token']);
+  });
+
+  it('removes what stopped inits left of their claims of a stale lock and their link checks', () => {
+    const env = fileEnv();
+    mkdirSync(join(directory, 'secrets'));
+    for (const name of ['.gym-app-init.lock.0123456789ab.stale', '.gym-app-init.lock.ba9876543210.link']) writeFileSync(join(directory, 'secrets', name), 'left');
+    expect(run(env).status).toBe(0);
+    expect(readdirSync(join(directory, 'secrets')).sort()).toEqual(bootstrapSecrets.map(secret => secret.name.toLowerCase()).sort());
   });
 
   it('ends two inits started at once with one complete set of files, which both print', async () => {

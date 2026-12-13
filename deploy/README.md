@@ -515,15 +515,22 @@ URL-safe, an `APP_ENCRYPTION_KEY` that isn't 64 hex characters, an `AUTH_SECRET`
 or `SETUP_TOKEN` under 32 characters, or any value ending in a newline, which its
 file is read without), so correcting it and running the init again
 works; two `<NAME>_FILE` variables naming one file; and a `--regenerate` name
-that isn't a bootstrap secret. A file is written whole
-beside its target and then linked into place, so it never replaces one and a
-stopped run never leaves part of a secret; a directory without hard links (some
-SMB and CIFS mounts) is refused by name before any file is written. Two inits at
+that isn't a bootstrap secret. Every new file is written whole and synced
+beside its target before the first is linked into place, so it never replaces one
+and a stopped run never leaves part of a secret; a directory without hard links (some
+SMB and CIFS mounts) is refused by name before any file is written. Before the
+first link it lists the files it is putting in place (`.gym-app-init.pending`,
+removed after the last), so when a first start stops among the links (a full
+disk, a killed container) the next run makes the rest without `--regenerate`
+and keeps the files already in place. Two inits at
 once take turns through a lock file in each directory (`.gym-app-init.lock`,
 holding a random token, removed when each finishes), so both end with the one set
 of files; a symlinked spelling of a directory shares its lock. An init never waits
 while holding a lock, and removes one it has waited on unchanged for a minute of
-its own time (left by an init that stopped), whatever the file's timestamp says.
+its own time (left by an init that stopped), whatever the file's timestamp says,
+along with what stopped inits left of their lock files. An init still running that
+finds its lock taken over that way (a slow disk, say) stops before linking
+another file and exits `1`; the init that took over makes the files.
 The origin check's files ([HTTPS routes](#https-routes)) are made under their
 directory's lock too. The init runs
 as root (`user: "0"`) with Docker's default capabilities, or at least `CHOWN` and
@@ -554,8 +561,8 @@ Never delete a file the init made: a new one would hold a new value. The roles
 keep the passwords they were created with, and a new `APP_ENCRYPTION_KEY` can't
 read the stored secrets the old one encrypted (only a restore from a backup
 recovers them). That is why the init refuses to make one while the other files
-exist; `--regenerate` is for a value nothing depends on yet, such as an install
-whose first start stopped part way through making its files, and for a lost
+exist; `--regenerate` is for a value nothing depends on yet, such as a file
+deleted before the install's setup ever opened, and for a lost
 database password, which PostgreSQL can be given again (`docs/install-nas.md`,
 Backups).
 

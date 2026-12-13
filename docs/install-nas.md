@@ -459,9 +459,10 @@ file:
 * **Any other file**: only a [restore](restoring.md) from a backup, with the backup private
   key, gets the gym back.
 
-If the project's very first start stopped before the setup page ever opened, nothing uses
-the values yet: add `INIT_REGENERATE` with the names the log gives (for any of the files)
-for one start, then remove it.
+A first start that stopped while the `init` container made the files (a full volume, say)
+needs nothing of this: start the project again, and it makes the rest. If a file was deleted
+before the setup page ever opened, nothing uses the values yet: add `INIT_REGENERATE` with
+the names the log gives (for any of the files) for one start, then remove it.
 
 ## Updates
 
