@@ -621,7 +621,13 @@ A NAS, or any Docker host without the installer, runs PlainGym from one file: ea
 release's `compose.yaml` asset. The owner fills in two values and creates a Compose
 project from it, with no `.env` of their own, no host scripts and no systemd; its
 [updater sidecar](#the-updater-sidecar) keeps the installed version in an `.env` it writes
-beside the file. The owner's guide is [../docs/install-nas.md](../docs/install-nas.md).
+beside the file (an install that [follows nightly prereleases](#following-nightly-prereleases)
+starts with one line there). The owner's guide is [../docs/install-nas.md](../docs/install-nas.md).
+
+On a plain Docker host, run `docker compose up -d` in the file's folder, then
+`docker compose logs -f setup-link`: it shows what the `setup-link` service waits for and,
+once the gym's address reaches the install, the setup link. The service then exits, but the
+command keeps following its log, so press **Ctrl+C** once the link shows.
 
 **The source** is `compose.nas.yaml` in this folder. Its first lines are the two values,
 as YAML anchors the services use:
@@ -1002,12 +1008,15 @@ The owner fills in the values at its top (`GYM_HOSTNAME`, `ACME_EMAIL`, `HTTPS_R
    checked afterwards; then the folder is made, the files written to its `.install-staging`
    folder and, once all are written, moved into place with `compose.yaml` last, and
    `docker compose --project-directory FOLDER -f FOLDER/compose.yaml -p NAME up -d` run,
-   the project named after the folder. A first run stopped partway leaves at most that
+   the project named after the folder. For a nightly `RELEASE` those files include a `.env`
+   holding only `UPDATE_CHANNEL=nightly`, so the install
+   [follows nightly prereleases](#following-nightly-prereleases) from its first start; for a
+   release the script writes no `.env`. A first run stopped partway leaves at most that
    staging folder (and, if stopped while moving, the files it had moved); the next first run
    takes the staging folder as the sign that those files are its own, removes it and writes
    them again, where a `Caddyfile` or `postgres` folder without it is refused as another
-   install's. A `secrets` or `pgdata` volume of that name already there is kept, and
-   reported.
+   install's, as is any `.env` but that one line beside the staging folder. A `secrets` or
+   `pgdata` volume of that name already there is kept, and reported.
 4. **The report:** it waits up to ten minutes (three after the first `Not yet:`) for the
    setup-link service's last useful line, and prints and writes `plaingym-setup.txt` in the
    folder: the setup link (or setup complete, or what to fix) with next steps, a paragraph
@@ -1046,7 +1055,8 @@ curl wrapper that drops `--max-filesize`, a newest manifest that never ends (chu
 the same wrapper (stopped at its cap long before the stand-in sends 64 MiB, with the
 too-large line), an `awk` wrapper that reports 512 MiB free (the stop names 900 MiB and
 1.1 GB), and a copy saved with CRLF line endings (which prints only its `Stopped:` line)
-each stop it with no folder, container, volume or network made; the newest release installs from the one file with a short `TUNNEL_TOKEN`
+each stop it with no folder, container, volume or network made, and a folder with another
+install's `.env` beside a `.install-staging` folder is refused and left as it is; the newest release installs from the one file with a short `TUNNEL_TOKEN`
 placeholder left at the top, the text file holds the link `gym-app setup-link` gives, and
 neither it nor the output holds any secret file's value but the setup token, once; the
 text file, and a second run's output and text file, say that nightly patches install
@@ -1058,8 +1068,10 @@ reports no setup link (not the earlier start's), and a run that restarts it
 reports the link from the restarted setup-link container. With wrappers that report
 Compose 2.20.1 and an OpenSSL without `-rawin`, a nightly signed with the release key is
 refused; a run killed by a `cp` wrapper between the zip's files leaves only its staging
-folder and starts nothing; signed with the prerelease key, the rerun installs from
-`compose-files.zip`, its signature checked in the pinned container. The Release workflow's
+folder and starts nothing, and one killed by an `mv` wrapper before `compose.yaml` is moved
+leaves its `.env` too; signed with the prerelease key, the rerun installs from
+`compose-files.zip`, its signature checked in the pinned container, and its `.env` holds
+`UPDATE_CHANNEL=nightly`, a line the release's install never gets. The Release workflow's
 dry run runs it with `--assets DIR` on the assets it published to its own registry.
 
 ### Which process holds the maintenance role
@@ -1486,6 +1498,17 @@ nothing (`--rollback` and the recovery of an interrupted run still work).
   update never writes `compose.yaml`, so on the nightly channel one whose `compose.yaml`
   predates that line gets `update-channel.yaml` from its next update, which passes the
   `.env` value to the app and is listed in `COMPOSE_FILE` (`update_channel_plan`).
+* **The one-file Compose install** ([above](#the-one-file-compose-install)) has no
+  installer flag and needs no key copied: its updater reads `UPDATE_CHANNEL` from the `.env`
+  beside `compose.yaml` and, on `nightly`, writes `prerelease-signing.pem` there from its own
+  image. To start on a nightly, take that prerelease's `compose.yaml` and save a `.env`
+  holding the line `UPDATE_CHANNEL=nightly` beside it before the first start
+  (`synology-install.sh` writes that line itself when its `RELEASE` is a nightly). Without
+  it the install stays on the stable channel and takes no newer nightly. One already running
+  switches by adding the line to the `.env` the updater keeps and running
+  `docker compose up -d`, which gives the app the value. The updater keeps that `.env`
+  readable only by the owner of `compose.yaml` (root after `synology-install.sh`), so edit it
+  as that user or as root on the host.
 * **Keys.** A nightly's manifest (`channel=prerelease`) verifies only with
   `prerelease-signing.pem` and a release's (no channel) only with `release-signing.pem`;
   the keys are never tried in turn. A stable install refuses a nightly by its tag or its

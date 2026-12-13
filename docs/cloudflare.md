@@ -236,9 +236,11 @@ the installer doesn't set up and which need changes of your own to the server:
 The one-file Compose install for a NAS ([install on a NAS](install-nas.md#through-a-cloudflare-tunnel))
 can reach Cloudflare through a tunnel instead: a `tunnel` container runs Cloudflare's
 `cloudflared` with the tunnel's token, connects out to Cloudflare, and Cloudflare sends the
-gym's visitors back through it to Caddy, at `http://caddy:8081`. The tunnel's public
-hostname makes the proxied DNS record, Cloudflare's edge holds the certificate, and nothing
-on the NAS is open to the internet. The **rate-limiting rule** of [Set it up](#set-it-up)
+gym's visitors back through it to Caddy, at `http://caddy:8081`. You give the tunnel that
+address as a published application (also called a public hostname) once it has connected
+([the steps](install-nas.md#through-a-cloudflare-tunnel)). Adding it makes the proxied DNS
+record, Cloudflare's edge holds the certificate, and nothing on the NAS is open to the
+internet. The **rate-limiting rule** of [Set it up](#set-it-up)
 (step 3) applies the same way; the rest of that list is for the installer.
 
 Nothing outside the project reaches Caddy's port 8081 (it isn't published; Caddy and the

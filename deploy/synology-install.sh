@@ -8,6 +8,7 @@
 # and Compose), downloads the release's signed manifest and checks its signature with the release key written below, then
 # downloads the release's compose.yaml (or compose-files.zip, for a Compose older than 2.23.1) and checks it against the
 # SHA-256 the manifest lists. Only then does it create the project folder, fill in your values and start the project.
+# For a nightly prerelease it also writes UPDATE_CHANNEL=nightly to the project's .env, before that first start.
 # It writes the setup link, the next steps and what it found to plaingym-setup.txt in the project folder.
 #
 # Run again, it changes nothing that exists: with a compose.yaml in the project folder it downloads nothing, keeps
@@ -37,7 +38,8 @@ TUNNEL_TOKEN=""
 # The project's folder, inside a shared folder. Container Manager makes the "docker" shared folder. The project is
 # named after the folder's last part: keep it "plaingym", the name docs/install-nas.md uses for the project.
 PROJECT_FOLDER="/volume1/docker/plaingym"
-# Empty for the newest release. For testers only: a prerelease's version, such as "v1.2.0-nightly.3".
+# Empty for the newest release. For testers only: a prerelease's version, such as "v1.2.0-nightly.3"; the gym then
+# follows the nightly prereleases.
 RELEASE=""
 #
 # --- Nothing to change below this line ----------------------------------------------------------------------------
@@ -60,9 +62,11 @@ umask 022
 PATH="$PATH:/usr/local/bin:/usr/local/sbin:/usr/bin:/bin:/usr/sbin:/sbin"
 export PATH
 # Only the file decides the project: none of these from the environment.
-unset COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_PROFILES COMPOSE_ENV_FILES APP_IMAGE PUBLIC_ORIGIN 2>/dev/null || true
+unset COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_PROFILES COMPOSE_ENV_FILES APP_IMAGE PUBLIC_ORIGIN UPDATE_CHANNEL 2>/dev/null || true
 
 report_name=plaingym-setup.txt
+# The one line a first run of a nightly prerelease writes to the project's .env.
+channel_line='UPDATE_CHANNEL=nightly'
 stable_pattern='^v(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$'
 nightly_pattern='^v(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.0-nightly\.([1-9][0-9]{0,5})$'
 work=
@@ -388,9 +392,12 @@ main() {
   # A first run writes its files to this staging folder and moves them into place once all are written, compose.yaml
   # last. A staging folder found here is an earlier first run's that stopped before its compose.yaml was in place
   # (the task stopped, the disk full): this run removes it and writes the files again, and a Caddyfile or postgres
-  # folder beside it is that run's, which this run replaces.
+  # folder beside it is that run's, which this run replaces, as is an .env holding only the line it wrote for a
+  # nightly. Any other .env is another install's.
   staging="$folder/.install-staging"
-  if [ -e "$folder/.env" ] || { [ ! -d "$staging" ] && { [ -e "$folder/Caddyfile" ] || [ -e "$folder/postgres" ]; }; }; then
+  own_env=
+  if [ -d "$staging" ] && [ -f "$folder/.env" ] && [ "$(cat "$folder/.env")" = "$channel_line" ]; then own_env=1; fi
+  if { [ -e "$folder/.env" ] && [ -z "$own_env" ]; } || { [ ! -d "$staging" ] && { [ -e "$folder/Caddyfile" ] || [ -e "$folder/postgres" ]; }; }; then
     fail "$folder holds files of another install but no compose.yaml. Choose an empty folder for PROJECT_FOLDER."
   fi
   if [ "$memory" -lt 900 ]; then
@@ -505,6 +512,13 @@ main() {
     && grep -qxF "x-acme-email: &acme_email \"$ACME_EMAIL\"" "$work/files/compose.filled"; } \
     || fail "The release's compose.yaml does not have the lines this script fills in. Nothing was changed."
   mv "$work/files/compose.filled" "$work/files/compose.yaml"
+  # A nightly prerelease follows the nightly channel from its first start: without the line, its updater would wait
+  # for a stable release. A release gets no .env from this script.
+  names=compose.yaml
+  if [ "$kind" = prerelease ]; then
+    printf '%s\n' "$channel_line" > "$work/files/.env" || fail 'Could not write the update channel. Nothing was changed.'
+    names=".env $names"
+  fi
 
   # --- Create the project folder and start the project. ---------------------------------------------------------
   mkdir -p "$folder" || fail "Could not create $folder."
@@ -516,11 +530,13 @@ main() {
   # Every file is written to the staging folder first (an earlier run's removed, with the zip's files that run had
   # already moved into place), then moved into place: compose.yaml last, since its presence is what a second run finds.
   if [ -d "$staging" ]; then
-    rm -rf -- "$staging"
-    rm -f -- "$folder/Caddyfile" "$folder/postgres/01-roles.sh"
+    # An .env still here is that run's own (checked above): this run writes it again only for a nightly. The staging
+    # folder goes last, so a run stopped here still leaves it as the sign that the rest are its own.
+    rm -f -- "$folder/.env" "$folder/Caddyfile" "$folder/postgres/01-roles.sh"
     rmdir -- "$folder/postgres" 2>/dev/null || true
+    rm -rf -- "$staging"
   fi
-  if [ "$asset" = compose-files.zip ]; then names='Caddyfile postgres/01-roles.sh compose.yaml'; else names=compose.yaml; fi
+  if [ "$asset" = compose-files.zip ]; then names="Caddyfile postgres/01-roles.sh $names"; fi
   ( mkdir -p "$staging/postgres" && for file in $names; do cp "$work/files/$file" "$staging/$file" || exit 1; done ) \
     || { rm -rf -- "$staging"; fail "Could not write the files to $folder (is the volume full?). Fix it and run this script again."; }
   ( for file in $names; do
@@ -528,6 +544,8 @@ main() {
       mv -f "$staging/$file" "$folder/$file" || exit 1
     done && rm -rf -- "$staging" ) \
     || fail "Could not move the files into place in $folder. Run this script again; it writes them again."
+  [ "$kind" != prerelease ] \
+    || note "RELEASE is a nightly prerelease, so this run wrote $channel_line to $folder/.env: the gym takes newer nightlies as well as releases."
   say "Checked $version's signature and $asset; starting the project $project in $folder (the first start downloads the images and takes a few minutes)."
   # Containers an earlier install of the same project name left keep their logs: read only this start's.
   link_since=$(date -u '+%Y-%m-%dT%H:%M:%SZ')

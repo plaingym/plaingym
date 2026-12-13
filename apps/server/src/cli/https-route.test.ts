@@ -172,14 +172,14 @@ describe('the request through the gym\'s address', () => {
 
   it('says what to fix for each route', () => {
     const origin = new URL('https://gym.example.org');
-    expect(originAdvice('tunnel', origin, { kind: 'dns' })).toMatch(/add it to the tunnel as a public hostname with the service http:\/\/caddy:8081/);
+    expect(originAdvice('tunnel', origin, { kind: 'dns' })).toMatch(/add a route for it to the tunnel \(a published application, also called a public hostname\) with the service URL http:\/\/caddy:8081/);
     expect(originAdvice('certificate', origin, { kind: 'dns' })).toMatch(/add an A record/);
     expect(originAdvice('certificate', origin, { kind: 'connect' })).toMatch(/Forward ports 80 and 443 .*mobile data/);
     expect(originAdvice('proxy', origin, { kind: 'connect' })).toMatch(/sends gym\.example\.org to http:\/\/localhost:8080 \(or the port you put in its place on the x-https line\)/);
     expect(originAdvice('proxy', origin, { kind: 'status', status: 301 })).toMatch(/over HTTP, not HTTPS, to http:\/\/localhost:8080/);
     expect(originAdvice('proxy', origin, { kind: 'tls' })).toMatch(/reverse proxy has no valid certificate/);
     expect(originAdvice('proxy', origin, { kind: 'status', status: 502 })).toMatch(/http:\/\/localhost:8080/);
-    expect(originAdvice('tunnel', origin, { kind: 'status', status: 502 })).toMatch(/http:\/\/caddy:8081/);
+    expect(originAdvice('tunnel', origin, { kind: 'status', status: 502 })).toMatch(/\(its published application or public hostname\) must have the service URL http:\/\/caddy:8081/);
     expect(originAdvice('certificate', origin, { kind: 'status', status: 403 })).toMatch(/CLOUDFLARE_ORIGIN_SECRET/);
     expect(originAdvice('certificate', origin, { kind: 'status', status: 301 })).toMatch(/Full \(strict\)/);
     expect(originAdvice('certificate', origin, { kind: 'elsewhere' })).toBe('https://gym.example.org answers, but from another server, not this install: point gym.example.org at this NAS');

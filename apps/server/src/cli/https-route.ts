@@ -204,7 +204,7 @@ const loopback = ' If the gym opens on a phone using mobile data, only this netw
 export function originAdvice(route: HttpsRoute, origin: URL, problem: OriginProblem): string {
   const name = origin.host, site = origin.origin;
   if (problem.kind === 'dns') return route === 'tunnel'
-    ? `${name} doesn't resolve yet. In Cloudflare, add it to the tunnel as a public hostname with the service http://caddy:8081, which also creates its DNS record`
+    ? `${name} doesn't resolve yet. In Cloudflare, add a route for it to the tunnel (a published application, also called a public hostname) with the service URL http://caddy:8081, which also creates its DNS record`
     : `${name} doesn't resolve yet. In your domain's DNS, add an A record for it with your internet connection's public IPv4 address`;
   if (problem.kind === 'connect') {
     if (route === 'local') return `Nothing answered at ${site}. On the x-gym-hostname line, give the NAS's own address on your network (the one you open its settings with) followed by :8443, and read the caddy container's log`;
@@ -224,7 +224,7 @@ export function originAdvice(route: HttpsRoute, origin: URL, problem: OriginProb
   if (status >= 300 && status < 400) return `${site} answered with a redirect (HTTP ${status}). ${route === 'proxy'
     ? `The NAS's reverse proxy rule must send requests over HTTP, not HTTPS, to ${proxyTarget}`
     : 'Behind Cloudflare, use SSL/TLS Full (strict), not Flexible, and check its redirect rules'}`;
-  if (status >= 500 && route === 'tunnel') return `Cloudflare couldn't reach the gym through the tunnel (HTTP ${status}). The tunnel's public hostname ${name} must have the service http://caddy:8081; read the tunnel container's log`;
+  if (status >= 500 && route === 'tunnel') return `Cloudflare couldn't reach the gym through the tunnel (HTTP ${status}). The tunnel's route for ${name} (its published application or public hostname) must have the service URL http://caddy:8081; read the tunnel container's log`;
   if (status >= 500 && route === 'proxy') return `The NAS's reverse proxy couldn't reach the gym (HTTP ${status}). Its rule for ${name} must send requests to ${proxyTarget}`;
   return `${site} answered HTTP ${status}, not this install's check value: point ${name} at this NAS, and read the caddy container's log`;
 }

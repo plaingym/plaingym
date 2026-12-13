@@ -100,7 +100,9 @@ them the same emails, and both take and prune backups in the same bucket.
    cd /opt/plaingym
    sudo docker compose exec -T app gym-app setup-link
    ```
-2. On the first step, choose **Restore a backup**.
+2. The wizard first asks **Where is your gym?**: choose your gym's country and **Continue**
+   (a restore keeps the backup's own settings, whatever you pick). Then, on **Start fresh or
+   restore a backup**, choose **Restore a backup**.
 3. Enter the storage endpoint, region, bucket and access key (ID and secret), the snapshot
    (its ID, or the `snapshots/ID/` prefix) and the backup private key, and start the restore.
    Keep the page open: it shows progress.
@@ -198,8 +200,16 @@ completed setup. You work on the server over SSH.
    billing back on. Wait for the checklist's result before enabling billing.
 3. **Stripe webhooks.** In **Settings → Integrations**, check that **Payments**
    shows the webhook endpoint as registered. If the hostname changed, the endpoint Stripe knows
-   still points at the old address: paste the Stripe key again, which registers the endpoint at
-   the new address (the same key and mode are accepted without clearing anything).
+   still points at the old address. Once the old server is gone (its events then go to the
+   new one), move it in one of two ways:
+   * **Edit the endpoint in Stripe.** In Stripe's dashboard, under **Developers → Webhooks**,
+     change the old endpoint's URL to `https://your-new-hostname/webhooks/stripe`. It keeps
+     its ID and signing secret, which the restore brought back, so the app goes on using it
+     and there is nothing to paste.
+   * **Or paste the Stripe key again** in **Settings → Integrations**, which registers a new
+     endpoint at the new address (the same key and mode are accepted without clearing
+     anything). Then delete the old hostname's endpoint in Stripe's dashboard: the app
+     leaves it there, and Stripe would go on sending it every event.
 4. **Backups.** Check that **System health** shows a new successful backup. New snapshots
    continue after a restore, but the bucket's old snapshots aren't pruned until the owner
    uses **Confirm the old server is gone** in Settings or on the Last backup tile and confirms

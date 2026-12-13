@@ -7,7 +7,8 @@
 //   * A manifest signed by another key, a compose.yaml that doesn't match the signed manifest, a download over its
 //     size cap through a curl that doesn't enforce it, a manifest that never ends through that curl (stopped at the
 //     cap, with its own message), too little free memory, and a copy saved with Windows line endings stop it before
-//     anything starts: no project folder, no container, no volume.
+//     anything starts: no project folder, no container, no volume. A folder with another install's .env and no
+//     compose.yaml is refused and left as it is.
 //   * In local test mode with the newest release, it installs from the one file, leaves the setup link in its text
 //     file (the link the app gives), prints no secret but the link, and reports what it found; a short placeholder
 //     left in TUNNEL_TOKEN with another way in hides nothing.
@@ -19,7 +20,8 @@
 //     start's.
 //   * With a Compose older than 2.23.1 (a docker wrapper that reports one) and a nightly prerelease picked at its top,
 //     it refuses that nightly signed with the release key; a run killed between the zip's files leaves only its
-//     staging folder, and the rerun installs it from compose-files.zip.
+//     staging folder, one killed while moving them leaves its .env too, and the rerun installs it from
+//     compose-files.zip. A nightly's .env holds UPDATE_CHANNEL=nightly; a release gets no such line.
 //
 //   node deploy/test/synology-install.mjs IMAGE UPDATER_IMAGE | --assets DIR     (as nas-install.mjs)
 //
@@ -157,6 +159,9 @@ function removeAfterwards(folder, name) {
   });
 }
 
+/** The project's .env, or nothing when there is none; read as root, since the updater keeps it readable by root only. */
+const envFile = (folder) => execFileSync('sudo', ['sh', '-c', '[ ! -e .env ] || cat .env'], { ...options, cwd: folder });
+
 /** Nothing of a refused run exists: no folder, container, volume or network of its project. */
 function nothingMade(folder, name, output) {
   assert.ok(!existsSync(folder), `a refused run makes no project folder:\n${output}`);
@@ -268,7 +273,17 @@ await runTest(async () => {
   assert.match(result.output, /^Stopped: this script was saved with Windows line endings \(CRLF\), so it can't run\. Nothing was changed\./, result.output);
   assert.equal(result.output.trim().split('\n').length, 1, `the stop is all it prints:\n${result.output}`);
   nothingMade(refusedFolder, refusedName, result.output);
-  console.log('PASS: a manifest signed by another key, a tampered compose.yaml, a download over its cap, one that never ends, too little memory and a copy with Windows line endings stop the script before anything starts.');
+  // A folder with another install's .env and no compose.yaml, even beside a staging folder: refused and left as it is.
+  // Only the one line a first run writes for a nightly, beside its staging folder, is taken for the script's own.
+  const otherFolder = join(temporary, `other-${run}`), otherEnv = 'UPDATE_CHANNEL=nightly\nAPP_IMAGE=kept\n';
+  mkdirSync(join(otherFolder, '.install-staging'), { recursive: true });
+  writeFileSync(join(otherFolder, '.env'), otherEnv);
+  result = await runScript(scriptCopy(script, 'other.sh', port, values(otherFolder, { RELEASE: nightly })), ca);
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.output, /holds files of another install but no compose\.yaml\. Choose an empty folder for PROJECT_FOLDER\./, result.output);
+  assert.equal(readFileSync(join(otherFolder, '.env'), 'utf8'), otherEnv, 'a refused folder keeps its .env');
+  assert.deepEqual(readdirSync(otherFolder).sort(), ['.env', '.install-staging'], 'a refused folder gets no file');
+  console.log('PASS: a manifest signed by another key, a tampered compose.yaml, a download over its cap, one that never ends, too little memory, a copy with Windows line endings and another install\'s .env stop the script before anything starts.');
 
   // The newest release in local test mode, from the one file.
   site.releases[stable] = release(stable, files, { key: releaseKey });
@@ -288,6 +303,9 @@ await runTest(async () => {
   const installedFile = readFileSync(join(folder, 'compose.yaml'), 'utf8');
   assert.match(installedFile, /^x-https: \[&https_route local,/m);
   assert.doesNotMatch(installedFile, /&tunnel_token "token"/, 'the placeholder stays out of the file');
+  // A release gets no channel line, in any .env the updater has written by now.
+  assert.doesNotMatch(envFile(folder), /UPDATE_CHANNEL/, 'a release install writes no update channel');
+  assert.doesNotMatch(installed.report, /UPDATE_CHANNEL/, 'a release install\'s text file names no update channel');
   console.log(`PASS: the script installed ${stable} in local test mode and left the setup link in its text file, with a placeholder token left at its top.`);
 
   // Run again: it reports what exists and changes nothing. The staging folder a first run stopped at its very end
@@ -373,7 +391,17 @@ await runTest(async () => {
   assert.deepEqual(readdirSync(zipFolder), ['.install-staging'], 'the stopped run moved nothing into place');
   for (const list of [['ps', '-aq'], ['volume', 'ls', '-q']])
     assert.equal(docker([...list, '--filter', `label=com.docker.compose.project=${zipName}`]).trim(), '', `the stopped run started nothing (${list[0]})`);
-  // The rerun removes the staging folder and installs.
+  // The next run removes that folder and writes the files again, and is stopped while moving them into place, after
+  // the .env with the nightly's channel line and before compose.yaml: an mv stand-in kills it there.
+  const stoppingMove = standIns('stopping-mv', { mv: ['case "$*" in *.install-staging/compose.yaml*)',
+    '  kill -KILL "$(ps -o ppid= -p "$PPID" | tr -d " ")" "$PPID"; exit 1 ;;', 'esac', `exec ${real('mv')} "$@"`] });
+  result = await runScript(zipInstaller, ca, `${stoppingMove}:${oldPath}`, { TMPDIR: killedTemporary });
+  assert.notEqual(result.status, 0, result.output);
+  assert.deepEqual(readdirSync(zipFolder).sort(), ['.env', '.install-staging', 'Caddyfile', 'postgres'], `the stopped run moved all but compose.yaml:\n${result.output}`);
+  assert.equal(readFileSync(join(zipFolder, '.env'), 'utf8'), 'UPDATE_CHANNEL=nightly\n', 'the channel line is in place before compose.yaml');
+  for (const list of [['ps', '-aq'], ['volume', 'ls', '-q']])
+    assert.equal(docker([...list, '--filter', `label=com.docker.compose.project=${zipName}`]).trim(), '', `the stopped run started nothing (${list[0]})`);
+  // The rerun takes that .env for its own, removes the staging folder and installs.
   result = await runScript(zipInstaller, ca, oldPath);
   assert.equal(result.status, 0, result.output);
   assert.deepEqual(readdirSync(zipFolder).filter((file) => !updaterFiles.test(file)).sort(),
@@ -384,6 +412,9 @@ await runTest(async () => {
     verifier: `Node.js in a container of ${verifierImage} (this machine's OpenSSL can't check Ed25519)`,
   });
   assert.match(zipped.report, /^OpenSSL: OpenSSL 1\.1\.1w {2}11 Sep 2023$/m);
+  // The nightly's channel line, which the updater keeps when it adds the app's image to .env.
+  assert.match(envFile(zipFolder), /^UPDATE_CHANNEL=nightly$/m, 'a nightly install follows the nightly channel');
+  assert.match(zipped.report, /^RELEASE is a nightly prerelease, so this run wrote UPDATE_CHANNEL=nightly to \S+\/\.env: /m, zipped.report);
   assert.equal(readFileSync(join(zipFolder, 'Caddyfile'), 'utf8'), readFileSync(join(deploy, 'Caddyfile'), 'utf8'));
   assert.equal(readFileSync(join(zipFolder, 'postgres/01-roles.sh'), 'utf8'), readFileSync(join(deploy, 'postgres/01-roles.sh'), 'utf8'));
   zipped.stack.compose(['down', '--volumes', '--remove-orphans', '--timeout', '10']);

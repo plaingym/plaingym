@@ -113,7 +113,9 @@ Scheduler**, the usual way to run a script on a Synology NAS. It needs no SSH or
      and this guide's steps (Container Manager's project, updating) name the project
      `plaingym`.
    * `RELEASE`: leave it empty for the newest release. Testers can put a nightly
-     prerelease's version here, such as `v1.2.0-nightly.3`; it is checked the same way.
+     prerelease's version here, such as `v1.2.0-nightly.3`; it is checked the same way. The
+     script then writes `UPDATE_CHANNEL=nightly` to a file named `.env` in the project
+     folder before the first start, so the gym takes newer nightlies too.
 
    Change nothing below those lines, and save the file with Unix line endings (LF): DSM's
    **Text Editor** package does, and so does a text editor on your computer set to Unix (LF)
@@ -122,7 +124,8 @@ Scheduler**, the usual way to run a script on a Synology NAS. It needs no SSH or
    nothing. Download it again and fill it in with one of those editors.
 3. **Set up your way in** first, as its section under [HTTPS](#https) says, except for
    editing `compose.yaml`: the script fills in the file for you. Local test mode needs
-   nothing.
+   nothing. With the tunnel, you give it its address after step 6, once the script has
+   started the project ([the tunnel's steps](#through-a-cloudflare-tunnel)).
 4. **Put the script on the NAS.** In **File Station**, upload it to the `docker` shared
    folder.
 5. **Create the task.** In DSM, open **Control Panel → Task Scheduler** and choose
@@ -223,13 +226,23 @@ start a second, empty gym beside the first.
    the one you want, keeping everything else on both lines as it is. For the tunnel, use
    the line with `tunnel`; for the NAS's proxy, `proxy`; for local test mode, `local`.
    Change nothing else, except what your way's section below says. Save the file.
-4. **Set up your way in,** as its section under [HTTPS](#https) says.
+4. **Set up your way in,** as its section under [HTTPS](#https) says. With the tunnel, you
+   give it its address after step 5, once the project runs.
 5. **Create the project.** In Container Manager, open **Project** and choose **Create**.
    Name it `plaingym`, choose a new empty folder on the NAS as its path, and give it the
    `compose.yaml` you filled in (upload it, or paste its contents). Don't add a web portal:
    the project serves the gym itself. Finish, and Container Manager downloads the images
    and starts the project. The first start takes a few minutes. On another machine, put
    the file in an empty folder and run `docker compose up -d` there.
+
+   **Installing a nightly prerelease** (testers only, with that prerelease's
+   `compose.yaml`)? The project needs a file named `.env` holding the line
+   `UPDATE_CHANNEL=nightly` beside `compose.yaml` before its first start, and Container
+   Manager starts it at **Finish**. So before this step, make the project's folder (in
+   **File Station**), save that `.env` in it, and choose this folder as the path in place
+   of an empty one. On another machine, save the `.env` beside the file before
+   `docker compose up -d`. Without it the gym stays on the stable channel and takes no newer
+   nightly ([following nightly prereleases](../deploy/README.md#following-nightly-prereleases)).
 6. **Copy the setup link.** The project first runs a short-lived container called `init`.
    The first time, it makes the gym's secrets (its encryption key and database passwords);
    on every later start it keeps them. It checks the way in you chose and stops. Then a
@@ -246,7 +259,9 @@ start a second, empty gym beside the first.
 
    **Copy that whole link somewhere safe.** It is private: whoever has it can create the
    owner account. Each start of the project prints it again. On another machine,
-   `docker compose logs setup-link` shows it.
+   `docker compose logs -f setup-link`, run in the project's folder, shows those lines as
+   they come, ending with the link. The command keeps following after the container has
+   finished, so press **Ctrl+C** once the link shows.
 7. **Open the setup link** in a browser. The
    [setup wizard](self-hosting.md#setup-wizard) takes you through the owner account, the
    gym's details, email, payments and backups. **When it shows the backup private key,
@@ -263,22 +278,38 @@ Cloudflare account (the free plan is enough) and change its nameservers at the c
 bought it from, as Cloudflare shows you. If someone else runs the domain's DNS and can't
 move it, use the [NAS's proxy](#behind-the-nass-reverse-proxy) instead.
 
-1. In Cloudflare, open **Zero Trust → Networks → Tunnels** and create a tunnel of type
-   **Cloudflared**. Give it a name, such as `plaingym`.
-2. Cloudflare then shows commands to install it, each ending with a long token after
-   `--token`. Copy only that token; you don't need to run any of the commands.
-3. Add a **public hostname** to the tunnel: the subdomain (`gym`) and your domain, and as
-   the service, type **HTTP** with the URL **`caddy:8081`**. Cloudflare makes the DNS
-   record for the name itself; don't add one.
-4. With the script, put the token in its `TUNNEL_TOKEN` value. By hand, in the file, use the
-   `x-https` line with `tunnel` (step 3) and put the token between the quotes of the
+Cloudflare lets you give a new tunnel its address only once the tunnel has connected, so the
+steps go in this order: the token, then the project, then the address.
+
+1. In the Cloudflare dashboard, open **Networking → Tunnels** and create a tunnel (of type
+   **Cloudflared**, if it asks). Give it a name, such as `plaingym`.
+2. When Cloudflare asks what the tunnel will run on, choose **Docker**. It shows a command
+   with a long token after `--token`. Copy only that token, and don't run the command: the
+   project runs the tunnel itself. Leave the page open; you can't continue on it until the
+   tunnel connects.
+3. Put the token in your install. With the script, in its `TUNNEL_TOKEN` value. By hand, in
+   the file, use the `x-https` line with `tunnel`
+   ([install by hand](#install-by-hand), step 3) and put the token between the quotes of the
    `x-tunnel-token` line:
 
    ```yaml
    x-tunnel-token: &tunnel_token "eyJhIjoi…"
    ```
 
-5. In Cloudflare, under your domain's **SSL/TLS → Edge Certificates**, turn on **Always
+4. Start the project. With the script, go on with [its steps](#install-with-the-script) from
+   step 4 and come back here once the task is running. By hand, go on with
+   [install by hand](#install-by-hand) up to step 5 and come back here once the project is
+   created. Within a few minutes the tunnel connects, and Cloudflare's page lets you choose
+   **Continue**.
+5. Give the tunnel its address: add a **published application** (also called a **public
+   hostname**) with the subdomain (`gym`), your domain, and the **Service URL**
+   **`http://caddy:8081`**. Cloudflare makes the DNS record for the name itself; don't add
+   one. If you closed the page, open the tunnel again under **Networking → Tunnels** and, on
+   its **Routes** tab, choose **Add route → Published application**. The `setup-link`
+   container then finds the gym at that address and prints the setup link
+   ([install by hand](#install-by-hand), step 6). With the script, if the task had already
+   ended and `plaingym-setup.txt` says the link isn't ready yet, run the task again.
+6. In Cloudflare, under your domain's **SSL/TLS → Edge Certificates**, turn on **Always
    Use HTTPS**, so a member who types the address without `https://` gets the secure
    page.
 
@@ -358,12 +389,14 @@ test-mode keys, and billing, member emails and member texts stay off
 
 Everything you set up stays: the owner account, the gym's settings, members and classes.
 
-1. Choose your public way in, and do its steps above, except for editing the file.
+1. Choose your public way in, and do its steps above, except for editing the file. With the
+   tunnel, that is [its steps](#through-a-cloudflare-tunnel) 1 and 2 for now.
 2. In Container Manager, stop the `plaingym` project.
 3. In its `compose.yaml`, put your gym's name on the `x-gym-hostname` line in place of the
    NAS's address, put a `#` in front of the `x-https` line with `local`, and remove the `#`
    from the line of your way in (for the tunnel, fill in the token too). Save it.
-4. Start the project again. The `setup-link` container's log says when the new address
+4. Start the project again (with the tunnel, then do [its steps](#through-a-cloudflare-tunnel)
+   5 and 6). The `setup-link` container's log says when the new address
    reaches the gym; then sign in at the new address. Links the gym sent before the change
    (sign-in and invitation emails) still name the old address, so send new ones.
 
@@ -521,13 +554,13 @@ beside it. Unpack it into the project's folder on the NAS, fill in that `compose
 | A later run of the install script ends with an error, and `plaingym-setup.txt` starts `PlainGym on this NAS: already installed, but the project did not start` | The project was stopped and the script couldn't start it again. The result shows Docker's last lines, and the text file lists each container's state: read the `init` container's log in Container Manager, fix what it names, and run the task again. It keeps every file and secret. |
 | The result says `Stopped: this script was saved with Windows line endings` | The editor saved the script with Windows line endings (CRLF). Download it again, fill in its values in DSM's **Text Editor** or an editor set to Unix (LF) line endings ([step 2](#install-with-the-script)), and run the task again. |
 | There's no `plaingym-setup.txt` in the project folder | The script stopped before it made the folder, or before it started the project: read its result as above. |
-| The project folder holds only a `.install-staging` folder, or a `Caddyfile` and `postgres` folder but no `compose.yaml` | A first run stopped partway (the task stopped, or the volume was full). Free space if needed and run the task again: when its `.install-staging` folder is there (File Station or your computer may hide a name starting with a dot), the script removes it and those files and installs. If it stops saying the folder holds files of another install, they aren't its own: choose an empty folder. An empty `.install-staging` folder beside a `compose.yaml` is left by a first run stopped at its very end; the next run removes it. |
+| The project folder holds only a `.install-staging` folder, or a `Caddyfile`, a `postgres` folder or an `.env` but no `compose.yaml` | A first run stopped partway (the task stopped, or the volume was full). Free space if needed and run the task again: when its `.install-staging` folder is there (File Station or your computer may hide a name starting with a dot), the script removes it and those files and installs. If it stops saying the folder holds files of another install, they aren't its own: choose an empty folder. An empty `.install-staging` folder beside a `compose.yaml` is left by a first run stopped at its very end; the next run removes it. |
 | The `app` container keeps restarting, and the `postgres` container's log says `password authentication failed` | A database password file in the `secrets` volume no longer matches PostgreSQL (one made anew with `INIT_REGENERATE`, say). Give PostgreSQL the files' passwords as [Backups](#backups) shows, then stop the project and start it again. If the whole volume was emptied, the encryption key is new too: see [Backups](#backups) before anything else. |
 | `plaingym-setup.txt` says the setup link is not ready yet | Fix what its `Not yet:` line says for your way in, then run the task again; it keeps everything and writes the link once the address works. |
 | The project doesn't start, saying `GYM_HOSTNAME` or `ACME_EMAIL` "is missing a value" | Fill in the line it names (step 2) and start the project again. |
 | A port is already in use | With the gym's own certificate, the NAS uses ports 80 and 443 itself: see [its step 3](#with-the-gyms-own-certificate), or take the [NAS's proxy](#behind-the-nass-reverse-proxy). In local test mode, port 8443 is taken: stop what uses it. |
 | The `init` container's log ends with an error | Read the message: it names the line or the secret at fault (the address that doesn't suit the way in, for example). Fix it and start the project again; the `init` keeps every secret it already made. |
-| The `setup-link` container's log keeps saying `Not yet:` | Each line says what to fix, for the way you chose: the DNS record, the port forwarding, the proxy rule or the tunnel's public hostname. Fix it; the container checks again each minute and prints the link once the address works. Don't delete the volumes to retry. |
+| The `setup-link` container's log keeps saying `Not yet:` | Each line says what to fix, for the way you chose: the DNS record, the port forwarding, the proxy rule or the tunnel's published application (public hostname). Fix it; the container checks again each minute and prints the link once the address works. Don't delete the volumes to retry. |
 | `Not yet: Nothing answered`, though the gym opens on a phone using mobile data | Your router doesn't let the NAS reach its own public address (it lacks "NAT loopback"); members are fine. Get the link from the app instead: in Container Manager, select the project's `app` container, choose **Action → Open terminal**, and run `gym-app setup-link` (on another machine, `docker compose exec app gym-app setup-link`). |
 | The tunnel container's log says the token is wrong | Copy the token again (step 2 of [the tunnel](#through-a-cloudflare-tunnel)) onto the `x-tunnel-token` line, and start the project again. |
 | The browser can't reach the name, or the certificate isn't issued | Read the `setup-link` container's log first. With the gym's own certificate, the `caddy` container's log says why the certificate authority couldn't check the name. |
