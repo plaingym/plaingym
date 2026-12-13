@@ -16,9 +16,9 @@ const now = '2026-10-21T20:00:00Z';
 const base = { id, gymId: id, createdAt: now, revision: 1 };
 const program = { ...base, name: 'Adults', rankSystemId: id, active: true };
 const rank = { ...base, rankSystemId: id, name: 'Level one', position: 0, color: null, subRanks: [], criteria: [] };
-const appendOnlyPromotion = { id, gymId: id, createdAt: now, memberId: id, programId: id, rankId: id, rankSystemId: id,
+const promotionWithoutRevision = { id, gymId: id, createdAt: now, memberId: id, programId: id, rankId: id, rankSystemId: id,
   subRank: 0, promotedAt: now, promotedBy: null, notes: null, certificateNumber: null };
-const promotion = { ...appendOnlyPromotion, revision: 1 };
+const promotion = { ...promotionWithoutRevision, revision: 1 };
 
 // Wire instants are strings; every other stored field is assignable to the locked row.
 type WireRow<T extends { createdAt: Date }> = Omit<T, 'createdAt'> & { createdAt: string };
@@ -47,12 +47,13 @@ describe('rank and promotion contracts', () => {
       expect(updateRankRequestSchema.safeParse({ color, revision: 1 }).success).toBe(false);
     }
   });
-  it('matches the locked schema while keeping append-only history revision-free', () => {
+  it('matches the locked schema with revisions on staff-editable records', () => {
     expect(programSchema.parse(program)).toEqual(program);
     expect(rankSchema.parse(rank)).toEqual(rank);
     expect(rankSystemSchema.parse({ ...base, name: 'Ranks', installedPackId: null }).revision).toBe(1);
-    expect(promotionSchema.parse(appendOnlyPromotion).rankSystemId).toBe(id);
-    expect(promotionSchema.safeParse(promotion).success).toBe(false);
+    expect(promotionSchema.parse(promotion)).toEqual(promotion);
+    expect(promotionSchema.safeParse(promotionWithoutRevision).success).toBe(false);
+    expect(promotionSchema.safeParse({ ...promotion, revision: 0 }).success).toBe(false);
     expectTypeOf<Program>().toExtend<WireRow<typeof programs.$inferSelect>>();
     expectTypeOf<Rank>().toExtend<WireRow<typeof ranks.$inferSelect>>();
     expectTypeOf<RankSystem>().toExtend<WireRow<typeof rankSystems.$inferSelect>>();
@@ -66,6 +67,10 @@ describe('rank and promotion contracts', () => {
       expect(schema.safeParse({ name: 'Renamed', revision: 0 }).success).toBe(false);
       expect(schema.parse({ name: 'Renamed', revision: 2 }).revision).toBe(2);
     }
+    expect(updatePromotionRequestSchema.safeParse({ notes: 'Edited' }).success).toBe(false);
+    expect(updatePromotionRequestSchema.safeParse({ notes: 'Edited', revision: 0 }).success).toBe(false);
+    expect(updatePromotionRequestSchema.parse({ notes: 'Edited', revision: 2 }).revision).toBe(2);
+    expect(updatePromotionRequestSchema.safeParse({ revision: 1 }).success).toBe(false);
     expect(updateRankRequestSchema.safeParse({ rankSystemId: otherId, revision: 2 }).success).toBe(false);
     expect(updateProgramRequestSchema.safeParse({ revision: 1 }).success).toBe(false);
   });
@@ -97,13 +102,13 @@ describe('rank and promotion contracts', () => {
     expect(createPromotionRequestSchema.parse({ ...basePromote, certificateNumber: '   ' }).certificateNumber).toBeNull();
     expect(createPromotionRequestSchema.parse({ ...basePromote, certificateNumber: '🥋'.repeat(100) }).certificateNumber).toBe('🥋'.repeat(100));
     expect(createPromotionRequestSchema.safeParse({ ...basePromote, certificateNumber: 'a'.repeat(101) }).success).toBe(false);
-    expect(updatePromotionRequestSchema.parse({ certificateNumber: '  CERT-9  ' })).toEqual({ certificateNumber: 'CERT-9' });
-    expect(updatePromotionRequestSchema.parse({ certificateNumber: '   ' })).toEqual({ certificateNumber: null });
-    expect(updatePromotionRequestSchema.parse({ certificateNumber: null })).toEqual({ certificateNumber: null });
-    expect(updatePromotionRequestSchema.parse({ notes: 'Corrected' })).toEqual({ notes: 'Corrected' });
-    expect(updatePromotionRequestSchema.safeParse({}).success).toBe(false);
-    expect(updatePromotionRequestSchema.safeParse({ certificateNumber: 'a'.repeat(101) }).success).toBe(false);
-    expect(promotionSchema.parse({ ...appendOnlyPromotion, certificateNumber: 'REG-2026-01' }).certificateNumber).toBe('REG-2026-01');
+    expect(updatePromotionRequestSchema.parse({ revision: 1, certificateNumber: '  CERT-9  ' })).toEqual({ revision: 1, certificateNumber: 'CERT-9' });
+    expect(updatePromotionRequestSchema.parse({ revision: 1, certificateNumber: '   ' })).toEqual({ revision: 1, certificateNumber: null });
+    expect(updatePromotionRequestSchema.parse({ revision: 1, certificateNumber: null })).toEqual({ revision: 1, certificateNumber: null });
+    expect(updatePromotionRequestSchema.parse({ revision: 1, notes: 'Corrected' })).toEqual({ revision: 1, notes: 'Corrected' });
+    expect(updatePromotionRequestSchema.safeParse({ revision: 1 }).success).toBe(false);
+    expect(updatePromotionRequestSchema.safeParse({ revision: 1, certificateNumber: 'a'.repeat(101) }).success).toBe(false);
+    expect(promotionSchema.parse({ ...promotion, certificateNumber: 'REG-2026-01' }).certificateNumber).toBe('REG-2026-01');
   });
   it('uses the existing pack format and rejects broken program references', () => {
     const pack = { version: 1, id: 'general', name: 'General', rankSystems: [], programs: [], classTags: [] };

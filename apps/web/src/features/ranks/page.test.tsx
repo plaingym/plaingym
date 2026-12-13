@@ -206,7 +206,7 @@ describe('rank management', () => {
     const registries = createWebRegistries([registration]);
     expect(registries.memberTabs.all()[0]).toMatchObject({ enabled: true, component: MemberRanksTab });
     const client = makeClient(); client.history.mockResolvedValue([{ id: id(10), gymId, memberId, programId: program.id, rankId: rank.id,
-      rankSystemId: system.id, subRank: 1, promotedAt: createdAt, promotedBy: null, notes: 'Excellent work', certificateNumber: 'REG-2026-0412', createdAt }]);
+      rankSystemId: system.id, subRank: 1, promotedAt: createdAt, promotedBy: null, notes: 'Excellent work', certificateNumber: 'REG-2026-0412', revision: 1, createdAt }]);
     start(<MemberRanksPanel timezone="UTC" gymId={gymId} memberId={memberId} promote={false} client={client}/>);
     await screen.findByText('Adults — Foundation Tip');
     expect(screen.getByText('Rank system: Adult progression').closest('li')?.getAttribute('data-rank-system')).toBe(system.id);
@@ -253,7 +253,7 @@ describe('rank management', () => {
   it('edits a recorded promotion certificate number inline at 360 px and desktop', async () => {
     const entry: Promotion = { id: id(10), gymId, memberId, programId: program.id, rankId: rank.id,
       rankSystemId: system.id, subRank: 0, promotedAt: createdAt, promotedBy: null, notes: 'Initial note',
-      certificateNumber: 'CERT-' + '9'.repeat(95), createdAt };
+      certificateNumber: 'CERT-' + '9'.repeat(95), revision: 1, createdAt };
     const originalWidth = window.innerWidth;
     try {
       for (const width of [360, 1280]) {
@@ -271,7 +271,7 @@ describe('rank management', () => {
         fireEvent.change(within(historyItem).getByLabelText('Notes'), { target: { value: 'Updated note' } });
         fireEvent.click(within(historyItem).getByRole('button', { name: 'Save' }));
         await waitFor(() => expect(client.call).toHaveBeenCalledWith('updatePromotion',
-          { certificateNumber: 'USJ-2026-200', notes: 'Updated note' }, entry.id));
+          { certificateNumber: 'USJ-2026-200', notes: 'Updated note', revision: 1 }, entry.id));
         expect(await screen.findByText('Saved.')).toBeDefined();
         view.unmount();
       }
@@ -280,10 +280,10 @@ describe('rank management', () => {
     }
   });
 
-  it('sends only the changed field when editing, so multi-line notes stay as stored', async () => {
+  it('sends only the changed field and read revision when editing, so multi-line notes stay as stored', async () => {
     const entry: Promotion = { id: id(11), gymId, memberId, programId: program.id, rankId: rank.id,
       rankSystemId: system.id, subRank: 0, promotedAt: createdAt, promotedBy: null, notes: 'Panel: A, B\nFee paid',
-      certificateNumber: null, createdAt };
+      certificateNumber: null, revision: 2, createdAt };
     const client = makeClient();
     client.history.mockResolvedValue([entry]);
     start(<MemberRanksPanel timezone="UTC" gymId={gymId} memberId={memberId} promote client={client}/>);
@@ -291,11 +291,84 @@ describe('rank management', () => {
     const historyItem = screen.getByText('Adults — Foundation').closest('li')!;
     fireEvent.change(within(historyItem).getByLabelText('Certificate number'), { target: { value: 'REG-77' } });
     fireEvent.click(within(historyItem).getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(client.call).toHaveBeenCalledWith('updatePromotion', { certificateNumber: 'REG-77' }, entry.id));
+    await waitFor(() => expect(client.call).toHaveBeenCalledWith('updatePromotion', { certificateNumber: 'REG-77', revision: 2 }, entry.id));
     fireEvent.click(await screen.findByRole('button', { name: 'Edit Adults — Foundation' }));
     fireEvent.click(within(screen.getByText('Adults — Foundation').closest('li')!).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Save' })).toBeNull());
     expect(vi.mocked(client.call).mock.calls.filter(([operation]) => operation === 'updatePromotion')).toHaveLength(1);
+  });
+
+  it('keeps the generic conflict text and Save for a refusal that reloading would not fix', async () => {
+    const entry: Promotion = { id: id(14), gymId, memberId, programId: program.id, rankId: rank.id,
+      rankSystemId: system.id, subRank: 0, promotedAt: createdAt, promotedBy: null, notes: null,
+      certificateNumber: null, revision: 1, createdAt };
+    const client = makeClient();
+    client.history.mockResolvedValue([entry]);
+    vi.mocked(client.call).mockRejectedValueOnce(new ApiError(409, 'conflict'));
+    start(<MemberRanksPanel timezone="UTC" gymId={gymId} memberId={memberId} promote client={client}/>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Adults — Foundation' }));
+    const historyItem = screen.getByText('Adults — Foundation').closest('li')!;
+    fireEvent.change(within(historyItem).getByLabelText('Notes'), { target: { value: 'New note' } });
+    fireEvent.click(within(historyItem).getByRole('button', { name: 'Save' }));
+    expect((await within(historyItem).findByRole('alert')).textContent).toMatch(/The record changed or the change conflicts/);
+    expect(within(historyItem).getByRole('button', { name: 'Save' }).hasAttribute('disabled')).toBe(false);
+    expect(within(historyItem).getByRole('button', { name: 'Cancel' })).toBeDefined();
+  });
+
+  it('tells staff to reload on a revision conflict at 360 px and desktop, then reloads the latest revision', async () => {
+    const initial: Promotion = { id: id(12), gymId, memberId, programId: program.id, rankId: rank.id,
+      rankSystemId: system.id, subRank: 0, promotedAt: createdAt, promotedBy: null, notes: 'Initial note',
+      certificateNumber: 'REG-1', revision: 1, createdAt };
+    const updated: Promotion = { ...initial, certificateNumber: 'REG-OTHER', revision: 2 };
+    const originalWidth = window.innerWidth;
+    try {
+      for (const width of [360, 1280]) {
+        Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+        const client = makeClient();
+        client.history.mockResolvedValueOnce([initial]).mockResolvedValue([updated]);
+        vi.mocked(client.call).mockRejectedValueOnce(new ApiError(409, 'conflict', ['revision_conflict']));
+        const view = start(<MemberRanksPanel timezone="UTC" gymId={gymId} memberId={memberId} promote client={client}/>);
+        fireEvent.click(await screen.findByRole('button', { name: 'Edit Adults — Foundation' }));
+        const historyItem = screen.getByText('Adults — Foundation').closest('li')!;
+        fireEvent.change(within(historyItem).getByLabelText('Notes'), { target: { value: 'My concurrent note' } });
+        fireEvent.click(within(historyItem).getByRole('button', { name: 'Save' }));
+        const alert = await within(historyItem).findByRole('alert');
+        expect(alert.textContent).toBe('This promotion changed since you opened it. Reload to review the latest details before saving again.');
+        expect(alert.className).toContain('min-w-0');
+        expect(within(historyItem).getByRole('button', { name: 'Save' }).hasAttribute('disabled')).toBe(true);
+        const reloadButton = within(historyItem).getByRole('button', { name: 'Reload' });
+        expect(reloadButton.className).toContain('w-full');
+        expect(reloadButton.className).toContain('sm:w-auto');
+        fireEvent.click(reloadButton);
+        expect(await screen.findByText('REG-OTHER')).toBeDefined();
+        fireEvent.click(screen.getByRole('button', { name: 'Edit Adults — Foundation' }));
+        const reloadedItem = screen.getByText('Adults — Foundation').closest('li')!;
+        expect((within(reloadedItem).getByLabelText('Certificate number') as HTMLInputElement).value).toBe('REG-OTHER');
+        fireEvent.change(within(reloadedItem).getByLabelText('Notes'), { target: { value: 'Merged note' } });
+        fireEvent.click(within(reloadedItem).getByRole('button', { name: 'Save' }));
+        await waitFor(() => expect(client.call).toHaveBeenLastCalledWith('updatePromotion', { notes: 'Merged note', revision: 2 }, initial.id));
+        view.unmount();
+      }
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth });
+    }
+  });
+
+  it('sends the revision read when opening edit even after a background refetch', async () => {
+    const initial: Promotion = { id: id(13), gymId, memberId, programId: program.id, rankId: rank.id,
+      rankSystemId: system.id, subRank: 0, promotedAt: createdAt, promotedBy: null, notes: 'Initial note',
+      certificateNumber: 'REG-1', revision: 1, createdAt };
+    const newer: Promotion = { ...initial, certificateNumber: 'REG-OTHER', revision: 2 };
+    const client = makeClient();
+    client.history.mockResolvedValueOnce([initial]).mockResolvedValue([newer]);
+    const { cache } = start(<MemberRanksPanel timezone="UTC" gymId={gymId} memberId={memberId} promote client={client}/>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Adults — Foundation' }));
+    await act(async () => { await cache.invalidateQueries({ queryKey: ['ranks', gymId, 'history', memberId] }); });
+    await waitFor(() => expect(client.history).toHaveBeenCalledTimes(2));
+    const historyItem = screen.getByText('Adults — Foundation').closest('li')!;
+    fireEvent.change(within(historyItem).getByLabelText('Notes'), { target: { value: 'Edited note' } });
+    fireEvent.click(within(historyItem).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(client.call).toHaveBeenCalledWith('updatePromotion', { notes: 'Edited note', revision: 1 }, initial.id));
   });
 
   it('asks for a reason when a required credential refuses the promotion, and records it with the reason', async () => {
@@ -346,7 +419,7 @@ describe('a member who holds a rank from another program on the system', () => {
   const blue: Rank = { ...rank, id: id(21), name: 'Blue', position: 1, subRanks: [{ id: 'one', name: 'Stripe 1' }, { id: 'two', name: 'Stripe 2' }] };
   const other: Program = { ...program, id: id(22), name: 'Fundamentals' };
   const held: Promotion = { id: id(23), gymId, memberId, programId: other.id, rankId: blue.id, rankSystemId: system.id,
-    subRank: 0, promotedAt: createdAt, promotedBy: null, notes: null, certificateNumber: null, createdAt };
+    subRank: 0, promotedAt: createdAt, promotedBy: null, notes: null, certificateNumber: null, revision: 1, createdAt };
   const warning = 'The member already holds this rank or a higher one. Record it only to correct or add to their history.';
   const select = (label: string) => screen.getByLabelText(label) as HTMLSelectElement;
   const button = () => screen.getByRole('button', { name: 'Record promotion' }) as HTMLButtonElement;
@@ -495,7 +568,7 @@ describe('a gym without ranks', () => {
   it('keeps the history of a member promoted before no program used ranks any more', async () => {
     const client = makeClient(); client.programs.mockResolvedValue([{ ...program, rankSystemId: null }]);
     client.history.mockResolvedValue([{ id: id(10), gymId, memberId, programId: program.id, rankId: rank.id,
-      rankSystemId: system.id, subRank: 0, promotedAt: createdAt, promotedBy: null, notes: null, certificateNumber: null, createdAt }]);
+      rankSystemId: system.id, subRank: 0, promotedAt: createdAt, promotedBy: null, notes: null, certificateNumber: null, revision: 1, createdAt }]);
     start(<MemberRanksPanel timezone="UTC" gymId={gymId} memberId={memberId} promote client={client}/>);
     await screen.findByText('Adults — Foundation');
     expect(screen.getByText('No programs with ranks')).toBeDefined();

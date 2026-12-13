@@ -104,12 +104,14 @@ within one program are rejected, including concurrent requests.
 A promotion may carry an optional `certificateNumber` (trimmed, 1 to 100 code
 points; blank becomes null), recorded when promoting a single member or edited
 later through `PATCH /api/promotions/{id}` (which edits `certificateNumber` and
-`notes` under `promotions.manage`, locking the member first and refusing
-anonymized members). Bulk promotion leaves `certificateNumber` out because a
-certificate or registration number belongs to one member's promotion. Append-only
-`promotion.created` and `promotion.updated` audit rows record only whether notes
-and a certificate number are set (`hasNotes`, `hasCertificateNumber`), never their
-values, and member anonymization clears both columns on `member_ranks`.
+`notes` under `promotions.manage` with compare-and-set `revision` checking via
+`revisionGuard` / `assertRevised`, locking the member first and refusing
+anonymized members or stale revisions with 409). Bulk promotion leaves
+`certificateNumber` out because a certificate or registration number belongs to
+one member's promotion. Append-only `promotion.created` and `promotion.updated`
+audit rows record only whether notes and a certificate number are set
+(`hasNotes`, `hasCertificateNumber`), never their values, and member
+anonymization clears both columns on `member_ranks`.
 
 Credential types required for promotion (`docs/credentials.md`, Requirements) add a
 `credential-requirements` criterion (label `ranks/ranks:credentials`: required types

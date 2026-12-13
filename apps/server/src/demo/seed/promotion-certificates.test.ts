@@ -48,7 +48,7 @@ describe('demo promotion certificate number seed', { timeout: 60_000 }, () => {
 
     // A custom number is also kept on rerun.
     const service = createRanksService({ scope: db.forGym, clock, criteria: createPromotionCriteria(createAttendanceQueries({ scope: db.forGym })) });
-    await service.updatePromotion({ gymId, actor: { kind: 'system' } }, numbered[0]!.id, { certificateNumber: 'CUSTOM-77' });
+    await service.updatePromotion({ gymId, actor: { kind: 'system' } }, numbered[0]!.id, { revision: numbered[0]!.revision, certificateNumber: 'CUSTOM-77' });
     await promotionCertificatesSeed(options).run(context);
     const [kept] = await db.forGym(gymId, (tx) => tx.select().from(memberRanks).where(eq(memberRanks.id, numbered[0]!.id)));
     expect(kept!.certificateNumber).toBe('CUSTOM-77');

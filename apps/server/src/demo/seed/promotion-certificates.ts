@@ -39,6 +39,6 @@ export function promotionCertificatesSeed(options: { scope?: typeof forGym; cloc
     const promotions = (await ranks.listPromotions(gymId, { ...page, memberId: holder.id, programId: adult.id })).data;
     const target = promotions.find((row) => blackBeltIds.has(row.rankId));
     if (!target || target.certificateNumber !== null) return;
-    await ranks.updatePromotion(actor, target.id, { certificateNumber: demoPromotionCertificateNumber });
+    await ranks.updatePromotion(actor, target.id, { revision: target.revision, certificateNumber: demoPromotionCertificateNumber });
   } };
 }

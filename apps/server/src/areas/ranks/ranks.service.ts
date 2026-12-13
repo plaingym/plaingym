@@ -5,7 +5,7 @@ import {
   databaseCode, uuidv7, writeAudit, revisionGuard, assertRevised, RevisionConflictError,
 } from '@plaingym/db';
 import type { Transaction } from '@plaingym/db';
-import type { Clock } from '@plaingym/shared';
+import { AppError, type Clock } from '@plaingym/shared';
 import {
   programSchema, rankSystemSchema, rankReadSchema, promotionSchema, paginationSchema,
   createProgramRequestSchema, updateProgramRequestSchema, createRankSystemRequestSchema,
@@ -77,7 +77,8 @@ function page<T>(data: T[], input: PaginationInput) {
 }
 async function safe<T>(operation: () => Promise<T>): Promise<T> {
   try { return await operation(); } catch (error) {
-    if (error instanceof RevisionConflictError) conflict('The record changed; reload before saving');
+    // The reason lets a screen tell a stale save from another refusal (an anonymized member, a conflicting record).
+    if (error instanceof RevisionConflictError) throw new AppError('conflict', 'The record changed; reload before saving', { reason: ['revision_conflict'] });
     if (['23503', '23505', '23514'].includes(databaseCode(error) ?? '')) conflict('The change conflicts with existing gym records');
     throw error;
   }
@@ -301,7 +302,7 @@ export function createRanksService(options: { scope?: typeof forGym; clock: Cloc
       return safe(() => scope(context.gymId, (tx) => promoteInTransaction(tx, context, body, timezone)));
     },
     async updatePromotion(context: MutationContext, id: string, input: unknown) {
-      const body = updatePromotionRequestSchema.parse(input);
+      const { revision, ...body } = updatePromotionRequestSchema.parse(input);
       return safe(() => scope(context.gymId, async (tx) => {
         const [located] = await tx.select({ memberId: memberRanks.memberId }).from(memberRanks).where(eq(memberRanks.id, id));
         if (!located) notFound();
@@ -310,11 +311,13 @@ export function createRanksService(options: { scope?: typeof forGym; clock: Cloc
         if (member.anonymizedAt) conflict('An anonymized member\'s promotion cannot be edited');
         const [before] = await tx.select().from(memberRanks).where(eq(memberRanks.id, id)).for('update');
         if (!before) notFound();
-        const [row] = await tx.update(memberRanks).set({
+        const guard = revisionGuard(memberRanks.revision, revision);
+        const row = assertRevised(await tx.update(memberRanks).set({
           ...(body.certificateNumber !== undefined ? { certificateNumber: body.certificateNumber } : {}),
           ...(body.notes !== undefined ? { notes: body.notes } : {}),
-        }).where(eq(memberRanks.id, id)).returning();
-        const result = presentPromotion(row!);
+          revision: guard.next,
+        }).where(and(eq(memberRanks.id, id), guard.matches)).returning());
+        const result = presentPromotion(row);
         await audit(tx, context, 'promotion.updated', id, auditedPromotion(presentPromotion(before)), auditedPromotion(result));
         return result;
       }));

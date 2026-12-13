@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { beforeAll, describe, expect, it } from 'vitest';
 import { OpenAPIHono } from '@hono/zod-openapi';
-import { eq } from 'drizzle-orm';
+import { asc, eq } from 'drizzle-orm';
 import { auditEvents, memberRanks, ranks, uuidv7 } from '@plaingym/db';
 import { assertNoTransaction } from '@plaingym/shared/transaction';
 import { useTestDatabase } from '@plaingym/db/testing/database';
@@ -64,7 +64,7 @@ function request(app: ReturnType<typeof server>, operation: Operation, f: Fixtur
     createRankSystem: { name: 'New system' }, updateRankSystem: { revision: f.system.revision, name: 'Edited system' },
     createRank: { rankSystemId: f.system.id, name: 'Advanced', position: 1, color: '#123456', subRanks: [], criteria: [] },
     updateRank: { revision: f.rank.revision, color: '#654321' }, promote: f.promotion,
-    updatePromotion: { certificateNumber: 'REG-2026-01' },
+    updatePromotion: { revision: 1, certificateNumber: 'REG-2026-01' },
     bulkPromote: { ...f.promotion, memberId: undefined, memberIds: [f.member.id] },
   };
   const suffix: Partial<Record<Operation, string>> = {
@@ -314,16 +314,18 @@ describe('rank editing and promotion services', () => {
     const f = await fixture();
     const created = await f.service.promote(f.context, { ...f.promotion, certificateNumber: '  USJ-2026-8841  ', notes: 'Panel approved' });
     expect(created.certificateNumber).toBe('USJ-2026-8841');
+    expect(created.revision).toBe(1);
     expect((await f.service.listPromotions(f.gymId, { memberId: f.member.id })).data).toEqual([created]);
 
-    const updated = await f.service.updatePromotion(f.context, created.id, { certificateNumber: '  USJ-2026-9900  ', notes: 'Updated note' });
-    expect(updated).toMatchObject({ id: created.id, certificateNumber: 'USJ-2026-9900', notes: 'Updated note' });
+    const updated = await f.service.updatePromotion(f.context, created.id, { revision: created.revision, certificateNumber: '  USJ-2026-9900  ', notes: 'Updated note' });
+    expect(updated).toMatchObject({ id: created.id, certificateNumber: 'USJ-2026-9900', notes: 'Updated note', revision: 2 });
 
-    const cleared = await f.service.updatePromotion(f.context, created.id, { certificateNumber: '   ' });
-    expect(cleared).toMatchObject({ id: created.id, certificateNumber: null, notes: 'Updated note' });
+    const cleared = await f.service.updatePromotion(f.context, created.id, { revision: updated.revision, certificateNumber: '   ' });
+    expect(cleared).toMatchObject({ id: created.id, certificateNumber: null, notes: 'Updated note', revision: 3 });
     expect((await f.service.listPromotions(f.gymId, { memberId: f.member.id })).data[0]).toEqual(cleared);
 
-    const audits = await database.forGym(f.gymId, (tx) => tx.select().from(auditEvents).where(eq(auditEvents.targetId, created.id)));
+    const audits = await database.forGym(f.gymId, (tx) => tx.select().from(auditEvents)
+      .where(eq(auditEvents.targetId, created.id)).orderBy(asc(auditEvents.id)));
     expect(audits.map((row) => row.action)).toEqual(['promotion.created', 'promotion.updated', 'promotion.updated']);
     for (const audit of audits) {
       const text = JSON.stringify([audit.before, audit.after]);
@@ -332,13 +334,50 @@ describe('rank editing and promotion services', () => {
       expect(text).not.toContain('Panel approved');
       expect(text).not.toContain('Updated note');
     }
-    expect(audits[0]?.after).toMatchObject({ hasNotes: true, hasCertificateNumber: true });
-    expect(audits[2]?.before).toMatchObject({ hasCertificateNumber: true });
-    expect(audits[2]?.after).toMatchObject({ hasCertificateNumber: false });
+    expect(audits[0]?.after).toMatchObject({ hasNotes: true, hasCertificateNumber: true, revision: 1 });
+    expect(audits[2]?.before).toMatchObject({ hasCertificateNumber: true, revision: 2 });
+    expect(audits[2]?.after).toMatchObject({ hasCertificateNumber: false, revision: 3 });
 
     const anonymized = await factory('members', f.gymId, { anonymizedAt: clock.now() });
     const anonymizedPromotion = await factory('memberRanks', f.gymId, { memberId: anonymized.id, programId: f.program.id,
       rankId: f.rank.id, rankSystemId: f.system.id, subRank: 0, promotedAt: new Date('2026-10-01Z') });
-    await expect(f.service.updatePromotion(f.context, anonymizedPromotion.id, { certificateNumber: 'REG-1' })).rejects.toMatchObject({ code: 'conflict' });
+    await expect(f.service.updatePromotion(f.context, anonymizedPromotion.id, { revision: anonymizedPromotion.revision, certificateNumber: 'REG-1' }))
+      .rejects.toMatchObject({ code: 'conflict' });
+  });
+  it('checks promotion revision so two edits from the same revision yield one save and one 409', async () => {
+    const f = await fixture();
+    const app = server(f);
+    const created = await f.service.promote(f.context, { ...f.promotion, certificateNumber: 'REG-1', notes: 'Initial' });
+    expect(created.revision).toBe(1);
+
+    const patch = (body: unknown) => app.request(`/api/promotions/${created.id}`, {
+      method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+    });
+    const [first, second] = await Promise.all([
+      patch({ revision: created.revision, certificateNumber: 'REG-A' }),
+      patch({ revision: created.revision, notes: 'Second staff note' }),
+    ]);
+    const responses = [first, second];
+    const saved = responses.find((response) => response.status === 200);
+    const conflicted = responses.find((response) => response.status === 409);
+    expect(saved).toBeDefined();
+    expect(conflicted).toBeDefined();
+    expect(await conflicted!.json()).toMatchObject({ error: { code: 'conflict', details: { reason: ['revision_conflict'] } } });
+    const savedBody = await saved!.json() as { data: { revision: number; certificateNumber: string | null; notes: string | null } };
+    expect(savedBody.data.revision).toBe(2);
+
+    // A later stale edit from revision 1 still gets 409 without writing another audit or overwriting the saved fields.
+    const stale = await patch({ revision: 1, certificateNumber: 'STALE' });
+    expect(stale.status).toBe(409);
+    const [stored] = (await f.service.listPromotions(f.gymId, { memberId: f.member.id })).data;
+    expect(stored).toMatchObject({ id: created.id, revision: 2, certificateNumber: savedBody.data.certificateNumber, notes: savedBody.data.notes });
+    const audits = await database.forGym(f.gymId, (tx) => tx.select().from(auditEvents)
+      .where(eq(auditEvents.targetId, created.id)).orderBy(asc(auditEvents.id)));
+    expect(audits.map((row) => row.action)).toEqual(['promotion.created', 'promotion.updated']);
+
+    // Reloading to revision 2 allows the next edit to save cleanly.
+    const next = await patch({ revision: stored!.revision, certificateNumber: 'REG-FINAL' });
+    expect(next.status).toBe(200);
+    expect(await next.json()).toMatchObject({ data: { id: created.id, revision: 3, certificateNumber: 'REG-FINAL' } });
   });
 });

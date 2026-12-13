@@ -3,9 +3,11 @@ import { instantLabel } from '../../lib/instant.js';
 import { useState, type FormEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { canStaff } from '@plaingym/shared';
+import type { Promotion } from '@plaingym/shared/contracts';
 import { useBootstrap } from '../../app/context.js';
 import type { ExtensionViewProps } from '../../lib/registries.js';
 import { ApiError } from '../../lib/api.js';
+import { Alert } from '../../components/ui/alert.js';
 import { Button } from '../../components/ui/button.js';
 import { Input } from '../../components/ui/input.js';
 import { Select } from '../../components/ui/select.js';
@@ -23,7 +25,10 @@ export function MemberRanksPanel({ gymId, memberId, promote, client = ranksClien
   const cache = useQueryClient(), key = ['ranks', gymId];
   const [programChoice, setProgram] = useState(''), [rankChoice, setRank] = useState('');
   const [message, setMessage] = useState(''), [busy, setBusy] = useState(false);
-  const [editing, setEditing] = useState<string | null>(null), [editMessage, setEditMessage] = useState('');
+  // Capture the revision and values read when opening Edit so a background refetch cannot silently overwrite another staff edit.
+  const [editing, setEditing] = useState<Pick<Promotion, 'id' | 'revision' | 'certificateNumber' | 'notes'> | null>(null);
+  const [editMessage, setEditMessage] = useState<{ kind: 'status' | 'conflict' | 'error'; text: string } | null>(null);
+  const staleEdit = editMessage?.kind === 'conflict';
   // A credential requirement's refusal of the last promotion: the form then asks for a reason to record it anyway.
   const [refusal, setRefusal] = useState<RequirementRefusal | null>(null);
   const catalog = useQuery({ queryKey: [...key, 'profile-catalog'], queryFn: async () => {
@@ -71,27 +76,34 @@ export function MemberRanksPanel({ gymId, memberId, promote, client = ranksClien
     }
     finally { setBusy(false); }
   }
-  async function saveEdit(entry: { id: string; certificateNumber: string | null; notes: string | null }, event: FormEvent<HTMLFormElement>) {
+  async function saveEdit(target: Pick<Promotion, 'id' | 'revision' | 'certificateNumber' | 'notes'>, event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (staleEdit) return;
     const form = new FormData(event.currentTarget);
     // Send only the fields staff changed, so an untouched field keeps its stored value (a one-line input drops
     // line breaks) and an edit of the other field by someone else isn't overwritten.
     const shown = (value: string | null) => (value ?? '').replace(/[\r\n]/g, '');
     const certificateNumber = String(form.get('certificateNumber') ?? ''), notes = String(form.get('notes') ?? '');
     const changes = {
-      ...(certificateNumber !== shown(entry.certificateNumber) ? { certificateNumber: certificateNumber.trim() || null } : {}),
-      ...(notes !== shown(entry.notes) ? { notes: notes.trim() || null } : {}),
+      ...(certificateNumber !== shown(target.certificateNumber) ? { certificateNumber: certificateNumber.trim() || null } : {}),
+      ...(notes !== shown(target.notes) ? { notes: notes.trim() || null } : {}),
     };
-    if (!Object.keys(changes).length) { setEditing(null); return; }
-    setBusy(true); setEditMessage('');
+    if (!Object.keys(changes).length) { setEditing(null); setEditMessage(null); return; }
+    setBusy(true); setEditMessage(null);
     try {
-      await client.call('updatePromotion', changes, entry.id);
+      await client.call('updatePromotion', { ...changes, revision: target.revision }, target.id);
       setEditing(null);
-      await cache.invalidateQueries({ queryKey: key }); setEditMessage(text('saved'));
+      await cache.invalidateQueries({ queryKey: key }); setEditMessage({ kind: 'status', text: text('saved') });
     } catch (error) {
-      setEditMessage(text(error instanceof ApiError && error.status === 409 ? 'conflict' : 'error'));
+      // Only a stale revision is fixed by reloading; another 409 (an anonymized member) keeps the generic conflict text.
+      const status = error instanceof ApiError ? error.status : 0;
+      const stale = error instanceof ApiError && status === 409 && error.reason.includes('revision_conflict');
+      setEditMessage(stale ? { kind: 'conflict', text: text('editConflict') }
+        : { kind: 'error', text: text(status === 409 ? 'conflict' : 'error') });
     } finally { setBusy(false); }
   }
+  const cancelEdit = () => { setEditing(null); setEditMessage(null); };
+  const reloadEdit = async () => { setEditing(null); setEditMessage(null); await cache.invalidateQueries({ queryKey: key }); };
   const retry = () => void cache.invalidateQueries({ queryKey: key });
   if (history.isPending || catalog.isPending) return <LoadingState label={text('loading')}/>;
   if (!history.data || !catalog.data) return <ErrorState message={text('loadFailed')} onRetry={retry}/>;
@@ -101,7 +113,7 @@ export function MemberRanksPanel({ gymId, memberId, promote, client = ranksClien
   return <section className="grid items-start gap-6 lg:grid-cols-2">
     <div className="min-w-0 space-y-4">
       <h2 className="text-lg font-semibold">{text('history')}</h2>
-      {editMessage && <p role="status" className="rounded-md border border-border bg-muted p-3 text-sm">{editMessage}</p>}
+      {editMessage?.kind === 'status' && <p role="status" className="rounded-md border border-border bg-muted p-3 text-sm">{editMessage.text}</p>}
       {!history.data.length && <p className="text-sm text-muted-foreground">{text('noHistory')}</p>}
       <ol className="space-y-3">{history.data.map((entry) => {
         const entryProgram = catalog.data.programs.find((item) => item.id === entry.programId)?.name ?? '';
@@ -115,16 +127,18 @@ export function MemberRanksPanel({ gymId, memberId, promote, client = ranksClien
               <p className="text-sm text-muted-foreground">{text('system')}: {catalog.data.systems.find((item) => item.id === entry.rankSystemId)?.name}</p>
               <p className="text-sm"><time dateTime={entry.promotedAt}>{instantLabel(entry.promotedAt, timezone)}</time></p>
             </div>
-            {promote && editing !== entry.id && <Button type="button" variant="outline" size="sm" className="shrink-0" disabled={busy}
-              aria-label={text('edit') + ' ' + heading} onClick={() => { setEditMessage(''); setEditing(entry.id); }}>{text('edit')}</Button>}
+            {promote && editing?.id !== entry.id && <Button type="button" variant="outline" size="sm" className="shrink-0" disabled={busy}
+              aria-label={text('edit') + ' ' + heading}
+              onClick={() => { setEditMessage(null); setEditing({ id: entry.id, revision: entry.revision, certificateNumber: entry.certificateNumber, notes: entry.notes }); }}>{text('edit')}</Button>}
           </div>
-          {editing === entry.id ? <form onSubmit={(event) => void saveEdit(entry, event)} className="space-y-3 border-t border-border pt-3">
+          {editing?.id === entry.id ? <form key={editing.id + ':' + editing.revision} onSubmit={(event) => void saveEdit(editing, event)} className="space-y-3 border-t border-border pt-3">
+            {editMessage && editMessage.kind !== 'status' && <Alert variant="error" focusOnReveal>{editMessage.text}</Alert>}
             <fieldset disabled={busy} className="min-w-0 space-y-3">
-              <Field label={text('certificateNumber')}><Input name="certificateNumber" maxLength={100} defaultValue={entry.certificateNumber ?? ''}/></Field>
-              <Field label={text('notes')}><Input name="notes" defaultValue={entry.notes ?? ''}/></Field>
+              <Field label={text('certificateNumber')}><Input name="certificateNumber" maxLength={100} defaultValue={editing.certificateNumber ?? ''}/></Field>
+              <Field label={text('notes')}><Input name="notes" defaultValue={editing.notes ?? ''}/></Field>
               <div className="flex flex-wrap gap-2">
-                <Button type="submit" className="w-full sm:w-auto">{text('save')}</Button>
-                <Button type="button" variant="outline" className="w-full sm:w-auto" onClick={() => setEditing(null)}>{text('cancel')}</Button>
+                <Button type="submit" className="w-full sm:w-auto" disabled={staleEdit}>{text('save')}</Button>
+                <Button type="button" variant="outline" className="w-full sm:w-auto" onClick={staleEdit ? () => void reloadEdit() : cancelEdit}>{text(staleEdit ? 'reload' : 'cancel')}</Button>
               </div>
             </fieldset>
           </form> : <>

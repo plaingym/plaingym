@@ -142,8 +142,8 @@ class Sweep {
       // OpenAPI cannot express the text/PDF refinement: the default empty body is not a valid version.
       'POST /api/waivers/templates/{templateId}/versions': { name: this.to.name + ' liability waiver', kind: 'waiver',
         body: 'Cross-gym terms', expectedVersion: 1 },
-      // OpenAPI cannot express the at-least-one-change refinement: send a valid certificate number to reach the gym boundary.
-      'PATCH /api/promotions/{id}': { certificateNumber: 'CROSS-GYM-1' },
+      // OpenAPI cannot express the at-least-one-change refinement: send a valid revision and certificate number to reach the gym boundary.
+      'PATCH /api/promotions/{id}': { revision: 1, certificateNumber: 'CROSS-GYM-1' },
       'POST /api/links/onboarding/signature-images': { memberId: ids.memberId, pngBase64: this.pngBase64 },
       'POST /api/portal/household/waivers/signature-images': { memberId: ids.memberId, pngBase64: this.pngBase64 },
       'POST /api/portal/waivers/signature-images': { memberId: ids.memberId, pngBase64: this.pngBase64 },

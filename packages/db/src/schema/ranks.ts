@@ -34,11 +34,12 @@ export const memberRanks = pgTable('member_ranks', {
   ...base(), memberId: uuid('member_id').notNull(), programId: uuid('program_id').notNull(), rankId: uuid('rank_id').notNull(),
   rankSystemId: uuid('rank_system_id').notNull(),
   subRank: integer('sub_rank').notNull().default(0), promotedAt: instant('promoted_at').notNull(),
-  promotedBy: uuid('promoted_by'), notes: text('notes'), certificateNumber: text('certificate_number'),
+  promotedBy: uuid('promoted_by'), notes: text('notes'), certificateNumber: text('certificate_number'), ...revision(),
 }, (t) => [...scoped('member_ranks', t), ref('member_ranks_member_fk', t.gymId, t.memberId, members),
   foreignKey({ name: 'member_ranks_rank_fk', columns: [t.gymId, t.rankId, t.rankSystemId], foreignColumns: [ranks.gymId, ranks.id, ranks.rankSystemId] }),
   foreignKey({ name: 'member_ranks_program_fk', columns: [t.gymId, t.programId, t.rankSystemId], foreignColumns: [programs.gymId, programs.id, programs.rankSystemId] }),
   ref('member_ranks_staff_fk', t.gymId, t.promotedBy, staffProfiles),
   index('member_ranks_member_program_idx').on(t.gymId, t.memberId, t.programId, t.promotedAt),
   check('member_ranks_sub_rank_check', sql`${t.subRank} >= 0`),
-  check('member_ranks_certificate_number_check', sql`char_length(${t.certificateNumber}) between 1 and 100`)]).enableRLS();
+  check('member_ranks_certificate_number_check', sql`char_length(${t.certificateNumber}) between 1 and 100`),
+  revisionCheck('member_ranks_revision_check', t.revision)]).enableRLS();

@@ -57,7 +57,7 @@ export const rankReadSchema = rankSchema.extend({
 export const promotionSchema = z.strictObject({
   ...recordFields, memberId: idSchema, programId: idSchema, rankId: idSchema, rankSystemId: idSchema,
   subRank: nonnegativeInt, promotedAt: instantSchema, promotedBy: idSchema.nullable(), notes: z.string().nullable(),
-  certificateNumber: z.string().nullable(),
+  certificateNumber: z.string().nullable(), revision: revisionSchema,
 });
 export const createProgramRequestSchema = programSchema.pick({ name: true, rankSystemId: true, active: true });
 export const updateProgramRequestSchema = createProgramRequestSchema.partial().extend({ revision: revisionSchema })
@@ -82,10 +82,11 @@ export const createPromotionRequestSchema = z.strictObject({
   certificateNumber: promotionCertificateNumberSchema.nullable().optional(),
   overrideReason: credentialOverrideReasonSchema.optional(),
 });
-/** Staff with promotions.manage may edit a recorded promotion's certificate number or notes. */
+/** Staff with promotions.manage may edit a recorded promotion's certificate number or notes using compare-and-set revisions. */
 export const updatePromotionRequestSchema = z.strictObject({
   certificateNumber: promotionCertificateNumberSchema.nullable().optional(),
   notes: z.string().nullable().optional(),
+  revision: revisionSchema,
 }).refine((value) => value.certificateNumber !== undefined || value.notes !== undefined, 'Supply at least one change');
 /** A certificate number belongs to one member's promotion, so bulk promotion leaves it out. */
 export const bulkPromoteRequestSchema = createPromotionRequestSchema.omit({ memberId: true, certificateNumber: true }).extend({
