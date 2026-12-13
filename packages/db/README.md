@@ -614,6 +614,11 @@ most 5,000 characters (`members_staff_notes_length_check`). Member erasure clear
 Migration `0086_promotion_certificate_number.sql` adds `member_ranks.certificate_number`, nullable text for a
 promotion's certificate number, 1 to 100 characters (`member_ranks_certificate_number_check`). Member erasure clears it.
 
+Migration `0087_promotion_revision.sql` adds `member_ranks.revision` (integer, not null, default 1, checked positive by
+`member_ranks_revision_check`) so staff edits of a recorded promotion's certificate number or notes use compare-and-set
+revisions like other staff-editable rows. Existing promotions start at revision 1, and earlier releases omitting
+`revision` on insert receive default 1. It is included in gym exports.
+
 `databaseCode(error)` returns a database error's SQLSTATE code, also when Drizzle wraps the driver
 error as a cause. `isConnectionError(error)` says whether an error, or one of its causes, means the
 database itself is unusable: a lost, refused or timed-out connection (SQLSTATE class `08`, the
