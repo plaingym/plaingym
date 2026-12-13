@@ -10,11 +10,11 @@ import { LoadingState } from '../../components/ui/states.js';
 import { Card } from '../../components/ui/card.js';
 import { Alert, useRevealed } from '../../components/ui/alert.js';
 import { Disclosure } from '../../components/ui/disclosure.js';
-import { formattingLocale, listedLanguage } from '@plaingym/shared';
+import { formattingLocale, languagePacks, listedLanguage } from '@plaingym/shared';
 import { displayLocale, pageLanguage, t } from '../../lib/i18n.js';
 import { ApiError } from '../../lib/api.js';
 import { reloadPage } from '../../lib/reload.js';
-import { clearSetupChoice, pastGymDetails, readSetupChoice, restoreJobKey, saveSetupChoice, type SetupChoice } from '../../lib/setup-choice.js';
+import { clearSetupChoice, hasCountryChoice, pastGymDetails, readSetupChoice, restoreJobKey, saveSetupChoice, type SetupChoice } from '../../lib/setup-choice.js';
 import { bootstrapLanguage } from '../../lib/page-language.js';
 import { choiceSummary, CountryStep } from './country-step.js';
 import { useShellServices, bootstrapKey } from '../../app/context.js';
@@ -188,21 +188,30 @@ export function SetupWizard({ client = setupClient, registries = createRegistrie
   // follows "Start fresh" (step 1) when nothing is kept yet, and opens again from steps 1 and 2 to change the choice.
   const [choice, setChoice] = useState<SetupChoice | null>(() => readSetupChoice());
   const [choosing, setChoosing] = useState(false);
-  const countryScreen = !held && (choosing ? step === 1 || step === 2 : step === 1 && choice === null);
-  const chooseCountry = (next: SetupChoice) => {
-    const kept = saveSetupChoice(next);
+  const hasCountry = hasCountryChoice(choice);
+  const countryScreen = !held && (choosing ? step === 1 || step === 2 : step === 1 && !hasCountry);
+  const reloadInChoice = (language: string, region?: string) => {
     // The page loads one language: it starts again in the chosen one, which the page start reads from the kept choice.
     // A browser that can't keep it would lose it on that reload, so the wizard stays in this page's language instead.
-    if (kept && (next.language !== pageLanguage() || formattingLocale(next.language, next.region) !== displayLocale())) {
-      // A `?lang=` in the address would win over the choice just made.
-      const address = new URL(window.location.href);
-      if (address.searchParams.has('lang')) { address.searchParams.delete('lang'); window.history.replaceState(window.history.state, '', address); }
-      if (step === 1) try { sessionStorage.setItem(freshReloadKey, '1'); } catch { /* storage off */ }
-      // The country screen stays until the page starts again, so nothing is typed into a form about to be thrown away.
-      reloadPage();
-      return;
-    }
+    if (language === pageLanguage() && (!region || formattingLocale(language, region) === displayLocale())) return false;
+    // A `?lang=` in the address would win over the choice just made.
+    const address = new URL(window.location.href);
+    if (address.searchParams.has('lang')) { address.searchParams.delete('lang'); window.history.replaceState(window.history.state, '', address); }
+    if (step === 1) try { sessionStorage.setItem(freshReloadKey, '1'); } catch { /* storage off */ }
+    // The current screen stays until the page starts again, so nothing is typed into a form about to be thrown away.
+    reloadPage();
+    return true;
+  };
+  const chooseCountry = (next: SetupChoice) => {
+    if (saveSetupChoice(next) && reloadInChoice(next.language, next.region)) return;
     setChoice(next); setChoosing(false);
+  };
+  const chooseStartLanguage = (language: string) => {
+    const listed = listedLanguage(language);
+    if (!listed) return;
+    const next: SetupChoice = choice ? { ...choice, language: listed } : { language: listed };
+    if (saveSetupChoice(next) && reloadInChoice(next.language, next.region)) return;
+    setChoice(next);
   };
   const [restoreState, setRestoreState] = useState<'running' | 'failed' | 'restored' | null>(null);
   const [restoreFailure, setRestoreFailure] = useState<{ reason: SetupRestoreFailureReason; staged: boolean } | null>(null);
@@ -454,11 +463,13 @@ export function SetupWizard({ client = setupClient, registries = createRegistrie
       <h2 ref={heading} tabIndex={-1} className="scroll-mt-4 text-xl font-semibold focus:outline-none">{countryScreen ? t('setup/country:title')
         : googlePage ? t('setup/google-step:title') : t('setup/setup:step' + step)}</h2>
       {error && <Alert ref={errorBox} tabIndex={-1} variant="error">{say(error)}</Alert>}
-      {countryScreen ? <CountryStep initial={choice} onChoose={chooseCountry} /> : <>
+      {/* Back only right after "Start fresh": once a gym is reserved the server refuses a restore. */}
+      {countryScreen ? <CountryStep initial={choice} onChoose={chooseCountry}
+        onBack={!choosing && status.data?.currentStep === 0 ? () => setOverride(0) : undefined} /> : <>
       {/* Until the gym details save it, the chosen country can be changed from steps 1 and 2. */}
       {((step === 1 || step === 2) && !held) && <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-        <span>{choice ? choiceSummary(choice) : t('setup/country:none')}</span>
-        <Button type="button" variant="outline" disabled={busy} onClick={() => setChoosing(true)}>{t(choice ? 'setup/country:change' : 'setup/country:choose')}</Button></div>}
+        <span>{hasCountry ? choiceSummary(choice) : t('setup/country:none')}</span>
+        <Button type="button" variant="outline" disabled={busy} onClick={() => setChoosing(true)}>{t(hasCountry ? 'setup/country:change' : 'setup/country:choose')}</Button></div>}
       {/* A failed restore is step 0's news: once the owner starts fresh, later steps don't repeat it. */}
       {step === 0 && (restoreFailure ? <Alert variant="error"><p>{t('setup/setup:restoreFailure.' + restoreFailure.reason)}</p>
         {restoreFailure.staged && <p>{t('setup/setup:restoreStaged')}</p>}</Alert>
@@ -516,8 +527,19 @@ export function SetupWizard({ client = setupClient, registries = createRegistrie
           setError((shown) => shown === 'restoreUnanswered' ? null : shown);
         }}>{t('setup/setup:back')}</Button>}>
         <p>{t('setup/setup:restoreHint')}</p><Destination /><Field name="snapshotPrefix" hint={t('setup/setup:snapshotPrefixHint')} /><Field name="privateKey" type="password" />
-      </Form> : <SetupActions><Button disabled={busy} onClick={() => void run(async () => { await client.call('start', { choice: 'fresh' }); setOverride(1); })}>{t('setup/setup:fresh')}</Button>
-        <Button variant="outline" onClick={() => { setRestore(true); setRestoreState(null); setRestoreFailure(null); setUnreachable(false); setThrottled(false); }}>{t('setup/setup:restore')}</Button></SetupActions>)}
+      </Form> : <div className="space-y-4">
+        <div className="grid min-w-0 gap-2">
+          <Label htmlFor="setup-language">{t('setup/country:language')}</Label>
+          {/* A listed `?lang=` wins over the kept choice, as at the page's start. A change reloads the page, which
+              would lose a failed restore's message, so none is offered while one shows. */}
+          <Select id="setup-language" value={listedLanguage(new URLSearchParams(window.location.search).get('lang')) ?? choice?.language ?? pageLanguage()}
+            disabled={restoreFailure !== null} onChange={(event) => chooseStartLanguage(event.target.value)}>
+            {languagePacks.map((pack) => <option key={pack.tag} value={pack.tag} lang={pack.tag}>{pack.name}</option>)}
+          </Select>
+        </div>
+        <SetupActions><Button disabled={busy} onClick={() => void run(async () => { await client.call('start', { choice: 'fresh' }); setOverride(1); })}>{t('setup/setup:fresh')}</Button>
+          <Button variant="outline" onClick={() => { setRestore(true); setRestoreState(null); setRestoreFailure(null); setUnreachable(false); setThrottled(false); }}>{t('setup/setup:restore')}</Button></SetupActions>
+      </div>)}
       {step >= 2 && session.isPending ? <LoadingState label={t('setup/setup:loading')} />
       : step >= 2 && session.isError && !session.data ? <><Alert variant="error">{t('setup/setup:sessionFailed')}</Alert>
         <SetupActions><Button type="button" disabled={session.isFetching} onClick={() => void session.refetch()}>{t('setup/setup:retry')}</Button></SetupActions></>
@@ -533,12 +555,12 @@ export function SetupWizard({ client = setupClient, registries = createRegistrie
           await client.call('gym', { name: text(data, 'gymName'), timezone: text(data, 'timezone'), currency: text(data, 'currency').toUpperCase(),
             address: text(data, 'address').trim() ? { line1: text(data, 'address').trim() } : {}, branding: { logoKey: null, primaryColor: text(data, 'primaryColor') || null },
             // The country screen's language and country; without a choice the gym keeps English and no country.
-            ...(choice ? { language: choice.language, region: choice.region } : {}), revision });
+            ...(choice ? { language: choice.language, ...(choice.region ? { region: choice.region } : {}) } : {}), revision });
           // The gym holds them now; the page reads its language from the gym from here on.
           clearSetupChoice(); setChoice(null); await refresh();
         }}><Field name="gymName" /><Field name="timezone" value={hostZone.zone} hint={t('setup/setup:' + (hostZone.fallback && !zoneEdited ? 'timezoneFallback' : 'timezoneHint'))} onEdit={() => setZoneEdited(true)} />
           {/* The kept choice's currency, which its summary above shows, wins over a draft typed before the country changed. */}
-          <DraftContext.Provider value={choice ? { ...draft.values, currency: choice.currency } : draft.values}>
+          <DraftContext.Provider value={choice?.currency ? { ...draft.values, currency: choice.currency } : draft.values}>
             <Field name="currency" value={choice?.currency ?? 'USD'} maxLength={3} short /></DraftContext.Provider><Field name="address" required={false} /><Field name="primaryColor" type="color" value="#155e55" check={null} /></Form>}
         {step === 3 && <Form action={async (data) => {
           const selected = data.getAll('packs').map(String);

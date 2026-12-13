@@ -63,6 +63,7 @@ describe('the setup wizard\'s start and country screens', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Back' }));
     await userEvent.click(screen.getByRole('button', { name: 'Start fresh' }));
     expect(await screen.findByRole('heading', { name: 'Where is your gym?' })).toBeDefined();
+    expect(screen.getByRole('button', { name: 'Back' })).toBeDefined();
     expect(screen.queryByText(/Step \d+ of 9/)).toBeNull();
     await pick('Brasil', 'Brazil (Brasil)');
     expect(field('Language').value).toBe('pt-BR');
@@ -144,6 +145,7 @@ describe('the setup wizard\'s start and country screens', () => {
     expect(await screen.findByRole('heading', { name: 'Create your owner account' })).toBeDefined();
     await userEvent.click(screen.getByRole('button', { name: 'Change country' }));
     expect(await screen.findByRole('heading', { name: 'Where is your gym?' })).toBeDefined();
+    expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
     expect(screen.getByRole('combobox', { name: 'Country' })).toHaveProperty('value', 'Brazil (Brasil)');
     expect(field('Language').value).toBe('en');
   });
@@ -202,5 +204,72 @@ describe('the setup wizard\'s start and country screens', () => {
     expect(await screen.findByRole('heading', { name: 'Setup complete' })).toBeDefined();
     expect(JSON.stringify(body(fetcher, '/api/setup/restore'))).not.toMatch(/pt-BR|BRL|"BR"/);
     await waitFor(() => expect(readSetupChoice()).toBeNull());
+  });
+  it('chooses a language on the start screen for restore or fresh start, and Back returns there', async () => {
+    start();
+    expect(await screen.findByRole('heading', { name: 'Start fresh or restore a backup' })).toBeDefined();
+    expect(field('Language').value).toBe('en');
+    await userEvent.selectOptions(field('Language'), 'pt-BR');
+    expect(readSetupChoice()).toEqual({ language: 'pt-BR' });
+    expect(sessionStorage.getItem('setup.freshReload')).toBeNull();
+    expect(reloadPage).toHaveBeenCalledOnce();
+    cleanup();
+    await loadLanguage('pt-BR', null);
+    start();
+    expect(await screen.findByRole('heading', { name: 'Começar do zero ou restaurar um backup' })).toBeDefined();
+    expect(field('Idioma').value).toBe('pt-BR');
+    // The chosen language reaches the restore form.
+    await userEvent.click(screen.getByRole('button', { name: 'Restaurar um backup' }));
+    expect(screen.getByLabelText('ID do snapshot')).toBeDefined();
+    await userEvent.click(screen.getByRole('button', { name: 'Voltar' }));
+    // A fresh start still asks the country with the chosen language preselected, and Back returns to the start screen.
+    await userEvent.click(screen.getByRole('button', { name: 'Começar do zero' }));
+    expect(await screen.findByRole('heading', { name: 'Onde fica sua academia?' })).toBeDefined();
+    expect(field('Idioma').value).toBe('pt-BR');
+    await userEvent.click(screen.getByRole('button', { name: 'Voltar' }));
+    expect(await screen.findByRole('heading', { name: 'Começar do zero ou restaurar um backup' })).toBeDefined();
+  });
+  it('keeps the start screen language when a country is picked, filling only the currency', async () => {
+    localStorage.setItem('setup.country', JSON.stringify({ language: 'pt-BR' }));
+    await loadLanguage('pt-BR', null);
+    start();
+    await userEvent.click(await screen.findByRole('button', { name: 'Começar do zero' }));
+    await screen.findByRole('heading', { name: 'Onde fica sua academia?' });
+    const search = screen.getByRole('combobox', { name: 'País' });
+    await userEvent.type(search, 'US');
+    await userEvent.keyboard('{Enter}');
+    expect(field('Idioma').value).toBe('pt-BR');
+    await userEvent.click(screen.getByRole('button', { name: 'Continuar' }));
+    expect(readSetupChoice()).toEqual({ region: 'US', language: 'pt-BR', currency: 'USD' });
+  });
+  it('offers no Back to the start screen once a gym is reserved, which a restore would be refused', async () => {
+    start(1);
+    expect(await screen.findByRole('heading', { name: 'Where is your gym?' })).toBeDefined();
+    expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
+  });
+  it('shows the language a listed ?lang= put on the page, over the kept one, and lets it be changed', async () => {
+    localStorage.setItem('setup.country', JSON.stringify({ language: 'en' }));
+    window.history.replaceState(null, '', '/setup?lang=pt-BR');
+    try {
+      await loadLanguage('pt-BR', null);
+      start();
+      await screen.findByRole('heading', { name: 'Começar do zero ou restaurar um backup' });
+      expect(field('Idioma').value).toBe('pt-BR');
+      await userEvent.selectOptions(field('Idioma'), 'en');
+      expect(window.location.search).toBe('');
+      expect(reloadPage).toHaveBeenCalledOnce();
+    } finally { window.history.replaceState(null, '', '/'); }
+  });
+  it('keeps the start screen language for the country step even when storage is off', async () => {
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('storage off'); });
+    try {
+      start();
+      await screen.findByRole('heading', { name: 'Start fresh or restore a backup' });
+      await userEvent.selectOptions(field('Language'), 'pt-BR');
+      expect(reloadPage).not.toHaveBeenCalled();
+      await userEvent.click(screen.getByRole('button', { name: 'Start fresh' }));
+      expect(await screen.findByRole('heading', { name: 'Where is your gym?' })).toBeDefined();
+      expect(field('Language').value).toBe('pt-BR');
+    } finally { setItem.mockRestore(); }
   });
 });

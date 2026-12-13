@@ -2126,6 +2126,18 @@ describe('setup wizard restore progress', () => {
     expect(screen.getByRole('heading', { name: 'Start fresh or restore a backup' })).toBeDefined();
     expect(screen.queryByText(unavailableText)).toBeNull();
   });
+  it('offers no language change on the start screen while a restore failure shows, which a reload would lose', async () => {
+    restorePolls = [failed('credentials_rejected', false)];
+    await startRestore();
+    expect(await screen.findByText(rejectedText)).toBeDefined();
+    const back = screen.queryByRole('button', { name: 'Back' });
+    if (back) await userEvent.click(back);
+    expect((screen.getByLabelText('Language') as HTMLSelectElement).disabled).toBe(true);
+    // Trying the restore again puts the message away, and the choice is offered again.
+    await userEvent.click(screen.getByRole('button', { name: 'Restore a backup' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect((screen.getByLabelText('Language') as HTMLSelectElement).disabled).toBe(false);
+  });
 
   const pollFailedText = 'Could not read restore progress. Reload this page to retry.';
   /** An answer the test sends when it chooses. */

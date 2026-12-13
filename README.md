@@ -235,6 +235,7 @@ machine translated and hasn't been reviewed by a person yet.
 
 - Pick the gym's country and language in the setup wizard after **Start fresh**, or later in
   **Settings → Gym details → Language and region**. Dates, numbers and money follow the country.
+  The wizard's first screen also offers its language, so a restore can be run in it.
 - Members and staff can choose a language of their own, and visitors can switch on the
   public pages while the gym allows it. The kiosk shows the gym's language.
 - What your gym writes, and the names that come from content packs, stay as written.

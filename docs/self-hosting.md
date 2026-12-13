@@ -83,19 +83,21 @@ server. When a step fails, the message at the top of the step is scrolled into v
 
 The wizard's steps:
 
-1. **Start fresh or restore a backup.** A restore needs the bucket, its
-   credentials, the snapshot ID and your backup private key (see
-   [Restore](#restore)), and skips the country screen below.
+1. **Start fresh or restore a backup.** You can choose the wizard's language
+   here before continuing. A restore needs the bucket, its credentials, the
+   snapshot ID and your backup private key (see [Restore](#restore)), and skips
+   the country screen below.
 
    When you choose **Start fresh**, **Where is your gym?** follows: find your
    country by its name (in English or its own language, such as Brasil) or its
    two-letter code. It fills the gym's language (the country's own when the app
-   has it, else English), the country that sets date, number and money formats,
-   and the billing currency (US dollars when the app can't bill in the
-   country's currency); change any of them before you continue. The wizard
-   switches to the chosen language at once. The choice stays in this browser
-   until the gym details step saves it, and **Change country** reopens the
-   screen from steps 2 and 3.
+   has it, else English; a language you chose on the first step stays), the
+   country that sets date, number and money formats, and the billing currency
+   (US dollars when the app can't bill in the country's currency); change any of
+   them before you continue, or choose **Back** to return to the start screen.
+   The wizard switches to the chosen language at once. The choice stays in this
+   browser until the gym details step saves it, and **Change country** reopens
+   the screen from steps 2 and 3.
 2. **Owner account**: your name and email, and a password if the install has no
    email yet.
 3. **Gym details**: name, timezone, address, billing currency and brand color,

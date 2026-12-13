@@ -51,10 +51,11 @@ describe('country defaults', () => {
 
 describe('the setup wizard\'s kept choice', () => {
   const stored = (value: unknown) => ({ getItem: () => JSON.stringify(value) });
-  it('reads a listed country, language and currency, and nothing else', () => {
+  it('reads a listed country, language and currency, or just a listed language, and nothing else', () => {
     expect(readSetupChoice(stored({ region: 'BR', language: 'pt-br', currency: 'BRL' }))).toEqual({ region: 'BR', language: 'pt-BR', currency: 'BRL' });
+    expect(readSetupChoice(stored({ language: 'pt-br' }))).toEqual({ language: 'pt-BR' });
     for (const value of [null, {}, { region: 'XX', language: 'en', currency: 'USD' }, { region: 'BR', language: 'fr', currency: 'EUR' },
-      { region: 'BR', language: 'en', currency: 'real' }, 'BR'])
+      { region: 'BR', language: 'en', currency: 'real' }, { region: 'BR', language: 'en' }, { language: 'en', currency: 'USD' }, 'BR'])
       expect(readSetupChoice(stored(value))).toBeNull();
     expect(readSetupChoice({ getItem: () => '{not json' })).toBeNull();
     expect(readSetupChoice(undefined)).toBeNull();

@@ -6,8 +6,8 @@ installer's `SETUP_TOKEN` in `X-Setup-Token`; only setup status stays open.
 Later steps require the original owner's session. Progress
 lives in `gyms.settings.setup` and uses the gym revision. Completed setup is closed.
 
-The wizard shows the language its country screen chose before the gym holds it, so it
-sends that language in `X-Setup-Language` with every setup request, and the setup
+The wizard shows the language chosen on its start or country screen before the gym holds
+it, so it sends that language in `X-Setup-Language` with every setup request, and the setup
 routes, the installer token's refusal included, answer in it (`setup.language.ts`).
 On the routes before an owner exists, so do the refusals core raises ahead of the
 handler: another origin, the install rate limit, a body over its size limit or one

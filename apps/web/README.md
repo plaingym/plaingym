@@ -41,8 +41,8 @@ T1 below point there. This section covers the shared components and how the code
 **Language and display locale.** `src/main.tsx` loads the page's language (`src/lib/page-language.ts`, from the
 shell bootstrap) before it imports the app, and `t` (`src/lib/i18n.ts`) then shows that language with English for
 anything its catalog lacks; a language change reloads the page (`reloadPage` in `src/lib/reload.ts`). `displayLocale()`
-is the page's formatting locale: `en` for an English gym with no country, as before. On `/setup`, the language the
-wizard's country screen chose wins while it is kept in the browser (`src/lib/setup-choice.ts`), since no gym holds it yet;
+is the page's formatting locale: `en` for an English gym with no country, as before. On `/setup`, the language chosen on
+the wizard's start or country screen wins while it is kept in the browser (`src/lib/setup-choice.ts`), since no gym holds it yet;
 a listed language in `?lang=` wins over it, and before a gym exists applies with no choice kept too. Once setup is past
 the gym details or complete, even through another
 browser, the page forgets the choice and shows the gym's language, or a listed `?lang=` of its address while the

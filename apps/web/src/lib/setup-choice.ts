@@ -5,26 +5,37 @@
 import { countries, listedLanguage } from '@plaingym/shared';
 
 export interface SetupChoice {
-  /** ISO 3166 alpha-2 country. */
-  readonly region: string;
   /** A listed language pack's tag. */
   readonly language: string;
-  /** ISO 4217 currency in capitals. */
+  /** ISO 3166 alpha-2 country, once chosen on the country screen. */
+  readonly region?: string;
+  /** ISO 4217 currency in capitals, once chosen on the country screen. */
+  readonly currency?: string;
+}
+
+export interface CountryChoice extends SetupChoice {
+  readonly region: string;
   readonly currency: string;
 }
+
+/** Whether the kept choice includes a country and currency from the country screen (not just the start screen's language). */
+export const hasCountryChoice = (choice: SetupChoice | null): choice is CountryChoice =>
+  Boolean(choice?.region && choice?.currency);
 
 const storageKey = 'setup.country';
 type Reader = Pick<Storage, 'getItem'>;
 const storage = (): Storage | undefined => { try { return window.localStorage; } catch { return undefined; } };
 
-/** The kept choice, or null when there is none or it no longer names a listed country, language and currency. */
+/** The kept choice, or null when there is none or it no longer names a listed language (and country and currency when set). */
 export function readSetupChoice(from: Reader | undefined = storage()): SetupChoice | null {
   try {
     const value = JSON.parse(from?.getItem(storageKey) ?? 'null') as Partial<Record<keyof SetupChoice, unknown>> | null;
     const { region, language, currency } = value ?? {};
-    if (typeof region !== 'string' || !/^[A-Z]{2}$/.test(region) || !Object.hasOwn(countries, region)) return null;
     const listed = typeof language === 'string' ? listedLanguage(language) : undefined;
-    if (!listed || typeof currency !== 'string' || !/^[A-Z]{3}$/.test(currency)) return null;
+    if (!listed) return null;
+    if (region === undefined && currency === undefined) return { language: listed };
+    if (typeof region !== 'string' || !/^[A-Z]{2}$/.test(region) || !Object.hasOwn(countries, region)) return null;
+    if (typeof currency !== 'string' || !/^[A-Z]{3}$/.test(currency)) return null;
     return { region, language: listed, currency };
   } catch {
     return null;
