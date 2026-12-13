@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import AxeBuilder from '@axe-core/playwright';
 import { expect, type Page } from '@playwright/test';
+import { withoutTransitions } from '../responsive.js';
 import { gymOrigin, test } from '../support.js';
 
 const viewports = [
@@ -22,8 +23,8 @@ async function shellTargets(page: Page) {
   expect(small, 'shell touch targets under 44 px').toEqual([]);
 }
 async function shellAxe(page: Page) {
-  const result = await new AxeBuilder({ page }).include('header').include('#admin-navigation').include('footer')
-    .withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
+  const result = await withoutTransitions(page, () => new AxeBuilder({ page }).include('header').include('#admin-navigation').include('footer')
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze());
   expect(result.violations.map((violation) => violation.id)).toEqual([]);
 }
 
@@ -46,7 +47,7 @@ for (const { name, viewport, hasTouch } of viewports) {
     const hrefs = await nav.getByRole('link').evaluateAll((links) => links.map((link) => link.getAttribute('href')!));
     expect(hrefs.length).toBeGreaterThan(5);
     await shellTargets(page);
-    const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
+    const axe = await withoutTransitions(page, () => new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze());
     await info.attach(`${name}-dashboard-accessibility`, { body: JSON.stringify(axe.violations, null, 2), contentType: 'application/json' });
     expect(axe.violations.map((violation) => violation.id)).toEqual([]);
     for (const href of hrefs) {

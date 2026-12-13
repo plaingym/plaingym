@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import AxeBuilder from '@axe-core/playwright';
+import { withoutTransitions } from '../responsive.js';
 import { test, expect, gymOrigin, gymTimezone, showWeek, wall, type Person, type RecordId } from '../support.js';
 
 test('import → schedule → coach check-in → kiosk → promote persists across pages', async ({ page, browser, install }, info) => {
@@ -106,7 +107,7 @@ test('import → schedule → coach check-in → kiosk → promote persists acro
     await expect(kiosk.getByText('Already checked in', { exact: true })).toBeVisible();
     await kiosk.getByRole('listitem').filter({ hasText: 'Robin R.' }).getByRole('button', { name: /QA evening class/ }).click();
     await expect(kiosk.getByText('Checked in', { exact: true })).toBeVisible();
-    const axe = await new AxeBuilder({ page: kiosk }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
+    const axe = await withoutTransitions(kiosk, () => new AxeBuilder({ page: kiosk }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze());
     await info.attach('kiosk-accessibility', { body: JSON.stringify(axe.violations, null, 2), contentType: 'application/json' });
     expect(axe.violations).toEqual([]);
     await kiosk.getByRole('button', { name: 'Done', exact: true }).click();

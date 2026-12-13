@@ -3,6 +3,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { mkdir, writeFile } from 'node:fs/promises';
 import type { Page, TestInfo } from '@playwright/test';
 import { addDays, localDate } from '../dates.js';
+import { withoutTransitions } from '../responsive.js';
 import { test, expect, gymOrigin, type Person, type RecordId } from '../support.js';
 
 async function capture(page: Page, info: TestInfo, name: string) {
@@ -11,7 +12,7 @@ async function capture(page: Page, info: TestInfo, name: string) {
     small: [...document.querySelectorAll('dialog[open] button, dialog[open] input:not([type=checkbox]):not([type=radio]), dialog[open] select')]
       .filter(element => { const box = element.getBoundingClientRect(); return box.width > 0 && box.height < 44; }).map(element => element.textContent) }));
   expect(dimensions.scroll).toBeLessThanOrEqual(dimensions.width); expect(dimensions.small).toEqual([]);
-  const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
+  const axe = await withoutTransitions(page, () => new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze());
   expect(axe.violations.map(row => row.id)).toEqual([]);
   await mkdir('coverage/price-changes', { recursive: true });
   const body = await dialog.screenshot();
