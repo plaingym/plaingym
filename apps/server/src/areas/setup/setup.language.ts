@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// The wizard shows the language its first screen chose before the gym holds it: before an owner exists there is no gym
+// The wizard shows the language its country screen chose before the gym holds it: before an owner exists there is no gym
 // or person to read one from, and until the gym details are saved the gym is still in English. So the wizard sends the
 // language it shows in a header, and setup's routes answer in it.
 import { AppError, englishLanguage, listedLanguage } from '@plaingym/shared';

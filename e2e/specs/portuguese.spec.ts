@@ -191,7 +191,7 @@ async function populate(): Promise<Fixture> {
 }
 const gymRecords = () => cached('portuguese-gym', populate);
 
-test('a fresh install picks Brazil on the first screen and finishes setup in Portuguese', async ({ browser }, info) => {
+test('a fresh install picks Brazil and finishes setup in Portuguese', async ({ browser }, info) => {
   test.setTimeout(240_000);
   const { context, page } = await openPhone(browser);
   const button = (key: string) => page.getByRole('button', { name: pt(key), exact: true });
@@ -199,14 +199,14 @@ test('a fresh install picks Brazil on the first screen and finishes setup in Por
   const field = (key: string) => page.getByLabel(pt(key), { exact: true });
   try {
     await page.goto(origin + '/setup#token=' + process.env.E2E_SETUP_TOKEN);
+    await expect(page.getByRole('heading', { name: message('en', 'setup/setup:step0'), exact: true })).toBeVisible();
+    await page.getByRole('button', { name: message('en', 'setup/setup:fresh'), exact: true }).click();
     await expect(page.getByRole('heading', { name: message('en', 'setup/country:title'), exact: true })).toBeVisible();
     await page.getByRole('combobox', { name: message('en', 'setup/country:country'), exact: true }).fill('Brasil');
     await page.getByRole('option', { name: 'Brazil (Brasil)', exact: true }).click();
     await page.getByRole('button', { name: message('en', 'setup/country:continue'), exact: true }).click();
-    await expect(heading('setup/setup:step0')).toBeVisible();
-    await screen(page, info, 'setup-start');
-    await button('setup/setup:fresh').click();
     await expect(heading('setup/setup:step1')).toBeVisible();
+    await screen(page, info, 'setup-start');
     await field('setup/setup:ownerName').fill('Ana Lima');
     await field('setup/setup:email').fill(ownerEmail);
     await field('setup/setup:password').fill(password);

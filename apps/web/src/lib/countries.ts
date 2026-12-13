@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Country names and search for the country choice (the setup wizard's first screen and Settings → Language and region).
+// Country names and search for the country choice (the setup wizard's country screen and Settings → Language and region).
 // Names come from `Intl.DisplayNames`: in the screen's language, in English, and in the country's own first official
 // language, so "Brazil", "Brasil" and "BR" all find Brazil.
 import { countries, languageForCountry } from '@plaingym/shared';

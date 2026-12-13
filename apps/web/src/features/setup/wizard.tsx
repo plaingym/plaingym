@@ -129,6 +129,15 @@ type Held = { kind: 'email'; to: string } | { kind: 'google'; check: GoogleClien
 const heldStep = { email: 5, google: 6, stripe: 6, backups: 7 } as const;
 /** Step 6 is the registered Stripe step; step 8 is the registered import step, which finishes setup itself. */
 const stripeStep = 'setupSteps.setup.stripe', finalStep = 'setupSteps.setup.import';
+/** One-shot flag so a language-change reload from the country step returns to step 1 instead of step 0. */
+const freshReloadKey = 'setup.freshReload';
+function takeFreshReload(): boolean {
+  try {
+    const held = sessionStorage.getItem(freshReloadKey) === '1';
+    if (held) sessionStorage.removeItem(freshReloadKey);
+    return held;
+  } catch { return false; }
+}
 /** Routes an existing website links to: paths, not translatable text. */
 const appPaths = ['/portal', '/join', '/trial', '/drop-in'].join(' · ');
 export function SetupWizard({ client = setupClient, registries = createRegistries() }: { client?: Client; registries?: ReturnType<typeof createRegistries> }) {
@@ -150,11 +159,12 @@ export function SetupWizard({ client = setupClient, registries = createRegistrie
   // A restore, from its request on, makes the status answer 404, and that answer would outlive a restore that then fails.
   const status = useQuery({ queryKey: key, queryFn: () => client.call('status'), retry: false,
     refetchOnWindowFocus: !jobId && !restoreSending, refetchOnReconnect: !jobId && !restoreSending });
+  const [freshReload] = useState(takeFreshReload);
   const [override, setOverride] = useState<number | null>(null), [held, setHeld] = useState<Held | null>(null);
   // Saved in this visit: while the status can't be reloaded its old answer would bring the owner form back.
   const [ownerSaved, setOwnerSaved] = useState(false);
   const step = Math.min(8, held ? heldStep[held.kind]
-    : override ?? Math.max(status.data?.currentStep ?? 0, ownerSaved && status.isError ? 2 : 0));
+    : override ?? Math.max(status.data?.currentStep ?? 0, ownerSaved && status.isError ? 2 : 0, freshReload ? 1 : 0));
   const heading = useRef<HTMLHeadingElement>(null);
   const registered = (id: string) => registries.setupSteps.all().find((entry) => entry.id === id && entry.enabled)?.component;
   const Stripe = registered(stripeStep), Final = registered(finalStep);
@@ -174,21 +184,25 @@ export function SetupWizard({ client = setupClient, registries = createRegistrie
   const [unsaved, setUnsaved] = useState(false);
   useEffect(() => { if (error !== null || conflictPending) setUnsaved(true); }, [error, conflictPending]);
   const [restore, setRestore] = useState(false);
-  // The first screen's country, language and currency, kept in the browser until the gym details save them. The screen
-  // comes before step 0 and opens again from steps 0 to 2 to change the choice.
+  // The country, language and currency choice, kept in the browser until the gym details save them. The screen
+  // follows "Start fresh" (step 1) when nothing is kept yet, and opens again from steps 1 and 2 to change the choice.
   const [choice, setChoice] = useState<SetupChoice | null>(() => readSetupChoice());
   const [choosing, setChoosing] = useState(false);
-  const countryScreen = !held && (choosing ? step <= 2 : step === 0 && !restore && choice === null);
+  const countryScreen = !held && (choosing ? step === 1 || step === 2 : step === 1 && choice === null);
   const chooseCountry = (next: SetupChoice) => {
-    const kept = saveSetupChoice(next); setChoice(next); setChoosing(false);
+    const kept = saveSetupChoice(next);
     // The page loads one language: it starts again in the chosen one, which the page start reads from the kept choice.
     // A browser that can't keep it would lose it on that reload, so the wizard stays in this page's language instead.
     if (kept && (next.language !== pageLanguage() || formattingLocale(next.language, next.region) !== displayLocale())) {
       // A `?lang=` in the address would win over the choice just made.
       const address = new URL(window.location.href);
       if (address.searchParams.has('lang')) { address.searchParams.delete('lang'); window.history.replaceState(window.history.state, '', address); }
+      if (step === 1) try { sessionStorage.setItem(freshReloadKey, '1'); } catch { /* storage off */ }
+      // The country screen stays until the page starts again, so nothing is typed into a form about to be thrown away.
       reloadPage();
+      return;
     }
+    setChoice(next); setChoosing(false);
   };
   const [restoreState, setRestoreState] = useState<'running' | 'failed' | 'restored' | null>(null);
   const [restoreFailure, setRestoreFailure] = useState<{ reason: SetupRestoreFailureReason; staged: boolean } | null>(null);
@@ -286,7 +300,7 @@ export function SetupWizard({ client = setupClient, registries = createRegistrie
     return () => { alive = false; clearInterval(timer); };
   }, [client, queries, jobId, unreachable, throttled, restoreAnswer]);
   const complete = done || restoreState === 'restored';
-  // A restored gym keeps the backup's own language and country: the first screen's choice served only the wizard.
+  // A restored gym keeps the backup's own language and country: the country screen's choice served only the wizard.
   useEffect(() => { if (restoreState === 'restored') clearSetupChoice(); }, [restoreState]);
   const finished = status.error instanceof ApiError && status.error.status === 404;
   // The status read answers 503 while a restore holds the server: the reload alert says so only for the app's own
@@ -441,8 +455,8 @@ export function SetupWizard({ client = setupClient, registries = createRegistrie
         : googlePage ? t('setup/google-step:title') : t('setup/setup:step' + step)}</h2>
       {error && <Alert ref={errorBox} tabIndex={-1} variant="error">{say(error)}</Alert>}
       {countryScreen ? <CountryStep initial={choice} onChoose={chooseCountry} /> : <>
-      {/* Until the gym details save it, the first screen's choice can be changed. */}
-      {((step === 0 && !restore) || (step === 2 && !held)) && <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+      {/* Until the gym details save it, the chosen country can be changed from steps 1 and 2. */}
+      {((step === 1 || step === 2) && !held) && <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
         <span>{choice ? choiceSummary(choice) : t('setup/country:none')}</span>
         <Button type="button" variant="outline" disabled={busy} onClick={() => setChoosing(true)}>{t(choice ? 'setup/country:change' : 'setup/country:choose')}</Button></div>}
       {/* A failed restore is step 0's news: once the owner starts fresh, later steps don't repeat it. */}
@@ -504,24 +518,6 @@ export function SetupWizard({ client = setupClient, registries = createRegistrie
         <p>{t('setup/setup:restoreHint')}</p><Destination /><Field name="snapshotPrefix" hint={t('setup/setup:snapshotPrefixHint')} /><Field name="privateKey" type="password" />
       </Form> : <SetupActions><Button disabled={busy} onClick={() => void run(async () => { await client.call('start', { choice: 'fresh' }); setOverride(1); })}>{t('setup/setup:fresh')}</Button>
         <Button variant="outline" onClick={() => { setRestore(true); setRestoreState(null); setRestoreFailure(null); setUnreachable(false); setThrottled(false); }}>{t('setup/setup:restore')}</Button></SetupActions>)}
-      {step === 1 && <Form action={async (data) => {
-        const email = text(data, 'email'), password = text(data, 'password');
-        await client.call('owner', { name: text(data, 'ownerName'), email, password });
-        // From here a failed status reload shows at least the next step, never the owner form again. Not set any earlier,
-        // so the form stays on screen while signing in.
-        const reload = async () => { setOwnerSaved(true); await queries.invalidateQueries({ queryKey: bootstrapKey }); await refresh(); };
-        // Once the owner is saved, move to the sign-in step even if signing in or sending the link fails, so a retry doesn't re-post owner.
-        try {
-          const bootstrap = await services.loadBootstrap();
-          if (bootstrap.login.password) await services.signInWithPassword(email, password);
-          else { await client.magicLink(email); setSent(true); }
-        } catch (failure) {
-          await reload();
-          throw failure instanceof ApiError && (failure.status === 429 || (failure.status === 503 && failure.code === 'EMAIL_UNAVAILABLE'))
-            ? failure : new OwnerSavedSignInError({ cause: failure });
-        }
-        await reload();
-      }}><Field name="ownerName" /><Field name="email" type="email" /><Field name="password" type="password" hint={t('setup/setup:passwordHint')} minLength={12} maxLength={128} /></Form>}
       {step >= 2 && session.isPending ? <LoadingState label={t('setup/setup:loading')} />
       : step >= 2 && session.isError && !session.data ? <><Alert variant="error">{t('setup/setup:sessionFailed')}</Alert>
         <SetupActions><Button type="button" disabled={session.isFetching} onClick={() => void session.refetch()}>{t('setup/setup:retry')}</Button></SetupActions></>
@@ -536,7 +532,7 @@ export function SetupWizard({ client = setupClient, registries = createRegistrie
         {step === 2 && <Form draft={draft} action={async (data) => {
           await client.call('gym', { name: text(data, 'gymName'), timezone: text(data, 'timezone'), currency: text(data, 'currency').toUpperCase(),
             address: text(data, 'address').trim() ? { line1: text(data, 'address').trim() } : {}, branding: { logoKey: null, primaryColor: text(data, 'primaryColor') || null },
-            // The first screen's language and country; without a choice the gym keeps English and no country.
+            // The country screen's language and country; without a choice the gym keeps English and no country.
             ...(choice ? { language: choice.language, region: choice.region } : {}), revision });
           // The gym holds them now; the page reads its language from the gym from here on.
           clearSetupChoice(); setChoice(null); await refresh();
@@ -629,6 +625,25 @@ export function SetupWizard({ client = setupClient, registries = createRegistrie
         </SetupSecondaryActions.Provider>}
       </>}
       </>}
+      {/* Opened again from step 1, the country screen only hides the owner form, which keeps no draft of what was typed. */}
+      {step === 1 && (!countryScreen || choosing) && <div hidden={countryScreen}><Form action={async (data) => {
+        const email = text(data, 'email'), password = text(data, 'password');
+        await client.call('owner', { name: text(data, 'ownerName'), email, password });
+        // From here a failed status reload shows at least the next step, never the owner form again. Not set any earlier,
+        // so the form stays on screen while signing in.
+        const reload = async () => { setOwnerSaved(true); await queries.invalidateQueries({ queryKey: bootstrapKey }); await refresh(); };
+        // Once the owner is saved, move to the sign-in step even if signing in or sending the link fails, so a retry doesn't re-post owner.
+        try {
+          const bootstrap = await services.loadBootstrap();
+          if (bootstrap.login.password) await services.signInWithPassword(email, password);
+          else { await client.magicLink(email); setSent(true); }
+        } catch (failure) {
+          await reload();
+          throw failure instanceof ApiError && (failure.status === 429 || (failure.status === 503 && failure.code === 'EMAIL_UNAVAILABLE'))
+            ? failure : new OwnerSavedSignInError({ cause: failure });
+        }
+        await reload();
+      }}><Field name="ownerName" /><Field name="email" type="email" /><Field name="password" type="password" hint={t('setup/setup:passwordHint')} minLength={12} maxLength={128} /></Form></div>}
     </>}
   </Card></main></FormContext.Provider>;
 }

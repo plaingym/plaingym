@@ -199,7 +199,7 @@ test('settings and an empty dashboard in Brazilian Portuguese at 360px in both t
 test('the setup wizard’s steps in Brazilian Portuguese at 360px in both themes', async ({ page }, info) => {
   test.setTimeout(300_000);
   await page.setViewportSize({ width: 360, height: 800 });
-  // The first screen's choice, which the wizard keeps in the browser until the gym details save it.
+  // The country screen's choice, which the wizard keeps in the browser until the gym details save it.
   await page.addInitScript(() => localStorage.setItem('setup.country', JSON.stringify({ region: 'BR', language: 'pt-BR', currency: 'BRL' })));
   let step = 1, googleSkipped = false;
   await page.route('**/api/**', async route => {

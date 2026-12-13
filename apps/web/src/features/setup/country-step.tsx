@@ -16,8 +16,9 @@ import { holdInvalid } from './field.js';
 const say = (key: string, values?: Record<string, string>) => t('setup/country:' + key, values);
 
 /**
- * The wizard's first screen, before any gym exists: the owner finds the gym's country, which fills its language and
- * currency; each can be changed before continuing. The choice stays in the browser until the gym details save it.
+ * The country, language and currency screen, after choosing a fresh start and before any gym exists: the owner finds
+ * the gym's country, which fills its language and currency; each can be changed before continuing. The choice stays in
+ * the browser until the gym details save it.
  */
 export function CountryStep({ initial, onChoose }: { initial: SetupChoice | null; onChoose(choice: SetupChoice): void }) {
   const id = useId();

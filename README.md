@@ -230,7 +230,7 @@ PlainGym is available in **English** and **Português (Brasil)**: the setup wiza
 member portal, kiosk, public pages, and the emails and texts it sends. The Portuguese was
 machine translated and hasn't been reviewed by a person yet.
 
-- Pick the gym's country and language on the setup wizard's first screen, or later in
+- Pick the gym's country and language in the setup wizard after **Start fresh**, or later in
   **Settings → Gym details → Language and region**. Dates, numbers and money follow the country.
 - Members and staff can choose a language of their own, and visitors can switch on the
   public pages while the gym allows it. The kiosk shows the gym's language.

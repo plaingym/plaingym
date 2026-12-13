@@ -49,22 +49,33 @@ async function pick(query: string, option: string) {
 beforeEach(() => { sessionStorage.clear(); localStorage.clear(); vi.clearAllMocks(); });
 afterEach(async () => { cleanup(); await loadLanguage('en', null); });
 
-describe('the setup wizard\'s first screen', () => {
-  it('comes before the start or restore choice and fills Brazil with Brazilian Portuguese and reais', async () => {
+describe('the setup wizard\'s start and country screens', () => {
+  it('offers start fresh or restore first, then asks the country only for a fresh start and fills Brazil', async () => {
     start();
+    expect(await screen.findByRole('heading', { name: 'Start fresh or restore a backup' })).toBeDefined();
+    expect(screen.getByRole('button', { name: 'Start fresh' })).toBeDefined();
+    expect(screen.getByRole('button', { name: 'Restore a backup' })).toBeDefined();
+    expect(screen.queryByRole('heading', { name: 'Where is your gym?' })).toBeNull();
+    // A restore never asks where the gym is.
+    await userEvent.click(screen.getByRole('button', { name: 'Restore a backup' }));
+    expect(screen.queryByRole('heading', { name: 'Where is your gym?' })).toBeNull();
+    expect(screen.getByLabelText('Snapshot ID')).toBeDefined();
+    await userEvent.click(screen.getByRole('button', { name: 'Back' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Start fresh' }));
     expect(await screen.findByRole('heading', { name: 'Where is your gym?' })).toBeDefined();
-    expect(screen.queryByRole('button', { name: 'Start fresh' })).toBeNull();
-    expect(screen.queryByText(/Step 1 \/ 9/)).toBeNull();
+    expect(screen.queryByText(/Step \d+ of 9/)).toBeNull();
     await pick('Brasil', 'Brazil (Brasil)');
     expect(field('Language').value).toBe('pt-BR');
     expect(field('Billing currency (three letters)').value).toBe('BRL');
     await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
-    // Kept in the browser, since no gym exists yet, and the page starts again in Portuguese.
+    // Kept in the browser, since no gym exists yet, and the page starts again in Portuguese on the owner step.
     expect(readSetupChoice()).toEqual({ region: 'BR', language: 'pt-BR', currency: 'BRL' });
+    expect(sessionStorage.getItem('setup.freshReload')).toBe('1');
     expect(reloadPage).toHaveBeenCalledOnce();
   });
   it('says what is missing under each field, with no browser bubble, and keeps nothing', async () => {
     start();
+    await userEvent.click(await screen.findByRole('button', { name: 'Start fresh' }));
     const search = await screen.findByRole('combobox', { name: 'Country' }), currency = field('Billing currency (three letters)');
     expect((search.closest('form') as HTMLFormElement).noValidate).toBe(true);
     await userEvent.clear(currency);
@@ -81,17 +92,19 @@ describe('the setup wizard\'s first screen', () => {
     await pick('Brasil', 'Brazil (Brasil)');
     expect(screen.queryByText('Choose your country from the list.')).toBeNull();
   });
-  it('shows the next screen in Portuguese once the page starts in the chosen language', async () => {
+  it('shows the owner step in Portuguese once the page reloads in the chosen language', async () => {
     localStorage.setItem('setup.country', JSON.stringify({ region: 'BR', language: 'pt-BR', currency: 'BRL' }));
+    sessionStorage.setItem('setup.freshReload', '1');
     await loadLanguage('pt-BR', 'BR');
     start();
-    expect(await screen.findByRole('heading', { name: 'Começar do zero ou restaurar um backup' })).toBeDefined();
-    expect(screen.getByRole('button', { name: 'Começar do zero' })).toBeDefined();
+    expect(await screen.findByRole('heading', { name: 'Crie sua conta de proprietário' })).toBeDefined();
     expect(screen.getByText('Brasil · Português (Brasil) · BRL')).toBeDefined();
     expect(screen.getByRole('button', { name: 'Mudar país' })).toBeDefined();
+    expect(sessionStorage.getItem('setup.freshReload')).toBeNull();
   });
   it('lets Canada keep English and bill in US dollars, and the gym details save all three', async () => {
     start();
+    await userEvent.click(await screen.findByRole('button', { name: 'Start fresh' }));
     await screen.findByRole('heading', { name: 'Where is your gym?' });
     await pick('canada', 'Canada');
     expect([field('Language').value, field('Billing currency (three letters)').value]).toEqual(['en', 'CAD']);
@@ -111,6 +124,7 @@ describe('the setup wizard\'s first screen', () => {
   });
   it('finds a country by its code with the keyboard, and changes the choice from the next screen', async () => {
     start();
+    await userEvent.click(await screen.findByRole('button', { name: 'Start fresh' }));
     await screen.findByRole('heading', { name: 'Where is your gym?' });
     const search = screen.getByRole('combobox', { name: 'Country' });
     await userEvent.type(search, 'BR');
@@ -122,21 +136,43 @@ describe('the setup wizard\'s first screen', () => {
     await userEvent.selectOptions(field('Language'), 'en');
     await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
     expect(readSetupChoice()).toEqual({ region: 'BR', language: 'en', currency: 'BRL' });
-    expect(await screen.findByRole('button', { name: 'Start fresh' })).toBeDefined();
+    // The page starts again for the country's formats; until it has, the country screen stays.
+    expect(reloadPage).toHaveBeenCalledOnce();
+    expect(screen.queryByLabelText('Your name')).toBeNull();
+    cleanup();
+    start();
+    expect(await screen.findByRole('heading', { name: 'Create your owner account' })).toBeDefined();
     await userEvent.click(screen.getByRole('button', { name: 'Change country' }));
     expect(await screen.findByRole('heading', { name: 'Where is your gym?' })).toBeDefined();
     expect(screen.getByRole('combobox', { name: 'Country' })).toHaveProperty('value', 'Brazil (Brasil)');
     expect(field('Language').value).toBe('en');
   });
+  it('keeps what was typed on the owner step while the country screen is open', async () => {
+    localStorage.setItem('setup.country', JSON.stringify({ region: 'US', language: 'en', currency: 'USD' }));
+    // The page already shows the kept country's formats, so continuing needs no reload.
+    await loadLanguage('en', 'US');
+    start();
+    await userEvent.click(await screen.findByRole('button', { name: 'Start fresh' }));
+    await userEvent.type(await screen.findByLabelText('Your name'), 'Ana Lima');
+    await userEvent.type(screen.getByLabelText('Password'), 'owner-password-123');
+    await userEvent.click(screen.getByRole('button', { name: 'Change country' }));
+    await screen.findByRole('heading', { name: 'Where is your gym?' });
+    expect(screen.queryByRole('button', { name: 'Save and continue' })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(reloadPage).not.toHaveBeenCalled();
+    expect(await screen.findByRole('heading', { name: 'Create your owner account' })).toBeDefined();
+    expect([field('Your name').value, field('Password').value]).toEqual(['Ana Lima', 'owner-password-123']);
+  });
   it('stays on this page when the browser can\'t keep the choice, so a reload doesn\'t lose it', async () => {
     const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('storage off'); });
     try {
       start();
+      await userEvent.click(await screen.findByRole('button', { name: 'Start fresh' }));
       await screen.findByRole('heading', { name: 'Where is your gym?' });
       await pick('Brasil', 'Brazil (Brasil)');
       await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
       expect(reloadPage).not.toHaveBeenCalled();
-      expect(await screen.findByRole('button', { name: 'Start fresh' })).toBeDefined();
+      expect(await screen.findByRole('heading', { name: 'Create your owner account' })).toBeDefined();
       expect(screen.getByText('Brazil · Português (Brasil) · BRL')).toBeDefined();
     } finally { setItem.mockRestore(); }
   });
@@ -148,6 +184,9 @@ describe('the setup wizard\'s first screen', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Change country' }));
     await pick('canada', 'Canada');
     await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    // The page starts again for Canada's formats.
+    cleanup();
+    start(2);
     expect(await screen.findByText('Canada · English · CAD')).toBeDefined();
     expect(field('Billing currency (three letters)').value).toBe('CAD');
     expect(field('Gym name').value).toBe('Mat Academy');

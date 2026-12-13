@@ -6,7 +6,7 @@ installer's `SETUP_TOKEN` in `X-Setup-Token`; only setup status stays open.
 Later steps require the original owner's session. Progress
 lives in `gyms.settings.setup` and uses the gym revision. Completed setup is closed.
 
-The wizard shows the language its first screen chose before the gym holds it, so it
+The wizard shows the language its country screen chose before the gym holds it, so it
 sends that language in `X-Setup-Language` with every setup request, and the setup
 routes, the installer token's refusal included, answer in it (`setup.language.ts`).
 On the routes before an owner exists, so do the refusals core raises ahead of the
@@ -40,10 +40,11 @@ and revision checks; Google saves and decisions do not complete a step.
 The gym details step refuses a currency change with `conflict` on the same records
 Settings does, under the gym row lock (`assertCurrencyChangeable` in `settings/currency-lock.ts`).
 It also saves the gym's `language` (a listed pack) and `region` (a country the shared
-table lists) when given; left out, they stay as they are. The web wizard's first
-screen, before step 0 and before any gym exists, picks them with the currency from
-the gym's country and keeps them in the browser (`lib/setup-choice.ts`) until this
-step sends them; a restore sends none and keeps the backup's own.
+table lists) when given; left out, they stay as they are. The web wizard's country
+screen, after the owner chooses a fresh start and before any gym exists, picks them
+with the currency from the gym's country and keeps them in the browser
+(`lib/setup-choice.ts`) until this step sends them; a restore never shows that
+screen, sends none and keeps the backup's own.
 
 The optional Google page after the email step (`PUT /api/setup/google`, contract step 5)
 stores the gym's own OAuth client with `encryptGoogleConfig` (`settings/google-login.ts`)

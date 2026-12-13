@@ -132,7 +132,7 @@ Text goes through `t()` with catalogs in `locales/<language>/` ([`locales/README
 switch for letting visitors and members choose another language (`gyms.language_switcher`, on by default). Members,
 staff profiles and leads have a language of their own (`language`, null to follow the gym's). A language is checked
 against the list in the app, not by the database, so a new pack needs no migration. The owner sets the gym's
-language, country and currency on the setup wizard's first screen (saved with the gym details) and later in
+language, country and currency in the setup wizard after **Start fresh** (saved with the gym details) and later in
 **Settings → Gym details → Language and region** (`PATCH /api/settings/language`). An adult member sets their own
 language in the portal and the payer each child's (`PUT /api/portal/members/{memberId}/language`, the leaderboard's
 manage rule), staff set any member's through the member update, and each staff user sets their own for the admin

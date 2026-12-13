@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// The setup wizard's first screen runs before the gym exists, so its choice (country, language, currency) is kept in
+// The setup wizard's country screen runs before the gym exists, so its choice (country, language, currency) is kept in
 // the browser until the gym details step saves it. The page's language reads it on `/setup` (`startPageLanguage`), so
 // the wizard turns to the chosen language at once.
 import { countries, listedLanguage } from '@plaingym/shared';

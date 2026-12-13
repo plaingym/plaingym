@@ -254,8 +254,8 @@ The checks cover:
   portal's invoice and card buttons reach the hosted Checkout page by navigation, and
   that the outbox preview shows a signed-link email with its inline styles under the
   preview's own policy.
-* Brazilian Portuguese at 360 px (`portuguese.spec.ts`), on its own install: the wizard picks Brazil on its first
-  screen and finishes in Portuguese; the owner's admin pages and member tabs show `R$` prices and Brazilian dates; a
+* Brazilian Portuguese at 360 px (`portuguese.spec.ts`), on its own install: the wizard picks Brazil after
+  **Start fresh** and finishes in Portuguese; the owner's admin pages and member tabs show `R$` prices and Brazilian dates; a
   Portuguese member reads the portal in Portuguese and one set to English in English, and each gets a class
   cancellation email in their language; the kiosk takes a QR code or a name and PIN. In a demo sandbox, a visitor
   switches an English gym's website to Portuguese and joins in it. Each Portuguese screen is attached as a screenshot,

@@ -37,14 +37,8 @@ test('setup wizard: every step of a fresh install', async ({ page }) => {
   const guest = new Client(gymOrigin);
   expect((await guest.request('/api/setup')).status, 'the UX pass starts on a fresh install').toBe(200);
   const save = () => page.getByRole('button', { name: 'Save and continue', exact: true }).click();
-  await capture.step(page, 'country', async () => {
-    await page.goto(gymOrigin + '/setup#token=' + setupToken());
-    await expect(heading(page, 'Where is your gym?')).toBeVisible();
-  });
-  await page.getByRole('combobox', { name: 'Country', exact: true }).fill('United States');
-  await page.getByRole('option', { name: 'United States', exact: true }).click();
-  await page.getByRole('button', { name: 'Continue', exact: true }).click();
   await capture.step(page, 'start', async () => {
+    await page.goto(gymOrigin + '/setup#token=' + setupToken());
     await expect(heading(page, 'Start fresh or restore a backup')).toBeVisible();
   });
   await capture.step(page, 'restore', async () => {
@@ -53,6 +47,12 @@ test('setup wizard: every step of a fresh install', async ({ page }) => {
   });
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await page.getByRole('button', { name: 'Start fresh', exact: true }).click();
+  await capture.step(page, 'country', async () => {
+    await expect(heading(page, 'Where is your gym?')).toBeVisible();
+  });
+  await page.getByRole('combobox', { name: 'Country', exact: true }).fill('United States');
+  await page.getByRole('option', { name: 'United States', exact: true }).click();
+  await page.getByRole('button', { name: 'Continue', exact: true }).click();
   await capture.step(page, 'owner', async () => { await expect(heading(page, 'Create your owner account')).toBeVisible(); });
   await capture.step(page, 'owner-errors', async () => {
     await save();

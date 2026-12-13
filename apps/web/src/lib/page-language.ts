@@ -38,7 +38,7 @@ async function setupUsedChoice(fetcher: typeof fetch, gym: ShellBootstrap['gym']
  * page's `?lang=` (sent along, so the server can keep it in its cookie), the cookie, the signed-in person's own, the
  * gym's (the gym's own when the answer names no request language). The kiosk shows the gym's language. Without an
  * answer (no gym yet, or offline) the page is in English, except the setup wizard's with a listed language in `?lang=`.
- * The setup wizard shows the language its first screen chose, kept in the browser until the gym details save it; a
+ * The setup wizard shows the language its country screen chose, kept in the browser until the gym details save it; a
  * listed language in `?lang=` wins over it. Once setup is past those details, the wizard's page forgets the choice and
  * follows the gym.
  */

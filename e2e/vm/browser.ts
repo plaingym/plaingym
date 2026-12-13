@@ -59,16 +59,19 @@ async function destination(page: Page, config: Config) {
 }
 const next = (page: Page) => page.getByRole('button', { name: 'Save and continue', exact: true }).click();
 /**
- * The wizard's first screen asks for the gym's country until this browser has chosen one; the United States keeps the
- * steps in English, so their labels stay as these checks name them.
+ * Chooses the United States when the country screen is shown so the remaining steps stay in English, accepting either
+ * first heading (`Where is your gym?` or `Start fresh or restore a backup`) and either following heading.
  */
-async function chooseCountry(page: Page) {
-  await expect(page.getByRole('heading', { name: /^(Where is your gym\?|Start fresh or restore a backup)$/ })).toBeVisible();
+async function chooseCountry(page: Page, after: 'Start fresh or restore a backup' | 'Create your owner account' = 'Start fresh or restore a backup') {
+  const first = after === 'Start fresh or restore a backup'
+    ? /^(Where is your gym\?|Start fresh or restore a backup)$/
+    : /^(Where is your gym\?|Create your owner account)$/;
+  await expect(page.getByRole('heading', { name: first })).toBeVisible();
   if(!await page.getByRole('heading', { name: 'Where is your gym?', exact: true }).isVisible()) return;
   await page.getByRole('combobox', { name: 'Country', exact: true }).fill('United States');
   await page.getByRole('option', { name: 'United States', exact: true }).click();
   await page.getByRole('button', { name: 'Continue', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Start fresh or restore a backup', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: after, exact: true })).toBeVisible();
 }
 export interface Witness { memberId: string; photoSha256: string; snapshotId: string; privateKey: string; gymName: string }
 export async function wizard(page: Page, config: Config, setupLink: string): Promise<Omit<Witness, 'snapshotId'>> {
@@ -97,6 +100,7 @@ export async function wizard(page: Page, config: Config, setupLink: string): Pro
   if(step === 0) {
     await chooseCountry(page);
     await page.getByRole('button', { name: 'Start fresh', exact: true }).click();
+    await chooseCountry(page, 'Create your owner account');
   }
   if(step <= 1) {
     await page.getByLabel('Your name', { exact: true }).fill(owner.name);

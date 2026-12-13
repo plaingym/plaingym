@@ -16,7 +16,7 @@ import { createSetupClient } from './api.js';
 import { createRegistries, type ExtensionView } from '../../lib/registries.js';
 
 vi.mock('../../lib/reload.js', () => ({ reloadPage: vi.fn() }));
-/** The first screen's choice each test starts with, kept in the browser; null opens the wizard on that screen. */
+/** The country choice each test starts with, kept in the browser; with null, a fresh start asks for it first. */
 let kept: string | null = null;
 
 const services: ShellServices = {

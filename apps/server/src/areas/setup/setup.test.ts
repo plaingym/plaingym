@@ -154,7 +154,7 @@ describe('first-boot setup', () => {
     const [unchanged] = await database.forSystem((tx) => tx.select({ address: gyms.address }).from(gyms));
     expect(unchanged!.address).toEqual({});
     // A pasted zone with spaces around it is the same zone here as in settings and `gyms create`.
-    // The wizard's first screen chose a language and country: a language without a pack or an unlisted country is refused.
+    // The wizard's country screen chose a language and country: a language without a pack or an unlisted country is refused.
     for (const choice of [{ language: 'fr', region: 'CA' }, { language: 'en', region: 'ca' }, { language: 'en', region: 'XX' }])
       expect((await call('/api/setup/gym', 'PUT', { ...details, ...choice, revision }, cookie)).status).toBe(400);
     const updated = await call('/api/setup/gym', 'PUT', { ...details, address: { line1: '123 Main', country: 'GB' }, timezone: ' America/Vancouver ',
