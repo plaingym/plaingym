@@ -53,11 +53,27 @@ export const websiteDesignAssetSchema = z.strictObject({
   /** The content-hashed file the served stylesheet names (`assets/<file>`). */
   file: z.string(),
 });
+/** The parts of every page a design's own HTML can replace: the header's brand, the footer's contact block and the home page's hero. */
+export const websitePartialNames = ['header', 'footer', 'hero'] as const;
+export type WebsitePartialName = (typeof websitePartialNames)[number];
+/** A partial's and an extra page's HTML, at most this many bytes of UTF-8. */
+export const maxWebsitePartialBytes = 16 * 1024;
+export const maxWebsitePageBytes = 32 * 1024;
+/** Extra pages a design can hold, each at `/p/<slug>` with an entry in the navigation. */
+export const maxWebsitePages = 10;
+/** An extra page's address: lowercase letters and digits in words joined by dashes, such as `kids-program`. */
+export const websitePageSlugSchema = z.string().min(1).max(40).regex(/^[a-z0-9]+(-[a-z0-9]+)*$/);
+/** The page's name in the navigation and its heading. */
+export const websitePageTitleSchema = z.string().trim().min(1).max(40);
+export const websiteDesignPartialSchema = z.strictObject({ name: z.enum(websitePartialNames), bytes: z.number().int().nonnegative() });
+export const websiteDesignPageSchema = z.strictObject({ slug: z.string(), title: z.string(), bytes: z.number().int().nonnegative() });
 export const websiteDesignSchema = z.strictObject({
   id: idSchema, status: z.enum(websiteDesignStatuses), mode: z.enum(websiteDesignModes), revision: revisionSchema,
   /** The stylesheet's size in bytes, or null while the design has none. */
   cssBytes: z.number().int().nonnegative().nullable(),
   assets: z.array(websiteDesignAssetSchema), publishedAt: z.string().nullable(),
+  /** The design's HTML partials and extra pages, in navigation order; their HTML stays on the server. */
+  partials: z.array(websiteDesignPartialSchema), pages: z.array(websiteDesignPageSchema),
 });
 export type WebsiteDesign = z.infer<typeof websiteDesignSchema>;
 /**
@@ -92,6 +108,20 @@ export const uploadWebsiteDesignAssetRequestSchema = z.strictObject({
   base64: z.string().min(1).max(Math.ceil(maxWebsiteDesignAssetBytes / 3) * 4).regex(/^[A-Za-z0-9+/]+={0,2}$/),
 });
 export const removeWebsiteDesignAssetRequestSchema = z.strictObject({ revision: revisionSchema, name: websiteDesignAssetNameSchema });
+/** Sets one partial's HTML in the draft; an empty one removes it, so the page shows the app's own part again. */
+export const saveWebsiteDesignPartialRequestSchema = z.strictObject({
+  ...draftRevision, name: z.enum(websitePartialNames), html: z.string().max(maxWebsitePartialBytes),
+});
+export type SaveWebsiteDesignPartialRequest = z.infer<typeof saveWebsiteDesignPartialRequestSchema>;
+/**
+ * Adds an extra page to the draft, or changes the one with this slug: its title, and its HTML when given (a new page
+ * needs it). A new page goes last in the navigation.
+ */
+export const saveWebsiteDesignPageRequestSchema = z.strictObject({
+  ...draftRevision, slug: websitePageSlugSchema, title: websitePageTitleSchema, html: z.string().min(1).max(maxWebsitePageBytes).optional(),
+});
+export type SaveWebsiteDesignPageRequest = z.infer<typeof saveWebsiteDesignPageRequestSchema>;
+export const removeWebsiteDesignPageRequestSchema = z.strictObject({ revision: revisionSchema, slug: websitePageSlugSchema });
 export const websiteDesignRevisionRequestSchema = z.strictObject({ revision: revisionSchema });
 /** Roll back and reset name the published design they act on (its ID), so a repeated click changes nothing twice. */
 export const websiteDesignPublishedRequestSchema = z.strictObject({ publishedId: idSchema.nullable() });
@@ -110,6 +140,9 @@ export const websiteContracts = {
   discardDesign: { method: 'delete', path: '/api/website/design', permission: manage, body: websiteDesignRevisionRequestSchema, response: designResponse },
   uploadDesignAsset: { method: 'post', path: '/api/website/design/assets', permission: manage, body: uploadWebsiteDesignAssetRequestSchema, response: designResponse },
   removeDesignAsset: { method: 'delete', path: '/api/website/design/assets', permission: manage, body: removeWebsiteDesignAssetRequestSchema, response: designResponse },
+  saveDesignPartial: { method: 'put', path: '/api/website/design/partials', permission: manage, body: saveWebsiteDesignPartialRequestSchema, response: designResponse },
+  saveDesignPage: { method: 'put', path: '/api/website/design/pages', permission: manage, body: saveWebsiteDesignPageRequestSchema, response: designResponse },
+  removeDesignPage: { method: 'delete', path: '/api/website/design/pages', permission: manage, body: removeWebsiteDesignPageRequestSchema, response: designResponse },
   publishDesign: { method: 'post', path: '/api/website/design/publish', permission: manage, body: websiteDesignRevisionRequestSchema, response: designResponse },
   rollbackDesign: { method: 'post', path: '/api/website/design/rollback', permission: manage, body: websiteDesignPublishedRequestSchema, response: designResponse },
   resetDesign: { method: 'post', path: '/api/website/design/reset', permission: manage, body: websiteDesignPublishedRequestSchema, response: designResponse },

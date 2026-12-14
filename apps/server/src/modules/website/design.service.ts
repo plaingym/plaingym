@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createHash } from 'node:crypto';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { assertRevised, databaseCode, forGym, revisionGuard, RevisionConflictError, uuidv7, websiteDesigns, writeAudit, type Transaction } from '@plaingym/db';
 import { AppError, type Clock } from '@plaingym/shared';
 import {
-  maxWebsiteDesignAssetBytes, maxWebsiteDesignAssets, maxWebsiteDesignAssetsBytes, removeWebsiteDesignAssetRequestSchema, saveWebsiteDesignRequestSchema,
+  maxWebsiteDesignAssetBytes, maxWebsiteDesignAssets, maxWebsiteDesignAssetsBytes, maxWebsitePages, removeWebsiteDesignAssetRequestSchema,
+  removeWebsiteDesignPageRequestSchema, saveWebsiteDesignPageRequestSchema, saveWebsiteDesignPartialRequestSchema, saveWebsiteDesignRequestSchema,
   uploadWebsiteDesignAssetRequestSchema, websiteDesignAssetNameSchema, websiteDesignAssetTypes, websiteDesignPublishedRequestSchema,
-  websiteDesignRevisionRequestSchema, type WebsiteDesign, type WebsiteDesignMode, type WebsiteDesignState, type WebsiteDesignWarning,
+  websiteDesignRevisionRequestSchema, websitePageSlugSchema, websitePartialNames, type WebsiteDesign, type WebsiteDesignMode,
+  type WebsiteDesignState, type WebsiteDesignWarning, type WebsitePartialName,
 } from '@plaingym/shared/contracts';
 import { z } from 'zod';
 import { clock as defaultClock } from '../../core/clock.js';
@@ -16,6 +18,7 @@ import { releaseFiles } from '../../infra/storage/release.js';
 import { shortHash } from '../../public/short-hash.js';
 import { checkDesignCss, designBaseCss, designFrameVersion, designGuardCss } from './design.css.js';
 import { designWarnings } from './design.warnings.js';
+import { compilePart, type CompiledPart, type PartKind } from './partials.js';
 
 export interface DesignOptions {
   readonly scope?: typeof forGym;
@@ -50,19 +53,96 @@ const assetFiles = (assets: readonly StoredAsset[]) => new Map(assets.map((asset
 export const designVersion = (row: Pick<Row, 'mode' | 'cssHash' | 'assets'>) =>
   shortHash(JSON.stringify([designFrameVersion, row.mode, row.cssHash,storedAssets(row.assets).map((asset) => [asset.name, asset.hash])]));
 
-/** What a website page needs to link the published design: its stylesheet's version and whether it replaces the default theme. */
-export interface SiteDesign { readonly version: string; readonly mode: WebsiteDesignMode }
-/** Read inside a page view's transaction: the gym's published design, or null while it uses the default theme. */
-export async function readPublishedDesign(tx: Transaction): Promise<SiteDesign | null> {
-  const [row] = await tx.select({ mode: websiteDesigns.mode, cssHash: websiteDesigns.cssHash, assets: websiteDesigns.assets }).from(websiteDesigns)
-    .where(eq(websiteDesigns.status, 'published'));
-  return row?.cssHash ? { version: designVersion(row), mode: row.mode as WebsiteDesignMode } : null;
+/** A partial's or page's HTML as uploaded; it is checked again whenever it is compiled. */
+const storedHtmlSchema = z.looseObject({ html: z.string() });
+const storedPageSchema = storedHtmlSchema.extend({ slug: websitePageSlugSchema, title: z.string().min(1).max(40) });
+/** A design's `parts`: its HTML partials by name and its extra pages in navigation order. Newer keys are kept on a save. */
+const storedPartsSchema = z.looseObject({
+  partials: z.looseObject(Object.fromEntries(websitePartialNames.map((name) => [name, storedHtmlSchema.optional()]))).optional(),
+  pages: z.array(storedPageSchema).max(maxWebsitePages).optional(),
+});
+type StoredHtml = z.infer<typeof storedHtmlSchema>;
+type StoredPage = z.infer<typeof storedPageSchema>;
+type StoredParts = z.infer<typeof storedPartsSchema>;
+/** Stored parts that don't parse (written by a newer release, say) read as none, so every page still renders. */
+export const storedParts = (value: unknown): StoredParts => {
+  const parsed = storedPartsSchema.safeParse(value);
+  return parsed.success ? parsed.data : {};
+};
+const partialOf = (parts: StoredParts, name: WebsitePartialName) => parts.partials?.[name] as StoredHtml | undefined;
+const pagesOf = (parts: StoredParts): StoredPage[] => parts.pages ?? [];
+const bytesOf = (text: string) => new TextEncoder().encode(text).length;
+/** A part's compiled form by gym and content hash; null when a check refuses what is stored. The oldest goes first past the limit. */
+const compiledParts = new Map<string, CompiledPart | null>();
+function compiled(gymId: string, kind: PartKind, stored: StoredHtml): CompiledPart | null {
+  const key = `${gymId}:${kind}:${sha256(stored.html)}`;
+  if (compiledParts.has(key)) return compiledParts.get(key)!;
+  let part: CompiledPart | null;
+  try { part = compilePart(stored.html, { kind, strict: false }); } catch { part = null; }
+  if (compiledParts.size >= 128) compiledParts.delete(compiledParts.keys().next().value!);
+  compiledParts.set(key, part);
+  return part;
+}
+
+/** What a website page shows of a design: its stylesheet, its assets, its partials and extra pages. */
+export interface SiteDesign {
+  /** The published design, or the draft in the admin's preview. */
+  readonly status: 'published' | 'draft';
+  /** Names what the stylesheet and assets are made from: the published stylesheet's `?v=`, the draft preview's folder. */
+  readonly version: string;
+  /** Whether the design has a stylesheet; without one the pages use the default theme. */
+  readonly css: boolean;
+  readonly mode: WebsiteDesignMode;
+  /** Each asset's name and its content-hashed file. */
+  readonly assets: ReadonlyMap<string, string>;
+  readonly partials: Readonly<Partial<Record<WebsitePartialName, CompiledPart>>>;
+  /** The extra pages, in navigation order. */
+  readonly pages: readonly { readonly slug: string; readonly title: string }[];
+  /** The extra page asked for, when the design has it. */
+  readonly page?: { readonly slug: string; readonly title: string; readonly part: CompiledPart };
+}
+export interface SiteDesignRead {
+  /** The published design (the default), or for the admin's preview the draft when there is one. */
+  readonly preview?: boolean;
+  /** Whether the page shows the home page's hero. */
+  readonly hero?: boolean;
+  /** The extra page asked for. */
+  readonly slug?: string;
+}
+/**
+ * Read inside a page view's transaction: the design the page shows, or null while the website uses the default theme
+ * and the app's own parts. Each part is compiled from what is stored, so a check tightened since its upload still applies.
+ */
+export async function readSiteDesign(tx: Transaction, gymId: string, read: SiteDesignRead = {}): Promise<SiteDesign | null> {
+  const rows = await tx.select({ status: websiteDesigns.status, mode: websiteDesigns.mode, cssHash: websiteDesigns.cssHash, assets: websiteDesigns.assets,
+    parts: websiteDesigns.parts }).from(websiteDesigns).where(inArray(websiteDesigns.status, read.preview ? ['draft', 'published'] : ['published']));
+  const row = rows.find((item) => item.status === 'draft') ?? rows.find((item) => item.status === 'published');
+  if (!row) return null;
+  const parts = storedParts(row.parts), wanted = websitePartialNames.filter((name) => name !== 'hero' || read.hero);
+  const partials = Object.fromEntries(wanted.flatMap((name) => {
+    const stored = partialOf(parts, name), part = stored ? compiled(gymId, 'partial', stored) : null;
+    return part ? [[name, part]] : [];
+  }));
+  // A page a check refuses is left out everywhere: its address answers 404, and the navigation and sitemap don't name it.
+  const pages = pagesOf(parts).flatMap((page) => { const part = compiled(gymId, 'page', page); return part ? [{ slug: page.slug, title: page.title, part }] : []; });
+  const asked = read.slug === undefined ? undefined : pages.find((page) => page.slug === read.slug);
+  return { status: row.status === 'draft' ? 'draft' : 'published', version: designVersion(row), css: !!row.cssHash, mode: row.mode as WebsiteDesignMode,
+    assets: assetFiles(storedAssets(row.assets)), partials, pages: pages.map(({ slug, title }) => ({ slug, title })), ...(asked ? { page: asked } : {}) };
 }
 
 function view(row: Row): WebsiteDesign {
+  const parts = storedParts(row.parts);
   return { id: row.id, status: row.status as Status, mode: row.mode as WebsiteDesignMode, revision: row.revision, cssBytes: row.cssBytes,
     assets: storedAssets(row.assets).map((asset) => ({ name: asset.name, contentType: asset.contentType, bytes: asset.bytes, file: assetFile(asset) })),
-    publishedAt: row.publishedAt?.toISOString() ?? null };
+    publishedAt: row.publishedAt?.toISOString() ?? null,
+    partials: websitePartialNames.flatMap((name) => { const stored = partialOf(parts, name); return stored ? [{ name, bytes: bytesOf(stored.html) }] : []; }),
+    pages: pagesOf(parts).map(({ slug, title, html }) => ({ slug, title, bytes: bytesOf(html) })) };
+}
+/** The asset names a design's HTML uses; a part a check refuses uses none. */
+function htmlAssets(gymId: string, parts: StoredParts): Set<string> {
+  const used = [...websitePartialNames.flatMap((name) => { const stored = partialOf(parts, name); return stored ? [compiled(gymId, 'partial', stored)] : []; }),
+    ...pagesOf(parts).map((page) => compiled(gymId, 'page', page))];
+  return new Set(used.flatMap((part) => part?.assets ?? []));
 }
 const keysOf = (row: Pick<Row, 'cssKey' | 'assets'>) => [...(row.cssKey ? [row.cssKey] : []), ...storedAssets(row.assets).map((asset) => asset.key)];
 const byStatus = (rows: readonly Row[]) => ({ draft: rows.find((row) => row.status === 'draft'), published: rows.find((row) => row.status === 'published'),
@@ -86,6 +166,12 @@ function assertAssetLimits(assets: readonly StoredAsset[]) {
   if (assets.reduce((sum, asset) => sum + asset.bytes, 0) > maxWebsiteDesignAssetsBytes)
     throw new AppError('conflict', 'The design\'s files are over the total limit.', { asset: ['total'] });
 }
+const assetNames = (row: Pick<Row, 'assets'> | undefined) => new Set(storedAssets(row?.assets ?? []).map((asset) => asset.name));
+/** The check named the assets the base design had; HTML naming one removed since is a stale write. */
+function assertAssets(draft: Row, part: CompiledPart | null) {
+  const names = assetNames(draft);
+  if (part?.assets.some((name) => !names.has(name))) throw new RevisionConflictError();
+}
 /** A second draft created at the same moment, or a published design taken by a parallel publish, is a stale write. */
 async function unique<T>(write: () => Promise<T>): Promise<T> {
   try { return await write(); }
@@ -97,11 +183,15 @@ export function createDesignService(options: DesignOptions = {}) {
   const uploads = async (gymId: string) => options.uploadsFor ? options.uploadsFor(gymId) : missing();
   const release = (gymId: string, keys: readonly string[]) => releaseFiles(gymId, keys, uploads, 'website.design.release_failed');
   const rows = (gymId: string) => scope(gymId, (tx) => tx.select().from(websiteDesigns));
+  const summary = (row: Row | undefined) => {
+    if (!row) return null;
+    const parts = storedParts(row.parts);
+    return { status: row.status, mode: row.mode, cssHash: row.cssHash, assets: storedAssets(row.assets).map((asset) => asset.name),
+      partials: websitePartialNames.filter((name) => partialOf(parts, name)), pages: pagesOf(parts).map((page) => page.slug) };
+  };
   const audit = (tx: Transaction, context: MutationContext, action: string, row: Row, before: unknown) =>
     writeAudit(tx, { gymId: context.gymId, actorKind: context.actor.kind, ...(context.actor.kind === 'user' ? { actorUserId: context.actor.userId } : {}),
-      action: 'website.design.' + action, targetType: 'website_design', targetId: row.id, before,
-      after: { status: row.status, mode: row.mode, cssHash: row.cssHash, assets: storedAssets(row.assets).map((asset) => asset.name) }, occurredAt: clock.now() });
-  const summary = (row: Row | undefined) => row ? { status: row.status, mode: row.mode, cssHash: row.cssHash, assets: storedAssets(row.assets).map((asset) => asset.name) } : null;
+      action: 'website.design.' + action, targetType: 'website_design', targetId: row.id, before, after: summary(row), occurredAt: clock.now() });
   /** Locks the gym's designs for one change, so changes run one after another. */
   const locked = (tx: Transaction) => tx.select().from(websiteDesigns).for('update');
   /** Keys the deleted or changed rows held that no remaining row names: released once the change commits. */
@@ -228,9 +318,55 @@ export function createDesignService(options: DesignOptions = {}) {
         throw new AppError('conflict', 'The stylesheet uses this file.', { asset: ['in_use'] });
       return run(context, async (tx) => {
         const current = await draftFor(tx, context, input.revision), before = storedAssets(current.assets);
+        if (htmlAssets(context.gymId, storedParts(current.parts)).has(input.name))
+          throw new AppError('conflict', 'The design\'s HTML uses this file.', { asset: ['in_use_html'] });
         const after = await change(tx, current, { assets: before.filter((asset) => asset.name !== input.name) });
         await audit(tx, context, 'asset_removed', after, summary(current));
         return unused(tx, before.filter((asset) => asset.name === input.name).map((asset) => asset.key));
+      });
+    },
+    /** Sets one partial's HTML in the draft, or removes it with an empty one. HTML the check refuses changes nothing. */
+    async savePartial(context: MutationContext, body: unknown) {
+      const input = saveWebsiteDesignPartialRequestSchema.parse(body);
+      const html = input.html.trim() ? input.html : null;
+      const part = html === null ? null : compilePart(html, { kind: 'partial', strict: true, assets: assetNames(await base(context.gymId, input.revision)) });
+      return run(context, async (tx) => {
+        const draft = await draftFor(tx, context, input.revision), parts = storedParts(draft.parts);
+        assertAssets(draft, part);
+        // Partials a newer release stored under other names are kept.
+        const kept = Object.fromEntries(Object.entries(parts.partials ?? {}).filter(([name]) => name !== input.name));
+        const partials = { ...kept, ...(html === null ? {} : Object.fromEntries([[input.name, { html }]])) };
+        const after = await change(tx, draft, { parts: { ...parts, partials } });
+        await audit(tx, context, 'partial_saved', after, summary(draft));
+        return [];
+      });
+    },
+    /** Adds an extra page to the draft (last in the navigation), or changes the one with its slug. */
+    async savePage(context: MutationContext, body: unknown) {
+      const input = saveWebsiteDesignPageRequestSchema.parse(body);
+      const part = input.html === undefined ? null
+        : compilePart(input.html, { kind: 'page', strict: true, assets: assetNames(await base(context.gymId, input.revision)) });
+      return run(context, async (tx) => {
+        const draft = await draftFor(tx, context, input.revision), parts = storedParts(draft.parts), pages = pagesOf(parts);
+        assertAssets(draft, part);
+        const existing = pages.find((page) => page.slug === input.slug);
+        if (!existing && input.html === undefined) throw new AppError('invalid_request', 'A new page needs its HTML.', { page: ['html'] });
+        if (!existing && pages.length >= maxWebsitePages) throw new AppError('conflict', 'Remove a page before adding another.', { page: ['count'] });
+        const page = { ...existing, slug: input.slug, title: input.title, html: input.html ?? existing!.html };
+        const after = await change(tx, draft, { parts: { ...parts, pages: existing ? pages.map((item) => item === existing ? page : item) : [...pages, page] } });
+        await audit(tx, context, 'page_saved', after, summary(draft));
+        return [];
+      });
+    },
+    /** Removes an extra page from the draft. */
+    async removePage(context: MutationContext, body: unknown) {
+      const input = removeWebsiteDesignPageRequestSchema.parse(body);
+      return run(context, async (tx) => {
+        const draft = await draftFor(tx, context, input.revision), parts = storedParts(draft.parts), pages = pagesOf(parts);
+        if (!pages.some((page) => page.slug === input.slug)) missing('Page not found');
+        const after = await change(tx, draft, { parts: { ...parts, pages: pages.filter((page) => page.slug !== input.slug) } });
+        await audit(tx, context, 'page_removed', after, summary(draft));
+        return [];
       });
     },
     /** Discards the draft; the published design is untouched. */
@@ -281,12 +417,6 @@ export function createDesignService(options: DesignOptions = {}) {
         await audit(tx, context, 'reset', after, summary(published));
         return previous ? unused(tx, keysOf(previous)) : [];
       });
-    },
-    /** The draft's stylesheet version (null while it has none) and mode, for its preview; null without a draft. */
-    async draft(gymId: string) {
-      const [row] = await scope(gymId, (tx) => tx.select({ mode: websiteDesigns.mode, cssHash: websiteDesigns.cssHash, assets: websiteDesigns.assets })
-        .from(websiteDesigns).where(eq(websiteDesigns.status, 'draft')));
-      return row ? { version: row.cssHash ? designVersion(row) : null, mode: row.mode as WebsiteDesignMode } : null;
     },
     /** The served stylesheet of the published design or the draft, checked and rewritten again from the stored source. */
     async stylesheet(gymId: string, status: 'published' | 'draft') {

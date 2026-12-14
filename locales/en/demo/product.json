@@ -193,6 +193,6 @@
   "serverBullet2": "Encrypted bucket backups and restore",
   "serverBullet3": "Nightly patch updates with rollback",
   "serverBullet4": "Health checks, CSV import and export",
-  "serverBullet5": "An optional gym website in your own design, with a kit to give an AI assistant",
+  "serverBullet5": "An optional website with your design and pages, and a kit for an AI assistant",
   "serverAlt": "The Health page with the demo install's service checks"
 }

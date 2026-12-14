@@ -238,3 +238,17 @@ describe('an uploaded font as the brand\'s font', () => {
     expect(await themeCss('page')).not.toContain('brand-font/');
   });
 });
+
+describe('the kit\'s pages beside a design\'s own HTML', () => {
+  it('show the published header and home banner, and still link the kit\'s stylesheet', async () => {
+    const header = await designs.savePartial(owner(gymB),
+      { revision: (await designs.state(gymB)).draft?.revision ?? null, name: 'header', html: '<p>South header words</p>' });
+    const hero = await designs.savePartial(owner(gymB), { revision: header.draft!.revision, name: 'hero', html: '<h1>South banner words</h1>' });
+    await designs.publish(owner(gymB), { revision: hero.draft!.revision });
+    const home = (await kit(gymB)).get('pages/home.html')!.toString();
+    expect(home).toContain('South header words');
+    expect(home).toContain('South banner words');
+    expect(home).toContain('href="../site.css"');
+    expect(home).not.toContain('/website/style.css');
+  });
+});

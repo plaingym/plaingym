@@ -10,7 +10,7 @@ import { cspNonce, setPolicy } from '../../core/csp.js';
 import { privatesOn } from '../../public/pages/page.js';
 import type { MutationContext } from '../../core/interfaces/common.js';
 import { createWebsiteService, type SitePart, type WebsiteOptions, type WebsiteService } from './service.js';
-import { pagePath, renderSitePage, sitePages, siteThemeCss, siteThemeVersion, type SitePage, type SitePageInput } from './site.page.js';
+import { extraPagePath, pagePath, renderSitePage, sitePages, siteThemeCss, siteThemeVersion, type ExtraPage, type SitePage } from './site.page.js';
 import { createDesignService, type DesignService } from './design.service.js';
 import { createDesignRoutes, createDesignSettingsRoutes, type DesignRouteOptions } from './design.routes.js';
 import { designKit } from './design.kit.js';
@@ -73,29 +73,37 @@ const image = (c: Ctx, file: { stream: ReadableStream | Uint8Array; contentType:
 
 const unconfigured = (): never => { throw new AppError('unavailable', 'The website is not configured'); };
 /**
- * One website page under the website's own policy. The admin's preview isn't kept, and its `design` (when given)
- * replaces the published one: the draft's stylesheet, or null for the default theme.
+ * One website page under the website's own policy: a built-in page, or one of the design's extra pages (404 when the
+ * design doesn't have it). The admin's preview isn't kept, and shows the draft, when there is one, in place of the
+ * published design.
  */
-async function renderPage(c: Ctx, config: WebsiteRouteOptions, page: SitePage, preview?: { design: SitePageInput['design'] }) {
-  const gym = c.get('context').gym, nonce = cspNonce(c), design = preview?.design;
-  const site = await config.service.site(gym.gymId, parts[page]);
+async function renderPage(c: Ctx, config: WebsiteRouteOptions, page: SitePage | ExtraPage, preview = false) {
+  const gym = c.get('context').gym, nonce = cspNonce(c);
+  const site = typeof page === 'string' ? await config.service.site(gym.gymId, parts[page], { preview, hero: page === 'home' })
+    : await config.service.site(gym.gymId, [], { preview, slug: page.slug });
+  if (typeof page !== 'string' && !site.design?.page) throw new AppError('not_found', 'Page not found');
   setPolicy(c, siteDirectives(nonce));
   c.header('Cache-Control', preview ? 'no-store' : 'no-cache'); c.header('X-Content-Type-Options', 'nosniff');
   c.header('Referrer-Policy', 'strict-origin-when-cross-origin');
   return c.html(renderSitePage({ page, site, t: config.t ?? translator, origin: originFor(c, config), nonce, privates: privatesOn(c.get('context')),
-    languages: languageChoices(c), addressLanguage: listedLanguage(c.req.query('lang')), ...(design === undefined ? {} : { design }) }), 200);
+    languages: languageChoices(c), addressLanguage: listedLanguage(c.req.query('lang')) }), 200);
 }
-/** The design kit: every page as it is now, the draft's (or published) stylesheet and files, and the default theme. */
+/**
+ * The design kit: every built-in page as the website serves it now (with the published design's header, footer and home
+ * banner), the draft's (or published) stylesheet and files, and the default theme.
+ */
 async function kit(c: Ctx, config: WebsiteRouteOptions, gymId: string) {
   const designs = config.designs ?? unconfigured();
-  const [site, design, stylesheet] = await Promise.all([config.service.site(gymId, allParts), designs.source(gymId),
+  const [site, design, stylesheet] = await Promise.all([config.service.site(gymId, allParts, { hero: true }), designs.source(gymId),
     (config.stylesheet ?? readSharedStylesheet)()]);
   return designKit({ design, stylesheet, languages: (page) => languageChoices(c, pagePath(page)),
     page: { site, t: config.t ?? translator, origin: originFor(c, config), privates: privatesOn(c.get('context')) } });
 }
 const designRoutes = (options: () => WebsiteRouteOptions): DesignRouteOptions => ({
-  designs: () => options().designs ?? unconfigured(), preview: (c, page, design) => renderPage(c, options(), page, { design }),
+  designs: () => options().designs ?? unconfigured(), preview: (c, page) => renderPage(c, options(), page, true),
   kit: (c, gymId) => kit(c, options(), gymId) });
+/** An extra page's address; a slug that can't be one finds no page. */
+const extraParams = z.object({ slug: z.string().max(100) });
 
 export function createWebsiteRoutes(supplied?: WebsiteRouteOptions): readonly RouteRegistration[] {
   const options = () => supplied ?? configured ?? unconfigured();
@@ -103,6 +111,8 @@ export function createWebsiteRoutes(supplied?: WebsiteRouteOptions): readonly Ro
   return [
     ...sitePages.map((page) => route({ method: 'get', path: pagePath(page), permission: publicAccess,
       responses: { 200: { description: `Website ${page} page` } } }, (c) => renderPage(c, options(), page))),
+    route({ method: 'get', path: '/p/{slug}', permission: publicAccess, request: { params: extraParams },
+      responses: { 200: { description: 'One of the published design\'s extra pages' } } }, (c) => renderPage(c, options(), { slug: c.req.valid('param').slug })),
     ...createDesignRoutes(designRoutes(options)),
     route({ method: 'get', path: '/website/theme.css', permission: publicAccess, responses: { 200: { description: 'Website colors' } } }, async (c) => {
       const site = await options().service.site(c.get('context').gym.gymId);
@@ -120,9 +130,11 @@ export function createWebsiteRoutes(supplied?: WebsiteRouteOptions): readonly Ro
     route({ method: 'get', path: '/sitemap.xml', permission: publicAccess, responses: { 200: { description: 'Website sitemap' } } }, async (c) => {
       const site = await options().service.site(c.get('context').gym.gymId), origin = originOf(c), modified = site.gym.updatedAt.slice(0, 10);
       const escape = (value: string) => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      // The published design's extra pages follow the built-in ones.
+      const paths = [...sitePages.map(pagePath), ...(site.design?.pages ?? []).map((page) => extraPagePath(page.slug))];
       c.header('Content-Type', 'application/xml; charset=utf-8'); c.header('Cache-Control', 'no-cache');
       return c.body('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
-        + sitePages.map((page) => `<url><loc>${escape(origin + pagePath(page))}</loc><lastmod>${modified}</lastmod></url>\n`).join('') + '</urlset>\n');
+        + paths.map((path) => `<url><loc>${escape(origin + path)}</loc><lastmod>${modified}</lastmod></url>\n`).join('') + '</urlset>\n');
     }),
     route({ method: 'get', path: '/robots.txt', permission: publicAccess, responses: { 200: { description: 'Crawler rules' } } }, (c) => {
       c.header('Content-Type', 'text/plain; charset=utf-8'); c.header('Cache-Control', 'no-cache');

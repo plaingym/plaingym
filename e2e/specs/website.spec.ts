@@ -96,6 +96,49 @@ test('the website pages load under their own policy and fit a 360 px phone and a
   } finally { await setWebsite(owner, false); }
 });
 
+interface DesignState { draft: { revision: number; pages: { slug: string }[] } | null; published: { id: string } | null }
+
+test('the design\'s own page fits a 360 px phone and a desktop, in the draft preview and once published', async ({ page, sandboxes }, info) => {
+  test.setTimeout(180_000);
+  const sandbox = sandboxes[1]!, owner = await demoClient(sandbox, 'owner'), slug = 'first-class';
+  const design = async () => (await owner.json<{ data: DesignState }>('/api/website/design')).data;
+  let state = await design();
+  // The demo seeds the page in its sample draft; a stack this already ran on gets a plain one, saved like any page.
+  if (!state.draft?.pages.some((extra) => extra.slug === slug))
+    state = (await owner.json<{ data: DesignState }>('/api/website/design/pages', 'PUT', { revision: state.draft?.revision ?? null, slug,
+      title: 'Your first class', html: '<h2>New to {{gym.name}}?</h2><p>Come as you are.</p>{{schedule}}{{plans}}' })).data;
+  await owner.browser(page.context());
+  // The preview links the public theme, which loads only while the website is on.
+  await setWebsite(owner, true);
+  try {
+    for (const size of [phone, desktop]) {
+      await page.setViewportSize(size);
+      const preview = await page.goto(sandbox.origin + '/api/website/design/preview?p=' + slug);
+      expect(preview?.status()).toBe(200);
+      await expect(page.getByRole('heading', { level: 1, name: 'Your first class' })).toBeVisible();
+      await accessibleLayout(page, info, `website-page-preview-${size.width}`);
+    }
+    // A draft's page isn't public until the design is published.
+    expect((await owner.request('/p/' + slug)).status).toBe(404);
+    state = (await owner.json<{ data: DesignState }>('/api/website/design/publish', 'POST', { revision: state.draft!.revision })).data;
+    for (const size of [phone, desktop]) {
+      await page.setViewportSize(size);
+      await open(page, sandbox, '/p/' + slug);
+      await expect(page.getByRole('heading', { level: 1, name: 'Your first class' })).toBeVisible();
+      await expect(page.locator('.pg-block-schedule')).toBeVisible();
+      for (const image of await page.locator('main img').all())
+        expect(await image.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+      await accessibleLayout(page, info, `website-page-${size.width}`);
+    }
+    // On a desktop the header's navigation lists the page after the built-in ones (the phone menu's copy is hidden).
+    await open(page, sandbox, '/');
+    await page.getByRole('navigation', { name: 'Website' }).first().getByRole('link', { name: 'Your first class' }).click();
+    await page.waitForURL(sandbox.origin + '/p/' + slug);
+    await owner.json('/api/website/design/reset', 'POST', { publishedId: state.published!.id });
+    expect((await owner.request('/p/' + slug)).status).toBe(404);
+  } finally { await setWebsite(owner, false); }
+});
+
 test('with the website off, / goes to the portal, its pages are gone and the core pages stay', async ({ page, sandboxes }) => {
   const sandbox = sandboxes[1]!, owner = await demoClient(sandbox, 'owner');
   await setWebsite(owner, false);

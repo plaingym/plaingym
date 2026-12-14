@@ -210,6 +210,9 @@ it, never the join pages, portal, kiosk or admin.
 **Download design kit** gives an AI assistant what it needs to write that stylesheet (the current CSS, a copy of
 each page and a ready prompt), uploads warn about names that match nothing and hard-to-read colors, and an uploaded
 font can be the brand font too ([guide](docs/website-design.md)).
+The same draft can hold the gym's own HTML for the header, footer and home banner, and up to 10 extra pages under
+`/p/` in the menu, with placeholders such as `{{gym.phone}}` and live blocks such as `{{schedule}}` and `{{plans}}`
+(no script, forms, frames or media; prices, classes and the join links always come from the app).
 The installer keeps the server's passwords and encryption key in its private `.env` and
 in a secrets volume, where the app reads them from files ([secret files](deploy/README.md#secret-files)).
 A NAS runs it from one Compose file with two values filled in, reached through a Cloudflare Tunnel,

@@ -222,7 +222,9 @@ The checks cover:
   through the API (a photo, text, colors), every page at 360 px and desktop with no
   sideways scrolling, 44 px targets and axe A/AA under its own nonce policy, the
   `LocalBusiness` structured data, the phone menu without script, and a call to action
-  reaching `/trial`. Turned off, `/` redirects to `/portal`, the website's pages answer
+  reaching `/trial`. The sample design's extra page (`/p/first-class`) passes the same checks
+  in the draft preview and once published, with its schedule block and image, and answers 404
+  before publishing and after a reset. Turned off, `/` redirects to `/portal`, the website's pages answer
   404 and `/trial` still loads.
 * Names with no break opportunity (56 characters) stay inside a 360 px screen on the admin bookings panel, dashboard
   widgets, autocomplete options, billing catalog, campaigns, the ranks page (whose status badge keeps its word beside the

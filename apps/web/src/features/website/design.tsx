@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useEffect, useMemo, useState } from 'react';
 import {
-  maxWebsiteDesignAssets, maxWebsiteDesignAssetsBytes, maxWebsiteDesignCssBytes, websiteContracts, websiteDesignAssetNameSchema, websiteDesignResponseSchema,
-  type WebsiteDesign, type WebsiteDesignMode, type WebsiteDesignState,
+  maxWebsiteDesignAssets, maxWebsiteDesignAssetsBytes, maxWebsiteDesignCssBytes, maxWebsitePageBytes, maxWebsitePages, maxWebsitePartialBytes, websiteContracts,
+  websiteDesignAssetNameSchema, websiteDesignResponseSchema, type WebsiteDesign, type WebsiteDesignMode, type WebsiteDesignState,
 } from '@plaingym/shared/contracts';
 import { parseResponse } from '../../lib/response.js';
 import { readRefusal } from '../../lib/api.js';
@@ -16,20 +16,28 @@ import { Input } from '../../components/ui/input.js';
 import { Label } from '../../components/ui/label.js';
 import { FormMessage } from '../../components/ui/alert.js';
 import { ErrorState, LoadingState } from '../../components/ui/states.js';
+import { DesignHtml } from './design-html.js';
 
 const text = (key: string, values?: Record<string, string>) => t('website/design:' + key, values);
 const kilobytes = (bytes: number) => text('kilobytes', { size: formatCount(Math.max(1, Math.ceil(bytes / 1024))) });
 const designPath = websiteContracts.design.path;
 type Action = 'publish' | 'discard' | 'rollback' | 'reset';
 type Refused = { status: number; details: Record<string, string[]> | undefined };
-/** The reasons the server gives for a refused stylesheet or file, each with its own message. */
+/** The reasons the server gives for a refused stylesheet, file, HTML or page, each with its own message. */
 const cssReasons = new Set(['parse', 'too_large', 'import', 'url', 'script', 'escape', 'style_end']);
-const assetReasons = new Set(['too_large', 'type', 'count', 'total', 'in_use']);
+const assetReasons = new Set(['too_large', 'type', 'count', 'total', 'in_use', 'in_use_html']);
+const htmlReasons = new Set(['too_large', 'document', 'script', 'style', 'handler', 'form', 'embed', 'element', 'attribute', 'url', 'image', 'placeholder',
+  'placeholder_place', 'depth']);
+const pageReasons = new Set(['html', 'count']);
 
-/** A refusal as one message: what was wrong with the stylesheet or file, a change made elsewhere, or a general failure. */
+/** A refusal as one message: what was wrong with the stylesheet, file, HTML or page, a change made elsewhere, or a general failure. */
 function refusalText({ status, details }: Refused) {
-  const css = details?.css?.[0], asset = details?.asset?.[0], line = details?.line?.[0], detail = details?.detail?.[0];
-  if (css && cssReasons.has(css)) return text('css.' + css, { line: line ?? '?', detail: detail ?? '' }) + (line ? ' ' + text('css.line', { line }) : '');
+  const css = details?.css?.[0], asset = details?.asset?.[0], html = details?.html?.[0], page = details?.page?.[0];
+  const line = details?.line?.[0], detail = details?.detail?.[0];
+  const where = line ? ' ' + text('css.line', { line }) : '';
+  if (css && cssReasons.has(css)) return text('css.' + css, { line: line ?? '?', detail: detail ?? '' }) + where;
+  if (html && htmlReasons.has(html)) return text('html.' + html, { detail: detail ?? '' }) + where;
+  if (page && pageReasons.has(page)) return text('page.' + page);
   if (asset && assetReasons.has(asset)) return text('asset.' + asset);
   if (status === 403) return text('uploadsOff');
   if (status === 409) return text('conflict');
@@ -71,13 +79,15 @@ export function WebsiteDesignSettings() {
     try { setDesign(await call('GET')); } catch { setFailed(true); }
   }
   useEffect(() => { void load(); }, []);
+  /** Runs one change and shows its outcome; answers whether it was saved. */
   async function run(change: () => Promise<WebsiteDesignState>, done: string) {
     setBusy(true); setMessage(null);
-    try { setDesign(await change()); setMessage({ text: text(done), error: false }); }
+    try { setDesign(await change()); setMessage({ text: text(done), error: false }); return true; }
     catch (error) {
       const refused = (error as { refused?: Refused }).refused;
       setMessage({ text: refused ? refusalText(refused) : text('error'), error: true });
       if (refused?.status === 409) void load();
+      return false;
     } finally { setBusy(false); setConfirming(null); }
   }
   if (!design) return failed ? <ErrorState message={text('error')} onRetry={() => void load()} retryLabel={text('reload')}/> : <LoadingState label={text('loading')}/>;
@@ -108,8 +118,10 @@ export function WebsiteDesignSettings() {
     <p className="text-sm text-muted-foreground">{text('help')}</p>
     <Disclosure summary={text('rulesTitle')}>
       <ul className="list-disc space-y-1 pl-5">
-        {['rulesCss', 'rulesUrl', 'rulesRefused', 'rulesAssets', 'rulesModes'].map((key) => <li key={key}>{text(key, {
-          css: formatCount(maxWebsiteDesignCssBytes / 1024), assets: formatCount(maxWebsiteDesignAssetsBytes / 1024 / 1024), count: formatCount(maxWebsiteDesignAssets) })}</li>)}
+        {['rulesCss', 'rulesUrl', 'rulesRefused', 'rulesAssets', 'rulesModes', 'rulesHtml', 'rulesHtmlRefused', 'rulesHtmlAddresses', 'rulesPlaceholders',
+          'rulesBlocks'].map((key) => <li key={key}>{text(key, {
+          css: formatCount(maxWebsiteDesignCssBytes / 1024), assets: formatCount(maxWebsiteDesignAssetsBytes / 1024 / 1024), count: formatCount(maxWebsiteDesignAssets),
+          partial: formatCount(maxWebsitePartialBytes / 1024), page: formatCount(maxWebsitePageBytes / 1024), pages: formatCount(maxWebsitePages) })}</li>)}
       </ul>
     </Disclosure>
     <div className="space-y-2">
@@ -174,6 +186,8 @@ export function WebsiteDesignSettings() {
           <Input type="file" accept=".png,.jpg,.jpeg,.webp,.woff2" className="py-2" disabled={busy}
             onChange={(event) => { const input = event.currentTarget; void uploadAsset(input.files?.[0]).finally(() => { input.value = ''; }); }}/></Label>
       </div>
+      <DesignHtml draft={draft} current={current} busy={busy} refuse={(refusal) => setMessage({ text: refusal, error: true })}
+        change={(path, method, body, done) => run(() => send(designPath + path, method, body), done)}/>
       {draft && <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
         <a href="/api/website/design/preview" target="_blank" rel="noreferrer"
           className="inline-flex min-h-11 items-center justify-center rounded-md border border-border px-4 font-medium underline-offset-4 hover:bg-muted">{text('preview')}</a>

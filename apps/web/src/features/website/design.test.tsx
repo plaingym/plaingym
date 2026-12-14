@@ -12,7 +12,7 @@ vi.mock('../../app/context.js', async (original) => ({ ...await original<typeof 
 const id = (n: number) => '01900000-0000-7000-8000-' + String(n).padStart(12, '0');
 const design = (status: WebsiteDesign['status'], extra: Partial<WebsiteDesign> = {}): WebsiteDesign => ({ id: id(status === 'draft' ? 1 : status === 'published' ? 2 : 3),
   status, mode: 'extend', revision: 2, cssBytes: 2048, assets: [{ name: 'hero.jpg', contentType: 'image/jpeg', bytes: 4096, file: 'a'.repeat(32) + '.jpg' }],
-  publishedAt: status === 'draft' ? null : '2026-12-10T18:00:00Z', ...extra });
+  publishedAt: status === 'draft' ? null : '2026-12-10T18:00:00Z', partials: [], pages: [], ...extra });
 const empty: WebsiteDesignState = { draft: null, published: null, previous: null };
 let stored: WebsiteDesignState;
 const requests: { path: string; method: string; body: unknown }[] = [];
@@ -81,6 +81,54 @@ describe('the website design section', () => {
     expect(kit.getAttribute('href')).toBe('/api/website/design/kit');
     expect(kit.hasAttribute('download')).toBe(true);
     expect(screen.getByRole('button', { name: 'Publish' }).hasAttribute('disabled')).toBe(false);
+  });
+
+  it('sends a partial\'s HTML to the draft, explains refused HTML with its line, and goes back to the app\'s own part', async () => {
+    render(<WebsiteDesignSettings/>);
+    expect(await screen.findByText('Header, footer and home banner')).toBeTruthy();
+    expect(screen.getAllByText('The app\'s own.')).toHaveLength(3);
+    serve((path) => path.endsWith('/partials') ? refuse(400, { html: ['handler'], line: ['2'], detail: ['onclick'] }) : undefined);
+    const header = screen.getAllByLabelText('Upload HTML (.html)')[0]!;
+    await userEvent.upload(header, new File(['<p>Hi</p>\n<p onclick="x()">x</p>'], 'header.html', { type: 'text/html' }));
+    expect(await screen.findByText('The HTML uses the event handler onclick, which isn’t allowed. (line 2)')).toBeTruthy();
+    expect(requests.at(-1)).toMatchObject({ path: '/api/website/design/partials', method: 'PUT', body: { revision: null, name: 'header', html: '<p>Hi</p>\n<p onclick="x()">x</p>' } });
+    stored = { ...empty, draft: design('draft', { partials: [{ name: 'header', bytes: 3000 }] }) };
+    serve();
+    await userEvent.upload(header, new File(['<p>{{gym.name}}</p>'], 'header.html', { type: 'text/html' }));
+    expect(await screen.findByText('HTML saved to the draft.')).toBeTruthy();
+    expect(screen.getByText('3 KB')).toBeTruthy();
+    await userEvent.click(screen.getByRole('button', { name: 'Use the app\'s own' }));
+    await waitFor(() => expect(requests.at(-1)).toMatchObject({ path: '/api/website/design/partials', method: 'PUT', body: { revision: 2, name: 'header', html: '' } }));
+  });
+
+  it('adds an extra page with its title, address and HTML, then renames, previews and removes it', async () => {
+    stored = { ...empty, draft: design('draft') };
+    render(<WebsiteDesignSettings/>);
+    expect(await screen.findByText('No pages yet.')).toBeTruthy();
+    const form = screen.getByRole('heading', { name: 'Add a page' }).closest('form')!;
+    await userEvent.type(within(form).getByLabelText('Title in the navigation'), 'Kids program');
+    await userEvent.type(within(form).getByLabelText(/^Address/), 'Kids Program');
+    await userEvent.upload(within(form).getByLabelText('The page\'s HTML (.html)'), new File(['<h2>Kids</h2>{{schedule}}'], 'kids.html', { type: 'text/html' }));
+    await userEvent.click(within(form).getByRole('button', { name: 'Add the page' }));
+    expect(await screen.findByText(/Give the page a title and an address/)).toBeTruthy();
+    expect(requests.filter((request) => request.path.endsWith('/pages'))).toEqual([]);
+    await userEvent.clear(within(form).getByLabelText(/^Address/));
+    await userEvent.type(within(form).getByLabelText(/^Address/), 'kids-program');
+    expect(within(form).getByText('Lowercase letters, digits and dashes. The page is at /p/kids-program.')).toBeTruthy();
+    stored = { ...empty, draft: design('draft', { pages: [{ slug: 'kids-program', title: 'Kids program', bytes: 1024 }] }) };
+    await userEvent.click(within(form).getByRole('button', { name: 'Add the page' }));
+    expect(await screen.findByText('Page saved to the draft.')).toBeTruthy();
+    expect(requests.at(-1)).toMatchObject({ path: '/api/website/design/pages', method: 'PUT',
+      body: { revision: 2, slug: 'kids-program', title: 'Kids program', html: '<h2>Kids</h2>{{schedule}}' } });
+    const row = screen.getByText('/p/kids-program').closest('li')!;
+    expect(within(row).getByRole('link', { name: 'Preview the page' }).getAttribute('href')).toBe('/api/website/design/preview?p=kids-program');
+    const title = within(row).getByLabelText('Title in the navigation');
+    await userEvent.clear(title); await userEvent.type(title, 'Kids');
+    await userEvent.click(within(row).getByRole('button', { name: 'Save the title' }));
+    await waitFor(() => expect(requests.at(-1)).toMatchObject({ path: '/api/website/design/pages', method: 'PUT', body: { revision: 2, slug: 'kids-program', title: 'Kids' } }));
+    expect((requests.at(-1)!.body as { html?: string }).html).toBeUndefined();
+    await userEvent.click(within(screen.getByText('/p/kids-program').closest('li')!).getByRole('button', { name: 'Remove the page' }));
+    await waitFor(() => expect(requests.at(-1)).toMatchObject({ path: '/api/website/design/pages', method: 'DELETE', body: { revision: 2, slug: 'kids-program' } }));
   });
 
   it('publishes after a confirmation, and rolls back or resets the published design', async () => {

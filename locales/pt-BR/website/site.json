@@ -17,6 +17,7 @@
   "description.plans": "Opções de planos em {gym}.",
   "description.coaches": "Conheça os professores de {gym}.",
   "description.contact": "Onde encontrar {gym} e como entrar em contato.",
+  "description.page": "{page} em {gym}.",
   "signIn": "Acesso do aluno",
   "memberSignIn": "Já é aluno? Entre",
   "trial": "Faça uma aula experimental",

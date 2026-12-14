@@ -222,7 +222,8 @@ billing, and updating a demo are in [`deploy/demo/README.md`](../deploy/demo/REA
    check-in code and look at the progress page ([member-portal.md](member-portal.md)).
 4. Open **Gym website** from the **Demo menu** to see the public site, and **Book a private
    lesson** to book as a visitor. As **Owner**, **Settings → Website design** holds a sample
-   design as a draft: preview it, publish it, then roll back or reset to the default look.
+   design as a draft, with an extra page (**Your first class**) written in HTML around the live
+   schedule and plans: preview it, publish it, then roll back or reset to the default look.
 5. Open the kiosk and check in a sample member by name and PIN `2468`.
 6. From the start page's leaderboard card and **Gym screens**, open the [gym displays](gym-displays.md) on a
    tablet or TV, and try each board style with the leaderboard's buttons. In

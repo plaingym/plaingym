@@ -9,7 +9,7 @@ import contract from './structure-contract.json' with { type: 'json' };
 
 export interface DesignKitInput {
   /** What each page shows, as the website renders it. */
-  readonly page: Omit<SitePageInput, 'page' | 'nonce' | 'design' | 'languages'>;
+  readonly page: Omit<SitePageInput, 'page' | 'nonce' | 'stylesheet' | 'languages'>;
   readonly languages: (page: SitePage) => SitePageInput['languages'];
   readonly design: { readonly mode: WebsiteDesignMode; readonly css: string | null; readonly assets: readonly { name: string; bytes: Uint8Array }[] };
   /** The default theme's shared stylesheet, as the website serves it. */
@@ -24,7 +24,7 @@ const siteLink = '<link rel="stylesheet" href="../site.css"';
  */
 function snapshot(input: DesignKitInput, page: SitePage): string {
   const { origin, site } = input.page;
-  let html = renderSitePage({ ...input.page, page, nonce: '', languages: input.languages(page), design: { href: '../site.css', mode: input.design.mode } });
+  let html = renderSitePage({ ...input.page, page, nonce: '', languages: input.languages(page), stylesheet: { href: '../site.css', mode: input.design.mode } });
   if (input.design.mode === 'replace') html = html.replace(siteLink, '<link rel="stylesheet" href="../reference/base.css"/>' + siteLink);
   else html = html.replace('href="/public/pages/styles.css"', 'href="../reference/default-theme.css"')
     .replace(`href="/website/theme.css?v=${siteThemeVersion(site.gym.primaryColor)}"`, 'href="../reference/gym-colors.css"');

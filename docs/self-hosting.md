@@ -449,6 +449,10 @@ before, and **Reset to default** returns the website to its built-in look. Only 
 the design; `/join`, `/trial`, `/drop-in`, the portal, kiosk, displays and admin keep their own look.
 **Download design kit** gives what an AI assistant needs to write the stylesheet, and uploads warn about
 names that match nothing and hard-to-read colors: see [your website's design](website-design.md).
+The same draft takes the gym's own HTML for the header, footer and home banner, and up to 10 extra pages
+at `/p/<address>`, each listed in the website's menu. The HTML uses placeholders the app fills, such as
+`{{gym.phone}}`, `{{links.join}}` and the live blocks `{{schedule}}` and `{{plans}}`, and the server refuses
+scripts, styles, event handlers, forms, frames, media and images from other sites (the page lists the rules).
 Set the brand color in **Settings → Gym details**;
 the website uses its light tint for the footer and clears legacy accent colors on save. The logo and
 primary color also brand `/join`, `/trial` and `/drop-in`, and the gym's name and

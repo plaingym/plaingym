@@ -8,14 +8,13 @@ import type { RequestEnvironment } from '../../core/context.js';
 import type { MutationContext } from '../../core/interfaces/common.js';
 import { route, type RouteRegistration } from '../../core/registry.js';
 import type { DesignService } from './design.service.js';
-import { sitePages, type SitePage } from './site.page.js';
+import { sitePages, type ExtraPage, type SitePage } from './site.page.js';
 
 type Ctx = Context<RequestEnvironment>;
-type Design = { readonly href: string; readonly mode: 'extend' | 'replace' } | null;
 export interface DesignRouteOptions {
   readonly designs: () => DesignService;
-  /** Renders a website page with the given design stylesheet (absent: the published one), under the website's own policy (`routes.ts`). */
-  readonly preview: (c: Ctx, page: SitePage, design: Design | undefined) => Promise<Response>;
+  /** Renders a website page with the draft design (the published one without a draft), under the website's own policy (`routes.ts`). */
+  readonly preview: (c: Ctx, page: SitePage | ExtraPage) => Promise<Response>;
   /** The design kit's zip for the request's gym (`routes.ts`). */
   readonly kit: (c: Ctx, gymId: string) => Promise<ReadableStream<Uint8Array>>;
 }
@@ -26,7 +25,8 @@ const manage: RoutePermission = { kind: 'staff', capability: 'settings.manage' }
 const fileParams = z.object({ file: z.string().regex(/^[a-f0-9]{32}\.(png|jpg|webp|woff2)$/) });
 /** The draft stylesheet's version in its preview address, which changes whenever the draft does. */
 const versionParams = z.object({ version: z.string().regex(/^[a-f0-9]{12}$/) });
-const previewQuery =z.object({ page: z.enum(sitePages as [SitePage, ...SitePage[]]).optional() });
+/** A built-in page, or with `p` one of the design's extra pages by its slug. */
+const previewQuery = z.object({ page: z.enum(sitePages as [SitePage, ...SitePage[]]).optional(), p: z.string().max(100).optional() });
 const refusedBody = (maxSize: number) => bodyLimit({ maxSize, onError: () => { throw new AppError('invalid_request', 'Request too large'); } });
 const designResponses = { 200: { description: 'The website design', content: { 'application/json': { schema: websiteDesignResponseSchema } } } };
 const json = <T extends z.ZodType>(schema: T) => ({ body: { required: true, content: { 'application/json': { schema } } } });
@@ -77,6 +77,12 @@ export function createDesignSettingsRoutes(options: DesignRouteOptions): readonl
       async (c) => respond(c, options.designs().uploadAsset(staff(c), c.req.valid('json')))),
     route({ ...contract('removeDesignAsset'), request: json(contract('removeDesignAsset').body), responses: designResponses },
       async (c) => respond(c, options.designs().removeAsset(staff(c), c.req.valid('json')))),
+    route({ ...contract('saveDesignPartial'), middleware: refusedBody(300_000), request: json(contract('saveDesignPartial').body), responses: designResponses },
+      async (c) => respond(c, options.designs().savePartial(staff(c), c.req.valid('json')))),
+    route({ ...contract('saveDesignPage'), middleware: refusedBody(300_000), request: json(contract('saveDesignPage').body), responses: designResponses },
+      async (c) => respond(c, options.designs().savePage(staff(c), c.req.valid('json')))),
+    route({ ...contract('removeDesignPage'), request: json(contract('removeDesignPage').body), responses: designResponses },
+      async (c) => respond(c, options.designs().removePage(staff(c), c.req.valid('json')))),
     route({ ...contract('publishDesign'), request: json(contract('publishDesign').body), responses: designResponses },
       async (c) => respond(c, options.designs().publish(staff(c), c.req.valid('json')))),
     route({ ...contract('rollbackDesign'), request: json(contract('rollbackDesign').body), responses: designResponses },
@@ -89,14 +95,14 @@ export function createDesignSettingsRoutes(options: DesignRouteOptions): readonl
       c.header('Cache-Control', 'no-store'); c.header('X-Content-Type-Options', 'nosniff');
       return c.body(kit);
     }),
-    // A page with the draft's stylesheet, or, without a draft, the page as the website serves it. The stylesheet names
-    // its assets relative to its own address, so they resolve below the version's folder.
+    // A page with the draft's stylesheet and HTML, or, without a draft, the page as the website serves it. The stylesheet
+    // names its assets relative to its own address, so they resolve below the version's folder.
     route({ method: 'get', path: '/api/website/design/preview', permission: manage, request: { query: previewQuery },
       responses: { 200: { description: 'A website page with the draft design' } } }, async (c) => {
-      const { gymId } = staff(c), draft = await options.designs().draft(gymId);
+      staff(c);
       c.header('X-Robots-Tag', 'noindex');
-      const design = draft ? draft.version ? { href: `/api/website/design/preview/${draft.version}/style.css`, mode: draft.mode } : null : undefined;
-      return options.preview(c, c.req.valid('query').page ?? 'home', design);
+      const query = c.req.valid('query');
+      return options.preview(c, query.p === undefined ? query.page ?? 'home' : { slug: query.p });
     }),
     route({ method: 'get', path: '/api/website/design/preview/{version}/style.css', permission: manage, request: { params: versionParams },
       responses: { 200: { description: 'The draft design stylesheet' } } }, async (c) =>

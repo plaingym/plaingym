@@ -14,7 +14,7 @@ import { logoVersion } from '../../public/short-hash.js';
 import { addsTaxOnTop } from '../../areas/billing/invoicing/adds-tax-on-top.js';
 import { validatePhoto } from '../../areas/members/photos.js';
 import { releaseFiles } from '../../infra/storage/release.js';
-import { readPublishedDesign, type SiteDesign } from './design.service.js';
+import { readSiteDesign, type SiteDesign, type SiteDesignRead } from './design.service.js';
 import { maxPhotos, storedContent, type StoredContent, type UpdateWebsiteRequest, type WebsiteSettings,
   uploadLogoRequestSchema, uploadPhotoRequestSchema, removeLogoRequestSchema, updateWebsiteRequestSchema } from './content.js';
 
@@ -56,10 +56,14 @@ export interface Site {
   readonly sessions: readonly SiteSession[];
   readonly plans: readonly SitePlan[];
   readonly coaches: readonly SiteCoach[];
-  /** The gym's published design, or null while the website uses the default theme. */
+  /** The design the page shows (the published one, or the draft in the admin's preview), or null for the default theme and parts. */
   readonly design?: SiteDesign | null;
 }
 export type SitePart = 'programs' | 'classes' | 'sessions' | 'plans' | 'coaches';
+/** The data each built-in block of a gym's HTML shows. */
+const blockParts = new Map<string, readonly SitePart[]>([
+  ['schedule', ['programs', 'classes', 'sessions']], ['programs', ['programs', 'classes']], ['plans', ['plans']], ['coaches', ['coaches']],
+]);
 
 const missing = (what = 'Not found'): never => { throw new AppError('not_found', what); };
 const ownLogo = (gymId: string, key: string | null | undefined): key is string => !!key && key.startsWith(`${gymId}/website/logo/`);
@@ -171,9 +175,12 @@ export function createWebsiteService(options: WebsiteOptions = {}) {
     catch (error) { await release(gymId, [key]); throw error; }
   }
   return {
-    async site(gymId: string, parts: readonly SitePart[] = []): Promise<Site> {
-      const want = new Set(parts);
+    /** A page's data: `parts` it always shows, and what the blocks of the design's HTML on that page show. */
+    async site(gymId: string, parts: readonly SitePart[] = [], read: SiteDesignRead = {}): Promise<Site> {
       return scope(gymId, async (tx) => {
+        const design = await readSiteDesign(tx, gymId, read);
+        const shown = [...Object.values(design?.partials ?? {}), ...(design?.page ? [design.page.part] : [])];
+        const want = new Set([...parts, ...shown.flatMap((part) => part.blocks.flatMap((block) => blockParts.get(block) ?? []))]);
         const { gym, module: saved } = await readGymAndModuleSettings(tx, gymId, moduleId);
         const active = want.has('programs') || want.has('classes') || want.has('sessions')
           ? await tx.select({ id: programs.id, name: programs.name }).from(programs).where(eq(programs.active, true)).orderBy(asc(programs.name)) : [];
@@ -189,7 +196,7 @@ export function createWebsiteService(options: WebsiteOptions = {}) {
           sessions: want.has('sessions') ? await readSessions(tx, clock.now(), gym.timezone, new Set(active.map((program) => program.id))) : [],
           plans: want.has('plans') ? await readPlans(tx, gym.currency) : [],
           coaches: coaches.map(({ photoKey, ...coach }) => ({ ...coach, photo: !!photoKey })),
-          design: await readPublishedDesign(tx),
+          design,
         };
       });
     },

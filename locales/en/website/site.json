@@ -17,6 +17,7 @@
   "description.plans": "Membership options at {gym}.",
   "description.coaches": "Meet the coaches at {gym}.",
   "description.contact": "Where to find {gym} and how to get in touch.",
+  "description.page": "{page} at {gym}.",
   "signIn": "Member sign in",
   "memberSignIn": "Already a member? Sign in",
   "trial": "Try a class",

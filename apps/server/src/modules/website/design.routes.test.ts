@@ -87,6 +87,10 @@ describe('the design API', () => {
       ['DELETE', '/api/website/design', { revision: 1 }], ['POST', '/api/website/design/assets', { revision: null, name: 'a.png', base64: png.toString('base64') }],
       ['DELETE', '/api/website/design/assets', { revision: 1, name: 'a.png' }], ['POST', '/api/website/design/publish', { revision: 1 }],
       ['POST', '/api/website/design/rollback', { publishedId: null }], ['POST', '/api/website/design/reset', { publishedId: null }],
+      // Refused after the permission check, so the sweep saves no HTML (a later test counts the audit events).
+      ['PUT', '/api/website/design/partials', { revision: null, name: 'header', html: '<form></form>' }],
+      ['PUT', '/api/website/design/pages', { revision: null, slug: 'kids', title: 'Kids' }],
+      ['DELETE', '/api/website/design/pages', { revision: 1, slug: 'kids' }], ['GET', '/api/website/design/preview?p=kids', null],
       ['GET', '/api/website/design/preview', null], ['GET', '/api/website/design/preview/0123456789ab/style.css', null],
       ['GET', '/api/website/design/preview/0123456789ab/assets/0123456789abcdef0123456789abcdef.png', null]];
     for (const role of staffRoles) {

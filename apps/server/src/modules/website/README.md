@@ -20,6 +20,7 @@ areas do not import this module.
 | `/plans` | Active plans in the gym's currency, by name (the join page's order), with "+ tax" when an attached rate adds tax on top (the join page's rule), the sign-up fee, trial days and minimum term. |
 | `/coaches` | Public staff profiles: name, rank, bio and photo. |
 | `/contact` | Address with an OpenStreetMap search link, public phone (`tel:`) and email (`mailto:`). Missing details use visitor-facing fallback text; owner guidance stays in the admin. |
+| `/p/<address>` | One of the published design's own pages ([HTML](#html), below): its title, the gym's HTML with its placeholders and blocks filled, then the calls to action. The navigation lists each after the built-in pages, and the sitemap includes them. An address the published design doesn't have answers 404. |
 
 Every page links to the core public pages (`/trial`, `/drop-in`, `/join`, and `/privates`
 while the gym has private lessons on, in the footer and beside the drop-in button), the
@@ -55,7 +56,9 @@ Tailwind classes. These are the names a gym's own stylesheet can target; they
 have no style of their own. [`structure-contract.json`](structure-contract.json)
 lists each one with its pages and what it contains, and the table below is the
 same list: contract version 1. A hook appears on a page when the thing it names
-does, so a gym without a logo has no `pg-logo`. The skip link has no hook.
+does, so a gym without a logo has no `pg-logo`. The skip link has no hook. The
+page `extra` is any of the design's own pages (`/p/<address>`); the list hooks
+appear there when its HTML places the block that shows them.
 
 The hooks are a promise to stylesheets written against them. Removing or
 renaming one, taking it off a page or changing what it means is a breaking
@@ -73,6 +76,7 @@ which element carries a hook, so check that by hand when you move markup.
 | `pg-page-plans` | plans | The `body` of the memberships page |
 | `pg-page-coaches` | coaches | The `body` of the coaches page |
 | `pg-page-contact` | contact | The `body` of the contact page |
+| `pg-page-extra` | extra | The `body` of one of the design's own pages |
 | `pg-header` | all | The `header` landmark |
 | `pg-header-inner` | all | The header's centred row: brand, header actions and phone menu |
 | `pg-brand` | all | The home link: logo and gym name |
@@ -87,12 +91,12 @@ which element carries a hook, so check that by hand when you move markup.
 | `pg-main` | all | The `main` landmark |
 | `pg-content` | all | The stack of the page's own blocks inside `main` |
 | `pg-title` | all | The page's `h1` |
-| `pg-intro` | programs, schedule, plans | A lead line over a list |
-| `pg-section` | home, schedule | A titled section of a page |
-| `pg-section-title` | home, schedule | A section's `h2` |
-| `pg-card` | programs, schedule, plans, coaches, contact | Any card: program, day, date, membership, coach, contact block or an empty list |
-| `pg-card-title` | programs, schedule, plans, coaches, contact | A card's heading |
-| `pg-empty` | programs, schedule, plans, coaches, contact | Text that says something is missing |
+| `pg-intro` | programs, schedule, plans, extra | A lead line over a list |
+| `pg-section` | home, schedule, extra | A titled section of a page |
+| `pg-section-title` | home, schedule, extra | A section's `h2` |
+| `pg-card` | programs, schedule, plans, coaches, contact, extra | Any card: program, day, date, membership, coach, contact block or an empty list |
+| `pg-card-title` | programs, schedule, plans, coaches, contact, extra | A card's heading |
+| `pg-empty` | programs, schedule, plans, coaches, contact, extra | Text that says something is missing |
 | `pg-actions` | all | The calls to action: try a class, join and, on some pages, drop-in and private lessons |
 | `pg-button` | all | A link drawn as a button: a call to action or a sign-in button |
 | `pg-button-primary` | all | The page's main call to action |
@@ -103,7 +107,7 @@ which element carries a hook, so check that by hand when you move markup.
 | `pg-phone` | all | The gym's phone link, in the footer and on the contact page |
 | `pg-email` | all | The gym's email link, in the footer and on the contact page |
 | `pg-address` | home, contact | The gym's `address` block in the page's content |
-| `pg-hero` | home | The opening block: hero text and first photo |
+| `pg-hero` | home | The opening block: hero text and first photo, or the design's hero |
 | `pg-hero-text` | home | The gym's name, tagline, calls to action and sign-in link |
 | `pg-tagline` | home | The tagline |
 | `pg-hero-photo` | home | The first photo, an image |
@@ -115,37 +119,48 @@ which element carries a hook, so check that by hand when you move markup.
 | `pg-gallery-list` | home | The grid of photos after the first |
 | `pg-gallery-item` | home | One gallery item, holding its image |
 | `pg-visit` | home | The section with the address and directions link |
-| `pg-program-list` | programs | The grid of program cards |
-| `pg-program-card` | programs | One program: its name and class rows |
-| `pg-class-list` | programs, schedule | The class rows of one card |
-| `pg-class` | programs, schedule | One class row: time, name, badges, coach and programs |
-| `pg-class-time` | programs, schedule | The row's time, with the weekday on the programs page |
-| `pg-class-name` | programs, schedule | The row's class name, followed by its badges |
-| `pg-class-tag` | programs, schedule | A class tag badge |
-| `pg-class-coach` | programs, schedule | The coach line, for a public coach profile |
-| `pg-class-programs` | programs, schedule | The line naming the class's programs |
-| `pg-class-badge` | schedule | The badge that says how a session of this week changed |
-| `pg-class-cancelled` | schedule | A class row for a cancelled session |
-| `pg-class-one-off` | schedule | A class row for a one-off session |
-| `pg-class-moved` | schedule | A class row for a moved session |
-| `pg-day-list` | schedule | The grid of weekday cards |
-| `pg-day-card` | schedule | One weekday of the timetable: its name and class rows |
-| `pg-week` | schedule | The section listing this week's changes |
-| `pg-date-list` | schedule | The grid of date cards in this week's changes |
-| `pg-date-card` | schedule | One date's changed sessions: the date and class rows |
-| `pg-plan-list` | plans | The grid of membership cards |
-| `pg-plan-card` | plans | One membership: name, price and terms |
-| `pg-plan-price` | plans | The price per month or year |
-| `pg-plan-term` | plans | One term line: trial days, sign-up fee or minimum term |
-| `pg-coach-list` | coaches | The grid of coach cards |
-| `pg-coach-card` | coaches | One coach: photo, name, rank and bio |
-| `pg-coach-photo` | coaches | The coach's photo, an image |
-| `pg-coach-rank` | coaches | The coach's rank |
-| `pg-coach-bio` | coaches | The coach's bio |
+| `pg-program-list` | programs, extra | The grid of program cards |
+| `pg-program-card` | programs, extra | One program: its name and class rows |
+| `pg-class-list` | programs, schedule, extra | The class rows of one card |
+| `pg-class` | programs, schedule, extra | One class row: time, name, badges, coach and programs |
+| `pg-class-time` | programs, schedule, extra | The row's time, with the weekday on the programs page |
+| `pg-class-name` | programs, schedule, extra | The row's class name, followed by its badges |
+| `pg-class-tag` | programs, schedule, extra | A class tag badge |
+| `pg-class-coach` | programs, schedule, extra | The coach line, for a public coach profile |
+| `pg-class-programs` | programs, schedule, extra | The line naming the class's programs |
+| `pg-class-badge` | schedule, extra | The badge that says how a session of this week changed |
+| `pg-class-cancelled` | schedule, extra | A class row for a cancelled session |
+| `pg-class-one-off` | schedule, extra | A class row for a one-off session |
+| `pg-class-moved` | schedule, extra | A class row for a moved session |
+| `pg-day-list` | schedule, extra | The grid of weekday cards |
+| `pg-day-card` | schedule, extra | One weekday of the timetable: its name and class rows |
+| `pg-week` | schedule, extra | The section listing this week's changes |
+| `pg-date-list` | schedule, extra | The grid of date cards in this week's changes |
+| `pg-date-card` | schedule, extra | One date's changed sessions: the date and class rows |
+| `pg-plan-list` | plans, extra | The grid of membership cards |
+| `pg-plan-card` | plans, extra | One membership: name, price and terms |
+| `pg-plan-price` | plans, extra | The price per month or year |
+| `pg-plan-term` | plans, extra | One term line: trial days, sign-up fee or minimum term |
+| `pg-coach-list` | coaches, extra | The grid of coach cards |
+| `pg-coach-card` | coaches, extra | One coach: photo, name, rank and bio |
+| `pg-coach-photo` | coaches, extra | The coach's photo, an image |
+| `pg-coach-rank` | coaches, extra | The coach's rank |
+| `pg-coach-bio` | coaches, extra | The coach's bio |
 | `pg-contact-list` | contact | The two contact blocks |
 | `pg-contact-block` | contact | One contact block, a card |
 | `pg-location` | contact | The block with the address and map link |
 | `pg-contact-details` | contact | The block with the phone and email links |
+| `pg-partial` | all | The design's own HTML in place of a part: the header's brand, the footer's contact block, the hero or an extra page's content |
+| `pg-partial-header` | all | The design's header HTML, in place of the brand |
+| `pg-partial-footer` | all | The design's footer HTML, in place of the footer's contact block |
+| `pg-partial-hero` | home | The design's hero HTML, on the `pg-hero` block in place of its text and photo |
+| `pg-partial-page` | extra | An extra page's own HTML, after its title |
+| `pg-block` | all | A built-in block in the design's HTML: the calls to action or one of the lists |
+| `pg-block-actions` | all | The calls to action block, `{{actions}}` |
+| `pg-block-schedule` | extra | The timetable block, `{{schedule}}`: the time zone line, the weekday cards and this week's changes |
+| `pg-block-plans` | extra | The memberships block, `{{plans}}` |
+| `pg-block-coaches` | extra | The coaches block, `{{coaches}}` |
+| `pg-block-programs` | extra | The programs block, `{{programs}}` |
 | `pg-footer` | all | The `footer` landmark |
 | `pg-footer-inner` | all | The footer's centred grid |
 | `pg-footer-contact` | all | The footer's gym name, address, phone and email |
@@ -163,7 +178,9 @@ which element carries a hook, so check that by hand when you move markup.
   `/csp-report`. Pages have no inline handlers or styles; the phone menu is a
   `<details>` disclosure, so nothing needs a script. The JSON-LD is serialized with
   `<`, `>` and `&` escaped, so gym text can't close the block.
-* **Escaping.** Every gym-supplied string goes through the JSX renderer.
+* **Escaping.** Every gym-supplied string goes through the JSX renderer. The one
+  exception is a design's HTML, which `partials.ts` rebuilds from an allow-list
+  ([HTML](#html), below) before it is stored and again before it is shown.
 * **Isolation.** Every read runs in the request gym's `forGym` scope, so another
   gym's programs, plans, coaches and photos are invisible. Photos are found by ID
   in the gym's own settings and must sit under its `<gymId>/website/photos/` key
@@ -233,7 +250,7 @@ checked by their bytes. The `website_designs` table (`packages/db/src/schema/web
 under forced RLS) holds at most one row per status: `draft`, `published` and `previous`. A row names
 its mode (`extend` loads after the default theme, `replace` drops the shared stylesheet and theme for
 a small base reset), its CSS's storage key, SHA-256 and size, its assets (name, key, type, size),
-`parts` (empty for now) and a revision. The files live in the gym's uploads under
+`parts` (its HTML, [below](#html)) and a revision. The files live in the gym's uploads under
 `<gymId>/website/design/`; the table never holds their bytes.
 
 `design.css.ts` parses an upload with css-tree (MIT) and refuses, naming the reason and line:
@@ -283,7 +300,61 @@ stylesheet (`/api/website/design/preview/{version}/style.css` and its `assets/{f
 `noindex`), even while the website is off; the page's own links (its navigation, photos and theme
 colours) are the public website's addresses, so while the website is off those don't load. Only the website's pages link a design; the core public
 pages, portal, kiosk, displays and admin never do. In demo mode the uploads refuse a visitor's design
-like any other visitor upload; the demo seeds a sample draft.
+like any other visitor upload; the demo seeds a sample draft with one extra page (`/p/first-class`).
+
+### HTML
+
+The same draft can hold the gym's own HTML (Settings → Website design), stored in the row's `parts`
+(`{ partials: { header?, footer?, hero? }, pages: [{ slug, title, html }] }`), never in uploads:
+
+* **Partials**, 16 KiB each: `header` replaces the header's brand (`pg-brand`; the navigation, the
+  sign-in link and the phone menu stay the app's), `footer` replaces the footer's contact block
+  (`pg-footer-contact`; the footer's links, the version and the Source code link stay), and `hero`
+  replaces the home page's opening block's text and photo, on its `pg-hero` section.
+* **Pages**, at most 10 of 32 KiB each, at `/p/<slug>` (lower-case letters, digits and single hyphens,
+  up to 40 characters) with a title of up to 40 characters, which the navigation shows. A page
+  renders its title as the `h1`, its HTML, then the app's calls to action.
+
+The HTML holds placeholders, filled from the app's data when the page renders:
+
+* text: `{{gym.name}}`, `{{gym.tagline}}`, `{{gym.phone}}`, `{{gym.email}}`, `{{gym.address}}`, in
+  text and in `title`, `alt` and `aria-label`;
+* addresses, as a whole `href`: `{{links.home}}`, `{{links.programs}}`, `{{links.schedule}}`,
+  `{{links.plans}}`, `{{links.coaches}}`, `{{links.contact}}`, `{{links.join}}`, `{{links.trial}}`,
+  `{{links.dropIn}}`, `{{links.privates}}`, `{{links.portal}}`, `{{links.phone}}` (`tel:`) and
+  `{{links.email}}` (`mailto:`), and `{{gym.logo}}` as an image's `src`;
+* blocks, the app's own markup with its `pg-block-*` hooks: `{{actions}}` (the calls to action)
+  anywhere, and `{{schedule}}`, `{{plans}}`, `{{coaches}}` and `{{programs}}` in pages only; a block
+  sits at the top level or in a `div`, `section`, `article`, `aside`, `nav`, `li`, `dd`, `figure`,
+  `blockquote`, `td`, `th` or `details`.
+
+So prices, classes and the join, trial and portal addresses always come from the app. A text
+placeholder whose value the gym doesn't have renders nothing, and an address it doesn't have (no
+phone, private lessons off, no logo) leaves its link without an `href` and its image without a `src`.
+
+`partials.ts` parses the HTML with htmlparser2 (MIT) and rebuilds it from the tree: element and
+attribute names from an allow-list (text, headings, lists, tables, links, images, `details`), every
+text and attribute value escaped again, comments dropped. It refuses, naming the reason, the line and
+the element or attribute: a whole document (`html`, `head`, `body`, `meta`, `link`, `base`, `header`,
+`footer`, `main`), `script` and `noscript`, `style` elements and attributes, event handlers (`on…`),
+forms and their controls, embedded content (`iframe`, `object`, `embed`, `video`, `audio` and the like), any other
+element or attribute, a declaration or CDATA, nesting over 100 deep, an unknown or misplaced
+placeholder, and anything over the size limit. A link is `https:` with a host, a path on the app
+(`/…`) or a fragment (`#…`); `target` is `_blank` only and gets `rel="noopener noreferrer"`. An image
+is one of the draft's assets by name (served at `/website/assets/`, the preview's `assets/` while a
+draft), the logo placeholder, or a path under `/website/` or `/public/pages/logo/`, so the pages'
+`img-src 'self'` stays. A refused upload stores nothing, and an asset the HTML names can't be removed.
+Stored HTML is checked again (leniently: an unknown placeholder renders nothing) before a page shows
+it, cached by the gym, the part and its SHA-256; a part that no longer passes is left out, so the app's
+own markup shows instead, and an extra page that no longer passes answers 404 and leaves the
+navigation and the sitemap.
+
+Settings routes: `PUT /api/website/design/partials` (`{ revision, name, html }`; empty HTML removes the
+partial), `PUT /api/website/design/pages` (`{ revision, slug, title, html? }`; a new page needs its
+HTML, a known slug renames or replaces) and `DELETE /api/website/design/pages` (`{ revision, slug }`),
+each a `website.design.partial_saved`, `page_saved` or `page_removed` audit event. Publishing,
+rolling back and resetting carry the HTML with the rest of the design, and
+`GET /api/website/design/preview?p=<slug>` previews a draft's page.
 
 ## Composition
 

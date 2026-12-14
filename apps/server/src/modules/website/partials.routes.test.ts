@@ -1,0 +1,269 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { beforeAll, describe, expect, it } from 'vitest';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import '@hono/zod-openapi';
+import { eq } from 'drizzle-orm';
+import { auditEvents, uuidv7, websiteDesigns } from '@plaingym/db';
+import { useTestDatabase } from '@plaingym/db/testing/database';
+import { createFactories } from '@plaingym/db/testing/factories';
+import { staffRoles, type StaffRole } from '@plaingym/shared';
+import type { WebsiteDesignState } from '@plaingym/shared/contracts';
+import { createApp } from '../../app.js';
+import { areaContributions } from '../../core/registry-areas.js';
+import { enabledModules } from '../../core/modules.js';
+import { TestClock } from '../../core/clock.js';
+import type { Principal } from '../../core/context.js';
+import { authorize } from '../../areas/staff/auth.permissions.js';
+import { createGymSettingsAccessor, createSettingsService } from '../../areas/settings/settings.js';
+import { configurePublicPages } from '../../public/pages/pages.routes.js';
+import { createWaiversService } from '../../areas/waivers/waivers.js';
+import { FakeUploads } from '../../infra/storage/index.js';
+import { websiteModule } from './index.js';
+import { createWebsiteRoutes, createWebsiteSettingsRoutes } from './routes.js';
+import { createWebsiteService } from './service.js';
+import { createDesignService } from './design.service.js';
+
+const db = useTestDatabase(), factory = createFactories(db), clock = new TestClock('2026-12-14T12:00:00Z');
+const origin = 'https://north.example.test', gymA = uuidv7(), gymB = uuidv7();
+const uploads = new Map([gymA, gymB].map((id) => [id, new FakeUploads(id, clock)]));
+const uploadsFor = async (id: string) => uploads.get(id)!;
+const settings = createSettingsService({ scope: db.forGym, clock });
+const gymSettings = createGymSettingsAccessor({ scope: db.forGym, clock });
+const service = createWebsiteService({ scope: db.forGym, clock, uploadsFor });
+const designs = createDesignService({ scope: db.forGym, clock, uploadsFor });
+const users = new Map<string, Map<StaffRole, string>>();
+const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1]);
+let publicDirectory = '';
+
+beforeAll(async () => {
+  await factory('gyms', gymA, { name: 'North Gym', websiteEnabled: true, address: { line1: '1 Main St', city: 'Northville', country: 'US' } });
+  await factory('gyms', gymB, { name: 'South Gym', websiteEnabled: true });
+  for (const [gymId, phone] of [[gymA, '+1 604 555 0100'], [gymB, '+1 604 555 0199']] as const)
+    await service.update({ gymId, actor: { kind: 'system' } }, { revision: (await service.settings(gymId)).revision, tagline: 'Train with us', about: '',
+      phone, email: 'hello@example.test', accentColor: null, primaryColor: null, photos: [] });
+  for (const gym of [gymA, gymB]) {
+    const roles = new Map<StaffRole, string>();
+    for (const role of staffRoles) roles.set(role, (await factory('staffRoles', gym, { role })).userId);
+    users.set(gym, roles);
+  }
+  // Gym A's data the blocks show; gym B's must never appear on gym A's pages.
+  const coach = await factory('staffProfiles', gymA, { displayName: 'Coach Ana', bio: 'Teaches the kids.', isPublic: true });
+  const kids = await factory('programs', gymA, { name: 'Kids grappling' });
+  const lesson = await factory('classTemplates', gymA, { name: 'Little grapplers', weekday: 1, localStartTime: '16:00', durationMinutes: 45, coachId: coach.id });
+  await factory('classTemplatePrograms', gymA, { templateId: lesson.id, programId: kids.id });
+  await factory('plans', gymA, { name: 'Kids monthly', amountCents: 8_000, interval: 'monthly' });
+  await factory('staffProfiles', gymB, { displayName: 'South Coach', isPublic: true });
+  await factory('programs', gymB, { name: 'South program' });
+  await factory('classTemplates', gymB, { name: 'South class' });
+  await factory('plans', gymB, { name: 'South plan' });
+  publicDirectory = await mkdtemp(join(tmpdir(), 'plaingym-partials-'));
+  await writeFile(join(publicDirectory, 'index.html'), '<!doctype html><title>Portal app</title>');
+  configurePublicPages({ scope: db.forGym, clock, uploadsFor, stylesheet: async () => '/* css */', notifyStaff: async () => {},
+    waivers: createWaiversService({ scope: db.forGym, clock, uploadsFor }) });
+  return () => rm(publicDirectory, { recursive: true, force: true });
+});
+
+const staff = (gymId: string, role: StaffRole = 'owner', principalGym = gymId): Principal =>
+  ({ kind: 'staff', gymId: principalGym, userId: users.get(principalGym)!.get(role)!, roles: [role] });
+function app(gymId = gymA, principal: Principal = { kind: 'anonymous' }) {
+  const options = { service, designs, origin: () => origin };
+  const website = { ...websiteModule, routes: createWebsiteRoutes(options), settingsRoutes: createWebsiteSettingsRoutes(options) };
+  return createApp({ skipSetup: true, clock, authorize, publicDirectory, contributions: { ...areaContributions, modules: [website] }, origin,
+    rateLimit: { limit: 10_000 },
+    resolveGym: async (ctx, next) => {
+      const gym = await gymSettings.get(gymId);
+      ctx.set('context', { ...ctx.get('context'), gym: { gymId, timezone: gym.timezone, enabledModules: enabledModules(gym) } }); await next();
+    },
+    session: async (ctx, next) => { ctx.set('context', { ...ctx.get('context'), principal }); await next(); } });
+}
+const get = (path: string, target = app()) => target.request(origin + path, { headers: { accept: 'text/html' } });
+const send = (method: string, path: string, body: unknown, target = app(gymA, staff(gymA))) =>
+  target.request(origin + path, { method, headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+const state = async (response: Response) => { expect(response.status, await response.clone().text()).toBe(200); return (await response.json() as { data: WebsiteDesignState }).data; };
+const refusal = async (response: Response) => (await response.json() as { error: { details: Record<string, string[]> } }).error.details;
+const owner = { gymId: gymA, actor: { kind: 'system' as const } };
+const clear = (gymId = gymA) => db.forGym(gymId, (tx) => tx.delete(websiteDesigns));
+const html = async (response: Response) => { expect(response.status).toBe(200); return response.text(); };
+const header = '<p class="top">{{gym.name}} · <a href="{{links.phone}}">{{gym.phone}}</a></p>';
+const footer = '<p>Visit us at {{gym.address}}</p><div>{{actions}}</div>';
+const hero = '<h1>Welcome to {{gym.name}}</h1><p><a href="{{links.trial}}">Try a class</a> or <a href="{{links.join}}">join</a></p>';
+const kidsPage = '<h2>For kids</h2><p>Ages 4 to 12 at {{gym.name}}.</p>{{schedule}}<section>{{plans}}</section>{{coaches}}{{programs}}';
+
+describe('partials and extra pages', () => {
+  it('saves them to the draft, previews them filled from the gym\'s data, and serves the page only once published', async () => {
+    await clear();
+    let design = await state(await send('PUT', '/api/website/design/partials', { revision: null, name: 'header', html: header }));
+    design = await state(await send('PUT', '/api/website/design/partials', { revision: design.draft!.revision, name: 'footer', html: footer }));
+    design = await state(await send('PUT', '/api/website/design/partials', { revision: design.draft!.revision, name: 'hero', html: hero }));
+    design = await state(await send('PUT', '/api/website/design/pages', { revision: design.draft!.revision, slug: 'kids', title: ' Kids program ', html: kidsPage }));
+    expect(design.draft!.partials.map((partial) => partial.name)).toEqual(['header', 'footer', 'hero']);
+    expect(design.draft!.pages).toEqual([{ slug: 'kids', title: 'Kids program', bytes: new TextEncoder().encode(kidsPage).length }]);
+
+    // The preview fills the placeholders and blocks with gym A's own data, and lists the page in the navigation.
+    const preview = await html(await get('/api/website/design/preview?p=kids', app(gymA, staff(gymA))));
+    for (const text of ['<h1 class="pg-title text-3xl font-bold break-words">Kids program</h1>', '<p>Ages 4 to 12 at North Gym.</p>', 'Little grapplers',
+      'Kids grappling', 'Kids monthly', '$80.00', 'Coach Ana', 'pg-block pg-block-schedule', 'pg-partial pg-partial-page',
+      '<p class="top">North Gym · <a href="tel:+16045550100">+1 604 555 0100</a></p>', '<p>Visit us at 1 Main St, Northville, United States</p>',
+      '<a href="/p/kids" class="pg-nav-link', '<title>Kids program · North Gym</title>', '<link rel="canonical" href="https://north.example.test/p/kids"/>'])
+      expect(preview).toContain(text);
+    for (const text of ['South', 'pg-brand', 'pg-footer-contact', '{{']) expect(preview).not.toContain(text);
+    const home = await html(await get('/api/website/design/preview', app(gymA, staff(gymA))));
+    expect(home).toContain('<h1>Welcome to North Gym</h1><p><a href="/trial">Try a class</a> or <a href="/join">join</a></p>');
+    expect(home).toContain('pg-hero pg-partial pg-partial-hero');
+    expect(home).not.toContain('pg-hero-text');
+    // The built-in pages keep the app's own content, with the header and footer partials around it.
+    expect(await html(await get('/api/website/design/preview?page=plans', app(gymA, staff(gymA))))).toContain('pg-partial-header');
+
+    // Nothing is public before publishing.
+    expect((await get('/p/kids')).status).toBe(404);
+    const before = await html(await get('/'));
+    expect(before).not.toContain('pg-partial'); expect(before).not.toContain('/p/kids');
+    expect(await (await get('/sitemap.xml')).text()).not.toContain('/p/kids');
+
+    await state(await send('POST', '/api/website/design/publish', { revision: design.draft!.revision }));
+    const page = await get('/p/kids');
+    const policy = page.headers.get('content-security-policy')!;
+    expect(policy).toContain("default-src 'none'"); expect(policy).toContain("img-src 'self'"); expect(policy).not.toContain('unsafe-inline');
+    expect(policy).not.toMatch(/script-src[^;]*'self'/);
+    const published = await html(page);
+    expect(published).toContain('Little grapplers'); expect(published).toContain('aria-current="page"');
+    expect(await html(await get('/'))).toContain('<h1>Welcome to North Gym</h1>');
+    expect(await (await get('/sitemap.xml')).text()).toContain('<loc>https://north.example.test/p/kids</loc>');
+    expect((await get('/p/other')).status).toBe(404);
+    expect((await get('/p/..%2Fadmin')).status).toBe(404);
+
+    const audited = await db.forGym(gymA, (tx) => tx.select({ action: auditEvents.action }).from(auditEvents).where(eq(auditEvents.targetType, 'website_design')));
+    expect(new Set(audited.map((row) => row.action))).toEqual(new Set(['website.design.partial_saved', 'website.design.page_saved', 'website.design.published']));
+  });
+
+  it('renames, replaces and removes a page and a partial in the draft', async () => {
+    await clear();
+    let design = await designs.savePage(owner, { revision: null, slug: 'kids', title: 'Kids', html: '<p>One</p>' });
+    design = await designs.savePage(owner, { revision: design.draft!.revision, slug: 'adults', title: 'Adults', html: '<p>Two</p>' });
+    design = await state(await send('PUT', '/api/website/design/pages', { revision: design.draft!.revision, slug: 'kids', title: 'Kids club' }));
+    expect(design.draft!.pages.map((page) => [page.slug, page.title])).toEqual([['kids', 'Kids club'], ['adults', 'Adults']]);
+    design = await state(await send('PUT', '/api/website/design/pages', { revision: design.draft!.revision, slug: 'kids', title: 'Kids club', html: '<p>Three</p>' }));
+    expect(await html(await get('/api/website/design/preview?p=kids', app(gymA, staff(gymA))))).toContain('<p>Three</p>');
+    design = await state(await send('DELETE', '/api/website/design/pages', { revision: design.draft!.revision, slug: 'kids' }));
+    expect(design.draft!.pages.map((page) => page.slug)).toEqual(['adults']);
+    expect((await get('/api/website/design/preview?p=kids', app(gymA, staff(gymA)))).status).toBe(404);
+    expect((await send('DELETE', '/api/website/design/pages', { revision: design.draft!.revision, slug: 'kids' })).status).toBe(404);
+    design = await designs.savePartial(owner, { revision: design.draft!.revision, name: 'footer', html: '<p>Bye</p>' });
+    design = await state(await send('PUT', '/api/website/design/partials', { revision: design.draft!.revision, name: 'footer', html: '  ' }));
+    expect(design.draft!.partials).toEqual([]);
+    expect((await send('PUT', '/api/website/design/pages', { revision: design.draft!.revision - 1, slug: 'x', title: 'X', html: '<p>x</p>' })).status).toBe(409);
+  });
+
+  it.each([
+    ['a script', '<p>Hi</p><script>alert(1)</script>', 'script'], ['an event handler', '<img src="/website/x" onerror="alert(1)">', 'handler'],
+    ['a style attribute', '<p style="display:none">x</p>', 'style'], ['a form', '<form action="/join"><input name="email"></form>', 'form'],
+    ['an iframe', '<iframe src="https://example.org"></iframe>', 'embed'], ['an object', '<object data="x"></object>', 'embed'],
+    ['a javascript: link', '<a href="javascript:alert(1)">x</a>', 'url'], ['an image from another site', '<img src="https://example.org/x.png" alt="">', 'image'],
+    ['an unknown placeholder', '<p>{{gym.password}}</p>', 'placeholder'], ['a list block in a partial', '<div>{{plans}}</div>', 'placeholder_place'],
+  ])('refuses a partial with %s and stores nothing', async (_name, source, reason) => {
+    await clear();
+    const response = await send('PUT', '/api/website/design/partials', { revision: null, name: 'header', html: source });
+    expect(response.status).toBe(400);
+    expect((await refusal(response)).html).toEqual([reason]);
+    expect(await db.forGym(gymA, (tx) => tx.select().from(websiteDesigns))).toEqual([]);
+  });
+
+  it('refuses a new page without HTML, an eleventh page, a bad address, and an image or asset removal the draft can\'t keep', async () => {
+    await clear();
+    const missing = await send('PUT', '/api/website/design/pages', { revision: null, slug: 'kids', title: 'Kids' });
+    expect(missing.status).toBe(400); expect((await refusal(missing)).page).toEqual(['html']);
+    expect(await db.forGym(gymA, (tx) => tx.select().from(websiteDesigns))).toEqual([]);
+    for (const slug of ['Kids', 'kids/x', '-kids', 'kids--x', '../admin', 'a'.repeat(41)])
+      expect((await send('PUT', '/api/website/design/pages', { revision: null, slug, title: 'Kids', html: '<p>x</p>' })).status, slug).toBe(400);
+    let design = await designs.uploadAsset(owner, { revision: null, name: 'kids.png', base64: png.toString('base64') });
+    const unknown = await send('PUT', '/api/website/design/pages', { revision: design.draft!.revision, slug: 'kids', title: 'Kids', html: '<img src="other.png" alt="">' });
+    expect((await refusal(unknown)).html).toEqual(['image']);
+    for (let n = 1; n <= 10; n++)
+      design = await designs.savePage(owner, { revision: design.draft!.revision, slug: 'page-' + n, title: 'Page ' + n, html: n === 1 ? '<img src="kids.png" alt="">' : '<p>x</p>' });
+    const eleventh = await send('PUT', '/api/website/design/pages', { revision: design.draft!.revision, slug: 'page-11', title: 'Page 11', html: '<p>x</p>' });
+    expect(eleventh.status).toBe(409); expect((await refusal(eleventh)).page).toEqual(['count']);
+    const inUse = await send('DELETE', '/api/website/design/assets', { revision: design.draft!.revision, name: 'kids.png' });
+    expect(inUse.status).toBe(409); expect((await refusal(inUse)).asset).toEqual(['in_use_html']);
+    expect(await html(await get('/api/website/design/preview?p=page-1', app(gymA, staff(gymA)))))
+      .toMatch(/<img src="\/api\/website\/design\/preview\/[0-9a-f]{12}\/assets\/[0-9a-f]{32}\.png" alt=""\/?>/);
+  });
+
+  it('rolls back and resets the pages and partials with the rest of the design', async () => {
+    await clear();
+    let design = await designs.savePage(owner, { revision: null, slug: 'kids', title: 'Kids', html: '<p>Kids page</p>' });
+    await designs.publish(owner, { revision: design.draft!.revision });
+    // The next draft starts from the published design: it drops the kids page and adds another, with a header.
+    design = await designs.removePage(owner, { revision: (await designs.savePartial(owner, { revision: null, name: 'header', html: '<p>New header</p>' })).draft!.revision, slug: 'kids' });
+    design = await designs.savePage(owner, { revision: design.draft!.revision, slug: 'adults', title: 'Adults', html: '<p>Adults page</p>' });
+    design = await designs.publish(owner, { revision: design.draft!.revision });
+    expect((await get('/p/kids')).status).toBe(404);
+    expect(await html(await get('/p/adults'))).toContain('<p>New header</p>');
+    design = await designs.rollback(owner, { publishedId: design.published!.id });
+    expect(await html(await get('/p/kids'))).toContain('<p>Kids page</p>');
+    expect((await get('/p/adults')).status).toBe(404);
+    expect(await html(await get('/'))).toContain('pg-brand');
+    await designs.reset(owner, { publishedId: design.published!.id });
+    expect((await get('/p/kids')).status).toBe(404);
+    expect(await html(await get('/'))).not.toContain('/p/');
+  });
+
+  it('leaves out a stored part a check refuses, and never renders its text', async () => {
+    await clear();
+    const design = await designs.savePage(owner, { revision: null, slug: 'kids', title: 'Kids', html: '<p>Kids page</p>' });
+    await designs.publish(owner, { revision: design.draft!.revision });
+    // As a part written by a release whose check allowed more would be: stored without passing today's check.
+    await db.forGym(gymA, (tx) => tx.update(websiteDesigns).set({ parts: { partials: { header: { html: '<p>Stored</p><script>alert(1)</script>' } },
+      pages: [{ slug: 'kids', title: 'Kids', html: '<iframe src="https://example.org"></iframe>' }] } }).where(eq(websiteDesigns.status, 'published')));
+    const home = await html(await get('/'));
+    expect(home).toContain('pg-brand'); expect(home).not.toContain('Stored'); expect(home.toLowerCase()).not.toContain('alert(1)');
+    // The page is gone everywhere: its address, the navigation and the sitemap.
+    expect((await get('/p/kids')).status).toBe(404);
+    expect(home).not.toContain('/p/kids');
+    expect(await (await get('/sitemap.xml')).text()).not.toContain('/p/kids');
+  });
+});
+
+describe('isolation', () => {
+  it('never shows a gym another gym\'s partials or pages', async () => {
+    await clear(); await clear(gymB);
+    let design = await designs.savePartial(owner, { revision: null, name: 'header', html: '<p>North only header</p>' });
+    design = await designs.savePage(owner, { revision: design.draft!.revision, slug: 'kids', title: 'North kids', html: '<p>North kids page</p>' });
+    // Gym B's staff see none of gym A's draft, and their preview of the same address finds no page.
+    expect((await state(await get('/api/website/design', app(gymB, staff(gymB))))).draft).toBeNull();
+    expect((await get('/api/website/design/preview?p=kids', app(gymB, staff(gymB)))).status).toBe(404);
+    const preview = await html(await get('/api/website/design/preview', app(gymB, staff(gymB))));
+    expect(preview).not.toContain('North'); expect(preview).not.toContain('/p/kids');
+    // Gym B's staff can't change gym A's draft from gym B's host: a revision there names no draft of theirs.
+    expect((await send('DELETE', '/api/website/design/pages', { revision: design.draft!.revision, slug: 'kids' }, app(gymB, staff(gymB)))).status).toBe(409);
+    // A session from another gym is refused on gym A's host.
+    expect([403, 404]).toContain((await send('PUT', '/api/website/design/pages', { revision: design.draft!.revision, slug: 'kids', title: 'Taken' },
+      app(gymA, staff(gymA, 'owner', gymB)))).status);
+    expect([403, 404]).toContain((await get('/api/website/design/preview?p=kids', app(gymA, staff(gymA, 'owner', gymB)))).status);
+    await designs.publish(owner, { revision: design.draft!.revision });
+    expect(await html(await get('/p/kids'))).toContain('North kids page');
+    // Gym B's host never serves gym A's page or partial, and its own same-named page is its own.
+    expect((await get('/p/kids', app(gymB))).status).toBe(404);
+    expect(await html(await get('/', app(gymB)))).not.toContain('North only header');
+    const south = await designs.savePage({ gymId: gymB, actor: { kind: 'system' } }, { revision: null, slug: 'kids', title: 'South kids', html: '<p>{{gym.name}} kids</p>' });
+    await designs.publish({ gymId: gymB, actor: { kind: 'system' } }, { revision: south.draft!.revision });
+    const southPage = await html(await get('/p/kids', app(gymB)));
+    expect(southPage).toContain('<p>South Gym kids</p>'); expect(southPage).not.toContain('North');
+    expect(await html(await get('/p/kids'))).toContain('North kids page');
+  });
+
+  it('answers 404 for the pages while the website is off, and keeps the preview for staff', async () => {
+    await clear();
+    const design = await designs.savePage(owner, { revision: null, slug: 'kids', title: 'Kids', html: '<p>Kids page</p>' });
+    await designs.publish(owner, { revision: design.draft!.revision });
+    await designs.savePage(owner, { revision: null, slug: 'kids', title: 'Kids', html: '<p>Draft kids page</p>' });
+    const toggle = async (on: boolean) => settings.update({ gymId: gymA, actor: { kind: 'system' } }, 'general',
+      { websiteEnabled: on, revision: (await settings.get(gymA)).revision });
+    await toggle(false);
+    try {
+      expect((await get('/p/kids')).status).toBe(404);
+      expect(await html(await get('/api/website/design/preview?p=kids', app(gymA, staff(gymA))))).toContain('Draft kids page');
+    } finally { await toggle(true); }
+  });
+});

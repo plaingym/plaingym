@@ -947,6 +947,12 @@ Details: `apps/server/src/infra/auth/README.md`.
   admin never do. A WOFF2 font from the design can be chosen as the brand's font for those other screens:
   the app serves its own copy from the gym's brand folder (`/public/pages/brand-font/{version}`, public like
   the logo, only while the brand names it), and only the file's hash reaches their CSS, never its name.
+  The design's own HTML (a header, footer, home banner and up to 10 extra pages) is
+  rebuilt from an allow-list on upload and again before it renders: no `script`, `style` elements or
+  attributes, event handlers, forms, embedded content (`iframe`, `object`, `embed`, media) or document elements;
+  links only to `https:`, the app's own paths or fragments, and images only from the design's assets or
+  the app's image paths, so the policy keeps `img-src 'self'` and no script. It renders only on the
+  website's pages, and its prices, classes and join, trial and portal links are placeholders the app fills.
   Payment pages are left by navigation, never by a form submission, so Stripe
   Checkout needs no exception in `form-action`. Every policy, the default one and
   each route's own, reports its violations to `/csp-report`, where they are logged
