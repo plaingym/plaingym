@@ -13,6 +13,9 @@ import { createWebsiteService, type SitePart, type WebsiteOptions, type WebsiteS
 import { pagePath, renderSitePage, sitePages, siteThemeCss, siteThemeVersion, type SitePage, type SitePageInput } from './site.page.js';
 import { createDesignService, type DesignService } from './design.service.js';
 import { createDesignRoutes, createDesignSettingsRoutes, type DesignRouteOptions } from './design.routes.js';
+import { designKit } from './design.kit.js';
+import { createBrandFonts, registerBrandFonts } from '../../areas/settings/brand-fonts.js';
+import { readSharedStylesheet } from '../../public/links/assets.js';
 import { coachParamsSchema, photoParamsSchema, removeLogoRequestSchema, updateWebsiteRequestSchema, uploadLogoRequestSchema,
   uploadPhotoRequestSchema, websiteSettingsResponseSchema } from './content.js';
 import { createContextTranslator } from '../../core/language.js';
@@ -26,13 +29,18 @@ export interface WebsiteRouteOptions {
   /** The gym's canonical origin (the runtime's `originFor`); defaults to the request's own origin. */
   readonly origin?: (context: Ctx) => string;
   readonly t?: Translator;
+  /** The shared public stylesheet the design kit holds; defaults to the built one. */
+  readonly stylesheet?: () => Promise<string>;
 }
 const translator = createContextTranslator();
 let configured: WebsiteRouteOptions | undefined;
 /** The runtime supplies gym uploads and the canonical origin; until then the module's routes fail closed. */
 export function configureWebsite(options: WebsiteOptions & { origin?: WebsiteRouteOptions['origin']; t?: Translator }) {
   const { origin, t, ...service } = options;
-  configured = { service: createWebsiteService(service), designs: createDesignService(service), ...(origin ? { origin } : {}), ...(t ? { t } : {}) };
+  const designs = createDesignService(service);
+  configured = { service: createWebsiteService(service), designs, ...(origin ? { origin } : {}), ...(t ? { t } : {}) };
+  // The brand's heading and body font may be one of the fonts uploaded to the design; core keeps its own copy.
+  registerBrandFonts(createBrandFonts({ ...service, find: designs.font }));
   return configured.service;
 }
 
@@ -45,6 +53,8 @@ const siteDirectives = (nonce: string) => [`default-src 'none'`, `script-src 'no
 const parts: Record<SitePage, readonly SitePart[]> = {
   home: ['programs'], programs: ['programs', 'classes'], schedule: ['programs', 'classes', 'sessions'], plans: ['plans'], coaches: ['coaches'], contact: [],
 };
+const allParts: readonly SitePart[] = [...new Set(Object.values(parts).flat())];
+const originFor = (c: Ctx, config: WebsiteRouteOptions) => (config.origin ?? ((context: Ctx) => new URL(context.req.url).origin))(c);
 const publicAccess: RoutePermission = { kind: 'public' };
 const tooLarge = bodyLimit({ maxSize: 720_000, onError: () => { throw new AppError('invalid_request', 'Request too large'); } });
 const settingsResponses = { 200: { description: 'Website settings', content: { 'application/json': { schema: websiteSettingsResponseSchema } } } };
@@ -72,16 +82,24 @@ async function renderPage(c: Ctx, config: WebsiteRouteOptions, page: SitePage, p
   setPolicy(c, siteDirectives(nonce));
   c.header('Cache-Control', preview ? 'no-store' : 'no-cache'); c.header('X-Content-Type-Options', 'nosniff');
   c.header('Referrer-Policy', 'strict-origin-when-cross-origin');
-  const origin = (config.origin ?? ((context: Ctx) => new URL(context.req.url).origin))(c);
-  return c.html(renderSitePage({ page, site, t: config.t ?? translator, origin, nonce, privates: privatesOn(c.get('context')),
+  return c.html(renderSitePage({ page, site, t: config.t ?? translator, origin: originFor(c, config), nonce, privates: privatesOn(c.get('context')),
     languages: languageChoices(c), addressLanguage: listedLanguage(c.req.query('lang')), ...(design === undefined ? {} : { design }) }), 200);
 }
+/** The design kit: every page as it is now, the draft's (or published) stylesheet and files, and the default theme. */
+async function kit(c: Ctx, config: WebsiteRouteOptions, gymId: string) {
+  const designs = config.designs ?? unconfigured();
+  const [site, design, stylesheet] = await Promise.all([config.service.site(gymId, allParts), designs.source(gymId),
+    (config.stylesheet ?? readSharedStylesheet)()]);
+  return designKit({ design, stylesheet, languages: (page) => languageChoices(c, pagePath(page)),
+    page: { site, t: config.t ?? translator, origin: originFor(c, config), privates: privatesOn(c.get('context')) } });
+}
 const designRoutes = (options: () => WebsiteRouteOptions): DesignRouteOptions => ({
-  designs: () => options().designs ?? unconfigured(), preview: (c, page, design) => renderPage(c, options(), page, { design }) });
+  designs: () => options().designs ?? unconfigured(), preview: (c, page, design) => renderPage(c, options(), page, { design }),
+  kit: (c, gymId) => kit(c, options(), gymId) });
 
 export function createWebsiteRoutes(supplied?: WebsiteRouteOptions): readonly RouteRegistration[] {
   const options = () => supplied ?? configured ?? unconfigured();
-  const originOf = (c: Ctx) => (options().origin ?? ((context: Ctx) => new URL(context.req.url).origin))(c);
+  const originOf = (c: Ctx) => originFor(c, options());
   return [
     ...sitePages.map((page) => route({ method: 'get', path: pagePath(page), permission: publicAccess,
       responses: { 200: { description: `Website ${page} page` } } }, (c) => renderPage(c, options(), page))),

@@ -60,9 +60,22 @@ export const websiteDesignSchema = z.strictObject({
   assets: z.array(websiteDesignAssetSchema), publishedAt: z.string().nullable(),
 });
 export type WebsiteDesign = z.infer<typeof websiteDesignSchema>;
+/**
+ * Something in the draft's stylesheet worth checking before it is published; never a reason to refuse it. `selector`:
+ * a class or ID the website's pages don't promise (no hook in the structure contract). `contrast`: a rule whose own
+ * text and background colors are under WCAG AA (`minimum`).
+ */
+export const websiteDesignWarningSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('selector'), name: z.string(), line: z.number().int().positive() }),
+  z.strictObject({ kind: z.literal('contrast'), selector: z.string(), ratio: z.number(), minimum: z.number(), line: z.number().int().positive() }),
+]);
+export type WebsiteDesignWarning = z.infer<typeof websiteDesignWarningSchema>;
+export const maxWebsiteDesignWarnings = 50;
 /** The gym's draft, the design its website serves, and the one a roll back restores; each may be absent. */
 export const websiteDesignStateSchema = z.strictObject({
   draft: websiteDesignSchema.nullable(), published: websiteDesignSchema.nullable(), previous: websiteDesignSchema.nullable(),
+  /** About the draft's stylesheet; absent when there is nothing to say. */
+  warnings: z.array(websiteDesignWarningSchema).max(maxWebsiteDesignWarnings).optional(),
 });
 export type WebsiteDesignState = z.infer<typeof websiteDesignStateSchema>;
 export const websiteDesignResponseSchema = z.strictObject({ data: websiteDesignStateSchema });

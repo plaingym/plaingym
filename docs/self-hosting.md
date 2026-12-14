@@ -447,6 +447,8 @@ server refuses CSS with `@import`, addresses on other sites, `expression()`, `be
 or `</style`, and keeps nothing from a refused upload. **Roll back** restores the design published
 before, and **Reset to default** returns the website to its built-in look. Only the website's pages use
 the design; `/join`, `/trial`, `/drop-in`, the portal, kiosk, displays and admin keep their own look.
+**Download design kit** gives what an AI assistant needs to write the stylesheet, and uploads warn about
+names that match nothing and hard-to-read colors: see [your website's design](website-design.md).
 Set the brand color in **Settings → Gym details**;
 the website uses its light tint for the footer and clears legacy accent colors on save. The logo and
 primary color also brand `/join`, `/trial` and `/drop-in`, and the gym's name and
@@ -460,7 +462,8 @@ public contact details as needing attention. With the website off,
 `/join`, `/trial`, `/drop-in` and the portal work either way.
 
 **Settings → Gym details → Brand** can also set an accent color, background and card
-colors, heading and body fonts, corner rounding, light or dark display screens and a
+colors, heading and body fonts (bundled ones, or a WOFF2 font uploaded to the website
+design), corner rounding, light or dark display screens and a
 display background image. These restyle the public pages, signed links, the member
 portal, the kiosk and the display screens, not the website or the staff admin.
 A background or card color too close to mid-tone to read text on is refused.

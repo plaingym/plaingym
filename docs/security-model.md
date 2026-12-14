@@ -944,7 +944,9 @@ Details: `apps/server/src/infra/auth/README.md`.
   uploaded website design (CSS checked server-side: no `@import`, `url()` only to the gym's own uploaded
   files, no `expression()`, `behavior`, `-moz-binding` or `</style`) can't load anything from elsewhere
   or run script. Only the website's pages link it; the core public pages, portal, kiosk, displays and
-  admin never do.
+  admin never do. A WOFF2 font from the design can be chosen as the brand's font for those other screens:
+  the app serves its own copy from the gym's brand folder (`/public/pages/brand-font/{version}`, public like
+  the logo, only while the brand names it), and only the file's hash reaches their CSS, never its name.
   Payment pages are left by navigation, never by a form submission, so Stripe
   Checkout needs no exception in `form-action`. Every policy, the default one and
   each route's own, reports its violations to `/csp-report`, where they are logged

@@ -7,6 +7,14 @@
 /** The bundled fonts a gym may choose for headings and body text. */
 export const brandFonts = ['inter', 'lora', 'oswald', 'atkinson'] as const;
 export type BrandFont = (typeof brandFonts)[number];
+/**
+ * A heading or body font that is one the gym uploaded to its website design (WOFF2): `upload:` and the first 32 hex
+ * characters of the file's SHA-256.
+ */
+export const uploadedFontPattern = /^upload:([0-9a-f]{32})$/;
+export const uploadedFontId = (value: unknown): string | undefined =>
+  typeof value === 'string' ? uploadedFontPattern.exec(value)?.[1] : undefined;
+export const uploadedFontChoice = (id: string) => 'upload:' + id;
 /** The font families' own names, which aren't translated. */
 export const brandFontNames: Readonly<Record<BrandFont, string>> = {
   inter: 'Inter', lora: 'Lora', oswald: 'Oswald', atkinson: 'Atkinson Hyperlegible Next',
@@ -94,8 +102,9 @@ export function brandSurfaces({ backgroundColor, surfaceColor }: SurfaceColors):
 
 export interface BrandTokens extends SurfaceColors {
   readonly accentColor?: string | null | undefined;
-  readonly headingFont?: BrandFont | null | undefined;
-  readonly bodyFont?: BrandFont | null | undefined;
+  /** A bundled font's name, or an uploaded one (`uploadedFontPattern`). */
+  readonly headingFont?: string | null | undefined;
+  readonly bodyFont?: string | null | undefined;
   readonly cornerRadius?: BrandCorner | null | undefined;
 }
 /**

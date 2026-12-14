@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** The Brand part of the gym details form: the tokens beyond the logo and brand color, and the display background. */
-import { useId, useState, type ReactNode } from 'react';
-import { brandCorners, brandFontNames, brandFonts, brandSchemes } from '@plaingym/shared/brand';
+import { useEffect, useId, useState, type ReactNode } from 'react';
+import { brandCorners, brandFontNames, brandFonts, brandSchemes, uploadedFontChoice } from '@plaingym/shared/brand';
 import { maxDisplayBackgroundBytes, type GymBranding, type GymSettings } from '@plaingym/shared/contracts';
 import { FormMessage } from '../../../components/ui/alert.js';
 import { Button } from '../../../components/ui/button.js';
@@ -72,18 +72,41 @@ function Choice({ field, stored, fallback, options, invalid, refusal }: { field:
   </div>;
 }
 
+/**
+ * The gym's uploaded WOFF2 fonts as choices: the ones its brand uses (listed at once, so a select can show them) and
+ * those its website design holds now. Without the design's answer only the chosen ones are offered.
+ */
+function useUploadedFonts(branding: GymBranding) {
+  const [designed, setDesigned] = useState<readonly (readonly [string, string])[]>([]);
+  useEffect(() => {
+    let current = true;
+    void (async () => {
+      try {
+        const state = (await api.GET('/api/website/design', {})).data?.data;
+        const assets = [state?.draft, state?.published, state?.previous].flatMap((design) => design?.assets ?? []);
+        if (current) setDesigned(assets.filter((asset) => asset.contentType === 'font/woff2')
+          .map((asset) => [asset.file.slice(0, asset.file.indexOf('.')), asset.name] as const));
+      } catch { /* The bundled fonts stay on offer. */ }
+    })();
+    return () => { current = false; };
+  }, []);
+  const names = new Map([...designed, ...(branding.uploadedFonts ?? []).map((font) => [font.id, font.name] as const)]);
+  return [...names].map(([id, name]) => [uploadedFontChoice(id), t('settings/settings:uploadedFont', { name })] as const);
+}
+
 export function BrandFields({ branding, invalid, errorOf, children, background }: {
   branding: GymBranding; invalid: Invalid; errorOf: (name: BrandField) => Refusal;
   /** The brand color's field, shown first. */
   children: ReactNode; background: ReactNode;
 }) {
-  const fonts = brandFonts.map((font) => [font, brandFontNames[font]] as const);
+  const fonts = [...brandFonts.map((font) => [font, brandFontNames[font]] as const), ...useUploadedFonts(branding)];
   const title = text('brand');
   return <fieldset className="grid min-w-0 gap-4 border-y border-border py-4 sm:col-span-2 sm:grid-cols-2">
     <legend className="sr-only">{title}</legend>
     <div className="flex min-w-0 flex-wrap items-center gap-1 sm:col-span-2">
       <h3 className="text-base font-semibold">{title}</h3><HelpTip label={title}><p>{text('brandHelp')}</p><p>{text('brandColorsHelp')}</p></HelpTip>
       <p className="w-full text-sm text-muted-foreground">{text('brandSummary')}</p>
+      <p className="w-full text-sm text-muted-foreground">{text('fontUploadHint')}</p>
     </div>
     {children}
     {colors.map((field) => <ColorChoice key={field} field={field} stored={branding[field]} invalid={invalid(field)} refusal={errorOf(field)}/>)}

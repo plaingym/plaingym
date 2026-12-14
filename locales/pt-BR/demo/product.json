@@ -150,7 +150,7 @@
   "portalBullet2": "Acompanhar a graduação",
   "portalBullet3": "Ver faturas, pagar e atualizar o cartão",
   "portalBullet4": "Assinar termos e gerenciar a família",
-  "portalBullet5": "Suas cores e fontes, também no totem, nas telas e nas páginas públicas",
+  "portalBullet5": "Suas cores e fontes, até as enviadas, também no totem e nas telas",
   "portalAlt": "O progresso de graduação de um aluno de exemplo no portal, no tamanho de um celular",
   "billingTitle": "Cobrança e Stripe",
   "billingLead": "Receba pagamentos pela conta Stripe da própria academia.",
@@ -193,6 +193,6 @@
   "serverBullet2": "Backups criptografados num bucket e restauração",
   "serverBullet3": "Atualizações de correção toda noite, com volta automática",
   "serverBullet4": "Verificações de saúde, importação e exportação em CSV",
-  "serverBullet5": "Um site opcional da academia, com o seu CSS, imagens e fontes",
+  "serverBullet5": "Um site opcional com o seu design, e um kit para um assistente de IA",
   "serverAlt": "A página de Saúde com as verificações de serviço da instalação de demonstração"
 }

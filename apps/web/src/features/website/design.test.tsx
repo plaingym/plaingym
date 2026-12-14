@@ -68,6 +68,21 @@ describe('the website design section', () => {
     await waitFor(() => expect(requests.at(-1)).toMatchObject({ path: '/api/website/design/assets', method: 'POST', body: { revision: 2, name: 'logo.png', base64: 'iVBORw==' } }));
   });
 
+  it('offers the design kit and lists the draft\'s warnings without holding anything back', async () => {
+    stored = { ...empty, draft: design('draft'), warnings: [{ kind: 'selector', name: '.hero', line: 4 },
+      { kind: 'contrast', selector: '.pg-tagline', ratio: 2.8, minimum: 4.5, line: 9 }] };
+    render(<WebsiteDesignSettings/>);
+    const warnings = await screen.findByRole('region', { name: 'Check before you publish' });
+    expect(within(warnings).getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+      'Line 4: .hero isn’t a name the website promises, so it may match nothing. The design kit lists the names that stay.',
+      'Line 9: text may be hard to read in .pg-tagline. Its contrast is 2.8 to 1; aim for at least 4.5 to 1.',
+    ]);
+    const kit = screen.getByRole('link', { name: 'Download design kit' });
+    expect(kit.getAttribute('href')).toBe('/api/website/design/kit');
+    expect(kit.hasAttribute('download')).toBe(true);
+    expect(screen.getByRole('button', { name: 'Publish' }).hasAttribute('disabled')).toBe(false);
+  });
+
   it('publishes after a confirmation, and rolls back or resets the published design', async () => {
     stored = { draft: design('draft'), published: design('published', { mode: 'replace' }), previous: design('previous') };
     render(<WebsiteDesignSettings/>);

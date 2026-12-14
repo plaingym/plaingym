@@ -7,7 +7,8 @@ import { gymBrandingInputSchema } from '@plaingym/shared/contracts';
 import { TestClock } from '../../core/clock.js';
 import { createSettingsService } from '../../areas/settings/settings.js';
 import { FakeUploads } from '../../infra/storage/index.js';
-import { brandSeed, demoLooks } from './brand.js';
+import { createDesignService } from '../../modules/website/design.service.js';
+import { brandSeed, demoHeadingFontFile, demoLooks } from './brand.js';
 import { demoFlavours } from './flavours/index.js';
 
 const db = useTestDatabase(), factory = createFactories(db), clock = new TestClock('2026-12-14T12:00:00Z');
@@ -30,9 +31,17 @@ it('gives a demo gym its flavour\'s look and a display background once, keeping 
   const flavour = demoFlavours.get('karate')!;
   await step.run({ ...context(gymId), flavour });
   const seeded = await settings.get(gymId);
-  expect(seeded.branding).toMatchObject({ primaryColor: '#155e55', ...demoLooks.karate });
+  // The flavour's heading font is the one uploaded to the sample design: the same letters, chosen as the gym's own.
+  expect(seeded.branding).toMatchObject({ primaryColor: '#155e55', ...demoLooks.karate, headingFont: expect.stringMatching(/^upload:[0-9a-f]{32}$/) });
+  const [font] = seeded.branding.uploadedFonts!;
+  expect(font).toMatchObject({ name: demoHeadingFontFile, id: seeded.branding.headingFont!.slice('upload:'.length) });
+  const bytes = await new Response((await uploads.get(font!.key))!).bytes();
+  expect(Buffer.from(bytes.subarray(0, 4)).toString('latin1')).toBe('wOF2');
+  expect(bytes.length).toBeGreaterThan(10_000);
+  expect((await createDesignService(options).state(gymId)).draft!.assets.map((asset) => asset.name)).toEqual([demoHeadingFontFile]);
   expect(seeded.branding.displayBackgroundKey).toMatch(new RegExp(`^${gymId}/brand/display/`));
-  expect((await uploads.list()).map((file) => [file.key, file.contentType])).toEqual([[seeded.branding.displayBackgroundKey, 'image/jpeg']]);
+  expect((await uploads.list()).map((file) => [file.key.slice(0, file.key.lastIndexOf('/')), file.contentType]).sort()).toEqual([
+    [`${gymId}/brand/display`, 'image/jpeg'], [`${gymId}/brand/fonts`, 'font/woff2'], [`${gymId}/website/design`, 'font/woff2']]);
   await settings.update({ gymId, actor: { kind: 'system' } }, 'general', { revision: seeded.revision, branding: { primaryColor: '#155e55' } });
   await step.run({ ...context(gymId), flavour });
   expect((await settings.get(gymId)).branding).toEqual({ primaryColor: '#155e55', displayBackgroundKey: seeded.branding.displayBackgroundKey });

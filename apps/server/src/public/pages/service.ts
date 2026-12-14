@@ -21,8 +21,9 @@ import type { Uploads } from '../../infra/storage/index.js';
 import { reservePublicIntake } from '../../core/rate-limit-intake.js';
 import { createDropInCleanup, dropInAdmissionWindowMs } from './pages.cleanup.js';
 import { publicContact } from './contact.js';
-import { brandCss, brandScheme, displayBackgroundVersion, type BrandScreen } from './theme.js';
+import { brandCss, brandFontVersion, brandScheme, displayBackgroundVersion, type BrandScreen } from './theme.js';
 import { createDisplayBackgrounds, displayBackgroundPrefix } from './brand-images.js';
+import { brandFontPrefix } from '../../areas/settings/brand-fonts.js';
 
 export interface PublicPagesOptions {
   scope?: typeof forGym;
@@ -295,6 +296,16 @@ export function createPublicPagesService(options: PublicPagesOptions) {
       const key = (await scope(gymId, tx => readGymSettings(tx, gymId))).branding.displayBackgroundKey;
       if (!key || !options.uploadsFor || displayBackgroundVersion(key) !== version) return missing();
       return serveGymImage(await options.uploadsFor(gymId), gymId, key, displayBackgroundPrefix(gymId));
+    },
+    /** Only a font the brand chooses now is served, and only from the gym's own brand folder. */
+    async brandFont(gymId: string, version: string) {
+      const { uploadedFonts } = (await scope(gymId, tx => readGymSettings(tx, gymId))).branding;
+      const key = uploadedFonts?.find(font => brandFontVersion(font.key) === version)?.key;
+      if (!key?.startsWith(brandFontPrefix(gymId)) || !options.uploadsFor) throw new AppError('not_found', 'Font not found');
+      const uploads = await options.uploadsFor(gymId), info = await uploads.head(key);
+      const stream = info && !info.deletedAt && info.size <= c.maxWebsiteDesignAssetBytes ? await uploads.get(key) : null;
+      if (!stream) throw new AppError('not_found', 'Font not found');
+      return stream;
     },
     displayBackgrounds: createDisplayBackgrounds({ scope, clock, ...(options.uploadsFor ? { uploadsFor: options.uploadsFor } : {}) }),
     /** `language`: the one the visitor chose with the switcher, kept on the new member and lead. */

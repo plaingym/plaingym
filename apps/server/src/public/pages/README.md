@@ -128,8 +128,12 @@ and show the background image, mostly washed out), `app` for the member portal
 and the kiosk. The `app` stylesheet is empty until the gym sets a token beyond
 the primary color. The staff admin and the public website don't use these tokens.
 
-The fonts are bundled (`apps/server/src/assets/brand-fonts/`) and served from
-`/public/pages/fonts/{file}`. The display background is uploaded and removed by
+A heading or body font is one of the bundled ones
+(`apps/server/src/assets/brand-fonts/`, served from `/public/pages/fonts/{file}`)
+or a WOFF2 file uploaded to the website design (`upload:` and the start of its
+hash). Saving copies a newly chosen file into the gym's brand folder, which
+`/public/pages/brand-font/{version}` serves without sign-in, cached as immutable,
+only while the brand names it. The display background is uploaded and removed by
 `POST` and `DELETE /api/settings/display-background` (`settings.manage`; PNG,
 JPEG or WebP, up to 2,000,000 bytes) and served from
 `/public/pages/display-background/{version}`, which, like the logo, needs no

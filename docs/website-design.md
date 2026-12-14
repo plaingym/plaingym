@@ -1,0 +1,70 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+# Your website's design
+
+The gym website can look the way you want. You give it one stylesheet (CSS), with the images and fonts it uses,
+and the app keeps everything else: the pages, your classes and prices, and the join, trial and portal links. You
+don't need to write the CSS yourself: an AI assistant can, from the design kit.
+
+Owners and admins do this in **Settings → Website design**. It changes only the website's pages (`/`, `/programs`,
+`/schedule`, `/plans`, `/coaches`, `/contact`), never the join, trial and drop-in pages, the portal or the admin.
+
+## From the design kit to your website
+
+1. **Get your content in first.** Add your logo, photos and texts under **Settings → Website**, and your
+   programs, classes, memberships and coaches as usual. The kit copies the pages as they are when you download it.
+2. **Download design kit.** You get `website-design-kit.zip`. Unpack it:
+
+   | File | What it is |
+   | :--- | :--- |
+   | `README.md` | Short instructions and a prompt to paste, in the language you use the admin in. |
+   | `site.css` | The stylesheet to edit: your draft's, else your published one, else an empty file. |
+   | Images and fonts | The files that design holds, beside `site.css`. |
+   | `pages/*.html` | A copy of each website page with your gym's content. |
+   | `structure-contract.json` | The class names a stylesheet can rely on. |
+   | `reference/` | The default theme, to read. Don't upload it. |
+
+   The kit holds what your public website shows and your design's own files: no member data and no passwords or keys.
+3. **Ask an AI assistant.** Attach `site.css`, the `pages` folder, `structure-contract.json` and the `reference`
+   folder, paste the prompt from `README.md`, and describe the look you want in its last line. Save the CSS you get
+   back over `site.css`.
+4. **Look at it on your computer.** Open `pages/home.html` in a browser: it uses the `site.css` beside it. Make
+   the window narrow (or use your browser's phone view, 360 px wide) and check every page. Photos and the logo load
+   from your website, so photos show only while the website is on.
+5. **Upload.** In **Settings → Website design**, upload new images and fonts first (under **Images and fonts**),
+   then `site.css` (**Upload a stylesheet**). Nothing on your website changes yet: this is a draft.
+6. **Read the warnings.** The app keeps the stylesheet and lists what is worth a look (see below). Paste them back
+   to the assistant if you want them fixed, and upload the result.
+7. **Preview the draft**, on a phone and on a computer.
+8. **Publish.** Your website uses the design from now on. **Roll back** restores the design you published before,
+   and **Reset to default** returns the website to its built-in look.
+
+## Choosing how it loads
+
+**Add to the default theme** keeps the built-in styles and loads yours after them: good for colors, fonts and a few
+details. **Replace the default theme** keeps only a small base, so your stylesheet must style every part. The kit
+follows the draft's choice: its page copies and its prompt say which one it is.
+
+## Warnings and refusals
+
+A **warning** never stops you. There are two kinds:
+
+* **A name the website doesn't promise.** A selector such as `.hero` or `#prices` names a class or ID that is not in
+  the [structure contract](../apps/server/src/modules/website/README.md#structure-contract), so it may style
+  nothing, or stop working after an update. Use the `pg-` names, or plain elements such as `h1` and `a`.
+* **Text that may be hard to read.** A rule states both a text color and a background color whose contrast is under
+  WCAG AA (4.5 to 1, or 3 to 1 for large text). Only colors stated together in one rule can be checked: check the
+  rest by eye.
+
+A stylesheet is **refused**, and nothing from it is kept, when it uses `@import`, names an address that isn't one of
+your uploaded files, uses `expression()`, `behavior` or `-moz-binding`, writes a name with an escape, holds
+`</style`, has a CSS error or is over 200 KB. Images (PNG, JPEG, WebP) and WOFF2 fonts: at most 40 files, 2 MB each
+and 5 MB in all.
+
+Keep the footer's **Source code** link visible: the app's license asks that visitors can reach it.
+
+## Your font on the other screens
+
+A WOFF2 font you uploaded to the design can also be the heading or body font of the join, trial and drop-in pages,
+the member portal, the kiosk and the gym's displays: choose it under **Settings → Gym details → Brand**, where it
+is listed with **(uploaded)** beside the bundled fonts. The app keeps its own copy for those screens, so changing or
+discarding the design doesn't change them. Use only fonts whose license lets you publish them on your website.

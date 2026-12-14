@@ -43,8 +43,8 @@ const sandboxes = (options: Pick<Fixture, 'seedPart' | 'seedSteps'> = {}) => dem
 /** The steps in the order they ran before they were split into shared and flavour steps. */
 const unsplit: NonNullable<Fixture['seedSteps']> = (options) => [foundationSeed(options), membersSeed(options), memberNotesSeed(options),
   billingSeed({ ...options, paymentsFor: options.billingPaymentsFor! }), waiversSeed(options),
-  matSeed(options), promotionCertificatesSeed(options), portalSeed(options), websiteSeed(options), brandSeed(options), smsSeed(options), privatesSeed(options), coverSeed(options),
-  privateBookingsSeed(options), credentialsSeed(options), displaysSeed(options), websiteDesignSeed(options)];
+  matSeed(options), promotionCertificatesSeed(options), portalSeed(options), websiteSeed(options), websiteDesignSeed(options), brandSeed(options), smsSeed(options), privatesSeed(options), coverSeed(options),
+  privateBookingsSeed(options), credentialsSeed(options), displaysSeed(options)];
 
 /** Every gym-owned table the seed writes, read row by row. */
 const tables: Readonly<Record<string, (tx: Transaction) => Promise<readonly object[]>>> = {

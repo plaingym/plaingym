@@ -3,10 +3,12 @@ import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { databaseCode, forGym, gyms, chargeTypes, revisionGuard, assertRevised, writeAudit, type Transaction } from '@plaingym/db';
 import { AppError, type Clock } from '@plaingym/shared';
+import { uploadedFontId } from '@plaingym/shared/brand';
 import { billingRulesSchema, gymAddressSchema, gymBrandingSchema, gymSettingsSchema, updateGymSettingsRequestSchema, updateBookingRulesRequestSchema, updateBillingRulesRequestSchema, updateGymCurrencyRequestSchema,
   updateDropInSettingsRequestSchema, updateLanguageSettingsRequestSchema, type UpdateGymSettingsRequest, type UpdateBookingRulesRequest,
   type UpdateBillingRulesRequest, type UpdateGymCurrencyRequest, type UpdateDropInSettingsRequest, type UpdateLanguageSettingsRequest,
-  type GymBranding } from '@plaingym/shared/contracts';
+  type GymBranding, type UploadedBrandFont } from '@plaingym/shared/contracts';
+import { registeredBrandFonts, type BrandFonts } from './brand-fonts.js';
 import type { GymSettingsAccessor } from '../../core/interfaces/gym-settings.js';
 import type { MutationContext } from '../../core/interfaces/common.js';
 import { clock as defaultClock } from '../../core/clock.js';
@@ -44,12 +46,24 @@ const present = (row: Row) => gymSettingsSchema.parse({ ...row, address: storedA
 function keepNewerKeys(stored: unknown, saved: object, known: object) {
   return { ...Object.fromEntries(Object.entries(stored as object).filter(([key]) => !Object.hasOwn(known, key))), ...saved };
 }
-/** A saved branding over the stored one: the display background stays as stored, whatever the request names. */
-function savedBranding(stored: unknown, saved: GymBranding) {
+/** The uploaded fonts a branding chooses, with the field that names each. */
+const chosenUploads = (branding: GymBranding) => (['headingFont', 'bodyFont'] as const).flatMap((field) => {
+  const id = uploadedFontId(branding[field]);
+  return id ? [{ field, id }] : [];
+});
+const storedFonts = (stored: Record<string, unknown>) => (stored.uploadedFonts ?? []) as UploadedBrandFont[];
+/**
+ * A saved branding over the stored one: the display background stays as stored, whatever the request names, and the
+ * uploaded fonts' files are the stored or newly `copied` ones the saved fonts choose.
+ */
+function savedBranding(stored: unknown, saved: GymBranding, copied: readonly UploadedBrandFont[]) {
   const current = storedBranding(stored), next = { ...saved };
   delete next.displayBackgroundKey;
-  return keepNewerKeys(current, { ...next, ...(current.displayBackgroundKey ? { displayBackgroundKey: current.displayBackgroundKey } : {}) },
-    gymBrandingSchema.shape);
+  delete next.uploadedFonts;
+  const available = [...storedFonts(current), ...copied];
+  const used = [...new Set(chosenUploads(next).map(({ id }) => id))].flatMap((id) => available.find((font) => font.id === id) ?? []);
+  return keepNewerKeys(current, { ...next, ...(current.displayBackgroundKey ? { displayBackgroundKey: current.displayBackgroundKey } : {}),
+    ...(used.length ? { uploadedFonts: used } : {}) }, gymBrandingSchema.shape);
 }
 export { projection as gymProjection, present as presentGym };
 /** The gym's settings, read inside a caller's gym scope so other reads share its transaction and connection (at READ COMMITTED, not one snapshot). */
@@ -96,8 +110,36 @@ export async function readBookingRules(tx: Transaction, gymId: string) {
 const updateSchemas = { general: updateGymSettingsRequestSchema, booking: updateBookingRulesRequestSchema,
   billing: updateBillingRulesRequestSchema, currency: updateGymCurrencyRequestSchema, drop_in: updateDropInSettingsRequestSchema,
   language: updateLanguageSettingsRequestSchema } as const;
-export function createSettingsService(options: { scope?: typeof forGym; clock?: Clock } = {}) {
+export function createSettingsService(options: { scope?: typeof forGym; clock?: Clock; fonts?: BrandFonts } = {}) {
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
+  const brandFonts = () => options.fonts ?? registeredBrandFonts();
+  /**
+   * Copies the files of newly chosen uploaded fonts, before the save's transaction (no storage call runs inside one).
+   * A font the gym doesn't have is refused at its field.
+   */
+  async function copyFonts(gymId: string, revision: number, branding: GymBranding) {
+    const chosen = chosenUploads(branding), copied: UploadedBrandFont[] = [];
+    if (!chosen.length) return copied;
+    const gym = await scope(gymId, tx => readGymSettings(tx, gymId));
+    // A stale save is refused before any file is stored.
+    assertRevised(gym.revision === revision ? [gym] : []);
+    const kept = gym.branding.uploadedFonts ?? [];
+    try {
+      for (const { field, id } of chosen) {
+        if ([...kept, ...copied].some((font) => font.id === id)) continue;
+        const copy = await brandFonts()?.copy(gymId, id);
+        if (!copy) throw new AppError('invalid_request', 'Choose one of your uploaded fonts', { ['branding.' + field]: ['unknown_font'] });
+        copied.push({ id, ...copy });
+      }
+    } catch (error) {
+      await releaseFonts(gymId, copied);
+      throw error;
+    }
+    return copied;
+  }
+  const releaseFonts = async (gymId: string, fonts: readonly UploadedBrandFont[]) => {
+    if (fonts.length) await brandFonts()?.release(gymId, fonts.map((font) => font.key));
+  };
   return {
     async get(gymId: string) {
       return scope(gymId, tx => readGymSettings(tx, gymId));
@@ -106,8 +148,10 @@ export function createSettingsService(options: { scope?: typeof forGym; clock?: 
       input: UpdateGymSettingsRequest | UpdateBookingRulesRequest | UpdateBillingRulesRequest | UpdateGymCurrencyRequest | UpdateDropInSettingsRequest
         | UpdateLanguageSettingsRequest) {
       const { revision, ...changes } = updateSchemas[kind].parse(input);
+      const copied = 'branding' in changes && changes.branding ? await copyFonts(context.gymId, revision, changes.branding) : [];
+      let dropped: UploadedBrandFont[] = [], result: Awaited<ReturnType<typeof readGymSettings>>;
       try {
-        return await scope(context.gymId, async (tx) => {
+        result = await scope(context.gymId, async (tx) => {
           const [before] = await tx.select(projection).from(gyms).where(eq(gyms.id, context.gymId)).for('update');
           if (!before) throw new AppError('not_found', 'Gym not found');
           assertRevised(before.revision === revision ? [before] : []);
@@ -125,10 +169,12 @@ export function createSettingsService(options: { scope?: typeof forGym; clock?: 
           const guard = revisionGuard(gyms.revision, revision);
           const stored = {
             ...('address' in changes && changes.address ? { address: keepNewerKeys(storedAddress(before.address), changes.address, gymAddressSchema.shape) } : {}),
-            ...('branding' in changes && changes.branding ? { branding: savedBranding(before.branding, changes.branding) } : {}),
+            ...('branding' in changes && changes.branding ? { branding: savedBranding(before.branding, changes.branding, copied) } : {}),
           };
           const after = assertRevised(await tx.update(gyms).set({ ...changes, ...stored, revision: guard.next, updatedAt: clock.now() })
             .where(and(eq(gyms.id, context.gymId), guard.matches)).returning(projection));
+          const now = new Set(storedFonts(storedBranding(after.branding)).map((font) => font.key));
+          dropped = storedFonts(storedBranding(before.branding)).filter((font) => !now.has(font.key));
           await writeAudit(tx, { gymId: context.gymId, actorKind: context.actor.kind,
             ...(context.actor.kind === 'user' ? { actorUserId: context.actor.userId } : {}),
             action: 'settings.' + kind + '.updated', targetType: 'gym', targetId: context.gymId,
@@ -136,11 +182,14 @@ export function createSettingsService(options: { scope?: typeof forGym; clock?: 
           return present(after);
         });
       } catch (error) {
+        await releaseFonts(context.gymId, copied);
         // A concurrent billing insert is also protected by the database currency foreign keys.
         if (databaseCode(error) === '23503' && (kind === 'currency' || kind === 'language') && 'currency' in changes)
           throw currencyRefusal();
         throw error;
       }
+      await releaseFonts(context.gymId, dropped);
+      return result;
     },
     /**
      * Points the gym's display background at an uploaded file (null removes it), under the gym revision. The key the

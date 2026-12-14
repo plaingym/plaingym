@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useId, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { uploadedFontId } from '@plaingym/shared/brand';
 import type { GymSettings } from '@plaingym/shared/contracts';
 import { bootstrapKey } from '../../../app/context.js';
 import { api, type paths } from '../../../lib/api.js';
@@ -22,7 +23,7 @@ const generalFields = ['name', 'timezone', 'line1', 'line2', 'city', 'region', '
 type GeneralField = typeof generalFields[number];
 const fieldMessages: Partial<Record<GeneralField, string>> = { name: 'nameInvalid', timezone: 'timezoneInvalid', country: 'countryInvalid',
   primaryColor: 'primaryColorInvalid', accentColor: 'primaryColorInvalid', backgroundColor: 'surfaceUnreadable',
-  surfaceColor: 'surfaceUnreadable', existingSiteUrl: 'existingSiteInvalid' };
+  surfaceColor: 'surfaceUnreadable', existingSiteUrl: 'existingSiteInvalid', headingFont: 'fontUnknown', bodyFont: 'fontUnknown' };
 /**
  * The fields a refusal names. The server names each with a code (`details`), never with its message; `other` is set
  * when it also names something the form has no input for.
@@ -103,7 +104,12 @@ export function GeneralSettingsForm() {
         if (other || !Object.keys(fields).length) setMessage(text('error'));
         return;
       }
-      if (result.status >= 300) { setMessage(text(result.status === 409 ? (result.moved ? 'conflict' : 'conflictKept') : 'error')); return; }
+      // Newly choosing an uploaded font stores a copy of it, which an install that refuses uploads answers with 403.
+      const copiesFont = result.status === 403 && [value('headingFont'), value('bodyFont')].some((font) => {
+        const id = uploadedFontId(font);
+        return !!id && !settings.branding.uploadedFonts?.some((kept) => kept.id === id);
+      });
+      if (result.status >= 300) { setMessage(text(copiesFont ? 'uploadsOff' : result.status === 409 ? (result.moved ? 'conflict' : 'conflictKept') : 'error')); return; }
       setSaves((current) => ({ ...current, [kind]: current[kind] + 1 })); setMessage(text('saved'));
       // Screens read the gym's currency and timezone from the cached shell summary; refetch it now, not after its stale time.
       void cache.invalidateQueries({ queryKey: bootstrapKey });

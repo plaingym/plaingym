@@ -5,7 +5,7 @@
  * and listed names ever enter the CSS.
  */
 import { brandFonts, brandPalettes, brandSurfaces, channelLuminance, channels, contrast, hasBrandTokens, isHexColor,
-  luminance, readsAs, textContrast, toHex, type BrandCorner, type BrandFont, type BrandScheme } from '@plaingym/shared/brand';
+  luminance, readsAs, textContrast, toHex, uploadedFontId, type BrandCorner, type BrandFont, type BrandScheme } from '@plaingym/shared/brand';
 import type { GymBranding } from '@plaingym/shared/contracts';
 
 /** `page`: public pages and signed links; `display`: the gym's displays and timer screens; `app`: portal and kiosk. */
@@ -152,14 +152,29 @@ const fontStacks: Readonly<Record<BrandFont, string>> = {
   oswald: "'Brand oswald',ui-sans-serif,system-ui,sans-serif", atkinson: "'Brand atkinson',ui-sans-serif,system-ui,sans-serif",
 };
 const listedFont = (font: unknown): font is BrandFont => (brandFonts as readonly unknown[]).includes(font);
-function fonts({ headingFont, bodyFont }: GymBranding): string {
-  const heading = listedFont(headingFont) ? headingFont : undefined, body = listedFont(bodyFont) ? bodyFont : undefined;
-  const faces = [...new Set([heading, body])].filter((font): font is BrandFont => !!font).flatMap((font) =>
-    Object.entries(fontSubsets).map(([subset, range]) => `@font-face{font-family:'Brand ${font}';font-style:normal;font-weight:100 900;`
-      + `font-display:swap;src:url(/public/pages/fonts/${font}-${subset}.woff2) format('woff2');unicode-range:${range}}`)).join('');
-  return faces
-    + (body ? `:root{--font-sans:${fontStacks[body]}}@layer base{html{font-family:var(--font-sans)}}` : '')
-    + (heading ? `@layer base{h1,h2,h3,legend{font-family:${fontStacks[heading]}}}` : '');
+/** The last part of an uploaded brand font's key, which names it in its public address. */
+export function brandFontVersion(key: string): string | undefined {
+  return /\/brand\/fonts\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(key)?.[1];
+}
+interface Face { readonly stack: string; readonly rules: string }
+/** A chosen font's family list and `@font-face` rules; none for a font that isn't listed or whose upload is missing. */
+function face(choice: string | null | undefined, uploaded: GymBranding['uploadedFonts']): Face | undefined {
+  if (listedFont(choice)) return { stack: fontStacks[choice], rules: Object.entries(fontSubsets).map(([subset, range]) =>
+    `@font-face{font-family:'Brand ${choice}';font-style:normal;font-weight:100 900;font-display:swap;`
+    + `src:url(/public/pages/fonts/${choice}-${subset}.woff2) format('woff2');unicode-range:${range}}`).join('') };
+  // Only the ID, checked to be hex, reaches the CSS: never the uploaded file's name.
+  const id = uploadedFontId(choice), stored = uploaded?.find((font) => font.id === id);
+  const version = stored && brandFontVersion(stored.key);
+  if (!id || !version) return undefined;
+  // No weight or character range: the file says what it holds, and the next family covers the rest.
+  return { stack: `'Brand upload ${id}',ui-sans-serif,system-ui,sans-serif`,
+    rules: `@font-face{font-family:'Brand upload ${id}';font-display:swap;src:url(/public/pages/brand-font/${version}) format('woff2')}` };
+}
+function fonts({ headingFont, bodyFont, uploadedFonts }: GymBranding): string {
+  const heading = face(headingFont, uploadedFonts), body = face(bodyFont, uploadedFonts);
+  return [...new Set([heading?.rules, body?.rules])].join('')
+    + (body ? `:root{--font-sans:${body.stack}}@layer base{html{font-family:var(--font-sans)}}` : '')
+    + (heading ? `@layer base{h1,h2,h3,legend{font-family:${heading.stack}}}` : '');
 }
 
 /** The radius behind each of the `rounded-*` utilities; unset keeps the app's. */

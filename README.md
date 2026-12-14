@@ -159,7 +159,7 @@ An installable app for members: book classes, show a check-in QR code, follow ra
 progress, pay invoices and manage the household.
 
 The gym's own look reaches it, and the kiosk, public pages and display screens: an accent,
-background and card color, bundled heading and body fonts, corner rounding and a display
+background and card color, bundled or uploaded heading and body fonts, corner rounding and a display
 background image, under **Settings → Gym details → Brand**, with text contrast checked when saved.
 
 <p align="center">
@@ -207,6 +207,9 @@ The website can wear the gym's own design: the owner uploads a stylesheet with i
 previews the draft, then publishes it, with **Roll back** and **Reset to default** always there. The server checks
 the CSS before keeping it (no `@import`, no addresses on other sites, no script), and only the website's pages load
 it, never the join pages, portal, kiosk or admin.
+**Download design kit** gives an AI assistant what it needs to write that stylesheet (the current CSS, a copy of
+each page and a ready prompt), uploads warn about names that match nothing and hard-to-read colors, and an uploaded
+font can be the brand font too ([guide](docs/website-design.md)).
 The installer keeps the server's passwords and encryption key in its private `.env` and
 in a secrets volume, where the app reads them from files ([secret files](deploy/README.md#secret-files)).
 A NAS runs it from one Compose file with two values filled in, reached through a Cloudflare Tunnel,

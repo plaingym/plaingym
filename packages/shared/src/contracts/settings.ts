@@ -5,7 +5,7 @@ import { idSchema, currencySchema, instantSchema, revisionSchema } from './commo
 import { languageSchema, regionSchema, storedLanguageSchema, storedRegionSchema } from './language.js';
 import type { RoutePermission } from '../permissions.js';
 import { phoneCountries } from '../phone-countries.js';
-import { brandCorners, brandFonts, brandSchemes, brandSurfaces } from '../brand.js';
+import { brandCorners, brandFonts, brandSchemes, brandSurfaces, uploadedFontPattern } from '../brand.js';
 import { readableZone, timeZoneId } from '../time.js';
 
 const manage = { kind: 'staff', capability: 'settings.manage' } as const satisfies RoutePermission;
@@ -51,13 +51,22 @@ export const gymAddressInputSchema = gymAddressSchema.extend({
   country: z.enum(supportedCountries).optional(),
 });
 const brandColor = z.string().regex(/^#[0-9a-fA-F]{6}$/).nullable().optional();
+/** A bundled font's name, or one of the gym's uploaded fonts. */
+const brandFont = z.union([z.enum(brandFonts), z.string().regex(uploadedFontPattern)]).nullable().optional();
+/** The brand's own copy of an uploaded font: its ID (as in `upload:<id>`), the uploaded file's name and its upload key. */
+export const uploadedBrandFontSchema = z.strictObject({
+  id: z.string().regex(/^[0-9a-f]{32}$/), name: z.string().min(1).max(100), key: z.string().min(1),
+});
+export type UploadedBrandFont = z.infer<typeof uploadedBrandFontSchema>;
 export const gymBrandingSchema = z.strictObject({
   logoKey: z.string().min(1).nullable().optional(), primaryColor: brandColor,
   /** Headings and highlights on the public pages, the displays, the member portal and the kiosk. */
   accentColor: brandColor,
   /** Page and card colors. Together they set whether those screens are light or dark, whatever the device prefers. */
   backgroundColor: brandColor, surfaceColor: brandColor,
-  headingFont: z.enum(brandFonts).nullable().optional(), bodyFont: z.enum(brandFonts).nullable().optional(),
+  headingFont: brandFont, bodyFont: brandFont,
+  /** The files behind the chosen uploaded fonts. A settings save sets them; a request's own value is ignored. */
+  uploadedFonts: z.array(uploadedBrandFontSchema).max(2).optional(),
   cornerRadius: z.enum(brandCorners).nullable().optional(),
   /** The gym's displays and timer screens; unset follows the background color, else the device. */
   displayScheme: z.enum(brandSchemes).nullable().optional(),

@@ -5,8 +5,8 @@ import { assertRevised, databaseCode, forGym, revisionGuard, RevisionConflictErr
 import { AppError, type Clock } from '@plaingym/shared';
 import {
   maxWebsiteDesignAssetBytes, maxWebsiteDesignAssets, maxWebsiteDesignAssetsBytes, removeWebsiteDesignAssetRequestSchema, saveWebsiteDesignRequestSchema,
-  uploadWebsiteDesignAssetRequestSchema, websiteDesignAssetTypes, websiteDesignPublishedRequestSchema, websiteDesignRevisionRequestSchema,
-  type WebsiteDesign, type WebsiteDesignMode, type WebsiteDesignState,
+  uploadWebsiteDesignAssetRequestSchema, websiteDesignAssetNameSchema, websiteDesignAssetTypes, websiteDesignPublishedRequestSchema,
+  websiteDesignRevisionRequestSchema, type WebsiteDesign, type WebsiteDesignMode, type WebsiteDesignState, type WebsiteDesignWarning,
 } from '@plaingym/shared/contracts';
 import { z } from 'zod';
 import { clock as defaultClock } from '../../core/clock.js';
@@ -15,6 +15,7 @@ import type { Uploads } from '../../infra/storage/index.js';
 import { releaseFiles } from '../../infra/storage/release.js';
 import { shortHash } from '../../public/short-hash.js';
 import { checkDesignCss, designBaseCss, designFrameVersion, designGuardCss } from './design.css.js';
+import { designWarnings } from './design.warnings.js';
 
 export interface DesignOptions {
   readonly scope?: typeof forGym;
@@ -148,10 +149,29 @@ export function createDesignService(options: DesignOptions = {}) {
     try { return await save(key); }
     catch (error) { await release(gymId, [key]); throw error; }
   }
-  async function state(gymId: string): Promise<WebsiteDesignState> {
-    const { draft, published, previous } = byStatus(await rows(gymId));
-    return { draft: draft ? view(draft) : null, published: published ? view(published) : null, previous: previous ? view(previous) : null };
+  /** The draft's warnings. They only advise, so a stylesheet that can't be read just has none. */
+  async function warningsFor(gymId: string, draft: Row | undefined): Promise<WebsiteDesignWarning[]> {
+    if (!draft?.cssKey) return [];
+    const seen = warned.get(gymId + ':' + draft.cssHash);
+    if (seen) return seen;
+    try {
+      const warnings = designWarnings(await readCss(gymId, draft.cssKey));
+      remember(warned, gymId + ':' + draft.cssHash, warnings);
+      return warnings;
+    } catch { return []; }
   }
+  async function state(gymId: string): Promise<WebsiteDesignState> {
+    const { draft, published, previous } = byStatus(await rows(gymId)), warnings = await warningsFor(gymId, draft);
+    return { draft: draft ? view(draft) : null, published: published ? view(published) : null, previous: previous ? view(previous) : null,
+      ...(warnings.length ? { warnings } : {}) };
+  }
+  /** A stored file's bytes, or null when it is gone. */
+  async function readBytes(gymId: string, key: string): Promise<Uint8Array | null> {
+    const files = await uploads(gymId), info = await files.head(key);
+    const stream = info && !info.deletedAt && info.size <= maxWebsiteDesignAssetBytes ? await files.get(key) : null;
+    return stream ? new Uint8Array(await new Response(stream).arrayBuffer()) : null;
+  }
+  const ownAsset = (gymId: string, asset: StoredAsset) => asset.key.startsWith(`${gymId}/website/design/`);
   /** Runs one change and answers the new state, releasing files nothing names any more once it committed. */
   async function run(context: MutationContext, write: (tx: Transaction) => Promise<string[]>) {
     const released = await scope(context.gymId, write);
@@ -276,7 +296,7 @@ export function createDesignService(options: DesignOptions = {}) {
       if (cached !== undefined) return { css: cached, version };
       const { css } = checkDesignCss(await readCss(gymId, row!.cssKey!), assetFiles(storedAssets(row!.assets)));
       const served = (row!.mode === 'replace' ? designBaseCss : '') + css + designGuardCss;
-      remember(gymId + ':' + version, served);
+      remember(cache, gymId + ':' + version, served);
       return { css: served, version };
     },
     /** One of the published design's or the draft's assets, by its content-hashed file name. */
@@ -288,6 +308,34 @@ export function createDesignService(options: DesignOptions = {}) {
       const stream = info && !info.deletedAt && info.size <= maxWebsiteDesignAssetBytes ? await files.get(asset.key) : null;
       return stream ? { stream, contentType: asset.contentType } : missing('File not found');
     },
+    /**
+     * What the design kit holds of the design the admin shows (the draft, else the published one): its mode, its
+     * stylesheet as uploaded and its files. Without either, the default theme and nothing else.
+     */
+    async source(gymId: string) {
+      const { draft, published } = byStatus(await rows(gymId)), row = draft ?? published;
+      const assets: { name: string; bytes: Uint8Array }[] = [];
+      for (const asset of storedAssets(row?.assets)) {
+        // The name becomes a file name in an archive: only the names an upload accepts.
+        if (!ownAsset(gymId, asset) || !websiteDesignAssetNameSchema.safeParse(asset.name).success) continue;
+        const bytes = await readBytes(gymId, asset.key);
+        if (bytes) assets.push({ name: asset.name, bytes });
+      }
+      return { mode: (row?.mode ?? 'extend') as WebsiteDesignMode, css: row?.cssKey ? await readCss(gymId, row.cssKey) : null, assets };
+    },
+    /**
+     * A WOFF2 font the gym uploaded, by the first 32 hex characters of its hash: from the draft, the published design or
+     * the previous one. Null when none of them holds it.
+     */
+    async font(gymId: string, id: string): Promise<{ name: string; bytes: Uint8Array } | null> {
+      const { draft, published, previous } = byStatus(await rows(gymId));
+      for (const row of [draft, published, previous]) {
+        const asset = storedAssets(row?.assets).find((item) => item.contentType === 'font/woff2' && item.hash.slice(0, 32) === id && ownAsset(gymId, item));
+        const bytes = asset && await readBytes(gymId, asset.key);
+        if (asset && bytes) return { name: asset.name, bytes };
+      }
+      return null;
+    },
   };
 }
 export type DesignService = ReturnType<typeof createDesignService>;
@@ -295,10 +343,11 @@ export type DesignService = ReturnType<typeof createDesignService>;
 /**
  * Served stylesheets by gym and version, so a page view's stylesheet request doesn't parse the source again. A version
  * names exactly what the stylesheet is made from, so an entry never goes stale; the oldest goes first past the limit.
+ * Warnings are kept the same way, by gym and stylesheet hash.
  */
-const cache = new Map<string, string>();
+const cache = new Map<string, string>(), warned = new Map<string, WebsiteDesignWarning[]>();
 const cacheLimit = 64;
-function remember(key: string, css: string) {
-  if (cache.size >= cacheLimit) cache.delete(cache.keys().next().value!);
-  cache.set(key, css);
+function remember<T>(map: Map<string, T>, key: string, value: T) {
+  if (map.size >= cacheLimit) map.delete(map.keys().next().value!);
+  map.set(key, value);
 }

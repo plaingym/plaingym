@@ -112,7 +112,24 @@ export function WebsiteDesignSettings() {
           css: formatCount(maxWebsiteDesignCssBytes / 1024), assets: formatCount(maxWebsiteDesignAssetsBytes / 1024 / 1024), count: formatCount(maxWebsiteDesignAssets) })}</li>)}
       </ul>
     </Disclosure>
+    <div className="space-y-2">
+      <p className="text-sm text-muted-foreground">{text('kitHelp')}</p>
+      <a href="/api/website/design/kit" download
+        className="inline-flex min-h-11 items-center justify-center rounded-md border border-border px-4 font-medium underline-offset-4 hover:bg-muted">{text('kit')}</a>
+    </div>
     <FormMessage message={shown}/>
+    {!!design.warnings?.length && <section className="space-y-2 rounded-lg border border-border p-4" aria-label={text('warningsTitle')}>
+      <h3 className="text-base font-semibold">{text('warningsTitle')}</h3>
+      <p className="text-sm text-muted-foreground">{text('warningsHelp')}</p>
+      <ul className="list-disc space-y-1 pl-5 text-sm [overflow-wrap:anywhere]">
+        {/* The index keeps keys apart when a minified sheet repeats a selector on one line. */}
+        {design.warnings.map((warning, index) => <li key={index}>
+          {warning.kind === 'selector' ? text('warningSelector', { line: String(warning.line), name: warning.name })
+            : text('warningContrast', { line: String(warning.line), selector: warning.selector,
+              ratio: formatCount(warning.ratio), minimum: formatCount(warning.minimum) })}
+        </li>)}
+      </ul>
+    </section>}
     <section className="space-y-3 rounded-lg border border-border p-4" aria-label={text('liveTitle')}>
       <h3 className="text-base font-semibold">{text('liveTitle')}</h3>
       <p className="text-sm">{published ? text('liveDesign', { date: time.instantLabel(published.publishedAt!), mode: text('mode.' + published.mode) }) : text('liveDefault')}</p>

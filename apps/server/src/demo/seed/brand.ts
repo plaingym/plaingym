@@ -2,12 +2,15 @@
 import { readFile } from 'node:fs/promises';
 import { eq } from 'drizzle-orm';
 import { auditEvents, forGym, writeAudit } from '@plaingym/db';
-import { hasBrandTokens } from '@plaingym/shared/brand';
+import { hasBrandTokens, uploadedFontChoice } from '@plaingym/shared/brand';
 import type { GymBranding } from '@plaingym/shared/contracts';
-import { demoWebsitePhotoUrl } from '../../assets.js';
+import { brandFontUrl, demoWebsitePhotoUrl } from '../../assets.js';
 import { clock as defaultClock } from '../../core/clock.js';
+import type { MutationContext } from '../../core/interfaces/common.js';
+import { createBrandFonts } from '../../areas/settings/brand-fonts.js';
 import { createSettingsService } from '../../areas/settings/settings.js';
 import { createDisplayBackgrounds } from '../../public/pages/brand-images.js';
+import { createDesignService, type DesignService } from '../../modules/website/design.service.js';
 import type { WebsiteOptions } from '../../modules/website/service.js';
 import { flavourOf } from './flavours/index.js';
 import type { SeedStep } from './index.js';
@@ -27,9 +30,21 @@ export const demoLooks: Readonly<Record<string, Look>> = {
   'functional-fitness': { accentColor: '#15803d', headingFont: 'oswald', bodyFont: 'atkinson', cornerRadius: 'large' },
 };
 
+/** The name the sample design holds the flavour's heading font under. */
+export const demoHeadingFontFile = 'club-headings.woff2';
+/** The heading font, uploaded to the sample website design as a gym uploads its own, as the choice that names it. */
+async function uploadHeadingFont(designs: DesignService, actor: MutationContext, font: string) {
+  let { draft } = await designs.state(actor.gymId);
+  if (!draft?.assets.some((asset) => asset.name === demoHeadingFontFile))
+    ({ draft } = await designs.uploadAsset(actor, { revision: draft?.revision ?? null, name: demoHeadingFontFile,
+      base64: (await readFile(brandFontUrl(font))).toString('base64') }));
+  const file = draft!.assets.find((asset) => asset.name === demoHeadingFontFile)!.file;
+  return uploadedFontChoice(file.slice(0, file.indexOf('.')));
+}
+
 /**
- * The flavour's brand: accent color, fonts, corners and a display background, which the public pages, the portal,
- * the kiosk and the displays show. Once; an owner's later changes are kept on a retry.
+ * The flavour's brand: accent color, fonts (the heading one uploaded), corners and a display background, which the
+ * public pages, the portal, the kiosk and the displays show. Once; an owner's later changes are kept on a retry.
  */
 export function brandSeed(options: WebsiteOptions): SeedStep {
   return { id: 'brand', kind: 'flavour', async run(context) {
@@ -38,11 +53,14 @@ export function brandSeed(options: WebsiteOptions): SeedStep {
       .where(eq(auditEvents.action, brandSeeded)).limit(1));
     if (seeded) return;
     const actor = { gymId: context.gymId, actor: { kind: 'system' as const } };
-    const settings = createSettingsService({ scope, clock });
+    const designs = createDesignService(options);
+    const settings = createSettingsService({ scope, clock, fonts: createBrandFonts({ ...options, find: designs.font }) });
     let gym = await settings.get(context.gymId);
-    if (!hasBrandTokens(gym.branding))
+    if (!hasBrandTokens(gym.branding)) {
+      const look = demoLooks[flavourOf(context).id] ?? demoLooks.bjj!;
       gym = await settings.update(actor, 'general', { revision: gym.revision,
-        branding: { ...gym.branding, ...demoLooks[flavourOf(context).id] ?? demoLooks.bjj } });
+        branding: { ...gym.branding, ...look, headingFont: await uploadHeadingFont(designs, actor, look.headingFont!) } });
+    }
     if (!gym.branding.displayBackgroundKey)
       // The sample website photo, washed out behind the screens' text.
       await createDisplayBackgrounds({ scope, clock, ...(options.uploadsFor ? { uploadsFor: options.uploadsFor } : {}) })

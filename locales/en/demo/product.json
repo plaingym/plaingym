@@ -150,7 +150,7 @@
   "portalBullet2": "Follow rank progress",
   "portalBullet3": "View invoices, pay and update a card",
   "portalBullet4": "Sign waivers and manage the household",
-  "portalBullet5": "Your colors and fonts, on the kiosk, displays and public pages too",
+  "portalBullet5": "Your colors and fonts, even uploaded ones, on the kiosk and displays too",
   "portalAlt": "A sample student's rank progress in the phone-sized member portal",
   "billingTitle": "Billing and Stripe",
   "billingLead": "Take payments through your gym's own Stripe account.",
@@ -193,6 +193,6 @@
   "serverBullet2": "Encrypted bucket backups and restore",
   "serverBullet3": "Nightly patch updates with rollback",
   "serverBullet4": "Health checks, CSV import and export",
-  "serverBullet5": "An optional gym website, in your own CSS, images and fonts",
+  "serverBullet5": "An optional gym website in your own design, with a kit to give an AI assistant",
   "serverAlt": "The Health page with the demo install's service checks"
 }

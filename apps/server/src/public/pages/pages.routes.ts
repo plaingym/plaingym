@@ -102,6 +102,12 @@ export function createPublicRoutes(supplied?: PublicRoutesOptions): readonly Rou
       ctx.header('Cache-Control', 'public, max-age=86400');
       ctx.header('Content-Type', 'font/woff2'); return ctx.body(new Uint8Array(font));
     }),
+    route({ method: 'get', path: '/public/pages/brand-font/{version}', permission: { kind: 'public' },
+      request: { params: z.object({ version: z.string().regex(/^[0-9a-f-]{36}$/) }) }, responses: { 200: { description: 'The gym\'s uploaded brand font' } } }, async ctx => {
+      const font = await options().service.brandFont(ctx.get('context').gym.gymId, ctx.req.valid('param').version);
+      ctx.header('Cache-Control', 'public, max-age=31536000, immutable'); ctx.header('X-Content-Type-Options', 'nosniff');
+      ctx.header('Content-Type', 'font/woff2'); return ctx.body(font);
+    }),
     route({ method: 'get', path: '/public/pages/display-background/{version}', permission: { kind: 'public' },
       request: { params: z.object({ version: z.string().regex(/^[0-9a-f-]{36}$/) }) }, responses: { 200: { description: 'Display background image' } } }, async ctx => {
       const image = await options().service.displayBackground(ctx.get('context').gym.gymId, ctx.req.valid('param').version);

@@ -259,6 +259,21 @@ remaining row names are marked deleted after the change commits, and the uploads
 A storage error while marking one is logged (`website.design.release_failed`) and leaves that file in
 uploads, unnamed by any row.
 
+`design.warnings.ts` reads an accepted stylesheet for what is worth checking, and never refuses: a class or
+ID selector the pages don't promise (not a hook in `structure-contract.json`; `#main` is the one ID), and a
+rule stating both a text color and a background under WCAG AA (hex, `rgb()`, `hsl()`, common color names and
+the stylesheet's own `:root` variables; a translucent color or an image says nothing). The design state
+carries them for the draft as `warnings`.
+
+`design.kit.ts` builds the **design kit** (`GET /api/website/design/kit`, a zip): instructions with a prompt
+in the admin's language, `site.css` (the draft's, else the published one's, as uploaded) with that design's
+files beside it, `structure-contract.json`, the default theme under `reference/`, and each website page as
+`pages/<page>.html` linking those files. It holds only what the public website shows and the design's own files.
+The guide for owners is [`docs/website-design.md`](../../../../../docs/website-design.md).
+
+A design's WOFF2 files can also be the brand's heading or body font: `configureWebsite` registers them with
+core (`areas/settings/brand-fonts.ts`), which keeps its own copy under `<gymId>/brand/fonts/`.
+
 Public routes, behind the module's switch: `/website/style.css` (the published CSS; the pages link it
 as `?v=<design version>`, cached as immutable when `v` matches) and `/website/assets/{file}`
 (immutable). Settings routes (`websiteContracts`): `GET`, `PUT` and `DELETE /api/website/design`,

@@ -16,6 +16,8 @@ export interface DesignRouteOptions {
   readonly designs: () => DesignService;
   /** Renders a website page with the given design stylesheet (absent: the published one), under the website's own policy (`routes.ts`). */
   readonly preview: (c: Ctx, page: SitePage, design: Design | undefined) => Promise<Response>;
+  /** The design kit's zip for the request's gym (`routes.ts`). */
+  readonly kit: (c: Ctx, gymId: string) => Promise<ReadableStream<Uint8Array>>;
 }
 
 const publicAccess: RoutePermission = { kind: 'public' };
@@ -81,6 +83,12 @@ export function createDesignSettingsRoutes(options: DesignRouteOptions): readonl
       async (c) => respond(c, options.designs().rollback(staff(c), c.req.valid('json')))),
     route({ ...contract('resetDesign'), request: json(contract('resetDesign').body), responses: designResponses },
       async (c) => respond(c, options.designs().reset(staff(c), c.req.valid('json')))),
+    route({ method: 'get', path: '/api/website/design/kit', permission: manage, responses: { 200: { description: 'The design kit, a zip' } } }, async (c) => {
+      const kit = await options.kit(c, staff(c).gymId);
+      c.header('Content-Type', 'application/zip'); c.header('Content-Disposition', 'attachment; filename="website-design-kit.zip"');
+      c.header('Cache-Control', 'no-store'); c.header('X-Content-Type-Options', 'nosniff');
+      return c.body(kit);
+    }),
     // A page with the draft's stylesheet, or, without a draft, the page as the website serves it. The stylesheet names
     // its assets relative to its own address, so they resolve below the version's folder.
     route({ method: 'get', path: '/api/website/design/preview', permission: manage, request: { query: previewQuery },

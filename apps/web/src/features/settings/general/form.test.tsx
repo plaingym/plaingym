@@ -72,6 +72,50 @@ describe('general settings brand', () => {
       .toEqual({ primaryColor: '#2563eb', logoKey: null, accentColor: '#ff8800', bodyFont: 'atkinson', cornerRadius: 'square' });
   });
 
+  const chosen = 'a'.repeat(32), designed = 'b'.repeat(32);
+  const uploaded = { headingFont: 'upload:' + chosen, uploadedFonts: [{ id: chosen, name: 'old-club.woff2', key: 'gym/brand/fonts/1' }] };
+  /** The form of a gym with a chosen upload, whose website design holds another font. */
+  async function renderUploaded() {
+    // The settings read and the design's answer, which the Brand fields ask for once they are up.
+    client.GET.mockImplementation(async (path: string) => path === '/api/website/design'
+      ? reply(200, { data: { draft: { assets: [{ name: 'Club.woff2', contentType: 'font/woff2', bytes: 1, file: designed + '.woff2' },
+        { name: 'hero.png', contentType: 'image/png', bytes: 1, file: 'c'.repeat(32) + '.png' }] }, published: null, previous: null } })
+      : reply(200, { data: { ...settings, branding: uploaded } }));
+    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <ShellServicesContext.Provider value={createShellServices(vi.fn(async () => { throw new Error('not used'); }))}><GeneralSettingsForm/></ShellServicesContext.Provider>
+    </QueryClientProvider>);
+    return screen.findByRole('form', { name: 'Gym details' });
+  }
+
+  it('says uploads are off only when the refused save would have stored a font', async () => {
+    client.PATCH.mockReset();
+    client.PATCH.mockResolvedValue(reply(403));
+    const shown = await renderUploaded();
+    save(shown);
+    await screen.findByRole('alert');
+    expect(screen.queryByText('Uploads are turned off here.')).toBeNull();
+    // Both font selects offer the design's font once the design has answered.
+    await vi.waitFor(() => expect(within(shown).getAllByRole('option', { name: 'Club.woff2 (uploaded)', hidden: true })).toHaveLength(2));
+    fireEvent.change(within(shown).getByLabelText('Body font'), { target: { value: 'upload:' + designed } });
+    save(shown);
+    await screen.findByText('Uploads are turned off here.');
+  });
+
+  it('offers the gym\'s uploaded fonts beside the bundled ones, the chosen one selected', async () => {
+    client.PATCH.mockReset();
+    client.PATCH.mockResolvedValue(reply(200, { data: { ...settings, branding: uploaded, revision: 4 } }));
+    const shown = await renderUploaded();
+    const heading = within(shown).getByLabelText<HTMLSelectElement>('Heading font');
+    await vi.waitFor(() => expect([...heading.options].map((option) => option.textContent))
+      .toEqual(['Device default', 'Inter', 'Lora', 'Oswald', 'Atkinson Hyperlegible Next', 'Club.woff2 (uploaded)', 'old-club.woff2 (uploaded)']));
+    expect(heading.value).toBe('upload:' + chosen);
+    fireEvent.change(within(shown).getByLabelText('Body font'), { target: { value: 'upload:' + designed } });
+    save(shown);
+    await vi.waitFor(() => expect(client.PATCH).toHaveBeenCalled());
+    expect(client.PATCH.mock.calls[0]![1].body.branding).toMatchObject({ headingFont: 'upload:' + chosen, bodyFont: 'upload:' + designed });
+    expect(client.PATCH.mock.calls[0]![1].body.branding).not.toHaveProperty('uploadedFonts');
+  });
+
   it('clears a token put back to its default', async () => {
     client.PATCH.mockReset();
     client.PATCH.mockResolvedValue(reply(200, { data: { ...colored, revision: 4 } }));
