@@ -131,6 +131,23 @@ describe('the website design section', () => {
     await waitFor(() => expect(requests.at(-1)).toMatchObject({ path: '/api/website/design/pages', method: 'DELETE', body: { revision: 2, slug: 'kids-program' } }));
   });
 
+  it('keeps Publish off with a hint while the draft has neither a stylesheet nor HTML, and explains the server\'s refusal', async () => {
+    stored = { draft: design('draft', { cssBytes: null }), published: null, previous: null };
+    render(<WebsiteDesignSettings/>);
+    const button = await screen.findByRole('button', { name: 'Publish' });
+    expect((button as HTMLButtonElement).disabled).toBe(true);
+    expect(button.getAttribute('aria-describedby')).toBe('design-publish-hint');
+    expect(screen.getByText(/Add a stylesheet or your own HTML before you publish/)).toBeTruthy();
+    cleanup();
+    // A draft emptied elsewhere since it loaded: the server refuses it with the same reason.
+    stored = { draft: design('draft', { cssBytes: null, partials: [{ name: 'footer', bytes: 20 }] }), published: null, previous: null };
+    render(<WebsiteDesignSettings/>);
+    await userEvent.click(await screen.findByRole('button', { name: 'Publish' }));
+    serve((path) => path.endsWith('/publish') ? refuse(409, { design: ['empty'] }) : undefined);
+    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Publish the draft' }));
+    expect(await screen.findByText(/Add a stylesheet or your own HTML before you publish/)).toBeTruthy();
+  });
+
   it('publishes after a confirmation, and rolls back or resets the published design', async () => {
     stored = { draft: design('draft'), published: design('published', { mode: 'replace' }), previous: design('previous') };
     render(<WebsiteDesignSettings/>);

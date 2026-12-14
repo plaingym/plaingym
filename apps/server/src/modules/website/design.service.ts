@@ -56,21 +56,42 @@ export const designVersion = (row: Pick<Row, 'mode' | 'cssHash' | 'assets'>) =>
 /** A partial's or page's HTML as uploaded; it is checked again whenever it is compiled. */
 const storedHtmlSchema = z.looseObject({ html: z.string() });
 const storedPageSchema = storedHtmlSchema.extend({ slug: websitePageSlugSchema, title: z.string().min(1).max(40) });
-/** A design's `parts`: its HTML partials by name and its extra pages in navigation order. Newer keys are kept on a save. */
-const storedPartsSchema = z.looseObject({
-  partials: z.looseObject(Object.fromEntries(websitePartialNames.map((name) => [name, storedHtmlSchema.optional()]))).optional(),
-  pages: z.array(storedPageSchema).max(maxWebsitePages).optional(),
-});
 type StoredHtml = z.infer<typeof storedHtmlSchema>;
 type StoredPage = z.infer<typeof storedPageSchema>;
-type StoredParts = z.infer<typeof storedPartsSchema>;
-/** Stored parts that don't parse (written by a newer release, say) read as none, so every page still renders. */
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+/**
+ * A design's `parts`: its HTML partials by name and its extra pages in navigation order. Each partial and page is read
+ * on its own, so one this release can't read (a longer title or a new field written by a newer release, say) is left
+ * out of what the pages and the admin show, not the others with it. A write changes only the entry it is about and
+ * writes every other key, partial and page back as stored.
+ */
+interface StoredParts {
+  /** The value as stored. */
+  readonly stored: Readonly<Record<string, unknown>>;
+  readonly partials: Readonly<Partial<Record<WebsitePartialName, StoredHtml>>>;
+  readonly pages: readonly StoredPage[];
+}
+const partialEntries = (stored: Readonly<Record<string, unknown>>) => isRecord(stored.partials) ? stored.partials : {};
+const pageEntries = (stored: Readonly<Record<string, unknown>>): readonly unknown[] => Array.isArray(stored.pages) ? stored.pages : [];
+const slugOf = (entry: unknown) => isRecord(entry) ? entry.slug : undefined;
 export const storedParts = (value: unknown): StoredParts => {
-  const parsed = storedPartsSchema.safeParse(value);
-  return parsed.success ? parsed.data : {};
+  const stored = isRecord(value) ? value : {}, entries = partialEntries(stored);
+  const partials = Object.fromEntries(websitePartialNames.flatMap((name) => {
+    const parsed = Object.hasOwn(entries, name) ? storedHtmlSchema.safeParse(entries[name]) : undefined;
+    return parsed?.success ? [[name, parsed.data]] : [];
+  }));
+  const pages = pageEntries(stored).flatMap((entry) => { const parsed = storedPageSchema.safeParse(entry); return parsed.success ? [parsed.data] : []; });
+  return { stored, partials, pages: pages.slice(0, maxWebsitePages) };
 };
-const partialOf = (parts: StoredParts, name: WebsitePartialName) => parts.partials?.[name] as StoredHtml | undefined;
-const pagesOf = (parts: StoredParts): StoredPage[] => parts.pages ?? [];
+const partialOf = (parts: StoredParts, name: WebsitePartialName) => parts.partials[name];
+const pagesOf = (parts: StoredParts): readonly StoredPage[] => parts.pages;
+/** The stored parts with one partial's HTML set, or removed with null; every other partial is kept as stored. */
+function withPartial(parts: StoredParts, name: WebsitePartialName, html: string | null) {
+  const kept = Object.entries(partialEntries(parts.stored)).filter(([key]) => key !== name);
+  return { ...parts.stored, partials: Object.fromEntries(html === null ? kept : [...kept, [name, { html }]]) };
+}
+/** The stored parts with the pages `change` makes of the stored entries, each of which it passes through or replaces. */
+const withPages = (parts: StoredParts, change: (entries: readonly unknown[]) => unknown[]) => ({ ...parts.stored, pages: change(pageEntries(parts.stored)) });
 const bytesOf = (text: string) => new TextEncoder().encode(text).length;
 /** A part's compiled form by gym and content hash; null when a check refuses what is stored. The oldest goes first past the limit. */
 const compiledParts = new Map<string, CompiledPart | null>();
@@ -143,6 +164,11 @@ function htmlAssets(gymId: string, parts: StoredParts): Set<string> {
   const used = [...websitePartialNames.flatMap((name) => { const stored = partialOf(parts, name); return stored ? [compiled(gymId, 'partial', stored)] : []; }),
     ...pagesOf(parts).map((page) => compiled(gymId, 'page', page))];
   return new Set(used.flatMap((part) => part?.assets ?? []));
+}
+/** Whether a design changes anything a page shows: a stylesheet, or HTML this release can read. Files alone change nothing. */
+function hasContent(row: Pick<Row, 'cssKey' | 'parts'>) {
+  const parts = storedParts(row.parts);
+  return !!row.cssKey || websitePartialNames.some((name) => partialOf(parts, name)) || pagesOf(parts).length > 0;
 }
 const keysOf = (row: Pick<Row, 'cssKey' | 'assets'>) => [...(row.cssKey ? [row.cssKey] : []), ...storedAssets(row.assets).map((asset) => asset.key)];
 const byStatus = (rows: readonly Row[]) => ({ draft: rows.find((row) => row.status === 'draft'), published: rows.find((row) => row.status === 'published'),
@@ -333,10 +359,8 @@ export function createDesignService(options: DesignOptions = {}) {
       return run(context, async (tx) => {
         const draft = await draftFor(tx, context, input.revision), parts = storedParts(draft.parts);
         assertAssets(draft, part);
-        // Partials a newer release stored under other names are kept.
-        const kept = Object.fromEntries(Object.entries(parts.partials ?? {}).filter(([name]) => name !== input.name));
-        const partials = { ...kept, ...(html === null ? {} : Object.fromEntries([[input.name, { html }]])) };
-        const after = await change(tx, draft, { parts: { ...parts, partials } });
+        // Every other partial is kept as stored, also one under another name or one this release can't read.
+        const after = await change(tx, draft, { parts: withPartial(parts, input.name, html) });
         await audit(tx, context, 'partial_saved', after, summary(draft));
         return [];
       });
@@ -347,13 +371,16 @@ export function createDesignService(options: DesignOptions = {}) {
       const part = input.html === undefined ? null
         : compilePart(input.html, { kind: 'page', strict: true, assets: assetNames(await base(context.gymId, input.revision)) });
       return run(context, async (tx) => {
-        const draft = await draftFor(tx, context, input.revision), parts = storedParts(draft.parts), pages = pagesOf(parts);
+        const draft = await draftFor(tx, context, input.revision), parts = storedParts(draft.parts), entries = pageEntries(parts.stored);
         assertAssets(draft, part);
-        const existing = pages.find((page) => page.slug === input.slug);
-        if (!existing && input.html === undefined) throw new AppError('invalid_request', 'A new page needs its HTML.', { page: ['html'] });
-        if (!existing && pages.length >= maxWebsitePages) throw new AppError('conflict', 'Remove a page before adding another.', { page: ['count'] });
-        const page = { ...existing, slug: input.slug, title: input.title, html: input.html ?? existing!.html };
-        const after = await change(tx, draft, { parts: { ...parts, pages: existing ? pages.map((item) => item === existing ? page : item) : [...pages, page] } });
+        // The stored page with this slug, read or not: one this release can't read is replaced only with new HTML.
+        const index = entries.findIndex((entry) => slugOf(entry) === input.slug), existing = index < 0 ? undefined : entries[index];
+        const readable = existing === undefined ? undefined : storedPageSchema.safeParse(existing).data;
+        const html = input.html ?? readable?.html;
+        if (html === undefined) throw new AppError('invalid_request', 'A new page needs its HTML.', { page: ['html'] });
+        if (index < 0 && entries.length >= maxWebsitePages) throw new AppError('conflict', 'Remove a page before adding another.', { page: ['count'] });
+        const page = { ...readable, slug: input.slug, title: input.title, html };
+        const after = await change(tx, draft, { parts: withPages(parts, (stored) => index < 0 ? [...stored, page] : stored.map((item, at) => at === index ? page : item)) });
         await audit(tx, context, 'page_saved', after, summary(draft));
         return [];
       });
@@ -362,9 +389,9 @@ export function createDesignService(options: DesignOptions = {}) {
     async removePage(context: MutationContext, body: unknown) {
       const input = removeWebsiteDesignPageRequestSchema.parse(body);
       return run(context, async (tx) => {
-        const draft = await draftFor(tx, context, input.revision), parts = storedParts(draft.parts), pages = pagesOf(parts);
-        if (!pages.some((page) => page.slug === input.slug)) missing('Page not found');
-        const after = await change(tx, draft, { parts: { ...parts, pages: pages.filter((page) => page.slug !== input.slug) } });
+        const draft = await draftFor(tx, context, input.revision), parts = storedParts(draft.parts);
+        if (!pagesOf(parts).some((page) => page.slug === input.slug)) missing('Page not found');
+        const after = await change(tx, draft, { parts: withPages(parts, (stored) => stored.filter((entry) => slugOf(entry) !== input.slug)) });
         await audit(tx, context, 'page_removed', after, summary(draft));
         return [];
       });
@@ -384,6 +411,7 @@ export function createDesignService(options: DesignOptions = {}) {
       const input = websiteDesignRevisionRequestSchema.parse(body);
       return run(context, async (tx) => {
         const draft = await draftFor(tx, context, input.revision), { published, previous } = byStatus(await locked(tx));
+        if (!hasContent(draft)) throw new AppError('conflict', 'Add a stylesheet, a partial or a page before publishing.', { design: ['empty'] });
         if (previous) await tx.delete(websiteDesigns).where(eq(websiteDesigns.id, previous.id));
         if (published) await change(tx, published, { status: 'previous' });
         const after = await unique(() => change(tx, draft, { status: 'published', publishedAt: clock.now() }));

@@ -57,6 +57,7 @@
   "cancel": "Cancelar",
   "publishTitle": "Publicar o rascunho",
   "publishBody": "Seu site passa a usar este design agora. O design que ele substitui fica guardado, para você poder voltar a ele.",
+  "publishEmpty": "Adicione uma folha de estilos ou o seu próprio HTML antes de publicar. Um rascunho sem nenhum dos dois não mudaria nada no seu site.",
   "discardTitle": "Descartar o rascunho",
   "discardBody": "O rascunho e os arquivos que só ele usa são removidos. Seu site mantém o design atual.",
   "rollbackTitle": "Voltar à versão anterior",

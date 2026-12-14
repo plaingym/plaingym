@@ -38,7 +38,8 @@ the portal or the admin.
    to the assistant if you want them fixed, and upload the result.
 7. **Preview the draft**, on a phone and on a computer.
 8. **Publish.** Your website uses the design from now on. **Roll back** restores the design you published before,
-   and **Reset to default** returns the website to its built-in look.
+   and **Reset to default** returns the website to its built-in look. A draft needs a stylesheet or some of your own
+   HTML to publish: one with only files and a loading choice would change nothing.
 
 ## Choosing how it loads
 
@@ -71,7 +72,8 @@ A **warning** never stops you. There are two kinds:
   rest by eye.
 
 A stylesheet is **refused**, and nothing from it is kept, when it uses `@import`, names an address that isn't one of
-your uploaded files, uses `expression()`, `behavior` or `-moz-binding`, writes a name with an escape, holds
+your uploaded files (`@namespace`'s `url()` is fine: it loads nothing, and neither does text in quotes), uses
+`expression()`, `behavior` or `-moz-binding`, writes a name with an escape, holds
 `</style`, has a CSS error or is over 200 KB. Images (PNG, JPEG, WebP) and WOFF2 fonts: at most 40 files, 2 MB each
 and 5 MB in all.
 

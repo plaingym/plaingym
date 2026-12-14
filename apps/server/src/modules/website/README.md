@@ -56,7 +56,7 @@ Tailwind classes. These are the names a gym's own stylesheet can target; they
 have no style of their own. [`structure-contract.json`](structure-contract.json)
 lists each one with its pages and what it contains, and the table below is the
 same list: contract version 1. A hook appears on a page when the thing it names
-does, so a gym without a logo has no `pg-logo`. The skip link has no hook. The
+does, so a gym without a logo has no `pg-logo`. The
 page `extra` is any of the design's own pages (`/p/<address>`); the list hooks
 appear there when its HTML places the block that shows them.
 
@@ -77,6 +77,7 @@ which element carries a hook, so check that by hand when you move markup.
 | `pg-page-coaches` | coaches | The `body` of the coaches page |
 | `pg-page-contact` | contact | The `body` of the contact page |
 | `pg-page-extra` | extra | The `body` of one of the design's own pages |
+| `pg-skip-link` | all | The Skip to content link, off screen until it has keyboard focus |
 | `pg-header` | all | The `header` landmark |
 | `pg-header-inner` | all | The header's centred row: brand, header actions and phone menu |
 | `pg-brand` | all | The home link: logo and gym name |
@@ -255,22 +256,27 @@ a small base reset), its CSS's storage key, SHA-256 and size, its assets (name, 
 
 `design.css.ts` parses an upload with css-tree (MIT) and refuses, naming the reason and line:
 `@import`, `url()`, `src()` or an image list naming anything but one of the draft's own uploads by
-name, `expression()`, `behavior`, `-moz-binding`, `element()`, escapes in names, text that doesn't
-parse, `</style` anywhere, and anything over the size limit. A refused upload stores nothing. The
-served CSS is generated from the parsed tree with each `url()` rewritten to `assets/<sha-256 prefix>.<ext>`,
-a relative address, and checked once more before it leaves. After every design the app appends
+name (`@namespace`'s `url()` only names a namespace and is kept), `expression()`, `behavior`,
+`-moz-binding`, `element()`, escapes in names, text that doesn't parse, `</style` anywhere, and anything
+over the size limit. A refused upload stores nothing. The served CSS is generated from the parsed tree
+with each `url()` rewritten to `assets/<sha-256 prefix>.<ext>`, a relative address, and checked once
+more before it leaves: no `@import` or `</style` in its text, and, parsed again, the same checks pass
+and every `url()` outside `@namespace` names an asset's file (text in a string isn't an address). These
+refusals carry a detail but no line. After every design the app appends
 `designGuardCss`, which keeps the footer, the elements around the Source code link (`/source`) and the
 link itself displayed, visible and opaque: its selectors weigh two IDs, so a design's rules, `!important`
 ones too, can't change those three properties there unless written to outweigh that on purpose. It
 covers only those properties: a design can still hide the link in other ways (its size, position,
 colour, or another element over it). A design that replaces the theme gets a small base reset (`designBaseCss`)
-before it. The version a page links hashes the mode, the stylesheet, the assets and
+before it, which keeps screen-reader-only text hidden and the skip link (`pg-skip-link`) off screen until it
+has keyboard focus. The version a page links hashes the mode, the stylesheet, the assets and
 `designFrameVersion`, which changes whenever this CSS around a design does.
 
 `design.service.ts` changes the draft under a row lock and its revision (a stale one answers 409):
 saving the CSS or mode, adding or removing an asset (one a saved CSS names can't be removed),
 discarding it, publishing it (the published design becomes `previous`, the one before it is
-dropped), rolling back (`previous` and `published` swap) and resetting to the default theme (the
+dropped; a draft with neither a stylesheet nor a partial or page answers 409 with `design: ["empty"]`,
+and the admin's **Publish** stays off with a hint), rolling back (`previous` and `published` swap) and resetting to the default theme (the
 published design becomes `previous`). Each writes a `website.design.*` audit event. Files no
 remaining row names are marked deleted after the change commits, and the uploads sweep removes them.
 A storage error while marking one is logged (`website.design.release_failed`) and leaves that file in
@@ -307,7 +313,10 @@ like any other visitor upload; the demo seeds a sample draft with one extra page
 ### HTML
 
 The same draft can hold the gym's own HTML (Settings → Website design), stored in the row's `parts`
-(`{ partials: { header?, footer?, hero? }, pages: [{ slug, title, html }] }`), never in uploads:
+(`{ partials: { header?, footer?, hero? }, pages: [{ slug, title, html }] }`), never in uploads. Each
+partial and page is read on its own: one this release can't read (a longer title or a field written by a
+newer release) is left out of the pages and the admin, and every save writes it back unchanged with any
+other key, partial or page it doesn't change.
 
 * **Partials**, 16 KiB each: `header` replaces the header's brand (`pg-brand`; the navigation, the
   sign-in link and the phone menu stay the app's), `footer` replaces the footer's contact block

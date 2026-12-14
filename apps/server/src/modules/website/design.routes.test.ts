@@ -162,6 +162,13 @@ describe('the design API', () => {
     const replacedCss = await (await get(replacedLink)).text();
     expect(replacedCss).toContain('box-sizing:border-box');
     expect(replacedCss).toContain('body{color:#123456}');
+    // The skip link stays off screen until focused in both modes: the default theme's classes when the design extends
+    // it, the base reset's own rule, ahead of the design, when it replaces it.
+    const skipLink = '<a href="#main" class="pg-skip-link sr-only focus:not-sr-only focus:block focus:p-3">';
+    for (const page of [previewHtml, replaced]) expect(page).toContain(skipLink);
+    expect(replacedCss.indexOf('.pg-skip-link:not(:focus){position:absolute;width:1px;height:1px;')).toBeGreaterThan(-1);
+    expect(replacedCss.indexOf('.pg-skip-link:not(:focus)')).toBeLessThan(replacedCss.indexOf('body{color:#123456}'));
+    expect(draftCss).not.toContain('.pg-skip-link');
     // After every design, whatever its mode, the footer's Source code link is kept shown.
     for (const css of [draftCss, replacedCss]) expect(css.endsWith(designGuardCss)).toBe(true);
 
@@ -187,6 +194,26 @@ describe('the design API', () => {
     const audited = await db.forGym(gymA, (tx) => tx.select({ action: auditEvents.action }).from(auditEvents).where(eq(auditEvents.targetType, 'website_design')));
     expect(new Set(audited.map((row) => row.action))).toEqual(new Set(['website.design.asset_saved', 'website.design.saved', 'website.design.published',
       'website.design.rolled_back', 'website.design.reset']));
+  });
+
+  it('refuses to publish a draft with neither a stylesheet nor HTML, and publishes one with HTML alone', async () => {
+    await clear();
+    const before = await designs.publish(owner, { revision: (await designs.save(owner, { revision: null, mode: 'extend', css: 'body{color:red}' })).draft!.revision });
+    // A draft of files and a mode alone would change nothing a page shows.
+    let design = await designs.uploadAsset(owner, { revision: null, name: 'logo.png', base64: png.toString('base64') });
+    design = await designs.save(owner, { revision: design.draft!.revision, mode: 'replace', css: '' });
+    expect(design.draft!.cssBytes).toBeNull();
+    const refused = await send('POST', '/api/website/design/publish', { revision: design.draft!.revision });
+    expect(refused.status).toBe(409);
+    expect((await refused.json() as { error: { details: Record<string, string[]> } }).error.details).toEqual({ design: ['empty'] });
+    const kept = await designs.state(gymA);
+    expect(kept.published!.id).toBe(before.published!.id); expect(kept.draft!.revision).toBe(design.draft!.revision);
+    // HTML alone is a design: a footer of its own, on the default theme.
+    design = await designs.savePartial(owner, { revision: design.draft!.revision, name: 'footer', html: '<p>Our own footer</p>' });
+    design = await state(await send('POST', '/api/website/design/publish', { revision: design.draft!.revision }));
+    expect(design.published!.partials.map((part) => part.name)).toEqual(['footer']);
+    expect(design.previous!.id).toBe(before.published!.id);
+    expect(await (await get('/')).text()).toContain('<p>Our own footer</p>');
   });
 
   it.each([

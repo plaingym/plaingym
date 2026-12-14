@@ -39,6 +39,7 @@ function refusalText({ status, details }: Refused) {
   if (html && htmlReasons.has(html)) return text('html.' + html, { detail: detail ?? '' }) + where;
   if (page && pageReasons.has(page)) return text('page.' + page);
   if (asset && assetReasons.has(asset)) return text('asset.' + asset);
+  if (details?.design?.[0] === 'empty') return text('publishEmpty');
   if (status === 403) return text('uploadsOff');
   if (status === 409) return text('conflict');
   if (status === 400) return text('invalid');
@@ -93,6 +94,8 @@ export function WebsiteDesignSettings() {
   if (!design) return failed ? <ErrorState message={text('error')} onRetry={() => void load()} retryLabel={text('reload')}/> : <LoadingState label={text('loading')}/>;
   const { draft, published, previous } = design, revision = draft?.revision ?? null;
   const current: WebsiteDesign | null = draft ?? published;
+  // A draft with no stylesheet and no HTML would publish the default theme as "your design"; the server refuses it too.
+  const empty = !!draft && draft.cssBytes === null && !draft.partials.length && !draft.pages.length;
   const mode: WebsiteDesignMode = current?.mode ?? 'extend';
   async function uploadCss(file: File | undefined) {
     if (!file) return;
@@ -191,9 +194,11 @@ export function WebsiteDesignSettings() {
       {draft && <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
         <a href="/api/website/design/preview" target="_blank" rel="noreferrer"
           className="inline-flex min-h-11 items-center justify-center rounded-md border border-border px-4 font-medium underline-offset-4 hover:bg-muted">{text('preview')}</a>
-        <Button type="button" disabled={busy} onClick={() => setConfirming('publish')}>{text('publish')}</Button>
+        <Button type="button" disabled={busy || empty} aria-describedby={empty ? 'design-publish-hint' : undefined}
+          onClick={() => setConfirming('publish')}>{text('publish')}</Button>
         <Button type="button" variant="outline" disabled={busy} onClick={() => setConfirming('discard')}>{text('discard')}</Button>
       </div>}
+      {draft && empty && <p id="design-publish-hint" className="text-sm text-muted-foreground">{text('publishEmpty')}</p>}
     </section>
     {confirm && <Dialog title={confirm.title} closeLabel={text('cancel')} onClose={() => setConfirming(null)}>
       <p>{confirm.body}</p>

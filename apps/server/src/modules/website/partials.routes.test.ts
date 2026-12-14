@@ -209,6 +209,34 @@ describe('partials and extra pages', () => {
     expect(await html(await get('/'))).not.toContain('/p/');
   });
 
+  it('keeps a stored partial and page this release can\'t read through every save, and shows the rest', async () => {
+    await clear();
+    await designs.savePage(owner, { revision: null, slug: 'kids', title: 'Kids', html: '<p>Kids page</p>' });
+    // As a newer release could write them: a footer whose HTML isn't text, a page with a longer title, and keys of its own.
+    const footer = { html: { blocks: ['<p>Newer footer</p>'] } }, banner = { html: '<p>Banner</p>' };
+    const adults = { slug: 'adults', title: 'A'.repeat(60), html: '<p>Adults page</p>' };
+    await db.forGym(gymA, (tx) => tx.update(websiteDesigns).set({ parts: { partials: { footer, banner },
+      pages: [adults, { slug: 'kids', title: 'Kids', html: '<p>Kids page</p>' }], layout: 'wide' } }).where(eq(websiteDesigns.status, 'draft')));
+    let design = await designs.state(gymA);
+    expect(design.draft!.partials).toEqual([]);
+    expect(design.draft!.pages.map((page) => page.slug)).toEqual(['kids']);
+    design = await designs.savePartial(owner, { revision: design.draft!.revision, name: 'header', html: '<p>Header</p>' });
+    design = await designs.savePage(owner, { revision: design.draft!.revision, slug: 'kids', title: 'Kids classes', html: '<p>Kids again</p>' });
+    design = await designs.savePage(owner, { revision: design.draft!.revision, slug: 'teens', title: 'Teens', html: '<p>Teens page</p>' });
+    design = await designs.removePage(owner, { revision: design.draft!.revision, slug: 'teens' });
+    design = await designs.savePartial(owner, { revision: design.draft!.revision, name: 'hero', html: '' });
+    expect(design.draft!.partials.map((part) => part.name)).toEqual(['header']);
+    expect(design.draft!.pages.map((page) => [page.slug, page.title])).toEqual([['kids', 'Kids classes']]);
+    const [row] = await db.forGym(gymA, (tx) => tx.select({ parts: websiteDesigns.parts }).from(websiteDesigns).where(eq(websiteDesigns.status, 'draft')));
+    expect(row!.parts).toEqual({ partials: { footer, banner, header: { html: '<p>Header</p>' } },
+      pages: [adults, { slug: 'kids', title: 'Kids classes', html: '<p>Kids again</p>' }], layout: 'wide' });
+    // The preview shows what this release reads and leaves the rest out.
+    const preview = await html(await get('/api/website/design/preview?p=kids', app(gymA, staff(gymA))));
+    expect(preview).toContain('<p>Kids again</p>'); expect(preview).toContain('<p>Header</p>');
+    expect(preview).not.toContain('Newer footer'); expect(preview).not.toContain('/p/adults');
+    expect((await get('/api/website/design/preview?p=adults', app(gymA, staff(gymA)))).status).toBe(404);
+  });
+
   it('leaves out a stored part a check refuses, and never renders its text', async () => {
     await clear();
     const design = await designs.savePage(owner, { revision: null, slug: 'kids', title: 'Kids', html: '<p>Kids page</p>' });

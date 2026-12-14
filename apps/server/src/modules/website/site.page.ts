@@ -153,7 +153,7 @@ function layout(input: SitePageInput, content: Node) {
       design ? h('link', { rel: 'stylesheet', href: design.href }) : null,
       structured ? h('script', { type: 'application/ld+json', nonce: input.nonce, dangerouslySetInnerHTML: { __html: scriptJson(localBusiness(site, origin)) } }) : null),
     h('body', { class: (isExtra(input.page) ? 'pg-page pg-page-extra' : 'pg-page pg-page-' + input.page) + ' m-0 flex min-h-dvh flex-col bg-background text-foreground' },
-      h('a', { href: '#main', class: 'sr-only focus:not-sr-only focus:block focus:p-3' }, text('skip')),
+      h('a', { href: '#main', class: 'pg-skip-link sr-only focus:not-sr-only focus:block focus:p-3' }, text('skip')),
       h('header', { class: 'pg-header relative border-b border-border bg-background' },
         h('div', { class: 'pg-header-inner mx-auto flex w-full max-w-5xl items-center justify-between gap-3 px-4 py-2 sm:px-6' },
           // A design's header partial takes the brand's place; the navigation and sign-in stay the app's.

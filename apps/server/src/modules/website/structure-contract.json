@@ -9,6 +9,7 @@
     { "hook": "pg-page-coaches", "pages": ["coaches"], "contains": "The `body` of the coaches page" },
     { "hook": "pg-page-contact", "pages": ["contact"], "contains": "The `body` of the contact page" },
     { "hook": "pg-page-extra", "pages": ["extra"], "contains": "The `body` of one of the design's own pages" },
+    { "hook": "pg-skip-link", "pages": "all", "contains": "The Skip to content link, off screen until it has keyboard focus" },
 
     { "hook": "pg-header", "pages": "all", "contains": "The `header` landmark" },
     { "hook": "pg-header-inner", "pages": "all", "contains": "The header's centred row: brand, header actions and phone menu" },

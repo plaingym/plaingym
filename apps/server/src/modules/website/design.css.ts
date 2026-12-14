@@ -2,7 +2,7 @@
 import parse from 'css-tree/parser';
 import walk from 'css-tree/walker';
 import generate from 'css-tree/generator';
-import type { CssNode } from 'css-tree';
+import type { CssNode, Url } from 'css-tree';
 import { AppError } from '@plaingym/shared';
 import { maxWebsiteDesignCssBytes } from '@plaingym/shared/contracts';
 
@@ -27,23 +27,21 @@ const rawHazards = ['\\', 'url(', 'src(', 'image(', 'image-set(', 'element(', 'e
 
 const lineOf = (node: CssNode) => node.loc?.start.line;
 const bytesOf = (text: string) => new TextEncoder().encode(text).length;
+/** Parses a stylesheet in full (values, custom properties and preludes too), answering the line of each error. */
+function parsed(source: string, positions: boolean) {
+  const failures: number[] = [];
+  const ast = parse(source, { positions, parseValue: true, parseCustomProperty: true, parseAtrulePrelude: true, parseRulePrelude: true,
+    onParseError: (error) => { failures.push(error.line); } });
+  return { ast, failures };
+}
 
 /**
- * Checks a gym's stylesheet with a CSS parser and rewrites it for serving. Refused: anything over the size limit or that
- * doesn't parse, `@import`, a `url()` that isn't one of `assets` (by its name, optionally written `./name`), the legacy
- * script hooks (`expression()`, `behavior`, `-moz-binding`), names written with escapes, and `</style` anywhere. Each
- * allowed `url()` is rewritten to `assets/<file>`, the asset's content-hashed file, relative to the stylesheet's own
- * address. Answers the rewritten stylesheet and the asset names it uses.
+ * Refuses what a stylesheet may not hold: `@import`, the legacy script hooks, functions that load from an address, names
+ * written with escapes, and hazards in text the parser keeps unparsed. Each `url()` goes to `url` to check, except one in
+ * an `@namespace` rule's prelude, which only names a namespace and loads nothing.
  */
-export function checkDesignCss(source: string, assets: ReadonlyMap<string, string>): { css: string; uses: ReadonlySet<string> } {
-  if (bytesOf(source) > maxWebsiteDesignCssBytes) refuseCss('too_large');
-  if (source.toLowerCase().includes('</style')) refuseCss('style_end');
-  const failures: number[] = [];
-  const ast = parse(source, { positions: true, parseValue: true, parseCustomProperty: true, parseAtrulePrelude: true, parseRulePrelude: true,
-    onParseError: (error) => { failures.push(error.line); } });
-  if (failures.length) refuseCss('parse', failures[0]);
-  const uses = new Set<string>();
-  walk(ast, (node) => {
+function inspect(ast: CssNode, url: (node: Url) => void) {
+  walk(ast, function visit(node) {
     switch (node.type) {
       case 'Atrule': {
         if (node.name.includes('\\')) refuseCss('escape', lineOf(node), '@' + node.name);
@@ -63,6 +61,13 @@ export function checkDesignCss(source: string, assets: ReadonlyMap<string, strin
         const forbidden = forbiddenFunctions.get(name);
         if (forbidden) refuseCss(forbidden, lineOf(node), node.name + '()');
         if (loadingFunctions.has(name) && node.children.some((child) => child.type === 'String')) refuseCss('url', lineOf(node), node.name + '()');
+        // Text ending `url(` that isn't a `url()`: no browser loads it, but nothing a design needs is written that way.
+        if (name.endsWith('url')) refuseCss('url', lineOf(node), node.name + '()');
+        break;
+      }
+      case 'PseudoClassSelector':
+      case 'PseudoElementSelector': {
+        if (node.children && node.name.toLowerCase().endsWith('url')) refuseCss('url', lineOf(node), ':' + node.name + '()');
         break;
       }
       case 'Identifier': {
@@ -76,30 +81,55 @@ export function checkDesignCss(source: string, assets: ReadonlyMap<string, strin
         break;
       }
       case 'Url': {
-        const written = node.value.trim(), name = written.startsWith('./') ? written.slice(2) : written, file = assets.get(name);
-        if (!file) refuseCss('url', lineOf(node), node.value);
-        uses.add(name);
-        node.value = 'assets/' + file;
+        if (!(this.atrulePrelude && this.atrule?.name.toLowerCase() === 'namespace')) url(node);
         break;
       }
     }
   });
+}
+
+/**
+ * Checks a gym's stylesheet with a CSS parser and rewrites it for serving. Refused: anything over the size limit or that
+ * doesn't parse, `@import`, a `url()` that isn't one of `assets` (by its name, optionally written `./name`; `@namespace`'s
+ * is allowed, since it loads nothing), the legacy script hooks (`expression()`, `behavior`, `-moz-binding`), names
+ * written with escapes, and `</style` anywhere. Each allowed `url()` is rewritten to `assets/<file>`, the asset's
+ * content-hashed file, relative to the stylesheet's own address. Answers the rewritten stylesheet and the asset names it uses.
+ */
+export function checkDesignCss(source: string, assets: ReadonlyMap<string, string>): { css: string; uses: ReadonlySet<string> } {
+  if (bytesOf(source) > maxWebsiteDesignCssBytes) refuseCss('too_large');
+  if (source.toLowerCase().includes('</style')) refuseCss('style_end');
+  const { ast, failures } = parsed(source, true);
+  if (failures.length) refuseCss('parse', failures[0]);
+  const uses = new Set<string>();
+  inspect(ast, (node) => {
+    const written = node.value.trim(), name = written.startsWith('./') ? written.slice(2) : written, file = assets.get(name);
+    if (!file) refuseCss('url', lineOf(node), node.value);
+    uses.add(name);
+    node.value = 'assets/' + file;
+  });
   const css = generate(ast);
-  // A second look at what will be served: every address is an asset's, and nothing imports or closes a style element.
+  // A second look, at what will be served, parsed again: nothing imports or closes a style element, the same checks
+  // pass, and every `url()` names an asset's file. Text in strings isn't an address, so it isn't counted.
   const served = css.toLowerCase();
-  if (served.includes('@import')) refuseCss('import');
-  if (served.includes('</style')) refuseCss('style_end');
-  if (served.split('url(').length !== served.split('url(assets/').length) refuseCss('url');
+  if (served.includes('@import')) refuseCss('import', undefined, '@import');
+  if (served.includes('</style')) refuseCss('style_end', undefined, '</style');
+  const again = parsed(css, false), files = new Set([...assets.values()].map((file) => 'assets/' + file));
+  if (again.failures.length) refuseCss('parse', undefined, 'the rewritten stylesheet');
+  inspect(again.ast, (node) => { if (!files.has(node.value)) refuseCss('url', undefined, node.value); });
   return { css, uses };
 }
 
 /**
  * Loaded before a stylesheet that replaces the default theme: box sizing, no page margin, images that fit their
- * container, and the screen-reader-only text and skip link the pages use, which must stay hidden whatever the design.
+ * container, and the screen-reader-only text the pages use, which must stay hidden whatever the design. The skip link
+ * (`pg-skip-link`) stays off screen until it has keyboard focus, by a rule that outweighs one class, so a design's
+ * plain link styles don't show it on every page.
  */
+const offScreen = 'position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0';
 export const designBaseCss = '*,::before,::after{box-sizing:border-box}body{margin:0}img{max-width:100%;height:auto}'
-  + '.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}'
+  + `.sr-only{${offScreen}}`
   + '.focus\\:not-sr-only:focus{position:static;width:auto;height:auto;margin:0;overflow:visible;clip-path:none;white-space:normal}'
+  + `.pg-skip-link:not(:focus){${offScreen}}.pg-skip-link:focus{display:block;padding:.75rem}`
   + 'summary{cursor:pointer}\n';
 
 /**
@@ -118,4 +148,4 @@ export const designGuardCss = `\nbody>footer${kept}{display:block!important}`
   + `body>footer${kept} li${source}${kept}{display:list-item!important}`
   + `body>footer${kept} a[href="/source"]${kept}{display:inline-flex!important;visibility:visible!important;opacity:1!important}\n`;
 /** Changes with the app's own CSS around a design, so a release that changes it gives designs new addresses. */
-export const designFrameVersion = '1';
+export const designFrameVersion = '2';

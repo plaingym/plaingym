@@ -28,7 +28,22 @@ describe('a design stylesheet', () => {
     expect(uses.size).toBe(0);
   });
 
+  it('keeps text in a string that reads like an address, and @namespace\'s url(), which loads nothing', () => {
+    const quoted = checkDesignCss('a::after{content:"see url("}.b::before{content:"url(https://example.org/x.png)"}', assets);
+    expect(quoted.css).toContain('content:"see url("');
+    expect(quoted.uses.size).toBe(0);
+    const spaced = checkDesignCss('@namespace svg url(http://www.w3.org/2000/svg);\nsvg|a{fill:red}.hero{background:url(hero.jpg)}', assets);
+    expect(spaced.css).toContain('@namespace svg url(http://www.w3.org/2000/svg)');
+    expect(spaced.css).toContain('url(assets/0123456789abcdef0123456789abcdef.jpg)');
+    expect([...spaced.uses]).toEqual(['hero.jpg']);
+    expect(checkDesignCss('@namespace url("http://www.w3.org/1999/xhtml");', assets).uses.size).toBe(0);
+  });
+
   it.each([
+    ['an address after a @namespace rule', '@namespace svg url(http://www.w3.org/2000/svg);.a{background:url(https://example.org/x.png)}', 'url'],
+    ['an address in a block after a @namespace prelude', '@namespace svg url(x) {.a{background:url(https://example.org/x.png)}}', 'url'],
+    ['a function whose name ends in url', '.a{background:x-url("x.png")}', 'url'],
+    ['a pseudo-class whose name ends in url', ':x-url(a){color:red}', 'url'],
     ['@import', '@import "other.css";', 'import'],
     ['@import with url()', '@import url(hero.jpg);', 'import'],
     ['@import in capitals', '@IMPORT "x.css";', 'import'],
@@ -57,6 +72,10 @@ describe('a design stylesheet', () => {
     const error = refusal(source);
     expect(error.code).toBe('invalid_request');
     expect(error.details.css).toEqual([reason]);
+  });
+
+  it('gives a refusal of what will be served a detail', () => {
+    expect(refusal('a::after{content:"@import"}').details).toEqual({ css: ['import'], detail: ['@import'] });
   });
 
   it('names the line a problem is on', () => {

@@ -57,6 +57,7 @@
   "cancel": "Cancel",
   "publishTitle": "Publish the draft",
   "publishBody": "Your website starts using this design now. The design it replaces is kept, so you can roll back to it.",
+  "publishEmpty": "Add a stylesheet or your own HTML before you publish. A draft with neither would change nothing on your website.",
   "discardTitle": "Discard the draft",
   "discardBody": "The draft and the files only it uses are removed. Your website keeps its current design.",
   "rollbackTitle": "Roll back",
