@@ -34,6 +34,56 @@ export const uploadWebsitePhotoRequestSchema = z.strictObject({ ...imageUpload, 
 export const uploadWebsiteLogoRequestSchema = z.strictObject(imageUpload);
 export const removeWebsiteLogoRequestSchema = z.strictObject({ revision: revisionSchema });
 
+/** A design's stylesheet loads after the default theme (`extend`) or replaces it, keeping a small base reset (`replace`). */
+export const websiteDesignModes = ['extend', 'replace'] as const;
+export type WebsiteDesignMode = (typeof websiteDesignModes)[number];
+export const websiteDesignStatuses = ['draft', 'published', 'previous'] as const;
+/** The stylesheet, at most this many bytes of UTF-8. */
+export const maxWebsiteDesignCssBytes = 200 * 1024;
+/** Each asset, and all of a design's assets together. */
+export const maxWebsiteDesignAssetBytes = 2 * 1024 * 1024;
+export const maxWebsiteDesignAssetsBytes = 5 * 1024 * 1024;
+export const maxWebsiteDesignAssets = 40;
+/** An asset's type follows its file name's extension; the server checks the bytes match it. */
+export const websiteDesignAssetTypes = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', woff2: 'font/woff2' } as const;
+/** The name a stylesheet's `url()` uses for an asset: letters, digits, dots, dashes and underscores, ending in a known extension. */
+export const websiteDesignAssetNameSchema = z.string().max(100).regex(/^[A-Za-z0-9][A-Za-z0-9_-]*(\.[A-Za-z0-9_-]+)*\.(png|jpg|jpeg|webp|woff2)$/i);
+export const websiteDesignAssetSchema = z.strictObject({
+  name: z.string(), contentType: z.string(), bytes: z.number().int().nonnegative(),
+  /** The content-hashed file the served stylesheet names (`assets/<file>`). */
+  file: z.string(),
+});
+export const websiteDesignSchema = z.strictObject({
+  id: idSchema, status: z.enum(websiteDesignStatuses), mode: z.enum(websiteDesignModes), revision: revisionSchema,
+  /** The stylesheet's size in bytes, or null while the design has none. */
+  cssBytes: z.number().int().nonnegative().nullable(),
+  assets: z.array(websiteDesignAssetSchema), publishedAt: z.string().nullable(),
+});
+export type WebsiteDesign = z.infer<typeof websiteDesignSchema>;
+/** The gym's draft, the design its website serves, and the one a roll back restores; each may be absent. */
+export const websiteDesignStateSchema = z.strictObject({
+  draft: websiteDesignSchema.nullable(), published: websiteDesignSchema.nullable(), previous: websiteDesignSchema.nullable(),
+});
+export type WebsiteDesignState = z.infer<typeof websiteDesignStateSchema>;
+export const websiteDesignResponseSchema = z.strictObject({ data: websiteDesignStateSchema });
+/** The draft's revision, or null to start a draft (from the published design, when there is one). */
+const draftRevision = { revision: revisionSchema.nullable() };
+/** Sets the draft's mode and, when `css` is given, its stylesheet (an empty one removes it). */
+export const saveWebsiteDesignRequestSchema = z.strictObject({
+  ...draftRevision, mode: z.enum(websiteDesignModes), css: z.string().max(maxWebsiteDesignCssBytes).optional(),
+});
+export type SaveWebsiteDesignRequest = z.infer<typeof saveWebsiteDesignRequestSchema>;
+/** Adds an asset to the draft, or replaces the one with the same name. */
+export const uploadWebsiteDesignAssetRequestSchema = z.strictObject({
+  ...draftRevision, name: websiteDesignAssetNameSchema,
+  base64: z.string().min(1).max(Math.ceil(maxWebsiteDesignAssetBytes / 3) * 4).regex(/^[A-Za-z0-9+/]+={0,2}$/),
+});
+export const removeWebsiteDesignAssetRequestSchema = z.strictObject({ revision: revisionSchema, name: websiteDesignAssetNameSchema });
+export const websiteDesignRevisionRequestSchema = z.strictObject({ revision: revisionSchema });
+/** Roll back and reset name the published design they act on (its ID), so a repeated click changes nothing twice. */
+export const websiteDesignPublishedRequestSchema = z.strictObject({ publishedId: idSchema.nullable() });
+const designResponse = websiteDesignResponseSchema;
+
 /** The customization endpoints. The pages, `theme.css`, the photo routes and the sitemap are public and have no contract. */
 export const websiteContracts = {
   get: { method: 'get', path: '/api/website', permission: manage, response: websiteSettingsResponseSchema },
@@ -41,4 +91,13 @@ export const websiteContracts = {
   uploadPhoto: { method: 'post', path: '/api/website/photos', permission: manage, body: uploadWebsitePhotoRequestSchema, response: websiteSettingsResponseSchema },
   uploadLogo: { method: 'post', path: '/api/website/logo', permission: manage, body: uploadWebsiteLogoRequestSchema, response: websiteSettingsResponseSchema },
   removeLogo: { method: 'delete', path: '/api/website/logo', permission: manage, body: removeWebsiteLogoRequestSchema, response: websiteSettingsResponseSchema },
+  // The design's draft preview (`/api/website/design/preview`, its stylesheet and assets) is HTML and files, with no contract.
+  design: { method: 'get', path: '/api/website/design', permission: manage, response: designResponse },
+  saveDesign: { method: 'put', path: '/api/website/design', permission: manage, body: saveWebsiteDesignRequestSchema, response: designResponse },
+  discardDesign: { method: 'delete', path: '/api/website/design', permission: manage, body: websiteDesignRevisionRequestSchema, response: designResponse },
+  uploadDesignAsset: { method: 'post', path: '/api/website/design/assets', permission: manage, body: uploadWebsiteDesignAssetRequestSchema, response: designResponse },
+  removeDesignAsset: { method: 'delete', path: '/api/website/design/assets', permission: manage, body: removeWebsiteDesignAssetRequestSchema, response: designResponse },
+  publishDesign: { method: 'post', path: '/api/website/design/publish', permission: manage, body: websiteDesignRevisionRequestSchema, response: designResponse },
+  rollbackDesign: { method: 'post', path: '/api/website/design/rollback', permission: manage, body: websiteDesignPublishedRequestSchema, response: designResponse },
+  resetDesign: { method: 'post', path: '/api/website/design/reset', permission: manage, body: websiteDesignPublishedRequestSchema, response: designResponse },
 } as const satisfies Record<string, EndpointContract>;

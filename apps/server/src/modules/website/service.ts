@@ -14,6 +14,7 @@ import { logoVersion } from '../../public/short-hash.js';
 import { addsTaxOnTop } from '../../areas/billing/invoicing/adds-tax-on-top.js';
 import { validatePhoto } from '../../areas/members/photos.js';
 import { releaseFiles } from '../../infra/storage/release.js';
+import { readPublishedDesign, type SiteDesign } from './design.service.js';
 import { maxPhotos, storedContent, type StoredContent, type UpdateWebsiteRequest, type WebsiteSettings,
   uploadLogoRequestSchema, uploadPhotoRequestSchema, removeLogoRequestSchema, updateWebsiteRequestSchema } from './content.js';
 
@@ -55,6 +56,8 @@ export interface Site {
   readonly sessions: readonly SiteSession[];
   readonly plans: readonly SitePlan[];
   readonly coaches: readonly SiteCoach[];
+  /** The gym's published design, or null while the website uses the default theme. */
+  readonly design?: SiteDesign | null;
 }
 export type SitePart = 'programs' | 'classes' | 'sessions' | 'plans' | 'coaches';
 
@@ -186,6 +189,7 @@ export function createWebsiteService(options: WebsiteOptions = {}) {
           sessions: want.has('sessions') ? await readSessions(tx, clock.now(), gym.timezone, new Set(active.map((program) => program.id))) : [],
           plans: want.has('plans') ? await readPlans(tx, gym.currency) : [],
           coaches: coaches.map(({ photoKey, ...coach }) => ({ ...coach, photo: !!photoKey })),
+          design: await readPublishedDesign(tx),
         };
       });
     },

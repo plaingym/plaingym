@@ -8,6 +8,7 @@ import { discounts, discountPlans, membershipDiscounts } from '@plaingym/db';
 import { classCoverRequests } from '@plaingym/db';
 import { displayDocuments, displaySettings, roundTimers } from '@plaingym/db';
 import { credentialRecords, credentialReminderSends, credentialSettings, credentialTypeClassTags, credentialTypes } from '@plaingym/db';
+import { websiteDesigns } from '@plaingym/db';
 import {
   privateAvailabilityWindows, privateBookingRefunds, privateBookings, privateCreditEntries, privateInstructorRates, privateInstructors,
   privateLessonPackSales, privateLessonPackTaxRates, privateLessonPacks, privateLessonTypeTaxRates, privateLessonTypes, privateTimeOff,
@@ -165,4 +166,9 @@ export const exportCatalog = {
   credential_settings: dataset(credentialSettings, { id: credentialSettings.id, gym_id: credentialSettings.gymId,
     created_at: credentialSettings.createdAt, dashboard_tile: credentialSettings.dashboardTile, staff_digest: credentialSettings.staffDigest,
     revision: credentialSettings.revision }),
+  // The design's files stay in uploads; the export names them by key, as it does photos and documents.
+  website_designs: dataset(websiteDesigns, { id: websiteDesigns.id, gym_id: websiteDesigns.gymId, created_at: websiteDesigns.createdAt,
+    status: websiteDesigns.status, mode: websiteDesigns.mode, css_key: websiteDesigns.cssKey, css_hash: websiteDesigns.cssHash,
+    css_bytes: websiteDesigns.cssBytes, assets: websiteDesigns.assets, parts: websiteDesigns.parts, published_at: websiteDesigns.publishedAt,
+    revision: websiteDesigns.revision }),
 } satisfies Record<ExportDataset, ReturnType<typeof dataset>>;

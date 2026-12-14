@@ -7,7 +7,7 @@ import {
   invoiceLineItems, invoices, kioskDevices, leads, memberRanks, members, memberships, memberTagLinks, memberTags, paymentAttempts, paymentMethods,
   payments, plans, privateAvailabilityWindows, privateBookings, privateCreditEntries, privateInstructorRates, privateInstructors,
   privateLessonPackSales, privateLessonPacks, privateLessonTypes, programs, ranks, rankSystems, roundTimers, smsOutbox, staffProfiles, staffRoles,
-  uuidv7, waiverSignatures, waiverTemplates, type Transaction,
+  uuidv7, waiverSignatures, waiverTemplates, websiteDesigns, type Transaction,
 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { TestClock } from '../../core/clock.js';
@@ -32,6 +32,7 @@ import { privateBookingsSeed } from './private-bookings.js';
 import { displaysSeed } from './displays.js';
 import { credentialsSeed } from './credentials.js';
 import { memberNotesSeed } from './member-notes.js';
+import { websiteDesignSeed } from './website-design.js';
 
 const db = useTestDatabase();
 const env = { ...baseEnv, DEMO_STRIPE_TEST_KEY: 'rk_test_SYNTHETIC', DEMO_STRIPE_WEBHOOK_SECRET: 'whsec_SYNTHETIC' };
@@ -42,7 +43,7 @@ const sandboxes = (options: Pick<Fixture, 'seedPart' | 'seedSteps'> = {}) => dem
 const unsplit: NonNullable<Fixture['seedSteps']> = (options) => [foundationSeed(options), membersSeed(options), memberNotesSeed(options),
   billingSeed({ ...options, paymentsFor: options.billingPaymentsFor! }), waiversSeed(options),
   matSeed(options), promotionCertificatesSeed(options), portalSeed(options), websiteSeed(options), smsSeed(options), privatesSeed(options), coverSeed(options),
-  privateBookingsSeed(options), credentialsSeed(options), displaysSeed(options)];
+  privateBookingsSeed(options), credentialsSeed(options), displaysSeed(options), websiteDesignSeed(options)];
 
 /** Every gym-owned table the seed writes, read row by row. */
 const tables: Readonly<Record<string, (tx: Transaction) => Promise<readonly object[]>>> = {
@@ -67,7 +68,7 @@ const tables: Readonly<Record<string, (tx: Transaction) => Promise<readonly obje
   waiverTemplates: tx => tx.select().from(waiverTemplates), waiverSignatures: tx => tx.select().from(waiverSignatures),
   displaySettings: tx => tx.select().from(displaySettings), displayDocuments: tx => tx.select().from(displayDocuments),
   roundTimers: tx => tx.select().from(roundTimers), smsOutbox: tx => tx.select().from(smsOutbox), kioskDevices: tx => tx.select().from(kioskDevices),
-  leads: tx => tx.select().from(leads),
+  leads: tx => tx.select().from(leads), websiteDesigns: tx => tx.select().from(websiteDesigns),
   credentialTypes: tx => tx.select().from(credentialTypes), credentialTypeClassTags: tx => tx.select().from(credentialTypeClassTags),
   credentialRecords: tx => tx.select().from(credentialRecords), credentialSettings: tx => tx.select().from(credentialSettings),
   // An audit row's `createdAt` is the database's own time of writing; its `occurredAt` is the seed's clock.

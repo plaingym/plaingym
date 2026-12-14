@@ -440,6 +440,13 @@ and a public phone number and email, even while the site is off. Prepare the sit
 there before turning on **Enable gym website** in Gym details; saving website
 settings does not publish it. Photos preview in Website whether or not the site is on. General has no
 raw logo storage key input; upload the logo in Website.
+**Settings → Website design** gives the website the gym's own look: upload one CSS file (up to 200 KB)
+with the images (PNG, JPEG, WebP) and WOFF2 fonts it names by file name (up to 40 files, 5 MB in all),
+choose whether it adds to the default theme or replaces it, preview the draft, then **Publish**. The
+server refuses CSS with `@import`, addresses on other sites, `expression()`, `behavior`, `-moz-binding`
+or `</style`, and keeps nothing from a refused upload. **Roll back** restores the design published
+before, and **Reset to default** returns the website to its built-in look. Only the website's pages use
+the design; `/join`, `/trial`, `/drop-in`, the portal, kiosk, displays and admin keep their own look.
 Set the brand color in **Settings → Gym details**;
 the website uses its light tint for the footer and clears legacy accent colors on save. The logo and
 primary color also brand `/join`, `/trial` and `/drop-in`, and the gym's name and

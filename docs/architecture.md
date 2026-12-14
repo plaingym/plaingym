@@ -72,7 +72,7 @@ maintenance credentials (`deploy/README.md`, "Which process holds the maintenanc
 | Path | Surface |
 | :--- | :--- |
 | `/` | The gym's public website when the website module is on; otherwise a redirect to `/portal`. |
-| `/programs`, `/schedule`, `/plans`, `/coaches`, `/contact`, `/sitemap.xml`, `/robots.txt`, `/website/*` | The rest of the public website, its search-engine files, theme and photos. Only while the website module is on; 404 otherwise. |
+| `/programs`, `/schedule`, `/plans`, `/coaches`, `/contact`, `/sitemap.xml`, `/robots.txt`, `/website/*` | The rest of the public website, its search-engine files, theme, photos and the gym's published design (`/website/style.css`, `/website/assets/*`). Only while the website module is on; 404 otherwise. |
 | `/join`, `/trial`, `/drop-in` | Public sign-up, trial and drop-in pages. Always on. |
 | `/privates` | Public private lesson booking, with its return, released and signed cancel link pages. Only while the gym has private lessons on; 404 otherwise. |
 | `/l/*` | Signed-link pages: pay an invoice, update a card, sign a waiver, onboarding, announcement preferences. |

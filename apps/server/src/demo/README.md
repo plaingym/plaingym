@@ -553,7 +553,8 @@ Each seed step is `shared` or `flavour` (`SeedStep.kind`). Shared steps never re
 runs before every flavour step, so `runSeeds(context, steps, { part: 'shared' })` fills a gym that a later
 `{ part: 'flavour' }` run turns into any flavour, row for row the gym one run would have written. Shared: the
 households and members, billing, waivers, the student's PIN, waiver, check-in code and billing (`portal`), SMS, the
-display settings and avatars (`displays`), and the staff notes and today's birthday (`memberNotes`). Flavour: the
+display settings and avatars (`displays`), the staff notes and today's birthday (`memberNotes`), and a sample website
+design left as a draft (`website-design`). Flavour: the
 content pack (`foundation`), the staff profiles (`staff`), the schedule, promotions and attendance history (`mat`), a
 certificate number on a black belt promotion (`promotion-certificates`, in flavours with ranks), the student's
 promotions, visits and bookings
@@ -595,7 +596,7 @@ Runtime and shared composition use these exports:
   join page shows the note on its `continue` and `cancelled` steps.
 - `createSeedCommand()` for the CLI registry and a root `pnpm seed <gym-uuid> [--flavour <id>]` script.
   `runSeeds(context)` applies the shared steps (members, billing, waivers, the student's portal setup, SMS, display
-  settings, member notes), then the flavour steps (foundation, staff, mat, the student's training, website, private lesson, cover,
+  settings, member notes, website design), then the flavour steps (foundation, staff, mat, the student's training, website, private lesson, cover,
   private lesson booking, credentials and display content seeds); see **Flavours**.
   The credentials seed (`seed/credentials.ts`) writes its rows directly in one transaction, only in a gym with no
   credential type yet: a restricted **Background check** (provider and reference only), a **Safeguarding course**
@@ -679,6 +680,9 @@ Runtime and shared composition use these exports:
   website on, so an owner who turns it off later keeps it off. Visitor uploads remain disabled. `demoRequestGuard` sends
   `X-Robots-Tag: noindex, nofollow` on every demo gym response, so search engines leave the
   fictional sites out even though their `robots.txt` allows crawling.
+  The website design seed (`seed/website-design.ts`) uploads the same photo as a design asset and a short sample
+  stylesheet that uses it, through the trusted seed upload resolver, and leaves them as a draft for the owner to
+  preview and publish under **Settings → Website design**. It runs once: a gym with a design keeps it on a retry.
   Both sandbox creation and the seed CLI use this composition. Billing receives
   the same scope and clock as the other seeds and a shared test-account provider.
   Each step owns its short transactions. The pool replaces interrupted seeds with fresh gyms.

@@ -123,6 +123,7 @@ const defaults = {
   credentialRecords: () => ({ status: 'current' }),
   credentialReminderSends: () => ({ step: 30, sentAt: date }),
   credentialSettings: () => ({}),
+  websiteDesigns: () => ({ status: 'draft' }),
 } satisfies { [K in TableName]: () => Partial<Insert<K>> };
 export const factoryTableNames = Object.keys(defaults) as TableName[];
 const bySqlName = new Map<string, TableName>(Object.entries(schema).map(([key, table]) => [getTableName(table), key as TableName]));

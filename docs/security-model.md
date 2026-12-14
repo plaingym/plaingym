@@ -940,7 +940,11 @@ Details: `apps/server/src/infra/auth/README.md`.
   response before its declared length, and concurrent reads each hold only a few chunks.
   Public pages, signed links and downloads send stricter policies of their own; the
   public website's pages run no script and allow only their structured-data block,
-  by the response's nonce.
+  by the response's nonce. Their styles, images and fonts come only from the app's origin, so a gym's
+  uploaded website design (CSS checked server-side: no `@import`, `url()` only to the gym's own uploaded
+  files, no `expression()`, `behavior`, `-moz-binding` or `</style`) can't load anything from elsewhere
+  or run script. Only the website's pages link it; the core public pages, portal, kiosk, displays and
+  admin never do.
   Payment pages are left by navigation, never by a form submission, so Stripe
   Checkout needs no exception in `form-action`. Every policy, the default one and
   each route's own, reports its violations to `/csp-report`, where they are logged

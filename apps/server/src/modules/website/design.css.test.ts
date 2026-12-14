@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { describe, expect, it } from 'vitest';
+import { checkDesignCss } from './design.css.js';
+
+const assets = new Map([['hero.jpg', '0123456789abcdef0123456789abcdef.jpg'], ['brand.woff2', 'fedcba9876543210fedcba9876543210.woff2']]);
+const refusal = (source: string) => {
+  try { checkDesignCss(source, assets); }
+  catch (error) { return (error as { code: string; details: { css: string[]; line?: string[] } }); }
+  throw new Error('Expected a refusal');
+};
+
+describe('a design stylesheet', () => {
+  it('rewrites each asset address to its content-hashed file and reports the names used', () => {
+    const { css, uses } = checkDesignCss(`@font-face{font-family:Brand;src:url("brand.woff2") format("woff2")}
+      .hero{background:url(./hero.jpg) center/cover;--accent:#c00}
+      @media (min-width:640px){.hero{min-height:24rem}}
+      body{font-family:Brand,system-ui;color:var(--accent)}`, assets);
+    expect(css).toContain('url(assets/0123456789abcdef0123456789abcdef.jpg)');
+    expect(css).toContain('url(assets/fedcba9876543210fedcba9876543210.woff2)');
+    expect(css).not.toContain('hero.jpg');
+    expect(css).toContain('@media (min-width:640px)');
+    expect([...uses].sort()).toEqual(['brand.woff2', 'hero.jpg']);
+  });
+
+  it('keeps ordinary rules, strings and escaped class names', () => {
+    const { css, uses } = checkDesignCss('.md\\:grid{display:grid}a::after{content:"Behavior: none"}', assets);
+    expect(css).toContain('.md\\:grid{display:grid}');
+    expect(uses.size).toBe(0);
+  });
+
+  it.each([
+    ['@import', '@import "other.css";', 'import'],
+    ['@import with url()', '@import url(hero.jpg);', 'import'],
+    ['@import in capitals', '@IMPORT "x.css";', 'import'],
+    ['an escaped @import', '@\\69mport "x.css";', 'escape'],
+    ['an external address', '.a{background:url(https://example.org/x.png)}', 'url'],
+    ['a protocol-relative address', '.a{background:url(//example.org/x.png)}', 'url'],
+    ['a data address', '.a{background:url(data:image/png;base64,AAAA)}', 'url'],
+    ['a script address', '.a{background:url("javascript:alert(1)")}', 'url'],
+    ['a file that is not an asset', '.a{background:url(missing.png)}', 'url'],
+    ['a path outside the assets', '.a{background:url(../hero.jpg)}', 'url'],
+    ['an address in a custom property', '.a{--bg:url(https://example.org/x.png);background:var(--bg)}', 'url'],
+    ['an address in image-set()', '.a{background:image-set("https://example.org/x.png" 1x)}', 'url'],
+    ['src()', '.a{background:src("https://example.org/x.png")}', 'url'],
+    ['expression()', '.a{width:expression(alert(1))}', 'script'],
+    ['an escaped expression()', '.a{width:\\65xpression(alert(1))}', 'escape'],
+    ['behavior', '.a{behavior:url(hero.jpg)}', 'script'],
+    ['an old browser hack of behavior', '.a{*behavior:url(hero.jpg)}', 'script'],
+    ['-moz-binding', '.a{-moz-binding:url(hero.jpg)}', 'script'],
+    ['an escaped property', '.a{\\62 ehavior:x}', 'escape'],
+    ['the end of a style element', '.a{color:red}</style><script>alert(1)</script>', 'style_end'],
+    ['the end of a style element in a comment', '/* </STYLE > */ .a{color:red}', 'style_end'],
+    ['a declaration without a colon', '.a{color red}', 'parse'],
+    ['a stray closing brace', '.a{color:red}}', 'parse'],
+    ['a rule without a selector', '{color:red}', 'parse'],
+  ])('refuses %s', (_name, source, reason) => {
+    const error = refusal(source);
+    expect(error.code).toBe('invalid_request');
+    expect(error.details.css).toEqual([reason]);
+  });
+
+  it('names the line a problem is on', () => {
+    expect(refusal('.a{color:red}\n.b{color:blue}\n@import "x.css";').details.line).toEqual(['3']);
+  });
+
+  it('refuses a stylesheet over 200 KB, counting bytes, not characters', () => {
+    expect(checkDesignCss('.a{content:"' + 'x'.repeat(200 * 1024 - 20) + '"}', assets).css.length).toBeGreaterThan(200_000);
+    expect(refusal('.a{content:"' + 'é'.repeat(110 * 1024) + '"}').details.css).toEqual(['too_large']);
+  });
+});

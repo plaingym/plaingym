@@ -71,6 +71,9 @@ importers:
       cron-parser:
         specifier: 5.10.2
         version: 5.10.2
+      css-tree:
+        specifier: 3.2.1
+        version: 3.2.1
       drizzle-orm:
         specifier: 0.45.4
         version: 0.45.4(kysely@0.29.7)(postgres@3.4.9)
@@ -105,6 +108,9 @@ importers:
       '@tailwindcss/node':
         specifier: 4.3.3
         version: 4.3.3
+      '@types/css-tree':
+        specifier: 3.2.0
+        version: 3.2.0
       '@types/fontkit':
         specifier: 2.0.9
         version: 2.0.9
@@ -1796,6 +1802,9 @@ packages:
 
   '@types/chai@5.2.3':
     resolution: {integrity: sha512-Mw558oeA9fFbv65/y4mHtXDs9bPnFMZAL/jxdPFUpOHHIXX91mcgEHbS5Lahr+pwZFR8A7GQleRWeI6cGFC2UA==}
+
+  '@types/css-tree@3.2.0':
+    resolution: {integrity: sha512-J5KXmk6BFIepOT7280FdFyNs4c5fh0Uee0otjKEvzchrRs38Ii9qminqc4ds0L19X8Zd/rT+brR9jkBthygjWw==}
 
   '@types/deep-eql@4.0.2':
     resolution: {integrity: sha512-c9h9dVVMigMPc4bwTvC5dxqtqJZwQPePsWjPlpSOnojbor6pGqdk541lfA7AqFQr5pB1BRdq0juY9db81BwyFw==}
@@ -4683,6 +4692,8 @@ snapshots:
     dependencies:
       '@types/deep-eql': 4.0.2
       assertion-error: 2.0.1
+
+  '@types/css-tree@3.2.0': {}
 
   '@types/deep-eql@4.0.2': {}
 

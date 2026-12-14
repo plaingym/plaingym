@@ -6,7 +6,7 @@ export { configureWebsite } from './routes.js';
 /** Public routes require the gym's switch; authenticated preparation remains available while it is off. */
 export const websiteModule = {
   id: 'website',
-  schemaFile: null,
+  schemaFile: 'packages/db/src/schema/website.ts',
   routes,
   settingsRoutes,
   jobs: [],

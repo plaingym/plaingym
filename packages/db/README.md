@@ -619,6 +619,14 @@ Migration `0087_promotion_revision.sql` adds `member_ranks.revision` (integer, n
 revisions like other staff-editable rows. Existing promotions start at revision 1, and earlier releases omitting
 `revision` on insert receive default 1. It is included in gym exports.
 
+Migration `0088_website_designs.sql` adds the empty gym-owned table `website_designs` (`src/schema/website.ts`) with
+forced row-level security: a gym's website designs, at most one per status (`website_designs_gym_status_key` on
+`(gym_id, status)`; `draft`, `published` or `previous`), each with its mode (`extend` or `replace`), its stylesheet's
+storage key, SHA-256 and size (all three set or none, the key under the gym's own `<gymId>/website/design/` prefix and
+the size at most 204,800 bytes), its assets as a JSON array of at most 40 entries (name, storage key, type and size),
+`parts` as a JSON object, `published_at` (set on every status but `draft`) and a positive revision. The files
+themselves stay in the gym's uploads. It is included in gym exports.
+
 `databaseCode(error)` returns a database error's SQLSTATE code, also when Drizzle wraps the driver
 error as a cause. `isConnectionError(error)` says whether an error, or one of its causes, means the
 database itself is unusable: a lost, refused or timed-out connection (SQLSTATE class `08`, the
@@ -998,6 +1006,7 @@ guaranteed order either.
 | erasure_billing_email_clears | Each billing email clear an erasure queued, with its outcomes, abandonment, retired method and resets |
 | gym_markers | Once-only decisions a gym's rules read back (a key, a subject and when it was set), apart from the audit log |
 | audit_catchup_marks | How far each audit catch-up step has read the gym's audit rows |
+| website_designs | The gym's website design draft, published design and the one before it: mode, stylesheet key and hash, assets |
 
 Amounts are integers in the currency's minor units (cents for USD, whole yen for
 JPY; `@plaingym/shared/money`), with a currency. Each gym has one billing currency:

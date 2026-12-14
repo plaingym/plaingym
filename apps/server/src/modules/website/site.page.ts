@@ -37,6 +37,11 @@ export interface SitePageInput {
   readonly addressLanguage?: string | undefined;
   /** Whether the gym has private lessons on, so the footer and page buttons link `/privates`. */
   readonly privates?: boolean;
+  /**
+   * The design stylesheet to link instead of the published one (the admin's draft preview), or null for the default
+   * theme alone. Absent, the page links the site's published design, if any.
+   */
+  readonly design?: { readonly href: string; readonly mode: 'extend' | 'replace' } | null;
 }
 const textFor = (t: Translator) => (key: string, values?: Record<string, string | number>) => t('website/site:' + key, values);
 
@@ -96,6 +101,8 @@ function layout(input: SitePageInput, content: Node) {
   const alternates = input.languages ? [...input.languages.map((choice) => h('link', { rel: 'alternate', hreflang: choice.tag, href: inLanguage(choice.tag) })),
     h('link', { rel: 'alternate', hreflang: 'x-default', href: base })] : [];
   const structured = input.page === 'home' || input.page === 'contact';
+  const design = input.design !== undefined ? input.design
+    : site.design ? { href: '/website/style.css?v=' + site.design.version, mode: site.design.mode } : null;
   // Tailwind's base styles drop link underlines; the current page's link gets one back.
   const navLink = 'pg-nav-link flex min-h-11 items-center whitespace-nowrap rounded-md px-3 hover:bg-muted lg:px-2';
   const lines = addressLines(site.gym.address);
@@ -109,7 +116,10 @@ function layout(input: SitePageInput, content: Node) {
       h('meta', { property: 'og:title', content: title }), h('meta', { property: 'og:description', content: description }),
       h('meta', { property: 'og:url', content: url }),
       image ? h('meta', { property: 'og:image', content: origin + photoUrl(image.id) }) : null,
-      h('link', { rel: 'stylesheet', href: '/public/pages/styles.css' }), h('link', { rel: 'stylesheet', href: '/website/theme.css?v=' + siteThemeVersion(site.gym.primaryColor) }),
+      // A design that replaces the default theme brings its own base reset in its stylesheet; one that extends it loads last.
+      ...(design?.mode === 'replace' ? [] : [h('link', { rel: 'stylesheet', href: '/public/pages/styles.css' }),
+        h('link', { rel: 'stylesheet', href: '/website/theme.css?v=' + siteThemeVersion(site.gym.primaryColor) })]),
+      design ? h('link', { rel: 'stylesheet', href: design.href }) : null,
       structured ? h('script', { type: 'application/ld+json', nonce: input.nonce, dangerouslySetInnerHTML: { __html: scriptJson(localBusiness(site, origin)) } }) : null),
     h('body', { class: 'pg-page pg-page-' + input.page + ' m-0 flex min-h-dvh flex-col bg-background text-foreground' },
       h('a', { href: '#main', class: 'sr-only focus:not-sr-only focus:block focus:p-3' }, text('skip')),

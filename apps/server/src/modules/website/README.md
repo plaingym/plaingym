@@ -157,8 +157,8 @@ which element carries a hook, so check that by hand when you move markup.
 
 ## Security
 
-* **CSP.** Each page sends its own policy: `default-src 'none'`, styles and images
-  from the app's origin, no script except the structured-data block, which carries
+* **CSP.** Each page sends its own policy: `default-src 'none'`, styles, images and
+  fonts from the app's origin, no script except the structured-data block, which carries
   the response's nonce (`script-src 'nonce-…'`), no framing, and reports to
   `/csp-report`. Pages have no inline handlers or styles; the phone menu is a
   `<details>` disclosure, so nothing needs a script. The JSON-LD is serialized with
@@ -221,7 +221,52 @@ event. The logo key and primary color stay in `gyms.branding`, so the core publi
 pages use them too; the module saves them in the same revision. Stored text and
 photos that don't parse read as empty. In the website settings, a stored logo key
 or primary color that doesn't parse reads as unset on its own, and the other
-branding keys stay. No schema file, migration or job.
+branding keys stay. The website's design has its own table (below); the module has no job.
+
+## Design
+
+A gym can give its website its own look (Settings → Website design, `settings.manage`): one CSS file
+of at most 200 KB and up to 40 images (PNG, JPEG, WebP) and WOFF2 fonts, 2 MB each and 5 MB in all,
+checked by their bytes. The `website_designs` table (`packages/db/src/schema/website.ts`, gym-owned
+under forced RLS) holds at most one row per status: `draft`, `published` and `previous`. A row names
+its mode (`extend` loads after the default theme, `replace` drops the shared stylesheet and theme for
+a small base reset), its CSS's storage key, SHA-256 and size, its assets (name, key, type, size),
+`parts` (empty for now) and a revision. The files live in the gym's uploads under
+`<gymId>/website/design/`; the table never holds their bytes.
+
+`design.css.ts` parses an upload with css-tree (MIT) and refuses, naming the reason and line:
+`@import`, `url()`, `src()` or an image list naming anything but one of the draft's own uploads by
+name, `expression()`, `behavior`, `-moz-binding`, `element()`, escapes in names, text that doesn't
+parse, `</style` anywhere, and anything over the size limit. A refused upload stores nothing. The
+served CSS is generated from the parsed tree with each `url()` rewritten to `assets/<sha-256 prefix>.<ext>`,
+a relative address, and checked once more before it leaves. After every design the app appends
+`designGuardCss`, which keeps the footer, the elements around the Source code link (`/source`) and the
+link itself displayed, visible and opaque: its selectors weigh two IDs, so a design's rules, `!important`
+ones too, can't change those three properties there unless written to outweigh that on purpose. It
+covers only those properties: a design can still hide the link in other ways (its size, position,
+colour, or another element over it). A design that replaces the theme gets a small base reset (`designBaseCss`)
+before it. The version a page links hashes the mode, the stylesheet, the assets and
+`designFrameVersion`, which changes whenever this CSS around a design does.
+
+`design.service.ts` changes the draft under a row lock and its revision (a stale one answers 409):
+saving the CSS or mode, adding or removing an asset (one a saved CSS names can't be removed),
+discarding it, publishing it (the published design becomes `previous`, the one before it is
+dropped), rolling back (`previous` and `published` swap) and resetting to the default theme (the
+published design becomes `previous`). Each writes a `website.design.*` audit event. Files no
+remaining row names are marked deleted after the change commits, and the uploads sweep removes them.
+A storage error while marking one is logged (`website.design.release_failed`) and leaves that file in
+uploads, unnamed by any row.
+
+Public routes, behind the module's switch: `/website/style.css` (the published CSS; the pages link it
+as `?v=<design version>`, cached as immutable when `v` matches) and `/website/assets/{file}`
+(immutable). Settings routes (`websiteContracts`): `GET`, `PUT` and `DELETE /api/website/design`,
+`POST` and `DELETE /api/website/design/assets`, `POST /api/website/design/{publish,rollback,reset}`,
+and the draft preview: `GET /api/website/design/preview?page=` renders a page with the draft's
+stylesheet (`/api/website/design/preview/{version}/style.css` and its `assets/{file}`, `no-store`,
+`noindex`), even while the website is off; the page's own links (its navigation, photos and theme
+colours) are the public website's addresses, so while the website is off those don't load. Only the website's pages link a design; the core public
+pages, portal, kiosk, displays and admin never do. In demo mode the uploads refuse a visitor's design
+like any other visitor upload; the demo seeds a sample draft.
 
 ## Composition
 

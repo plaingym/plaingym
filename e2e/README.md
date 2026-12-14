@@ -320,7 +320,8 @@ to the gym's own hostname (`deliverStripeEvent` in `portal.ts`, shared with demo
   each of its cover classes within the hour (an earlier run's, on the same stack) is withdrawn, so no class starts
   with an open request between a slice's two snapshots. The two cover
   actions name that class in their path. Only
-  the demo routes, the single-gym setup wizard and the install's own release state are left out (`outOfScope` in `multi/probe.ts`, which fails if an exclusion stops matching a route), and every
+  the demo routes, the single-gym setup wizard, the install's own release state and a website design preview's
+  stylesheet and files (named by content hashes, not record IDs; the design API tests request them across gyms) are left out (`outOfScope` in `multi/probe.ts`, which fails if an exclusion stops matching a route), and every
   route of `authorization-inventory.json` must be swept or left out. Gym A's owner session, household login, kiosk
   device and signed links, aimed at gym B's records of every kind (member, household, class, booking, invoice,
   payment, refund, card, plan, membership, charge type, tax rate, waiver template and signature, link, campaign,

@@ -199,6 +199,10 @@ families together. Payment issues stay off the shared screen.
 
 A one-command install and setup wizard, encrypted backups with restore, nightly patch
 updates with rollback, health checks, CSV import and export, and an optional gym website.
+The website can wear the gym's own design: the owner uploads a stylesheet with its images and WOFF2 fonts,
+previews the draft, then publishes it, with **Roll back** and **Reset to default** always there. The server checks
+the CSS before keeping it (no `@import`, no addresses on other sites, no script), and only the website's pages load
+it, never the join pages, portal, kiosk or admin.
 The installer keeps the server's passwords and encryption key in its private `.env` and
 in a secrets volume, where the app reads them from files ([secret files](deploy/README.md#secret-files)).
 A NAS runs it from one Compose file with two values filled in, reached through a Cloudflare Tunnel,

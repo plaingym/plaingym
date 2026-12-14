@@ -14,6 +14,7 @@ export const outOfScope: { pattern: RegExp; reason: string }[] = [
   { pattern: /^\/api\/demo(\/|$)/, reason: 'sandbox routes exist only in demo mode' },
   { pattern: /^\/api\/setup(\/|$)/, reason: 'the first-run wizard of a single-gym install; a multi-gym install creates its gyms with the CLI' },
   { pattern: /^\/api\/health\/(update|auto-update)$/, reason: 'the install\'s own release state, not gym data' },
+  { pattern: /^\/api\/website\/design\/preview\/\{version\}\//, reason: 'a website design preview\'s stylesheet and files are named by content hashes, not record IDs; the design API tests request them across gyms' },
 ];
 
 /** Every operation of the document, split into the ones the sweep covers (everything that isn't public) and the ones it leaves out. */

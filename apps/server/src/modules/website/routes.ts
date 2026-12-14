@@ -10,7 +10,9 @@ import { cspNonce, setPolicy } from '../../core/csp.js';
 import { privatesOn } from '../../public/pages/page.js';
 import type { MutationContext } from '../../core/interfaces/common.js';
 import { createWebsiteService, type SitePart, type WebsiteOptions, type WebsiteService } from './service.js';
-import { pagePath, renderSitePage, sitePages, siteThemeCss, siteThemeVersion, type SitePage } from './site.page.js';
+import { pagePath, renderSitePage, sitePages, siteThemeCss, siteThemeVersion, type SitePage, type SitePageInput } from './site.page.js';
+import { createDesignService, type DesignService } from './design.service.js';
+import { createDesignRoutes, createDesignSettingsRoutes, type DesignRouteOptions } from './design.routes.js';
 import { coachParamsSchema, photoParamsSchema, removeLogoRequestSchema, updateWebsiteRequestSchema, uploadLogoRequestSchema,
   uploadPhotoRequestSchema, websiteSettingsResponseSchema } from './content.js';
 import { createContextTranslator } from '../../core/language.js';
@@ -19,6 +21,8 @@ import { languageChoices } from '../../public/language.page.js';
 type Ctx = Context<RequestEnvironment>;
 export interface WebsiteRouteOptions {
   readonly service: WebsiteService;
+  /** The gym's website designs; without it the design routes fail closed. */
+  readonly designs?: DesignService;
   /** The gym's canonical origin (the runtime's `originFor`); defaults to the request's own origin. */
   readonly origin?: (context: Ctx) => string;
   readonly t?: Translator;
@@ -28,13 +32,16 @@ let configured: WebsiteRouteOptions | undefined;
 /** The runtime supplies gym uploads and the canonical origin; until then the module's routes fail closed. */
 export function configureWebsite(options: WebsiteOptions & { origin?: WebsiteRouteOptions['origin']; t?: Translator }) {
   const { origin, t, ...service } = options;
-  configured = { service: createWebsiteService(service), ...(origin ? { origin } : {}), ...(t ? { t } : {}) };
+  configured = { service: createWebsiteService(service), designs: createDesignService(service), ...(origin ? { origin } : {}), ...(t ? { t } : {}) };
   return configured.service;
 }
 
-/** The pages run no script: the one inline element, the structured-data block, carries the response's nonce. */
+/**
+ * The pages run no script: the one inline element, the structured-data block, carries the response's nonce. Styles,
+ * images and fonts (a design's uploaded `woff2` files) come only from the app's origin.
+ */
 const siteDirectives = (nonce: string) => [`default-src 'none'`, `script-src 'nonce-${nonce}'`, `style-src 'self'`, `img-src 'self'`,
-  `base-uri 'none'`, `form-action 'self'`, `frame-ancestors 'none'`];
+  `font-src 'self'`, `base-uri 'none'`, `form-action 'self'`, `frame-ancestors 'none'`];
 const parts: Record<SitePage, readonly SitePart[]> = {
   home: ['programs'], programs: ['programs', 'classes'], schedule: ['programs', 'classes', 'sessions'], plans: ['plans'], coaches: ['coaches'], contact: [],
 };
@@ -54,19 +61,31 @@ const image = (c: Ctx, file: { stream: ReadableStream | Uint8Array; contentType:
   return c.body(file.stream as ReadableStream);
 };
 
+const unconfigured = (): never => { throw new AppError('unavailable', 'The website is not configured'); };
+/**
+ * One website page under the website's own policy. The admin's preview isn't kept, and its `design` (when given)
+ * replaces the published one: the draft's stylesheet, or null for the default theme.
+ */
+async function renderPage(c: Ctx, config: WebsiteRouteOptions, page: SitePage, preview?: { design: SitePageInput['design'] }) {
+  const gym = c.get('context').gym, nonce = cspNonce(c), design = preview?.design;
+  const site = await config.service.site(gym.gymId, parts[page]);
+  setPolicy(c, siteDirectives(nonce));
+  c.header('Cache-Control', preview ? 'no-store' : 'no-cache'); c.header('X-Content-Type-Options', 'nosniff');
+  c.header('Referrer-Policy', 'strict-origin-when-cross-origin');
+  const origin = (config.origin ?? ((context: Ctx) => new URL(context.req.url).origin))(c);
+  return c.html(renderSitePage({ page, site, t: config.t ?? translator, origin, nonce, privates: privatesOn(c.get('context')),
+    languages: languageChoices(c), addressLanguage: listedLanguage(c.req.query('lang')), ...(design === undefined ? {} : { design }) }), 200);
+}
+const designRoutes = (options: () => WebsiteRouteOptions): DesignRouteOptions => ({
+  designs: () => options().designs ?? unconfigured(), preview: (c, page, design) => renderPage(c, options(), page, { design }) });
+
 export function createWebsiteRoutes(supplied?: WebsiteRouteOptions): readonly RouteRegistration[] {
-  const options = () => supplied ?? configured ?? (() => { throw new AppError('unavailable', 'The website is not configured'); })();
+  const options = () => supplied ?? configured ?? unconfigured();
   const originOf = (c: Ctx) => (options().origin ?? ((context: Ctx) => new URL(context.req.url).origin))(c);
   return [
     ...sitePages.map((page) => route({ method: 'get', path: pagePath(page), permission: publicAccess,
-      responses: { 200: { description: `Website ${page} page` } } }, async (c) => {
-      const config = options(), gym = c.get('context').gym, nonce = cspNonce(c);
-      const site = await config.service.site(gym.gymId, parts[page]);
-      setPolicy(c, siteDirectives(nonce));
-      c.header('Cache-Control', 'no-cache'); c.header('X-Content-Type-Options', 'nosniff'); c.header('Referrer-Policy', 'strict-origin-when-cross-origin');
-      return c.html(renderSitePage({ page, site, t: config.t ?? translator, origin: originOf(c), nonce, privates: privatesOn(c.get('context')),
-        languages: languageChoices(c), addressLanguage: listedLanguage(c.req.query('lang')) }), 200);
-    })),
+      responses: { 200: { description: `Website ${page} page` } } }, (c) => renderPage(c, options(), page))),
+    ...createDesignRoutes(designRoutes(options)),
     route({ method: 'get', path: '/website/theme.css', permission: publicAccess, responses: { 200: { description: 'Website colors' } } }, async (c) => {
       const site = await options().service.site(c.get('context').gym.gymId);
       // Only the content hash names these exact colors; missing or stale versions revalidate.
@@ -97,7 +116,7 @@ export function createWebsiteRoutes(supplied?: WebsiteRouteOptions): readonly Ro
 
 /** Administrative preparation remains available before the public site is enabled. */
 export function createWebsiteSettingsRoutes(supplied?: WebsiteRouteOptions): readonly RouteRegistration[] {
-  const options = () => supplied ?? configured ?? (() => { throw new AppError('unavailable', 'The website is not configured'); })();
+  const options = () => supplied ?? configured ?? unconfigured();
   const settingsData = async (c: Ctx, data: Promise<z.infer<typeof websiteSettingsResponseSchema>['data']>) => {
     c.header('Cache-Control', 'no-store');
     return c.json({ data: await data }, 200);
@@ -119,6 +138,7 @@ export function createWebsiteSettingsRoutes(supplied?: WebsiteRouteOptions): rea
       async (c) => settingsData(c, options().service.uploadLogo(staff(c), c.req.valid('json')))),
     route({ ...websiteContracts.removeLogo, request: json(removeLogoRequestSchema), responses: settingsResponses },
       async (c) => settingsData(c, options().service.removeLogo(staff(c), c.req.valid('json')))),
+    ...createDesignSettingsRoutes(designRoutes(options)),
   ];
 }
 export const settingsRoutes = createWebsiteSettingsRoutes();

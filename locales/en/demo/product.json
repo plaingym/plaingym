@@ -192,6 +192,6 @@
   "serverBullet2": "Encrypted bucket backups and restore",
   "serverBullet3": "Nightly patch updates with rollback",
   "serverBullet4": "Health checks, CSV import and export",
-  "serverBullet5": "An optional gym website",
+  "serverBullet5": "An optional gym website, in your own CSS, images and fonts",
   "serverAlt": "The Health page with the demo install's service checks"
 }
