@@ -250,8 +250,8 @@ start a second, empty gym beside the first.
    the way a member's browser would, and only then prints the setup link. In Container
    Manager, open **Container**, select the project's `setup-link` container (named like
    `plaingym-setup-link-1`) and open its log. Until the address works, it says what to fix,
-   on lines that start with `Not yet:`, and checks again each minute. Once it works, the
-   last line is the link:
+   on lines that start with `Not yet:`, and checks again (every ten seconds at first, then
+   each minute). Once it works, the last line is the link:
 
    ```text
    Setup link: https://gym.example.org/setup#token=…
@@ -281,8 +281,9 @@ move it, use the [NAS's proxy](#behind-the-nass-reverse-proxy) instead.
 Cloudflare lets you give a new tunnel its address only once the tunnel has connected, so the
 steps go in this order: the token, then the project, then the address.
 
-1. In the Cloudflare dashboard, open **Networking → Tunnels** and create a tunnel (of type
-   **Cloudflared**, if it asks). Give it a name, such as `plaingym`.
+1. In the Cloudflare dashboard, in the sidebar under **Protect & connect**, open
+   **Networking → Tunnels** and create a tunnel (of type **Cloudflared**, if it asks). Give
+   it a name, such as `plaingym`.
 2. When Cloudflare asks what the tunnel will run on, choose **Docker**. It shows a command
    with a long token after `--token`. Copy only that token, and don't run the command: the
    project runs the tunnel itself. Leave the page open; you can't continue on it until the
@@ -510,8 +511,18 @@ or to take a newer release's `compose.yaml`:
 3. In Container Manager, stop the `plaingym` project and replace its `compose.yaml` with
    the new one. To install that release's version, also delete the `APP_IMAGE=` and
    `UPDATER_IMAGE=` lines from `.env` in the project folder; without that the project keeps
-   the version and the updater it runs. Start the project again. The `init` container keeps
-   the secrets, and the updater writes the new version into `.env`.
+   the version and the updater it runs. If an earlier update moved PostgreSQL, Caddy or the
+   tunnel, `infrastructure-images.yaml` (listed in `.env`'s `COMPOSE_FILE`) keeps them on
+   the images `.env`'s `POSTGRES_IMAGE=`, `CADDY_IMAGE=` and `TUNNEL_IMAGE=` lines name (and
+   its fallback from the older `compose.yaml` for any of the three not yet in `.env`), even
+   after `compose.yaml` is replaced. To take the new `compose.yaml`'s images for them too,
+   delete any `POSTGRES_IMAGE=`, `CADDY_IMAGE=` and `TUNNEL_IMAGE=` lines from `.env`,
+   remove `infrastructure-images.yaml` from `.env`'s `COMPOSE_FILE=` line (or delete that
+   line if only `compose.yaml` would remain), and delete `infrastructure-images.yaml` from
+   the project folder; otherwise leave `infrastructure-images.yaml` and those lines alone
+   to keep their current images until a later update moves them. Start the project again.
+   The `init` container keeps the secrets, and the updater writes the new version into
+   `.env`.
 
 If the install script set it up from `compose-files.zip` (its text file says so under
 "Install file"), unpack the new release's `compose-files.zip` over the project folder's
@@ -561,7 +572,7 @@ beside it. Unpack it into the project's folder on the NAS, fill in that `compose
 | The project doesn't start, saying `GYM_HOSTNAME` or `ACME_EMAIL` "is missing a value" | Fill in the line it names (step 2) and start the project again. |
 | A port is already in use | With the gym's own certificate, the NAS uses ports 80 and 443 itself: see [its step 3](#with-the-gyms-own-certificate), or take the [NAS's proxy](#behind-the-nass-reverse-proxy). In local test mode, port 8443 is taken: stop what uses it. |
 | The `init` container's log ends with an error | Read the message: it names the line or the secret at fault (the address that doesn't suit the way in, for example). Fix it and start the project again; the `init` keeps every secret it already made. |
-| The `setup-link` container's log keeps saying `Not yet:` | Each line says what to fix, for the way you chose: the DNS record, the port forwarding, the proxy rule or the tunnel's published application (public hostname). Fix it; the container checks again each minute and prints the link once the address works. Don't delete the volumes to retry. |
+| The `setup-link` container's log keeps saying `Not yet:` | Each line says what to fix, for the way you chose: the DNS record, the port forwarding, the proxy rule or the tunnel's published application (public hostname). Fix it; the container checks again (every ten seconds at first, then each minute) and prints the link once the address works. Don't delete the volumes to retry. |
 | `Not yet: Nothing answered`, though the gym opens on a phone using mobile data | Your router doesn't let the NAS reach its own public address (it lacks "NAT loopback"); members are fine. Get the link from the app instead: in Container Manager, select the project's `app` container, choose **Action → Open terminal**, and run `gym-app setup-link` (on another machine, `docker compose exec app gym-app setup-link`). |
 | The tunnel container's log says the token is wrong | Copy the token again (step 2 of [the tunnel](#through-a-cloudflare-tunnel)) onto the `x-tunnel-token` line, and start the project again. |
 | The browser can't reach the name, or the certificate isn't issued | Read the `setup-link` container's log first. With the gym's own certificate, the `caddy` container's log says why the certificate authority couldn't check the name. |

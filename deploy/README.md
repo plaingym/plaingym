@@ -1014,8 +1014,13 @@ The owner fills in the values at its top (`GYM_HOSTNAME`, `ACME_EMAIL`, `HTTPS_R
    line uncommented and the others commented, the token only with the tunnel, each line
    checked afterwards; then the folder is made, the files written to its `.install-staging`
    folder and, once all are written, moved into place with `compose.yaml` last, and
-   `docker compose --project-directory FOLDER -f FOLDER/compose.yaml -p NAME up -d` run,
-   the project named after the folder. For a nightly `RELEASE` those files include a `.env`
+   `docker compose --project-directory . -p NAME up -d` run in `FOLDER` without `-f`
+   (after clearing `COMPOSE_FILE`, `COMPOSE_PATH_SEPARATOR`, `COMPOSE_PROJECT_NAME`,
+   `COMPOSE_PROFILES`, `COMPOSE_ENV_FILES` and the image variables from the caller's
+   environment, so `.env`'s `COMPOSE_FILE` — such as `infrastructure-images.yaml` written by
+   an update, and any file the owner listed — decides, as a plain `docker compose` in the
+   folder does; when `.env` has none, `compose.yaml` and Compose's default override file,
+   if there is one), the project named after the folder. For a nightly `RELEASE` those files include a `.env`
    holding only `UPDATE_CHANNEL=nightly`, so the install
    [follows nightly prereleases](#following-nightly-prereleases) from its first start; for a
    release the script writes no `.env`. A first run stopped partway leaves at most that
@@ -1071,8 +1076,12 @@ themselves and that Settings > Updates offers newer releases; a second run repor
 install and keeps the file, every container (same ID and start time) and every secret, and
 removes an empty staging folder left beside it. With the project stopped, a run through a
 docker wrapper that refuses `up` exits 1, keeps a staging folder with a file in it, and
-reports no setup link (not the earlier start's), and a run that restarts it
-reports the link from the restarted setup-link container. With wrappers that report
+reports no setup link (not the earlier start's), a run without `COMPOSE_FILE` restarts it
+from `compose.yaml` and reports the link from the restarted setup-link container, and a
+second run after an update lists `infrastructure-images.yaml` and an owner's own file in
+`.env`'s `COMPOSE_FILE` starts PostgreSQL, Caddy and the tunnel on `.env`'s images and
+loads the owner's file while ignoring `COMPOSE_FILE`, `COMPOSE_PATH_SEPARATOR`,
+`COMPOSE_PROFILES` and image variables from the environment. With wrappers that report
 Compose 2.20.1 and an OpenSSL without `-rawin`, a nightly signed with the release key is
 refused; a run killed by a `cp` wrapper between the zip's files leaves only its staging
 folder and starts nothing, and one killed by an `mv` wrapper before `compose.yaml` is moved

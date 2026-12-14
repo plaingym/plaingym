@@ -61,8 +61,8 @@ umask 022
 # DSM's Task Scheduler runs with a short PATH; Container Manager puts docker in /usr/local/bin.
 PATH="$PATH:/usr/local/bin:/usr/local/sbin:/usr/bin:/bin:/usr/sbin:/sbin"
 export PATH
-# Only the file decides the project: none of these from the environment.
-unset COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_PROFILES COMPOSE_ENV_FILES APP_IMAGE PUBLIC_ORIGIN UPDATE_CHANNEL 2>/dev/null || true
+# Only the project's files decide the project: none of these from the environment.
+unset COMPOSE_FILE COMPOSE_PATH_SEPARATOR COMPOSE_PROJECT_NAME COMPOSE_PROFILES COMPOSE_ENV_FILES APP_IMAGE UPDATER_IMAGE POSTGRES_IMAGE CADDY_IMAGE TUNNEL_IMAGE PUBLIC_ORIGIN UPDATE_CHANNEL 2>/dev/null || true
 
 report_name=plaingym-setup.txt
 # The one line a first run of a nightly prerelease writes to the project's .env.
@@ -104,7 +104,10 @@ first_version() { grep -Eo '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1; }
 compose() {
   if [ "$compose_kind" = plugin ]; then docker compose "$@"; else docker-compose "$@"; fi
 }
-in_project() { compose --project-directory "$folder" -f "$folder/compose.yaml" -p "$project" "$@"; }
+# Run from the project folder without -f so Compose reads .env's COMPOSE_FILE (such as infrastructure-images.yaml
+# written by an update, and any file the owner listed) as a plain `docker compose` there does; without one, Compose
+# loads compose.yaml and its default override file, if there is one.
+in_project() { ( cd -- "$folder" && compose --project-directory . -p "$project" "$@" ); }
 # The project's container for a service, stopped or not.
 container_of() {
   docker ps -aq --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.service=$1" | head -n 1

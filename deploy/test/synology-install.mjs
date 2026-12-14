@@ -16,8 +16,9 @@
 //     Updates offers newer releases, so the script is never the way to update.
 //   * Run again, it reports what exists and changes nothing: the same file, containers and secrets; it removes an empty
 //     staging folder an interrupted first run left, and keeps one with a file in it. With the project stopped, a run
-//     whose start fails exits 1, and a run reports only a setup link logged after its own start, never an earlier
-//     start's.
+//     whose start fails exits 1, a run without COMPOSE_FILE starts it from compose.yaml and reports only a setup link
+//     logged after its own start, and a run whose .env lists infrastructure-images.yaml (and an owner's own file)
+//     starts PostgreSQL, Caddy and the tunnel on .env's images, ignoring Compose variables from the environment.
 //   * With a Compose older than 2.23.1 (a docker wrapper that reports one) and a nightly prerelease picked at its top,
 //     it refuses that nightly signed with the release key; a run killed between the zip's files leaves only its
 //     staging folder, one killed while moving them leaves its .env too, and the rerun installs it from
@@ -347,7 +348,24 @@ await runTest(async () => {
   assert.match(refusedStart.output, /^No setup link yet\./m, refusedStart.output);
   assert.ok(!refusedStart.output.includes(installed.link), `an earlier start's link is not reported:\n${refusedStart.output}`);
   assert.doesNotMatch(readFileSync(join(folder, 'plaingym-setup.txt'), 'utf8'), /^Setup link: /m, 'the text file holds no earlier start\'s link');
-  // Started for real, the report holds the link the restarted setup-link container logged.
+  // Started for real (no COMPOSE_FILE in .env yet), it starts from compose.yaml and the report holds the link the
+  // restarted setup-link container logged.
+  assert.doesNotMatch(envFile(folder), /^COMPOSE_FILE=/m, 'an install before any image update lists no COMPOSE_FILE');
+  const composeImage = (pattern, service) => {
+    const match = pattern.exec(installedFile);
+    assert.ok(match, `compose.yaml pins ${service}'s image by digest`);
+    return match[1];
+  };
+  const composePostgres = composeImage(/^ {4}image: (postgres:\S+@sha256:[a-f0-9]{64})$/m, 'postgres');
+  const composeCaddy = composeImage(/^ {4}image: (caddy:\S+@sha256:[a-f0-9]{64})$/m, 'caddy');
+  const composeTunnel = composeImage(/^ {4}image: (cloudflare\/cloudflared:\S+@sha256:[a-f0-9]{64})$/m, 'tunnel');
+  const containerOf = (service) => docker(['ps', '-aq', '--filter', `label=com.docker.compose.project=${name}`,
+    '--filter', `label=com.docker.compose.service=${service}`]).trim().split('\n')[0] ?? '';
+  const imageOf = (service) => {
+    const cid = containerOf(service);
+    assert.ok(cid, `${service} has a container in ${name}`);
+    return docker(['inspect', '-f', '{{.Config.Image}}', cid]).trim();
+  };
   const restartedAt = Date.now();
   const restart = await runScript(installer, ca);
   assert.equal(restart.status, 0, restart.output);
@@ -355,9 +373,77 @@ await runTest(async () => {
   assert.ok(readFileSync(join(folder, 'plaingym-setup.txt'), 'utf8').includes(`Setup link: ${installed.link}\n`), `the text file holds the link:\n${restart.output}`);
   const setupLinkStart = Date.parse(docker(['inspect', '-f', '{{.State.StartedAt}}', installed.stack.container('setup-link')]).trim());
   assert.ok(setupLinkStart >= restartedAt - 1000, 'the reported link comes from a setup-link start during this run');
+  assert.equal(imageOf('postgres'), composePostgres, 'without COMPOSE_FILE, postgres runs compose.yaml\'s image');
+  assert.equal(imageOf('caddy'), composeCaddy, 'without COMPOSE_FILE, caddy runs compose.yaml\'s image');
   assert.deepEqual(secretValues(installed.stack), before.secrets, 'a restart keeps every secret');
+
+  // Stopped again, after an update moved PostgreSQL, Caddy and the tunnel through infrastructure-images.yaml in
+  // .env's COMPOSE_FILE (with an owner's own Compose file listed too): a second run starts every container on .env's
+  // images and loads the owner's file, while ignoring COMPOSE_FILE, COMPOSE_PATH_SEPARATOR, COMPOSE_PROFILES and image
+  // variables from the caller's environment.
+  installed.stack.compose(['stop', '--timeout', '10']);
+  const movedPostgres = `plaingym-test-postgres:${run}`;
+  const movedCaddy = `plaingym-test-caddy:${run}`;
+  const movedTunnel = `plaingym-test-tunnel:${run}`;
+  docker(['tag', composePostgres, movedPostgres]);
+  docker(['tag', composeCaddy, movedCaddy]);
+  docker(['tag', composeCaddy, movedTunnel]);
+  cleanups.unshift(() => spawnSync('docker', ['image', 'rm', movedPostgres, movedCaddy, movedTunnel], options));
+  const writeRootFile = (fileName, text, mode = '0644') => execFileSync(
+    'sudo', ['-n', 'sh', '-c', 'cat > "$1" && chmod "$2" "$1"', 'sh', fileName, mode],
+    { ...inFolder, input: text, stdio: ['pipe', 'pipe', 'pipe'] },
+  );
+  writeRootFile('infrastructure-images.yaml', [
+    '# Written by update.sh; don\'t edit. PostgreSQL, Caddy and the tunnel run the images .env names (POSTGRES_IMAGE, CADDY_IMAGE, TUNNEL_IMAGE).',
+    'services:',
+    '  postgres:',
+    `    image: '\${POSTGRES_IMAGE:-${composePostgres}}'`,
+    '  caddy:',
+    `    image: '\${CADDY_IMAGE:-${composeCaddy}}'`,
+    '  tunnel:',
+    `    image: '\${TUNNEL_IMAGE:-${composeTunnel}}'`,
+    '',
+  ].join('\n'));
+  writeRootFile('own-override.yaml', [
+    'services:',
+    '  app:',
+    '    labels:',
+    '      plaingym.test.owner-override: kept',
+    '  tunnel:',
+    '    entrypoint: ["sh", "-c", "trap \'exit 0\' TERM INT; sleep 300 & wait", "--"]',
+    '',
+  ].join('\n'));
+  const keptEnv = envFile(folder).split('\n').filter((line) => line && !/^(?:COMPOSE_FILE|COMPOSE_PROFILES|POSTGRES_IMAGE|CADDY_IMAGE|TUNNEL_IMAGE)=/.test(line));
+  const movedEnvLines = [
+    'COMPOSE_FILE=compose.yaml:own-override.yaml:infrastructure-images.yaml',
+    'COMPOSE_PROFILES=tunnel',
+    `POSTGRES_IMAGE=${movedPostgres}`,
+    `CADDY_IMAGE=${movedCaddy}`,
+    `TUNNEL_IMAGE=${movedTunnel}`,
+  ];
+  writeRootFile('.env', `${[...keptEnv, ...movedEnvLines].join('\n')}\n`, '0600');
+  const movedRestart = await runScript(installer, ca, process.env.PATH, {
+    COMPOSE_FILE: 'nonexistent-from-environment.yaml',
+    COMPOSE_PATH_SEPARATOR: ';',
+    COMPOSE_PROFILES: 'from-environment',
+    POSTGRES_IMAGE: 'from-environment-postgres:ignored',
+    CADDY_IMAGE: 'from-environment-caddy:ignored',
+    TUNNEL_IMAGE: 'from-environment-tunnel:ignored',
+  });
+  assert.equal(movedRestart.status, 0, movedRestart.output);
+  assert.match(movedRestart.output, /This run started the project, which was not running\./);
+  assert.equal(imageOf('postgres'), movedPostgres, 'a second run starts postgres on .env\'s POSTGRES_IMAGE');
+  assert.equal(imageOf('caddy'), movedCaddy, 'a second run starts caddy on .env\'s CADDY_IMAGE');
+  assert.equal(imageOf('tunnel'), movedTunnel, 'a second run starts tunnel on .env\'s TUNNEL_IMAGE');
+  assert.equal(docker(['inspect', '-f', '{{index .Config.Labels "plaingym.test.owner-override"}}', containerOf('app')]).trim(), 'kept',
+    'a second run loads the owner\'s Compose file listed in .env\'s COMPOSE_FILE');
+  for (const line of movedEnvLines) assert.ok(envFile(folder).split('\n').includes(line), `a second run keeps ${line} in .env`);
+  assert.ok(readFileSync(join(folder, 'compose.yaml')).equals(before.file), 'a second run keeps compose.yaml');
+  assert.deepEqual(secretValues(installed.stack), before.secrets, 'a restart with moved images keeps every secret');
+  assert.ok(readFileSync(join(folder, 'plaingym-setup.txt'), 'utf8').includes(`Setup link: ${installed.link}\n`),
+    `the text file holds the link after restarting on moved images:\n${movedRestart.output}`);
   installed.stack.compose(['down', '--volumes', '--remove-orphans', '--timeout', '10']);
-  console.log('PASS: a run that restarts the stopped project reports only a setup link logged after its own start.');
+  console.log('PASS: a run that restarts the stopped project reports only a setup link logged after its own start, and keeps .env\'s PostgreSQL, Caddy and tunnel images and COMPOSE_FILE.');
 
   // A Compose older than 2.23.1 and a nightly prerelease: the nightly signed with the release key is refused, the
   // keys never tried in turn; signed with the prerelease key, it installs from compose-files.zip.
