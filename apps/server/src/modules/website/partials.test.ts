@@ -45,6 +45,11 @@ describe('a gym\'s HTML part', () => {
     expect(compilePart('<div>{{coaches}}{{programs}}{{actions}}</div>', upload('page')).blocks).toEqual(['coaches', 'programs', 'actions']);
   });
 
+  it.each(['<ul><li>{{schedule}}</li></ul>', '<ol><li><div>{{plans}}</div></li></ol>', '<dl><dt>Where</dt><dd>{{actions}}</dd></dl>',
+    '<table><tbody><tr><td>{{coaches}}</td><th>{{programs}}</th></tr></tbody></table>'])('allows a block in a list item or table cell: %s', (html) => {
+    expect(compilePart(html, upload('page')).blocks.length).toBeGreaterThan(0);
+  });
+
   it('keeps entity-encoded markup as text', () => {
     expect(render('<p>&lt;script&gt;alert(1)&lt;/script&gt; &#123;&#123;nothing}}</p>', stored())).toBe('<p>&lt;script&gt;alert(1)&lt;/script&gt; </p>');
     expect(render('<p title="&quot;&gt;&lt;script&gt;x">a</p>')).toBe('<p title="&quot;&gt;&lt;script&gt;x">a</p>');
@@ -126,6 +131,7 @@ describe('a gym\'s HTML part', () => {
     ['<p class="{{gym.name}}">x</p>', 'partial'], ['<img src="{{links.join}}" alt="">', 'partial'], ['<a href="{{gym.logo}}">x</a>', 'partial'],
     ['<img src="hero.webp" alt="{{actions}}">', 'partial'], ['<a href="/plans"><div>{{actions}}</div></a>', 'partial'],
     ['<h2><div>{{schedule}}</div></h2>', 'page'], ['<p><span><div>{{plans}}</div></span></p>', 'page'],
+    ['<ul>{{actions}}</ul>', 'partial'], ['<a href="/x"><ul><li>{{actions}}</li></ul></a>', 'partial'],
   ] as const)('refuses the misplaced placeholder in %s on upload (%s)', (html, kind) => {
     expect(refusal(html, upload(kind)).reason).toBe('placeholder_place');
   });

@@ -62,6 +62,8 @@ const allowedElements = new Set(['a', 'abbr', 'address', 'article', 'aside', 'b'
 const voidElements = new Set(['br', 'hr', 'img', 'wbr']);
 /** Elements a block's lists may sit in: a block anywhere inside a paragraph, heading or link is refused. */
 const flowContainers = new Set(['div', 'section', 'article', 'aside', 'nav', 'li', 'dd', 'figure', 'blockquote', 'td', 'th', 'details']);
+/** The lists and tables around an item or cell: a block may not sit in one directly, but may in its item or cell. */
+const listsAndTables = new Set(['ul', 'ol', 'dl', 'table', 'thead', 'tbody', 'tfoot', 'tr']);
 const refusedElements = new Map<string, PartRefusal>([
   ...['html', 'head', 'body', 'title', 'meta', 'link', 'base', 'header', 'footer', 'main'].map((name) => [name, 'document'] as const),
   ...['script', 'noscript'].map((name) => [name, 'script'] as const), ['style', 'style'],
@@ -189,7 +191,8 @@ export function compilePart(source: string, check: PartCheck): CompiledPart {
     if (allowed === null) refusePart(attribute === 'src' ? 'image' : 'url', line, value);
     emit(` ${attribute}="${escapeHtml(allowed)}"`);
   }
-  function element(node: ParsedElement, depth: number, blockable: boolean) {
+  /** `open`: nothing around this element keeps a block out of it (a paragraph, heading, link or inline element would). */
+  function element(node: ParsedElement, depth: number, open: boolean) {
     const name = node.name, line = lineOf(node);
     if (depth > maxDepth) refusePart('depth', line);
     const refused = refusedElements.get(name);
@@ -211,20 +214,21 @@ export function compilePart(source: string, check: PartCheck): CompiledPart {
     if (blank) emit(' rel="noopener noreferrer"');
     emit('>');
     if (voidElements.has(name)) return;
-    children(node.children, blockable && flowContainers.has(name), depth + 1);
+    children(node.children, name, open && (flowContainers.has(name) || listsAndTables.has(name)), depth + 1);
     emit(`</${name}>`);
   }
-  /** `blockable`: every element around these nodes is a flow container, so a block may stand here. */
-  function children(nodes: readonly ParsedNode[], blockable: boolean, depth: number) {
+  /** A block may stand in the text here when `open` and the parent, if any, is a flow container. */
+  function children(nodes: readonly ParsedNode[], parent: string | null, open: boolean, depth: number) {
+    const blockable = open && (parent === null || flowContainers.has(parent));
     for (const node of nodes) {
       if (node.type === 'text') text(node.data, blockable, lineOf(node));
       else if (node.type === 'comment') continue;
-      else if ('attribs' in node) element(node, depth, blockable);
+      else if ('attribs' in node) element(node, depth, open);
       // A doctype, a processing instruction or CDATA: what a whole document or another markup language holds.
       else refusePart('document', lineOf(node), 'name' in node ? '<' + node.name : '<![CDATA[');
     }
   }
-  children(document.children, true, 0);
+  children(document.children, null, true, 0);
   return { pieces, blocks: [...blocks], assets: [...assets] };
 }
 
