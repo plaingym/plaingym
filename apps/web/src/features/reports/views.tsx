@@ -10,7 +10,7 @@ import { Select } from '../../components/ui/select.js';
 import { PageSection } from '../../components/ui/page.js';
 import { Disclosure } from '../../components/ui/disclosure.js';
 import type { ReportClient } from './api.js';
-import { text, attendanceRows, attendanceTable, coachingTable, membersTable, revenueTable, allRows, unassignedRow, breakdownKeys, type AttendanceBreakdown } from './data.js';
+import { text, attendanceRows, attendanceTable, coachingTable, membersTable, monthlyTable, revenueTable, allRows, unassignedRow, breakdownKeys, type AttendanceBreakdown } from './data.js';
 import { ReportChart } from './chart.js';
 import { DataTable } from './table.js';
 
@@ -42,9 +42,11 @@ export function AttendanceReport({ gymId, userId, range, client, granularity, on
     if (none !== undefined) { choices.delete(unassignedRow); choices.set(unassignedRow, none); }
     const selection = selected === allRows || choices.has(selected) ? selected : allRows;
     const table = attendanceTable(data, selection, breakdown);
+    // A week keeps its two dates; the period asked for comes with the answer, not with the select.
+    const shown = data.granularity === 'month' ? monthlyTable(table) : table;
     const values = buckets.map(bucket => selection === allRows ? bucket.total
       : bucket.rows.find(row => row.key === selection)?.checkIns ?? 0);
-    return { choices, selection, table, values, periods: data.buckets.map(bucket => bucket.startDate), series: [{ label: text('checkIns'), values }] };
+    return { choices, selection, table, shown, values, periods: data.buckets.map(bucket => bucket.startDate), series: [{ label: text('checkIns'), values }] };
   }, [query.data, breakdown, selected]);
   useEffect(() => { if (model && model.selection !== selected) onSelect(model.selection); }, [model, selected, onSelect]);
   const messages = breakdownKeys[breakdown];
@@ -70,12 +72,12 @@ export function AttendanceReport({ gymId, userId, range, client, granularity, on
       </div>}
     </div>
     <Result query={query}>{() => {
-      const { selection, table, values, periods, series } = model!;
+      const { selection, table, shown, values, periods, series } = model!;
       return <>
         <Disclosure summary={text('howCounted')}>{text(messages.help)}</Disclosure>
         {periods.length === 0 || values.every(value => value === 0) ? empty(selection !== allRows) : <>
           <ReportChart title={text('attendanceChart')} monthly={granularity === 'month'} periods={periods} series={series} />
-          <DataTable title={text('attendanceTable')} table={table}
+          <DataTable title={text('attendanceTable')} table={shown} csv={table}
             filename={filename('attendance', range, '-' + granularity + (breakdown === 'tag' ? '-tags' : ''))} />
         </>}
       </>;
@@ -84,7 +86,7 @@ export function AttendanceReport({ gymId, userId, range, client, granularity, on
 }
 export function MembersReport({ gymId, userId, range, client }: ReportViewProps) {
   const query = useQuery({ queryKey: ['reports', gymId, userId, 'members', range], staleTime, queryFn: ({ signal }) => client.members(range, signal) });
-  const model = useMemo(() => query.data && ({ table: membersTable(query.data),
+  const model = useMemo(() => query.data && ({ table: membersTable(query.data), shown: monthlyTable(membersTable(query.data)),
     periods: query.data.buckets.map(bucket => bucket.startDate), series: [
       { label: text('new'), values: query.data.buckets.map(bucket => bucket.new) },
       { label: text('cancelled'), values: query.data.buckets.map(bucket => bucket.cancelled) },
@@ -95,7 +97,7 @@ export function MembersReport({ gymId, userId, range, client }: ReportViewProps)
     {data.buckets.every(bucket => bucket.activeAtStart === 0 && bucket.activeAtEnd === 0 && bucket.frozenAtEnd === 0
       && bucket.new === 0 && bucket.imported === 0 && bucket.cancelled === 0) ? empty() : <>
       <ReportChart title={text('membersChart')} monthly periods={model!.periods} series={model!.series} />
-      <DataTable title={text('membersTable')} table={model!.table} filename={filename('members', range)} />
+      <DataTable title={text('membersTable')} table={model!.shown} csv={model!.table} filename={filename('members', range)} />
     </>}
   </PageSection>}</Result>;
 }
@@ -123,7 +125,7 @@ export function CoachingReport({ gymId, userId, range, client }: ReportViewProps
 export function RevenueReport({ gymId, userId, range, client }: ReportViewProps) {
   const query = useQuery({ queryKey: ['reports', gymId, userId, 'revenue', range], staleTime, queryFn: ({ signal }) => client.revenue(range, signal) });
   const currencies = useMemo(() => query.data?.currencies.map(currency => ({ ...currency,
-    table: revenueTable(currency), periods: currency.buckets.map(bucket => bucket.startDate),
+    table: revenueTable(currency), shown: monthlyTable(revenueTable(currency)), periods: currency.buckets.map(bucket => bucket.startDate),
     series: [{ label: text('net'), values: currency.buckets.map(bucket => bucket.totals.net) }],
   })), [query.data]);
   return <Result query={query}>{data => <PageSection title={text('revenue')}>
@@ -133,7 +135,7 @@ export function RevenueReport({ gymId, userId, range, client }: ReportViewProps)
       <h3 className="font-semibold">{text('revenueCurrency', { currency: currency.currency })}</h3>
       <ReportChart title={text('revenueChart', { currency: currency.currency })} monthly periods={currency.periods}
         series={currency.series} format={value => formatMinorUnits(value, currency.currency, displayLocale())} />
-      <DataTable title={text('revenueTable', { currency: currency.currency })} table={currency.table} filename={filename('revenue', range, '-' + currency.currency)} />
+      <DataTable title={text('revenueTable', { currency: currency.currency })} table={currency.shown} csv={currency.table} filename={filename('revenue', range, '-' + currency.currency)} />
     </section>)}
   </PageSection>}</Result>;
 }

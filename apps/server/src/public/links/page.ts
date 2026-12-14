@@ -73,7 +73,8 @@ function linkDocument({ data, state, portalClaim, keepCard, processing = false, 
   const gymHeader = () => gymName ? h('header', { class: 'space-y-2' },
     logoKey ? gymLogo(logoKey, gymName) : null,
     h('p', { class: 'break-words font-semibold' }, gymName)) : null;
-  const date = (value: string) => new Intl.DateTimeFormat(locale, { dateStyle: 'long', timeZone: timezone })
+  // The medium style, as the admin and the portal write a calendar date.
+  const date = (value: string) => new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: timezone })
     .format(zonedInstant(value, '12:00', timezone, { gap: 'shift' })!);
   const settling = processing || (data?.purpose === 'pay_invoice' && data.invoice.invoice.status === 'processing');
   // A return from the Checkout that paid shows the same confirmation the page's script shows in place.

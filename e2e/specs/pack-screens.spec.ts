@@ -24,6 +24,7 @@ for (const width of [360, 1280]) {
     await owner.browser(context); const page = await context.newPage();
     try {
       await page.goto(gymOrigin + '/admin/billing/plans');
+      await page.getByRole('button', { name: 'Class packs', exact: true }).click();
       await page.getByRole('button', { name: 'Add class pack' }).click();
       const name = 'Class pack ' + width + ' ' + 'Q'.repeat(56);
       await page.getByLabel('Name', { exact: true }).fill(name);

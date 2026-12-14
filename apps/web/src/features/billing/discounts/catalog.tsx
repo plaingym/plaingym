@@ -22,12 +22,12 @@ export function DiscountCatalog({ gymId, client = discountClient, billing = bill
   const choices = options.data && { plans: options.data.plans, currency: options.data.settings.currency };
   const close = (reload = false) => { setEditor(null); if (reload) void cache.invalidateQueries({ queryKey: ['billing', gymId, 'discounts'] }); };
   const rows = data.data?.filter(row => inactive || row.active);
-  return <section aria-label={text('title')} className="min-w-0 space-y-3 border-t pt-5">
-    <CatalogHeader title={text('title')}>{data.data && choices && <Button variant="outline" className="w-full sm:w-auto" onClick={() => setEditor('new')}>{text('create')}</Button>}</CatalogHeader>
+  return <section aria-label={text('title')} className="min-w-0 space-y-3">
+    <CatalogHeader title={text('title')}>{data.data && choices && <Button className="w-full sm:w-auto" onClick={() => setEditor('new')}>{text('create')}</Button>}</CatalogHeader>
     {(data.isPending || options.isPending) && <LoadingState/>}
     {(data.isError || options.isError) && <ErrorState onRetry={() => { void data.refetch(); void options.refetch(); }}/>}
     {data.data && choices && <>
-      <CheckboxField label={text('showInactive')} checked={inactive} onChange={event => setInactive(event.target.checked)}/>
+      {data.data.length > 0 && <CheckboxField label={text('showInactive')} checked={inactive} onChange={event => setInactive(event.target.checked)}/>}
       {!rows?.length && <EmptyState title={text(data.data.length ? 'emptyActive' : 'empty')} description={text('emptyHelp')}/>}
       <ul className="grid min-w-0 gap-3 lg:grid-cols-2">{rows?.map(row => <li key={row.id} className={catalogCard}>
         <div className="flex min-w-0 items-start justify-between gap-2"><h3 className="font-semibold">{row.name}</h3><Badge tone={row.active ? 'success' : 'muted'}>{text(row.active ? 'active' : 'inactive')}</Badge></div>

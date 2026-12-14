@@ -44,10 +44,14 @@ plan as the way out. Conflicts require reloading and reviewing the plan. The res
 their reasons, and reports reachable households with a notice queued separately
 from those that cannot be emailed. Delivery is rechecked by the notice job.
 
-The **Discounts** section is available only to owners and admins, alongside class
-packs on the plans page. It uses cards at phone and desktop widths, shows price
-and signup-fee benefits, duration, uses, code, eligible plans and the end date,
-and optionally includes inactive discounts. Create or edit a discount to change
+The plans page shows one section at a time, chosen by the buttons under its
+header: **Plans**, **Class packs**, **Discounts**, **Tax rates** and **Charge
+types**. They can't be used while a save is running.
+
+The **Discounts** section is available only to owners and admins. It uses cards
+at phone and desktop widths, shows price and signup-fee benefits, duration, uses,
+code, eligible plans and the end date, and optionally includes inactive discounts
+(**Show inactive discounts**, shown once there is a discount). Create or edit a discount to change
 its name, optional code, limits, eligible plans and active state. Clearing
 **Active** turns it off for new applications; existing memberships keep their
 applied terms. Monetary fields use the discount's currency and minor units.
@@ -65,8 +69,9 @@ Membership cards explain fee-only and scheduled-plan refusals without blocking a
 corrected selection. Household family percentages allow zero and decimal values such
 as `.5`; invalid input has a field-level message.
 
-The **Class packs** section lists active packs, with an option to include archived
-packs. Its dialog creates and edits the name, price, tax rates, 1–100 credits and
+The **Class packs** section lists active packs, with **Show inactive packs** (shown
+once there is a pack) to include archived ones, marked **Inactive**. Its dialog creates
+and edits the name, price, tax rates, 1–100 credits and
 optional 1–3650 expiry days. Clearing **Active** archives a pack; checking it
 restores it. A stale revision blocks saving until staff close, reload and reopen
 the editor. Currency and inactive-tax refusals show their own messages and leave

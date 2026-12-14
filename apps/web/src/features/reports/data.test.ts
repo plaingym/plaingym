@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { expect, it } from 'vitest';
-import { attendanceTable, coachingTable } from './data.js';
-import { attendanceFixture, coachingFixture, coachingOwnFixture, fixtureId, otherTagId } from './fixtures.js';
+import { attendanceTable, coachingTable, membersTable, monthlyTable, revenueTable } from './data.js';
+import { attendanceFixture, coachingFixture, coachingOwnFixture, membersFixture, revenueFixture, fixtureId, otherTagId } from './fixtures.js';
 
 const second = '01900000-0000-7000-8000-000000000002';
 const data = { ...attendanceFixture, buckets: attendanceFixture.buckets.map((bucket, index) => index === 1 ? bucket : ({ ...bucket,
@@ -53,6 +53,23 @@ it('builds one row per period for a selected class tag or for the visits without
     ['2026-10-01', '2026-11-01', 'No tag', '2', '2'],
     ['2026-11-01', '2026-12-01', 'No tag', '0', '0'],
   ]);
+});
+it('shows a monthly table with one Month column in place of the two dates, leaving the file\'s table as it was', () => {
+  const members = membersTable(membersFixture), shown = monthlyTable(members);
+  expect(shown.columns).toEqual(['Month', ...members.columns.slice(2)]);
+  expect(shown.rows.map(row => row[0])).toEqual(['2026-10', '2026-11']);
+  expect(shown.rows.map(row => row.slice(1))).toEqual(members.rows.map(row => row.slice(2)));
+  expect(shown.monthColumns).toEqual([0]);
+  expect(shown.dateColumns).toBeUndefined();
+  // Every column mark moves with its column, and the percentages and amounts stay with their rows.
+  expect(shown.countColumns).toEqual(members.countColumns!.map(column => column - 1));
+  expect(shown.percents).toEqual({ ...members.percents, columns: [members.percents!.columns[0]! - 1] });
+  const revenue = revenueTable(revenueFixture.currencies[0]!), money = monthlyTable(revenue);
+  expect(money.money).toEqual({ ...revenue.money, columns: [5, 6, 7] });
+  expect(money.textColumns).toEqual([4]);
+  expect(money.columns.slice(5)).toEqual(['Payments', 'Refunds', 'Net']);
+  expect(members.columns.slice(0, 2)).toEqual(['Start date', 'Before date']);
+  expect(members.rows[0]!.slice(0, 2)).toEqual(['2026-10-01', '2026-11-01']);
 });
 it('builds coaching rows per month and coach for every coach, and per month only for the viewer', () => {
   const all = coachingTable(coachingFixture);

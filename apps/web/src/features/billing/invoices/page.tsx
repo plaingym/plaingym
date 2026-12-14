@@ -64,7 +64,8 @@ export function InvoiceList({ gymId, householdId, access, custom, catalog, refun
     </StackedItem>)}</StackedList>
     {/* Paging only when the invoices are more than one page. */}
     {rows.data && <Pager offset={offset} total={rows.data.pagination.total} limit={25} onChange={setOffset} previousLabel={text('previous')} nextLabel={text('next')}>
-      <span>{formatCount(Math.min(offset + 1, rows.data.pagination.total))}–{formatCount(Math.min(offset + 25, rows.data.pagination.total))} / {formatCount(rows.data.pagination.total)}</span>
+      <span>{text('range', { from: formatCount(Math.min(offset + 1, rows.data.pagination.total)),
+        to: formatCount(Math.min(offset + 25, rows.data.pagination.total)), total: formatCount(rows.data.pagination.total) })}</span>
     </Pager>}
     {create && <OneOffEditor gymId={gymId} {...(householdId ? { householdId } : {})} custom={custom} catalog={catalog} client={client} close={() => setCreate(false)} created={invoiceId => {
       setCreate(false); setSelected(invoiceId); void cache.invalidateQueries({ queryKey: ['billing', gymId] });

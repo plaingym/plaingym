@@ -113,11 +113,12 @@ it('words an unclassified conflict as a refusal and leaves Save available', asyn
   expect(await screen.findByRole('alert')).toHaveProperty('textContent', expect.stringContaining('The server refused this change.'));
   expect(screen.getByRole('button', { name: 'Save class pack' })).toHaveProperty('disabled', false);
 });
-it('lists archived packs only when requested', async () => {
+it('lists inactive packs only when requested', async () => {
   const api = client(); vi.mocked(api.packs).mockResolvedValue([pack, { ...pack, id: id(11), name: 'Old pack', active: false }]);
   start(<PackCatalog gymId={id(1)} client={api}/>);
   await screen.findByText(pack.name); expect(screen.queryByText('Old pack')).toBeNull();
-  fireEvent.click(screen.getByLabelText('Show archived packs')); expect(screen.getByText('Old pack')).toBeDefined();
+  fireEvent.click(screen.getByLabelText('Show inactive packs')); expect(screen.getByText('Old pack')).toBeDefined();
+  expect(screen.getByText('Inactive')).toBeDefined();
 });
 it('wraps an unbroken pack name through the plans page rule', async () => {
   const api = client(), name = 'P'.repeat(60); vi.mocked(api.packs).mockResolvedValue([{ ...pack, name }]);

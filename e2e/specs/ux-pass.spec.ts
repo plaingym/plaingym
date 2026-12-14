@@ -126,6 +126,7 @@ async function walkAdmin(page: Page, capture: Capture, origin: string, screens: 
     }
     // Each action starts from the screen as it loads: a form opened in the page stays open until it is reloaded.
     const actions = [...(screen.dialogs ?? []).map((dialog) => ({ name: 'dialog-' + dialog.name, run: async () => {
+      if (dialog.before) await dialog.before(page);
       const opened = await openDialog(page, page.locator('#main-content, main').first().getByRole('button', { name: dialog.button, exact: true }));
       if (dialog.then) await dialog.then(opened, page);
     } })), ...(screen.extras ?? []).map((extra) => ({ name: extra.name, run: () => extra.reach(page, origin) }))];

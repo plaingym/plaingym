@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { formatCount } from '../../../lib/count.js';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { canStaff } from '@plaingym/shared';
 import type { ChargeType, Plan, PlanPriceChangePreview, PlanPriceChangeResult, TaxRate, TaxRateUsage } from '@plaingym/shared/contracts';
@@ -20,15 +20,26 @@ import { planTermsChanged, PriceChange, priceRefusalText, type PriceChangeState 
 import { ArchiveConfirmation, CatalogEditor, type CatalogKind, type CatalogRecord } from './editor.js';
 import { catalogCard, money, revisionConflict, saveError, say, text } from './format.js';
 import { PackCatalog } from '../packs/catalog.js';
+import { text as packText } from '../packs/messages.js';
 import { DiscountCatalog } from '../discounts/catalog.js';
+import { text as discountText } from '../discounts/messages.js';
+import { Tab, tabListClass } from '../../../components/ui/tabs.js';
 
 type Archive = { rate: TaxRate; input: Record<string, unknown>; usage: TaxRateUsage };
 const carries = (record: Plan | ChargeType, rate: string) => record.taxRateIds.includes(rate);
 const isPlan = (record: CatalogRecord): record is Plan => 'interval' in record;
 
-export function CatalogWorkspace({ gymId, client = billingClient }: { gymId: string; client?: BillingClient }) {
+/** A section of the page with a screen of its own, listed after the plans in the switcher. */
+export interface CatalogSection { id: string; label: string; content: ReactNode }
+
+export function CatalogWorkspace({ gymId, client = billingClient, sections = [] }: {
+  gymId: string; client?: BillingClient; sections?: readonly CatalogSection[];
+}) {
   const cache = useQueryClient(), key = ['billing', gymId, 'catalog'];
   const [kind, setKind] = useState<CatalogKind>('plans'), [editor, setEditor] = useState<CatalogRecord | 'new' | null>(null);
+  // The other section being shown, in place of the plans, tax rates or charge types.
+  const [otherId, setOtherId] = useState<string | null>(null);
+  const other = sections.find(section => section.id === otherId);
   const [busy, setBusy] = useState(false), [message, setMessage] = useState('');
   const [archive, setArchive] = useState<Archive | null>(null);
   const [stale, setStale] = useState(false);
@@ -116,16 +127,21 @@ export function CatalogWorkspace({ gymId, client = billingClient }: { gymId: str
     }
     await cache.invalidateQueries({ queryKey: key });
   });
-  const switchTo = (value: CatalogKind) => { setKind(value); setEditor(null); setArchive(null); setMessage(''); setStale(false); };
+  const reset = () => { setEditor(null); setArchive(null); setMessage(''); setStale(false); };
+  const switchTo = (value: CatalogKind) => { setKind(value); setOtherId(null); reset(); };
+  const catalogTab = (value: CatalogKind) => ({ id: value as string, label: text(value), current: !other && value === kind, open: () => switchTo(value) });
+  const tabs = [catalogTab('plans'),
+    ...sections.map(({ id, label }) => ({ id, label, current: other?.id === id, open: () => { setOtherId(id); reset(); } })),
+    catalogTab('taxes'), catalogTab('charges')];
   const closeEditor = () => { setEditor(null); setArchive(null); setMessage(''); setStale(false); };
   const notice = (message || stale) && <Alert variant={!stale && message === text('reloaded') ? 'info' : 'error'} focusOnReveal className="space-y-3"><p>{message || text('conflict')}</p>{stale && <Button className="w-full sm:w-auto" variant="outline" disabled={busy} onClick={() => void reloadEditor()}>{text('reloadRecord')}</Button>}</Alert>;
   return <div className={cn('min-w-0 space-y-5', userNames)}>
     <div><h1 className="text-2xl font-semibold">{text('title')}</h1><p className="mt-1 text-muted-foreground">{text('help')}</p></div>
-    {data.isPending && <p role="status" data-loading>{text('loading')}</p>}
-    {data.isError && <Alert variant="error" role="alert">{text('error')} <Button variant="outline" onClick={() => void data.refetch()}>{text('retry')}</Button></Alert>}
-    {data.data && <>
-
-      <nav className="flex flex-wrap gap-2" aria-label={text('sections')}>{(['plans', 'taxes', 'charges'] as const).map(value => <Button key={value} aria-pressed={value === kind} variant={value === kind ? 'default' : 'outline'} disabled={busy} onClick={() => switchTo(value)}>{text(value)}</Button>)}</nav>
+    <nav className={cn(tabListClass, 'flex-wrap')} aria-label={text('sections')}>{tabs.map(tab => <Tab key={tab.id} current={tab.current} aria-pressed={tab.current} disabled={busy} onClick={tab.open}>{tab.label}</Tab>)}</nav>
+    {other?.content}
+    {!other && data.isPending && <p role="status" data-loading>{text('loading')}</p>}
+    {!other && data.isError && <Alert variant="error" role="alert">{text('error')} <Button variant="outline" onClick={() => void data.refetch()}>{text('retry')}</Button></Alert>}
+    {!other && data.data && <>
       {!editor && !archive && notice}
       {(editor || archive) && <Dialog title={!editor && archive ? say(archive.rate.active ? 'archiveTitle' : 'detachTitle', { name: archive.rate.name }) : text(priceChange ? priceChange.result ? 'pcResult' : 'pcTitle' : (editor === 'new' ? 'create.' : 'edit.') + kind)} size={priceChange ? 'wide' : 'default'} closeLabel={text('closeEditor')} dismissible={!busy && !priceChange} onClose={closeEditor}>
       <div ref={dialogBody}>
@@ -174,5 +190,9 @@ export function CatalogPage() {
   const bootstrap = useBootstrap();
   if (bootstrap.isPending) return <p role="status" data-loading>{text('loading')}</p>;
   if (!bootstrap.data?.session || !canStaff(bootstrap.data.session.roles, 'plans.manage')) return <Alert variant="error">{text('noAccess')}</Alert>;
-  return <div className={cn('space-y-5', userNames)} key={bootstrap.data.gym.id}><CatalogWorkspace gymId={bootstrap.data.gym.id}/><PackCatalog gymId={bootstrap.data.gym.id}/><DiscountCatalog gymId={bootstrap.data.gym.id}/></div>;
+  const gymId = bootstrap.data.gym.id;
+  return <div className={cn('space-y-5', userNames)} key={gymId}><CatalogWorkspace gymId={gymId} sections={[
+    { id: 'packs', label: packText('catalogTitle'), content: <PackCatalog gymId={gymId}/> },
+    { id: 'discounts', label: discountText('title'), content: <DiscountCatalog gymId={gymId}/> },
+  ]}/></div>;
 }

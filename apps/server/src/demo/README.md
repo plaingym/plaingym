@@ -553,8 +553,9 @@ Each seed step is `shared` or `flavour` (`SeedStep.kind`). Shared steps never re
 runs before every flavour step, so `runSeeds(context, steps, { part: 'shared' })` fills a gym that a later
 `{ part: 'flavour' }` run turns into any flavour, row for row the gym one run would have written. Shared: the
 households and members, billing, waivers, the student's PIN, waiver, check-in code and billing (`portal`), SMS, the
-display settings and avatars (`displays`), the staff notes and today's birthday (`memberNotes`), and a sample website
-design left as a draft (`website-design`). Flavour: the
+display settings and avatars (`displays`), the staff notes and today's birthday (`memberNotes`), a sample website
+design left as a draft (`website-design`), and a class pack and a discount that nothing has used
+(`catalogExtras`). Flavour: the
 content pack (`foundation`), the staff profiles (`staff`), the schedule, promotions and attendance history (`mat`), a
 certificate number on a black belt promotion (`promotion-certificates`, in flavours with ranks), the student's
 promotions, visits and bookings
@@ -596,7 +597,7 @@ Runtime and shared composition use these exports:
   join page shows the note on its `continue` and `cancelled` steps.
 - `createSeedCommand()` for the CLI registry and a root `pnpm seed <gym-uuid> [--flavour <id>]` script.
   `runSeeds(context)` applies the shared steps (members, billing, waivers, the student's portal setup, SMS, display
-  settings, member notes, website design), then the flavour steps (foundation, staff, mat, the student's training, website, private lesson, cover,
+  settings, member notes, website design, class pack and discount), then the flavour steps (foundation, staff, mat, the student's training, website, private lesson, cover,
   private lesson booking, credentials and display content seeds); see **Flavours**.
   The credentials seed (`seed/credentials.ts`) writes its rows directly in one transaction, only in a gym with no
   credential type yet: a restricted **Background check** (provider and reference only), a **Safeguarding course**

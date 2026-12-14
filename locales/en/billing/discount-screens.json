@@ -5,7 +5,7 @@
   "edit": "Edit discount",
   "editButton": "Edit",
   "editNamed": "Edit {name}",
-  "showInactive": "Include inactive discounts",
+  "showInactive": "Show inactive discounts",
   "empty": "No discounts yet",
   "emptyActive": "No active discounts",
   "emptyHelp": "Offer a code, or waive the sign-up fee.",

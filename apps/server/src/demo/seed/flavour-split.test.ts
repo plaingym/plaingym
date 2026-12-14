@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import {
   attendances, auditEvents, classBookings, classCoverRequests, classPacks, classSessionPrograms, classSessions, classSessionTags, classTags,
-  classTemplatePrograms, classTemplates, classTemplateTags, credentialRecords, credentialSettings, credentialTypeClassTags, credentialTypes, displayDocuments, displaySettings, gyms, householdUsers, households, installedPacks,
+  classTemplatePrograms, classTemplates, classTemplateTags, credentialRecords, credentialSettings, credentialTypeClassTags, credentialTypes, discounts, displayDocuments, displaySettings, gyms, householdUsers, households, installedPacks,
   invoiceLineItems, invoices, kioskDevices, leads, memberRanks, members, memberships, memberTagLinks, memberTags, paymentAttempts, paymentMethods,
   payments, plans, privateAvailabilityWindows, privateBookings, privateCreditEntries, privateInstructorRates, privateInstructors,
   privateLessonPackSales, privateLessonPacks, privateLessonTypes, programs, ranks, rankSystems, roundTimers, smsOutbox, staffProfiles, staffRoles,
@@ -34,6 +34,7 @@ import { displaysSeed } from './displays.js';
 import { credentialsSeed } from './credentials.js';
 import { memberNotesSeed } from './member-notes.js';
 import { websiteDesignSeed } from './website-design.js';
+import { catalogExtrasSeed } from './catalog-extras.js';
 
 const db = useTestDatabase();
 const env = { ...baseEnv, DEMO_STRIPE_TEST_KEY: 'rk_test_SYNTHETIC', DEMO_STRIPE_WEBHOOK_SECRET: 'whsec_SYNTHETIC' };
@@ -44,7 +45,7 @@ const sandboxes = (options: Pick<Fixture, 'seedPart' | 'seedSteps'> = {}) => dem
 const unsplit: NonNullable<Fixture['seedSteps']> = (options) => [foundationSeed(options), membersSeed(options), memberNotesSeed(options),
   billingSeed({ ...options, paymentsFor: options.billingPaymentsFor! }), waiversSeed(options),
   matSeed(options), promotionCertificatesSeed(options), portalSeed(options), websiteSeed(options), websiteDesignSeed(options), brandSeed(options), smsSeed(options), privatesSeed(options), coverSeed(options),
-  privateBookingsSeed(options), credentialsSeed(options), displaysSeed(options)];
+  privateBookingsSeed(options), credentialsSeed(options), displaysSeed(options), catalogExtrasSeed(options)];
 
 /** Every gym-owned table the seed writes, read row by row. */
 const tables: Readonly<Record<string, (tx: Transaction) => Promise<readonly object[]>>> = {
@@ -61,7 +62,7 @@ const tables: Readonly<Record<string, (tx: Transaction) => Promise<readonly obje
   classBookings: tx => tx.select().from(classBookings), plans: tx => tx.select().from(plans), memberships: tx => tx.select().from(memberships),
   invoices: tx => tx.select().from(invoices), invoiceLineItems: tx => tx.select().from(invoiceLineItems),
   paymentMethods: tx => tx.select().from(paymentMethods), paymentAttempts: tx => tx.select().from(paymentAttempts),
-  payments: tx => tx.select().from(payments), classPacks: tx => tx.select().from(classPacks),
+  payments: tx => tx.select().from(payments), classPacks: tx => tx.select().from(classPacks), discounts: tx => tx.select().from(discounts),
   privateLessonTypes: tx => tx.select().from(privateLessonTypes), privateInstructors: tx => tx.select().from(privateInstructors),
   privateInstructorRates: tx => tx.select().from(privateInstructorRates), privateAvailabilityWindows: tx => tx.select().from(privateAvailabilityWindows),
   privateBookings: tx => tx.select().from(privateBookings), privateLessonPacks: tx => tx.select().from(privateLessonPacks),

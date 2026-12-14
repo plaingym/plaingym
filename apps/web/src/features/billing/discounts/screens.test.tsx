@@ -56,7 +56,7 @@ it('lists benefits, uses, eligibility, locked terms and optional inactive cards'
   expect(await screen.findByText('Uses: 2 / 10')).toBeDefined();
   expect(screen.getByText('12.5% off · Sign-up fee waived')).toBeDefined();
   expect(screen.getByText('Plans: Unlimited')).toBeDefined(); expect(screen.getByText('Terms locked: it has been used.')).toBeDefined();
-  expect(screen.queryByText('Old offer')).toBeNull(); fireEvent.click(screen.getByLabelText('Include inactive discounts'));
+  expect(screen.queryByText('Old offer')).toBeNull(); fireEvent.click(screen.getByLabelText('Show inactive discounts'));
   expect(screen.getByText('Old offer')).toBeDefined();
 });
 it.each([0, 2])('disables historically used terms with %s current uses but permits metadata edits', async uses => {
@@ -269,9 +269,23 @@ it('wraps an unbroken discount name through the plans page rule', async () => {
   expect(screen.getByRole('button', { name: 'Edit ' + name }).textContent).toBe('Edit');
   expect(screen.getByRole('region', { name: 'Discounts' }).className).not.toContain('wrap-anywhere');
 });
-it('sets the wrap rule on the plans page root, above the pack and discount catalogs', async () => {
+it('gives class packs and discounts sections of their own, under the plans page wrap rule', async () => {
   start(<CatalogPage/>);
-  for (const name of ['Class packs', 'Discounts']) expect(breaksAnywhere(await screen.findByRole('heading', { name }))).toBe(true);
+  const sections = within(await screen.findByRole('navigation', { name: 'Catalog sections' }));
+  expect(sections.getAllByRole('button').map(button => button.textContent)).toEqual(['Plans', 'Class packs', 'Discounts', 'Tax rates', 'Charge types']);
+  expect(screen.queryByRole('region', { name: 'Class packs' })).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Discounts' })).toBeNull();
+  for (const name of ['Class packs', 'Discounts']) {
+    const tab = sections.getByRole('button', { name });
+    fireEvent.click(tab);
+    expect(tab.getAttribute('aria-pressed')).toBe('true');
+    expect(breaksAnywhere(await screen.findByRole('heading', { name }))).toBe(true);
+  }
+  // One section at a time: the plans are the catalog's own again, and the last section has gone.
+  const plans = sections.getByRole('button', { name: 'Plans' });
+  fireEvent.click(plans);
+  expect(plans.getAttribute('aria-pressed')).toBe('true');
+  expect(screen.queryByRole('region', { name: 'Discounts' })).toBeNull();
 });
 it.each(['discount_used_up', 'discount_ended', 'discount_plan'])('shows a clear %s refusal in the assignment flow', async reason => {
   const api = panel(); vi.mocked(api.billing.call).mockRejectedValue(new ApiError(409, 'conflict', [reason]));

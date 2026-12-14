@@ -36,6 +36,22 @@ const period = (bucket: ReportBucket, current: string | undefined) => {
   const status = bucket.inProgress ? 'inProgress' : current && bucket.startDate > current ? 'upcoming' : bucket.partial ? 'partial' : 'complete';
   return [bucket.startDate, bucket.endDate, text(bucket.partial && (status === 'inProgress' || status === 'upcoming') ? status + 'Partial' : status)];
 };
+/**
+ * A monthly report's table as the screen shows it: one Month column, as in the coaching report, in place of the two
+ * dates that start a period's row. The CSV keeps both dates.
+ */
+export function monthlyTable(table: ReportTable): ReportTable {
+  const shift = (columns: readonly number[]) => columns.map(column => column - 1);
+  return {
+    columns: [text('monthColumn'), ...table.columns.slice(2)],
+    rows: table.rows.map(row => [row[0]!.slice(0, 7), ...row.slice(2)]),
+    monthColumns: [0],
+    ...(table.textColumns ? { textColumns: shift(table.textColumns) } : {}),
+    ...(table.countColumns ? { countColumns: shift(table.countColumns) } : {}),
+    ...(table.money ? { money: { ...table.money, columns: shift(table.money.columns) } } : {}),
+    ...(table.percents ? { percents: { ...table.percents, columns: shift(table.percents.columns) } } : {}),
+  };
+}
 export function membersTable(data: MembersReportResponse['data']): ReportTable {
   const current = currentPeriod(data.buckets);
   const keys = ['start', 'end', 'periodStatus', ...memberCounts, 'churn'];

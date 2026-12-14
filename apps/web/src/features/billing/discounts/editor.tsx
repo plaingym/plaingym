@@ -9,6 +9,7 @@ import { Alert } from '../../../components/ui/alert.js';
 import { Button } from '../../../components/ui/button.js';
 import { Input } from '../../../components/ui/input.js';
 import { Label } from '../../../components/ui/label.js';
+import { Legend } from '../../../components/ui/legend.js';
 import { CheckboxField, Select } from '../../../components/ui/select.js';
 import type { DiscountClient } from './api.js';
 import { failure, revisionConflict, text } from './messages.js';
@@ -57,12 +58,12 @@ export function DiscountEditor({ record, currency, plans, client, close, saved }
       <fieldset disabled={busy} className="grid min-w-0 gap-4 sm:grid-cols-2">
         <Label className="block min-w-0 sm:col-span-2">{text('name')}<Input name="name" required maxLength={100} defaultValue={record?.name}/></Label>
         <div className="min-w-0 sm:col-span-2">
-          <div className="flex items-center gap-1"><Label htmlFor={codeField}>{text('codeOptional')}</Label><HelpTip label={text('codeOptional')}>{text('codeMore')}</HelpTip></div>
+          <div className="flex items-center gap-1"><Label htmlFor={codeField}>{text('codeOptional')}</Label><HelpTip label={text('codeOptional')} className="relative -my-3">{text('codeMore')}</HelpTip></div>
           <Input id={codeField} name="code" className="sm:max-w-xs" pattern="[A-Za-z0-9\-]{3,40}" maxLength={40} defaultValue={record?.code ?? ''}/>
           <p className="mt-1 text-sm text-muted-foreground">{text('codeHelp')}</p>
         </div>
         <fieldset disabled={locked} className="min-w-0 space-y-4 sm:col-span-2">
-          <legend className="font-medium">{text('terms')}</legend>
+          <Legend>{text('terms')}</Legend>
           <p className="text-sm text-muted-foreground">{text(locked ? 'locked' : 'termsHelp')}</p>
           <Label className="block min-w-0">{text('kind')}<Select value={kind} onChange={event => setKind(event.target.value)}>
             <option value="percent">{text('percentage')}</option><option value="amount">{text('fixed')}</option><option value="fee">{text('feeOnly')}</option>
@@ -80,7 +81,7 @@ export function DiscountEditor({ record, currency, plans, client, close, saved }
         <Label className="block min-w-0">{text('endsOn')}<Input name="endsOn" type="date" defaultValue={record?.endsOn ?? ''}/></Label>
         <Label className="block min-w-0">{text('maxUses')}<Input name="maxUses" type="number" min={Math.max(record?.uses ?? 0, 1)} step={1} defaultValue={record?.maxUses ?? ''}/></Label>
         <p className="text-sm text-muted-foreground sm:col-span-2">{text('limitsHelp')}</p>
-        {eligible.length > 0 && <fieldset className="min-w-0 sm:col-span-2"><legend className="font-medium">{text('plans')}</legend>
+        {eligible.length > 0 && <fieldset className="min-w-0 sm:col-span-2"><Legend>{text('plans')}</Legend>
           <p className="text-sm text-muted-foreground">{text('plansHelp')}</p>
           {eligible.map(plan => <CheckboxField key={plan.id} name="planIds" value={plan.id} label={plan.name} defaultChecked={record?.planIds.includes(plan.id)}/>)}
         </fieldset>}

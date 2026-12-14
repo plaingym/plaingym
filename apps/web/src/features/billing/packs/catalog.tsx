@@ -24,14 +24,14 @@ export function PackCatalog({ gymId, client = packClient }: { gymId: string; cli
   const refresh = () => { setEditor(null); void cache.invalidateQueries({ queryKey: ['billing', gymId] }); };
   const packs = useQuery({ queryKey: packCatalogKey(gymId), queryFn: () => client.packs() });
   const rows = packs.data?.filter(pack => archived || pack.active);
-  return <section aria-label={text('catalogTitle')} className="min-w-0 space-y-3 border-t pt-5">
-    <CatalogHeader title={text('catalogTitle')}>{data.data && packs.data && <Button variant="outline" className="w-full sm:w-auto" onClick={() => setEditor('new')}>{text('createPack')}</Button>}</CatalogHeader>
+  return <section aria-label={text('catalogTitle')} className="min-w-0 space-y-3">
+    <CatalogHeader title={text('catalogTitle')}>{data.data && packs.data && <Button className="w-full sm:w-auto" onClick={() => setEditor('new')}>{text('createPack')}</Button>}</CatalogHeader>
     {(data.isPending || packs.isPending) && <LoadingState/>}{(data.isError || packs.isError) && <ErrorState onRetry={() => { void data.refetch(); void packs.refetch(); }}/> }
     {data.data && packs.data && <>
-      <CheckboxField label={text('showArchived')} checked={archived} onChange={event => setArchived(event.target.checked)}/>
+      {packs.data.length > 0 && <CheckboxField label={text('showInactive')} checked={archived} onChange={event => setArchived(event.target.checked)}/>}
       {!rows?.length && <EmptyState title={text(packs.data.length ? 'noActiveShown' : 'noPacks')} description={text('noPacksHelp')}/>}
       <ul className="grid min-w-0 gap-3 lg:grid-cols-2">{rows?.map(pack => <li key={pack.id} className={catalogCard}>
-        <div className="flex min-w-0 items-start justify-between gap-2"><h3 className="font-semibold">{pack.name}</h3><Badge tone={pack.active ? 'success' : 'muted'}>{text(pack.active ? 'active' : 'archived')}</Badge></div>
+        <div className="flex min-w-0 items-start justify-between gap-2"><h3 className="font-semibold">{pack.name}</h3><Badge tone={pack.active ? 'success' : 'muted'}>{text(pack.active ? 'active' : 'inactive')}</Badge></div>
         <p>{money(pack.amountCents, pack.currency)} · {text('creditCount', { count: formatCount(pack.credits) })}</p>
         <p className="text-sm text-muted-foreground">{pack.expiryDays === null ? text('neverExpires') : text('expiresDays', { days: formatCount(pack.expiryDays), count: pack.expiryDays })}</p>
         <Button variant="outline" className="w-full sm:w-auto" aria-label={text('editNamed', { name: pack.name })} onClick={() => setEditor(pack)}>{text('edit')}</Button>

@@ -3,7 +3,12 @@ import { expect, type Locator, type Page } from '@playwright/test';
 import type { Client } from '../support.js';
 import { settle } from './capture.js';
 
-export interface AdminDialog { name: string; button: string | RegExp; then?: (dialog: Locator, page: Page) => Promise<void> }
+export interface AdminDialog {
+  name: string; button: string | RegExp;
+  /** Brings up the part of the screen that has the button. */
+  before?: (page: Page) => Promise<void>;
+  then?: (dialog: Locator, page: Page) => Promise<void>;
+}
 export interface AdminScreen {
   name: string; path: string;
   /** Reaches the screen some other way than its menu link (a detail page). */
@@ -17,14 +22,24 @@ export interface AdminScreen {
   extras?: { name: string; reach: (page: Page, origin: string) => Promise<void> }[];
 }
 
+/** Shows one section of the plans page, from its switcher. */
+const openSection = (section: string) => async (page: Page) => {
+  const button = page.getByRole('navigation', { name: 'Catalog sections', exact: true }).getByRole('button', { name: section, exact: true });
+  await button.click();
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
+  await settle(page);
+};
+
 /** Opens the first record's editor in one section of the plans page, creating one if the demo seed left it empty. */
 const editFirst = (section: string, ensure?: () => Promise<void>) => async (page: Page) => {
+  await openSection(section)(page);
   const region = page.getByRole('region', { name: section, exact: true });
   const edit = region.getByRole('button', { name: /^Edit / }).first();
   if (!await edit.isVisible() && ensure) {
     await ensure();
     await page.reload();
     await settle(page);
+    await openSection(section)(page);
   }
   await expect(edit).toBeVisible({ timeout: 5_000 });
   await edit.click();
@@ -72,22 +87,30 @@ export function adminScreens({ populated, owner }: { populated: boolean; owner?:
     { name: 'ranks', path: '/admin/ranks', dialogs: [{ name: 'add-rank', button: 'Add rank' }, { name: 'edit-rank', button: /^Edit / }] },
     { name: 'staff', path: '/admin/staff', dialogs: [{ name: 'invite', button: 'Invite staff' }, { name: 'add-profile', button: 'Add profile' }] },
     { name: 'invoices', path: '/admin/billing/invoices', dialogs: [{ name: 'one-off', button: 'Add one-off charge' }] },
-    { name: 'plans', path: '/admin/billing/plans', tabs: true,
-      dialogs: [{ name: 'new-plan', button: /^(New plan|Add plan|Add Plans)$/ }, { name: 'new-pack', button: 'Add class pack' }, { name: 'new-discount', button: 'Add discount' }],
-      // A fresh gym has no plans, packs or discounts, so only the populated walk has records to edit.
-      extras: populated ? [
+    { name: 'plans', path: '/admin/billing/plans',
+      dialogs: [{ name: 'new-plan', button: /^(New plan|Add plan|Add Plans)$/, before: openSection('Plans') },
+        { name: 'new-pack', button: 'Add class pack', before: openSection('Class packs') },
+        { name: 'new-discount', button: 'Add discount', before: openSection('Discounts') }],
+      // The page's sections are pressed buttons, not tabs, so each is named here. A fresh gym has no plans, packs or
+      // discounts, so only the populated walk has records to edit.
+      extras: [
+        ...[['class-packs', 'Class packs'], ['discounts', 'Discounts'], ['tax-rates', 'Tax rates'], ['charge-types', 'Charge types']]
+          .map(([name, section]) => ({ name: 'tab-' + name, reach: openSection(section!) })),
+        ...(populated ? [
         { name: 'dialog-edit-plan', reach: editFirst('Plans') },
         { name: 'dialog-edit-pack', reach: editFirst('Class packs', async () => {
           const { data: settings } = await owner!.json<{ data: { currency: string } }>('/api/settings');
-          const { data: packs } = await owner!.json<{ data: unknown[] }>('/api/billing/class-packs?limit=1');
+          const { data: packs } = await owner!.json<{ data: unknown[] }>('/api/billing/class-packs?active=true&limit=1');
           if (!packs.length) await owner!.json('/api/billing/class-packs', 'POST', { name: '10-class pack', amountCents: 15000, currency: settings.currency, credits: 10 });
         }) },
         { name: 'dialog-edit-discount', reach: editFirst('Discounts', async () => {
           const { data: settings } = await owner!.json<{ data: { currency: string } }>('/api/settings');
-          const { data: discounts } = await owner!.json<{ data: unknown[] }>('/api/billing/discounts?limit=1');
-          if (!discounts.length) await owner!.json('/api/billing/discounts', 'POST', { name: 'Founding member', code: 'FOUNDING10', percentBasisPoints: 1000, currency: settings.currency, duration: 'forever' });
+          const { data: discounts } = await owner!.json<{ data: unknown[] }>('/api/billing/discounts?active=true&limit=1');
+          // Not the demo seed's name or code: a turned-off discount still holds both.
+          if (!discounts.length) await owner!.json('/api/billing/discounts', 'POST', { name: 'Screen capture', code: 'CAPTURE10', percentBasisPoints: 1000, currency: settings.currency, duration: 'forever' });
         }) },
-      ] : [] },
+        ] : []),
+      ] },
     { name: 'waivers', path: '/admin/waivers', dialogs: [{ name: 'new-template', button: 'New template' }] },
     { name: 'announcements', path: '/admin/announcements', dialogs: [{ name: 'compose', button: 'New announcement' }] },
     { name: 'campaigns', path: '/admin/campaigns', dialogs: [{ name: 'new', button: /^(New|New campaign|Create campaign)$/ }] },

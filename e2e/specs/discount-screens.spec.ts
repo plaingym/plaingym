@@ -43,6 +43,7 @@ for (const width of [360, 1280]) {
     await owner.browser(context); const page = await context.newPage();
     try {
       await page.goto(gymOrigin + '/admin/billing/plans');
+      await page.getByRole('button', { name: 'Discounts', exact: true }).click();
       await page.getByRole('button', { name: 'Add discount', exact: true }).click();
       await page.getByLabel('Name', { exact: true }).fill(name); await page.getByLabel('Code (optional)', { exact: true }).fill(code);
       await page.getByLabel('Discount type').selectOption('percent'); await page.getByLabel('Percentage (up to 100)').fill('25');
@@ -104,7 +105,8 @@ for (const width of [360, 1280]) {
       await expect(page.getByRole('dialog')).toHaveCount(0);
       await page.getByRole('button', { name: 'Remove discount', exact: true }).click(); await check(page, info, 'removal-' + width);
       await page.getByRole('button', { name: 'Remove discount', exact: true }).click(); await expect(page.getByRole('button', { name: 'Add discount', exact: true })).toBeVisible();
-      await page.goto(gymOrigin + '/admin/billing/plans'); await page.getByRole('button', { name: 'Edit Replacement ' + width, exact: true }).click();
+      await page.goto(gymOrigin + '/admin/billing/plans'); await page.getByRole('button', { name: 'Discounts', exact: true }).click();
+      await page.getByRole('button', { name: 'Edit Replacement ' + width, exact: true }).click();
       await expect(page.getByLabel('Discount type')).toBeDisabled(); await check(page, info, 'locked-' + width);
       await page.getByLabel('Name', { exact: true }).fill(name); await page.getByRole('button', { name: 'Save discount', exact: true }).click();
       await expect(page.getByRole('dialog').getByRole('alert')).toContainText('name or code already exists');

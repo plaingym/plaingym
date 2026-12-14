@@ -162,7 +162,8 @@ describe('signed-link presentation and return receipts', () => {
       invoice: { invoice: { id: 'invoice', number: 1, kind: 'one_off', status: 'open', dueOn: '2026-10-25', amountCents: 12345, currency: 'CAD', paidAt: null }, lines: [] } } });
     expect(page).toContain('lang="fr-CA"');
     expect(page).toContain(new Intl.NumberFormat('fr-CA', { style: 'currency', currency: 'CAD' }).format(123.45));
-    expect(page).toContain('25 octobre 2026'); expect(page).not.toContain('2026-10-25');
+    // The medium date, as the admin and the portal write it.
+    expect(page).toContain('25 oct. 2026'); expect(page).not.toContain('2026-10-25');
   });
   it('shows a zero-decimal gym\'s invoice in whole yen and a three-decimal one with three places', () => {
     const invoice = (currency: string, amountCents: number) => linkPage({ now, timezone: 'Asia/Tokyo', t, data: { purpose: 'pay_invoice',

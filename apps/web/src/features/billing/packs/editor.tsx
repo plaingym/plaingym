@@ -7,6 +7,7 @@ import { Alert } from '../../../components/ui/alert.js';
 import { Button } from '../../../components/ui/button.js';
 import { Input } from '../../../components/ui/input.js';
 import { Label } from '../../../components/ui/label.js';
+import { Legend } from '../../../components/ui/legend.js';
 import { CheckboxField } from '../../../components/ui/select.js';
 import { revisionConflict } from '../catalog/format.js';
 import type { PackClient } from './api.js';
@@ -46,9 +47,10 @@ export function PackEditor({ record, currency, taxes, client, close, saved }: {
         <Label className="block min-w-0 sm:col-span-2">{text('name')}<Input name="name" required defaultValue={record?.name}/></Label>
         <Label className="block min-w-0">{text('price', { currency: denomination })}<Input name="amount" type="number" inputMode="decimal" min="0" step={amountInputStep(denomination)} required defaultValue={minorUnitsToInput(record?.amountCents ?? 0, denomination)}/></Label>
         <Label className="block min-w-0">{text('credits')}<Input name="credits" type="number" min="1" max="100" step="1" required defaultValue={record?.credits ?? 10}/></Label>
-        <div className="min-w-0"><Label className="block min-w-0">{text('expiryDays')}<Input name="expiryDays" type="number" min="1" max="3650" step="1" defaultValue={record?.expiryDays ?? ''}/></Label>
+        {/* A row of its own, at half width, so the hint under the field has room for one line. */}
+        <div className="min-w-0 sm:col-span-2"><Label className="block min-w-0">{text('expiryDays')}<Input name="expiryDays" className="sm:w-[calc(50%-0.5rem)]" type="number" min="1" max="3650" step="1" defaultValue={record?.expiryDays ?? ''}/></Label>
           <p className="mt-1 text-sm text-muted-foreground">{text('expiryHelp')}</p></div>
-        <fieldset className="min-w-0 sm:col-span-2"><legend className="font-medium">{text('taxRates')}</legend>
+        <fieldset className="min-w-0 sm:col-span-2"><Legend>{text('taxRates')}</Legend>
           {taxes.filter(rate => rate.active || record?.taxRateIds.includes(rate.id)).map(rate => <CheckboxField key={rate.id} name="taxRateIds" value={rate.id} defaultChecked={record?.taxRateIds.includes(rate.id)} label={rate.name + (rate.active ? '' : ' · ' + text('archived'))}/>)}
           {!taxes.length && <p className="text-sm text-muted-foreground">{text('noTaxes')}</p>}
         </fieldset>

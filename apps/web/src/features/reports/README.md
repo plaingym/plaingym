@@ -47,8 +47,10 @@ staff profile is told to ask an owner to add one in Staff. The Month column keep
 
 The default range is twelve inclusive months through the gym's current month.
 Month ranges, table dates and chart labels use readable calendar labels without
-shifting dates into the browser's timezone. Each period includes its start date
-and stops before its Before date. An empty answer, or an attendance, coaching or
+shifting dates into the browser's timezone. A table of months (attendance by
+month, member activity and revenue) names each period in one **Month** column; a
+table of weeks shows its **Start date** and **Before date**: each period includes
+its start date and stops before its Before date. An empty answer, or an attendance, coaching or
 member selection whose counts are all zero, shows an empty state instead of the
 chart and table, suggesting another range (or, on attendance filtered to one
 program or tag, another filter).
@@ -66,7 +68,8 @@ in that same answer show Upcoming. Labels use only the snapshot, so browser
 clock differences and time spent viewing an answer cannot change its statuses.
 
 Small SVG bar and line charts have descriptions, legends and their data tables
-immediately below. Every report table follows one pattern (`table.tsx`): the
+immediately below. A chart is as tall on a wide card as on a narrow one and
+spreads its periods across the card's width (`chart.tsx`). Every report table follows one pattern (`table.tsx`): the
 first column (the period) stays pinned while the other columns scroll inside a
 labelled, keyboard-focusable box, never the page. While the table is wider than
 its box, a hint above it says to scroll sideways (and describes the box) and a
@@ -83,7 +86,9 @@ the CSV file keeps them as plain decimals alongside currency codes.
 
 `views.tsx` memoizes tables, program or tag choices and chart series by report data,
 breakdown and selection. `DataTable` renders those columns and rows and
-passes the same object to `csv.ts` for browser downloads. Date columns format calendar labels only in the view. Count columns and count
+passes the same object to `csv.ts` for browser downloads, except that a monthly
+table's screen form (`monthlyTable` in `data.ts`) has the Month column in place of
+the two dates the file keeps. Date columns format calendar labels only in the view. Count columns and count
 charts group digits in the page's display locale on screen, and the table writes
 the churn percentage in that locale;
 the table model retains ISO dates, plain numeric strings, plain decimal amounts and

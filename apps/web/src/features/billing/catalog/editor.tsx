@@ -5,6 +5,7 @@ import type { ChargeType, Plan, TaxRate, TaxRateUsage } from '@plaingym/shared/c
 import { Button } from '../../../components/ui/button.js';
 import { Input } from '../../../components/ui/input.js';
 import { Label } from '../../../components/ui/label.js';
+import { Legend } from '../../../components/ui/legend.js';
 import { Alert } from '../../../components/ui/alert.js';
 import { DialogActions, DialogCancel } from '../../../components/ui/dialog.js';
 import { t } from '../../../lib/i18n.js';
@@ -122,7 +123,8 @@ export function CatalogEditor({ kind, record, currency, taxes, busy, locked = fa
         <div className="min-w-0"><Label className="block min-w-0">{text('rate')}<Input name="rate" inputMode="decimal" type="number" min="0" max="100" step="0.0001" required value={draft.rate} onChange={event => change('rate', event.target.value)}/></Label>{latest('rate')}</div>
         <div className="min-w-0"><Label className="flex min-h-11 items-center gap-3"><input className="size-5" type="checkbox" name="inclusive" checked={draft.inclusive} onChange={event => change('inclusive', event.target.checked)}/>{text('inclusive')}</Label>{latest('inclusive')}</div>
       </> : <>
-        <div className="min-w-0"><Label className="block min-w-0">{say('price', { currency })}<Input name="amount" inputMode="decimal" type="number" min="0" step={amountInputStep(currency)} required value={draft.amount} onChange={event => change('amount', event.target.value)}/></Label>{latest('amount')}</div>
+        {/* The price takes a row of its own, at half width, so the fields under it sit alike when adding and editing. */}
+        <div className="min-w-0 sm:col-span-2"><Label className="block min-w-0">{say('price', { currency })}<Input name="amount" className="sm:w-[calc(50%-0.5rem)]" inputMode="decimal" type="number" min="0" step={amountInputStep(currency)} required value={draft.amount} onChange={event => change('amount', event.target.value)}/></Label>{latest('amount')}</div>
         {kind === 'plans' && record && <p className="text-sm text-muted-foreground sm:col-span-2">{text('pcEditorHelp')}</p>}
         {kind === 'plans' && <>
           <div className="min-w-0"><Label className="block min-w-0">{text('interval')}<select className={selectClass} name="interval" value={draft.interval} onChange={event => change('interval', event.target.value as typeof draft.interval)}><option value="monthly">{text('monthly')}</option><option value="annual">{text('annual')}</option></select></Label>{latest('interval')}</div>
@@ -130,7 +132,7 @@ export function CatalogEditor({ kind, record, currency, taxes, busy, locked = fa
           <div className="min-w-0"><Label className="block min-w-0">{text('trialDays')}<Input name="trialDays" type="number" min="0" step="1" required value={draft.trialDays} onChange={event => change('trialDays', event.target.value)}/></Label>{latest('trialDays')}</div>
           <div className="min-w-0"><Label className="block min-w-0">{text('commitmentMonths')}<Input name="commitmentMonths" type="number" min="1" step="1" value={draft.commitmentMonths} onChange={event => change('commitmentMonths', event.target.value)}/></Label>{latest('commitmentMonths')}</div>
         </>}
-        <fieldset className="min-w-0 sm:col-span-2"><legend className="font-medium">{text('taxes')}</legend>
+        <fieldset className="min-w-0 sm:col-span-2"><Legend>{text('taxes')}</Legend>
           {!taxes.length && <p className="text-sm text-muted-foreground">{text('noTaxes')}</p>}
           {taxes.filter(item => item.active || price?.taxRateIds.includes(item.id)).map(item => <Label key={item.id} className="flex min-h-11 items-center gap-3">
             <input className="size-5 shrink-0" type="checkbox" name="taxRateIds" value={item.id} checked={draft.taxRateIds.includes(item.id)} onChange={event => change('taxRateIds', event.target.checked ? [...draft.taxRateIds, item.id] : draft.taxRateIds.filter(id => id !== item.id))}/>

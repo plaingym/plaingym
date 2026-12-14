@@ -8,6 +8,8 @@ import { useBootstrap } from '../../app/context.js';
 import { Page, PageHeader } from '../../components/ui/page.js';
 import { Alert } from '../../components/ui/alert.js';
 import { Button } from '../../components/ui/button.js';
+import { Tab, tabListClass } from '../../components/ui/tabs.js';
+import { cn } from '../../lib/utils.js';
 import { Input } from '../../components/ui/input.js';
 import { Label } from '../../components/ui/label.js';
 import { LoadingState, ErrorState } from '../../components/ui/states.js';
@@ -76,10 +78,10 @@ function ReportsContent({ gymId, userId, timezone, client = reportClient, report
       <p id="report-range-help" className="text-sm text-muted-foreground">{text('rangeHelp', { timezone })}</p>
       {invalid && <Alert variant="error" focusOnReveal role="alert">{text('rangeError')}</Alert>}
     </form>}
-    <div role="tablist" aria-label={text('reportTabs')} className="flex flex-wrap gap-2">
-      {reports.map((report, index) => <Button key={report} className="transition-none" role="tab" id={'report-tab-' + report} aria-controls="report-panel"
-        aria-selected={selected === report} tabIndex={selected === report ? 0 : -1} variant={selected === report ? 'default' : 'outline'}
-        onClick={() => setSelected(report)} onKeyDown={event => tabKey(event, index)}>{tabLabel(report)}</Button>)}
+    <div role="tablist" aria-label={text('reportTabs')} className={cn(tabListClass, 'flex-wrap')}>
+      {reports.map((report, index) => <Tab key={report} current={selected === report} role="tab" id={'report-tab-' + report} aria-controls="report-panel"
+        aria-selected={selected === report} tabIndex={selected === report ? 0 : -1}
+        onClick={() => setSelected(report)} onKeyDown={event => tabKey(event, index)}>{tabLabel(report)}</Tab>)}
     </div>
     <div id="report-panel" role="tabpanel" aria-labelledby={'report-tab-' + selected} tabIndex={0} className="min-w-0 space-y-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
       {selected !== 'credentials' && <p className="text-sm text-muted-foreground">{text('shownRange', { from: monthLabel(range.from), to: monthLabel(range.to) })}</p>}

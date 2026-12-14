@@ -14,6 +14,7 @@ import { waiversSeed } from './waivers.js';
 import { websiteSeed } from './website.js';
 import { websiteDesignSeed } from './website-design.js';
 import { brandSeed } from './brand.js';
+import { catalogExtrasSeed } from './catalog-extras.js';
 import { smsSeed } from './sms.js';
 import { privatesSeed } from './privates.js';
 import { coverSeed } from './cover.js';
@@ -53,7 +54,7 @@ export function createSeeds(options: SeedOptions): readonly SeedStep[] {
     },
   };
   return [householdsSeed(options), billing, waiversSeed(options), studentSeed(options), smsSeed(options), displaySettingsSeed(options), memberNotesSeed(options),
-    websiteDesignSeed(options),
+    websiteDesignSeed(options), catalogExtrasSeed(options),
     foundationSeed(options), staffSeed(options), matSeed(options), promotionCertificatesSeed(options), studentTrainingSeed(options), websiteSeed(options),
     brandSeed(options), privatesSeed(options), coverSeed(options), privateBookingsSeed(options), credentialsSeed(options), displayContentSeed(options)];
 }

@@ -757,5 +757,5 @@ it('shows the invoice page range with English grouping', async () => {
   f.fetcher.mockImplementation(async (path, options) => new URL(String(path), 'http://gym.test').pathname === '/api/billing/invoices'
     ? Response.json({ data: [f.detail.invoice], pagination: { limit: 25, offset: 0, total: 1234 } }) : original(path, options));
   start(<InvoiceList gymId={gymId} householdId={home} access={desk} custom catalog client={f.client}/>);
-  await screen.findByText('1–25 / 1,234');
+  await screen.findByText('1–25 of 1,234');
 });

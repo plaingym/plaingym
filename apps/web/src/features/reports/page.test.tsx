@@ -64,14 +64,17 @@ describe('report tables and CSV downloads', () => {
       await userEvent.click(screen.getByRole('button', { name: 'Download CSV: ' + title }));
       const download = downloads.at(-1)!;
       const rendered = renderedCells(table);
-      const exported = csvCells(download.value, rendered[0]!.length);
+      // A monthly report's file has one column more: a period's two dates, where the table names its month.
+      const exported = csvCells(download.value, rendered[0]!.length + 1);
+      expect(exported[0]!.slice(0, 2)).toEqual(['Start date', 'Before date']);
       for (const row of exported.slice(1)) expect(row.slice(0, 2).every(cell => /^\d{4}-\d{2}-\d{2}$/.test(cell))).toBe(true);
       // Revenue's last three columns are amounts: plain decimals in the file, money in the table.
       const amount = (column: number) => name === 'revenue' && column >= 6;
-      expect(exported.map((row, index) => index === 0 ? row : row.map((cell, column) => column < 2
-        ? new Intl.DateTimeFormat('en', { timeZone: 'UTC', dateStyle: 'medium' }).format(new Date(cell + 'T00:00:00Z'))
-        : amount(column) ? new Intl.NumberFormat('en', { style: 'currency', currency: row[3]! }).format(Number(cell)) : cell)))
-        .toEqual(rendered.map((row, index) => row.map((cell, column) => !(index > 0 && amount(column))
+      expect(exported.map((row, index) => index === 0 ? ['Month', ...row.slice(2)]
+        : [new Intl.DateTimeFormat('en', { timeZone: 'UTC', month: 'long', year: 'numeric' }).format(new Date(row[0]! + 'T00:00:00Z')),
+          ...row.map((cell, column) => amount(column) ? new Intl.NumberFormat('en', { style: 'currency', currency: row[3]! }).format(Number(cell)) : cell).slice(2)]))
+        // The table's columns sit one to the left of the file's from the second on.
+        .toEqual(rendered.map((row, index) => row.map((cell, column) => !(index > 0 && amount(column + 1))
           && /^[=+\-@\t\r]/.test(cell) && !/^-?\d+(\.\d+)?$/.test(cell) ? "'" + cell : cell)));
       expect(download.filename).toMatch(new RegExp('^' + name + '-\\d{4}-\\d{2}-\\d{4}-\\d{2}.*\\.csv$'));
     }
@@ -83,7 +86,7 @@ describe('report tables and CSV downloads', () => {
       const rows = renderedCells(tables[0]!);
       expect(rows[1]!.slice(-8)).toEqual(['10', '2', '1', '3', '0', '10', '2', '30.00%']);
       expect(rows[2]!.at(-1)).toBe('N/A');
-      expect(rows[2]![2]).toBe('In progress');
+      expect(rows[2]![1]).toBe('In progress');
     } else {
       expect(tables).toHaveLength(3);
       const usd = renderedCells(tables[0]!);
@@ -93,6 +96,16 @@ describe('report tables and CSV downloads', () => {
       expect(renderedCells(tables[1]!)[1]!.at(-1)).toBe('¥5,000');
       expect(renderedCells(tables[2]!)[1]!.at(-1)).toBe(formatMinorUnits(5000, 'KWD'));
     }
+  });
+
+  it('keeps both dates on a weekly attendance table, which has no month to name', async () => {
+    const service = client();
+    vi.mocked(service.attendance).mockResolvedValue({ ...attendanceFixture, granularity: 'week' });
+    mount(service);
+    const table = await screen.findByRole('table');
+    expect(within(table).getByRole('columnheader', { name: 'Start date' })).toBeDefined();
+    expect(within(table).getByRole('columnheader', { name: 'Before date' })).toBeDefined();
+    expect(within(table).queryByRole('columnheader', { name: 'Month' })).toBeNull();
   });
 
   it('filters attendance, includes missing zero periods, and requests weeks using the same month range', async () => {
@@ -219,8 +232,11 @@ describe('report tables and CSV downloads', () => {
 it('formats report ranges and calendar dates without raw ISO on screen', async () => {
   mount();
   const table = await screen.findByRole('table');
-  expect(table.textContent).toContain('Oct 1, 2026');
-  expect(table.textContent).not.toMatch(/2026-10-01/);
+  // A monthly report names each month once, in one column, as the coaching report does.
+  expect(within(table).getByRole('columnheader', { name: 'Month' })).toBeDefined();
+  expect(within(table).queryByRole('columnheader', { name: 'Before date' })).toBeNull();
+  expect(table.textContent).toContain('October 2026');
+  expect(table.textContent).not.toMatch(/2026-10/);
   expect(screen.getByText(/^Showing /).textContent).toMatch(/Showing [A-Z][a-z]+ \d{4} through [A-Z][a-z]+ \d{4}\./);
 });
 it('shows periods of nothing but zeros as an empty report, not a chart and table of zeros', async () => {

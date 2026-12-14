@@ -25,6 +25,8 @@ import { CardList } from './card-list.js';
 
 /** `settleDebit`: the owner-only record of a settled bank debit flagged for its Stripe customer. */
 export interface InvoiceAccess { record: boolean; refund: boolean; links: boolean; settleDebit?: boolean }
+/** How long a pay link sent or shown from here works. */
+const payLinkDays = 7;
 type Action = { kind: 'cash' | 'charge' | 'link' | 'receipt' | 'viewReceipt' | 'releaseHold' | 'releaseProcessing' | 'recordDebit' | 'voidInvoice' } | { kind: 'refund'; payment: Payment }
   | { kind: 'stripeRefund'; amountCents: number };
 /** A payment as the invoice detail sends it, with what a lost dispute took of it. */
@@ -143,7 +145,7 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
         if (uncertain && delivery !== 'copy') linkSend.resend();
         const sendGeneration = delivery !== 'copy' ? linkSend.generation({ gymId, invoiceId, delivery }) : undefined;
         const result = await client.link({ purpose: 'pay_invoice', householdId: invoice.householdId, invoiceId,
-          expiresAt: new Date(Date.now() + 7 * 86400_000).toISOString() }, sendGeneration,
+          expiresAt: new Date(Date.now() + payLinkDays * 86400_000).toISOString() }, sendGeneration,
           sms ? { channel: 'sms', ...(recipientMemberId ? { recipientMemberId } : {}) } : undefined);
         const unknown = sendGeneration ? linkSend.settle(result.data) : false;
         if (!sendGeneration) linkSend.reset();
@@ -273,7 +275,8 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
           </>}
           {action.kind === 'charge' && <p>{text('chargeHelp', { amount: amountDue })}</p>}
           {action.kind === 'link' && <>
-            <div className="flex items-center gap-1"><Label htmlFor={deliveryField}>{text('delivery')}</Label><HelpTip label={text('delivery')}>{text('smsHelp')}</HelpTip></div>
+            <p>{text('linkHelp', { amount: amountDue, days: formatCount(payLinkDays) })}</p>
+            <div className="flex items-center gap-1"><Label htmlFor={deliveryField}>{text('delivery')}</Label><HelpTip label={text('delivery')} className="relative -my-3">{text('smsHelp')}</HelpTip></div>
             <Select id={deliveryField} name="delivery" onChange={event => setShowLink(event.target.value === 'copy')}>
               <option value="email">{text('emailLink')}</option><option value="copy">{text('showLink')}</option>
               <option value="sms:household" disabled={!household.data?.sms?.notices || !household.data.sms.phoneValid}>

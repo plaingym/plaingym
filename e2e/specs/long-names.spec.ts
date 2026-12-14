@@ -125,6 +125,7 @@ for (const kind of ['class-packs', 'discounts'] as const) {
       ? { name, currency, amountCents: 9900, credits: 10 }
       : { name, currency, percentBasisPoints: 1000, duration: 'forever' });
     await admin(page, sandbox, owner, '/admin/billing/plans');
+    await page.getByRole('button', { name: kind === 'class-packs' ? 'Class packs' : 'Discounts', exact: true }).click();
     const edit = page.getByRole('button', { name: 'Edit ' + name, exact: true });
     // The card names the record in its heading; the edit button shows only "Edit" and carries the name in its accessible name.
     await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();

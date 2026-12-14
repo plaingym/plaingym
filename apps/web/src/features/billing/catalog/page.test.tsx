@@ -218,7 +218,7 @@ describe('catalog and member billing screens', () => {
     vi.mocked(api.call).mockRejectedValueOnce(new ApiError(409, 'conflict', ['revision_conflict']));
     start(<CatalogWorkspace gymId={id(1)} client={api}/>);
     fireEvent.click(await screen.findByRole('button', { name: section }));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit ' + record.name }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit ' + record.name }));
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Staff draft' } });
     if ('amountCents' in record) {
       fireEvent.change(screen.getByLabelText('Price (CAD)'), { target: { value: '40.29' } });
