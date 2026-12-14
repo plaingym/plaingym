@@ -247,7 +247,7 @@ describe('general settings timezone', () => {
     fireEvent.change(within(general).getByLabelText('Timezone'), { target: { value: 'PST' } });
     fireEvent.click(within(general).getByRole('button', { name: 'Save changes' }));
     await vi.waitFor(() => expect(within(general).getAllByRole('alert')).toHaveLength(4));
-    const said = { 'Gym name': 'Enter the gym', Timezone: 'Use UTC or a region', 'Country code': 'two-letter country code',
+    const said = { 'Gym name': 'Enter the gym', Timezone: 'Use UTC or a region', Country: 'two-letter country code',
       'Existing website URL': 'http:// or https://' };
     for (const [label, text] of Object.entries(said)) {
       const input = within(general).getByLabelText(label);
@@ -260,8 +260,8 @@ describe('general settings timezone', () => {
     expect(within(general).getByLabelText('Street address').getAttribute('aria-invalid')).toBe('false');
     // Every refused field has its place in the form, so the page shows no generic failure.
     expect(screen.queryByText('Unable to save or load settings.')).toBeNull();
-    fireEvent.change(within(general).getByLabelText('Country code'), { target: { value: 'CA' } });
-    expect(within(general).getByLabelText('Country code').getAttribute('aria-invalid')).toBe('false');
+    fireEvent.change(within(general).getByLabelText('Country'), { target: { value: 'CA' } });
+    expect(within(general).getByLabelText('Country').getAttribute('aria-invalid')).toBe('false');
     expect(within(general).getAllByRole('alert')).toHaveLength(3);
     expect(within(general).getByLabelText('Gym name').getAttribute('aria-invalid')).toBe('true');
   });
@@ -318,10 +318,12 @@ describe('general settings timezone', () => {
     expect(client.PATCH).toHaveBeenCalledWith('/api/settings', { signal: expect.any(AbortSignal), body: expect.objectContaining({
       address: { line1: '10 High St', line2: '', city: 'Manchester', region: '', postalCode: '', country: 'UK' },
     }) });
-    const countryInput = within(general).getByLabelText('Country code');
+    const countryInput = within(general).getByLabelText('Country');
     await vi.waitFor(() => expect(countryInput.getAttribute('aria-invalid')).toBe('true'));
-    const error = document.getElementById(countryInput.getAttribute('aria-describedby')!)!;
-    expect(error.textContent).toContain('two-letter country code');
+    const [help, error] = countryInput.getAttribute('aria-describedby')!.split(' ').map((id) => document.getElementById(id)!);
+    // The label alone doesn't say the field takes a code, and a typed name would be cut to two letters, so the hint stays visible.
+    expect(help!.textContent).toBe('Two-letter country code, such as US.');
+    expect(error!.textContent).toContain('two-letter country code');
   });
   it('sends uppercased country when changed from GB to canada, and sends address without country when emptied', async () => {
     client.PATCH.mockReset();
@@ -330,7 +332,7 @@ describe('general settings timezone', () => {
       message: 'The request is invalid.', details: { 'address.country': ['invalid'] } }, requestId: 'r' } })
       .mockImplementationOnce(async (_path: string, { body }: { body: Partial<GymSettings> }) => reply(200, { data: { ...stored, ...body, revision: 4 } }));
     const general = await renderForm(stored);
-    const countryInput = within(general).getByLabelText('Country code');
+    const countryInput = within(general).getByLabelText('Country');
     fireEvent.change(countryInput, { target: { value: 'canada' } });
     fireEvent.click(within(general).getByRole('button', { name: 'Save changes' }));
     await vi.waitFor(() => expect(countryInput.getAttribute('aria-invalid')).toBe('true'));
@@ -406,7 +408,7 @@ describe('general settings and the cached shell summary', () => {
     const general = await screen.findByRole('form', { name: 'Gym details' });
     expect(screen.getByTestId('preselected').textContent).toBe('none');
     expect(loadBootstrap).toHaveBeenCalledTimes(1);
-    fireEvent.change(within(general).getByLabelText('Country code'), { target: { value: 'gb' } });
+    fireEvent.change(within(general).getByLabelText('Country'), { target: { value: 'gb' } });
     fireEvent.click(within(general).getByRole('button', { name: 'Save changes' }));
     await vi.waitFor(() => expect(client.PATCH).toHaveBeenCalledWith('/api/settings', expect.objectContaining({ body: expect.objectContaining({ address: expect.objectContaining({ country: 'GB' }) }) })));
     await vi.waitFor(() => expect(screen.getByTestId('preselected').textContent).toBe('GB'));

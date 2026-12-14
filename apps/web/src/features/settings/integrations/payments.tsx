@@ -104,11 +104,9 @@ export function PaymentsIntegrationSection({ payments, editable, lastEventAt, st
     {editable && payments.configured && reconciliation && hasRestoreModeNote(reconciliation) && <p className="text-sm" role="note">{reconciliation.message}</p>}
     {gym.settings && <div className="grid min-w-0 gap-1">
       <CheckboxField role="switch" label={text('bankDebitsLabel')} checked={gym.settings.bankDebitsEnabled && eligible}
+        tip={eligible ? <HelpTip label={text('bankDebitsLabel')} className="-my-2"><p>{text('bankDebitsMore')}</p></HelpTip> : undefined}
         disabled={!editable || !eligible || busy || gym.failed} aria-describedby="bank-debits-help" onChange={event => void toggleBankDebits(event.target.checked)}/>
-      <div className="flex items-center gap-1">
-        <p id="bank-debits-help" className="text-sm text-muted-foreground">{text(eligible ? 'bankDebitsHelp' : 'bankDebitsCurrency')}</p>
-        {eligible && <HelpTip label={text('bankDebitsLabel')}><p>{text('bankDebitsMore')}</p></HelpTip>}
-      </div>
+      <p id="bank-debits-help" className="text-sm text-muted-foreground">{text(eligible ? 'bankDebitsHelp' : 'bankDebitsCurrency')}</p>
       {bankStatus.data && <p role="alert" className="text-sm">{text('bankDebitsWarning', { date: dateLabel(bankStatus.data) })}</p>}
     </div>}
     <FormMessage message={message}/>

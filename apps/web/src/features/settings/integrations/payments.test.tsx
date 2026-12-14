@@ -49,7 +49,12 @@ describe('Settings → Payments', () => {
       expect((toggle as HTMLInputElement).disabled).toBe(true);
       expect(screen.getByText('Bank payments are available for USD and CAD.')).toBeTruthy();
     } else {
-      await userEvent.setup().click(toggle);
+      expect(screen.getByText(/activate the method in Stripe first/i)).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'More about Accept bank payments' }).closest('label')).toBeNull();
+      const user = userEvent.setup();
+      await user.click(screen.getByRole('button', { name: 'More about Accept bank payments' }));
+      expect((await screen.findByRole('dialog', { name: 'Accept bank payments' })).textContent).toContain('Stripe Dashboard');
+      await user.click(toggle);
       await waitFor(() => expect((toggle as HTMLInputElement).checked).toBe(true));
       expect(client.PUT).toHaveBeenCalledWith('/api/settings/payments/bank-debits', { signal: expect.any(AbortSignal), body: { revision: settings.revision, bankDebitsEnabled: true } });
     }

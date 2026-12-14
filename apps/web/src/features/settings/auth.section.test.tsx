@@ -52,7 +52,7 @@ describe('Settings → Google sign-in', () => {
   });
   it('stores the gym’s client, then shows its ID and the secret only as set', async () => {
     section();
-    expect(await screen.findByText(/Google sign-in is off/)).toBeDefined();
+    expect(await screen.findByText(/Enter your gym's Google OAuth client/)).toBeDefined();
     expect(screen.getByText(window.location.origin + googleCallbackPath)).toBeDefined();
     const secret = screen.getByLabelText('Client secret') as HTMLInputElement;
     expect(secret.type).toBe('password');
@@ -74,7 +74,7 @@ describe('Settings → Google sign-in', () => {
   });
   it('refuses a client Google rejected with a field error, and warns when Google could not check one', async () => {
     section();
-    await screen.findByText(/Google sign-in is off/);
+    await screen.findByText(/Enter your gym's Google OAuth client/);
     server.PUT.mockResolvedValueOnce(refusal(400, 'reason', 'google_rejected'));
     await userEvent.type(screen.getByLabelText('Client ID'), 'wrong-client');
     await userEvent.type(screen.getByLabelText('Client secret'), 'wrong-secret');
@@ -163,7 +163,7 @@ describe('Settings → Google sign-in', () => {
   });
   it('shows a Google refusal once, on the focused alert, while the sr-only line still describes both fields', async () => {
     section();
-    await screen.findByText(/Google sign-in is off/);
+    await screen.findByText(/Enter your gym's Google OAuth client/);
     server.PUT.mockResolvedValueOnce(refusal(400, 'reason', 'google_rejected'));
     const clientId = screen.getByLabelText('Client ID');
     await userEvent.type(clientId, 'wrong-client');
@@ -205,11 +205,11 @@ describe('Settings → Google sign-in', () => {
   });
   it('checks the Google client only when it is saved, not as it is typed', async () => {
     section();
-    await screen.findByText(/Google sign-in is off/);
+    await screen.findByText(/Enter your gym's Google OAuth client/);
     const clientId = screen.getByLabelText('Client ID'), secret = screen.getByLabelText('Client secret');
     await userEvent.type(clientId, 'test123');
     await userEvent.tab();
-    expect(described(clientId)).toContain('Google checks the client ID and secret when you save.');
+    expect(described(clientId)).toContain('Checked with Google on save.');
     expect(described(clientId)).not.toContain('Looks right');
     expect(described(secret)).not.toContain('Looks right');
     expect(clientId.getAttribute('aria-invalid')).toBeNull();
@@ -275,7 +275,7 @@ describe('Settings → Google sign-in', () => {
 
     status = 200;
     await userEvent.click(screen.getByRole('button', { name: 'Reload' }));
-    expect(await screen.findByText(/Google sign-in is off/)).toBeDefined();
+    expect(await screen.findByText(/Enter your gym's Google OAuth client/)).toBeDefined();
     expect(screen.getByLabelText('Client ID')).toBeDefined();
     expect(googleCalls()).toHaveLength(2);
 
@@ -283,7 +283,7 @@ describe('Settings → Google sign-in', () => {
     server.GET.mockClear();
     cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<QueryClientProvider client={cache}><SettingsHarness/></QueryClientProvider>);
-    expect(await screen.findByText(/Google sign-in is off/)).toBeDefined();
+    expect(await screen.findByText(/Enter your gym's Google OAuth client/)).toBeDefined();
     expect(googleCalls()).toHaveLength(1);
   });
   it.each([
@@ -387,7 +387,7 @@ describe('Settings → Google sign-in', () => {
   });
   it('retries a failed read of both the gym and the Google settings with one button', async () => {
     section();
-    await screen.findByText(/Google sign-in is off/);
+    await screen.findByText(/Enter your gym's Google OAuth client/);
     await userEvent.type(screen.getByLabelText('Client ID'), 'typed-client');
     await userEvent.type(screen.getByLabelText('Client secret'), 'typed-secret');
     await waitFor(() => expect(cache.getQueryState(gymSettingsKey)?.status).toBe('success'));
@@ -403,7 +403,7 @@ describe('Settings → Google sign-in', () => {
   });
   it('aborts a save that times out', async () => {
     section();
-    expect(await screen.findByText(/Google sign-in is off/)).toBeDefined();
+    expect(await screen.findByText(/Enter your gym's Google OAuth client/)).toBeDefined();
     const stalled = stalledRequests(), timers = holdTimeouts();
     try {
       server.PUT.mockImplementation(stalled.answer);

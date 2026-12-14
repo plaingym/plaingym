@@ -103,6 +103,14 @@ describe('PhoneInput', () => {
     expect(number().getAttribute('autocomplete')).toBe('tel');
   });
 
+  it('puts the choice beside the number by the field\'s own width, not the screen\'s', () => {
+    render(<Harness onChange={vi.fn()}/>);
+    const row = number().parentElement!;
+    expect(row.parentElement!.classList.contains('@container')).toBe(true);
+    expect([...row.classList]).toEqual(expect.arrayContaining(['flex-col', '@min-[26rem]:flex-row']));
+    expect(row.classList.contains('sm:flex-row')).toBe(false);
+  });
+
   it('shows an error under the field and marks the number invalid', () => {
     const { rerender } = render(<PhoneInput id="phone" label="Phone" value="" onChange={vi.fn()} hint="Set the country."/>);
     expect(number().getAttribute('aria-invalid')).toBeNull();

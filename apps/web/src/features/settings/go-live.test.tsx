@@ -76,6 +76,11 @@ describe('go-live settings', () => {
     expect(within(billing.closest('li')!).getByText('Off')).toBeDefined();
     expect(screen.getByRole('button', { name: 'Turn on: Member emails' })).toBeDefined();
     expect(screen.getByRole('button', { name: 'Turn on: Member texts' })).toBeDefined();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'More about Member texts' }));
+    const tip = await screen.findByRole('dialog', { name: 'Member texts' });
+    expect(tip.textContent).toContain('daily cap');
+    expect(tip.textContent).toContain('Owner test texts are exempt');
   });
   it('holds every switch off on a test install, with the checklist saying why, and still turns one off', async () => {
     const testInstall = { data: { ...checklist(3, false, true).data, items: [{ id: 'test_install', status: 'needs_attention', message: 'Message for test_install' },

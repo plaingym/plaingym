@@ -109,9 +109,10 @@ describe('shared page components', () => {
   });
   it('labels form controls and badges', () => {
     render(<><label htmlFor="status">Status</label><Select id="status"><option>Active</option></Select>
-      <CheckboxField label="Active only" defaultChecked /><Badge tone="success">Active</Badge></>);
+      <CheckboxField label="Active only" defaultChecked tip={<button type="button">Tip</button>} /><Badge tone="success">Active</Badge></>);
     expect(screen.getByLabelText('Status').tagName).toBe('SELECT');
     expect((screen.getByLabelText('Active only') as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByRole('button', { name: 'Tip' }).closest('label')).toBeNull();
     expect(screen.getAllByText('Active').length).toBe(2);
   });
 });

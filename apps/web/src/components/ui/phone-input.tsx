@@ -33,17 +33,18 @@ export function PhoneInput({ id, label, value, onChange, defaultCountry, hint, e
   };
   const hintId = id + '-hint', errorId = id + '-error';
   const describedBy = [hint ? hintId : '', error ? errorId : ''].filter(Boolean).join(' ') || undefined;
-  return <div className="grid min-w-0 gap-2">
+  return <div className="@container grid min-w-0 content-start gap-2">
     <Label htmlFor={id}>{label}</Label>
-    {/* Stacked at every width: the forms put this in a half-width column, where a row would squeeze the number below 44 px. */}
-    <div className="flex min-w-0 flex-col gap-2">
+    {/* One row only where the field itself is wide enough: forms put it in narrow columns at every screen size, where a row would
+        hide the number and the calling code. */}
+    <div className="flex min-w-0 flex-col gap-2 @min-[26rem]:flex-row">
       {/* A + number carries its own code, so the select shows no country rather than one the value doesn't use. */}
-      <Select id={id + '-country'} aria-label={t('shell/phone:country')} value={number.trim().startsWith('+') ? '' : country}
+      <Select id={id + '-country'} aria-label={t('shell/phone:country')} className="@min-[26rem]:min-w-0 @min-[26rem]:flex-1" value={number.trim().startsWith('+') ? '' : country}
         onChange={(event) => update({ country: event.target.value, number })}>
         <option value="">{t('shell/phone:choose')}</option>
         {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
       </Select>
-      <Input id={id} type="tel" inputMode="tel" autoComplete={autoComplete} maxLength={maxLength} className="min-w-0" value={number}
+      <Input id={id} type="tel" inputMode="tel" autoComplete={autoComplete} maxLength={maxLength} className="min-w-0 @min-[26rem]:w-48 @min-[26rem]:shrink-0" value={number}
         aria-invalid={error ? true : undefined} aria-describedby={describedBy}
         onChange={(event) => {
           const next = event.target.value;

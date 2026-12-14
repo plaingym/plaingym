@@ -9,10 +9,12 @@ export function Select({ className, ...props }: ComponentProps<'select'>) {
 export function Textarea({ className, ...props }: ComponentProps<'textarea'>) {
   return <textarea className={cn('flex min-h-24 w-full rounded-md border border-input bg-background px-3 py-2 text-base shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50', className)} {...props} />;
 }
-/** A checkbox inside its label, so the whole row is a 44 px touch target. */
-export function CheckboxField({ label, className, ...props }: Omit<ComponentProps<'input'>, 'type'> & { label: ReactNode }) {
-  return <label className={cn('flex min-h-11 cursor-pointer items-center gap-3 text-sm', className)}>
+/** A checkbox inside its label, so the whole row is a 44 px touch target, with an optional `HelpTip` beside it. */
+export function CheckboxField({ label, tip, className, ...props }: Omit<ComponentProps<'input'>, 'type'> & { label: ReactNode; tip?: ReactNode }) {
+  const control = <label className={cn('flex min-h-11 cursor-pointer items-center gap-3 text-sm', !tip && className)}>
     <input type="checkbox" className="size-5 shrink-0 accent-primary" {...props} />
     <span>{label}</span>
   </label>;
+  if (!tip) return control;
+  return <div className={cn('flex min-h-11 items-center gap-1', className)}>{control}{tip}</div>;
 }

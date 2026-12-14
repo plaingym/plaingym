@@ -12,6 +12,7 @@ import { Alert } from '../../components/ui/alert.js';
 import { LoadingState } from '../../components/ui/states.js';
 import { Badge } from '../../components/ui/table.js';
 import { Dialog } from '../../components/ui/dialog.js';
+import { HelpTip } from '../../components/ui/help-tip.js';
 import { CheckboxField } from '../../components/ui/select.js';
 import { goLiveKey, parseChecklist, useGoLiveChecklist, type Checklist } from './go-live-query.js';
 import { hasRestoreModeNote } from './restore-mode-note.js';
@@ -257,7 +258,11 @@ export function GoLiveSettings() {
         // A local test install refuses to turn a switch on (the checklist's first item says why); turning one off still works.
         const held = !on && checklist.items.some(item => item.id === 'test_install');
         return <li key={name} className="flex flex-col gap-3 rounded-lg border border-border p-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="min-w-0"><p className="font-medium">{label(name)}: <span>{label(on ? 'on' : 'off')}</span></p>
+          <div className="min-w-0">
+            <div className="flex items-center gap-1">
+              <p className="font-medium">{label(name)}: <span>{label(on ? 'on' : 'off')}</span></p>
+              {name === 'memberSmsEnabled' && <HelpTip label={label(name)} className="-my-2"><p>{label('memberSmsCapHelp')}</p></HelpTip>}
+            </div>
             <p className="text-sm text-muted-foreground">{label(name === 'billingEnabled' ? 'billingHelp' : name === 'memberEmailsEnabled' ? 'memberEmailsHelp' : 'memberSmsHelp')}</p></div>
           <Button ref={(element) => { switches.current[name] = element; }} className="shrink-0" variant={on ? 'outline' : 'default'} disabled={locked || held} aria-pressed={on}
             aria-label={label('toggleNamed', { action, name: label(name) })} onClick={() => void toggle(name)}>{action}</Button>

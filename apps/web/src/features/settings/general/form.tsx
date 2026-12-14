@@ -131,8 +131,10 @@ export function GeneralSettingsForm() {
           help={<p id={fieldId + '-timezone-help'} className="text-sm text-muted-foreground">{text('timezoneHelp')}</p>}>
           <Input name="timezone" required defaultValue={settings.timezone} {...invalid('timezone', fieldId + '-timezone-help')}/></Field>
         {(['line1', 'line2', 'city', 'region', 'postalCode', 'country'] as const).map((key) =>
-          <Field key={key} label={text(key === 'line1' ? 'address' : key === 'line2' ? 'addressLine2' : key)} className={key === 'line1' || key === 'line2' ? 'sm:col-span-2' : ''} {...errorOf(key)}>
-            <Input name={key} defaultValue={settings.address[key] ?? ''} {...(key === 'country' ? { maxLength: 2, autoCapitalize: 'characters' } : {})} {...invalid(key)}/></Field>)}
+          <Field key={key} label={text(key === 'line1' ? 'address' : key === 'line2' ? 'addressLine2' : key)} className={key === 'line1' || key === 'line2' ? 'sm:col-span-2' : ''} {...errorOf(key)}
+            help={key === 'country' && <p id={fieldId + '-country-help'} className="text-sm text-muted-foreground">{text('countryHelp')}</p>}>
+            <Input name={key} defaultValue={settings.address[key] ?? ''} {...(key === 'country' ? { maxLength: 2, autoCapitalize: 'characters' } : {})}
+              {...invalid(key, key === 'country' ? fieldId + '-country-help' : undefined)}/></Field>)}
         <BrandFields branding={settings.branding} invalid={invalid} errorOf={errorOf}
           background={<DisplayBackground settings={settings} save={gym.save} disabled={gym.failed}/>}>
           <Field label={text('primaryColor')} {...errorOf('primaryColor')}><Input type="color" name="primaryColor" defaultValue={settings.branding.primaryColor ?? '#2563eb'} className="w-24 p-1" {...invalid('primaryColor')}/></Field>
