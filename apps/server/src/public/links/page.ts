@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { jsx } from 'hono/jsx';
 import type { Translator } from '@plaingym/shared';
-import type { PortalSignedLinkData, WaiverTemplate } from '@plaingym/shared/contracts';
+import type { PortalSignedLinkData, PublicBranding, WaiverTemplate } from '@plaingym/shared/contracts';
 import { zonedInstant } from '@plaingym/shared/time';
 import { cardChargeIssue } from '@plaingym/shared/money';
 import { needsGuardian } from '../../areas/waivers/snapshot.js';
@@ -18,6 +18,8 @@ const h = jsx;
 export interface PageInput {
   gymName?: string;
   logoKey?: string | null;
+  /** The light or dark look the gym's brand colors set; unset follows the device. */
+  scheme?: PublicBranding['scheme'];
   /** The phone number and email address the gym published for visitors, shown under the page's content. */
   contact?: PublicContact;
   documentBase?: string;
@@ -42,7 +44,7 @@ export function linkPage(input: PageInput) {
   const { language } = input;
   return language ? withLocale({ language, formattingLocale: input.locale ?? language }, () => linkDocument(input)) : linkDocument(input);
 }
-function linkDocument({ data, state, portalClaim, keepCard, processing = false, tablet = false, now, timezone, language, locale: formats, t, documentBase, gymName, logoKey, contact: published = {} }: PageInput) {
+function linkDocument({ data, state, portalClaim, keepCard, processing = false, tablet = false, now, timezone, language, locale: formats, t, documentBase, gymName, logoKey, scheme, contact: published = {} }: PageInput) {
   const locale = formats ?? currentFormattingLocale(), lang = language ?? formats ?? currentLanguage();
   // A shared tablet waits for the next person at the gym, so it shows no contact card and its messages say to ask at the gym.
   const contact: PublicContact = tablet || state === 'cleared' ? {} : published;
@@ -142,9 +144,9 @@ function linkDocument({ data, state, portalClaim, keepCard, processing = false, 
     h('p', { class: 'break-words', 'data-announcement-status': true }, announcementText(data.optedOut ? 'unsubscribed' : 'subscribed', { name: data.member.firstName + ' ' + data.member.lastName })),
     h('p', null, announcementText('help')),
     h('button', { type: 'button', class: button, 'data-announcement-opt-out': String(!data.optedOut) }, announcementText(data.optedOut ? 'resubscribe' : 'unsubscribe'))) : null;
-  return '<!doctype html>' + h('html', { lang, class: 'theme-system' },
+  return '<!doctype html>' + h('html', { lang, class: scheme ?? 'theme-system' },
     h('head', null, h('meta', { charset: 'utf-8' }), h('meta', { name: 'viewport', content: 'width=device-width, initial-scale=1' }),
-      h('meta', { name: 'color-scheme', content: 'light dark' }),
+      h('meta', { name: 'color-scheme', content: scheme ?? 'light dark' }),
       h('meta', { name: 'robots', content: 'noindex, nofollow' }), h('title', null, gymName ? title + ' · ' + gymName : title), h('link', { rel: 'stylesheet', href: '/l/styles.css' }),
       h('link', { rel: 'stylesheet', href: '/public/pages/theme.css' }),
       data || (tablet && state === 'alreadyDone') ? h('script', { src: '/l/client.js', defer: true }) : null),

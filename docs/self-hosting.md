@@ -459,6 +459,12 @@ public contact details as needing attention. With the website off,
 `/` sends visitors to the member portal and the website's other pages answer 404;
 `/join`, `/trial`, `/drop-in` and the portal work either way.
 
+**Settings → Gym details → Brand** can also set an accent color, background and card
+colors, heading and body fonts, corner rounding, light or dark display screens and a
+display background image. These restyle the public pages, signed links, the member
+portal, the kiosk and the display screens, not the website or the staff admin.
+A background or card color too close to mid-tone to read text on is refused.
+
 ## Day to day
 
 | Task | How |

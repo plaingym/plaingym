@@ -14,13 +14,15 @@ import { Label } from '../../../components/ui/label.js';
 import { CheckboxField } from '../../../components/ui/select.js';
 import { ErrorState, LoadingState } from '../../../components/ui/states.js';
 import { LanguageRegionForm } from './language.js';
+import { BrandFields, brandFields, brandTokens, DisplayBackground } from './brand.js';
 const text = (key: string) => t('settings/settings:' + key);
 /** The general form's inputs, by the name the server's `details` end with (`address.country` is `country`). */
 const generalFields = ['name', 'timezone', 'line1', 'line2', 'city', 'region', 'postalCode', 'country', 'primaryColor',
-  'websiteEnabled', 'existingSiteUrl'] as const;
+  ...brandFields, 'websiteEnabled', 'existingSiteUrl'] as const;
 type GeneralField = typeof generalFields[number];
 const fieldMessages: Partial<Record<GeneralField, string>> = { name: 'nameInvalid', timezone: 'timezoneInvalid', country: 'countryInvalid',
-  primaryColor: 'primaryColorInvalid', existingSiteUrl: 'existingSiteInvalid' };
+  primaryColor: 'primaryColorInvalid', accentColor: 'primaryColorInvalid', backgroundColor: 'surfaceUnreadable',
+  surfaceColor: 'surfaceUnreadable', existingSiteUrl: 'existingSiteInvalid' };
 /**
  * The fields a refusal names. The server names each with a code (`details`), never with its message; `other` is set
  * when it also names something the form has no input for.
@@ -86,7 +88,8 @@ export function GeneralSettingsForm() {
             ...(value('timezone') !== settings.timezone ? { timezone: value('timezone') } : {}),
             ...(addressChanged ? { address } : {}),
             // A queued website upload may have changed the logo since this form was submitted; without cached settings, keep the loaded logo.
-            branding: { primaryColor: value('primaryColor'), logoKey: (cache.getQueryData<{ settings: GymSettings }>(gymSettingsKey)?.settings ?? settings).branding.logoKey ?? null },
+            branding: { primaryColor: value('primaryColor'), logoKey: (cache.getQueryData<{ settings: GymSettings }>(gymSettingsKey)?.settings ?? settings).branding.logoKey ?? null,
+              ...brandTokens(form, settings.branding) },
             websiteEnabled: form.has('websiteEnabled'), existingSiteUrl: value('existingSiteUrl') || null } });
         }
         return api.PATCH('/api/settings/booking', { signal, body: {
@@ -124,7 +127,10 @@ export function GeneralSettingsForm() {
         {(['line1', 'line2', 'city', 'region', 'postalCode', 'country'] as const).map((key) =>
           <Field key={key} label={text(key === 'line1' ? 'address' : key === 'line2' ? 'addressLine2' : key)} className={key === 'line1' || key === 'line2' ? 'sm:col-span-2' : ''} {...errorOf(key)}>
             <Input name={key} defaultValue={settings.address[key] ?? ''} {...(key === 'country' ? { maxLength: 2, autoCapitalize: 'characters' } : {})} {...invalid(key)}/></Field>)}
-        <Field label={text('primaryColor')} {...errorOf('primaryColor')}><Input type="color" name="primaryColor" defaultValue={settings.branding.primaryColor ?? '#2563eb'} className="w-24 p-1" {...invalid('primaryColor')}/></Field>
+        <BrandFields branding={settings.branding} invalid={invalid} errorOf={errorOf}
+          background={<DisplayBackground settings={settings} save={gym.save} disabled={gym.failed}/>}>
+          <Field label={text('primaryColor')} {...errorOf('primaryColor')}><Input type="color" name="primaryColor" defaultValue={settings.branding.primaryColor ?? '#2563eb'} className="w-24 p-1" {...invalid('primaryColor')}/></Field>
+        </BrandFields>
         <Field className="sm:col-span-2" {...errorOf('websiteEnabled')}>
           <CheckboxField name="websiteEnabled" defaultChecked={settings.websiteEnabled} label={text('website')} {...invalid('websiteEnabled')}/></Field>
         <Field label={text('existingSite')} className="sm:col-span-2" {...errorOf('existingSiteUrl')}><Input type="url" name="existingSiteUrl" defaultValue={settings.existingSiteUrl ?? ''} {...invalid('existingSiteUrl')}/></Field>

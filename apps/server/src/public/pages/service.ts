@@ -21,6 +21,8 @@ import type { Uploads } from '../../infra/storage/index.js';
 import { reservePublicIntake } from '../../core/rate-limit-intake.js';
 import { createDropInCleanup, dropInAdmissionWindowMs } from './pages.cleanup.js';
 import { publicContact } from './contact.js';
+import { brandCss, brandScheme, displayBackgroundVersion, type BrandScreen } from './theme.js';
+import { createDisplayBackgrounds, displayBackgroundPrefix } from './brand-images.js';
 
 export interface PublicPagesOptions {
   scope?: typeof forGym;
@@ -43,8 +45,9 @@ const imageMissing = (): never => { throw new AppError('not_found', 'Image not f
 /** The core public pages share the gym's public contacts without depending on the website module. */
 export async function readPublicBranding(tx: Transaction, gymId: string) {
   const { gym, module } = await readGymAndModuleSettings(tx, gymId, 'website');
+  const scheme = brandScheme(gym.branding);
   return c.publicBrandingSchema.parse({ name: gym.name, revision: gym.revision, logoKey: gym.branding.logoKey ?? null,
-    primaryColor: gym.branding.primaryColor ?? null, address: gym.address, ...publicContact(module.value) });
+    primaryColor: gym.branding.primaryColor ?? null, address: gym.address, ...(scheme ? { scheme } : {}), ...publicContact(module.value) });
 }
 /** The same read in its own short transaction, for pages outside the core public routes (signed links). */
 export const publicBrandingReader = (scope: typeof forGym = forGym) => (gymId: string) => scope(gymId, tx => readPublicBranding(tx, gymId));
@@ -283,6 +286,17 @@ export function createPublicPagesService(options: PublicPagesOptions) {
       if (!key || !options.uploadsFor || version !== logoVersion(key)) return missing();
       return serveGymImage(await options.uploadsFor(gymId), gymId, key);
     },
+    /** The gym's brand stylesheet for one kind of screen. */
+    async brandCss(gymId: string, screen: BrandScreen) {
+      return brandCss((await scope(gymId, tx => readGymSettings(tx, gymId))).branding, screen);
+    },
+    /** Only the current display background is served, and only from the gym's own brand folder. */
+    async displayBackground(gymId: string, version: string) {
+      const key = (await scope(gymId, tx => readGymSettings(tx, gymId))).branding.displayBackgroundKey;
+      if (!key || !options.uploadsFor || displayBackgroundVersion(key) !== version) return missing();
+      return serveGymImage(await options.uploadsFor(gymId), gymId, key, displayBackgroundPrefix(gymId));
+    },
+    displayBackgrounds: createDisplayBackgrounds({ scope, clock, ...(options.uploadsFor ? { uploadsFor: options.uploadsFor } : {}) }),
     /** `language`: the one the visitor chose with the switcher, kept on the new member and lead. */
     async trial(gymId: string, body: unknown, timezone: string, requestId?: string, language?: string) {
       const id = await prospect(gymId, c.publicTrialRequestSchema.parse(body), timezone, { action: 'public.trial.received', source: 'trial_form', language });

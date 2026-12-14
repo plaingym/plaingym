@@ -11,6 +11,7 @@ import { route, type RouteRegistration } from '../../core/registry.js';
 import { sandboxSettings } from '../../demo/config.js';
 import { currentDemoGym } from '../../demo/request.js';
 import { createSettingsService } from '../settings/settings.js';
+import { brandScheme } from '../../public/pages/theme.js';
 import { displayPageDirectives } from './hub.page.js';
 import { displayPageResponses, tokenParams } from './hub.routes.js';
 import { createLeaderboardQuery, createLeaderboardSettingsService, type LeaderboardSettingsService } from './leaderboard.js';
@@ -112,7 +113,7 @@ export function createLeaderboardRoutes(options: LeaderboardRouteOptions = {}): 
       // Only in a demo gym does the address choose a style, for this visitor alone; elsewhere the gym's setting decides.
       const chosen = switcher ? leaderboardStyleSchema.safeParse(c.req.query('style')).data : undefined, style = chosen ?? current.style;
       // A shared screen shows the gym's language and formats, whoever opened it.
-      return c.html(withLocale(personLocale(null, context.gym), () => leaderboardPage({ gymName: gym.name, board,
+      return c.html(withLocale(personLocale(null, context.gym), () => leaderboardPage({ gymName: gym.name, scheme: brandScheme(gym.branding, 'display'), board,
         path: chosen ? styledPath(path, chosen) : path, t, style, draw: leaderboardBoards[style],
         ...(switcher ? { switcher: { path } } : {}) })), 200);
     }),

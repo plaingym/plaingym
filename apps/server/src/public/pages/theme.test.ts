@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
+import { brandPalettes } from '@plaingym/shared/brand';
+import type { GymBranding } from '@plaingym/shared/contracts';
 import { themeCss } from './page.js';
+import { brandCss, brandFontFiles, brandScheme, displayBackgroundVersion } from './theme.js';
 
 it('measures dark contrast against the dark surfaces in the shared stylesheet', () => {
   const css = readFileSync(fileURLToPath(new URL('../../../../web/src/app/styles.css', import.meta.url)), 'utf8');
@@ -62,4 +65,102 @@ it.each(['#155e55', '#08152E', '#7a1020'])('lifts a dark brand color %s to a bri
 
 it.each([null, '', '#12a', '#00112233', '#001122}', 'red; background:url(https://invalid.example)'])('rejects invalid brand color %s', value => {
   expect(themeCss(value)).toBe('');
+});
+
+describe('brand tokens', () => {
+  const image = '01900000-0000-7000-8000-000000000001/brand/display/01900000-0000-7000-8000-0000000000aa';
+  const tokens = (css: string, selector: string) => Object.fromEntries([...css.slice(css.indexOf(selector)).split('}')[0]!
+    .matchAll(/--color-([a-z-]+):(#[0-9a-f]{6})/g)].map(match => [match[1]!, match[2]!]));
+
+  it('repeats the palettes of the shared stylesheet', () => {
+    const css = readFileSync(fileURLToPath(new URL('../../../../web/src/app/styles.css', import.meta.url)), 'utf8');
+    const read = (block: string) => Object.fromEntries([...block.matchAll(/--color-([a-z-]+): (#[0-9a-f]{6});/g)].map(match => [match[1]!, match[2]!]));
+    expect(read(css.match(/@theme \{([^}]*)\}/)![1]!)).toEqual(brandPalettes.light);
+    expect(read(css.match(/\.theme-system \{([^}]*--color-background[^}]*)\}/)![1]!)).toEqual(brandPalettes.dark);
+  });
+
+  it('changes nothing for a gym with only a primary color', () => {
+    const branding: GymBranding = { primaryColor: '#6587a8', logoKey: 'logo', accentColor: null };
+    expect(brandCss(branding)).toBe(themeCss('#6587a8'));
+    expect(brandCss(branding, 'display')).toBe(themeCss('#6587a8'));
+    expect(brandCss(branding, 'app')).toBe('');
+    expect(brandCss(branding)).toMatch(/^:root\{[^}]+\}@media screen\{\.dark\{[^}]+\}\}@media screen and \(prefers-color-scheme: dark\)\{\.theme-system\{[^}]+\}\}$/);
+    expect(brandCss({})).toBe('');
+    expect(brandScheme(branding, 'display')).toBeUndefined();
+  });
+
+  it.each(['#ffff00', '#00ffff', '#9a3412'])('adjusts the accent %s until it reads on both of the app\'s surfaces, leaving them alone', (accentColor) => {
+    const css = brandCss({ accentColor }, 'app'), root = tokens(css, ':root{');
+    for (const [selector, palette] of [[':root{', brandPalettes.light], ['.dark{', brandPalettes.dark]] as const) {
+      const found = tokens(css, selector);
+      for (const surface of [palette.background, palette.card]) expect(contrast(found['brand-accent']!, surface)).toBeGreaterThanOrEqual(4.5);
+      expect(found).not.toHaveProperty('background');
+      // The brand's `:root` comes after the shared stylesheet's dark palette, so on a dark screen it wins unless repeated.
+      const shown = { ...palette, ...root, ...found };
+      expect(contrast(palette['secondary-foreground'], shown.secondary)).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(palette['accent-foreground'], shown.accent)).toBeGreaterThanOrEqual(4.5);
+    }
+    expect(css).toContain('h1,h2{color:var(--color-brand-accent)}');
+    expect(css).not.toContain('data-theme-choice');
+  });
+
+  it.each([
+    ['light', { backgroundColor: '#fff7ed', surfaceColor: '#ffffff', primaryColor: '#ffee00', accentColor: '#f0f0f0' }],
+    ['dark', { backgroundColor: '#1a0f2e', primaryColor: '#08152e', accentColor: '#101010' }],
+  ] as const)('fixes every screen %s for the gym\'s own surfaces, with all text readable', (scheme, branding) => {
+    for (const screen of ['page', 'display', 'app'] as const) {
+      const css = brandCss(branding, screen), found = tokens(css, ':root,');
+      expect(css).toContain(`color-scheme:${scheme}`);
+      expect(found.background).toBe(branding.backgroundColor);
+      for (const surface of [found.background!, found.card!]) {
+        for (const text of ['foreground', 'muted-foreground', 'destructive', 'success', 'warning', 'brand-accent'])
+          expect(contrast(found[text]!, surface), `${text} on ${surface}`).toBeGreaterThanOrEqual(4.5);
+        for (const outline of ['border', 'input', 'ring']) expect(contrast(found[outline]!, surface), outline).toBeGreaterThanOrEqual(3);
+        expect(contrast(found.primary!, surface)).toBeGreaterThanOrEqual(3);
+      }
+      expect(contrast(found['secondary-foreground']!, found.secondary!)).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(found['primary-foreground']!, found.primary!)).toBeGreaterThanOrEqual(4.5);
+      expect(css.includes('[data-theme-choice]{display:none}')).toBe(screen === 'app');
+      expect(brandScheme(branding, screen)).toBe(scheme);
+    }
+  });
+
+  it('keeps the timer\'s warning clock readable on the gym\'s own light background', () => {
+    for (const backgroundColor of ['#ffffff', '#dcdcdc']) {
+      const found = Object.fromEntries([...brandCss({ backgroundColor }, 'display').matchAll(/--color-([a-z0-9-]+):(#[0-9a-f]{6})/g)].map(match => [match[1]!, match[2]!]));
+      expect(found.background).toBe(backgroundColor);
+      for (const surface of [found.background!, found.card!]) expect(contrast(found['amber-600']!, surface)).toBeGreaterThanOrEqual(3);
+    }
+  });
+
+  it('serves the chosen fonts from the app and sets the corner rounding', () => {
+    const css = brandCss({ headingFont: 'oswald', bodyFont: 'inter', cornerRadius: 'square' }, 'app');
+    expect(css).toContain("@font-face{font-family:'Brand oswald'");
+    expect(css).toContain('url(/public/pages/fonts/inter-latin-ext.woff2)');
+    expect(css).toContain("--font-sans:'Brand inter'");
+    expect(css).toContain("h1,h2,h3,legend{font-family:'Brand oswald'");
+    expect(css).toContain('--radius-lg:0');
+    expect(css).not.toMatch(/url\((?!\/public\/pages\/fonts\/)/);
+    expect(brandCss({ cornerRadius: 'large' })).toContain('--radius-lg:16px');
+    for (const file of brandFontFiles) expect(existsSync(fileURLToPath(new URL('../../assets/brand-fonts/' + file, import.meta.url))), file).toBe(true);
+  });
+
+  it('gives the displays their own light or dark look and the background image', () => {
+    const branding: GymBranding = { backgroundColor: '#ffffff', displayScheme: 'dark', displayBackgroundKey: image };
+    expect(brandScheme(branding)).toBe('light');
+    expect(brandScheme(branding, 'display')).toBe('dark');
+    const css = brandCss(branding, 'display');
+    // Light surfaces don't fit a dark display: it keeps the app's own dark ones.
+    expect(css).not.toContain('color-scheme:light');
+    expect(css).toContain('url(/public/pages/display-background/01900000-0000-7000-8000-0000000000aa)');
+    for (const screen of ['page', 'app'] as const) expect(brandCss(branding, screen)).not.toContain('display-background');
+    expect(displayBackgroundVersion('../brand/display/x')).toBeUndefined();
+  });
+
+  it('keeps anything that is not a listed value out of the stylesheet', () => {
+    const hostile = 'red;}body{display:none';
+    const css = brandCss({ accentColor: hostile, backgroundColor: hostile, surfaceColor: hostile, headingFont: hostile as 'inter',
+      bodyFont: '__proto__' as 'inter', cornerRadius: 'constructor' as 'small', displayBackgroundKey: 'x/brand/display/)}body{' }, 'display');
+    expect(css).toBe('');
+  });
 });

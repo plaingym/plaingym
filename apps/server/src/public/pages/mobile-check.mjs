@@ -10,6 +10,7 @@ import { createApp } from '../../core/app.ts';
 import { withLocale } from '../../core/context-locale.ts';
 import { TestClock } from '../../core/clock.ts';
 import { createPublicRoutes } from './pages.routes.ts';
+import { themeCss } from './theme.ts';
 import { authorize } from '../../areas/staff/auth.permissions.ts';
 import { buildLinkStyles } from '../links/styles.build.mjs';
 import { demoSignaturePng } from '../../demo/seed/waivers-image.ts';
@@ -27,6 +28,7 @@ const templates = [{ id: '01900000-0000-7000-8000-000000000002', name: 'Particip
 const calls = [];
 const service = {
   async config() { return { data: { gym: { name: 'North Community Academy', revision: 1, logoKey: null, primaryColor: '#ffff00' }, dropInFee: { amountCents: 2500, currency: 'CAD', plusTax: true } } }; },
+  async brandCss() { return themeCss('#ffff00'); },
   async required() { return templates; },
   async trial(_gym, body) { calls.push({ kind: 'trial', body }); return { data: { status: 'received' } }; },
   async admit(_gym, body) { calls.push({ kind: 'admit', body }); return { data: body.signatures.map(s => ({ templateId: s.templateId, templateVersion: s.templateVersion,

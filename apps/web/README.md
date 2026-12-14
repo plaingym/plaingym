@@ -290,6 +290,14 @@ surface text token at 4.5:1 on `background`, `card`, `muted` and `secondary`, an
 (`primary`, `destructive`), the only surfaces they are used on. Border, input and
 ring tokens reach 3:1 on `background`.
 
+**Gym brand.** The member portal and the kiosk call `useBrandTheme()`
+(`src/app/brand.ts`), which loads the server's brand stylesheet while they are
+mounted when the gym set any brand token beyond its primary color. When the
+gym's background or card color sets light or dark, the shell holds `<html>` to
+it and the stylesheet hides the **Account** theme choice (`data-theme-choice`).
+The admin never loads it. `@plaingym/shared/brand` repeats the two palettes for
+the server; a test compares them with `styles.css`.
+
 `pnpm lint` checks class names and inline styles throughout `src/` with
 `theme/raw-color`. Use semantic tokens in place of Tailwind palette utilities,
 literal CSS color values and named colors. Color input

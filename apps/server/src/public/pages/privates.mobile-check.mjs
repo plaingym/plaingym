@@ -8,6 +8,7 @@ import { mkdir, readFile } from 'node:fs/promises';
 import { serve } from '@hono/node-server';
 import { createApp } from '../../core/app.ts';
 import { createPublicRoutes } from './pages.routes.ts';
+import { themeCss } from './theme.ts';
 import { createPublicPrivatesRoutes } from './privates.routes.ts';
 import { privatesContinuations, privatesVisitors } from './privates.ts';
 import { authorize } from '../../areas/staff/auth.permissions.ts';
@@ -37,6 +38,7 @@ const calls = [];
 let state = 'open', status = 'confirmed';
 const pages = {
   async config() { return { data: { gym, dropInFee: null } }; },
+  async brandCss() { return themeCss(gym.primaryColor); },
   async required() { return templates; },
   async admit(_gym, body) { calls.push({ kind: 'admit', body }); return { data: body.signatures.map(s => ({ templateId: s.templateId, templateVersion: s.templateVersion,
     signatureImageKey: gymId + '/waivers/01900000-0000-7000-8000-000000000003/signatures/test.png', signatureImageHash: 'a'.repeat(64) })) }; },

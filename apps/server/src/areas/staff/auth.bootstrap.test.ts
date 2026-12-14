@@ -17,6 +17,7 @@ import { sessionMiddleware } from '../../infra/auth/middleware.js';
 import { passwordAdapter } from '../../infra/auth/password.js';
 import { authorize } from './auth.permissions.js';
 import { createAuthBootstrapRoutes } from './auth.bootstrap.js';
+import { createSettingsService } from '../settings/settings.js';
 
 const database = useTestDatabase(), factory = createFactories(database), clock = new TestClock('2026-11-01T16:00:00Z');
 const secret = 'bootstrap-identity-test-secret-at-least-32-characters';
@@ -106,6 +107,22 @@ describe('bootstrap gym country', () => {
     const without = await fixture({});
     const gym = await bootstrapGym(routeApp(without, { tenancy: 'single' }), without, without.gymId);
     expect(gym).not.toHaveProperty('country');
+  });
+});
+
+describe('bootstrap brand', () => {
+  it('tells the portal and kiosk to take the brand only once the gym set a token beyond its primary color', async () => {
+    const f = await fixture(), settings = createSettingsService({ scope: database.forGym, clock });
+    const app = routeApp(f, { tenancy: 'single' });
+    const save = async (branding: Record<string, unknown>) => settings.update({ gymId: f.gymId, actor: { kind: 'system' } }, 'general',
+      { revision: (await settings.get(f.gymId)).revision, branding });
+    await save({ primaryColor: '#155e55' });
+    expect(await bootstrapGym(app, f, f.gymId)).not.toHaveProperty('brand');
+    await save({ primaryColor: '#155e55', accentColor: '#9a3412' });
+    const first = (await bootstrapGym(app, f, f.gymId)).brand!;
+    expect(first).toEqual({ version: (await settings.get(f.gymId)).revision });
+    await save({ backgroundColor: '#101010' });
+    expect((await bootstrapGym(app, f, f.gymId)).brand).toEqual({ version: first.version + 1, scheme: 'dark' });
   });
 });
 

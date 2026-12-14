@@ -158,6 +158,10 @@ and drop-in waivers signed before class.
 An installable app for members: book classes, show a check-in QR code, follow rank
 progress, pay invoices and manage the household.
 
+The gym's own look reaches it, and the kiosk, public pages and display screens: an accent,
+background and card color, bundled heading and body fonts, corner rounding and a display
+background image, under **Settings → Gym details → Brand**, with text contrast checked when saved.
+
 <p align="center">
 <a href="apps/server/src/demo/screenshots/portal-light-2x-468eb53bd16d96d7.webp">
 <picture>

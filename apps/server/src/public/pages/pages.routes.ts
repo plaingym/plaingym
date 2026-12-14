@@ -3,7 +3,8 @@ import { z } from 'zod';
 import type { Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { AppError, type Translator } from '@plaingym/shared';
-import { publicContracts as contracts, paginationSchema, publicTrialRequestSchema, waiverDocumentReadContracts, waiverSignerSchema } from '@plaingym/shared/contracts';
+import { brandingContracts, maxDisplayBackgroundBytes, publicContracts as contracts, paginationSchema, publicTrialRequestSchema,
+  waiverDocumentReadContracts, waiverSignerSchema } from '@plaingym/shared/contracts';
 import { route, type RouteRegistration } from '../../core/registry.js';
 import { joinPhone } from '@plaingym/shared/phone-countries';
 import { rateLimit } from '../../core/rate-limit.js';
@@ -14,7 +15,9 @@ import { documentReadLimit } from '../../areas/waivers/document-read.js';
 import { setPolicy } from '../../core/csp.js';
 import { readSharedStylesheet } from '../links/assets.js';
 import { checkSigners, createPublicPagesService, type PublicPagesOptions, type PublicPagesService } from './service.js';
-import { intakePage, privatesOn, publicPageDirectives, themeCss } from './page.js';
+import { intakePage, privatesOn, publicPageDirectives } from './page.js';
+import { brandScreens } from './theme.js';
+import { readBrandFont } from './brand-images.js';
 import { publicBrowserScript } from './browser.js';
 import { namesRefusedFields } from './refused-fields.js';
 import { intakeFieldProblems } from './intake.form.js';
@@ -25,7 +28,7 @@ import { languageChoices, visitorLanguage } from '../language.page.js';
 const translator = createContextTranslator();
 /** What each page's shell takes from the request: the footer's private lesson link and the language switcher. */
 const chrome = (ctx: Context<RequestEnvironment>) => ({ privates: privatesOn(ctx.get('context')), languages: languageChoices(ctx) });
-interface PublicRoutesOptions { service: PublicPagesService; t?: Translator; stylesheet?: () => Promise<string> }
+interface PublicRoutesOptions { service: PublicPagesService; t?: Translator; stylesheet?: () => Promise<string>; font?: (file: string) => Promise<Uint8Array> }
 let configured: PublicRoutesOptions | undefined;
 export function readPublicStylesheet(options = configured) {
   return (options?.stylesheet ?? readSharedStylesheet)();
@@ -37,8 +40,10 @@ export function configurePublicPages(options: PublicPagesOptions & { t?: Transla
   configured = { service, ...(options.t ? { t: options.t } : {}), ...(options.stylesheet ? { stylesheet: options.stylesheet } : {}) };
   return service;
 }
+const optionsFrom = (supplied: PublicRoutesOptions | undefined) => () =>
+  supplied ?? configured ?? (() => { throw new AppError('unavailable', 'Public pages are not configured'); })();
 export function createPublicRoutes(supplied?: PublicRoutesOptions): readonly RouteRegistration[] {
-  const options = () => supplied ?? configured ?? (() => { throw new AppError('unavailable', 'Public pages are not configured'); })();
+  const options = optionsFrom(supplied);
   const budget = rateLimit({ sharedKey: 'public.submissions', ipv6Prefix: 56, limit: 10, windowMs: 15 * 60_000 });
   const admissionBudget = rateLimit({ sharedKey: 'public.admissions', ipv6Prefix: 56, limit: 10, windowMs: 15 * 60_000 });
   async function intake<T>(ctx: Context<RequestEnvironment>, work: () => Promise<T>) {
@@ -87,8 +92,21 @@ export function createPublicRoutes(supplied?: PublicRoutesOptions): readonly Rou
     route({ method: 'get', path: '/public/pages/styles.css', permission: { kind: 'public' }, responses: { 200: { description: 'Shared public styles' } } }, async ctx => {
       ctx.header('Content-Type', 'text/css; charset=utf-8'); return ctx.body(await readPublicStylesheet(options()));
     }),
-    route({ method: 'get', path: '/public/pages/theme.css', permission: { kind: 'public' }, responses: { 200: { description: 'Gym colors' } } }, async ctx => {
-      ctx.header('Content-Type', 'text/css; charset=utf-8'); return ctx.body(themeCss((await options().service.config(ctx.get('context').gym.gymId)).data.gym.primaryColor));
+    route({ method: 'get', path: '/public/pages/theme.css', permission: { kind: 'public' }, responses: { 200: { description: 'Gym colors and brand' } } }, async ctx => {
+      const screen = brandScreens.find(name => name === ctx.req.query('screen')) ?? 'page';
+      ctx.header('Content-Type', 'text/css; charset=utf-8'); return ctx.body(await options().service.brandCss(ctx.get('context').gym.gymId, screen));
+    }),
+    route({ method: 'get', path: '/public/pages/fonts/{file}', permission: { kind: 'public' },
+      request: { params: z.object({ file: z.string().regex(/^[a-z]+-latin(-ext)?\.woff2$/) }) }, responses: { 200: { description: 'Bundled brand font' } } }, async ctx => {
+      const font = await (options().font ?? readBrandFont)(ctx.req.valid('param').file);
+      ctx.header('Cache-Control', 'public, max-age=86400');
+      ctx.header('Content-Type', 'font/woff2'); return ctx.body(new Uint8Array(font));
+    }),
+    route({ method: 'get', path: '/public/pages/display-background/{version}', permission: { kind: 'public' },
+      request: { params: z.object({ version: z.string().regex(/^[0-9a-f-]{36}$/) }) }, responses: { 200: { description: 'Display background image' } } }, async ctx => {
+      const image = await options().service.displayBackground(ctx.get('context').gym.gymId, ctx.req.valid('param').version);
+      ctx.header('Cache-Control', 'public, max-age=31536000, immutable');
+      ctx.header('Content-Type', image.contentType); return ctx.body(image.stream);
     }),
     route({ method: 'get', path: '/public/pages/logo/{version}', permission: { kind: 'public' },
       request: { params: z.object({ version: z.string().regex(/^[0-9a-f]{12}$/) }) }, responses: { 200: { description: 'Gym logo' } } }, async ctx => {
@@ -164,6 +182,31 @@ export function createPublicRoutes(supplied?: PublicRoutesOptions): readonly Rou
   }
   return result.map(protect);
 }
+/** The staff side of the brand's display background; the image itself is public, like the logo. */
+export function createDisplayBackgroundRoutes(supplied?: PublicRoutesOptions): readonly RouteRegistration[] {
+  const options = optionsFrom(supplied);
+  const { uploadDisplayBackground: upload, removeDisplayBackground: remove } = brandingContracts;
+  const tooLarge = bodyLimit({ maxSize: Math.ceil(maxDisplayBackgroundBytes / 3) * 4 + 1024,
+    onError: () => { throw new AppError('invalid_request', 'Request too large'); } });
+  const staff = (ctx: Context<RequestEnvironment>) => {
+    const { principal, gym } = ctx.get('context');
+    if (principal.kind !== 'staff' || principal.gymId !== gym.gymId) throw new AppError('not_found', 'Gym not found');
+    ctx.header('Cache-Control', 'no-store');
+    return { gymId: gym.gymId, actor: { kind: 'user' as const, userId: principal.userId } };
+  };
+  const json = <T extends z.ZodType>(schema: T) => ({ 200: { description: 'Gym settings', content: { 'application/json': { schema } } } });
+  const body = <T extends z.ZodType>(schema: T) => ({ body: { required: true, content: { 'application/json': { schema } } } });
+  return [
+    route({ ...upload, middleware: tooLarge, request: body(upload.body), responses: json(upload.response) }, async ctx => {
+      const context = staff(ctx);
+      return ctx.json({ data: await options().service.displayBackgrounds.upload(context, ctx.req.valid('json')) }, 200);
+    }),
+    route({ ...remove, request: body(remove.body), responses: json(remove.response) }, async ctx => {
+      const context = staff(ctx);
+      return ctx.json({ data: await options().service.displayBackgrounds.remove(context, ctx.req.valid('json')) }, 200);
+    }),
+  ];
+}
 /**
  * `/` is the website module's home page while the gym has the website on; with it off, visitors go to the member
  * portal. Mounted before every other route (`order`), this hands the request on while the website is on. Core names
@@ -180,4 +223,4 @@ export function createRootRedirect(): RouteRegistration {
     });
   } };
 }
-export const routes = [...createPublicRoutes(), createRootRedirect()];
+export const routes = [...createPublicRoutes(), ...createDisplayBackgroundRoutes(), createRootRedirect()];

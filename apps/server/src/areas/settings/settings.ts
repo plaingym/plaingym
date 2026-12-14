@@ -5,7 +5,8 @@ import { databaseCode, forGym, gyms, chargeTypes, revisionGuard, assertRevised, 
 import { AppError, type Clock } from '@plaingym/shared';
 import { billingRulesSchema, gymAddressSchema, gymBrandingSchema, gymSettingsSchema, updateGymSettingsRequestSchema, updateBookingRulesRequestSchema, updateBillingRulesRequestSchema, updateGymCurrencyRequestSchema,
   updateDropInSettingsRequestSchema, updateLanguageSettingsRequestSchema, type UpdateGymSettingsRequest, type UpdateBookingRulesRequest,
-  type UpdateBillingRulesRequest, type UpdateGymCurrencyRequest, type UpdateDropInSettingsRequest, type UpdateLanguageSettingsRequest } from '@plaingym/shared/contracts';
+  type UpdateBillingRulesRequest, type UpdateGymCurrencyRequest, type UpdateDropInSettingsRequest, type UpdateLanguageSettingsRequest,
+  type GymBranding } from '@plaingym/shared/contracts';
 import type { GymSettingsAccessor } from '../../core/interfaces/gym-settings.js';
 import type { MutationContext } from '../../core/interfaces/common.js';
 import { clock as defaultClock } from '../../core/clock.js';
@@ -42,6 +43,13 @@ const present = (row: Row) => gymSettingsSchema.parse({ ...row, address: storedA
 /** The stored value's keys this release doesn't know, under the saved value: the form never saw them. */
 function keepNewerKeys(stored: unknown, saved: object, known: object) {
   return { ...Object.fromEntries(Object.entries(stored as object).filter(([key]) => !Object.hasOwn(known, key))), ...saved };
+}
+/** A saved branding over the stored one: the display background stays as stored, whatever the request names. */
+function savedBranding(stored: unknown, saved: GymBranding) {
+  const current = storedBranding(stored), next = { ...saved };
+  delete next.displayBackgroundKey;
+  return keepNewerKeys(current, { ...next, ...(current.displayBackgroundKey ? { displayBackgroundKey: current.displayBackgroundKey } : {}) },
+    gymBrandingSchema.shape);
 }
 export { projection as gymProjection, present as presentGym };
 /** The gym's settings, read inside a caller's gym scope so other reads share its transaction and connection (at READ COMMITTED, not one snapshot). */
@@ -117,7 +125,7 @@ export function createSettingsService(options: { scope?: typeof forGym; clock?: 
           const guard = revisionGuard(gyms.revision, revision);
           const stored = {
             ...('address' in changes && changes.address ? { address: keepNewerKeys(storedAddress(before.address), changes.address, gymAddressSchema.shape) } : {}),
-            ...('branding' in changes && changes.branding ? { branding: keepNewerKeys(storedBranding(before.branding), changes.branding, gymBrandingSchema.shape) } : {}),
+            ...('branding' in changes && changes.branding ? { branding: savedBranding(before.branding, changes.branding) } : {}),
           };
           const after = assertRevised(await tx.update(gyms).set({ ...changes, ...stored, revision: guard.next, updatedAt: clock.now() })
             .where(and(eq(gyms.id, context.gymId), guard.matches)).returning(projection));
@@ -133,6 +141,26 @@ export function createSettingsService(options: { scope?: typeof forGym; clock?: 
           throw currencyRefusal();
         throw error;
       }
+    },
+    /**
+     * Points the gym's display background at an uploaded file (null removes it), under the gym revision. The key the
+     * save replaced is returned, so its file can be released once the save committed.
+     */
+    async setDisplayBackground(context: MutationContext, revision: number, key: string | null) {
+      return scope(context.gymId, async (tx) => {
+        const [before] = await tx.select(projection).from(gyms).where(eq(gyms.id, context.gymId)).for('update');
+        if (!before) throw new AppError('not_found', 'Gym not found');
+        assertRevised(before.revision === revision ? [before] : []);
+        const stored = storedBranding(before.branding), guard = revisionGuard(gyms.revision, revision), now = clock.now();
+        const after = assertRevised(await tx.update(gyms)
+          .set({ branding: { ...stored, displayBackgroundKey: key }, revision: guard.next, updatedAt: now })
+          .where(and(eq(gyms.id, context.gymId), guard.matches)).returning(projection));
+        await writeAudit(tx, { gymId: context.gymId, actorKind: context.actor.kind,
+          ...(context.actor.kind === 'user' ? { actorUserId: context.actor.userId } : {}),
+          action: 'settings.display_background.updated', targetType: 'gym', targetId: context.gymId,
+          before: present(before), after: present(after), occurredAt: now });
+        return { settings: present(after), previous: typeof stored.displayBackgroundKey === 'string' ? stored.displayBackgroundKey : null };
+      });
     },
   };
 }

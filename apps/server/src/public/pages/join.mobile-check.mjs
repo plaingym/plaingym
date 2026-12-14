@@ -10,6 +10,7 @@ import { createApp } from '../../core/app.ts';
 import { createJoinRoutes } from './join.routes.ts';
 import { joinContinuations } from './join.continuation.ts';
 import { createPublicRoutes } from './pages.routes.ts';
+import { themeCss } from './theme.ts';
 import { authorize } from '../../areas/staff/auth.permissions.ts';
 import { buildLinkStyles } from '../links/styles.build.mjs';
 import { demoSignaturePng } from '../../demo/seed/waivers-image.ts';
@@ -54,7 +55,7 @@ const service = {
     { description: 'GST', amountCents: 1_600 }] }; },
   async resend() { calls.push({ kind: 'resend' }); return { status: 'active', householdId: '01900000-0000-7000-8000-000000000020' }; },
 };
-const publicService = { async config() { return { data: { gym, dropInFee: null } }; } };
+const publicService = { async config() { return { data: { gym, dropInFee: null } }; }, async brandCss() { return themeCss(gym.primaryColor); } };
 const app = createApp({ skipSetup: true, authorize, rateLimit: { limit: 10_000 }, contributions: { routes: [...createJoinRoutes({ service, continuations: joinContinuations(new Uint8Array(32).fill(5)) }),
   ...createPublicRoutes({ service: publicService, stylesheet: async () => css })] },
   resolveGym: async (c, next) => { c.set('context', { ...c.get('context'), clientIp: c.req.header('x-ui-client') ?? '127.0.0.1',

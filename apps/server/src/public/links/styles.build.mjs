@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { compile } from '@tailwindcss/node';
 import { build } from 'esbuild';
-import { readFile, readdir, mkdir, writeFile } from 'node:fs/promises';
+import { copyFile, readFile, readdir, mkdir, writeFile } from 'node:fs/promises';
 import { dirname, resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildTimerScreenScript } from '../../areas/timers/screen.build.mjs';
@@ -35,10 +35,18 @@ export async function buildLinkStyles(destination, files) {
   await mkdir(dirname(destination), { recursive: true });
   await writeFile(destination, compiler.build(candidates));
 }
-/** The shared public stylesheet and the public pages' browser scripts: signed links' and the timer screen's.
+/** The bundled brand fonts, copied beside the stylesheet for the app to serve.
+ * @param {string} destination */
+export async function copyBrandFonts(destination) {
+  const source = fileURLToPath(new URL('../../assets/brand-fonts', import.meta.url)), target = join(destination, 'brand-fonts');
+  await mkdir(target, { recursive: true });
+  for (const file of (await readdir(source)).filter(name => name.endsWith('.woff2'))) await copyFile(join(source, file), join(target, file));
+}
+/** The shared public stylesheet, the brand fonts and the public pages' browser scripts: signed links' and the timer screen's.
  * @param {string} destination */
 export async function buildLinkAssets(destination) {
   await buildLinkStyles(join(destination, 'links.css'));
+  await copyBrandFonts(destination);
   await buildTimerScreenScript(destination);
   const result = await build({ stdin: { contents: 'import { linkBrowser } from "./browser.ts"; linkBrowser();',
     resolveDir: dirname(fileURLToPath(import.meta.url)), sourcefile: 'signed-link-client.ts' },

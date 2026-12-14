@@ -91,6 +91,10 @@ Members open `https://your-gym/portal` (or the root address, when the website
 module is off) and sign in. In the **Account** menu, members can choose **Light**,
 **Dark**, or **System** to follow the device. The browser remembers the choice.
 
+The portal takes the gym's colors, fonts and corners once any of them is set under **Settings → Gym details →
+Brand**. When the gym chose a background or card color, the portal is light or dark to match it and members have
+no theme choice.
+
 Each adult member also chooses their **Language** in the **Account** menu: the gym's
 default or any language the app ships, saved as their own, after which the portal
 reloads in it. A child's own login has no such choice: the payer decides it. The

@@ -11,7 +11,7 @@ import { createInvoiceClient } from '../../billing/invoices/api.js';
 import { OneOffEditor } from '../../billing/invoices/editor.js';
 import { GeneralSettingsForm } from './form.js';
 import { gymSettingsKey, useGymSettings } from '../gym-settings.js';
-const client = vi.hoisted(() => ({ GET: vi.fn(), PATCH: vi.fn() }));
+const client = vi.hoisted(() => ({ GET: vi.fn(), PATCH: vi.fn(), DELETE: vi.fn() }));
 vi.mock('../../../lib/api.js', async (original) => ({ ...await original<typeof import('../../../lib/api.js')>(), api: client, createApiClient: () => client }));
 vi.mock('../../../lib/reload.js', () => ({ reloadPage: vi.fn() }));
 const id = (n: number) => '01900000-0000-7000-8000-' + String(n).padStart(12, '0');
@@ -52,6 +52,58 @@ describe('general settings while the gym settings can\'t be read again', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     // A successful reload starts the forms over, so the buttons are queried again.
     await vi.waitFor(() => expect(screen.getAllByRole('button', { name: 'Save changes' }).map((button) => button.matches(':disabled'))).toEqual([false, false, false]));
+  });
+});
+
+describe('general settings brand', () => {
+  const colored = { ...settings, branding: { primaryColor: '#123456', accentColor: '#abcdef', headingFont: 'lora' as const } };
+  const save = (form: HTMLElement) => fireEvent.click(within(form).getByRole('button', { name: 'Save changes' }));
+
+  it('sends the chosen tokens, leaving out the ones the gym never set', async () => {
+    client.PATCH.mockReset();
+    client.PATCH.mockResolvedValue(reply(200, { data: { ...settings, revision: 4 } }));
+    const form = await renderForm(settings);
+    fireEvent.change(within(form).getByLabelText('Accent color'), { target: { value: '#ff8800' } });
+    fireEvent.change(within(form).getByLabelText('Body font'), { target: { value: 'atkinson' } });
+    fireEvent.change(within(form).getByLabelText('Corners'), { target: { value: 'square' } });
+    save(form);
+    await vi.waitFor(() => expect(client.PATCH).toHaveBeenCalled());
+    expect(client.PATCH.mock.calls[0]![1].body.branding)
+      .toEqual({ primaryColor: '#2563eb', logoKey: null, accentColor: '#ff8800', bodyFont: 'atkinson', cornerRadius: 'square' });
+  });
+
+  it('clears a token put back to its default', async () => {
+    client.PATCH.mockReset();
+    client.PATCH.mockResolvedValue(reply(200, { data: { ...colored, revision: 4 } }));
+    const form = await renderForm(colored);
+    fireEvent.click(within(form).getByRole('checkbox', { name: 'Custom accent color' }));
+    fireEvent.change(within(form).getByLabelText('Heading font'), { target: { value: '' } });
+    save(form);
+    await vi.waitFor(() => expect(client.PATCH).toHaveBeenCalled());
+    expect(client.PATCH.mock.calls[0]![1].body.branding)
+      .toEqual({ primaryColor: '#123456', logoKey: null, accentColor: null, headingFont: null });
+  });
+
+  it('shows a refused background color at its field', async () => {
+    client.PATCH.mockReset();
+    client.PATCH.mockResolvedValue({ response: { ok: false, status: 400 },
+      error: { error: { code: 'invalid_request', message: 'The request is invalid.', details: { 'branding.backgroundColor': ['custom'] } }, requestId: 'r' } });
+    const form = await renderForm(settings);
+    fireEvent.change(within(form).getByLabelText('Background color'), { target: { value: '#777777' } });
+    expect((within(form).getByRole('checkbox', { name: 'Custom background color' }) as HTMLInputElement).checked).toBe(true);
+    save(form);
+    expect((await within(form).findByRole('alert')).textContent).toContain('Text can\'t be read on this color.');
+    expect(within(form).getByLabelText('Background color').getAttribute('aria-invalid')).toBe('true');
+  });
+
+  it('removes the display background at once, apart from Save', async () => {
+    client.DELETE.mockReset();
+    client.DELETE.mockResolvedValue(reply(200, { data: { ...settings, revision: 4 } }));
+    const form = await renderForm({ ...settings, branding: { displayBackgroundKey: `${settings.id}/brand/display/${id(9)}` } });
+    fireEvent.click(within(form).getByRole('button', { name: 'Remove image' }));
+    expect(await within(form).findByText('Display background removed.')).toBeDefined();
+    expect(client.DELETE).toHaveBeenCalledWith('/api/settings/display-background', expect.objectContaining({ body: { revision: 3 } }));
+    expect(within(form).queryByRole('button', { name: 'Remove image' })).toBeNull();
   });
 });
 

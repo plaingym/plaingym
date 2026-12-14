@@ -187,5 +187,77 @@
     "sha256": "385e78e6359a9d88a0f243d53b1209d7548361ba2194e2b9ec779bcaa7e8949d",
     "notice": "apps/server/src/infra/pdf/fonts/OFL.txt",
     "upstream": "https://raw.githubusercontent.com/notofonts/noto-fonts/ffebf8c1ee449e544955a7e813c54f9b73848eac/hinted/ttf/NotoSansDevanagari/NotoSansDevanagari-Regular.ttf"
+  },
+  {
+    "path": "apps/server/src/assets/brand-fonts/inter-latin.woff2",
+    "kind": "font",
+    "name": "Inter variable (Latin)",
+    "license": "OFL-1.1",
+    "sha256": "7607354f1c7c3affaa83d5efbc70b35528d5f4a9d2976f5537c21a5ffc9caa90",
+    "notice": "apps/server/src/assets/brand-fonts/OFL-inter.txt",
+    "upstream": "https://registry.npmjs.org/@fontsource-variable/inter/-/inter-5.3.2.tgz"
+  },
+  {
+    "path": "apps/server/src/assets/brand-fonts/inter-latin-ext.woff2",
+    "kind": "font",
+    "name": "Inter variable (Latin Extended)",
+    "license": "OFL-1.1",
+    "sha256": "8bfb02595f5ea5b0869793008207c2b3cd9f8bebb4760c53f761c23c5d80b110",
+    "notice": "apps/server/src/assets/brand-fonts/OFL-inter.txt",
+    "upstream": "https://registry.npmjs.org/@fontsource-variable/inter/-/inter-5.3.2.tgz"
+  },
+  {
+    "path": "apps/server/src/assets/brand-fonts/lora-latin.woff2",
+    "kind": "font",
+    "name": "Lora variable (Latin)",
+    "license": "OFL-1.1",
+    "sha256": "ddb8c66035104e233fc024669183aad3738b6daa16deee2ebb1241bd0f98ace1",
+    "notice": "apps/server/src/assets/brand-fonts/OFL-lora.txt",
+    "upstream": "https://registry.npmjs.org/@fontsource-variable/lora/-/lora-5.3.1.tgz"
+  },
+  {
+    "path": "apps/server/src/assets/brand-fonts/lora-latin-ext.woff2",
+    "kind": "font",
+    "name": "Lora variable (Latin Extended)",
+    "license": "OFL-1.1",
+    "sha256": "2a2d9c22c9863086a23f5013fede1428585321812b25f2662542c39d02967c5e",
+    "notice": "apps/server/src/assets/brand-fonts/OFL-lora.txt",
+    "upstream": "https://registry.npmjs.org/@fontsource-variable/lora/-/lora-5.3.1.tgz"
+  },
+  {
+    "path": "apps/server/src/assets/brand-fonts/oswald-latin.woff2",
+    "kind": "font",
+    "name": "Oswald variable (Latin)",
+    "license": "OFL-1.1",
+    "sha256": "bd73278ee0c50041b91b4c03d1229e35b501637f46b6409e7da2d3a758446ea5",
+    "notice": "apps/server/src/assets/brand-fonts/OFL-oswald.txt",
+    "upstream": "https://registry.npmjs.org/@fontsource-variable/oswald/-/oswald-5.3.1.tgz"
+  },
+  {
+    "path": "apps/server/src/assets/brand-fonts/oswald-latin-ext.woff2",
+    "kind": "font",
+    "name": "Oswald variable (Latin Extended)",
+    "license": "OFL-1.1",
+    "sha256": "7989ccc7770f5aeffa67e088bcd3b294d42fae2f8b0eca3c3c51b953d1f735cc",
+    "notice": "apps/server/src/assets/brand-fonts/OFL-oswald.txt",
+    "upstream": "https://registry.npmjs.org/@fontsource-variable/oswald/-/oswald-5.3.1.tgz"
+  },
+  {
+    "path": "apps/server/src/assets/brand-fonts/atkinson-latin.woff2",
+    "kind": "font",
+    "name": "Atkinson Hyperlegible Next variable (Latin)",
+    "license": "OFL-1.1",
+    "sha256": "18b2a1a39a2fa298b0ba5390aca68462669826c90925656f1c1f6796e0e1bbaf",
+    "notice": "apps/server/src/assets/brand-fonts/OFL-atkinson.txt",
+    "upstream": "https://registry.npmjs.org/@fontsource-variable/atkinson-hyperlegible-next/-/atkinson-hyperlegible-next-5.3.1.tgz"
+  },
+  {
+    "path": "apps/server/src/assets/brand-fonts/atkinson-latin-ext.woff2",
+    "kind": "font",
+    "name": "Atkinson Hyperlegible Next variable (Latin Extended)",
+    "license": "OFL-1.1",
+    "sha256": "7dae0c6c66af1aec82e096186aeb1f0e6fa36ab8061ed65422f2b7daf4dd93f3",
+    "notice": "apps/server/src/assets/brand-fonts/OFL-atkinson.txt",
+    "upstream": "https://registry.npmjs.org/@fontsource-variable/atkinson-hyperlegible-next/-/atkinson-hyperlegible-next-5.3.1.tgz"
   }
 ]

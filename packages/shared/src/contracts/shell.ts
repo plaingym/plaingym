@@ -5,6 +5,7 @@ import { storedLanguageSchema, storedRegionSchema } from './language.js';
 import { storedTimezoneSchema } from './settings.js';
 import { staffRoleNameSchema } from './staff.js';
 import type { EndpointContract } from './definition.js';
+import { brandSchemes } from '../brand.js';
 
 /** Host-resolved public gym details and only the current login's access. */
 export const shellSessionSchema = z.strictObject({
@@ -30,7 +31,12 @@ export const shellBootstrapSchema = z.strictObject({
     /** The gym's country for date, number and money formats. Absent keeps the English formats. */
     region: storedRegionSchema.optional(),
     /** Whether visitors and members may choose their own language (the switcher). Absent reads as on. */
-    languageSwitcher: z.boolean().optional() }),
+    languageSwitcher: z.boolean().optional(),
+    /**
+     * Present when the gym chose brand tokens beyond its logo and primary color, which the portal and kiosk then take:
+     * `version` changes with the gym's settings, and `scheme` says its colors fix them light or dark.
+     */
+    brand: z.strictObject({ version: z.int().nonnegative(), scheme: z.enum(brandSchemes).optional() }).optional() }),
   /**
    * The language this request resolved: the switcher's choice (`?lang=` on this request, else the `lang` cookie) while
    * the gym allows it, else the signed-in person's own, else the gym's. Absent reads as English.

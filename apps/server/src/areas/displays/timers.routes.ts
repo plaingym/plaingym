@@ -8,6 +8,7 @@ import { setPolicy } from '../../core/csp.js';
 import { personLocale, withLocale } from '../../core/language.js';
 import { route, type RouteRegistration } from '../../core/registry.js';
 import { createSettingsService } from '../settings/settings.js';
+import { brandScheme } from '../../public/pages/theme.js';
 import { createTimerScreens, type TimerScreens } from '../timers/screen.js';
 import { timerScreenDirectives, timerScreenPage, timerSummary } from '../timers/screen.page.js';
 import { timerScreenTranslator, timerStatePath } from '../timers/screen.routes.js';
@@ -45,7 +46,7 @@ export function createDisplayTimerRoutes(options: DisplayTimerRouteOptions = {})
       c.header('X-Content-Type-Options', 'nosniff');
       setPolicy(c, timerScreenDirectives);
       // A shared screen shows the gym's language, whoever opened it.
-      return c.html(withLocale(personLocale(null, c.get('context').gym), () => timerScreenPage({ gymName: gym.name, state,
+      return c.html(withLocale(personLocale(null, c.get('context').gym), () => timerScreenPage({ gymName: gym.name, scheme: brandScheme(gym.branding, 'display'), state,
         statePath: timerStatePath(key), t, runPath: displayRun.path.replace('{token}', encodeURIComponent(token)).replace('{key}', encodeURIComponent(key)),
         hubPath: displayPagePath(token) })), 200);
     }),

@@ -8,6 +8,8 @@ import { route } from '../../core/registry.js';
 import { authConfig } from '../../infra/auth/config.js';
 import { requestSession } from '../../infra/auth/middleware.js';
 import { createSettingsService } from '../settings/settings.js';
+import { hasBrandTokens, type BrandScheme } from '@plaingym/shared/brand';
+import { brandScheme } from '../../public/pages/theme.js';
 
 type LoginMethods = (gymId: string) => ShellBootstrap['login'] | Promise<ShellBootstrap['login']>;
 let configuredLogin: LoginMethods | undefined;
@@ -20,6 +22,8 @@ function installLogin(): ShellBootstrap['login'] {
   const config = authConfig();
   return { password: config.passwordEnabled, magicLink: config.smtpConfigured };
 }
+
+const appBrand = (version: number, scheme: BrandScheme | undefined) => ({ version, ...(scheme ? { scheme } : {}) });
 
 export function createAuthBootstrapRoutes(options: {
   scope?: typeof forGym;
@@ -77,7 +81,9 @@ export function createAuthBootstrapRoutes(options: {
       // browser's choice above. Beside it the gym's own language (the kiosk's) and country.
       ...(gym.language ? { language: gym.language } : {}), ...(gym.region ? { region: gym.region } : {}),
       // Only a gym that turned the switcher off says so; absent reads as on.
-      ...(gym.languageSwitcher === false ? { languageSwitcher: false } : {}) },
+      ...(gym.languageSwitcher === false ? { languageSwitcher: false } : {}),
+      // Only a gym that chose brand tokens says so: the portal and kiosk then load them.
+      ...(details.branding && hasBrandTokens(details.branding) ? { brand: appBrand(details.revision, brandScheme(details.branding, 'app')) } : {}) },
       ...(shown ? { language: shown } : {}), session, login,
       // Told to everyone, signed in or not: the kiosk has no session, and the setup wizard reads it too.
       ...((options.testInstall ?? configuredTestInstall) ? { testInstall: true } : {}) } }, 200);

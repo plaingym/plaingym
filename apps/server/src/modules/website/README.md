@@ -188,7 +188,9 @@ which element carries a hook, so check that by hand when you move markup.
 
 ## Storage
 
-The admin edits the brand color in Settings → Gym details. Website links there
+The admin edits the brand color in Settings → Gym details. The other brand tokens
+there (accent, background, fonts and so on) don't restyle the website, which uses
+the brand color alone. Website links there
 and refreshes after another section saves, keeping unsaved text. The theme ignores
 legacy accent colors and uses a light tint of the brand color instead. A Website
 text save clears any stored accent; legacy update inputs may omit it or send any

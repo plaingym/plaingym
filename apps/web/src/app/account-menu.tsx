@@ -22,7 +22,8 @@ export function useDismiss(open: boolean, close: () => void, refs: RefObject<HTM
 }
 
 function ThemeChoice({ choice, onChoose }: { choice: ThemeChoiceValue; onChoose(choice: ThemeChoiceValue): void }) {
-  return <fieldset className="mx-1 my-2 min-w-0 border-y border-border px-1 pb-2">
+  // A gym whose brand colors fix the portal light or dark hides this choice there (`data-theme-choice`).
+  return <fieldset data-theme-choice className="mx-1 my-2 min-w-0 border-y border-border px-1 pb-2">
     <legend className="px-1 text-sm text-muted-foreground">{t('shell/shell:theme')}</legend>
     <div className="grid grid-cols-3 gap-1">
       {themeChoices.map((option) => <label key={option} className="relative min-w-11">

@@ -18,8 +18,8 @@ export function waiverDocumentView(template: WaiverTemplate, t: Translator, href
     h('p', { class: 'text-sm' }, t('waivers/waivers:documentHelp')));
 }
 
-/** The public pages' own policy (`/trial`, `/drop-in`, `/join`): script, styles and images from the app only. */
-export const publicPageDirectives = ["default-src 'none'", "script-src 'self'", "style-src 'self'", "connect-src 'self'", "img-src 'self'", "base-uri 'none'",
+/** The public pages' own policy (`/trial`, `/drop-in`, `/join`): script, styles, images and fonts from the app only. */
+export const publicPageDirectives = ["default-src 'none'", "script-src 'self'", "style-src 'self'", "font-src 'self'", "connect-src 'self'", "img-src 'self'", "base-uri 'none'",
   "form-action 'self'", "frame-src 'self'", "frame-ancestors 'none'"];
 export const buttonControl = 'inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-center font-semibold disabled:opacity-50 transition-colors motion-reduce:transition-none';
 const buttonFocus = 'outline-offset-2 focus-visible:outline-2 focus-visible:outline-ring dark:focus-visible:outline-teal-300';
@@ -92,9 +92,9 @@ export function publicLayout(input: { gym: PublicBranding; title: string; t: Tra
   const text = pageText(input.t);
   const links = [['/join', 'join'], ['/trial', 'trial'], ['/drop-in', 'drop-in'], ...(input.privates ? [['/privates', 'privates']] : []),
     ['/portal', 'portal'], ['/source', 'source']];
-  return '<!doctype html>' + h('html', { lang: currentLanguage(), class: 'theme-system' },
+  return '<!doctype html>' + h('html', { lang: currentLanguage(), class: input.gym.scheme ?? 'theme-system' },
     h('head', null, h('meta', { charset: 'utf-8' }), h('meta', { name: 'viewport', content: 'width=device-width, initial-scale=1' }),
-      h('meta', { name: 'color-scheme', content: 'light dark' }),
+      h('meta', { name: 'color-scheme', content: input.gym.scheme ?? 'light dark' }),
       h('meta', { name: 'robots', content: 'noindex, nofollow' }), h('title', null, input.title + ' · ' + input.gym.name),
       h('link', { rel: 'stylesheet', href: '/public/pages/styles.css' }), h('link', { rel: 'stylesheet', href: '/public/pages/theme.css' }),
       input.noscriptRefreshSeconds ? h('noscript', null, h('meta', { 'http-equiv': 'refresh', content: String(input.noscriptRefreshSeconds) })) : null,
@@ -247,55 +247,4 @@ export function waiverForm(template: WaiverTemplate, i: number, t: Translator, r
     h('label', { class: 'flex min-h-11 items-center gap-3' }, h('input', { type: 'checkbox', name: prefix + '-consent', required: true, checked: typed('consent') === 'on', 'data-label': named('consent'), ...consent.attributes, class: checkboxClass }), h('span', null, text('consent'))), consent.note);
 }
 
-const rgb = (hex: string) => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
-function luminance(channels: number[]) {
-  const [red, green, blue] = channels.map(channel => {
-    const c = channel / 255;
-    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-  });
-  return red! * 0.2126 + green! * 0.7152 + blue! * 0.0722;
-}
-// Match background and card in apps/web/src/app/styles.css. The lighter surface sets the minimum.
-const darkSurface = Math.max(luminance(rgb('#0c1514')), luminance(rgb('#111d1c')));
-const darkTextMinimum = 4.5 * (darkSurface + 0.05) - 0.05;
-// A color that has to be lightened goes as far as the app's own dark primary: at the text minimum its button looks disabled.
-const darkLiftedMinimum = 7 * (darkSurface + 0.05) - 0.05;
-const lightAccentMaximum = (luminance(rgb('#ffffff')) + 0.05) / 3 - 0.05;
-/**
- * `color` brightened by `step`: every channel scaled up together, which keeps the hue and saturation, then, once the
- * strongest is full, mixed with white. Mixing with white from the start would grey a dark color.
- */
-function brightened(color: number[], step: number) {
-  const peak = Math.max(...color), room = peak ? 255 - peak : 0;
-  const white = Math.max(0, step - room) / 255;
-  return color.map(channel => {
-    const scaled = peak ? channel * (peak + Math.min(step, room)) / peak : 0;
-    return Math.round(scaled + (255 - scaled) * white);
-  });
-}
-const hexColor = (channels: number[]) =>
-  '#' + channels.map(channel => channel.toString(16).padStart(2, '0')).join('');
-const colorTokens = (color: string, brightness: number) =>
-  `--color-primary:${color};--color-primary-foreground:${brightness > 0.179 ? '#000000' : '#ffffff'}`;
-
-/** Strict external stylesheet: only validated color tokens can enter CSS. */
-export function themeCss(primary: string | null) {
-  if (!primary || !/^#[0-9a-f]{6}$/i.test(primary)) return '';
-  const original = rgb(primary), originalLuminance = luminance(original);
-  let light = originalLuminance, lightPrimary = primary;
-  // Check the rounded sRGB channels that the browser will actually render.
-  for (let step = 1; light > lightAccentMaximum; step++) {
-    const mixed = original.map(channel => Math.round(channel * (255 - step) / 255));
-    light = luminance(mixed);
-    lightPrimary = hexColor(mixed);
-  }
-  let dark = originalLuminance, darkPrimary = primary;
-  const darkTarget = originalLuminance < darkTextMinimum ? darkLiftedMinimum : darkTextMinimum;
-  for (let step = 1; dark < darkTarget; step++) {
-    const lifted = brightened(original, step);
-    dark = luminance(lifted);
-    darkPrimary = hexColor(lifted);
-  }
-  const darkTokens = colorTokens(darkPrimary, dark);
-  return `:root{${colorTokens(lightPrimary, light)}}@media screen{.dark{${darkTokens}}}@media screen and (prefers-color-scheme: dark){.theme-system{${darkTokens}}}`;
-}
+export { themeCss } from './theme.js';

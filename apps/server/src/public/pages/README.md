@@ -93,18 +93,48 @@ confirmation pages follow the device's color scheme, as does the demo landing
 page; a waiver's text body is part of the page and follows it. The public
 website, uploaded waiver documents, emails, receipts and PDFs use a light palette.
 CSS reuses the signed-link Tailwind asset. `/public/pages/theme.css` serves the
-gym's validated brand color. In light mode it darkens pale colors as needed
-for 3:1 contrast against white for primary fills and checked controls. In dark
-mode a saved color with less than 4.5:1 text contrast on the page or card
-background is brightened in its own hue to 7:1, so it doesn't look muted; any
-other color is used as saved. Each mode picks a contrasting button foreground
-for its rendered color. The saved brand color stays as configured.
+gym's validated brand (`theme.ts`, **Brand tokens** below). In light mode it
+darkens a pale primary color as needed for 3:1 contrast against white for primary
+fills and checked controls. In dark mode a saved color with less than 4.5:1 text
+contrast on the page or card background is brightened in its own hue to 7:1, so
+it doesn't look muted; any other color is used as saved. Each mode picks a
+contrasting button foreground for its rendered color. The saved brand color
+stays as configured.
 Core public pages and signed links show the logo on a light tile.
 Logos are streamed through the gym upload wrapper; foreign keys and SVG are refused.
 Core pages address logos by a short hash of their immutable upload key, so unrelated
 settings saves keep the same URL and replacing the logo changes it.
 `/public/pages/logo/{version}` accepts only the current key's hash, and matching
 images carry `Cache-Control: public, max-age=31536000, immutable`.
+### Brand tokens
+
+Beside its logo and primary color a gym may set, under **Settings → Gym details →
+Brand** (`gymBrandingSchema`, `@plaingym/shared/brand`): an accent color
+(headings and soft highlights), a background and a card color, heading and body
+fonts, corner rounding, a light or dark look for its display screens, and a
+display background image. All are optional; a gym with none of them looks as it
+does with its primary color alone.
+
+A background or card color must read under one of the app's two palettes (all
+their text colors at 4.5:1) and both must use the same one, or the save is
+refused. Choosing one makes the themed pages light or dark for everyone,
+whatever the device prefers. The primary and accent colors are never refused:
+they are adjusted as above until they read.
+
+`/public/pages/theme.css?screen=page|display|app` builds the stylesheet from the
+saved values: `page` for core public pages and signed links, `display` for the
+gym's displays and timer screens (which follow their own light or dark setting
+and show the background image, mostly washed out), `app` for the member portal
+and the kiosk. The `app` stylesheet is empty until the gym sets a token beyond
+the primary color. The staff admin and the public website don't use these tokens.
+
+The fonts are bundled (`apps/server/src/assets/brand-fonts/`) and served from
+`/public/pages/fonts/{file}`. The display background is uploaded and removed by
+`POST` and `DELETE /api/settings/display-background` (`settings.manage`; PNG,
+JPEG or WebP, up to 2,000,000 bytes) and served from
+`/public/pages/display-background/{version}`, which, like the logo, needs no
+sign-in and answers only the current image of the gym the hostname names.
+
 `publicBrowserScript` is standalone browser JavaScript, with no server bundler
 helpers, hydration or build entry point. Native POST forms also work: signature PNG files
 replace the canvas when JavaScript is unavailable.

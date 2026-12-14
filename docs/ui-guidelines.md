@@ -211,7 +211,8 @@ readable column on desktop.
 * **K2.** Every screen works in light and dark. The admin and the member portal follow the person's choice under
   **Account** (System, Light or Dark); the kiosk, the demo landing page and the server-rendered join, trial, drop-in,
   signed-link, staff invitation and sign-in email confirmation pages follow the device; the public website, uploaded waiver documents and
-  printed pages are light.
+  printed pages are light. A gym's own background or card color (**Brand**, in Gym details) makes the member
+  portal, kiosk, public pages and displays light or dark for everyone; the admin keeps the app's own look.
 * **K3.** Contrast: text at least 4.5:1 on its surface; borders, input outlines and focus rings at least 3:1 on the
   page background. A test keeps the tokens there.
 * **K4.** Color never carries meaning alone: an error has words and an icon, a status badge has a word.

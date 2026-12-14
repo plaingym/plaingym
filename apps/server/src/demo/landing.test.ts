@@ -145,8 +145,9 @@ it('has fifteen linked feature sections, responsive screenshots and native light
   }
   expect(html).toContain('prefers-color-scheme: dark');
   expect(html).toContain('<html lang="en" class="theme-system">');
-  // Most of the page is fifteen sections' light and dark srcsets and repeated class names, which compress well; the
-  // budget keeps room for a few more bullets (it was 125,000 until the gym website bullet named its own design).
+  // A budget for the entry host's one page, images apart. Most of it is fifteen sections' light and dark srcsets and
+  // repeated class names, which compress well. It was 125,000; each feature adds its own lines here, so it was raised
+  // for the gym website bullet's own design and the portal section's brand bullet, when no bytes were left to spare.
   expect(Buffer.byteLength(html)).toBeLessThan(127_000);
 });
 it('uses the fallback image directly when the same files serve both themes', () => {

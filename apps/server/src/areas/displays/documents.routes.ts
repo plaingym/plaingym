@@ -14,6 +14,7 @@ import { rateLimit } from '../../core/rate-limit.js';
 import { sandboxSettings } from '../../demo/config.js';
 import { currentDemoGym } from '../../demo/request.js';
 import { createSettingsService } from '../settings/settings.js';
+import { brandScheme } from '../../public/pages/theme.js';
 import { documentReadLimit } from '../waivers/document-read.js';
 import { documentDetail, documentPage } from './documents.page.js';
 import { displayDocumentService, documentUploadBytes, type DisplayDocumentService } from './documents.js';
@@ -95,10 +96,10 @@ export function createDocumentRoutes(options: DocumentRouteOptions = {}): readon
       request: { params: pageParams }, responses: displayPageResponses }, async (c) => {
       const { token, id } = c.req.valid('param'), gymId = c.get('context').gym.gymId;
       const document = await service().find(gymId, documentId(id)) ?? notFound();
-      const { name } = await settings.get(gymId);
+      const { name, branding } = await settings.get(gymId);
       setPolicy(c, displayPageDirectives);
       // A shared screen shows the gym's language, whoever opened it.
-      return c.html(withLocale(personLocale(null, c.get('context').gym), () => documentPage({ gymName: name, document, t,
+      return c.html(withLocale(personLocale(null, c.get('context').gym), () => documentPage({ gymName: name, scheme: brandScheme(branding, 'display'), document, t,
         hubHref: displayPagePath(token), fileHref: displayPagePath(token, 'documentFile', document.id), showcase: isShowcase(gymId) })), 200);
     }),
     // Each address gets the waiver documents' read budget, so a link holder can't stream the files without end.

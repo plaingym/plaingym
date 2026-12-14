@@ -9,6 +9,7 @@ import { createContextTranslator, personLocale, withLocale } from '../../core/la
 import { rateLimit } from '../../core/rate-limit.js';
 import { route, type RouteRegistration } from '../../core/registry.js';
 import { createSettingsService } from '../settings/settings.js';
+import { brandScheme } from '../../public/pages/theme.js';
 import { cachedLinkAsset } from '../../public/links/assets.js';
 import { createTimerScreens, type TimerScreens } from './screen.js';
 import { timerScreenScriptPath, timerScreenDirectives, timerScreenPage } from './screen.page.js';
@@ -75,7 +76,7 @@ export function createTimerScreenRoutes(options: TimerScreenRouteOptions = {}): 
       setPolicy(c, timerScreenDirectives);
       // A shared screen shows the gym's language, whoever opened it.
       return c.html(withLocale(personLocale(null, c.get('context').gym),
-        () => timerScreenPage({ gymName: gym.name, state: current, statePath: timerStatePath(key), t })), 200);
+        () => timerScreenPage({ gymName: gym.name, scheme: brandScheme(gym.branding, 'display'), state: current, statePath: timerStatePath(key), t })), 200);
     }),
     route({ ...state, middleware: [timerScreenHeaders, options.stateLimit ?? rateLimit({ limit: timerStateLimit })], request: { params: state.params },
       responses: { 200: { description: "The timer's settings, run and the server's time", content: { 'application/json': { schema: state.response } } },

@@ -683,6 +683,10 @@ Runtime and shared composition use these exports:
   The website design seed (`seed/website-design.ts`) uploads the same photo as a design asset and a short sample
   stylesheet that uses it, through the trusted seed upload resolver, and leaves them as a draft for the owner to
   preview and publish under **Settings → Website design**. It runs once: a gym with a design keeps it on a retry.
+  The brand seed gives each flavour its own look (an accent color, heading and body fonts, corners) when the gym has
+  no brand tokens yet, and uploads the sample academy photo as the displays' background when it has none. It sets
+  no background or card color, so the portal and public pages still follow a visitor's light or dark choice. Once
+  (`demo.brand_seeded`); an owner's later changes are kept on a retry.
   Both sandbox creation and the seed CLI use this composition. Billing receives
   the same scope and clock as the other seeds and a shared test-account provider.
   Each step owns its short transactions. The pool replaces interrupted seeds with fresh gyms.

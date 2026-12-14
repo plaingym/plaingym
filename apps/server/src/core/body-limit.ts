@@ -2,6 +2,7 @@
 import { bodyLimit } from 'hono/body-limit';
 import type { MiddlewareHandler } from 'hono';
 import { AppError } from '@plaingym/shared';
+import { brandingContracts, maxDisplayBackgroundBytes } from '@plaingym/shared/contracts';
 import { proofTooLarge, proofUploadBytes } from '../areas/credentials/proofs.js';
 import { documentsText, documentUploadBytes } from '../areas/displays/documents.js';
 import { MAX_CSV_BYTES } from '../areas/imports/pipeline.csv.js';
@@ -19,7 +20,7 @@ export interface BodyLimits {
 /** The display document upload's refusal of a file over its size, shared by the route and the app's body limit. */
 export const documentUploadTooLarge = () =>
   new AppError('invalid_request', documentsText('displays/documents:tooLarge'), { reason: ['tooLarge'] });
-/** Photos are the largest JSON bodies (720 kB); a CSV upload carries its multipart framing. Join's form and admission
+/** The displays' background image is the largest JSON body (2 MB as base64), then photos (720 kB); a CSV upload carries its multipart framing. Join's form and admission
  * carry a family's signature images (4 MiB, checked again by join itself). The native join form gets twice that here,
  * so join's own check answers a declared oversized length with its page. Large routes require a declared length.
  * The public private lesson booking keeps its own 1 MiB check, which answers 413, so it gets twice that here. */
@@ -33,7 +34,9 @@ export const defaultBodyLimits: BodyLimits = {
     '/api/displays/document-files': documentUploadBytes,
     // A credential's proof file (10 MiB) with its multipart framing; the upload route checks it again.
     '/api/credentials/proofs/*': proofUploadBytes,
-    '/join': 2 * join, '/join/signatures': join, '/api/public/privates/bookings': 2 * 1024 * 1024, [cspReportPath]: cspReportBytes },
+    '/join': 2 * join, '/join/signatures': join, '/api/public/privates/bookings': 2 * 1024 * 1024, [cspReportPath]: cspReportBytes,
+    // The displays' background image as base64 in JSON; the upload route checks the image's size.
+    [brandingContracts.uploadDisplayBackground.path]: Math.ceil(maxDisplayBackgroundBytes / 3) * 4 + 1024 },
   refusals: { '/api/displays/document-files': documentUploadTooLarge, '/api/credentials/proofs/*': proofTooLarge },
 };
 

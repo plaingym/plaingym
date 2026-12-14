@@ -29,12 +29,12 @@ export const receiptCookie = 'plaingym_link_checkout';
 /** One-click POSTs with unknown or malformed tokens, per client and gym each minute. */
 export const oneClickGuessBudget = 300;
 const browserScript = cachedLinkAsset('./public/links.js');
-/** Signed-link pages load their script, styles and images (`data:` QR codes) from the app only. */
-const linkPageDirectives = ["default-src 'none'", "script-src 'self'", "style-src 'self'", "connect-src 'self'", "img-src 'self' data:", "base-uri 'none'",
+/** Signed-link pages load their script, styles, fonts and images (`data:` QR codes) from the app only. */
+const linkPageDirectives = ["default-src 'none'", "script-src 'self'", "style-src 'self'", "font-src 'self'", "connect-src 'self'", "img-src 'self' data:", "base-uri 'none'",
   "form-action 'self'", "frame-src 'self'", "frame-ancestors 'none'"];
 interface PageRoutesOptions {
   /** Whose page it is and how to reach the gym: the read the core public pages use, by default. */
-  brandingFor?: (gymId: string) => Promise<Pick<PublicBranding, 'name' | 'logoKey' | 'phone' | 'email'>>;
+  brandingFor?: (gymId: string) => Promise<Pick<PublicBranding, 'name' | 'logoKey' | 'phone' | 'email' | 'scheme'>>;
   portalInvitations?: PortalInvitationService;
   service: LinkPageService;
   links: Pick<ReturnType<typeof createSignedLinksService>, 'resolve'>;
@@ -66,7 +66,7 @@ export function createLinkRoutes(supplied?: PageRoutesOptions): readonly RouteRe
       config.localeFor?.(ctx.gym.gymId),
       token && !visitorLanguage(c) ? config.readerLocale?.(ctx.gym.gymId, token) : undefined,
     ]);
-    return { now: ctx.clock.now(), timezone: ctx.gym.timezone, t: config.t ?? t, gymName: gym.name, logoKey: gym.logoKey,
+    return { now: ctx.clock.now(), timezone: ctx.gym.timezone, t: config.t ?? t, gymName: gym.name, logoKey: gym.logoKey, scheme: gym.scheme,
       contact: { phone: gym.phone ?? null, email: gym.email ?? null },
       portalClaim: config.portalInvitations ? { password: password! } : undefined,
       ...(locale ? { locale } : reader ? { locale: reader.formattingLocale, language: reader.language } : {}) };

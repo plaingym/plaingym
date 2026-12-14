@@ -201,6 +201,13 @@ counts as an update). The flag is part of the gym's data export (`members.leader
 member's leaderboard photo opt-in (`members.leaderboard_photo`, off for everyone); the board style and photo switch
 are exported with the display settings (`display_settings.leaderboard_style` and `leaderboard_photos`).
 
+## Colors, fonts and background
+
+The display pages and timer screens use the gym's brand color, and whatever else is set under **Settings → Gym
+details → Brand**: an accent color, background and card colors, fonts, corners, a **Display screens** choice of light
+or dark (otherwise the background color decides, else the screen's device) and a **display background image**, shown
+faintly behind the text. PNG, JPEG or WebP.
+
 ## Documents
 
 Documents put the gym's own words on its screens: your rules, a code of conduct, a class guide or a poster. A gym

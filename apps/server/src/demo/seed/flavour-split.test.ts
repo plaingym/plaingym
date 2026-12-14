@@ -25,6 +25,7 @@ import { matSeed } from './mat.js';
 import { promotionCertificatesSeed } from './promotion-certificates.js';
 import { portalSeed } from './portal.js';
 import { websiteSeed } from './website.js';
+import { brandSeed } from './brand.js';
 import { smsSeed } from './sms.js';
 import { privatesSeed } from './privates.js';
 import { coverSeed } from './cover.js';
@@ -42,7 +43,7 @@ const sandboxes = (options: Pick<Fixture, 'seedPart' | 'seedSteps'> = {}) => dem
 /** The steps in the order they ran before they were split into shared and flavour steps. */
 const unsplit: NonNullable<Fixture['seedSteps']> = (options) => [foundationSeed(options), membersSeed(options), memberNotesSeed(options),
   billingSeed({ ...options, paymentsFor: options.billingPaymentsFor! }), waiversSeed(options),
-  matSeed(options), promotionCertificatesSeed(options), portalSeed(options), websiteSeed(options), smsSeed(options), privatesSeed(options), coverSeed(options),
+  matSeed(options), promotionCertificatesSeed(options), portalSeed(options), websiteSeed(options), brandSeed(options), smsSeed(options), privatesSeed(options), coverSeed(options),
   privateBookingsSeed(options), credentialsSeed(options), displaysSeed(options), websiteDesignSeed(options)];
 
 /** Every gym-owned table the seed writes, read row by row. */
@@ -109,7 +110,7 @@ describe('seeding the shared steps, then the flavour steps', { timeout: 180_000 
     const [first, second, third] = [await snapshot(one.gymId), await snapshot(two.gymId), await snapshot(three.gymId)];
     // In the old order the website step changed the gym's country and details before the texts step turned member texts
     // on, so the whole-gym snapshots those changes' audit rows hold differ (texts off, a lower revision); every row else is the same.
-    const wholeGym = ['settings.language.updated', 'settings.general.updated'];
+    const wholeGym = ['settings.language.updated', 'settings.general.updated', 'settings.display_background.updated'];
     const unsnapshotted = (rows: readonly string[] | undefined) => rows?.map((row) => {
       const event = JSON.parse(row) as { action: string };
       return wholeGym.includes(event.action) ? JSON.stringify({ ...event, before: null, after: null }) : row;

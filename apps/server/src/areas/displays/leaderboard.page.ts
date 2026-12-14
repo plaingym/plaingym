@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { jsx as h } from 'hono/jsx';
 import type { Translator } from '@plaingym/shared';
+import type { BrandScheme } from '@plaingym/shared/brand';
 import { leaderboardStyles, type LeaderboardStyle } from '@plaingym/shared/contracts';
 import { currentFormattingLocale } from '../../core/context-locale.js';
 import { displayLayout } from './hub.page.js';
@@ -139,13 +140,13 @@ function styleSwitcher(t: Translator, path: string, current: LeaderboardStyle): 
  * `switcher` (demo mode only), a row of links above the board shows the page in each style; a style chosen there
  * is in `path`, so the refresh keeps it.
  */
-export function leaderboardPage(input: { gymName: string; board: Leaderboard; path: string; t: Translator;
+export function leaderboardPage(input: { gymName: string; scheme?: BrandScheme | undefined; board: Leaderboard; path: string; t: Translator;
   style: LeaderboardStyle; draw: BoardRenderer; switcher?: { path: string } }) {
   const { t, board } = input, locale = currentFormattingLocale();
   const week = h('p', { class: 'text-lg text-muted-foreground sm:text-2xl', 'data-week': board.weekStart },
     boardText(t, 'week', { start: dayLabel(board.weekStart, locale), end: dayLabel(board.weekEnd, locale) }));
   const message = (name: string, key: string) => h('span', { 'data-message': name }, t('displays/link:' + key));
-  return displayLayout({ gymName: input.gymName, title: boardText(t, 'title'), t,
+  return displayLayout({ gymName: input.gymName, scheme: input.scheme, title: boardText(t, 'title'), t,
     content: h('div', { class: 'space-y-6 lg:space-y-3', 'data-display-refresh': '', 'data-refresh-url': input.path,
       'data-refresh-seconds': String(leaderboardRefreshSeconds) },
     h('p', { 'data-refresh-note': '', role: 'status', hidden: true,

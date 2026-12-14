@@ -54,7 +54,9 @@ for (const width of [360, 1280]) test(`settings sections and an empty dashboard 
   await expect(menu.getByRole('link').first()).toHaveText('Gym details');
   await expect(menu.getByRole('link', { name: 'Google sign-in' })).toHaveCount(0);
   await expect(page.locator('main section[id]').first()).toHaveAttribute('id', 'settingsSections.settings.general');
-  await expect(page.locator('input[type="color"]')).toHaveCount(1);
+  // The brand color and the three optional Brand colors, each once and only in Gym details.
+  await expect(page.locator('input[type="color"]')).toHaveCount(4);
+  await expect(page.locator('input[type="color"][name="primaryColor"]')).toHaveCount(1);
   const modeNote = page.getByRole('note').filter({ hasText: 'The last check read Stripe test mode.' });
   await expect(modeNote).toHaveCount(2);
   await expect(modeNote.first()).toContainText('again in live mode before turning billing on');
@@ -267,7 +269,7 @@ for (const width of [360, 1280]) test(`website saves after a brand color change 
   await page.goto(gymOrigin + '/admin/settings');
   await page.getByRole('textbox', { name: 'Tagline' }).fill('Unsaved website text');
   await page.getByRole('link', { name: 'Change your brand color in Gym details' }).click();
-  await page.locator('input[type="color"]').fill('#123456');
+  await page.locator('input[type="color"][name="primaryColor"]').fill('#123456');
   await page.getByRole('form', { name: 'Gym details', exact: true }).getByRole('button', { name: 'Save changes' }).click();
   await expect(page.getByText('Changes saved.', { exact: true })).toBeVisible();
   const websiteLink = page.getByRole('navigation', { name: 'Settings sections' }).getByRole('link', { name: 'Website', exact: true });

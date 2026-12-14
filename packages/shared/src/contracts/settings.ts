@@ -5,6 +5,7 @@ import { idSchema, currencySchema, instantSchema, revisionSchema } from './commo
 import { languageSchema, regionSchema, storedLanguageSchema, storedRegionSchema } from './language.js';
 import type { RoutePermission } from '../permissions.js';
 import { phoneCountries } from '../phone-countries.js';
+import { brandCorners, brandFonts, brandSchemes, brandSurfaces } from '../brand.js';
 import { readableZone, timeZoneId } from '../time.js';
 
 const manage = { kind: 'staff', capability: 'settings.manage' } as const satisfies RoutePermission;
@@ -49,9 +50,32 @@ const supportedCountries = phoneCountries.map(([country]) => country) as [string
 export const gymAddressInputSchema = gymAddressSchema.extend({
   country: z.enum(supportedCountries).optional(),
 });
+const brandColor = z.string().regex(/^#[0-9a-fA-F]{6}$/).nullable().optional();
 export const gymBrandingSchema = z.strictObject({
-  logoKey: z.string().min(1).nullable().optional(), primaryColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).nullable().optional(),
+  logoKey: z.string().min(1).nullable().optional(), primaryColor: brandColor,
+  /** Headings and highlights on the public pages, the displays, the member portal and the kiosk. */
+  accentColor: brandColor,
+  /** Page and card colors. Together they set whether those screens are light or dark, whatever the device prefers. */
+  backgroundColor: brandColor, surfaceColor: brandColor,
+  headingFont: z.enum(brandFonts).nullable().optional(), bodyFont: z.enum(brandFonts).nullable().optional(),
+  cornerRadius: z.enum(brandCorners).nullable().optional(),
+  /** The gym's displays and timer screens; unset follows the background color, else the device. */
+  displayScheme: z.enum(brandSchemes).nullable().optional(),
+  /** Set and removed by the display background routes; a settings save keeps the stored one. */
+  displayBackgroundKey: z.string().min(1).nullable().optional(),
 });
+/** A new branding: its background and surface colors must be ones text reads on (WCAG AA), in one scheme. */
+export const gymBrandingInputSchema = gymBrandingSchema.superRefine((value, context) => {
+  const { problem } = brandSurfaces(value);
+  if (problem) context.addIssue({ code: 'custom', path: [problem], message: 'Choose a color that text can be read on' });
+});
+export const displayBackgroundTypes = ['image/png', 'image/jpeg', 'image/webp'] as const;
+export const maxDisplayBackgroundBytes = 2_000_000;
+export const uploadDisplayBackgroundRequestSchema = z.strictObject({
+  revision: revisionSchema, contentType: z.enum(displayBackgroundTypes),
+  base64: z.string().min(1).max(Math.ceil(maxDisplayBackgroundBytes / 3) * 4).regex(/^[A-Za-z0-9+/]+={0,2}$/),
+});
+export const removeDisplayBackgroundRequestSchema = z.strictObject({ revision: revisionSchema });
 export const bookingRulesSchema = z.strictObject({
   bookingWindowDays: z.int32().nonnegative(), cancellationCutoffMinutes: z.int32().nonnegative(),
 });
@@ -88,7 +112,8 @@ export const gymSettingsSchema = z.strictObject({
 /** A change names the new timezone under the shared rule; leave `timezone` out to keep a stored zone as it is. */
 export const updateGymSettingsRequestSchema = gymSettingsSchema.pick({
   name: true, address: true, branding: true, websiteEnabled: true, existingSiteUrl: true,
-}).partial().extend({ timezone: gymTimezoneSchema.optional(), address: gymAddressInputSchema.optional(), revision: revisionSchema })
+}).partial().extend({ timezone: gymTimezoneSchema.optional(), address: gymAddressInputSchema.optional(),
+  branding: gymBrandingInputSchema.optional(), revision: revisionSchema })
   .refine((value) => Object.keys(value).length > 1, 'Supply at least one change');
 export const updateBookingRulesRequestSchema = bookingRulesSchema.partial().extend({ revision: revisionSchema })
   .refine((value) => Object.keys(value).length > 1, 'Supply at least one change');
@@ -133,6 +158,13 @@ export const rerunGoLiveReconciliationRequestSchema = z.strictObject({ revision:
 export const gymSettingsResponseSchema = z.strictObject({ data: gymSettingsSchema });
 export const deleteGymRequestSchema = z.strictObject({ revision: revisionSchema, confirmation: z.literal('DELETE') });
 export const deleteGymResponseSchema = z.strictObject({ data: z.strictObject({ deleted: z.literal(true) }) });
+/** The display background image of the gym's brand, uploaded and removed under the gym revision. */
+export const brandingContracts = {
+  uploadDisplayBackground: { method: 'post', path: '/api/settings/display-background', permission: manage,
+    body: uploadDisplayBackgroundRequestSchema, response: gymSettingsResponseSchema },
+  removeDisplayBackground: { method: 'delete', path: '/api/settings/display-background', permission: manage,
+    body: removeDisplayBackgroundRequestSchema, response: gymSettingsResponseSchema },
+} as const satisfies Record<string, EndpointContract>;
 export const settingsContracts = {
   updateSmsDailyCap: { method: 'patch', path: '/api/settings/integrations/sms/cap', permission: { kind: 'staff', capability: 'integrations.manage' },
     body: updateSmsDailyCapRequestSchema, response: gymSettingsResponseSchema },
