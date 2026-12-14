@@ -11,14 +11,17 @@ import type { Site, SiteClass, SitePlan, SiteSession } from './service.js';
 
 // The shared public stylesheet is built from the classes in every public page file, including this one
 // (`public/links/styles.build.mjs`). Write class names out in full: a class assembled at runtime won't compile.
+// The `pg-` classes compile to nothing: they are the hooks a stylesheet can target, listed in `structure-contract.json`.
 type Node = ReturnType<typeof h>;
 export type SitePage = 'home' | 'programs' | 'schedule' | 'plans' | 'coaches' | 'contact';
 export const sitePages: readonly SitePage[] = ['home', 'programs', 'schedule', 'plans', 'coaches', 'contact'];
 export const pagePath = (page: SitePage) => page === 'home' ? '/' : '/' + page;
-const primaryButton = 'inline-flex min-h-11 items-center justify-center rounded-lg bg-primary px-5 py-3 text-center font-semibold text-primary-foreground no-underline';
-const outlineButton = 'inline-flex min-h-11 items-center justify-center rounded-lg border border-border bg-background px-5 py-3 text-center font-semibold text-foreground no-underline';
-const card = 'min-w-0 rounded-xl border border-border bg-card p-4 text-card-foreground sm:p-6';
-const heading = 'text-xl font-bold sm:text-2xl';
+const primaryButton = 'pg-button pg-button-primary inline-flex min-h-11 items-center justify-center rounded-lg bg-primary px-5 py-3 text-center font-semibold text-primary-foreground no-underline';
+const outlineButton = 'pg-button pg-button-secondary inline-flex min-h-11 items-center justify-center rounded-lg border border-border bg-background px-5 py-3 text-center font-semibold text-foreground no-underline';
+const card = 'pg-card min-w-0 rounded-xl border border-border bg-card p-4 text-card-foreground sm:p-6';
+const heading = 'pg-section-title text-xl font-bold sm:text-2xl';
+const pageTitle = 'pg-title text-3xl font-bold';
+const textLink = 'pg-link inline-flex min-h-11 items-center underline';
 
 export interface SitePageInput {
   readonly page: SitePage;
@@ -79,7 +82,7 @@ function describe(input: SitePageInput) {
 
 function navigation(input: SitePageInput, label: string, listClass: string, linkClass: string) {
   const text = textFor(input.t);
-  return h('nav', { 'aria-label': label }, h('ul', { class: listClass }, ...sitePages.map((page) =>
+  return h('nav', { class: 'pg-nav', 'aria-label': label }, h('ul', { class: listClass }, ...sitePages.map((page) =>
     h('li', null, h('a', page === input.page ? { href: pagePath(page), class: linkClass + ' font-bold underline', 'aria-current': 'page' }
       : { href: pagePath(page), class: linkClass }, text('nav.' + page))))));
 }
@@ -94,8 +97,10 @@ function layout(input: SitePageInput, content: Node) {
     h('link', { rel: 'alternate', hreflang: 'x-default', href: base })] : [];
   const structured = input.page === 'home' || input.page === 'contact';
   // Tailwind's base styles drop link underlines; the current page's link gets one back.
-  const navLink = 'flex min-h-11 items-center whitespace-nowrap rounded-md px-3 hover:bg-muted lg:px-2';
+  const navLink = 'pg-nav-link flex min-h-11 items-center whitespace-nowrap rounded-md px-3 hover:bg-muted lg:px-2';
   const lines = addressLines(site.gym.address);
+  const footerLinks = [['/trial', 'trial', 'pg-core-link'], ['/drop-in', 'dropIn', 'pg-core-link'], ...(input.privates ? [['/privates', 'privates', 'pg-core-link']] : []),
+    ['/join', 'join', 'pg-core-link'], ['/portal', 'signIn', 'pg-sign-in'], ['/source', 'source', '']];
   return '<!doctype html>' + h('html', { lang: currentLanguage() },
     h('head', null, h('meta', { charset: 'utf-8' }), h('meta', { name: 'viewport', content: 'width=device-width, initial-scale=1' }),
       h('title', null, title), h('meta', { name: 'description', content: description }),
@@ -106,55 +111,57 @@ function layout(input: SitePageInput, content: Node) {
       image ? h('meta', { property: 'og:image', content: origin + photoUrl(image.id) }) : null,
       h('link', { rel: 'stylesheet', href: '/public/pages/styles.css' }), h('link', { rel: 'stylesheet', href: '/website/theme.css?v=' + siteThemeVersion(site.gym.primaryColor) }),
       structured ? h('script', { type: 'application/ld+json', nonce: input.nonce, dangerouslySetInnerHTML: { __html: scriptJson(localBusiness(site, origin)) } }) : null),
-    h('body', { class: 'm-0 flex min-h-dvh flex-col bg-background text-foreground' },
+    h('body', { class: 'pg-page pg-page-' + input.page + ' m-0 flex min-h-dvh flex-col bg-background text-foreground' },
       h('a', { href: '#main', class: 'sr-only focus:not-sr-only focus:block focus:p-3' }, text('skip')),
-      h('header', { class: 'relative border-b border-border bg-background' },
-        h('div', { class: 'mx-auto flex w-full max-w-5xl items-center justify-between gap-3 px-4 py-2 sm:px-6' },
-          h('a', { href: '/', class: 'flex min-h-11 min-w-0 items-center gap-3 font-bold no-underline' },
-            site.gym.logoVersion ? h('img', { src: logoUrl(site), alt: '', width: 40, height: 40, class: 'h-10 w-10 shrink-0 object-contain' }) : null,
-            h('span', { class: 'min-w-0 break-words' }, site.gym.name)),
+      h('header', { class: 'pg-header relative border-b border-border bg-background' },
+        h('div', { class: 'pg-header-inner mx-auto flex w-full max-w-5xl items-center justify-between gap-3 px-4 py-2 sm:px-6' },
+          h('a', { href: '/', class: 'pg-brand flex min-h-11 min-w-0 items-center gap-3 font-bold no-underline' },
+            site.gym.logoVersion ? h('img', { src: logoUrl(site), alt: '', width: 40, height: 40, class: 'pg-logo h-10 w-10 shrink-0 object-contain' }) : null,
+            h('span', { class: 'pg-brand-name min-w-0 break-words' }, site.gym.name)),
           // Signing in is navigation, so it is an outline button: the page's own primary is its main call to action.
           // The desktop navigation keeps its width, so its links stay on one row; a long gym name wraps instead.
-          h('div', { class: 'hidden shrink-0 items-center gap-2 lg:flex' },
+          h('div', { class: 'pg-header-actions hidden shrink-0 items-center gap-2 lg:flex' },
             navigation(input, text('nav.label'), 'flex flex-wrap items-center justify-end gap-1', navLink),
-            h('a', { href: '/portal', class: outlineButton + ' shrink-0 whitespace-nowrap' }, text('signIn'))),
+            h('a', { href: '/portal', class: 'pg-sign-in ' + outlineButton + ' shrink-0 whitespace-nowrap' }, text('signIn'))),
           // Without script: the menu is a disclosure that opens below the header on phones and tablets.
-          h('details', { class: 'shrink-0 lg:hidden' },
-            h('summary', { class: 'flex min-h-11 min-w-11 cursor-pointer list-none items-center justify-center rounded-md border border-border px-4 font-medium' }, text('menu')),
-            h('div', { class: 'absolute inset-x-0 top-full z-10 space-y-2 border-b border-border bg-background px-4 py-3 shadow-md' },
+          h('details', { class: 'pg-menu shrink-0 lg:hidden' },
+            h('summary', { class: 'pg-menu-button flex min-h-11 min-w-11 cursor-pointer list-none items-center justify-center rounded-md border border-border px-4 font-medium' }, text('menu')),
+            h('div', { class: 'pg-menu-panel absolute inset-x-0 top-full z-10 space-y-2 border-b border-border bg-background px-4 py-3 shadow-md' },
               navigation(input, text('nav.label'), 'grid gap-1', navLink),
-              h('a', { href: '/portal', class: outlineButton + ' w-full' }, text('signIn')))))),
-      h('main', { id: 'main', class: 'mx-auto w-full max-w-5xl flex-1 space-y-10 px-4 py-8 sm:px-6 sm:py-12' }, content),
-      h('footer', { class: 'bg-secondary text-secondary-foreground' },
-        h('div', { class: 'mx-auto grid w-full max-w-5xl gap-6 px-4 py-8 sm:grid-cols-2 sm:px-6' },
-          h('div', { class: 'min-w-0 space-y-1' }, h('p', { class: 'break-words font-semibold' }, site.gym.name),
-            ...lines.map((line) => h('p', { class: 'break-words' }, line)),
-            site.content.phone ? h('p', null, h('a', { href: telephoneHref(site.content.phone), class: 'inline-flex min-h-11 items-center underline' }, site.content.phone)) : null,
-            site.content.email ? h('p', { class: 'break-all' }, h('a', { href: 'mailto:' + site.content.email, class: 'inline-flex min-h-11 items-center underline' }, site.content.email)) : null),
-          h('nav', { 'aria-label': text('footer.label') }, h('ul', { class: 'flex flex-wrap gap-x-4' },
-            ...[['/trial', 'trial'], ['/drop-in', 'dropIn'], ...(input.privates ? [['/privates', 'privates']] : []), ['/join', 'join'], ['/portal', 'signIn'], ['/source', 'source']].map(([href, key]) =>
-              h('li', null, h('a', { href, class: 'inline-flex min-h-11 items-center underline' }, text(key!)))), h('li', null, buildLabelItem(undefined, buildLabel(undefined, undefined, input.t), { visibleName: true })))),
-          input.languages ? h('div', { class: 'min-w-0 sm:col-span-2' }, languageSwitcher(input.languages, text('language'))) : null)))).toString();
+              h('a', { href: '/portal', class: 'pg-sign-in ' + outlineButton + ' w-full' }, text('signIn')))))),
+      h('main', { id: 'main', class: 'pg-main mx-auto w-full max-w-5xl flex-1 space-y-10 px-4 py-8 sm:px-6 sm:py-12' }, content),
+      h('footer', { class: 'pg-footer bg-secondary text-secondary-foreground' },
+        h('div', { class: 'pg-footer-inner mx-auto grid w-full max-w-5xl gap-6 px-4 py-8 sm:grid-cols-2 sm:px-6' },
+          h('div', { class: 'pg-footer-contact min-w-0 space-y-1' }, h('p', { class: 'pg-footer-name break-words font-semibold' }, site.gym.name),
+            ...lines.map((line) => h('p', { class: 'pg-footer-address break-words' }, line)),
+            site.content.phone ? h('p', null, h('a', { href: telephoneHref(site.content.phone), class: 'pg-phone ' + textLink }, site.content.phone)) : null,
+            site.content.email ? h('p', { class: 'break-all' }, h('a', { href: 'mailto:' + site.content.email, class: 'pg-email ' + textLink }, site.content.email)) : null),
+          h('nav', { class: 'pg-footer-links', 'aria-label': text('footer.label') }, h('ul', { class: 'flex flex-wrap gap-x-4' },
+            ...footerLinks.map(([href, key, hook]) => h('li', null, h('a', { href, class: hook ? hook + ' ' + textLink : textLink }, text(key!)))),
+            h('li', { class: 'pg-version' }, buildLabelItem(undefined, buildLabel(undefined, undefined, input.t), { visibleName: true })))),
+          input.languages ? h('div', { class: 'pg-language min-w-0 sm:col-span-2' }, languageSwitcher(input.languages, text('language'))) : null)))).toString();
 }
 
 /** The page's calls to action: trying a class is the primary, except on the memberships page, where joining is. */
 function calls(input: SitePageInput, extra = false, joinFirst = false) {
   const text = textFor(input.t);
-  const trial = h('a', { href: '/trial', class: joinFirst ? outlineButton : primaryButton }, text('trial'));
-  const join = h('a', { href: '/join', class: joinFirst ? primaryButton : outlineButton }, text('join'));
-  return h('div', { class: 'flex flex-col gap-3 sm:flex-row sm:flex-wrap' },
+  const trial = h('a', { href: '/trial', class: 'pg-core-link ' + (joinFirst ? outlineButton : primaryButton) }, text('trial'));
+  const join = h('a', { href: '/join', class: 'pg-core-link ' + (joinFirst ? primaryButton : outlineButton) }, text('join'));
+  return h('div', { class: 'pg-actions flex flex-col gap-3 sm:flex-row sm:flex-wrap' },
     ...(joinFirst ? [join, trial] : [trial, join]),
-    extra ? h('a', { href: '/drop-in', class: outlineButton }, text('dropIn')) : null,
-    extra && input.privates ? h('a', { href: '/privates', class: outlineButton }, text('privates')) : null);
+    extra ? h('a', { href: '/drop-in', class: 'pg-core-link ' + outlineButton }, text('dropIn')) : null,
+    extra && input.privates ? h('a', { href: '/privates', class: 'pg-core-link ' + outlineButton }, text('privates')) : null);
 }
-const section = (title: string, ...children: (Node | null)[]) => h('section', { class: 'space-y-4' }, h('h2', { class: heading }, title), ...children);
+const section = (hook: string, title: string, ...children: (Node | null)[]) =>
+  h('section', { class: 'pg-section ' + hook + ' space-y-4' }, h('h2', { class: heading }, title), ...children);
 /** An empty list's state: what is missing, as a title. */
-const empty = (message: string) => h('p', { class: card + ' font-semibold' }, message);
+const empty = (message: string) => h('p', { class: 'pg-empty ' + card + ' font-semibold' }, message);
 
 type Line = Pick<SiteClass, 'name' | 'localStartTime' | 'durationMinutes' | 'tags' | 'coach' | 'programIds'>;
 /** A date as a heading, such as "Wednesday, Nov 4"; `date` is a calendar date, so the zone is fixed. */
 const dateHeading = (date: string) =>
   new Intl.DateTimeFormat(currentFormattingLocale(),{ weekday: 'long', month: 'short', day: 'numeric', timeZone: 'UTC' }).format(Date.parse(date + 'T00:00:00Z'));
+const changeHooks: Record<SiteSession['change'], string> = { cancelled: 'pg-class-cancelled', one_off: 'pg-class-one-off', moved: 'pg-class-moved' };
 /** One class or session. `program` is the program whose card holds the line, so its name isn't repeated under it; a tag
  * or program that only repeats the class's own name is left out too. Only the name of a cancelled session is struck through, not
  * its badge. */
@@ -163,43 +170,43 @@ function classLine(item: Line, input: SitePageInput, programNames: ReadonlyMap<s
   const time = text('timeRange', { start: wallTime(item.localStartTime, 0), end: wallTime(item.localStartTime, item.durationMinutes) });
   const same = (tag: string) => tag.trim().toLocaleLowerCase() === item.name.trim().toLocaleLowerCase();
   const names = item.programIds.filter((id) => id !== program).map((id) => programNames.get(id)).filter((name): name is string => !!name && !same(name));
-  return h('li', { class: 'min-w-0 space-y-1 border-t border-border py-3 first:border-t-0' },
-    h('p', { class: 'font-semibold' }, day !== null ? text('dayTime', { day: weekdayName(day), time }) : time),
-    h('p', { class: 'break-words' }, change === 'cancelled' ? h('span', { class: 'line-through' }, item.name) : item.name,
-      change ? h('span', { class: 'ml-2 inline-block rounded bg-muted px-2 py-0.5 text-sm font-semibold' }, text('change.' + change)) : null,
-      ...item.tags.filter((tag) => !same(tag)).map((tag) => h('span', { class: 'ml-2 inline-block rounded bg-muted px-2 py-0.5 text-sm' }, tag))),
-    item.coach ? h('p', { class: 'break-words text-muted-foreground' }, text('coach', { name: item.coach })) : null,
-    names.length ? h('p', { class: 'break-words text-sm text-muted-foreground' }, names.join(' · ')) : null);
+  return h('li', { class: 'pg-class ' + (change ? changeHooks[change] + ' ' : '') + 'min-w-0 space-y-1 border-t border-border py-3 first:border-t-0' },
+    h('p', { class: 'pg-class-time font-semibold' }, day !== null ? text('dayTime', { day: weekdayName(day), time }) : time),
+    h('p', { class: 'pg-class-name break-words' }, change === 'cancelled' ? h('span', { class: 'line-through' }, item.name) : item.name,
+      change ? h('span', { class: 'pg-class-badge ml-2 inline-block rounded bg-muted px-2 py-0.5 text-sm font-semibold' }, text('change.' + change)) : null,
+      ...item.tags.filter((tag) => !same(tag)).map((tag) => h('span', { class: 'pg-class-tag ml-2 inline-block rounded bg-muted px-2 py-0.5 text-sm' }, tag))),
+    item.coach ? h('p', { class: 'pg-class-coach break-words text-muted-foreground' }, text('coach', { name: item.coach })) : null,
+    names.length ? h('p', { class: 'pg-class-programs break-words text-sm text-muted-foreground' }, names.join(' · ')) : null);
 }
 
 function home(input: SitePageInput) {
   const text = textFor(input.t), { site } = input, [hero, ...gallery] = site.content.photos;
   const lines = addressLines(site.gym.address);
   return [
-    h('section', { class: 'grid items-center gap-6 md:grid-cols-2' },
-      h('div', { class: 'min-w-0 space-y-4' },
-        h('h1', { class: 'break-words text-3xl font-bold sm:text-4xl' }, site.gym.name),
-        site.content.tagline ? h('p', { class: 'break-words text-lg text-muted-foreground' }, site.content.tagline) : null,
-        calls(input), h('p', null, h('a', { href: '/portal', class: 'inline-flex min-h-11 items-center underline' }, text('memberSignIn')))),
-      hero ? h('img', { src: photoUrl(hero.id), alt: hero.alt, width: 800, height: 600, class: 'aspect-[4/3] h-auto w-full rounded-xl object-cover' }) : null),
-    site.content.about ? section(text('about'), h('p', { class: 'whitespace-pre-line break-words' }, site.content.about)) : null,
-    site.programs.length ? section(text('nav.programs'),
-      h('ul', { class: 'flex flex-wrap gap-2' }, ...site.programs.map((program) =>
-        h('li', { class: 'wrap-anywhere rounded-full bg-secondary px-4 py-2 text-secondary-foreground' }, program.name))),
-      h('p', null, h('a', { href: '/schedule', class: 'inline-flex min-h-11 items-center underline' }, text('seeSchedule')))) : null,
-    gallery.length ? section(text('photos'), h('ul', { class: 'grid grid-cols-2 gap-3 sm:grid-cols-3' }, ...gallery.map((photo) =>
-      h('li', { class: 'min-w-0' }, h('img', { src: photoUrl(photo.id), alt: photo.alt, width: 400, height: 300, loading: 'lazy', class: 'aspect-[4/3] h-auto w-full rounded-lg object-cover' }))))) : null,
-    lines.length ? section(text('visit'), h('address', { class: 'not-italic' }, ...lines.map((line) => h('p', { class: 'break-words' }, line))),
-      h('p', null, h('a', { href: '/contact', class: 'inline-flex min-h-11 items-center underline' }, text('directions')))) : null,
+    h('section', { class: 'pg-hero grid items-center gap-6 md:grid-cols-2' },
+      h('div', { class: 'pg-hero-text min-w-0 space-y-4' },
+        h('h1', { class: 'pg-title break-words text-3xl font-bold sm:text-4xl' }, site.gym.name),
+        site.content.tagline ? h('p', { class: 'pg-tagline break-words text-lg text-muted-foreground' }, site.content.tagline) : null,
+        calls(input), h('p', null, h('a', { href: '/portal', class: 'pg-sign-in ' + textLink }, text('memberSignIn')))),
+      hero ? h('img', { src: photoUrl(hero.id), alt: hero.alt, width: 800, height: 600, class: 'pg-hero-photo aspect-[4/3] h-auto w-full rounded-xl object-cover' }) : null),
+    site.content.about ? section('pg-about', text('about'), h('p', { class: 'whitespace-pre-line break-words' }, site.content.about)) : null,
+    site.programs.length ? section('pg-programs', text('nav.programs'),
+      h('ul', { class: 'pg-program-chips flex flex-wrap gap-2' }, ...site.programs.map((program) =>
+        h('li', { class: 'pg-program-chip wrap-anywhere rounded-full bg-secondary px-4 py-2 text-secondary-foreground' }, program.name))),
+      h('p', null, h('a', { href: '/schedule', class: textLink }, text('seeSchedule')))) : null,
+    gallery.length ? section('pg-gallery', text('photos'), h('ul', { class: 'pg-gallery-list grid grid-cols-2 gap-3 sm:grid-cols-3' }, ...gallery.map((photo) =>
+      h('li', { class: 'pg-gallery-item min-w-0' }, h('img',{ src: photoUrl(photo.id), alt: photo.alt, width: 400, height: 300, loading: 'lazy', class: 'aspect-[4/3] h-auto w-full rounded-lg object-cover' }))))) : null,
+    lines.length ? section('pg-visit', text('visit'), h('address', { class: 'pg-address not-italic' }, ...lines.map((line) => h('p', { class: 'break-words' }, line))),
+      h('p', null, h('a', { href: '/contact', class: textLink }, text('directions')))) : null,
   ];
 }
 function programsPage(input: SitePageInput) {
   const text = textFor(input.t), { site } = input, names = new Map(site.programs.map((program) => [program.id, program.name]));
-  return [h('h1', { class: 'text-3xl font-bold' }, text('nav.programs')), site.programs.length ? h('p', null, text('programsIntro')) : null,
-    site.programs.length ? h('ul', { class: 'grid items-start gap-4 md:grid-cols-2' }, ...site.programs.map((program) => {
+  return [h('h1', { class: pageTitle }, text('nav.programs')), site.programs.length ? h('p', { class: 'pg-intro' }, text('programsIntro')) : null,
+    site.programs.length ? h('ul', { class: 'pg-program-list grid items-start gap-4 md:grid-cols-2' }, ...site.programs.map((program) => {
       const classes = site.classes.filter((item) => item.programIds.includes(program.id));
-      return h('li', { class: card + ' space-y-2' }, h('h2', { class: 'break-words text-xl font-semibold' }, program.name),
-        classes.length ? h('ul', null, ...classes.map((item) => classLine(item, input, names, item.weekday, undefined, program.id))) : h('p', { class: 'text-muted-foreground' }, text('noProgramClasses')));
+      return h('li', { class: 'pg-program-card ' + card + ' space-y-2' }, h('h2', { class: 'pg-card-title break-words text-xl font-semibold' }, program.name),
+        classes.length ? h('ul', { class: 'pg-class-list' }, ...classes.map((item) => classLine(item, input, names, item.weekday, undefined, program.id))) : h('p', { class: 'pg-empty text-muted-foreground' }, text('noProgramClasses')));
     })) : empty(text('noPrograms')), calls(input)];
 }
 /** This week's cancelled, one-off and moved sessions by date, or nothing when the week runs as the timetable says. */
@@ -207,48 +214,48 @@ function weekChanges(input: SitePageInput, names: ReadonlyMap<string, string>) {
   const text = textFor(input.t), { sessions } = input.site;
   if (!sessions.length) return null;
   const dates = [...new Set(sessions.map((session) => session.date))];
-  return section(text('thisWeek'), h('p', null, text('thisWeekIntro')),
-    h('div', { class: 'grid items-start gap-4 md:grid-cols-2 lg:grid-cols-3' }, ...dates.map((date) =>
-      h('section', { class: card }, h('h3', { class: 'text-lg font-semibold' }, dateHeading(date)),
-        h('ul', null, ...sessions.filter((session) => session.date === date).map((session) => classLine(session, input, names, null, session.change)))))));
+  return section('pg-week', text('thisWeek'), h('p', { class: 'pg-intro' }, text('thisWeekIntro')),
+    h('div', { class: 'pg-date-list grid items-start gap-4 md:grid-cols-2 lg:grid-cols-3' }, ...dates.map((date) =>
+      h('section', { class: 'pg-date-card ' + card }, h('h3', { class: 'pg-card-title text-lg font-semibold' }, dateHeading(date)),
+        h('ul', { class: 'pg-class-list' }, ...sessions.filter((session) => session.date === date).map((session) => classLine(session, input, names, null, session.change)))))));
 }
 function schedulePage(input: SitePageInput) {
   const text = textFor(input.t), { site } = input, names = new Map(site.programs.map((program) => [program.id, program.name]));
   const days = [...new Set(site.classes.map((item) => item.weekday))];
-  return [h('h1', { class: 'text-3xl font-bold' }, text('nav.schedule')),
+  return [h('h1', { class: pageTitle }, text('nav.schedule')),
     // This week's one-off sessions show times too, so the time zone line stays with them.
-    days.length || site.sessions.length ? h('p', null, text('scheduleIntro', { timezone: site.gym.timezone })) : null,
-    days.length ? h('div', { class: 'grid items-start gap-4 md:grid-cols-2 lg:grid-cols-3' }, ...days.map((day) =>
-      h('section', { class: card }, h('h2', { class: 'text-lg font-semibold' }, weekdayName(day)),
-        h('ul', null, ...site.classes.filter((item) => item.weekday === day).map((item) => classLine(item, input, names, null))))))
+    days.length || site.sessions.length ? h('p', { class: 'pg-intro' }, text('scheduleIntro', { timezone: site.gym.timezone })) : null,
+    days.length ? h('div', { class: 'pg-day-list grid items-start gap-4 md:grid-cols-2 lg:grid-cols-3' }, ...days.map((day) =>
+      h('section', { class: 'pg-day-card ' + card }, h('h2', { class: 'pg-card-title text-lg font-semibold' }, weekdayName(day)),
+        h('ul', { class: 'pg-class-list' }, ...site.classes.filter((item) => item.weekday === day).map((item) => classLine(item, input, names, null))))))
       : empty(text('noClasses')),
     weekChanges(input, names),
-    h('p', null, text('bookInPortal'), ' ', h('a', { href: '/portal', class: 'inline-flex min-h-11 items-center underline' }, text('memberSignIn'))), calls(input)];
+    h('p', null, text('bookInPortal'), ' ', h('a', { href: '/portal', class: 'pg-sign-in ' + textLink }, text('memberSignIn'))), calls(input)];
 }
 function planLine(plan: SitePlan, input: SitePageInput) {
   const text = textFor(input.t), money = (cents: number) => formatMoney(cents, plan.currency, currentFormattingLocale());
   const price = text(plan.interval === 'annual' ? 'perYear' : 'perMonth', { amount: money(plan.amountCents) });
-  return h('li', { class: card + ' space-y-2' }, h('h2', { class: 'break-words text-xl font-semibold' }, plan.name),
-    h('p', { class: 'text-2xl font-bold' }, plan.plusTax ? text('plusTax', { price }) : price),
-    plan.trialDays ? h('p', null, text('trialDays', { days: plan.trialDays })) : null,
-    plan.signupFeeCents ? h('p', null, text('signupFee', { amount: money(plan.signupFeeCents) })) : null,
-    plan.commitmentMonths ? h('p', null, text('commitment', { months: plan.commitmentMonths })) : null);
+  return h('li', { class: 'pg-plan-card ' + card + ' space-y-2' }, h('h2', { class: 'pg-card-title break-words text-xl font-semibold' }, plan.name),
+    h('p', { class: 'pg-plan-price text-2xl font-bold' }, plan.plusTax ? text('plusTax', { price }) : price),
+    plan.trialDays ? h('p', { class: 'pg-plan-term' }, text('trialDays', { days: plan.trialDays })) : null,
+    plan.signupFeeCents ? h('p', { class: 'pg-plan-term' }, text('signupFee', { amount: money(plan.signupFeeCents) })) : null,
+    plan.commitmentMonths ? h('p', { class: 'pg-plan-term' }, text('commitment', { months: plan.commitmentMonths })) : null);
 }
 function plansPage(input: SitePageInput) {
   const text = textFor(input.t), { site } = input;
-  return [h('h1', { class: 'text-3xl font-bold' }, text('nav.plans')), site.plans.length ? h('p', null, text('plansIntro')) : null,
-    site.plans.length ? h('ul', { class: 'grid gap-4 sm:grid-cols-2 lg:grid-cols-3' }, ...site.plans.map((plan) => planLine(plan, input))) : empty(text('noPlans')),
+  return [h('h1', { class: pageTitle }, text('nav.plans')), site.plans.length ? h('p', { class: 'pg-intro' }, text('plansIntro')) : null,
+    site.plans.length ? h('ul', { class: 'pg-plan-list grid gap-4 sm:grid-cols-2 lg:grid-cols-3' },...site.plans.map((plan) => planLine(plan, input))) : empty(text('noPlans')),
     calls(input, true, site.plans.length > 0)];
 }
 function coachesPage(input: SitePageInput) {
   const text = textFor(input.t), { site } = input;
-  return [h('h1', { class: 'text-3xl font-bold' }, text('nav.coaches')),
-    site.coaches.length ? h('ul', { class: 'grid gap-4 md:grid-cols-2' }, ...site.coaches.map((coach) =>
-      h('li', { class: card + ' flex min-w-0 flex-col gap-4 sm:flex-row' },
-        coach.photo ? h('img', { src: '/website/coaches/' + coach.id + '/photo', alt: '', width: 96, height: 96, loading: 'lazy', class: 'h-24 w-24 shrink-0 rounded-full object-cover' }) : null,
-        h('div', { class: 'min-w-0 space-y-2' }, h('h2', { class: 'break-words text-xl font-semibold' }, coach.displayName),
-          coach.rank ? h('p', { class: 'break-words text-muted-foreground' }, coach.rank) : null,
-          coach.bio ? h('p', { class: 'whitespace-pre-line break-words' }, coach.bio) : null)))) : empty(text('noCoaches')),
+  return [h('h1', { class: pageTitle }, text('nav.coaches')),
+    site.coaches.length ? h('ul', { class: 'pg-coach-list grid gap-4 md:grid-cols-2' }, ...site.coaches.map((coach) =>
+      h('li', { class: 'pg-coach-card ' + card + ' flex min-w-0 flex-col gap-4 sm:flex-row' },
+        coach.photo ? h('img', { src: '/website/coaches/' + coach.id + '/photo', alt: '', width: 96, height: 96, loading: 'lazy', class: 'pg-coach-photo h-24 w-24 shrink-0 rounded-full object-cover' }) : null,
+        h('div', { class: 'min-w-0 space-y-2' }, h('h2', { class: 'pg-card-title break-words text-xl font-semibold' }, coach.displayName),
+          coach.rank ? h('p', { class: 'pg-coach-rank break-words text-muted-foreground' }, coach.rank) : null,
+          coach.bio ? h('p', { class: 'pg-coach-bio whitespace-pre-line break-words' }, coach.bio) : null)))) : empty(text('noCoaches')),
     calls(input)];
 }
 function contactPage(input: SitePageInput) {
@@ -257,15 +264,15 @@ function contactPage(input: SitePageInput) {
   const { country, ...street } = site.gym.address;
   const query = [...addressLines(street), country].filter(Boolean).join(', ');
   const map = lines.length ? 'https://www.openstreetmap.org/search?query=' + encodeURIComponent(query) : null;
-  return [h('h1', { class: 'text-3xl font-bold' }, text('nav.contact')),
-    h('div', { class: 'grid gap-4 md:grid-cols-2' },
-      h('section', { class: card + ' space-y-2' }, h('h2', { class: 'text-xl font-semibold' }, text('location')),
-        lines.length ? h('address', { class: 'not-italic' }, ...lines.map((line) => h('p', { class: 'break-words' }, line))) : h('p', { class: 'font-semibold' }, text('noAddress')),
-        map ? h('p', null, h('a', { href: map, rel: 'noreferrer', class: 'inline-flex min-h-11 items-center underline' }, text('openMap'))) : null),
-      h('section', { class: card + ' space-y-2' }, h('h2', { class: 'text-xl font-semibold' }, text('contact')),
-        phone ? h('p', { class: 'break-all' }, h('a', { href: telephoneHref(phone), class: 'inline-flex min-h-11 items-center underline' }, text('phone', { phone }))) : null,
-        email ? h('p', { class: 'break-all' }, h('a', { href: 'mailto:' + email, class: 'inline-flex min-h-11 items-center underline' }, text('email', { email }))) : null,
-        !phone && !email ? h('p', { class: 'font-semibold' }, text('noContact')) : null)),
+  return [h('h1', { class: pageTitle }, text('nav.contact')),
+    h('div', { class: 'pg-contact-list grid gap-4 md:grid-cols-2' },
+      h('section', { class: 'pg-contact-block pg-location ' + card + ' space-y-2' }, h('h2', { class: 'pg-card-title text-xl font-semibold' }, text('location')),
+        lines.length ? h('address', { class: 'pg-address not-italic' }, ...lines.map((line) => h('p', { class: 'break-words' }, line))) : h('p', { class: 'pg-empty font-semibold' }, text('noAddress')),
+        map ? h('p', null, h('a', { href: map, rel: 'noreferrer', class: textLink }, text('openMap'))) : null),
+      h('section', { class: 'pg-contact-block pg-contact-details ' + card + ' space-y-2' }, h('h2', { class: 'pg-card-title text-xl font-semibold' }, text('contact')),
+        phone ? h('p', { class: 'break-all' }, h('a', { href: telephoneHref(phone), class: 'pg-phone ' + textLink }, text('phone', { phone }))) : null,
+        email ? h('p', { class: 'break-all' }, h('a', { href: 'mailto:' + email, class: 'pg-email ' + textLink }, text('email', { email }))) : null,
+        !phone && !email ? h('p', { class: 'pg-empty font-semibold' }, text('noContact')) : null)),
     calls(input, true)];
 }
 const pages: Record<SitePage, (input: SitePageInput) => (Node | null)[]> = {
@@ -273,7 +280,7 @@ const pages: Record<SitePage, (input: SitePageInput) => (Node | null)[]> = {
 };
 /** One website page as a complete HTML document. Every gym-supplied string is escaped by the JSX renderer. */
 export function renderSitePage(input: SitePageInput): string {
-  return layout(input, h('div', { class: 'space-y-8' }, ...pages[input.page](input)));
+  return layout(input, h('div', { class: 'pg-content space-y-8' }, ...pages[input.page](input)));
 }
 
 /** Hash the rendered colors so restoring an older settings revision cannot reuse a different theme's URL. */

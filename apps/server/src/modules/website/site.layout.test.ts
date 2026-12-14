@@ -50,10 +50,10 @@ it('leaves out a tag that repeats the class name, and the program of the card a 
   const item = { id: 'class', name: 'Fundamentals', weekday: 1, localStartTime: '18:00', durationMinutes: 60, tags: ['Fundamentals', 'Gi'], coach: null, programIds: ['bjj', 'kids'] };
   const site = { ...empty, programs, classes: [item] } as unknown as Site;
   const html = render('programs', site);
-  expect(html).not.toMatch(/<span class="ml-2 inline-block rounded bg-muted px-2 py-0.5 text-sm">Fundamentals</);
-  expect(html).toMatch(/<span class="ml-2 inline-block rounded bg-muted px-2 py-0.5 text-sm">Gi</);
+  expect(html).not.toMatch(/<span class="pg-class-tag ml-2 inline-block rounded bg-muted px-2 py-0.5 text-sm">Fundamentals</);
+  expect(html).toMatch(/<span class="pg-class-tag ml-2 inline-block rounded bg-muted px-2 py-0.5 text-sm">Gi</);
   // Under the first card only the other program is named, and the other way round.
-  const [, first, second] = html.split('<h2 class="break-words text-xl font-semibold">');
+  const [, first, second] = html.split('<h2 class="pg-card-title break-words text-xl font-semibold">');
   expect(first).toContain('Kids program</p>'); expect(first).not.toContain('Jiu-jitsu</p>');
   expect(second).toContain('Jiu-jitsu</p>'); expect(second).not.toContain('Kids program</p>');
   // The schedule names every program the class belongs to.
@@ -65,6 +65,6 @@ it('leaves out a tag that repeats the class name, and the program of the card a 
 
 it('keeps the desktop navigation on one row: it does not shrink, and its links never wrap', () => {
   const html = render('home');
-  expect(html).toContain('class="hidden shrink-0 items-center gap-2 lg:flex"');
+  expect(html).toContain('class="pg-header-actions hidden shrink-0 items-center gap-2 lg:flex"');
   expect(html).toMatch(/<a href="\/contact" class="[^"]*whitespace-nowrap[^"]*">Contact</);
 });

@@ -47,8 +47,8 @@ it('passes the page translator to the footer version label and keeps English by 
 });
 it('sets the empty location and contact lines in the weight of the other empty states, and names the country', () => {
   const empty = render(null);
-  expect(empty).toContain('<p class="font-semibold">No address yet');
-  expect(empty).toContain('<p class="font-semibold">' + fallback);
+  expect(empty).toContain('<p class="pg-empty font-semibold">No address yet');
+  expect(empty).toContain('<p class="pg-empty font-semibold">' + fallback);
   const named = render(null, { line1: '1 Main St', country: 'US' });
   expect(named).toContain('>United States</p>');
   // The map search keeps the stored code.

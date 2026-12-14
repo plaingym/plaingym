@@ -48,6 +48,113 @@ Public images (the logo, photos and coach photos)
 share one helper, `serveGymImage`: the gym's own key, a PNG, JPEG or WebP, at most
 2 MB, else 404.
 
+## Structure contract
+
+Every landmark and repeated item of the pages carries a `pg-` class beside its
+Tailwind classes. These are the names a gym's own stylesheet can target; they
+have no style of their own. [`structure-contract.json`](structure-contract.json)
+lists each one with its pages and what it contains, and the table below is the
+same list: contract version 1. A hook appears on a page when the thing it names
+does, so a gym without a logo has no `pg-logo`. The skip link has no hook.
+
+The hooks are a promise to stylesheets written against them. Removing or
+renaming one, taking it off a page or changing what it means is a breaking
+change: raise `version` and say so in the release notes. Adding a hook keeps the
+version. `site.structure.test.ts` renders every page, filled and empty, and fails
+when a page's hook names, the JSON file and this table disagree. It doesn't check
+which element carries a hook, so check that by hand when you move markup.
+
+| Hook | Pages | What it contains |
+| :--- | :--- | :--- |
+| `pg-page` | all | The `body`: the whole page |
+| `pg-page-home` | home | The `body` of the home page |
+| `pg-page-programs` | programs | The `body` of the programs page |
+| `pg-page-schedule` | schedule | The `body` of the schedule page |
+| `pg-page-plans` | plans | The `body` of the memberships page |
+| `pg-page-coaches` | coaches | The `body` of the coaches page |
+| `pg-page-contact` | contact | The `body` of the contact page |
+| `pg-header` | all | The `header` landmark |
+| `pg-header-inner` | all | The header's centred row: brand, header actions and phone menu |
+| `pg-brand` | all | The home link: logo and gym name |
+| `pg-logo` | all | The logo image, when the gym has one |
+| `pg-brand-name` | all | The gym's name in the header |
+| `pg-header-actions` | all | Wide screens: the page links and the sign-in button |
+| `pg-nav` | all | The `nav` of page links, once in the header actions and once in the phone menu |
+| `pg-nav-link` | all | One page link; the current page's has `aria-current="page"` |
+| `pg-menu` | all | Narrow screens: the phone menu, a `details` element |
+| `pg-menu-button` | all | The `summary` that opens the phone menu |
+| `pg-menu-panel` | all | The open menu: the page links and the sign-in button |
+| `pg-main` | all | The `main` landmark |
+| `pg-content` | all | The stack of the page's own blocks inside `main` |
+| `pg-title` | all | The page's `h1` |
+| `pg-intro` | programs, schedule, plans | A lead line over a list |
+| `pg-section` | home, schedule | A titled section of a page |
+| `pg-section-title` | home, schedule | A section's `h2` |
+| `pg-card` | programs, schedule, plans, coaches, contact | Any card: program, day, date, membership, coach, contact block or an empty list |
+| `pg-card-title` | programs, schedule, plans, coaches, contact | A card's heading |
+| `pg-empty` | programs, schedule, plans, coaches, contact | Text that says something is missing |
+| `pg-actions` | all | The calls to action: try a class, join and, on some pages, drop-in and private lessons |
+| `pg-button` | all | A link drawn as a button: a call to action or a sign-in button |
+| `pg-button-primary` | all | The page's main call to action |
+| `pg-button-secondary` | all | An outline button |
+| `pg-link` | all | An underlined text link in the content or footer, apart from the language and version links |
+| `pg-core-link` | all | A link to `/trial`, `/join`, `/drop-in` or `/privates`, button or text |
+| `pg-sign-in` | all | A link to the member portal |
+| `pg-phone` | all | The gym's phone link, in the footer and on the contact page |
+| `pg-email` | all | The gym's email link, in the footer and on the contact page |
+| `pg-address` | home, contact | The gym's `address` block in the page's content |
+| `pg-hero` | home | The opening block: hero text and first photo |
+| `pg-hero-text` | home | The gym's name, tagline, calls to action and sign-in link |
+| `pg-tagline` | home | The tagline |
+| `pg-hero-photo` | home | The first photo, an image |
+| `pg-about` | home | The section with the about text |
+| `pg-programs` | home | The section naming the programs, with the schedule link |
+| `pg-program-chips` | home | The list of program names |
+| `pg-program-chip` | home | One program's name |
+| `pg-gallery` | home | The photos section |
+| `pg-gallery-list` | home | The grid of photos after the first |
+| `pg-gallery-item` | home | One gallery item, holding its image |
+| `pg-visit` | home | The section with the address and directions link |
+| `pg-program-list` | programs | The grid of program cards |
+| `pg-program-card` | programs | One program: its name and class rows |
+| `pg-class-list` | programs, schedule | The class rows of one card |
+| `pg-class` | programs, schedule | One class row: time, name, badges, coach and programs |
+| `pg-class-time` | programs, schedule | The row's time, with the weekday on the programs page |
+| `pg-class-name` | programs, schedule | The row's class name, followed by its badges |
+| `pg-class-tag` | programs, schedule | A class tag badge |
+| `pg-class-coach` | programs, schedule | The coach line, for a public coach profile |
+| `pg-class-programs` | programs, schedule | The line naming the class's programs |
+| `pg-class-badge` | schedule | The badge that says how a session of this week changed |
+| `pg-class-cancelled` | schedule | A class row for a cancelled session |
+| `pg-class-one-off` | schedule | A class row for a one-off session |
+| `pg-class-moved` | schedule | A class row for a moved session |
+| `pg-day-list` | schedule | The grid of weekday cards |
+| `pg-day-card` | schedule | One weekday of the timetable: its name and class rows |
+| `pg-week` | schedule | The section listing this week's changes |
+| `pg-date-list` | schedule | The grid of date cards in this week's changes |
+| `pg-date-card` | schedule | One date's changed sessions: the date and class rows |
+| `pg-plan-list` | plans | The grid of membership cards |
+| `pg-plan-card` | plans | One membership: name, price and terms |
+| `pg-plan-price` | plans | The price per month or year |
+| `pg-plan-term` | plans | One term line: trial days, sign-up fee or minimum term |
+| `pg-coach-list` | coaches | The grid of coach cards |
+| `pg-coach-card` | coaches | One coach: photo, name, rank and bio |
+| `pg-coach-photo` | coaches | The coach's photo, an image |
+| `pg-coach-rank` | coaches | The coach's rank |
+| `pg-coach-bio` | coaches | The coach's bio |
+| `pg-contact-list` | contact | The two contact blocks |
+| `pg-contact-block` | contact | One contact block, a card |
+| `pg-location` | contact | The block with the address and map link |
+| `pg-contact-details` | contact | The block with the phone and email links |
+| `pg-footer` | all | The `footer` landmark |
+| `pg-footer-inner` | all | The footer's centred grid |
+| `pg-footer-contact` | all | The footer's gym name, address, phone and email |
+| `pg-footer-name` | all | The gym's name in the footer |
+| `pg-footer-address` | all | One line of the address in the footer |
+| `pg-footer-links` | all | The footer's `nav`: the public page, portal and source links and the version |
+| `pg-version` | all | The footer item with the app's version |
+| `pg-language` | all | The language switcher, while the gym has it on |
+
 ## Security
 
 * **CSP.** Each page sends its own policy: `default-src 'none'`, styles and images
