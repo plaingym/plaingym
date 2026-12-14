@@ -284,8 +284,10 @@ carries them for the draft as `warnings`.
 
 `design.kit.ts` builds the **design kit** (`GET /api/website/design/kit`, a zip): instructions with a prompt
 in the admin's language, `site.css` (the draft's, else the published one's, as uploaded) with that design's
-files beside it, `structure-contract.json`, the default theme under `reference/`, and each website page as
-`pages/<page>.html` linking those files. It holds only what the public website shows and the design's own files.
+files beside it, `structure-contract.json`, the default theme under `reference/`, and each built-in website
+page as `pages/<page>.html` linking those files, with the published design's header, footer and banner HTML
+where it has them. A draft's HTML and the [extra pages](#html) aren't copied: an extra page's link leads to the
+live website. It holds only what the public website shows and the design's own files.
 The guide for owners is [`docs/website-design.md`](../../../../../docs/website-design.md).
 
 A design's WOFF2 files can also be the brand's heading or body font: `configureWebsite` registers them with

@@ -3,10 +3,12 @@
 
 The gym website can look the way you want. You give it one stylesheet (CSS), with the images and fonts it uses,
 and the app keeps everything else: the pages, your classes and prices, and the join, trial and portal links. You
-don't need to write the CSS yourself: an AI assistant can, from the design kit.
+don't need to write the CSS yourself: an AI assistant can, from the design kit. CSS can't add content; for that,
+see [your own HTML](#your-own-html).
 
 Owners and admins do this in **Settings → Website design**. It changes only the website's pages (`/`, `/programs`,
-`/schedule`, `/plans`, `/coaches`, `/contact`), never the join, trial and drop-in pages, the portal or the admin.
+`/schedule`, `/plans`, `/coaches`, `/contact` and your own extra pages), never the join, trial and drop-in pages,
+the portal or the admin.
 
 ## From the design kit to your website
 
@@ -43,6 +45,19 @@ Owners and admins do this in **Settings → Website design**. It changes only th
 **Add to the default theme** keeps the built-in styles and loads yours after them: good for colors, fonts and a few
 details. **Replace the default theme** keeps only a small base, so your stylesheet must style every part. The kit
 follows the draft's choice: its page copies and its prompt say which one it is.
+
+## Your own HTML
+
+The same draft can hold your own HTML for the header, the footer and the home page's banner, and up to 10 extra
+pages at `/p/<address>`, each listed in the website's menu. Upload each as an `.html` file in **Settings →
+Website design**; preview, publish, roll back and reset carry them with the stylesheet. Placeholders such as
+`{{gym.phone}}` and `{{links.join}}`, and blocks such as `{{schedule}}` and `{{plans}}`, fill in your details and
+the app's own lists, so prices, classes and links stay current. Scripts, forms, frames and other active content
+are refused. The [full rules](../apps/server/src/modules/website/README.md#html) list every placeholder and what
+is allowed.
+
+The design kit's page copies show the header, footer and banner HTML you have **published**, not a draft's, and
+leave out your extra pages (their menu links open your website). Check those with **Preview**.
 
 ## Warnings and refusals
 
