@@ -295,8 +295,9 @@ sign in), or remove both variables and restart; people then sign in another way.
 | `PLAINGYM_NODE_FLAGS` | `--max-semi-space-size=4` | Set by the image, not in `.env`: V8 flags its start scripts pass to `node`, whatever `NODE_OPTIONS` says (see below). |
 
 The image also sets two defaults read internally by **glibc**, for every app process including backups:
-`MALLOC_MMAP_THRESHOLD_=131072` keeps large freed buffers from being retained in the heap after glibc
-would otherwise raise its mmap threshold, and `MALLOC_ARENA_MAX=2` limits allocation arenas.
+`MALLOC_MMAP_THRESHOLD_=65536` keeps large freed buffers from being retained in the heap after glibc
+would otherwise raise its mmap threshold, and maps each 64 KiB chunk a file download reads, so slow
+downloads can't leave the heap fragmented and held; `MALLOC_ARENA_MAX=2` limits allocation arenas.
 The image's start scripts pass `PLAINGYM_NODE_FLAGS` to `node` (the server, `gym-app`, and the startup and
 migration steps), so installs with an older `compose.yaml` get it too. A smaller young generation is collected sooner, which keeps the waiver PDF renderer's
 peak memory well under its 300 MiB test bound. Container and V8 old-space limits are unchanged. See the [memory check](../deploy/test/memory/README.md)

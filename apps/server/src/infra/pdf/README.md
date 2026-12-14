@@ -134,7 +134,7 @@ process high-water RSS on 2026-10-25:
 
 The mixed fixture includes Hebrew, Thai and Devanagari in every one of its 20 pages.
 The test enforces <300 MiB RSS for the shipped esbuild bundle, run with the
-runtime image's allocator defaults (`MALLOC_MMAP_THRESHOLD_=131072`,
+runtime image's allocator defaults (`MALLOC_MMAP_THRESHOLD_=65536`,
 `MALLOC_ARENA_MAX=2`) and V8 flags (`PLAINGYM_NODE_FLAGS`), all read from
 `deploy/Dockerfile`; source runs
 record RSS without a cap because `tsx` compiles in-process. All runs retain the

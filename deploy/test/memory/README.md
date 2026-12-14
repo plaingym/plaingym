@@ -33,10 +33,17 @@ general ceiling, including the app's 300 MiB PSS warm-idle limit. Both inputs mu
 evidence; historical RSS summaries cannot be compared with PSS runs. Repeat the pair to check reproducibility;
 record requests served and p50/p95 response times alongside memory.
 
-The runtime image sets `MALLOC_MMAP_THRESHOLD_=131072` and `MALLOC_ARENA_MAX=2` for **all app
+The runtime image sets `MALLOC_MMAP_THRESHOLD_=65536` and `MALLOC_ARENA_MAX=2` for **all app
 processes**, including backup subprocesses. The fixed mmap threshold prevents glibc from raising it
 after freeing a large allocation and then retaining later large freed buffers in its heap; the arena
-limit bounds allocator arenas. These defaults affect ordinary traffic as well as PDF work, so both
+limit bounds allocator arenas. The threshold was 131072 until 2026-12-14. File streams read 64 KiB
+chunks, just under it, so the forty slow readers put their queued chunks in glibc's first heap, which
+grew from about 40 to 100–125 MiB during the load. How much of that it kept afterwards depended on
+what else was allocated above the chunks: between runs of the same commit it kept 38 to 121 MiB, which
+moved warm-idle app PSS from 227 to 303 MiB and the uncapped peak across its ceiling. In a container
+with the shipped Node image, streaming a 10 MiB file the same way to forty paused readers three times,
+the heap peaked at 98–102 MiB and kept 72–94 MiB with the old threshold, and at 46–48 MiB, all of it
+kept, with 65536 (32768 gave the same). The rest is the test's own small allocations, not the chunks. These defaults affect ordinary traffic as well as PDF work, so both
 images in a PDF comparison must use them. The image's start scripts also pass `PLAINGYM_NODE_FLAGS`
 (`--max-semi-space-size=4`) to `node`, so the young generation is collected sooner. The container and V8
 old-space limits stay unchanged.
