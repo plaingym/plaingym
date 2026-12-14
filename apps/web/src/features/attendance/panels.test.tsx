@@ -1492,6 +1492,24 @@ describe('one session list of bookings and check-ins', () => {
     expect(await screen.findByText('Person 0')).toBeDefined();
     expect(screen.queryByText('No one is booked yet')).toBeNull();
   });
+  it('steps back a page when undoing the only walk-in of the last page, instead of showing the empty state', async () => {
+    const first = Array.from({ length: 50 }, (_, index) => booked('p' + index, 'Person ' + index));
+    const walkIn: Row = { memberId: walkInId, displayName: 'Sam Ng', booking: null, attendance: { id: 'visit-' + walkInId, source: 'coach' } };
+    let undone = false;
+    client.roster.mockImplementation(async (_id: string, offset = 0) => {
+      if (offset === 0) return { data: entries(first), pagination: { total: undone ? 50 : 51 }, counts: { booked: 0, waitlisted: 0, checkedIn: undone ? 0 : 1 } };
+      if (undone) throw new Error('offline');
+      return { data: entries([walkIn]), pagination: { total: 51 }, counts: { booked: 0, waitlisted: 0, checkedIn: 1 } };
+    });
+    client.undo.mockImplementation(async (id: string) => { undone = true; return { id, memberId: walkInId, source: 'coach' }; });
+    const user = userEvent.setup(); render(<AttendanceRosterPanel sessionId={sessionId}/>);
+    await screen.findByText('Person 0');
+    await user.click(screen.getByRole('button', { name: 'Next page' }));
+    await user.click(await screen.findByRole('button', { name: 'Undo check-in for Sam Ng' }));
+    await user.click(await screen.findByRole('button', { name: 'Undo check-in' }));
+    expect(await screen.findByText('Person 0')).toBeDefined();
+    expect(screen.queryByText('No one is booked yet')).toBeNull();
+  });
   it('decides the step-back from a read that landed mid-cancel, and once the last unlisted booking goes', async () => {
     const first = Array.from({ length: 50 }, (_, index) => booked('p' + index, 'Person ' + index));
     const last = booked('last', 'Last One'), extra = booked('extra', 'Late Arrival');

@@ -178,6 +178,14 @@ function withoutBooking(page: RosterPage, booking: ClassBooking): RosterPage {
   if (status === 'waitlisted') counts.waitlisted = Math.max(0, counts.waitlisted - 1);
   return { ...page, data, counts, pagination: { ...page.pagination, total: Math.max(0, page.pagination.total - (entry.attendance ? 0 : 1)) } };
 }
+/** An undone check-in leaves a booked row without its attendance, and removes a walk-in row. */
+function withoutAttendance(page: RosterPage, attendance: Attendance): RosterPage {
+  const entry = page.data.find(item => item.attendance?.id === attendance.id);
+  if (!entry) return page;
+  const counts = { ...page.counts, checkedIn: Math.max(0, page.counts.checkedIn - 1) };
+  const data = entry.booking ? page.data.map(item => item === entry ? { ...item, attendance: null } : item) : page.data.filter(item => item !== entry);
+  return { ...page, data, counts, pagination: { ...page.pagination, total: Math.max(0, page.pagination.total - (entry.booking ? 0 : 1)) } };
+}
 function SessionList({ sessionId }: { sessionId: string }) {
   const bootstrap = useBootstrap(), timezone = bootstrap.data?.gym?.timezone, roles = bootstrap.data?.session?.roles ?? [];
   // Each action stays behind the permission its route needs: booking actions behind bookings, check-ins behind attendance.
@@ -339,6 +347,18 @@ function SessionList({ sessionId }: { sessionId: string }) {
     finally { savingRef.current = false; setSaving(false); }
   }
   function closeOverride() { setOverride(null); setSaveFailed(false); }
+  /** Applies an optimistic row removal and steps back when it empties a later page. */
+  function applyRemoval(remove: (page: RosterPage) => RosterPage) {
+    const current = shownRef.current;
+    const nextPage = current ? remove(current.page) : null;
+    setShown(latest => latest && { ...latest, page: latest === current && nextPage ? nextPage : remove(latest.page) });
+    // A page the removal empties has nothing to show: step back to the last page that still has rows, as a read does.
+    if (current && nextPage && current.offset === offset && offset > 0 && nextPage.data.length === 0 && nextPage.unlisted.length === 0) {
+      const target = Math.max(0, Math.floor((nextPage.pagination.total - 1) / 50) * 50);
+      if (target !== offset) setOffset(target);
+    }
+    return current;
+  }
   // A dismissed undo leaves no error behind on the roster.
   function closeUndo() { setUndoing(null); setSaveFailed(false); }
   async function undo() {
@@ -350,19 +370,9 @@ function SessionList({ sessionId }: { sessionId: string }) {
       await attendanceClient.undo(attendance.id);
       changedAt.current = readsStarted.current;
       // Show the undone visit at once: a failed reload below keeps these rows, so the stale check-in and its action must go.
-      if (shown?.page.data.some(entry => entry.attendance?.id === attendance.id && entry.booking !== null))
+      const current = applyRemoval(page => withoutAttendance(page, attendance));
+      if (current?.page.data.some(entry => entry.attendance?.id === attendance.id && entry.booking !== null))
         setUnconfirmed(previous => new Set(previous).add(attendance.memberId));
-      setShown(current => current && {
-        ...current,
-        page: {
-          ...current.page,
-          counts: { ...current.page.counts, checkedIn: Math.max(0, current.page.counts.checkedIn - 1) },
-          pagination: { ...current.page.pagination, total: Math.max(0, current.page.pagination.total
-            - (current.page.data.some(entry => entry.attendance?.id === attendance.id && entry.booking === null) ? 1 : 0)) },
-          data: current.page.data.flatMap(entry => entry.attendance?.id !== attendance.id ? [entry]
-            : entry.booking ? [{ ...entry, attendance: null }] : []),
-        },
-      });
       setNeedsCredits(previous => { const next = new Set(previous); next.delete(attendance.id); return next; });
       setUndoing(null); refresh();
     } catch { setSaveFailed(true); }
@@ -378,14 +388,7 @@ function SessionList({ sessionId }: { sessionId: string }) {
       changedAt.current = readsStarted.current;
       // The cancelled row may leave the list, so focus goes to the heading.
       returnTo.current = '';
-      const current = shownRef.current;
-      const nextPage = current ? withoutBooking(current.page, booking) : null;
-      setShown(latest => latest && { ...latest, page: latest === current && nextPage ? nextPage : withoutBooking(latest.page, booking) });
-      // A page the removal empties has nothing to show: step back to the last page that still has rows, as a read does.
-      if (current && nextPage && current.offset === offset && offset > 0 && nextPage.data.length === 0 && nextPage.unlisted.length === 0) {
-        const target = Math.max(0, Math.floor((nextPage.pagination.total - 1) / 50) * 50);
-        if (target !== offset) setOffset(target);
-      }
+      applyRemoval(page => withoutBooking(page, booking));
       setConfirming(null); setNotice(bookingText('cancelledSaved')); refresh();
     } catch (error) { setBookingFailure(bookingError(error)); }
     finally { savingRef.current = false; setSaving(false); }
