@@ -140,8 +140,23 @@ it('says so and offers name and PIN where the device has no camera', async () =>
   const props = flow(); render(<QrCheckin {...props}/>); await start();
   expect(scanQrCamera).not.toHaveBeenCalled();
   expect(screen.getByText(/can't scan a QR code/)).toBeDefined();
-  fireEvent.click(screen.getByRole('button', { name: 'Use name and PIN' }));
+  const usePin = screen.getByRole('button', { name: 'Use name and PIN' });
+  expect(usePin.classList.contains('bg-primary')).toBe(true);
+  expect(screen.getByRole('button', { name: 'Start over' }).classList.contains('border')).toBe(true);
+  fireEvent.click(usePin);
   expect(props.onNamePin).toHaveBeenCalledOnce();
+});
+it('keeps Try again as the filled primary action on camera and request errors', async () => {
+  vi.mocked(scanQrCamera).mockRejectedValueOnce(new Error('permission denied'));
+  render(<QrCheckin {...flow()}/>); await start();
+  expect(screen.getByRole('button', { name: 'Try again' }).classList.contains('bg-primary')).toBe(true);
+  expect(screen.getByRole('button', { name: 'Use name and PIN' }).classList.contains('border')).toBe(true);
+  cleanup();
+  render(<QrCheckin {...flow()}/>); await start();
+  vi.mocked(qrCheckin).mockRejectedValueOnce(new Error('offline'));
+  await scan();
+  expect(screen.getByRole('button', { name: 'Try again' }).classList.contains('bg-primary')).toBe(true);
+  expect(screen.getByRole('button', { name: 'Use name and PIN' }).classList.contains('border')).toBe(true);
 });
 it('ignores a request that finishes after Start over and stops a late camera grant after unmount', async () => {
   let finish!: (value: { status: 'checked_in'; member: typeof member }) => void;

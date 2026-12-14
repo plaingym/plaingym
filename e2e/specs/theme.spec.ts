@@ -144,7 +144,7 @@ test('kiosk ignores stored Dark while the device is light and offers no theme ch
   await page.emulateMedia({ colorScheme: 'light' });
   await page.addInitScript(key => localStorage.setItem(key, 'dark'), storageKey);
   await page.goto(sandbox.origin + '/kiosk#token=' + sandbox.kioskToken);
-  await expect(page.getByRole('heading', { name: 'How would you like to check in?', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Check in', exact: true })).toBeVisible();
   await expect(page.locator('html')).toHaveClass('theme-system');
   await expect(app(page)).toHaveCSS('background-color', schemes.light.background);
   await expect(account(page)).toHaveCount(0);

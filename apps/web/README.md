@@ -226,7 +226,7 @@ API:
 | `Button` | Variants `default`, `secondary`, `outline`, `ghost`, `destructive`, `link`; sizes `default`, `sm`, `icon` (all 44 px tall; give `icon` buttons an `aria-label`) |
 | `Page`, `PageHeader`, `PageSection` | Page container, title and actions, titled sections |
 | `LoadingState`, `EmptyState`, `ErrorState` | Loading, empty and failed states |
-| `Card`, `Alert`, `Badge` | Grouped content, inline messages (`Alert` `variant`: `info`, the default, `warning` for a caution, with the warning colours, or `error` for a failure, with the destructive colours and an icon; `FormMessage` shows a form's result and scrolls to and focuses an error, as `useRevealed` does for any element), status labels (`tone`: `default`, outlined, `success`, outlined on a tint, `warning` and `destructive`, filled, and `muted`) |
+| `Card`, `Alert`, `Badge` | Grouped content, inline messages (`Alert` `variant`: `info`, the default, `warning` for a caution, with the warning colours, or `error` for a failure, with the destructive colours and an icon; `size="lg"` for a screen with large text, as the kiosk's; `FormMessage` shows a form's result and scrolls to and focuses an error, as `useRevealed` does for any element), status labels (`tone`: `default`, outlined, `success`, outlined on a tint, `warning` and `destructive`, filled, and `muted`) |
 | `Tab`, `tabListClass` | A page's section switcher: underlined tabs on one line under the header, apart from the page's filled buttons. The page gives each tab its ARIA (`role="tab"` with `aria-selected` for a tab list, `aria-pressed` for a row of section buttons) |
 | `Input`, `Select`, `Textarea`, `CheckboxField`, `Label` | Form controls |
 | `Legend` | A `fieldset`'s heading, set larger than the labels of the fields it groups |

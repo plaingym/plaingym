@@ -324,7 +324,7 @@ test('the kiosk takes a name and PIN, or a QR code, in Portuguese', async ({ bro
   const gym = await gymRecords();
   const { context, page } = await openPhone(browser);
   const button = (key: string) => page.getByRole('button', { name: pt(key), exact: true });
-  const choices = () => expect(page.getByRole('heading', { name: pt('kiosk/kiosk:howCheckIn'), exact: true })).toBeVisible();
+  const choices = () => expect(button('kiosk/kiosk:scanQr')).toBeVisible();
   try {
     await page.goto(origin + '/kiosk');
     await page.getByLabel(pt('kiosk/kiosk:token'), { exact: true }).fill(gym.kioskToken);

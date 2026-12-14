@@ -154,7 +154,7 @@ export function DemoEntry() {
 }
 /** The sample household to search for at the kiosk. The kiosk shows it only on its Name and PIN search, and only in a sandbox. */
 export function DemoKioskHint() {
-  return useDemoSandbox() ? <div className="rounded-xl border border-border bg-secondary p-3 text-sm">
+  return useDemoSandbox() ? <div className="rounded-xl border border-border bg-secondary p-3 text-base">
     <p className="font-semibold">{t('demo/demo:kioskTitle')}</p><p>{t('demo/demo:kioskHint')}</p>
   </div> : null;
 }

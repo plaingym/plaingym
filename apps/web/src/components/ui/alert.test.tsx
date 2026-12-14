@@ -191,4 +191,14 @@ describe('failure alerts', () => {
       expect(scroll).toHaveBeenCalledWith({ block: 'center' });
     } finally { HTMLElement.prototype.scrollIntoView = original; }
   });
+  it('scales text and icon when size is lg while keeping default at 16 px', () => {
+    render(<><Alert variant="error">Small</Alert><Alert variant="error" size="lg">Large</Alert><Alert size="lg">Large info</Alert></>);
+    const [small, large] = screen.getAllByRole('alert');
+    expect(small!.classList.contains('text-sm')).toBe(true);
+    expect(small!.querySelector('svg')?.classList.contains('size-4')).toBe(true);
+    expect(large!.classList.contains('text-lg')).toBe(true);
+    expect(large!.querySelector('svg')?.classList.contains('size-5')).toBe(true);
+    expect(large!.querySelector('svg')?.classList.contains('sm:size-6')).toBe(true);
+    expect(screen.getByRole('status').classList.contains('text-lg')).toBe(true);
+  });
 });

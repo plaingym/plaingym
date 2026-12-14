@@ -38,7 +38,8 @@ it('shows the sample household only on the Name and PIN search, not on the choic
   fireEvent.click(await screen.findByRole('button', { name: 'Use name and PIN' }));
   expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalledOnce();
   expect(await screen.findByLabelText('Your name')).toBeDefined();
-  expect(screen.getAllByText(hint)).toHaveLength(1);
+  const [shown] = screen.getAllByText(hint);
+  expect(shown?.parentElement?.classList.contains('text-base')).toBe(true);
   fireEvent.click(screen.getByRole('button', { name: 'Start over' }));
   expect(screen.queryByText(hint)).toBeNull();
 });

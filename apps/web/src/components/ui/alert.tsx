@@ -22,6 +22,9 @@ function waitsForPage(element: HTMLElement) {
   return !element.closest('dialog')?.hasAttribute('open') && element.closest('[inert]') !== null && !heldByMenu(element);
 }
 
+const alertTextSize = { default: 'text-sm', lg: 'text-lg sm:text-xl' } as const;
+const alertIconSize = { default: 'mt-0.5 size-4', lg: 'mt-1 size-5 sm:mt-0.5 sm:size-6' } as const;
+
 /**
  * A message announced to screen readers (`status` for info and warning, `alert` for error). `info` (the default) is a neutral
  * note; `warning` is a caution, in the warning colours; `error` says something failed, with the destructive colours
@@ -31,7 +34,7 @@ function waitsForPage(element: HTMLElement) {
  * neither scrolled to nor focused; one inside a dialog that is closed for now is revealed when the dialog opens, and one
  * inside a page that is hidden for now (inert and not shown, outside an open dialog) is revealed when the page is shown.
  */
-export function Alert({ className, variant = 'info', focusOnReveal = false, children, ref: forwardedRef, ...props }: ComponentProps<'div'> & { variant?: 'info' | 'warning' | 'error'; focusOnReveal?: boolean }) {
+export function Alert({ className, variant = 'info', size = 'default', focusOnReveal = false, children, ref: forwardedRef, ...props }: ComponentProps<'div'> & { variant?: 'info' | 'warning' | 'error'; size?: 'default' | 'lg'; focusOnReveal?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const revealed = useRef<{ enabled: boolean; text: string | null } | null>(null);
   useImperativeHandle(forwardedRef, () => ref.current!);
@@ -55,12 +58,12 @@ export function Alert({ className, variant = 'info', focusOnReveal = false, chil
     element.focus({ preventScroll: true });
   });
   if (variant === 'error') return <div ref={ref} tabIndex={-1} role="alert" data-variant="error"
-    className={cn('flex min-w-0 gap-3 rounded-md border border-destructive/40 bg-destructive/5 p-4 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-ring', className)} {...props}>
-    <AlertIcon className="mt-0.5 size-4 shrink-0 text-destructive" />
+    className={cn('flex min-w-0 gap-3 rounded-md border border-destructive/40 bg-destructive/5 p-4 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring', alertTextSize[size], className)} {...props}>
+    <AlertIcon className={cn('shrink-0 text-destructive', alertIconSize[size])} />
     <div className="min-w-0 flex-1 space-y-2 [overflow-wrap:anywhere]">{children}</div>
   </div>;
-  if (variant === 'warning') return <div ref={ref} role="status" data-variant="warning" className={cn('rounded-md border border-warning/40 bg-warning/10 p-4 text-sm', className)} {...props}>{children}</div>;
-  return <div ref={ref} role="status" data-variant="info" className={cn('rounded-md border border-border bg-muted p-4 text-sm', className)} {...props}>{children}</div>;
+  if (variant === 'warning') return <div ref={ref} role="status" data-variant="warning" className={cn('rounded-md border border-warning/40 bg-warning/10 p-4', alertTextSize[size], className)} {...props}>{children}</div>;
+  return <div ref={ref} role="status" data-variant="info" className={cn('rounded-md border border-border bg-muted p-4', alertTextSize[size], className)} {...props}>{children}</div>;
 }
 
 /**

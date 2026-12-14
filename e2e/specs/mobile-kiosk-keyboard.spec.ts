@@ -26,7 +26,7 @@ for (const { name: size, viewport } of viewports) {
     await tabTo(page, page.getByLabel('Device token', { exact: true }));
     await page.keyboard.insertText(sandbox.kioskToken);
     await keyboardActivate(page, page.getByRole('button', { name: 'Save and start check-in', exact: true }));
-    await expect(page.getByRole('heading', { name: 'How would you like to check in?', exact: true })).toBeFocused();
+    await expect(page.getByRole('heading', { name: 'Check in', exact: true })).toBeFocused();
     await accessibleThemes(page, info, size + '-keyboard-kiosk-choice');
     await keyboardActivate(page, page.getByRole('button', { name: 'Scan a QR code', exact: true }));
     await expect(page.locator('[data-kiosk-focus]')).toBeFocused();
@@ -57,6 +57,6 @@ for (const { name: size, viewport } of viewports) {
     await expect(page.getByText(/^(Checked in|Already checked in)$/).first()).toBeVisible();
     await accessibleThemes(page, info, size + '-keyboard-kiosk-results');
     await keyboardActivate(page, page.getByRole('button', { name: 'Done', exact: true }));
-    await expect(page.locator('#kiosk-choose')).toBeFocused();
+    await expect(page.getByRole('heading', { name: 'Check in', exact: true })).toBeFocused();
   });
 }

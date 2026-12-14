@@ -385,8 +385,22 @@ describe('kiosk check-in screen', () => {
     await submit();
     expect(screen.getAllByText('Please see the front desk')).toHaveLength(2);
     expect(screen.getAllByText(/Ask staff for help checking in/)).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Done' }).classList.contains('bg-primary')).toBe(true);
+    expect(screen.getByRole('button', { name: 'Change family selection' }).classList.contains('border')).toBe(true);
     expect(playTone).toHaveBeenCalledWith('attention');
     expect(document.body.textContent).not.toMatch(/past due|amount|billing|waiver/i);
+  });
+  it('makes Done the filled primary action when a results row has no result, and outline during class selection', async () => {
+    render(<KioskApp/>);
+    await submit();
+    expect(screen.getByRole('button', { name: 'Done' }).classList.contains('border')).toBe(true);
+    cleanup();
+    vi.mocked(kioskApi.checkin).mockResolvedValueOnce([]);
+    render(<KioskApp/>);
+    await submit();
+    expect(screen.getAllByText("We couldn't confirm your check-in. Please see the front desk before trying again.")).toHaveLength(2);
+    expect(screen.getByRole('button', { name: 'Done' }).classList.contains('bg-primary')).toBe(true);
+    expect(screen.getByRole('button', { name: 'Change family selection' }).classList.contains('border')).toBe(true);
   });
   it('never retries an uncertain open-mat write or invites an automatic retry', async () => {
     render(<KioskApp/>);
@@ -466,7 +480,13 @@ describe('kiosk check-in screen', () => {
     expect(document.activeElement).toBe(screen.getByLabelText('Your name'));
     const startOver = screen.getByRole('button', { name: 'Start over' });
     startOver.focus(); fireEvent.click(startOver);
-    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'How would you like to check in?' }));
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Check in' }));
+  });
+  it('moves focus on from the start screen when a tap leaves it on the title', () => {
+    render(<KioskApp/>);
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Check in' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Name and PIN' }));
+    expect(document.activeElement).toBe(screen.getByLabelText('Your name'));
   });
   it('leaves focus on the body when a tap that focuses nothing chooses a member', async () => {
     render(<KioskApp/>);
@@ -744,7 +764,7 @@ describe('kiosk in a signed-in browser', () => {
     open();
     expect(screen.getByRole('heading', { name: heading })).toBeDefined();
     expect(screen.getByRole('button', { name: 'Sign out' })).toBeDefined();
-    expect(screen.queryByText('How would you like to check in?')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Scan a QR code' })).toBeNull();
     expect(screen.queryByLabelText('Device token')).toBeNull();
     expect(shell.signOut).not.toHaveBeenCalled();
     expect(readToken).toHaveBeenCalled();
@@ -782,12 +802,12 @@ describe('kiosk in a signed-in browser', () => {
   });
   it.each(['sandbox', 'showcase', 'entry'])('leaves check-in open to a signed-in %s demo visitor', mode => {
     signedIn(); demo.mode = mode; open();
-    expect(screen.getByText('How would you like to check in?')).toBeDefined();
+    expect(screen.getByRole('button', { name: 'Scan a QR code' })).toBeDefined();
     expect(screen.queryByRole('heading', { name: heading })).toBeNull();
   });
   it.each(['pending', 'error'])('shows check-in while the demo answer is %s', status => {
     signedIn(); demo.status = status; open();
-    expect(screen.getByText('How would you like to check in?')).toBeDefined();
+    expect(screen.getByRole('button', { name: 'Scan a QR code' })).toBeDefined();
   });
   it('keeps the notice when a later demo read fails', () => {
     signedIn(); demo.mode = 'disabled';
@@ -796,11 +816,11 @@ describe('kiosk in a signed-in browser', () => {
     Object.assign(demo, { mode: undefined, status: 'error' });
     view.rerender(<QueryClientProvider client={client}><KioskApp/></QueryClientProvider>);
     expect(screen.getByRole('heading', { name: heading })).toBeDefined();
-    expect(screen.queryByText('How would you like to check in?')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Scan a QR code' })).toBeNull();
   });
   it('shows check-in while the bootstrap read is pending', () => {
     signedIn(); bootstrap.pending = true; open();
-    expect(screen.getByText('How would you like to check in?')).toBeDefined();
+    expect(screen.getByRole('button', { name: 'Scan a QR code' })).toBeDefined();
     expect(screen.queryByRole('heading', { name: heading })).toBeNull();
   });
 });
@@ -812,7 +832,7 @@ describe.each([360, 1024])('kiosk on a local test install at %i px', (width) => 
     atWidth(); bootstrap.testInstall = true;
     render(<KioskApp/>);
     expect(banner()?.textContent).toContain('Set up a Cloudflare Tunnel or router ports before taking payments or inviting members.');
-    expect(banner()!.compareDocumentPosition(screen.getByText('How would you like to check in?')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(banner()!.compareDocumentPosition(screen.getByRole('button', { name: 'Scan a QR code' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     cleanup();
     vi.mocked(readToken).mockReturnValue(null);
     render(<KioskApp/>);

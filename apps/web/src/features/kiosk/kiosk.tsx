@@ -179,12 +179,15 @@ function CheckIn({ token, onUnauthorized }: { token: string; onUnauthorized: () 
     setScreen({ ...screen, rows: screen.rows.map((row) => row.member.id === memberId ? { ...row, result } : row) });
   });
 
+  // The title is the start screen's heading. Its key replaces it on leaving that screen, so focus left on it by a tap or
+  // a screen reader moves on to the new step.
+  const onStart = screen.kind === 'search' && flow === 'choose';
   return <main ref={root} id="main-content" className="mx-auto flex w-full max-w-3xl min-w-0 flex-1 flex-col gap-4 p-4 sm:gap-6 sm:p-6" aria-busy={busy}
     onPointerDown={() => setActivity((value) => value + 1)} onKeyDown={() => setActivity((value) => value + 1)}>
-    <div className="flex flex-wrap items-center justify-between gap-3"><h1 className="text-2xl font-semibold sm:text-3xl [@media(max-height:500px)]:text-xl">{text('title')}</h1>
+    <div className="flex flex-wrap items-center justify-between gap-3"><h1 key={onStart ? 'start' : 'step'} tabIndex={onStart ? -1 : undefined} data-kiosk-focus={onStart ? '' : undefined} className="text-2xl font-semibold sm:text-3xl [@media(max-height:500px)]:text-xl">{text('title')}</h1>
       <Button variant="outline" className="min-h-12 px-4 text-lg sm:min-h-16 sm:text-xl" onClick={() => void document.documentElement.requestFullscreen?.().catch(() => undefined)}>{text('fullscreen')}</Button></div>
     {stale && <Alert variant="info" role="status">{text('staleVersion')}</Alert>}
-    {screen.kind === 'search' && flow === 'choose' && <Choose onQr={() => setFlow('qr')} onPin={openNamePin}/>}
+    {onStart && <Choose onQr={() => setFlow('qr')} onPin={openNamePin}/>}
     {screen.kind === 'search' && flow === 'qr' && <QrCheckin token={token} onUnauthorized={onUnauthorized} onClose={reset} onNamePin={openNamePin} onProgress={qrProgress}/>}
     {screen.kind === 'search' && flow === 'pin' && <><DemoKioskHint /><Search key={generation.current} busy={busy} message={screen.message} onSearch={search}/>
       <Button variant="outline" className={big + ' w-full'} onClick={reset}>{text('cancel')}</Button></>}
@@ -197,10 +200,10 @@ function CheckIn({ token, onUnauthorized }: { token: string; onUnauthorized: () 
 }
 
 function Choose({ onQr, onPin }: { onQr: () => void; onPin: () => void }) {
-  return <section className="grid gap-4 sm:grid-cols-2 sm:gap-6" aria-labelledby="kiosk-choose"><h2 id="kiosk-choose" tabIndex={-1} data-kiosk-focus className="text-2xl sm:col-span-2">{text('howCheckIn')}</h2>
+  return <div className="grid gap-4 sm:grid-cols-2 sm:gap-6">
     <Button className={big + ' min-h-24 sm:min-h-32'} onClick={onQr}>{text('scanQr')}</Button>
     <Button className={big + ' min-h-24 sm:min-h-32'} onClick={onPin}>{text('namePin')}</Button>
-  </section>;
+  </div>;
 }
 
 function Search({ busy, message, onSearch }: { busy: boolean; message?: 'not_found' | 'error' | undefined; onSearch: (name: string, pin: string) => void }) {
@@ -242,7 +245,7 @@ function Search({ busy, message, onSearch }: { busy: boolean; message?: 'not_fou
   useEffect(() => { if (message && document.activeElement === nameRef.current) scrollName(); }, [message, scrollName]);
   function submit(event: FormEvent) { event.preventDefault(); if (name.trim() && pin.length >= 4 && !busy) { onSearch(name.trim(), pin); setPin(''); } }
   return <form ref={form} className="space-y-4 sm:space-y-6" onSubmit={submit}>
-    {message && <Alert className="text-lg sm:text-xl" variant={message === 'error' ? 'error' : 'info'} focusOnReveal>{text(message === 'error' ? 'error' : 'notFound')}</Alert>}
+    {message && <Alert size="lg" variant={message === 'error' ? 'error' : 'info'} focusOnReveal>{text(message === 'error' ? 'error' : 'notFound')}</Alert>}
     <Label className="grid gap-2 text-lg sm:text-xl [@media(max-height:500px)]:text-base">{text('name')}<Input ref={nameRef} data-kiosk-focus onFocus={scrollName}
       className="h-12 text-lg sm:h-16 sm:text-2xl [@media(max-height:500px)]:h-12 [@media(max-height:500px)]:text-lg" value={name} onChange={(event) => setName(event.target.value)} autoComplete="off" autoCapitalize="words" required/></Label>
     <div className="space-y-3"><Label className="grid gap-2 text-lg sm:text-xl">{text('pin')}
@@ -282,6 +285,7 @@ function Select({ screen, busy, onChange, onSubmit, onCancel }: { screen: Extrac
 function Results({ screen, busy, onChoose, onDone, onMembers }: { screen: Extract<Screen, { kind: 'results' }>; busy: boolean;
   onChoose: (memberId: string, sessionId: string | null) => void; onDone: () => void; onMembers: () => void }) {
   const { timeLabel } = useGymTime();
+  const hasSessionChoice = screen.rows.some((row) => row.result?.status === 'select_session');
   return <section className="space-y-4" aria-live="polite">
     <h2 tabIndex={-1} data-kiosk-focus className="text-2xl">{text('resultsTitle')}</h2>
     <ul className="space-y-3">{screen.rows.map(({ member, result }) => <li key={member.id} className={'space-y-3 rounded-xl border-2 p-4 '
@@ -294,6 +298,6 @@ function Results({ screen, busy, onChoose, onDone, onMembers }: { screen: Extrac
     </li>)}</ul>
     {screen.rows.some(({ result }) => result?.status === 'see_front_desk') && <p className="text-lg sm:text-xl">{text('frontDeskHelp')}</p>}
     <div className="grid gap-3 sm:grid-cols-2"><Button variant="outline" className={big} disabled={busy} onClick={onMembers}>{text('changeMembers')}</Button>
-      <Button variant={settled(screen.rows) ? 'default' : 'outline'} className={big} onClick={onDone}>{text('done')}</Button></div>
+      <Button variant={hasSessionChoice ? 'outline' : 'default'} className={big} onClick={onDone}>{text('done')}</Button></div>
   </section>;
 }
