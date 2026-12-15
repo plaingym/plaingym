@@ -8,7 +8,8 @@
 //     size cap through a curl that doesn't enforce it, a manifest that never ends through that curl (stopped at the
 //     cap, with its own message), too little free memory, and a copy saved with Windows line endings stop it before
 //     anything starts: no project folder, no container, no volume. A folder with another install's .env and no
-//     compose.yaml is refused and left as it is.
+//     compose.yaml is refused and left as it is. A release without the one-file install's assets stops it the same
+//     way: the newest one points a tester at a nightly prerelease, one named in RELEASE only says it is older.
 //   * In local test mode with the newest release, it installs from the one file, leaves the setup link in its text
 //     file (the link the app gives), prints no secret but the link, and reports what it found; a short placeholder
 //     left in TUNNEL_TOKEN with another way in hides nothing.
@@ -284,6 +285,19 @@ await runTest(async () => {
   assert.match(result.output, /holds files of another install but no compose\.yaml\. Choose an empty folder for PROJECT_FOLDER\./, result.output);
   assert.equal(readFileSync(join(otherFolder, '.env'), 'utf8'), otherEnv, 'a refused folder keeps its .env');
   assert.deepEqual(readdirSync(otherFolder).sort(), ['.env', '.install-staging'], 'a refused folder gets no file');
+  // A release without the NAS assets: the newest one (RELEASE empty) says what a tester can do; a named one stays about itself.
+  const oldFolder = join(temporary, `old-${run}`), oldName = `old-${run}`;
+  removeAfterwards(oldFolder, oldName);
+  site.releases[stable] = release(stable, new Map(), { key: releaseKey });
+  result = await runScript(scriptCopy(script, 'old.sh', port, values(oldFolder)), ca);
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.output, /No published release has the one-file Compose install yet \(the newest, v9\.8\.7, has no [^)]+\)\. A tester can set RELEASE .* nightly prerelease such as v1\.4\.0-nightly\.N, from the releases page\. Nothing was changed\./, result.output);
+  nothingMade(oldFolder, oldName, result.output);
+  result = await runScript(scriptCopy(script, 'old-named.sh', port, values(oldFolder, { RELEASE: stable })), ca);
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.output, /The v9\.8\.7 release has no [^;]+; it is older than the one-file Compose install\. Nothing was changed\./, result.output);
+  nothingMade(oldFolder, oldName, result.output);
+  console.log('PASS: a newest release without the NAS assets points a tester at a nightly; a named one stays about its version.');
   console.log('PASS: a manifest signed by another key, a tampered compose.yaml, a download over its cap, one that never ends, too little memory, a copy with Windows line endings and another install\'s .env stop the script before anything starts.');
 
   // The newest release in local test mode, from the one file.

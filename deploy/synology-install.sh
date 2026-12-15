@@ -473,7 +473,7 @@ main() {
     || fail "The $version release has no $architecture image. Nothing was changed."
   expected=$(value "nas.$asset")
   printf '%s\n' "$expected" | grep -Eq '^sha256:[a-f0-9]{64}$' \
-    || fail "The $version release has no $asset; it is older than the one-file Compose install. Nothing was changed."
+    || fail "$(if [ -z "$RELEASE" ]; then printf 'No published release has the one-file Compose install yet (the newest, %s, has no %s). A tester can set RELEASE near the top of this script to a nightly prerelease such as v1.4.0-nightly.N, from the releases page. Nothing was changed.' "$version" "$asset"; else printf 'The %s release has no %s; it is older than the one-file Compose install. Nothing was changed.' "$version" "$asset"; fi)"
 
   # --- Download the install file and check it against the manifest. --------------------------------------------
   fetch "$releases/download/$version/$asset" "$work/$asset" 1048576 "$asset" \
