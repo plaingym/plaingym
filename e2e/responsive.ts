@@ -114,7 +114,7 @@ export async function accessibleLayout(page: Page, info: TestInfo, name: string,
   // dialog without trying to inject axe into the untrusted email document.
   const axe = new AxeBuilder({ page }).exclude('iframe[sandbox]');
   if (axeExclude) axe.exclude(axeExclude);
-  const result = await axe.withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+  const result = await withoutTransitions(page, () => axe.withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze());
   await info.attach(name + '-axe', { body: JSON.stringify(result.violations, null, 2), contentType: 'application/json' });
   expect(result.violations, name + ': axe A/AA').toEqual([]);
 }
@@ -157,20 +157,32 @@ export async function accessibleThemes(page: Page, info: TestInfo, name: string,
  * Run a check with CSS transitions turned off, so axe measures resting colours and not a control
  * still fading after a save. Waiting for running animations would miss one that starts during the
  * scan. The rule goes into a same-origin stylesheet through CSSOM (the CSP refuses inline styles).
+ * A page with no such stylesheet, as a test's own `setContent` page may be, runs the check with
+ * transitions left on.
  */
 export async function withoutTransitions<T>(page: Page, check: () => Promise<T>): Promise<T> {
-  await page.waitForFunction(() => [...document.styleSheets].some(sheet => !sheet.href || new URL(sheet.href).origin === location.origin), undefined, { timeout: 10_000 });
+  await page.waitForFunction(() => {
+    const sameOrigin = (href: string | null) => !href || new URL(href, location.href).origin === location.origin;
+    if ([...document.styleSheets].some(sheet => sameOrigin(sheet.href))) return true;
+    const pendingLinks = [...document.querySelectorAll('link[rel="stylesheet"]')].some(
+      link => sameOrigin(link.getAttribute('href')) && !(link as HTMLLinkElement).sheet,
+    );
+    return document.readyState === 'complete' && !pendingLinks;
+  }, undefined, { timeout: 10_000 });
   const resting = await page.evaluateHandle(() => {
     const sheet = [...document.styleSheets].find(sheet => !sheet.href || new URL(sheet.href).origin === location.origin);
-    if (!sheet) throw new Error('No same-origin stylesheet to turn transitions off');
+    if (!sheet) return null;
     const rule = sheet.cssRules[sheet.insertRule('*, *::before, *::after { transition: none !important; }', sheet.cssRules.length)];
     return { sheet, rule };
   });
   try {
     return await check();
   } finally {
-    await resting.evaluate(({ sheet, rule }) => { const index = [...sheet.cssRules].indexOf(rule); if (index >= 0) sheet.deleteRule(index); })
-      .catch((error: unknown) => { if (!/Execution context was destroyed|Target .*closed/.test(String(error))) throw error; });
+    await resting.evaluate(handle => {
+      if (!handle) return;
+      const index = [...handle.sheet.cssRules].indexOf(handle.rule);
+      if (index >= 0) handle.sheet.deleteRule(index);
+    }).catch((error: unknown) => { if (!/Execution context was destroyed|Target .*closed/.test(String(error))) throw error; });
     await resting.dispose();
   }
 }

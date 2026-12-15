@@ -25,9 +25,11 @@ for (const width of [360, 1280]) for (const amountCents of [1000, 32]) {
       await page.goto(gymOrigin + '/admin/billing/invoices');
       await page.getByRole('button', { name: 'View invoice ' + bill.number, exact: true }).click();
       await page.getByRole('button', { name: 'Send or share pay link', exact: true }).click();
-      await page.getByRole('region', { name: 'Pay link', exact: true }).getByRole('button', { name: 'Send pay link', exact: true }).click();
+      const sendButton = page.getByRole('region', { name: 'Pay link', exact: true }).getByRole('button', { name: 'Send pay link', exact: true });
+      await sendButton.click();
       const message = amountCents === 32 ? 'Manual-payment instructions sent to the household.' : 'Pay link sent to the household.';
       await expect(page.getByText(message, { exact: true })).toBeVisible();
+      await expect(sendButton).toBeEnabled();
       await accessibleLayout(page, info, `pay-link-${width}-${amountCents}`);
       await mkdir('coverage/pay-link-confirmation', { recursive: true });
       await writeFile(`coverage/pay-link-confirmation/${width}-${amountCents}.png`, await page.screenshot({ fullPage: true }));

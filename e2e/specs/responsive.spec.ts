@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { test, expect, type Page } from '@playwright/test';
-import { accessibleLayout, horizontalOverflow } from '../responsive.js';
+import AxeBuilder from '@axe-core/playwright';
+import { accessibleLayout, horizontalOverflow, withoutTransitions } from '../responsive.js';
 
 // These pages are served by the test itself: the layout check needs no install.
 test.use({ viewport: { width: 360, height: 740 }, trace: 'off', screenshot: 'off' });
@@ -18,6 +19,23 @@ test('layout audit waits for a button color transition before measuring contrast
   await accessibleLayout(page, info, 'button-transition');
   await expect(page.locator('button')).toHaveCSS('color', 'rgb(51, 51, 51)');
   expect(await page.locator('button').evaluate(button => button.getAnimations().filter(animation => animation.playState === 'running'))).toEqual([]);
+});
+
+test('withoutTransitions measures final colors immediately when a stylesheet is present', async ({ page }) => {
+  await page.setContent(`<!doctype html><html lang="en"><head><title>Transition check</title><style>
+    button { width: 100px; height: 48px; background: white; color: #eeeeee; transition: color 10s linear; }
+  </style></head><body><main><button>Book</button></main></body></html>`);
+  await page.locator('button').evaluate(button => {
+    button.getBoundingClientRect();
+    button.style.color = '#333333';
+  });
+  expect(await page.locator('button').evaluate(button => button.getAnimations().some(animation => animation.playState === 'running'))).toBe(true);
+  const result = await withoutTransitions(page, async () => {
+    // Shorter than the transition: the default timeout would wait it out and pass with transitions still on.
+    await expect(page.locator('button')).toHaveCSS('color', 'rgb(51, 51, 51)', { timeout: 1_000 });
+    return new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+  });
+  expect(result.violations).toEqual([]);
 });
 
 async function show(page: Page, html: string, rootStyle = '') {
