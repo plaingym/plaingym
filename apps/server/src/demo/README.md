@@ -687,7 +687,8 @@ Runtime and shared composition use these exports:
   The brand seed gives each flavour its own look (an accent color, heading and body fonts, corners) when the gym has
   no brand tokens yet, and uploads the sample academy photo as the displays' background when it has none. It sets
   no background or card color, so the portal and public pages still follow a visitor's light or dark choice. Once
-  (`demo.brand_seeded`); an owner's later changes are kept on a retry.
+  (`demo.brand_seeded`); an owner's later changes are kept on a retry. A sandbox keeps the brand's copy of the
+  uploaded heading font after a visitor picks another font, so it can be picked again without writing a file.
   Both sandbox creation and the seed CLI use this composition. Billing receives
   the same scope and clock as the other seeds and a shared test-account provider.
   Each step owns its short transactions. The pool replaces interrupted seeds with fresh gyms.

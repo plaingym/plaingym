@@ -34,6 +34,7 @@ const fixtureReaders = new Set([
   'apps/server/src/cli/https-route.test.ts',
   'apps/server/src/cli/init.test.ts',
   'apps/server/src/cli/restore.files.test.ts',
+  'apps/server/src/demo/seed/brand.test.ts',
   'apps/server/src/emails/links/service.test.ts',
   'apps/server/src/infra/payments/stripe.test.ts',
   'apps/server/src/infra/storage/runtime.test.ts',

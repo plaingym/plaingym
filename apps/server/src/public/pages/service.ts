@@ -297,7 +297,7 @@ export function createPublicPagesService(options: PublicPagesOptions) {
       if (!key || !options.uploadsFor || displayBackgroundVersion(key) !== version) return missing();
       return serveGymImage(await options.uploadsFor(gymId), gymId, key, displayBackgroundPrefix(gymId));
     },
-    /** Only a font the brand chooses now is served, and only from the gym's own brand folder. */
+    /** Only a font the brand keeps (those it chooses; in a demo sandbox, earlier ones too) is served, from the gym's own brand folder. */
     async brandFont(gymId: string, version: string) {
       const { uploadedFonts } = (await scope(gymId, tx => readGymSettings(tx, gymId))).branding;
       const key = uploadedFonts?.find(font => brandFontVersion(font.key) === version)?.key;

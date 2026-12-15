@@ -9,6 +9,7 @@ import { billingRulesSchema, gymAddressSchema, gymBrandingSchema, gymSettingsSch
   type UpdateBillingRulesRequest, type UpdateGymCurrencyRequest, type UpdateDropInSettingsRequest, type UpdateLanguageSettingsRequest,
   type GymBranding, type UploadedBrandFont } from '@plaingym/shared/contracts';
 import { registeredBrandFonts, type BrandFonts } from './brand-fonts.js';
+import { sandboxSettings } from '../../demo/config.js';
 import type { GymSettingsAccessor } from '../../core/interfaces/gym-settings.js';
 import type { MutationContext } from '../../core/interfaces/common.js';
 import { clock as defaultClock } from '../../core/clock.js';
@@ -54,14 +55,18 @@ const chosenUploads = (branding: GymBranding) => (['headingFont', 'bodyFont'] as
 const storedFonts = (stored: Record<string, unknown>) => (stored.uploadedFonts ?? []) as UploadedBrandFont[];
 /**
  * A saved branding over the stored one: the display background stays as stored, whatever the request names, and the
- * uploaded fonts' files are the stored or newly `copied` ones the saved fonts choose.
+ * uploaded fonts' files are the stored or newly `copied` ones the saved fonts choose (in a demo sandbox, all stored
+ * copies stay so a visitor can switch back without uploading again).
  */
-function savedBranding(stored: unknown, saved: GymBranding, copied: readonly UploadedBrandFont[]) {
+function savedBranding(stored: unknown, saved: GymBranding, copied: readonly UploadedBrandFont[], keepStored = false) {
   const current = storedBranding(stored), next = { ...saved };
   delete next.displayBackgroundKey;
   delete next.uploadedFonts;
   const available = [...storedFonts(current), ...copied];
-  const used = [...new Set(chosenUploads(next).map(({ id }) => id))].flatMap((id) => available.find((font) => font.id === id) ?? []);
+  const chosen = chosenUploads(next).map(({ id }) => id);
+  // The chosen fonts come first, so the contract's two-entry limit only ever leaves out an unchosen copy.
+  const used = [...new Set(keepStored ? [...chosen, ...available.map(({ id }) => id)] : chosen)]
+    .flatMap((id) => available.find((font) => font.id === id) ?? []).slice(0, 2);
   return keepNewerKeys(current, { ...next, ...(current.displayBackgroundKey ? { displayBackgroundKey: current.displayBackgroundKey } : {}),
     ...(used.length ? { uploadedFonts: used } : {}) }, gymBrandingSchema.shape);
 }
@@ -152,8 +157,9 @@ export function createSettingsService(options: { scope?: typeof forGym; clock?: 
       let dropped: UploadedBrandFont[] = [], result: Awaited<ReturnType<typeof readGymSettings>>;
       try {
         result = await scope(context.gymId, async (tx) => {
-          const [before] = await tx.select(projection).from(gyms).where(eq(gyms.id, context.gymId)).for('update');
-          if (!before) throw new AppError('not_found', 'Gym not found');
+          const [row] = await tx.select({ ...projection, settings: gyms.settings }).from(gyms).where(eq(gyms.id, context.gymId)).for('update');
+          if (!row) throw new AppError('not_found', 'Gym not found');
+          const { settings: gymSettings, ...before } = row;
           assertRevised(before.revision === revision ? [before] : []);
           // The language and region panel saves the currency too, under the same lock.
           if ((kind === 'currency' || kind === 'language') && 'currency' in changes && changes.currency !== before.currency) {
@@ -169,7 +175,8 @@ export function createSettingsService(options: { scope?: typeof forGym; clock?: 
           const guard = revisionGuard(gyms.revision, revision);
           const stored = {
             ...('address' in changes && changes.address ? { address: keepNewerKeys(storedAddress(before.address), changes.address, gymAddressSchema.shape) } : {}),
-            ...('branding' in changes && changes.branding ? { branding: savedBranding(before.branding, changes.branding, copied) } : {}),
+            ...('branding' in changes && changes.branding
+              ? { branding: savedBranding(before.branding, changes.branding, copied, sandboxSettings(gymSettings) !== null) } : {}),
           };
           const after = assertRevised(await tx.update(gyms).set({ ...changes, ...stored, revision: guard.next, updatedAt: clock.now() })
             .where(and(eq(gyms.id, context.gymId), guard.matches)).returning(projection));
