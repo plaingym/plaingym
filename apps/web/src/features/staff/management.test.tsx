@@ -138,7 +138,7 @@ it('keeps the empty list\'s message until the cleared search has been read', asy
 it('puts the staff access help right after its heading', async () => {
   render(<StaffManagement roles={['owner']} passwordEnabled services={services()}/>);
   const help = await screen.findByRole('button', { name: 'More about Staff access' });
-  expect(help.previousElementSibling).toBe(screen.getByRole('heading', { name: 'Staff access' }));
+  expect(help.parentElement?.previousElementSibling).toBe(screen.getByRole('heading', { name: 'Staff access' }));
 });
 it('shows and dismisses a printed invitation without persisting it', async () => {
   const service = services(), user = userEvent.setup(); render(<StaffManagement roles={['owner']} passwordEnabled services={service}/>);

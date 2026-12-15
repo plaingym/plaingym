@@ -227,12 +227,12 @@ it('names each editor help tip with a short noun and puts it right after the lab
   await user.click(await screen.findByRole('button', { name: 'New template' }));
   const dialog = within(screen.getByRole('dialog'));
   const versions = dialog.getByRole('button', { name: 'More about Versions' });
-  expect(versions.previousElementSibling).toBe(dialog.getByRole('heading', { name: 'Versions' }));
+  expect(versions.parentElement?.previousElementSibling).toBe(dialog.getByRole('heading', { name: 'Versions' }));
   expect(dialog.getByText('Publishing creates a new version.')).toBeDefined();
   await user.selectOptions(dialog.getByLabelText('Document format'), 'pdf');
   const rules = dialog.getByRole('button', { name: 'More about Upload a PDF' });
-  expect(rules.previousElementSibling?.textContent).toBe('Upload a PDF');
-  expect(rules.previousElementSibling?.tagName).toBe('LABEL');
+  expect(rules.parentElement?.previousElementSibling?.textContent).toBe('Upload a PDF');
+  expect(rules.parentElement?.previousElementSibling?.tagName).toBe('LABEL');
 });
 it('shows the uploaded document pages and bytes with English grouping', async () => {
   const installed = Intl.NumberFormat;

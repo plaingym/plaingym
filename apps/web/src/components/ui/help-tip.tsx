@@ -23,32 +23,35 @@ export function HelpTip({ label, children, className }: {
   /** The visible label, heading or summary this help explains; the button reads "More about <label>". */
   label: string;
   children: ReactNode;
+  /** Classes for the button, not its wrapper: margins move it in its row, but `ml-auto` or `hidden` won't. */
   className?: string;
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
   const tapped = useRef<Element | null>(null);
-  return <Popover.Root>
-    <Popover.Trigger asChild>
-      <Button ref={trigger} variant="ghost" size="icon" aria-label={t('shell/shell:moreAbout', { label })}
-        className={cn('shrink-0 text-muted-foreground', className)}><HelpIcon /></Button>
-    </Popover.Trigger>
-    <Popover.Content aria-label={label} side="bottom" align="start" sideOffset={4} collisionPadding={8}
-      onPointerDownOutside={event => {
-        const target = event.detail.originalEvent.target;
-        tapped.current = target instanceof Element ? target : null;
-      }}
-      onCloseAutoFocus={event => {
-        // A tap on another control keeps focus there; otherwise focus returns to the button instead of the page.
-        // Some browsers don't focus a button on click, so the tapped control counts even when focus isn't on it.
-        event.preventDefault();
-        const other = tapped.current;
-        tapped.current = null;
-        if (other?.isConnected && !trigger.current?.contains(other) && other.closest(controls)) return;
-        const active = document.activeElement;
-        if (!active || active === document.body || !active.isConnected) trigger.current?.focus({ preventScroll: true });
-      }}
-      className="z-50 w-max max-w-[min(20rem,calc(100vw-1rem))] space-y-2 rounded-md border border-border bg-card p-3 text-sm text-card-foreground shadow-lg outline-none">
-      {children}
-    </Popover.Content>
-  </Popover.Root>;
+  return <span className="inline-flex shrink-0">
+    <Popover.Root>
+      <Popover.Trigger asChild>
+        <Button ref={trigger} variant="ghost" size="icon" aria-label={t('shell/shell:moreAbout', { label })}
+          className={cn('shrink-0 text-muted-foreground', className)}><HelpIcon /></Button>
+      </Popover.Trigger>
+      <Popover.Content aria-label={label} side="bottom" align="start" sideOffset={4} collisionPadding={8}
+        onPointerDownOutside={event => {
+          const target = event.detail.originalEvent.target;
+          tapped.current = target instanceof Element ? target : null;
+        }}
+        onCloseAutoFocus={event => {
+          // A tap on another control keeps focus there; otherwise focus returns to the button instead of the page.
+          // Some browsers don't focus a button on click, so the tapped control counts even when focus isn't on it.
+          event.preventDefault();
+          const other = tapped.current;
+          tapped.current = null;
+          if (other?.isConnected && !trigger.current?.contains(other) && other.closest(controls)) return;
+          const active = document.activeElement;
+          if (!active || active === document.body || !active.isConnected) trigger.current?.focus({ preventScroll: true });
+        }}
+        className="z-50 w-max max-w-[min(20rem,calc(100vw-1rem))] space-y-2 rounded-md border border-border bg-card p-3 text-sm text-card-foreground shadow-lg outline-none">
+        {children}
+      </Popover.Content>
+    </Popover.Root>
+  </span>;
 }

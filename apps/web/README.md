@@ -92,7 +92,8 @@ Check each screen you build or change at 360 px and on desktop.
 **Help and longer explanations.** `HelpTip` and `Disclosure` keep a screen's text short (the guide's Text density,
 T1 to T4). Put a `HelpTip` right after the label, heading or summary it explains (beside it, never inside a
 `label`, `summary` or `p`) and pass that text as `label`;
-the button is named "More about <label>". Its popover renders in place, not in a portal, so it works inside a
+the button is named "More about <label>". Its button and popover sit in their own `inline-flex` span, so opening it
+adds no sibling to a `space-*` row. The popover renders in place, not in a portal, so it works inside a
 `Dialog`: the Escape that closes it doesn't reach the dialog, and focus stays in the dialog. `Disclosure` is a
 native `details`, closed by default. A server-rendered page writes its own `details` and `summary` markup, with
 the class names written out in its page source: the public stylesheet compiles only the classes it finds in

@@ -146,7 +146,8 @@ test('short weekly class keeps its action row spacing at 1280x1400', async ({ pa
   const measured = await dialog.evaluate((element) => {
     const body = element.querySelector<HTMLElement>('[data-dialog-body]')!;
     const actions = element.querySelector<HTMLElement>('[data-dialog-actions]')!;
-    const help = body.querySelector('button[aria-label^="More about Times in "]')?.parentElement;
+    // The help's row holds the time zone label and the button, which sits in its own wrapper.
+    const help = body.querySelector('button[aria-label^="More about Times in "]')?.parentElement?.parentElement;
     if (!help) throw new Error('The timezone help is missing');
     const bodyRect = body.getBoundingClientRect(), actionsRect = actions.getBoundingClientRect();
     const buttons = [...actions.querySelectorAll('button')].map(button => button.getBoundingClientRect());

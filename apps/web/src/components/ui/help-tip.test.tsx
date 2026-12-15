@@ -128,3 +128,19 @@ it('inside an open Dialog, closes without closing the dialog or leaving its focu
   await user.keyboard('{Escape}');
   expect(onClose).toHaveBeenCalledOnce();
 });
+
+it('keeps the surrounding row children unchanged when the popover opens', async () => {
+  const user = userEvent.setup();
+  render(<div data-testid="row" className="space-x-2"><span>Billing day</span>{tip}</div>);
+  const row = screen.getByTestId('row');
+  const before = Array.from(row.children);
+  const wrapper = button().parentElement;
+  expect(wrapper?.tagName).toBe('SPAN');
+  expect(wrapper?.className).toContain('inline-flex');
+  expect(before).toHaveLength(2);
+
+  await user.click(button());
+  expect(popover()).not.toBeNull();
+  expect(Array.from(row.children)).toEqual(before);
+  expect(wrapper?.contains(popover())).toBe(true);
+});
