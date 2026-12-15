@@ -10,7 +10,8 @@ import { cspNonce, setPolicy } from '../../core/csp.js';
 import { privatesOn } from '../../public/pages/page.js';
 import type { MutationContext } from '../../core/interfaces/common.js';
 import { createWebsiteService, type SitePart, type WebsiteOptions, type WebsiteService } from './service.js';
-import { extraPagePath, pagePath, renderSitePage, sitePages, siteThemeCss, siteThemeVersion, type ExtraPage, type SitePage } from './site.page.js';
+import { extraPagePath, pagePath, previewLinks, renderSitePage, sitePages, siteThemeCss, siteThemeVersion, viewPath, type ExtraPage,
+  type SitePage } from './site.page.js';
 import { createDesignService, type DesignService } from './design.service.js';
 import { createDesignRoutes, createDesignSettingsRoutes, type DesignRouteOptions } from './design.routes.js';
 import { designKit } from './design.kit.js';
@@ -70,6 +71,10 @@ const image = (c: Ctx, file: { stream: ReadableStream | Uint8Array; contentType:
   c.header('Cache-Control', cacheControl); c.header('X-Content-Type-Options', 'nosniff'); c.header('Content-Type', file.contentType);
   return c.body(file.stream as ReadableStream);
 };
+const theme = (c: Ctx, primaryColor: string | null, cacheControl: string) => {
+  c.header('Content-Type', 'text/css; charset=utf-8'); c.header('X-Content-Type-Options', 'nosniff'); c.header('Cache-Control', cacheControl);
+  return c.body(siteThemeCss(primaryColor));
+};
 
 const unconfigured = (): never => { throw new AppError('unavailable', 'The website is not configured'); };
 /**
@@ -85,18 +90,23 @@ async function renderPage(c: Ctx, config: WebsiteRouteOptions, page: SitePage | 
   setPolicy(c, siteDirectives(nonce));
   c.header('Cache-Control', preview ? 'no-store' : 'no-cache'); c.header('X-Content-Type-Options', 'nosniff');
   c.header('Referrer-Policy', 'strict-origin-when-cross-origin');
+  // The preview's addresses are staff-only, so its theme, photos, menu and language links work while the website is off.
   return c.html(renderSitePage({ page, site, t: config.t ?? translator, origin: originFor(c, config), nonce, privates: privatesOn(c.get('context')),
-    languages: languageChoices(c), addressLanguage: listedLanguage(c.req.query('lang')) }), 200);
+    languages: languageChoices(c, preview ? previewLinks.page(page) : undefined), addressLanguage: listedLanguage(c.req.query('lang')),
+    ...(preview ? { links: previewLinks } : {}) }), 200);
 }
 /**
- * The design kit: every built-in page as the website serves it now (with the published design's header, footer and home
- * banner), the draft's (or published) stylesheet and files, and the default theme.
+ * The design kit: every page as the admin's preview shows it (the draft's header, footer, home banner and extra pages,
+ * or the published design's without a draft), the draft's (or published) stylesheet and files, and the default theme.
  */
 async function kit(c: Ctx, config: WebsiteRouteOptions, gymId: string) {
   const designs = config.designs ?? unconfigured();
-  const [site, design, stylesheet] = await Promise.all([config.service.site(gymId, allParts, { hero: true }), designs.source(gymId),
+  const [site, design, stylesheet] = await Promise.all([config.service.site(gymId, allParts, { preview: true, hero: true }), designs.source(gymId),
     (config.stylesheet ?? readSharedStylesheet)()]);
-  return designKit({ design, stylesheet, languages: (page) => languageChoices(c, pagePath(page)),
+  // Each extra page reads what its own HTML shows. A page removed between the reads is left out.
+  const extras = (await Promise.all((site.design?.pages ?? []).map((page) => config.service.site(gymId, [], { preview: true, slug: page.slug }))))
+    .flatMap((extra) => extra.design?.page ? [extra] : []);
+  return designKit({ design, stylesheet, extras, languages: (page) => languageChoices(c, viewPath(page)),
     page: { site, t: config.t ?? translator, origin: originFor(c, config), privates: privatesOn(c.get('context')) } });
 }
 const designRoutes = (options: () => WebsiteRouteOptions): DesignRouteOptions => ({
@@ -117,9 +127,7 @@ export function createWebsiteRoutes(supplied?: WebsiteRouteOptions): readonly Ro
     route({ method: 'get', path: '/website/theme.css', permission: publicAccess, responses: { 200: { description: 'Website colors' } } }, async (c) => {
       const site = await options().service.site(c.get('context').gym.gymId);
       // Only the content hash names these exact colors; missing or stale versions revalidate.
-      c.header('Content-Type', 'text/css; charset=utf-8'); c.header('X-Content-Type-Options', 'nosniff');
-      c.header('Cache-Control', c.req.query('v') === siteThemeVersion(site.gym.primaryColor) ? 'public, max-age=31536000, immutable' : 'no-cache');
-      return c.body(siteThemeCss(site.gym.primaryColor));
+      return theme(c, site.gym.primaryColor, c.req.query('v') === siteThemeVersion(site.gym.primaryColor) ? 'public, max-age=31536000, immutable' : 'no-cache');
     }),
     route({ method: 'get', path: '/website/photos/{photoId}', permission: publicAccess, request: { params: photoParamsSchema },
       responses: { 200: { description: 'Website photo' } } }, async (c) =>
@@ -157,6 +165,10 @@ export function createWebsiteSettingsRoutes(supplied?: WebsiteRouteOptions): rea
       const { gymId } = staff(c);
       return image(c, await options().service.photo(gymId, c.req.valid('param').photoId), 'no-store');
     }),
+    // The gym's colors for the admin's preview, which links this in place of the public `/website/theme.css`.
+    route({ method: 'get', path: '/api/website/theme.css', permission: { kind: 'staff', capability: 'settings.manage' },
+      responses: { 200: { description: 'Website colors for the private preview' } } }, async (c) =>
+      theme(c, (await options().service.site(staff(c).gymId)).gym.primaryColor, 'no-store')),
     route({ ...websiteContracts.get, responses: settingsResponses }, async (c) => {
       staff(c); return settingsData(c, options().service.settings(c.get('context').gym.gymId));
     }),

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
-import { designWarnings } from './design.warnings.js';
+import { designWarnings, htmlNames } from './design.warnings.js';
 
 const contrasts = (css: string) => designWarnings(css).flatMap((warning) => warning.kind === 'contrast' ? [[warning.selector, warning.ratio, warning.minimum]] : []);
 
@@ -16,6 +16,16 @@ describe('selector warnings', () => {
     expect(designWarnings('.pg-hero{margin:0}\n.hero, .pg-title .big{margin:0}\n@media print{#prices{margin:0}}\n.hero:hover{margin:0}\na:not(.pg-heroes){margin:0}')).toEqual([
       { kind: 'selector', name: '.hero', line: 2 }, { kind: 'selector', name: '.big', line: 2 },
       { kind: 'selector', name: '#prices', line: 3 }, { kind: 'selector', name: '.pg-heroes', line: 5 },
+    ]);
+  });
+
+  it('says nothing about a class or ID the design\'s own HTML uses', () => {
+    const own = htmlNames(['<div class="club-banner  wide\tdark"><p id="motto">{{gym.tagline}}</p></div>',
+      '<section><h2 class="Kids">Kids</h2><ul><li id="ages">4 to 12</li></ul></section>']);
+    expect([...own.classes].sort()).toEqual(['Kids', 'club-banner', 'dark', 'wide']);
+    expect([...own.ids].sort()).toEqual(['ages', 'motto']);
+    expect(designWarnings('.club-banner .wide{margin:0}\n#motto, #ages, .Kids{margin:0}\n.kids, .other, #prices{margin:0}', own)).toEqual([
+      { kind: 'selector', name: '.kids', line: 3 }, { kind: 'selector', name: '.other', line: 3 }, { kind: 'selector', name: '#prices', line: 3 },
     ]);
   });
 });

@@ -106,7 +106,9 @@ describe('partials and extra pages', () => {
     for (const text of ['<h1 class="pg-title text-3xl font-bold break-words">Kids program</h1>', '<p>Ages 4 to 12 at North Gym.</p>', 'Little grapplers',
       'Kids grappling', 'Kids monthly', '$80.00', 'Coach Ana', 'pg-block pg-block-schedule', 'pg-partial pg-partial-page',
       '<p class="top">North Gym · <a href="tel:+16045550100">+1 604 555 0100</a></p>', '<p>Visit us at 1 Main St, Northville, United States</p>',
-      '<a href="/p/kids" class="pg-nav-link', '<title>Kids program · North Gym</title>', '<link rel="canonical" href="https://north.example.test/p/kids"/>'])
+      // The preview's menu stays in the preview; its canonical address is still the public page's.
+      '<a href="/api/website/design/preview?p=kids" class="pg-nav-link', 'href="/api/website/design/preview?p=kids&amp;lang=pt-BR"',
+      '<title>Kids program · North Gym</title>', '<link rel="canonical" href="https://north.example.test/p/kids"/>'])
       expect(preview).toContain(text);
     for (const text of ['South', 'pg-brand', 'pg-footer-contact', '{{']) expect(preview).not.toContain(text);
     const home = await html(await get('/api/website/design/preview', app(gymA, staff(gymA))));

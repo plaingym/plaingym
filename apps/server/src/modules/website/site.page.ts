@@ -21,7 +21,40 @@ export const pagePath = (page: SitePage) => page === 'home' ? '/' : '/' + page;
 export interface ExtraPage { readonly slug: string }
 export const extraPagePath = (slug: string) => '/p/' + slug;
 const isExtra = (page: SitePage | ExtraPage): page is ExtraPage => typeof page !== 'string';
-const viewPath = (page: SitePage | ExtraPage) => isExtra(page) ? extraPagePath(page.slug) : pagePath(page);
+/** A website page's public address. */
+export const viewPath = (page: SitePage | ExtraPage) => isExtra(page) ? extraPagePath(page.slug) : pagePath(page);
+
+/**
+ * The addresses a page links and loads: the website's own pages, the gym's colors and photos, and its design's
+ * stylesheet and files. The public website uses `publicLinks`; the admin's preview passes `previewLinks`, which stay
+ * staff-only and work while the website is off; the design kit passes its own files. The page's metadata (canonical
+ * address, Open Graph, structured data) always names the public addresses.
+ */
+export interface SiteLinks {
+  /** A built-in page or one of the design's extra pages. */
+  readonly page: (page: SitePage | ExtraPage) => string;
+  /** The gym colors' stylesheet, by its content version. */
+  readonly theme: (version: string) => string;
+  readonly photo: (photoId: string) => string;
+  readonly coachPhoto: (staffProfileId: string) => string;
+  /** The design's stylesheet, by the design's version. */
+  readonly designStylesheet: (version: string) => string;
+  /** One of the design's files: its name and its content-hashed file, below the design's version. */
+  readonly designAsset: (version: string, name: string, file: string) => string;
+}
+export const publicLinks: SiteLinks = {
+  page: viewPath, theme: (version) => '/website/theme.css?v=' + version, photo: (id) => '/website/photos/' + id,
+  coachPhoto: (id) => '/website/coaches/' + id + '/photo', designStylesheet: (version) => '/website/style.css?v=' + version,
+  designAsset: (_version, _name, file) => '/website/assets/' + file,
+};
+const previewPath = '/api/website/design/preview';
+/** The admin's preview: every address is a staff-only one, and its menu stays in the preview. */
+export const previewLinks: SiteLinks = {
+  page: (page) => isExtra(page) ? previewPath + '?p=' + encodeURIComponent(page.slug) : page === 'home' ? previewPath : previewPath + '?page=' + page,
+  theme: (version) => '/api/website/theme.css?v=' + version, photo: (id) => '/api/website/photos/' + id,
+  coachPhoto: (id) => '/api/staff/profiles/' + id + '/photo', designStylesheet: (version) => `${previewPath}/${version}/style.css`,
+  designAsset: (version, _name, file) => `${previewPath}/${version}/assets/${file}`,
+};
 const primaryButton = 'pg-button pg-button-primary inline-flex min-h-11 items-center justify-center rounded-lg bg-primary px-5 py-3 text-center font-semibold text-primary-foreground no-underline';
 const outlineButton = 'pg-button pg-button-secondary inline-flex min-h-11 items-center justify-center rounded-lg border border-border bg-background px-5 py-3 text-center font-semibold text-foreground no-underline';
 const card = 'pg-card min-w-0 rounded-xl border border-border bg-card p-4 text-card-foreground sm:p-6';
@@ -46,7 +79,10 @@ export interface SitePageInput {
   readonly privates?: boolean;
   /** A stylesheet to link in place of the design's own, for a copy of the page that sits beside its file (the design kit). */
   readonly stylesheet?: { readonly href: string; readonly mode: 'extend' | 'replace' };
+  /** The addresses the page links and loads; the public website's by default. */
+  readonly links?: SiteLinks;
 }
+const linksOf = (input: SitePageInput) => input.links ?? publicLinks;
 const textFor = (t: Translator) => (key: string, values?: Record<string, string | number>) => t('website/site:' + key, values);
 
 /** `HH:MM` wall time in the gym's own zone, as written; formatting only, no conversion between zones. */
@@ -58,7 +94,8 @@ export function wallTime(localStartTime: string, offsetMinutes: number, locale =
 /** Weekday 0 is Sunday (2023-01-01 was one). */
 export const weekdayName = (weekday: number, locale = currentFormattingLocale()) =>
   new Intl.DateTimeFormat(locale, { weekday: 'long', timeZone: 'UTC' }).format(Date.UTC(2023, 0, 1 + weekday));
-const photoUrl = (id: string) => '/website/photos/' + id;
+/** A photo's public address, for the page's metadata. */
+const photoUrl = publicLinks.photo;
 /** Versioned by the logo file, so the address survives settings saves (search engines and open pages keep it). */
 const logoUrl = (site: Site) => '/public/pages/logo/' + site.gym.logoVersion;
 
@@ -92,32 +129,31 @@ function describe(input: SitePageInput) {
 
 /** The built-in pages, then the design's extra pages in its order. */
 function navigation(input: SitePageInput, label: string, listClass: string, linkClass: string) {
-  const text = textFor(input.t), current = viewPath(input.page);
-  const links = [...sitePages.map((page) => [pagePath(page), text('nav.' + page)] as const),
-    ...(input.site.design?.pages ?? []).map((page) => [extraPagePath(page.slug), page.title] as const)];
+  const text = textFor(input.t), { page: address } = linksOf(input), current = address(input.page);
+  const links = [...sitePages.map((page) => [address(page), text('nav.' + page)] as const),
+    ...(input.site.design?.pages ?? []).map((page) => [address({ slug: page.slug }), page.title] as const)];
   return h('nav', { class: 'pg-nav', 'aria-label': label }, h('ul', { class: listClass }, ...links.map(([href, name]) =>
     h('li', null, h('a', href === current ? { href, class: linkClass + ' font-bold underline', 'aria-current': 'page' } : { href, class: linkClass }, name)))));
 }
 
 /** The address of the design's stylesheet the page links, or null for the default theme alone. */
-function designStylesheet(site: Site) {
-  const design = site.design;
+function designStylesheet(input: SitePageInput) {
+  const design = input.site.design;
   if (!design?.css) return null;
-  return { href: design.status === 'draft' ? `/api/website/design/preview/${design.version}/style.css` : '/website/style.css?v=' + design.version, mode: design.mode };
+  return { href: linksOf(input).designStylesheet(design.version), mode: design.mode };
 }
 /** What the gym's HTML placeholders show: its details, the app's own addresses, its design's assets and the built-in blocks. */
 function partValues(input: SitePageInput): PartValues {
-  const { site } = input, { content, gym } = site, design = site.design;
+  const { site } = input, { content, gym } = site, design = site.design, links = linksOf(input);
   const texts = new Map<string, string | null>([['gym.name', gym.name], ['gym.tagline', content.tagline], ['gym.phone', content.phone],
     ['gym.email', content.email], ['gym.address', addressLines(gym.address).join(', ') || null]]);
-  const urls = new Map<string, string | null>([['links.home', '/'], ...sitePages.filter((page) => page !== 'home').map((page) => ['links.' + page, pagePath(page)] as const),
+  const urls = new Map<string, string | null>([...sitePages.map((page) => ['links.' + page, links.page(page)] as const),
     ['links.join', '/join'], ['links.trial', '/trial'], ['links.dropIn', '/drop-in'], ['links.privates', input.privates ? '/privates' : null],
     ['links.portal', '/portal'], ['links.phone', content.phone ? telephoneHref(content.phone) : null], ['links.email', content.email ? 'mailto:' + content.email : null],
     ['gym.logo', gym.logoVersion ? logoUrl(site) : null]]);
-  // A draft's assets are private: its preview names them below the draft's own preview folder.
-  const assets = design?.status === 'draft' ? `/api/website/design/preview/${design.version}/assets/` : '/website/assets/';
+  // The preview names a design's assets below its own staff-only folder, since a draft's are private.
   return { text: (name) => texts.get(name), url: (name) => urls.get(name), block: (name) => block(input, name),
-    asset: (name) => { const file = design?.assets.get(name); return file ? assets + file : null; } };
+    asset: (name) => { const file = design?.assets.get(name); return design && file ? links.designAsset(design.version, name, file) : null; } };
 }
 /** A gym's HTML part, its placeholders filled, in its container. */
 const partial = (input: SitePageInput, part: CompiledPart, tag: string, className: string) =>
@@ -133,7 +169,7 @@ function layout(input: SitePageInput, content: Node) {
   const alternates = input.languages ? [...input.languages.map((choice) => h('link', { rel: 'alternate', hreflang: choice.tag, href: inLanguage(choice.tag) })),
     h('link', { rel: 'alternate', hreflang: 'x-default', href: base })] : [];
   const structured = input.page === 'home' || input.page === 'contact';
-  const design = input.stylesheet ?? designStylesheet(site), { header, footer } = site.design?.partials ?? {};
+  const links = linksOf(input), design = input.stylesheet ?? designStylesheet(input), { header, footer } = site.design?.partials ?? {};
   // Tailwind's base styles drop link underlines; the current page's link gets one back.
   const navLink = 'pg-nav-link flex min-h-11 items-center whitespace-nowrap rounded-md px-3 hover:bg-muted lg:px-2';
   const lines = addressLines(site.gym.address);
@@ -149,7 +185,7 @@ function layout(input: SitePageInput, content: Node) {
       image ? h('meta', { property: 'og:image', content: origin + photoUrl(image.id) }) : null,
       // A design that replaces the default theme brings its own base reset in its stylesheet; one that extends it loads last.
       ...(design?.mode === 'replace' ? [] : [h('link', { rel: 'stylesheet', href: '/public/pages/styles.css' }),
-        h('link', { rel: 'stylesheet', href: '/website/theme.css?v=' + siteThemeVersion(site.gym.primaryColor) })]),
+        h('link', { rel: 'stylesheet', href: links.theme(siteThemeVersion(site.gym.primaryColor)) })]),
       design ? h('link', { rel: 'stylesheet', href: design.href }) : null,
       structured ? h('script', { type: 'application/ld+json', nonce: input.nonce, dangerouslySetInnerHTML: { __html: scriptJson(localBusiness(site, origin)) } }) : null),
     h('body', { class: (isExtra(input.page) ? 'pg-page pg-page-extra' : 'pg-page pg-page-' + input.page) + ' m-0 flex min-h-dvh flex-col bg-background text-foreground' },
@@ -158,7 +194,7 @@ function layout(input: SitePageInput, content: Node) {
         h('div', { class: 'pg-header-inner mx-auto flex w-full max-w-5xl items-center justify-between gap-3 px-4 py-2 sm:px-6' },
           // A design's header partial takes the brand's place; the navigation and sign-in stay the app's.
           header ? partial(input, header, 'div', 'pg-partial pg-partial-header min-w-0 break-words')
-            : h('a', { href: '/', class: 'pg-brand flex min-h-11 min-w-0 items-center gap-3 font-bold no-underline' },
+            : h('a', { href: links.page('home'), class: 'pg-brand flex min-h-11 min-w-0 items-center gap-3 font-bold no-underline' },
               site.gym.logoVersion ? h('img', { src: logoUrl(site), alt: '', width: 40, height: 40, class: 'pg-logo h-10 w-10 shrink-0 object-contain' }) : null,
               h('span', { class: 'pg-brand-name min-w-0 break-words' }, site.gym.name)),
           // Signing in is navigation, so it is an outline button: the page's own primary is its main call to action.
@@ -226,7 +262,7 @@ function classLine(item: Line, input: SitePageInput, programNames: ReadonlyMap<s
 }
 
 function home(input: SitePageInput) {
-  const text = textFor(input.t), { site } = input, [hero, ...gallery] = site.content.photos, custom = site.design?.partials.hero;
+  const text = textFor(input.t), { site } = input, [hero, ...gallery] = site.content.photos, custom = site.design?.partials.hero, links = linksOf(input);
   const lines = addressLines(site.gym.address);
   return [
     // A design's hero partial takes the hero's place, its heading included; the photos after the first stay in the gallery.
@@ -236,16 +272,16 @@ function home(input: SitePageInput) {
           h('h1', { class: 'pg-title break-words text-3xl font-bold sm:text-4xl' }, site.gym.name),
           site.content.tagline ? h('p', { class: 'pg-tagline break-words text-lg text-muted-foreground' }, site.content.tagline) : null,
           calls(input), h('p', null, h('a', { href: '/portal', class: 'pg-sign-in ' + textLink }, text('memberSignIn')))),
-        hero ? h('img', { src: photoUrl(hero.id), alt: hero.alt, width: 800, height: 600, class: 'pg-hero-photo aspect-[4/3] h-auto w-full rounded-xl object-cover' }) : null),
+        hero ? h('img', { src: links.photo(hero.id), alt: hero.alt, width: 800, height: 600, class: 'pg-hero-photo aspect-[4/3] h-auto w-full rounded-xl object-cover' }) : null),
     site.content.about ? section('pg-about', text('about'), h('p', { class: 'whitespace-pre-line break-words' }, site.content.about)) : null,
     site.programs.length ? section('pg-programs', text('nav.programs'),
       h('ul', { class: 'pg-program-chips flex flex-wrap gap-2' }, ...site.programs.map((program) =>
         h('li', { class: 'pg-program-chip wrap-anywhere rounded-full bg-secondary px-4 py-2 text-secondary-foreground' }, program.name))),
-      h('p', null, h('a', { href: '/schedule', class: textLink }, text('seeSchedule')))) : null,
+      h('p', null, h('a', { href: links.page('schedule'), class: textLink }, text('seeSchedule')))) : null,
     gallery.length ? section('pg-gallery', text('photos'), h('ul', { class: 'pg-gallery-list grid grid-cols-2 gap-3 sm:grid-cols-3' }, ...gallery.map((photo) =>
-      h('li', { class: 'pg-gallery-item min-w-0' }, h('img',{ src: photoUrl(photo.id), alt: photo.alt, width: 400, height: 300, loading: 'lazy', class: 'aspect-[4/3] h-auto w-full rounded-lg object-cover' }))))) : null,
+      h('li', { class: 'pg-gallery-item min-w-0' }, h('img',{ src: links.photo(photo.id), alt: photo.alt, width: 400, height: 300, loading: 'lazy', class: 'aspect-[4/3] h-auto w-full rounded-lg object-cover' }))))) : null,
     lines.length ? section('pg-visit', text('visit'), h('address', { class: 'pg-address not-italic' }, ...lines.map((line) => h('p', { class: 'break-words' }, line))),
-      h('p', null, h('a', { href: '/contact', class: textLink }, text('directions')))) : null,
+      h('p', null, h('a', { href: links.page('contact'), class: textLink }, text('directions')))) : null,
   ];
 }
 /** The programs with their weekly classes: the programs page's list and the `{{programs}}` block. */
@@ -314,7 +350,7 @@ function coachList(input: SitePageInput) {
   const text = textFor(input.t), { site } = input;
   return site.coaches.length ? h('ul', { class: 'pg-coach-list grid gap-4 md:grid-cols-2' }, ...site.coaches.map((coach) =>
     h('li', { class: 'pg-coach-card ' + card + ' flex min-w-0 flex-col gap-4 sm:flex-row' },
-      coach.photo ? h('img', { src: '/website/coaches/' + coach.id + '/photo', alt: '', width: 96, height: 96, loading: 'lazy', class: 'pg-coach-photo h-24 w-24 shrink-0 rounded-full object-cover' }) : null,
+      coach.photo ? h('img', { src: linksOf(input).coachPhoto(coach.id), alt: '', width: 96, height: 96, loading: 'lazy', class: 'pg-coach-photo h-24 w-24 shrink-0 rounded-full object-cover' }) : null,
       h('div', { class: 'min-w-0 space-y-2' }, h('h2', { class: 'pg-card-title break-words text-xl font-semibold' }, coach.displayName),
         coach.rank ? h('p', { class: 'pg-coach-rank break-words text-muted-foreground' }, coach.rank) : null,
         coach.bio ? h('p', { class: 'pg-coach-bio whitespace-pre-line break-words' }, coach.bio) : null)))) : empty(text('noCoaches'));

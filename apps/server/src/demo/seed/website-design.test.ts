@@ -8,7 +8,7 @@ import { locales } from '@plaingym/shared/locales';
 import { TestClock } from '../../core/clock.js';
 import { createDesignService } from '../../modules/website/design.service.js';
 import { createWebsiteService } from '../../modules/website/service.js';
-import { renderSitePage } from '../../modules/website/site.page.js';
+import { previewLinks, renderSitePage } from '../../modules/website/site.page.js';
 import { FakeUploads } from '../../infra/storage/index.js';
 import { demoUploads } from '../uploads.js';
 import { sampleDesignCss, samplePage, websiteDesignSeed } from './website-design.js';
@@ -28,7 +28,7 @@ it('seeds one draft design with its photo once, publishes nothing, leaves other 
   expect(seeded.previous).toBeNull();
   expect(seeded.draft).toMatchObject({ status: 'draft', mode: 'extend', assets: [{ name: 'mats.jpg', contentType: 'image/jpeg' }] });
   expect(seeded.draft!.cssBytes).toBeGreaterThan(0);
-  const { css } = await service.stylesheet(gymId, 'draft');
+  const { css } = await service.stylesheet(gymId, 'preview');
   expect(css).toContain(`url(assets/${seeded.draft!.assets[0]!.file})`);
   expect(seeded.draft!.pages).toEqual([{ slug: 'first-class', title: 'Your first class', bytes: new TextEncoder().encode(samplePage.html).length }]);
   const files = await uploads.list();
@@ -52,7 +52,8 @@ it('renders the sample page with the gym\'s own classes and plans in the preview
   const options = { scope: db.forGym, clock, uploadsFor: async () => uploads };
   await websiteDesignSeed(options).run(context(gymId));
   const site = await createWebsiteService(options).site(gymId, [], { preview: true, slug: 'first-class' });
-  const html = renderSitePage({ site, page: { slug: 'first-class' }, t: createTranslator(locales.en ?? {}), origin: 'https://demo.example.test', nonce: 'test' });
+  const html = renderSitePage({ site, page: { slug: 'first-class' }, t: createTranslator(locales.en ?? {}), origin: 'https://demo.example.test', nonce: 'test',
+    links: previewLinks });
   for (const text of ['<h2>New to Demo Gym?</h2>', 'href="/trial"', 'Morning fundamentals', 'Unlimited monthly',
     `/api/website/design/preview/${site.design!.version}/assets/`]) expect(html).toContain(text);
   expect(html).not.toContain('{{');

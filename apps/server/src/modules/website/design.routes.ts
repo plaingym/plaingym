@@ -95,8 +95,9 @@ export function createDesignSettingsRoutes(options: DesignRouteOptions): readonl
       c.header('Cache-Control', 'no-store'); c.header('X-Content-Type-Options', 'nosniff');
       return c.body(kit);
     }),
-    // A page with the draft's stylesheet and HTML, or, without a draft, the page as the website serves it. The stylesheet
-    // names its assets relative to its own address, so they resolve below the version's folder.
+    // A page with the draft's stylesheet and HTML, or, without a draft, the published design's. Everything it links is
+    // staff-only (the stylesheet and files below, the gym's colors and photos, the other pages' previews), so it works
+    // while the website is off. The stylesheet names its assets relative to its own address, below the version's folder.
     route({ method: 'get', path: '/api/website/design/preview', permission: manage, request: { query: previewQuery },
       responses: { 200: { description: 'A website page with the draft design' } } }, async (c) => {
       staff(c);
@@ -106,9 +107,9 @@ export function createDesignSettingsRoutes(options: DesignRouteOptions): readonl
     }),
     route({ method: 'get', path: '/api/website/design/preview/{version}/style.css', permission: manage, request: { params: versionParams },
       responses: { 200: { description: 'The draft design stylesheet' } } }, async (c) =>
-      stylesheet(c, (await options.designs().stylesheet(staff(c).gymId, 'draft')).css, 'no-store')),
+      stylesheet(c, (await options.designs().stylesheet(staff(c).gymId, 'preview')).css, 'no-store')),
     route({ method: 'get', path: '/api/website/design/preview/{version}/assets/{file}', permission: manage, request: { params: versionParams.extend(fileParams.shape) },
       responses: { 200: { description: 'A draft design asset' } } }, async (c) =>
-      file(c, await options.designs().asset(staff(c).gymId, 'draft', c.req.valid('param').file), 'no-store')),
+      file(c, await options.designs().asset(staff(c).gymId, 'preview', c.req.valid('param').file), 'no-store')),
   ];
 }

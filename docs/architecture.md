@@ -241,7 +241,8 @@ Modules can register staff-only preparation routes in `settingsRoutes`; the regi
 rejects other permission kinds, and a staff route whose capability is missing or is granted to
 every staff role, and mounts these routes independently of the gym's switch.
 The website uses this field for `/api/website` preparation and
-`GET /api/website/photos/{photoId}` private previews (`settings.manage`, `no-store`).
+`GET /api/website/photos/{photoId}` private previews (`settings.manage`, `no-store`), with
+`GET /api/website/theme.css` for the draft preview's colors.
 Preparing content does not enable the public pages or public photo routes.
 Private lessons (`apps/server/src/areas/privates/README.md`, [private-lessons.md](private-lessons.md)) are part of
 the core areas but switched per gym the same way: `gyms.private_lessons_enabled` adds `privates` to the gym's

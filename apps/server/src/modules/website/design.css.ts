@@ -2,7 +2,7 @@
 import parse from 'css-tree/parser';
 import walk from 'css-tree/walker';
 import generate from 'css-tree/generator';
-import type { CssNode, Url } from 'css-tree';
+import type { CssNode, List, Url } from 'css-tree';
 import { AppError } from '@plaingym/shared';
 import { maxWebsiteDesignCssBytes } from '@plaingym/shared/contracts';
 
@@ -20,6 +20,28 @@ export function refuseCss(reason: DesignCssRefusal, line?: number, detail?: stri
 
 /** Functions whose string arguments a browser loads as addresses; only `url()` with an asset name is allowed for those. */
 const loadingFunctions = new Set(['image-set', '-webkit-image-set', 'image', 'cross-fade', '-webkit-cross-fade']);
+/**
+ * Functions a browser fills in while it applies the stylesheet, so a value inside a loading function can't be checked
+ * here; so is any custom function (a dashed name).
+ */
+const substitutionFunctions = new Set(['var', 'env', 'attr', 'if', 'inherit']);
+/**
+ * Whether a loading function's arguments, at any depth, hold what could become an address unchecked: a string (other
+ * than a `type()`'s, which names a file type), a substitution, or text the parser kept unparsed. Such a function is
+ * refused even when the value would load nothing.
+ */
+function unchecked(children: List<CssNode>, parent: string): boolean {
+  return children.some((child) => {
+    if (child.type === 'String') return parent !== 'type';
+    if (child.type === 'Raw') return true;
+    if (child.type === 'Function') {
+      const name = child.name.toLowerCase();
+      // A dashed name is a custom function (`@function --name`), filled in like `var()`.
+      return name.startsWith('--') || substitutionFunctions.has(name) || unchecked(child.children, name);
+    }
+    return 'children' in child && !!child.children && unchecked(child.children as List<CssNode>, parent);
+  });
+}
 /** Functions that load from an address with no `url()` to check, or run script in old browsers. */
 const forbiddenFunctions = new Map<string, DesignCssRefusal>([['src', 'url'], ['element', 'url'], ['-moz-element', 'url'], ['expression', 'script']]);
 /** Text in a part the parser keeps unparsed that could load a file or hide a forbidden name. */
@@ -60,7 +82,7 @@ function inspect(ast: CssNode, url: (node: Url) => void) {
         if (name.includes('\\')) refuseCss('escape', lineOf(node), node.name);
         const forbidden = forbiddenFunctions.get(name);
         if (forbidden) refuseCss(forbidden, lineOf(node), node.name + '()');
-        if (loadingFunctions.has(name) && node.children.some((child) => child.type === 'String')) refuseCss('url', lineOf(node), node.name + '()');
+        if (loadingFunctions.has(name) && unchecked(node.children, name)) refuseCss('url', lineOf(node), node.name + '()');
         // Text ending `url(` that isn't a `url()`: no browser loads it, but nothing a design needs is written that way.
         if (name.endsWith('url')) refuseCss('url', lineOf(node), node.name + '()');
         break;

@@ -17,7 +17,7 @@ import type { Uploads } from '../../infra/storage/index.js';
 import { releaseFiles } from '../../infra/storage/release.js';
 import { shortHash } from '../../public/short-hash.js';
 import { checkDesignCss, designBaseCss, designFrameVersion, designGuardCss } from './design.css.js';
-import { designWarnings } from './design.warnings.js';
+import { designWarnings, htmlNames } from './design.warnings.js';
 import { compilePart, type CompiledPart, type PartKind } from './partials.js';
 
 export interface DesignOptions {
@@ -165,6 +165,11 @@ function htmlAssets(gymId: string, parts: StoredParts): Set<string> {
     ...pagesOf(parts).map((page) => compiled(gymId, 'page', page))];
   return new Set(used.flatMap((part) => part?.assets ?? []));
 }
+/** The stored HTML of each partial and page a check accepts, which the pages show. */
+function shownHtml(gymId: string, parts: StoredParts): string[] {
+  return [...websitePartialNames.flatMap((name) => { const stored = partialOf(parts, name); return stored && compiled(gymId, 'partial', stored) ? [stored.html] : []; }),
+    ...pagesOf(parts).flatMap((page) => compiled(gymId, 'page', page) ? [page.html] : [])];
+}
 /** Whether a design changes anything a page shows: a stylesheet, or HTML this release can read. Files alone change nothing. */
 function hasContent(row: Pick<Row, 'cssKey' | 'parts'>) {
   const parts = storedParts(row.parts);
@@ -254,6 +259,12 @@ export function createDesignService(options: DesignOptions = {}) {
     if (!draft || draft.revision !== revision) throw new RevisionConflictError();
     return draft;
   }
+  /** The published design, or for the admin's preview the draft when there is one and the published design otherwise. */
+  async function shown(gymId: string, status: 'published' | 'preview') {
+    const found = await scope(gymId, (tx) => tx.select().from(websiteDesigns)
+      .where(inArray(websiteDesigns.status, status === 'preview' ? ['draft', 'published'] : ['published'])));
+    return found.find((row) => row.status === 'draft') ?? found.find((row) => row.status === 'published');
+  }
   async function readCss(gymId: string, key: string) {
     const stream = await (await uploads(gymId)).get(key);
     return stream ? new Response(stream).text() : missing('Stylesheet not found');
@@ -268,11 +279,13 @@ export function createDesignService(options: DesignOptions = {}) {
   /** The draft's warnings. They only advise, so a stylesheet that can't be read just has none. */
   async function warningsFor(gymId: string, draft: Row | undefined): Promise<WebsiteDesignWarning[]> {
     if (!draft?.cssKey) return [];
-    const seen = warned.get(gymId + ':' + draft.cssHash);
+    // The class and ID names of the draft's own HTML aren't flagged: the pages carry them. A part a check refuses shows nothing.
+    const html = shownHtml(gymId, storedParts(draft.parts)), key = `${gymId}:${draft.cssHash}:${sha256(JSON.stringify(html))}`;
+    const seen = warned.get(key);
     if (seen) return seen;
     try {
-      const warnings = designWarnings(await readCss(gymId, draft.cssKey));
-      remember(warned, gymId + ':' + draft.cssHash, warnings);
+      const warnings = designWarnings(await readCss(gymId, draft.cssKey), htmlNames(html));
+      remember(warned, key, warnings);
       return warnings;
     } catch { return []; }
   }
@@ -446,9 +459,12 @@ export function createDesignService(options: DesignOptions = {}) {
         return previous ? unused(tx, keysOf(previous)) : [];
       });
     },
-    /** The served stylesheet of the published design or the draft, checked and rewritten again from the stored source. */
-    async stylesheet(gymId: string, status: 'published' | 'draft') {
-      const [row] = await scope(gymId, (tx) => tx.select().from(websiteDesigns).where(eq(websiteDesigns.status, status)));
+    /**
+     * The served stylesheet of the published design, or of the design the admin's preview shows (the draft, else the
+     * published one), checked and rewritten again from the stored source.
+     */
+    async stylesheet(gymId: string, status: 'published' | 'preview') {
+      const row = await shown(gymId, status);
       if (!row?.cssKey) missing('Stylesheet not found');
       const version = designVersion(row!), cached = cache.get(gymId + ':' + version);
       if (cached !== undefined) return { css: cached, version };
@@ -457,9 +473,9 @@ export function createDesignService(options: DesignOptions = {}) {
       remember(cache, gymId + ':' + version, served);
       return { css: served, version };
     },
-    /** One of the published design's or the draft's assets, by its content-hashed file name. */
-    async asset(gymId: string, status: 'published' | 'draft', file: string) {
-      const [row] = await scope(gymId, (tx) => tx.select({ assets: websiteDesigns.assets }).from(websiteDesigns).where(eq(websiteDesigns.status, status)));
+    /** One of the published design's assets, or of the design the preview shows, by its content-hashed file name. */
+    async asset(gymId: string, status: 'published' | 'preview', file: string) {
+      const row = await shown(gymId, status);
       const asset = storedAssets(row?.assets).find((item) => assetFile(item) === file && item.key.startsWith(`${gymId}/website/design/`))
         ?? missing('File not found');
       const files = await uploads(gymId), info = await files.head(asset.key);

@@ -108,7 +108,7 @@ test('the design\'s own page fits a 360 px phone and a desktop, in the draft pre
     state = (await owner.json<{ data: DesignState }>('/api/website/design/pages', 'PUT', { revision: state.draft?.revision ?? null, slug,
       title: 'Your first class', html: '<h2>New to {{gym.name}}?</h2><p>Come as you are.</p>{{schedule}}{{plans}}' })).data;
   await owner.browser(page.context());
-  // The preview links the public theme, which loads only while the website is on.
+  // The preview's addresses are staff-only and work either way; the published page below needs the website on.
   await setWebsite(owner, true);
   try {
     for (const size of [phone, desktop]) {

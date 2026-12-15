@@ -39,6 +39,12 @@ describe('a design stylesheet', () => {
     expect(checkDesignCss('@namespace url("http://www.w3.org/1999/xhtml");', assets).uses.size).toBe(0);
   });
 
+  it('keeps an asset in image-set() with its file type', () => {
+    const { css, uses } = checkDesignCss('.hero{background-image:image-set(url(hero.jpg) 1x type("image/jpeg"))}', assets);
+    expect(css).toContain('image-set(url(assets/0123456789abcdef0123456789abcdef.jpg)1x type("image/jpeg"))');
+    expect([...uses]).toEqual(['hero.jpg']);
+  });
+
   it.each([
     ['an address after a @namespace rule', '@namespace svg url(http://www.w3.org/2000/svg);.a{background:url(https://example.org/x.png)}', 'url'],
     ['an address in a block after a @namespace prelude', '@namespace svg url(x) {.a{background:url(https://example.org/x.png)}}', 'url'],
@@ -56,6 +62,14 @@ describe('a design stylesheet', () => {
     ['a path outside the assets', '.a{background:url(../hero.jpg)}', 'url'],
     ['an address in a custom property', '.a{--bg:url(https://example.org/x.png);background:var(--bg)}', 'url'],
     ['an address in image-set()', '.a{background:image-set("https://example.org/x.png" 1x)}', 'url'],
+    ['an address through var() in image-set()', ':root{--u:"/api/website/design/preview"}.a{background-image:image-set(var(--u) 1x)}', 'url'],
+    ['var() in image-set() that would load nothing', '.a{background-image:image-set(var(--missing) 1x)}', 'url'],
+    ['env() in image()', '.a{background:image(env(safe-area-inset-top))}', 'url'],
+    ['attr() in cross-fade()', '.a{background:cross-fade(attr(data-a) 50%, url(hero.jpg))}', 'url'],
+    ['var() deep in -webkit-image-set()', '.a{background:-webkit-image-set(calc(var(--n)) 1x)}', 'url'],
+    ['a string deep in image-set()', '.a{background:image-set(x("https://example.org/x.png") 1x)}', 'url'],
+    ['a custom function in image-set()', '@function --u(){result:"/api/website/design/preview"}.a{background-image:image-set(--u() 1x)}', 'url'],
+    ['a custom function deep in image()', '.a{background:image(calc(--U()))}', 'url'],
     ['src()', '.a{background:src("https://example.org/x.png")}', 'url'],
     ['expression()', '.a{width:expression(alert(1))}', 'script'],
     ['an escaped expression()', '.a{width:\\65xpression(alert(1))}', 'escape'],

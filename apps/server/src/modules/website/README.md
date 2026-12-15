@@ -189,7 +189,8 @@ which element carries a hook, so check that by hand when you move markup.
 * **Customization API** (`settings.manage`: owners and admins): `GET` and `PUT
   /api/website` (text, colors, photo order and descriptions; a photo left out is
   removed), `POST /api/website/photos`, `GET /api/website/photos/{photoId}`
-  (private preview, `no-store`), `POST` and `DELETE /api/website/logo`. A
+  (private preview, `no-store`), `GET /api/website/theme.css` (the brand colors for the
+  draft preview, `no-store`), `POST` and `DELETE /api/website/logo`. A
   staff session bound to another gym answers 404. These routes are registered
   through the module's `settingsRoutes`, outside the module toggle. Previews use
   the same gym-scoped `serveGymImage` path as public photos. Saving never enables the
@@ -256,7 +257,9 @@ a small base reset), its CSS's storage key, SHA-256 and size, its assets (name, 
 
 `design.css.ts` parses an upload with css-tree (MIT) and refuses, naming the reason and line:
 `@import`, `url()`, `src()` or an image list naming anything but one of the draft's own uploads by
-name (`@namespace`'s `url()` only names a namespace and is kept), `expression()`, `behavior`,
+name (`@namespace`'s `url()` only names a namespace and is kept), an image function (`image-set()`,
+`image()`, `cross-fade()`) holding, at any depth, a string other than a `type()`'s, unparsed text, or
+`var()`, `env()`, `attr()`, `if()`, `inherit()` or a custom function (`--name()`) (refused even when it would load nothing), `expression()`, `behavior`,
 `-moz-binding`, `element()`, escapes in names, text that doesn't parse, `</style` anywhere, and anything
 over the size limit. A refused upload stores nothing. The served CSS is generated from the parsed tree
 with each `url()` rewritten to `assets/<sha-256 prefix>.<ext>`, a relative address, and checked once
@@ -283,17 +286,20 @@ A storage error while marking one is logged (`website.design.release_failed`) an
 uploads, unnamed by any row.
 
 `design.warnings.ts` reads an accepted stylesheet for what is worth checking, and never refuses: a class or
-ID selector the pages don't promise (not a hook in `structure-contract.json`; `#main` is the one ID), and a
+ID selector the pages don't promise (not a hook in `structure-contract.json`; `#main` is the one ID) and the
+draft's own HTML doesn't use (the class and ID names in its partials and pages that pass the HTML check), and a
 rule stating both a text color and a background under WCAG AA (hex, `rgb()`, `hsl()`, common color names and
 the stylesheet's own `:root` variables; a translucent color or an image says nothing). The design state
 carries them for the draft as `warnings`.
 
 `design.kit.ts` builds the **design kit** (`GET /api/website/design/kit`, a zip): instructions with a prompt
 in the admin's language, `site.css` (the draft's, else the published one's, as uploaded) with that design's
-files beside it, `structure-contract.json`, the default theme under `reference/`, and each built-in website
-page as `pages/<page>.html` linking those files, with the published design's header, footer and banner HTML
-where it has them. A draft's HTML and the [extra pages](#html) aren't copied: an extra page's link leads to the
-live website. It holds only what the public website shows and the design's own files.
+files beside it, `structure-contract.json`, the default theme under `reference/`, and each website page as
+the draft preview shows it, linking those files: each built-in page as `pages/<page>.html` and each of the
+design's [extra pages](#html) as `pages/p-<slug>.html`, with the draft's header, footer and banner HTML (the
+published design's without a draft). Links between the pages, the menu's included, lead to the other copies;
+the design's images load from the copies beside `site.css`, and the gym's photos and other pages keep their full
+address. It holds only what the public website shows and the design's own files.
 The guide for owners is [`docs/website-design.md`](../../../../../docs/website-design.md).
 
 A design's WOFF2 files can also be the brand's heading or body font: `configureWebsite` registers them with
@@ -304,9 +310,13 @@ as `?v=<design version>`, cached as immutable when `v` matches) and `/website/as
 (immutable). Settings routes (`websiteContracts`): `GET`, `PUT` and `DELETE /api/website/design`,
 `POST` and `DELETE /api/website/design/assets`, `POST /api/website/design/{publish,rollback,reset}`,
 and the draft preview: `GET /api/website/design/preview?page=` renders a page with the draft's
-stylesheet (`/api/website/design/preview/{version}/style.css` and its `assets/{file}`, `no-store`,
-`noindex`), even while the website is off; the page's own links (its navigation, photos and theme
-colours) are the public website's addresses, so while the website is off those don't load. Only the website's pages link a design; the core public
+stylesheet and HTML, or the published design's without a draft (`/api/website/design/preview/{version}/style.css`
+and its `assets/{file}`, `no-store`, `noindex`), even while the website is off. `renderSitePage` takes the
+addresses a page links (`SiteLinks` in `site.page.ts`): the preview passes staff-only ones, so its theme colours
+(`/api/website/theme.css`), photos (`/api/website/photos/{photoId}`), coach photos
+(`/api/staff/profiles/{staffProfileId}/photo`), navigation and language links stay in the preview
+(`?page=<page>`, `?p=<slug>`) and load while the website is off; its canonical address and other metadata
+still name the public pages. Only the website's pages link a design; the core public
 pages, portal, kiosk, displays and admin never do. In demo mode the uploads refuse a visitor's design
 like any other visitor upload; the demo seeds a sample draft with one extra page (`/p/first-class`).
 
@@ -352,8 +362,8 @@ forms and their controls, embedded content (`iframe`, `object`, `embed`, `video`
 element or attribute, a declaration or CDATA, nesting over 100 deep, an unknown or misplaced
 placeholder, and anything over the size limit. A link is `https:` with a host, a path on the app
 (`/…`) or a fragment (`#…`); `target` is `_blank` only and gets `rel="noopener noreferrer"`. An image
-is one of the draft's assets by name (served at `/website/assets/`, the preview's `assets/` while a
-draft), the logo placeholder, or a path under `/website/` or `/public/pages/logo/`, so the pages'
+is one of the draft's assets by name (served at `/website/assets/`, and in the draft preview at its own
+`assets/`), the logo placeholder, or a path under `/website/` or `/public/pages/logo/`, so the pages'
 `img-src 'self'` stays. A refused upload stores nothing, and an asset the HTML names can't be removed.
 Stored HTML is checked again (leniently: an unknown placeholder renders nothing) before a page shows
 it, cached by the gym, the part and its SHA-256; a part that no longer passes is left out, so the app's

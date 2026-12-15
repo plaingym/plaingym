@@ -21,7 +21,7 @@ the portal or the admin.
    | `README.md` | Short instructions and a prompt to paste, in the language you use the admin in. |
    | `site.css` | The stylesheet to edit: your draft's, else your published one, else an empty file. |
    | Images and fonts | The files that design holds, beside `site.css`. |
-   | `pages/*.html` | A copy of each website page with your gym's content. |
+   | `pages/*.html` | A copy of each website page with your gym's content, as **Preview the draft** shows it: your extra pages are `pages/p-<address>.html`. |
    | `structure-contract.json` | The class names a stylesheet can rely on. |
    | `reference/` | The default theme, to read. Don't upload it. |
 
@@ -36,7 +36,8 @@ the portal or the admin.
    then `site.css` (**Upload a stylesheet**). Nothing on your website changes yet: this is a draft.
 6. **Read the warnings.** The app keeps the stylesheet and lists what is worth a look (see below). Paste them back
    to the assistant if you want them fixed, and upload the result.
-7. **Preview the draft**, on a phone and on a computer.
+7. **Preview the draft**, on a phone and on a computer. The preview's menu stays in the preview, so you can check
+   every page, your extra pages included, and it shows your colors and photos even while the website is off.
 8. **Publish.** Your website uses the design from now on. **Roll back** restores the design you published before,
    and **Reset to default** returns the website to its built-in look. A draft needs a stylesheet or some of your own
    HTML to publish: one with only files and a loading choice would change nothing.
@@ -57,23 +58,27 @@ the app's own lists, so prices, classes and links stay current. Scripts, forms, 
 are refused. The [full rules](../apps/server/src/modules/website/README.md#html) list every placeholder and what
 is allowed.
 
-The design kit's page copies show the header, footer and banner HTML you have **published**, not a draft's, and
-leave out your extra pages (their menu links open your website). Check those with **Preview**.
+The design kit's page copies show your HTML as **Preview the draft** does: the draft's header, footer and banner
+(the published ones when there is no draft), and a copy of each extra page, with the menu leading between the
+copies. Your HTML itself is changed here, not in the kit: the kit's prompt asks the assistant for CSS only. A
+stylesheet may style the class and ID names your own HTML uses; the warnings below leave those out.
 
 ## Warnings and refusals
 
 A **warning** never stops you. There are two kinds:
 
 * **A name the website doesn't promise.** A selector such as `.hero` or `#prices` names a class or ID that is not in
-  the [structure contract](../apps/server/src/modules/website/README.md#structure-contract), so it may style
-  nothing, or stop working after an update. Use the `pg-` names, or plain elements such as `h1` and `a`.
+  the [structure contract](../apps/server/src/modules/website/README.md#structure-contract) and that your draft's
+  own HTML doesn't use, so it may style nothing, or stop working after an update. Use the `pg-` names, your own
+  HTML's names, or plain elements such as `h1` and `a`.
 * **Text that may be hard to read.** A rule states both a text color and a background color whose contrast is under
   WCAG AA (4.5 to 1, or 3 to 1 for large text). Only colors stated together in one rule can be checked: check the
   rest by eye.
 
 A stylesheet is **refused**, and nothing from it is kept, when it uses `@import`, names an address that isn't one of
-your uploaded files (`@namespace`'s `url()` is fine: it loads nothing, and neither does text in quotes), uses
-`expression()`, `behavior` or `-moz-binding`, writes a name with an escape, holds
+your uploaded files (`@namespace`'s `url()` is fine: it loads nothing, and neither does text in quotes), fills an
+image function (`image-set()`, `image()`, `cross-fade()`) from `var()`, `env()`, `attr()` or a custom function (use `url()` with
+your file there instead), uses `expression()`, `behavior` or `-moz-binding`, writes a name with an escape, holds
 `</style`, has a CSS error or is over 200 KB. Images (PNG, JPEG, WebP) and WOFF2 fonts: at most 40 files, 2 MB each
 and 5 MB in all.
 

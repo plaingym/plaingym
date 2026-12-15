@@ -92,7 +92,7 @@ describe('the design API', () => {
       ['PUT', '/api/website/design/pages', { revision: null, slug: 'kids', title: 'Kids' }],
       ['DELETE', '/api/website/design/pages', { revision: 1, slug: 'kids' }], ['GET', '/api/website/design/preview?p=kids', null],
       ['GET', '/api/website/design/preview', null], ['GET', '/api/website/design/preview/0123456789ab/style.css', null],
-      ['GET', '/api/website/design/preview/0123456789ab/assets/0123456789abcdef0123456789abcdef.png', null]];
+      ['GET', '/api/website/design/preview/0123456789ab/assets/0123456789abcdef0123456789abcdef.png', null], ['GET', '/api/website/theme.css', null]];
     for (const role of staffRoles) {
       const target = app(gymA, staff(gymA, role)), allowed = role === 'owner' || role === 'admin';
       for (const [method, path, body] of cases) {
@@ -336,5 +336,72 @@ describe('isolation and the other surfaces', () => {
       expect((await get(link)).status).toBe(404);
       expect((await get('/api/website/design/preview', app(gymA, staff(gymA)))).status).toBe(200);
     } finally { await toggle(true); }
+  });
+});
+
+describe('the draft preview while the website is off', () => {
+  const setWebsite = async (on: boolean) => settings.update({ gymId: gymA, actor: { kind: 'system' } }, 'general',
+    { websiteEnabled: on, revision: (await settings.get(gymA)).revision });
+  const jpeg = Buffer.from([255, 216, 255, 224, 0, 16, 74, 70, 73, 70]);
+  /** Every address a page loads or links on the gym's own site, its metadata aside. */
+  const addresses = (html: string) => [...html.matchAll(/ (?:href|src)="(\/[^"]*)"/g)].map((match) => match[1]!.replaceAll('&amp;', '&'));
+
+  it('loads the gym\'s colors and photos, and keeps its menu and the draft\'s pages in the preview', async () => {
+    await clear();
+    const current = await service.settings(gymA);
+    await service.update(owner, { revision: current.revision, tagline: current.tagline, about: current.about, phone: current.phone, email: current.email,
+      accentColor: current.accentColor, primaryColor: '#ffcc00', photos: current.photos });
+    const uploaded = await service.uploadPhoto(owner, { revision: (await service.settings(gymA)).revision, contentType: 'image/jpeg',
+      base64: jpeg.toString('base64'), alt: 'The mats' });
+    const photoId = uploaded.photos.at(-1)!.id;
+    const design = await designs.savePage(owner, { revision: null, slug: 'kids', title: 'Kids classes', html: '<p>Ages 4 to 12.</p>' });
+    await designs.savePartial(owner, { revision: design.draft!.revision, name: 'header', html: '<a href="{{links.home}}" class="club-brand">{{gym.name}}</a>' });
+    await setWebsite(false);
+    try {
+      const target = app(gymA, staff(gymA)), home = await (await get('/api/website/design/preview', target)).text();
+      // The public addresses answer 404 while the website is off, so the preview names none of them.
+      expect((await get('/website/theme.css')).status).toBe(404);
+      expect(home).not.toMatch(/ (?:href|src)="\/website\//);
+      const theme = addresses(home).find((address) => address.startsWith('/api/website/theme.css?v='))!;
+      const colors = await get(theme, target);
+      expect(colors.status).toBe(200);
+      expect(colors.headers.get('content-type')).toContain('text/css');
+      expect(colors.headers.get('cache-control')).toBe('no-store');
+      expect(await colors.text()).toContain('--color-primary:#ffcc00');
+      expect(addresses(home)).toContain('/api/website/photos/' + photoId);
+      expect((await get('/api/website/photos/' + photoId, target)).status).toBe(200);
+      // The menu, and the header's own home link, stay in the preview, the page only the draft has included.
+      for (const link of ['/api/website/design/preview?p=kids', '/api/website/design/preview?page=schedule', '/api/website/design/preview?page=contact'])
+        expect(addresses(home)).toContain(link);
+      expect(home).toContain('<a href="/api/website/design/preview" class="club-brand">North Gym</a>');
+      const kids = await get('/api/website/design/preview?p=kids', target), page = await kids.text();
+      expect(kids.status).toBe(200);
+      expect(page).toContain('Ages 4 to 12.');
+      expect(page).toMatch(/href="\/api\/website\/design\/preview\?p=kids" class="[^"]*" aria-current="page"/);
+      // Every address a preview page names on the gym's own site answers there, for staff.
+      for (const address of new Set([...addresses(home), ...addresses(page)]))
+        if (address.startsWith('/api/')) expect((await get(address, target)).status, address).toBe(200);
+      expect((await get('/p/kids')).status).toBe(404);
+    } finally { await setWebsite(true); }
+  });
+
+  it('loads the published design\'s stylesheet when there is no draft', async () => {
+    await clear();
+    const draft = await designs.save(owner, { revision: null, mode: 'extend', css: 'body{color:red}' });
+    await designs.publish(owner, { revision: draft.draft!.revision });
+    await setWebsite(false);
+    try {
+      const target = app(gymA, staff(gymA)), html = await (await get('/api/website/design/preview', target)).text();
+      const link = addresses(html).find((address) => /^\/api\/website\/design\/preview\/[0-9a-f]{12}\/style\.css$/.test(address))!;
+      const css = await get(link, target);
+      expect(css.status).toBe(200);
+      expect(await css.text()).toContain('color:red');
+    } finally { await setWebsite(true); }
+  });
+
+  it('serves the preview\'s colors only to the staff of the gym on its own host', async () => {
+    expect([403, 404]).toContain((await get('/api/website/theme.css', app(gymA, staff(gymA, 'owner', gymB)))).status);
+    expect([403, 404]).toContain((await get('/api/website/theme.css', app(gymB, staff(gymA)))).status);
+    expect(await (await get('/api/website/theme.css', app(gymB, staff(gymB)))).text()).not.toContain('#ffcc00');
   });
 });

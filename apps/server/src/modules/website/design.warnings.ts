@@ -4,10 +4,12 @@ import parse from 'css-tree/parser';
 import walk from 'css-tree/walker';
 import generate from 'css-tree/generator';
 import type { CssNode, Declaration, Rule } from 'css-tree';
+import { parseDocument } from 'htmlparser2';
 import { contrast, textContrast, toHex } from '@plaingym/shared/brand';
 import { maxWebsiteDesignWarnings, type WebsiteDesignWarning } from '@plaingym/shared/contracts';
 import contract from './structure-contract.json' with { type: 'json' };
 
+type ParsedNode = ReturnType<typeof parseDocument>['children'][number];
 const hooks = new Set(contract.hooks.map((entry) => entry.hook));
 /** The only ID the website's pages carry: the `main` landmark the skip link leads to. */
 const pageIds = new Set(['main']);
@@ -118,12 +120,31 @@ const pictured = (declarations: readonly Declaration[]) => declarations.some((it
 const declarationsOf = (rule: Rule) => rule.block.children.toArray().filter((node): node is Declaration => node.type === 'Declaration');
 const selectorText = (rule: Rule) => generate(rule.prelude);
 
+/** The class and ID names a design's own HTML gives its elements, which the pages then carry. */
+export interface HtmlNames { readonly classes: ReadonlySet<string>; readonly ids: ReadonlySet<string> }
+/** The class and ID names written in the design's HTML parts (each part's source as stored). */
+export function htmlNames(sources: readonly string[]): HtmlNames {
+  const classes = new Set<string>(), ids = new Set<string>();
+  const visit = (nodes: readonly ParsedNode[]) => {
+    for (const node of nodes) {
+      if (!('attribs' in node)) continue;
+      for (const name of (node.attribs.class ?? '').split(/[\t\n\f\r ]+/)) if (name) classes.add(name);
+      const id = node.attribs.id;
+      if (id) ids.add(id);
+      visit(node.children);
+    }
+  };
+  for (const source of sources) visit(parseDocument(source, { lowerCaseTags: true, lowerCaseAttributeNames: true, decodeEntities: true }).children);
+  return { classes, ids };
+}
+
 /**
- * What to check in a stylesheet `checkDesignCss` accepted: each class or ID a selector names that no page promises, once,
- * and each rule that states both a text color and a background color under WCAG AA. Colors it can't work out (a
- * translucent one, an image or gradient behind the text, a variable set elsewhere) say nothing.
+ * What to check in a stylesheet `checkDesignCss` accepted: each class or ID a selector names that no page promises and
+ * the design's own HTML (`own`) doesn't use, once, and each rule that states both a text color and a background color
+ * under WCAG AA. Colors it can't work out (a translucent one, an image or gradient behind the text, a variable set
+ * elsewhere) say nothing.
  */
-export function designWarnings(source: string): WebsiteDesignWarning[] {
+export function designWarnings(source: string, own: HtmlNames = { classes: new Set(), ids: new Set() }): WebsiteDesignWarning[] {
   const ast = parse(source, { positions: true, parseCustomProperty: true });
   const rules: Rule[] = [], variables = new Map<string, readonly CssNode[]>();
   walk(ast, function (node) {
@@ -138,8 +159,9 @@ export function designWarnings(source: string): WebsiteDesignWarning[] {
     const line = rule.loc?.start.line ?? 1;
     walk(rule.prelude, (node) => {
       if (node.type !== 'ClassSelector' && node.type !== 'IdSelector') return;
-      const known = node.type === 'ClassSelector' ? hooks : pageIds, name = (node.type === 'ClassSelector' ? '.' : '#') + node.name;
-      if (known.has(node.name) || named.has(name)) return;
+      const [known, mine] = node.type === 'ClassSelector' ? [hooks, own.classes] : [pageIds, own.ids];
+      const name = (node.type === 'ClassSelector' ? '.' : '#') + node.name;
+      if (known.has(node.name) || mine.has(node.name) || named.has(name)) return;
       named.add(name);
       warnings.push({ kind: 'selector', name: name.slice(0, 100), line: node.loc?.start.line ?? line });
     });

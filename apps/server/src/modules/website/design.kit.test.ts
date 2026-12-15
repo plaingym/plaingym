@@ -174,6 +174,18 @@ describe('upload warnings', () => {
     const again = await save('.hero{margin:0}', clean.draft!.revision);
     expect((await designs.publish(owner(gymB), { revision: again.draft!.revision })).warnings).toBeUndefined();
   });
+
+  it('says nothing about a class or ID the draft\'s own HTML uses', async () => {
+    const partial = await designs.savePartial(owner(gymA), { revision: (await designs.state(gymA)).draft?.revision ?? null, name: 'footer',
+      html: '<p class="north-strip" id="hours">Open daily</p>' });
+    const saved = await designs.save(owner(gymA), { revision: partial.draft!.revision, mode: 'extend',
+      css: '.north-strip{margin:0}\n#hours{margin:0}\n.south-strip{margin:0}' });
+    expect(saved.warnings).toEqual([{ kind: 'selector', name: '.south-strip', line: 3 }]);
+    // Without the partial, its names are flagged again.
+    const removed = await designs.savePartial(owner(gymA), { revision: saved.draft!.revision, name: 'footer', html: '' });
+    expect(removed.warnings?.map((warning) => warning.kind === 'selector' ? warning.name : null)).toEqual(['.north-strip', '#hours', '.south-strip']);
+    await designs.discard(owner(gymA), { revision: removed.draft!.revision });
+  });
 });
 
 describe('an uploaded font as the brand\'s font', () => {
@@ -250,5 +262,26 @@ describe('the kit\'s pages beside a design\'s own HTML', () => {
     expect(home).toContain('South banner words');
     expect(home).toContain('href="../site.css"');
     expect(home).not.toContain('/website/style.css');
+  });
+
+  it('show the draft\'s partials and one copy per extra page, with the links between them inside the kit', async () => {
+    let state = await designs.uploadAsset(owner(gymB), { revision: (await designs.state(gymB)).draft?.revision ?? null, name: 'badge.png',
+      base64: png.toString('base64') });
+    state = await designs.savePartial(owner(gymB), { revision: state.draft!.revision, name: 'footer',
+      html: '<p class="south-footer">Draft footer words <img src="badge.png" alt=""></p>' });
+    await designs.savePage(owner(gymB), { revision: state.draft!.revision, slug: 'kids', title: 'Kids classes',
+      html: '<p>Draft page words</p><p><a href="/schedule">See the times</a> <a href="{{links.contact}}">Ask us</a></p>{{programs}}' });
+    const files = await kit(gymB), text = (name: string) => files.get(name)?.toString() ?? '';
+    for (const name of [...fixed, 'badge.png', 'pages/p-kids.html']) expect(files.has(name), name).toBe(true);
+    expect([...files.keys()].filter((name) => name.startsWith('pages/'))).toHaveLength(pages.length + 1);
+    const home = text('pages/home.html'), kids = text('pages/p-kids.html');
+    // The draft's footer, with its image from the kit's own copy, beside the published header.
+    for (const shown of ['Draft footer words', 'src="../badge.png"', 'South header words', 'href="p-kids.html"']) expect(home).toContain(shown);
+    for (const shown of ['<h1 class="pg-title', 'Kids classes', 'Draft page words', 'South Karate', 'href="schedule.html"', 'href="contact.html"',
+      'href="p-kids.html" class="pg-nav-link']) expect(kids).toContain(shown);
+    expect(kids).toContain('aria-current="page"');
+    expect(kids).not.toMatch(/ (href|src)="\//);
+    expect(kids).not.toContain('/api/');
+    expect([...files.values()].map(String).join('\n')).not.toContain('North');
   });
 });
