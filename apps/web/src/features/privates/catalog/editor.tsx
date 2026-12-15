@@ -10,6 +10,7 @@ import { Alert } from '../../../components/ui/alert.js';
 import { Button } from '../../../components/ui/button.js';
 import { Input } from '../../../components/ui/input.js';
 import { Label } from '../../../components/ui/label.js';
+import { Legend } from '../../../components/ui/legend.js';
 import { CheckboxField, Textarea } from '../../../components/ui/select.js';
 import type { PrivatesCatalogClient } from './api.js';
 import { failure, revisionConflict, text } from './messages.js';
@@ -62,7 +63,7 @@ export function LessonTypeEditor({ record, currency, taxes, instructors, client,
         </Label>
         <Label className="block min-w-0">{text('durationLabel')}<Input name="durationMinutes" type="number" inputMode="numeric" min="15" max="240" step="15" required defaultValue={record?.durationMinutes ?? 60}/></Label>
         <p className="text-sm text-muted-foreground sm:self-end">{text('durationHelp')}</p>
-        <fieldset className="min-w-0 space-y-3 sm:col-span-2"><legend className="font-medium">{text('instructorsLegend')}</legend>
+        <fieldset className="min-w-0 space-y-3 sm:col-span-2"><Legend>{text('instructorsLegend')}</Legend>
           {!choices.length && <p className="text-sm text-muted-foreground">{text('noInstructors')}</p>}
           {choices.map(row => <div key={row.id} className="grid min-w-0 gap-2 rounded-md border border-border p-3 sm:grid-cols-2 sm:items-end">
             <CheckboxField checked={teaching.has(row.id)} onChange={event => toggle(row.id, event.target.checked)}
@@ -72,7 +73,7 @@ export function LessonTypeEditor({ record, currency, taxes, instructors, client,
                 defaultValue={prices.has(row.id) ? minorUnitsToInput(prices.get(row.id)!, denomination) : ''}/></Label>}
           </div>)}
         </fieldset>
-        <fieldset className="min-w-0 sm:col-span-2"><legend className="font-medium">{text('taxRates')}</legend>
+        <fieldset className="min-w-0 sm:col-span-2"><Legend>{text('taxRates')}</Legend>
           {taxChoices.map(rate => <CheckboxField key={rate.id} name="taxRateIds" value={rate.id}
             defaultChecked={record?.taxRateIds.includes(rate.id)} label={rate.name + (rate.active ? '' : ' · ' + text('archived'))}/>)}
           {!taxChoices.length && <p className="text-sm text-muted-foreground">{text('noTaxes')}</p>}

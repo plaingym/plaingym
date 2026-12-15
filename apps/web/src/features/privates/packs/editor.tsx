@@ -8,6 +8,7 @@ import { Alert } from '../../../components/ui/alert.js';
 import { Button } from '../../../components/ui/button.js';
 import { Input } from '../../../components/ui/input.js';
 import { Label } from '../../../components/ui/label.js';
+import { Legend } from '../../../components/ui/legend.js';
 import { CheckboxField, Select } from '../../../components/ui/select.js';
 import { revisionConflict } from '../../billing/catalog/format.js';
 import type { PrivatePacksClient } from './api.js';
@@ -60,7 +61,7 @@ export function PrivatePackEditor({ record, currency, taxes, lessonTypes, client
         <Label className="block min-w-0">{text('lessons')}<Input name="lessons" type="number" min="1" max="50" step="1" required defaultValue={record?.lessons ?? 5}/></Label>
         <Label className="block min-w-0 sm:col-span-2">{text('expiryDays')}<Input name="expiryDays" type="number" min="1" max="3650" step="1" defaultValue={record?.expiryDays ?? ''}/></Label>
         <p className="text-sm text-muted-foreground sm:col-span-2">{text('expiryHelp')}</p>
-        <fieldset className="min-w-0 sm:col-span-2"><legend className="font-medium">{text('taxRates')}</legend>
+        <fieldset className="min-w-0 sm:col-span-2"><Legend>{text('taxRates')}</Legend>
           {taxes.filter(rate => rate.active || record?.taxRateIds.includes(rate.id)).map(rate => <CheckboxField key={rate.id} name="taxRateIds" value={rate.id} defaultChecked={record?.taxRateIds.includes(rate.id)} label={rate.name + (rate.active ? '' : ' · ' + text('archived'))}/>)}
           {!taxes.length && <p className="text-sm text-muted-foreground">{text('noTaxes')}</p>}
         </fieldset>

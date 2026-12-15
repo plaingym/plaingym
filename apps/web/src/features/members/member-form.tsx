@@ -6,6 +6,7 @@ import { Button } from '../../components/ui/button.js';
 import { HelpTip } from '../../components/ui/help-tip.js';
 import { Input } from '../../components/ui/input.js';
 import { Label } from '../../components/ui/label.js';
+import { Legend } from '../../components/ui/legend.js';
 import { PhoneInput } from '../../components/ui/phone-input.js';
 import { useBootstrap } from '../../app/context.js';
 import { t } from '../../lib/i18n.js';
@@ -71,7 +72,7 @@ export function MemberForm({ member, householdId, onSaved }: { member?: c.Member
         <Select id={statusId} value={values.status} onChange={(event) => set('status', c.memberStatusSchema.parse(event.target.value))}>{c.memberStatusSchema.options.map((value) => <option key={value} value={value}>{text('status.' + value)}</option>)}</Select></div>
       {member && <LanguageSelect label={t('shell/language:label')} value={values.language || null} fallback={member.leadLanguage ?? null} onChange={(language) => set('language', language ?? '')}/>}
     </div><CheckboxField label={text('emailOptOut')} checked={values.emailOptOut} onChange={(event) => set('emailOptOut', event.target.checked)}/>
-    <fieldset className="min-w-0 space-y-3"><legend className="font-medium">{text('emergencyContacts')}</legend>{contacts.map((contact, index) => {
+    <fieldset className="min-w-0 space-y-3"><Legend>{text('emergencyContacts')}</Legend>{contacts.map((contact, index) => {
       const change = (key: keyof c.EmergencyContact, value: string) => set('emergencyContacts', contacts.map((entry, position) => position === index ? { ...entry, [key]: value || (key === 'name' || key === 'phone' ? '' : null) } : entry));
       return <div key={index} className="grid gap-3 rounded-lg border border-border p-3 sm:grid-cols-2">{(['name', 'relationship', 'phone', 'email'] as const).map((key) => <Field key={key} name={'contact.' + key} value={contact[key] ?? ''} required={key === 'name' || key === 'phone'} type={key === 'email' ? 'email' : 'text'} onChange={(value) => change(key, value)}/>)}<Button type="button" variant="outline" className="sm:col-span-2 sm:justify-self-start" onClick={() => set('emergencyContacts', contacts.filter((_, position) => position !== index))}>{text('removeContact')}</Button></div>;
     })}<Button type="button" variant="outline" className="w-full sm:w-auto" onClick={() => set('emergencyContacts', [...contacts, { name: '', phone: '', email: null, relationship: null }])}>{text('addContact')}</Button></fieldset>

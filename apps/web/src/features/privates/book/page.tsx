@@ -9,6 +9,7 @@ import { Autocomplete } from '../../../components/ui/autocomplete.js';
 import { Button } from '../../../components/ui/button.js';
 import { Input } from '../../../components/ui/input.js';
 import { Label } from '../../../components/ui/label.js';
+import { Legend } from '../../../components/ui/legend.js';
 import { Page, PageHeader } from '../../../components/ui/page.js';
 import { Select } from '../../../components/ui/select.js';
 import { LoadingState } from '../../../components/ui/states.js';
@@ -123,7 +124,7 @@ export function BookPrivateForm({ timezone, client = privateBookingClient }: { t
     {type && date && times === null && <LoadingState/>}
     {type && times && times.length === 0 && <p role="status">{text('noTimes')}</p>}
     {type && times && times.length > 0 && <fieldset className="min-w-0 space-y-2" disabled={saving}>
-      <legend className="mb-2 text-sm font-medium">{text('times')}</legend>
+      <Legend className="mb-2">{text('times')}</Legend>
       <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
         {times.flatMap(time => time.instructors.map(row => {
           const key = choiceKey(time.startsAt, row.instructorId);
@@ -136,7 +137,7 @@ export function BookPrivateForm({ timezone, client = privateBookingClient }: { t
       </div>
     </fieldset>}
     {type && <fieldset className="min-w-0 space-y-2" disabled={saving}>
-      <legend className="mb-2 text-sm font-medium">{text('payment')}</legend>
+      <Legend className="mb-2">{text('payment')}</Legend>
       {type.credits > 0 && <label className="flex min-h-11 cursor-pointer items-center gap-3">
         <input type="radio" name={id + '-pay'} value="credit" checked={pay === 'credit'} onChange={() => setPay('credit')}/>
         <span>{text('payCredit', { count: formatCount(type.credits) })}</span></label>}

@@ -617,4 +617,23 @@ describe('catalog and member billing screens', () => {
     expect(screen.getByRole('status')).toBeTruthy();
     expect(await screen.findByRole('button', { name: 'Try again' })).toBeTruthy();
   });
+  it('keeps the section tabs on one scrolling row and scrolls the current tab into view', async () => {
+    const api = client();
+    const box = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.tagName === 'NAV') return { left: 0, right: 360 } as DOMRect;
+      if (this.textContent === 'Charge types') return { left: 400, right: 520 } as DOMRect;
+      return { left: 0, right: 100 } as DOMRect;
+    });
+    try {
+      start(<CatalogWorkspace gymId={id(1)} client={api}/>);
+      const charges = await screen.findByRole('button', { name: 'Charge types' });
+      const strip = charges.closest('nav')!;
+      expect(strip.className.split(/\s+/)).toContain('overflow-x-auto');
+      expect(strip.className.split(/\s+/)).not.toContain('flex-wrap');
+      expect(charges.className.split(/\s+/)).toEqual(expect.arrayContaining(['shrink-0', 'whitespace-nowrap']));
+      expect(strip.scrollLeft).toBe(0);
+      fireEvent.click(charges);
+      expect(strip.scrollLeft).toBe(160);
+    } finally { box.mockRestore(); }
+  });
 });

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { formatCount } from '../../../lib/count.js';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { canStaff } from '@plaingym/shared';
 import type { ChargeType, Plan, PlanPriceChangePreview, PlanPriceChangeResult, TaxRate, TaxRateUsage } from '@plaingym/shared/contracts';
@@ -23,7 +23,7 @@ import { PackCatalog } from '../packs/catalog.js';
 import { text as packText } from '../packs/messages.js';
 import { DiscountCatalog } from '../discounts/catalog.js';
 import { text as discountText } from '../discounts/messages.js';
-import { Tab, tabListClass } from '../../../components/ui/tabs.js';
+import { scrollCurrentTab, Tab, tabListClass } from '../../../components/ui/tabs.js';
 
 type Archive = { rate: TaxRate; input: Record<string, unknown>; usage: TaxRateUsage };
 const carries = (record: Plan | ChargeType, rate: string) => record.taxRateIds.includes(rate);
@@ -133,11 +133,13 @@ export function CatalogWorkspace({ gymId, client = billingClient, sections = [] 
   const tabs = [catalogTab('plans'),
     ...sections.map(({ id, label }) => ({ id, label, current: other?.id === id, open: () => { setOtherId(id); reset(); } })),
     catalogTab('taxes'), catalogTab('charges')];
+  const strip = useRef<HTMLElement>(null), activeTab = tabs.find(tab => tab.current)?.id;
+  useLayoutEffect(() => { scrollCurrentTab(strip.current); }, [activeTab, sections.length]);
   const closeEditor = () => { setEditor(null); setArchive(null); setMessage(''); setStale(false); };
   const notice = (message || stale) && <Alert variant={!stale && message === text('reloaded') ? 'info' : 'error'} focusOnReveal className="space-y-3"><p>{message || text('conflict')}</p>{stale && <Button className="w-full sm:w-auto" variant="outline" disabled={busy} onClick={() => void reloadEditor()}>{text('reloadRecord')}</Button>}</Alert>;
   return <div className={cn('min-w-0 space-y-5', userNames)}>
     <div><h1 className="text-2xl font-semibold">{text('title')}</h1><p className="mt-1 text-muted-foreground">{text('help')}</p></div>
-    <nav className={cn(tabListClass, 'flex-wrap')} aria-label={text('sections')}>{tabs.map(tab => <Tab key={tab.id} current={tab.current} aria-pressed={tab.current} disabled={busy} onClick={tab.open}>{tab.label}</Tab>)}</nav>
+    <nav ref={strip} className={tabListClass} aria-label={text('sections')}>{tabs.map(tab => <Tab key={tab.id} current={tab.current} aria-pressed={tab.current} disabled={busy} onClick={tab.open}>{tab.label}</Tab>)}</nav>
     {other?.content}
     {!other && data.isPending && <p role="status" data-loading>{text('loading')}</p>}
     {!other && data.isError && <Alert variant="error" role="alert">{text('error')} <Button variant="outline" onClick={() => void data.refetch()}>{text('retry')}</Button></Alert>}

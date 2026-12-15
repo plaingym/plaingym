@@ -14,6 +14,7 @@ import { Button } from '../../../components/ui/button.js';
 import { Dialog, DialogActions, DialogCancel, useDialogOperation } from '../../../components/ui/dialog.js';
 import { Input } from '../../../components/ui/input.js';
 import { Label } from '../../../components/ui/label.js';
+import { Legend } from '../../../components/ui/legend.js';
 import { Page, PageHeader } from '../../../components/ui/page.js';
 import { Select } from '../../../components/ui/select.js';
 import { EmptyState, ErrorState, LoadingState } from '../../../components/ui/states.js';
@@ -168,7 +169,7 @@ function CancelDialog({ booking, client, now, timezone, onClose, onDone }: {
     <form className="min-w-0 space-y-4" onSubmit={event => { event.preventDefault(); void submit(); }}>
       {error && <Alert variant="error" focusOnReveal role="alert">{error}</Alert>}
       <fieldset className="space-y-2" disabled={saving}>
-        <legend className="text-sm font-medium">{text('cancelWho')}</legend>
+        <Legend>{text('cancelWho')}</Legend>
         {choices.map(([value, label, help]) => <label key={value} className="flex min-h-11 items-start gap-3 rounded-lg border border-border p-3">
           <input type="radio" name={id + '-by'} className="mt-0.5 size-5 shrink-0" value={value} checked={by === value} onChange={() => setBy(value)} />
           <span className="min-w-0 space-y-1"><span className="block font-medium">{text(label)}</span>

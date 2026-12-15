@@ -16,6 +16,7 @@ import { Disclosure } from '../../components/ui/disclosure.js';
 import { Pager } from '../../components/ui/pager.js';
 import { Input } from '../../components/ui/input.js';
 import { Label } from '../../components/ui/label.js';
+import { Legend } from '../../components/ui/legend.js';
 import { Alert } from '../../components/ui/alert.js';
 import { Page, PageHeader, PageSection } from '../../components/ui/page.js';
 import { Select } from '../../components/ui/select.js';
@@ -136,7 +137,7 @@ function ImportPanel({ gymId }: { gymId: string }) {
           {(['error', 'skip', 'update'] as const).map((policy) => <option key={policy} value={policy}>{label('policy.' + policy)}</option>)}
         </Select></Label>
       </div>
-      <fieldset disabled={!!busy} className="min-w-0 space-y-3"><legend className="font-medium">{label('mapping')}</legend>
+      <fieldset disabled={!!busy} className="min-w-0 space-y-3"><Legend>{label('mapping')}</Legend>
         <div className="divide-y divide-border rounded-xl border border-border">{upload.columns.map((column) =>
           <Label key={column} className="grid gap-2 p-3 sm:grid-cols-2 sm:items-center"><span className="break-all font-mono text-sm">{column}</span><Select
             value={mapping.find((item) => item.sourceColumn === column)?.targetField ?? ''} onChange={(event) => {

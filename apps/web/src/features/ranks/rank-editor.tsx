@@ -7,6 +7,7 @@ import { Button } from '../../components/ui/button.js';
 import { Dialog, DialogActions, DialogCancel } from '../../components/ui/dialog.js';
 import { Input } from '../../components/ui/input.js';
 import { Label } from '../../components/ui/label.js';
+import { Legend } from '../../components/ui/legend.js';
 import { CheckboxField } from '../../components/ui/select.js';
 
 export const coreCriteria = [
@@ -50,7 +51,7 @@ export function RankEditor({ rank, rankSystemId, nextPosition, busy, create, upd
           <CheckboxField label={text('useColor')} checked={hasColor} onChange={event => { setHasColor(event.target.checked); draft.set('color', event.target.checked ? rank?.color?.toLowerCase() ?? '#ffffff' : null); }}/>
           {hasColor && <Label className="grid gap-2">{text('color')}<Input type="color" name="color" value={draft.values.color ?? '#ffffff'} onChange={event => draft.set('color', event.target.value.toLowerCase())} className="w-24 p-1"/></Label>}
         </div>
-        <fieldset className="min-w-0 space-y-3"><legend className="font-medium">{text('subRanks')}</legend>
+        <fieldset className="min-w-0 space-y-3"><Legend>{text('subRanks')}</Legend>
           {subRanks.length === 0 && <p className="text-sm text-muted-foreground">{text('noSubRanks')}</p>}
           {subRanks.map((subRank, index) => <div key={subRank.id} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-end gap-2 lg:grid-cols-[1fr_auto_auto_auto]">
             <Label className="col-span-2 grid gap-2 lg:col-span-1">{text('subRank')} {index + 1}<Input required value={subRank.name} onChange={(event) => setSubRanks(subRanks.map((item, i) => i === index ? { ...item, name: event.target.value } : item))}/></Label>
@@ -60,7 +61,7 @@ export function RankEditor({ rank, rankSystemId, nextPosition, busy, create, upd
           </div>)}
           <Button variant="outline" className="w-full sm:w-auto" onClick={() => setSubRanks([...subRanks, { id: 'step-' + crypto.randomUUID(), name: '' }])}>{text('addSubRank')}</Button>
         </fieldset>
-        <fieldset className="min-w-0 space-y-3"><legend className="font-medium">{text('criteria')}</legend><p className="text-sm text-muted-foreground">{text('criteriaHelp')}</p>
+        <fieldset className="min-w-0 space-y-3"><Legend>{text('criteria')}</Legend><p className="text-sm text-muted-foreground">{text('criteriaHelp')}</p>
           <div className="grid gap-4 sm:grid-cols-3">{coreCriteria.map((provider) => <Label key={provider.id} className="grid gap-2">{text(provider.key)}<Input type="number" min="0" max="2147483647" name={provider.id}
             value={String(draft.values.criteria.find(criterion => criterion.providerId === provider.id)?.config.target ?? '')}
             onChange={event => {
