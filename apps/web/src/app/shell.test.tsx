@@ -477,6 +477,40 @@ describe('admin shell', () => {
       else delete (window as unknown as Record<string, unknown>).scrollY;
     }
   });
+  it('brings the current link into the sidebar again when the sidebar changes height after load', async () => {
+    const callbacks = new Set<ResizeObserverCallback>();
+    class FakeResizeObserver {
+      constructor(callback: ResizeObserverCallback) { callbacks.add(callback); }
+      observe() {}
+      disconnect() { callbacks.clear(); }
+    }
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver);
+    // The sidebar is 400 px tall at first, with its current link below the lower fade; a shorter window then makes it 200 px.
+    let sidebarHeight = 0;
+    const rect = (top: number, height: number) => ({ top, bottom: top + height, height, left: 0, right: 0, width: 0, x: 0, y: top, toJSON: () => ({}) }) as DOMRect;
+    const original = HTMLElement.prototype.getBoundingClientRect;
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      if (this.tagName === 'NAV' && this.id === 'admin-navigation') return rect(0, sidebarHeight);
+      if (this.getAttribute('aria-current') === 'page') return rect(300, 40);
+      return original.call(this);
+    };
+    try {
+      const state = { ...anonymous, session: { userId: 'coach', displayName: 'Test User', roles: ['coach'] as const, member: false } };
+      const root = createRootRoute({ component: () => <AdminShell state={state} entries={createWebRegistries([{ adminNav: nav }]).adminNav.all()} onSignOut={vi.fn()}><p>Child content</p></AdminShell> });
+      render(<RouterProvider router={createRouter({ routeTree: root, history: createMemoryHistory({ initialEntries: ['/admin/members'] }) })} />);
+      const navigation = await screen.findByRole('navigation', { name: 'Gym navigation' });
+      // Hidden on load: no height, so nothing scrolls.
+      expect(navigation.scrollTop).toBe(0);
+      sidebarHeight = 400;
+      for (const callback of [...callbacks]) callback([], {} as ResizeObserver);
+      // The link (bottom 340) fits above the fade (360) in a 400 px sidebar.
+      expect(navigation.scrollTop).toBe(0);
+      sidebarHeight = 200;
+      for (const callback of [...callbacks]) callback([], {} as ResizeObserver);
+      // At 200 px the fade starts at 160, so the link's bottom (340) moves up by 180.
+      expect(navigation.scrollTop).toBe(180);
+    } finally { HTMLElement.prototype.getBoundingClientRect = original; }
+  });
   it('pads the page\'s scrolling by the docked header while mounted, and restores it after', async () => {
     const root = document.documentElement.style;
     root.scrollPaddingTop = '3px';

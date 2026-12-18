@@ -156,8 +156,9 @@ export function RanksWorkspace({ gymId, configure, promote, client = ranksClient
     </div></PageSection>}
     <PageSection title={text('programs')}><div className={card}>
       {programs.data.length === 0 && <p className="text-sm text-muted-foreground">{text('noProgramsYet')}</p>}
-      {configure ? programs.data.map((program) => <ProgramForm key={program.id + ':' + program.revision} program={program} systems={systems.data} busy={busy}
-        save={(form) => run(() => client.call('updateProgram', { revision: program.revision, name: value(form, 'name'), rankSystemId: value(form, 'system') || null, active: form.has('active') }, program.id))}/>)
+      {/* The rows sit in their own element, so the last one is its last form and the new-program form after it can't defeat that. */}
+      {configure ? programs.data.length > 0 && <div className="space-y-4">{programs.data.map((program) => <ProgramForm key={program.id + ':' + program.revision} program={program} systems={systems.data} busy={busy}
+        save={(form) => run(() => client.call('updateProgram', { revision: program.revision, name: value(form, 'name'), rankSystemId: value(form, 'system') || null, active: form.has('active') }, program.id))}/>)}</div>
         : programs.data.length > 0 && <ul className="divide-y divide-border">{programs.data.map((program) => <li key={program.id} className="flex items-center justify-between gap-3 py-3">
           <span className="min-w-0">{program.name}</span><Badge tone={program.active ? 'success' : 'muted'}>{text(program.active ? 'active' : 'inactive')}</Badge></li>)}</ul>}
       {configure && <form onSubmit={(event) => formAction(event, (form) => client.call('createProgram', {

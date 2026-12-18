@@ -451,6 +451,8 @@ describe('registered attendance panels', () => {
     expect(client.undo).toHaveBeenCalledWith('visit');
     expect(publish).toHaveBeenLastCalledWith({ booked: 0, waitlisted: 0, checkedIn: 0, stale: false });
     expect(screen.queryByRole('dialog')).toBeNull();
+    // The row's Undo button is gone, so focus lands on the list's heading.
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Bookings and check-ins' })));
   });
   it('keeps a failed undo retryable and never offers undo for imported visits', async () => {
     rows[0]!.attendance = { id: 'visit', source: 'coach' };

@@ -214,7 +214,7 @@ function SessionList({ sessionId }: { sessionId: string }) {
   const [confirming, setConfirming] = useState<{ booking: ClassBooking; name: string } | null>(null);
   // Where focus goes when the confirmation closes: a kept booking's row button, or '' for the heading.
   const section = useRef<HTMLElement>(null), heading = useRef<HTMLHeadingElement>(null), returnTo = useRef<string | null>(null);
-  const savingRef = useRef(false);
+  const savingRef = useRef(false), focusHeading = useRef(false);
   useDialogOperation(saving);
   // The page and reload a read last started for: same offset and reload is a quiet follow-up; changed offset is a page change.
   const started = useRef<{ offset: number; reload: number } | null>(null);
@@ -374,6 +374,8 @@ function SessionList({ sessionId }: { sessionId: string }) {
       if (current?.page.data.some(entry => entry.attendance?.id === attendance.id && entry.booking !== null))
         setUnconfirmed(previous => new Set(previous).add(attendance.memberId));
       setNeedsCredits(previous => { const next = new Set(previous); next.delete(attendance.id); return next; });
+      // The row's Undo button is gone once the dialog closes, so focus goes to the heading.
+      focusHeading.current = true;
       setUndoing(null); refresh();
     } catch { setSaveFailed(true); }
     finally { savingRef.current = false; setSaving(false); }
@@ -400,6 +402,12 @@ function SessionList({ sessionId }: { sessionId: string }) {
     const target = id ? [...section.current?.querySelectorAll<HTMLElement>('[data-cancel-booking]') ?? []].find(element => element.dataset.cancelBooking === id) : undefined;
     (target ?? heading.current)?.focus();
   }, [confirming]);
+  // After a confirmed undo: an effect runs after the dialog's own focus restore, which finds its opener gone.
+  useEffect(() => {
+    if (undoing || !focusHeading.current) return;
+    focusHeading.current = false;
+    heading.current?.focus();
+  }, [undoing]);
   /** A booking made from the form: the list starts again from its first page, where booked members and the waitlist begin. */
   function booked(booking: ClassBooking) {
     setBookingFailure(''); setRecorded(null);

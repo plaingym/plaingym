@@ -4,8 +4,8 @@ import { Badge } from '../../components/ui/table.js';
 import { displayLocale } from '../../lib/i18n.js';
 import { cn } from '../../lib/utils.js';
 
-const wideQuery = '(min-width: 1024px)';
-/** Whether the screen is at least `lg` wide, where seven columns fit beside the sidebar. Narrower screens (and environments without media queries) get the agenda. */
+const wideQuery = '(min-width: 1280px)';
+/** Whether the screen is at least `xl` wide, where seven columns fit beside the sidebar with room for a long word or badge. Narrower screens (and environments without media queries) get the agenda. */
 export function useWideScreen() {
   return useSyncExternalStore((notify) => {
     const query = typeof window.matchMedia === 'function' ? window.matchMedia(wideQuery) : null;

@@ -118,15 +118,31 @@ export function AdminShell({ state, entries = createRegistries().adminNav.all(),
   }, [open]);
   useEffect(() => { if (open) nav.current?.querySelector<HTMLElement>('a')?.focus(); }, [open]);
   // On a short screen the sidebar scrolls, so the current page's link is brought into it without moving the page.
+  // It runs when the page changes and whenever the sidebar first gets a height or changes it (a page opened while it was hidden, a shorter window).
   useEffect(() => {
-    const box = nav.current, link = box?.querySelector('[aria-current="page"]');
-    if (!box || !link) return;
-    const outer = box.getBoundingClientRect(), inner = link.getBoundingClientRect();
-    // The strip at the lower edge is the fade's.
-    const low = outer.bottom - 40;
-    if (!outer.height) return;
-    if (inner.bottom > low) box.scrollTop += inner.bottom - low;
-    else if (inner.top < outer.top) box.scrollTop -= outer.top - inner.top;
+    const box = nav.current;
+    if (!box) return;
+    function bringIntoView() {
+      const link = box?.querySelector('[aria-current="page"]');
+      if (!box || !link) return;
+      const outer = box.getBoundingClientRect(), inner = link.getBoundingClientRect();
+      // The strip at the lower edge is the fade's.
+      const low = outer.bottom - 40;
+      if (!outer.height) return;
+      if (inner.bottom > low) box.scrollTop += inner.bottom - low;
+      else if (inner.top < outer.top) box.scrollTop -= outer.top - inner.top;
+    }
+    bringIntoView();
+    if (typeof ResizeObserver !== 'function') return;
+    let height = box.getBoundingClientRect().height;
+    const observer = new ResizeObserver(() => {
+      const next = box.getBoundingClientRect().height;
+      if (next === height) return;
+      height = next;
+      bringIntoView();
+    });
+    observer.observe(box);
+    return () => observer.disconnect();
   }, [pathname]);
   // A control focused while scrolling up stops below the docked header instead of under it.
   useLayoutEffect(() => {

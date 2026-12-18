@@ -551,6 +551,16 @@ describe('a gym without ranks', () => {
     // Nothing names a member without a promotion list, so the member list isn't read either.
     expect(client.eligibility).not.toHaveBeenCalled(); expect(client.members).not.toHaveBeenCalled();
   });
+  it('keeps the program rows in their own element, so the last row is the last form there and one divider sits above New program', async () => {
+    start(<RanksWorkspace gymId={gymId} configure promote client={ranklessClient()}/>);
+    const rows = (await screen.findByLabelText('Program name')).closest('form')!;
+    const newProgram = screen.getByLabelText('New program').closest('form')!;
+    // The new-program form is no sibling of a program row, so no last-of-type rule on the rows can be defeated by it.
+    expect(rows.parentElement).not.toBe(newProgram.parentElement);
+    expect(rows.parentElement!.lastElementChild).toBe(rows);
+    expect(rows.className).toContain('last-of-type:border-b-0');
+    expect(newProgram.className).toContain('border-t');
+  });
   it('tells staff who cannot set ranks up who can', async () => {
     start(<RanksWorkspace gymId={gymId} configure={false} promote client={ranklessClient()}/>);
     await screen.findByText('Ranks are optional. To track promotions, an owner or admin can set up a rank system.');

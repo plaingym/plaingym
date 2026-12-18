@@ -22,7 +22,7 @@ const copy = {
 } as const;
 const list = (data: unknown[]) => ({ data, pagination: { offset: 0, limit: 100, total: data.length } });
 
-for (const width of [360, 1280]) for (const language of ['en', 'pt-BR'] as const) {
+for (const width of [360, 1024, 1280]) for (const language of ['en', 'pt-BR'] as const) {
   test(`class card badges stay inside their card at ${width}px in ${language}`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 900 });
     await page.clock.install({ time: new Date('2026-11-11T12:00:00Z') });
