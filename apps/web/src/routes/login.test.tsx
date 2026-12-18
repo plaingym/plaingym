@@ -469,12 +469,12 @@ describe('return-to through sign-in', () => {
       if (path === '/api/portal/households') return Response.json({ data: { current: householdId, households: [{ householdId, name: 'Rivera Household', role: 'payer' }] } });
       if (path === '/api/portal/context') return Response.json({ data: { role: 'payer', memberId: null, memberCredentials: true }, householdId });
       if (path === '/api/portal/credentials') return Response.json({ data: { today: '2026-03-09', members: [
-        { id: childId, name: 'Kim Rivera', manageable: true, credentials: [{ type: credentialType, state: 'expiring', record: credentialRecord, history: [], waiting: false, canSubmit: true }] },
+        { id: childId, name: 'Kim Rivera', manageable: true, credentials: [{ type: credentialType, state: 'expiring', record: credentialRecord, history: [], waiting: false, heldOnProfile: false, canSubmit: true }] },
       ] }, householdId });
       if (path === '/api/account') return Response.json({ data: { email: 'coach@gym.test', password: true, googleLinked: false, roles: ['coach'],
         households: [], pendingEmail: null, emailChange: 'available', emailChangeProof: 'current_address' } });
       if (path === '/api/credentials/own') return Response.json({ data: { today: '2026-03-09', holder: { staffProfileId, memberId: null, name: 'Casey Coach' },
-        credentials: [{ type: credentialType, state: 'expiring', record: credentialRecord, history: [], waiting: false, canSubmit: true }] } });
+        credentials: [{ type: credentialType, state: 'expiring', record: credentialRecord, history: [], waiting: false, heldOnProfile: false, canSubmit: true }] } });
       return undefined;
     };
   }

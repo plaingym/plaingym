@@ -200,10 +200,19 @@ held one and never as current).
 * `portal/credentials.ts` (portal area) is the member side, through `forHousehold`: `credentials()` reads the
   household's non-restricted types, the grant's members' records without provider, reference, verifier or proof key,
   and which granted member and non-restricted type pairs have a pending submission on a linked staff profile (only the
-  pair, never the profile's record), so `list` shows those types as waiting with no Send; `submitCredential` inserts a
+  pair, never the profile's record), so `list` shows those types as waiting with no Send. Given the gym's day,
+  `credentials(today)` also says which pairs a linked staff profile holds that day (an approved record not yet
+  expired; a type that doesn't expire ignores a kept date), each with a second yes or no: whether every such record
+  is expiring (within the type's window, the longest reminder day or 30). `ownCredentialsView` lets that hold outrank
+  a member record that is missing, expired or pending, and an expiring one while the hold isn't (no deciding record then; the
+  history and `waiting` still show): it reads `current` or `expiring` with `heldOnProfile`. Send is withheld only
+  for a hold outside the window, so a reminder's link for an expiring record still opens the form.
+  `submitCredential` inserts a
   pending record for a member the grant reads, under the same locks. One waiting is
-  read by `credentialWaiting` on the member and the staff profiles linked to it (only a yes or no leaves the boundary),
-  before the file is stored and again in the inserting transaction. An adult member
+  read by `credentialWaiting`, and one held by `credentialHeldOnProfile` (`current`, `expiring` or none), on the
+  member and the staff profiles linked to it (only those answers leave the boundary), before the file is stored and
+  again in the inserting transaction (a hold outside the window answers 409 with reason `held`); `submit` reads the types alone through `credentialTypes`, not
+  the records or the pending join. An adult member
   submits for themselves, the payer for the household's children (`managesMember`); another household's member answers
   404. `keptForMembers` answers whether the gym has a type members hold that isn't archived (restricted types never
   reach it) with `keepsMemberCredentials`, which reads types only, no records; `GET /api/portal/context` reports it as

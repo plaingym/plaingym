@@ -10,7 +10,7 @@ import * as c from '@plaingym/shared/contracts';
 import { clock as systemClock } from '../../core/clock.js';
 import { holderRecordFilter, linkedIdentity } from './holders.query.js';
 import { checkProof, configuredProofUploads, proofKeyFor, releaseProofs, type ProofUploads } from './proofs.js';
-import { bestRecord, credentialDay, judging, recordState } from './state.js';
+import { bestRecord, credentialDay, isHeld, judging, recordState } from './state.js';
 import { typeViews } from './types.js';
 import { seesRestricted, visibleType, type CredentialActor, type CredentialTypeRow } from './view.js';
 
@@ -27,10 +27,12 @@ export const takesSubmissions = (type: Pick<CredentialTypeRow, 'restricted' | 'a
  * that takes none or is restricted, one for a holder the type isn't for, a second one while one waits for review, a
  * number the type doesn't have, an expiry date missing or not allowed, and a file missing or not allowed.
  */
-export function checkSubmission(type: SubmittableType, fields: SubmissionFields, input: { hasFile: boolean; waiting: boolean; holder: boolean }) {
+export function checkSubmission(type: SubmittableType, fields: SubmissionFields,
+  input: { hasFile: boolean; waiting: boolean; holder: boolean; held?: boolean }) {
   if (!takesSubmissions(type)) throw invalid('no_submission', 'This credential type takes no submissions');
   if (!input.holder) throw invalid('holder', 'This credential type is not for this holder');
   if (input.waiting) throw new AppError('conflict', 'A submission of this credential is already waiting for review', { reason: ['pending'] });
+  if (input.held) throw new AppError('conflict', 'A linked staff profile already holds this credential', { reason: ['held'] });
   if (fields.number !== null && !type.hasNumber) throw invalid('no_number', 'This credential type takes no number');
   if (type.expires && fields.expiresOn === null) throw invalid('expiry_required', 'This credential type needs an expiry date');
   if (!type.expires && fields.expiresOn !== null) throw invalid('no_expiry', 'This credential type does not expire');
@@ -65,22 +67,28 @@ export function ownRecordView(row: OwnRecordRow, type: OwnTypeRow, today: string
  * decide for the holder (`manageable`) and no submission of it already waiting.
  */
 export function ownCredentialsView(types: readonly OwnTypeRow[], records: readonly OwnRecordRow[], today: string,
-  options: { forHolder(type: OwnTypeRow): boolean; manageable: boolean; waiting?: ReadonlySet<string> }): c.OwnCredential[] {
+  options: { forHolder(type: OwnTypeRow): boolean; manageable: boolean; waiting?: ReadonlySet<string>; held?: ReadonlyMap<string, 'current' | 'expiring'> }): c.OwnCredential[] {
   const shown = types.filter(type => records.some(record => record.typeId === type.id) || (!type.archivedAt && options.forHolder(type)));
   return shown.map(type => {
     const history = records.filter(record => record.typeId === type.id), best = bestRecord(history, today, judging(type));
     const waiting = history.some(record => record.status === 'pending') || Boolean(options.waiting?.has(type.id));
+    // A type a linked staff profile holds (a yes only, and whether it is expiring; the staff record stays staff-side)
+    // outranks a member record that isn't held (missing, expired or pending), and an expiring one while the hold isn't;
+    // no member record decides then, though the history and `waiting` still show.
+    const profile = options.held?.get(type.id), heldOnProfile = profile !== undefined;
+    const profileWins = profile !== undefined && best.state !== 'current' && (profile === 'current' || !isHeld(best.state));
     // A pending submission outranks expired and missing (never a held record); when it sits on a linked staff profile
     // outside these records, no member record decides the pending standing.
-    const linkedPending = waiting && (best.state === 'missing' || best.state === 'expired');
-    const state = linkedPending ? 'pending' : best.state, deciding = linkedPending ? null : best.record;
+    const linkedPending = waiting && (best.state === 'missing' || best.state === 'expired') && !profileWins;
+    const state = profileWins ? profile : linkedPending ? 'pending' : best.state, deciding = profileWins || linkedPending ? null : best.record;
+    // A profile record outside the expiring window blocks a send; an expiring one doesn't, so a renewal can go in.
     const canSubmit = options.manageable && takesSubmissions({ ...type, restricted: type.restricted ?? false }) && options.forHolder(type)
-      && !waiting;
+      && !waiting && profile !== 'current';
     return { type: c.ownCredentialTypeSchema.parse({ id: type.id, name: type.name, restricted: type.restricted ?? false, hasNumber: type.hasNumber,
       expires: type.expires, validityMonths: type.validityMonths, allowsProof: type.allowsProof && !type.restricted,
       allowsSelfSubmission: type.allowsSelfSubmission && !type.restricted, archived: type.archivedAt !== null }),
       state, record: deciding ? ownRecordView(deciding, type, today) : null,
-      history: history.map(record => ownRecordView(record, type, today)), waiting, canSubmit };
+      history: history.map(record => ownRecordView(record, type, today)), waiting, heldOnProfile, canSubmit };
   });
 }
 /** Who a type is for, for a member's portal: member types and both; a member linked to a staff profile takes staff types too. */

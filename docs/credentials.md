@@ -101,7 +101,14 @@ certificate when the type takes proof files, which it then requires. A type that
 It waits for review and never counts as held until approved: a holder with a current or expiring record
 keeps it, and one whose record has expired shows as waiting for review. Each holder
 has at most one submission of a type waiting at a time; a member and the staff profiles linked to it count as
-one holder, so a submission waiting on either side blocks one from the other.
+one holder, so a submission waiting on either side blocks one from the other. A member whose linked staff profile
+already holds a type (an approved record that hasn't expired) sees it as held in the portal: it outranks a record of
+their own that is expired or waiting, or that is expiring while the profile's isn't, and it
+shows as expiring while every record on the profile is. A current record of their own still shows, with its dates.
+**Send** is withheld only while the profile's record is
+outside the type's expiring window (or doesn't expire), and the page then says the gym has it on file; a renewal a
+reminder links to still opens once that record is expiring. A submission waiting beside the hold still shows as waiting.
+The portal learns only those two yes or no answers, never the staff record.
 
 Staff review submissions at **Credentials to review** (`/admin/credentials/review`, oldest first), or on the
 holder's **Credentials** tab, where a waiting one shows with its details. While any submission the user may see

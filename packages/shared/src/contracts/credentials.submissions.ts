@@ -50,7 +50,13 @@ export const ownCredentialSchema = z.strictObject({
   history: z.array(ownCredentialRecordSchema),
   /** Whether a submission of this type is waiting for review, including on a linked staff profile whose record stays staff-side. */
   waiting: z.boolean(),
-  /** The type takes submissions, this login decides for the holder, and no earlier submission is waiting for review. */
+  /**
+   * Whether a staff profile linked to the holder holds this type today (a yes only: the staff record stays staff-side).
+   * The hold outranks a member record that isn't held, or that is expiring while the hold isn't, and shows as expiring
+   * while every record on the profile is; a send is blocked only while the hold is outside the expiring window.
+   */
+  heldOnProfile: z.boolean(),
+  /** The type takes submissions, this login decides for the holder, and no earlier submission is waiting for review and none held on a linked staff profile outside the expiring window. */
   canSubmit: z.boolean(),
 });
 export const portalCredentialMemberSchema = z.strictObject({

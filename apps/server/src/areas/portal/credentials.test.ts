@@ -201,6 +201,89 @@ describe('portal credentials through the household boundary', () => {
     const after = (await listOf(gymA, payerPrincipal(gymA))).members.find(member => member.id === gymA.payer.id)!;
     expect(byType(after, missingType)).toMatchObject({ state: 'missing', record: null, waiting: false, canSubmit: true });
   });
+
+  it('shows a type a linked staff profile holds as held with no Send, refuses a submission of it, and leaks only the yes across households and gyms', async () => {
+    const gymA = await portalFixture(factory), gymB = await portalFixture(factory);
+    const listOf = async (gym: PortalFixture, principal: Principal) => c.portalCredentialsResponseSchema.parse(
+      await answerFor(await send(portalApp(db, gym, principal, createPortalCredentialRoutes(service()), clock), 'GET', '/api/portal/credentials'),
+        principal.kind === 'member' ? principal.scope.householdId : '', 'held-list')).data;
+    const typeOf = async (gymId: string, name: string, fields: Record<string, unknown> = {}) =>
+      (await factory('credentialTypes', gymId, { name, holders: 'both', expires: true, allowsProof: true, allowsSelfSubmission: true, ...fields })).id;
+    const heldType = await typeOf(gymA.gymId, 'Coaching licence'), lapsedType = await typeOf(gymA.gymId, 'First aid');
+    const ownType = await typeOf(gymA.gymId, 'Safeguarding'), restrictedType = await typeOf(gymA.gymId, 'Background check', { restricted: true, allowsProof: false, allowsSelfSubmission: false });
+    const otherGymType = await typeOf(gymB.gymId, 'Coaching licence');
+    // The member's own record of Safeguarding is expired; the profile holds it outside the window, so the member reads it as held.
+    const own = await factory('credentialRecords', gymA.gymId, { typeId: ownType, memberId: gymA.payer.id, status: 'current', number: 'MEM-SG', expiresOn: '2026-01-01' });
+    // Today is 2026-03-09 and the window 30 days. Expiring on the profile only; expiring on both sides; and a renewal waiting beside an expiring hold.
+    const expiringType = await typeOf(gymA.gymId, 'CPR'), bothType = await typeOf(gymA.gymId, 'Manual handling'), waitingType = await typeOf(gymA.gymId, 'Fire marshal');
+    const ownBoth = await factory('credentialRecords', gymA.gymId, { typeId: bothType, memberId: gymA.payer.id, status: 'current', number: 'MEM-MH', expiresOn: '2026-04-01' });
+    const ownWaiting = await factory('credentialRecords', gymA.gymId, { typeId: waitingType, memberId: gymA.payer.id, status: 'pending', number: 'MEM-FM', expiresOn: '2028-01-01' });
+    const staffLogin = await factory('authUser', gymA.gymId);
+    const linked = await factory('staffProfiles', gymA.gymId, { userId: staffLogin.id, memberId: gymA.payer.id });
+    const heldRecord = await factory('credentialRecords', gymA.gymId, { typeId: heldType, staffProfileId: linked.id, status: 'current',
+      number: 'STF-LIC-SECRET', issuedOn: '2025-02-02', expiresOn: '2027-03-25', proofKey: `${gymA.gymId}/credentials/stf/held`, submittedBy: staffLogin.id });
+    await factory('credentialRecords', gymA.gymId, { typeId: lapsedType, staffProfileId: linked.id, status: 'current', expiresOn: '2026-01-01', submittedBy: staffLogin.id });
+    await factory('credentialRecords', gymA.gymId, { typeId: ownType, staffProfileId: linked.id, status: 'current', expiresOn: '2027-03-25', submittedBy: staffLogin.id });
+    for (const [typeId, expiresOn] of [[expiringType, '2026-03-14'], [bothType, '2026-03-20'], [waitingType, '2026-03-14']] as const) {
+      await factory('credentialRecords', gymA.gymId, { typeId, staffProfileId: linked.id, status: 'current', expiresOn, submittedBy: staffLogin.id });
+    }
+    await factory('credentialRecords', gymA.gymId, { typeId: restrictedType, staffProfileId: linked.id, status: 'current', expiresOn: '2027-03-25', submittedBy: staffLogin.id });
+    const otherLogin = await factory('authUser', gymB.gymId);
+    const otherProfile = await factory('staffProfiles', gymB.gymId, { userId: otherLogin.id, memberId: gymB.payer.id });
+    await factory('credentialRecords', gymB.gymId, { typeId: otherGymType, staffProfileId: otherProfile.id, status: 'current', expiresOn: '2027-03-25', submittedBy: otherLogin.id });
+
+    const payerView = await listOf(gymA, payerPrincipal(gymA));
+    const pat = payerView.members.find(member => member.id === gymA.payer.id)!;
+    const byType = (member: typeof pat, typeId: string) => member.credentials.find(item => item.type.id === typeId)!;
+    // Held on the profile with no member record: held, no record, no Send. Lapsed on the profile: missing, Send stays.
+    expect(byType(pat, heldType)).toMatchObject({ state: 'current', record: null, history: [], waiting: false, heldOnProfile: true, canSubmit: false });
+    expect(byType(pat, lapsedType)).toMatchObject({ state: 'missing', heldOnProfile: false, canSubmit: true });
+    // The member's own expired record doesn't hide the hold: held, no deciding record, the own record stays in the history, no Send.
+    const ownView = byType(pat, ownType);
+    expect(ownView).toMatchObject({ state: 'current', record: null, heldOnProfile: true, canSubmit: false });
+    expect(ownView.history.map(row => row.id)).toEqual([own.id]);
+    // A profile record that is expiring shows the type as expiring and keeps Send, so a renewal can go in; so does an expiring one on both sides.
+    expect(byType(pat, expiringType)).toMatchObject({ state: 'expiring', record: null, heldOnProfile: true, canSubmit: true });
+    expect(byType(pat, bothType)).toMatchObject({ state: 'expiring', record: { id: ownBoth.id }, heldOnProfile: true, canSubmit: true });
+    // A renewal waiting beside an expiring hold: the hold shows, the waiting stays, no second Send.
+    const waitingView = byType(pat, waitingType);
+    expect(waitingView).toMatchObject({ state: 'expiring', record: null, waiting: true, heldOnProfile: true, canSubmit: false });
+    expect(waitingView.history.map(row => row.id)).toEqual([ownWaiting.id]);
+    expect(pat.credentials.map(item => item.type.id)).not.toContain(restrictedType);
+    // Nothing of the staff record crosses the boundary.
+    const serialized = JSON.stringify(payerView);
+    for (const secret of [linked.id, heldRecord.id, 'STF-LIC-SECRET', '2025-02-02', '2027-03-25', otherGymType]) expect(serialized).not.toContain(secret);
+    // Another member of the household, another household and another gym see none of it.
+    expect(byType(payerView.members.find(member => member.id === gymA.child.id)!, heldType)).toMatchObject({ state: 'missing', heldOnProfile: false, canSubmit: true });
+    expect(byType((await listOf(gymA, adultPrincipal(gymA))).members[0]!, heldType)).toMatchObject({ state: 'missing', heldOnProfile: false, canSubmit: true });
+    expect(byType((await listOf(gymA, otherPayerPrincipal(gymA))).members[0]!, heldType)).toMatchObject({ state: 'missing', heldOnProfile: false, canSubmit: true });
+    const gymBView = await listOf(gymB, payerPrincipal(gymB));
+    expect(byType(gymBView.members.find(member => member.id === gymB.payer.id)!, otherGymType)).toMatchObject({ state: 'current', heldOnProfile: true, canSubmit: false });
+    expect(JSON.stringify(gymBView)).not.toContain(heldType);
+
+    // The server refuses a send for a held type, before storing its file, and still takes the member's other types and the child's.
+    const files = async () => (await (await uploadsFor(gymA.gymId)).list(`${gymA.gymId}/credentials/`)).length, before = await files();
+    const refused = await submit(portalApp(db, gymA, payerPrincipal(gymA), createPortalCredentialRoutes(service()), clock),
+      { memberId: gymA.payer.id, typeId: heldType, expiresOn: '2028-01-01' });
+    expect(refused.status).toBe(409);
+    expect(await reason(refused)).toEqual(['held']);
+    expect(await files()).toBe(before);
+    // An own expired record doesn't open a send beside a hold outside the window either.
+    const refusedOwn = await submit(portalApp(db, gymA, payerPrincipal(gymA), createPortalCredentialRoutes(service()), clock),
+      { memberId: gymA.payer.id, typeId: ownType, expiresOn: '2028-01-01' });
+    expect(refusedOwn.status).toBe(409);
+    expect(await reason(refusedOwn)).toEqual(['held']);
+    expect(await files()).toBe(before);
+    // An expiring hold takes a renewal, whether the member has a record of their own or not.
+    for (const typeId of [lapsedType, expiringType, bothType]) {
+      const sent = await submit(portalApp(db, gymA, payerPrincipal(gymA), createPortalCredentialRoutes(service()), clock),
+        { memberId: gymA.payer.id, typeId, expiresOn: '2028-01-01' });
+      expect(sent.status).toBe(200);
+    }
+    const childSent = await submit(portalApp(db, gymA, payerPrincipal(gymA), createPortalCredentialRoutes(service()), clock),
+      { memberId: gymA.child.id, typeId: heldType, expiresOn: '2028-01-01' });
+    expect(childSent.status).toBe(200);
+  });
 });
 
 describe('whether the portal lists its Credentials page', () => {

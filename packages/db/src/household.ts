@@ -16,6 +16,8 @@ export type HouseholdCredentialType = typeof credentialTypes.$inferSelect;
 export interface HouseholdCredentialSubmission {
   readonly id: string; readonly memberId: string; readonly typeId: string; readonly number: string | null;
   readonly issuedOn: string | null; readonly expiresOn: string | null; readonly proofKey: string | null; readonly now: Date;
+  /** The gym's calendar day, to tell whether a linked staff profile holds the type. */
+  readonly today: string;
 }
 
 /** User identity or a verified link ID comes from request context. now is supplied by the request clock. */
@@ -189,6 +191,38 @@ export async function householdQueries(tx: Transaction, scope: HouseholdScope) {
       or(and(eq(credentialRecords.memberId, memberId), inArray(credentialRecords.memberId, memberIds)),
         inArray(credentialRecords.staffProfileId, linkedProfiles)))).limit(1);
     return !!waiting;
+  };
+  const credentialTypeRows = () => tx.select({ id: credentialTypes.id, name: credentialTypes.name, holders: credentialTypes.holders,
+    hasNumber: credentialTypes.hasNumber, expires: credentialTypes.expires, validityMonths: credentialTypes.validityMonths,
+    allowsProof: credentialTypes.allowsProof, allowsSelfSubmission: credentialTypes.allowsSelfSubmission,
+    reminderDays: credentialTypes.reminderDays, archivedAt: credentialTypes.archivedAt }).from(credentialTypes)
+    .where(and(eq(credentialTypes.gymId, grant.gymId), eq(credentialTypes.restricted, false)))
+    .orderBy(asc(credentialTypes.name), asc(credentialTypes.id));
+  /**
+   * Which granted member and non-restricted type pairs a linked staff profile holds today: an approved record that hasn't
+   * expired on `today` (a type that doesn't expire ignores a kept date). Each pair says only whether every such record
+   * is expiring (its date within the type's window of `today`, the longest reminder day or 30, as the credentials
+   * area judges it); a pair with one record outside the window, or without a date, is not. Never the record, its dates
+   * or the profile; `only` narrows them to one member and type.
+   */
+  const credentialsHeldOnLinkedProfile = async (today: string, only?: { memberId: string; typeId: string }) => {
+    const expiring = sql<boolean>`(${credentialTypes.expires} and ${credentialRecords.expiresOn} is not null
+      and ${credentialRecords.expiresOn} <= ${today}::date + coalesce((select max(day) from unnest(${credentialTypes.reminderDays}) as day), 30))`;
+    const rows = await tx.selectDistinct({ memberId: staffProfiles.memberId, typeId: credentialRecords.typeId, expiring }).from(credentialRecords)
+      .innerJoin(staffProfiles, and(eq(staffProfiles.gymId, credentialRecords.gymId), eq(staffProfiles.id, credentialRecords.staffProfileId)))
+      .innerJoin(credentialTypes, and(eq(credentialTypes.gymId, credentialRecords.gymId), eq(credentialTypes.id, credentialRecords.typeId)))
+      .where(and(eq(credentialRecords.gymId, grant.gymId), eq(credentialRecords.status, 'current'), eq(credentialTypes.restricted, false),
+        or(eq(credentialTypes.expires, false), isNull(credentialRecords.expiresOn), gte(credentialRecords.expiresOn, today)),
+        inArray(staffProfiles.memberId, memberIds),
+        ...(only ? [eq(staffProfiles.memberId, only.memberId), eq(credentialRecords.typeId, only.typeId)] : [])))
+      .orderBy(asc(staffProfiles.memberId), asc(credentialRecords.typeId));
+    const pairs = new Map<string, { memberId: string; typeId: string; expiring: boolean }>();
+    for (const row of rows) {
+      if (!row.memberId) continue;
+      const key = `${row.memberId}/${row.typeId}`, known = pairs.get(key);
+      pairs.set(key, { memberId: row.memberId, typeId: row.typeId, expiring: row.expiring && (known?.expiring ?? true) });
+    }
+    return [...pairs.values()];
   };
   /**
    * A household's private lesson rows: the price and how it was paid only for the household that paid, and the invoice,
@@ -513,16 +547,13 @@ export async function householdQueries(tx: Transaction, scope: HouseholdScope) {
      * The gym's credential types that aren't restricted, the granted members' records of them newest first, and which
      * granted member and non-restricted type pairs have a pending submission on a linked staff profile. Restricted
      * types and their records never leave here, nor any staff profile record, date, file or identifier, nor a record's
-     * provider, reference, checker or file key (only whether it has a file).
+     * provider, reference, checker or file key (only whether it has a file). `linkedHeld` is only a yes for a granted
+     * member and non-restricted type pair a linked staff profile holds on `today` (a gym-zone date), with whether every
+     * record it holds is expiring (a second yes or no; never a date).
      */
-    credentials: async () => {
+    credentials: async (today: string) => {
       requireAccess(grant.members.kind !== 'none');
-      const types = await tx.select({ id: credentialTypes.id, name: credentialTypes.name, holders: credentialTypes.holders,
-        hasNumber: credentialTypes.hasNumber, expires: credentialTypes.expires, validityMonths: credentialTypes.validityMonths,
-        allowsProof: credentialTypes.allowsProof, allowsSelfSubmission: credentialTypes.allowsSelfSubmission,
-        reminderDays: credentialTypes.reminderDays, archivedAt: credentialTypes.archivedAt }).from(credentialTypes)
-        .where(and(eq(credentialTypes.gymId, grant.gymId), eq(credentialTypes.restricted, false)))
-        .orderBy(asc(credentialTypes.name), asc(credentialTypes.id));
+      const types = await credentialTypeRows();
       const records = await tx.select({ id: credentialRecords.id, typeId: credentialRecords.typeId, memberId: credentialRecords.memberId,
         number: credentialRecords.number, issuedOn: credentialRecords.issuedOn, expiresOn: credentialRecords.expiresOn,
         status: credentialRecords.status, hasProof: sql<boolean>`${credentialRecords.proofKey} is not null`.as('has_proof'),
@@ -539,7 +570,21 @@ export async function householdQueries(tx: Transaction, scope: HouseholdScope) {
           eq(credentialTypes.restricted, false), inArray(staffProfiles.memberId, memberIds)))
         .orderBy(asc(staffProfiles.memberId), asc(credentialRecords.typeId)))
         .flatMap(row => row.memberId ? [{ memberId: row.memberId, typeId: row.typeId }] : []);
-      return { types, records, linkedWaiting };
+      return { types, records, linkedWaiting, linkedHeld: await credentialsHeldOnLinkedProfile(today) };
+    },
+    /** The gym's credential types that aren't restricted, as `credentials` reads them and nothing else: no record is read. */
+    credentialTypes: async () => {
+      requireAccess(grant.members.kind !== 'none');
+      return credentialTypeRows();
+    },
+    /**
+     * Whether a linked staff profile of this granted member holds this type on `today`: `null` when it doesn't,
+     * `expiring` when every record it holds is within the type's window, else `current`. Only that answer leaves here.
+     */
+    credentialHeldOnProfile: async (memberId: string, typeId: string, today: string) => {
+      requireAccess(grant.members.kind !== 'none');
+      const [pair] = await credentialsHeldOnLinkedProfile(today, { memberId, typeId });
+      return pair ? (pair.expiring ? 'expiring' as const : 'current' as const) : null;
     },
     /**
      * Whether the gym keeps credentials for members: one type members hold that is neither archived nor restricted.
@@ -562,10 +607,10 @@ export async function householdQueries(tx: Transaction, scope: HouseholdScope) {
     /**
      * A logged-in household user's submission for one granted member: inserted `pending`, sent by this login, and
      * audited. The type is locked and read here (a restricted or another gym's type is not found) and handed to `check`,
-     * with whether a submission of it already waits for the member (on it or a staff profile linked to it), so the caller refuses what the type doesn't take
+     * with whether a submission of it already waits for the member (on it or a staff profile linked to it) and whether a linked staff profile holds it outside the expiring window (a hold that is expiring doesn't block a renewal), so the caller refuses what the type doesn't take
      * in the same transaction. The member is locked, so erasure waits and two submissions don't pass the check together.
      */
-    submitCredential: async (input: HouseholdCredentialSubmission, check: (type: HouseholdCredentialType, waiting: boolean) => void) => {
+    submitCredential: async (input: HouseholdCredentialSubmission, check: (type: HouseholdCredentialType, waiting: boolean, held: boolean) => void) => {
       requireAccess(scope.kind === 'user' && grant.members.kind !== 'none');
       const [type] = await tx.select().from(credentialTypes).where(and(eq(credentialTypes.gymId, grant.gymId),
         eq(credentialTypes.id, input.typeId), eq(credentialTypes.restricted, false))).for('share');
@@ -573,7 +618,8 @@ export async function householdQueries(tx: Transaction, scope: HouseholdScope) {
       const [member] = await tx.select({ id: members.id, anonymizedAt: members.anonymizedAt }).from(members)
         .where(and(memberPredicate, eq(members.id, input.memberId))).for('update');
       requireAccess(!!member && member.anonymizedAt === null);
-      check(type!, await credentialWaitingFor(input.memberId, input.typeId));
+      check(type!, await credentialWaitingFor(input.memberId, input.typeId),
+        (await credentialsHeldOnLinkedProfile(input.today, { memberId: input.memberId, typeId: input.typeId })).some(pair => !pair.expiring));
       const [row] = await tx.insert(credentialRecords).values({ id: input.id, gymId: grant.gymId, createdAt: input.now, typeId: input.typeId,
         memberId: input.memberId, number: input.number, issuedOn: input.issuedOn, expiresOn: input.expiresOn, status: 'pending',
         proofKey: input.proofKey, submittedBy: scope.kind === 'user' ? scope.userId : null }).returning();

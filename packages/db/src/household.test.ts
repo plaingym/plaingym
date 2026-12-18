@@ -290,7 +290,7 @@ it('reads and submits credentials only for the grant\'s members, never a restric
   await factory('credentialRecords', otherGym, { typeId: elsewhere.id, memberId: stranger.id });
   const user = (userId: string) => ({ kind: 'user' as const, gymId: gym, householdId: first.id, userId });
   await database.forHousehold(user(payer.id), async (queries) => {
-    const { types, records } = await queries.credentials();
+    const { types, records } = await queries.credentials('2026-03-01');
     expect(types.map((type) => type.id)).toEqual([open.id]);
     expect(records.map((row) => row.memberId).sort()).toEqual([member.id, child.id].sort());
     // Only whether a file is kept leaves the boundary, never its key, the provider, the reference or who checked it.
@@ -299,10 +299,10 @@ it('reads and submits credentials only for the grant\'s members, never a restric
     expect(records[0]!.hasProof).toBe(true);
   });
   await database.forHousehold(user(adult.id), async (queries) => {
-    expect((await queries.credentials()).records.map((row) => row.memberId)).toEqual([member.id]);
+    expect((await queries.credentials('2026-03-01')).records.map((row) => row.memberId)).toEqual([member.id]);
   });
   const submission = (memberId: string, typeId = open.id) => ({ id: uuidv7(), memberId, typeId, number: 'N-2', issuedOn: '2026-01-01',
-    expiresOn: '2027-01-01', proofKey: null, now: new Date('2026-03-01Z') });
+    expiresOn: '2027-01-01', proofKey: null, now: new Date('2026-03-01Z'), today: '2026-03-01' });
   const seen: boolean[] = [];
   await database.forHousehold(user(payer.id), async (queries) => {
     const row = await queries.submitCredential(submission(child.id), (type, waiting) => { expect(type.id).toBe(open.id); seen.push(waiting); });
@@ -347,7 +347,7 @@ it('counts a submission waiting on a staff profile linked to the member, only fo
   }
   const user = (userId: string, householdId = first.id) => ({ kind: 'user' as const, gymId: here, householdId, userId });
   const submission = (memberId: string) => ({ id: uuidv7(), memberId, typeId: type.id, number: null, issuedOn: null, expiresOn: null,
-    proofKey: null, now: new Date('2026-03-01Z') });
+    proofKey: null, now: new Date('2026-03-01Z'), today: '2026-03-01' });
   await database.forHousehold(user(payer.id), async (queries) => {
     expect(await queries.credentialWaiting(member.id, type.id)).toBe(true);
     expect(await queries.credentialWaiting(child.id, type.id)).toBe(false);
@@ -371,7 +371,7 @@ it('counts a submission waiting on a staff profile linked to the member, only fo
   await database.forGym(here, (tx) => tx.update(credentialRecords).set({ status: 'revoked' }).where(eq(credentialRecords.typeId, type.id)));
   await database.forHousehold(user(payer.id), async (queries) => {
     expect(await queries.credentialWaiting(member.id, type.id)).toBe(false);
-    expect((await queries.credentials()).linkedWaiting).toEqual([]);
+    expect((await queries.credentials('2026-03-01')).linkedWaiting).toEqual([]);
   });
 });
 it('lists waiting linked-profile pairs in credentials() only for the grant\'s members, non-restricted types and the gym\'s own', async () => {
@@ -406,7 +406,7 @@ it('lists waiting linked-profile pairs in credentials() only for the grant\'s me
   await factory('credentialRecords', there, { typeId: foreignType.id, staffProfileId: strangerProfile.id, status: 'pending' });
   const user = (gymId: string, householdId: string, userId: string) => ({ kind: 'user' as const, gymId, householdId, userId });
   await database.forHousehold(user(here, first.id, payer.id), async (queries) => {
-    const { linkedWaiting } = await queries.credentials();
+    const { linkedWaiting } = await queries.credentials('2026-03-01');
     expect(linkedWaiting).toEqual([{ memberId: member.id, typeId: open.id }, { memberId: secondMember.id, typeId: open.id }]
       .sort((a, b) => (a.memberId < b.memberId ? -1 : 1)));
     // Only the member and type IDs leave the household boundary: never profile IDs, record fields, dates or files.
@@ -414,14 +414,96 @@ it('lists waiting linked-profile pairs in credentials() only for the grant\'s me
   });
   // An adult member sees only their own linked waiting pair, never another member in the same household.
   await database.forHousehold(user(here, first.id, adult.id), async (queries) => {
-    expect((await queries.credentials()).linkedWaiting).toEqual([{ memberId: member.id, typeId: open.id }]);
+    expect((await queries.credentials('2026-03-01')).linkedWaiting).toEqual([{ memberId: member.id, typeId: open.id }]);
   });
   // Another household sees only its own; another gym sees only its own.
   await database.forHousehold(user(here, second.id, otherPayer.id), async (queries) => {
-    expect((await queries.credentials()).linkedWaiting).toEqual([{ memberId: outsider.id, typeId: open.id }]);
+    expect((await queries.credentials('2026-03-01')).linkedWaiting).toEqual([{ memberId: outsider.id, typeId: open.id }]);
   });
   await database.forHousehold(user(there, foreign.id, foreignPayer.id), async (queries) => {
-    expect((await queries.credentials()).linkedWaiting).toEqual([{ memberId: stranger.id, typeId: foreignType.id }]);
+    expect((await queries.credentials('2026-03-01')).linkedWaiting).toEqual([{ memberId: stranger.id, typeId: foreignType.id }]);
+  });
+});
+it('says only yes for a type a linked staff profile holds today, never a record, and never across households or gyms', async () => {
+  const here = uuidv7(), there = uuidv7();
+  await factory('gyms', here); await factory('gyms', there);
+  const first = await factory('households', here), second = await factory('households', here), foreign = await factory('households', there);
+  const payer = await factory('authUser', here), adult = await factory('authUser', here), otherPayer = await factory('authUser', here);
+  const foreignPayer = await factory('authUser', there);
+  const member = await factory('members', here, { householdId: first.id }), sibling = await factory('members', here, { householdId: first.id });
+  const outsider = await factory('members', here, { householdId: second.id }), stranger = await factory('members', there, { householdId: foreign.id });
+  await factory('householdUsers', here, { householdId: first.id, userId: payer.id, scope: 'payer' });
+  await factory('householdUsers', here, { householdId: first.id, userId: adult.id, scope: 'member', memberId: member.id });
+  await factory('householdUsers', here, { householdId: second.id, userId: otherPayer.id, scope: 'payer' });
+  await factory('householdUsers', there, { householdId: foreign.id, userId: foreignPayer.id, scope: 'payer' });
+  const held = await factory('credentialTypes', here, { name: 'Licence', holders: 'both', allowsSelfSubmission: true });
+  const lapsed = await factory('credentialTypes', here, { name: 'First aid', holders: 'both', allowsSelfSubmission: true });
+  const open = await factory('credentialTypes', here, { name: 'Insurance', holders: 'both', allowsSelfSubmission: true });
+  const evergreen = await factory('credentialTypes', here, { name: 'Safeguarding', holders: 'both', expires: false });
+  const hidden = await factory('credentialTypes', here, { name: 'Background check', holders: 'both', restricted: true });
+  // The expiring window is the longest reminder day, else 30 days: a record of 'soon' is inside it, one of 'narrow' (7 days) is not,
+  // and 'mixed' holds one record inside it and one outside.
+  const soon = await factory('credentialTypes', here, { name: 'CPR', holders: 'both' });
+  const mixed = await factory('credentialTypes', here, { name: 'Manual handling', holders: 'both' });
+  const narrow = await factory('credentialTypes', here, { name: 'Fire marshal', holders: 'both', reminderDays: [7] });
+  const foreignType = await factory('credentialTypes', there, { name: 'Licence', holders: 'both', allowsSelfSubmission: true });
+  const profileOf = async (gymId: string, memberId: string | null) =>
+    factory('staffProfiles', gymId, { userId: (await factory('authUser', gymId)).id, memberId });
+  const memberProfile = await profileOf(here, member.id), unlinked = await profileOf(here, null);
+  const outsiderProfile = await profileOf(here, outsider.id), strangerProfile = await profileOf(there, stranger.id);
+  const record = (gymId: string, profileId: string, typeId: string, fields: Record<string, unknown>) =>
+    factory('credentialRecords', gymId, { typeId, staffProfileId: profileId, status: 'current', ...fields });
+  await record(here, memberProfile.id, held.id, { expiresOn: '2027-01-01', number: 'STF-9', proofKey: `${here}/credentials/staff/h` });
+  await record(here, memberProfile.id, lapsed.id, { expiresOn: '2026-01-01' });
+  await record(here, memberProfile.id, open.id, { status: 'pending' });
+  await record(here, memberProfile.id, evergreen.id, { expiresOn: '2020-01-01' });
+  await record(here, memberProfile.id, hidden.id, { expiresOn: '2027-01-01' });
+  await record(here, memberProfile.id, soon.id, { expiresOn: '2026-03-10' });
+  await record(here, memberProfile.id, mixed.id, { expiresOn: '2026-03-10' });
+  await record(here, memberProfile.id, mixed.id, { expiresOn: '2027-01-01' });
+  await record(here, memberProfile.id, narrow.id, { expiresOn: '2026-03-20' });
+  await record(here, unlinked.id, open.id, { expiresOn: '2027-01-01' });
+  await record(here, outsiderProfile.id, held.id, { expiresOn: '2027-01-01' });
+  await record(there, strangerProfile.id, foreignType.id, { expiresOn: '2027-01-01' });
+  const user = (gymId: string, householdId: string, userId: string) => ({ kind: 'user' as const, gymId, householdId, userId });
+  await database.forHousehold(user(here, first.id, payer.id), async (queries) => {
+    // Held and approved, or one that doesn't expire: a yes, and whether every such record is expiring. Lapsed, waiting,
+    // restricted and unlinked ones: no. Only IDs and that second yes or no leave.
+    const { linkedHeld } = await queries.credentials('2026-03-01');
+    const pair = (typeId: string, expiring: boolean) => ({ memberId: member.id, typeId, expiring });
+    expect(linkedHeld).toEqual([pair(held.id, false), pair(evergreen.id, false), pair(soon.id, true), pair(mixed.id, false), pair(narrow.id, false)]
+      .sort((a, b) => (a.typeId < b.typeId ? -1 : 1)));
+    for (const row of linkedHeld) expect(Object.keys(row).sort()).toEqual(['expiring', 'memberId', 'typeId']);
+    expect(await queries.credentialHeldOnProfile(member.id, held.id, '2026-03-01')).toBe('current');
+    expect(await queries.credentialHeldOnProfile(member.id, soon.id, '2026-03-01')).toBe('expiring');
+    expect(await queries.credentialHeldOnProfile(member.id, mixed.id, '2026-03-01')).toBe('current');
+    expect(await queries.credentialHeldOnProfile(member.id, narrow.id, '2026-03-01')).toBe('current');
+    expect(await queries.credentialHeldOnProfile(member.id, narrow.id, '2026-03-15')).toBe('expiring');
+    expect(await queries.credentialHeldOnProfile(member.id, soon.id, '2026-03-11')).toBeNull();
+    expect(await queries.credentialHeldOnProfile(member.id, held.id, '2027-01-02')).toBeNull();
+    for (const typeId of [lapsed.id, open.id, hidden.id, foreignType.id]) expect(await queries.credentialHeldOnProfile(member.id, typeId, '2026-03-01')).toBeNull();
+    for (const target of [sibling.id, outsider.id, stranger.id]) expect(await queries.credentialHeldOnProfile(target, held.id, '2026-03-01')).toBeNull();
+    expect((await queries.credentialTypes()).map((type) => type.id).sort()).toEqual([held.id, lapsed.id, open.id, evergreen.id, soon.id, mixed.id, narrow.id].sort());
+    // The submission's check learns the same yes inside the inserting transaction.
+    const seen: boolean[] = [];
+    const input = { id: uuidv7(), memberId: member.id, typeId: held.id, number: null, issuedOn: null, expiresOn: null, proofKey: null,
+      now: new Date('2026-03-01Z'), today: '2026-03-01' };
+    await expect(queries.submitCredential(input, (_type, _waiting, heldElsewhere) => { seen.push(heldElsewhere); throw new Error('held'); })).rejects.toThrow('held');
+    // An expiring hold doesn't block a renewal, so the check hears no.
+    await expect(queries.submitCredential({ ...input, typeId: soon.id }, (_type, _waiting, heldElsewhere) => { seen.push(heldElsewhere); throw new Error('held'); })).rejects.toThrow('held');
+    expect(seen).toEqual([true, false]);
+  });
+  // An adult member sees only their own pairs; another household and another gym see only theirs.
+  await database.forHousehold(user(here, first.id, adult.id), async (queries) => {
+    expect((await queries.credentials('2026-03-01')).linkedHeld.map((row) => row.memberId)).toEqual(Array(5).fill(member.id));
+  });
+  await database.forHousehold(user(here, second.id, otherPayer.id), async (queries) => {
+    expect((await queries.credentials('2026-03-01')).linkedHeld).toEqual([{ memberId: outsider.id, typeId: held.id, expiring: false }]);
+    expect(await queries.credentialHeldOnProfile(member.id, held.id, '2026-03-01')).toBeNull();
+  });
+  await database.forHousehold(user(there, foreign.id, foreignPayer.id), async (queries) => {
+    expect((await queries.credentials('2026-03-01')).linkedHeld).toEqual([{ memberId: stranger.id, typeId: foreignType.id, expiring: false }]);
+    expect(await queries.credentialHeldOnProfile(member.id, held.id, '2026-03-01')).toBeNull();
   });
 });
 it('says whether the gym keeps credentials for members from its types alone, never another gym\'s', async () => {

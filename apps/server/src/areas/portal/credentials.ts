@@ -41,15 +41,16 @@ export function createPortalCredentialService(options: {
     /** Each member the login reads, with their credentials; restricted types never reach the portal. */
     async list(identity: PortalIdentity, timezone: string): Promise<{ data: { today: string; members: PortalCredentialMember[] } }> {
       const context = await households.resolve(identity), today = localDate(clock.now(), timezone);
-      const { people, types, records, linkedWaiting } = await read(identity, async queries => ({ people: await queries.members(), ...await queries.credentials() }));
+      const { people, types, records, linkedWaiting, linkedHeld } = await read(identity, async queries => ({ people: await queries.members(), ...await queries.credentials(today) }));
       const manages = await manager(identity, context, today);
       const visible = people.filter(person => context.visibleMemberIds.includes(person.id))
         .sort((a, b) => a.firstName.localeCompare(b.firstName) || a.lastName.localeCompare(b.lastName) || (a.id < b.id ? -1 : 1));
       return { data: { today, members: visible.map(person => {
         const manageable = manages(person);
         const waiting = new Set(linkedWaiting.filter(row => row.memberId === person.id).map(row => row.typeId));
+        const held = new Map(linkedHeld.filter(row => row.memberId === person.id).map(row => [row.typeId, row.expiring ? 'expiring' as const : 'current' as const]));
         return { id: person.id, name: `${person.firstName} ${person.lastName}`, manageable,
-          credentials: ownCredentialsView(types, records.filter(record => record.memberId === person.id), today, { forHolder, manageable, waiting }) };
+          credentials: ownCredentialsView(types, records.filter(record => record.memberId === person.id), today, { forHolder, manageable, waiting, held }) };
       }) } };
     },
     /**
@@ -61,13 +62,16 @@ export function createPortalCredentialService(options: {
       const context = await households.requireMember(identity, body.memberId, 'credentials.self');
       const now = clock.now(), today = localDate(now, timezone);
       // A submission waiting on a staff profile linked to the member counts: the holder has one waiting at a time.
-      const { member, types, waiting } = await read(identity, async queries => ({ member: (await queries.member(body.memberId))[0],
-        types: (await queries.credentials()).types, waiting: await queries.credentialWaiting(body.memberId, body.typeId) }));
+      // One that a staff profile linked to the member holds outside the expiring window is refused the same way (the
+      // profile's record stays staff-side); an expiring one takes a renewal.
+      const { member, types, waiting, held } = await read(identity, async queries => ({ member: (await queries.member(body.memberId))[0],
+        types: await queries.credentialTypes(), waiting: await queries.credentialWaiting(body.memberId, body.typeId),
+        held: await queries.credentialHeldOnProfile(body.memberId, body.typeId, today) }));
       if (!member) notFound();
       if (!(await manager(identity, context, today))(member)) throw new AppError('forbidden', 'Adults send their own credentials; the payer sends a child\'s');
       const type = types.find(row => row.id === body.typeId);
       if (!type) throw new AppError('not_found', 'Credential type not found');
-      checkSubmission({ ...type, restricted: false }, fields, { hasFile: bytes !== null, waiting, holder: forHolder(type) });
+      checkSubmission({ ...type, restricted: false }, fields, { hasFile: bytes !== null, waiting, held: held === 'current', holder: forHolder(type) });
       const id = uuidv7(now.getTime());
       const uploads = bytes ? await uploadsFor()(identity.gymId) : null;
       let key: string | null = null;
@@ -77,8 +81,9 @@ export function createPortalCredentialService(options: {
         await uploads.put(key, bytes, contentType);
       }
       try {
-        const row = await read(identity, queries => queries.submitCredential({ id, memberId: member.id, typeId: type.id, ...fields, proofKey: key, now },
-          (locked, pending) => checkSubmission(locked, fields, { hasFile: key !== null, waiting: pending, holder: forHolder(locked) })));
+        const row = await read(identity, queries => queries.submitCredential({ id, memberId: member.id, typeId: type.id, ...fields, proofKey: key, now, today },
+          (locked, pending, heldElsewhere) => checkSubmission(locked, fields,
+            { hasFile: key !== null, waiting: pending, held: heldElsewhere, holder: forHolder(locked) })));
         return { data: ownRecordView(row, type, today) };
       } catch (error) {
         if (key && uploads) await releaseProofs(identity.gymId, [key], async () => uploads);
