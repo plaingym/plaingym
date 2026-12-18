@@ -145,7 +145,7 @@ import { createExportRoutes } from '../areas/imports/export.routes.js';
 import { createExportJobs } from '../areas/imports/export.jobs.js';
 import { createImportRetention, createImportRetentionJobs } from '../areas/imports/retention.js';
 import { createPaymentsResolver } from '../areas/setup/stripe-step.js';
-import { createStripeEndpointCheck } from '../areas/setup/stripe-step.endpoints.js';
+import { createStripeEndpointCheck, createStripeEndpointDisabled } from '../areas/setup/stripe-step.endpoints.js';
 import { createWebhookHealthQuery, createWebhookInbox, type PaymentsResolver } from '../areas/billing/webhooks/inbox.js';
 import { configureWebhookInboxRoutes } from '../areas/billing/webhooks/inbox.routes.js';
 import { configureWebhookInboxJobs } from '../areas/billing/webhooks/inbox.jobs.js';
@@ -435,7 +435,8 @@ export async function startRuntime(env: NodeJS.ProcessEnv = process.env, composi
   configureHealthStatus({ env, providers: [
     // Demo gyms share one test account, and the showcase and waiting copies get no webhooks, so silence there means nothing.
     createStripeHealthProvider({ webhooks: createWebhookHealthQuery(), configured: async gymId => Boolean(await paymentsFor(gymId)),
-      silenceCheck: demo ? async () => false : undefined }),
+      silenceCheck: demo ? async () => false : undefined,
+      endpointDisabled: demo ? undefined : createStripeEndpointDisabled({ key, origin: gymOrigin, testOnly: testInstall }) }),
     createChargeRunHealthProvider({ settings }),
     createAutoUpdateHealthProvider({ env }),
   ] });
