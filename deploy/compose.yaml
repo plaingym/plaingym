@@ -183,6 +183,9 @@ services:
 networks:
   database:
     internal: true
+  # IPv4 only, so a visitor over IPv6 reaches the app as this network's gateway: the docs say to use an A record only.
+  # Don't add settings here, not even a default one: in an install that takes the new file, the next update would leave
+  # the app stopped, since Compose can't recreate the network under a running Caddy (deploy/README.md, "IPv4 and IPv6").
   web:
 volumes:
   pgdata:

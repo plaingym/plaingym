@@ -39,8 +39,11 @@ Your domain's DNS is the phone book that tells browsers which server holds
 
 1. Add an **A record**. The name is `gym` (or whatever comes before your domain), and the
    value is the server's IPv4 address.
-2. If the server also has a public IPv6 address you can reach, add an **AAAA record** with
-   it. If you are not sure, leave it out: a wrong AAAA record stops the install.
+2. Don't add an **AAAA record** (IPv6), even if the server has an IPv6 address, and delete
+   one that is already there for this name. The app can't tell visitors who arrive over
+   IPv6 apart: they would all share one sign-in limit, and waivers they sign would record
+   the server's internal address instead of theirs. The A record is enough, and behind
+   Cloudflare's proxy visitors can still use IPv6.
 3. Save it. If your domain is on Cloudflare, you can turn on its proxy (the orange cloud)
    now or later: see [Cloudflare's proxy](cloudflare.md). Any other proxy fails the
    installer's check, so use a plain **DNS only** record.
@@ -144,11 +147,11 @@ They stay off until you do.
 | What you see | What to do |
 | :--- | :--- |
 | The installer stops at "Installing system packages failed", with "Could not get lock" above it | A new server installs its own updates in its first minutes, and the installer waits up to 10 minutes for them. Wait a few more minutes, then run the same command again. |
-| The installer says the name doesn't resolve, or points somewhere else | Check the A record in your DNS settings (the right name, the right address). Wait for it to spread, then run the same command again. If the server has no working IPv6, delete the AAAA record. The detail is in [DNS check](install-reference.md#the-dns-check). |
+| The installer says the name doesn't resolve, or points somewhere else | Check the A record in your DNS settings (the right name, the right address). Wait for it to spread, then run the same command again. If the name has an AAAA record, delete it. The detail is in [DNS check](install-reference.md#the-dns-check). |
 | The installer says it couldn't confirm the server's address | The server couldn't look up its own public address: see [the DNS check](install-reference.md#the-dns-check). |
 | The certificate isn't issued | Check the firewall (ports 80 and 443) and the DNS record, then on the server run `cd /opt/plaingym` and `sudo docker compose logs caddy`. Don't delete the database volume to retry. |
 | The installer finished but printed no setup link, saying the name answered with an HTTP error | A Cloudflare security setting may be challenging the visitor: see [Cloudflare's proxy](cloudflare.md#if-something-is-wrong). The server is installed; re-run the same command after fixing it. |
-| The installer says the name answers, but not from this server | The DNS record points at another server. Fix the A (and AAAA) record so it points at this server, wait for it to spread, then re-run the same command. The server is installed. |
+| The installer says the name answers, but not from this server | The DNS record points at another server. Fix the A record so it points at this server, delete any AAAA record, wait for it to spread, then re-run the same command. The server is installed. |
 | The wizard's test email fails because the app couldn't connect to the SMTP server | Check the hostname and port first. Many providers (DigitalOcean among them) block outgoing email on ports 25, 465 and 587. Use the alternative port your email service offers (for example 2525), or ask your provider to unblock it. |
 | The wizard says the backup storage address is wrong | Give the storage service's address without the bucket name (for example `https://ACCOUNT.r2.cloudflarestorage.com`); the bucket goes in its own field. Pasting R2's per-bucket S3 API address fills both fields. |
 

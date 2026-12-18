@@ -829,7 +829,10 @@ Details: `apps/server/src/infra/auth/README.md`.
   single-gym install checks it before the gym is looked up, keyed per client for the
   whole install, and a multi-gym install right after. Sign-in, kiosk PINs and CSP
   reports have their own limits. Behind Caddy, `TRUST_PROXY=true`
-  makes the last `X-Forwarded-For` entry the client address; nothing else trusts
+  makes the last `X-Forwarded-For` entry the client address. **Limit:** Caddy's Docker
+  network is IPv4 only, so every visitor connecting to the server over IPv6 has that
+  network's gateway as their address, sharing one budget in each per-address limit; a gym's
+  name gets an A record only (`deploy/README.md`, "IPv4 and IPv6"). Nothing else trusts
   forwarded headers, except that with `TRUST_CLOUDFLARE=true` (set by the installer
   when the hostname is proxied by Cloudflare) the app takes the client from
   `CF-Connecting-IP` when, and only when, the address Caddy forwarded is in

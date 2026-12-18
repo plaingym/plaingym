@@ -16,9 +16,9 @@ For building images and the installer's internals, see
   RAM. The whole stack runs on 1 GB with swap (see the memory notes in
   [`deploy/README.md`](../deploy/README.md)). The installer adds 1 GB of swap if
   none is active.
-* **A hostname** such as `gym.example.org`, with an A record (and an AAAA record,
-  if you use IPv6) pointing at the server. Behind Cloudflare's proxy (the orange
-  cloud) is recommended if your domain is on Cloudflare
+* **A hostname** such as `gym.example.org`, with an A record pointing at the server
+  and no AAAA record ([why](install.md#2-point-a-name-at-the-server)). Behind
+  Cloudflare's proxy (the orange cloud) is recommended if your domain is on Cloudflare
   ([Cloudflare page](cloudflare.md)); otherwise use a
   DNS-only record. Other proxies fail the installer's DNS check.
 * **Open ports**: TCP 80 and 443, and your SSH port.

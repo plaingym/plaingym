@@ -17,9 +17,33 @@ This stack serves the application and setup wizard over HTTPS. The installer
 prints a private first-boot setup link after the health check succeeds.
 
 Use an amd64 or arm64 Ubuntu 24.04/26.04 LTS server with a public DNS name.
-Point its A record (and AAAA record, if present) at the server and allow inbound
+Point its A record at the server, with no AAAA record, and allow inbound
 TCP 80/443 and your SSH port. The installer keeps the configured SSH port open.
 The server pulls a prebuilt image; build on a development machine or CI.
+
+**IPv4 and IPv6.** Docker publishes Caddy's ports on IPv4 and IPv6, but the `web`
+network Caddy is on is IPv4 only. An IPv4 visitor reaches the app with their own
+address; an IPv6 connection is carried over by Docker's proxy and arrives from the
+network's gateway (such as `172.18.0.1`), so those visitors share one budget in each
+per-address limit, and sessions and signed waivers record the gateway. With
+`TRUST_CLOUDFLARE` on, Cloudflare connecting over IPv6 looks the same, and
+`CF-Connecting-IP` is ignored. So a gym's name gets an A record only; an install that
+has an AAAA record is fixed by deleting it. Behind Cloudflare's proxy, visitors can
+still use IPv6 as far as Cloudflare.
+
+The network stays this way because turning IPv6 on isn't safe for every install:
+
+* With `enable_ipv6: true`, Docker refuses to create the network on a host whose kernel
+  runs without IPv6 (`ipv6.disable=1`) and, before Docker 27, on any host without an
+  IPv6 address pool of its own, so the install wouldn't start.
+* Any change to the network's settings, even `enable_ipv6: false`, makes Compose
+  recreate it. `update.sh` starts the app alone (`up --no-deps app`), and Docker can't
+  remove a network Caddy still uses: the app is left stopped. With Compose 2.38, a later
+  `docker compose up -d` didn't start it either, and left Caddy stopped too; `docker compose down`
+  first is needed.
+
+`release/nas-assets.test.mjs` checks that both Compose files leave the network without
+settings, and the [VM check](../e2e/vm/README.md) which address the app sees each way.
 
 The default limits are 512 MiB for the app, 384 MiB for PostgreSQL, and 128 MiB
 for Caddy. Node has a 256 MiB old-space limit. The installer adds 1 GiB of swap

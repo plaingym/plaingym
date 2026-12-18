@@ -3,9 +3,10 @@ import { test as base, expect } from '@playwright/test';
 import { createCspGuard } from '../support.js';
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { configuration, provision, checked, sql } from '../vm/host.js';
+import { configuration, provision, checked, quote, sql } from '../vm/host.js';
 import { api, browserFor, guards, wizard, restoreWizard, verifyRestored, login, owner, type Witness } from '../vm/browser.js';
 import { startMemory, endMemory, backupLoad, argonLoad, prepareArgon } from '../vm/memory.js';
+import { clientAddressFindings } from '../vm/client-address.js';
 
 const test = base.extend<{ vmCsp: ReturnType<typeof createCspGuard> }>({
   vmCsp: async ({ playwright: _playwright }, use) => {
@@ -75,6 +76,13 @@ test('fresh VM → private link → browser wizard → scheduled backup → seco
         return result;
       });
     } finally { await primary.browser.close(); }
+    await test.step('the app sees the address the docs say for a visitor over IPv4 and over IPv6', async () => {
+      const script = await readFile(new URL('../vm/client-address.sh', import.meta.url), 'utf8');
+      const seen = await checked(config.source, 'set -- ' + quote(new URL(config.source.url).hostname) + '\n' + script);
+      await writeFile(resolve(config.artifacts, 'client-address.txt'), seen + '\n');
+      findings.push(...clientAddressFindings(seen));
+      await record();
+    });
   } else witness = JSON.parse(await readFile(witnessFile, 'utf8')) as Witness;
   if(phase === 'source') {
     expect(findings, 'See findings.json; switch DNS only after this source phase finishes').toEqual([]);

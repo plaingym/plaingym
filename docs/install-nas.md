@@ -367,9 +367,10 @@ middle, such as `127.0.0.1:${PROXY_PORT:-8090}:8080`, and use that port in the r
 
 1. **Point a name at your connection.** In your domain's DNS settings, add an **A record**:
    the name is `gym` (or whatever comes before your domain), and the value is your internet
-   connection's public IPv4 address. Leave out AAAA records. If your internet provider
-   changes your address from time to time, keep the record up to date, for example with
-   your router's or NAS's dynamic DNS feature.
+   connection's public IPv4 address. Leave out AAAA records (IPv6): the app can't tell
+   visitors who arrive over IPv6 apart, so they would all share one sign-in limit. If your
+   internet provider changes your address from time to time, keep the record up to date, for
+   example with your router's or NAS's dynamic DNS feature, set to update IPv4 only.
 2. **Forward ports 80 and 443 to the NAS.** In your router, forward TCP ports **80** and
    **443** to the NAS's address on your local network. The certificate authority checks
    the name on them, and members use them.

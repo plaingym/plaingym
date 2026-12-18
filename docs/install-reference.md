@@ -79,14 +79,16 @@ server.
 ## The DNS check
 
 The installer checks the hostname before it changes anything. A hostname must resolve (A,
-and AAAA if present) only to this server, or to Cloudflare's proxy.
+and AAAA if present) only to this server, or to Cloudflare's proxy. The check accepts an
+AAAA record that points here, but don't add one: the app can't tell visitors who arrive
+over IPv6 apart ([install, step 2](install.md#2-point-a-name-at-the-server)).
 
 * **The name doesn't resolve yet.** Check that its record points here. A recently added or
   changed record, including a cached "no such record" answer, can take until its TTL
   expires, which can be an hour or more. Retry afterwards.
 * **A confirmed address mismatch** needs a DNS-only record pointing here (or Cloudflare's
-  proxy, see [cloudflare.md](cloudflare.md)). If the server has no global IPv6 address,
-  remove the AAAA record or configure working public IPv6.
+  proxy, see [cloudflare.md](cloudflare.md)). If the address is an IPv6 one, remove the
+  AAAA record.
 * **"Could not query DNS".** When a hostname lookup fails, the installer also tries
   `api.ipify.org`. If neither query succeeds, check the server's DNS resolver and network
   connection.

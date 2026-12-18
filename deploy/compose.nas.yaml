@@ -55,6 +55,7 @@ services:
     # mode. The setup-link service prints the link.
     image: ${APP_IMAGE:?set an explicit version or digest}
     restart: "no"
+    # A first start that stopped partway is finished by the next one, without INIT_REGENERATE.
     command: [gym-app, init]
     user: "0"
     network_mode: none
@@ -343,6 +344,7 @@ configs:
 networks:
   database:
     internal: true
+  # IPv4 only, and no settings here, as in compose.yaml (deploy/README.md, "IPv4 and IPv6").
   web:
   # Caddy and the tunnel's container only.
   tunnel:

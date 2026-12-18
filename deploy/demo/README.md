@@ -65,9 +65,10 @@ the demo a domain of its own, such as `demo-example.org`, rather than a name und
 a domain that serves anything else: visitors write what sandboxes show. Create A
 records for the domain and its wildcard (`demo-example.org` and
 `*.demo-example.org`) pointing at the VPS, both **Proxied** through Cloudflare
-(recommended) or both DNS only. Add AAAA only if the server has working public
-IPv6. Create a token with **Zone Read** and **DNS Edit**, scoped to the domain's
-zone, and a dedicated S3-compatible bucket with object read/write/delete
+(recommended) or both DNS only. Don't add AAAA records: every visitor over IPv6 would
+share one address in the demo's limits (**IPv4 and IPv6** in
+[deploy/README.md](../README.md)). Create a token with **Zone Read** and **DNS Edit**,
+scoped to the domain's zone, and a dedicated S3-compatible bucket with object read/write/delete
 credentials. R2 uses region `auto`. These DNS records and API credentials are the
 only manual prerequisites.
 

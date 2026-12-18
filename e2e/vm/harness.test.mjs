@@ -6,6 +6,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { configuration } from './host.ts';
 import { summarizeMemory } from './memory-summary.ts';
+import { clientAddressFindings } from './client-address.ts';
 import { execFileSync } from 'node:child_process';
 
 const coverage = fileURLToPath(new URL('../coverage/', import.meta.url));
@@ -65,6 +66,13 @@ test('rejects different restore hostnames rather than silently testing a broken 
   const config = base();
   config.restore.url = 'https://different.example.org';
   await assert.rejects(load(config), /retains the gym hostname/);
+});
+test('the client address check expects an IPv4 visitor\'s own address, and the Docker gateway over IPv6', () => {
+  assert.deepEqual(clientAddressFindings('gateway=172.18.0.1\nipv4=198.51.100.2\nipv6=172.18.0.1\n'), []);
+  assert.deepEqual(clientAddressFindings('gateway=172.18.0.1\nipv4=198.51.100.2\nipv6=off\n'), []);
+  assert.match(clientAddressFindings('gateway=172.18.0.1\nipv4=172.18.0.1\nipv6=172.18.0.1\n').join(), /IPv4 visitor as 172\.18\.0\.1/);
+  assert.match(clientAddressFindings('gateway=172.18.0.1\nipv4=198.51.100.2\nipv6=2001:db8:51::\n').join(), /docs\/install\.md/);
+  assert.throws(() => clientAddressFindings(''), /no result/);
 });
 
 const MiB = 1024 ** 2;

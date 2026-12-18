@@ -41,6 +41,11 @@ browser. SMTP and payments use their offered skip choices. A browser CSV import
 and photo upload happen before backup-key confirmation, so the first scheduled
 snapshot contains both witnesses. The test waits for the real minute scheduler;
 it never edits a job, changes the clock or restarts the app to obtain that backup.
+Last, `client-address.sh` joins a network namespace to the host as a visitor and sends
+one refused sign-in to the published port over IPv4 and one over IPv6, then reads the
+address the app's sign-in limit recorded. The IPv4 visitor must be seen as itself. The
+IPv6 one is expected as the Docker gateway, as `docs/install.md` tells owners
+(`deploy/README.md`, **IPv4 and IPv6**); a guest without IPv6 skips that half.
 
 Restore retains the original gym hostname. Use that same URL on both targets
 and move DNS between phases. Both hosts need working public ACME challenges when

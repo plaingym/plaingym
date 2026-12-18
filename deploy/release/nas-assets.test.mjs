@@ -153,6 +153,12 @@ test('the NAS compose keeps compose.yaml\'s postgres, app and caddy settings but
   // Top level: the same networks plus the tunnel's and the updater's own, and the volumes plus the secrets volume
   // (compose.yaml's own init declares it too) and the origin volume.
   assert.ok(same(installer.networks, without(without(nas.networks, 'tunnel'), 'updater')));
+  // Any setting on Caddy's network, even a default one, makes Compose recreate it in an install that takes the new file,
+  // and an update that starts the app alone then leaves it stopped (deploy/README.md, "IPv4 and IPv6").
+  const { name: webName, ipam = {}, ...webSettings } = installer.networks.web;
+  assert.deepEqual([webName, ipam, webSettings], [`${installer.name}_web`, {}, {}], 'the web network has no settings');
+  assert.equal(installer.networks.database.internal, true, 'the database\'s network is internal');
+  assert.deepEqual(Object.keys(installer.services.postgres.networks), ['database'], 'PostgreSQL is on no published network');
   assert.ok('tunnel' in nas.networks && !nas.networks.tunnel?.internal, 'the tunnel\'s network reaches Cloudflare');
   assert.equal(nas.networks.updater.internal, undefined, 'the updater downloads release manifests');
   assert.deepEqual(Object.keys(nas.volumes).sort(), [...new Set([...Object.keys(installer.volumes), 'secrets', 'origin'])].sort());
