@@ -8,6 +8,10 @@ Reads never issue or reactivate codes. Staff create/replace and revoke actions
 increment the version and revision and audit only version metadata. Erased
 members cannot read, change or use codes.
 
+Replacing a gym's key (`gyms qr-key`, `createGymKeyReplacer` in `areas/settings/gym-keys.ts`) stores every active
+code's hash again under the new key at its current version, in the transaction that stores the key, so both change or
+neither does. `rehashCheckinCodes` writes 500 members per statement, which keeps the member locks short.
+
 `createQrCheckin` authenticates the code for one member, evaluates the same
 inactive/waiver/billing standing providers as name/PIN check-in, and records
 through the attendance service. Every session selection authenticates the QR

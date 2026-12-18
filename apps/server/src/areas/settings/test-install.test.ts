@@ -314,6 +314,21 @@ describe('at start', () => {
     expect(crossed.status).toBe(403);
     expect(JSON.stringify(crossed.json)).not.toContain('what was on');
   });
+  it('covers every gym of the install, a suspended one too, and leaves one being deleted alone', async () => {
+    const on = { billingEnabled: true, memberEmailsEnabled: true, memberSmsEnabled: true };
+    const active = await owner({ memberEmailsEnabled: true }), suspended = await owner({ ...on, status: 'suspended' });
+    const deleting = await owner({ ...on, status: 'deleting' }), before = await row(deleting.gymId);
+    const changed = await turnOffSwitchesForTestInstall({ scope: database.forGym, system: database.forSystem, clock });
+    expect(changed).toEqual(expect.arrayContaining([{ gymId: active.gymId, switches: ['memberEmailsEnabled'] },
+      { gymId: suspended.gymId, switches: ['billingEnabled', 'memberEmailsEnabled', 'memberSmsEnabled'] }]));
+    expect(changed.map(gym => gym.gymId)).not.toContain(deleting.gymId);
+    const after = await row(suspended.gymId);
+    expect(after.status).toBe('suspended');
+    expect(switchesOf(after)).toEqual({ billingEnabled: false, memberEmailsEnabled: false, memberSmsEnabled: false });
+    expect((await audits(suspended.gymId)).map(audit => [audit.actorKind, audit.targetId])).toEqual([['system', suspended.gymId]]);
+    expect(await row(deleting.gymId)).toEqual(before);
+    expect(await audits(deleting.gymId)).toEqual([]);
+  });
 });
 
 describe('bootstrap', () => {

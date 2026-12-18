@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
-import { and, eq, isNull } from 'drizzle-orm';
-import { assertRevised, forGym, members, revisionGuard, writeAudit } from '@plaingym/db';
+// eslint-disable-next-line database/system-tables -- One parameterized VALUES join on the gym-owned members table, used inside forGym only.
+import { and, eq, isNull, sql } from 'drizzle-orm';
+import { assertRevised, forGym, members, revisionGuard, writeAudit, type Transaction } from '@plaingym/db';
 import { AppError, type Clock } from '@plaingym/shared';
 import { portalRegenerateCheckinRequestSchema } from '@plaingym/shared/contracts';
 import { clock as defaultClock } from '../../core/clock.js';
@@ -14,6 +15,20 @@ export function deriveCheckinCode(key: Uint8Array, gymId: string, memberId: stri
   return 'pgci1_' + createHmac('sha256', key).update(JSON.stringify(['member-checkin-v1', gymId.toLowerCase(), memberId.toLowerCase(), version])).digest('base64url');
 }
 export const hashCheckinCode = (code: string) => createHash('sha256').update(code, 'utf8').digest('hex');
+/** Members whose code hashes one statement writes. */
+const hashChunk = 500;
+/**
+ * Stores each listed member's code hash again under `key`, at the version given, in one statement per 500 members.
+ * Runs in the caller's `forGym` transaction, which has locked the members and changes the gym's key with them.
+ */
+export async function rehashCheckinCodes(tx: Transaction, gymId: string, key: Uint8Array, coded: readonly { id: string; version: number }[]): Promise<void> {
+  for (let start = 0; start < coded.length; start += hashChunk) {
+    const rows = coded.slice(start, start + hashChunk)
+      .map(({ id, version }) => sql`(${id}::uuid, ${hashCheckinCode(deriveCheckinCode(key, gymId, id, version))}::text)`);
+    await tx.update(members).set({ checkinCodeHash: sql`fresh.hash` }).from(sql`(values ${sql.join(rows, sql`, `)}) as fresh(id, hash)`)
+      .where(and(eq(members.gymId, gymId), eq(members.id, sql`fresh.id`)));
+  }
+}
 function matches(left: string, right: string) {
   return timingSafeEqual(Buffer.from(hashCheckinCode(left), 'hex'), Buffer.from(hashCheckinCode(right), 'hex'));
 }

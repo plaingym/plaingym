@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, asc, desc, eq, gt, inArray, isNull, lt } from 'drizzle-orm';
-import { forGym, gyms, invoices, members, households, classTemplates, memberships, plans, paymentMethods, paymentAttempts,
+import { and, asc, desc, eq, gt, inArray, isNull, lt, ne } from 'drizzle-orm';
+import { forGym, forSystem, gyms, invoices, members, households, classTemplates, memberships, plans, paymentMethods, paymentAttempts,
   refunds, waiverTemplates, revisionGuard, assertRevised, writeAudit, type Transaction } from '@plaingym/db';
 import { AppError, type Clock } from '@plaingym/shared';
 import { localDate } from '@plaingym/shared/time';
@@ -67,15 +67,19 @@ function switchedOffNote(names: readonly SwitchName[]): string {
  * no member. Each change is audited as a system change and kept in the gym's settings, so the go-live checklist says
  * which switches were turned off. Turning the flag off later leaves them off until staff turn them on. A gym with every
  * switch already off is left alone. Returns the gyms it changed.
+ *
+ * Without `gyms` it covers every gym of the install, suspended ones too, since one can be resumed while the app runs.
+ * A gym being deleted is skipped: it never becomes active again, and its deletion needs its revision unchanged.
  */
 export async function turnOffSwitchesForTestInstall(options: {
-  gyms: () => Promise<readonly { gymId: string }[]>; scope?: typeof forGym; clock?: Clock;
-}): Promise<{ gymId: string; switches: SwitchName[] }[]> {
-  const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
+  gyms?: () => Promise<readonly { gymId: string }[]>; scope?: typeof forGym; system?: typeof forSystem; clock?: Clock;
+} = {}): Promise<{ gymId: string; switches: SwitchName[] }[]> {
+  const scope = options.scope ?? forGym, system = options.system ?? forSystem, clock = options.clock ?? defaultClock;
+  const list = options.gyms ?? (() => system(tx => tx.select({ gymId: gyms.id }).from(gyms).orderBy(asc(gyms.id))));
   const changed: { gymId: string; switches: SwitchName[] }[] = [];
-  for (const { gymId } of await options.gyms()) {
+  for (const { gymId } of await list()) {
     const names = await scope(gymId, async (tx) => {
-      const [before] = await tx.select(projection).from(gyms).where(eq(gyms.id, gymId)).for('update');
+      const [before] = await tx.select(projection).from(gyms).where(and(eq(gyms.id, gymId), ne(gyms.status, 'deleting'))).for('update');
       const on = before ? switchNames.filter(name => before[name]) : [];
       if (!before || !on.length) return [];
       const now = clock.now();

@@ -5,7 +5,7 @@ import { AppError, type Clock } from '@plaingym/shared';
 import { clock as defaultClock } from '../../core/clock.js';
 import { decryptSecret } from '../../core/secrets.js';
 import { newGymKey } from '../../core/tenancy-bootstrap.js';
-import { deriveCheckinCode, hashCheckinCode } from '../members/checkin-code.js';
+import { rehashCheckinCodes } from '../members/checkin-code.js';
 
 /** The gym's random 32-byte key, stored encrypted in `gyms.qr_key_encrypted` and restored with the gym.
  * Callers derive their own values with a domain-separated HMAC (household PINs, check-in codes). */
@@ -43,9 +43,7 @@ export function createGymKeyReplacer(options: { key: Buffer; scope?: typeof forG
       const live = and(eq(members.gymId, gymId), isNull(members.anonymizedAt));
       const coded = await tx.select({ id: members.id, version: members.checkinCodeVersion }).from(members)
         .where(and(live, isNotNull(members.checkinCodeHash))).for('update');
-      for (const member of coded)
-        await tx.update(members).set({ checkinCodeHash: hashCheckinCode(deriveCheckinCode(value, gymId, member.id, member.version)) })
-          .where(eq(members.id, member.id));
+      await rehashCheckinCodes(tx, gymId, value, coded);
       // A code regenerate or PIN save reads the key before its own transaction. Every member and household gets a new
       // revision, so one that read the old key before this commit answers a conflict instead of storing a value made with
       // it. The guards' expected values are unused.
