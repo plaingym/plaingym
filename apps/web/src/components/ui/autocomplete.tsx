@@ -5,19 +5,21 @@ import { Input } from './input.js';
 import { Label } from './label.js';
 
 /** One search/selection control. Suggestions stay in flow so scrollable dialogs never clip them. */
-export function Autocomplete({ label, value, query, options, onQueryChange, onChange, loading = false, required = false, disabled = false, emptyLabel, error = null }: {
+export function Autocomplete({ label, value, query, options, onQueryChange, onChange, loading = false, required = false, disabled = false, emptyLabel, error = null, selectMessage }: {
   label: string; value: string; query: string; options: readonly { id: string; label: string }[];
   onQueryChange(query: string): void; onChange(id: string): void; loading?: boolean; required?: boolean; disabled?: boolean;
   /** The status line when there are no options and nothing is loading. `null` hides the empty popup. */
   emptyLabel?: string | null;
   /** What's wrong with the field, shown under it, by a form that shows its own messages. */
   error?: string | null;
+  /** The browser's validation message when text is typed but no suggestion chosen, naming the kind of item (such as a household or a country). The default names none. */
+  selectMessage?: string;
 }) {
   const id = useId(), listId = id + '-list', input = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false), [active, setActive] = useState(0);
   const visible = open && !loading && !disabled, option = visible ? options[active] : undefined;
   const showPopup = open && !disabled && (loading || options.length > 0 || emptyLabel !== null);
-  useEffect(() => { input.current?.setCustomValidity(required && !value ? t('shell/shell:selectSuggestion') : ''); }, [required, value]);
+  useEffect(() => { input.current?.setCustomValidity(required && !value ? selectMessage ?? t('shell/shell:selectSuggestion') : ''); }, [required, value, selectMessage]);
   useEffect(() => { if (open) document.getElementById(id + '-option-' + active)?.scrollIntoView?.({ block: 'nearest' }); }, [active, open, id]);
   useEffect(() => { if (disabled) setOpen(false); }, [disabled]);
   function choose(item: { id: string; label: string }) { onQueryChange(item.label); onChange(item.id); setOpen(false); }

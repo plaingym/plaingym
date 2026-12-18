@@ -142,7 +142,7 @@ function HealthPanel({ gymId, owner, timezone, testInstall = false }: { gymId: s
   // Inside the admin shell's main, like every other admin page: one main landmark and the same header.
   return <Page>
     {/* Off through `aria-disabled` while a read runs: a disabled button would drop the keyboard focus, even on a 60 second poll. */}
-    <PageHeader title={label('title')} actions={<Button ref={refresh} variant="outline" className="aria-disabled:cursor-default aria-disabled:opacity-50" aria-disabled={query.isFetching}
+    <PageHeader title={label('title')} actions={<Button ref={refresh} variant="outline" className="aria-disabled:cursor-default aria-disabled:bg-muted aria-disabled:text-muted-foreground" aria-disabled={query.isFetching}
       onClick={() => { if (!query.isFetching) void cache.invalidateQueries({ queryKey: ['health', gymId] }); }}>{label('refresh')}</Button>}/>
     {/* A local test install: what it holds back, and what ends it. */}
     {testInstall && <Alert variant="warning" data-testid="test-install-notice"><p className="font-semibold">{t('shell/test-install:healthTitle')}</p>

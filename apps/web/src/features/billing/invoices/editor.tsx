@@ -3,6 +3,7 @@ import { useState, type FormEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { localDate } from '@plaingym/shared/time';
 import { useBootstrap } from '../../../app/context.js';
+import { t } from '../../../lib/i18n.js';
 import { invoiceError, type InvoiceClient } from './api.js';
 import { amountInputPattern, text, money, parseMinorUnits } from './format.js';
 import { Button } from '../../../components/ui/button.js';
@@ -51,7 +52,7 @@ export function OneOffEditor({ gymId, householdId, custom, catalog, client, clos
       <fieldset disabled={busy} className="min-w-0 space-y-4">
         {!householdId && <>
           <Autocomplete label={text('searchHousehold')} query={search} value={chosen} onQueryChange={setSearch} onChange={setChosen}
-            options={(homes.data?.data ?? []).map(home => ({ id: home.id, label: home.name }))} loading={homes.isPending} required />
+            options={(homes.data?.data ?? []).map(home => ({ id: home.id, label: home.name }))} loading={homes.isPending} required selectMessage={t('shell/shell:selectHousehold')} />
           {homes.isPending && <LoadingState/>}{homes.isError && !homes.data && <ErrorState onRetry={() => void homes.refetch()}/>}
           {/* Only when the search may have more matches than it shows. */}
           {(homes.data?.data.length ?? 0) >= 25 && <p className="text-sm text-muted-foreground">{text('householdSearchHelp')}</p>}

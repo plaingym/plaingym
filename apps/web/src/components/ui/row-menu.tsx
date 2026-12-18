@@ -34,7 +34,7 @@ export function RowMenu({ label, items, disabled = false, className }: {
   disabled?: boolean;
   className?: string;
 }) {
-  const [open, setOpen] = useState(false), start = useRef<'first' | 'last'>('first');
+  const [open, setOpen] = useState(false), [refocus, setRefocus] = useState(false), start = useRef<'first' | 'last'>('first');
   const trigger = useRef<HTMLButtonElement>(null), menu = useRef<HTMLDivElement>(null);
   const enabled = () => [...(menu.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ?? [])];
   // The button can turn disabled under an open menu, by its own prop or by a fieldset around it, which renders
@@ -42,10 +42,27 @@ export function RowMenu({ label, items, disabled = false, className }: {
   useEffect(() => {
     const button = trigger.current;
     if (!open || !button) return;
-    const observer = new MutationObserver(() => { if (button.matches(':disabled')) setOpen(false); });
+    const observer = new MutationObserver(() => { if (button.matches(':disabled')) { setRefocus(true); setOpen(false); } });
     observer.observe(button.ownerDocument.body, { subtree: true, attributes: true, attributeFilter: ['disabled'] });
     return () => observer.disconnect();
   }, [open]);
+  // The closing menu's focus return does nothing on a disabled button, so once the button is enabled again it takes
+  // the focus back, unless something else has it by then.
+  useEffect(() => {
+    const button = trigger.current;
+    if (!refocus || !button) return;
+    const back = () => {
+      if (button.matches(':disabled')) return false;
+      const active = button.ownerDocument.activeElement;
+      if (!active || active === button.ownerDocument.body || !active.isConnected) button.focus({ preventScroll: true });
+      setRefocus(false);
+      return true;
+    };
+    if (back()) return;
+    const observer = new MutationObserver(back);
+    observer.observe(button.ownerDocument.body, { subtree: true, attributes: true, attributeFilter: ['disabled'] });
+    return () => observer.disconnect();
+  }, [refocus]);
   function move(event: KeyboardEvent<HTMLDivElement>) {
     const all = enabled(), at = all.indexOf(document.activeElement as HTMLButtonElement);
     const next = event.key === 'ArrowDown' ? all[(at + 1) % all.length] : event.key === 'ArrowUp' ? all.at(at < 0 ? -1 : at - 1)
@@ -86,7 +103,7 @@ export function RowMenu({ label, items, disabled = false, className }: {
       className="z-50 grid w-max min-w-44 max-w-[min(20rem,calc(100vw-1rem))] rounded-md border border-border bg-card p-1 text-sm text-card-foreground shadow-lg outline-none">
       {items.map((item, index) => <button key={index} type="button" role="menuitem" tabIndex={-1} disabled={item.disabled}
         aria-label={item.ariaLabel} onClick={() => choose(item)}
-        className={cn('flex min-h-11 w-full items-center rounded-sm px-3 py-2 text-left font-medium hover:bg-muted focus-visible:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50',
+        className={cn('flex min-h-11 w-full items-center rounded-sm px-3 py-2 text-left font-medium hover:bg-muted focus-visible:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:text-muted-foreground',
           item.destructive && 'text-destructive')}>{item.label}</button>)}
     </Popover.Content>
   </Popover.Root>;

@@ -86,6 +86,32 @@ it.each(['the fieldset around it', 'its own prop'])('closes when %s disables its
   expect(screen.getByRole('button', { name: 'More actions for Ada' }).getAttribute('aria-expanded')).toBe('false');
 });
 
+it.each(['the fieldset around it', 'its own prop'])('puts focus back on the button when %s enables it again after closing the menu', async by => {
+  const tree = (disabled: boolean) => <fieldset disabled={disabled && by !== 'its own prop'}>
+    <RowMenu label="More actions for Ada" items={[{ label: 'Archive', onSelect: vi.fn() }]} disabled={disabled && by === 'its own prop'} />
+  </fieldset>;
+  const view = render(tree(false));
+  await userEvent.click(screen.getByRole('button', { name: 'More actions for Ada' }));
+  view.rerender(tree(true));
+  await waitFor(() => expect(menu()).toBeNull());
+  view.rerender(tree(false));
+  const button = screen.getByRole('button', { name: 'More actions for Ada' });
+  await waitFor(() => expect(document.activeElement).toBe(button));
+});
+
+it('leaves focus alone when something else has it once the button is enabled again', async () => {
+  const tree = (disabled: boolean) => <div><RowMenu label="More actions for Ada" items={[{ label: 'Archive', onSelect: vi.fn() }]} disabled={disabled} />
+    <button type="button">Next row</button></div>;
+  const view = render(tree(false));
+  await userEvent.click(screen.getByRole('button', { name: 'More actions for Ada' }));
+  view.rerender(tree(true));
+  await waitFor(() => expect(menu()).toBeNull());
+  screen.getByRole('button', { name: 'Next row' }).focus();
+  view.rerender(tree(false));
+  await new Promise(resolve => setTimeout(resolve, 20));
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Next row' }));
+});
+
 it('cannot open while disabled, and renders nothing without items', () => {
   expect((mount([{ label: 'Archive', onSelect: vi.fn() }], true) as HTMLButtonElement).disabled).toBe(true);
   cleanup();

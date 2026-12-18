@@ -35,7 +35,7 @@ export function ErrorState({ title = t('shell/shell:error'), message, onRetry, r
       <p className="font-semibold">{title}</p>
       {message && <p className="text-sm text-muted-foreground">{message}</p>}
     </div>
-    {onRetry && <Button variant="outline" className="aria-disabled:cursor-default aria-disabled:opacity-50" aria-disabled={retryBusy || undefined}
+    {onRetry && <Button variant="outline" className="aria-disabled:cursor-default aria-disabled:bg-muted aria-disabled:text-muted-foreground" aria-disabled={retryBusy || undefined}
       onClick={retryBusy ? undefined : onRetry} disabled={retryDisabled}>{retryLabel}</Button>}
   </div>;
 }

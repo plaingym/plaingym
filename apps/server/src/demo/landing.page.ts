@@ -72,8 +72,8 @@ const primary = `${button} ${actionLayout} dark:bg-teal-700 dark:text-white dark
 const secondary = `${secondaryButton} ${actionLayout} dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100 dark:hover:not-disabled:bg-gray-800 dark:active:not-disabled:bg-gray-700`;
 // On the brand band the actions invert, and the keyboard ring is white in both themes.
 const bandRing = 'outline-offset-2 focus-visible:outline-2 focus-visible:outline-white';
-const bandPrimary = `${buttonControl} ${actionLayout} ${bandRing} bg-white text-teal-900 hover:not-disabled:bg-teal-50 active:not-disabled:bg-teal-100`;
-const bandSecondary = `${buttonControl} gap-2 whitespace-nowrap ${bandRing} border border-white/70 text-white hover:bg-white/15 active:bg-white/25`;
+const bandPrimary = `${buttonControl} ${actionLayout} ${bandRing} bg-white text-teal-900 hover:not-disabled:bg-teal-50 active:not-disabled:bg-teal-100 disabled:opacity-50`;
+const bandSecondary = `${buttonControl} gap-2 whitespace-nowrap ${bandRing} border border-white/70 text-white hover:bg-white/15 active:bg-white/25 disabled:opacity-50`;
 const navLink = `${control} ${ring} px-2 text-center text-sm text-muted-foreground hover:bg-muted hover:text-foreground active:bg-secondary max-lg:leading-tight max-lg:whitespace-normal lg:px-3 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-white dark:active:bg-gray-700`;
 const compactAction = 'max-lg:gap-1 max-lg:px-2 max-lg:leading-tight max-lg:whitespace-normal';
 // Inside a menu panel the ring sits inside the item, so the panel's edge never clips it.

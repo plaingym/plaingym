@@ -21,10 +21,12 @@ export function waiverDocumentView(template: WaiverTemplate, t: Translator, href
 /** The public pages' own policy (`/trial`, `/drop-in`, `/join`): script, styles, images and fonts from the app only. */
 export const publicPageDirectives = ["default-src 'none'", "script-src 'self'", "style-src 'self'", "font-src 'self'", "connect-src 'self'", "img-src 'self'", "base-uri 'none'",
   "form-action 'self'", "frame-src 'self'", "frame-ancestors 'none'"];
-export const buttonControl = 'inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-center font-semibold disabled:opacity-50 transition-colors motion-reduce:transition-none';
+export const buttonControl = 'inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-center font-semibold transition-colors motion-reduce:transition-none';
+/** A disabled public button shows the muted fill and readable muted text, not a half-faded button. */
+const disabledLook = 'disabled:bg-muted disabled:text-muted-foreground';
 const buttonFocus = 'outline-offset-2 focus-visible:outline-2 focus-visible:outline-ring dark:focus-visible:outline-teal-300';
-export const button = `${buttonControl} ${buttonFocus} bg-primary px-4 py-3 text-primary-foreground hover:not-disabled:bg-primary/90 active:not-disabled:bg-primary/80`;
-export const secondaryButton = `${buttonControl} ${buttonFocus} border border-border bg-background px-4 py-3 text-foreground hover:not-disabled:bg-muted active:not-disabled:bg-secondary`;
+export const button = `${buttonControl} ${buttonFocus} bg-primary px-4 py-3 text-primary-foreground hover:not-disabled:bg-primary/90 active:not-disabled:bg-primary/80 ${disabledLook} disabled:ring-1 disabled:ring-inset disabled:ring-border`;
+export const secondaryButton = `${buttonControl} ${buttonFocus} border border-border bg-background px-4 py-3 text-foreground hover:not-disabled:bg-muted active:not-disabled:bg-secondary ${disabledLook}`;
 /** Shared with other server-rendered pages (the staff invitation): this file's classes are the ones the public stylesheet holds. */
 export const inputClass = 'block min-h-11 w-full rounded-md border border-border bg-background px-3 py-2 text-base aria-invalid:border-2 aria-invalid:border-destructive';
 export const checkboxClass = 'h-6 w-6 shrink-0 aria-invalid:outline-2 aria-invalid:outline-destructive';

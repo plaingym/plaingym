@@ -26,6 +26,6 @@ export function CountrySearch({ label, value, onChange, required = false, disabl
   }, [query, language, value]);
   // A name typed without picking its country is no choice: it holds the form back even where the country is optional.
   return <Autocomplete label={label} value={value} query={query} options={options} required={required || (!value && query.trim() !== '')} disabled={disabled}
-    onQueryChange={setQuery} onChange={onChange} error={error}
+    onQueryChange={setQuery} onChange={onChange} error={error} selectMessage={t('settings/language:selectCountry')}
     emptyLabel={query.trim() ? t('settings/language:noCountry') : t('settings/language:typeCountry')} />;
 }
