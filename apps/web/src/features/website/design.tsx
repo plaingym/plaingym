@@ -59,6 +59,14 @@ async function answer(response: Response): Promise<WebsiteDesignState> {
   }
   return parseResponse(websiteDesignResponseSchema, await response.json()).data;
 }
+/** A stored stylesheet this release's check refuses: the website can't serve it, so it asks for a fixed upload. */
+function CssRefusal({ which, refusal }: { which: 'Draft' | 'Published'; refusal: NonNullable<WebsiteDesign['cssRefusal']> }) {
+  const reason = text('cssWhy.' + refusal.reason) + (refusal.line ? ' ' + text('css.line', { line: String(refusal.line) }) : '');
+  return <section className="space-y-2 rounded-lg border border-destructive p-4" aria-label={text('cssRefusedTitle' + which)}>
+    <h3 className="text-base font-semibold">{text('cssRefusedTitle' + which)}</h3>
+    <p className="text-sm [overflow-wrap:anywhere]">{text('cssRefusedBody' + which, { reason })}</p>
+  </section>;
+}
 async function base64Of(file: File) {
   let binary = '';
   for (const byte of new Uint8Array(await file.arrayBuffer())) binary += String.fromCharCode(byte);
@@ -133,6 +141,8 @@ export function WebsiteDesignSettings() {
         className="inline-flex min-h-11 items-center justify-center rounded-md border border-border px-4 font-medium underline-offset-4 hover:bg-muted">{text('kit')}</a>
     </div>
     <FormMessage message={shown}/>
+    {draft?.cssRefusal && <CssRefusal which="Draft" refusal={draft.cssRefusal}/>}
+    {published?.cssRefusal && <CssRefusal which="Published" refusal={published.cssRefusal}/>}
     {!!design.warnings?.length && <section className="space-y-2 rounded-lg border border-border p-4" aria-label={text('warningsTitle')}>
       <h3 className="text-base font-semibold">{text('warningsTitle')}</h3>
       <p className="text-sm text-muted-foreground">{text('warningsHelp')}</p>

@@ -4,14 +4,14 @@ import walk from 'css-tree/walker';
 import generate from 'css-tree/generator';
 import type { CssNode, List, Url } from 'css-tree';
 import { AppError } from '@plaingym/shared';
-import { maxWebsiteDesignCssBytes } from '@plaingym/shared/contracts';
+import { maxWebsiteDesignCssBytes, type WebsiteDesignCssRefusal } from '@plaingym/shared/contracts';
 
 /**
  * Why a stylesheet was refused, for the admin to explain: it doesn't parse, is too large, imports another stylesheet,
  * names a file that isn't one of the design's assets, uses a legacy script hook, writes a name with an escape (which
  * could hide one of these), or holds text that would close a style element.
  */
-export type DesignCssRefusal = 'parse' | 'too_large' | 'import' | 'url' | 'script' | 'escape' | 'style_end';
+export type DesignCssRefusal = WebsiteDesignCssRefusal;
 
 export function refuseCss(reason: DesignCssRefusal, line?: number, detail?: string): never {
   throw new AppError('invalid_request', 'The stylesheet was refused.', { css: [reason],
@@ -144,8 +144,8 @@ export function checkDesignCss(source: string, assets: ReadonlyMap<string, strin
 /**
  * Loaded before a stylesheet that replaces the default theme: box sizing, no page margin, images that fit their
  * container, and the screen-reader-only text the pages use, which must stay hidden whatever the design. The skip link
- * (`pg-skip-link`) stays off screen until it has keyboard focus, by a rule that outweighs one class, so a design's
- * plain link styles don't show it on every page.
+ * (`pg-skip-link`) is kept off screen here too, by a rule that outweighs one class: the design kit's pages load this
+ * stylesheet but not `designGuardCss`, whose stronger rule covers the website in both modes.
  */
 const offScreen = 'position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0';
 export const designBaseCss = '*,::before,::after{box-sizing:border-box}body{margin:0}img{max-width:100%;height:auto}'
@@ -155,14 +155,16 @@ export const designBaseCss = '*,::before,::after{box-sizing:border-box}body{marg
   + 'summary{cursor:pointer}\n';
 
 /**
- * Loaded after every design: the footer's Source code link (`/source`) stays shown. Each selector carries two `:not(#…)`
- * (two IDs' weight, though no element has those IDs), so a design's rules, `!important` ones included, can't change the
- * display, visibility or opacity of the footer, the link or the elements around it unless they are written to outweigh
- * two IDs on purpose. Other properties (size, position, colour) stay the design's to set. The display values
- * are the default theme's own, so the guard changes nothing on a page whose design leaves the footer alone.
+ * Loaded after every design, in both modes. The footer's Source code link (`/source`) stays shown: each selector carries
+ * two `:not(#…)` (two IDs' weight, though no element has those IDs), so a design's rules, `!important` ones included,
+ * can't change the display, visibility or opacity of the footer, the link or the elements around it unless they are
+ * written to outweigh two IDs on purpose. Other properties (size, position, colour) stay the design's to set. The
+ * display values are the default theme's own, so the guard changes nothing on a page whose design leaves the footer alone.
+ * The skip link (`pg-skip-link`) stays off screen until it has keyboard focus, by a rule of one ID's weight, so a
+ * design's own link styles (`.pg-page a{position:static}`) don't show it on every page.
  */
 const kept = ':not(#pg-keep):not(#pg-keep-source)', source = ':has(a[href="/source"])';
-export const designGuardCss = `\nbody>footer${kept}{display:block!important}`
+export const designGuardCss = `\n.pg-skip-link:not(:focus):not(#pg-keep){${offScreen}}\nbody>footer${kept}{display:block!important}`
   + `body>footer${kept} ${source}${kept}{visibility:visible!important;opacity:1!important}`
   + `body>footer${kept}>div${source}${kept}{display:grid!important}`
   + `body>footer${kept} nav${source}${kept}{display:block!important}`
@@ -170,4 +172,4 @@ export const designGuardCss = `\nbody>footer${kept}{display:block!important}`
   + `body>footer${kept} li${source}${kept}{display:list-item!important}`
   + `body>footer${kept} a[href="/source"]${kept}{display:inline-flex!important;visibility:visible!important;opacity:1!important}\n`;
 /** Changes with the app's own CSS around a design, so a release that changes it gives designs new addresses. */
-export const designFrameVersion = '2';
+export const designFrameVersion = '3';

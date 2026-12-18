@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
-import { checkDesignCss } from './design.css.js';
+import { checkDesignCss, designBaseCss, designGuardCss } from './design.css.js';
 
 const assets = new Map([['hero.jpg', '0123456789abcdef0123456789abcdef.jpg'], ['brand.woff2', 'fedcba9876543210fedcba9876543210.woff2']]);
 const refusal = (source: string) => {
@@ -8,6 +8,13 @@ const refusal = (source: string) => {
   catch (error) { return (error as { code: string; details: { css: string[]; line?: string[] } }); }
   throw new Error('Expected a refusal');
 };
+
+describe('the app\'s own CSS around a design', () => {
+  it('keeps the skip link off screen until focused in the guard, and in the base reset the design kit ships without it', () => {
+    expect(designGuardCss).toContain('.pg-skip-link:not(:focus):not(#pg-keep){position:absolute;width:1px;height:1px;');
+    expect(designBaseCss).toContain('.pg-skip-link:not(:focus){position:absolute;width:1px;height:1px;');
+  });
+});
 
 describe('a design stylesheet', () => {
   it('rewrites each asset address to its content-hashed file and reports the names used', () => {

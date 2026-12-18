@@ -83,6 +83,11 @@ your file there instead), uses `expression()`, `behavior` or `-moz-binding`, wri
 `</style`, has a CSS error or is over 200 KB. Images (PNG, JPEG, WebP) and WOFF2 fonts: at most 40 files, 2 MB each
 and 5 MB in all.
 
+The check can get stricter in a later release. If your saved or published stylesheet no longer passes it, the
+Design panel says so with the reason, and your website loads none of that stylesheet's styles until you upload a
+fixed one (and publish it). Pages saved by a newer version of the app that this version can't read are listed in
+the panel with **Remove** only; they still count toward the limit of 10 pages.
+
 Keep the footer's **Source code** link visible: the app's license asks that visitors can reach it. The app always
 renders the link and keeps a guard on the footer and the link's own elements against `display`, `visibility` and
 `opacity` changes, but it can't stop every way of hiding it (the footer's own opacity, a zero font size, a position

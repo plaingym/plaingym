@@ -7,7 +7,7 @@ import {
   maxWebsiteDesignAssetBytes, maxWebsiteDesignAssets, maxWebsiteDesignAssetsBytes, maxWebsitePages, removeWebsiteDesignAssetRequestSchema,
   moveWebsiteDesignPageRequestSchema, removeWebsiteDesignPageRequestSchema, saveWebsiteDesignPageRequestSchema, saveWebsiteDesignPartialRequestSchema, saveWebsiteDesignRequestSchema,
   uploadWebsiteDesignAssetRequestSchema, websiteDesignAssetNameSchema, websiteDesignAssetTypes, websiteDesignPublishedRequestSchema,
-  websiteDesignRevisionRequestSchema, websitePageSlugSchema, websitePartialNames, type WebsiteDesign, type WebsiteDesignMode,
+  websiteDesignCssRefusals, websiteDesignRevisionRequestSchema, websitePageSlugSchema, websitePartialNames, type WebsiteDesign, type WebsiteDesignCssRefusal, type WebsiteDesignMode,
   type WebsiteDesignState, type WebsiteDesignWarning, type WebsitePartialName,
 } from '@plaingym/shared/contracts';
 import { z } from 'zod';
@@ -151,9 +151,15 @@ export async function readSiteDesign(tx: Transaction, gymId: string, read: SiteD
     assets: assetFiles(storedAssets(row.assets)), partials, pages: pages.map(({ slug, title }) => ({ slug, title })), ...(asked ? { page: asked } : {}) };
 }
 
-function view(row: Row): WebsiteDesign {
-  const parts = storedParts(row.parts);
+/** The slugs of stored pages this release can't read: they count toward the page limit and can only be removed. */
+const unreadableSlugs = (parts: StoredParts) => pageEntries(parts.stored).flatMap((entry) => {
+  const slug = slugOf(entry);
+  return typeof slug === 'string' && slug && !storedPageSchema.safeParse(entry).success ? [slug] : [];
+});
+function view(row: Row, cssRefusal?: WebsiteDesign['cssRefusal']): WebsiteDesign {
+  const parts = storedParts(row.parts), unreadable = unreadableSlugs(parts);
   return { id: row.id, status: row.status as Status, mode: row.mode as WebsiteDesignMode, revision: row.revision, cssBytes: row.cssBytes,
+    ...(unreadable.length ? { unreadablePages: unreadable } : {}), ...(cssRefusal ? { cssRefusal } : {}),
     assets: storedAssets(row.assets).map((asset) => ({ name: asset.name, contentType: asset.contentType, bytes: asset.bytes, file: assetFile(asset) })),
     publishedAt: row.publishedAt?.toISOString() ?? null,
     partials: websitePartialNames.flatMap((name) => { const stored = partialOf(parts, name); return stored ? [{ name, bytes: bytesOf(stored.html) }] : []; }),
@@ -289,9 +295,39 @@ export function createDesignService(options: DesignOptions = {}) {
       return warnings;
     } catch { return []; }
   }
+  /**
+   * What serving a stored design's stylesheet would use, checked from the stored source and kept by version (the
+   * served stylesheets share `cache`); a refusal is kept too. Undefined when the file can't be read: that says
+   * nothing about the check.
+   */
+  async function served(gymId: string, row: Row): Promise<{ css: string } | { refusal: NonNullable<WebsiteDesign['cssRefusal']> } | undefined> {
+    const key = gymId + ':' + designVersion(row), kept = cache.get(key), refusal = refused.get(key);
+    if (kept !== undefined) return { css: kept };
+    if (refusal) return { refusal };
+    try {
+      const { css } = checkDesignCss(await readCss(gymId, row.cssKey!), assetFiles(storedAssets(row.assets)));
+      const text = (row.mode === 'replace' ? designBaseCss : '') + css + designGuardCss;
+      remember(cache, key, text);
+      return { css: text };
+    } catch (error) {
+      const reason = error instanceof AppError && error.code === 'invalid_request' ? error.details?.css?.[0] : undefined;
+      if (!reason || !(websiteDesignCssRefusals as readonly string[]).includes(reason)) return undefined;
+      const line = Number(error instanceof AppError ? error.details?.line?.[0] : undefined);
+      const found = { reason: reason as WebsiteDesignCssRefusal, ...(Number.isInteger(line) && line > 0 ? { line } : {}) };
+      remember(refused, key, found);
+      return { refusal: found };
+    }
+  }
+  /** Why today's check refuses a design's stored stylesheet, when it does: the website can't serve it then. */
+  async function refusalOf(gymId: string, row: Row | undefined) {
+    if (!row?.cssKey) return undefined;
+    const answer = await served(gymId, row);
+    return answer && 'refusal' in answer ? answer.refusal : undefined;
+  }
   async function state(gymId: string): Promise<WebsiteDesignState> {
     const { draft, published, previous } = byStatus(await rows(gymId)), warnings = await warningsFor(gymId, draft);
-    return { draft: draft ? view(draft) : null, published: published ? view(published) : null, previous: previous ? view(previous) : null,
+    const [draftRefusal, publishedRefusal] = await Promise.all([refusalOf(gymId, draft), refusalOf(gymId, published)]);
+    return { draft: draft ? view(draft, draftRefusal) : null, published: published ? view(published, publishedRefusal) : null, previous: previous ? view(previous) : null,
       ...(warnings.length ? { warnings } : {}) };
   }
   /** A stored file's bytes, or null when it is gone. */
@@ -398,12 +434,13 @@ export function createDesignService(options: DesignOptions = {}) {
         return [];
       });
     },
-    /** Removes an extra page from the draft. */
+    /** Removes an extra page from the draft, by the slug of any stored page, also one this release can't read. */
     async removePage(context: MutationContext, body: unknown) {
       const input = removeWebsiteDesignPageRequestSchema.parse(body);
       return run(context, async (tx) => {
         const draft = await draftFor(tx, context, input.revision), parts = storedParts(draft.parts);
-        if (!pagesOf(parts).some((page) => page.slug === input.slug)) missing('Page not found');
+        // Any stored entry goes, also one this release can't read (it counts toward the limit but can't be shown).
+        if (!pageEntries(parts.stored).some((entry) => slugOf(entry) === input.slug)) missing('Page not found');
         const after = await change(tx, draft, { parts: withPages(parts, (stored) => stored.filter((entry) => slugOf(entry) !== input.slug)) });
         await audit(tx, context, 'page_removed', after, summary(draft));
         return [];
@@ -539,6 +576,8 @@ export type DesignService = ReturnType<typeof createDesignService>;
  * Warnings are kept the same way, by gym and stylesheet hash.
  */
 const cache = new Map<string, string>(), warned = new Map<string, WebsiteDesignWarning[]>();
+/** Why the check refuses a stored stylesheet, by gym and version; the admin shows it. */
+const refused = new Map<string, NonNullable<WebsiteDesign['cssRefusal']>>();
 const cacheLimit = 64;
 function remember<T>(map: Map<string, T>, key: string, value: T) {
   if (map.size >= cacheLimit) map.delete(map.keys().next().value!);

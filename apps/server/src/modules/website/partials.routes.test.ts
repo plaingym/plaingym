@@ -309,6 +309,40 @@ describe('moving a page', () => {
     expect((await stored()).pages[1]).toEqual(unreadable);
   });
 
+  it('lists a stored page it can\'t read, removes it by slug, and then saves a new page', async () => {
+    await clear(); await clear(gymB);
+    const first = await designs.savePage(owner, { revision: null, slug: 'kids', title: 'Kids', html: '<p>One</p>' });
+    await designs.publish(owner, { revision: first.draft!.revision });
+    // The published design holds a page a newer release wrote; a draft started from it carries it along.
+    const unreadable = { slug: 'future', title: 'x'.repeat(500), html: '<p>Newer</p>', extra: true };
+    await db.forGym(gymA, async (tx) => {
+      const [row] = await tx.select().from(websiteDesigns);
+      await tx.update(websiteDesigns).set({ parts: { ...(row!.parts as object), pages: [...(row!.parts as { pages: unknown[] }).pages, unreadable] } }).where(eq(websiteDesigns.id, row!.id));
+    });
+    let design = await designs.savePage(owner, { revision: null, slug: 'p1', title: 'P1', html: '<p>1</p>' });
+    for (let at = 2; at <= 8; at += 1) design = await designs.savePage(owner, { revision: design.draft!.revision, slug: 'p' + at, title: 'P' + at, html: '<p>x</p>' });
+    expect(design.draft!.pages).toHaveLength(9);
+    expect(design.draft!.unreadablePages).toEqual(['future']);
+    expect(design.published!.unreadablePages).toEqual(['future']);
+    // Ten stored pages, nine readable: a new page is over the limit until the unreadable one goes.
+    await expect(designs.savePage(owner, { revision: design.draft!.revision, slug: 'p9', title: 'P9', html: '<p>x</p>' }))
+      .rejects.toMatchObject({ details: { page: ['count'] } });
+    design = await designs.state(gymA);
+    // Another gym's staff can't remove it, and gym B reads no such page.
+    expect((await send('DELETE', '/api/website/design/pages', { revision: design.draft!.revision, slug: 'future' }, app(gymB, staff(gymB)))).status).toBe(409);
+    expect((await designs.state(gymB)).draft).toBeNull();
+    // A stale revision is a conflict; the right one removes the entry and only from the draft.
+    expect((await send('DELETE', '/api/website/design/pages', { revision: design.draft!.revision - 1, slug: 'future' })).status).toBe(409);
+    expect((await send('DELETE', '/api/website/design/pages', { revision: design.draft!.revision, slug: 'missing' })).status).toBe(404);
+    design = await state(await send('DELETE', '/api/website/design/pages', { revision: design.draft!.revision, slug: 'future' }));
+    expect(design.draft!.unreadablePages).toBeUndefined();
+    expect(design.draft!.pages.map((page) => page.slug)).toEqual(['kids', ...Array.from({ length: 8 }, (_, at) => 'p' + (at + 1))]);
+    expect(design.published!.unreadablePages).toEqual(['future']);
+    expect(design.published!.pages.map((page) => page.slug)).toEqual(['kids']);
+    design = await designs.savePage(owner, { revision: design.draft!.revision, slug: 'p9', title: 'P9', html: '<p>x</p>' });
+    expect(design.draft!.pages).toHaveLength(10);
+  });
+
   it('never moves another gym\'s pages', async () => {
     await clear(); await clear(gymB);
     let design = await designs.savePage(owner, { revision: null, slug: 'kids', title: 'Kids', html: '<p>One</p>' });

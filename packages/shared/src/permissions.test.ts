@@ -86,6 +86,12 @@ describe('staff permissions', () => {
     it(`denies unauthenticated access to ${permission}`, () =>
       expect(canStaff([], permission)).toBe(false));
   }
+  it('gives every role that manages settings the staff capability too', () => {
+    // The website design's draft preview needs settings.manage and loads coach photos through a route that needs staff.manage.
+    for (const role of staffRoles)
+      if (canStaff([role], 'settings.manage')) expect(canStaff([role], 'staff.manage'), role).toBe(true);
+  });
+
   it('combines explicitly assigned roles', () => {
     expect(canStaff(['coach', 'front_desk'], 'medical.read')).toBe(true);
     expect(canStaff(['coach', 'front_desk'], 'refunds.create')).toBe(false);

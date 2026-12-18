@@ -57,15 +57,29 @@ function PageRow({ page, first, last, draft, busy, change, refuse }:
         onChange={(event) => { const input = event.currentTarget; void replace(input.files?.[0]).finally(() => { input.value = ''; }); }}/></Label>
     <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
       <Button type="button" variant="outline" disabled={busy || first}
+        aria-label={text('movePageUpNamed', { title: page.title })}
         onClick={() => void change('/pages/move', 'POST', { revision, slug: page.slug, direction: 'up' }, 'pageMoved')}>{text('movePageUp')}</Button>
-      <Button type="button" variant="outline" disabled={busy || last}
+      <Button type="button" variant="outline" disabled={busy || last} aria-label={text('movePageDownNamed', { title: page.title })}
         onClick={() => void change('/pages/move', 'POST', { revision, slug: page.slug, direction: 'down' }, 'pageMoved')}>{text('movePageDown')}</Button>
     </div>
     {draft && <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
-      <a href={'/api/website/design/preview?p=' + encodeURIComponent(page.slug)} target="_blank" rel="noreferrer" className={linkButton}>{text('previewPage')}</a>
-      <Button type="button" variant="outline" disabled={busy} onClick={() => void change('/pages', 'DELETE', { revision, slug: page.slug }, 'pageRemoved')}>
+      <a href={'/api/website/design/preview?p=' + encodeURIComponent(page.slug)} target="_blank" rel="noreferrer" className={linkButton}
+        aria-label={text('previewPageNamed', { title: page.title })}>{text('previewPage')}</a>
+      <Button type="button" variant="outline" disabled={busy} aria-label={text('removePageNamed', { title: page.title })}
+        onClick={() => void change('/pages', 'DELETE', { revision, slug: page.slug }, 'pageRemoved')}>
         {text('removePage')}</Button>
     </div>}
+  </li>;
+}
+
+/** A stored page this release can't read (saved by a newer version): it counts toward the limit, so it can only be removed. */
+function UnreadablePageRow({ slug, draft, busy, change }: { slug: string } & Pick<DesignHtmlProps, 'draft' | 'busy' | 'change'>) {
+  return <li className="grid min-w-0 gap-3 rounded-md border border-border p-3">
+    <span className="min-w-0"><code className="break-all">{slug}</code>{' '}
+      <span className="text-sm text-muted-foreground">{text('pageUnreadable')}</span></span>
+    {draft ? <div><Button type="button" variant="outline" disabled={busy} aria-label={text('removePageNamed', { title: slug })}
+      onClick={() => void change('/pages', 'DELETE', { revision: draft.revision, slug }, 'pageRemoved')}>{text('removePage')}</Button></div>
+      : <p className="text-sm text-muted-foreground">{text('pageUnreadableNoDraft')}</p>}
   </li>;
 }
 
@@ -74,7 +88,8 @@ function PageRow({ page, first, last, draft, busy, change, refuse }:
  * draft (starting one from the published design), and the server checks the HTML before it stores anything.
  */
 export function DesignHtml({ draft, current, busy, change, refuse }: DesignHtmlProps) {
-  const revision = draft?.revision ?? null, pages = current?.pages ?? [], full = pages.length >= maxWebsitePages;
+  const revision = draft?.revision ?? null, pages = current?.pages ?? [], unreadable = current?.unreadablePages ?? [];
+  const full = pages.length + unreadable.length >= maxWebsitePages;
   const [title, setTitle] = useState(''), [slug, setSlug] = useState(''), [file, setFile] = useState<File | null>(null), [form, setForm] = useState(0);
   async function uploadPartial(name: WebsitePartialName, chosen: File | undefined) {
     const html = chosen ? await htmlOf(chosen, maxWebsitePartialBytes, refuse) : null;
@@ -110,8 +125,9 @@ export function DesignHtml({ draft, current, busy, change, refuse }: DesignHtmlP
     <div className="grid min-w-0 gap-3">
       <h4 className="text-sm font-medium">{text('pagesTitle')}</h4>
       <p className="text-sm text-muted-foreground">{text('pagesHelp', { count: formatCount(maxWebsitePages) })}</p>
-      {pages.length ? <ul className="grid gap-2">
+      {pages.length || unreadable.length ? <ul className="grid gap-2">
         {pages.map((page, at) => <PageRow key={page.slug + ':' + page.title} page={page} first={at === 0} last={at === pages.length - 1} draft={draft} busy={busy} change={change} refuse={refuse}/>)}
+        {unreadable.map((slug) => <UnreadablePageRow key={'unreadable:' + slug} slug={slug} draft={draft} busy={busy} change={change}/>)}
       </ul> : <p className="text-sm text-muted-foreground">{text('noPages')}</p>}
       {full ? <p className="text-sm text-muted-foreground">{text('pagesFull', { count: formatCount(maxWebsitePages) })}</p>
         : <form key={form} className="grid min-w-0 gap-3 rounded-md border border-border p-3" onSubmit={(event) => { event.preventDefault(); void addPage(); }}>

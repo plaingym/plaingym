@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { beforeAll, describe, expect, it } from 'vitest';
+import { createHash } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -162,13 +163,14 @@ describe('the design API', () => {
     const replacedCss = await (await get(replacedLink)).text();
     expect(replacedCss).toContain('box-sizing:border-box');
     expect(replacedCss).toContain('body{color:#123456}');
-    // The skip link stays off screen until focused in both modes: the default theme's classes when the design extends
-    // it, the base reset's own rule, ahead of the design, when it replaces it.
+    // The skip link stays off screen until focused in both modes, by a rule that loads after the design's own CSS.
     const skipLink = '<a href="#main" class="pg-skip-link sr-only focus:not-sr-only focus:block focus:p-3">';
     for (const page of [previewHtml, replaced]) expect(page).toContain(skipLink);
-    expect(replacedCss.indexOf('.pg-skip-link:not(:focus){position:absolute;width:1px;height:1px;')).toBeGreaterThan(-1);
-    expect(replacedCss.indexOf('.pg-skip-link:not(:focus)')).toBeLessThan(replacedCss.indexOf('body{color:#123456}'));
-    expect(draftCss).not.toContain('.pg-skip-link');
+    const skipRule = '.pg-skip-link:not(:focus):not(#pg-keep){position:absolute;width:1px;height:1px;';
+    expect(draftCss).toContain('body{font-family:Brand}');
+    expect(draftCss.indexOf(skipRule)).toBeGreaterThan(draftCss.indexOf('body{font-family:Brand}'));
+    expect(replacedCss.indexOf(skipRule)).toBeGreaterThan(replacedCss.indexOf('body{color:#123456}'));
+    expect(replacedCss).toContain('.pg-skip-link:focus{display:block;padding:.75rem}');
     // After every design, whatever its mode, the footer's Source code link is kept shown.
     for (const css of [draftCss, replacedCss]) expect(css.endsWith(designGuardCss)).toBe(true);
 
@@ -260,6 +262,35 @@ describe('the design API', () => {
     // With no design at all a removal names a draft that is gone.
     expect((await send('DELETE', '/api/website/design/assets', { revision: null, name: 'bg.png' })).status).toBe(400);
     expect((await send('DELETE', '/api/website/design/assets', { revision: 1, name: 'bg.png' })).status).toBe(409);
+  });
+
+  it('says in the read when a stored stylesheet no longer passes the check, for the draft and the published design', async () => {
+    await clear(); await db.forGym(gymB, (tx) => tx.delete(websiteDesigns));
+    let design = await state(await send('PUT', '/api/website/design', { revision: null, mode: 'extend', css: 'body{color:#111111}' }));
+    await state(await send('POST', '/api/website/design/publish', { revision: design.draft!.revision }));
+    design = await state(await send('PUT', '/api/website/design', { revision: null, mode: 'replace', css: 'body{color:#222222}' }));
+    expect(design.draft!.cssRefusal).toBeUndefined();
+    expect(design.published!.cssRefusal).toBeUndefined();
+    // A stylesheet stored before the check was tightened: a substitution inside an image function.
+    const legacy = async (name: string, text: string, status: 'draft' | 'published') => {
+      const bytes = new TextEncoder().encode(text), key = `${gymA}/website/design/${name}.css`;
+      await uploads.get(gymA)!.put(key, bytes, 'text/css');
+      await db.forGym(gymA, (tx) => tx.update(websiteDesigns).set({ cssKey: key, cssHash: createHash('sha256').update(bytes).digest('hex'), cssBytes: bytes.length })
+        .where(eq(websiteDesigns.status, status)));
+    };
+    await legacy('legacy-draft', '.a{background:image-set(var(--x) 1x)}', 'draft');
+    await legacy('legacy-live', 'body{color:#333333}\n.b{background:-webkit-image-set(var(--y) 1x)}', 'published');
+    const refused = await state(await get('/api/website/design', app(gymA, staff(gymA))));
+    expect(refused.draft!.cssRefusal).toEqual({ reason: 'url', line: 1 });
+    expect(refused.published!.cssRefusal).toEqual({ reason: 'url', line: 2 });
+    // Serving is unchanged: the website's stylesheet answers 400, and another gym sees nothing of this.
+    expect((await get('/website/style.css')).status).toBe(400);
+    const other = await state(await get('/api/website/design', app(gymB, staff(gymB))));
+    expect(other.draft).toBeNull(); expect(other.published).toBeNull();
+    // A stylesheet that passes again (a fixed upload) clears the notice.
+    design = await state(await send('PUT', '/api/website/design', { revision: refused.draft!.revision, mode: 'replace', css: 'body{color:#444444}' }));
+    expect(design.draft!.cssRefusal).toBeUndefined();
+    expect(design.published!.cssRefusal).toEqual({ reason: 'url', line: 2 });
   });
 
   it('refuses uploads in a demo sandbox, storing nothing', async () => {

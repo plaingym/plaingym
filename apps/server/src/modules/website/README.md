@@ -272,11 +272,15 @@ and the link itself displayed, visible and opaque: its selectors weigh two IDs, 
 covers only those properties, and the footer's own `visibility` and `opacity` aren't among them: a design can
 still hide the link in other ways (the footer's own visibility or opacity, an ancestor, its size, position,
 colour, or another element over it). That is by decision: the app always renders the link and keeps this
-guard, and hiding the link on purpose with a gym's own CSS is that gym's choice and responsibility.
+guard, and hiding the link on purpose with a gym's own CSS is that gym's choice and responsibility. The
+same stylesheet holds one more rule, for both modes: the skip link (`pg-skip-link`) stays off screen
+until it has keyboard focus, by a selector of one ID's weight, so a design's own link rules
+(`.pg-page a{position:static}`) can't show it on every page.
 
 A design that replaces the theme gets a small base reset (`designBaseCss`)
-before it, which keeps screen-reader-only text hidden and the skip link (`pg-skip-link`) off screen until it
-has keyboard focus. The version a page links hashes the mode, the stylesheet, the assets and
+before it, which keeps screen-reader-only text hidden, keeps the skip link off screen until it has focus (for the
+design kit's pages, which load this reset but not the guard) and gives the focused link its block layout.
+The version a page links hashes the mode, the stylesheet, the assets and
 `designFrameVersion`, which changes whenever this CSS around a design does.
 
 `design.service.ts` changes the draft under a row lock and its revision (a stale one answers 409):
@@ -329,8 +333,11 @@ like any other visitor upload; the demo seeds a sample draft with one extra page
 The same draft can hold the gym's own HTML (Settings → Website design), stored in the row's `parts`
 (`{ partials: { header?, footer?, hero? }, pages: [{ slug, title, html }] }`), never in uploads. Each
 partial and page is read on its own: one this release can't read (a longer title or a field written by a
-newer release) is left out of the pages and the admin, and every save writes it back unchanged with any
-other key, partial or page it doesn't change.
+newer release) is left out of the pages and the website, and every save writes it back unchanged with any
+other key, partial or page it doesn't change. A page left out for that reason still counts toward the
+limit of 10, so the read lists its slug in `unreadablePages` and the Design panel shows it as saved by a
+newer version with **Remove** only; removing takes the slug of any stored page, readable or not. Saving a
+page under the slug of an unreadable one still replaces it (with the new HTML, dropping its newer fields).
 
 * **Partials**, 16 KiB each: `header` replaces the header's brand (`pg-brand`; the navigation, the
   sign-in link and the phone menu stay the app's), `footer` replaces the footer's contact block
@@ -376,12 +383,21 @@ navigation and the sitemap.
 
 Settings routes: `PUT /api/website/design/partials` (`{ revision, name, html }`; empty HTML removes the
 partial), `PUT /api/website/design/pages` (`{ revision, slug, title, html? }`; a new page needs its
-HTML, a known slug renames or replaces), `DELETE /api/website/design/pages` (`{ revision, slug }`) and
+HTML, a known slug renames or replaces), `DELETE /api/website/design/pages` (`{ revision, slug }`, any stored
+page's slug) and
 `POST /api/website/design/pages/move` (`{ revision, slug, direction: 'up' | 'down' }`; swaps the page with its
 readable neighbour in the draft, answers a conflict at either end, and leaves a stored page this release can't
 read where it is), each a `website.design.partial_saved`, `page_saved`, `page_removed` or `page_moved` audit event. Publishing,
 rolling back and resetting carry the HTML with the rest of the design, and
 `GET /api/website/design/preview?p=<slug>` previews a draft's page.
+
+A stored stylesheet is checked again whenever it is served, so one saved before a check was tightened
+(`var()`, `env()` or `attr()` inside an image function, say) can be refused today: `/website/style.css` and the
+preview's stylesheet then answer 400 and the browser applies nothing. The design read says so: a draft or
+published design whose stylesheet fails today's check carries `cssRefusal` (`{ reason, line? }`, a reason of
+the stylesheet refusals above), kept by version in the same cache as the served stylesheets, and the Design
+panel warns and asks for a fixed upload. Serving doesn't change, and a stylesheet that can't be read from
+storage says nothing.
 
 ## Composition
 

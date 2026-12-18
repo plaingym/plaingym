@@ -121,25 +121,69 @@ describe('the website design section', () => {
     expect(requests.at(-1)).toMatchObject({ path: '/api/website/design/pages', method: 'PUT',
       body: { revision: 2, slug: 'kids-program', title: 'Kids program', html: '<h2>Kids</h2>{{schedule}}' } });
     const row = screen.getByText('/p/kids-program').closest('li')!;
-    expect(within(row).getByRole('link', { name: 'Preview the page' }).getAttribute('href')).toBe('/api/website/design/preview?p=kids-program');
+    expect(screen.getByRole('link', { name: 'Preview the page: Kids program' }).getAttribute('href')).toBe('/api/website/design/preview?p=kids-program');
     const title = within(row).getByLabelText('Title in the navigation');
     await userEvent.clear(title); await userEvent.type(title, 'Kids');
     await userEvent.click(within(row).getByRole('button', { name: 'Save the title' }));
     await waitFor(() => expect(requests.at(-1)).toMatchObject({ path: '/api/website/design/pages', method: 'PUT', body: { revision: 2, slug: 'kids-program', title: 'Kids' } }));
     expect((requests.at(-1)!.body as { html?: string }).html).toBeUndefined();
-    await userEvent.click(within(screen.getByText('/p/kids-program').closest('li')!).getByRole('button', { name: 'Remove the page' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Remove the page: Kids program' }));
     await waitFor(() => expect(requests.at(-1)).toMatchObject({ path: '/api/website/design/pages', method: 'DELETE', body: { revision: 2, slug: 'kids-program' } }));
+  });
+
+  it('lists a page saved by a newer version with Remove only, counts it toward the limit, and removes it by its slug', async () => {
+    const pages = Array.from({ length: 9 }, (_, at) => ({ slug: 'p' + at, title: 'Page ' + at, bytes: 10 }));
+    stored = { ...empty, draft: design('draft', { pages, unreadablePages: ['future'] }) };
+    render(<WebsiteDesignSettings/>);
+    const row = (await screen.findByText('future')).closest('li')!;
+    expect(within(row).getByText(/Saved by a newer version of the app/)).toBeTruthy();
+    expect(within(row).queryByRole('button', { name: /^Move/ })).toBeNull();
+    expect(within(row).queryByRole('link')).toBeNull();
+    // Nine readable pages and one unreadable one fill the limit.
+    expect(screen.getByText('The draft has 10 pages, the most it can hold.')).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'Add a page' })).toBeNull();
+    stored = { ...empty, draft: design('draft', { pages, revision: 3 }) };
+    await userEvent.click(within(row).getByRole('button', { name: 'Remove the page: future' }));
+    await waitFor(() => expect(requests.at(-1)).toMatchObject({ path: '/api/website/design/pages', method: 'DELETE', body: { revision: 2, slug: 'future' } }));
+    expect(await screen.findByRole('heading', { name: 'Add a page' })).toBeTruthy();
+    expect(screen.queryByText('future')).toBeNull();
+  });
+
+  it('warns when the draft or the published stylesheet no longer passes the check, and says what to do', async () => {
+    stored = { ...empty, draft: design('draft', { cssRefusal: { reason: 'url', line: 3 } }), published: design('published', { cssRefusal: { reason: 'import' } }) };
+    render(<WebsiteDesignSettings/>);
+    const draft = await screen.findByRole('region', { name: 'The draft’s stylesheet needs a fix' }), live = screen.getByRole('region', { name: 'The published stylesheet needs a fix' });
+    expect(draft.textContent).toContain('no longer passes the check');
+    expect(draft.textContent).toContain('It names an address that isn’t one of your uploaded files');
+    expect(draft.textContent).toContain('(line 3)');
+    expect(draft.textContent).toContain('Upload a fixed stylesheet.');
+    expect(live.textContent).toContain('your website loads none of its styles');
+    expect(live.textContent).toContain('It uses @import.');
+    expect(live.textContent).not.toContain('(line');
+  });
+
+  it('shows no stylesheet warning for a design that passes', async () => {
+    stored = { ...empty, draft: design('draft'), published: design('published') };
+    render(<WebsiteDesignSettings/>);
+    await screen.findByText('Your own pages');
+    expect(screen.queryByText(/needs a fix/)).toBeNull();
   });
 
   it('moves an extra page up or down, with the buttons off at the ends', async () => {
     stored = { ...empty, draft: design('draft', { pages: [{ slug: 'kids', title: 'Kids', bytes: 10 }, { slug: 'teens', title: 'Teens', bytes: 10 }] }) };
     render(<WebsiteDesignSettings/>);
-    const first = (await screen.findByText('/p/kids')).closest('li')!, last = screen.getByText('/p/teens').closest('li')!;
-    expect((within(first).getByRole('button', { name: 'Move up' }) as HTMLButtonElement).disabled).toBe(true);
-    expect((within(last).getByRole('button', { name: 'Move down' }) as HTMLButtonElement).disabled).toBe(true);
-    await userEvent.click(within(last).getByRole('button', { name: 'Move up' }));
+    // Each button is named for its page, so one page's button can't be mistaken for another's.
+    const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement;
+    await screen.findByText('/p/kids');
+    expect(button('Move up: Kids').disabled).toBe(true);
+    expect(button('Move down: Teens').disabled).toBe(true);
+    expect(button('Move down: Kids').disabled).toBe(false);
+    expect(screen.getAllByRole('button', { name: /^Move up/ }).map((item) => item.getAttribute('aria-label'))).toEqual(['Move up: Kids', 'Move up: Teens']);
+    expect(screen.getAllByRole('button', { name: /^Remove the page/ }).map((item) => item.getAttribute('aria-label'))).toEqual(['Remove the page: Kids', 'Remove the page: Teens']);
+    expect(screen.getAllByRole('link', { name: /^Preview the page/ }).map((item) => item.getAttribute('aria-label'))).toEqual(['Preview the page: Kids', 'Preview the page: Teens']);
+    await userEvent.click(button('Move up: Teens'));
     await waitFor(() => expect(requests.at(-1)).toMatchObject({ path: '/api/website/design/pages/move', method: 'POST', body: { revision: 2, slug: 'teens', direction: 'up' } }));
-    await userEvent.click(within(first).getByRole('button', { name: 'Move down' }));
+    await userEvent.click(button('Move down: Kids'));
     await waitFor(() => expect(requests.at(-1)).toMatchObject({ path: '/api/website/design/pages/move', method: 'POST', body: { revision: 2, slug: 'kids', direction: 'down' } }));
   });
 

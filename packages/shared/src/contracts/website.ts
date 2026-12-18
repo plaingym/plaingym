@@ -67,6 +67,9 @@ export const websitePageSlugSchema = z.string().min(1).max(40).regex(/^[a-z0-9]+
 export const websitePageTitleSchema = z.string().trim().min(1).max(40);
 export const websiteDesignPartialSchema = z.strictObject({ name: z.enum(websitePartialNames), bytes: z.number().int().nonnegative() });
 export const websiteDesignPageSchema = z.strictObject({ slug: z.string(), title: z.string(), bytes: z.number().int().nonnegative() });
+/** Why the stylesheet check refuses a stylesheet: it doesn't parse, is too large, imports one, names a file that isn't an asset, uses a script hook, writes an escape, or closes a style element. */
+export const websiteDesignCssRefusals = ['parse', 'too_large', 'import', 'url', 'script', 'escape', 'style_end'] as const;
+export type WebsiteDesignCssRefusal = (typeof websiteDesignCssRefusals)[number];
 export const websiteDesignSchema = z.strictObject({
   id: idSchema, status: z.enum(websiteDesignStatuses), mode: z.enum(websiteDesignModes), revision: revisionSchema,
   /** The stylesheet's size in bytes, or null while the design has none. */
@@ -74,6 +77,10 @@ export const websiteDesignSchema = z.strictObject({
   assets: z.array(websiteDesignAssetSchema), publishedAt: z.string().nullable(),
   /** The design's HTML partials and extra pages, in navigation order; their HTML stays on the server. */
   partials: z.array(websiteDesignPartialSchema), pages: z.array(websiteDesignPageSchema),
+  /** The slugs of stored pages this release can't read (written by a newer release); they count toward the page limit and can only be removed. Absent when there are none. */
+  unreadablePages: z.array(z.string()).optional(),
+  /** Why today's stylesheet check refuses the stored stylesheet, which the website then can't serve; absent when it passes or there is none. */
+  cssRefusal: z.strictObject({ reason: z.enum(websiteDesignCssRefusals), line: z.number().int().positive().optional() }).optional(),
 });
 export type WebsiteDesign = z.infer<typeof websiteDesignSchema>;
 /**
@@ -121,7 +128,8 @@ export const saveWebsiteDesignPageRequestSchema = z.strictObject({
   ...draftRevision, slug: websitePageSlugSchema, title: websitePageTitleSchema, html: z.string().min(1).max(maxWebsitePageBytes).optional(),
 });
 export type SaveWebsiteDesignPageRequest = z.infer<typeof saveWebsiteDesignPageRequestSchema>;
-export const removeWebsiteDesignPageRequestSchema = z.strictObject({ revision: revisionSchema, slug: websitePageSlugSchema });
+/** The slug of any stored page, also one a newer release wrote that this release's slug rule wouldn't accept. */
+export const removeWebsiteDesignPageRequestSchema = z.strictObject({ revision: revisionSchema, slug: z.string().min(1).max(200) });
 /** Moves an extra page one place up or down the navigation; the draft changes, nothing else about the page does. */
 export const moveWebsiteDesignPageRequestSchema = z.strictObject({ ...draftRevision, slug: websitePageSlugSchema, direction: z.enum(['up', 'down']) });
 export const websiteDesignRevisionRequestSchema = z.strictObject({ revision: revisionSchema });
