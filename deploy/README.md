@@ -507,7 +507,14 @@ exists, the install already uses the value a missing file held, so the init
 refuses to make a new one, naming the file, unless
 `gym-app init --regenerate <NAME>` (repeated for each, or
 `INIT_REGENERATE=<NAME>,<NAME>` in its environment) names that secret; the
-flag only allows a new value for a missing file and never replaces one. It checks every secret before
+flag only allows a new value for a missing file and never replaces one. With
+`PLAINGYM_ORIGIN_NONCE_FILE` set (the one-file Compose install), it refuses the same
+way when every file is gone but that file is there, saying to restore from a backup:
+the init makes it only once all six secrets are in place, in a volume of its own, so
+it is the sign that the secrets' volume was lost or emptied beside an install that
+had them. It holds only the origin check's value, which is no secret, and any content
+counts. A first start has none, nor has one that stopped before every secret was in
+place. The init checks every secret before
 writing the first file, and refuses, naming the variable but never its value: a
 variable that differs from an existing file; a variable that would seed a file
 its reader can't use (an `APP_PASSWORD` or `MAINTENANCE_PASSWORD` that isn't
@@ -555,7 +562,8 @@ line that holds a secret. Its exit status, with a message on stderr unless it is
 * `0`: every file is in place and the link printed. Running it again changes nothing.
 * `3`: it refuses, and you have to change something first. A file differs from its
   variable, is empty, or can't be read; a variable can't seed its file; two variables
-  name one file; a file is missing while the others exist; a `--regenerate` name is
+  name one file; a file is missing while the others exist; every file is gone though an
+  earlier start made them; a `--regenerate` name is
   unknown; no `<NAME>_FILE` is set; it has a file to make and doesn't run as root; the
   directory has no hard links; a secret file, its directory or the init's own files
   there can't be read or written (a permission error or a read-only mount, say); or the
@@ -575,8 +583,8 @@ Never delete a file the init made: a new one would hold a new value. The roles
 keep the passwords they were created with, and a new `APP_ENCRYPTION_KEY` can't
 read the stored secrets the old one encrypted (only a restore from a backup
 recovers them). That is why the init refuses to make one while the other files
-exist; `--regenerate` is for a value nothing depends on yet, such as a file
-deleted before the install's setup ever opened, and for a lost
+exist, or once an earlier start had made them all; `--regenerate` is for a value nothing
+depends on yet, such as a file deleted before the install's setup ever opened, and for a lost
 database password, which PostgreSQL can be given again (`docs/install-nas.md`,
 Backups).
 
@@ -813,7 +821,8 @@ the next start's init refuses, naming them; with the `INIT_REGENERATE` line
 `docs/install-nas.md` gives under Backups it makes new ones and PostgreSQL refuses the roles
 until the guide's next line (`ALTER ROLE` for each role, run in the `postgres` container)
 sets their passwords to the files'; the project stopped, the line removed and started again,
-setup answers again. `node test/nas-https.mjs IMAGE UPDATER_IMAGE` (the same
+setup answers again. With every secret file gone the init refuses too and makes none, and
+with them put back setup answers again. `node test/nas-https.mjs IMAGE UPDATER_IMAGE` (the same
 jobs, amd64) starts each route in turn, with a Caddy standing in for the NAS's proxy (on
 the host's network, appending the visitor as DSM's does) and for `cloudflared` (in the
 tunnel service's place, writing `CF-Connecting-IP`): the setup-link service logs what to
@@ -1054,7 +1063,10 @@ The owner fills in the values at its top (`GYM_HOSTNAME`, `ACME_EMAIL`, `HTTPS_R
    `python3`) gets the values filled in on the lines an owner edits, the route's `x-https`
    line uncommented and the others commented, the token only with the tunnel, each line
    checked afterwards; then the folder is made, the files written to its `.install-staging`
-   folder and, once all are written, moved into place with `compose.yaml` last, and
+   folder and, once all are written, moved into place with `compose.yaml` last
+   (`compose.yaml`, which can hold the tunnel's token, and `.env` get mode 600 while still
+   empty, before their content, so a shared folder's own permissions never open them; the
+   `Caddyfile` and `01-roles.sh` stay readable for their containers), and
    `docker compose --project-directory . -p NAME up -d` run in `FOLDER` without `-f`
    (after clearing `COMPOSE_FILE`, `COMPOSE_PATH_SEPARATOR`, `COMPOSE_PROJECT_NAME`,
    `COMPOSE_PROFILES`, `COMPOSE_ENV_FILES` and the image variables from the caller's
@@ -1080,14 +1092,19 @@ The owner fills in the values at its top (`GYM_HOSTNAME`, `ACME_EMAIL`, `HTTPS_R
    `/etc.defaults/VERSION` exist, free memory, Docker, Compose and OpenSSL versions, each
    container's state, whether Caddy started). It reads the setup-link service's log only
    from the time just before its own `up -d` (`docker logs --since`), so a container left by
-   an earlier start never gives an old link. It prints no secret but the setup link: no
+   an earlier start never gives an old link. Before it writes a link, it asks the app
+   inside its container (`GET /api/setup`, with no token) whether setup is complete, and
+   then writes where to sign in instead, since that log keeps the link of its last start.
+   The text file keeps the usual mode, so the owner can open it in File Station. It prints
+   no secret but the setup link: no
    log line holding the tunnel token (the installed file's, or `TUNNEL_TOKEN` with the
    tunnel route only, so a placeholder left there with another route hides nothing) or
    another `token=`, and never the project's configuration.
 
-**Run again** with a `compose.yaml` in the folder, it downloads and writes nothing but the
-report: it reads the installed file's route and address, and the release the project runs
-(the updater's `APP_IMAGE` pin in `.env`, else the file's own), says where the values
+**Run again** with a `compose.yaml` in the folder, it downloads nothing and writes nothing but
+the report: it gives `compose.yaml` and `.env` mode 600 (an earlier version of the script left
+them readable by everyone) and says so when that changed one, reads the installed file's
+route and address, and the release the project runs (the updater's `APP_IMAGE` pin in `.env`, else the file's own), says where the values
 at its top differ, runs `up -d` only when the `app` container isn't running, and writes the
 report again; when that `up -d` fails it exits 1 after the report, as a first run does. A
 `.install-staging` folder beside the installed `compose.yaml` (a first run stopped after
@@ -1122,7 +1139,11 @@ from `compose.yaml` and reports the link from the restarted setup-link container
 second run after an update lists `infrastructure-images.yaml` and an owner's own file in
 `.env`'s `COMPOSE_FILE` starts PostgreSQL, Caddy and the tunnel on `.env`'s images and
 loads the owner's file while ignoring `COMPOSE_FILE`, `COMPOSE_PATH_SEPARATOR`,
-`COMPOSE_PROFILES` and image variables from the environment. With wrappers that report
+`COMPOSE_PROFILES` and image variables from the environment. `compose.yaml` and `.env` are
+root's with mode 600 after a first run, in the staging folder of a stopped one, and after a
+second run over copies made readable by everyone; the text file has mode 644, and once setup
+is complete a run leaves the link, still in the setup-link container's log, out of it and out
+of its output. With wrappers that report
 Compose 2.20.1 and an OpenSSL without `-rawin`, a nightly signed with the release key is
 refused; a run killed by a `cp` wrapper between the zip's files leaves only its staging
 folder and starts nothing, and one killed by an `mv` wrapper before `compose.yaml` is moved

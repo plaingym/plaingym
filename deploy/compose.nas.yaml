@@ -48,10 +48,11 @@ x-origin-nonce-file: &origin_nonce_file /run/plaingym-origin/nonce
 services:
   init:
     # gym-app init, in the app's own image: keeps every secret file that exists, makes the missing ones from 32 random
-    # bytes on the first start (later, while the other files exist, it refuses to make one unless INIT_REGENERATE names
-    # it), checks the HTTPS route and the gym's address, and makes the origin check's value (deploy/README.md,
-    # "Secret files"). It runs before PostgreSQL and the app on every start and exits; it never replaces a secret. As
-    # root, so each file gets its reader's owner and mode. The setup-link service prints the link.
+    # bytes on the first start (later, while the other files exist or when all of them are gone beside the origin check's
+    # value an earlier start left, it refuses to make one unless INIT_REGENERATE names it), checks the HTTPS route and the
+    # gym's address, and makes the origin check's value (deploy/README.md, "Secret files"). It runs before PostgreSQL and
+    # the app on every start and exits; it never replaces a secret. As root, so each file gets its reader's owner and
+    # mode. The setup-link service prints the link.
     image: ${APP_IMAGE:?set an explicit version or digest}
     restart: "no"
     command: [gym-app, init]
@@ -349,7 +350,8 @@ volumes:
   # The six bootstrap secrets. Never remove this volume while pgdata stays: the roles keep the passwords they were
   # created with, and only APP_ENCRYPTION_KEY reads the settings it encrypted.
   secrets:
-  # The origin check's value, made by the init; any new one works as well.
+  # The origin check's value, made by the init; any new one works as well. It also tells the init that this install had
+  # its secrets already, so a lost secrets volume is refused instead of silently made anew.
   origin:
   pgdata:
   appdata:

@@ -51,7 +51,8 @@ export function fillIn(text, { hostname, email, route, tunnelToken }) {
  */
 export function project(folder, name, overrides = [], { asRoot = false } = {}) {
   // Only the filled-in file counts: none of the caller's variables the file reads, and no COMPOSE_* setting.
-  const text = readFileSync(join(folder, 'compose.yaml'), 'utf8');
+  // The Synology script's is root's own too, mode 600.
+  const text = asRoot ? execFileSync('sudo', ['-n', 'cat', join(folder, 'compose.yaml')], options) : readFileSync(join(folder, 'compose.yaml'), 'utf8');
   const read = new Set([...text.matchAll(/\$\{([A-Z][A-Z0-9_]*)/g)].map(([, variable]) => variable));
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !read.has(key) && !key.startsWith('COMPOSE_')));
   const prefix = ['compose', '--project-directory', folder, '-f', join(folder, 'compose.yaml'), ...overrides.flatMap((file) => ['-f', file]), '-p', name];

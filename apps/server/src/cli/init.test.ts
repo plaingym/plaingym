@@ -680,6 +680,106 @@ describe('gym-app init', () => {
     expect(snapshot()).toEqual(kept);
   });
 
+  describe('with the origin check\'s value in a volume of its own, as the one-file Compose install has it', () => {
+    const marker = () => join(directory, 'origin', 'nonce');
+    const nasEnv = (): NodeJS.ProcessEnv => ({ ...fileEnv(), HTTPS_ROUTE: 'certificate', PLAINGYM_ORIGIN_NONCE_FILE: marker() });
+    const loseSecrets = () => {
+      rmSync(join(directory, 'secrets'), { recursive: true });
+      mkdirSync(join(directory, 'secrets'));
+    };
+    const allNames = bootstrapSecrets.map(secret => secret.name);
+
+    it('makes every file on a first start and leaves a marker that holds none of their values', () => {
+      const first = run(nasEnv());
+      expect(first.status).toBe(0);
+      expect(first.stdout.slice(0, fileNames.length)).toEqual(bootstrapSecrets.map(secret => `generated ${secret.file} ${path(secret.name.toLowerCase())}`));
+      expect(readdirSync(join(directory, 'origin'))).toEqual(['nonce']);
+      const held = readFileSync(marker(), 'utf8');
+      for (const name of fileNames) expect(read(name).includes(held) || held.includes(read(name))).toBe(false);
+    });
+
+    it('finishes a first start stopped among its links, or before its marker, without INIT_REGENERATE', () => {
+      const env = nasEnv();
+      let linked = 0;
+      links.beforeLink = (_existing, target) => {
+        if (fileNames.some(name => target === path(name)) && (linked += 1) > 2) throw failWith('ENOSPC');
+      };
+      expect(run(env).status).toBe(1);
+      links.beforeLink = undefined;
+      expect(existsSync(marker())).toBe(false);
+      expect(run(env).status).toBe(0);
+      const made = snapshot();
+      // Stopped once every secret file was in place, before the marker.
+      rmSync(marker());
+      expect(run(env).status).toBe(0);
+      expect(snapshot()).toEqual(made);
+      expect(existsSync(marker())).toBe(true);
+    });
+
+    it('starts as a first start does when it stopped before its first link', () => {
+      const env = nasEnv();
+      links.beforeLink = (_existing, target) => { if (target === path(fileNames[0]!)) throw failWith('ENOSPC'); };
+      expect(run(env).status).toBe(1);
+      links.beforeLink = undefined;
+      expect(run(env).status).toBe(0);
+    });
+
+    it('refuses to make new secrets when every file is gone beside the marker, naming the backup to restore', () => {
+      const env = nasEnv();
+      expect(run(env).status).toBe(0);
+      loseSecrets();
+      const refused = run(env);
+      expect(refused.status).toBe(initRefusalStatus);
+      expect(refused.stdout).toEqual([]);
+      expect(refused.stderr).toHaveLength(1);
+      expect(refused.stderr[0]).toContain(`The file APP_ENCRYPTION_KEY_FILE names is missing: ${env.APP_ENCRYPTION_KEY_FILE}. `);
+      expect(refused.stderr[0]).toContain(`Every secret file is gone, though an earlier start made them (${marker()} is still there)`);
+      expect(refused.stderr[0]).toContain('restore the gym from a backup, with its backup private key, on a new install (docs/install-nas.md, "Backups")');
+      expect(refused.stderr[0]).toMatch(new RegExp(`INIT_REGENERATE=${allNames.join(',')}\\)\\. Refusing to start$`));
+      expect(readdirSync(join(directory, 'secrets'))).toEqual([]);
+      // The directory gone too, as with a volume made anew.
+      rmSync(join(directory, 'secrets'), { recursive: true });
+      expect(run(env).status).toBe(initRefusalStatus);
+    });
+
+    it('makes them anew once INIT_REGENERATE names every one, or a variable seeds it', () => {
+      const env = nasEnv();
+      expect(run(env).status).toBe(0);
+      const lost = read('app_encryption_key');
+      loseSecrets();
+      const some = run({ ...env, INIT_REGENERATE: 'APP_PASSWORD' });
+      expect(some.status).toBe(initRefusalStatus);
+      expect(some.stderr[0]).not.toContain('APP_PASSWORD_FILE');
+      expect(readdirSync(join(directory, 'secrets'))).toEqual([]);
+      const others = allNames.filter(name => name !== 'APP_PASSWORD');
+      const made = run({ ...env, APP_PASSWORD: 'p'.repeat(64), INIT_REGENERATE: others.join(',') });
+      expect(made.status).toBe(0);
+      expect(made.stdout).toContain(`seeded APP_PASSWORD_FILE ${env.APP_PASSWORD_FILE} from APP_PASSWORD`);
+      expect(read('app_encryption_key')).not.toBe(lost);
+      expect(run(env).status).toBe(0);
+    });
+
+    it('keeps an install from before the marker and leaves one, so a volume lost later is refused', () => {
+      expect(run(fileEnv()).status).toBe(0);
+      const made = snapshot();
+      expect(existsSync(marker())).toBe(false);
+      expect(run(nasEnv()).status).toBe(0);
+      expect(snapshot()).toEqual(made);
+      loseSecrets();
+      expect(run(nasEnv()).status).toBe(initRefusalStatus);
+    });
+
+    it('counts a damaged marker, and starts anew when the marker\'s volume is gone as well', () => {
+      const env = nasEnv();
+      expect(run(env).status).toBe(0);
+      writeFileSync(marker(), '');
+      loseSecrets();
+      expect(run(env).status).toBe(initRefusalStatus);
+      rmSync(join(directory, 'origin'), { recursive: true });
+      expect(run(env).status).toBe(0);
+    });
+  });
+
   it('refuses a name --regenerate doesn\'t know, writing nothing', () => {
     const result = run({ ...fileEnv(), INIT_REGENERATE: 'APP_ENCRYPTION_KEY,APP_KEY' });
     expect(result.status).toBe(initRefusalStatus);

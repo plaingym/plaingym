@@ -465,26 +465,49 @@ function regeneratedSecrets(env: NodeJS.ProcessEnv, options: InitOptions): Set<s
 /**
  * Refuses to make a new value for a missing file while another configured file exists: the install already uses the
  * value it held, which a new one can't replace (a new `APP_ENCRYPTION_KEY` can't open what the old one encrypted, and a
- * new role password doesn't match PostgreSQL's). A variable that seeds the file, `--regenerate`, or a stopped init's
- * list of the files it was putting in place (`allowed`) allows it.
+ * new role password doesn't match PostgreSQL's). The same when every file is gone but an earlier start made them
+ * (`earlierStart`): their volume was lost or emptied, and the database may still be there. A variable that seeds the
+ * file, `--regenerate`, or a stopped init's list of the files it was putting in place (`allowed`) allows it.
  */
-function refuseNewValues(plan: Plan, allowed: (entry: Plan[number]) => boolean): void {
-  if (!plan.some(entry => entry.existing !== undefined)) return;
+function refuseNewValues(plan: Plan, marker: string | undefined, allowed: (entry: Plan[number]) => boolean): void {
+  const allGone = !plan.some(entry => entry.existing !== undefined);
+  if (allGone && marker === undefined) return;
   const refused = plan.filter(entry => entry.existing === undefined && !entry.given && !allowed(entry));
   if (!refused.length) return;
-  throw new SecretFileError(
-    `${refused.map(({ secret, path }) => `The file ${secret.file} names is missing: ${path}.`).join(' ')} The other secret files exist, so this ` +
-    'install already uses the value it held, and a new one would not match it. Restore the file from where you keep a copy, ' +
-    `or, to make a new value, run the init with ${refused.map(({ secret }) => `--regenerate ${secret.name}`).join(' ')} ` +
-    `(or INIT_REGENERATE=${refused.map(({ secret }) => secret.name).join(',')}). Refusing to start`);
+  const missing = refused.map(({ secret, path }) => `The file ${secret.file} names is missing: ${path}.`).join(' ');
+  const override = `run the init with ${refused.map(({ secret }) => `--regenerate ${secret.name}`).join(' ')} ` +
+    `(or INIT_REGENERATE=${refused.map(({ secret }) => secret.name).join(',')}). Refusing to start`;
+  throw new SecretFileError(allGone
+    ? `${missing} Every secret file is gone, though an earlier start made them (${marker} is still there), so the volume that held them was ` +
+      'lost or emptied. New ones can\'t open this install\'s database or the settings stored in it. Put the files back from a copy, or restore ' +
+      'the gym from a backup, with its backup private key, on a new install (docs/install-nas.md, "Backups"). ' +
+      `Only when there is nothing to keep, to make new values, ${override}`
+    : `${missing} The other secret files exist, so this install already uses the value it held, and a new one would not match it. ` +
+      `Restore the file from where you keep a copy, or, to make a new value, ${override}`);
+}
+
+/**
+ * The sign that an earlier start had put every secret file in place: the origin check's value, which `runInit` makes
+ * only after them and which lives outside their volume. It is no secret, and its content doesn't matter here. Undefined
+ * when there is none, or when the install has no origin check.
+ */
+function earlierStart(env: NodeJS.ProcessEnv): string | undefined {
+  const marker = env.PLAINGYM_ORIGIN_NONCE_FILE;
+  if (!marker) return undefined;
+  try { lstatSync(marker); } catch (error) {
+    if (errorCode(error) === 'ENOENT') return undefined;
+    throw fileFailure(`The init can't read the file PLAINGYM_ORIGIN_NONCE_FILE names: ${marker}`, error);
+  }
+  return marker;
 }
 
 /**
  * The one-shot init: for each bootstrap secret whose `<NAME>_FILE` is set, keeps an existing file unchanged, or
  * creates a missing one from the variable when it is set, else from 32 random bytes; once another of the files exists,
- * only for a secret `--regenerate` names, or one a stopped init was making. Everything is checked before the first
- * file is written, and every new file is written and synced before the first is linked into place, so a run that
- * fails before the links leaves none, and one stopped among them leaves the list that lets the next run make the rest.
+ * or an earlier start made them all, only for a secret `--regenerate` names, or one a stopped init was making.
+ * Everything is checked before the first file is written, and every new file is written and synced before the first is
+ * linked into place, so a run that fails before the links leaves none, and one stopped among them leaves the list that
+ * lets the next run make the rest.
  * Returns one line per secret (variable names and paths, never a value).
  */
 export function initSecretFiles(env: NodeJS.ProcessEnv, options: InitOptions): string[] {
@@ -509,7 +532,7 @@ export function initSecretFiles(env: NodeJS.ProcessEnv, options: InitOptions): s
       const locked = new Set(directories.map(realDirectory));
       const more = directoriesToLock(plan).filter(directory => !locked.has(realOrResolved(directory)));
       if (more.length) { directories = [...directories, ...more]; continue; }
-      return makeSecretFiles(plan, directories, regenerate, locks, options);
+      return makeSecretFiles(plan, directories, regenerate, earlierStart(env), locks, options);
     } finally { locks.release(); }
   }
 }
@@ -524,14 +547,16 @@ function directoriesToLock(plan: Plan): string[] {
 }
 
 /** Makes the missing files of a plan made under the lock of every directory in `directories`. */
-function makeSecretFiles(plan: Plan, directories: readonly string[], regenerate: ReadonlySet<string>, locks: HeldLocks, options: InitOptions): string[] {
+function makeSecretFiles(
+  plan: Plan, directories: readonly string[], regenerate: ReadonlySet<string>, marker: string | undefined, locks: HeldLocks, options: InitOptions,
+): string[] {
   const pending = new Map<string, Set<string>>();
   const pendingIn = (directory: string) => {
     const real = realDirectory(directory);
     if (!pending.has(real)) pending.set(real, pendingNames(directory));
     return pending.get(real)!;
   };
-  refuseNewValues(plan, ({ secret, path }) => regenerate.has(secret.name) || pendingIn(dirname(path)).has(basename(path)));
+  refuseNewValues(plan, marker, ({ secret, path }) => regenerate.has(secret.name) || pendingIn(dirname(path)).has(basename(path)));
   const locked = new Set(directories.map(realDirectory));
   for (const { path } of plan) if (locked.has(realDirectory(dirname(path)))) removePartials(path);
   const made = plan.filter(entry => entry.existing === undefined).map(entry => ({ ...entry, value: entry.given || generate() }));
@@ -634,6 +659,7 @@ export function runInit(options: InitOptions, io: Io, env: NodeJS.ProcessEnv = p
   try {
     const route = checkRoute(env);
     for (const line of initSecretFiles(env, options)) io.stdout(line);
+    // Only after every secret file is in place: the origin check's value is also the sign of that (`earlierStart`).
     // The origin files hold no secret and need no links, but two inits must not pair one's certificate with the other's key.
     const lock = (directory: string) => lockDirectories([directory], { links: false, sleep: options.sleep });
     for (const line of initOriginFiles(env, route, { lock, ...options.originFiles })) io.stdout(line);

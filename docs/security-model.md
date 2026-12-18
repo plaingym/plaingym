@@ -751,7 +751,14 @@ the person's own.
     session of the login, unlinks Google and is audited as the system.
 * **Setup.** The first owner is created, or a backup restored, only with the
   `SETUP_TOKEN` from the server's `.env`, sent from the private link the installer
-  prints. A valid certificate for the hostname is not enough. Every first-boot
+  prints. A valid certificate for the hostname is not enough. The token has no
+  expiry date: until the owner account exists, whoever holds the link can create it or
+  start a restore; from then on the wizard's other steps also need that owner's
+  sign-in, and once setup is complete the link opens nothing. So open it soon after
+  installing. On a one-file Compose install the token is a file in the `secrets`
+  volume instead, and the link is printed to the `setup-link` container's log on each
+  start until setup is complete, where anyone who can read the containers' logs can
+  read it (with Docker access they could read the file as well). Every first-boot
   request counts toward the install's request limit whether or not its token is
   right, so wrong tokens are refused with 429 once the budget is spent.
 * **Restore safety.** Restore turns billing, member emails and member texts off and holds backup
@@ -1353,6 +1360,16 @@ scanned for known vulnerabilities each week, as are the PostgreSQL and Caddy ima
 pins (`deploy/README.md`). Updates move the PostgreSQL and Caddy images, and a
 one-file Compose install's `cloudflared` image too (`docs/update-reference.md`,
 "PostgreSQL and Caddy images").
+
+On a NAS, the Synology install script makes the project's `compose.yaml`, which can hold
+the Cloudflare tunnel's token, and `.env` readable by their owner (root) only before it
+writes their content, and does the same to an older install's files when it runs again.
+Its report, `plaingym-setup.txt`, stays readable by whoever can read the shared folder, so
+that the owner can open it: it holds the setup link until setup is complete, and a run
+after that writes it without the link. The init keeps the bootstrap secrets out of both,
+in a volume of their own. When that volume is lost beside an install that already had its
+secrets, the init refuses to start rather than make new ones, which couldn't open the
+database or its encrypted settings (`deploy/README.md`, "Secret files").
 
 Automatic patch updates run on the host, as root, from a systemd timer, never in
 the app: the app only answers whether they are on and records their results,

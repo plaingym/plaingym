@@ -144,9 +144,16 @@ Scheduler**, the usual way to run a script on a Synology NAS. It needs no SSH or
    its images and takes a few minutes.
 7. **Open the text file.** In File Station, open the project folder (`docker/plaingym`) and
    the file `plaingym-setup.txt`. It holds the setup link, the next steps, how the gym
-   updates, and what the script found on the NAS. **Copy the link somewhere safe**: it is private, and whoever has
-   it can create the owner account. Then go on with [step 7 below](#install-by-hand): open
-   the link and run the setup wizard.
+   updates, and what the script found on the NAS. **Keep the link private**: until you have
+   created the owner account, whoever has it can create that account, or restore a backup,
+   in your place. Everyone who can read the `docker` shared folder can open this file, so
+   open the link soon. Then go on with [step 7 below](#install-by-hand): open the link and
+   run the setup wizard.
+8. **Tidy up.** Once setup is complete, run the task again: it writes the text file without
+   the link. With the tunnel, also clear `TUNNEL_TOKEN` at the top of the script on the NAS
+   (or delete the script), since everyone who can read that shared folder can read the token
+   there; the installed `compose.yaml` keeps its own copy. If you turned on **Save output
+   results**, delete the saved results too: the first run's holds the link.
 
 What the script does, in order: it checks that it runs as root, the NAS's processor (amd64
 or arm64), that at least 900 MiB of memory is free (see
@@ -168,7 +175,12 @@ task again, and it removes that folder and installs. Where the NAS's own OpenSSL
 too old to check the signature, the check runs in a throwaway container of the app's own
 Node.js image, pinned in the script, with no network; the script removes that image again.
 
-The text file prints no secret but the setup link. After the next steps it says how the gym
+The script makes `compose.yaml`, which can hold the tunnel's token, and `.env` readable by
+root only. So File Station may refuse to open them: edit `compose.yaml` on the project's page
+in Container Manager, and on another machine run Docker Compose there with `sudo`.
+
+The text file holds no secret but the setup link, and not even that once setup is complete.
+After the next steps it says how the gym
 updates: once backups are set up, nightly patches install themselves, and **Settings →
 Updates** offers newer releases ([Updates](#updates)). Its part under "What this script found"
 (the release, the install file, the way in, the processor, kernel, model and DSM version,
@@ -176,10 +188,12 @@ the Docker and Compose versions, each container's state and whether Caddy starte
 secret, so you can paste that part when you ask for help.
 
 **Run it again** at any time: with a `compose.yaml` in the project folder, it downloads
-nothing and changes no file and no secret. It starts the project only if it isn't running,
-and writes what it found to the text file again, with the setup link once the gym's address
-works. If that start fails, the task ends with an error (exit status 1), as a first run's
-does, and the text file says so. The one thing it removes is an empty `.install-staging`
+nothing and changes no file's content and no secret. If an earlier version of the script left
+`compose.yaml` or `.env` readable by others, it makes them readable by their owner only, and
+says so. It starts the project only if it isn't running, and writes what it found to the
+text file again, with the setup link once the gym's address works, or where to sign in once
+setup is complete. If that start fails, the task ends with an error (exit status 1), as a
+first run's does, and the text file says so. The one thing it removes is an empty `.install-staging`
 folder a first run stopped at its very end left behind. When it starts the project, the link it writes is the one this start prints, never
 an earlier start's. To change the way in later, follow [leaving local test mode](#leaving-local-test-mode)
 and edit the `compose.yaml` in the project folder: the script never changes an installed
@@ -257,8 +271,11 @@ start a second, empty gym beside the first.
    Setup link: https://gym.example.org/setup#token=…
    ```
 
-   **Copy that whole link somewhere safe.** It is private: whoever has it can create the
-   owner account. Each start of the project prints it again. On another machine,
+   **Copy that whole link, and keep it private.** Until the owner account exists, whoever has
+   it can create that account, or restore a backup, in your place. It has no expiry date: it
+   works until setup is complete, and opens nothing afterwards. The container's log keeps it,
+   and each start of the project prints it there again until then, so anyone who can read the
+   containers' logs can read the link: open it soon. On another machine,
    `docker compose logs -f setup-link`, run in the project's folder, shows those lines as
    they come, ending with the link. The command keeps following after the container has
    finished, so press **Ctrl+C** once the link shows.
@@ -393,9 +410,10 @@ Everything you set up stays: the owner account, the gym's settings, members and 
 1. Choose your public way in, and do its steps above, except for editing the file. With the
    tunnel, that is [its steps](#through-a-cloudflare-tunnel) 1 and 2 for now.
 2. In Container Manager, stop the `plaingym` project.
-3. In its `compose.yaml`, put your gym's name on the `x-gym-hostname` line in place of the
-   NAS's address, put a `#` in front of the `x-https` line with `local`, and remove the `#`
-   from the line of your way in (for the tunnel, fill in the token too). Save it.
+3. In its `compose.yaml` (on the project's page in Container Manager), put your gym's name
+   on the `x-gym-hostname` line in place of the NAS's address, put a `#` in front of the
+   `x-https` line with `local`, and remove the `#` from the line of your way in (for the
+   tunnel, fill in the token too). Save it.
 4. Start the project again (with the tunnel, then do [its steps](#through-a-cloudflare-tunnel)
    5 and 6). The `setup-link` container's log says when the new address
    reaches the gym; then sign in at the new address. Links the gym sent before the change
@@ -424,13 +442,32 @@ backups taken after it, and the backups taken before stay readable only with the
 Never delete the project's volumes, `secrets` and `pgdata` above all. New secrets can't
 open the old database or the payment and email settings stored in it. (The `origin` volume
 holds only the address check's value and local test mode's certificate; the init makes new
-ones if it goes.)
+ones if it goes. That value also tells the init that this install had its secrets already,
+so leave it too.)
+
+**If the whole `secrets` volume was lost or emptied,** the `init` container refuses to start
+the project, and its log says `Every secret file is gone, though an earlier start made them`.
+Nothing was replaced. Put the volume's files back if you have a copy. Otherwise
+[restore the gym](restoring.md) from its latest backup, with the backup private key, on a new
+install: stop this project, and install again under another project name in a new, empty
+folder (with the script, change `PROJECT_FOLDER`). Keep the old project's volumes until the
+restored gym works. (If the `origin` volume was lost as well, the init can't tell that the gym
+exists, and makes new secrets: the app then can't connect to the database. Restore in the
+same way.) `INIT_REGENERATE` with every name the log gives (see below) makes new secrets all
+the same. Use it only when nothing in the gym is worth keeping: PostgreSQL then needs its new
+passwords as below, and the payment, email and other settings stored in it stay unreadable.
+Remove the line once the project has started, or the init makes new secrets without a word
+the next time the volume is lost.
+
+**If you deleted `secrets` and `pgdata` yourself** to set up a new, empty gym under the same
+project name, the init refuses in the same way until the `origin` volume is gone too. In the
+project's folder, run `docker compose down` and then `docker volume rm plaingym_origin` (with
+`sudo` on a NAS; the name starts with your project's name), and start the project again.
 
 **Never delete a file in the `secrets` volume either**, not even one that looks unused, and
 don't empty it from a shell or another container. While other files are there, the `init`
 container refuses to make a new value for a missing one: its log names the file, and the
-project doesn't start. With every file gone it can't tell that the gym exists, and makes
-all of them new. Put a missing file back if you have a copy. Otherwise it depends on the
+project doesn't start. Put a missing file back if you have a copy. Otherwise it depends on the
 file:
 
 * **A database password** (`postgres_password`, `app_password` or `maintenance_password`):
@@ -568,7 +605,8 @@ beside it. Unpack it into the project's folder on the NAS, fill in that `compose
 | The result says `Stopped: this script was saved with Windows line endings` | The editor saved the script with Windows line endings (CRLF). Download it again, fill in its values in DSM's **Text Editor** or an editor set to Unix (LF) line endings ([step 2](#install-with-the-script)), and run the task again. |
 | There's no `plaingym-setup.txt` in the project folder | The script stopped before it made the folder, or before it started the project: read its result as above. |
 | The project folder holds only a `.install-staging` folder, or a `Caddyfile`, a `postgres` folder or an `.env` but no `compose.yaml` | A first run stopped partway (the task stopped, or the volume was full). Free space if needed and run the task again: when its `.install-staging` folder is there (File Station or your computer may hide a name starting with a dot), the script removes it and those files and installs. If it stops saying the folder holds files of another install, they aren't its own: choose an empty folder. An empty `.install-staging` folder beside a `compose.yaml` is left by a first run stopped at its very end; the next run removes it. |
-| The `app` container keeps restarting, and the `postgres` container's log says `password authentication failed` | A database password file in the `secrets` volume no longer matches PostgreSQL (one made anew with `INIT_REGENERATE`, say). Give PostgreSQL the files' passwords as [Backups](#backups) shows, then stop the project and start it again. If the whole volume was emptied, the encryption key is new too: see [Backups](#backups) before anything else. |
+| The `app` container keeps restarting, and the `postgres` container's log says `password authentication failed` | First find out whether the whole `secrets` volume was lost or emptied (by hand, or when the project was rebuilt) and made anew: the `init` container's log then says `generated`, not `kept`, for every secret on a start after the first. If so, the encryption key is new too, and giving PostgreSQL the new passwords would start an app that can't open its stored settings. Don't do that: [restore the gym](#backups) from a backup. Only when a database password file alone was made anew (with `INIT_REGENERATE`, say), give PostgreSQL the files' passwords as [Backups](#backups) shows, then stop the project and start it again. |
+| The `init` container's log says `Every secret file is gone, though an earlier start made them` | The `secrets` volume was lost or emptied, and the init changed nothing. Put its files back from a copy, or restore the gym from a backup: see [Backups](#backups). Don't add `INIT_REGENERATE` unless nothing in the gym is worth keeping. |
 | `plaingym-setup.txt` says the setup link is not ready yet | Fix what its `Not yet:` line says for your way in, then run the task again; it keeps everything and writes the link once the address works. |
 | The project doesn't start, saying `GYM_HOSTNAME` or `ACME_EMAIL` "is missing a value" | Fill in the line it names (step 2) and start the project again. |
 | A port is already in use | With the gym's own certificate, the NAS uses ports 80 and 443 itself: see [its step 3](#with-the-gyms-own-certificate), or take the [NAS's proxy](#behind-the-nass-reverse-proxy). In local test mode, port 8443 is taken: stop what uses it. |

@@ -9,6 +9,7 @@
 // `up` keep every secret file, the link and the pin. With two database password files deleted the init refuses to start
 // the project; made again with INIT_REGENERATE, they lock the app out until the line docs/install-nas.md gives
 // (Backups) sets the roles' passwords to the files' values; the project stopped and started again, the gym is back.
+// With every secret file gone the init refuses too, naming the backup to restore, until the files are put back.
 // compose-files.zip starts the same way. nas-https.mjs covers the other routes.
 //
 //   node deploy/test/nas-install.mjs IMAGE UPDATER_IMAGE   the assets of this checkout's HEAD, with both images pushed
@@ -169,6 +170,7 @@ async function installOneFile(asset) {
     console.log(`PASS: ${what} keeps every secret, the setup link and the pin.`);
   }
   await remadePasswords(stack, files, first.token);
+  await lostSecrets(stack, first.token);
   stack.compose(['down', '--volumes', '--remove-orphans', '--timeout', '10']);
 }
 
@@ -223,6 +225,30 @@ async function remadePasswords(stack, files, token) {
   await waitHealthy(stack);
   await reachSetup(stack, token);
   console.log('PASS: with two database password files made again, the guide\'s line gives the roles their files\' passwords and the gym starts as it was.');
+}
+
+/**
+ * Every secret file gone beside a database that is still there (moved out of the init's sight within the volume): the
+ * next start's init refuses, naming the backup to restore, and makes none; with the files back, the gym starts as it was.
+ */
+async function lostSecrets(stack, token) {
+  const inSecrets = (script) => stack.compose(['run', '--rm', '--no-deps', '-T', '--entrypoint', 'sh', 'init', '-c', `cd ${secretDirectory} && ${script}`]);
+  const files = secretFiles(stack);
+  stack.compose(['stop', '--timeout', '10']);
+  inSecrets('mkdir .kept && mv * .kept/');
+  const since = new Date(Date.now() - 1000).toISOString();
+  assert.notEqual(stack.attempt(['up', '-d', 'postgres']).status, 0, 'the project does not start without its secret files');
+  const logged = stack.attempt(['logs', '--no-color', '--no-log-prefix', '--since', since, 'init']);
+  const refusal = `${logged.stdout}${logged.stderr}`;
+  assert.match(refusal, /Every secret file is gone, though an earlier start made them/, refusal);
+  assert.match(refusal, /restore the gym from a backup, with its backup private key/, refusal);
+  assert.equal(inSecrets('ls').trim(), '', 'the refused init made no secret file');
+  inSecrets('mv .kept/* . && rmdir .kept');
+  stack.compose(['up', '-d']);
+  await waitHealthy(stack);
+  assert.equal(secretFiles(stack), files, 'the files put back are kept');
+  await reachSetup(stack, token);
+  console.log('PASS: with every secret file gone beside the database, the init refuses and makes none; with them back, the gym starts as it was.');
 }
 
 async function installZip(asset) {

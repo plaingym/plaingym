@@ -20,6 +20,8 @@
 //     whose start fails exits 1, a run without COMPOSE_FILE starts it from compose.yaml and reports only a setup link
 //     logged after its own start, and a run whose .env lists infrastructure-images.yaml (and an owner's own file)
 //     starts PostgreSQL, Caddy and the tunnel on .env's images, ignoring Compose variables from the environment.
+//   * compose.yaml and .env are readable by root only from the staging folder on, and after a second run over an
+//     install that left them open; the text file stays readable, and leaves the link out once setup is complete.
 //   * With a Compose older than 2.23.1 (a docker wrapper that reports one) and a nightly prerelease picked at its top,
 //     it refuses that nightly signed with the release key; a run killed between the zip's files leaves only its
 //     staging folder, one killed while moving them leaves its .env too, and the rerun installs it from
@@ -32,10 +34,10 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import https from 'node:https';
 import { join } from 'node:path';
-import { buildAssets, cleanups, deploy, docker, options, project, run, runTest, secretDirectory, temporary } from './nas-stack.mjs';
+import { buildAssets, cleanups, deploy, docker, options, project, request, run, runTest, secretDirectory, setupLinkLog, temporary } from './nas-stack.mjs';
 
 const stable = 'v9.8.7', nightly = 'v9.9.0-nightly.1', email = 'test@example.org';
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -163,6 +165,16 @@ function removeAfterwards(folder, name) {
 
 /** The project's .env, or nothing when there is none; read as root, since the updater keeps it readable by root only. */
 const envFile = (folder) => execFileSync('sudo', ['sh', '-c', '[ ! -e .env ] || cat .env'], { ...options, cwd: folder });
+
+/** The project's compose.yaml, read as root, the only one who may. */
+const composeFile = (folder) => execFileSync('sudo', ['cat', 'compose.yaml'], { ...options, cwd: folder });
+
+/** A project file only root may read, whatever user runs this test. */
+function assertPrivate(path, what) {
+  const { mode, uid } = statSync(path);
+  assert.equal((mode & 0o777).toString(8), '600', `${what} is readable by its owner only`);
+  assert.equal(uid, 0, `${what} is root's`);
+}
 
 /** Nothing of a refused run exists: no folder, container, volume or network of its project. */
 function nothingMade(folder, name, output) {
@@ -315,7 +327,10 @@ await runTest(async () => {
   const updaterFiles = /^(?:\.env|\.update\.lock|update\.sh|lib\.sh|(?:pre)?release-signing\.pem|auto-update\.[a-z]+)$/;
   assert.deepEqual(readdirSync(folder).filter((file) => !updaterFiles.test(file)).sort(), ['compose.yaml', 'plaingym-setup.txt'],
     'the folder holds the filled-in file and the text file');
-  const installedFile = readFileSync(join(folder, 'compose.yaml'), 'utf8');
+  assertPrivate(join(folder, 'compose.yaml'), 'a first run\'s compose.yaml');
+  // The owner opens the text file in File Station, as a user of the NAS.
+  assert.equal((statSync(join(folder, 'plaingym-setup.txt')).mode & 0o777).toString(8), '644', 'the text file can be opened');
+  const installedFile = composeFile(folder);
   assert.match(installedFile, /^x-https: \[&https_route local,/m);
   assert.doesNotMatch(installedFile, /&tunnel_token "token"/, 'the placeholder stays out of the file');
   // A release gets no channel line, in any .env the updater has written by now.
@@ -325,20 +340,24 @@ await runTest(async () => {
 
   // Run again: it reports what exists and changes nothing. The staging folder a first run stopped at its very end
   // leaves (after moving compose.yaml, before removing the folder: only the empty postgres folder left in it) goes.
-  const before = { file: readFileSync(join(folder, 'compose.yaml')), containers: containers(installed.stack), secrets: secretValues(installed.stack) };
+  const before = { file: installedFile, containers: containers(installed.stack), secrets: secretValues(installed.stack) };
   // Run in the root-owned project folder, naming paths relative to it.
   const staging = join(folder, '.install-staging'), inFolder = { ...options, cwd: folder };
   execFileSync('sudo', ['mkdir', '-p', '.install-staging/postgres'], inFolder);
+  // An earlier version of the script left compose.yaml readable by everyone: this run makes it private.
+  execFileSync('sudo', ['chmod', '0644', 'compose.yaml'], inFolder);
   const second = await runScript(installer, ca);
   assert.equal(second.status, 0, second.output);
+  assertPrivate(join(folder, 'compose.yaml'), 'an older install\'s compose.yaml after a second run');
+  assert.match(second.output, /^Others on this machine could read \S+\/compose\.yaml; now only its owner can\.$/m, second.output);
   assert.ok(!existsSync(staging), `a second run removes the empty staging folder:\n${second.output}`);
   assert.match(second.output, /^Removed the empty \S+\/\.install-staging folder an earlier first run left behind\.$/m, second.output);
-  assert.match(second.output, /PlainGym is installed there\. This script changes nothing that exists\./);
+  assert.match(second.output, /PlainGym is installed there\. This script keeps every file as it is, readable by its owner only where it can hold a secret\./);
   assert.match(second.output, /The project is running; nothing was started\./);
   assert.match(second.output, /^It does not update the gym either: once backups are set up, nightly patches install themselves, and Settings > Updates offers newer releases\.$/m);
   assertNamesUpdates(second.output, 'second run\'s output');
   assertNamesUpdates(readFileSync(join(folder, 'plaingym-setup.txt'), 'utf8'), 'second run\'s text file');
-  assert.ok(readFileSync(join(folder, 'compose.yaml')).equals(before.file), 'a second run keeps compose.yaml');
+  assert.equal(composeFile(folder), before.file, 'a second run keeps compose.yaml');
   assert.equal(containers(installed.stack), before.containers, 'a second run starts and replaces no container');
   assert.deepEqual(secretValues(installed.stack), before.secrets, 'a second run keeps every secret');
   assert.ok(readFileSync(join(folder, 'plaingym-setup.txt'), 'utf8').includes(`Setup link: ${installed.link}\n`), 'the text file keeps the link');
@@ -435,7 +454,8 @@ await runTest(async () => {
     `CADDY_IMAGE=${movedCaddy}`,
     `TUNNEL_IMAGE=${movedTunnel}`,
   ];
-  writeRootFile('.env', `${[...keptEnv, ...movedEnvLines].join('\n')}\n`, '0600');
+  // Readable by everyone, as an earlier version of the script wrote it.
+  writeRootFile('.env', `${[...keptEnv, ...movedEnvLines].join('\n')}\n`, '0644');
   const movedRestart = await runScript(installer, ca, process.env.PATH, {
     COMPOSE_FILE: 'nonexistent-from-environment.yaml',
     COMPOSE_PATH_SEPARATOR: ';',
@@ -452,10 +472,34 @@ await runTest(async () => {
   assert.equal(docker(['inspect', '-f', '{{index .Config.Labels "plaingym.test.owner-override"}}', containerOf('app')]).trim(), 'kept',
     'a second run loads the owner\'s Compose file listed in .env\'s COMPOSE_FILE');
   for (const line of movedEnvLines) assert.ok(envFile(folder).split('\n').includes(line), `a second run keeps ${line} in .env`);
-  assert.ok(readFileSync(join(folder, 'compose.yaml')).equals(before.file), 'a second run keeps compose.yaml');
+  assert.equal(composeFile(folder), before.file, 'a second run keeps compose.yaml');
+  assertPrivate(join(folder, '.env'), 'an older install\'s .env after a second run');
+  assert.match(movedRestart.output, /^Others on this machine could read \S+\/\.env; now only its owner can\.$/m, movedRestart.output);
   assert.deepEqual(secretValues(installed.stack), before.secrets, 'a restart with moved images keeps every secret');
   assert.ok(readFileSync(join(folder, 'plaingym-setup.txt'), 'utf8').includes(`Setup link: ${installed.link}\n`),
     `the text file holds the link after restarting on moved images:\n${movedRestart.output}`);
+
+  // Setup completed since that start, whose setup-link container still has the link in its log: a run leaves the link
+  // out. The owner account is made with the link's token, and the database is then told that the wizard finished.
+  const { host, hostname: address, hash } = new URL(installed.link);
+  const token = new URLSearchParams(hash.slice(1)).get('token');
+  const owner = await request({ address, port: 8443, host, ca: installed.stack.compose(['exec', '-T', 'caddy', 'cat', '/run/plaingym-origin/local-test.crt']),
+    path: '/api/setup/owner', method: 'POST', headers: { 'x-setup-token': token },
+    body: { name: 'Test Owner', email, password: 'a long test passphrase' } });
+  assert.equal(owner.status, 200, 'the link\'s token creates the owner account');
+  const finished = installed.stack.compose(['exec', '-T', 'postgres', 'psql', '-X', '-U', 'postgres', '-d', 'plaingym', '-v', 'ON_ERROR_STOP=1', '-c',
+    `update gyms set settings = jsonb_set(settings, '{setup,completed}', 'true')`]);
+  assert.equal(finished.trim(), 'UPDATE 1');
+  assert.ok(setupLinkLog(installed.stack, '2000-01-01T00:00:00Z').includes(`Setup link: ${installed.link}`), 'the setup-link container\'s log still has the link');
+  const complete = await runScript(installer, ca);
+  assert.equal(complete.status, 0, complete.output);
+  const completeText = readFileSync(join(folder, 'plaingym-setup.txt'), 'utf8');
+  for (const [what, text] of [['output', complete.output], ['text file', completeText]]) {
+    assert.ok(!text.includes(token), `once setup is complete, the ${what} holds no setup token`);
+    assert.ok(!/^Setup link: /m.test(text), `once setup is complete, the ${what} holds no setup link`);
+    assert.ok(text.split('\n').includes(`setup is complete: sign in at https://${host}/login`), `the ${what} says where to sign in`);
+  }
+  console.log('PASS: once setup is complete, a run leaves the setup link out of its text file and output.');
   installed.stack.compose(['down', '--volumes', '--remove-orphans', '--timeout', '10']);
   console.log('PASS: a run that restarts the stopped project reports only a setup link logged after its own start, and keeps .env\'s PostgreSQL, Caddy and tunnel images and COMPOSE_FILE.');
 
@@ -498,7 +542,9 @@ await runTest(async () => {
   result = await runScript(zipInstaller, ca, `${stoppingMove}:${oldPath}`, { TMPDIR: killedTemporary });
   assert.notEqual(result.status, 0, result.output);
   assert.deepEqual(readdirSync(zipFolder).sort(), ['.env', '.install-staging', 'Caddyfile', 'postgres'], `the stopped run moved all but compose.yaml:\n${result.output}`);
-  assert.equal(readFileSync(join(zipFolder, '.env'), 'utf8'), 'UPDATE_CHANNEL=nightly\n', 'the channel line is in place before compose.yaml');
+  assert.equal(envFile(zipFolder), 'UPDATE_CHANNEL=nightly\n', 'the channel line is in place before compose.yaml');
+  assertPrivate(join(zipFolder, '.env'), 'a first run\'s .env');
+  assertPrivate(join(zipFolder, '.install-staging', 'compose.yaml'), 'compose.yaml in the staging folder');
   for (const list of [['ps', '-aq'], ['volume', 'ls', '-q']])
     assert.equal(docker([...list, '--filter', `label=com.docker.compose.project=${zipName}`]).trim(), '', `the stopped run started nothing (${list[0]})`);
   // The rerun takes that .env for its own, removes the staging folder and installs.

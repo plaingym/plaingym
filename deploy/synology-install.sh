@@ -9,11 +9,13 @@
 # downloads the release's compose.yaml (or compose-files.zip, for a Compose older than 2.23.1) and checks it against the
 # SHA-256 the manifest lists. Only then does it create the project folder, fill in your values and start the project.
 # For a nightly prerelease it also writes UPDATE_CHANNEL=nightly to the project's .env, before that first start.
-# It writes the setup link, the next steps and what it found to plaingym-setup.txt in the project folder.
+# Only root can read the compose.yaml (which can hold the tunnel's token) and .env it writes. It writes the setup link,
+# the next steps and what it found to plaingym-setup.txt in the project folder, which File Station can open.
 #
-# Run again, it changes nothing that exists: with a compose.yaml in the project folder it downloads nothing, keeps
-# every file and secret, starts the project only when it isn't running, and says what it found. The one thing it
-# removes is an empty staging folder a first run stopped at its very end left behind.
+# Run again, it changes no file's content: with a compose.yaml in the project folder it downloads nothing, keeps
+# every file and secret, starts the project only when it isn't running, and says what it found, leaving the setup link
+# out once setup is complete. It makes compose.yaml and .env readable by their owner only where an earlier version
+# left them open, and removes an empty staging folder a first run stopped at its very end left behind.
 #
 # First, before anything else: whether an editor saved this file with Windows line endings. Each line of this check
 # ends in a comment, so it still runs when every line ends in a carriage return; nothing else here would.
@@ -198,9 +200,42 @@ link_line() {
     | filtered | grep -E '^(Setup link: https://[^ ]+$|Not yet: |.* setup is complete: sign in at )' | tail -n 1
 }
 
-# The report: printed, and written to plaingym-setup.txt in the project folder. The setup link is its only secret.
+# Whether the running app says that setup is complete: its setup status, asked inside its container with no token,
+# answers 404 from then on, as the setup-link service reads it.
+setup_complete() {
+  cid=$(container_of app)
+  [ -n "$cid" ] || return 1
+  docker exec "$cid" node -e 'fetch("http://127.0.0.1:3000/api/setup", { signal: AbortSignal.timeout(10000) })
+    .then((answer) => process.exit(answer.status === 404 ? 0 : 1), () => process.exit(1));' >/dev/null 2>&1
+}
+
+# A project file only its owner may read: the mode is set while the file is still empty, so its content is never open
+# to others, also where a shared folder's own permissions (DSM's) would give the new file a wider mode than the umask.
+write_private() { # FROM TO
+  ( umask 077 && : > "$2" ) && chmod 600 "$2" && cat "$1" > "$2"
+}
+# A file's mode as ls writes it, with the mark of an access list (DSM's) after it.
+# shellcheck disable=SC2012 # find shows no such mark, and the project folder's name holds only plain characters.
+mode_of() { ls -ldL "$1" | cut -c1-11; }
+# The same for an installed project's files, which an earlier version of this script left readable by everyone.
+make_private() {
+  for file in compose.yaml .env; do
+    [ -f "$folder/$file" ] || continue
+    mode_before=$(mode_of "$folder/$file")
+    if ! chmod 600 "$folder/$file"; then note "Could not make $folder/$file readable by its owner only."
+    elif [ "$(mode_of "$folder/$file")" != "$mode_before" ]; then
+      note "Others on this machine could read $folder/$file; now only its owner can."
+    fi
+  done
+}
+
+# The report: printed, and written to plaingym-setup.txt in the project folder. The setup link is its only secret, and
+# it is left out once setup is complete (the setup-link container's log still holds the line from its last start).
 write_report() { # HEADLINE
   link=$(link_line)
+  case "$link" in
+    'Setup link: '*) if setup_complete; then link="setup is complete: sign in at https://${hostname_found:-unknown}/login"; fi ;;
+  esac
   {
     say "PlainGym on this NAS: $1"
     say "Written $(date -u '+%Y-%m-%d %H:%M UTC') by synology-install.sh."
@@ -210,8 +245,9 @@ write_report() { # HEADLINE
         say "$link"
         say ''
         say 'Next steps:'
-        say '1. Open the setup link above in a browser and create the owner account. The link is private: whoever has it'
-        say '   can create the owner account, so share it with no one. Each start of the project prints it again.'
+        say '1. Open the setup link above in a browser and create the owner account. The link is private: until the owner'
+        say '   account exists, whoever has it can create it or restore a backup, so share it with no one. Each start of the'
+        say '   project prints it again until setup is complete.'
         if [ "$route" = local ]; then
           say '   Open it from a computer on the same network as this NAS. The browser warns once that it does not know the'
           say '   certificate: accept it for this address. This is a test install: it takes no real payment and sends'
@@ -344,7 +380,8 @@ main() {
     work=$(mktemp -d) || fail 'Could not make a temporary folder.'
     trap 'rm -rf -- "$work"' EXIT
     trap 'exit 130' HUP INT TERM
-    say "Found $folder/compose.yaml: PlainGym is installed there. This script changes nothing that exists."
+    say "Found $folder/compose.yaml: PlainGym is installed there. This script keeps every file as it is, readable by its owner only where it can hold a secret."
+    make_private
     say 'It does not update the gym either: once backups are set up, nightly patches install themselves, and Settings > Updates offers newer releases.'
     installed_token=$(installed_value x-tunnel-token tunnel_token)
     # A line never filled in still reads "${TUNNEL_TOKEN:-}": that is no token.
@@ -540,8 +577,14 @@ main() {
     rm -rf -- "$staging"
   fi
   if [ "$asset" = compose-files.zip ]; then names="Caddyfile postgres/01-roles.sh $names"; fi
-  ( mkdir -p "$staging/postgres" && for file in $names; do cp "$work/files/$file" "$staging/$file" || exit 1; done ) \
-    || { rm -rf -- "$staging"; fail "Could not write the files to $folder (is the volume full?). Fix it and run this script again."; }
+  # The Caddyfile and 01-roles.sh hold no secret, and their containers read them.
+  ( mkdir -p "$staging/postgres" && for file in $names; do
+      case "$file" in
+        compose.yaml|.env) write_private "$work/files/$file" "$staging/$file" || exit 1 ;;
+        *) cp "$work/files/$file" "$staging/$file" || exit 1 ;;
+      esac
+    done ) \
+    || { rm -rf -- "$staging"; fail "Could not write the files to $folder, readable by root only (is the volume full, or an external disk that keeps no file permissions?). Fix it, or choose a folder on the NAS's own volume, and run this script again."; }
   ( for file in $names; do
       if [ "$file" = postgres/01-roles.sh ]; then mkdir -p "$folder/postgres" || exit 1; fi
       mv -f "$staging/$file" "$folder/$file" || exit 1
