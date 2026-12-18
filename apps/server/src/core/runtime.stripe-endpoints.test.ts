@@ -2,9 +2,11 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, afterEach, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, expect, it, vi } from 'vitest';
 import '@hono/zod-openapi';
 import { uuidv7 } from '@plaingym/db';
+// eslint-disable-next-line database/system-tables -- Clearing the previous test's gym needs the maintenance role on the disposable database.
+import { openConnection } from '@plaingym/db/client';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { createAccountService } from '../infra/auth/accounts.js';
@@ -35,6 +37,11 @@ async function until(done: () => boolean) {
   for (let attempt = 0; attempt < 200 && !done(); attempt++) await new Promise((resolve) => setTimeout(resolve, 25));
   expect(done()).toBe(true);
 }
+// A single-gym install serves exactly one gym, so each test starts without the previous test's.
+beforeEach(async () => {
+  const maintenance = openConnection(db.maintenanceUrl, 1);
+  try { await maintenance.sql`delete from gyms`; } finally { await maintenance.close(); }
+});
 afterEach(async () => { await runtime?.stop(); runtime = undefined; vi.restoreAllMocks(); });
 afterAll(async () => { if (directory) await rm(directory, { recursive: true, force: true }); });
 
