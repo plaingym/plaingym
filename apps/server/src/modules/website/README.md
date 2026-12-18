@@ -266,11 +266,15 @@ with each `url()` rewritten to `assets/<sha-256 prefix>.<ext>`, a relative addre
 more before it leaves: no `@import` or `</style` in its text, and, parsed again, the same checks pass
 and every `url()` outside `@namespace` names an asset's file (text in a string isn't an address). These
 refusals carry a detail but no line. After every design the app appends
-`designGuardCss`, which keeps the footer, the elements around the Source code link (`/source`) and the
-link itself displayed, visible and opaque: its selectors weigh two IDs, so a design's rules, `!important`
-ones too, can't change those three properties there unless written to outweigh that on purpose. It
-covers only those properties: a design can still hide the link in other ways (its size, position,
-colour, or another element over it). A design that replaces the theme gets a small base reset (`designBaseCss`)
+`designGuardCss`, which keeps the footer displayed and the elements around the Source code link (`/source`)
+and the link itself displayed, visible and opaque: its selectors weigh two IDs, so a design's rules,
+`!important` ones too, can't change those properties there unless written to outweigh that on purpose. It
+covers only those properties, and the footer's own `visibility` and `opacity` aren't among them: a design can
+still hide the link in other ways (the footer's own visibility or opacity, an ancestor, its size, position,
+colour, or another element over it). That is by decision: the app always renders the link and keeps this
+guard, and hiding the link on purpose with a gym's own CSS is that gym's choice and responsibility.
+
+A design that replaces the theme gets a small base reset (`designBaseCss`)
 before it, which keeps screen-reader-only text hidden and the skip link (`pg-skip-link`) off screen until it
 has keyboard focus. The version a page links hashes the mode, the stylesheet, the assets and
 `designFrameVersion`, which changes whenever this CSS around a design does.

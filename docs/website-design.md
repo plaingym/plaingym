@@ -82,7 +82,11 @@ your file there instead), uses `expression()`, `behavior` or `-moz-binding`, wri
 `</style`, has a CSS error or is over 200 KB. Images (PNG, JPEG, WebP) and WOFF2 fonts: at most 40 files, 2 MB each
 and 5 MB in all.
 
-Keep the footer's **Source code** link visible: the app's license asks that visitors can reach it.
+Keep the footer's **Source code** link visible: the app's license asks that visitors can reach it. The app always
+renders the link and keeps a guard on the footer and the link's own elements against `display`, `visibility` and
+`opacity` changes, but it can't stop every way of hiding it (the footer's own opacity, a zero font size, a position
+off screen, matching colours, another element over it).
+Keeping the link visible is your responsibility as the gym, above all if you run a modified version of the app.
 
 ## Your font on the other screens
 
