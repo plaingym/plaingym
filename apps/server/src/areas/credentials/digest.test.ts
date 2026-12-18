@@ -3,6 +3,8 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
+import { TestClock } from '../../core/clock.js';
+import { readCredentialStandings } from '../reports/credentials.query.js';
 import { composeDigest } from './digest.js';
 import { createCredentialRequirementsService } from './requirements.js';
 
@@ -123,5 +125,69 @@ describe('the staff digest and the coaching requirement', () => {
     expect(lines('lapsed', 'AED')).toEqual(['Maya Lin']);
     expect(lines('lapsed', 'Water safety')).toEqual([]);
     expect(lines('expiring', 'Coaching license')).toEqual([]);
+  });
+
+  it('judge a class already held by the records as they stood on its day, so a later credential gives it no badge', async () => {
+    const required = await type({ name: 'Past class license', requiredToCoach: 'all' });
+    const profile = await coach('Coach Later');
+    await record({ typeId: required.id, staffProfileId: profile.id, issuedOn: '2026-03-05', expiresOn: '2027-03-05' });
+    const before = await session('Before issue', profile.id, '2026-03-03T23:00:00Z'), after = await session('After issue', profile.id, '2026-03-07T23:00:00Z');
+    const next = await session('Upcoming', profile.id, '2026-03-12T23:00:00Z');
+    const service = createCredentialRequirementsService({ scope: db.forGym, clock: new TestClock(now) });
+    const { data: { lapses } } = await service.coachLapses(actor, { sessionIds: [before.id, after.id, next.id] });
+    const lapsing = lapses.filter(lapse => lapse.types.some(entry => entry.typeId === required.id)).map(lapse => lapse.sessionId);
+    expect(lapsing).toEqual([before.id]);
+  });
+
+  describe('with a member linked to a staff profile, lists each record under the holder the Credentials report does', () => {
+    const roleUser = async (label: string, role: string | null) => {
+      const user = await factory('authUser', gymId, { email: `${label}.${gymId.slice(-12)}@example.invalid` });
+      if (role) await factory('staffRoles', gymId, { userId: user.id, role });
+      return user;
+    };
+    /** The report's rows for one type that hold a record, as `holder:state`. */
+    const reported = async (typeId: string) => {
+      const standings = await db.forGym(gymId, tx => readCredentialStandings(tx, { gymId, today, includeRestricted: false, typeId }));
+      return standings!.rows.filter(row => row.record).map(row => `${row.holder.name}:${row.state}`).sort();
+    };
+    const digested = async (typeName: string) => {
+      const sections = await digest(), state = { expiring: 'expiring', lapsed: 'expired' } as const;
+      return (['expiring', 'lapsed'] as const).flatMap(section => sections[section].lines
+        .filter(line => line.type === typeName).map(line => `${line.holder}:${state[section]}`)).sort();
+    };
+
+    it('(a) a current coach whose linked member is cancelled still has the lapse added after the link', async () => {
+      const license = await type({ name: 'Linked license A' });
+      const member = await factory('members', gymId, { firstName: 'Cass', lastName: 'Gone', status: 'cancelled' });
+      const user = await roleUser('cancelled-link', 'coach');
+      await coach('Coach Cass', { userId: user.id, memberId: member.id });
+      await record({ typeId: license.id, memberId: member.id, expiresOn: '2026-03-01' });
+      expect(await reported(license.id)).toEqual(['Coach Cass:expired']);
+      expect(await digested('Linked license A')).toEqual(['Coach Cass:expired']);
+    });
+
+    it('(b) a former coach\'s staff-only record on their member row is left out', async () => {
+      const license = await type({ name: 'Linked license B' });
+      const member = await factory('members', gymId, { firstName: 'Fran', lastName: 'Former', status: 'active' });
+      const user = await roleUser('former-member-row', null);
+      await coach('Coach Fran', { userId: user.id, memberId: member.id });
+      await record({ typeId: license.id, memberId: member.id, expiresOn: '2026-03-20' });
+      await record({ typeId: license.id, memberId: member.id, status: 'pending', expiresOn: '2027-03-20' });
+      expect(await reported(license.id)).toEqual([]);
+      expect(await digested('Linked license B')).toEqual([]);
+      expect((await digest()).pending.lines.filter(line => line.type === 'Linked license B')).toEqual([]);
+    });
+
+    it('(c) with a current and a former profile on one member, a record on the former one still decides the current coach\'s lapse', async () => {
+      const license = await type({ name: 'Linked license C' });
+      const member = await factory('members', gymId, { firstName: 'Cory', lastName: 'Two', status: 'active' });
+      const [currentUser, formerUser] = [await roleUser('two-current', 'coach'), await roleUser('two-former', null)];
+      const current = await coach('Coach Cory', { userId: currentUser.id, memberId: member.id });
+      const former = await coach('Coach Cory (old)', { userId: formerUser.id, memberId: member.id });
+      await record({ typeId: license.id, staffProfileId: current.id, expiresOn: '2025-01-01' });
+      await record({ typeId: license.id, staffProfileId: former.id, expiresOn: '2026-03-01' });
+      expect(await reported(license.id)).toEqual(['Coach Cory:expired']);
+      expect(await digested('Linked license C')).toEqual(['Coach Cory:expired']);
+    });
   });
 });

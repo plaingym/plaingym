@@ -95,10 +95,11 @@ export interface UnmetCoachType { readonly type: RequiredType; readonly state: c
  * The batch form of `unmetCoachRequirements`, the one rule the class badge and the staff digest share: for each session,
  * the types its tags require that its coach (a staff profile, whose linked member's records count too) doesn't hold
  * current on the session's own gym-zone day. Sessions with every type held are absent. Without `restricted`, restricted
- * types are left out, as for a reader who may not see them.
+ * types are left out, as for a reader who may not see them. With `today` (the gym's calendar day), a session on an earlier
+ * day is judged as the records stood then (`asOfDay`).
  */
 export async function unmetCoachingBySession(tx: Transaction, sessions: readonly CoachedSession[],
-  options: { timezone: string; restricted: boolean }): Promise<Map<string, UnmetCoachType[]>> {
+  options: { timezone: string; restricted: boolean; today?: string }): Promise<Map<string, UnmetCoachType[]>> {
   const out = new Map<string, UnmetCoachType[]>();
   if (!sessions.length) return out;
   const rules = await coachingRules(tx);
@@ -117,8 +118,9 @@ export async function unmetCoachingBySession(tx: Transaction, sessions: readonly
       rules.forTags(tags.get(session.id) ?? []).filter(type => options.restricted || !type.restricted)]));
     const typeIds = [...new Set([...required.values()].flat().map(type => type.id))];
     if (!typeIds.length) continue;
+    // A class already held is judged as the records stood on its day: one issued since doesn't count for it.
     const standings = await readHolderStandings(tx, { today: day, staffProfileIds: [...new Set(group.map(session => session.coachId))],
-      typeIds, includeRestricted: options.restricted });
+      typeIds, includeRestricted: options.restricted, ...options.today !== undefined && day < options.today ? { asOfDay: true } : {} });
     for (const session of group) {
       const unmet = required.get(session.id)!.map(type => ({ type, state: standings.get({ kind: 'staff', id: session.coachId }, type.id).state }))
         .filter(entry => !isHeld(entry.state));
@@ -230,7 +232,8 @@ export function createCredentialRequirementsService(options: { scope?: typeof fo
         const coached = sessions.flatMap(session => session.status === 'scheduled' && session.coachId
           ? [{ id: session.id, coachId: session.coachId, startsAt: session.startsAt }] : []);
         // Every type counts toward a lapse; the ones the reader may not see are only counted as unnamed.
-        const unmetBySession = await unmetCoachingBySession(tx, coached, { timezone: actor.timezone, restricted: true });
+        const unmetBySession = await unmetCoachingBySession(tx, coached, { timezone: actor.timezone, restricted: true,
+          today: credentialDay(clock.now(), actor.timezone) });
         const sees = seesRestricted(actor), lapses: c.CoachLapse[] = [];
         for (const session of coached) {
           const unmet = unmetBySession.get(session.id);

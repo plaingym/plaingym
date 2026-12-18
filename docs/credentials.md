@@ -177,7 +177,7 @@ The email goes to:
 | :--- | :--- |
 | An adult member (or one without a birth date) | Their own address, else their household's billing address. |
 | A member under 18 | The household's billing address, read by its payers. |
-| A staff profile | The address of its staff login; a profile without a login gets none. |
+| A staff profile | The address of its staff login; a profile without a login gets none. A former coach (their login lost its staff role) who is still an active or frozen member gets a record of a type members hold left on the old profile as a member would: at their own address, or their household's payer's for a minor. |
 
 It is in the reader's own language, else the gym's. Like other member notices, it skips an address that opted
 out of email or bounced, a cancelled or erased member, and every member while the gym has member emails off.
@@ -205,9 +205,11 @@ Monday at 08:00 in the gym's time zone it emails each owner, admin and front des
   and how many there are.
 
 Restricted types are never in it, since front desk gets it too. The expiring, lapsed and waiting sections also leave
-out a cancelled or erased member's records, and records kept on the profile of a former staff member (one whose login
-lost its staff role). As on the Credentials report, if that profile is linked to an active or frozen member, its
-records of types members hold stay in, listed under the member. A week with nothing in any section sends nothing.
+out the records of a type members hold when the member isn't active or frozen (a trial, visitor or prospect, or a
+cancelled or erased member, as on the Credentials report), and records of a staff type that no current coach holds. Each record is listed under the same holder as on the Credentials report: a current coach linked to a cancelled
+member still has the records kept on that member, a former coach's records of a type members hold stay in under the
+active or frozen member they are linked to, and a former profile's record of a staff type counts for a current profile
+linked to the same member. A week with nothing in any section sends nothing.
 Each address gets one digest per week: a job that retries, or a schedule catching up after a restart, doesn't send a
 second.
 

@@ -39,7 +39,11 @@ member's records first (deletion moves those a linked staff profile keeps before
   `submissions.ts` and `review.ts` use, and the batch's `identities()` reads the same way), so two profiles on one
   member see the same records. `asOfDay` counts only records issued on or before the day (or without an issue date),
   for a backdated promotion. `formerStaffProfiles` names the profiles whose login holds no staff role any more (a
-  profile without a login is current), the report's rule, which the digest uses.
+  profile without a login is current), through the pure `formerFromRows`, which the report (joining profiles to roles in its one statement) and `recordHolders` both use. `recordHolders` decides which
+  holder lists a record by the report's rule: an active or frozen member holds a member type's records (kept on their
+  row or on a profile linked to them), a staff type's go to a current profile (the one they sit on, else one linked to
+  the member they sit on), and a type both hold goes to the member while listed, else to the profile; nobody else
+  holds one, so it is left out.
 * A record added for a staff profile linked to a member lands on the member. A member type takes member holders, a
   staff type takes staff profiles (or a member linked to one), and `both` takes either.
 * Restricted types and their records reach only `credentials.restricted` (owner, admin). Every read drops them
@@ -161,9 +165,10 @@ Both are off until a gym turns them on, and neither ever names a restricted type
 * `digest.ts`: `composeDigest` reads the four sections for a day in one transaction (expiring in 30 days, lapsed in
   the last 30, pending, and coaches of scheduled classes in the next 14 days who won't hold a credential the class
   requires, read through `unmetCoachingBySession` in `requirements.ts`, the check `coachLapses` makes, without
-  restricted types). A cancelled or erased member's records, and those kept on a former staff member's profile, are
-  left out; a profile linked to an active or frozen non-erased member keeps its records of types members hold, listed
-  under the member. The run emails each staff login with `credentials.manage`, one message per address under
+  restricted types). Each record is listed under the holder `recordHolders` gives it, the one the Credentials report
+  lists it under: the records of a member type whose member isn't active or frozen (a trial, visitor or prospect, or a
+  cancelled or erased member), and a staff type's records with no current profile, are left out; a current coach linked to a cancelled member keeps the records sitting on the member. The run
+  emails each staff login with `credentials.manage`, one message per address under
   `credentials.digest:<monday>:<address digest>`, and sends nothing while it is off or every section is empty.
 * `reminders.jobs.ts` registers the scan (`credentials.reminders.scan`, daily `20 8 * * *`, batch lane), the send
   job and the digest (`credentials.digest`, `0 8 * * 1`, notices lane). Both schedules are per-gym cron jobs, so the

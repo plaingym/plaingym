@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // One batch read of every holder's standing per credential type on a day: the record that decides it and its state.
-import { and, asc, eq, inArray, isNull, lte, or, type SQL } from 'drizzle-orm';
-import { credentialRecords, credentialTypes, staffProfiles, staffRoles, type Transaction } from '@plaingym/db';
+import { and, asc, eq, inArray, isNotNull, isNull, lte, or, type SQL } from 'drizzle-orm';
+import { credentialRecords, credentialTypes, members, staffProfiles, staffRoles, type Transaction } from '@plaingym/db';
 import type { CredentialState } from '@plaingym/shared/contracts';
 import { bestRecord, judging, type Judging } from './state.js';
 
@@ -129,12 +129,57 @@ function standings(entries: HolderStanding[]): HolderStandings {
  * profile without a login counts as current, as on the Credentials report. Reads inside the caller's `forGym`.
  */
 export async function formerStaffProfiles(tx: Transaction, profileIds: Iterable<string>): Promise<Set<string>> {
-  const former = new Set<string>(), current = new Set<string>();
-  for (const ids of pieces(profileIds)) for (const row of await tx.select({ id: staffProfiles.id, userId: staffProfiles.userId, roleId: staffRoles.id })
+  const rows: StaffProfileRoleRow[] = [];
+  for (const ids of pieces(profileIds)) rows.push(...await tx.select({ id: staffProfiles.id, userId: staffProfiles.userId, roleId: staffRoles.id })
     .from(staffProfiles).leftJoin(staffRoles, and(eq(staffRoles.gymId, staffProfiles.gymId), eq(staffRoles.userId, staffProfiles.userId)))
-    .where(inArray(staffProfiles.id, ids))) (row.userId === null || row.roleId !== null ? current : former).add(row.id);
+    .where(inArray(staffProfiles.id, ids)));
+  return formerFromRows(rows);
+}
+
+/** A staff profile joined to each staff role its login holds (`roleId` null when it holds none). */
+export interface StaffProfileRoleRow { readonly id: string; readonly userId: string | null; readonly roleId: string | null }
+/**
+ * The rule behind `formerStaffProfiles`, for a caller that already joined profiles to roles in one statement (the
+ * Credentials report): a profile is former when its login holds no staff role; one without a login, or any role, is current.
+ */
+export function formerFromRows(rows: readonly StaffProfileRoleRow[]): Set<string> {
+  const former = new Set<string>(), current = new Set<string>();
+  for (const row of rows) (row.userId === null || row.roleId !== null ? current : former).add(row.id);
   for (const id of current) former.delete(id);
   return former;
+}
+
+/**
+ * Which holder each record is listed under, by the rule the Credentials report lists holders by. A member who is active
+ * or frozen (and not erased) holds a member type's records, kept on their own row or on a staff profile linked to them,
+ * a former one included. A staff type's records go to a current staff profile (a login with a staff role, or none): the
+ * profile they sit on, else a current profile linked to the member they sit on, so a cancelled member's records still
+ * reach their current coach. A type both hold goes to the member while they are listed, else to the profile. Null when
+ * nobody holds it: a member who left, or a staff-only type with no current profile. Reads inside the caller's `forGym`.
+ */
+export async function recordHolders(tx: Transaction, records: readonly CredentialRecordRow[],
+  kinds: { readonly memberTypes: ReadonlySet<string>; readonly staffTypes: ReadonlySet<string> }) {
+  const profileIds = [...new Set(records.flatMap(record => record.staffProfileId ? [record.staffProfileId] : []))];
+  const memberOfProfile = new Map<string, string>();
+  for (const ids of pieces(profileIds)) for (const row of await tx.select({ id: staffProfiles.id, memberId: staffProfiles.memberId })
+    .from(staffProfiles).where(and(inArray(staffProfiles.id, ids), isNotNull(staffProfiles.memberId)))) memberOfProfile.set(row.id, row.memberId!);
+  const memberIds = [...new Set([...records.flatMap(record => record.memberId ? [record.memberId] : []), ...memberOfProfile.values()])];
+  const listed = new Set<string>(), linked = new Map<string, string[]>();
+  for (const ids of pieces(memberIds)) {
+    for (const row of await tx.select({ id: members.id, status: members.status, anonymizedAt: members.anonymizedAt })
+      .from(members).where(inArray(members.id, ids))) if (!row.anonymizedAt && (row.status === 'active' || row.status === 'frozen')) listed.add(row.id);
+    for (const row of await tx.select({ id: staffProfiles.id, memberId: staffProfiles.memberId }).from(staffProfiles)
+      .where(inArray(staffProfiles.memberId, ids)).orderBy(asc(staffProfiles.id))) linked.set(row.memberId!, [...linked.get(row.memberId!) ?? [], row.id]);
+  }
+  const former = await formerStaffProfiles(tx, [...profileIds, ...[...linked.values()].flat()]);
+  return (record: CredentialRecordRow): CredentialHolderKey | null => {
+    const memberId = record.memberId ?? memberOfProfile.get(record.staffProfileId!) ?? null;
+    if (memberId && kinds.memberTypes.has(record.typeId) && listed.has(memberId)) return { kind: 'member', id: memberId };
+    if (!kinds.staffTypes.has(record.typeId)) return null;
+    const own = record.staffProfileId && !former.has(record.staffProfileId) ? record.staffProfileId : undefined;
+    const profileId = own ?? (memberId ? linked.get(memberId)?.find(id => !former.has(id)) : undefined);
+    return profileId ? { kind: 'staff', id: profileId } : null;
+  };
 }
 
 /** Every record on one holder's rows, for a full history read that matches the batch. */

@@ -218,6 +218,26 @@ describe('expiry reminders', () => {
     expect(await f.sends()).toHaveLength(3);
   });
 
+  it('reach a former coach who is still a member for a record left on the old profile, only for a type members hold', async () => {
+    const f = await fixture(), shared = await f.type({ allowsSelfSubmission: true }), staffOnly = await f.type({ name: 'Coaching license', holders: 'staff' });
+    const stays = await f.member({ firstName: 'Ana', email: 'ana@example.invalid' }), cancelled = await f.member({ firstName: 'Bo', email: 'bo@example.invalid', status: 'cancelled' });
+    const minor = await f.member({ firstName: 'Cy', email: 'cy@example.invalid', dateOfBirth: '2016-01-01' });
+    // Each login lost its staff role: the profile is former.
+    const former = async (name: string, memberId: string) => factory('staffProfiles', f.gymId,
+      { userId: (await factory('authUser', f.gymId, { email: `${name.toLowerCase()}@coach.example.invalid` })).id, displayName: name, memberId });
+    const [ana, bo, cy] = [await former('Ana', stays), await former('Bo', cancelled), await former('Cy', minor)];
+    for (const profile of [ana, bo, cy]) await f.record(shared, { staffProfileId: profile.id, expiresOn: '2026-06-10' });
+    await f.record(staffOnly, { staffProfileId: ana.id, expiresOn: '2026-06-10' });
+    await day(f, '2026-05-11T15:00:00Z');
+    // Ana at her own address and Cy's household's payer; neither the cancelled member nor the staff-only type, and never the old login.
+    expect(f.email.messages.map(message => message.to).sort()).toEqual(['ana@example.invalid', 'family@example.invalid']);
+    const sent = new Map(f.email.messages.map(message => [message.to, message]));
+    expect(sent.get('ana@example.invalid')!.text).toContain('Ana\'s Governing body membership expires on June 10, 2026.');
+    expect(sent.get('ana@example.invalid')!.text).toContain(`https://gym.example.invalid/portal/credentials?member=${stays}&type=${shared}`);
+    expect(sent.get('family@example.invalid')!.text).toContain('Cy\'s Governing body membership');
+    expect(await f.sends()).toHaveLength(2);
+  });
+
   it('link only a type that takes submissions to the renewal form, and send the others to the desk', async () => {
     const f = await fixture(), online = await f.type({ allowsSelfSubmission: true }), desk = await f.type({ name: 'First aid' });
     const memberId = await f.member();

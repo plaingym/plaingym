@@ -3,6 +3,7 @@ import { useRef, useState, type FormEvent } from 'react';
 import * as c from '@plaingym/shared/contracts';
 import { Alert } from '../../../components/ui/alert.js';
 import { Button } from '../../../components/ui/button.js';
+import { useDialogSaved } from '../../../components/ui/dialog.js';
 import { Input } from '../../../components/ui/input.js';
 import { Label } from '../../../components/ui/label.js';
 import { CheckboxField } from '../../../components/ui/select.js';
@@ -32,7 +33,7 @@ export default function CredentialRemindersPanel({ type: given, saved }: Credent
   const { type, draft: { onDay, days }, setDraft, revision, saved: setReturned } = useTypeDraft(given, draftOf, same);
   const setOnDay = (value: boolean) => setDraft(draft => ({ ...draft, onDay: value }));
   const setDays = (value: string) => setDraft(draft => ({ ...draft, days: value }));
-  const inFlight = useRef(false);
+  const inFlight = useRef(false), markSaved = useDialogSaved();
   const heading = <h3 className="text-base font-semibold">{text('title')}</h3>;
   if (type.restricted || !type.expires) return <div className="min-w-0 space-y-1">
     {heading}<p className="text-sm text-muted-foreground">{text(type.restricted ? 'restricted' : 'notExpiring')}</p>
@@ -43,12 +44,13 @@ export default function CredentialRemindersPanel({ type: given, saved }: Credent
     const reminderDays = parseReminderDays(days);
     setNotice('');
     if (!reminderDays) { setError(text('daysInvalid')); return; }
+    const form = event.currentTarget;
     inFlight.current = true; setBusy(true); setError('');
     try {
       const body = c.updateCredentialRemindersRequestSchema.parse({ revision, reminderDays, remindOnDay: onDay });
       const updated = (await memberRequest(c.credentialTypeResponseSchema, `/api/credentials/types/${encodeURIComponent(type.id)}/reminders`,
         'PATCH', body)).data;
-      setReturned(updated); setNotice(text('saved')); saved();
+      setReturned(updated); markSaved(form); setNotice(text('saved')); saved();
     } catch (cause) {
       setError(revisionConflict(cause) ? t('credentials/settings:stale') : text('error'));
     } finally { inFlight.current = false; setBusy(false); }

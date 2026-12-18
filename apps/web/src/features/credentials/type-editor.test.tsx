@@ -137,6 +137,10 @@ describe('the credential type editor', () => {
   it.each([
     ['submission', 'Members and staff can send in their own, with its number and dates', 'Save', 'Saved.', { allowsSelfSubmission: true }],
     ['proof files', 'Staff can attach a photo or PDF of the card or certificate', 'Save proof files', 'Proof file options saved.', { allowsProof: true }],
+    ['check-in', 'Required to check in', 'Save check-in requirement', 'Check-in requirement saved.', { requiredToCheckIn: true }],
+    ['warnings', 'Warn staff', 'Save warnings', 'Warnings saved.', { warn: true }],
+    ['requirements', 'Required for promotion', 'Save requirements', 'Requirements saved.', { requiredForPromotion: true }],
+    ['reminders', 'Also remind on the day it expires', 'Save reminders', 'Reminders saved', { remindOnDay: true }],
   ])('asks nothing about discarding when the dialog closes after saving the %s panel', async (_panel, option, button, done, change) => {
     const user = userEvent.setup(), client = cache(), close = vi.fn(), stored = { ...type, ...change, revision: 5 };
     answer(200, stored);
@@ -145,7 +149,8 @@ describe('the credential type editor', () => {
     const view = render(app(client, open(type)));
     const box = await screen.findByRole('checkbox', { name: option });
     await user.click(box);
-    await user.click(within(box.closest('form')!).getByRole('button', { name: button }));
+    // A panel's save sits in its own form, or in the editor beside it; "Save" alone is on several panels.
+    await user.click(within(box.closest('form') ?? document.body).getByRole('button', { name: button }));
     expect(await screen.findByText(done)).toBeDefined();
     // The section reloads the saved type.
     view.rerender(app(client, open(stored)));

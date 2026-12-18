@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // A credential type's promotion and coaching requirements, each off by default, with the class tags coaching covers.
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import * as c from '@plaingym/shared/contracts';
 import { Alert } from '../../../components/ui/alert.js';
@@ -62,7 +62,7 @@ export default function RequirementsOption({ type: given, saved }: CredentialTyp
     queryFn: ({ signal }) => readTagPage(0, search, signal), placeholderData: keepPreviousData });
   // Tags ticked here, so one found by searching stays listed when the search changes.
   const [ticked, setTicked] = useState<readonly c.ClassTag[]>([]);
-  const markSaved = useDialogSaved();
+  const markSaved = useDialogSaved(), panel = useRef<HTMLFieldSetElement>(null);
   const all = tags.data?.tags ?? [];
   // While not every tag is listed, the chosen ones missing from the pages read are still chosen; a tag the gym no longer
   // has drops out once all of its tags are known.
@@ -82,6 +82,7 @@ export default function RequirementsOption({ type: given, saved }: CredentialTyp
       const response = await memberRequest(c.credentialTypeResponseSchema, `/api/credentials/types/${encodeURIComponent(type.id)}/requirements`, 'PUT',
         c.credentialTypeRequirementsRequestSchema.parse({ revision, requiredForPromotion: promotion, requiredToCoach: coach, classTagIds: chosen }));
       setReturned(response.data);
+      markSaved(panel.current ?? undefined);
       setNotice({ kind: 'status', text: text('saved') });
       saved();
     } catch (error) {
@@ -94,7 +95,7 @@ export default function RequirementsOption({ type: given, saved }: CredentialTyp
     setDraft(draft => ({ ...draft, tagIds: on ? [...draft.tagIds, tag.id] : draft.tagIds.filter(id => id !== tag.id) }));
     setNotice(null);
   }
-  return <fieldset className="min-w-0 space-y-3">
+  return <fieldset ref={panel} className="min-w-0 space-y-3">
     <legend className="font-semibold">{text('option')}</legend>
     {holdsMembers ? <div className="space-y-1">
       <CheckboxField checked={promotion} disabled={busy} onChange={event => change({ promotion: event.target.checked })} label={text('promotion')}/>

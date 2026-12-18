@@ -77,34 +77,44 @@ export function renewalUrl(origin: string, record: Pick<CredentialRecordRow, 'ty
   return url.href;
 }
 
-type Recipient = { kind: 'member'; to: string; name: string; locale: Locale }
+type Recipient = { kind: 'member'; memberId: string; to: string; name: string; locale: Locale }
   | { kind: 'staff'; userId: string; name: string; locale: Locale };
 /**
  * Who a reminder reaches, read inside forGym: an adult member at their own address (else their household's), a
- * minor's household payers at the household's address, or a staff profile's login. Null when nobody can get it: an
- * erased or cancelled member, an address opted out or undeliverable, member emails off, or a profile without a login.
+ * minor's household payers at the household's address, or a staff profile's login. A record left on a former staff
+ * profile (its login lost its staff role) of a type members hold goes to the active or frozen member the profile is
+ * linked to, as theirs. Null when nobody can get it: an erased or cancelled member, an address opted out or
+ * undeliverable, member emails off, or a profile without a login.
  */
 async function recipient(tx: Transaction, gymId: string, record: CredentialRecordRow, now: Date, timezone: string,
   memberEmails: boolean): Promise<Recipient | null> {
   const gym = await readGymLocale(tx, gymId);
-  if (record.memberId) {
+  const toMember = async (memberId: string, activeOnly: boolean): Promise<Recipient | null> => {
     if (!memberEmails) return null;
     const [member] = await tx.select({ householdId: members.householdId, firstName: members.firstName, dateOfBirth: members.dateOfBirth,
-      status: members.status, anonymizedAt: members.anonymizedAt }).from(members).where(eq(members.id, record.memberId));
+      status: members.status, anonymizedAt: members.anonymizedAt }).from(members).where(eq(members.id, memberId));
     if (!member || member.anonymizedAt || member.status === 'cancelled') return null;
+    if (activeOnly && member.status !== 'active' && member.status !== 'frozen') return null;
     // A known birth date under adult age is a minor; an unknown one counts as an adult, as other member notices do.
     if (member.dateOfBirth && needsGuardian(member.dateOfBirth, now, timezone)) {
       const home = await householdRecipient(tx, gymId, member.householdId);
       return home && !home.suppressed
-        ? { kind: 'member', to: home.email, name: member.firstName, locale: personLocale(home.language, gym) } : null;
+        ? { kind: 'member', memberId, to: home.email, name: member.firstName, locale: personLocale(home.language, gym) } : null;
     }
-    const [reader] = await readMemberNoticeEmails(tx, gymId, [record.memberId]);
-    return reader ? { kind: 'member', to: reader.address, name: member.firstName, locale: personLocale(reader.language, gym) } : null;
-  }
-  const [profile] = await tx.select({ userId: staffProfiles.userId, name: staffProfiles.displayName, language: staffProfiles.language })
-    .from(staffProfiles).innerJoin(staffRoles, and(eq(staffRoles.gymId, staffProfiles.gymId), eq(staffRoles.userId, staffProfiles.userId)))
+    const [reader] = await readMemberNoticeEmails(tx, gymId, [memberId]);
+    return reader ? { kind: 'member', memberId, to: reader.address, name: member.firstName, locale: personLocale(reader.language, gym) } : null;
+  };
+  if (record.memberId) return toMember(record.memberId, false);
+  const [profile] = await tx.select({ userId: staffProfiles.userId, name: staffProfiles.displayName, language: staffProfiles.language,
+    memberId: staffProfiles.memberId, roleId: staffRoles.id })
+    .from(staffProfiles).leftJoin(staffRoles, and(eq(staffRoles.gymId, staffProfiles.gymId), eq(staffRoles.userId, staffProfiles.userId)))
     .where(eq(staffProfiles.id, record.staffProfileId!)).limit(1);
-  return profile?.userId ? { kind: 'staff', userId: profile.userId, name: profile.name, locale: personLocale(profile.language, gym) } : null;
+  if (!profile) return null;
+  if (profile.userId && profile.roleId) return { kind: 'staff', userId: profile.userId, name: profile.name, locale: personLocale(profile.language, gym) };
+  // A former profile (a login without a staff role) stays a link to its member, for a type members hold.
+  if (!profile.userId || !profile.memberId) return null;
+  const [type] = await tx.select({ holders: credentialTypes.holders }).from(credentialTypes).where(eq(credentialTypes.id, record.typeId));
+  return type && type.holders !== 'staff' ? toMember(profile.memberId, true) : null;
 }
 
 export function createCredentialReminders(options: CredentialNoticeOptions) {
@@ -217,7 +227,8 @@ export function createCredentialReminders(options: CredentialNoticeOptions) {
     if (!prepared) return;
     const address = found.to.kind === 'member' ? found.to.to : await options.accounts.userEmail(gymId, found.to.userId);
     if (!address?.trim()) return;
-    const submitUrl = found.type.allowsSelfSubmission ? renewalUrl(prepared.origin, found.record, found.to.kind) : undefined;
+    const submitUrl = found.type.allowsSelfSubmission ? renewalUrl(prepared.origin,
+      { typeId: found.record.typeId, memberId: found.to.kind === 'member' ? found.to.memberId : null }, found.to.kind) : undefined;
     const message = await withLocale(found.to.locale, () => renderCredentialReminder({ gymName: prepared.gymName, timezone: gym.timezone,
       holder: found.to.name, type: found.type.name, expiresOn: found.record.expiresOn!, onDay: step === 0, submitUrl }));
     // An accepted or possibly accepted email under this key is never sent again; a suppressed one is dropped.

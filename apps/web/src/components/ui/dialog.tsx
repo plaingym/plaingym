@@ -6,7 +6,7 @@ import { Button } from './button.js';
 import { userNames } from './page.js';
 import { CloseIcon } from './icons.js';
 const OperationContext = createContext<Dispatch<SetStateAction<number>> | undefined>(undefined);
-const DraftContext = createContext<((form?: HTMLFormElement) => void) | undefined>(undefined);
+const DraftContext = createContext<((form?: HTMLElement) => void) | undefined>(undefined);
 const CancelContext = createContext<(() => void) | undefined>(undefined);
 
 // Reserve the scrollbar's gutter only when the page had a scrollbar (a difference of 1 px or less is zoom rounding, not a scrollbar), so a short page doesn't shift.
@@ -107,7 +107,7 @@ export function DialogCancel({ onClick, ...props }: ComponentProps<typeof Button
 export const DialogRecoveryContext = createContext<{ suspended: boolean; notice?: ReactNode; registerDialog?: () => () => void }>({ suspended: false });
 export function useDialogSaved() {
   const saved = useContext(DraftContext);
-  return (form?: HTMLFormElement) => saved?.(form);
+  return (form?: HTMLElement) => saved?.(form);
 }
 /** Keep the containing dialog open while an embedded payment or save is running. */
 export function useDialogOperation(busy: boolean) {
@@ -130,7 +130,7 @@ export function Dialog({ title, description, closeLabel, onClose, size = 'defaul
   onCloseRef.current = onClose;
   const [busy, setBusy] = useState(0), [confirm, setConfirm] = useState(false);
   const dirty = useRef(new Set<HTMLElement>());
-  function saved(form?: HTMLFormElement) {
+  function saved(form?: HTMLElement) {
     if (!form) dirty.current.clear();
     else for (const field of dirty.current) if (form.contains(field)) dirty.current.delete(field);
     if (!dirty.current.size) setConfirm(false);

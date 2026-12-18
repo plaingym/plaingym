@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // A credential type's check-in requirement: off by default; on, the kiosk refuses a member without it after a grace period.
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import * as c from '@plaingym/shared/contracts';
 import { Alert } from '../../../components/ui/alert.js';
 import { Button } from '../../../components/ui/button.js';
+import { useDialogSaved } from '../../../components/ui/dialog.js';
 import { Input } from '../../../components/ui/input.js';
 import { Label } from '../../../components/ui/label.js';
 import { CheckboxField } from '../../../components/ui/select.js';
@@ -28,6 +29,7 @@ export default function CheckinOption({ type: given, saved }: CredentialTypeOpti
   const setGrace = (value: string) => setDraft(draft => ({ ...draft, grace: value }));
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ kind: 'status' | 'alert'; text: string } | null>(null);
+  const panel = useRef<HTMLFieldSetElement>(null), markSaved = useDialogSaved();
   if (type.holders === 'staff' && !type.requiredToCheckIn) return <fieldset className="min-w-0 space-y-2">
     <legend className="font-semibold">{text('option')}</legend>
     <p className="text-sm text-muted-foreground">{text('staffOnly')}</p>
@@ -42,13 +44,14 @@ export default function CheckinOption({ type: given, saved }: CredentialTypeOpti
       const response = await memberRequest(c.credentialTypeResponseSchema, `/api/credentials/types/${encodeURIComponent(type.id)}/checkin`, 'PUT',
         c.credentialTypeCheckinRequestSchema.parse({ revision, requiredToCheckIn: required, checkInGraceDays: days }));
       setReturned(response.data);
+      markSaved(panel.current ?? undefined);
       setNotice({ kind: 'status', text: text('saved') });
       saved();
     } catch (error) {
       setNotice({ kind: 'alert', text: text(error instanceof ApiError && error.status === 409 ? 'conflict' : 'failed') });
     } finally { setBusy(false); }
   }
-  return <fieldset className="min-w-0 space-y-2">
+  return <fieldset ref={panel} className="min-w-0 space-y-2">
     <legend className="font-semibold">{text('option')}</legend>
     <CheckboxField checked={required} disabled={busy} onChange={event => { setRequired(event.target.checked); setNotice(null); }} label={text('required')}/>
     <p className="text-sm text-muted-foreground">{text('requiredHelp')}{type.restricted ? ' ' + text('restrictedHelp') : ''}</p>

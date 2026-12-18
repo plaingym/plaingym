@@ -5,7 +5,7 @@ import { and, asc, eq, gte, inArray, isNull, lt, lte, type SQL } from 'drizzle-o
 import { credentialRecords, credentialTypes, members, staffProfiles, staffRoles, type Transaction } from '@plaingym/db';
 import type { CredentialState } from '@plaingym/shared/contracts';
 import { addDays } from '@plaingym/shared/time';
-import { readHolderStandings, type CredentialRecordRow } from '../credentials/holders.query.js';
+import { formerFromRows, readHolderStandings, type CredentialRecordRow } from '../credentials/holders.query.js';
 import { expiringWindow, recordState } from '../credentials/state.js';
 
 export interface CredentialStandingQuery {
@@ -84,6 +84,7 @@ Promise<{ types: CredentialStandingType[]; rows: CredentialStandingRow[] } | nul
     memberId: staffProfiles.memberId, userId: staffProfiles.userId, roleId: staffRoles.id })
     .from(staffProfiles).leftJoin(staffRoles, and(eq(staffRoles.gymId, staffProfiles.gymId), eq(staffRoles.userId, staffProfiles.userId)))
     .orderBy(asc(staffProfiles.id)) : [];
+  const former = formerFromRows(profiles);
   const memberHits = narrowed ? new Set([...narrowed.memberIds,
     ...profiles.filter(profile => profile.memberId && narrowed.profileIds.has(profile.id)).map(profile => profile.memberId!)]) : undefined;
   // Narrowed holders are picked here rather than in SQL, so no statement carries one parameter per holder.
@@ -91,7 +92,7 @@ Promise<{ types: CredentialStandingType[]; rows: CredentialStandingRow[] } | nul
     firstName: members.firstName, lastName: members.lastName }).from(members)
     .where(and(inArray(members.status, ['active', 'frozen']), isNull(members.anonymizedAt))).orderBy(asc(members.id)))
     .filter(member => !memberHits || memberHits.has(member.id)) : [];
-  const staffRows = wantStaff ? profiles.filter(profile => (profile.userId === null || profile.roleId !== null) && (!narrowed || narrowed.profileIds.has(profile.id)
+  const staffRows = wantStaff ? profiles.filter(profile => !former.has(profile.id) && (!narrowed || narrowed.profileIds.has(profile.id)
     || (profile.memberId !== null && narrowed.memberIds.has(profile.memberId)))) : [];
 
   const standings = await readHolderStandings(tx, { today: query.today, memberIds: memberRows.map(row => row.id),
