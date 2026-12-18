@@ -172,7 +172,7 @@ export function WebsiteSettings() {
           <Textarea value={draft.about ?? ''} maxLength={5000} rows={6} aria-describedby={describedBy} onChange={(event) => set({ about: event.target.value })}/>}</Field></div>
         <div className="min-w-0 sm:col-span-2"><PhoneInput id="website-phone" label={text('phone')} autoComplete="tel" maxLength={34} value={draft.phone ?? ''} onChange={(value) => { set({ phone: value }); setPhoneTooLong(false); }} defaultCountry={country}
           error={phoneTooLong ? text('phoneTooLong') : undefined} {...(country ? {} : { hint: t('shell/phone:noGymCountry') })}/></div>
-        <Field label={text('email')}>{() => <Input type="email" autoComplete="email" value={draft.email ?? ''} maxLength={254} onChange={(event) => set({ email: event.target.value })}/>}</Field>
+        <div className="sm:col-span-2"><Field label={text('email')}>{() => <Input type="email" autoComplete="email" value={draft.email ?? ''} maxLength={254} onChange={(event) => set({ email: event.target.value })}/>}</Field></div>
         <p className="text-sm sm:col-span-2"><a className="inline-flex min-h-11 items-center underline" href="#settingsSections.settings.general">{text('brandInGymDetails')}</a></p>
       </fieldset>
       <fieldset disabled={busy} className="min-w-0 space-y-4">

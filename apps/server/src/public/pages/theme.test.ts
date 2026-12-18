@@ -34,7 +34,7 @@ it.each([
   ['navy', '#08152E', '#08152E', true],
   ['black', '#000000', '#000000', true],
   ['pale yellow', '#fff9a8', '#9a9665', false],
-  ['mid-tone', '#6587a8', '#6587a8', false],
+  ['mid-tone', '#6587a8', '#6587a8', true],
 ] as const)('gives %s accessible light and dark tokens', (_name, primary, expectedLight, darkAdjusted) => {
   const css = themeCss(primary);
   const rule = /--color-primary:(#[0-9a-f]{6});--color-primary-foreground:(#[0-9a-f]{6})/i;
@@ -61,6 +61,19 @@ it.each(['#155e55', '#08152E', '#7a1020'])('lifts a dark brand color %s to a bri
   const order = (hex: string) => [0, 1, 2].sort((a, b) => channels(hex)[a]! - channels(hex)[b]!);
   expect(order(lifted!)).toEqual(order(primary));
   expect(Math.max(...channels(lifted!)) - Math.min(...channels(lifted!))).toBeGreaterThanOrEqual(100);
+});
+
+// Measured against the lighter dark surface (#111d1c): just under the 4.5:1 text minimum, between it and 7:1, and above 7:1.
+it.each([
+  ['just under 4.5:1', '#5a7fa0', true],
+  ['just over 4.5:1', '#6587a8', true],
+  ['between 4.5:1 and 7:1', '#7fa3c4', true],
+  ['above 7:1', '#8aaed0', false],
+] as const)('lifts a dark brand color %s to 7:1 and leaves one already there as saved', (_band, primary, lifted) => {
+  const [, dark] = themeCss(primary).match(/\.dark\{--color-primary:(#[0-9a-f]{6});/i)!;
+  for (const surface of ['#0c1514', '#111d1c']) expect(contrast(dark!, surface)).toBeGreaterThanOrEqual(7);
+  expect(dark !== primary).toBe(lifted);
+  if (lifted) expect(contrast(primary, '#111d1c')).toBeLessThan(7);
 });
 
 it.each([null, '', '#12a', '#00112233', '#001122}', 'red; background:url(https://invalid.example)'])('rejects invalid brand color %s', value => {

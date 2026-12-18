@@ -362,7 +362,7 @@ function EditMember({ member, scope, close, pending, start, finish }: {
       <div className="grid gap-4 sm:grid-cols-2">
         <Field prefix="member" name="firstName" label={text('firstName')} value={draft.values.firstName} onChange={event => draft.set('firstName', event.target.value)} required autoComplete="off" />
         <Field prefix="member" name="lastName" label={text('lastName')} value={draft.values.lastName} onChange={event => draft.set('lastName', event.target.value)} required autoComplete="off" />
-        <Field prefix="member" name="email" label={text('email')} value={draft.values.email ?? ''} onChange={event => draft.set('email', event.target.value)} type="email" />
+        <Field prefix="member" name="email" label={text('email')} value={draft.values.email ?? ''} onChange={event => draft.set('email', event.target.value)} type="email" wrapperClassName="sm:col-span-2" />
         <div className="min-w-0 sm:col-span-2"><PhoneInput id="member-phone" label={text('phone')} value={draft.values.phone ?? ''} onChange={value => draft.set('phone', value)} defaultCountry={country} /></div>
         <div className="min-w-0 space-y-2">
           <Field prefix="member" name="dateOfBirth" label={text('dateOfBirth')} value={draft.values.dateOfBirth ?? ''} type="date" aria-invalid={birthDateRefused || undefined}

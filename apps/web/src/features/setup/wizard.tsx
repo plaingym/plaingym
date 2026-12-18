@@ -210,7 +210,15 @@ export function SetupWizard({ client = setupClient, registries = createRegistrie
     const listed = listedLanguage(language);
     if (!listed) return;
     const next: SetupChoice = choice ? { ...choice, language: listed } : { language: listed };
-    if (saveSetupChoice(next) && reloadInChoice(next.language, next.region)) return;
+    if (saveSetupChoice(next)) { if (reloadInChoice(next.language, next.region)) return; }
+    else if (listed !== pageLanguage()) {
+      // A browser that keeps nothing carries the choice in the address instead, which the page start reads on `/setup`.
+      const address = new URL(window.location.href);
+      address.searchParams.set('lang', listed);
+      window.history.replaceState(window.history.state, '', address);
+      reloadPage();
+      return;
+    }
     setChoice(next);
   };
   const [restoreState, setRestoreState] = useState<'running' | 'failed' | 'restored' | null>(null);

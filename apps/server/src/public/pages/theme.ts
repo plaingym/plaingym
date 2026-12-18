@@ -69,7 +69,8 @@ function darkPrimary(primary: string, surfaces: readonly string[]): Tokens {
   const lightest = Math.max(...surfaces.map(luminance));
   const original = channels(primary);
   let brightness = luminance(primary), color = primary;
-  const target = (brightness < textContrast * (lightest + 0.05) - 0.05 ? 7 : textContrast) * (lightest + 0.05) - 0.05;
+  // Every color under 7:1 is lifted to it, so one just above the text minimum isn't left dimmer than a darker one.
+  const target = 7 * (lightest + 0.05) - 0.05;
   for (let step = 1; brightness < target; step++) {
     const lifted = brightened(original, step);
     brightness = channelLuminance(lifted);

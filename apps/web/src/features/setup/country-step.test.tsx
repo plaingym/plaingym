@@ -260,16 +260,14 @@ describe('the setup wizard\'s start and country screens', () => {
       expect(reloadPage).toHaveBeenCalledOnce();
     } finally { window.history.replaceState(null, '', '/'); }
   });
-  it('keeps the start screen language for the country step even when storage is off', async () => {
+  it('puts the start screen language in the address and reloads when storage is off', async () => {
     const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('storage off'); });
     try {
       start();
       await screen.findByRole('heading', { name: 'Start fresh or restore a backup' });
       await userEvent.selectOptions(field('Language'), 'pt-BR');
-      expect(reloadPage).not.toHaveBeenCalled();
-      await userEvent.click(screen.getByRole('button', { name: 'Start fresh' }));
-      expect(await screen.findByRole('heading', { name: 'Where is your gym?' })).toBeDefined();
-      expect(field('Language').value).toBe('pt-BR');
-    } finally { setItem.mockRestore(); }
+      expect(window.location.search).toBe('?lang=pt-BR');
+      expect(reloadPage).toHaveBeenCalledOnce();
+    } finally { setItem.mockRestore(); window.history.replaceState(null, '', '/'); }
   });
 });
