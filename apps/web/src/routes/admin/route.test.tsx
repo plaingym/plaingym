@@ -81,15 +81,33 @@ describe('the admin layout and the shell summary', () => {
     expect(readStoredReturnTo(data.gym.id)).toBeNull();
   });
   it('forwards a signed-in member from /admin to a stored portal return-to and ignores an admin one', () => {
-    rememberReturnTo(data.gym.id, '/portal/credentials?member=m1&type=t1', 'browser');
-    boot.state = { isPending: false, isError: false, data: { ...data, session: { roles: [], member: true } }, refetch: vi.fn() };
+    rememberReturnTo(data.gym.id, '/portal/credentials?member=m1&type=t1', { email: 'mia@example.test' });
+    boot.state = { isPending: false, isError: false, data: { ...data, session: { roles: [], member: true, email: 'mia@example.test' } }, refetch: vi.fn() };
     render(layout());
     expect(screen.getByText('to /portal/credentials?member=m1&type=t1')).toBeDefined();
     expect(readStoredReturnTo(data.gym.id)).toBeNull();
     cleanup();
-    rememberReturnTo(data.gym.id, '/admin/account?type=t1', 'browser');
+    rememberReturnTo(data.gym.id, '/admin/account?type=t1', { email: 'mia@example.test' });
     render(layout());
     expect(screen.getByText('to /portal')).toBeDefined();
     expect(readStoredReturnTo(data.gym.id)).toBeNull();
+  });
+  it('does not forward another person who signs in within 15 minutes, and drops the saved link', () => {
+    rememberReturnTo(data.gym.id, '/admin/account?type=t1', { email: 'owner@example.test' });
+    boot.state = { isPending: false, isError: false, data: { ...data, session: { ...data.session, email: 'other@example.test' } }, refetch: vi.fn() };
+    render(layout());
+    expect(screen.queryByText(/^to /)).toBeNull();
+    expect(readStoredReturnTo(data.gym.id)).toBeNull();
+  });
+  it('forwards the same person once, and a second tab holding no copy does not forward later', () => {
+    rememberReturnTo(data.gym.id, '/admin/account?type=t1', { email: 'owner@example.test' });
+    // The first tab holds no copy of its own: only the browser's entry exists, and the tab that opens the link clears it.
+    expect(sessionStorage.length).toBe(0);
+    boot.state = { isPending: false, isError: false, data: { ...data, session: { ...data.session, email: 'Owner@example.test' } }, refetch: vi.fn() };
+    render(layout());
+    expect(screen.getByText('to /admin/account?type=t1')).toBeDefined();
+    cleanup();
+    render(layout());
+    expect(screen.queryByText(/^to /)).toBeNull();
   });
 });

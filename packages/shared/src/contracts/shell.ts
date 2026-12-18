@@ -17,6 +17,8 @@ export const shellSessionSchema = z.strictObject({
    * address in `multi` mode (another gym may have set the name). Null without a request session; clients show a generic label.
    */
   displayName: z.string().min(1).nullable(),
+  /** The address this login signs in with, so a saved return-to can be used only by the person it was saved for. Absent without a request session. */
+  email: z.string().min(1).optional(),
   roles: z.array(staffRoleNameSchema).readonly(),
   member: z.boolean(),
 });

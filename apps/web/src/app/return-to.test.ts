@@ -6,6 +6,7 @@ import {
   destinationOptions,
   isAreaStart,
   loginRedirect,
+  readSavedReturnTo,
   readStoredReturnTo,
   rememberReturnTo,
   resolveDestination,
@@ -122,13 +123,45 @@ describe('stored return-to across external callbacks', () => {
     expect(readStoredReturnTo('gym-a', now + 1000)).toBeNull();
   });
 
-  it('keeps browser-scoped return-to across tabs for magic links and clears both stores', () => {
-    rememberReturnTo('gym-a', '/portal/credentials?member=m1&type=t1', 'browser', now);
-    sessionStorage.clear();
-    expect(storedAreaReturnTo('gym-a', member, '/admin', now + 1000)).toBe('/portal/credentials?member=m1&type=t1');
+  it('keeps an email link\'s return-to in localStorage for its address only, with no copy in the requesting tab', () => {
+    rememberReturnTo('gym-a', '/portal/credentials?member=m1&type=t1', { email: ' Mia@Example.test ' }, now);
+    expect(sessionStorage.length).toBe(0);
+    const mia: ShellSession = { ...member, email: 'mia@example.test' };
+    expect(storedAreaReturnTo('gym-a', mia, '/admin', now + 1000)).toBe('/portal/credentials?member=m1&type=t1');
+    expect(storedAreaReturnTo('gym-a', { ...mia, email: 'MIA@example.test' }, '/admin', now + 1000)).toBe('/portal/credentials?member=m1&type=t1');
+    // Before sign-in the sign-in page reads it with its address, so only an attempt for that address carries it on.
+    expect(readSavedReturnTo('gym-a', now + 1000)).toEqual({ to: '/portal/credentials?member=m1&type=t1', email: 'mia@example.test' });
+    expect(readStoredReturnTo('gym-a', now + 1000)).toBe('/portal/credentials?member=m1&type=t1');
     expect(storedAreaReturnTo('gym-a', staff, '/admin', now + 1000)).toBeNull();
     clearStoredReturnTo();
     expect(readStoredReturnTo('gym-a', now + 1000)).toBeNull();
+  });
+
+  it('does not forward another person who signs in within the 15 minutes, nor a session that names no address', () => {
+    rememberReturnTo('gym-a', '/admin/account?type=t1', { email: 'owner@example.test' }, now);
+    expect(storedAreaReturnTo('gym-a', { ...staff, email: 'other@example.test' }, '/admin', now + 60_000)).toBeNull();
+    expect(storedAreaReturnTo('gym-a', staff, '/admin', now + 60_000)).toBeNull();
+    expect(storedAreaReturnTo('gym-a', { ...staff, email: 'owner@example.test' }, '/admin', now + 60_000)).toBe('/admin/account?type=t1');
+    expect(storedAreaReturnTo('gym-a', { ...staff, email: 'owner@example.test' }, '/admin', now + 15 * 60_000)).toBeNull();
+  });
+
+  it('keeps a Google sign-in\'s entry to its tab and a new request replaces the other kind', () => {
+    rememberReturnTo('gym-a', '/admin/account?type=t1', 'tab', now);
+    expect(localStorage.length).toBe(0);
+    expect(storedAreaReturnTo('gym-a', { ...staff, email: 'any@example.test' }, '/admin', now + 1000)).toBe('/admin/account?type=t1');
+    rememberReturnTo('gym-a', '/admin/account?type=t2', { email: 'owner@example.test' }, now);
+    expect(sessionStorage.length).toBe(0);
+    rememberReturnTo('gym-a', '/admin/account?type=t3', { email: '  ' }, now);
+    expect(readStoredReturnTo('gym-a', now + 1000)).toBeNull();
+  });
+
+  it('does not follow a copy in the wrong store', () => {
+    const entry = { gymId: 'gym-a', to: '/admin/account', expiresAt: now + 60_000 };
+    localStorage.setItem('plaingym.loginReturnTo', JSON.stringify(entry));
+    expect(readStoredReturnTo('gym-a', now)).toBeNull();
+    localStorage.clear();
+    sessionStorage.setItem('plaingym.loginReturnTo', JSON.stringify({ ...entry, email: 'owner@example.test' }));
+    expect(readStoredReturnTo('gym-a', now)).toBeNull();
   });
 
   it('ignores invalid or bare start-page entries in storage', () => {

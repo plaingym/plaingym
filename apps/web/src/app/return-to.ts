@@ -11,6 +11,8 @@ interface StoredReturnTo {
   readonly gymId: string;
   readonly to: string;
   readonly expiresAt: number;
+  /** The address an email link was sent to; absent for a Google sign-in's entry. */
+  readonly email?: string;
 }
 
 function hasControlChar(value: string): boolean {
@@ -89,45 +91,75 @@ function getStorage(kind: 'session' | 'local'): Storage | undefined {
   try { return kind === 'session' ? window.sessionStorage : window.localStorage; } catch { return undefined; }
 }
 
-function readFrom(kind: 'session' | 'local', gymId: string, now: number): string | null {
+function sameEmail(a: string, b: string): boolean {
+  return a.trim().toLowerCase() === b.trim().toLowerCase();
+}
+
+/** A saved target, and the address it was saved for: only that address's sign-in may use it (`returnToFor`). */
+export interface SavedReturnTo {
+  readonly to: string;
+  readonly email?: string;
+}
+
+/**
+ * One store's entry. A tab's entry (Google) names no address, since none is known before Google returns, and lives in
+ * `sessionStorage`. A browser's entry (email link) names the address it was requested for.
+ */
+function readFrom(kind: 'session' | 'local', gymId: string, now: number): SavedReturnTo | null {
   try {
     const raw = getStorage(kind)?.getItem(storageKey);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<StoredReturnTo> | null;
     if (!parsed || parsed.gymId !== gymId || typeof parsed.expiresAt !== 'number' || parsed.expiresAt <= now) return null;
-    return safeReturnTo(parsed.to);
+    // Each kind keeps only its own sort of entry; anything else (an older copy) is not followed.
+    if (kind === 'session' ? parsed.email !== undefined : typeof parsed.email !== 'string') return null;
+    const to = safeReturnTo(parsed.to);
+    return to ? { to, ...(parsed.email === undefined ? {} : { email: parsed.email }) } : null;
   } catch {
     return null;
   }
 }
 
 /**
- * Remembers a validated return-to across external sign-in callbacks (Google returns in this tab;
- * an email sign-in link may open in a new tab within its lifetime).
+ * Remembers a validated return-to across external sign-in callbacks. Google returns in this tab: `'tab'` keeps it in
+ * this tab's `sessionStorage` only. An email sign-in link may open in a new tab within its lifetime: `{ email }` keeps
+ * it in `localStorage` for the address the link was sent to, and no copy stays in this tab.
  */
-export function rememberReturnTo(gymId: string, returnTo: unknown, scope: 'tab' | 'browser', now: number = Date.now()): void {
+export function rememberReturnTo(gymId: string, returnTo: unknown, scope: 'tab' | { readonly email: string }, now: number = Date.now()): void {
   const safe = safeReturnTo(returnTo);
-  if (!safe) { clearStoredReturnTo(); return; }
-  const payload = JSON.stringify({ gymId, to: safe, expiresAt: now + browserStorageTtlMs } satisfies StoredReturnTo);
-  try { getStorage('session')?.setItem(storageKey, payload); } catch { /* storage unavailable */ }
-  if (scope === 'browser') {
-    try { getStorage('local')?.setItem(storageKey, payload); } catch { /* storage unavailable */ }
-  } else {
-    try { getStorage('local')?.removeItem(storageKey); } catch { /* storage unavailable */ }
-  }
+  const email = scope === 'tab' ? undefined : scope.email.trim().toLowerCase();
+  if (!safe || email === '') { clearStoredReturnTo(); return; }
+  const payload = JSON.stringify({ gymId, to: safe, expiresAt: now + browserStorageTtlMs, ...(email === undefined ? {} : { email }) } satisfies StoredReturnTo);
+  const [keep, drop] = email === undefined ? ['session', 'local'] as const : ['local', 'session'] as const;
+  try { getStorage(keep)?.setItem(storageKey, payload); } catch { /* storage unavailable */ }
+  try { getStorage(drop)?.removeItem(storageKey); } catch { /* storage unavailable */ }
 }
 
-/** Reads a remembered return-to for `gymId` without clearing it (safe in React StrictMode renders). */
-export function readStoredReturnTo(gymId: string, now: number = Date.now()): string | null {
+/** Reads a remembered return-to for `gymId` with the address it was saved for, without clearing it (safe in React StrictMode renders). */
+export function readSavedReturnTo(gymId: string, now: number = Date.now()): SavedReturnTo | null {
   return readFrom('session', gymId, now) ?? readFrom('local', gymId, now);
 }
 
+/** The target of `saved` for a sign-in as `email`, or null when it was saved for another address. */
+export function returnToFor(saved: SavedReturnTo | null, email: string): string | null {
+  return saved && (saved.email === undefined || sameEmail(saved.email, email)) ? saved.to : null;
+}
+
 /**
- * Reads a remembered return-to that belongs to `session`'s area and is not already the bare `currentArea` start page.
+ * Reads a remembered return-to's target without clearing it. `signedInAs` is the address of the session reading it: an
+ * entry saved for another address is not returned. Null reads whatever is saved, for no one in particular.
+ */
+export function readStoredReturnTo(gymId: string, now: number = Date.now(), signedInAs: string | null = null): string | null {
+  const saved = readSavedReturnTo(gymId, now);
+  return signedInAs === null ? saved?.to ?? null : returnToFor(saved, signedInAs);
+}
+
+/**
+ * Reads a remembered return-to that belongs to `session`'s area and sign-in, and is not already the bare `currentArea` start page.
  * Pure read (call `clearStoredReturnTo()` in an effect on commit so StrictMode renders stay consistent).
  */
 export function storedAreaReturnTo(gymId: string, session: ShellSession, currentArea: '/admin' | '/portal', now: number = Date.now()): string | null {
-  const stored = readStoredReturnTo(gymId, now);
+  const stored = readStoredReturnTo(gymId, now, session.email ?? '');
   if (!stored) return null;
   const fallback = sessionDestination(session);
   if (!fallback || !underArea(stored, fallback)) return null;

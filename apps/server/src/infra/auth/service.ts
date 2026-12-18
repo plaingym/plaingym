@@ -175,6 +175,8 @@ export interface BoundSession extends Session {
    * address typed, so it may be another gym's). A gym may know the person by another name still.
    */
   readonly userName: string;
+  /** The login's own sign-in address. */
+  readonly userEmail: string;
 }
 /** Internal header naming one HTTP call's account attempt for the account-limit plugin; stripped from callers' requests. */
 const accountAttemptHeader = 'x-plaingym-account-attempt';
@@ -495,7 +497,7 @@ export function createAuthService(options: AuthServiceOptions) {
           if (!session) return null;
           const householdId = (session.session as { householdId?: unknown }).householdId;
           return { userId: session.user.id, sessionId: session.session.id, householdId: typeof householdId === 'string' ? householdId : null,
-            userName: (config.tenancy === 'multi' ? '' : session.user.name.trim()) || session.user.email };
+            userName: (config.tenancy === 'multi' ? '' : session.user.name.trim()) || session.user.email, userEmail: session.user.email };
         },
         async handler(request: Request): Promise<Response> {
           assertNoTransaction('auth.handler');

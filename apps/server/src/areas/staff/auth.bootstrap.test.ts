@@ -189,7 +189,7 @@ describe('bootstrap session identity', () => {
     const f = await fixture();
     await factory('staffRoles', f.gymId, { userId: f.user.id, role: 'coach' });
     const profile = await factory('staffProfiles', f.gymId, { userId: f.user.id, displayName: 'Coach Alpha' });
-    expect(await bootstrap(routeApp(f, { tenancy: 'single' }), f, f.gymId)).toEqual({ userId: f.user.id, staffProfileId: profile.id, displayName: 'Coach Alpha', roles: ['coach'], member: false });
+    expect(await bootstrap(routeApp(f, { tenancy: 'single' }), f, f.gymId)).toEqual({ userId: f.user.id, staffProfileId: profile.id, displayName: 'Coach Alpha', email: f.user.email, roles: ['coach'], member: false });
   });
   it('returns no profile for an unlinked coach and different profile IDs for one login in two gyms', async () => {
     const f = await fixture();
@@ -212,7 +212,7 @@ describe('bootstrap session identity', () => {
     await factory('householdUsers', f.gymId, { userId: f.user.id, householdId: first.id, memberId: mia.id, scope: 'member' });
     await factory('householdUsers', f.gymId, { userId: f.user.id, householdId: second.id, memberId: noa.id, scope: 'member' });
     expect(await bootstrap(routeApp(f, { tenancy: 'single', principal: memberOf(f.gymId, second.id, noa.id) }), f, f.gymId))
-      .toEqual({ userId: f.user.id, staffProfileId: null, displayName: 'Noa Second', roles: [], member: true });
+      .toEqual({ userId: f.user.id, staffProfileId: null, displayName: 'Noa Second', email: f.user.email, roles: [], member: true });
     expect(await bootstrap(routeApp(f, { tenancy: 'single', principal: memberOf(f.gymId, first.id, mia.id) }), f, f.gymId))
       .toMatchObject({ displayName: 'Mia First', roles: [], member: true });
   });

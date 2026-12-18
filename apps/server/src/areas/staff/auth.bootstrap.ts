@@ -51,7 +51,9 @@ export function createAuthBootstrapRoutes(options: {
       // switcher choice left in the browser, such as the sign-in page's.
       shown = (await preferSavedLanguage(context, { ownLanguage }))?.language ?? language;
       // The auth service decides what the login may be called here: in `multi` mode its own name is another gym's to set.
-      const loginName = requestSession(context.req.raw)?.userName;
+      const requested = requestSession(context.req.raw);
+      const loginName = requested?.userName;
+      const loginEmail = requested?.userEmail;
       session = await scope(gym.gymId, async (tx) => {
         // One read answers "has a link" and names the linked member. An erased member's link stays a link but names no one.
         const links = await tx.select({ householdId: householdUsers.householdId, memberId: householdUsers.memberId, firstName: members.firstName, lastName: members.lastName })
@@ -69,7 +71,7 @@ export function createAuthBootstrapRoutes(options: {
         // Whether the leaderboard is on is told only to a signed-in login, whose portal offers its hide switch.
         const [display] = await tx.select({ leaderboardEnabled: displaySettings.leaderboardEnabled }).from(displaySettings).limit(1);
         leaderboardEnabled = display?.leaderboardEnabled ?? false;
-        return { userId: principal.userId, staffProfileId: profile?.id ?? null, displayName, roles: principal.kind === 'staff' ? [...principal.roles] : [], member: links.length > 0 };
+        return { userId: principal.userId, staffProfileId: profile?.id ?? null, displayName, ...(loginEmail ? { email: loginEmail } : {}), roles: principal.kind === 'staff' ? [...principal.roles] : [], member: links.length > 0 };
       });
     }
     const login = await (options.login ?? configuredLogin ?? installLogin)(gym.gymId);

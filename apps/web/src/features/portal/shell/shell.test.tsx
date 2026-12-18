@@ -93,6 +93,23 @@ it('loads member context, renders the portal, and clears access when signing out
   expect(screen.getByRole('link', { name: 'Your account' }).getAttribute('href')).toBe('/portal/account');
   await user.click(screen.getByRole('button', { name: 'Sign out' })); await waitFor(() => expect(services.signOut).toHaveBeenCalledOnce());
 });
+it('puts a demo\'s control on the gym name\'s row, so the person\'s name keeps its whole line', async () => {
+  vi.stubGlobal('scrollTo', vi.fn());
+  const userId = '00000000-0000-7000-8000-000000000001', householdId = '00000000-0000-7000-8000-000000000002';
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => Response.json(path === '/api/demo' ? { data: { mode: 'sandbox', expiresAt: '2099-01-01T00:00:00.000Z', join: false } }
+    : path === '/api/portal/households' ? { data: { current: householdId, households: [{ householdId, name: 'Only household', role: 'payer' }] } }
+    : { data: { role: 'payer', memberId: null }, householdId })));
+  const services: ShellServices = { loadBootstrap: async () => ({ gym: { id: userId, name: 'Test Gym', timezone: 'UTC', currency: 'USD', enabledModules: [] }, session: { userId, displayName: 'A Member With A Long Name', roles: [], member: true }, login: { password: true, magicLink: false } }), signOut: vi.fn(async () => undefined), signInWithPassword: vi.fn(), requestMagicLink: vi.fn() };
+  render(<App services={services} router={createAppRouter(createMemoryHistory({ initialEntries: ['/portal'] }))} />);
+  const identity = await screen.findByTestId('signed-in-identity');
+  const controls = await screen.findByRole('complementary', { name: 'Demo controls' });
+  // The control shares the row of the gym's name; the person's line sits below that row, outside it.
+  const gymRow = screen.getByText('Test Gym').parentElement!;
+  expect(gymRow.contains(controls)).toBe(true);
+  expect(gymRow.contains(identity)).toBe(false);
+  expect(identity.parentElement).toBe(gymRow.parentElement);
+  expect(identity.closest('header')?.contains(controls)).toBe(true);
+});
 
 const ids = { user: '00000000-0000-7000-8000-000000000001', first: '00000000-0000-7000-8000-000000000002', second: '00000000-0000-7000-8000-000000000003', member: '00000000-0000-7000-8000-000000000004', invoice: '00000000-0000-7000-8000-000000000005' };
 /** A request the test answers itself, so a race runs in the order the test chooses and never on a timer. */

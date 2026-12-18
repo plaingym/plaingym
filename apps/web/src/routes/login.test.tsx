@@ -7,6 +7,7 @@ import { focusManager } from '@tanstack/react-query';
 import { createMemoryHistory } from '@tanstack/react-router';
 import { App } from '../app.js';
 import { createAppRouter } from '../app/router.js';
+import { readStoredReturnTo, rememberReturnTo } from '../app/return-to.js';
 import type { ShellBootstrap, ShellServices } from '../app/services.js';
 import { ApiError } from '../lib/api.js';
 
@@ -446,6 +447,7 @@ it('keeps the typed email when a background read of the gym fails', async () => 
 });
 
 describe('return-to through sign-in', () => {
+  const gymId = anonymous.gym.id;
   const householdId = '019a0af0-9c00-7000-8000-000000000001';
   const childId = '019a0af0-9c00-7000-8000-000000000003';
   const typeId = '019a0af0-9c00-7000-8000-000000000010';
@@ -590,9 +592,67 @@ describe('return-to through sign-in', () => {
     cleanup();
     sessionStorage.clear();
     const newTab = createAppRouter(createMemoryHistory({ initialEntries: ['/admin'] }));
-    render(<App services={{ ...services(), loadBootstrap: vi.fn().mockResolvedValue(staffCoach) }} router={newTab} />);
+    render(<App services={{ ...services(), loadBootstrap: vi.fn().mockResolvedValue({ ...staffCoach, session: { ...staffCoach.session!, email: 'Coach@gym.test' } }) }} router={newTab} />);
     expect(within(await screen.findByRole('dialog')).getByLabelText('Expiry date')).toBeDefined();
     expect(newTab.state.location.pathname).toBe('/admin/account');
+  });
+
+  it('does not carry a reminder link requested for one address to another person who signs in by link', async () => {
+    stubCredentialApis();
+    const link = `/admin/account?type=${typeId}`;
+    const firstTab = createAppRouter(createMemoryHistory({ initialEntries: [link] }));
+    render(<App services={{ ...services(), loadBootstrap: vi.fn().mockResolvedValue(withPassword) }} router={firstTab} />);
+    await userEvent.type(await screen.findByLabelText('Email address'), 'coach@gym.test');
+    await userEvent.click(screen.getByRole('button', { name: 'Email me a sign-in link' }));
+    await screen.findByText(/If this address can sign in/);
+    cleanup();
+    const other = createAppRouter(createMemoryHistory({ initialEntries: ['/admin'] }));
+    render(<App services={{ ...services(), loadBootstrap: vi.fn().mockResolvedValue({ ...staffCoach, session: { ...staffCoach.session!, email: 'other@gym.test' } }) }} router={other} />);
+    await screen.findByTestId('signed-in-identity');
+    expect(other.state.location.pathname).toBe('/admin');
+    expect(localStorage.length).toBe(0);
+  });
+
+  it.each([
+    ['another person', 'other@gym.test', '/admin'],
+    ['the same person', 'Coach@gym.test', '/admin/account'],
+  ])('after a failed link, %s signing in with a password (%s) lands on %s', async (_who, email, path) => {
+    stubCredentialApis();
+    rememberReturnTo(gymId, `/admin/account?type=${typeId}`, { email: 'coach@gym.test' });
+    const shell = services();
+    shell.loadBootstrap = vi.fn().mockResolvedValueOnce(withPassword).mockResolvedValue({ ...staffCoach, session: { ...staffCoach.session!, email } });
+    const router = createAppRouter(createMemoryHistory({ initialEntries: ['/login?error=INVALID_TOKEN'] }));
+    render(<App services={shell} router={router} />);
+    await userEvent.type(await screen.findByLabelText('Email address'), email);
+    await userEvent.type(screen.getByLabelText('Password'), 'a-password-123');
+    await userEvent.click(screen.getByRole('button', { name: /^sign in$/i }));
+    await screen.findByTestId('signed-in-identity');
+    await waitFor(() => expect(router.state.location.pathname).toBe(path));
+    expect(localStorage.length).toBe(0);
+  });
+
+  it('after a failed link, a new link keeps the saved page only for the same address, and Google leaves it to that address', async () => {
+    const link = `/admin/account?type=${typeId}`;
+    const open = () => {
+      cleanup();
+      rememberReturnTo(gymId, link, { email: 'coach@gym.test' });
+      const shell: ShellServices = { ...services(), loadBootstrap: vi.fn().mockResolvedValue(withPassword),
+        signInWithGoogle: vi.fn().mockResolvedValue('https://accounts.google.test/auth?state=carry') };
+      render(<App services={shell} router={createAppRouter(createMemoryHistory({ initialEntries: ['/login?error=INVALID_TOKEN'] }))} />);
+    };
+    for (const [email, kept] of [['other@gym.test', null], ['Coach@gym.test', link]] as const) {
+      open();
+      await userEvent.type(await screen.findByLabelText('Email address'), email);
+      await userEvent.click(screen.getByRole('button', { name: 'Email me a sign-in link' }));
+      await screen.findByText(/If this address can sign in/);
+      expect(readStoredReturnTo(gymId, Date.now(), email)).toBe(kept);
+    }
+    open();
+    await userEvent.click(await screen.findByRole('button', { name: 'Sign in with Google' }));
+    await waitFor(() => expect(assign).toHaveBeenCalledWith('https://accounts.google.test/auth?state=carry'));
+    expect(sessionStorage.length).toBe(0);
+    expect(readStoredReturnTo(gymId, Date.now(), 'other@gym.test')).toBeNull();
+    expect(readStoredReturnTo(gymId, Date.now(), 'coach@gym.test')).toBe(link);
   });
 
   it('sends an already-signed-in staff user on /login to a valid admin return-to and ignores outside or portal return-to', async () => {

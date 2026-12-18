@@ -36,7 +36,7 @@ function app(session: () => Promise<BoundSession | null>, packs = languagePacks)
     return (await server.request('https://gym.example.test' + path, init)).text();
   } };
 }
-const signedIn = async (): Promise<BoundSession> => ({ userId: 'user-a', sessionId: 'session-a', householdId: null, userName: 'A' });
+const signedIn = async (): Promise<BoundSession> => ({ userId: 'user-a', sessionId: 'session-a', householdId: null, userName: 'A', userEmail: 'a@example.test' });
 
 it('answers a login link in the signed-in person\'s own language, and no other auth path', async () => {
   const { calls, answer } = app(signedIn);
