@@ -64,7 +64,32 @@ describe('kiosk name and PIN check-in', () => {
       expect(await visits(gymA, home.parent.id)).toHaveLength(1);
     }
   });
-  it('spends the device limiter\'s PIN budget only on compared, wrong PINs', async () => {
+  it('uses up the device limiter\'s PIN budget at the same rate for a name that exists, one that doesn\'t and one too common', async () => {
+    const surname = 'Budget' + uuidv7().slice(-6), homes: Awaited<ReturnType<typeof family>>[] = [];
+    for (let i = 0; i <= maxCandidateHouseholds; i++) homes.push(await family(gymA, `${surname} ${i}`, String(5000 + i)));
+    const spent = async (nameOf: (index: number) => string) => {
+      const devices = createKioskDeviceService({ scope: database.forGym, clock });
+      const issued = await devices.register({ gymId: gymA, actor: { kind: 'system' } }, { name: 'Search tablet' });
+      // A limiter of its own, so no search meets another's budget.
+      const app = createApp({ clock, authorize,
+        resolveGym: async (c, next) => { c.set('context', { ...c.get('context'), gym: { gymId: gymA, timezone: 'UTC', enabledModules: new Set() } }); await next(); },
+        session: createKioskAuthMiddleware({ service: devices, pinLimitReached: async () => {} }), contributions: { routes: createKioskCheckinRoutes(service) },
+      });
+      const answers: { status: number; data: unknown }[] = [];
+      for (let i = 0; i < 12; i++) {
+        const response = await app.request('/api/kiosk/lookup', { method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + issued.token }, body: JSON.stringify({ name: nameOf(i), pin: '9999' }) });
+        answers.push({ status: response.status, data: response.status === 200 ? await response.json() : null });
+      }
+      return answers;
+    };
+    const known = await spent((index) => homes[index % homes.length]!.name);
+    expect(known.map((answer) => answer.status)).toEqual([...Array<number>(10).fill(200), 429, 429]);
+    expect(known[0]!.data).toEqual({ data: { status: 'see_front_desk' } });
+    expect(await spent(() => 'Nobody ' + uuidv7().slice(-6))).toEqual(known);
+    expect(await spent(() => surname)).toEqual(known);
+  });
+  it('spends the device limiter\'s PIN budget on no error or verified PIN', async () => {
     const devices = createKioskDeviceService({ scope: database.forGym, clock });
     const issued = await devices.register({ gymId: gymA, actor: { kind: 'system' } }, { name: 'Lobby tablet' });
     let keyMissing = false;
@@ -93,9 +118,6 @@ describe('kiosk name and PIN check-in', () => {
       expect(await response.json()).toEqual({ data: path.endsWith('lookup') ? { status: 'see_front_desk' } : [{ status: 'see_front_desk' }] });
     };
     for (let i = 0; i < 12; i++) {
-      // Too wide (even with a right PIN) or no match: the same neutral answer as before, with no PIN compared.
-      await frontDesk('/api/kiosk/lookup', { name: surname, pin: home.pin });
-      await frontDesk('/api/kiosk/checkin', { name: 'Nobody ' + uuidv7().slice(-6), pin: home.pin, checkins });
       expect((await post('/api/kiosk/lookup', { name: home.name, pin: 'wrong' })).status).toBe(400);
       current = unconfigured;
       expect((await post('/api/kiosk/lookup', { name: home.name, pin: home.pin })).status).toBe(503);
@@ -104,9 +126,12 @@ describe('kiosk name and PIN check-in', () => {
       keyMissing = false;
     }
     expect(pinLimitReached).not.toHaveBeenCalled();
-    // Nine wrong PINs, then the right one still checks in without resetting them; the tenth wrong PIN locks the device out.
-    // The nine go to the other households, three each, so none reaches its own wrong-PIN lock.
-    for (let i = 0; i < 9; i++) await frontDesk('/api/kiosk/lookup', { name: homes[1 + (i % maxCandidateHouseholds)]!.name, pin: '9999' });
+    // Nine refused guesses, then the right PIN still checks in without resetting them; the tenth locks the device out.
+    // A search too wide (even with a right PIN) and one matching nobody count like the seven wrong PINs, which go to the
+    // other households, so none reaches its own wrong-PIN lock.
+    await frontDesk('/api/kiosk/lookup', { name: surname, pin: home.pin });
+    await frontDesk('/api/kiosk/checkin', { name: 'Nobody ' + uuidv7().slice(-6), pin: home.pin, checkins });
+    for (let i = 0; i < 7; i++) await frontDesk('/api/kiosk/lookup', { name: homes[1 + (i % maxCandidateHouseholds)]!.name, pin: '9999' });
     expect((await post('/api/kiosk/lookup', { name: home.name, pin: home.pin })).status).toBe(200);
     const checkedIn = await post('/api/kiosk/checkin', { name: home.name, pin: home.pin, checkins });
     expect(await checkedIn.json()).toMatchObject({ data: [{ status: 'checked_in' }] });

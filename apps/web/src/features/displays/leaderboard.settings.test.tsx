@@ -9,8 +9,8 @@ const client = vi.hoisted(() => ({ GET: vi.fn(), PUT: vi.fn() }));
 vi.mock('../../lib/api.js', async (original) => ({ ...await original<typeof import('../../lib/api.js')>(), api: client }));
 const token = 'A'.repeat(43);
 const reply = (status: number, data?: unknown) => ({ response: { ok: status < 300, status }, data });
-const settings = (enabled: boolean, includeMinors: boolean, revision: number, style = 'podium', showPhotos = true) =>
-  ({ data: { enabled, includeMinors, style, showPhotos, revision } });
+const settings = (enabled: boolean, includeMinors: boolean, revision: number, style = 'podium', showPhotos = true, undatedMembers = 0) =>
+  ({ data: { enabled, includeMinors, style, showPhotos, revision, undatedMembers } });
 const kept = { style: 'podium', showPhotos: true };
 const page = window.location.origin + '/display/' + token + '/leaderboard';
 beforeEach(() => { client.GET.mockReset(); client.PUT.mockReset(); });
@@ -42,11 +42,31 @@ describe('the leaderboard settings panel', () => {
     render(<LeaderboardDisplaySettings token={token} revision={1} onRevision={() => {}}/>);
     const minors = await screen.findByRole('checkbox', { name: 'Include members under 18' });
     expect(minors.getAttribute('aria-describedby')).toBe('leaderboard-minors-hint');
-    expect(screen.getByText(/without a birth date counts as under 18 unless they pay for themselves/)).toBeDefined();
+    expect(screen.getByText(/without a birth date counts as under 18, even when they pay for themselves, unless a payer's portal login is linked to them/)).toBeDefined();
     await user.click(minors);
     await user.click(screen.getByRole('button', { name: 'Save' }));
     expect(client.PUT).toHaveBeenCalledWith('/api/displays/leaderboard', { body: { enabled: true, includeMinors: true, ...kept, revision: 1 } });
     expect(((await screen.findByRole('checkbox', { name: 'Include members under 18' })) as HTMLInputElement).checked).toBe(true);
+  });
+  it('says how many members a missing birth date leaves out, only while members under 18 are, and never saves the count', async () => {
+    client.GET.mockResolvedValue(reply(200, settings(true, false, 1, 'podium', true, 1200)));
+    client.PUT.mockResolvedValue(reply(200, settings(true, true, 2, 'podium', true, 1200)));
+    const user = userEvent.setup(), note = /left out because they have no birth date/;
+    render(<LeaderboardDisplaySettings token={token} revision={1} onRevision={() => {}}/>);
+    expect((await screen.findByText(note)).textContent).toBe('1,200 members are left out because they have no birth date.');
+    await user.click(screen.getByRole('checkbox', { name: 'Include members under 18' }));
+    expect(screen.queryByText(note)).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(client.PUT).toHaveBeenCalledWith('/api/displays/leaderboard', { body: { enabled: true, includeMinors: true, ...kept, revision: 1 } });
+    cleanup();
+    client.GET.mockResolvedValue(reply(200, settings(true, false, 1, 'podium', true, 1)));
+    render(<LeaderboardDisplaySettings token={token} revision={1} onRevision={() => {}}/>);
+    expect((await screen.findByText(note)).textContent).toBe('1 member is left out because they have no birth date.');
+    cleanup();
+    client.GET.mockResolvedValue(reply(200, settings(true, false, 1)));
+    render(<LeaderboardDisplaySettings token={token} revision={1} onRevision={() => {}}/>);
+    await screen.findByRole('checkbox', { name: 'Include members under 18' });
+    expect(screen.queryByText(note)).toBeNull();
   });
   it('says the display link is needed while the leaderboard is on without one', async () => {
     client.GET.mockResolvedValue(reply(200, settings(true, false, 1)));

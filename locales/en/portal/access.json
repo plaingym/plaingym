@@ -20,6 +20,7 @@
   "empty": "No portal logins yet",
   "failed": "We couldn't update portal access. Check the details and try again.",
   "refused_already_linked_household": "This login already has access to this household. Revoke its current access first to change its role.",
+  "refused_own_login": "This is your own portal login. Ask an owner or admin to remove it.",
   "refused_member_has_login": "This member already has a portal login.",
   "refused_staff_account": "This address belongs to a staff login. Use another address.",
   "refused_adult_birth_date_required": "Member-only access needs a date of birth showing they are at least 18.",

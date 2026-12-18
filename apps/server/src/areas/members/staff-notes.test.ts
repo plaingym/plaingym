@@ -48,6 +48,152 @@ describe('staff notes', () => {
     expect(write.status).toBe(editor ? 200 : 403);
     expect(await stored(gymA, person.id)).toBe(editor ? 'Changed' : 'Prefers evening classes.');
   });
+  describe('about the staff member themselves', () => {
+    /** One signed-in staff user and the member their login is tied to, by a portal login or by their staff profile. */
+    async function self(link: 'payer' | 'member' | 'profile', gymId = gymA) {
+      const user = await factory('authUser', gymId), person = await factory('members', gymId, { staffNotes: 'What the owner wrote' });
+      if (link === 'profile') await factory('staffProfiles', gymId, { userId: user.id, memberId: person.id });
+      else await factory('householdUsers', gymId, { householdId: person.householdId, userId: user.id, memberId: person.id, scope: link });
+      const as = (...roles: StaffRole[]) => server({ kind: 'staff', userId: user.id, gymId, roles }, gymId);
+      return { person, path: `/api/members/${person.id}/staff-notes`, as };
+    }
+    it.each(['payer', 'member', 'profile'] as const)('refuses a coach and front desk their own member\'s notes, linked by %s, and changes nothing', async (link) => {
+      const { person, path, as } = await self(link);
+      for (const app of [as('coach'), as('front_desk'), as('coach', 'front_desk')]) {
+        for (const [method, body] of [['GET', undefined], ['PATCH', { revision: 1, staffNotes: 'Mine now' }], ['PATCH', { revision: 1, staffNotes: null }],
+          ['PATCH', { revision: 9, staffNotes: 'Stale' }]] as const) {
+          const response = await send(app, path, method, body), text = await response.text();
+          expect(response.status, text).toBe(403);
+          expect(text).not.toContain('What the owner wrote');
+        }
+        // The rest of their own profile stays readable, without the notes.
+        const profile = await send(app, `/api/members/${person.id}`);
+        expect(profile.status).toBe(200);
+        expect(await profile.text()).not.toContain('What the owner wrote');
+      }
+      expect((await (await send(as('coach'), path)).json())).toMatchObject({ error: { code: 'forbidden', details: { reason: ['own_staff_notes'] } } });
+      expect(await stored(gymA, person.id)).toBe('What the owner wrote');
+    });
+    it.each(['payer', 'profile'] as const)('lets an owner and an admin read and change the notes on their own member, linked by %s', async (link) => {
+      const { person, path, as } = await self(link);
+      let revision = 1;
+      for (const app of [as('owner'), as('admin'), as('admin', 'coach')]) {
+        expect((await send(app, path)).status).toBe(200);
+        expect((await send(app, path, 'PATCH', { revision: revision++, staffNotes: 'Kept by managers' })).status).toBe(200);
+      }
+      expect(await stored(gymA, person.id)).toBe('Kept by managers');
+    });
+    it('still lets them open everyone else\'s: a housemate, a member nobody is linked to and one with another login', async () => {
+      const { person, as } = await self('payer'), other = await self('payer');
+      const housemate = await factory('members', gymA, { householdId: person.householdId, staffNotes: 'Housemate' });
+      const stranger = await factory('members', gymA, { staffNotes: 'Stranger' });
+      for (const id of [housemate.id, stranger.id, other.person.id]) {
+        expect((await send(as('coach'), `/api/members/${id}/staff-notes`)).status).toBe(200);
+        expect((await send(as('front_desk'), `/api/members/${id}/staff-notes`, 'PATCH', { revision: 1, staffNotes: 'Changed' })).status).toBe(200);
+        expect(await stored(gymA, id)).toBe('Changed');
+      }
+    });
+    describe('when their payer login names no member, as joining online and payer invitations leave it', () => {
+      const about = 'What the owner wrote', gymLocal = uuidv7();
+      beforeAll(async () => { await factory('gyms', gymLocal, { timezone: 'Pacific/Kiritimati' }); });
+      /** A signed-in staff user who pays for one household through a login with no member, and that household's members. */
+      async function payer(births: readonly (string | null)[], gymId = gymA) {
+        const user = await factory('authUser', gymId), home = await factory('households', gymId), people = [];
+        for (const dateOfBirth of births) people.push(await factory('members', gymId, { householdId: home.id, dateOfBirth, staffNotes: about }));
+        await factory('householdUsers', gymId, { householdId: home.id, userId: user.id, memberId: null, scope: 'payer' });
+        return { user, home, people, as: (...roles: StaffRole[]) => server({ kind: 'staff', userId: user.id, gymId, roles }, gymId) };
+      }
+      const path = (person: { id: string }) => `/api/members/${person.id}/staff-notes`;
+      async function refused(as: Awaited<ReturnType<typeof payer>>['as'], person: { id: string }, gymId = gymA) {
+        for (const app of [as('coach'), as('front_desk')]) {
+          for (const [method, body] of [['GET', undefined], ['PATCH', { revision: 1, staffNotes: 'Mine now' }]] as const) {
+            const response = await send(app, path(person), method, body), text = await response.text();
+            expect(response.status, text).toBe(403);
+            expect(text).not.toContain(about);
+          }
+        }
+        expect(await (await send(as('coach'), path(person))).json()).toMatchObject({ error: { code: 'forbidden', details: { reason: ['own_staff_notes'] } } });
+        expect(await stored(gymId, person.id)).toBe(about);
+      }
+      async function allowed(as: Awaited<ReturnType<typeof payer>>['as'], person: { id: string }, gymId = gymA) {
+        expect((await send(as('coach'), path(person))).status).toBe(200);
+        expect((await send(as('front_desk'), path(person))).status).toBe(200);
+        expect((await send(as('front_desk'), path(person), 'PATCH', { revision: 1, staffNotes: 'Changed' })).status).toBe(200);
+        expect(await stored(gymId, person.id)).toBe('Changed');
+      }
+      it.each([['1990-05-01'], [null]])('refuses the household\'s only member, born %s', async (birth) => {
+        const { people, as } = await payer([birth]);
+        await refused(as, people[0]!);
+      });
+      it('refuses every member it could be, and allows a recorded child', async () => {
+        const { people, as } = await payer(['1990-05-01', '1988-01-01', null, '2016-05-01']);
+        for (const person of people.slice(0, 3)) await refused(as, person);
+        await allowed(as, people[3]!);
+      });
+      it('reads a child\'s age on the gym\'s date', async () => {
+        // At 12:00 UTC on 12 December it is already the 13th in this gym.
+        const { people, as } = await payer(['2008-12-13', '2008-12-14'], gymLocal);
+        await refused(as, people[0]!, gymLocal);
+        await allowed(as, people[1]!, gymLocal);
+      });
+      it('refuses front desk a child\'s birth date that would open the notes, and allows any other', async () => {
+        const { user, home, people, as } = await payer(['1990-05-01', null, '2016-05-01']), [own, undated, child] = people;
+        await factory('staffRoles', gymA, { userId: user.id, role: 'front_desk' });
+        const born = (app: ReturnType<typeof server>, person: { id: string }, revision: number, dateOfBirth: string | null) =>
+          send(app, `/api/members/${person.id}`, 'PATCH', { revision, dateOfBirth });
+        for (const person of [own!, undated!]) {
+          const response = await born(as('front_desk'), person, 1, '2016-05-01');
+          expect(response.status).toBe(403);
+          expect(await response.json()).toMatchObject({ error: { code: 'forbidden', details: { reason: ['own_birth_date'] } } });
+          await refused(as, person);
+        }
+        expect((await born(as('front_desk'), own!, 1, '1991-05-01')).status).toBe(200);
+        expect((await born(as('front_desk'), child!, 1, '2017-05-01')).status).toBe(200);
+        const stranger = await factory('members', gymA);
+        expect((await born(as('front_desk'), stranger, 1, '2016-05-01')).status).toBe(200);
+        // An owner who pays for the same household records it.
+        const owner = await factory('authUser', gymA);
+        await factory('staffRoles', gymA, { userId: owner.id, role: 'owner' });
+        await factory('householdUsers', gymA, { householdId: home.id, userId: owner.id, memberId: null, scope: 'payer' });
+        expect((await born(server({ kind: 'staff', userId: owner.id, gymId: gymA, roles: ['owner'] }), undated!, 1, '2016-05-01')).status).toBe(200);
+      });
+      it('allows another household\'s member, and an owner and admin everyone', async () => {
+        const { people, as } = await payer(['1990-05-01']), other = await payer(['1990-05-01']);
+        await allowed(as, other.people[0]!);
+        let revision = 1;
+        for (const role of ['owner', 'admin'] as const) {
+          expect((await send(as(role), path(people[0]!))).status).toBe(200);
+          expect((await send(as(role), path(people[0]!), 'PATCH', { revision: revision++, staffNotes: 'Kept by managers' })).status).toBe(200);
+        }
+      });
+      it('refuses only their own notes once their staff profile names their member there', async () => {
+        const { user, people, as } = await payer(['1990-05-01', '1988-01-01']);
+        await factory('staffProfiles', gymA, { userId: user.id, memberId: people[0]!.id });
+        await refused(as, people[0]!);
+        await allowed(as, people[1]!);
+      });
+      it('still refuses when their staff profile names no member, or one of another household', async () => {
+        for (const memberId of [null, (await factory('members', gymA)).id]) {
+          const { user, people, as } = await payer(['1990-05-01']);
+          await factory('staffProfiles', gymA, { userId: user.id, memberId });
+          await refused(as, people[0]!);
+        }
+      });
+      it('answers another gym\'s member as not found', async () => {
+        const { as } = await payer(['1990-05-01']), foreign = await payer(['1990-05-01'], gymB);
+        for (const role of ['coach', 'front_desk'] as const) expect((await send(as(role), path(foreign.people[0]!))).status).toBe(404);
+        expect((await send(as('front_desk'), path(foreign.people[0]!), 'PATCH', { revision: 1, staffNotes: 'Leaked' })).status).toBe(404);
+        expect(await stored(gymB, foreign.people[0]!.id)).toBe(about);
+      });
+    });
+    it('answers another gym\'s member as not found, also when the login is linked to one here', async () => {
+      const { as } = await self('payer'), foreign = await self('payer', gymB);
+      for (const role of ['coach', 'front_desk', 'owner'] as const)
+        expect((await send(as(role), foreign.path)).status).toBe(404);
+      expect((await send(as('front_desk'), foreign.path, 'PATCH', { revision: 1, staffNotes: 'Leaked' })).status).toBe(404);
+      expect(await stored(gymB, foreign.person.id)).toBe('What the owner wrote');
+    });
+  });
   it('returns 404 for another gym\'s member on both routes and changes nothing there', async () => {
     const foreign = await factory('members', gymB, { staffNotes: 'Other gym' });
     expect((await send(staff('owner'), `/api/members/${foreign.id}/staff-notes`)).status).toBe(404);
@@ -71,15 +217,15 @@ describe('staff notes', () => {
   });
   it('saves with the revision, clears on blank text, refuses over 5,000 characters and audits without the text', async () => {
     const person = await factory('members', gymA), owner = staff('owner');
-    const saved = await service.updateStaffNotes(context(), person.id, { revision: 1, staffNotes: 'Line one\nLine two' });
+    const saved = await service.updateStaffNotes(context(), person.id, { revision: 1, staffNotes: 'Line one\nLine two' }, 'system');
     expect(saved).toEqual({ id: person.id, staffNotes: 'Line one\nLine two', revision: 2 });
-    await expect(service.updateStaffNotes(context(), person.id, { revision: 1, staffNotes: 'Stale' })).rejects.toThrow(RevisionConflictError);
+    await expect(service.updateStaffNotes(context(), person.id, { revision: 1, staffNotes: 'Stale' }, 'system')).rejects.toThrow(RevisionConflictError);
     expect((await send(owner, `/api/members/${person.id}/staff-notes`, 'PATCH', { revision: 1, staffNotes: 'Stale' })).status).toBe(409);
     const long = 'x'.repeat(c.STAFF_NOTES_MAX_LENGTH + 1);
     expect((await send(owner, `/api/members/${person.id}/staff-notes`, 'PATCH', { revision: 2, staffNotes: long })).status).toBe(400);
-    const full = await service.updateStaffNotes(context(), person.id, { revision: 2, staffNotes: long.slice(1) });
+    const full = await service.updateStaffNotes(context(), person.id, { revision: 2, staffNotes: long.slice(1) }, 'system');
     expect(full.staffNotes).toHaveLength(c.STAFF_NOTES_MAX_LENGTH);
-    expect((await service.updateStaffNotes(context(), person.id, { revision: full.revision, staffNotes: '  \n ' })).staffNotes).toBeNull();
+    expect((await service.updateStaffNotes(context(), person.id, { revision: full.revision, staffNotes: '  \n ' }, 'system')).staffNotes).toBeNull();
     // The database bound holds for a write that skips the contract too.
     await expect(database.forGym(gymA, tx => tx.update(members).set({ staffNotes: long }).where(eq(members.id, person.id)))).rejects.toThrow();
     const audits = await database.forGym(gymA, tx => tx.select().from(auditEvents)
@@ -103,9 +249,9 @@ describe('staff notes', () => {
     const person = await factory('members', gymA, { staffNotes: 'Erase me' });
     await service.eraseMember(context(), person.id, { revision: 1 }, { jobs: new FakeJobs(clock), timezone: 'UTC' });
     expect(await stored(gymA, person.id)).toBeNull();
-    const notes = await service.getStaffNotes(gymA, person.id);
+    const notes = await service.getStaffNotes(gymA, person.id, 'system');
     expect(notes.staffNotes).toBeNull();
-    await expect(service.updateStaffNotes(context(), person.id, { revision: notes.revision, staffNotes: 'Back' })).rejects.toThrow();
+    await expect(service.updateStaffNotes(context(), person.id, { revision: notes.revision, staffNotes: 'Back' }, 'system')).rejects.toThrow();
     expect(await stored(gymA, person.id)).toBeNull();
   });
 });

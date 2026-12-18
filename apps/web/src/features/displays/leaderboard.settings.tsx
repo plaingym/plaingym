@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { defaultLeaderboardStyle, displayPagePath, leaderboardSettingsResponseSchema, leaderboardStyles, type LeaderboardSettings }
-  from '@plaingym/shared/contracts';
+import { defaultLeaderboardStyle, displayPagePath, leaderboardSettingsResponseSchema, leaderboardStyles, type LeaderboardSettings,
+  type LeaderboardSettingsState } from '@plaingym/shared/contracts';
 import { api } from '../../lib/api.js';
+import { formatCount } from '../../lib/count.js';
 import { t } from '../../lib/i18n.js';
 import { qrDataUrl } from '../../lib/qr.js';
 import { parseResponse } from '../../lib/response.js';
@@ -21,9 +22,9 @@ const sameDraft = (a: Draft, b: Draft) =>
 
 /**
  * The leaderboard's settings in Gym displays: on or off, whether members under 18 show, with the hint on how a member
- * without a birth date counts, whether member photos show, with the hint on whose photo shows, and the board's style.
- * While the leaderboard is on and the display link exists, it shows the page's URL and QR code (no code on the shared
- * demo, nor before demo discovery has answered).
+ * without a birth date counts and how many are left out that way, whether member photos show, with the hint on whose
+ * photo shows, and the board's style. While the leaderboard is on and the display link exists, it shows the page's URL
+ * and QR code (no code on the shared demo, nor before demo discovery has answered).
  *
  * The panel saves with the revision of the settings it shows. It reports a save's new revision to the link only when
  * the save started from the link's own revision, so the link never takes a revision for a state it hasn't loaded; and
@@ -40,11 +41,11 @@ export function LeaderboardDisplaySettings({ token, revision, onRevision, readMi
 }) {
   const mode = useDemoMode(), discovery = useDemoDiscoveryStatus();
   const codes = discovery === 'ready' && mode !== 'showcase';
-  const [saved, setSaved] = useState<LeaderboardSettings | null>(null);
+  const [saved, setSaved] = useState<LeaderboardSettingsState | null>(null);
   const [draft, setDraft] = useState<Draft>({ enabled: false, includeMinors: false, style: defaultLeaderboardStyle, showPhotos: true });
   const [busy, setBusy] = useState(true);
   const [message, setMessage] = useState<DisplayMessage | null>(null);
-  const shown = useRef<LeaderboardSettings | null>(null);
+  const shown = useRef<LeaderboardSettingsState | null>(null);
   const [attempt, setAttempt] = useState(0);
   /** Set by Try again until its read answers. */
   const asked = useRef(false);
@@ -56,7 +57,7 @@ export function LeaderboardDisplaySettings({ token, revision, onRevision, readMi
     if (!result.response.ok) throw new Error();
     return parseResponse(leaderboardSettingsResponseSchema, result.data).data;
   }, []);
-  const show = useCallback((next: LeaderboardSettings, keepDraft = false) => {
+  const show = useCallback((next: LeaderboardSettingsState, keepDraft = false) => {
     shown.current = next; setSaved(next); setOutdated(false);
     if (!keepDraft) setDraft(draftOf(next));
   }, []);
@@ -151,6 +152,8 @@ export function LeaderboardDisplaySettings({ token, revision, onRevision, readMi
         {text('includeMinors')}
       </Label>
       <p id="leaderboard-minors-hint" className="text-sm text-muted-foreground">{text('minorsHint')}</p>
+      {!draft.includeMinors && saved.undatedMembers > 0 && <p className="text-sm">
+        {t('displays/leaderboard:undated', { count: saved.undatedMembers, number: formatCount(saved.undatedMembers) })}</p>}
       <Label className="flex min-h-11 items-center gap-3">
         <input type="checkbox" className="size-5 shrink-0" checked={draft.showPhotos} disabled={busy} aria-describedby="leaderboard-photos-hint"
           onChange={(event) => setDraft((current) => ({ ...current, showPhotos: event.target.checked }))}/>

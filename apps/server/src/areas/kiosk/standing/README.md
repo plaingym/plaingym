@@ -7,7 +7,8 @@ runtime configures it before serving requests. Unconfigured PIN lookup fails
 closed. `createKioskCheckinRoutes(service)` supports isolated route tests.
 
 The device middleware authenticates each request and limits PIN lookup and
-submission to 10 failed PIN attempts per minute per device and client address.
+submission to 10 failed PIN attempts per minute per device and client address. A
+search matching no household, or more than three, counts as a failed attempt too.
 Requests reserve a slot while verification runs; a uniquely verified household
 PIN releases its own slot, including when standing returns the neutral front-desk
 result. Prior failures remain counted. Every
@@ -29,7 +30,8 @@ its unlocked candidate households whose PIN it didn't match. When the search nam
 households exactly (a member's full name or the household name equals it), it counts
 only on those, so a guess at one family never counts against others whose names start
 the same, and a guess naming a locked household counts on no household. A guess that
-matched no household or more than three counts nowhere. The candidate rows are locked
+matched no household or more than three counts on no household either, only against
+the device limiter. The candidate rows are locked
 in ID order while the guess is checked, so simultaneous guesses each count. The count
 starts again after 15 minutes without a wrong PIN (`pinCountWindowMs`,
 `households.pin_failed_at`, the time of the latest counted wrong PIN; a count stored

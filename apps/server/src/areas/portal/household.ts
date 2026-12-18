@@ -50,12 +50,11 @@ function project(row: Awaited<ReturnType<HouseholdQueries['members']>>[number], 
 
 /**
  * Whether a household member is an adult on the gym-local date `today`, by the leaderboard's rule: a recorded birth date
- * decides; without one, a member is an adult when a payer login of the household is linked to them or they are the
- * household's only member.
+ * decides; without one, a member is an adult only when a payer login of the household is linked to them.
  */
 export function householdAdult(member: { readonly id: string; readonly dateOfBirth: string | null }, facts: HouseholdAdultFacts, today: string) {
   if (member.dateOfBirth !== null) return member.dateOfBirth <= adultBornOnOrBefore(today);
-  return facts.payerMemberIds.has(member.id) || ![...facts.memberIds].some(id => id !== member.id);
+  return facts.payerMemberIds.has(member.id);
 }
 /**
  * Whether a portal login decides a member's own choices, such as their photo: an adult decides for themselves only, and

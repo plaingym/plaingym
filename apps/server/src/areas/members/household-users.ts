@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, asc, desc, eq, exists, gt, inArray, isNotNull, isNull, not, notExists } from 'drizzle-orm';
-import { auditEvents, databaseCode, forGym, householdUsers, households, members, writeAudit, type Transaction } from '@plaingym/db';
+import { auditEvents, databaseCode, forGym, householdUsers, households, members, staffRoles, writeAudit, type Transaction } from '@plaingym/db';
 import { AppError, type Clock } from '@plaingym/shared';
 import { createHouseholdUserRequestSchema, householdUserSchema, type CreateHouseholdUserRequest, type Pagination } from '@plaingym/shared/contracts';
 import { clock as defaultClock } from '../../core/clock.js';
@@ -130,10 +130,19 @@ export function createHouseholdUsersService(options: {
         }
       });
     },
+    /**
+     * Removes a portal login. Only an owner or admin may remove their own, whether or not it names their member: it keeps
+     * the staff notes about a front desk user from them (`members.ts`).
+     */
     async revoke(context: MutationContext, householdId: string, id: string) {
       return scope(context.gymId, async tx => {
         const [row] = await tx.delete(householdUsers).where(and(eq(householdUsers.id, id), eq(householdUsers.householdId, householdId))).returning();
         if (!row) notFound();
+        // The login is what hides the staff notes about its user, whether or not it names their member.
+        // Thrown inside the transaction, so a refused removal is rolled back.
+        if (context.actor.kind === 'user' && context.actor.userId === row.userId
+          && !await tx.$count(staffRoles, and(eq(staffRoles.userId, row.userId), inArray(staffRoles.role, ['owner', 'admin']))))
+          throw new AppError('forbidden', 'An owner or admin removes your own portal login', { reason: ['own_login'] });
         await audit(tx, context, 'household_user.revoked', row.id);
       });
     },

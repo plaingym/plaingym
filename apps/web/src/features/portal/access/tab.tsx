@@ -76,7 +76,8 @@ export function PortalAccessTab({ memberId }: ExtensionViewProps) {
     && entry.email.trim().toLowerCase() !== currentEmail.toLowerCase();
   const currentEmailNote = currentEmail && <p className="text-sm text-muted-foreground">{t('portal/access:notCurrentEmail', { current: currentEmail })}</p>;
   const error = operation.error;
-  const refusal = edit === 'invite' && error instanceof ApiError ? refusalReasons.find(reason => error.reason.includes(reason)) : undefined;
+  const refusal = !(error instanceof ApiError) ? undefined : edit === 'invite' ? refusalReasons.find(reason => error.reason.includes(reason))
+    : error.reason.includes('own_login') ? 'own_login' : undefined;
   const label = edit === 'invite' ? 'invite' : edit?.kind === 'reset' ? 'reset' : edit?.kind === 'withdraw' ? 'withdraw' : 'revoke';
   const submit = (event: FormEvent) => { event.preventDefault(); if (!operation.isPending) operation.mutate(); };
   // The logins are read only once the member is: a member read that fails is the tab's error, retried alone.

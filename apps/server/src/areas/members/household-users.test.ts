@@ -252,6 +252,27 @@ describe('household login routes', () => {
     expect(claim.status).toBe(403);
     expect(await claim.json()).toEqual({ requestId: 'household-test', error: { code: 'forbidden', message: 'Protected account' } });
   });
+  it('refuses front desk removing their own login, linked to a member or not, which would open the staff notes about them', async () => {
+    const home = await factory('households', gym);
+    const own = async (role: StaffRole, linked = true) => {
+      const user = await factory('authUser', gym), person = await factory('members', gym, { householdId: home.id });
+      await factory('staffRoles', gym, { userId: user.id, role });
+      const login = await factory('householdUsers', gym, { householdId: home.id, userId: user.id, scope: 'payer', memberId: linked ? person.id : null });
+      return { path: `/api/households/${home.id}/users/${login.id}`, server: app({ kind: 'staff', userId: user.id, gymId: gym, roles: [role] }) };
+    };
+    const colleague = await own('front_desk');
+    for (const linked of [true, false]) {
+      const desk = await own('front_desk', linked), refused = await send(desk.server, desk.path, 'DELETE');
+      expect(refused.status).toBe(403);
+      expect(await refused.json()).toMatchObject({ error: { code: 'forbidden', details: { reason: ['own_login'] } } });
+      // The login is still there, and a colleague may remove it.
+      expect((await send(colleague.server, desk.path, 'DELETE')).status).toBe(200);
+    }
+    for (const role of ['owner', 'admin'] as const) {
+      const manager = await own(role);
+      expect((await send(manager.server, manager.path, 'DELETE')).status).toBe(200);
+    }
+  });
   it('separates staff and member routes, reloads scope and immediately denies revoked logins', async () => {
     const f = await fixture(), loader = createPortalPrincipalLoader(db.forGym), principal = await loader(gym, f.adult.userId), server = app(principal);
     expect((await send(server, '/api/portal/context')).status).toBe(200);

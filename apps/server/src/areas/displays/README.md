@@ -46,8 +46,8 @@ leaderboard is off; in a demo sandbox, `isDemoGym` from the demo request guard's
 the style switcher and draws the style `?style=` names, saving nothing), each shown member photo, `GET /display/{token}/leaderboard/photos/{photo}` (not found while
 the leaderboard or its photos are off), its hub tile (only while on), and its settings, `GET` and
 `PUT /api/displays/leaderboard` under `displays.manage`. `leaderboard.ts` holds the settings service (the switches,
-the board `style`, one of `leaderboardStyles`, and `showPhotos`, audited as `display.leaderboard.updated`) and the
-week's query: one `forGym` transaction on `attendances_gym_occurred_at_idx` that returns only first names, last
+the board `style`, one of `leaderboardStyles`, and `showPhotos`, audited as `display.leaderboard.updated`; only the two
+settings routes add `undatedMembers`, the members only a missing birth date leaves out) and the week's query: one `forGym` transaction on `attendances_gym_occurred_at_idx` that returns only first names, last
 initials (the kiosk's `lastInitial`), initials, each entry's count and check-ins per gym-local day (Monday to
 Sunday), its `photo` path (null for initials), and the gym's totals: check-ins per day this week and last week and
 last week up to the same weekday and gym-local time (`sameTimeOn`), counting every kiosk and coach check-in at the

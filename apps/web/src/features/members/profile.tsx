@@ -5,6 +5,7 @@ import { Link, useNavigate } from '@tanstack/react-router';
 import { canStaff, listedLanguage, type StaffRole } from '@plaingym/shared';
 import * as c from '@plaingym/shared/contracts';
 import { useBootstrap } from '../../app/context.js';
+import { ApiError } from '../../lib/api.js';
 import { createRegistries } from '../../lib/registries.js';
 import { t } from '../../lib/i18n.js';
 import { calendarDateLabel } from '../../lib/instant.js';
@@ -178,9 +179,13 @@ function BirthdayMark({ dateOfBirth, today }: { dateOfBirth: string | null; toda
   const age = birthdayAge(dateOfBirth, today);
   return age === null ? null : <Badge tone="success" className="shrink-0">{t('members/members:birthdayTurns', { count: age, age: formatCount(age) })}</Badge>;
 }
-/** Staff-only notes: every staff role reads them, member editors change them. */
+/**
+ * Staff-only notes: every staff role reads them, member editors change them. A coach or front desk user is refused the
+ * ones on their own member, and the panel says why instead of showing an error.
+ */
 function StaffNotes({ gymId, memberId, manage }: { gymId: string; memberId: string; manage: boolean }) {
   const query = useQuery({ queryKey: ['members', gymId, memberId, 'staff-notes'], queryFn: ({ signal }) => memberRequest(c.memberStaffNotesResponseSchema, `/api/members/${memberId}/staff-notes`, 'GET', undefined, signal) });
+  if (query.error instanceof ApiError && query.error.reason.includes('own_staff_notes')) return <Panel title={text('staffNotes')}><p className="text-sm text-muted-foreground">{text('staffNotesOwn')}</p></Panel>;
   return <Panel title={text('staffNotes')}><p className="text-sm text-muted-foreground">{text('staffNotesHelp')}</p><ErrorMessage error={query.error}/>
     {query.isPending && <LoadingState label={text('loading')}/>}{query.data && <StaffNotesForm notes={query.data.data} manage={manage}/>}</Panel>;
 }

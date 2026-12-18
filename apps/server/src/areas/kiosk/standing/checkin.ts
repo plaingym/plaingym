@@ -29,7 +29,7 @@ export const pinLockAfter = 5;
 export const pinLockMs = 15 * 60_000;
 /** A household's wrong-PIN count starts again after this long without a wrong PIN. */
 export const pinCountWindowMs = 15 * 60_000;
-/** Hears what one PIN guess came to; the kiosk limiter spends budget only on wrong PINs (`devices.auth.ts`). */
+/** Hears what one PIN guess came to; the kiosk limiter spends budget on every guess but a verified one (`devices.auth.ts`). */
 export type PinChecked = (check: KioskPinCheck) => void;
 
 export interface KioskCheckinOptions {
@@ -64,7 +64,8 @@ export function createKioskCheckin(options: KioskCheckinOptions = {}) {
         ilike(households.name, prefix(text)), ilike(households.name, '% ' + prefix(text)),
         rest.length ? and(ilike(members.firstName, prefix(first!)), ilike(members.lastName, prefix(rest.join(' ')))) : undefined,
       ))).groupBy(households.id, households.pinHash).limit(maxCandidateHouseholds + 1));
-    // A guess with no candidate, or too many, compares no PIN and needs no key, so it changes nothing.
+    // A guess with no candidate, or too many, compares no PIN and needs no key, so it changes no household's count. It
+    // still spends the device's budget like a wrong PIN, so the budget doesn't tell whether the name exists.
     if (!candidates.length || candidates.length > maxCandidateHouseholds) { pinChecked?.('skipped'); return null; }
     // Resolve the key between the transactions (the resolver may read the gym).
     const secret = await options.pinSecret(gymId);

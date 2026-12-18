@@ -3,7 +3,8 @@ import type { Context, MiddlewareHandler } from 'hono';
 import { z } from 'zod';
 import type { forGym } from '@plaingym/db';
 import { AppError, type Clock, type Translator } from '@plaingym/shared';
-import { displayContracts, displayPagePath, displayPagePaths, leaderboardStyleSchema, type LeaderboardStyle } from '@plaingym/shared/contracts';
+import { displayContracts, displayPagePath, displayPagePaths, leaderboardStyleSchema, type LeaderboardSettings, type LeaderboardStyle }
+  from '@plaingym/shared/contracts';
 import type { RequestEnvironment } from '../../core/context.js';
 import { setPolicy } from '../../core/csp.js';
 import { createContextTranslator, personLocale, withLocale } from '../../core/language.js';
@@ -98,6 +99,8 @@ export function createLeaderboardRoutes(options: LeaderboardRouteOptions = {}): 
   const t = options.t ?? defaultTranslator;
   const uploads = () => options.uploadsFor ?? configuredLeaderboardPhotos();
   const demo = options.demoGym ?? isDemoGym;
+  /** A settings answer also says how many members only a missing birth date leaves out; the display pages never count them. */
+  const withUndated = async (gymId: string, current: LeaderboardSettings) => ({ ...current, undatedMembers: await settings.undatedMembers(gymId) });
   const { leaderboardSettings, updateLeaderboardSettings } = displayContracts;
   return [
     route({ method: 'get', path: displayPagePaths.leaderboard, permission: { kind: 'public' }, middleware: options.access ?? displayAccess(),
@@ -135,11 +138,11 @@ export function createLeaderboardRoutes(options: LeaderboardRouteOptions = {}): 
       return c.body(displayRefreshBrowserScript);
     }),
     route({ ...leaderboardSettings, responses: json('The leaderboard settings', leaderboardSettings.response) },
-      async (c) => c.json({ data: await settings.read(staffGym(c).gymId) }, 200)),
+      async (c) => { const { gymId } = staffGym(c); return c.json({ data: await withUndated(gymId, await settings.read(gymId)) }, 200); }),
     route({ ...updateLeaderboardSettings,
       request: { body: { required: true, content: { 'application/json': { schema: updateLeaderboardSettings.body } } } },
       responses: json('The saved leaderboard settings', updateLeaderboardSettings.response) },
-    async (c) => c.json({ data: await settings.update(staffGym(c), c.req.valid('json')) }, 200)),
+    async (c) => { const actor = staffGym(c); return c.json({ data: await withUndated(actor.gymId, await settings.update(actor, c.req.valid('json'))) }, 200); }),
   ];
 }
 export const routes = createLeaderboardRoutes();

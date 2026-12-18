@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, asc, count, desc, eq, exists, gte, inArray, isNull, lt, lte, ne, notExists, or } from 'drizzle-orm';
-// eslint-disable-next-line database/system-tables -- Self-join alias of members for a correlated "household's only member" check; no raw SQL.
-import { alias } from 'drizzle-orm/pg-core';
+import { and, asc, count, desc, eq, exists, gte, inArray, isNull, lt, lte, notExists, or } from 'drizzle-orm';
 import { assertRevised, attendances, displaySettings, forGym, householdUsers, members, RevisionConflictError, revisionGuard, uuidv7,
-  writeAudit } from '@plaingym/db';
+  writeAudit, type Transaction } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
 import { defaultLeaderboardStyle, leaderboardStyleSchema, updateLeaderboardSettingsRequestSchema, type LeaderboardSettings }
   from '@plaingym/shared/contracts';
@@ -96,15 +94,21 @@ export function placesOf(counts: readonly number[]): number[] {
   return counts.map((value) => counts.indexOf(value) + 1);
 }
 
+/** Members the board may name: active, trial or frozen, neither erased nor hidden. */
+const listedMember = () => and(inArray(members.status, [...leaderboardStatuses]), isNull(members.anonymizedAt), eq(members.leaderboardHidden, false));
+/** The payer logins of a member's household that are linked to the member: they pay for themselves. */
+const linkedPayer = (tx: Transaction) => tx.select({ id: householdUsers.id }).from(householdUsers).where(and(eq(householdUsers.gymId, members.gymId),
+  eq(householdUsers.householdId, members.householdId), eq(householdUsers.memberId, members.id), eq(householdUsers.scope, 'payer')));
+
 /**
  * The week's check-in leaderboard for one gym, through one `forGym` transaction on the attendance time index. The week
  * runs from Monday 00:00 in the gym's timezone to now; each kiosk or coach check-in counts once. A member counts when
  * their status is active, trial or frozen, they aren't erased or hidden, and, unless the gym includes members under
  * 18, they are an adult on the gym's local date: a birth date decides when set; without one, a member is an adult
- * only when a payer login of their household is linked to them, or they are their household's only member. Each
- * entry also gets its check-ins per gym-local day, and its count is their sum (with `entriesOnly`, the count the
- * members were chosen by); the gym's totals count every check-in, naming no one. Only the first name, initials,
- * counts and, for a member with a photo who opted in, the path `input.photo` makes leave this function.
+ * only when a payer login of their household is linked to them. Each entry also gets its check-ins per gym-local day,
+ * and its count is their sum (with `entriesOnly`, the count the members were chosen by); the gym's totals count every
+ * check-in, naming no one. Only the first name, initials, counts and, for a member with a photo who opted in, the path
+ * `input.photo` makes leave this function.
  */
 export function createLeaderboardQuery(options: { scope?: typeof forGym; clock?: Clock } = {}) {
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
@@ -115,14 +119,8 @@ export function createLeaderboardQuery(options: { scope?: typeof forGym; clock?:
     const from = localMidnight(weekStart, timezone), lastWeekPoint = sameTimeOn(addDays(today, -7), now, timezone);
     const { rows, checkins, totals } = await scope(gymId, async (tx) => {
       const counted = and(eq(attendances.gymId, gymId), inArray(attendances.source, [...leaderboardSources]));
-      const housemate = alias(members, 'housemate');
-      const linkedPayer = tx.select({ id: householdUsers.id }).from(householdUsers).where(and(eq(householdUsers.gymId, members.gymId),
-        eq(householdUsers.householdId, members.householdId), eq(householdUsers.memberId, members.id), eq(householdUsers.scope, 'payer')));
-      const otherMember = tx.select({ id: housemate.id }).from(housemate).where(and(eq(housemate.gymId, members.gymId),
-        eq(housemate.householdId, members.householdId), ne(housemate.id, members.id), isNull(housemate.anonymizedAt)));
-      const adult = or(lte(members.dateOfBirth, adultBornOnOrBefore(today)),
-        and(isNull(members.dateOfBirth), or(exists(linkedPayer), notExists(otherMember))));
-      const listed = and(inArray(members.status, [...leaderboardStatuses]), isNull(members.anonymizedAt), eq(members.leaderboardHidden, false));
+      const adult = or(lte(members.dateOfBirth, adultBornOnOrBefore(today)), and(isNull(members.dateOfBirth), exists(linkedPayer(tx))));
+      const listed = listedMember();
       // Count the week's check-ins per member first, so the member rules run once per member, not per check-in.
       const week = tx.select({ memberId: attendances.memberId, count: count(attendances.id).as('checkins') }).from(attendances)
         .where(and(counted, gte(attendances.occurredAt, from), lte(attendances.occurredAt, now)))
@@ -207,6 +205,14 @@ export function createLeaderboardSettingsService(options: { scope?: typeof forGy
   return {
     async read(gymId: string): Promise<LeaderboardSettings> {
       return present(await scope(gymId, async (tx) => (await tx.select().from(displaySettings).where(eq(displaySettings.gymId, gymId)))[0]));
+    },
+    /**
+     * Members the board could name but leaves out while members under 18 aren't included, only because they have no birth
+     * date and no payer login linked to them. The settings show it; the page never needs it, so `read` leaves it out.
+     */
+    async undatedMembers(gymId: string): Promise<number> {
+      return scope(gymId, (tx) => tx.$count(members,
+        and(eq(members.gymId, gymId), listedMember(), isNull(members.dateOfBirth), notExists(linkedPayer(tx)))));
     },
     async update(context: MutationContext, input: unknown): Promise<LeaderboardSettings> {
       const { revision, ...request } = updateLeaderboardSettingsRequestSchema.parse(input);

@@ -139,19 +139,40 @@ describe('portal photos', () => {
     expect(await members(payer, f)).toMatchObject({ [undated.id]: true, [partner.id]: false });
   });
 
+  it('counts a household\'s only member without a birth date as a child, unless the payer login is linked to them', async () => {
+    const f = await portalFixture(factory);
+    const alone = async (linked: boolean) => {
+      const home = await factory('households', f.gymId), user = await factory('authUser', f.gymId);
+      const only = await factory('members', f.gymId, { householdId: home.id, dateOfBirth: null });
+      await factory('householdUsers', f.gymId, { householdId: home.id, userId: user.id, memberId: linked ? only.id : null, scope: 'payer' });
+      return { home, only, server: app(f, { kind: 'member', userId: user.id,
+        scope: { gymId: f.gymId, householdId: home.id, role: 'payer', ...(linked ? { memberId: only.id } : {}) } }) };
+    };
+    // The parent's login isn't linked to the child, so the payer decides for them: an adult would be refused.
+    const child = await alone(false), self = await alone(true);
+    await answerFor(await upload(child.server, f, child.only.id), child.home.id, 'lone child');
+    expect(await stored(f, child.only.id)).not.toBeNull();
+    await answerFor(await upload(self.server, f, self.only.id), self.home.id, 'lone adult');
+    const facts = createHouseholdAdultFacts(db.forGym), undated = (id: string) => ({ id, dateOfBirth: null });
+    expect(householdAdult(undated(child.only.id), await facts(f.gymId, child.home.id), '2026-12-02')).toBe(false);
+    expect(householdAdult(undated(self.only.id), await facts(f.gymId, self.home.id), '2026-12-02')).toBe(true);
+    // A sibling beside the payer is a child as well.
+    const sibling = await factory('members', f.gymId, { householdId: self.home.id, dateOfBirth: null });
+    expect(householdAdult(undated(sibling.id), await facts(f.gymId, self.home.id), '2026-12-02')).toBe(false);
+  });
+
   it('decides adulthood by the leaderboard\'s rule on the gym\'s local date', () => {
-    const facts = { payerMemberIds: new Set(['linked']), memberIds: new Set(['solo']) };
-    const several = { payerMemberIds: new Set<string>(), memberIds: new Set(['a', 'b']) };
-    expect(householdAdult({ id: 'a', dateOfBirth: '2008-12-02' }, several, '2026-12-02')).toBe(true);
-    expect(householdAdult({ id: 'a', dateOfBirth: '2008-12-03' }, several, '2026-12-02')).toBe(false);
-    expect(householdAdult({ id: 'a', dateOfBirth: null }, several, '2026-12-02')).toBe(false);
+    const facts = { payerMemberIds: new Set(['linked']) }, none = { payerMemberIds: new Set<string>() };
+    expect(householdAdult({ id: 'a', dateOfBirth: '2008-12-02' }, none, '2026-12-02')).toBe(true);
+    expect(householdAdult({ id: 'a', dateOfBirth: '2008-12-03' }, none, '2026-12-02')).toBe(false);
+    expect(householdAdult({ id: 'linked', dateOfBirth: '2016-01-01' }, facts, '2026-12-02')).toBe(false);
+    expect(householdAdult({ id: 'a', dateOfBirth: null }, none, '2026-12-02')).toBe(false);
     expect(householdAdult({ id: 'linked', dateOfBirth: null }, facts, '2026-12-02')).toBe(true);
-    expect(householdAdult({ id: 'solo', dateOfBirth: null }, facts, '2026-12-02')).toBe(true);
     const child = { id: 'a', dateOfBirth: '2016-01-01' }, adult = { id: 'b', dateOfBirth: '1990-01-01' };
-    expect(managesMember({ role: 'payer', memberId: 'p' }, child, several, '2026-12-02')).toBe(true);
-    expect(managesMember({ role: 'payer' }, adult, several, '2026-12-02')).toBe(false);
-    expect(managesMember({ role: 'member', memberId: 'b' }, adult, several, '2026-12-02')).toBe(true);
-    expect(managesMember({ role: 'member', memberId: 'a' }, child, several, '2026-12-02')).toBe(false);
+    expect(managesMember({ role: 'payer', memberId: 'p' }, child, none, '2026-12-02')).toBe(true);
+    expect(managesMember({ role: 'payer' }, adult, none, '2026-12-02')).toBe(false);
+    expect(managesMember({ role: 'member', memberId: 'b' }, adult, none, '2026-12-02')).toBe(true);
+    expect(managesMember({ role: 'member', memberId: 'a' }, child, none, '2026-12-02')).toBe(false);
   });
 
   it('refuses a wrong type and a file over 512 KB with 400, storing nothing', async () => {

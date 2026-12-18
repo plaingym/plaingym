@@ -34,8 +34,9 @@ export function memberNotesSeed(options: Options = {}): SeedStep {
     for (const [name, note] of Object.entries(demoStaffNotes)) {
       const member = found.get(name);
       if (!member) continue;
-      const notes = await service.getStaffNotes(context.gymId, member.id);
-      if (notes.staffNotes === null) await service.updateStaffNotes(actor(context.gymId), member.id, { staffNotes: note, revision: notes.revision });
+      const notes = await service.getStaffNotes(context.gymId, member.id, 'system');
+      if (notes.staffNotes === null)
+        await service.updateStaffNotes(actor(context.gymId), member.id, { staffNotes: note, revision: notes.revision }, 'system');
     }
     await seedBirthday(context.gymId, context.timezone, { scope, clock });
   } };

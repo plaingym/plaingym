@@ -7,6 +7,7 @@ import type { Member } from '@plaingym/shared/contracts';
 import { MemberForm } from './member-form.js';
 import { memberRequest } from './api.js';
 import { useBootstrap } from '../../app/context.js';
+import { ApiError } from '../../lib/api.js';
 import { loadLanguage } from '../../lib/i18n.js';
 
 vi.mock('./api.js', () => ({ memberRequest: vi.fn() }));
@@ -57,6 +58,13 @@ it('sends no phone when only another field of a member with a stored phone chang
   const body = vi.mocked(memberRequest).mock.calls[0]![3] as Record<string, unknown>;
   expect(body).toMatchObject({ firstName: 'Alexandra' });
   expect(body).not.toHaveProperty('phone');
+});
+it('says who records a birth date under 18 when the member may be the user', async () => {
+  vi.mocked(memberRequest).mockRejectedValue(new ApiError(403, 'forbidden', ['own_birth_date']));
+  view(<MemberForm member={member} householdId={homeId}/>);
+  fireEvent.change(screen.getByLabelText('Date of birth'), { target: { value: '2016-05-01' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  expect((await screen.findByRole('alert')).textContent).toBe('This member may be you, so only an owner or admin can record a birth date under 18.');
 });
 it('says where to set the gym\'s country code when the gym has none', () => {
   gymCountry();

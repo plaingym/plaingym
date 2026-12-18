@@ -160,7 +160,9 @@ pages.
   until it has read both the session and whether it is a demo.
   Name-and-PIN check-in is limited to
   10 wrong PINs per minute per device and per client address, and a used-up
-  budget is audited and shown on the dashboard. Five wrong PINs in a row on one
+  budget is audited and shown on the dashboard. A search matching no household, or
+  too many, counts like a wrong PIN, so the limit doesn't tell whether a name
+  exists. Five wrong PINs in a row on one
   household lock that household's name-and-PIN check-in for 15 minutes, with the
   usual front-desk answer even for its right PIN (stored, so a restart doesn't
   reset it). When a search names a household exactly, only that household can be
@@ -445,8 +447,7 @@ Staff with `members.manage` upload and remove any member's photo; staff with
 only for a member it decides for, checked after the household boundary: an adult
 for themselves, and the payer for each child of the household. Adulthood is the
 leaderboard's rule (a recorded date of birth of 18 or more in the gym's timezone;
-without one, a member linked to a payer login of the household or the household's
-only member). A payer's change to another adult's photo, whether or not that adult
+without one, only a member linked to a payer login of the household). A payer's change to another adult's photo, whether or not that adult
 has a login, and a child's own login's change are 403; a member of another
 household is 404. A login reads the photo of any member it may read
 (`profile.read`), through `forHousehold`, as a private, uncached response. Both
@@ -1331,9 +1332,20 @@ or signed copies.
 * **Medical notes** are readable only by owners, admins and coaches, and are never
   returned to signed links or the portal's household view.
 * **Staff notes** on a member are readable by every staff role (`members.read`) and
-  changed with `members.manage`. Like medical notes they never reach the portal,
-  signed links, the kiosk, the gym's display pages or a public page; the gym's
-  data export includes them.
+  changed with `members.manage`, except that a coach or front desk user can neither
+  read nor change the notes on their own member: one their portal login or their
+  staff profile is linked to. A payer login made by joining online or by a payer
+  invitation is linked to no member, so it doesn't say which member of the household
+  is its user. The notes on every member of that household are then refused, except
+  a recorded child (under 18 on the gym's date), until the user's staff profile is
+  linked to their member there. A staff user with neither a portal login nor a linked
+  staff profile can't be recognised, so nothing is hidden from them. Owners and
+  admins can open all notes. So that front desk can't open the notes about themselves
+  another way, they can't remove their own portal login (an owner, admin or colleague
+  can), nor record a child's birth date on a member the unlinked login may be. Like
+  medical notes they never reach the portal, signed links, the kiosk, the gym's
+  display pages or a public page; the gym's data export, for owners and admins,
+  includes them.
 * **Audit.** State-changing actions write an `audit_events` row (the app role can
   insert and read audits, never change or delete them), with secrets and
   sensitive fields left out. The one exception is a round timer's run actions

@@ -150,7 +150,14 @@ append-only log. Normal member projections exclude medical notes and check-in
 credentials. Medical writes require both `members.manage` and `medical.read`.
 Staff notes (`members.staff_notes`, at most 5,000 characters) are general notes only staff
 see: `GET /api/members/{memberId}/staff-notes` needs `members.read` and `PATCH` needs
-`members.manage` and the notes' `revision`; blank text clears them. They have their own
+`members.manage` and the notes' `revision`; blank text clears them. Both refuse a coach or
+front desk user (403, reason `own_staff_notes`) on a member their portal login or staff
+profile is linked to. With a payer login linked to no member (joining online and payer
+invitations make those) and no staff profile linked in that household, they are refused
+every member of it except a recorded child. Front desk can't remove their own login
+(403, reason `own_login`), nor record a child's birth date that would open such notes
+to them (403, reason `own_birth_date`). Owners and admins are never refused. The service takes the reader as
+an argument, so a new caller has to say who is asking. They have their own
 projection like medical notes, so no roster, portal, kiosk, display or public read
 returns them, and their audit (`member.staff_notes.updated`) leaves the text out.
 `birthdaysOn(gymId, date)` lists the active members whose birthday is a gym-local

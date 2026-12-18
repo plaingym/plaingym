@@ -234,6 +234,19 @@ describe('member admin UI', () => {
       expect(screen.queryByText(/Birthday today/)).toBeNull();
     } finally { vi.useRealTimers(); }
   });
+  it.each([['coach'], ['front_desk']] as const)('tells a %s the notes on their own member are hidden from them, with no error and no field', async (role) => {
+    bootstrap([role]);
+    const fallback = vi.mocked(memberRequest).getMockImplementation()!;
+    vi.mocked(memberRequest).mockImplementation(async (schema, path, ...rest) => {
+      if (path.endsWith('/staff-notes')) throw new ApiError(403, 'request_failed', ['own_staff_notes']);
+      return fallback(schema, path, ...rest);
+    });
+    view(<MemberProfile memberId={memberId}/>);
+    const note = await screen.findByText(/^This member is you, or may be you, and notes are hidden from the person they are about\./);
+    expect(within(note.closest('section')!).getByRole('heading', { name: 'Notes' })).toBeTruthy();
+    expect(screen.queryByRole('textbox', { name: 'Notes' })).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
   it('lets member editors save the staff notes with their revision', async () => {
     view(<MemberProfile memberId={memberId}/>);
     const notes = await screen.findByRole('textbox', { name: 'Notes' });

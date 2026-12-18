@@ -172,24 +172,38 @@ describe('the weekly leaderboard query', () => {
     expect(await names(g, false)).toEqual(['Eighteen']);
     expect(await names(g, true)).toEqual(['Teen', 'Eighteen', 'Tomorrow']);
   });
-  it('without a birth date, counts payer-linked and only members as adults, and others as children', async () => {
-    const g = await gym();
+  it('without a birth date, counts only a member linked to a payer login as an adult, and counts the others left out', async () => {
+    const g = await gym(), other = await gym();
+    const link = async (person: { id: string; householdId: string }, scope: string, memberId: string | null = person.id) => {
+      const login = await factory('authUser', g.gymId);
+      await factory('householdUsers', g.gymId, { householdId: person.householdId, userId: login.id, scope, memberId });
+    };
+    // A lone adult with a payer login of their own, and their sibling, who has none.
     const payer = await member(g, { firstName: 'Payer', dateOfBirth: null });
-    const login = await factory('authUser', g.gymId);
-    await factory('householdUsers', g.gymId, { householdId: payer.householdId, userId: login.id, scope: 'payer', memberId: payer.id });
-    const second = await member(g, { firstName: 'Second', dateOfBirth: null, householdId: payer.householdId });
+    await link(payer, 'payer');
+    expect(await settings.undatedMembers(g.gymId)).toBe(0);
+    const sibling = await member(g, { firstName: 'Sibling', dateOfBirth: null, householdId: payer.householdId });
+    // A lone child: with no login, with a parent's payer login linked to nobody, and with a login that isn't the payer's.
     const alone = await member(g, { firstName: 'Alone', dateOfBirth: null });
-    // An erased housemate doesn't stop a member being their household's only member.
-    const solo = await member(g, { firstName: 'Solo', dateOfBirth: null });
-    await member(g, { firstName: 'Gone', dateOfBirth: null, householdId: solo.householdId, anonymizedAt: new Date('2026-11-01T00:00:00Z') });
-    // A member of a household whose payer login is linked to nobody, beside another member, is a child.
-    const pair = await member(g, { firstName: 'Pair', dateOfBirth: null });
-    await member(g, { firstName: 'Partner', householdId: pair.householdId });
-    for (const [index, person] of [payer, second, alone, solo, pair].entries()) await checkins(g, person.id, 5 - index);
-    expect(await names(g, false)).toEqual(['Payer', 'Alone', 'Solo']);
-    expect(await names(g, true)).toEqual(['Payer', 'Second', 'Alone', 'Solo', 'Pair']);
-    await db.forGym(g.gymId, (tx) => tx.update(members).set({ dateOfBirth: '1995-03-04' }).where(eq(members.id, second.id)));
-    expect(await names(g, false)).toEqual(['Payer', 'Second', 'Alone', 'Solo']);
+    const parented = await member(g, { firstName: 'Parented', dateOfBirth: null });
+    await link(parented, 'payer', null);
+    const viewer = await member(g, { firstName: 'Viewer', dateOfBirth: null });
+    await link(viewer, 'member');
+    for (const [index, person] of [payer, sibling, alone, parented, viewer].entries()) await checkins(g, person.id, 5 - index);
+    expect(await names(g, false)).toEqual(['Payer']);
+    expect(await names(g, true)).toEqual(['Payer', 'Sibling', 'Alone', 'Parented', 'Viewer']);
+    expect(await settings.undatedMembers(g.gymId)).toBe(4);
+    // Nobody the board leaves out anyway is counted, nor anyone with a birth date, nor another gym's members.
+    for (const status of ['cancelled', 'prospect', 'visitor']) await member(g, { dateOfBirth: null, status });
+    await member(g, { dateOfBirth: null, leaderboardHidden: true });
+    await member(g, { dateOfBirth: null, anonymizedAt: new Date('2026-11-01T00:00:00Z') });
+    await member(g, { dateOfBirth: '2015-01-01' });
+    await member(other, { dateOfBirth: null });
+    expect(await settings.undatedMembers(g.gymId)).toBe(4);
+    expect(await settings.undatedMembers(other.gymId)).toBe(1);
+    await db.forGym(g.gymId, (tx) => tx.update(members).set({ dateOfBirth: '1995-03-04' }).where(eq(members.id, sibling.id)));
+    expect(await names(g, false)).toEqual(['Payer', 'Sibling']);
+    expect(await settings.undatedMembers(g.gymId)).toBe(3);
   });
   it('never shows another gym\'s check-ins', async () => {
     const a = await gym(), b = await gym();
@@ -554,8 +568,12 @@ describe('leaderboard settings routes', () => {
   }
   it('saves the style and photos, answers a stale revision with 409, and changes only the requesting gym', async () => {
     const a = await gym(), b = await gym();
+    // Each gym's answers count its own members without a birth date.
+    await member(a, { dateOfBirth: null });
     const saved = leaderboardSettingsResponseSchema.parse(await (await call(server(a, staff(a)), 'updateLeaderboardSettings')).json());
-    expect(saved.data).toEqual({ enabled: true, includeMinors: false, style: 'race', showPhotos: false, revision: 1 });
+    expect(saved.data).toEqual({ enabled: true, includeMinors: false, style: 'race', showPhotos: false, revision: 1, undatedMembers: 1 });
+    for (const [g, undatedMembers] of [[a, 1], [b, 0]] as const)
+      expect(leaderboardSettingsResponseSchema.parse(await (await call(server(g, staff(g)), 'leaderboardSettings')).json()).data.undatedMembers).toBe(undatedMembers);
     expect((await call(server(a, staff(a)), 'updateLeaderboardSettings', { enabled: true, includeMinors: false, style: 'list', revision: 0 })).status).toBe(409);
     expect((await call(server(a, staff(a)), 'updateLeaderboardSettings', { enabled: true, includeMinors: false, style: 'carousel', revision: 1 })).status).toBe(400);
     expect((await call(server(a, staff(a, 'coach')), 'updateLeaderboardSettings', { enabled: true, includeMinors: false, style: 'list', revision: 1 })).status)

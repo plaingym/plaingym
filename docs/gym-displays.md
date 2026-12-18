@@ -65,8 +65,10 @@ exists. The page is `/display/<token>/leaderboard`.
   nor erased members or members hidden from the leaderboard (below).
 * **Members under 18**, on the gym's local date, show only when **Include members under 18** is on (off by
   default). A birth date decides. A member without one counts as an adult only when a payer login of their
-  household is linked to them (they pay for themselves) or they are their household's only member; otherwise they
-  count as under 18. To show an adult left out this way, add their birth date.
+  household is linked to them; otherwise they count as under 18, also when they are their household's only member.
+  Joining online, an onboarding link and a payer invitation from **Portal access** all make payer logins linked to
+  no member, so paying for themselves isn't enough. The settings say how many members are left out only for this
+  reason, counting those the board could otherwise show. To show an adult left out this way, add their birth date.
 * **The board** names the top 10 members with at least one check-in, most first, drawn in the gym's
   [board style](#board-styles) (**Gym pulse** names no one). Members with the same count share a place (1, 2, 2, 4)
   and are listed by name.
@@ -86,7 +88,9 @@ exists. The page is `/display/<token>/leaderboard`.
 Saving the leaderboard settings is audited (`display.leaderboard.updated`, with the switches, the style and the
 photo switch before and after). They share the display link's revision, so a change made from two places at once
 is refused for the later one, which reloads them. Through the API (`PUT /api/displays/leaderboard`) a save that
-leaves out `style` or `showPhotos` keeps what is stored; `showPhotos` is on unless a save turns it off.
+leaves out `style` or `showPhotos` keeps what is stored; `showPhotos` is on unless a save turns it off. Its answers,
+like the read's, also give the count of members left out without a birth date (`undatedMembers`), which a save
+doesn't take.
 
 ### Member photos
 

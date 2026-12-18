@@ -87,7 +87,7 @@ describe('the QR codes in a demo', () => {
     const creed = { id: '01936f3e-0000-7000-8000-000000000001', title: 'Our creed', kind: 'text', body: 'Show up.', file: null, position: 0, revision: 1,
       createdAt: '2026-12-02T18:00:00.000Z' };
     client.GET.mockImplementation(async (path: string) => reply(200, path === '/api/displays/link' ? state(first, 1)
-      : path === '/api/displays/leaderboard' ? { data: { enabled: true, includeMinors: false, style: 'podium', showPhotos: true, revision: 1 } } : { data: [creed] }));
+      : path === '/api/displays/leaderboard' ? { data: { enabled: true, includeMinors: false, style: 'podium', showPhotos: true, revision: 1, undatedMembers: 0 } } : { data: [creed] }));
     render();
     for (const address of [link(first), link(first) + '/leaderboard', link(first) + '/documents/' + creed.id]) {
       expect((await screen.findByText(address)).tagName).toBe('CODE');
@@ -243,7 +243,7 @@ describe('the display link', () => {
       let added = false;
       client.GET.mockImplementation(async (path: string) => {
         if (path === '/api/displays/link') return added && !readable ? reply(500) : reply(200, state(null, added ? 1 : 0));
-        if (path === '/api/displays/leaderboard') return reply(200, { data: { enabled: false, includeMinors: false, style: 'podium', showPhotos: true, revision: added ? 1 : 0 } });
+        if (path === '/api/displays/leaderboard') return reply(200, { data: { enabled: false, includeMinors: false, style: 'podium', showPhotos: true, revision: added ? 1 : 0, undatedMembers: 0 } });
         return reply(200, { data: added ? [creed] : [] });
       });
       client.POST.mockImplementation(async (path: string, { body }: { body: { revision?: number } }) => {
@@ -305,7 +305,7 @@ describe('after the read of the link that follows a gym\'s first document has fa
   /** Answers as the server does: no display settings until the first document makes them, at revision 1. */
   function gym() {
     const server = { revision: 0, token: null as string | null, enabled: false, added: false, failures: 1 };
-    const leaderboard = () => reply(200, { data: { enabled: server.enabled, includeMinors: false, style: 'podium', showPhotos: true, revision: server.revision } });
+    const leaderboard = () => reply(200, { data: { enabled: server.enabled, includeMinors: false, style: 'podium', showPhotos: true, revision: server.revision, undatedMembers: 0 } });
     const refusal = () => reply(409, { error: { code: 'conflict' } });
     client.GET.mockImplementation(async (path: string) => {
       if (path === '/api/displays/link') return server.added && server.failures-- > 0 ? reply(500) : reply(200, state(server.token, server.revision));
@@ -467,7 +467,7 @@ describe('after the read of the link that follows a gym\'s first document has fa
       }
       // The panel's read, started as the link's revision moved: it answers late, with what was there before the save.
       if (read === 2) {
-        const old = reply(200, { data: { enabled: false, includeMinors: false, style: 'podium', showPhotos: true, revision: 1 } });
+        const old = reply(200, { data: { enabled: false, includeMinors: false, style: 'podium', showPhotos: true, revision: 1, undatedMembers: 0 } });
         return new Promise((resolve) => { release = () => resolve(old); });
       }
       return answer(path);

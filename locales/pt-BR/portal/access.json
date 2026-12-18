@@ -21,6 +21,7 @@
   "empty": "Ainda não há acessos ao portal",
   "failed": "Não foi possível atualizar o acesso ao portal. Confira os dados e tente de novo.",
   "refused_already_linked_household": "Este acesso já está vinculado a esta família. Revogue o acesso atual antes de mudar o papel dele.",
+  "refused_own_login": "Este é o seu próprio acesso ao portal. Peça a um proprietário ou administrador para removê-lo.",
   "refused_member_has_login": "Este aluno já tem um acesso ao portal.",
   "refused_staff_account": "Este endereço pertence a um acesso da equipe. Use outro endereço.",
   "refused_adult_birth_date_required": "O acesso só do aluno precisa de uma data de nascimento que comprove que ele tem pelo menos 18 anos.",

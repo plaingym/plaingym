@@ -7,7 +7,7 @@ import { accessibleLayout, horizontalOverflow } from '../responsive.js';
 // Every board style as the display link serves it, under the page's own headers: on a TV nobody can scroll, and on a phone.
 
 interface LinkState { link: { token: string } | null; revision: number }
-interface Leaderboard { enabled: boolean; includeMinors: boolean; style: string; showPhotos: boolean; revision: number }
+interface Leaderboard { enabled: boolean; includeMinors: boolean; style: string; showPhotos: boolean; revision: number; undatedMembers: number }
 
 const styles = ['list', 'podium', 'pips', 'week_grid', 'race', 'pulse'] as const;
 /** Ten members with ordinary names, and each one's check-ins this week. */
@@ -22,9 +22,10 @@ const day = 86_400_000;
 const another = (signedIn: Client) => Object.assign(new Client(signedIn.origin), { cookie: signedIn.cookie });
 const leaderboard = async (owner: Client) => (await owner.json<{ data: Leaderboard }>('/api/displays/leaderboard')).data;
 const displayLink = async (owner: Client) => (await owner.json<{ data: LinkState }>('/api/displays/link')).data;
-async function setLeaderboard(owner: Client, values: Partial<Omit<Leaderboard, 'revision'>>) {
-  const current = await leaderboard(owner);
-  await owner.json('/api/displays/leaderboard', 'PUT', { ...current, ...values });
+async function setLeaderboard(owner: Client, values: Partial<Omit<Leaderboard, 'revision' | 'undatedMembers'>>) {
+  // A save doesn't take the count that comes with the settings.
+  const { enabled, includeMinors, style, showPhotos, revision } = await leaderboard(owner);
+  await owner.json('/api/displays/leaderboard', 'PUT', { enabled, includeMinors, style, showPhotos, revision, ...values });
 }
 
 /** The Monday of an instant's week in the gym's zone. */

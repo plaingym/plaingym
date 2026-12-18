@@ -29,7 +29,7 @@ describe('demo member notes seed', () => {
     const gymId = db.seeded.gymId, service = createMembersService({ scope: db.forGym, clock: seededAt });
     const found = await findDemoMembers(service, gymId);
     for (const [name, note] of Object.entries(demoStaffNotes))
-      expect((await service.getStaffNotes(gymId, found.get(name)!.id)).staffNotes).toBe(note);
+      expect((await service.getStaffNotes(gymId, found.get(name)!.id, 'system')).staffNotes).toBe(note);
     const kenji = found.get(demoBirthday.member)!;
     for (const role of ['owner', 'coach'] as const)
       expect(await birthdaysFor(gymId, role, seededAt)).toMatchObject({ count: 1,

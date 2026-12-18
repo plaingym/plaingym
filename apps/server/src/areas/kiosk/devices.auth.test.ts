@@ -168,17 +168,28 @@ describe('kiosk authentication middleware', () => {
     expect((await request(app)).status).toBe(200);
     expect((await request(app)).status).toBe(429);
   });
-  it('releases attempts that compare no PIN, answering the kiosk exactly as before', async () => {
+  it.each([['matching no household or too many', 'Nobody'], ['with a wrong PIN', 'Alex']])('counts guesses %s at the same rate, with the same neutral answer', async (_kind, name) => {
+    const pinLimitReached = vi.fn(async () => {});
+    const { app } = server({ pinLimit: 4, pinLimitReached });
+    const family = { name, pin: '1234', checkins: [{ memberId: uuidv7(), sessionId: null }] };
+    for (let i = 0; i < 2; i++) {
+      expect(pinLimitReached).not.toHaveBeenCalled();
+      const lookup = await request(app, kioskContracts.lookup.path, token, { ...pinBody, name });
+      expect(lookup.status).toBe(200); expect(await lookup.json()).toEqual({ data: { status: 'see_front_desk' } });
+      const checkin = await request(app, kioskContracts.checkinNamePin.path, token, family);
+      expect(checkin.status).toBe(200); expect(await checkin.json()).toEqual({ data: [{ status: 'see_front_desk' }] });
+    }
+    expect(pinLimitReached).toHaveBeenCalledTimes(1);
+    for (const next of ['Nobody', 'Alex', 'Verified'])
+      expect((await request(app, kioskContracts.lookup.path, token, { ...pinBody, name: next })).status).toBe(429);
+    clock.advance(60_000);
+    expect((await request(app, kioskContracts.lookup.path, token, { ...pinBody, name })).status).toBe(200);
+  });
+  it('releases attempts answered with an error before any PIN check', async () => {
     const pinLimitReached = vi.fn(async () => {});
     const { app } = server({ pinLimit: 2, pinLimitReached });
     const checkin = (name: string) => ({ name, pin: '1234', checkins: [{ memberId: uuidv7(), sessionId: null }] });
     for (let i = 0; i < 5; i++) {
-      // No household or too many matched the name: the same neutral answer, and no PIN was compared.
-      const lookup = await request(app, kioskContracts.lookup.path, token, { ...pinBody, name: 'Nobody' });
-      expect(lookup.status).toBe(200); expect(await lookup.json()).toEqual({ data: { status: 'see_front_desk' } });
-      const family = await request(app, kioskContracts.checkinNamePin.path, token, checkin('Nobody'));
-      expect(family.status).toBe(200); expect(await family.json()).toEqual({ data: [{ status: 'see_front_desk' }] });
-      // An invalid body and a server error before the comparison answer as before too.
       expect((await request(app, kioskContracts.lookup.path, token, { name: 'Alex', pin: '12' })).status).toBe(400);
       expect((await request(app, kioskContracts.checkinNamePin.path, token, {})).status).toBe(400);
       expect((await request(app, kioskContracts.lookup.path, token, { ...pinBody, name: 'Broken' })).status).toBe(503);
@@ -213,9 +224,10 @@ describe('kiosk authentication middleware', () => {
     const slow = request(app, bodies[0][0], token, { ...pinBody, name: 'SlowWrong' });
     try {
       await held.started();
-      // Another device at another address needs room in the full table, so it evicts the slow request's buckets.
+      // Another device at another address needs room in the full table, so it evicts the slow request's buckets. Its own
+      // attempt fails before any check, so it uses up no budget.
       peer = '192.0.2.71';
-      expect((await request(app, bodies[0][0], secondToken, { ...pinBody, name: 'Nobody' })).status).toBe(200);
+      expect((await request(app, bodies[0][0], secondToken, { ...pinBody, name: 'Broken' })).status).toBe(503);
       expect(pinLimitReached).not.toHaveBeenCalled();
     } finally { held.release(); }
     expect((await slow).status).toBe(200);

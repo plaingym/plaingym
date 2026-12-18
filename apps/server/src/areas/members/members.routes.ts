@@ -8,7 +8,7 @@ import { route, type JobRegistration } from '../../core/registry.js';
 import { logError, logInfo } from '../../core/log.js';
 import { readJsonBody } from '../../core/errors.js';
 import type { RequestContext } from '../../core/context.js';
-import { createMembersService, releaseErasedCheckoutJob, type MembersService } from './members.js';
+import { createMembersService, releaseErasedCheckoutJob, type MembersService, type StaffNotesReader } from './members.js';
 import { createMemberPhotoService, type MemberUploads } from './photos.js';
 import type { HouseholdPinSecret } from './pin.js';
 import { caughtUpFirst, type EnsureCaughtUp } from '../../core/audit-catchup.js';
@@ -27,6 +27,11 @@ import { untilStripeConnected } from '../settings/stripe-disconnected.js';
 function mutation(context: RequestContext) {
   if (context.principal.kind !== 'staff' || context.principal.gymId !== context.gym.gymId) throw new AppError('not_found', 'Resource not found');
   return { gymId: context.gym.gymId, actor: { kind: 'user' as const, userId: context.principal.userId } };
+}
+/** The signed-in staff user as the staff notes' rule needs them: coaches and front desk can't open the notes about themselves. */
+function notesReader(context: RequestContext): StaffNotesReader {
+  if (context.principal.kind !== 'staff') throw new AppError('not_found', 'Resource not found');
+  return { userId: context.principal.userId, roles: context.principal.roles };
 }
 function jsonRoute(contract: c.EndpointContract, handler: (context: RequestContext, params: Record<string, string>, query: unknown, body: unknown) => Promise<unknown>) {
   const params = contract.params instanceof z.ZodObject ? contract.params : undefined;
@@ -208,8 +213,9 @@ export function createMembersRoutes(service?: MembersService, uploadsFor?: Membe
     }),
     jsonRoute(contracts.getMedicalNotes, async (ctx, p) => ({ data: await current().service.getMedicalNotes(ctx.gym.gymId, p.memberId!) })),
     jsonRoute(contracts.updateMedicalNotes, async (ctx, p, _q, b) => ({ data: await current().service.updateMedicalNotes(mutation(ctx), p.memberId!, c.updateMemberMedicalNotesRequestSchema.parse(b)) })),
-    jsonRoute(contracts.getStaffNotes, async (ctx, p) => ({ data: await current().service.getStaffNotes(ctx.gym.gymId, p.memberId!) })),
-    jsonRoute(contracts.updateStaffNotes, async (ctx, p, _q, b) => ({ data: await current().service.updateStaffNotes(mutation(ctx), p.memberId!, c.updateMemberStaffNotesRequestSchema.parse(b)) })),
+    jsonRoute(contracts.getStaffNotes, async (ctx, p) => ({ data: await current().service.getStaffNotes(ctx.gym.gymId, p.memberId!, notesReader(ctx)) })),
+    jsonRoute(contracts.updateStaffNotes, async (ctx, p, _q, b) => ({ data: await current().service.updateStaffNotes(mutation(ctx), p.memberId!,
+      c.updateMemberStaffNotesRequestSchema.parse(b), notesReader(ctx)) })),
     jsonRoute(contracts.listHouseholds, async (ctx, _p, q) => current().service.listHouseholds(ctx.gym.gymId, c.householdListQuerySchema.parse(q))),
     jsonRoute(contracts.getHousehold, async (ctx, p) => ({ data: await current().service.getHousehold(ctx.gym.gymId, p.householdId!) })),
     jsonRoute(contracts.createHousehold, async (ctx, _p, _q, b) => ({ data: await current().service.createHousehold(mutation(ctx), c.createHouseholdRequestSchema.parse(b),

@@ -12,10 +12,10 @@ import { createPinLimitAudit, type PinBudget, type PinLimitReached } from './pin
 const checkins = [kioskContracts.lookup, kioskContracts.checkinNamePin, kioskContracts.checkinQr];
 const pinPaths = new Set<string>([kioskContracts.lookup.path, kioskContracts.checkinNamePin.path]);
 const pinAttempts = new WeakMap<Request, { check?: KioskPinCheck }>();
-/** A wrong PIN stays reported: a later report in the same request never clears it. */
+/** A refused guess (a wrong PIN, or a search that compared none) stays reported: a later report in the same request never clears it. */
 export function markKioskPinChecked(request: Request, check: KioskPinCheck): void {
   const attempt = pinAttempts.get(request);
-  if (attempt && attempt.check !== 'compared') attempt.check = check;
+  if (attempt && (attempt.check === undefined || attempt.check === 'verified')) attempt.check = check;
 }
 export interface KioskAuthOptions extends ClientIpOptions {
   readonly service?: ReturnType<typeof createKioskDeviceService>;
@@ -36,7 +36,8 @@ export function createKioskAuthMiddleware(options: KioskAuthOptions = {}): Middl
   for (const value of [limit, windowMs, maxBuckets])
     if (!Number.isSafeInteger(value) || value <= 0) throw new Error('Kiosk rate limit settings must be positive integers');
   // Process-local limits are independent for device and client address; neither can bypass the other.
-  // `failures` counts settled wrong PINs, so in-flight reservations never report a used-up budget.
+  // `failures` counts settled refused guesses (any of them is "a wrong PIN" below), so in-flight reservations never
+  // report a used-up budget.
   const buckets = new RateBuckets<{ count: number; resetAt: number; failures: number; reported?: boolean }>(
     maxBuckets, (bucket) => bucket.count >= limit);
   return async (c, next) => {
@@ -68,15 +69,16 @@ export function createKioskAuthMiddleware(options: KioskAuthOptions = {}): Middl
         return { budget, key, bucket };
       });
       // Reserve before verification so concurrent guesses cannot bypass the limit. A wrong PIN keeps its slots, and so
-      // does any answered request the service didn't report (fail closed). A verified or skipped check, or an invalid
-      // body or error answered before any check was reported, releases only its own slots, never earlier failures.
+      // does a search matching no household or too many, which would otherwise tell whether a name exists, and any
+      // answered request the service didn't report (fail closed). A verified check, or an invalid body or error
+      // answered before any check was reported, releases only its own slots, never earlier failures.
       const attempt: { check?: KioskPinCheck } = {};
       let answered = false;
       pinAttempts.set(c.req.raw, attempt);
       try { await next(); answered = c.res.status < 400; }
       finally {
         pinAttempts.delete(c.req.raw);
-        const failed = attempt.check === 'compared' || (attempt.check === undefined && answered);
+        const failed = attempt.check === undefined ? answered : attempt.check !== 'verified';
         if (!failed) {
           for (const { key, bucket } of reservations) {
             if (!buckets.holds(key, bucket)) continue;

@@ -60,7 +60,12 @@ export const defaultLeaderboardStyle = 'podium' satisfies z.infer<typeof leaderb
  */
 export const leaderboardSettingsSchema = z.strictObject({ enabled: z.boolean(), includeMinors: z.boolean(), style: leaderboardStyleSchema,
   showPhotos: z.boolean(), revision: displayRevisionSchema });
-export const leaderboardSettingsResponseSchema = z.strictObject({ data: leaderboardSettingsSchema });
+/**
+ * `undatedMembers` counts the members left out while `includeMinors` is off only because they have no birth date: the
+ * board could otherwise list them. It is read with the settings and never saved.
+ */
+export const leaderboardSettingsStateSchema = leaderboardSettingsSchema.extend({ undatedMembers: z.int32().min(0) });
+export const leaderboardSettingsResponseSchema = z.strictObject({ data: leaderboardSettingsStateSchema });
 /** A save that leaves out `style` or `showPhotos` keeps what is stored. */
 export const updateLeaderboardSettingsRequestSchema = leaderboardSettingsSchema.partial({ style: true, showPhotos: true });
 
@@ -145,6 +150,7 @@ export type ChangeDisplayLinkRequest = z.infer<typeof changeDisplayLinkRequestSc
 export type CreateDisplayLinkRequest = z.infer<typeof createDisplayLinkRequestSchema>;
 export type LeaderboardStyle = z.infer<typeof leaderboardStyleSchema>;
 export type LeaderboardSettings = z.infer<typeof leaderboardSettingsSchema>;
+export type LeaderboardSettingsState = z.infer<typeof leaderboardSettingsStateSchema>;
 export type UpdateLeaderboardSettingsRequest = z.infer<typeof updateLeaderboardSettingsRequestSchema>;
 export type DisplayDocumentKind = z.infer<typeof displayDocumentKindSchema>;
 export type DisplayDocumentFile = z.infer<typeof displayDocumentFileSchema>;

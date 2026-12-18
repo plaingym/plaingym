@@ -120,9 +120,9 @@ child's own login's request are 403; a member outside the login's scope is 404.
 `managesMember` and `householdAdult` in `household.ts` hold the rule, which the
 service's `requireManaged` applies after the household check. Adulthood is the
 leaderboard's rule: a recorded date of birth decides (18 or older in the gym's
-timezone); without one, a member is an adult when a payer login of the household
-is linked to them or they are the household's only member, so an undated member
-in a larger household with no payer login of their own is managed by the payer.
+timezone); without one, a member is an adult only when a payer login of the
+household is linked to them, so an undated member with no payer login of their
+own, the household's only member included, is managed by the payer.
 The household facts the rule needs come from `createHouseholdAdultFacts`
 (`areas/members/household-users.context.ts`), an authorization read like the
 login context.
