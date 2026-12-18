@@ -25,7 +25,7 @@ import { createMembersService } from './members.js';
 
 const db = useTestDatabase(), factory = createFactories(db), clock = new TestClock('2026-10-28T12:00:00Z');
 const store = createPortalInvitationStore(() => db.system.db);
-const gym = uuidv7(), otherGym = uuidv7(), context = createMemberHouseholdContext(db.forGym), service = createHouseholdUsersService({ scope: db.forGym, clock, loginEmails: store.loginEmails, staffEmail: store.staffEmail });
+const gym = uuidv7(), otherGym = uuidv7(), context = createMemberHouseholdContext(db.forGym), service = createHouseholdUsersService({ scope: db.forGym, clock, loginEmails: store.loginEmails, staffEmail: store.staffEmail, linkLogin: store.linkLogin });
 let staffUser: string;
 beforeAll(async () => { await factory('gyms', gym); await factory('gyms', otherGym); staffUser = (await factory('authUser', gym)).id; });
 async function createStaffLogin(gymId: string, email: string) {

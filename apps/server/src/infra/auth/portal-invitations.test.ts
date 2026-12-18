@@ -67,17 +67,12 @@ const lastClaim = () => sent.at(-1)!.claim;
 const onboardingLink = (f: Fixture, overrides: Record<string, unknown> = {}) => factory('signedLinks', f.gymId, { householdId: f.home.id, purpose: 'onboarding', invoiceId: null, memberId: null, expiresAt: new Date('2026-11-01T00:00:00Z'), ...overrides });
 
 describe('portal invitations', () => {
-  it('refuses a payer invitation after last-member erasure even when post-commit revocation fails', async () => {
+  it('refuses a payer invitation after last-member erasure before the job that revokes it runs', async () => {
     const f = await fixture(), issued = await invite(f);
-    let revocationFailed = false;
     const members = createMembersService({ scope: db.forGym, clock });
-    const routes = createMembersRoutes(members, undefined, { jobs: new FakeJobs(clock), clock, invitations: { async revokeFor() {
-      revocationFailed = true;
-      throw new Error('invitation store unavailable');
-    } } });
+    const routes = createMembersRoutes(members, undefined, { jobs: new FakeJobs(clock), clock });
     const erased = await send(app(f, invitations, undefined, f.gymId, routes), `/api/members/${f.member.id}/anonymize`, { revision: 1 });
     expect(erased.status).toBe(200);
-    expect(revocationFailed).toBe(true);
     expect((await members.getMember(f.gymId, f.member.id)).anonymizedAt).not.toBeNull();
     const accepted = await send(app(f, invitations, { kind: 'anonymous' }), '/api/portal/invitations/accept', { token: issued.token, password });
     expect(accepted.status).toBe(404);

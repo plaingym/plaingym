@@ -8,7 +8,7 @@ import { route, type JobRegistration } from '../../core/registry.js';
 import { logError, logInfo } from '../../core/log.js';
 import { readJsonBody } from '../../core/errors.js';
 import type { RequestContext } from '../../core/context.js';
-import { createMembersService, releaseErasedCheckoutJob, type MembersService, type StaffNotesReader } from './members.js';
+import { createMembersService, releaseErasedCheckoutJob, removeErasedLoginsJob, type MembersService, type StaffNotesReader } from './members.js';
 import { createMemberPhotoService, type MemberUploads } from './photos.js';
 import type { HouseholdPinSecret } from './pin.js';
 import { caughtUpFirst, type EnsureCaughtUp } from '../../core/audit-catchup.js';
@@ -18,7 +18,7 @@ import { promoteWaitlist, type PromotionNoticeOptions } from '../bookings/bookin
 import { PaymentMethodCustomerDeleted, PaymentObjectUntagged, type DetachOptions } from '../../infra/payments/index.js';
 import { releaseFiles } from '../../infra/storage/release.js';
 import { clearBillingEmailJob, clearErasedBillingEmail, type ClearBillingEmail, queueEarlierRedactions, redactCustomerJob, redactEarlierJob, releaseErasedFiles, releaseErasedFilesJob } from './erasure-redaction.js';
-import { createPortalInvitationStore } from '../../infra/auth/portal-invitations.js';
+import { createErasedLoginCleanup, type ErasedLoginCleanup } from '../../infra/auth/erased-login-cleanup.js';
 import { recordErasureDetach } from '../billing/payments.mutations.js';
 import type { PrivateCancellation } from '../privates/cancel.js';
 import { cancelForErasedMember } from '../privates/erasure.js';
@@ -51,7 +51,8 @@ function jsonRoute(contract: c.EndpointContract, handler: (context: RequestConte
 type ErasureOptions = { clock?: Clock; scope?: typeof forGym; detachCard?: (gymId: string, processorId: string, options?: DetachOptions) => Promise<void>;
   /** AUTH_SECRET; the payments helper derives a separate HMAC key. Never queued. */
   billingEmailSecret?: string;
-  invitations?: Pick<ReturnType<typeof createPortalInvitationStore>, 'revokeFor'>;
+  /** Revokes the erased member's invitations and removes the logins nothing else uses, on the authentication connection by default. */
+  removeLogins?: ErasedLoginCleanup;
   /**
    * Payments.redactCustomer for the gym (through `guardRedaction`): the erased household's provider customer keeps no name
    * or email. The redaction job passes the erasure and marker a daily check job names, so a linked skip settles that job's marker.
@@ -74,6 +75,7 @@ export { redactCustomerJob, releaseErasedFilesJob };
 const redactPayload = z.object({ customerId: z.string().regex(/^cus_[A-Za-z0-9_]+$/), erasure: c.idSchema.optional(), marker: c.idSchema.optional() });
 /** `erasedAt` is absent on a job queued before payloads carried it: that job only has its attempts. */
 const releaseCheckoutPayload = z.object({ invoiceId: c.idSchema, sessionId: z.string().min(1), erasedAt: c.instantSchema.optional() });
+const removeLoginsPayload = z.object({ householdId: c.idSchema, memberId: c.idSchema, household: z.boolean(), erasedAt: c.instantSchema, userIds: z.array(c.idSchema) });
 /** A Checkout session is payable for a day at most, so a failed release waits this long after the erasure before it uses attempts. */
 const releaseCheckoutWindowMs = 24 * 60 * 60_000;
 /** StripePayments' refusal for a customer or method with no gym tag (a deleted customer is not untagged): a people CSV linked it untagged, and the detach job adopts it. */
@@ -89,12 +91,14 @@ export function configureMembers(options: ErasureOptions & PromotionNoticeOption
 }
 /**
  * The erasure's retries: redaction of an erased household's provider customer (the payload carries the ID the erasure
- * cleared) and the release of the erased member's files (the payload carries their keys). Card detaches use the billing
+ * cleared), the release of the erased member's files (the payload carries their keys), and the removal of their pending
+ * invitations and of the logins nothing uses any more (the payload carries the logins' IDs; it queues itself again while the
+ * cleanup names logins to look at later). Card detaches use the billing
  * area's `billing.payments.detach` job. A held invoice's stored Checkout is expired through the payment service; a
  * failed expiry is tried again at least hourly for a day after the erasure. While Stripe is disconnected, the jobs that
  * write to the customer wait for a key.
  */
-export function createErasureJobs(supplied?: Pick<ErasureOptions, 'redactCustomer' | 'clearBillingEmail' | 'billingEmailSecret' | 'jobs' | 'releaseCheckout'> & { scope?: typeof forGym; uploadsFor?: MemberUploads },
+export function createErasureJobs(supplied?: Pick<ErasureOptions, 'redactCustomer' | 'clearBillingEmail' | 'billingEmailSecret' | 'jobs' | 'releaseCheckout' | 'removeLogins'> & { scope?: typeof forGym; uploadsFor?: MemberUploads },
   caughtUp: EnsureCaughtUp = gymId => ensureCaughtUp(gymId, supplied?.scope)): readonly JobRegistration[] {
   return [...caughtUpFirst([{ id: redactCustomerJob, async handler(payload, ctx) {
     const { customerId, erasure, marker } = redactPayload.parse(payload);
@@ -113,6 +117,15 @@ export function createErasureJobs(supplied?: Pick<ErasureOptions, 'redactCustome
     const uploadsFor = (supplied ?? configured)?.uploadsFor;
     if (!uploadsFor) throw new Error('Erased file release is not configured');
     await releaseErasedFiles(payload, ctx.gymId, uploadsFor);
+  } },
+  { id: removeErasedLoginsJob, async handler(payload, ctx) {
+    const erased = removeLoginsPayload.parse(payload), { removeLogins, jobs } = (supplied ?? configured) ?? {};
+    const next = await (removeLogins ?? createErasedLoginCleanup())({ ...erased, gymId: ctx.gymId, erasedAt: new Date(erased.erasedAt) }, ctx.clock);
+    if (!next) return;
+    if (!jobs) throw new Error('The next login cleanup has no queue');
+    // One follow-up per run: a retry of this job finds the one it queued before.
+    await jobs.enqueue(removeErasedLoginsJob, { ...erased, userIds: next.userIds }, { gymId: ctx.gymId, timezone: ctx.timezone, maxAttempts: 12,
+      idempotencyKey: `remove-logins-after:${ctx.jobId}`, ...(next.runAt ? { runAt: next.runAt } : {}) });
   } },
   { id: releaseErasedCheckoutJob, async handler(payload, ctx) {
     const { invoiceId, sessionId, erasedAt } = releaseCheckoutPayload.parse(payload);
@@ -141,11 +154,6 @@ export function createMembersRoutes(service?: MembersService, uploadsFor?: Membe
   const fixed: Composition | undefined = service ? { ...erasure, service, ...(uploadsFor ? { uploadsFor } : {}), photos: uploadsFor ? createMemberPhotoService(service, uploadsFor) : undefined } : undefined;
   const fallback: Composition = { service: createMembersService(), photos: undefined };
   const current = () => fixed ?? configured ?? fallback;
-  const invitations = createPortalInvitationStore();
-  async function revokeInvitations(gymId: string, householdId: string, memberId: string, last: boolean) {
-    try { await (current().invitations ?? invitations).revokeFor(gymId, householdId, last ? undefined : memberId); }
-    catch (error) { logError('members.cleanup.invitations_failed', { gymId, householdId, memberId }, error); }
-  }
   async function promoteFreedPlaces(gymId: string, memberId: string, sessionIds: string[], event: string, clock?: Clock) {
     for (const sessionId of sessionIds) {
       try { await promoteWaitlist(gymId, sessionId, clock ? { clock } : {}); }
@@ -168,11 +176,10 @@ export function createMembersRoutes(service?: MembersService, uploadsFor?: Membe
       // The erasure commits its cleanup jobs with it, so it never runs without a queue.
       if (!jobs) throw new AppError('unavailable', 'Erasure is not configured');
       const gymId = ctx.gym.gymId, memberId = p.memberId!, erasing = mutation(ctx);
-      const { member, householdId, householdErased, files, revokedCards, freedSessionIds, erasedCustomerId } = await service.eraseMember(erasing, memberId, { revision },
+      const { member, householdId, files, revokedCards, freedSessionIds, erasedCustomerId } = await service.eraseMember(erasing, memberId, { revision },
         { jobs, timezone: ctx.gym.timezone });
-      await revokeInvitations(gymId, householdId, memberId, householdErased);
-      // The erasure and its detach, release and redaction jobs have committed. Each immediate attempt below is a head start on
-      // its job: a failure is logged with identifiers only, a missing callback leaves the work to the job, and the request succeeds.
+      // The erasure and its cleanup jobs have committed. The login job runs on its own; each immediate attempt below is a head
+      // start on another: a failure is logged with identifiers only, a missing callback leaves the work to the job, and the request succeeds.
       await Promise.all([
         ...(detachCard ? revokedCards : []).map(async card => {
           try { await detachCard!(gymId, card.processorId, { redactBillingDetails: true }); }
@@ -201,11 +208,10 @@ export function createMembersRoutes(service?: MembersService, uploadsFor?: Membe
     }),
     jsonRoute(contracts.deleteMember, async (ctx, p, _q, b) => {
       const { revision } = c.deleteMemberRecordRequestSchema.parse(b), { service, uploadsFor, jobs, clock } = current();
-      // The release of the deleted photo and signature images commits with the delete, so it never runs without a queue.
+      // The release of the deleted images and the removal of unused logins commit with the delete, so it never runs without a queue.
       if (!jobs) throw new AppError('unavailable', 'Member deletion is not configured');
       const gymId = ctx.gym.gymId, memberId = p.memberId!;
-      const { files, freedSessionIds, householdId, householdDeleted } = await service.deleteMember(mutation(ctx), memberId, revision, { jobs, timezone: ctx.gym.timezone });
-      await revokeInvitations(gymId, householdId, memberId, householdDeleted);
+      const { files, freedSessionIds } = await service.deleteMember(mutation(ctx), memberId, revision, { jobs, timezone: ctx.gym.timezone });
       // After commit: the file release is a head start on its job, and the freed places go to the waitlist.
       if (uploadsFor) await releaseFiles(gymId, files, uploadsFor, 'members.delete.release_failed');
       await promoteFreedPlaces(gymId, memberId, freedSessionIds, 'members.delete.promotion_failed', clock);

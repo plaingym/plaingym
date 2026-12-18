@@ -201,6 +201,8 @@ export function createEmailChangeService(options: EmailChangeOptions) {
       const { from, taken, locales } = await forGym(input.gymId, async (tx) => {
         const [user] = await tx.select({ id: authUser.id, email: authUser.email }).from(authUser).where(eq(authUser.id, input.userId)).for('update');
         if (!user) throw new AppError('unauthenticated', 'Sign in again');
+        // Another change applied, or an erasure blanked the login, since the read above: the proof was for the old address.
+        if (user.email !== login.email) throw new AppError('conflict', 'Account changed, try again');
         if (user.email === to) throw new AppError('invalid_request', 'This is already your sign-in email', { newEmail: ['same_email'] });
         const [taken] = await tx.select({ id: authUser.id }).from(authUser).where(eq(authUser.email, to));
         await tx.delete(authVerification).where(pendingOf(input.gymId, user.id));

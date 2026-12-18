@@ -6,6 +6,7 @@ import { createContextTranslator, currentLanguage, withLocale, type Locale } fro
 import { portalClaimCompletionRequestSchema, portalClaimRequestSchema, portalInvitationRequestSchema, portalOnboardingClaimRequestSchema, portalPendingInvitationSchema, type PortalInvitationRequest } from '@plaingym/shared/contracts';
 import type { z } from 'zod';
 import { createAccountService, existingAccountRefusal } from '../../infra/auth/accounts.js';
+import { assertLoginKept } from '../../infra/auth/erased-login.js';
 import { createPortalClaimCodes, createPortalInvitationStore, type PortalInvitationBinding, type PortalInvitationStore } from '../../infra/auth/portal-invitations.js';
 import { passwordLogin, type AuthConfig } from '../../infra/auth/config.js';
 import { createEmailDeliveries, createKeyedCommandDigest, normalizeAddress, portalInvitationKeyPrefix, type Email, type EmailReservation } from '../../infra/email/index.js';
@@ -57,6 +58,8 @@ async function refuseStaff(tx: Transaction, userId: string, reason?: 'staff_acco
 }
 /** Creates the household login an invitation or onboarding claim grants, once its address is proven. */
 async function grant(tx: Transaction, gymId: string, binding: PortalInvitationBinding, clock: Clock) {
+  // The login was found by address before this transaction; an erasure's cleanup may have removed it since.
+  await assertLoginKept(tx, binding.userId);
   const [created] = await tx.insert(householdUsers).values({ gymId, householdId: binding.householdId, userId: binding.userId, scope: binding.scope, memberId: binding.memberId, createdAt: clock.now() }).onConflictDoNothing().returning();
   const login = created ?? (await tx.select().from(householdUsers).where(and(eq(householdUsers.householdId, binding.householdId), eq(householdUsers.userId, binding.userId))).for('update'))[0];
   // An existing link with another role, or a member already linked to another login, is a conflict.

@@ -7,7 +7,7 @@ import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { canStaff, staffRoles, type StaffRole } from '@plaingym/shared';
 import * as c from '@plaingym/shared/contracts';
-import { createMembersService } from './members.js';
+import { createMembersService, removeErasedLoginsJob } from './members.js';
 import { createErasureJobs, createMembersRoutes, redactCustomerJob, releaseErasedFilesJob } from './members.routes.js';
 import { createPaymentService } from '../billing/payments.js';
 import { cardDetachedAction, detachJob } from '../billing/payments.mutations.js';
@@ -765,8 +765,9 @@ describe('members and households', () => {
     for (const card of cards) expect(detachCard).toHaveBeenCalledWith(gymA, card.processorId, { redactBillingDetails: true });
     expect(payments.billingDetails(cards[1]!.processorId)).toBeUndefined();
     expect(payments.billingDetails(cards[0]!.processorId)).toEqual(failure ? { name: 'Pat Payer', email: 'payer@example.test', phone: '+15555550100' } : undefined);
-    expect(jobs.jobs).toHaveLength(2);
-    expect(jobs.jobs.map(job => job.payload)).toEqual(expect.arrayContaining(cards.map(card => ({ paymentMethodId: card.id, redactBillingDetails: true }))));
+    const detaches = jobs.jobs.filter(job => job.name === detachJob);
+    expect(detaches).toHaveLength(2);
+    expect(detaches.map(job => job.payload)).toEqual(expect.arrayContaining(cards.map(card => ({ paymentMethodId: card.id, redactBillingDetails: true }))));
     expect(logs.filter(entry => (entry as { event?: string }).event === 'members.erasure.detach_failed')).toEqual(failure ? [expect.objectContaining({ event: 'members.erasure.detach_failed', gymId: gymA, memberId: person.id, paymentMethodId: cards[0]!.id })] : []);
     expect(JSON.stringify(logs)).not.toContain('Provider unavailable');
     const stored = await database.forGym(gymA, tx => tx.select().from(paymentMethods).where(eq(paymentMethods.householdId, home.id)));
@@ -820,7 +821,8 @@ describe('members and households', () => {
     const cleared = { phone: null, description: null, address: null, shipping: null, individualName: null, businessName: null, customFields: null, taxIds: [] };
     expect(payments.customer(customerId)).toEqual(failure ? { name: null, email: 'payer@example.test', ...details, individualName: null, businessName: null, customFields: null, taxIds: [] }
       : { name: 'Erased member', email: null, ...cleared });
-    expect(jobs.jobs.map(job => ({ name: job.name, payload: job.payload }))).toEqual([{ name: redactCustomerJob, payload: { customerId } }]);
+    expect(jobs.jobs.map(job => job.name)).toEqual([redactCustomerJob, removeErasedLoginsJob]);
+    expect(jobs.jobs[0]!.payload).toEqual({ customerId });
     // The retry waits a minute, after the inline attempt, which it then finds already redacted.
     expect(jobs.jobs[0]!.runAt.getTime()).toBe(clock.now().getTime() + 60_000);
     expect(logs.filter(entry => (entry as { event?: string }).event === 'members.erasure.redact_failed'))
@@ -845,7 +847,7 @@ describe('members and households', () => {
     const redactCustomer = vi.fn(async () => undefined), jobs = new FakeJobs(clock);
     expect((await send(erasureServer({ redactCustomer, jobs }), `/api/members/${person.id}/anonymize`, 'POST', { revision: 1 })).status).toBe(200);
     expect(redactCustomer).not.toHaveBeenCalled();
-    expect(jobs.jobs).toEqual([]);
+    expect(jobs.jobs.map(job => job.name)).toEqual([removeErasedLoginsJob]);
   });
   it('cancels the erased member\'s memberships in the same transaction and leaves the household\'s others billable', async () => {
     const { home, person } = await routeFixture(gymA);

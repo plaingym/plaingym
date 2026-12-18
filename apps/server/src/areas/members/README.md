@@ -525,14 +525,19 @@ The release of the photo and signature images commits with the delete as a `memb
 `release-deleted:<member ID>`), so the route needs the job queue like erasure does, and the route marks the files
 deleted after commit as a head start. The `member.deleted` and `household.deleted` audit events carry IDs only.
 
-After either erasure or deletion commits, the route revokes the member's pending portal invitations through the auth
-store. With the last member it revokes every invitation and onboarding claim hold for the household. A cleanup failure
-is logged as `members.cleanup.invitations_failed` and those rows expire normally. Until then an invitation for a deleted
+An erasure and a deletion each queue `members.erasure.remove_logins` in their own transaction (keys
+`remove-logins:<member ID>` and `remove-deleted-logins:<member ID>`, 12 attempts), with the IDs of the logins whose
+household links they removed. `createErasedLoginCleanup` (`infra/auth/erased-login-cleanup.ts`) does the work on the auth
+pool: it revokes the member's pending portal invitations, or with the last member every invitation and onboarding claim
+hold the household had at the erasure, then removes each unlinked or invited login that no gym uses any more
+(`docs/security-model.md`, Erasure). The job queues itself again (`remove-logins-after:<job ID>`) when the cleanup
+answers with logins to look at next: at once to name the invited ones, or later for a login an invitation still keeps
+or one it just blanked. Until it runs an invitation for a deleted
 or erased member, or for a deleted household, is refused when accepted. A payer
 target also requires at least one member without `anonymizedAt`, checked with an
 indexed existence query while holding the household lock. A payer invitation for
 a household whose last member was erased therefore fails even if revocation failed.
-Tests can inject the store through the `invitations` option; production uses the auth store directly without extra runtime wiring.
+Tests can replace the cleanup through the `removeLogins` option of `createErasureJobs`; production needs no extra runtime wiring.
 Delivery cleanup clears the member's own announcement and cancellation digests, shared-address announcement digests
 for announcements they were a recipient of, and shared-address cancellation digests. SQL computes the sender's exact
 JSON/sha256 digest once per known announcement and updates through the command-digest

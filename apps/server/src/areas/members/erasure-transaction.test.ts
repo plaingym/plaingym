@@ -12,7 +12,7 @@ import { errorHandler } from '../../core/errors.js';
 import { createServerRegistry } from '../../core/registry.js';
 import type { RequestEnvironment } from '../../core/context.js';
 import { FakeJobs, PostgresJobs, type Jobs } from '../../infra/jobs/index.js';
-import { createMembersService } from './members.js';
+import { createMembersService, removeErasedLoginsJob } from './members.js';
 import { createMembersRoutes, redactCustomerJob, releaseErasedFilesJob } from './members.routes.js';
 import { detachJob } from '../billing/payments.mutations.js';
 
@@ -131,7 +131,7 @@ describe.each(['fake', 'postgres'] as const)('%s atomic erasure', kind => {
     server.redactCustomer.mockImplementation(async () => {
       const [stored] = await database.forGym(gymId, tx => tx.select().from(households).where(eq(households.id, home.id)));
       expect(stored!.stripeCustomerId).toBeNull();
-      if (q instanceof FakeJobs) expect(q.jobs).toHaveLength(4);
+      if (q instanceof FakeJobs) expect(q.jobs).toHaveLength(5);
       else expect(await redactions(customerId)).toHaveLength(1);
     });
     expect((await server.erase(person.id)).status).toBe(200);
@@ -194,7 +194,7 @@ describe.each(['fake', 'postgres'] as const)('%s atomic erasure', kind => {
     const before = await redactionIds();
     expect((await server.erase(person.id)).status).toBe(200);
     expect((await database.forGym(gymId, tx => tx.select().from(members).where(eq(members.id, person.id))))[0]!.anonymizedAt).toBeInstanceOf(Date);
-    if (q instanceof FakeJobs) expect(q.jobs.map(job => job.name).sort()).toEqual([detachJob, detachJob, releaseErasedFilesJob].sort());
+    if (q instanceof FakeJobs) expect(q.jobs.map(job => job.name).sort()).toEqual([detachJob, detachJob, releaseErasedFilesJob, removeErasedLoginsJob].sort());
     else expect(await cleanupRows(cards, files)).toMatchObject({ detaches: [{}, {}], releases: [{}] });
     // No redaction row was added in either queue.
     expect(await redactionIds()).toEqual(before);

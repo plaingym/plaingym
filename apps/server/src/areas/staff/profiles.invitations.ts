@@ -7,6 +7,7 @@ import { AppError, type Clock } from '@plaingym/shared';
 import { assertNoTransaction } from '@plaingym/shared/transaction';
 import { acceptStaffInvitationRequestSchema, staffRoleSchema, type AcceptStaffInvitationRequest, type InviteStaffRequest, type InviteStaffResponse } from '@plaingym/shared/contracts';
 import { createAccountService, hasCredential, removeUnprovenPassword } from '../../infra/auth/accounts.js';
+import { assertLoginKept } from '../../infra/auth/erased-login.js';
 import { createInvitationStore } from '../../infra/auth/invitations.js';
 import { passwordLogin, type AuthConfig } from '../../infra/auth/config.js';
 import { commandDigest, createEmailDeliveries, recipientDigest, SmtpEmail, type Email, type EmailReservation } from '../../infra/email/index.js';
@@ -80,6 +81,8 @@ export function createStaffInvitationService(options: StaffInvitationOptions) {
       await accounts.provisionUser(actor.gymId, email, email, actor.clock, async (tx, userId) => {
         await assertStaffManager(tx, actor.actorUserId);
         const reservation = command && await deliveries.reserve(tx, actor.gymId, command.key, command.digest);
+        // An erasure's cleanup may have removed the login since it was found by address.
+        await assertLoginKept(tx, userId);
         const [row] = await tx.insert(staffRoles).values({ gymId: actor.gymId, userId, role: input.role, createdAt: actor.clock.now() }).onConflictDoNothing().returning();
         // Password mode never proves an address, and the role works before its invitation is accepted: a login someone
         // already set a password for at this address could be someone else's. Throwing rolls back the role and identity.

@@ -41,7 +41,8 @@ async function fixture() {
 async function erasePayer(f: Awaited<ReturnType<typeof fixture>>) {
   return createMembersService({ scope: db.forGym, clock: f.clock }).eraseMember(
     { gymId: f.gymId, actor: { kind: 'system' } }, f.payer.id, { revision: f.payer.revision },
-    { jobs: f.jobs, timezone: 'America/Los_Angeles' });
+    // The erasure's own jobs stay out of the queue these tests run.
+    { jobs: new FakeJobs(f.clock), timezone: 'America/Los_Angeles' });
 }
 
 it('runs the registered job, sends once outside a transaction and retains the stable household key on replay', async () => {

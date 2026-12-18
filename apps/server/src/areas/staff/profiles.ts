@@ -137,7 +137,8 @@ export function createStaffProfileService(baseScope = forGym, options: StaffProf
       return (removePassword ? credentialScope : scope)(actor.gymId, async (tx) => {
         await assertStaffManager(tx, actor.actorUserId);
         if (!['admin', 'coach', 'front_desk'].includes(input.role)) throw new AppError('forbidden', 'Owner assignment is not permitted');
-        const linked = await tx.select({ id: householdUsers.id }).from(householdUsers).where(eq(householdUsers.userId, input.userId));
+        // Locked, so a member's erasure waits for this role before it unlinks the login, and its cleanup then keeps the login.
+        const linked = await tx.select({ id: householdUsers.id }).from(householdUsers).where(eq(householdUsers.userId, input.userId)).for('key share');
         const profiles = await tx.select({ id: staffProfiles.id }).from(staffProfiles).where(eq(staffProfiles.userId, input.userId));
         const current = await tx.select().from(staffRoles).where(eq(staffRoles.userId, input.userId));
         if (!linked.length && !profiles.length && !current.length) throw new AppError('not_found', 'Gym account not found');

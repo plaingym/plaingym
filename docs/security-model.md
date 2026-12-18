@@ -1212,13 +1212,46 @@ or signed copies.
   `erasure_redaction_jobs` and `erasure_billing_email_clears` keep the queued
   jobs, their outcomes, resets and abandonments (members README).
   Erasure and deletion unlink staff profiles and advance their revisions, so stale
-  staff forms cannot restore the member link. After commit the auth store revokes
-  the member's pending portal invitations; with the household's last member it
-  also removes every household invitation and onboarding claim hold. A failure
-  is logged and those rows expire. Meanwhile an invitation for a deleted or erased
+  staff forms cannot restore the member link. They also queue
+  `members.erasure.remove_logins` in their own transaction, with IDs only. That
+  retrying job revokes the member's pending portal invitations; with the household's
+  last member it also removes every household invitation and onboarding claim hold
+  that existed at the erasure. If every attempt fails, those rows expire. Until it
+  runs, an invitation for a deleted or erased
   member, or a deleted household, is refused; a payer invitation for a household
   whose last member was erased is also refused: every payer target requires a
   non-anonymized member, regardless of whether invitation revocation succeeded.
+
+  The same job then removes each sign-in identity (`auth_user`) the erasure unlinked
+  or whose invitation it revoked, if nothing uses it any more: its sessions,
+  accounts (password, Google), unused login links and email-change links go, then its
+  row. Where history still references the row (an audit event, say), the row stays
+  with its ID only, its email and name overwritten by the placeholders
+  `<id>@erased-login.invalid` and `Erased login`. Either way the address is free to
+  sign up again, as a new login. A sign-in under way at that moment can still add a
+  session or a Google account to a row that stays. They open nothing, since the row has no
+  role or household, and the job runs once more 15 minutes later to remove them. An email
+  change under way is refused with a conflict.
+
+  **A login still in use is kept, with its email, name, accounts and sessions.** It is in
+  use while any gym of the install has a staff role, a household link or a staff
+  profile for it (staff can give that person a role again), or an unexpired invitation or
+  claim hold for it. So a parent with another household, or a
+  coach, still signs in after their member record is erased; to remove that login
+  too, end those first and then erase or delete its last member. A login kept for an
+  invitation or claim hold is checked again a minute after that expires (an invitation
+  lasts 7 days), also when staff revoked it earlier, and removed then unless it was
+  accepted or the login is in use otherwise. A newer invitation puts the check off until
+  that one expires. The job never says which applied,
+  in its log or an audit, because a kept login could tell one gym that the person
+  belongs to another. The check reads the other gyms one at a time, each in its own gym
+  scope, and holds no lock meanwhile. A new link, role, invitation or claim hold leaves a
+  mark the removal looks for under a lock on the login, so one made at the same moment
+  either keeps the login or is refused with a conflict. A late or repeated run changes
+  nothing more. The checks belong to the gym that erased the member: deleting that gym ends
+  them, so a login that only another gym's invitation kept can then stay.
+  Logins left by erasures made before the job existed aren't swept.
+
   Erasing a household's last member also
   revokes its cards, clears each card's billing name, email, phone and address at
   Stripe before detaching it, and clears the Stripe Customer's name, email, phone,
@@ -1258,7 +1291,8 @@ or signed copies.
   locks on the member, household and memberships, so a charge or sale at the same
   moment either refuses the delete or fails with a conflict (409). A booking
   that waits on deletion also receives 409; missing and foreign-gym members stay
-  404. The audit event carries IDs only
+  404. The audit event carries IDs only. A sign-in identity nothing uses any more is
+  removed by the same job, under the same rules, as for an erasure
   (`apps/server/src/areas/members/README.md`).
 * **SMS.** The gym's `sms_config_encrypted` is bound to the gym and the `sms_config`
   secret class under `APP_ENCRYPTION_KEY`; restore and key rotation re-encrypt it.

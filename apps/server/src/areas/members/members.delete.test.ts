@@ -9,7 +9,7 @@ import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import type { StaffRole } from '@plaingym/shared';
 import * as c from '@plaingym/shared/contracts';
-import { createMembersService } from './members.js';
+import { createMembersService, removeErasedLoginsJob } from './members.js';
 import { createErasureJobs, createMembersRoutes, releaseErasedFilesJob } from './members.routes.js';
 import { createMemberPhotoService } from './photos.js';
 import { FakeUploads } from '../../infra/storage/index.js';
@@ -19,6 +19,7 @@ import { TestClock } from '../../core/clock.js';
 import { createServerRegistry } from '../../core/registry.js';
 import { errorHandler, respondError } from '../../core/errors.js';
 import type { RequestEnvironment } from '../../core/context.js';
+import { createErasedLoginCleanup } from '../../infra/auth/erased-login-cleanup.js';
 import { createPortalInvitationStore } from '../../infra/auth/portal-invitations.js';
 import { createBookingService } from '../bookings/bookings.js';
 import { createStaffProfileService } from '../staff/profiles.js';
@@ -37,12 +38,11 @@ const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR
 let userId: string;
 beforeAll(async () => { await factory('gyms', gymA); await factory('gyms', gymB); userId = (await factory('authUser', gymA)).id; });
 
-function server(role: StaffRole, gymId = gymA) {
+function server(role: StaffRole, gymId = gymA, jobs = new FakeJobs(clock)) {
   const app = new OpenAPIHono<RequestEnvironment>({ defaultHook: (result, ctx) => { if (!result.success) return respondError(ctx, result.error); } });
   app.use('*', async (ctx, next) => { ctx.set('context', { principal: { kind: 'staff', userId, gymId, roles: [role] }, gym: { gymId, timezone: 'UTC', enabledModules: new Set() }, requestId: 'delete', clock }); await next(); });
   app.onError(errorHandler);
-  createServerRegistry({ routes: createMembersRoutes(service, uploadsFor, { jobs: new FakeJobs(clock), clock,
-    invitations: createPortalInvitationStore(() => database.system.db) }) }).mount(app, authorize, new Set());
+  createServerRegistry({ routes: createMembersRoutes(service, uploadsFor, { jobs, clock }) }).mount(app, authorize, new Set());
   return app;
 }
 const remove = (app: ReturnType<typeof server>, memberId: string, revision = 1) => app.request(`/api/members/${memberId}`,
@@ -148,7 +148,9 @@ describe('member deletion', () => {
     expect(left.home).toEqual([]); expect(left.users).toEqual([]); expect(left.links).toEqual([]); expect(left.customers).toEqual([]);
     expect(left.creations).toEqual([]);
     expect(left.audit.map((event) => event.action)).toContain('household.deleted');
-    expect(jobs.jobs).toEqual([]);
+    // No files to release: only the check of the household's logins and invitations is queued.
+    expect(jobs.jobs).toEqual([expect.objectContaining({ name: removeErasedLoginsJob,
+      payload: { householdId: home.id, memberId: person.id, household: true, erasedAt: clock.now().toISOString(), userIds: [userId] } })]);
   });
 
   const records: [string, (fixture: Awaited<ReturnType<typeof family>>) => Promise<unknown>, boolean][] = [
@@ -312,10 +314,14 @@ describe('member deletion', () => {
       const foreignUser = await factory('authUser', gymB);
       const foreign = await database.forSystem(tx => invitations.issue(tx, gymB,
         { userId: foreignUser.id, householdId: home.id, memberId: person.id, scope: 'member' }, clock));
-      const response = kind === 'delete' ? await remove(server('owner'), person.id)
-        : await server('owner').request(`/api/members/${person.id}/anonymize`, { method: 'POST',
+      const jobs = new FakeJobs(clock), cleanup = createErasureJobs({ jobs, removeLogins: createErasedLoginCleanup(() => database.system.db, database) })
+        .find(job => job.id === removeErasedLoginsJob)!;
+      jobs.handle(cleanup.id, cleanup.handler);
+      const response = kind === 'delete' ? await remove(server('owner', gymA, jobs), person.id)
+        : await server('owner', gymA, jobs).request(`/api/members/${person.id}/anonymize`, { method: 'POST',
           headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ revision: 1 }) });
       expect(response.status, await response.clone().text()).toBe(200);
+      while (await jobs.runNext()) { /* drain */ }
       await expect(invitations.inspect(gymA, invite.token, clock)).rejects.toMatchObject({ code: 'not_found' });
       expect(await invitations.outstanding(gymA, home.id, clock)).toHaveLength(last ? 0 : 1);
       const claims = await database.system.sql`select id from auth_verification where gym_id = ${gymA} and household_id = ${home.id}

@@ -8,6 +8,7 @@ import { AppError, type Clock } from '@plaingym/shared';
 import { assertNoTransaction } from '@plaingym/shared/transaction';
 import { z } from 'zod';
 import { idSchema } from '@plaingym/shared/contracts';
+import { assertLoginKept, keptLogin } from './erased-login.js';
 import { passwordAdapter } from './password.js';
 import { releaseAccountAttempt, reserveAccountAttempt, signInLimits } from './account-limit.js';
 
@@ -99,6 +100,27 @@ export async function removeGymInvitees(tx: Transaction, gymId: string): Promise
   return removeOrphanedInvitees(tx, rows.flatMap(row => row.userId ? [row.userId] : []));
 }
 
+interface ErasedInvitations { gymId: string; householdId: string; memberId: string; household: boolean; erasedAt: Date }
+/**
+ * The invitations to an erased or deleted member, and with the household's last member every invitation and onboarding
+ * claim hold of the household issued by then (one issued to a member who joined it later stays).
+ */
+function erasedRowsOf(erased: ErasedInvitations) {
+  const gym = idSchema.parse(erased.gymId).toLowerCase(), home = idSchema.parse(erased.householdId).toLowerCase();
+  // `issue` serializes a strict binding with JSON.stringify. Claims are household-wide, without a member ID.
+  const theirs = like(authVerification.value, '%"memberId":"' + idSchema.parse(erased.memberId).toLowerCase() + '"%');
+  return and(portalRowsOf(gym), eq(authVerification.householdId, home),
+    erased.household ? or(theirs, lte(authVerification.createdAt, erased.erasedAt)) : theirs);
+}
+/** The logins those rows name, for the cleanup to check once they are revoked (`erased-login-cleanup.ts`). */
+export async function erasedInvitees(tx: Transaction, erased: ErasedInvitations): Promise<string[]> {
+  const rows = await tx.select({ userId: authVerification.userId }).from(authVerification).where(erasedRowsOf(erased));
+  return rows.flatMap(row => row.userId ? [row.userId] : []);
+}
+export async function revokeErasedInvitations(tx: Transaction, erased: ErasedInvitations): Promise<void> {
+  await tx.delete(authVerification).where(erasedRowsOf(erased));
+}
+
 /** What a passwordless claim proves by email, before any household link exists. */
 export type PortalClaim =
   | { readonly kind: 'onboarding'; readonly gymId: string; readonly userId: string; readonly linkId: string; readonly expiresAt: Date }
@@ -142,25 +164,18 @@ export function createPortalInvitationStore(database = systemDatabase) {
     return attempt.reservation;
   }
   return {
-    /** Removes invitations for an erased/deleted member, or all invitations and claim holds for their last household.
-     * Called after the application transaction commits; system rows use this module's own pool. */
-    async revokeFor(gymId: string, householdId: string, memberId?: string) {
-      assertNoTransaction('auth.revokeInvitationsFor');
-      const gym = idSchema.parse(gymId).toLowerCase(), home = idSchema.parse(householdId).toLowerCase();
-      const member = memberId === undefined ? undefined : idSchema.parse(memberId).toLowerCase();
-      return forGym(gym, async tx => {
-        // `issue` serializes a strict binding with JSON.stringify. Claims are household-wide, without a member ID.
-        const rows = await tx.delete(authVerification).where(and(portalRowsOf(gym), eq(authVerification.householdId, home),
-          member ? like(authVerification.value, '%"memberId":"' + member + '"%') : undefined))
-          .returning({ userId: authVerification.userId });
-        await removeOrphanedInvitees(tx, rows.flatMap(row => row.userId ? [row.userId] : []));
-        return rows.length;
-      });
-    },
     /** A staff-authorized household listing may display the linked identity's email and its scope. */
     async loginEmails(gymId: string, householdId: string) {
       return forGym(gymId, tx => tx.select({ id: householdUsers.id, email: authUser.email, scope: householdUsers.scope }).from(householdUsers)
         .innerJoin(authUser, eq(authUser.id, householdUsers.userId)).where(eq(householdUsers.householdId, householdId)));
+    },
+    /** Runs `link`, which links an existing login to a household, and refuses a login erased before its link was written. */
+    async linkLogin<T>(gymId: string, userId: string, link: (tx: Transaction) => Promise<T>): Promise<T> {
+      return forGym(gymId, async tx => {
+        const linked = await link(tx);
+        await assertLoginKept(tx, userId);
+        return linked;
+      });
     },
     /** Whether `email` belongs to a staff login in this gym. */
     async staffEmail(gymId: string, email: string): Promise<boolean> {
@@ -261,10 +276,9 @@ export function createPortalInvitationStore(database = systemDatabase) {
       const expiresAt = new Date(clock.now().getTime() + lifetime);
       await tx.delete(authVerification).where(and(eq(authVerification.userId, binding.userId), eq(authVerification.householdId, binding.householdId),
         eq(authVerification.value, value)));
-      // Invitation rows first, then the invitee, as revoking and accepting lock them. A cleanup that deleted the invitee
-      // meanwhile (`removeOrphanedInvitees`) leaves nothing to lock, and staff try again.
-      if (!(await tx.select({ id: authUser.id }).from(authUser).where(eq(authUser.id, binding.userId)).for('key share'))[0])
-        throw new AppError('conflict', 'Account changed, try again');
+      // Invitation rows first, then the invitee, as revoking and accepting lock them. A cleanup that deleted or
+      // erased the invitee meanwhile (`removeOrphanedInvitees`, `erased-login-cleanup.ts`) makes this refuse, and staff try again.
+      await assertLoginKept(tx, binding.userId);
       await tx.insert(authVerification).values({ identifier: identifier(gymId, token), value, expiresAt, gymId, householdId: binding.householdId,
         userId: binding.userId, scope: binding.scope, createdAt: clock.now(), updatedAt: clock.now() });
       return { token, expiresAt };
@@ -275,10 +289,9 @@ export function createPortalInvitationStore(database = systemDatabase) {
     async holdClaim(tx: Transaction, gymId: string, claim: { userId: string; householdId: string; linkId: string }, expiresAt: Date, clock: Clock) {
       const key = claimKey(gymId, claim.linkId);
       await tx.delete(authVerification).where(and(eq(authVerification.userId, claim.userId), eq(authVerification.identifier, key)));
-      // Hold rows first, then the user, as the cleanup locks them. A cleanup that deleted the user meanwhile leaves nothing to
-      // lock, and the person asks again.
-      if (!(await tx.select({ id: authUser.id }).from(authUser).where(eq(authUser.id, claim.userId)).for('key share'))[0])
-        throw new AppError('conflict', 'Account changed, try again');
+      // Hold rows first, then the user, as the cleanups lock them. One that deleted or erased the user meanwhile makes this
+      // refuse, and the person asks again.
+      await assertLoginKept(tx, claim.userId);
       await tx.insert(authVerification).values({ identifier: key, value: JSON.stringify({ userId: claim.userId, householdId: claim.householdId, linkId: claim.linkId }),
         expiresAt, gymId, householdId: claim.householdId, userId: claim.userId, createdAt: clock.now(), updatedAt: clock.now() });
     },
@@ -293,7 +306,7 @@ export function createPortalInvitationStore(database = systemDatabase) {
       await forGym(input.gymId, tx => consume(tx, async () => {
         await tx.delete(authVerification).where(and(eq(authVerification.userId, input.userId),
           eq(authVerification.identifier, claimKey(input.gymId, input.linkId))));
-        if (!(await tx.select({ id: authUser.id }).from(authUser).where(eq(authUser.id, input.userId)).for('update'))[0])
+        if (!(await tx.select({ id: authUser.id }).from(authUser).where(and(eq(authUser.id, input.userId), keptLogin)).for('update'))[0])
           throw new AppError('not_found', 'Claim is invalid or expired');
       }));
     },

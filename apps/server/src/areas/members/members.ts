@@ -120,6 +120,13 @@ async function queueReleasedFiles(transaction: JobTransaction, cleanup: ErasureQ
     idempotencyKey: key, runAt: new Date(now.getTime() + 60_000),
   }, transaction);
 }
+/** Revokes the member's pending portal invitations and removes the sign-in of each login unlinked here that nothing else uses (`infra/auth/erased-login-cleanup.ts`). */
+export const removeErasedLoginsJob = 'members.erasure.remove_logins';
+async function queueErasedLogins(transaction: JobTransaction, cleanup: ErasureQueue, key: string,
+  erased: { householdId: string; memberId: string; household: boolean; erasedAt: Date; userIds: readonly string[] }) {
+  await cleanup.jobs.enqueue(removeErasedLoginsJob, { ...erased, userIds: [...new Set(erased.userIds)], erasedAt: erased.erasedAt.toISOString() },
+    { gymId: transaction.gymId, timezone: cleanup.timezone, maxAttempts: 12, idempotencyKey: key }, transaction);
+}
 /** `pinSecret` resolves the gym's random key (`areas/settings/gym-keys.ts`); without it, setting a PIN fails closed. */
 export interface MembersOptions extends PromotionNoticeOptions { scope?: typeof forGym; clock?: Clock; pinSecret?: HouseholdPinSecret; billingEmailSecret?: string }
 export function createMembersService(options: MembersOptions = {}) {
@@ -457,7 +464,7 @@ export function createMembersService(options: MembersOptions = {}) {
         const waivers = await tx.delete(waiverSignatures).where(eq(waiverSignatures.memberId, id)).returning({ key: waiverSignatures.signatureImageKey });
         // And every credential record, with its proof file: numbers and dates that identify the person.
         const credentials = await eraseMemberCredentials(tx, id);
-        await tx.delete(householdUsers).where(eq(householdUsers.memberId, id));
+        const unlinked = await tx.delete(householdUsers).where(eq(householdUsers.memberId, id)).returning({ userId: householdUsers.userId });
         await tx.update(signedLinks).set({ revokedAt: now }).where(and(eq(signedLinks.memberId, id), isNull(signedLinks.revokedAt)));
         // No delivery record keeps a value derived from the member's address (`infra/email/README.md`).
         await forgetErasedAddressDigests(tx, context.gymId, id, before.emailAddress);
@@ -495,7 +502,7 @@ export function createMembersService(options: MembersOptions = {}) {
           for (const invoice of held) await audit(tx, context, 'billing.invoice.held', 'invoice', invoice.id,
             undefined, { reason: 'household_anonymized' });
           for (const invoice of held) if (invoice.checkoutSessionId) releases.push({ invoiceId: invoice.id, sessionId: invoice.checkoutSessionId });
-          await tx.delete(householdUsers).where(eq(householdUsers.householdId, home.id));
+          unlinked.push(...await tx.delete(householdUsers).where(eq(householdUsers.householdId, home.id)).returning({ userId: householdUsers.userId }));
         }
         await audit(tx, context, 'member.anonymized', 'member', id);
         if (waivers.length) await audit(tx, context, 'member.waivers.deleted', 'member', id);
@@ -533,6 +540,8 @@ export function createMembersService(options: MembersOptions = {}) {
           { ...queued, idempotencyKey: `release-checkout:${erasure.id}:${release.invoiceId}` }, transaction);
         const files = [...(before.photoKey ? [before.photoKey] : []), ...waivers.map((waiver) => waiver.key), ...credentials.files];
         await queueReleasedFiles(transaction, cleanup, files, `release:${id}`, now);
+        await queueErasedLogins(transaction, cleanup, `remove-logins:${id}`,
+          { householdId: home.id, memberId: id, household: last, erasedAt: now, userIds: unlinked.map(link => link.userId) });
         return { member: member(row), householdId: home.id, householdErased: last, freedSessionIds, revokedCards, erasedCustomerId: last ? billing?.customerId ?? null : null, files };
       }));
     },
@@ -598,7 +607,7 @@ export function createMembersService(options: MembersOptions = {}) {
           await forgetErasedAddressDigests(tx, context.gymId, id, before.email, true);
           await tx.delete(announcementRecipients).where(eq(announcementRecipients.memberId, id));
           await tx.delete(announcementOptOuts).where(eq(announcementOptOuts.memberId, id));
-          await tx.delete(householdUsers).where(eq(householdUsers.memberId, id));
+          const unlinked = await tx.delete(householdUsers).where(eq(householdUsers.memberId, id)).returning({ userId: householdUsers.userId });
           // A link's Checkout session rows reference it, so they go first.
           await tx.delete(signedLinkSessions).where(inArray(signedLinkSessions.linkId, tx.select({ id: signedLinks.id }).from(signedLinks).where(eq(signedLinks.memberId, id))));
           await tx.delete(signedLinks).where(eq(signedLinks.memberId, id));
@@ -607,7 +616,7 @@ export function createMembersService(options: MembersOptions = {}) {
           await forgetUnheldSmsOptOut(tx, before.phoneE164);
           await audit(tx, context, 'member.deleted', 'member', id);
           if (last) {
-            await tx.delete(householdUsers).where(eq(householdUsers.householdId, home.id));
+            unlinked.push(...await tx.delete(householdUsers).where(eq(householdUsers.householdId, home.id)).returning({ userId: householdUsers.userId }));
             await tx.delete(signedLinkSessions).where(inArray(signedLinkSessions.linkId, tx.select({ id: signedLinks.id }).from(signedLinks).where(eq(signedLinks.householdId, home.id))));
             await tx.delete(signedLinks).where(eq(signedLinks.householdId, home.id));
             await forgetHouseholdCustomers(tx, home.id);
@@ -617,6 +626,8 @@ export function createMembersService(options: MembersOptions = {}) {
           }
           const files = [...(before.photoKey ? [before.photoKey] : []), ...waivers.map((waiver) => waiver.key), ...credentials.files];
           await queueReleasedFiles(transaction, cleanup, files, `release-deleted:${id}`, now);
+          await queueErasedLogins(transaction, cleanup, `remove-deleted-logins:${id}`,
+            { householdId: home.id, memberId: id, household: last, erasedAt: now, userIds: unlinked.map(link => link.userId) });
           return { householdId: home.id, householdDeleted: last, freedSessionIds, files };
         }));
       } catch (error) {

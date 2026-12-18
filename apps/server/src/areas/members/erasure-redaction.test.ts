@@ -143,10 +143,11 @@ describe('redaction of customers erased earlier', () => {
         expect(await jobs.runNext()).toBe(true);
       }
     }
-    expect(jobs.jobs.map(job => job.status)).toEqual(['completed', 'queued']);
+    const redactions = jobs.jobs.filter(job => job.name === redactCustomerJob);
+    expect(redactions.map(job => job.status)).toEqual(['completed', 'queued']);
     const audits = await database.forGym(gymA, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, 'household.anonymized')));
     const ids = audits.filter(row => (row.before as { stripeCustomerId?: string } | null)?.stripeCustomerId === reused).map(row => row.id);
-    expect(jobs.jobs.map(job => job.options.idempotencyKey).sort()).toEqual(ids.map(id => 'redact:' + id).sort());
+    expect(redactions.map(job => job.options.idempotencyKey).sort()).toEqual(ids.map(id => 'redact:' + id).sort());
   });
   it('logs a link made during the provider call without recording personal data', async () => {
     const gymId = uuidv7();

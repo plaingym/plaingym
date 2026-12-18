@@ -16,6 +16,7 @@ import { FakeEmail } from '../email/index.js';
 import { assertOwnerRecovery } from '../../areas/staff/auth.reset.js';
 import { reserveAccountAttempt, signInLimits } from './account-limit.js';
 import { configureAccountLimitKey } from './account-limit-key.js';
+import { erasedLogin } from './erased-login.js';
 import { passwordAdapter } from './password.js';
 import { createEmailChangeService, emailChangeLifetimeMs, maskAddress, type EmailChangeMail, type EmailChangeService } from './email-change.js';
 
@@ -394,6 +395,20 @@ describe('proving the login before an email change', () => {
     await expect(changes.confirm({ gymId: f.gymId, token: proof, sessionUserId: null, clock, mail })).resolves.toEqual({ status: 'sent', to: 'later@example.test' });
     expect(await changes.summary(f.gymId, f.userId, clock)).toMatchObject({ pendingEmail: { email: 'later@example.test', awaiting: 'new_address' } });
     expect(email.messages.map(message => message.to)).toEqual([f.email, 'later@example.test']);
+  });
+
+  it('records nothing for a login that an erasure blanked after the request first read it', async () => {
+    const f = await fixture(), clock = new TestClock('2026-11-12T10:00:00Z'), { email, mail } = mailer(), changes = service();
+    // The gym's mail is prepared between the unlocked read and the transaction.
+    const blanking: EmailChangeMail = async (gymId) => {
+      await db.system.db.update(authUser).set(erasedLogin(f.userId)).where(eq(authUser.id, f.userId));
+      return mail(gymId);
+    };
+    await expect(ask(changes, { gymId: f.gymId, userId: f.userId, sessionId: null, newEmail: 'real@example.test', clock, mail: blanking }))
+      .rejects.toMatchObject({ code: 'conflict' });
+    expect(await changeRows(f.gymId)).toEqual([]);
+    expect(email.messages).toEqual([]);
+    expect(await emailOf(f.userId)).toMatchObject(erasedLogin(f.userId));
   });
 
   it('refuses a link whose row was replaced or changed after it was first read', async () => {

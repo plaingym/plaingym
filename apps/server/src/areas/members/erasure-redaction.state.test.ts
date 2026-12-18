@@ -4,7 +4,7 @@ import { eq } from 'drizzle-orm';
 import { erasureCustomerRedactions, households, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
-import { createMembersService } from './members.js';
+import { createMembersService, removeErasedLoginsJob } from './members.js';
 import { redactCustomerJob } from './members.routes.js';
 import { endErasedCustomerLinks, guardRedaction, queueEarlierRedactions, redactEarlierBatch, redactedReadLimit } from './erasure-redaction.js';
 import { createPaymentService } from '../billing/payments.js';
@@ -94,10 +94,11 @@ it('keeps the customer ID while a card detach queued before the erasure still re
   await service.eraseMember({ gymId, actor: { kind: 'system' } }, person.id, { revision: 1 }, { jobs, timezone: 'UTC' });
   await guardRedaction(async () => undefined, { clock, scope: database.forGym })(gymId, customerId);
   jobs.handle(redactCustomerJob, async () => undefined);
+  jobs.handle(removeErasedLoginsJob, async () => undefined);
   clock.advance(60_000);
   // The retry meets the outage again, and the erasure's own redaction job finishes.
   while (await jobs.runNext());
-  expect(jobs.jobs.map(job => [job.name, job.status])).toEqual([[detachJob, 'queued'], [redactCustomerJob, 'completed']]);
+  expect(jobs.jobs.map(job => [job.name, job.status])).toEqual([[detachJob, 'queued'], [redactCustomerJob, 'completed'], [removeErasedLoginsJob, 'completed']]);
   await sweep(gymId, jobs);
   expect(await pending(gymId)).toEqual([expect.objectContaining({ stripeCustomerId: customerId })]);
   outage = false;
@@ -131,6 +132,7 @@ it('keeps the customer ID after a card detach failed for good, so staff’s retr
   jobs.handle(detachJob, createPaymentJobs({ scope: database.forGym, notifications: {} as never, detachCard, adoptCustomer })
     .find(job => job.id === detachJob)!.handler);
   jobs.handle(redactCustomerJob, async () => undefined);
+  jobs.handle(removeErasedLoginsJob, async () => undefined);
   const payments = createPaymentService({ scope: database.forGym, clock, settings: createGymSettingsAccessor({ scope: database.forGym }),
     jobs, recovery: jobs, detachCard });
   // Staff remove the card, the household is erased and redacted, and the removal runs out of attempts.
@@ -141,7 +143,7 @@ it('keeps the customer ID after a card detach failed for good, so staff’s retr
     while (await jobs.runNext());
     clock.advance(60 * 60_000);
   }
-  expect(jobs.jobs.map(job => [job.name, job.status])).toEqual([[detachJob, 'failed'], [redactCustomerJob, 'completed']]);
+  expect(jobs.jobs.map(job => [job.name, job.status])).toEqual([[detachJob, 'failed'], [redactCustomerJob, 'completed'], [removeErasedLoginsJob, 'completed']]);
   await sweep(gymId, jobs);
   expect(await pending(gymId)).toEqual([expect.objectContaining({ stripeCustomerId: customerId })]);
 
@@ -150,7 +152,7 @@ it('keeps the customer ID after a card detach failed for good, so staff’s retr
   expect(await jobs.runNext()).toBe(true);
   expect(adopted).toEqual([customerId]);
   expect(detached).toEqual([card.processorId]);
-  expect(jobs.jobs.map(job => job.status)).toEqual(['completed', 'completed']);
+  expect(jobs.jobs.map(job => job.status)).toEqual(['completed', 'completed', 'completed']);
   await sweep(gymId, jobs);
   expect(await pending(gymId)).toEqual([expect.objectContaining({ stripeCustomerId: null })]);
 });

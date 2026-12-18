@@ -88,7 +88,8 @@ describe('card campaigns by text', () => {
     if (erase) {
       await make('members', f.gymId, { householdId: f.home.id });
       await createMembersService({ scope: db.forGym, clock: f.clock }).eraseMember(
-        f.context, f.person.id, { revision: 1 }, { jobs: f.jobs, timezone: 'UTC' });
+        // The erasure's own jobs stay out of the campaign queue.
+        f.context, f.person.id, { revision: 1 }, { jobs: new FakeJobs(f.clock), timezone: 'UTC' });
     }
     const readLink = () => db.forGym(f.gymId, tx => tx.select({ tokenHash: signedLinks.tokenHash }).from(signedLinks).where(eq(signedLinks.id, f.link.id)));
     const original = await readLink();

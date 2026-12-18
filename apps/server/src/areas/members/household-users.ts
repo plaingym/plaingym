@@ -68,10 +68,11 @@ export function createHouseholdUsersService(options: {
   clock?: Clock;
   loginEmails?: ReturnType<typeof createPortalInvitationStore>['loginEmails'];
   staffEmail?: ReturnType<typeof createPortalInvitationStore>['staffEmail'];
+  linkLogin?: ReturnType<typeof createPortalInvitationStore>['linkLogin'];
 } = {}) {
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
-  const store = options.loginEmails && options.staffEmail ? undefined : createPortalInvitationStore();
-  const staffEmail = options.staffEmail ?? store!.staffEmail;
+  const store = createPortalInvitationStore();
+  const staffEmail = options.staffEmail ?? store.staffEmail, linkLogin = options.linkLogin ?? store.linkLogin;
   const audit = (tx: Parameters<Parameters<typeof forGym>[1]>[0], context: MutationContext, action: string, id: string) => writeAudit(tx, {
     gymId: context.gymId, actorKind: context.actor.kind, ...(context.actor.kind === 'user' ? { actorUserId: context.actor.userId } : {}),
     action, targetType: 'household_user', targetId: id, occurredAt: clock.now(),
@@ -114,10 +115,10 @@ export function createHouseholdUsersService(options: {
       if (!email) return null;
       return await staffEmail(gymId, email) ? { reason: 'staff_identity' } : null;
     },
-    loginEmails: options.loginEmails ?? store!.loginEmails,
+    loginEmails: options.loginEmails ?? store.loginEmails,
     async create(context: MutationContext & { timezone?: string }, householdId: string, raw: CreateHouseholdUserRequest) {
       const input = createHouseholdUserRequestSchema.parse(raw);
-      return scope(context.gymId, async tx => {
+      return linkLogin(context.gymId, input.userId, async tx => {
         await assertPortalLoginTarget(tx, householdId, input.memberId ?? null, input.scope, clock, context.timezone);
         try {
           const [row] = await tx.insert(householdUsers).values({ gymId: context.gymId, householdId, userId: input.userId, scope: input.scope, memberId: input.memberId ?? null, createdAt: clock.now() }).onConflictDoNothing().returning();

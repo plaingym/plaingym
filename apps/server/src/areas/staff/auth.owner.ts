@@ -7,6 +7,7 @@ import { clock as defaultClock } from '../../core/clock.js';
 import { alreadyCreated, ownerProvisionedAction, provisionedOwners } from '../../core/tenancy-bootstrap.js';
 import { createAccountService, type AccountService, type ProvisionAccount, type ProvisionActor } from '../../infra/auth/accounts.js';
 import { authConfig } from '../../infra/auth/config.js';
+import { assertLoginKept } from '../../infra/auth/erased-login.js';
 import { createAuthService } from '../../infra/auth/service.js';
 import { createAuthEmailSender } from '../../infra/auth/delivery.js';
 import { smtpFromEnvironment, type SmtpResolver } from '../settings/smtp.js';
@@ -42,6 +43,8 @@ export function createOwnerService(options: {
     const email = input.email.trim().toLowerCase(), actor = input.actor ?? { kind: 'system' };
     // The sign-in sender writes the link in the owner's own language: their staff profile's, else the gym's.
     const grant: ProvisionAccount = async (tx, userId) => {
+      // An erasure's cleanup may have removed the login since it was found by address.
+      await assertLoginKept(tx, userId);
       const [created] = await tx.insert(staffRoles).values({ gymId: input.gymId, userId, role: 'owner', createdAt: clock.now() })
         .onConflictDoNothing({ target: [staffRoles.gymId, staffRoles.userId] }).returning({ id: staffRoles.id });
       if (!created) {
