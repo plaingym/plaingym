@@ -56,8 +56,10 @@ removes it after the sweep marker and the blob, and `restore()` writes it again.
 reconciles the index, then reads only the entries under the prefix and their
 records. Prefix listings on one adapter share an in-flight reconciliation and
 reuse a successful one for one minute; records and index entries under the prefix
-are still read on every call. Runtime providers reuse each gym's adapter between
-requests, refreshing a local adapter when its canonical download origin changes.
+are still read on every call. `list(prefix, { except })` leaves out the keys given
+without reading their records, for a caller that looks only for files nothing names.
+Runtime providers reuse each gym's adapter between requests, refreshing a local
+adapter when its canonical download origin changes.
 Once a store is indexed, record reads cost in proportion to the keys
 under the prefix and swept keys need none. Reconciliation listings grow
 with the gym's whole store, swept keys included. Entries without a

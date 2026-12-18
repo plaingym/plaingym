@@ -32,8 +32,16 @@ profile). A record has a number (when the type has one), an issue date, an expir
 expires), the provider and a reference. Staff who add a record have checked it: it is current, and the
 record shows who checked it and when.
 
-**Renew** adds a new record for the same type; the earlier one stays unchanged in the history. **Edit**
-corrects a record's details. **Revoke** keeps a record in the history and stops it counting. A revoked
+Front desk staff can't check a credential of their own: adding or renewing a record they hold, editing a
+current one they hold or sent in, and adding one of a type they sent in for the same person while it waits for
+review, need an owner or admin. Theirs are the records on their staff profile and on the member it, or their portal
+login, is linked to. A portal login that names no member (a payer's who signed up online, say) isn't matched to
+one, so link the staff profile to the member. The rule doesn't cover proof files: front desk staff can attach or
+remove the file on a record of their own.
+
+**Renew** adds a new record for the same type; the earlier one stays unchanged in the history. A submission
+waiting for review is approved or rejected, never renewed: while one waits, **Renew** names the current record
+before it, or the tab offers **Add** when there is none. **Edit** corrects a record's details. **Revoke** keeps a record in the history and stops it counting. A revoked
 record doesn't change again. Revoking a submission still waiting for review deletes its proof file, as
 rejecting it would.
 
@@ -115,7 +123,8 @@ holder's **Credentials** tab, where a waiting one shows with its details. While 
 waits, the **Members** list shows a **Credentials to review (n)** link for every staff role, and **Settings →
 Credentials** links **Review credentials sent in** (also while a type takes submissions); with none waiting
 neither shows anything new. Owners, admins and front desk staff approve or reject (a restricted type's records:
-owners and admins only). Approving makes the record current, checked by the reviewer at that moment, and applies
+owners and admins only). Only an owner or admin approves a submission the reviewer holds or sent in themselves, for
+a child say. Approving makes the record current, checked by the reviewer at that moment, and applies
 the type's proof file choice. It also deletes the files of the holder's current records of that type it
 replaces: those expiring on or before it, or, when it has no expiry, those issued on or before it (none when
 either has no issue date). A record expiring later, one issued later, or one with no expiry when the approved
@@ -320,7 +329,7 @@ revision and writes an audit row.
 | :--- | :--- |
 | See credential types and records | Every staff role (restricted ones: owner and admin) |
 | See warnings | Every staff role (restricted types: owner and admin) |
-| Add, renew, edit and revoke records | Owner, admin, front desk (restricted ones: owner and admin) |
+| Add, renew, edit and revoke records | Owner, admin, front desk (restricted ones, and adding, renewing or editing their own: owner and admin) |
 | Open a record's proof file | Every staff role |
 | Attach and remove proof files | Owner, admin, front desk |
 | Add, edit, archive, restore and delete types, set their proof files and submissions, turn a type's warnings on or off, and set its check-in requirement | Owner, admin |
@@ -333,7 +342,7 @@ revision and writes an audit row.
 | Set a type's reminders and turn the staff digest on or off | Owner, admin |
 | Get the staff digest | Owner, admin, front desk |
 | See the submissions waiting for review | Every staff role (restricted ones: owner and admin) |
-| Approve and reject submissions | Owner, admin, front desk (restricted ones: owner and admin) |
+| Approve and reject submissions | Owner, admin, front desk (restricted ones, and approving one they hold or sent in: owner and admin) |
 | Send in their own credentials | Every staff role, from their account page |
 | See and send in credentials in the portal | Adult members for themselves, the payer for the household's children |
 

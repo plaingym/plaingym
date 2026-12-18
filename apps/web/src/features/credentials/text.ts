@@ -24,6 +24,7 @@ export function typeFailure(error: unknown) {
 const recordReasons: Record<string, string> = {
   expiry_required: 'expiryRequired', no_expiry: 'noExpiryAllowed', dates: 'datesOrder', archived: 'typeArchived',
   anonymized: 'holderErased', holder: 'notFor', closed: 'closed',
+  own_credential: 'ownCredential', renews_pending: 'renewsPending',
 };
 /** What went wrong saving a credential record, in words. */
 export function recordFailure(error: unknown) {

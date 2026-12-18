@@ -49,6 +49,12 @@ member's records first (deletion moves those a linked staff profile keeps before
 * Restricted types and their records reach only `credentials.restricted` (owner, admin). Every read drops them
   otherwise, and a restricted type's or record's ID answers 404, so a coach or front desk user never learns one
   exists. A restricted record refuses a number.
+* Nobody below `credentials.restricted` checks their own credential: `refuseOwnCredential` (`review.ts`) answers 403
+  `own_credential` to recording or renewing one, editing a current one and approving a submission, when the user sent
+  it in or holds it (it sits on their staff profile, on the member that profile or their portal login is linked to, or
+  on another profile linked to that member). Recording one for a holder the user sent that type in for is refused while
+  the submission waits. They may still edit or revoke one that is waiting, and reject it.
+* A renewal names a decided record: one still `pending` answers 409 `renews_pending` and keeps its file for its reviewer.
 * Each change runs in one transaction with `revisionGuard` where a revision is sent, and writes its audit row
   there: `credential.type.created|updated|archived|restored|deleted`, `credential.record.added|renewed|updated|revoked` (and `credential.record.moved` from member deletion and staff profile link edits, below).
   Record audit rows hold type, holder, status, dates and revision, never the number, provider or reference.
@@ -135,7 +141,8 @@ only through the staff route, never a public or signed address.
   (rejected records; revoked ones a holder sent that were never checked, `submitted_by` set and `verified_at` null;
   approved ones of a deleting type, or every type under the forced mode), then marks deleted every
   object under the gym's prefix that no record names and that is over an hour old. That retries a delete that failed
-  after commit and removes an upload whose save failed. Erasure keeps its own release job (`members`).
+  after commit and removes an upload whose save failed. It lists with `except` (the keys records name), so storage
+  reads nothing for a file that is kept, however many there are. Erasure keeps its own release job (`members`).
 
 ## Reminders and the staff digest
 

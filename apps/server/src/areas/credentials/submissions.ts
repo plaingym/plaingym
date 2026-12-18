@@ -106,7 +106,7 @@ export function createCredentialSubmissionsService(options: { scope?: typeof for
   /** The user's staff profile in the gym, and whom its records sit on: the member it is linked to, else itself. */
   async function profileOf(tx: Transaction, actor: CredentialActor) {
     const [profile] = await tx.select({ id: staffProfiles.id, name: staffProfiles.displayName, memberId: staffProfiles.memberId })
-      .from(staffProfiles).where(eq(staffProfiles.userId, actor.userId)).orderBy(asc(staffProfiles.id)).limit(1);
+      .from(staffProfiles).where(and(eq(staffProfiles.gymId, actor.gymId), eq(staffProfiles.userId, actor.userId))).orderBy(asc(staffProfiles.id)).limit(1);
     return profile;
   }
   /** Staff types and both are for a staff profile; member types too when it is linked to a member. */

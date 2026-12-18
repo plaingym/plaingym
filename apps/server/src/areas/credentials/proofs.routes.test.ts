@@ -3,6 +3,8 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { and, eq } from 'drizzle-orm';
 import { auditEvents, credentialRecords } from '@plaingym/db';
+// eslint-disable-next-line no-restricted-imports, database/system-tables -- A maintenance connection shows that the queries name the gym themselves.
+import { openConnection, scopedDatabase } from '@plaingym/db/client';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import type { StaffRole } from '@plaingym/shared';
 import * as c from '@plaingym/shared/contracts';
@@ -228,6 +230,48 @@ describe('credential proof files against PostgreSQL and forced RLS', () => {
     expect((await uploads.head(kept))?.deletedAt).toBeFalsy();
     const erased = await db.forGym(gyms.a.gymId, tx => eraseMemberCredentials(tx, member.id));
     expect(erased.files).toEqual([kept]);
+  });
+
+  it('lists only the files no record names when it sweeps, and never deletes a named one a store lists anyway', async () => {
+    const uploads = await uploadsFor(gyms.a.gymId);
+    // Files other tests left in the shared store with no record (an erased member's) go first, so the counts below are this test's.
+    gyms.clock.advance(2 * 3_600_000);
+    await createCredentialProofsService({ scope: db.forGym, clock: gyms.clock, retention: 'keep', uploadsFor }).sweep(gyms.a.gymId);
+    const { record: saved } = await record(card);
+    await attached(saved.id, saved.revision);
+    const kept = (await keyOf(saved.id))!, orphan = `${gyms.a.gymId}/credentials/${crypto.randomUUID()}/unnamed`;
+    await uploads.put(orphan, png(), 'image/png');
+    gyms.clock.advance(2 * 3_600_000);
+    const listed: string[] = [];
+    const sweep = (list: Uploads['list']) => createCredentialProofsService({ scope: db.forGym, clock: gyms.clock, retention: 'keep',
+      uploadsFor: async () => new Proxy(uploads, { get(target, name) {
+        if (name === 'list') return list;
+        const value: unknown = Reflect.get(target, name, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      } }) }).sweep(gyms.a.gymId);
+    expect(await sweep(async (prefix, options) => {
+      const files = await uploads.list(prefix, options);
+      listed.push(...files.map(file => file.key));
+      return files;
+    })).toBe(1);
+    expect(listed).toContain(orphan);
+    expect(listed).not.toContain(kept);
+    expect((await uploads.head(orphan))?.deletedAt).toBeTruthy();
+    expect(await sweep(prefix => uploads.list(prefix))).toBe(0);
+    expect((await uploads.head(kept))?.deletedAt).toBeFalsy();
+  });
+
+  it('names the gym when it reads who checked the record, also where row-level security doesn\'t apply', async () => {
+    const { record: saved } = await record(card), login = await gyms.factory('authUser', gyms.a.gymId);
+    // The same login is staff in both gyms; the other gym's profile is the older one.
+    await gyms.factory('staffProfiles', gyms.b.gymId, { userId: login.id, displayName: 'Elsewhere' });
+    await gyms.factory('staffProfiles', gyms.a.gymId, { userId: login.id, displayName: 'Here' });
+    await db.forGym(gyms.a.gymId, tx => tx.update(credentialRecords).set({ verifiedBy: login.id }).where(eq(credentialRecords.id, saved.id)));
+    const open = openConnection(db.maintenanceUrl, 1);
+    try {
+      const unguarded = createCredentialProofsService({ scope: scopedDatabase(open.db).forGym, clock: gyms.clock, uploadsFor, retention: 'keep' });
+      expect((await unguarded.attach(actorFor(gyms, 'owner'), saved.id, saved.revision, png())).data.verifiedByName).toBe('Here');
+    } finally { await open.close(); }
   });
 
   it('revoking a waiting submission deletes its file like a rejection; a revoked checked record keeps its own', async () => {

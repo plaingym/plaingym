@@ -144,7 +144,7 @@ export function createCredentialProofsService(options: { scope?: typeof forGym; 
   }
   async function view(tx: Transaction, actor: CredentialActor, row: CredentialRecordRow, type: CredentialTypeRow) {
     const name = row.verifiedBy ? (await tx.select({ name: staffProfiles.displayName }).from(staffProfiles)
-      .where(eq(staffProfiles.userId, row.verifiedBy)))[0]?.name ?? null : null;
+      .where(and(eq(staffProfiles.gymId, actor.gymId), eq(staffProfiles.userId, row.verifiedBy))))[0]?.name ?? null : null;
     return { data: recordView(row, credentialDay(clock.now(), actor.timezone), judging(type), name) };
   }
   return {
@@ -249,12 +249,12 @@ export function createCredentialProofsService(options: { scope?: typeof forGym; 
         if (keys.length < retireBatch) break;
       }
       const before = now.getTime() - 3_600_000;
-      const candidates = (await uploads.list(proofPrefix(gymId))).filter(info => !info.deletedAt && info.createdAt.getTime() < before);
-      if (!candidates.length) return 0;
       const named = new Set((await scope(gymId, tx => tx.select({ key: credentialRecords.proofKey }).from(credentialRecords)
-        .where(isNotNull(credentialRecords.proofKey)))).map(row => row.key));
+        .where(isNotNull(credentialRecords.proofKey)))).map(row => row.key!));
+      // Files still named are left out of the listing, so storage reads nothing for them however many the gym keeps.
       // A key is new for each upload and named only by the save that follows it, so an hour-old unnamed key stays unnamed.
-      const orphans = candidates.filter(info => !named.has(info.key)).map(info => info.key);
+      const orphans = (await uploads.list(proofPrefix(gymId), { except: named }))
+        .filter(info => !info.deletedAt && info.createdAt.getTime() < before && !named.has(info.key)).map(info => info.key);
       for (const key of orphans) await uploads.markDeleted(key);
       return orphans.length;
     },

@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 import type { Clock } from '@plaingym/shared';
 import { assertNoTransaction } from '@plaingym/shared/transaction';
-import type { ObjectInfo, ReadOptions, UploadBody, UploadInfo, Uploads } from './index.js';
+import type { ListOptions, ObjectInfo, ReadOptions, UploadBody, UploadInfo, Uploads } from './index.js';
 
 export function validKey(key: string): void {
   if (!key || key.startsWith('/') || key.includes('\\') ||
@@ -154,7 +154,7 @@ export class DurableUploads implements Uploads {
     return record?.info && !record.swept ? record.info : null;
   }
   /** Whole-store reads reconcile every time; prefix reads share a recent reconciliation. */
-  async list(prefix = this.gymId + '/'): Promise<readonly UploadInfo[]> {
+  async list(prefix = this.gymId + '/', options: ListOptions = {}): Promise<readonly UploadInfo[]> {
     assertNoTransaction('storage.list');
     validKey(prefix);
     if (!prefix.startsWith(this.gymId + '/')) throw new Error('Prefix belongs to another gym');
@@ -162,8 +162,9 @@ export class DurableUploads implements Uploads {
     if (prefix === this.gymId + '/') await this.#reconcile();
     else await this.#reconcilePrefix();
     const search = indexSearch(this.gymId, prefix);
+    const except = new Set([...options.except ?? []].map(digest));
     const candidates = (await this.#entries(search.slice(0, indexBytes * 2)))
-      .filter((entry) => entry.hex.startsWith(search) || (entry.truncated && search.startsWith(entry.hex)));
+      .filter((entry) => !except.has(entry.id) && (entry.hex.startsWith(search) || (entry.truncated && search.startsWith(entry.hex))));
     return (await pool(candidates, (entry) => this.#read(entry))).flatMap((record) =>
       record?.info && !record.swept && record.key.startsWith(prefix) ? [record.info] : [],
     ).sort((a, b) => a.key.localeCompare(b.key));

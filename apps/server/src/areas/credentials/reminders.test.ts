@@ -85,6 +85,15 @@ async function day(f: Awaited<ReturnType<typeof fixture>>, at: string, queue = f
 }
 
 describe('expiry reminders', () => {
+  it('go for a type whose name holds a line break, with the subject on one line', async () => {
+    const f = await fixture(), typeId = await f.type({ name: 'Governing body\r\nBcc: other@example.invalid' }), memberId = await f.member();
+    await f.record(typeId, { memberId, expiresOn: '2026-06-10' });
+    await day(f, '2026-05-11T15:00:00Z');
+    await day(f, '2026-06-10T15:00:00Z');
+    expect(f.email.messages.map(message => [message.to, message.subject])).toEqual([
+      ['kim@example.invalid', 'Governing body  Bcc: other@example.invalid expires on June 10, 2026'],
+      ['kim@example.invalid', 'Governing body  Bcc: other@example.invalid expires today']]);
+  });
   it('arrive once at 30 and 7 days and on the day, through a restart and across the gym\'s midnight', async () => {
     const f = await fixture(), typeId = await f.type(), memberId = await f.member();
     const recordId = await f.record(typeId, { memberId, expiresOn: '2026-06-10' });

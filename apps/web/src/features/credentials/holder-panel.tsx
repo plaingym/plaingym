@@ -50,6 +50,8 @@ function CredentialItem({ credential, today, manage, act, review, holderName, he
   const { type, state, record } = credential, open = !type.archivedAt, Heading = `h${headingLevel}` as const;
   const older = credential.history.filter(row => row.id !== record?.id);
   const editable = record && (record.status === 'current' || record.status === 'pending');
+  // A submission waiting for review is approved or rejected, never renewed: a renewal names the checked record before it.
+  const renewable = record?.status === 'pending' ? credential.history.find(row => row.status === 'current') ?? null : record;
   // A submission the holder sent waits for review, whether or not it decides the standing yet.
   const waiting = credential.history.find(row => row.status === 'pending' && row.submittedBy !== null);
   return <StackedItem className="min-w-0 gap-3">
@@ -61,10 +63,10 @@ function CredentialItem({ credential, today, manage, act, review, holderName, he
     </div>
     {record ? <RecordDetails type={type} record={record} today={today}/> : <p className="text-sm text-muted-foreground">{text('missing')}</p>}
     {manage && (open || editable) && <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
-      {open && !record && <Button variant="outline" aria-label={text('addNamed', { name: type.name })}
+      {open && !renewable && <Button variant="outline" aria-label={text('addNamed', { name: type.name })}
         onClick={() => act({ kind: 'add', type, record: null })}>{text('add')}</Button>}
-      {open && record && <Button variant="outline" aria-label={text('renewNamed', { name: type.name })}
-        onClick={() => act({ kind: 'renew', type, record })}>{text('renew')}</Button>}
+      {open && renewable && <Button variant="outline" aria-label={text('renewNamed', { name: type.name })}
+        onClick={() => act({ kind: 'renew', type, record: renewable })}>{text('renew')}</Button>}
       {editable && <Button variant="outline" aria-label={text('editNamed', { name: type.name })}
         onClick={() => act({ kind: 'edit', type, record })}>{text('edit')}</Button>}
       {editable && <Button variant="outline" aria-label={text('revokeNamed', { name: type.name })}

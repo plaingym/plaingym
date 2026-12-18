@@ -7,7 +7,8 @@ import { createContextTranslator } from '../../core/language.js';
 import { EmailHeading, EmailText, renderEmail } from '../_shared/index.js';
 
 const t = createContextTranslator({ 'credentials/submissions': messages });
-const subjectSafe = (value: string) => value.replace(/[\r\n\0]/g, ' ');
+/** A gym's own text in a subject, which takes no line break: each one becomes a space. */
+export const subjectSafe = (value: string) => value.replace(/[\r\n\0]/g, ' ');
 
 /** A calendar date as the reader writes it; English with no country keeps the ISO date. */
 export function credentialDate(value: string) {

@@ -9,7 +9,8 @@
   see; the tab registers it as its `listed` hook.
 * `holder-panel.tsx`: one holder's credentials with their state badges (`state-badge.tsx`), record details and
   history, and add, renew, edit and revoke for `credentials.manage` (`record-dialog.tsx`). A staff profile linked to a
-  member shows the member's records. A number or expiry date a record kept from before its type stopped taking it
+  member shows the member's records. While a submission waiting for review decides the standing, **Renew** names the
+  current record before it, or **Add** shows when there is none. A number or expiry date a record kept from before its type stopped taking it
   isn't shown here or in `own-credentials.tsx`. Each credential is headed `h3`, or `h4` where the caller passes
   `headingLevel` (the staff profile's section, under its own `h3`).
 * `api.ts`: the client and react-query keys; every read its client makes sits under `['credentials', gymId]`.

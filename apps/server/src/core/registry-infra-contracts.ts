@@ -125,6 +125,8 @@ export function uploadsContract(name: string, create: () => Promise<Uploads>) {
       await expect(store.put('gym/photo', new Uint8Array([4]), 'image/png')).rejects.toThrow();
       expect(await store.head('gym/photo')).toEqual(original);
       expect(await store.list('gym/')).toHaveLength(1);
+      expect(await store.list('gym/', { except: new Set(['gym/other']) })).toHaveLength(1);
+      expect(await store.list('gym/', { except: new Set(['gym/photo']) })).toEqual([]);
       expect(await store.signedUrl('gym/photo', 60)).toEqual(expect.any(String));
       await store.markDeleted('gym/photo');
       expect(await readBytes(await store.get('gym/photo'))).toEqual([1, 2, 3]);

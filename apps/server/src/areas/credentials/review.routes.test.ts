@@ -2,7 +2,9 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { and, eq } from 'drizzle-orm';
-import { auditEvents, credentialRecords, credentialTypes } from '@plaingym/db';
+import { auditEvents, credentialRecords, credentialTypes, staffProfiles } from '@plaingym/db';
+// eslint-disable-next-line no-restricted-imports, database/system-tables -- A maintenance connection shows that the queries name the gym themselves.
+import { openConnection, scopedDatabase } from '@plaingym/db/client';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import type { StaffRole } from '@plaingym/shared';
 import * as c from '@plaingym/shared/contracts';
@@ -154,6 +156,43 @@ describe('reviewing submissions against PostgreSQL and forced RLS', () => {
     expect(email.messages[0]!.to).toBe(member.email);
     expect(email.messages[0]!.subject).toBe('Governing body membership aprovada');
     expect(email.messages[0]!.text).toContain('Ana Silva');
+  });
+
+  it('lets only owners and admins approve a submission they hold or sent in; front desk may still reject one', async () => {
+    const [desk] = await db.forGym(gyms.a.gymId, tx => tx.select().from(staffProfiles).where(eq(staffProfiles.userId, gyms.a.users.front_desk)));
+    const approve = (id: string, role: StaffRole) => send(app(role), 'POST', `/api/credentials/submissions/${id}/approve`, { revision: 1 });
+    const refused = async (id: string) => {
+      const response = await approve(id, 'front_desk');
+      expect(response.status).toBe(403);
+      expect(await reasonOf(response)).toEqual(['own_credential']);
+      expect(await row(id)).toMatchObject({ status: 'pending', verifiedBy: null, revision: 1 });
+    };
+    const pending = (values: Record<string, unknown>) => gyms.factory('credentialRecords', gyms.a.gymId, { typeId: card, status: 'pending', expiresOn: '2027-06-30', ...values });
+    // Held by the reviewer, whoever sent it.
+    const held = await pending({ staffProfileId: desk!.id, submittedBy: gyms.a.users.owner });
+    await refused(held.id);
+    expect((await approve(held.id, 'admin')).status).toBe(200);
+    // Sent in by the reviewer for someone else, a child of their household say.
+    const child = await gyms.factory('members', gyms.a.gymId, { firstName: 'Bia', lastName: 'Silva' });
+    const sent = await pending({ memberId: child.id, submittedBy: gyms.a.users.front_desk });
+    await refused(sent.id);
+    expect((await send(app('front_desk'), 'POST', `/api/credentials/submissions/${sent.id}/reject`, { revision: 1, reason: 'Wrong card' })).status).toBe(200);
+    // An owner may approve their own.
+    const owners = await pending({ memberId: child.id, submittedBy: gyms.a.users.owner });
+    expect((await approve(owners.id, 'owner')).status).toBe(200);
+  });
+
+  it('names the gym when it reads who approved, also where row-level security doesn\'t apply', async () => {
+    const { record } = await submitted(card), login = await gyms.factory('authUser', gyms.a.gymId);
+    // The same login is staff in both gyms; the other gym's profile is the older one.
+    await gyms.factory('staffProfiles', gyms.b.gymId, { userId: login.id, displayName: 'Elsewhere' });
+    await gyms.factory('staffProfiles', gyms.a.gymId, { userId: login.id, displayName: 'Here' });
+    const open = openConnection(db.maintenanceUrl, 1);
+    try {
+      const unguarded = createCredentialReviewService({ scope: scopedDatabase(open.db).forGym, clock: gyms.clock, jobs, uploadsFor });
+      const { data } = await unguarded.approve({ gymId: gyms.a.gymId, userId: login.id, roles: ['front_desk'], timezone }, record.id, { revision: 1 });
+      expect(data.verifiedByName).toBe('Here');
+    } finally { await open.close(); }
   });
 
   it('approving an older card keeps the newer record\'s file, and clears only what it replaces, on linked profiles too', async () => {

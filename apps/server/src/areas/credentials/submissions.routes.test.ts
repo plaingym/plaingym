@@ -3,6 +3,8 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { and, eq } from 'drizzle-orm';
 import { auditEvents, credentialRecords, credentialTypes, staffProfiles } from '@plaingym/db';
+// eslint-disable-next-line no-restricted-imports, database/system-tables -- A maintenance connection shows that the queries name the gym themselves.
+import { openConnection, scopedDatabase } from '@plaingym/db/client';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import type { StaffRole } from '@plaingym/shared';
 import * as c from '@plaingym/shared/contracts';
@@ -57,6 +59,18 @@ const profileOf = async (role: StaffRole, gym = gyms.a) => (await db.forGym(gym.
 const reason = async (response: Response) => ((await response.json()) as { error: { details?: { reason?: string[] } } }).error.details?.reason;
 
 describe('a staff user\'s own credentials and submissions', () => {
+  it('reads the user\'s profile in the gym they ask in, also where row-level security doesn\'t apply', async () => {
+    const login = await gyms.factory('authUser', gyms.a.gymId);
+    // The same login is staff in both gyms; the other gym's profile is the older one.
+    await gyms.factory('staffProfiles', gyms.b.gymId, { userId: login.id, displayName: 'Elsewhere' });
+    const here = await gyms.factory('staffProfiles', gyms.a.gymId, { userId: login.id, displayName: 'Here' });
+    const open = openConnection(db.maintenanceUrl, 1);
+    try {
+      const unguarded = createCredentialSubmissionsService({ scope: scopedDatabase(open.db).forGym, clock: gyms.clock, uploadsFor });
+      expect((await unguarded.own({ gymId: gyms.a.gymId, userId: login.id, roles: ['coach'], timezone })).data.holder)
+        .toEqual({ staffProfileId: here.id, memberId: null, name: 'Here' });
+    } finally { await open.close(); }
+  });
   it('sends a certificate with its file as pending, which never counts as current', async () => {
     const response = await submit(app(), { typeId: certificate, number: ' C-77 ', issuedOn: '2026-01-10', expiresOn: '2028-01-09' });
     expect(response.status, await response.clone().text()).toBe(200);

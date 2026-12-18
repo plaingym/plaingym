@@ -6,6 +6,7 @@ import type { Translator } from '@plaingym/shared';
 import { zonedInstant } from '@plaingym/shared/time';
 import { createContextTranslator, currentFormattingLocale, currentLanguage } from '../../core/language.js';
 import { EmailButton, EmailHeading, EmailText, renderEmail } from '../_shared/index.js';
+import { subjectSafe } from './submissions.js';
 
 const translate: Translator = createContextTranslator();
 const ns = 'credentials/reminders';
@@ -33,7 +34,7 @@ export function renderCredentialReminder(input: CredentialReminderContent) {
   const t = translate, values = { holder: input.holder, type: input.type, date: longDate(input.expiresOn, input.timezone) };
   const subjectKey = `${ns}:${input.onDay ? 'reminderSubjectToday' : 'reminderSubject'}`;
   return renderEmail({ gymName: input.gymName?.trim() || t(`${ns}:gymNameFallback`), language: currentLanguage(), t,
-    subjectKey, subjectValues: values, footerKey: `${ns}:reminderFooter`,
+    subjectKey, subjectValues: { type: subjectSafe(input.type), date: values.date }, footerKey: `${ns}:reminderFooter`,
     children: createElement('div', null,
       createElement(EmailHeading, { t, messageKey: subjectKey, values }),
       createElement(EmailText, { t, messageKey: `${ns}:${input.onDay ? 'reminderBodyToday' : 'reminderBody'}`, values }),

@@ -144,7 +144,7 @@ export class DemoUploads implements Uploads {
   }
   get: Uploads['get'] = (key, options) => this.source.get(key, options);
   head: Uploads['head'] = (key, options) => this.source.head(key, options);
-  list: Uploads['list'] = prefix => this.source.list(prefix);
+  list: Uploads['list'] = (prefix, options) => this.source.list(prefix, options);
   signedUrl: Uploads['signedUrl'] = (key, ttl) => this.source.signedUrl(key, ttl);
   sweep: Uploads['sweep'] = options => this.source.sweep(options);
   async markDeleted(key: string, options?: ReadOptions): Promise<void> {

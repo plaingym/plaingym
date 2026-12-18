@@ -44,6 +44,7 @@ export function ReviewDialog({ action, client = submissionClient, close, saved }
       const expiry = cause instanceof ApiError ? (['expiry_required', 'no_expiry'] as const).find(value => cause.reason.includes(value)) : undefined;
       if (conflict) { setStale(true); setError(text('stale')); }
       else if (expiry) setError(text(expiry === 'expiry_required' ? 'approveExpiryRequired' : 'approveNoExpiry', { holder: holderName }));
+      else if (cause instanceof ApiError && cause.reason.includes('own_credential')) setError(recordsText('ownCredential'));
       else setError(text('reviewFailed'));
     } finally { inFlight.current = false; setBusy(false); }
   }

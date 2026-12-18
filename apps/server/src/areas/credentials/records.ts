@@ -8,6 +8,7 @@ import * as c from '@plaingym/shared/contracts';
 import { clock as systemClock } from '../../core/clock.js';
 import { holderRecordFilter, linkedIdentity, type CredentialRecordRow, type HolderIdentity } from './holders.query.js';
 import { clearProof, releaseProofs, type ProofUploads } from './proofs.js';
+import { refuseOwnCredential } from './review.js';
 import { bestRecord, credentialDay, judging } from './state.js';
 import { typeViews } from './types.js';
 import { recordAudit, recordView, seesRestricted, visibleType, type CredentialActor, type CredentialTypeRow } from './view.js';
@@ -83,7 +84,7 @@ export function createCredentialRecordsService(options: { scope?: typeof forGym;
   }
   async function view(tx: Transaction, actor: CredentialActor, row: CredentialRecordRow, type: CredentialTypeRow) {
     const name = row.verifiedBy ? (await tx.select({ name: staffProfiles.displayName }).from(staffProfiles)
-      .where(eq(staffProfiles.userId, row.verifiedBy)))[0]?.name ?? null : null;
+      .where(and(eq(staffProfiles.gymId, actor.gymId), eq(staffProfiles.userId, row.verifiedBy))))[0]?.name ?? null : null;
     return { data: recordView(row, credentialDay(clock.now(), actor.timezone), judging(type), name) };
   }
   /** The record locked for a change, with its type; a restricted one is 404 without the permission. */
@@ -97,7 +98,7 @@ export function createCredentialRecordsService(options: { scope?: typeof forGym;
   return {
     /**
      * Records a credential staff checked: `current`, verified by them now. `renews` names the holder's earlier record of the
-     * same type, which stays unchanged as history.
+     * same type, already reviewed, which stays unchanged as history. One the user holds needs an owner or admin.
      */
     async create(actor: CredentialActor, input: c.CreateCredentialRecordRequest) {
       const body = c.createCredentialRecordRequestSchema.parse(input);
@@ -108,6 +109,11 @@ export function createCredentialRecordsService(options: { scope?: typeof forGym;
           if (type.archivedAt) throw new AppError('conflict', 'An archived type takes no new records', { reason: ['archived'] });
           const holder = await landing(tx, body);
           if (!allowedFor(type, holder)) throw invalid('holder', 'This credential type is not for this holder');
+          // Recording one the user sent in, while it waits for review, would approve it by another way.
+          const [sent] = await tx.select({ submittedBy: credentialRecords.submittedBy }).from(credentialRecords).where(and(
+            eq(credentialRecords.typeId, type.id), eq(credentialRecords.status, 'pending'), eq(credentialRecords.submittedBy, actor.userId),
+            holderRecordFilter(await linkedIdentity(tx, holder)))).limit(1);
+          await refuseOwnCredential(tx, actor, { ...holder, submittedBy: sent?.submittedBy ?? null });
           const fields = { number: body.number ?? null, issuedOn: body.issuedOn ?? null, expiresOn: body.expiresOn ?? null,
             provider: body.provider ?? null, reference: body.reference ?? null };
           checkFields(type, fields);
@@ -115,6 +121,9 @@ export function createCredentialRecordsService(options: { scope?: typeof forGym;
             const [earlier] = await tx.select().from(credentialRecords).where(eq(credentialRecords.id, body.renews));
             if (!earlier || earlier.typeId !== type.id || !await sameHolder(tx, earlier, holder))
               throw invalid('renews', 'A renewal names an earlier record of the same type and holder');
+            // Renewing clears the earlier record's file, which a submission's reviewer still needs. A decided record never waits again.
+            if (earlier.status === 'pending')
+              throw new AppError('conflict', 'This submission is waiting for review; approve or reject it instead of renewing it', { reason: ['renews_pending'] });
           }
           const now = clock.now();
           const [row] = await tx.insert(credentialRecords).values({ id: uuidv7(now.getTime()), gymId: actor.gymId, createdAt: now,
@@ -135,13 +144,17 @@ export function createCredentialRecordsService(options: { scope?: typeof forGym;
       await releaseProofs(actor.gymId, created.released, options.uploadsFor);
       return created.result;
     },
-    /** A current or pending record's number, dates, provider and reference. */
+    /**
+     * A current or pending record's number, dates, provider and reference. A current one counts as edited with no review,
+     * so one the user holds or sent in needs an owner or admin, as recording it does.
+     */
     async update(actor: CredentialActor, id: string, input: c.UpdateCredentialRecordRequest) {
       const { revision, ...changes } = c.updateCredentialRecordRequestSchema.parse(input);
       return scope(actor.gymId, async tx => {
         const { row: before, type } = await lockedRecord(tx, actor, id);
         if (before.status !== 'current' && before.status !== 'pending')
           throw new AppError('conflict', 'A revoked or rejected record does not change', { reason: ['closed'] });
+        if (before.status === 'current') await refuseOwnCredential(tx, actor, before);
         const merged = { number: changes.number !== undefined ? changes.number : before.number,
           issuedOn: changes.issuedOn !== undefined ? changes.issuedOn : before.issuedOn,
           expiresOn: changes.expiresOn !== undefined ? changes.expiresOn : before.expiresOn };
@@ -209,7 +222,7 @@ export function createCredentialRecordsService(options: { scope?: typeof forGym;
           .orderBy(desc(credentialRecords.createdAt), desc(credentialRecords.id)) : [];
         const verifiers = [...new Set(records.map(record => record.verifiedBy).filter((id): id is string => !!id))];
         const names = new Map(verifiers.length ? (await tx.select({ userId: staffProfiles.userId, name: staffProfiles.displayName })
-          .from(staffProfiles).where(inArray(staffProfiles.userId, verifiers))).map(row => [row.userId!, row.name]) : []);
+          .from(staffProfiles).where(and(eq(staffProfiles.gymId, actor.gymId), inArray(staffProfiles.userId, verifiers)))).map(row => [row.userId!, row.name]) : []);
         const shown = types.filter(type => records.some(record => record.typeId === type.id) || (!type.archivedAt && allowedFor(type, landingFor)));
         const views = await typeViews(tx, shown), today = credentialDay(clock.now(), actor.timezone);
         return { data: { holder, today, credentials: shown.map((type, index) => {

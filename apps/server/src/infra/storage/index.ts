@@ -17,12 +17,16 @@ export interface UploadInfo extends ObjectInfo {
 }
 export type UploadBody = Uint8Array | ReadableStream<Uint8Array>;
 export interface ReadOptions { readonly signal?: AbortSignal }
+export interface ListOptions {
+  /** Keys to leave out of the listing, without reading anything stored for them. */
+  readonly except?: ReadonlySet<string>;
+}
 export interface Uploads {
   /** Keys include the gym prefix and are immutable, including after markDeleted. */
   put(key: string, body: UploadBody, contentType: string): Promise<UploadInfo>;
   get(key: string, options?: ReadOptions): Promise<ReadableStream<Uint8Array> | null>;
   head(key: string, options?: ReadOptions): Promise<UploadInfo | null>;
-  list(prefix?: string): Promise<readonly UploadInfo[]>;
+  list(prefix?: string, options?: ListOptions): Promise<readonly UploadInfo[]>;
   signedUrl(key: string, expiresInSeconds: number): Promise<string | null>;
   /** Optional cancellation applies to the metadata read before the deletion marker is written. */
   markDeleted(key: string, options?: ReadOptions): Promise<void>;
@@ -122,13 +126,13 @@ export class FakeUploads implements Uploads {
     options.signal?.throwIfAborted();
     return structuredClone(this.#objects.get(key)?.info ?? null);
   }
-  async list(prefix = this.gymId + '/'): Promise<readonly UploadInfo[]> {
+  async list(prefix = this.gymId + '/', options: ListOptions = {}): Promise<readonly UploadInfo[]> {
     assertNoTransaction('storage.list');
     validKey(prefix);
     if (!prefix.startsWith(this.gymId + '/')) throw new Error('Prefix belongs to another gym');
     return structuredClone(
       [...this.#objects.values()]
-        .filter((object) => object.info.key.startsWith(prefix))
+        .filter((object) => object.info.key.startsWith(prefix) && !options.except?.has(object.info.key))
         .map((object) => object.info)
         .sort((a, b) => a.key.localeCompare(b.key)),
     );

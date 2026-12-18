@@ -357,6 +357,22 @@ describe('S3 key index requests', () => {
     for (const key of ['gym/p/1', 'gym/p/3', 'gym/q/1', 'gym/q/3']) expect(touched(sweep, key)).toBe(false);
     for (const key of ['gym/p/2', 'gym/q/2']) expect(touched(sweep, key)).toBe(true);
   });
+  it('reads none of the records of keys the caller leaves out, however many are stored', async () => {
+    const store = s3Store(), uploads = store.open();
+    server.state.pageSize = 1000;
+    onTestFinished(() => { server.state.pageSize = 2; server.state.log = undefined; });
+    // Long keys, whose index names hold only the start and a digest, as an uploaded credential file's do.
+    const key = (n: number) => `gym/credentials/${String(n).repeat(36)}/${'a'.repeat(36)}`, kept = [1, 2, 3, 4, 5].map(key), orphan = key(6);
+    for (const name of [...kept, orphan]) await uploads.put(name, stream([1]), 'image/png');
+    await uploads.list('gym/credentials/');
+    server.state.log = [];
+    expect(keys(await uploads.list('gym/credentials/'))).toEqual([...kept, orphan]);
+    // The index, then three objects for every file stored.
+    expect(server.state.log).toHaveLength(1 + 6 * 3);
+    server.state.log = [];
+    expect(keys(await uploads.list('gym/credentials/', { except: new Set(kept) }))).toEqual([orphan]);
+    expect(server.state.log).toHaveLength(1 + 3);
+  });
   it('shares one reconciliation between concurrent prefix listings', async () => {
     const store = s3Store(), uploads = store.open();
     server.state.pageSize = 1000;

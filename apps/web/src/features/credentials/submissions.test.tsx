@@ -357,6 +357,17 @@ describe('reviewing what holders send in', () => {
     }
   });
 
+  it('says an owner or admin has to approve one the reviewer holds or sent in', async () => {
+    const user = userEvent.setup();
+    const client = submissions({ list: list(), approve: vi.fn(async () => { throw new ApiError(403, 'forbidden', ['own_credential']); }) });
+    view('front_desk', <CredentialReviewPage client={client}/>);
+    await user.click(await screen.findByRole('button', { name: 'Approve Governing body membership for Sam Member' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Approve' }));
+    expect(await within(dialog).findByRole('alert')).toHaveProperty('textContent',
+      'You hold this credential or sent it in, so an owner or admin has to check it.');
+  });
+
   it('shows a coach the list without review actions', async () => {
     view('coach', <CredentialReviewPage client={submissions({ list: list() })}/>);
     expect(await screen.findByText('M-200')).toBeDefined();

@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { beforeAll, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { auditEvents, credentialRecords, members, staffProfiles } from '@plaingym/db';
+import { auditEvents, credentialRecords, householdUsers, members, staffProfiles } from '@plaingym/db';
+// eslint-disable-next-line no-restricted-imports, database/system-tables -- A maintenance connection shows that the queries name the gym themselves.
+import { openConnection, scopedDatabase } from '@plaingym/db/client';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { canStaff, staffRoles, type StaffRole } from '@plaingym/shared';
 import * as c from '@plaingym/shared/contracts';
 import { TestClock } from '../../core/clock.js';
 import { createCredentialRecordsService } from './records.js';
-import { actorFor, credentialApp, credentialGyms, send, type CredentialGyms } from './fixture.test-helper.js';
+import { actorFor, credentialApp, credentialGyms, send, timezone, type CredentialGyms } from './fixture.test-helper.js';
 
 const db = useTestDatabase();
 let gyms: CredentialGyms;
@@ -193,6 +195,89 @@ describe('credential records against PostgreSQL and forced RLS', () => {
     expect((await db.forGym(gyms.b.gymId, tx => tx.select().from(credentialRecords).where(eq(credentialRecords.id, foreignRecord.id))))[0])
       .toMatchObject({ status: 'current', revision: 1, number: null });
     expect(await db.forGym(gyms.a.gymId, tx => tx.select().from(credentialRecords).where(eq(credentialRecords.memberId, foreignMember.id)))).toEqual([]);
+  });
+  it('lets only owners and admins record or correct a credential of their own: on their profile, its member or their portal login', async () => {
+    const own = async (role: StaffRole) => (await db.forGym(gyms.a.gymId, tx => tx.select().from(staffProfiles)
+      .where(eq(staffProfiles.userId, gyms.a.users[role]))))[0]!;
+    const reasonOf = async (response: Response) => ((await response.json()) as { error: { details?: { reason?: string[] } } }).error.details?.reason;
+    const body = { typeId: regional, expiresOn: '2028-01-01' }, desk = await own('front_desk'), kim = await member();
+    const refused = async (holder: Record<string, string>) => {
+      const response = await send(app('front_desk'), 'POST', '/api/credentials/records', { ...body, ...holder });
+      expect(response.status, JSON.stringify(holder)).toBe(403);
+      expect(await reasonOf(response)).toEqual(['own_credential']);
+    };
+    await refused({ staffProfileId: desk.id });
+    // Their portal login is this member's, with no profile linked.
+    const login = await gyms.factory('householdUsers', gyms.a.gymId, { householdId: kim.householdId, userId: gyms.a.users.front_desk, scope: 'member', memberId: kim.id });
+    await refused({ memberId: kim.id });
+    await db.forGym(gyms.a.gymId, tx => tx.delete(householdUsers).where(eq(householdUsers.id, login.id)));
+    await db.forGym(gyms.a.gymId, tx => tx.update(staffProfiles).set({ memberId: kim.id }).where(eq(staffProfiles.id, desk.id)));
+    try {
+      await refused({ memberId: kim.id });
+      await refused({ staffProfileId: desk.id });
+      // One an admin checked: front desk can't extend their own, and can for anyone else.
+      const checked = await add({ ...body, memberId: kim.id }, 'admin');
+      const extend = (role: StaffRole) => send(app(role), 'PATCH', `/api/credentials/records/${checked.id}`, { revision: 1, expiresOn: '2030-01-01' });
+      const response = await extend('front_desk');
+      expect(response.status).toBe(403);
+      expect(await reasonOf(response)).toEqual(['own_credential']);
+      expect((await extend('admin')).status).toBe(200);
+      const other = await add({ ...body, memberId: (await member()).id }, 'front_desk');
+      expect((await send(app('front_desk'), 'PATCH', `/api/credentials/records/${other.id}`, { revision: 1, expiresOn: '2030-01-01' })).status).toBe(200);
+      // What waits for someone else's review is theirs to correct or withdraw.
+      const waiting = await gyms.factory('credentialRecords', gyms.a.gymId, { typeId: regional, memberId: kim.id, status: 'pending',
+        expiresOn: '2027-01-01', submittedBy: gyms.a.users.front_desk });
+      expect((await send(app('front_desk'), 'PATCH', `/api/credentials/records/${waiting.id}`, { revision: 1, expiresOn: '2027-02-01' })).status).toBe(200);
+      expect((await send(app('front_desk'), 'POST', `/api/credentials/records/${waiting.id}/revoke`, { revision: 2 })).status).toBe(200);
+    } finally {
+      await db.forGym(gyms.a.gymId, tx => tx.update(staffProfiles).set({ memberId: null }).where(eq(staffProfiles.id, desk.id)));
+    }
+    // Someone else's that they sent in, a child's say: not recorded past its review while it waits, of that type only.
+    const child = await member();
+    await gyms.factory('credentialRecords', gyms.a.gymId, { typeId: regional, memberId: child.id, status: 'pending', expiresOn: '2027-01-01',
+      submittedBy: gyms.a.users.front_desk });
+    await refused({ memberId: child.id });
+    await add({ typeId: national, memberId: child.id, expiresOn: '2028-01-01' }, 'front_desk');
+    await add({ ...body, memberId: child.id }, 'admin');
+    for (const role of ['owner', 'admin'] as const) await add({ ...body, staffProfileId: (await own(role)).id }, role);
+  });
+  it('renews a checked or a rejected record, never a submission still waiting for review', async () => {
+    const kim = await member();
+    const earlier = (status: string, values: Record<string, unknown> = {}) => gyms.factory('credentialRecords', gyms.a.gymId, { typeId: regional,
+      memberId: kim.id, status, expiresOn: '2026-04-01', proofKey: `${gyms.a.gymId}/credentials/${status}/proof`, ...values });
+    const pending = await earlier('pending', { submittedBy: gyms.a.users.coach });
+    const renew = (id: string) => send(app('front_desk'), 'POST', '/api/credentials/records', { typeId: regional, memberId: kim.id, expiresOn: '2028-01-01', renews: id });
+    const row = async (id: string) => (await db.forGym(gyms.a.gymId, tx => tx.select().from(credentialRecords).where(eq(credentialRecords.id, id))))[0]!;
+    const response = await renew(pending.id);
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ error: { details: { reason: ['renews_pending'] } } });
+    expect(await row(pending.id)).toMatchObject({ status: 'pending', proofKey: pending.proofKey, revision: 1 });
+    for (const decided of [await earlier('current', { verifiedBy: gyms.a.users.owner, verifiedAt: new Date('2025-04-01Z') }),
+      await earlier('rejected', { rejectionReason: 'Unreadable' })]) {
+      expect((await renew(decided.id)).status, decided.status).toBe(200);
+      expect(await row(decided.id)).toMatchObject({ status: decided.status, proofKey: null });
+    }
+    expect(await row(pending.id)).toMatchObject({ status: 'pending', proofKey: pending.proofKey, revision: 1 });
+  });
+  it('names the gym when it reads who checked a record and who is asking, also where row-level security doesn\'t apply', async () => {
+    const login = await gyms.factory('authUser', gyms.a.gymId), kim = await member();
+    // The same login is staff in both gyms; the other gym's profile is the older one.
+    await gyms.factory('staffProfiles', gyms.b.gymId, { userId: login.id, displayName: 'Elsewhere' });
+    await gyms.factory('staffProfiles', gyms.a.gymId, { userId: login.id, displayName: 'Here' });
+    const actor = { gymId: gyms.a.gymId, userId: login.id, roles: ['front_desk'] as const, timezone };
+    const open = openConnection(db.maintenanceUrl, 1);
+    try {
+      const unguarded = createCredentialRecordsService({ scope: scopedDatabase(open.db).forGym, clock: gyms.clock });
+      const { data } = await unguarded.create(actor, { typeId: regional, memberId: kim.id, expiresOn: '2028-01-01' });
+      expect(data.verifiedByName).toBe('Here');
+      expect(byType((await unguarded.holder(actor, { memberId: kim.id })).data, regional)!.record!.verifiedByName).toBe('Here');
+      // The holder's page keeps the last name it reads for a login, so there the other gym's profile has to be the newer one.
+      const later = await gyms.factory('authUser', gyms.a.gymId), lee = await member();
+      await gyms.factory('staffProfiles', gyms.a.gymId, { userId: later.id, displayName: 'Here too' });
+      await gyms.factory('staffProfiles', gyms.b.gymId, { userId: later.id, displayName: 'Elsewhere too' });
+      await unguarded.create({ ...actor, userId: later.id }, { typeId: regional, memberId: lee.id, expiresOn: '2028-01-01' });
+      expect(byType((await unguarded.holder(actor, { memberId: lee.id })).data, regional)!.record!.verifiedByName).toBe('Here too');
+    } finally { await open.close(); }
   });
   it('judges the day in the gym zone: a record expiring today stays current until the gym\'s midnight', async () => {
     const kim = await member();

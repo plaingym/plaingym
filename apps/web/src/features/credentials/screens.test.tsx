@@ -170,6 +170,25 @@ describe('member credentials', () => {
     expect(await screen.findByText('Credential saved.')).toBeDefined();
   });
 
+  it('never renews a submission waiting for review: it renews the checked record before it, or adds one', async () => {
+    const user = userEvent.setup();
+    const pending = credentialRecord({ id: id(22), status: 'pending', state: 'pending', submittedBy: id(7), verifiedBy: null, verifiedByName: null, verifiedAt: null });
+    const services = client({ holder: vi.fn(async () => holderView([
+      { type: license, state: 'pending', record: pending, history: [pending, older] },
+      { type: credentialType({ id: id(12), name: 'First aid' }), state: 'pending', record: pending, history: [pending] },
+    ])), addRecord: vi.fn(async () => { throw new ApiError(403, 'forbidden', ['own_credential']); }) });
+    view('front_desk', <HolderCredentials holder={{ memberId: id(2) }} client={services}/>);
+    expect(await screen.findByRole('button', { name: 'Add First aid' })).toBeDefined();
+    expect(screen.queryByRole('button', { name: 'Renew First aid' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Renew Coaching license' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.type(within(dialog).getByLabelText('Expires on'), '2027-03-14');
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(services.addRecord).toHaveBeenCalledWith(expect.objectContaining({ typeId: license.id, renews: older.id })));
+    expect(await within(dialog).findByRole('alert')).toHaveProperty('textContent',
+      'You hold this credential or sent it in, so an owner or admin has to check it.');
+  });
+
   it('adds a restricted record with no number field, and revokes a record after confirming', async () => {
     const user = userEvent.setup();
     const services = client({ holder: vi.fn(async () => holderView([
