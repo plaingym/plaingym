@@ -30,10 +30,11 @@ export class StripePermissionError extends Error {
 }
 export interface WebhookRegistration { endpointId: string; webhookSecret: string }
 /**
- * What `check` did to a stored endpoint. `replaced` (another API version) and `recreated` (the endpoint no longer exists)
- * carry the new endpoint and its signing secret, which the caller must store.
+ * What `check` did to a stored endpoint. `reenabled`: Stripe had disabled it. `replaced` (another API version, or disabled
+ * and refused re-enabling) and `recreated` (the endpoint no longer exists) carry the new endpoint and its signing secret,
+ * which the caller must store.
  */
-export type WebhookCheck = { status: 'current' | 'updated' | 'skipped' } | { status: 'replaced' | 'recreated'; registration: WebhookRegistration };
+export type WebhookCheck = { status: 'current' | 'updated' | 'reenabled' | 'skipped' } | { status: 'replaced' | 'recreated'; registration: WebhookRegistration };
 
 function webhookUrl(origin: string): string {
   const url = new URL(installContracts.stripeWebhook.path, origin);
@@ -48,6 +49,12 @@ function isMissing(error: unknown): boolean {
   return !!error && typeof error === 'object' && 'code' in error && error.code === 'resource_missing'
     && 'statusCode' in error && error.statusCode === 404;
 }
+/** Stripe refused this request itself; an outage, rate limit or rejected key is not a refusal. */
+function isRefused(error: unknown): boolean {
+  return !!error && typeof error === 'object' && 'statusCode' in error && (error.statusCode === 400 || error.statusCode === 404);
+}
+/** Stripe disables an endpoint that keeps answering with errors, and sends nothing to it until it is enabled again. */
+const isEnabled = (endpoint: ObjectData) => endpoint.status === 'enabled';
 function taggedFor(endpoint: ObjectData, gymId: string): boolean {
   const metadata = endpoint.metadata;
   return !!metadata && typeof metadata === 'object' && !Array.isArray(metadata) && metadata.gym_id === gymId;
@@ -69,12 +76,20 @@ export function stripeProvisioner(transport: PaymentTransport, mode: 'test' | 'l
     try { return await transport.request({ method: 'GET', path: endpointPath(id) }); }
     catch (error) { if (isMissing(error)) return null; throw error; }
   }
-  /** The endpoint belongs to this gym and install, in this key's mode. */
+  /** The endpoint belongs to this gym and install, in this key's mode. A disabled one still does, so cleanup deletes it too. */
   const ours = (endpoint: ObjectData, gymId: string, url: string) =>
     taggedFor(endpoint, gymId) && endpoint.url === url && endpoint.livemode === live;
   async function updateEvents(id: string): Promise<void> {
     const updated = await transport.request({ method: 'POST', path: endpointPath(id), params: { enabled_events: [...STRIPE_EVENTS] } });
     if (!sameEvents(updated.enabled_events)) throw new Error('Webhook endpoint events were not updated');
+  }
+  /** Enables a disabled endpoint, with this release's events. False when Stripe refuses, so the endpoint needs replacing. */
+  async function enable(id: string): Promise<boolean> {
+    let updated: ObjectData;
+    try {
+      updated = await transport.request({ method: 'POST', path: endpointPath(id), params: { disabled: false, enabled_events: [...STRIPE_EVENTS] } });
+    } catch (error) { if (isRefused(error)) return false; throw error; }
+    return isEnabled(updated) && sameEvents(updated.enabled_events);
   }
   async function create(gymId: string, url: string, idempotencyKey: string): Promise<WebhookRegistration> {
     const endpoint = await transport.request({ method: 'POST', path: '/v1/webhook_endpoints',
@@ -99,8 +114,8 @@ export function stripeProvisioner(transport: PaymentTransport, mode: 'test' | 'l
     },
     /**
      * Keeps `previous` when this key's account still has it, tagged for this gym, at this install's URL and API version,
-     * subscribing it to any missing events; otherwise creates a new endpoint. Nothing is deleted here: call `retire`
-     * after the new registration is saved.
+     * subscribing it to any missing events and enabling it if Stripe disabled it; otherwise (also when Stripe refuses to
+     * enable it) creates a new endpoint. Nothing is deleted here: call `retire` after the new registration is saved.
      */
     async register(gymId: string, origin: string, revision: number, previous?: WebhookRegistration): Promise<WebhookRegistration & { reused: boolean }> {
       assertNoTransaction('payments.registerWebhook');
@@ -108,8 +123,9 @@ export function stripeProvisioner(transport: PaymentTransport, mode: 'test' | 'l
       if (previous) {
         const endpoint = await read(previous.endpointId);
         if (endpoint && ours(endpoint, gymId, url) && endpoint.api_version === STRIPE_API_VERSION) {
-          if (!sameEvents(endpoint.enabled_events)) await updateEvents(previous.endpointId);
-          return { ...previous, reused: true };
+          const enabled = isEnabled(endpoint);
+          if (enabled && !sameEvents(endpoint.enabled_events)) await updateEvents(previous.endpointId);
+          if (enabled || await enable(previous.endpointId)) return { ...previous, reused: true };
         }
       }
       return { ...await create(gymId, url, gymId + ':webhook:' + revision), reused: false };
@@ -143,9 +159,16 @@ export function stripeProvisioner(transport: PaymentTransport, mode: 'test' | 'l
       catch (error) { if (isMissing(error)) return false; throw error; }
       return true;
     },
+    /** Whether Stripe has disabled this gym's stored endpoint. Only reads; a missing or foreign endpoint is not reported here. */
+    async disabled(gymId: string, origin: string, endpointId: string): Promise<boolean> {
+      assertNoTransaction('payments.readWebhook');
+      const endpoint = await read(endpointId);
+      return !!endpoint && ours(endpoint, gymId, webhookUrl(origin)) && !isEnabled(endpoint);
+    },
     /**
-     * Compares the stored endpoint's events and API version with this release's. Stripe cannot change an endpoint's API
-     * version, so a different version replaces the endpoint (a new signing secret the caller must store, then `retire`).
+     * Compares the stored endpoint's status, events and API version with this release's. A disabled endpoint is enabled
+     * again, and replaced when Stripe refuses that. Stripe cannot change an endpoint's API version, so a different version
+     * replaces the endpoint (a new signing secret the caller must store, then `retire`).
      * An endpoint that no longer exists (only a 404 resource_missing on its ID counts; any other read error is raised) is
      * recreated the same way. One not tagged for this gym, at another URL, or in the other mode is reported and left alone.
      */
@@ -156,6 +179,8 @@ export function stripeProvisioner(transport: PaymentTransport, mode: 'test' | 'l
       if (!ours(endpoint, gymId, url)) return { status: 'skipped' };
       if (endpoint.api_version !== STRIPE_API_VERSION)
         return { status: 'replaced', registration: await create(gymId, url, gymId + ':webhook:replace:' + stored.endpointId + ':' + STRIPE_API_VERSION) };
+      if (!isEnabled(endpoint)) return await enable(stored.endpointId) ? { status: 'reenabled' }
+        : { status: 'replaced', registration: await create(gymId, url, gymId + ':webhook:replace:' + stored.endpointId + ':disabled') };
       if (sameEvents(endpoint.enabled_events)) return { status: 'current' };
       await updateEvents(stored.endpointId);
       return { status: 'updated' };

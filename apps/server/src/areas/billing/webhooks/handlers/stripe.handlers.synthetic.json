@@ -36,6 +36,9 @@
             "invoice_id": "00000000-0000-7000-8000-000000000002",
             "saves_card": "off_session"
           },
+          "adaptive_pricing": {
+            "enabled": false
+          },
           "payment_intent_data": {
             "metadata": {
               "gym_id": "00000000-0000-7000-8000-000000000001",

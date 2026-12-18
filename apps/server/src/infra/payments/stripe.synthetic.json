@@ -445,6 +445,9 @@
                 "invoice_id": "invoice_fixture",
                 "saves_card": "off_session"
               },
+              "adaptive_pricing": {
+                "enabled": false
+              },
               "payment_intent_data": {
                 "metadata": {
                   "gym_id": "00000000-0000-7000-8000-000000000001",
@@ -487,6 +490,9 @@
               "gym_id": "00000000-0000-7000-8000-000000000001",
               "invoice_id": "invoice_fixture",
               "saves_card": "off_session"
+            },
+            "adaptive_pricing": {
+              "enabled": false
             },
             "payment_intent_data": {
               "metadata": {
@@ -550,6 +556,9 @@
                 "invoice_id": "invoice_fixture",
                 "saves_card": "off_session"
               },
+              "adaptive_pricing": {
+                "enabled": false
+              },
               "payment_intent_data": {
                 "metadata": {
                   "gym_id": "00000000-0000-7000-8000-000000000001",
@@ -592,6 +601,9 @@
               "gym_id": "00000000-0000-7000-8000-000000000001",
               "invoice_id": "invoice_fixture",
               "saves_card": "off_session"
+            },
+            "adaptive_pricing": {
+              "enabled": false
             },
             "payment_intent_data": {
               "metadata": {
@@ -644,6 +656,9 @@
               "gym_id": "00000000-0000-7000-8000-000000000001",
               "invoice_id": "invoice_fixture",
               "saves_card": "off_session"
+            },
+            "adaptive_pricing": {
+              "enabled": false
             },
             "payment_intent_data": {
               "metadata": {
@@ -698,57 +713,8 @@
               "invoice_id": "invoice_fixture",
               "saves_card": "off_session"
             },
-            "payment_intent_data": {
-              "metadata": {
-                "gym_id": "00000000-0000-7000-8000-000000000001",
-                "invoice_id": "invoice_fixture"
-              },
-              "setup_future_usage": "off_session"
-            },
-            "line_items": [
-              {
-                "quantity": 1,
-                "price_data": {
-                  "currency": "usd",
-                  "unit_amount": 100,
-                  "product_data": {
-                    "name": "Invoice payment",
-                    "metadata": {
-                      "gym_id": "00000000-0000-7000-8000-000000000001",
-                      "invoice_id": "invoice_fixture"
-                    }
-                  }
-                }
-              }
-            ],
-            "status": "expired",
-            "url": "https://checkout.invalid/fixture",
-            "payment_intent": null,
-            "payment_status": "unpaid"
-          }
-        },
-        {
-          "operation": "stripe",
-          "input": {
-            "method": "GET",
-            "path": "/v1/checkout/sessions/cs_1"
-          },
-          "output": {
-            "id": "cs_1",
-            "created": 1792756800,
-            "livemode": false,
-            "object": "checkout.session",
-            "mode": "payment",
-            "customer": "cus_fixture",
-            "success_url": "https://gym.invalid/success",
-            "cancel_url": "https://gym.invalid/cancel",
-            "allowed_payment_method_types": [
-              "card"
-            ],
-            "metadata": {
-              "gym_id": "00000000-0000-7000-8000-000000000001",
-              "invoice_id": "invoice_fixture",
-              "saves_card": "off_session"
+            "adaptive_pricing": {
+              "enabled": false
             },
             "payment_intent_data": {
               "metadata": {
@@ -801,6 +767,64 @@
               "gym_id": "00000000-0000-7000-8000-000000000001",
               "invoice_id": "invoice_fixture",
               "saves_card": "off_session"
+            },
+            "adaptive_pricing": {
+              "enabled": false
+            },
+            "payment_intent_data": {
+              "metadata": {
+                "gym_id": "00000000-0000-7000-8000-000000000001",
+                "invoice_id": "invoice_fixture"
+              },
+              "setup_future_usage": "off_session"
+            },
+            "line_items": [
+              {
+                "quantity": 1,
+                "price_data": {
+                  "currency": "usd",
+                  "unit_amount": 100,
+                  "product_data": {
+                    "name": "Invoice payment",
+                    "metadata": {
+                      "gym_id": "00000000-0000-7000-8000-000000000001",
+                      "invoice_id": "invoice_fixture"
+                    }
+                  }
+                }
+              }
+            ],
+            "status": "expired",
+            "url": "https://checkout.invalid/fixture",
+            "payment_intent": null,
+            "payment_status": "unpaid"
+          }
+        },
+        {
+          "operation": "stripe",
+          "input": {
+            "method": "GET",
+            "path": "/v1/checkout/sessions/cs_1"
+          },
+          "output": {
+            "id": "cs_1",
+            "created": 1792756800,
+            "livemode": false,
+            "object": "checkout.session",
+            "mode": "payment",
+            "customer": "cus_fixture",
+            "success_url": "https://gym.invalid/success",
+            "cancel_url": "https://gym.invalid/cancel",
+            "allowed_payment_method_types": [
+              "card"
+            ],
+            "metadata": {
+              "gym_id": "00000000-0000-7000-8000-000000000001",
+              "invoice_id": "invoice_fixture",
+              "saves_card": "off_session"
+            },
+            "adaptive_pricing": {
+              "enabled": false
             },
             "payment_intent_data": {
               "metadata": {
@@ -920,6 +944,9 @@
                 "link_id": "invoice_fixture",
                 "saves_card": "off_session"
               },
+              "adaptive_pricing": {
+                "enabled": false
+              },
               "payment_intent_data": {
                 "metadata": {
                   "gym_id": "00000000-0000-7000-8000-000000000001",
@@ -965,6 +992,9 @@
               "invoice_id": "invoice_fixture",
               "link_id": "invoice_fixture",
               "saves_card": "off_session"
+            },
+            "adaptive_pricing": {
+              "enabled": false
             },
             "payment_intent_data": {
               "metadata": {
@@ -1031,6 +1061,9 @@
                 "link_id": "invoice_fixture",
                 "saves_card": "off_session"
               },
+              "adaptive_pricing": {
+                "enabled": false
+              },
               "payment_intent_data": {
                 "metadata": {
                   "gym_id": "00000000-0000-7000-8000-000000000001",
@@ -1076,6 +1109,9 @@
               "invoice_id": "invoice_fixture",
               "link_id": "invoice_fixture",
               "saves_card": "off_session"
+            },
+            "adaptive_pricing": {
+              "enabled": false
             },
             "payment_intent_data": {
               "metadata": {
@@ -1142,6 +1178,9 @@
                 "link_id": "another-link",
                 "saves_card": "off_session"
               },
+              "adaptive_pricing": {
+                "enabled": false
+              },
               "payment_intent_data": {
                 "metadata": {
                   "gym_id": "00000000-0000-7000-8000-000000000001",
@@ -1171,7 +1210,60 @@
             "idempotencyKey": "checkout_fixture"
           },
           "error": {
-            "type": "StripeIdempotencyError"
+            "type": "StripeIdempotencyError",
+            "statusCode": 400
+          }
+        },
+        {
+          "operation": "stripe",
+          "input": {
+            "method": "POST",
+            "path": "/v1/checkout/sessions",
+            "params": {
+              "mode": "payment",
+              "customer": "cus_fixture",
+              "success_url": "https://gym.invalid/success",
+              "cancel_url": "https://gym.invalid/cancel",
+              "allowed_payment_method_types": [
+                "card"
+              ],
+              "metadata": {
+                "gym_id": "00000000-0000-7000-8000-000000000001",
+                "invoice_id": "invoice_fixture",
+                "link_id": "another-link",
+                "saves_card": "off_session"
+              },
+              "payment_intent_data": {
+                "metadata": {
+                  "gym_id": "00000000-0000-7000-8000-000000000001",
+                  "invoice_id": "invoice_fixture",
+                  "link_id": "another-link"
+                },
+                "setup_future_usage": "off_session"
+              },
+              "line_items": [
+                {
+                  "quantity": 1,
+                  "price_data": {
+                    "currency": "usd",
+                    "unit_amount": 100,
+                    "product_data": {
+                      "name": "Invoice payment",
+                      "metadata": {
+                        "gym_id": "00000000-0000-7000-8000-000000000001",
+                        "invoice_id": "invoice_fixture",
+                        "link_id": "another-link"
+                      }
+                    }
+                  }
+                }
+              ]
+            },
+            "idempotencyKey": "checkout_fixture"
+          },
+          "error": {
+            "type": "StripeIdempotencyError",
+            "statusCode": 400
           }
         },
         {
@@ -1197,6 +1289,9 @@
               "invoice_id": "invoice_fixture",
               "link_id": "invoice_fixture",
               "saves_card": "off_session"
+            },
+            "adaptive_pricing": {
+              "enabled": false
             },
             "payment_intent_data": {
               "metadata": {
@@ -1549,7 +1644,8 @@
             "idempotencyKey": "checkout_fixture"
           },
           "error": {
-            "type": "StripeIdempotencyError"
+            "type": "StripeIdempotencyError",
+            "statusCode": 400
           }
         },
         {
@@ -1708,7 +1804,8 @@
             "idempotencyKey": "invoice_fixture:1:create:customer"
           },
           "error": {
-            "type": "StripeIdempotencyError"
+            "type": "StripeIdempotencyError",
+            "statusCode": 400
           }
         },
         {
@@ -3418,7 +3515,8 @@
             "idempotencyKey": "invoice_fixture:1:create"
           },
           "error": {
-            "type": "StripeIdempotencyError"
+            "type": "StripeIdempotencyError",
+            "statusCode": 400
           }
         }
       ]
@@ -6113,6 +6211,9 @@
                 "invoice_id": "invoice_fixture",
                 "saves_card": "off_session"
               },
+              "adaptive_pricing": {
+                "enabled": false
+              },
               "payment_intent_data": {
                 "metadata": {
                   "gym_id": "00000000-0000-7000-8000-000000000001",
@@ -6155,6 +6256,9 @@
               "gym_id": "00000000-0000-7000-8000-000000000001",
               "invoice_id": "invoice_fixture",
               "saves_card": "off_session"
+            },
+            "adaptive_pricing": {
+              "enabled": false
             },
             "payment_intent_data": {
               "metadata": {
@@ -6223,6 +6327,9 @@
                 "gym_id": "00000000-0000-7000-8000-000000000001",
                 "invoice_id": "invoice_fixture"
               },
+              "adaptive_pricing": {
+                "enabled": false
+              },
               "payment_intent_data": {
                 "metadata": {
                   "gym_id": "00000000-0000-7000-8000-000000000001",
@@ -6263,6 +6370,9 @@
             "metadata": {
               "gym_id": "00000000-0000-7000-8000-000000000001",
               "invoice_id": "invoice_fixture"
+            },
+            "adaptive_pricing": {
+              "enabled": false
             },
             "payment_intent_data": {
               "metadata": {

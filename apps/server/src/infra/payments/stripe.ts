@@ -79,6 +79,11 @@ function readMethod(method: ObjectData): PaymentMethod {
   return { ...identity, type, last4: String(details.last4), ...(typeof details.brand === 'string' ? { brand: details.brand } : {}),
     expiresMonth: Number(details.exp_month), expiresYear: Number(details.exp_year) };
 }
+/** The idempotency key was already used with other parameters (a 400; a key still in use by a running request is a 409). */
+function keyUsedOtherwise(error: unknown): boolean {
+  const failure = error as { type?: string; statusCode?: number } | null;
+  return failure?.type === 'StripeIdempotencyError' && failure.statusCode === 400;
+}
 function bankOptionRefused(error: unknown): boolean {
   const failure = error as { type?: string; rawType?: string; param?: string; raw?: { type?: string; param?: string } } | null;
   const param = failure?.param ?? failure?.raw?.param;
@@ -347,7 +352,8 @@ export class StripePayments implements Payments {
       allowed_payment_method_types: bank ? ['card', bank.type] : ['card'],
       metadata: request.mode === 'payment' && request.saveForOffSession ? { ...metadata, saves_card: 'off_session' } : metadata,
       ...(request.expiresAt ? { expires_at: Math.floor(request.expiresAt.getTime() / 1000) } : {}),
-      ...(request.mode === 'payment' ? { payment_intent_data: { metadata,
+      // The payer pays in the invoice's currency: a payment in another one could not be recorded against it.
+      ...(request.mode === 'payment' ? { adaptive_pricing: { enabled: false }, payment_intent_data: { metadata,
         ...(request.saveForOffSession ? { setup_future_usage: 'off_session' } : {}) },
       line_items: [{ quantity: 1, price_data: { currency: request.currency!, unit_amount: request.amount!,
         product_data: { name: 'Invoice payment', metadata } } }] }
@@ -359,9 +365,19 @@ export class StripePayments implements Payments {
         mandate_options: { payment_schedule: 'combined', interval_description: bank.intervalDescription, transaction_type: 'personal' } } };
       if (request.mode === 'setup') params.currency = 'cad';
     }
+    const create = (idempotencyKey: string, sent = params) => this.#post('/v1/checkout/sessions', sent, idempotencyKey);
     let session: ObjectData;
-    try { session = await this.#post('/v1/checkout/sessions', params, request.idempotencyKey); }
-    catch (error) {
+    try {
+      // An earlier release sent this key without `adaptive_pricing`. If its reply was lost, nobody was given that session's
+      // page, so a key of its own opens a new session instead of failing until the invoice's reservation runs out.
+      // Repeating that release's request first proves it was the same one; a key used with any other parameters is raised.
+      session = await create(request.idempotencyKey).catch(async (error: unknown) => {
+        if (request.mode !== 'payment' || !keyUsedOtherwise(error)) throw error;
+        const earlier = { ...params }; delete earlier.adaptive_pricing;
+        await create(request.idempotencyKey, earlier);
+        return create(request.idempotencyKey + ':fixed-currency');
+      });
+    } catch (error) {
       if (bank && bankOptionRefused(error)) throw new BankDebitUnavailable('Bank debit is unavailable for Checkout', { cause: error });
       throw error;
     }

@@ -227,6 +227,11 @@ describe('Settings → Payments', () => {
     const firstConfig = (await stripeOf())!;
     expect(firstConfig).toMatchObject({ apiKey: 'rk_test_first', mode: 'test' });
     expect(account('rk_test_first').objects.get(firstConfig.endpointId)).toMatchObject({ url: origin + '/webhooks/stripe', metadata: { gym_id: gymA } });
+    // Saving the same key again repairs an endpoint Stripe disabled, and keeps its signing secret.
+    await account('rk_test_first').request({ method: 'POST', path: '/v1/webhook_endpoints/' + firstConfig.endpointId, params: { disabled: true } });
+    expect((await save('rk_test_first')).status).toBe(200);
+    expect(await stripeOf()).toEqual(firstConfig);
+    expect(account('rk_test_first').objects.get(firstConfig.endpointId)).toMatchObject({ status: 'enabled' });
     const other = await save('rk_test_other');
     expect(other.status).toBe(200);
     expect(await stripeOf()).toMatchObject({ apiKey: 'rk_test_other' });

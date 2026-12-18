@@ -940,6 +940,21 @@ describe('fixed return flows with real PostgreSQL', () => {
     expect((await saved(f)).checkoutExpiresAt).toEqual(new Date('2026-10-28T11:00:00Z'));
     expect(opened.expiresAt).toBe('2026-10-28T11:00:00.000Z');
   });
+  it.each([['a pay link', 'pay_invoice', undefined], ['a join', 'pay_invoice', flow], ['a drop-in', 'pay_invoice', undefined],
+    ['a card link', 'update_card', undefined], ['a join that only saves a card', 'update_card', flow]] as const)(
+    'has Stripe charge the invoice\'s own currency on %s, and leaves card setup as it was', async (name, purpose, returns) => {
+      const f = await fixture(purpose, true, 'CAD');
+      if (name === 'a drop-in') {
+        const fee = await factory('chargeTypes', f.gymId, { name: 'Drop-in', amountCents: 100 });
+        await factory('invoiceLineItems', f.gymId, { householdId: f.household.id, invoiceId: f.invoice.id, chargeTypeId: fee.id,
+          kind: 'charge', description: 'Drop-in', amountCents: 100 });
+      }
+      await f.checkout.start(f.gymId, f.linkId, false, returns);
+      const [session] = f.transport.requests.filter(({ method, path }) => method === 'POST' && path === '/v1/checkout/sessions');
+      expect(session!.params!.mode).toBe(purpose === 'pay_invoice' ? 'payment' : 'setup');
+      if (purpose === 'pay_invoice') expect(session!.params).toMatchObject({ adaptive_pricing: { enabled: false }, line_items: [{ price_data: { currency: 'cad' } }] });
+      else expect(session!.params).not.toHaveProperty('adaptive_pricing');
+    });
   it('returns to fixed same-origin pages with a short provider expiry, renews after it lapses and completes by webhook', async () => {
     const f = await fixture('pay_invoice'), create = vi.spyOn(f.fake, 'createCheckout');
     const opened = await f.checkout.start(f.gymId, f.linkId, false, flow);

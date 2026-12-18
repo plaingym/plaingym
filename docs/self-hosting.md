@@ -191,7 +191,9 @@ again, and every change is recorded in the audit log without them.
   such as SignalWire. Multi-gym installs accept only `https://api.twilio.com`.
 * **Payments** shows the Stripe mode (test or live) and whether the webhook
   endpoint is registered. A new restricted key is checked and its webhook endpoint
-  kept or replaced exactly as in setup. Once any household has a Stripe customer,
+  kept or replaced exactly as in setup. Stripe disables an endpoint it can't reach for
+  several days; pasting the same key again turns it back on (so does restarting the
+  app), and **Health** warns when webhooks stop arriving. Once any household has a Stripe customer,
   a card is saved or a card payment exists, the new key must be for the same Stripe
   account and the same mode: those customers, cards and payments belong to it.
   To go live after trying billing in test mode, paste the live key: the page lists

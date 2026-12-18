@@ -136,6 +136,15 @@ it('keeps the stored endpoint when a different key belongs to the same Stripe ac
   expect(endpointsIn('rk_test_FIRSTKEY')).toHaveLength(1);
   expect([...endpointsIn('rk_test_FIRSTKEY')[0]!.enabled_events as string[]].sort()).toEqual([...STRIPE_EVENTS].sort());
 });
+it('enables a stored endpoint that Stripe disabled when the same key is saved again', async () => {
+  const { id, context } = await newGym(), apiKey = 'rk_test_DISABLED';
+  await service.configure(context, { choice: 'configure', revision: 1, restrictedKey: apiKey });
+  const first = (await stored(id))!;
+  await account(apiKey).request({ method: 'POST', path: '/v1/webhook_endpoints/' + first.endpointId, params: { disabled: true } });
+  await service.configure(context, { choice: 'configure', revision: 2, restrictedKey: apiKey });
+  expect(await stored(id)).toEqual(first);
+  expect(endpointsIn(apiKey)).toEqual([expect.objectContaining({ id: first.endpointId, status: 'enabled' })]);
+});
 it("creates a new endpoint when the stored one was deleted, without touching other gyms' endpoints", async () => {
   const { id, context } = await newGym(), apiKey = 'rk_test_GONE';
   await service.configure(context, { choice: 'configure', revision: 1, restrictedKey: apiKey });

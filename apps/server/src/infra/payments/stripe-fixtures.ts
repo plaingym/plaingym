@@ -98,7 +98,7 @@ export class StripeFixtures implements PaymentTransport {
     if (input.idempotencyKey) {
       const previous = this.#keys.get(input.idempotencyKey);
       if (previous) {
-        if (!isDeepStrictEqual(previous.request, input)) throw Object.assign(new Error('Idempotency mismatch'), { type: 'StripeIdempotencyError' });
+        if (!isDeepStrictEqual(previous.request, input)) throw Object.assign(new Error('Idempotency mismatch'), { type: 'StripeIdempotencyError', statusCode: 400 });
         return structuredClone(previous.result);
       }
     }
@@ -180,8 +180,9 @@ export class StripeFixtures implements PaymentTransport {
         if (input.method === 'DELETE') { this.objects.delete(objectId!); return { id: objectId!, object: 'webhook_endpoint', deleted: true }; }
         // Stripe fixes an endpoint's API version when it creates the endpoint.
         if ('api_version' in params) throw Object.assign(new Error('Received unknown parameter: api_version'), { type: 'StripeInvalidRequestError', statusCode: 400 });
-        const { metadata, ...rest } = params;
-        Object.assign(object, rest, metadata ? { metadata: { ...object.metadata as ObjectData, ...metadata as ObjectData } } : {});
+        // `disabled` is write-only; Stripe shows it as `status`.
+        const { metadata, disabled, ...rest } = params;
+        Object.assign(object, rest, disabled === undefined ? {} : { status: disabled ? 'disabled' : 'enabled' }, metadata ? { metadata: { ...object.metadata as ObjectData, ...metadata as ObjectData } } : {});
         return object;
       }
       if (resource === 'payment_methods' && action === 'detach') {
@@ -242,7 +243,7 @@ export class StripeFixtures implements PaymentTransport {
       const status = this.nextRefundStatus ?? 'succeeded'; this.nextRefundStatus = undefined;
       return this.#store('re', { object: 'refund', ...params, currency: this.objects.get(String(params.payment_intent))!.currency ?? 'usd', status });
     }
-    if (resource === 'webhook_endpoints') return this.#store('we', { object: 'webhook_endpoint', ...params, secret: 'fixture-signing-secret' });
+    if (resource === 'webhook_endpoints') return this.#store('we', { object: 'webhook_endpoint', status: 'enabled', ...params, secret: 'fixture-signing-secret' });
     throw new Error('Unexpected fixture endpoint ' + input.path);
   }
 }

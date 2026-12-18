@@ -41,7 +41,7 @@ const checkGoogle = vi.fn<CheckGoogle>(async () => { assertNoTransaction('setup 
 const registered = vi.fn(async () => ({ endpointId: 'we_synthetic', webhookSecret: 'whsec_private_signing_secret', reused: false }));
 const service = createSetupService({ key, origin, clock, env, provisionOwner: ownerService, sendTest, checkDestination, checkGoogle,
   stripeProvisioner: () => ({ async validate() { assertNoTransaction('setup Stripe validation'); }, register: registered,
-    async retire() { return { deleted: [], failures: [] }; }, async remove() { return false; }, async check() { return { status: 'current' as const }; } }) });
+    async retire() { return { deleted: [], failures: [] }; }, async remove() { return false; }, async disabled() { return false; }, async check() { return { status: 'current' as const }; } }) });
 const smtp = createSmtpResolver({ key, env, scope: database.forGym });
 const auth = createAuthService({ config, async sendMagicLink() {} });
 let directory: string;

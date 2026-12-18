@@ -42,6 +42,49 @@ describe('webhook endpoint lifecycle', () => {
     const test = await stripeProvisioner(transport).register(gymId, origin, 2);
     expect(await stripeProvisioner(transport, 'live').check(gymId, origin, test)).toEqual({ status: 'skipped' });
   });
+  /** A stored endpoint Stripe has disabled, and a transport whose updates to it fail with `error`. */
+  async function disabledEndpoint(error?: object) {
+    const fixtures = new StripeFixtures(gymId), stored = await stripeProvisioner(fixtures).register(gymId, origin, 1);
+    const path = '/v1/webhook_endpoints/' + stored.endpointId;
+    await fixtures.request({ method: 'POST', path, params: { disabled: true, enabled_events: ['charge.refunded'] } });
+    const transport: PaymentTransport = { request: (input) => error && input.method === 'POST' && input.path === path
+      ? Promise.reject(Object.assign(new Error('Refused'), error)) : fixtures.request(input) };
+    return { fixtures, provisioner: stripeProvisioner(transport), stored: { endpointId: stored.endpointId, webhookSecret: stored.webhookSecret } };
+  }
+  it('enables a disabled endpoint with this release\'s events in one request', async () => {
+    const { fixtures, provisioner, stored } = await disabledEndpoint();
+    const before = fixtures.requests.length;
+    expect(await provisioner.check(gymId, origin, stored)).toEqual({ status: 'reenabled' });
+    expect(fixtures.requests.slice(before).map(({ method }) => method)).toEqual(['GET', 'POST']);
+    expect(fixtures.objects.get(stored.endpointId)).toMatchObject({ status: 'enabled', enabled_events: [...STRIPE_EVENTS] });
+  });
+  it('replaces a disabled endpoint when Stripe refuses to enable it, and cleanup deletes the old one', async () => {
+    const { provisioner, stored } = await disabledEndpoint({ type: 'StripeInvalidRequestError', statusCode: 400 });
+    const checked = await provisioner.check(gymId, origin, stored);
+    if (checked.status !== 'replaced') throw new Error('Expected a replacement');
+    expect(checked.registration.endpointId).not.toBe(stored.endpointId);
+    expect(await provisioner.check(gymId, origin, stored)).toEqual(checked);
+    expect(await provisioner.check(gymId, origin, checked.registration)).toEqual({ status: 'current' });
+    const saved = await provisioner.register(gymId, origin, 2, stored);
+    expect(saved.reused).toBe(false);
+    expect((await provisioner.retire(gymId, origin, saved.endpointId)).deleted).toEqual([stored.endpointId, checked.registration.endpointId]);
+  });
+  it.each([['an outage', { code: 'ECONNRESET' }], ['a rate limit', { statusCode: 429 }], ['a missing permission', { statusCode: 403 }]])(
+    'raises %s while enabling an endpoint, and creates nothing', async (_name, error) => {
+      const { fixtures, provisioner, stored } = await disabledEndpoint(error);
+      await expect(provisioner.check(gymId, origin, stored)).rejects.toMatchObject(error);
+      await expect(provisioner.register(gymId, origin, 2, stored)).rejects.toMatchObject(error);
+      expect([...fixtures.objects.values()].filter((object) => object.object === 'webhook_endpoint')).toHaveLength(1);
+    });
+  it('reports only this install\'s own endpoint as disabled, without changing it', async () => {
+    const { fixtures, provisioner, stored } = await disabledEndpoint();
+    const before = fixtures.requests.length;
+    expect(await provisioner.disabled(gymId, origin, stored.endpointId)).toBe(true);
+    expect(await provisioner.disabled(gymId, 'https://other.invalid', stored.endpointId)).toBe(false);
+    expect(await provisioner.disabled('another-gym', origin, stored.endpointId)).toBe(false);
+    expect(await provisioner.disabled(gymId, origin, 'we_gone')).toBe(false);
+    expect(fixtures.requests.slice(before).every(({ method }) => method === 'GET')).toBe(true);
+  });
   it('pages through every endpoint when retiring', async () => {
     const transport = new StripeFixtures(gymId), provisioner = stripeProvisioner(transport);
     const ids: string[] = [];

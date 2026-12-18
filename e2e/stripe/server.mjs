@@ -183,6 +183,7 @@ const routes = [
   ['POST', /^\/v1\/webhook_endpoints\/(\w+)$/, (account, body, _query, id) => {
     const endpoint = find(account, 'we', id); if (!endpoint) return missing(id);
     if (body.enabled_events) endpoint.enabled_events = body.enabled_events;
+    if (body.disabled !== undefined) endpoint.status = body.disabled === 'true' ? 'disabled' : 'enabled';
     return endpoint;
   }],
   ['DELETE', /^\/v1\/webhook_endpoints\/(\w+)$/, (account, _body, _query, id) => {

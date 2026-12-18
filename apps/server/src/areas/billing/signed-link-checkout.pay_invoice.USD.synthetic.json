@@ -21,6 +21,9 @@
             "invoice_id": "00000000-0000-7000-8000-000000000002",
             "link_id": "00000000-0000-7000-8000-000000000003"
           },
+          "adaptive_pricing": {
+            "enabled": false
+          },
           "payment_intent_data": {
             "metadata": {
               "gym_id": "00000000-0000-7000-8000-000000000001",
@@ -75,6 +78,9 @@
           "gym_id": "00000000-0000-7000-8000-000000000001",
           "invoice_id": "00000000-0000-7000-8000-000000000002",
           "link_id": "00000000-0000-7000-8000-000000000003"
+        },
+        "adaptive_pricing": {
+          "enabled": false
         },
         "payment_intent_data": {
           "metadata": {

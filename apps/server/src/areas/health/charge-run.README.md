@@ -4,19 +4,27 @@
 The runtime supplies both providers to the generic health route through
 `configureHealthStatus({ providers: [...] })` after building its payment resolver.
 
-`createStripeHealthProvider({ configured, webhooks, silenceCheck })` uses the
+`createStripeHealthProvider({ configured, webhooks, silenceCheck, endpointDisabled })` uses the
 inbox's `WebhookHealthQuery` and a boolean configuration resolver, such as
 `async gymId => Boolean(await paymentsFor(gymId))`. It never reads inbox rows,
 credentials or payloads. Failed counts include only events still unprocessed
 (recent failures are errors; older unresolved failures and pending processing
-are warnings). Configured Stripe with no received event yet is healthy (the
-tile says no webhook has arrived) until 24 hours after the first Stripe charge
-attempt made since the gym's latest Stripe save or webhook endpoint
-registration (its first attempt ever when there is neither), when it becomes a
-warning. The optional `silenceCheck(gymId)` is asked only then; when it returns
+are warnings). Silence becomes a warning 24 hours after the first Stripe charge
+attempt that no event has followed, counting only attempts made since the gym's
+latest Stripe save or webhook endpoint registration (every attempt when there is
+neither). Older events don't hide it. Creating a charge sends an event at once, so a
+gym that charges nothing stays healthy however long it receives none; before its
+first event, the tile says no webhook has arrived yet. The optional
+`silenceCheck(gymId)` is asked only before that warning; when it returns
 `false`, as the runtime's does in demo mode, the warning is off and the tile
-stays healthy. Silence after an event is not a failure: an idle gym may receive
-no new events.
+stays healthy.
+
+The optional `endpointDisabled(gymId)` asks Stripe whether the gym's endpoint is
+disabled; `createStripeEndpointDisabled` (`areas/setup/stripe-step.endpoints.ts`) is
+the real one. When it is, the tile is an error that comes before every other message
+and says to save the key again, which repairs the endpoint. An answer that fails or
+takes over 3 seconds is logged (`health.stripe_endpoint_unread`), and the tile shows
+what the database says.
 
 `monitorChargeRunner(runner, { scope, clock, settings })` returns a runner whose
 `daily` method records start and completion in append-only `audit_events`, with

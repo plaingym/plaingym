@@ -56,6 +56,21 @@ export function webhookEndpointContract(name: string, create_harness: () => Endp
       expect(await provisioner.register(gymId, origin, base + 2, stored)).toMatchObject({ endpointId: stored.endpointId, reused: true });
       expect(await events()).toEqual([...STRIPE_EVENTS].sort());
     }));
+    it('enables a disabled endpoint again on check and on reconfigure, keeping its signing secret', () => scenario(async ({ base, provisioner, transport, gymId, origin }) => {
+      const stored = await provisioner.register(gymId, origin, base + 1);
+      const path = '/v1/webhook_endpoints/' + stored.endpointId;
+      const disable = () => transport.request({ method: 'POST', path, params: { disabled: true } });
+      const status = async () => (await transport.request({ method: 'GET', path })).status;
+      expect(await provisioner.disabled(gymId, origin, stored.endpointId)).toBe(false);
+      await disable();
+      expect(await provisioner.disabled(gymId, origin, stored.endpointId)).toBe(true);
+      expect(await provisioner.check(gymId, origin, stored)).toEqual({ status: 'reenabled' });
+      expect(await status()).toBe('enabled');
+      expect(await provisioner.check(gymId, origin, stored)).toEqual({ status: 'current' });
+      await disable();
+      expect(await provisioner.register(gymId, origin, base + 2, stored)).toEqual({ ...stored, reused: true });
+      expect(await status()).toBe('enabled');
+    }));
     it('deletes only this gym\'s other endpoints at this install\'s URL', () => scenario(async ({ base, provisioner, transport, gymId, origin, extra }) => {
       const kept = await provisioner.register(gymId, origin, base + 1);
       const duplicate = await provisioner.register(gymId, origin, base + 2);

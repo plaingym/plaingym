@@ -75,7 +75,13 @@ outcomes throw and must be reconciled by ID. Never interpret them as a decline.
 the `invoice_id:attempt_n:create` key. Use the persisted request parameters on retry.
 Amounts go to Stripe and come back exactly as stored: positive integers in the
 currency's minor units (500 is $5.00, ¥500 or 0.500 KWD) with a lowercase ISO code,
-in any currency; nothing here converts them.
+in any currency; nothing here converts them. Payment-mode Checkout sessions turn
+Stripe's Adaptive Pricing off (`adaptive_pricing: { enabled: false }`), whatever the
+account's own setting, so a payer abroad pays in the invoice's currency. Setup
+sessions don't send it. When Stripe says a payment session's idempotency key was
+already used with other parameters, the request is repeated without this one; if that
+matches (an earlier release sent it and lost the reply), the session is created under
+that key plus `:fixed-currency`. A key used with any other parameters is raised.
 
 Explicitly created Customers, intents, Checkout sessions, inline Products, refunds,
 and webhook endpoints receive `gym_id` metadata. Checkout also puts metadata on its
@@ -276,7 +282,8 @@ only when it does not.
   secret, when that key's account still has it, it carries this gym's `gym_id`
   metadata, its URL is this install's `/webhooks/stripe`, and its API version is
   the pinned one. A kept endpoint that lacks any event in `STRIPE_EVENTS` is
-  updated first. Otherwise a new endpoint is created with a deterministic key
+  updated first, and one Stripe disabled is enabled again. Otherwise (also when
+  Stripe refuses to enable it) a new endpoint is created with a deterministic key
   (`gymId:webhook:revision`). Registration deletes nothing, so a save that loses the
   revision race leaves the stored settings and their endpoint untouched; an
   unreferenced new endpoint is deleted by the next successful save.
@@ -297,6 +304,14 @@ only when it does not.
   an endpoint's API version, so an endpoint at another version is replaced: a new
   endpoint (key `gymId:webhook:replace:<endpointId>:<version>`, so a retry returns the same
   endpoint) whose secret the caller stores, followed by `retire`.
+- **A disabled endpoint.** Stripe disables an endpoint that has answered with errors
+  for days, and then sends it nothing. `check` and `register` treat any `status` but
+  `enabled` as unusable: one update enables the endpoint with this release's events and
+  keeps its secret (`reenabled`). If Stripe refuses that request (a 400 or 404), the
+  endpoint is replaced (from `check`, key `gymId:webhook:replace:<endpointId>:disabled`).
+  An outage, rate limit or permission error is raised, and nothing is created.
+  `disabled(gymId, origin, endpointId)` only reads the state, for the Health page.
+  Cleanup and removal delete a disabled endpoint like any other.
 - **A deleted endpoint** (for example, removed in the Stripe dashboard) is recreated
   the same way, since the key can only be saved during setup. Only a 404
   `resource_missing` on the stored ID counts as missing; an outage, permission or
@@ -308,7 +323,8 @@ only when it does not.
 
 `areas/setup/stripe-step.endpoints.ts` runs `check` for every gym with Stripe
 settings in the background after the server starts (`core/runtime.ts`), and the
-Stripe setup step applies the same event update when settings are saved. Replacing
+Stripe setup step applies the same event update and repair when settings are saved.
+The check logs what it did (`payments.webhook_endpoint_reenabled` for a disabled one). Replacing
 or recreating an endpoint compare-and-sets the stored settings and writes an audit
 event (`payments.webhook_endpoint_replaced` or `payments.webhook_endpoint_recreated`,
 with the before and after endpoint IDs), then retires the gym's other stale

@@ -10,7 +10,7 @@ import { provisionerFor, readStripeConfig, type StripeConfig, type StripeProvisi
 /**
  * Keeps each gym's stored webhook endpoint in line with this release: the subscribed events, and the pinned API version.
  * Stripe cannot change an endpoint's API version, so a different version replaces the endpoint and stores its new
- * signing secret. An endpoint deleted in the Stripe dashboard is recreated the same way, since the key is saved only in setup or Settings. Stripe being unreachable is logged and retried at the next start or Stripe settings save.
+ * signing secret. An endpoint deleted in the Stripe dashboard is recreated the same way, since the key is saved only in setup or Settings. An endpoint Stripe disabled is enabled again, or replaced when Stripe refuses. Stripe being unreachable is logged and retried at the next start or Stripe settings save.
  */
 export function createStripeEndpointCheck(options: { key: Buffer; gyms: () => Promise<readonly { gymId: string }[]>;
   origin: (gymId: string) => Promise<string>; clock?: Clock; scope?: typeof forGym; provisioner?: (key: string) => StripeProvisioner;
@@ -63,5 +63,17 @@ export function createStripeEndpointCheck(options: { key: Buffer; gyms: () => Pr
         } catch (error) { logError('payments.webhook_check_failed', { gymId }, error); }
       }
     },
+  };
+}
+/** Reads from Stripe whether a gym's stored endpoint is disabled, for the Health page. False without stored Stripe settings; a failed read is raised. */
+export function createStripeEndpointDisabled(options: { key: Buffer; origin: (gymId: string) => Promise<string>; scope?: typeof forGym;
+  provisioner?: (key: string) => StripeProvisioner; testOnly?: boolean }) {
+  const scope = options.scope ?? forGym;
+  return async (gymId: string): Promise<boolean> => {
+    const encrypted = await scope(gymId, async (tx) => (await tx.select({ config: gyms.stripeConfig }).from(gyms).where(eq(gyms.id, gymId)))[0]?.config ?? null);
+    const config = readStripeConfig(options.key, encrypted, gymId);
+    if (!config) return false;
+    return provisionerFor(options.provisioner, config.apiKey, config.mode, options.testOnly === true)
+      .disabled(gymId, await options.origin(gymId), config.endpointId);
   };
 }

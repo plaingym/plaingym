@@ -185,6 +185,72 @@ describe('Stripe health', () => {
     }
     expect(silenceCheck).not.toHaveBeenCalled();
   });
+  describe('a gym whose events stopped', () => {
+    const hoursAgo = (hours: number) => new Date(clock.now().getTime() - hours * 3_600_000);
+    /** A gym with one processed event and its charge attempts, each given as hours ago. */
+    async function gym(event: number, attempts: readonly number[], savedHoursAgo?: number) {
+      const gymId = uuidv7(); await factory('gyms', gymId);
+      await factory('stripeEvents', gymId, { receivedAt: hoursAgo(event), processedAt: hoursAgo(event) });
+      for (const [index, at] of attempts.entries())
+        await factory('paymentAttempts', gymId, { paymentIntentId: `pi_${gymId}_${index}`, createdAt: hoursAgo(at) });
+      if (savedHoursAgo !== undefined) await factory('auditEvents', gymId, { action: 'integrations.stripe_saved', targetType: 'gym', targetId: gymId, occurredAt: hoursAgo(savedHoursAgo) });
+      return gymId;
+    }
+    const read = (gymId: string, silenceCheck?: () => Promise<boolean>) => createStripeHealthProvider({
+      webhooks: createWebhookHealthQuery(db.forGym, clock), configured: async () => true, scope: db.forGym, silenceCheck,
+    }).read({ gymId, roles: ['owner'], clock });
+
+    it('warns when older events exist but none since a charge more than a day ago', async () => {
+      const tile = await read(await gym(24 * 10, [24 * 10 + 1, 25]));
+      expect(tile).toMatchObject({ status: 'warning', message: expect.stringContaining('no Stripe webhook has arrived since') });
+      expect(tile.message).toContain('Saving the Stripe key again');
+    });
+    it('still warns when the gym keeps charging every day', async () => {
+      expect(await read(await gym(24 * 3, [24 * 3 + 1, 49, 25, 1]))).toMatchObject({ status: 'warning' });
+    });
+    it('stays healthy while an idle gym has charged nothing since its last event, or only within the last day', async () => {
+      for (const attempts of [[24 * 10 + 1], [24 * 10 + 1, 23], []]) expect(await read(await gym(24 * 10, attempts))).toMatchObject({ status: 'healthy' });
+    });
+    it('counts only charges made since the latest key save', async () => {
+      expect(await read(await gym(24 * 10, [48], 30))).toMatchObject({ status: 'healthy' });
+      expect(await read(await gym(24 * 10, [48, 26], 30))).toMatchObject({ status: 'warning' });
+    });
+    it('never counts another gym\'s charges, and lets silenceCheck turn the warning off', async () => {
+      const quiet = await gym(24 * 10, []), silent = await gym(24 * 10, [25]);
+      expect(await read(quiet)).toMatchObject({ status: 'healthy' });
+      expect(await read(silent, async () => false)).toMatchObject({ status: 'healthy', message: 'Stripe webhooks are processing normally.' });
+    });
+  });
+  describe('the endpoint\'s state in Stripe', () => {
+    const gymId = uuidv7(), received = { gymId, receivedAt: clock.now().toISOString(), processedAt: clock.now().toISOString(), failed: false };
+    const read = (endpointDisabled: (gymId: string) => Promise<boolean>, events = [received]) => createStripeHealthProvider({
+      webhooks: new FakeWebhookHealthQuery(events, clock), configured: async () => true, endpointDisabled, endpointReadMs: 50,
+    }).read({ gymId, roles: ['owner'], clock });
+
+    it.each([['en', 'disabled in Stripe', 'save the Stripe key again in Settings → Integrations → Payments'],
+      ['pt-BR', 'desativado no Stripe', 'salve a chave do Stripe de novo em Configurações → Integrações → Pagamentos']])(
+      'says the endpoint is disabled and how to repair it, before any failed event (%s)', async (language, problem, repair) => {
+        const asked = vi.fn(async () => true);
+        for (const events of [[received], [{ ...received, processedAt: null as never, failed: true }]]) {
+          const tile = await withLocale({ language, formattingLocale: language }, () => read(asked, events));
+          expect(tile).toMatchObject({ status: 'error', message: expect.stringContaining(problem) });
+          expect(tile.message).toContain(repair);
+        }
+        expect(asked.mock.calls).toEqual([[gymId], [gymId]]);
+      });
+    it('reads as before when the endpoint is enabled, or when Stripe fails or is slow to answer', async () => {
+      for (const answer of [async () => false, async () => { throw new Error('rk_test_private'); }, () => new Promise<boolean>(() => {})]) {
+        const tile = await read(answer);
+        expect(tile).toMatchObject({ status: 'healthy', message: 'Stripe webhooks are processing normally.' });
+      }
+    });
+    it('does not ask Stripe for a gym without a key', async () => {
+      const endpointDisabled = vi.fn(async () => true);
+      expect(await createStripeHealthProvider({ webhooks: new FakeWebhookHealthQuery([], clock), configured: async () => false, endpointDisabled })
+        .read({ gymId, roles: ['owner'], clock })).toMatchObject({ status: 'not_configured' });
+      expect(endpointDisabled).not.toHaveBeenCalled();
+    });
+  });
   it('counts only unprocessed failures when computing status and failed counts', async () => {
     const gymId = uuidv7();
     const twoDaysAgo = new Date(clock.now().getTime() - 2 * 86_400_000).toISOString();

@@ -10,7 +10,7 @@ import { decryptSecret, encryptSecret } from '../../core/secrets.js';
 import { STRIPE_API_VERSION, STRIPE_EVENTS } from '../../infra/payments/stripe.js';
 import { StripeFixtures } from '../../infra/payments/stripe-fixtures.js';
 import { stripeProvisioner } from '../../infra/payments/setup.js';
-import { createStripeEndpointCheck } from './stripe-step.endpoints.js';
+import { createStripeEndpointCheck, createStripeEndpointDisabled } from './stripe-step.endpoints.js';
 import type { StripeConfig, StripeProvisioner } from './stripe-step.js';
 
 const database = useTestDatabase(), factory = createFactories(database), clock = new TestClock('2026-10-29T12:00:00Z');
@@ -73,6 +73,43 @@ it('replaces an endpoint at another API version, storing the new signing secret 
   expect(audits[0]).toMatchObject({ actorKind: 'system', action: 'payments.webhook_endpoint_replaced', before: { endpointId: gym.config.endpointId }, after: { endpointId: saved.endpointId } });
   expect(JSON.stringify([audits, logs.lines])).not.toMatch(/rk_test_|fixture-signing-secret|whsec_/);
   expect(logs.lines).toContainEqual(expect.objectContaining({ event: 'payments.webhook_endpoint_replaced', gymId: gym.gymId }));
+});
+const disable = (apiKey: string, id: string) =>
+  account(apiKey).request({ method: 'POST', path: '/v1/webhook_endpoints/' + id, params: { disabled: true } });
+it('enables an endpoint Stripe disabled, keeping its secret, and reports it', async () => {
+  const gym = await gymWith((gymId, apiKey) => add(apiKey, params(gymId)));
+  const foreign = await add(gym.apiKey, params('another-gym'));
+  for (const id of [gym.config.endpointId, foreign]) await disable(gym.apiKey, id);
+  const logs = capture();
+  try { await checkFor([gym.gymId]).run(); } finally { logs.done(); }
+  expect(account(gym.apiKey).objects.get(gym.config.endpointId)).toMatchObject({ status: 'enabled' });
+  expect(account(gym.apiKey).objects.get(foreign)).toMatchObject({ status: 'disabled' });
+  expect(await readConfig(gym.gymId)).toEqual(gym.config);
+  expect(logs.lines).toEqual([expect.objectContaining({ event: 'payments.webhook_endpoint_reenabled', gymId: gym.gymId })]);
+});
+it('replaces a disabled endpoint Stripe refuses to enable, storing the new signing secret and deleting the old endpoint', async () => {
+  const gym = await gymWith((gymId, apiKey) => add(apiKey, params(gymId)));
+  await disable(gym.apiKey, gym.config.endpointId);
+  const refusing = (apiKey: string): StripeProvisioner => stripeProvisioner({ request: (input) =>
+    input.method === 'POST' && input.path.endsWith('/' + gym.config.endpointId)
+      ? Promise.reject(Object.assign(new Error('Refused'), { type: 'StripeInvalidRequestError', statusCode: 400 })) : account(apiKey).request(input) });
+  const logs = capture();
+  try { await checkFor([gym.gymId], { provisioner: refusing }).run(); } finally { logs.done(); }
+  const saved = (await readConfig(gym.gymId))!;
+  expect(saved).toMatchObject({ apiKey: gym.apiKey, webhookSecret: 'fixture-signing-secret' });
+  expect(saved.endpointId).not.toBe(gym.config.endpointId);
+  expect(ids(gym.apiKey)).toEqual([saved.endpointId]);
+  expect(logs.lines).toContainEqual(expect.objectContaining({ event: 'payments.webhook_endpoint_replaced', gymId: gym.gymId }));
+});
+it('reads whether each gym\'s own stored endpoint is disabled, and raises a failed read', async () => {
+  const off = await gymWith((gymId, apiKey) => add(apiKey, params(gymId))), on = await gymWith((gymId, apiKey) => add(apiKey, params(gymId)));
+  const none = uuidv7(); await factory('gyms', none);
+  await disable(off.apiKey, off.config.endpointId);
+  const options = { key, scope: database.forGym, origin: async () => origin };
+  const disabled = createStripeEndpointDisabled({ ...options, provisioner: (apiKey) => stripeProvisioner(account(apiKey)) });
+  expect([await disabled(off.gymId), await disabled(on.gymId), await disabled(none)]).toEqual([true, false, false]);
+  const failing = createStripeEndpointDisabled({ ...options, provisioner: () => stripeProvisioner({ request: () => Promise.reject(new Error('down')) }) });
+  await expect(failing(off.gymId)).rejects.toThrow('down');
 });
 it('never blocks on Stripe being down: it logs, keeps the stored settings and checks the other gyms', async () => {
   const down = await gymWith((gymId, apiKey) => add(apiKey, params(gymId, { enabled_events: ['charge.refunded'] })));

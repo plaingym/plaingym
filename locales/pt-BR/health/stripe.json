@@ -8,5 +8,7 @@
   "pending": "Há webhooks do Stripe aguardando processamento.",
   "healthy": "Os webhooks do Stripe estão sendo processados normalmente.",
   "waiting": "O Stripe está conectado e o endpoint de webhook está registrado. Nenhum webhook chegou ainda; o Stripe envia um com o primeiro evento de pagamento.",
-  "neverArrived": "Há tentativas de cobrança no Stripe há mais de um dia, mas nenhum webhook do Stripe chegou. Confira no Stripe se o endpoint de webhook desta instalação (/webhooks/stripe) está ativado e aponta para cá."
+  "neverArrived": "Há tentativas de cobrança no Stripe há mais de um dia, mas nenhum webhook do Stripe chegou. Confira no Stripe se o endpoint de webhook desta instalação (/webhooks/stripe) está ativado e aponta para cá.",
+  "stopped": "Houve uma tentativa de cobrança no Stripe há mais de um dia e nenhum webhook do Stripe chegou desde então. Confira no Stripe se o endpoint de webhook desta instalação (/webhooks/stripe) está ativado e aponta para cá. Salvar a chave do Stripe de novo em Configurações → Integrações → Pagamentos corrige o endpoint.",
+  "disabled": "O endpoint de webhook desta academia está desativado no Stripe, então o Stripe não consegue informar pagamentos, reembolsos e contestações aqui. Verifique se o Stripe consegue acessar esta instalação e salve a chave do Stripe de novo em Configurações → Integrações → Pagamentos para reativar o endpoint."
 }

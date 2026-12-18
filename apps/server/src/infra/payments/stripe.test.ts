@@ -268,6 +268,37 @@ it('tags all explicitly created objects and sends Endive parameters', async () =
   expect(enabled).not.toContain('charge.dispute.funds_reinstated');
   expect(enabled).not.toContain('charge.dispute.funds_withdrawn');
 });
+it('turns Adaptive Pricing off on every payment Checkout, and says nothing about it on card setup', async () => {
+  const { payments, transport } = fixture();
+  for (const mode of ['payment', 'setup'] as const) for (const bankDebit of [undefined, { type: 'us_bank_account' as const }]) {
+    await payments.createCheckout({ ...checkout, mode, ...(bankDebit ? { bankDebit } : {}), idempotencyKey: mode + String(!!bankDebit) });
+    const params = transport.requests.filter((input) => input.method === 'POST' && input.path === '/v1/checkout/sessions').at(-1)!.params!;
+    expect(params.mode).toBe(mode);
+    if (mode === 'payment') expect(params.adaptive_pricing).toEqual({ enabled: false });
+    else expect(params).not.toHaveProperty('adaptive_pricing');
+  }
+});
+it('opens one new payment Checkout when its key was used with an earlier release\'s parameters, and raises any other key conflict', async () => {
+  const { payments, transport } = fixture(), send = transport.request.bind(transport);
+  const sessions = () => [...transport.objects.values()].filter((object) => object.object === 'checkout.session').length;
+  // The earlier release's request, whose reply was lost.
+  const earlier = vi.spyOn(transport, 'request').mockImplementation((input) => {
+    const params = { ...input.params }; delete params.adaptive_pricing;
+    return send({ ...input, ...(input.params ? { params } : {}) });
+  });
+  const lost = await payments.createCheckout(checkout);
+  earlier.mockRestore();
+  const opened = await payments.createCheckout(checkout);
+  expect(opened.id).not.toBe(lost.id);
+  expect((await payments.createCheckout(checkout)).id).toBe(opened.id);
+  expect(sessions()).toBe(2);
+  for (const changed of [{ amount: checkout.amount! + 1 }, { linkId: 'another-link' }, { mode: 'setup' as const }])
+    await expect(payments.createCheckout({ ...checkout, ...changed })).rejects.toMatchObject({ type: 'StripeIdempotencyError' });
+  expect(sessions()).toBe(2);
+  vi.spyOn(transport, 'request').mockImplementation((input) => input.path === '/v1/checkout/sessions'
+    ? Promise.reject(Object.assign(new Error('Key in use'), { type: 'StripeIdempotencyError', statusCode: 409 })) : send(input));
+  await expect(payments.createCheckout(checkout)).rejects.toThrow('Key in use');
+});
 it('sends and reads amounts in the currency\'s minor units as stored, for zero- and three-decimal currencies too', async () => {
   for (const [currency, amount] of [['jpy', 2500], ['kwd', 2500], ['usd', 2500]] as const) {
     const { payments, transport } = fixture(), key = currency + ':1:create';
