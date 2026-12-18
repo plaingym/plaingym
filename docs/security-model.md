@@ -914,7 +914,8 @@ Details: `apps/server/src/infra/auth/README.md`.
   on (`deploy/README.md`, "Access log").
 * **Body limits** per route, applied before parsing. Routes allowing more than
   1 MiB require a valid `Content-Length` for a body and refuse transfer encoding
-  before buffering (including join forms, signatures and CSV uploads).
+  before buffering (including join forms, signatures, CSV uploads, documents,
+  credential proofs and website design images).
 * **Headers.** Every response enforces a Content Security Policy. By default (the
   admin, portal, kiosk, setup wizard and API) scripts, styles, fonts, connections and
   form submissions stay on the app's origin, server-rendered inline scripts need the

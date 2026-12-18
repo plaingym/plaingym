@@ -2,7 +2,10 @@
 import { bodyLimit } from 'hono/body-limit';
 import type { MiddlewareHandler } from 'hono';
 import { AppError } from '@plaingym/shared';
-import { brandingContracts, maxDisplayBackgroundBytes } from '@plaingym/shared/contracts';
+import { brandingContracts, credentialSubmissionContracts, maxDisplayBackgroundBytes, portalCredentialContracts, publicContracts, waiverContracts,
+  websiteContracts } from '@plaingym/shared/contracts';
+import { documentByteLimit } from '../infra/pdf/document.js';
+import { pdfText } from '../infra/pdf/messages.js';
 import { proofTooLarge, proofUploadBytes } from '../areas/credentials/proofs.js';
 import { documentsText, documentUploadBytes } from '../areas/displays/documents.js';
 import { MAX_CSV_BYTES } from '../areas/imports/pipeline.csv.js';
@@ -25,6 +28,9 @@ export const documentUploadTooLarge = () =>
  * so join's own check answers a declared oversized length with its page. Large routes require a declared length.
  * The public private lesson booking keeps its own 1 MiB check, which answers 413, so it gets twice that here. */
 const join = 4 * 1024 * 1024;
+/** A website design's save and an uploaded design image (base64 in JSON), as the design routes check them. */
+export const websiteDesignSaveBytes = 1_300_000;
+export const websiteDesignAssetBytes = 2_900_000;
 /** Violation reports are a few hundred bytes each; the public report route takes a handful per request. */
 export const cspReportBytes = 16 * 1024;
 export const defaultBodyLimits: BodyLimits = {
@@ -34,10 +40,18 @@ export const defaultBodyLimits: BodyLimits = {
     '/api/displays/document-files': documentUploadBytes,
     // A credential's proof file (10 MiB) with its multipart framing; the upload route checks it again.
     '/api/credentials/proofs/*': proofUploadBytes,
-    '/join': 2 * join, '/join/signatures': join, '/api/public/privates/bookings': 2 * 1024 * 1024, [cspReportPath]: cspReportBytes,
+    // A member's or staff member's own credential submission carries a proof file of the same size.
+    [credentialSubmissionContracts.submitOwn.path]: proofUploadBytes, [portalCredentialContracts.submit.path]: proofUploadBytes,
+    // A waiver template's PDF, which the upload route checks again.
+    [waiverContracts.uploadDocument.path]: documentByteLimit,
+    // A website design's save (1.3 MB) and an uploaded design image as base64 in JSON (2.9 MB); the routes check them again.
+    [websiteContracts.saveDesign.path]: websiteDesignSaveBytes, [websiteContracts.uploadDesignAsset.path]: websiteDesignAssetBytes,
+    '/join': 2 * join, '/join/signatures': join, [publicContracts.join.path]: join, '/api/public/privates/bookings': 2 * 1024 * 1024, [cspReportPath]: cspReportBytes,
     // The displays' background image as base64 in JSON; the upload route checks the image's size.
     [brandingContracts.uploadDisplayBackground.path]: Math.ceil(maxDisplayBackgroundBytes / 3) * 4 + 1024 },
-  refusals: { '/api/displays/document-files': documentUploadTooLarge, '/api/credentials/proofs/*': proofTooLarge },
+  refusals: { '/api/displays/document-files': documentUploadTooLarge, '/api/credentials/proofs/*': proofTooLarge,
+    [credentialSubmissionContracts.submitOwn.path]: proofTooLarge, [portalCredentialContracts.submit.path]: proofTooLarge,
+    [waiverContracts.uploadDocument.path]: () => new AppError('invalid_request', pdfText('byteLimit')) },
 };
 
 /**

@@ -42,11 +42,15 @@ const service = () => createPortalCredentialService({ households: createMemberHo
   uploadsFor, adultFacts: createHouseholdAdultFacts(db.forGym) });
 const app = (principal: Principal) => portalApp(db, f, principal, createPortalCredentialRoutes(service()), clock);
 const png = () => { const bytes = new Uint8Array(64); bytes.set([137, 80, 78, 71, 13, 10, 26, 10]); return bytes; };
-function submit(server: ReturnType<typeof app>, fields: Record<string, string>, file: Uint8Array | null = png()) {
+async function submit(server: ReturnType<typeof app>, fields: Record<string, string>, file: Uint8Array | null = png()) {
   const form = new FormData();
   for (const [name, value] of Object.entries(fields)) form.set(name, value);
   if (file) form.set('file', new Blob([Uint8Array.from(file)]), 'card.png');
-  return server.request('/api/portal/credentials/submissions', { method: 'POST', body: form, headers: { origin: 'http://localhost', ...portalTestHeaders(server) } });
+  // A browser declares the length of what it sends; serialize the form the same way.
+  const encoded = new Request('http://localhost/', { method: 'POST', body: form });
+  const body = new Uint8Array(await encoded.arrayBuffer());
+  return server.request('/api/portal/credentials/submissions', { method: 'POST', body,
+    headers: { origin: 'http://localhost', 'content-type': encoded.headers.get('content-type')!, 'content-length': String(body.byteLength), ...portalTestHeaders(server) } });
 }
 const list = async (principal: Principal) => c.portalCredentialsResponseSchema.parse(
   await answerFor(await send(app(principal), 'GET', '/api/portal/credentials'), principal.kind === 'member' ? principal.scope.householdId : '', 'list')).data;

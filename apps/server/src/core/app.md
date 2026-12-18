@@ -61,10 +61,13 @@ installs receive it with an image update.
 
 Body limits run before tenant resolution and route parsing. Routes allowing more
 than 1 MiB require a valid `Content-Length` and refuse transfer encoding before
-reading the body. This covers join forms, signature admission and CSV uploads.
-A body over its cap answers `Request too large`, except where the route has its
-own refusal in `refusals`: the display document upload answers with its own
-too-large reason (`documentUploadTooLarge`), as the route itself would.
+reading the body. This covers join forms, signature admission, CSV uploads, display
+and waiver documents, credential proofs, and a website design's save and images. A
+route with a cap of its own above 1 MiB needs an entry in `defaultBodyLimits`
+(`body-limit.ts`), or the default refuses its body first; `body-limit.test.ts`
+fails without one. A body over its cap answers `Request too large`, except where
+the route has its own refusal in `refusals`: display documents, credential proofs
+and waiver PDFs answer with their own too-large message, as the route itself would.
 
 ## Content-Security-Policy reports
 

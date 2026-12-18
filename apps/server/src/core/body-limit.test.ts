@@ -1,14 +1,39 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
+import type { MiddlewareHandler } from 'hono';
+import { credentialSubmissionContracts, portalCredentialContracts, websiteContracts } from '@plaingym/shared/contracts';
 import { createApp } from './app.js';
+import { areaContributions } from './registry-areas.js';
+import type { Principal } from './context.js';
+import type { RouteRegistration } from './registry.js';
+/* eslint-disable no-restricted-imports -- The feature module's routes have limits of their own, so these tests need them too. */
+import { websiteModule } from '../modules/website/index.js';
+import { createDesignSettingsRoutes } from '../modules/website/design.routes.js';
+import type { DesignService } from '../modules/website/design.service.js';
+/* eslint-enable no-restricted-imports */
+import { createCredentialSubmissionsRoutes } from '../areas/credentials/submissions.routes.js';
+import type { CredentialSubmissionsService } from '../areas/credentials/submissions.js';
+import { createPortalCredentialRoutes } from '../areas/portal/credentials.routes.js';
+import type { PortalCredentialService } from '../areas/portal/credentials.js';
 import { TestClock } from './clock.js';
-import { defaultBodyLimits } from './body-limit.js';
-import { proofUploadBytes } from '../areas/credentials/proofs.js';
+import { defaultBodyLimits, websiteDesignAssetBytes } from './body-limit.js';
+import { proofTooLarge, proofUploadBytes } from '../areas/credentials/proofs.js';
 import { documentUploadBytes } from '../areas/displays/documents.js';
 
-function fixture() {
+/** Every cap a route sets for itself with `bodyLimit`, found from the middleware it returns. */
+const ownCaps = vi.hoisted(() => new WeakMap<object, number>());
+vi.mock('hono/body-limit', async (importOriginal) => {
+  const original = await importOriginal<typeof import('hono/body-limit')>();
+  return { ...original, bodyLimit: (options: Parameters<typeof original.bodyLimit>[0]) => {
+    const middleware = original.bodyLimit(options);
+    ownCaps.set(middleware, (options as { maxSize: number }).maxSize);
+    return middleware;
+  } };
+});
+
+function fixture(routes: readonly RouteRegistration[] = [], principal: Principal = { kind: 'anonymous' }) {
   let reached = 0;
-  const app = createApp({ clock: new TestClock('2026-01-01T00:00:00Z'),
+  const app = createApp({ clock: new TestClock('2026-01-01T00:00:00Z'), contributions: { routes },
     resolveGym: async (context, next) => {
       context.set('context', { ...context.get('context'), gym: { gymId: 'gym', timezone: 'UTC', enabledModules: new Set() } });
       await next();
@@ -16,6 +41,7 @@ function fixture() {
     // Stands in for the auth dispatch, which parses the body itself.
     session: async (context, next) => {
       if (context.req.path.startsWith('/api/auth/')) { reached++; return context.json({ bytes: (await context.req.arrayBuffer()).byteLength }); }
+      context.set('context', { ...context.get('context'), principal });
       await next();
     },
     authorize: () => async (_context, next) => { await next(); },
@@ -95,4 +121,80 @@ it('answers an oversized display document upload with the route\'s own reason, a
   const other = await post(app, '/api/members', new Uint8Array(defaultBodyLimits.default + 1));
   expect(other.status).toBe(400);
   expect(await other.json()).toMatchObject({ error: { code: 'invalid_request', message: 'Request too large' } });
+});
+const typeId = '00000000-0000-7000-8000-000000000001', memberId = '00000000-0000-7000-8000-000000000002';
+const householdId = '00000000-0000-7000-8000-000000000003';
+const staff: Principal = { kind: 'staff', userId: 'staff', gymId: 'gym', roles: ['owner'] };
+const member: Principal = { kind: 'member', userId: 'member', scope: { gymId: 'gym', householdId, role: 'member', memberId } };
+/** The routes as registered, over services that record the file they are given. */
+function uploads() {
+  const files: number[] = [];
+  const submitted = (bytes: Uint8Array | null) => {
+    files.push(bytes!.byteLength);
+    return Promise.resolve({ data: { id: memberId, typeId, number: null, issuedOn: null, expiresOn: null, status: 'pending' as const, state: 'pending' as const,
+      hasProof: true, rejectionReason: null, verifiedAt: null, createdAt: '2026-01-01T00:00:00.000Z' } });
+  };
+  const own = { submitOwn: (_actor: unknown, _input: unknown, bytes: Uint8Array | null) => submitted(bytes) } as unknown as CredentialSubmissionsService;
+  const portal = { submit: (_identity: unknown, _input: unknown, bytes: Uint8Array | null) => submitted(bytes) } as unknown as PortalCredentialService;
+  const designs = { uploadAsset: (_context: unknown, input: { base64: string }) => {
+    files.push(Buffer.from(input.base64, 'base64').byteLength);
+    return Promise.resolve({ draft: null, published: null, previous: null });
+  } } as unknown as DesignService;
+  const unused = () => Promise.reject(new Error('not used'));
+  return { files, routes: [...createCredentialSubmissionsRoutes(own), ...createPortalCredentialRoutes(portal),
+    ...createDesignSettingsRoutes({ designs: () => designs, preview: unused, kit: unused })] };
+}
+async function form(fields: Record<string, string>, size: number) {
+  const data = new FormData();
+  for (const [name, value] of Object.entries(fields)) data.set(name, value);
+  data.set('file', new Blob([new Uint8Array(size)]), 'card.jpg');
+  const encoded = new Request('http://localhost/', { method: 'POST', body: data });
+  return { body: new Uint8Array(await encoded.arrayBuffer()), type: encoded.headers.get('content-type')! };
+}
+it.each([
+  ['a staff member\'s', credentialSubmissionContracts.submitOwn.path, staff, { typeId }],
+  ['a member\'s', portalCredentialContracts.submit.path, member, { typeId, memberId }],
+] as const)('takes %s own 3 MB proof and refuses one over the proof size with the proof\'s message', async (_who, path, principal, fields) => {
+  const { files, routes } = uploads(), { app } = fixture(routes, principal);
+  const send = async (size: number) => {
+    const { body, type } = await form(fields, size);
+    return post(app, path, body, { 'content-type': type, 'x-portal-household': householdId });
+  };
+  const taken = await send(3_000_000);
+  expect(taken.status, await taken.clone().text()).toBe(200);
+  expect(files).toEqual([3_000_000]);
+  const refused = await send(proofUploadBytes + 1);
+  expect(refused.status).toBe(400);
+  expect(await refused.json()).toMatchObject({ error: { code: 'invalid_request', message: proofTooLarge().message, details: { reason: ['too_large'] } } });
+  expect(files).toHaveLength(1);
+});
+it('takes a 1.5 MB website design image and refuses one over the route\'s own limit', async () => {
+  const { files, routes } = uploads(), { app } = fixture(routes, staff);
+  const send = (size: number) => post(app, websiteContracts.uploadDesignAsset.path,
+    JSON.stringify({ revision: null, name: 'hero.jpg', base64: Buffer.alloc(size).toString('base64') }));
+  const taken = await send(1_500_000);
+  expect(taken.status, await taken.clone().text()).toBe(200);
+  expect(files).toEqual([1_500_000]);
+  const refused = await send(websiteDesignAssetBytes);
+  expect(refused.status).toBe(400);
+  expect(await refused.json()).toMatchObject({ error: { code: 'invalid_request', message: 'Request too large' } });
+  expect(files).toHaveLength(1);
+});
+it('has a body limit entry at least as large as every registered route\'s own limit above the default', () => {
+  const routes = [...(areaContributions.routes ?? []), ...websiteModule.routes, ...websiteModule.settingsRoutes];
+  const tableFor = (path: string) => Object.entries(defaultBodyLimits.routes).find(([key]) => key.endsWith('/*')
+    ? path === key.slice(0, -2) || path.startsWith(key.slice(0, -1)) : path === key)?.[1] ?? defaultBodyLimits.default;
+  const missing: string[] = [];
+  let seen = 0;
+  for (const { definition } of routes) {
+    const middleware = ([] as unknown[]).concat(definition.middleware ?? []) as MiddlewareHandler[];
+    const own = Math.max(0, ...middleware.map((entry) => ownCaps.get(entry) ?? 0));
+    if (own <= defaultBodyLimits.default) continue;
+    seen++;
+    // A path parameter is any non-empty segment.
+    const path = definition.path.replace(/\{[^}]+\}/g, 'x');
+    if (tableFor(path) < own) missing.push(`${definition.method} ${definition.path} (${own})`);
+  }
+  expect(seen).toBeGreaterThan(5);
+  expect(missing).toEqual([]);
 });

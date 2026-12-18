@@ -160,7 +160,8 @@ describe('upload warnings', () => {
   it('keeps a stylesheet and answers what is worth checking, until the draft is published', async () => {
     const save = async (css: string, revision: number | null): Promise<WebsiteDesignState> => {
       const response = await app(gymB, staff(gymB)).request(origin + '/api/website/design', { method: 'PUT',
-        headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify({ revision, mode: 'extend', css }) });
+        headers: { origin, 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(JSON.stringify({ revision, mode: 'extend', css }))) },
+        body: JSON.stringify({ revision, mode: 'extend', css }) });
       expect(response.status, await response.clone().text()).toBe(200);
       return (await response.json() as { data: WebsiteDesignState }).data;
     };

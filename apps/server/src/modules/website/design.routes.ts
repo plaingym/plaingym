@@ -7,6 +7,7 @@ import { websiteContracts, websiteDesignResponseSchema } from '@plaingym/shared/
 import type { RequestEnvironment } from '../../core/context.js';
 import type { MutationContext } from '../../core/interfaces/common.js';
 import { route, type RouteRegistration } from '../../core/registry.js';
+import { websiteDesignAssetBytes, websiteDesignSaveBytes } from '../../core/body-limit.js';
 import type { DesignService } from './design.service.js';
 import { sitePages, type ExtraPage, type SitePage } from './site.page.js';
 
@@ -69,11 +70,11 @@ export function createDesignSettingsRoutes(options: DesignRouteOptions): readonl
   const contract = <K extends keyof typeof websiteContracts>(key: K) => websiteContracts[key];
   return [
     route({ ...contract('design'), responses: designResponses }, async (c) => respond(c, options.designs().state(staff(c).gymId))),
-    route({ ...contract('saveDesign'), middleware: refusedBody(1_300_000), request: json(contract('saveDesign').body), responses: designResponses },
+    route({ ...contract('saveDesign'), middleware: refusedBody(websiteDesignSaveBytes), request: json(contract('saveDesign').body), responses: designResponses },
       async (c) => respond(c, options.designs().save(staff(c), c.req.valid('json')))),
     route({ ...contract('discardDesign'), request: json(contract('discardDesign').body), responses: designResponses },
       async (c) => respond(c, options.designs().discard(staff(c), c.req.valid('json')))),
-    route({ ...contract('uploadDesignAsset'), middleware: refusedBody(2_900_000), request: json(contract('uploadDesignAsset').body), responses: designResponses },
+    route({ ...contract('uploadDesignAsset'), middleware: refusedBody(websiteDesignAssetBytes), request: json(contract('uploadDesignAsset').body), responses: designResponses },
       async (c) => respond(c, options.designs().uploadAsset(staff(c), c.req.valid('json')))),
     route({ ...contract('removeDesignAsset'), request: json(contract('removeDesignAsset').body), responses: designResponses },
       async (c) => respond(c, options.designs().removeAsset(staff(c), c.req.valid('json')))),

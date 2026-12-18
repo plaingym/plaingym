@@ -80,7 +80,8 @@ function app(gymId = gymA, principal: Principal = { kind: 'anonymous' }) {
 }
 const get = (path: string, target = app()) => target.request(origin + path, { headers: { accept: 'text/html' } });
 const send = (method: string, path: string, body: unknown, target = app(gymA, staff(gymA))) =>
-  target.request(origin + path, { method, headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  target.request(origin + path, { method, body: JSON.stringify(body),
+    headers: { origin, 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(JSON.stringify(body))) } });
 const state = async (response: Response) => { expect(response.status, await response.clone().text()).toBe(200); return (await response.json() as { data: WebsiteDesignState }).data; };
 const refusal = async (response: Response) => (await response.json() as { error: { details: Record<string, string[]> } }).error.details;
 const owner = { gymId: gymA, actor: { kind: 'system' as const } };

@@ -115,12 +115,11 @@ purpose; `originFor` must give the gym's canonical HTTP(S) origin. The area
 registrations mount its download route. Without this option, document uploads and publication
 are unavailable; text templates continue to work.
 
-The app composition must also pass `bodyLimits` with `defaultBodyLimits` and its
-route entries preserved, adding `/api/waivers/template-documents` with
-`documentByteLimit` from `infra/pdf/document.ts` (10 MiB); `core/runtime.ts` does
-both. Without it the app's default 1 MiB cap would reject larger documents before
-the waiver handler. Like other
-large uploads, this route requires a valid `Content-Length` and refuses transfer
+The app's body limits (`defaultBodyLimits` in `core/body-limit.ts`) allow
+`/api/waivers/template-documents` up to `documentByteLimit` from
+`infra/pdf/document.ts` (10 MiB), and a composition passing its own `bodyLimits` must
+keep that entry: the default 1 MiB cap would reject larger documents before
+the waiver handler. Like other large uploads, this route requires a valid `Content-Length` and refuses transfer
 encoding before reading the body.
 
 `configureWaivers` also configures the prewired daily image-sweep registration.
