@@ -40,7 +40,7 @@ member's records first (deletion moves those a linked staff profile keeps before
   member see the same records. `asOfDay` counts only records issued on or before the day (or without an issue date),
   for a backdated promotion. `formerStaffProfiles` names the profiles whose login holds no staff role any more (a
   profile without a login is current), through the pure `formerFromRows`, which the report (joining profiles to roles in its one statement) and `recordHolders` both use. `recordHolders` decides which
-  holder lists a record by the report's rule: an active or frozen member holds a member type's records (kept on their
+  holder lists a record by the report's rule (its optional `memberStatuses` argument names the statuses that count, active and frozen by default): an active or frozen member holds a member type's records (kept on their
   row or on a profile linked to them), a staff type's go to a current profile (the one they sit on, else one linked to
   the member they sit on), and a type both hold goes to the member while listed, else to the profile; nobody else
   holds one, so it is left out.
@@ -180,7 +180,8 @@ Both are off until a gym turns them on, and neither ever names a restricted type
   requires, read through `unmetCoachingBySession` in `requirements.ts`, the check `coachLapses` makes, without
   restricted types). Each record is listed under the holder `recordHolders` gives it, the one the Credentials report
   lists it under: the records of a member type whose member isn't active or frozen (a trial, visitor or prospect, or a
-  cancelled or erased member), and a staff type's records with no current profile, are left out; a current coach linked to a cancelled member keeps the records sitting on the member. The run
+  cancelled or erased member; the waiting section passes `waitingMemberStatuses`, so it keeps a trial, visitor or
+  prospect member's submission), and a staff type's records with no current profile, are left out; a current coach linked to a cancelled member keeps the records sitting on the member. The run
   emails each staff login with `credentials.manage`, one message per address under
   `credentials.digest:<monday>:<address digest>`, and sends nothing while it is off or every section is empty.
 * `reminders.jobs.ts` registers the scan (`credentials.reminders.scan`, daily `20 8 * * *`, batch lane), the send

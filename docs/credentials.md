@@ -224,11 +224,12 @@ Monday at 08:00 in the gym's time zone it emails each owner, admin and front des
   coach badge, so the two always name the same coaches and types; each line gives the coach's first such class
   and how many there are.
 
-Restricted types are never in it, since front desk gets it too. The expiring, lapsed and waiting sections also leave
-out the records of a type members hold when the member isn't active or frozen (a trial, visitor or prospect, or a
-cancelled or erased member, as on the Credentials report), and records of a staff type that no current coach holds. Each record is listed under the same holder as on the Credentials report: a current coach linked to a cancelled
+Restricted types are never in it, since front desk gets it too. The expiring and lapsed sections leave out the records
+of a type members hold when the member isn't active or frozen (a trial, visitor or prospect, or a cancelled or erased
+member, as on the Credentials report). The waiting section lists a trial, visitor or prospect member's submission too,
+so it doesn't sit unseen; it still leaves out a cancelled or erased member's. All three leave out records of a staff type that no current coach holds. Each record is listed under the same holder as on the Credentials report: a current coach linked to a cancelled
 member still has the records kept on that member, a former coach's records of a type members hold stay in under the
-active or frozen member they are linked to, and a former profile's record of a staff type counts for a current profile
+active or frozen member they are linked to (in the waiting section, also a trial, visitor or prospect member), and a former profile's record of a staff type counts for a current profile
 linked to the same member. A week with nothing in any section sends nothing.
 Each address gets one digest per week: a job that retries, or a schedule catching up after a restart, doesn't send a
 second.

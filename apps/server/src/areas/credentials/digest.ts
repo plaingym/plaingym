@@ -11,7 +11,7 @@ import { personLocale, withLocale } from '../../core/language.js';
 import { readGymLocale } from '../../core/tenancy-locale.js';
 import { createEmailDeliveries, deliveryAcceptance, recipientDigest } from '../../infra/email/index.js';
 import { digestSections, renderCredentialDigest, type DigestLine, type DigestSection } from '../../emails/credentials/reminders.js';
-import { readHolderStandings, recordHolders, type CredentialHolderKey, type CredentialRecordRow } from './holders.query.js';
+import { readHolderStandings, recordHolders, waitingMemberStatuses, type CredentialHolderKey, type CredentialRecordRow } from './holders.query.js';
 import type { CredentialNoticeOptions } from './reminders.js';
 import { unmetCoachingBySession } from './requirements.js';
 import { credentialDay } from './state.js';
@@ -75,10 +75,12 @@ export async function composeDigest(tx: Transaction, today: string, now: Date, t
     lte(credentialRecords.expiresOn, addDays(today, digestWindowDays)))).orderBy(asc(credentialRecords.expiresOn), asc(credentialRecords.id)) : [];
   const pendingRows = await tx.select().from(credentialRecords).where(and(inArray(credentialRecords.typeId, typeIds),
     eq(credentialRecords.status, 'pending'))).orderBy(asc(credentialRecords.createdAt), asc(credentialRecords.id));
-  const holderOf = await recordHolders(tx, [...datedRows, ...pendingRows], kinds);
-  const keep = (rows: readonly CredentialRecordRow[]) =>
+  // The waiting section also lists a trial, visitor or prospect member's submission; the dated sections keep the report's rule.
+  const datedHolderOf = await recordHolders(tx, datedRows, kinds);
+  const pendingHolderOf = await recordHolders(tx, pendingRows, kinds, waitingMemberStatuses);
+  const keep = (rows: readonly CredentialRecordRow[], holderOf: (row: CredentialRecordRow) => CredentialHolderKey | null) =>
     rows.flatMap(row => { const holder = holderOf(row); return holder ? [{ row, holder }] : []; });
-  const dated = keep(datedRows), pending = keep(pendingRows);
+  const dated = keep(datedRows, datedHolderOf), pending = keep(pendingRows, pendingHolderOf);
   const standings = await readHolderStandings(tx, { today, typeIds: expiring, includeRestricted: false,
     memberIds: dated.flatMap(({ holder }) => holder.kind === 'member' ? [holder.id] : []),
     staffProfileIds: dated.flatMap(({ holder }) => holder.kind === 'staff' ? [holder.id] : []) });

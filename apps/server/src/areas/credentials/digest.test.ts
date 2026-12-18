@@ -127,6 +127,25 @@ describe('the staff digest and the coaching requirement', () => {
     expect(lines('expiring', 'Coaching license')).toEqual([]);
   });
 
+  it('lists a trial, visitor or prospect member\'s waiting submission, but not their expiring record, a cancelled or an erased member\'s', async () => {
+    const waiver = await type({ name: 'Photo release', holders: 'members' });
+    const people = await Promise.all([
+      factory('members', gymId, { firstName: 'Tess', lastName: 'Trial', status: 'trial' }),
+      factory('members', gymId, { firstName: 'Vic', lastName: 'Visitor', status: 'visitor' }),
+      factory('members', gymId, { firstName: 'Pia', lastName: 'Prospect', status: 'prospect' }),
+      factory('members', gymId, { firstName: 'Cal', lastName: 'Cancelled', status: 'cancelled' }),
+      factory('members', gymId, { firstName: 'Eve', lastName: 'Erased', status: 'trial', anonymizedAt: new Date('2026-03-01T12:00:00Z') }),
+    ]);
+    for (const member of people) {
+      await record({ typeId: waiver.id, memberId: member.id, status: 'pending', expiresOn: '2027-03-20' });
+      await record({ typeId: waiver.id, memberId: member.id, expiresOn: '2026-03-20' });
+    }
+    const sections = await digest();
+    const lines = (section: keyof typeof sections) => sections[section].lines.filter(line => line.type === 'Photo release').map(line => line.holder).sort();
+    expect(lines('pending')).toEqual(['Pia Prospect', 'Tess Trial', 'Vic Visitor']);
+    expect(lines('expiring')).toEqual([]);
+  });
+
   it('judge a class already held by the records as they stood on its day, so a later credential gives it no badge', async () => {
     const required = await type({ name: 'Past class license', requiredToCoach: 'all' });
     const profile = await coach('Coach Later');

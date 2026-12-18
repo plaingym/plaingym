@@ -149,16 +149,22 @@ export function formerFromRows(rows: readonly StaffProfileRoleRow[]): Set<string
   return former;
 }
 
+/** The member statuses the Credentials report lists: active and frozen. */
+export const reportMemberStatuses: ReadonlySet<string> = new Set(['active', 'frozen']);
+/** Every member status but cancelled: the digest's waiting-for-review section lists a trial, visitor or prospect too. */
+export const waitingMemberStatuses: ReadonlySet<string> = new Set(['prospect', 'trial', 'active', 'frozen', 'visitor']);
+
 /**
- * Which holder each record is listed under, by the rule the Credentials report lists holders by. A member who is active
- * or frozen (and not erased) holds a member type's records, kept on their own row or on a staff profile linked to them,
+ * Which holder each record is listed under, by the rule the Credentials report lists holders by. A member whose status is
+ * in `memberStatuses` (active or frozen by default; never an erased one) holds a member type's records, kept on their own row or on a staff profile linked to them,
  * a former one included. A staff type's records go to a current staff profile (a login with a staff role, or none): the
  * profile they sit on, else a current profile linked to the member they sit on, so a cancelled member's records still
  * reach their current coach. A type both hold goes to the member while they are listed, else to the profile. Null when
  * nobody holds it: a member who left, or a staff-only type with no current profile. Reads inside the caller's `forGym`.
  */
 export async function recordHolders(tx: Transaction, records: readonly CredentialRecordRow[],
-  kinds: { readonly memberTypes: ReadonlySet<string>; readonly staffTypes: ReadonlySet<string> }) {
+  kinds: { readonly memberTypes: ReadonlySet<string>; readonly staffTypes: ReadonlySet<string> },
+  memberStatuses: ReadonlySet<string> = reportMemberStatuses) {
   const profileIds = [...new Set(records.flatMap(record => record.staffProfileId ? [record.staffProfileId] : []))];
   const memberOfProfile = new Map<string, string>();
   for (const ids of pieces(profileIds)) for (const row of await tx.select({ id: staffProfiles.id, memberId: staffProfiles.memberId })
@@ -167,7 +173,7 @@ export async function recordHolders(tx: Transaction, records: readonly Credentia
   const listed = new Set<string>(), linked = new Map<string, string[]>();
   for (const ids of pieces(memberIds)) {
     for (const row of await tx.select({ id: members.id, status: members.status, anonymizedAt: members.anonymizedAt })
-      .from(members).where(inArray(members.id, ids))) if (!row.anonymizedAt && (row.status === 'active' || row.status === 'frozen')) listed.add(row.id);
+      .from(members).where(inArray(members.id, ids))) if (!row.anonymizedAt && memberStatuses.has(row.status)) listed.add(row.id);
     for (const row of await tx.select({ id: staffProfiles.id, memberId: staffProfiles.memberId }).from(staffProfiles)
       .where(inArray(staffProfiles.memberId, ids)).orderBy(asc(staffProfiles.id))) linked.set(row.memberId!, [...linked.get(row.memberId!) ?? [], row.id]);
   }
