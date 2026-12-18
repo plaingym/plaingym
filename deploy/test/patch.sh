@@ -84,12 +84,25 @@ case "$*" in
   *' ps -q tunnel'|*' ps -q --status running tunnel') [ "${TUNNEL_STATE:-running}" != running ] || echo tunnel-1 ;;
   *' ps -a -q tunnel') [ "${TUNNEL_STATE:-running}" = none ] || echo tunnel-1 ;;
   'inspect tunnel-1 '*) if [ "${FAIL_AT:-}" = tunnel_settle ]; then echo 'running 1'; else echo 'running 0'; fi ;;
-  # The updater sidecar's container, and the one that moves it to another image (REPLACER=1: it exists).
-  *' ps -a -q updater') echo updater-1 ;;
+  # The updater sidecar's container (UPDATER=none: there is none), which runs the image UPDATER_RUNNING, and the one that
+  # moves it to another image (REPLACER=1: it exists).
+  *' ps -a -q updater'|*' ps -q updater') [ "${UPDATER:-}" = none ] || echo updater-1 ;;
   'inspect --format {{index .Config.Labels "com.docker.compose.project"}} updater-1') echo plaingym ;;
+  'inspect --format {{.Image}} {{index .Config.Labels "com.docker.compose.project"}} updater-1') echo "$PREVIOUS_ID plaingym" ;;
+  'inspect --format {{.State.Running}} {{.Config.Image}} {{.Image}} updater-1') echo "true ${UPDATER_RUNNING:-none} $PREVIOUS_ID" ;;
+  # An updater container that was replaced since.
+  'inspect '*' updater-0') exit 1 ;;
   'container inspect plaingym-updater-replace') [ -n "${REPLACER:-}" ] ;;
+  # REPLACER=waiting: it runs, started for this updater; gone: it runs, started for updater-0; stopped: it doesn't run.
+  'container inspect --format {{.State.Running}} {{index .Config.Cmd 4}} plaingym-updater-replace')
+    case "${REPLACER:-}" in waiting) echo 'true updater-1' ;; gone) echo 'true updater-0' ;; stopped) echo 'false updater-0' ;; *) exit 1 ;; esac ;;
   # REPLACER=dead: it exists, but Docker can't start it.
   'start plaingym-updater-replace') [ "${REPLACER:-}" != dead ] ;;
+  # REPLACER_RM=fails: Docker can't remove it; halfway: nor then, and the failed removal leaves it dead.
+  'rm -f plaingym-updater-replace') case "${REPLACER_RM:-}" in fails|halfway) exit 1 ;; esac ;;
+  'container inspect --format {{.State.Dead}} plaingym-updater-replace') if [ "${REPLACER_RM:-}" = halfway ]; then echo true; else echo false; fi ;;
+  # The move's container by the folder it mounts: FOLDER_REPLACER names it; unknown: Docker doesn't answer.
+  'ps -a --filter volume='*) [ "${FOLDER_REPLACER:-}" != unknown ] || exit 1; [ -z "${FOLDER_REPLACER:-}" ] || echo "$FOLDER_REPLACER" ;;
   # UPDATER_CONFIG=broken: Compose can't read the install's own files; else they name the image UPDATER_IMAGE gives.
   *' config --images updater') if [ "${UPDATER_CONFIG:-}" = broken ]; then echo 'required variable GYM_DOMAIN is missing a value' >&2; exit 1; fi
     printf '%s\n' "${UPDATER_IMAGE:-}" ;;
@@ -153,6 +166,8 @@ case "$*" in
       # CURRENT_LABEL=none: the running image has no version label (installed with --unsigned, say).
       *) if [ "${CURRENT_LABEL:-}" = none ]; then echo; else echo "${CURRENT_LABEL:-v1.2.3}"; fi ;;
     esac ;;
+  # An updater image's digest in its repository matches the signed one only where a case gives it.
+  'image inspect '*/updater:*RepoDigests*) echo "${UPDATER_REPO_DIGEST:-none}" ;;
   'image inspect '*RepoDigests*) echo "${REPO_DIGEST:-ghcr.io/example/app@$DIGEST}"; echo 'ghcr.io/example/app@sha256:0000000000000000000000000000000000000000000000000000000000000000' ;;
   # An image is there until it is removed.
   'image inspect '*) [ ! -e "$FIXTURES/removed" ] || ! grep -qxF "$3" "$FIXTURES/removed" ;;
@@ -2749,6 +2764,51 @@ grep -qF "set UPDATER_IMAGE=$updater_v3 in .env" "$temporary/output"
 [ ! -e "$case_dir/.updater-replacing" ]
 called 'rm -f plaingym-updater-replace'
 called 'auto-update check'
+# No updater container, as while Compose recreates it: .env's COMPOSE_PROJECT_NAME names the move's container, or else
+# the folder it mounts does. A run by hand starts it again and leaves the marker it needs to finish.
+make_install updater-move-no-updater
+printf '%s\t%s\t%s\n\n' "$updater_v5" "$updater_v3" "$PREVIOUS_ID" > "$case_dir/.updater-replacing"
+expect_status 1 UPDATER=none FOLDER_REPLACER=gym-updater-replace "$target"
+grep -qF "The updater's move to $updater_v5 was cut short and is finishing; this run does nothing." "$temporary/output"
+called "^ps -a --filter volume=$case_dir --filter volume=$case_dir --filter name=-updater-replace"
+called 'start gym-updater-replace'
+[ -s "$case_dir/.updater-replacing" ]
+# Reached through a link, the folder is looked up by its own path too, which is the one the container mounts.
+ln -s "$case_dir" "$temporary/linked-install"
+: > "$CALLS"
+status=0
+env UPDATER=none FOLDER_REPLACER=gym-updater-replace sh "$temporary/linked-install/update.sh" "$target" > "$temporary/output" 2>&1 || status=$?
+[ "$status" -eq 1 ]
+called "^ps -a --filter volume=$temporary/linked-install --filter volume=$case_dir --filter name=-updater-replace"
+called 'start gym-updater-replace'
+[ -s "$case_dir/.updater-replacing" ]
+printf 'COMPOSE_PROJECT_NAME=plaingym\n' >> "$case_dir/.env"
+: > "$CALLS"
+expect_status 1 UPDATER=none REPLACER=1 "$target"
+called 'start plaingym-updater-replace'
+never '^ps -a --filter volume='
+[ -s "$case_dir/.updater-replacing" ]
+pinned ghcr.io/example/app:v1.2.3
+# While Docker doesn't say whether there is one, or can neither start nor remove it, the marker stays too.
+: > "$CALLS"
+expect_status 75 UPDATER=none FOLDER_REPLACER=unknown UPDATE_BUSY_STATUS=75 --request
+grep -qF "Docker didn't say whether the updater's move to $updater_v5" "$temporary/output"
+[ -s "$case_dir/.updater-replacing" ]
+expect_status 75 UPDATER=none REPLACER=dead REPLACER_RM=fails UPDATE_BUSY_STATUS=75 --request
+grep -qF 'Docker could neither start nor remove its container plaingym-updater-replace' "$temporary/output"
+[ -s "$case_dir/.updater-replacing" ]
+never 'auto-update check'
+# With none, the run goes on as it does beside an updater.
+expect_status 0 UPDATER=none --request
+grep -qF "set UPDATER_IMAGE=$updater_v3 in .env" "$temporary/output"
+[ ! -e "$case_dir/.updater-replacing" ]
+# One a failed removal left dead never starts again, so it can't hold up every later run either.
+make_install updater-move-half-removed
+printf '%s\t%s\t%s\n\n' "$updater_v5" "$updater_v3" "$PREVIOUS_ID" > "$case_dir/.updater-replacing"
+expect_status 0 REPLACER=dead REPLACER_RM=halfway UPDATE_BUSY_STATUS=75 --request
+grep -qF "set UPDATER_IMAGE=$updater_v3 in .env" "$temporary/output"
+[ ! -e "$case_dir/.updater-replacing" ]
+called 'auto-update check'
 # The move's container: a wait for the update lock that ends never replaces a record no run has printed yet, and the
 # container removes itself however it ends (Docker would start it again).
 replace_script=$(sed -n "/^updater_replace_script='/,/^ended \"\$?\"'\$/p" "$source_dir/update.sh" | sed "1s/^updater_replace_script='//; \$s/'\$//")
@@ -2765,6 +2825,49 @@ called 'rm -f plaingym-updater-replace'
 rm -f "$case_dir/.updater-replaced"
 PATH="$temporary/busy-lock:$PATH" COMPOSE_PROJECT_NAME=plaingym sh -c "$replace_script" updater-replace "$case_dir" updater-1 "$updater_v5" 'Update now: updated from v1.2.3 to v1.2.5.' || true
 printf 'waited\t%s\t-\t-\nUpdate now: updated from v1.2.3 to v1.2.5.\n' "$updater_v5" | cmp -s - "$case_dir/.updater-replaced"
+# The move's container, started for the updater container CONTAINER, with the install's own lib.sh, expecting STATUS.
+move() { # STATUS CONTAINER
+  status=0
+  COMPOSE_PROJECT_NAME=plaingym sh -c "$replace_script" updater-replace "$case_dir" "$2" "$updater_v5" \
+    'Update now: updated from v1.2.3 to v1.2.5.' > "$temporary/output" 2>&1 || status=$?
+  [ "$status" -eq "$1" ] || { echo "Expected the move to exit $1, got $status" >&2; exit 1; }
+}
+# One that can't remove itself is never started again, and one that can needs no such change.
+make_install updater-move-not-removed
+printf 'UPDATER_IMAGE=%s\n' "$updater_v5" >> "$case_dir/.env"
+move 0 updater-0
+called 'rm -f plaingym-updater-replace'
+never 'update --restart=no'
+REPLACER_RM=fails; export REPLACER_RM
+move 0 updater-0
+unset REPLACER_RM
+called 'update --restart=no plaingym-updater-replace'
+[ ! -e "$case_dir/.updater-replaced" ] && [ ! -e "$case_dir/.updater-replacing" ]
+# A full disk: the move changes nothing and leaves a record, which the updater's next run prints.
+make_install updater-move-unwritten
+printf 'UPDATER_IMAGE=%s\n' "$updater_v5" >> "$case_dir/.env"
+ln -s /dev/full "$case_dir/.updater-replacing.next"
+UPDATER_RUNNING=$updater_v3; export UPDATER_RUNNING
+move 1 updater-1
+grep -qF "The updater did not move to $updater_v5, because the move could not write in the project folder" "$temporary/output"
+printf 'failed\t%s\t%s\tunwritten\nUpdate now: updated from v1.2.3 to v1.2.5.\n' "$updater_v5" "$updater_v3" | cmp -s - "$case_dir/.updater-replaced"
+[ ! -e "$case_dir/.updater-replacing" ] && [ ! -L "$case_dir/.updater-replacing.next" ]
+never ' up -d '
+never 'exec updater-1 '
+called 'rm -f plaingym-updater-replace'
+expect_status 0 --request
+grep -qF "The updater did not move to $updater_v5, because the move could not write in the project folder; it stays on $updater_v3 and moves with the project's next start." "$temporary/output"
+if grep -q 'did not keep running' "$temporary/output"; then echo 'Said a move that never started had failed to run.' >&2; exit 1; fi
+never 'image rm '
+[ ! -e "$case_dir/.updater-replaced" ]
+# Where the record can't be written either, the line goes to the updater's own log.
+ln -s /dev/full "$case_dir/.updater-replacing.next"
+ln -s /dev/full "$case_dir/.updater-replaced.next"
+move 1 updater-1
+called '^exec updater-1 sh -c printf .* > /proc/1/fd/2 sh The updater did not move to '
+[ ! -e "$case_dir/.updater-replaced" ] && [ ! -L "$case_dir/.updater-replaced.next" ]
+never ' up -d '
+unset UPDATER_RUNNING
 # An update that pins the release's updater image checks it first. One this run pulled that doesn't match its signed
 # digest is removed again, and the updater stays on its image.
 updater_install() { # NAME
@@ -2793,5 +2896,23 @@ grep -qF 'required variable GYM_DOMAIN is missing a value' "$temporary/output"
 grep -qF "Compose could not read this install's Compose files (the error above), so the updater stays on its image." "$temporary/output"
 if grep -q 'name an image for the updater' "$temporary/output"; then echo 'Called a Compose error an own updater image.' >&2; exit 1; fi
 never ' pull updater'
+# The run's end starts the move's container. One left over, stopped or started again for an updater container that is
+# gone, goes first; one that waits to move this updater stays the only one.
+for left in none stopped gone waiting; do
+  updater_install "updater-move-after-$left"
+  expect_status 0 "REPLACER=$left" "UPDATER_REPO_DIGEST=ghcr.io/example/updater@${updater_v5##*@}" --patch --now
+  recorded '--result updated --from v1.2.3 --to v1.2.5'
+  grep -qx "UPDATER_IMAGE=$updater_v5" "$case_dir/.env"
+  if [ "$left" = waiting ]; then
+    grep -qF "is waiting for the update lock; it moves to the image .env names, $updater_v5." "$temporary/output"
+    never 'rm -f plaingym-updater-replace'
+    never '^run -d '
+    continue
+  fi
+  grep -qxF "Once this run ends, the updater moves to $updater_v5." "$temporary/output"
+  called '^run -d --restart unless-stopped --name plaingym-updater-replace '
+  if [ "$left" = none ]; then never '^rm -f plaingym-updater-replace'
+  else [ "$(line_of '^rm -f plaingym-updater-replace')" -lt "$(line_of '^run -d ')" ]; fi
+done
 
-echo 'PASS:patch selection,signature, digest and migration checks, setting off, skipped snapshot, rollback, window, pending results; signed host generations, tampering, partial failure, interruption and rollback; PostgreSQL and Caddy image updates, checks, restores and the marker, pulled images that never ran, a failed restore after a killed automatic update, and an edited compose.yaml image line; the tunnel'"'"'s image, moved only where compose.yaml has its service and started only where it ran, its failed swap, restore and marker; the nightly channel; the updater updating itself, labels it does not understand, and restoring the old updater; Update now (--request), its refusals and their trigger, its settle and rollback, its failed rollbacks and their recovery reported once, its marker beside a recovery record, and an interrupted nightly run it finishes; Update now'"'"'s marker, reported as Update now by the run that finishes it, an update by hand settling its attempt included; the updater'"'"'s move to a release'"'"'s image, its record and the run'"'"'s result, the images it leaves, a move cut short, and an unreported record a wait keeps.'
+echo 'PASS:patch selection,signature, digest and migration checks, setting off, skipped snapshot, rollback, window, pending results; signed host generations, tampering, partial failure, interruption and rollback; PostgreSQL and Caddy image updates, checks, restores and the marker, pulled images that never ran, a failed restore after a killed automatic update, and an edited compose.yaml image line; the tunnel'"'"'s image, moved only where compose.yaml has its service and started only where it ran, its failed swap, restore and marker; the nightly channel; the updater updating itself, labels it does not understand, and restoring the old updater; Update now (--request), its refusals and their trigger, its settle and rollback, its failed rollbacks and their recovery reported once, its marker beside a recovery record, and an interrupted nightly run it finishes; Update now'"'"'s marker, reported as Update now by the run that finishes it, an update by hand settling its attempt included; the updater'"'"'s move to a release'"'"'s image, its record and the run'"'"'s result, the images it leaves, a move cut short, also with no updater container, an unreported record a wait keeps, a container that can'"'"'t remove itself, and a move that can'"'"'t write in the folder.'

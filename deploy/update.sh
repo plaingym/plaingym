@@ -868,11 +868,16 @@ updater_plan() { # MANIFEST: sets updater_next to the image to move to, or to no
 # image, with the socket and the project folder at its path on the host, that waits for the update lock (up to two
 # hours) and then runs lib.sh's updater_replace from the folder, with this run's own result for the moved updater's log.
 # Its name allows one at a time; a second update's pin waits for the first's. Docker starts it again when Docker or the
-# host restarts, so a move cut short is finished (lib.sh, updater_replace); it removes itself once it has ended. A record
-# no run has printed yet is never replaced by a wait's.
+# host restarts, so a move cut short is finished (lib.sh, updater_replace); it removes itself once it has ended, and where
+# that fails it stays stopped for the next move to remove, instead of being started again. A record no run has printed
+# yet is never replaced by a wait's.
 # shellcheck disable=SC2016 # The container's own script, with its own arguments.
 updater_replace_script='umask 077
-ended() { docker rm -f "$COMPOSE_PROJECT_NAME-updater-replace" >/dev/null 2>&1; exit "$1"; }
+ended() {
+  docker rm -f "$COMPOSE_PROJECT_NAME-updater-replace" >/dev/null 2>&1 \
+    || docker update --restart=no "$COMPOSE_PROJECT_NAME-updater-replace" >/dev/null 2>&1
+  exit "$1"
+}
 exec 9>"$1/.update.lock" || ended 1
 if ! flock -w 7200 9; then
   (set -C; printf "waited\t%s\t-\t-\n%s\n" "$3" "$4" > "$1/.updater-replaced") 2>/dev/null || true
@@ -893,14 +898,16 @@ updater_replace_start() {
   replace_image=${replace_labels%% *}
   replace_project=${replace_labels#* }
   printf '%s\n' "$replace_project" | grep -Eq '^[a-z0-9][a-z0-9_-]*$' || return 1
-  # One that no longer runs (stopped by hand) is left over: it goes, so it can't block every later move. One that runs
-  # moves the updater to the image .env names when its turn comes, or finishes a move cut short first.
-  replace_running=$(docker container inspect --format '{{.State.Running}}' "$replace_project-updater-replace" 2>/dev/null) || replace_running=
-  if [ "$replace_running" = true ]; then
+  # One that no longer runs (stopped by hand, or it couldn't remove itself) is left over: it goes, so it can't block every
+  # later move. One that runs moves the updater to the image .env names when its turn comes. One started for an updater
+  # container that is gone (its fifth argument; Docker started it again after its move had ended) would move nothing: it
+  # goes too. This run holds the update lock and updater_replace_pending found no move cut short, so it is only waiting.
+  replace_running=$(docker container inspect --format '{{.State.Running}} {{index .Config.Cmd 4}}' "$replace_project-updater-replace" 2>/dev/null) || replace_running=
+  if [ "$replace_running" = "true $replace_container" ]; then
     echo "The updater's move to another image is waiting for the update lock; it moves to the image .env names, $updater_next."
     return 0
   fi
-  [ -z "$replace_running" ] || docker rm "$replace_project-updater-replace" >/dev/null 2>&1 || true
+  [ -z "$replace_running" ] || docker rm -f "$replace_project-updater-replace" >/dev/null 2>&1 || true
   docker run -d --restart unless-stopped --name "$replace_project-updater-replace" --network none --cap-drop ALL \
     --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER --security-opt no-new-privileges:true \
     --memory 256m --pids-limit 128 --log-driver json-file --log-opt max-size=1m \
@@ -911,27 +918,50 @@ updater_replace_start() {
 }
 # A move of the updater cut short by a restart of Docker or the host (lib.sh, .updater-replacing) is finished by its
 # container, which Docker starts again; no run starts before it has, as none starts while a move runs. Without that
-# container (removed by hand, or one Docker can't start) nothing finishes it: the run says how to, and goes on.
+# container (removed by hand, or one Docker can't start) nothing finishes it: the run says how to, and goes on. While
+# Docker can't say whether there is one, or can't remove one it may still start, .updater-replacing stays and the run
+# does nothing.
 updater_replace_pending() {
   [ -f "$ROOT/.updater-replacing" ] || return 0
   pending_new=; pending_previous=
   IFS='	' read -r pending_new pending_previous _ < "$ROOT/.updater-replacing" || true
-  # The move's container is named after the project, as the updater's own container names it.
+  # The move's container is named after the project, as the updater's own container names it. That one can be missing (a
+  # restart while Compose recreated it) or Compose unable to read the install's files: then as Compose names the project.
   pending_updater=$(compose ps -a -q updater 2>/dev/null | head -n 1) || pending_updater=
-  pending_project=
-  [ -z "$pending_updater" ] || pending_project=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}}' "$pending_updater" 2>/dev/null) || pending_project=
-  if [ -n "$pending_project" ] && docker container inspect "$pending_project-updater-replace" >/dev/null 2>&1; then
+  pending_label=
+  [ -z "$pending_updater" ] || pending_label=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}}' "$pending_updater" 2>/dev/null) || pending_label=
+  pending_container=
+  for pending_project in "$pending_label" "${COMPOSE_PROJECT_NAME:-$(read_env COMPOSE_PROJECT_NAME)}"; do
+    if [ -n "$pending_project" ] && docker container inspect "$pending_project-updater-replace" >/dev/null 2>&1; then
+      pending_container=$pending_project-updater-replace
+      break
+    fi
+  done
+  # The project may be named nowhere but on the command line that started it: by the folder the container mounts,
+  # also where this run reached it through a link. No answer isn't the answer that there is none.
+  if [ -z "$pending_container" ]; then
+    pending_container=$(docker ps -a --filter "volume=$ROOT" --filter "volume=$(readlink -f "$ROOT")" --filter 'name=-updater-replace$' --format '{{.Names}}' 2>/dev/null) \
+      || updater_replace_unfinished "Docker didn't say whether the updater's move to $pending_new, which was cut short, is finishing; this run does nothing."
+    pending_container=$(printf '%s\n' "$pending_container" | head -n 1)
+  fi
+  if [ -n "$pending_container" ]; then
     # One stopped by hand starts again: it finishes the move once it has the lock. One Docker can't start would make
     # every run wait for it forever: it goes.
-    if docker start "$pending_project-updater-replace" >/dev/null 2>&1; then
-      message="The updater's move to $pending_new was cut short and is finishing; this run does nothing."
-      case "$patch:$owner_request" in *true*) echo "$message"; exit "$busy_status" ;; esac
-      fail "$message Run update.sh again in a minute."
+    if docker start "$pending_container" >/dev/null 2>&1; then
+      updater_replace_unfinished "The updater's move to $pending_new was cut short and is finishing; this run does nothing."
     fi
-    docker rm -f "$pending_project-updater-replace" >/dev/null 2>&1 || true
+    # A removal that failed halfway leaves it dead, which Docker never starts again: that finishes nothing either.
+    docker rm -f "$pending_container" >/dev/null 2>&1 \
+      || [ "$(docker container inspect --format '{{.State.Dead}}' "$pending_container" 2>/dev/null)" = true ] \
+      || updater_replace_unfinished "The updater's move to $pending_new was cut short, and Docker could neither start nor remove its container $pending_container; this run does nothing."
   fi
   rm -f "$ROOT/.updater-replacing"
   echo "The updater's move to $pending_new was cut short, and nothing finishes it. If the updater doesn't keep running, set UPDATER_IMAGE=$pending_previous in .env and start the project again." >&2
+}
+# Ends a run that finds a move cut short which its container may still finish.
+updater_replace_unfinished() { # MESSAGE
+  case "$patch:$owner_request" in *true*) echo "$1"; exit "$busy_status" ;; esac
+  fail "$1 Run update.sh again in a minute."
 }
 # Prints how the last move of the updater ended, once, after the result of the run that started it (whose log went with
 # the container the move replaced), and removes the image the updater no longer runs: the one it moved from, or the new
@@ -951,7 +981,10 @@ updater_replace_report() {
       remove_image "$replaced_previous_id" || true ;;
     kept) echo "The updater's image $replaced_new did not keep running, so the updater stays on $replaced_previous, which .env names again. The next release's update tries again." >&2 ;;
     waited) echo "Another update ran for hours, so the updater did not move to $replaced_new; it moves with the project's next start." >&2 ;;
-    failed) echo "The updater's image $replaced_new did not keep running, and starting it on $replaced_previous again failed too. Check UPDATER_IMAGE in .env, then start the project again." >&2 ;;
+    # A move that stopped before it changed anything (lib.sh, updater_replace) says so in the last field.
+    failed) if [ "$replaced_previous_id" = unwritten ]; then
+        echo "The updater did not move to $replaced_new, because the move could not write in the project folder; it stays on $replaced_previous and moves with the project's next start. Check the disk's free space." >&2
+      else echo "The updater's image $replaced_new did not keep running, and starting it on $replaced_previous again failed too. Check UPDATER_IMAGE in .env, then start the project again." >&2; fi ;;
   esac
   # The new image the updater didn't keep goes too, unless .env still names it (never forced: a container keeps it).
   case "${replaced_result:-}" in

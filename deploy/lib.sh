@@ -343,8 +343,13 @@ updater_replace() { # CONTAINER RUN: the running updater it replaces, and the re
     replace_previous_id=${replace_previous##* }
     replace_previous=${replace_previous% *}
     [ -n "$replace_new" ] && [ "$replace_new" != "$replace_previous" ] || return 0
-    printf '%s\t%s\t%s\n%s\n' "$replace_new" "$replace_previous" "$replace_previous_id" "$replace_run" > "$ROOT/$updater_replacing_file.next" \
-      && mv -f "$ROOT/$updater_replacing_file.next" "$ROOT/$updater_replacing_file" || return 1
+    if ! { printf '%s\t%s\t%s\n%s\n' "$replace_new" "$replace_previous" "$replace_previous_id" "$replace_run" > "$ROOT/$updater_replacing_file.next" \
+      && mv -f "$ROOT/$updater_replacing_file.next" "$ROOT/$updater_replacing_file"; }; then
+      # Without the marker a restart would leave a half-done move, so nothing moves.
+      rm -f "$ROOT/$updater_replacing_file.next" || true
+      updater_replace_unwritten "$1"
+      return 1
+    fi
     set --
   fi
   if compose up -d --no-deps --pull never "$@" updater && updater_replace_settled "$replace_new"; then
@@ -364,6 +369,17 @@ updater_replace() { # CONTAINER RUN: the running updater it replaces, and the re
   done
   updater_replace_record failed "$replace_new" "$replace_previous" -
   return 1
+}
+# The end of a move that couldn't write .updater-replacing (a full disk, say): the updater still runs its image, and .env
+# names the new one. The record says so (its last field; update.sh, updater_replace_report). Where that can't be written
+# either, the line goes straight to the updater's log, since this container's log goes with it.
+updater_replace_unwritten() { # CONTAINER
+  unwritten_message="The updater did not move to $replace_new, because the move could not write in the project folder; it stays on $replace_previous and moves with the project's next start. Check the disk's free space."
+  echo "$unwritten_message" >&2
+  updater_replace_record failed "$replace_new" "$replace_previous" unwritten && return 0
+  rm -f "$ROOT/$updater_replaced_file.next" || true
+  # shellcheck disable=SC2016 # The updater's container expands it.
+  docker exec "$1" sh -c 'printf "%s\n" "$1" > /proc/1/fd/2' sh "$unwritten_message" || true
 }
 # Whether the project's updater runs IMAGE and keeps running, never restarted, for a while.
 updater_replace_settled() { # IMAGE

@@ -872,14 +872,24 @@ own Compose files name no other image for it (`update.sh`, `updater_plan`):
   before, which is on the host, and the updater starts on it again. A replacement already
   waiting takes the newest pin. A stopped updater, or a project that is down, is left
   alone: the project's next start runs the image `.env` names. The container removes itself
-  once it has ended;
+  once it has ended. Where that fails, it sets its restart policy to `no` and stays stopped;
+  the next replacement removes it first, as it does one that runs but was started for an
+  updater container that is gone;
 * while it recreates the updater, `.updater-replacing` names both images. When Docker or the
   host restarts then, Docker starts the container again and it finishes the move first:
   the updater recreated on the new image, which stays only if it keeps running, else back
   on the previous one. No `update.sh` run starts while that file and its container exist
   (one stopped by hand is started again); without the container, or with one Docker can't
-  start (which the run removes), the next run removes the file and says how to put the
-  updater back;
+  start (which the run removes, or Docker marked dead when a removal failed halfway), the
+  next run removes the file and says how to put the updater back. The run finds the
+  container by the project's name (the updater container's label, else
+  `COMPOSE_PROJECT_NAME`), else by the project folder it mounts, so also while there is no
+  updater container; when Docker doesn't answer, or can neither start nor remove a
+  container that isn't dead, the file stays and the run does nothing;
+* when the replacement can't write `.updater-replacing` (a full disk, say), it changes
+  nothing: the updater stays on its image, `.env` keeps naming the new one, which the
+  project's next start runs, and the record below says so. Where that can't be written
+  either, the same line goes straight to the updater's log;
 * the next `update.sh` run prints how the move ended (`.updater-replaced`) to the updater's
   log, after the result of the run that started the move (whose own log went with the
   container the move replaced), and removes the image the updater no longer runs (never
@@ -991,8 +1001,9 @@ Docker socket and the folder. It waits for each of the updater's moves to have h
 reads what a run printed and what it left, not `docker compose exec`'s exit status, which a
 move can change. `test/patch.sh` covers `--request` with fixtures, including a failed
 rollback that is reported once and Update now's marker finished by other runs, and the
-move's own steps: the record and the run's result, the images it removes, a move cut short,
-a wait that keeps an unprinted record, and the checks before a move.
+move's own steps: the record and the run's result, the images it removes, a move cut short
+(also with no updater container), a wait that keeps an unprinted record, a container that
+can't remove itself, a folder it can't write in, and the checks before a move.
 
 #### The Synology install script
 
