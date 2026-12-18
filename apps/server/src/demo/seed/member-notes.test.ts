@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { gyms, members } from '@plaingym/db';
+import { attendances, classBookings, classSessions, gyms, members } from '@plaingym/db';
 import { localDate } from '@plaingym/shared/time';
 import { TestClock } from '../../core/clock.js';
 import { createBookingService } from '../../areas/bookings/bookings.js';
@@ -10,7 +10,7 @@ import { createDashboardService } from '../../areas/dashboard/dashboard.js';
 import { createNotSeenRead } from '../../areas/dashboard/not-seen.js';
 import { createScheduleService } from '../../areas/schedule/schedule.js';
 import { useUnconfiguredSandbox } from './portal.fixture.test-helper.js';
-import { demoBirthday, demoStaffNotes, memberNotesSeed, topUpBirthday } from './member-notes.js';
+import { demoBirthday, demoStaffNotes, memberNotesSeed, seedBirthdaySession, topUpBirthday } from './member-notes.js';
 import { findDemoMembers } from './members.js';
 
 const { db, fixture } = useUnconfiguredSandbox();
@@ -77,5 +77,63 @@ describe('demo member notes seed', () => {
     const rosters = await Promise.all(sessions.map(session => createBookingService({ scope: db.forGym, clock: later })
       .roster(gymId, session.id, { limit: 50, offset: 0, checkInEligible: true })));
     expect(rosters.some(roster => roster.data.some(row => row.displayName === 'Kenji Watanabe' && row.birthday))).toBe(true);
+  });
+
+  it('books the birthday member into the next class before any has started, and checks them in once one has', async () => {
+    const gymId = db.seeded.gymId, timezone = await timezoneOf(gymId), today = localDate(seededAt.now(), timezone);
+    const kenji = (await findDemoMembers(createMembersService({ scope: db.forGym, clock: seededAt }), gymId)).get(demoBirthday.member)!;
+    const sessions = (await db.forGym(gymId, tx => tx.select().from(classSessions)))
+      .filter(row => row.status === 'scheduled' && localDate(row.startsAt, timezone) === today)
+      .sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime());
+    expect(sessions.length).toBeGreaterThan(0);
+    const clear = () => db.forGym(gymId, async tx => {
+      await tx.delete(attendances).where(eq(attendances.memberId, kenji.id));
+      await tx.delete(classBookings).where(eq(classBookings.memberId, kenji.id));
+    });
+    const state = async () => ({
+      visits: await db.forGym(gymId, tx => tx.select().from(attendances).where(eq(attendances.memberId, kenji.id))),
+      held: await db.forGym(gymId, tx => tx.select().from(classBookings).where(eq(classBookings.memberId, kenji.id))),
+    });
+    await clear();
+    // Before any class today has started: a booking and no check-in.
+    const early = new TestClock(new Date(sessions[0]!.startsAt.getTime() - 3_600_000).toISOString());
+    await seedBirthdaySession(gymId, timezone, { scope: db.forGym, clock: early });
+    await seedBirthdaySession(gymId, timezone, { scope: db.forGym, clock: early });
+    const before = await state();
+    expect(before.visits).toHaveLength(0);
+    expect(before.held).toHaveLength(1);
+    expect(before.held[0]!.status).toBe('booked');
+    expect(sessions.some(row => row.id === before.held[0]!.sessionId)).toBe(true);
+    // After one has started: a check-in no earlier than that class's start.
+    await clear();
+    const late = new TestClock(new Date(sessions.at(-1)!.startsAt.getTime() + 60_000).toISOString());
+    await seedBirthdaySession(gymId, timezone, { scope: db.forGym, clock: late });
+    const after = await state();
+    expect(after.visits).toHaveLength(1);
+    expect(after.held).toHaveLength(0);
+    const visited = sessions.find(row => row.id === after.visits[0]!.sessionId)!;
+    expect(after.visits[0]!.occurredAt.getTime()).toBeGreaterThanOrEqual(visited.startsAt.getTime());
+    expect(visited.startsAt.getTime()).toBeLessThanOrEqual(late.now().getTime());
+    // One check-in a day: a repeat after a later class has started adds none.
+    const later = new TestClock(new Date(sessions.at(-1)!.startsAt.getTime() + 3_600_000).toISOString());
+    await seedBirthdaySession(gymId, timezone, { scope: db.forGym, clock: later });
+    expect((await state()).visits).toHaveLength(1);
+  });
+
+  it('leaves the birthday member with neither a booking nor a check-in when no class ahead takes reservations', async () => {
+    const gymId = db.seeded.gymId, timezone = await timezoneOf(gymId), today = localDate(seededAt.now(), timezone);
+    const kenji = (await findDemoMembers(createMembersService({ scope: db.forGym, clock: seededAt }), gymId)).get(demoBirthday.member)!;
+    const sessions = (await db.forGym(gymId, tx => tx.select().from(classSessions)))
+      .filter(row => row.status === 'scheduled' && localDate(row.startsAt, timezone) === today)
+      .sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime());
+    await db.forGym(gymId, async tx => {
+      await tx.delete(attendances).where(eq(attendances.memberId, kenji.id));
+      await tx.delete(classBookings).where(eq(classBookings.memberId, kenji.id));
+      for (const row of sessions) await tx.update(classSessions).set({ capacity: null }).where(eq(classSessions.id, row.id));
+    });
+    const early = new TestClock(new Date(sessions[0]!.startsAt.getTime() - 3_600_000).toISOString());
+    await seedBirthdaySession(gymId, timezone, { scope: db.forGym, clock: early });
+    expect(await db.forGym(gymId, tx => tx.select().from(attendances).where(eq(attendances.memberId, kenji.id)))).toHaveLength(0);
+    expect(await db.forGym(gymId, tx => tx.select().from(classBookings).where(eq(classBookings.memberId, kenji.id)))).toHaveLength(0);
   });
 });

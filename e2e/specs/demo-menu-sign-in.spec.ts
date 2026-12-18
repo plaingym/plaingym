@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { test, expect, clientAddress } from '../support.js';
+import { awaitLastingShowcase } from '../boards.js';
 
 const showcase = 'https://showcase.demo.localhost';
 const destinations = [
@@ -23,6 +24,8 @@ for (const destination of destinations) for (const width of [360, 1280]) {
       return (await response.json()).data.session;
     });
 
+    // The showcase is replaced when the date turns, which would lose the signed-in gym.
+    await awaitLastingShowcase(90_000);
     await page.goto(showcase + '/demo');
     await expect(page.getByRole('heading', { name: 'Your demo gym', exact: true })).toBeVisible();
     expect(await readSession()).toBeNull();
@@ -54,6 +57,7 @@ for (const width of [360, 1280]) {
     await page.context().setExtraHTTPHeaders({ 'x-forwarded-for': clientAddress() });
     const height = 900;
     await page.setViewportSize({ width, height });
+    await awaitLastingShowcase(90_000);
     await page.goto(showcase + '/login');
     const main = page.getByRole('main');
     await expect(main.getByText(/This shared demo doesn't send sign-in emails/)).toBeVisible();

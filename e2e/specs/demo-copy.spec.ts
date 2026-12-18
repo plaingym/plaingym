@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { test, expect, Client, clientAddress, showPortalClass } from '../support.js';
+import { awaitLastingShowcase } from '../boards.js';
 import { accessibleLayout } from '../responsive.js';
 
 test.use({ trace: 'off', screenshot: 'off' });
@@ -14,6 +15,8 @@ for (const { role, width, pagePath } of [
     await page.goto('https://demo.localhost/');
     await page.getByRole('link', { name: 'Try the demo', exact: true }).first().click();
     await page.waitForURL(url => url.hostname === 'showcase.demo.localhost');
+    // The showcase is replaced when the date turns, which would lose the signed-in gym.
+    await awaitLastingShowcase(90_000);
     await page.getByRole('button', { name: `Sign in as ${role}`, exact: true }).click();
     await page.waitForURL(url => url.pathname === (role === 'student' ? '/portal' : '/admin'));
     await page.goto('https://showcase.demo.localhost' + pagePath);

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { test, expect, Client, demoClient, gymOrigin, password, type Person, type RecordId } from '../support.js';
+import { awaitLastingShowcase } from '../boards.js';
 import { accessibleLayout, sizes } from '../responsive.js';
 import type { Request } from '@playwright/test';
 test.use({ trace: 'off' });
@@ -73,6 +74,8 @@ test('demo entry opens the showcase, private copy menu and kiosk work at every s
   await page.setViewportSize(sizes[0]!);
   await page.getByRole('link', { name: 'Try the demo', exact: true }).first().click();
   await page.waitForURL(url => url.hostname === 'showcase.demo.localhost');
+  // The showcase is replaced when the date turns, which would lose the signed-in gym.
+  await awaitLastingShowcase(90_000);
   await expect(page.getByText('This demo is shared. Make your own copy to change things.')).toBeVisible();
   const created = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/demo/sandboxes' && response.request().method() === 'POST');
   await page.getByRole('button', { name: 'Make my own copy', exact: true }).click();

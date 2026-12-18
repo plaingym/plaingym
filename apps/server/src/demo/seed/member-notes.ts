@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { eq } from 'drizzle-orm';
 import { forGym, gyms } from '@plaingym/db';
-import type { Clock } from '@plaingym/shared';
+import { AppError, type Clock } from '@plaingym/shared';
 import { latestBirthDateForAge, localDate } from '@plaingym/shared/time';
 import { clock as defaultClock } from '../../core/clock.js';
 import type { MutationContext } from '../../core/interfaces/common.js';
 import { createAttendanceService } from '../../areas/attendance/attendance.js';
+import { createBookingService } from '../../areas/bookings/bookings.js';
 import { createMembersService } from '../../areas/members/members.js';
+import { createStaffProfileService } from '../../areas/staff/profiles.js';
 import { createScheduleService } from '../../areas/schedule/schedule.js';
 import { sandboxSettings } from '../config.js';
 import type { SeedStep } from './index.js';
@@ -65,8 +67,9 @@ const youthClasses = () => new Set([...demoFlavours.values()].flatMap(flavour =>
   .filter(item => item.track === 'kids').map(item => item.name));
 
 /**
- * Checks the sample birthday member in to one of today's scheduled sessions (when the gym has sessions seeded), so the
- * session roster shows their birthday mark to the owner and coach logins. Repeating it changes nothing.
+ * Checks the sample birthday member in to the latest of today's adult sessions that has already started, or, when none
+ * has, books them into the next one, so a session roster shows their birthday mark to the owner and coach logins
+ * without a check-in ahead of the class. Repeating it changes nothing.
  */
 export async function seedBirthdaySession(gymId: string, timezone: string, options: Options = {}): Promise<void> {
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
@@ -85,8 +88,33 @@ export async function seedBirthdaySession(gymId: string, timezone: string, optio
   })).data.filter(row => row.status === 'scheduled' && localDate(new Date(row.startsAt), timezone) === today);
   // An adult's class: never one of a flavour's youth classes.
   const youth = youthClasses(), adult = sessions.filter(row => !youth.has(row.name));
-  const target = adult.find(row => row.programIds.length > 0) ?? adult[0];
-  if (!target) return;
+  const byStart = [...adult].sort((a, b) => a.startsAt.localeCompare(b.startsAt));
+  const started = byStart.filter(row => new Date(row.startsAt).getTime() <= now.getTime());
+  const latest = started.at(-1);
+  if (!latest) {
+    // Nothing has started yet: book the next class instead of checking in, which puts the member on its roster.
+    // Only a class with a capacity takes reservations; one without (an open mat) leaves him with neither.
+    const reservable = byStart.filter(row => row.capacity !== null);
+    const next = reservable.find(row => row.programIds.length > 0) ?? reservable[0];
+    if (!next) return;
+    const roles = (await createStaffProfileService(scope).listRoles(gymId, { limit: 100, offset: 0 })).data;
+    const staff = roles.find(row => row.role === 'coach') ?? roles.find(row => row.role === 'owner');
+    if (!staff) return;
+    try {
+      await createBookingService({ scope, clock }).book({ gymId, actor: { kind: 'user', userId: staff.userId } },
+        { memberId: member.id, sessionId: next.id, allowWaitlist: false });
+    } catch (error) {
+      // A seeding nicety never fails the gym's seed: a class that can't take him leaves him with neither.
+      if (!(error instanceof AppError && error.code === 'conflict')) throw error;
+    }
+    return;
+  }
+  // One visit a day: a repeat later in the day, after another class has started, adds nothing.
+  const visits = await createAttendanceService({ scope, clock }).list(gymId,
+    { memberId: member.id, since: new Date(now.getTime() - dayMs).toISOString(), limit: 100, offset: 0 });
+  if (visits.data.some(row => localDate(new Date(row.occurredAt), timezone) === today)) return;
+  // The latest class that has started, preferring one of the same start with a program.
+  const target = started.filter(row => row.startsAt === latest.startsAt).find(row => row.programIds.length > 0) ?? latest;
   const attendance = createAttendanceService({ scope, clock });
   const existing = await attendance.list(gymId, { memberId: member.id, sessionId: target.id, limit: 1, offset: 0 });
   if (existing.data.length > 0) return;
