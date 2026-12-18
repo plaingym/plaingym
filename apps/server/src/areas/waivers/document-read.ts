@@ -8,11 +8,12 @@ import { setPolicy } from '../../core/csp.js';
 import { buildLabel, buildLabelItem } from '../health/build-label.js';
 import { createContextTranslator } from '../../core/language.js';
 import { currentLanguage } from '../../core/context-locale.js';
+import { hasPublicContact, type PublicContact } from '../../public/pages/contact.js';
 
 export const documentReadBudget = 300;
 const t = createContextTranslator();
 /** A frame must explain a refusal without exposing a token or document details. */
-export function documentRetryPage(ctx: Context<RequestEnvironment>, status: 429 | 404, translate: Translator = t, locale = currentLanguage()) {
+export function documentRetryPage(ctx: Context<RequestEnvironment>, status: 429 | 404, translate: Translator = t, locale = currentLanguage(), contact: PublicContact = {}) {
   setPolicy(ctx, ["default-src 'none'", "style-src 'self'", "frame-ancestors 'self'"]);
   ctx.header('Cache-Control', 'private, no-store');
   ctx.header('Referrer-Policy', 'no-referrer');
@@ -25,7 +26,7 @@ export function documentRetryPage(ctx: Context<RequestEnvironment>, status: 429 
       jsx('title', null, text('documentRetryTitle')), jsx('link', { rel: 'stylesheet', href: '/l/styles.css' })),
     jsx('body', { class: 'm-0 bg-background text-foreground' }, jsx('main', { class: 'mx-auto max-w-2xl space-y-4 px-4 py-6' },
       jsx('h1', { class: 'text-2xl font-bold' }, text('documentRetryTitle')),
-      jsx('p', null, text(status === 429 ? 'documentRetryBody' : 'documentUnavailableBody')),
+      jsx('p', null, text((status === 429 ? 'documentRetryBody' : 'documentUnavailableBody') + (hasPublicContact(contact) ? '' : 'InPerson'))),
       jsx('footer', { class: 'flex flex-wrap gap-x-4' }, jsx('a', { href: '/source', target: '_blank', rel: 'noopener noreferrer', class: 'inline-flex min-h-11 items-center underline' }, text('documentSource')), buildLabelItem(undefined, buildLabel(undefined, undefined, translate)))))).toString(), status);
 }
 /** Frames and explicit opens share a larger, per-client read budget suitable for a gym's Wi-Fi. */

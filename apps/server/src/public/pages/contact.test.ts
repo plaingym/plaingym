@@ -2,8 +2,13 @@
 import { describe, expect, it } from 'vitest';
 import { createTranslator } from '@plaingym/shared';
 import { locales } from '@plaingym/shared/locales';
-import type { PublicBranding, PublicPrivateOptions } from '@plaingym/shared/contracts';
-import { intakePage, publicLayout } from './page.js';
+import type { PublicBranding, PublicPrivateOptions, WaiverTemplate } from '@plaingym/shared/contracts';
+import { OpenAPIHono } from '@hono/zod-openapi';
+import type { RequestEnvironment } from '../../core/context.js';
+import { documentRetryPage } from '../../areas/waivers/document-read.js';
+import { suspendedNoticePage } from '../../areas/operator/suspended-notice.js';
+import type { PublicContact } from './contact.js';
+import { intakePage, publicLayout, waiverDocumentView } from './page.js';
 import { joinFormPage, joinPlansPage, joinStatusPage } from './join.page.js';
 import { privatesPage, privatesStatusPage } from './privates.page.js';
 import { jsx } from 'hono/jsx';
@@ -122,6 +127,31 @@ describe('pages that send visitors to the gym', () => {
     expect(summary(published)).toBe(t('public/pages:failed'));
     expect(summary(gym)).toBe(t('public/pages:failedInPerson'));
   });
+});
+describe('waiver document wording', () => {
+  const template = { id: '01900000-0000-7000-8000-000000000002', name: 'Waiver', version: 1, body: '', document: { kind: 'pdf' } } as unknown as WaiverTemplate;
+  const help = (contact?: PublicContact) => String(waiverDocumentView(template, t, undefined, false, contact));
+  it('tells a visitor to contact the gym only when the gym published a contact', () => {
+    expect(help({ phone: '+1 (604) 555-0100' })).toContain('contact the gym before signing');
+    expect(help({ email: 'public@example.test' })).toContain('contact the gym before signing');
+    for (const none of [undefined, {}, { phone: null, email: null }]) {
+      expect(help(none)).toContain('ask at the gym before signing'); expect(help(none)).not.toContain('contact the gym');
+    }
+  });
+  const retry = async (status: 429 | 404, contact?: PublicContact) => {
+    const server = new OpenAPIHono<RequestEnvironment>();
+    server.get('/probe', ctx => documentRetryPage(ctx, status, t, 'en', contact));
+    return (await server.request('/probe')).text();
+  };
+  it.each([429, 404] as const)('words the %s document page through the gym contact', async status => {
+    const withContact = await retry(status, { email: 'public@example.test' }), without = await retry(status);
+    expect(withContact).toContain('contact the gym.'); expect(withContact).not.toContain('ask at the gym');
+    expect(without).toContain('ask at the gym.'); expect(without).not.toContain('contact the gym');
+  });
+});
+it('words the suspended notice without sending visitors to a contact the page does not show', () => {
+  const html = suspendedNoticePage('North Gym', t);
+  expect(html).toContain('Ask the gym directly'); expect(html).not.toContain('Contact the gym');
 });
 it('names the address country in full, and leaves what is no country code as stored', () => {
   const card = (country: string) => publicLayout({ gym: { ...gym, address: { line1: '1 Main Street', country } }, title: 'Contact', t, content: jsx('p', null, 'Welcome') });

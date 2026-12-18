@@ -10,7 +10,8 @@ address from Settings → Website (shown with the website switched off too), the
 contact card of the core public pages without the address. A gym that published
 neither gets no card, and the messages that send people to the gym (unavailable or
 replaced link, manual payment, card setup not available, a failed or limited
-step) say to ask at the gym
+step, a waiver document that can't be opened; the document's retry page reads the
+gym's published contact for this) say to ask at the gym
 instead of to contact it, as they do on a shared tablet. The details change nothing
 a link can do.
 `brandingFor` optionally supplies these settings to `configureLinkPages` or

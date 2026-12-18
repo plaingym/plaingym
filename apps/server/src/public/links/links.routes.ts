@@ -111,8 +111,12 @@ export function createLinkRoutes(supplied?: PageRoutesOptions): readonly RouteRe
   const readerRetryPage: MiddlewareHandler<RequestEnvironment> = async (c, next) => {
     await next();
     const { language, formattingLocale } = c.get('context'), status = c.res.status;
-    if (language && formattingLocale && (status === 404 || status === 429))
-      c.res = withLocale({ language, formattingLocale }, () => documentRetryPage(c, status));
+    if (language && formattingLocale && (status === 404 || status === 429)) {
+      // The page's wording says to contact the gym only when the gym published a way to.
+      // A failed lookup must not replace the retry page: word it as for a gym with no contact.
+      const gym = await (options().brandingFor ?? publicBranding)(c.get('context').gym.gymId).catch(() => ({}));
+      c.res = withLocale({ language, formattingLocale }, () => documentRetryPage(c, status, undefined, undefined, gym));
+    }
   };
   /** Sets the request's language to the link's reader, unless the visitor chose one with the switcher. */
   async function useReaderLanguage(c: Context<RequestEnvironment>, token: string) {

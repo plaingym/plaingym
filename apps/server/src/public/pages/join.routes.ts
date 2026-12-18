@@ -11,7 +11,7 @@ import { logError } from '../../core/log.js';
 import { publicIntakeRefusal } from '../../core/rate-limit-intake.js';
 import { setPolicy } from '../../core/csp.js';
 import { readAppCookie, setAppCookie } from '../../core/cookies.js';
-import { privatesOn, publicPageDirectives } from './page.js';
+import { contactKey, privatesOn, publicPageDirectives } from './page.js';
 import { createJoinService, joinBodyBytes, type JoinOptions,
   type JoinService } from './join.service.js';
 import { joinContinuations, joinCookie, joinCookieLifetimeMs, type JoinContinuations } from './join.continuation.js';
@@ -92,9 +92,13 @@ export function createJoinRoutes(supplied?: JoinRouteOptions): readonly RouteReg
       { httpOnly: true, secure: true, sameSite: 'Lax', path: '/', maxAge: joinCookieLifetimeMs / 1000 });
   }
   const pending = (ctx: Context<RequestEnvironment>) => options().continuations.open(readAppCookie(ctx, joinCookie), ctx.get('context').clock.now(), gymOf(ctx));
-  function refusal(error: unknown, ctx: Context<RequestEnvironment>) {
+  /** The refusal for a full intake; the gym's contact is looked up only then, to word the message with or without it. */
+  async function refusal(error: unknown, ctx: Context<RequestEnvironment>) {
     const t = options().t ?? translator;
-    return publicIntakeRefusal(error, ctx, t('public/join:intakeLimited'), t('public/join:retry'));
+    if (!publicIntakeRefusal(error, ctx, '', '')) return undefined;
+    // A failed lookup must not replace the refusal: word it as for a gym with no contact.
+    const gym = await options().service.branding(gymOf(ctx)).catch(() => ({}));
+    return publicIntakeRefusal(error, ctx, t('public/join:' + contactKey('intakeLimited', gym)), t('public/join:retry'));
   }
   const settledOrGone = (error: unknown) => error instanceof AppError && ['conflict', 'not_found', 'forbidden'].includes(error.code);
   const result: RouteRegistration[] = [
@@ -103,7 +107,7 @@ export function createJoinRoutes(supplied?: JoinRouteOptions): readonly RouteReg
     route({ ...contracts.joinAdmission, middleware: [admissions, bounded, namesRefusedFields(contracts.joinAdmission.body)],
       request: { body: { required: true, content: { 'application/json': { schema: contracts.joinAdmission.body } } } }, responses: json(contracts.joinAdmission.response) }, async ctx => {
       try { return ctx.json(await options().service.admit(gymOf(ctx), ctx.req.valid('json'), ctx.get('context').gym.timezone, undefined, visitorLanguage(ctx)), 200); }
-      catch (error) { throw refusal(error, ctx)?.error ?? error; }
+      catch (error) { throw (await refusal(error, ctx))?.error ?? error; }
     }),
     // The same response for every address; only the cookie, naming this new household's pending join, continues it.
     route({ ...contracts.join, middleware: [submissions, bounded, namesRefusedFields(contracts.join.body)], request: { body: { required: true, content: { 'application/json': { schema: contracts.join.body } } } },
@@ -167,7 +171,7 @@ export function createJoinRoutes(supplied?: JoinRouteOptions): readonly RouteReg
           if (error.code === 'unavailable') return page(ctx, 'admittedUnavailable', 503);
           return page(ctx, 'admittedFailed', 400);
         }
-        const refused = refusal(error, ctx);
+        const refused = await refusal(error, ctx);
         if (refused) return page(ctx, refused.state, 429);
         if (error instanceof AppError && error.code === 'unavailable') return page(ctx, 'unavailable', 503);
         if (fields && (error instanceof JoinFormError || error instanceof AppError && ['invalid_request', 'not_found', 'conflict'].includes(error.code))) {

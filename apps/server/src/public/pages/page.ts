@@ -10,12 +10,12 @@ import { languageSwitcher, type LanguageChoice } from '../language.page.js';
 import { hasPublicContact, type PublicContact } from './contact.js';
 import { callingCode, internationalPrefixList, keepsInternationalPrefix, phoneCountryOptions } from '@plaingym/shared/phone-countries';
 /** Native browser preview and a separate link also work without JavaScript. */
-export function waiverDocumentView(template: WaiverTemplate, t: Translator, href = `/api/public/waivers/${template.id}/document?view=1`, preview = true) {
+export function waiverDocumentView(template: WaiverTemplate, t: Translator, href = `/api/public/waivers/${template.id}/document?view=1`, preview = true, contact: PublicContact = {}) {
   if (!template.document) return h('div', { class: 'max-h-96 overflow-y-auto whitespace-pre-wrap break-words rounded-lg bg-muted p-4', tabindex: 0, 'aria-label': template.name }, template.body);
   return h('div', { class: 'min-w-0 space-y-2' },
     preview ? h('iframe', { src: href, title: template.name, class: 'h-96 w-full rounded-lg border border-border', referrerpolicy: 'no-referrer' }) : null,
     h('a', { href, target: '_blank', rel: 'noopener noreferrer', class: 'inline-flex min-h-11 items-center break-words underline' }, t('waivers/waivers:openDocument')),
-    h('p', { class: 'text-sm' }, t('waivers/waivers:documentHelp')));
+    h('p', { class: 'text-sm' }, t('waivers/waivers:' + contactKey('documentHelp', contact))));
 }
 
 /** The public pages' own policy (`/trial`, `/drop-in`, `/join`): script, styles, images and fonts from the app only. */
@@ -193,7 +193,7 @@ export function intakePage(input: IntakePageInput) {
       phoneField(input.t, { label: text('phone'), country: input.gym.address?.country,
         ...(redisplay ? { selected: redisplay.values.phoneCountry ?? '', value: redisplay.values.phone ?? '', mark: redisplay.mark('phone', text('phone')) } : {}) }),
       h('div', { hidden: true, 'aria-hidden': 'true' }, h('label', null, text('honeypot'), h('input', { name: 'honeypot', tabindex: -1, autocomplete: 'off' }))),
-      ...(input.templates ?? []).map((template, i) => waiverForm(template, i, input.t, redisplay)),
+      ...(input.templates ?? []).map((template, i) => waiverForm(template, i, input.t, redisplay, input.gym)),
     ];
     const changed = !!redisplay && (input.templates ?? []).some((template, i) => !sameDocument(redisplay.values, template, i));
     const summary = redisplay ? h('div', { role: 'alert', tabindex: -1, autofocus: true, class: 'space-y-2 break-words rounded-lg border border-destructive p-3', 'data-refused-summary': true },
@@ -218,7 +218,7 @@ export function intakePage(input: IntakePageInput) {
   return publicLayout({ gym: input.gym, title, t: input.t, content, script: !input.state, privates: input.privates, languages: input.languages });
 }
 /** One template's review and signature fields, as `/drop-in` shows them (also on `/privates`). */
-export function waiverForm(template: WaiverTemplate, i: number, t: Translator, redisplay?: Redisplay) {
+export function waiverForm(template: WaiverTemplate, i: number, t: Translator, redisplay?: Redisplay, contact: PublicContact = {}) {
   const text = pageText(t), prefix = 'waiver-' + i;
   const named = (key: string) => template.name + ': ' + text(key);
   // Typed values and their messages return only to the document they were typed for.
@@ -232,7 +232,7 @@ export function waiverForm(template: WaiverTemplate, i: number, t: Translator, r
     h('input', { type: 'hidden', name: prefix + '-template', value: template.id }),
     h('input', { type: 'hidden', name: prefix + '-version', value: template.version }),
     h('p', null, text('version', { version: template.version })),
-    waiverDocumentView(template, t),
+    waiverDocumentView(template, t, undefined, true, contact),
     h('p', null, text('guardianHelp')),
     h('label', { for: prefix + '-kind', class: 'block space-y-1' }, text('signerKind'),
       h('select', { id: prefix + '-kind', name: prefix + '-kind', 'data-label': named('signerKind'), ...kind.attributes, class: inputClass },

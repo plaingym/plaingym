@@ -94,7 +94,7 @@ export function privatesPage(input: PrivatesPageInput) {
     field('dateOfBirth', text('dateOfBirth'), 'date', 'bday'),
     h('div', { hidden: true, 'aria-hidden': 'true' }, h('label', null, pages('honeypot'), h('input', { name: 'website', tabindex: -1, autocomplete: 'off' }))),
     ...(input.templates.length ? [h('h2', { class: 'text-xl font-semibold' }, text('waivers')), h('p', null, text('waiversHelp'))] : []),
-    ...input.templates.map((template, i) => waiverForm(template, i, input.t)),
+    ...input.templates.map((template, i) => waiverForm(template, i, input.t, undefined, input.gym)),
     payment,
     h('p', { id: 'feedback', role: 'status', 'aria-live': 'polite', class: feedbackClass }),
     h('button', { type: 'submit', class: button, hidden: true, disabled: true, 'data-privates-submit': true }, text('submit')),

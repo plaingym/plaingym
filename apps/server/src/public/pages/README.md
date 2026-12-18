@@ -14,7 +14,9 @@ Settings → Website and remain public with the website switched off. Missing
 channels are omitted; with no contact details at all, the page has no contact card.
 Messages that send visitors to the gym (an unknown mat fee; trial and drop-in requests,
 online joining or private lessons unavailable; a failed or limited request; a join that
-can't be paid, was closed, ended, lost or left unfinished; changing a private lesson)
+can't be paid, was closed, ended, lost or left unfinished; changing a private lesson;
+the waiver document's help, retry and unavailable texts; the "forms are busy" refusal
+of the trial, drop-in, join and private lesson requests, also in its JSON body)
 say to contact the gym only while it published a phone number or email address; without
 either they say to ask at the gym instead (`contactKey` in `page.ts`, the `…InPerson`
 messages).

@@ -50,6 +50,7 @@
   "unreadable": "Não é possível mostrar esta cópia assinada aqui. Recarregue a página; se ela continuar sem aparecer, a cópia armazenada pode estar danificada.",
   "openDocument": "Abrir o documento",
   "documentHelp": "Se precisar, abra o documento para lê-lo em uma nova aba. Confirme só depois de ler. Se ele não abrir, fale com a academia antes de assinar.",
+  "documentHelpInPerson": "Se precisar, abra o documento para lê-lo em uma nova aba. Confirme só depois de ler. Se ele não abrir, pergunte na academia antes de assinar.",
   "pdfDocument": "Documento PDF",
   "textDocument": "Texto do termo",
   "documentKind": "Formato do documento",
@@ -58,7 +59,9 @@
   "documentRules": "Links simples de web, e-mail e página são permitidos. Use um PDF sem senha, formulários, anexos ou conteúdo ativo.",
   "documentRetryTitle": "Não foi possível abrir o documento",
   "documentRetryBody": "O servidor está ocupado. Espere um minuto e recarregue o documento. Leia antes de assinar; se ele ainda não abrir, fale com a academia.",
+  "documentRetryBodyInPerson": "O servidor está ocupado. Espere um minuto e recarregue o documento. Leia antes de assinar; se ele ainda não abrir, pergunte na academia.",
   "documentUnavailableBody": "Volte à página de assinatura e abra o documento de novo. Leia antes de assinar; se ele ainda não abrir, fale com a academia.",
+  "documentUnavailableBodyInPerson": "Volte à página de assinatura e abra o documento de novo. Leia antes de assinar; se ele ainda não abrir, pergunte na academia.",
   "documentSource": "Código-fonte",
   "documentRequired": "Escolha um PDF antes de salvar.",
   "documentUploaded": "PDF enviado e validado. Páginas: {pages}. Bytes: {bytes}."

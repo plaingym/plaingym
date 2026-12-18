@@ -50,6 +50,7 @@
   "unreadable": "This signed copy can't be shown here. Reload the page; if it still isn't shown, the stored copy may be damaged.",
   "openDocument": "Open the document",
   "documentHelp": "Open the document to read it in a new tab if needed. Confirm only after you have read it. If it will not open, contact the gym before signing.",
+  "documentHelpInPerson": "Open the document to read it in a new tab if needed. Confirm only after you have read it. If it will not open, ask at the gym before signing.",
   "pdfDocument": "PDF document",
   "textDocument": "Waiver text",
   "documentKind": "Document format",
@@ -58,7 +59,9 @@
   "documentRules": "Plain web, email and page links are allowed. Use a PDF without passwords, forms, attachments or active content.",
   "documentRetryTitle": "Document could not be opened",
   "documentRetryBody": "The server is busy. Wait a minute, then reload this document. Read it before signing; if it still will not open, contact the gym.",
+  "documentRetryBodyInPerson": "The server is busy. Wait a minute, then reload this document. Read it before signing; if it still will not open, ask at the gym.",
   "documentUnavailableBody": "Return to the signing page and open the document again. Read it before signing; if it still will not open, contact the gym.",
+  "documentUnavailableBodyInPerson": "Return to the signing page and open the document again. Read it before signing; if it still will not open, ask at the gym.",
   "documentSource": "Source code",
   "documentRequired": "Choose a PDF before saving.",
   "documentUploaded": "PDF uploaded and validated. Pages: {pages}. Bytes: {bytes}."

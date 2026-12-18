@@ -15,7 +15,7 @@ import { documentReadLimit } from '../../areas/waivers/document-read.js';
 import { setPolicy } from '../../core/csp.js';
 import { readSharedStylesheet } from '../links/assets.js';
 import { checkSigners, createPublicPagesService, type PublicPagesOptions, type PublicPagesService } from './service.js';
-import { intakePage, privatesOn, publicPageDirectives } from './page.js';
+import { contactKey, intakePage, privatesOn, publicPageDirectives } from './page.js';
 import { brandScreens } from './theme.js';
 import { readBrandFont } from './brand-images.js';
 import { publicBrowserScript } from './browser.js';
@@ -48,11 +48,15 @@ export function createPublicRoutes(supplied?: PublicRoutesOptions): readonly Rou
   const admissionBudget = rateLimit({ sharedKey: 'public.admissions', ipv6Prefix: 56, limit: 10, windowMs: 15 * 60_000 });
   async function intake<T>(ctx: Context<RequestEnvironment>, work: () => Promise<T>) {
     try { return await work(); }
-    catch (error) { throw refusal(error, ctx)?.error ?? error; }
+    catch (error) { throw (await refusal(error, ctx))?.error ?? error; }
   }
-  function refusal(error: unknown, ctx: Context<RequestEnvironment>) {
+  /** The refusal for a full intake; the gym's contact is looked up only then, to word the message with or without it. */
+  async function refusal(error: unknown, ctx: Context<RequestEnvironment>) {
     const t = options().t ?? translator;
-    return publicIntakeRefusal(error, ctx, t('public/pages:intakeLimited'), t('public/pages:retry'));
+    if (!publicIntakeRefusal(error, ctx, '', '')) return undefined;
+    // A failed lookup must not replace the refusal: word it as for a gym with no contact.
+    const gym = await options().service.config(ctx.get('context').gym.gymId).then(config => config.data.gym, () => ({}));
+    return publicIntakeRefusal(error, ctx, t('public/pages:' + contactKey('intakeLimited', gym)), t('public/pages:retry'));
   }
   const bounded = bodyLimit({ maxSize: 1024 * 1024, onError: () => { throw new AppError('invalid_request', 'Request too large'); } });
   const json = <T extends z.ZodType>(schema: T) => ({ 200: { description: 'Public page response', content: { 'application/json': { schema } } } });
@@ -168,7 +172,7 @@ export function createPublicRoutes(supplied?: PublicRoutesOptions): readonly Rou
         return ctx.html(intakePage({ ...(await config.service.config(context.gym.gymId)).data, kind, t: config.t ?? translator, ...chrome(ctx),
           languages: languageChoices(ctx, `/${kind}/received`), state: 'received' }), 200);
       } catch (error) {
-        const refused = refusal(error, ctx);
+        const refused = await refusal(error, ctx);
         if (refused)
           return ctx.html(intakePage({ ...(await config.service.config(context.gym.gymId)).data, kind, t: config.t ?? translator, ...chrome(ctx),
             state: refused.state }), 429);

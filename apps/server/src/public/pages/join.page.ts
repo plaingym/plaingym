@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { jsx as h } from 'hono/jsx';
 import { disclosure, waiverDocumentView } from './page.js';
+import type { PublicContact } from './contact.js';
 import type { Translator } from '@plaingym/shared';
 import type { PublicBranding, PublicPlan, WaiverTemplate } from '@plaingym/shared/contracts';
 import { formatMoney } from '../../core/money.js';
@@ -56,7 +57,7 @@ function field(name: string, label: string, type = 'text', required = true, auto
   return h('label', { for: name, class: 'block space-y-1' }, label,
     h('input', { id: name, name, type, required, autocomplete, maxlength: max, value, 'data-label': within + label, class: inputClass }));
 }
-function waiver(template: WaiverTemplate, member: number, index: number, t: Translator, values: Readonly<Record<string, string>>) {
+function waiver(template: WaiverTemplate, member: number, index: number, t: Translator, values: Readonly<Record<string, string>>, contact: PublicContact = {}) {
   const text = joinText(t), prefix = `waiver-${member}-${index}`;
   const same = values[prefix + '-template'] === template.id && values[prefix + '-version'] === String(template.version);
   const within = text('member', { number: member + 1 }) + ': ' + template.name + ': ';
@@ -65,7 +66,7 @@ function waiver(template: WaiverTemplate, member: number, index: number, t: Tran
     h('input', { type: 'hidden', name: prefix + '-template', value: template.id }),
     h('input', { type: 'hidden', name: prefix + '-version', value: template.version }),
     h('p', null, text('version', { version: template.version })),
-    waiverDocumentView(template, t, undefined, member === 0),
+    waiverDocumentView(template, t, undefined, member === 0, contact),
     h('label', { for: prefix + '-kind', class: 'block space-y-1' }, text('signerKind'),
       h('select', { id: prefix + '-kind', name: prefix + '-kind', 'data-label': within + text('signerKind'), class: inputClass }, h('option', { value: 'self' }, text('self')), h('option', { value: 'guardian', selected: same && values[prefix + '-kind'] === 'guardian' }, text('guardian')))),
     field(prefix + '-name', text('signerName'), 'text', true, 'name', 200, same ? values[prefix + '-name'] : '', within),
@@ -89,7 +90,7 @@ export function joinFormPage(input: JoinPageInput & { plan: PublicPlan; count: n
     h('legend', { class: 'text-lg font-semibold' }, text('member', { number: i + 1 })),
     ...(['firstName', 'lastName'] as const).map(key => field(`member-${i}-${key}`, text(key), 'text', true, 'off', 200, values[`member-${i}-${key}`], text('member', { number: i + 1 }) + ': ')),
     field(`member-${i}-dateOfBirth`, text('dateOfBirth'), 'date', true, 'off', 10, values[`member-${i}-dateOfBirth`], text('member', { number: i + 1 }) + ': '),
-    ...input.templates.map((template, j) => waiver(template, i, j, input.t, values))));
+    ...input.templates.map((template, j) => waiver(template, i, j, input.t, values, input.gym))));
   const form = h('form', { method: 'post', action: '/join', enctype: 'multipart/form-data', 'data-join-form': true, 'data-error-class': fieldErrorClass, class: 'space-y-6' },
     h('input', { type: 'hidden', name: 'planId', value: plan.id }), h('input', { type: 'hidden', name: 'members', value: input.count }),
     h('fieldset', { class: panel }, h('legend', { class: 'text-lg font-semibold' }, text('contact')),

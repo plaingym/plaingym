@@ -18,7 +18,8 @@ it('previews each document once for a six-member, eight-template family and keep
   expect(html.match(/Translated document link/g)).toHaveLength(48);
   expect(html.match(/type="checkbox"[^>]*required/g)).toHaveLength(48);
   expect(html).not.toMatch(/type="checkbox"[^>]*checked/);
-  expect(html).toContain('If it will not open, contact the gym before signing');
+  expect(html).toContain('If it will not open, ask at the gym before signing');
+  expect(joinFormPage({ gym: { ...gym, phone: '+1 (604) 555-0100' }, t, plan, count: 1, templates })).toContain('If it will not open, contact the gym before signing');
 });
 it('uses the request translator for drop-in and signed-link documents and deduplicates onboarding previews', () => {
   expect(intakePage({ kind: 'drop-in', gym, t, templates, dropInFee: null })).toContain('Translated document link');

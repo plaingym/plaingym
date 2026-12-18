@@ -306,7 +306,7 @@ describe('a suspended gym', () => {
     expect(portuguese).toContain('<html lang="pt-BR">');
     expect(portuguese).toContain('<title>Indisponível · Gym A</title>');
     for (const text of ['Gym A está indisponível no momento', 'O site, o portal do aluno e o acesso estão pausados.',
-      'Fale diretamente com a academia para saber mais.', 'Código-fonte']) expect(portuguese).toContain(text);
+      'Pergunte diretamente à academia para saber mais.', 'Código-fonte']) expect(portuguese).toContain(text);
     const english = await notice(b);
     expect(english).toContain('<html lang="en">');
     expect(english).toContain('Gym B is unavailable right now');

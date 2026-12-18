@@ -11,7 +11,7 @@ import { publicIntakeRefusal } from '../../core/rate-limit-intake.js';
 import { setPolicy } from '../../core/csp.js';
 import { deleteAppCookie, readAppCookie, setAppCookie } from '../../core/cookies.js';
 import { readJsonBody } from '../../core/errors.js';
-import { publicPageDirectives } from './page.js';
+import { contactKey, publicPageDirectives } from './page.js';
 import {
   createPublicPrivatesService, privatesContinuations, privatesCookie, privatesCookieLifetimeMs, privatesVisitorCookie,
   privatesVisitorLifetimeMs, privatesVisitors, type PublicPrivatesOptions, type PublicPrivatesService, type PublicPrivateView,
@@ -119,7 +119,11 @@ export function createPublicPrivatesRoutes(supplied?: PrivatesRouteOptions): rea
         if (visitor) deleteAppCookie(ctx, privatesVisitorCookie);
         return ctx.json(contracts.book.response.parse({ data: result.data }), result.replayed ? 200 : 201);
       } catch (error) {
-        throw publicIntakeRefusal(error, ctx, t()('public/privates:intakeLimited'), t()('public/privates:retry'))?.error ?? error;
+        // The gym's contact is looked up only for a full intake, to word the message with or without it.
+        if (!publicIntakeRefusal(error, ctx, '', '')) throw error;
+        // A failed lookup must not replace the refusal: word it as for a gym with no contact.
+        const gym = await options().service.branding(gymId).catch(() => ({}));
+        throw publicIntakeRefusal(error, ctx, t()('public/privates:' + contactKey('intakeLimited', gym)), t()('public/privates:retry'))?.error ?? error;
       }
     })),
     // Read-only: the webhook alone records the payment and confirms the booking; a GET never releases a hold.
