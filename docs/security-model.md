@@ -1148,10 +1148,12 @@ or signed copies.
   since the others share it, and the erase form asks staff to review the household. When
   none remain, it clears all of them. Erasure also clears the household's billing
   email when it matches the member's address, ignoring case and surrounding spaces, even when other
-  members remain. Household mail stops until staff enter a new billing address.
+  members remain, unless a remaining member has that address too and the household's contact name
+  is not the erased member's (the phone's rule: joining online gives every member the contact's address).
+  Household mail stops until staff enter a new billing address.
   When other members remain and the household has a Stripe Customer, the same
-  transaction queues `members.erasure.clear_billing_email` once for the erased
-  member with an email, even if its local billing email was already replaced. Its retry payload holds the household,
+  transaction, by the same decision, queues `members.erasure.clear_billing_email` once for the erased
+  member with an email, even if its local billing email was already replaced, and queues none when the address stays. Its retry payload holds the household,
   customer, erasure audit and every unrevoked card ID, and a versioned HMAC of the
   normalized address under a separate key derived from `AUTH_SECRET`, never the
   plaintext email or secret; the digest is personal data

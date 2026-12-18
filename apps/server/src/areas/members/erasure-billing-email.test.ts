@@ -278,3 +278,68 @@ it('resolves skipped and pruned job markers without hiding a no-match run from r
   expect(pending.some(row => row.householdId === noMatch!.home.id)).toBe(true);
   expect(noMatch!.payments.customer(noMatch!.customerId!)!.email).toBe('payer@example.invalid');
 });
+
+/** A family that joined online: the payer's name and address are on the household and on every member, the child's too. */
+async function joinedFamily(childAddress = 'payer@example.invalid') {
+  const customerId = 'cus_' + uuidv7().replaceAll('-', '');
+  // The household and the provider's customer hold the child's address only in the test where the child is the one who has it.
+  const own = childAddress !== 'payer@example.invalid';
+  const home = await factory('households', gymId, { name: ' dana  SILVA', email: own ? childAddress : 'Payer@Example.invalid', stripeCustomerId: customerId });
+  const payer = await factory('members', gymId, { householdId: home.id, firstName: 'Dana', lastName: 'Silva', email: 'payer@example.invalid' });
+  const child = await factory('members', gymId, { householdId: home.id, firstName: 'Kit', lastName: 'Silva', email: childAddress });
+  const payments = new FakePayments(gymId, clock);
+  payments.seedCustomer({ id: customerId, householdId: home.id, email: own ? childAddress : 'payer@example.invalid', name: 'Household' });
+  return { home, payer, child, customerId, payments };
+}
+/** The queued clears for one customer: the fake queue lists every household's. */
+const queuedFor = async (queue: FakeJobs | PostgresJobs, customerId: string) =>
+  (await jobPayload(queue, customerId)).filter(job => (job.payload as { customerId: string }).customerId === customerId);
+const householdRow = async (id: string) => (await database.forGym(gymId, tx => tx.select().from(households).where(eq(households.id, id))))[0]!;
+const clearedAudit = async (id: string) => (await database.forGym(gymId, tx => tx.select().from(auditEvents)
+  .where(and(eq(auditEvents.targetId, id), eq(auditEvents.action, 'household.pin.cleared')))))[0]!;
+
+describe.each(['fake', 'postgres'] as const)('%s billing email of a family that joined online', kind => {
+  const queue = () => kind === 'fake' ? new FakeJobs(clock) : new PostgresJobs({ database, clock });
+  it('keeps the billing email and queues no provider clear when a child is erased', async () => {
+    const { home, child, customerId } = await joinedFamily(), jobs = queue();
+    await service.eraseMember(context, child.id, { revision: 1 }, { jobs, timezone: 'UTC' });
+    expect((await householdRow(home.id)).email).toBe('Payer@Example.invalid');
+    expect(await jobPayload(jobs, customerId)).toEqual([]);
+    expect((await clearedAudit(home.id)).after ?? {}).not.toHaveProperty('billingEmailCleared');
+  });
+  it('clears the local email and the provider copy by the same decision when the payer is erased', async () => {
+    const { home, payer, customerId, payments } = await joinedFamily(), jobs = queue();
+    await service.eraseMember(context, payer.id, { revision: 1 }, { jobs, timezone: 'UTC' });
+    expect((await householdRow(home.id)).email).toBeNull();
+    expect((await clearedAudit(home.id)).after).toMatchObject({ billingEmailCleared: true });
+    const [queued] = await jobPayload(jobs, customerId);
+    expect(queued).toBeDefined();
+    await handler(payments).run(queued!.payload);
+    expect(payments.customer(customerId)!.email).toBeNull();
+  });
+  it('clears both for a member whose address nobody who stays has', async () => {
+    const { home, child, customerId, payments } = await joinedFamily('child@example.invalid'), jobs = queue();
+    await service.eraseMember(context, child.id, { revision: 1 }, { jobs, timezone: 'UTC' });
+    expect((await householdRow(home.id)).email).toBeNull();
+    const [queued] = await jobPayload(jobs, customerId);
+    expect(queued).toBeDefined();
+    await handler(payments).run(queued!.payload);
+    expect(payments.customer(customerId)!.email).toBeNull();
+  });
+  it('never changes another household that shares the address', async () => {
+    const { payer, customerId } = await joinedFamily(), other = await joinedFamily(), jobs = queue();
+    await service.eraseMember(context, payer.id, { revision: 1 }, { jobs, timezone: 'UTC' });
+    expect((await householdRow(other.home.id)).email).toBe('Payer@Example.invalid');
+    expect(await queuedFor(jobs, other.customerId)).toEqual([]);
+    expect(await queuedFor(jobs, customerId)).toHaveLength(1);
+  });
+  it('clears an address that only a member of another household has too', async () => {
+    const { home, child, customerId } = await joinedFamily('shared@example.invalid'), jobs = queue();
+    const other = await factory('households', gymId, { email: 'shared@example.invalid' });
+    await factory('members', gymId, { householdId: other.id, email: 'shared@example.invalid' });
+    await service.eraseMember(context, child.id, { revision: 1 }, { jobs, timezone: 'UTC' });
+    expect((await householdRow(home.id)).email).toBeNull();
+    expect(await queuedFor(jobs, customerId)).toHaveLength(1);
+    expect((await householdRow(other.id)).email).toBe('shared@example.invalid');
+  });
+});

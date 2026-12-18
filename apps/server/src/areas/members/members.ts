@@ -494,20 +494,24 @@ export function createMembersService(options: MembersOptions = {}) {
         await tx.update(signedLinks).set({ revokedAt: now }).where(and(eq(signedLinks.memberId, id), isNull(signedLinks.revokedAt)));
         // No delivery record keeps a value derived from the member's address (`infra/email/README.md`).
         await forgetErasedAddressDigests(tx, context.gymId, id, before.emailAddress);
-        const remaining = await tx.select({ phone: members.phone, phoneE164: members.phoneE164 }).from(members)
+        const remaining = await tx.select({ phone: members.phone, phoneE164: members.phoneE164, emailAddress: members.emailAddress }).from(members)
           .where(and(eq(members.householdId, home.id), isNull(members.anonymizedAt)));
         const last = remaining.length === 0;
         // The provider's copy of the payer is redacted after commit (erasure keeps the customer for the books).
         const [billing] = await tx.select({ customerId: households.stripeCustomerId }).from(households).where(eq(households.id, home.id));
         const homeGuard = revisionGuard(households.revision, home.revision);
-        // `email_address` is stored trimmed and lowercased; the household email is compared the same way.
-        const erasedBillingAddress = !!before.emailAddress && home.email?.trim().toLowerCase() === before.emailAddress;
-        const billingEmailCleared = home.email !== null && (last || erasedBillingAddress);
         // While others remain, the household keeps its contact name and phone unless they are the erased member's. Its
         // address stays, being the others' too: the erase form asks staff to review it.
         const contact = last ? { name: false, phone: false } : matchingContact(home, { name: `${before.firstName} ${before.lastName}`,
           phone: before.phone, phoneE164: before.phoneE164 }, remaining,
         await phoneCountry(tx, context.gymId, [home.phone, before.phone, ...remaining.map(other => other.phone)]));
+        // The erased member's address goes from the household and from the provider's customer by this one decision. Joining
+        // online gives every member the contact's address, so one that a member who stays has too is the erased member's only
+        // when the contact name is (the phone's rule). `email_address` is stored trimmed and lowercased; the household email
+        // is compared the same way.
+        const keepsAddress = !!before.emailAddress && !contact.name && remaining.some(other => other.emailAddress === before.emailAddress);
+        const erasedBillingAddress = !!before.emailAddress && !keepsAddress && home.email?.trim().toLowerCase() === before.emailAddress;
+        const billingEmailCleared = home.email !== null && (last || erasedBillingAddress);
         const noName = { name: 'Anonymized household' }, noPhone = { phone: null, phoneE164: null, ...clearedHouseholdSms };
         await tx.update(households).set({ pinHash: null, revision: homeGuard.next,
           ...(erasedBillingAddress ? { email: null } : {}), ...(contact.name ? noName : {}), ...(contact.phone ? noPhone : {}),
@@ -554,7 +558,7 @@ export function createMembersService(options: MembersOptions = {}) {
         if (last && billing?.customerId) await cleanup.jobs.enqueue(redactCustomerJob, { customerId: billing.customerId }, {
           ...queued, idempotencyKey: `redact:${erasure.id}`, runAt: new Date(now.getTime() + 60_000),
         }, transaction);
-        if (!last && before.emailAddress && billing?.customerId) {
+        if (!last && before.emailAddress && !keepsAddress && billing?.customerId) {
           if (!options.billingEmailSecret) throw new AppError('unavailable', 'Billing email erasure is not configured');
           const cards = await tx.select({ processorId: paymentMethods.processorId }).from(paymentMethods)
             .where(and(eq(paymentMethods.householdId, home.id), isNull(paymentMethods.revokedAt))).orderBy(asc(paymentMethods.id));

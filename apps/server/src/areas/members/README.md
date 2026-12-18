@@ -139,7 +139,9 @@ in the Profile tab and erase/delete actions in a separate final section.
 
 Erasure clears the household billing email when it matches the erased member's
 address, ignoring case and surrounding spaces, even if another member remains. A different household
-address is preserved. Receipts and notices stop for a cleared address until staff
+address is preserved, and so is one a remaining member has too unless the household's contact name is
+the erased member's (joining online gives every member the contact's address, as it does the phone). The
+Stripe customer's email follows the same decision (below). Receipts and notices stop for a cleared address until staff
 enter a new billing email. While another member remains, the household's contact name becomes
 `Anonymized household` when it is the erased member's (ignoring case and extra spaces), and its contact
 phone goes, with its text consent, when it is theirs (compared as E.164, or by digits when either has no
@@ -229,8 +231,10 @@ transaction, so an erased member is never billed again; any plan switch schedule
 on them is dropped), and clears the household
 PIN. When the household
 keeps other members and has a Stripe Customer, every erased member with an email
-queues `members.erasure.clear_billing_email` in that transaction, even if staff already
-changed the local billing email (key `clear-billing-email:<erasure audit ID>`, 12 attempts). The household audit carries
+queues `members.erasure.clear_billing_email` in that transaction (key
+`clear-billing-email:<erasure audit ID>`, 12 attempts), even if staff already
+changed the local billing email. The exception is an address a remaining member has too while the household's
+contact name isn't the erased member's: it stays in both places, and nothing is queued. The household audit carries
 `after.billingEmailCleared: true` whenever erasure clears its email, including the
 last member's erasure.
 The job carries the household, customer and erasure audit IDs, every unrevoked card's
