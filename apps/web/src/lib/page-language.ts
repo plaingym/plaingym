@@ -6,6 +6,11 @@ import { holdPageChoice } from './page-choice.js';
 import { clearSetupChoice, isSetupPath, pastGymDetails, readSetupChoice, restoreStarted, type SetupChoice } from './setup-choice.js';
 
 let prefetched: ShellBootstrap | undefined;
+let firstAnswer: ShellBootstrap | undefined;
+/** The answer the entry point read, kept after the shell's first load takes it, so the first frames know the gym's brand. */
+export function peekFirstBootstrap(): ShellBootstrap | undefined {
+  return firstAnswer;
+}
 /** The bootstrap the entry point read to choose the page's language, once: the shell's first load takes it. */
 export function takePrefetchedBootstrap(): ShellBootstrap | undefined {
   const bootstrap = prefetched;
@@ -52,7 +57,7 @@ export async function startPageLanguage(fetcher: typeof fetch = fetch, location:
       { credentials: 'same-origin', headers: { accept: 'application/json' } });
     const parsed = response.ok ? shellBootstrapResponseSchema.safeParse(await response.json()) : undefined;
     if (parsed?.success) {
-      prefetched = answer = parsed.data.data;
+      prefetched = firstAnswer = answer = parsed.data.data;
       const { gym } = answer;
       language = /^\/kiosk(?:[/?#]|$)/.test(location.pathname) ? gym.language ?? englishLanguage : bootstrapLanguage(answer);
       region = gym.region;

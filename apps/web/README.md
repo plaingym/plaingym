@@ -295,7 +295,11 @@ ring tokens reach 3:1 on `background`.
 
 **Gym brand.** The member portal and the kiosk call `useBrandTheme()`
 (`src/app/brand.ts`), which loads the server's brand stylesheet while they are
-mounted when the gym set any brand token beyond its primary color. When the
+mounted when the gym set any brand token beyond its primary color. The hook
+returns whether the screen may show: a branded screen renders nothing until the
+stylesheet loads or fails, for one second at most, so its first frame is in the
+gym's colors (the first render reads the brand from the answer the entry point
+fetched), and a gym with no brand shows at once. When the
 gym's background or card color sets light or dark, the shell holds `<html>` to
 it and the stylesheet hides the **Account** theme choice (`data-theme-choice`).
 The admin never loads it. `@plaingym/shared/brand` repeats the two palettes for

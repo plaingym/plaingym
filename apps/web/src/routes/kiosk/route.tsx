@@ -4,4 +4,7 @@ import { useBrandTheme } from '../../app/brand.js';
 
 export const Route = createFileRoute('/kiosk')({ component: KioskRoute });
 
-function KioskRoute() { useBrandTheme(); return <Outlet />; }
+function KioskRoute() {
+  const ready = useBrandTheme();
+  return ready ? <Outlet /> : null;
+}

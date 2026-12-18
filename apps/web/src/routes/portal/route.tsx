@@ -6,4 +6,8 @@ import { PortalShell } from '../../features/portal/shell/shell.js';
 
 export const Route = createFileRoute('/portal')({ component: PortalRoute });
 
-function PortalRoute() { usePortalChunks(); useBrandTheme(); return <PortalShell />; }
+function PortalRoute() {
+  usePortalChunks();
+  const ready = useBrandTheme();
+  return ready ? <PortalShell /> : null;
+}
