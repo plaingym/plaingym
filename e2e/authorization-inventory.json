@@ -1379,6 +1379,7 @@
   {"method": "PUT", "path": "/api/website/design/partials", "permission": {"kind": "staff", "capability": "settings.manage"}},
   {"method": "PUT", "path": "/api/website/design/pages", "permission": {"kind": "staff", "capability": "settings.manage"}},
   {"method": "DELETE", "path": "/api/website/design/pages", "permission": {"kind": "staff", "capability": "settings.manage"}},
+  {"method": "POST", "path": "/api/website/design/pages/move", "permission": {"kind": "staff", "capability": "settings.manage"}},
   {"method": "POST", "path": "/api/website/design/publish", "permission": {"kind": "staff", "capability": "settings.manage"}},
   {"method": "POST", "path": "/api/website/design/rollback", "permission": {"kind": "staff", "capability": "settings.manage"}},
   {"method": "POST", "path": "/api/website/design/reset", "permission": {"kind": "staff", "capability": "settings.manage"}},

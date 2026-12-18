@@ -255,6 +255,71 @@ describe('partials and extra pages', () => {
   });
 });
 
+describe('moving a page', () => {
+  const move = (revision: number, slug: string, direction: 'up' | 'down', target = app(gymA, staff(gymA))) =>
+    send('POST', '/api/website/design/pages/move', { revision, slug, direction }, target);
+  const order = (design: WebsiteDesignState) => design.draft!.pages.map((page) => page.slug);
+  const menu = (page: string) => [...page.matchAll(/href="\/p\/([a-z-]+)"/g)].map((match) => match[1]);
+
+  it('moves a page each way, refuses the ends and a stale revision, and shows the order in the menu once published', async () => {
+    await clear();
+    let design = await designs.savePage(owner, { revision: null, slug: 'kids', title: 'Kids', html: '<p>One</p>' });
+    for (const slug of ['teens', 'adults']) design = await designs.savePage(owner, { revision: design.draft!.revision, slug, title: slug, html: '<p>x</p>' });
+    const before = design.draft!.pages;
+    design = await state(await move(design.draft!.revision, 'adults', 'up'));
+    expect(order(design)).toEqual(['kids', 'adults', 'teens']);
+    design = await state(await move(design.draft!.revision, 'kids', 'down'));
+    expect(order(design)).toEqual(['adults', 'kids', 'teens']);
+    // The pages themselves are unchanged.
+    expect([...design.draft!.pages].sort((a, b) => a.slug.localeCompare(b.slug))).toEqual([...before].sort((a, b) => a.slug.localeCompare(b.slug)));
+    const preview = menu(await html(await get('/api/website/design/preview?p=kids', app(gymA, staff(gymA))))
+      .then((text) => text.replaceAll('/api/website/design/preview?p=', '/p/')));
+    expect(preview.slice(0, 3)).toEqual(['adults', 'kids', 'teens']);
+    // Both ends refuse, and change nothing.
+    expect((await move(design.draft!.revision, 'adults', 'up')).status).toBe(409);
+    expect((await move(design.draft!.revision, 'teens', 'down')).status).toBe(409);
+    expect((await move(design.draft!.revision, 'nobody', 'down')).status).toBe(404);
+    expect((await move(design.draft!.revision - 1, 'kids', 'up')).status).toBe(409);
+    expect(order(await state(await get('/api/website/design', app(gymA, staff(gymA)))))).toEqual(['adults', 'kids', 'teens']);
+    // Only the draft moved: the website shows nothing until publishing.
+    expect(menu(await html(await get('/')))).toEqual([]);
+    await designs.publish(owner, { revision: design.draft!.revision });
+    expect(menu(await html(await get('/'))).slice(0, 3)).toEqual(['adults', 'kids', 'teens']);
+    // Moving after publishing starts a draft and leaves the published order alone.
+    expect(order(await state(await move(null as unknown as number, 'teens', 'up')))).toEqual(['adults', 'teens', 'kids']);
+    expect(menu(await html(await get('/'))).slice(0, 3)).toEqual(['adults', 'kids', 'teens']);
+    const audited = await db.forGym(gymA, (tx) => tx.select({ action: auditEvents.action }).from(auditEvents).where(eq(auditEvents.targetType, 'website_design')));
+    expect(audited.map((row) => row.action)).toContain('website.design.page_moved');
+  });
+
+  it('carries a stored page it can\'t read and keeps the readable pages in the order asked for', async () => {
+    await clear();
+    const first = await designs.savePage(owner, { revision: null, slug: 'kids', title: 'Kids', html: '<p>One</p>' });
+    await designs.savePage(owner, { revision: first.draft!.revision, slug: 'adults', title: 'Adults', html: '<p>Two</p>' });
+    const unreadable = { slug: 'future', title: 'x'.repeat(500), html: '<p>Newer</p>', extra: true };
+    await db.forGym(gymA, async (tx) => {
+      const [row] = await tx.select().from(websiteDesigns);
+      const parts = row!.parts as { pages: unknown[] };
+      await tx.update(websiteDesigns).set({ parts: { ...parts, pages: [parts.pages[0], unreadable, parts.pages[1]] } }).where(eq(websiteDesigns.id, row!.id));
+    });
+    const stored = async () => (await db.forGym(gymA, (tx) => tx.select().from(websiteDesigns)))[0]!.parts as { pages: { slug: string }[] };
+    const current = await state(await get('/api/website/design', app(gymA, staff(gymA))));
+    expect(order(await state(await move(current.draft!.revision, 'adults', 'up')))).toEqual(['adults', 'kids']);
+    expect((await stored()).pages.map((page) => page.slug)).toEqual(['adults', 'future', 'kids']);
+    expect((await stored()).pages[1]).toEqual(unreadable);
+  });
+
+  it('never moves another gym\'s pages', async () => {
+    await clear(); await clear(gymB);
+    let design = await designs.savePage(owner, { revision: null, slug: 'kids', title: 'Kids', html: '<p>One</p>' });
+    design = await designs.savePage(owner, { revision: design.draft!.revision, slug: 'adults', title: 'Adults', html: '<p>Two</p>' });
+    expect((await move(design.draft!.revision, 'adults', 'up', app(gymB, staff(gymB)))).status).toBe(409);
+    expect([403, 404]).toContain((await move(design.draft!.revision, 'adults', 'up', app(gymA, staff(gymA, 'owner', gymB)))).status);
+    expect((await move(design.draft!.revision, 'adults', 'up', app(gymA, staff(gymA, 'coach')))).status).toBe(403);
+    expect(order(await state(await get('/api/website/design', app(gymA, staff(gymA)))))).toEqual(['kids', 'adults']);
+  });
+});
+
 describe('isolation', () => {
   it('never shows a gym another gym\'s partials or pages', async () => {
     await clear(); await clear(gymB);

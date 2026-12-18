@@ -35,7 +35,8 @@ async function htmlOf(file: File, limit: number, refuse: (message: string) => vo
 }
 
 /** One extra page: its title, address and size, and its title, HTML, preview and removal. */
-function PageRow({ page, draft, busy, change, refuse }: { page: WebsiteDesign['pages'][number] } & Omit<DesignHtmlProps, 'current'>) {
+function PageRow({ page, first, last, draft, busy, change, refuse }:
+  { page: WebsiteDesign['pages'][number]; first: boolean; last: boolean } & Omit<DesignHtmlProps, 'current'>) {
   const revision = draft?.revision ?? null, [title, setTitle] = useState(page.title);
   const renamed = websitePageTitleSchema.safeParse(title).success && title.trim() !== page.title;
   async function replace(file: File | undefined) {
@@ -54,6 +55,12 @@ function PageRow({ page, draft, busy, change, refuse }: { page: WebsiteDesign['p
     <Label className="grid min-w-0 gap-2">{text('replaceHtml')}
       <Input type="file" accept={htmlFiles} className="py-2" disabled={busy}
         onChange={(event) => { const input = event.currentTarget; void replace(input.files?.[0]).finally(() => { input.value = ''; }); }}/></Label>
+    <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
+      <Button type="button" variant="outline" disabled={busy || first}
+        onClick={() => void change('/pages/move', 'POST', { revision, slug: page.slug, direction: 'up' }, 'pageMoved')}>{text('movePageUp')}</Button>
+      <Button type="button" variant="outline" disabled={busy || last}
+        onClick={() => void change('/pages/move', 'POST', { revision, slug: page.slug, direction: 'down' }, 'pageMoved')}>{text('movePageDown')}</Button>
+    </div>
     {draft && <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
       <a href={'/api/website/design/preview?p=' + encodeURIComponent(page.slug)} target="_blank" rel="noreferrer" className={linkButton}>{text('previewPage')}</a>
       <Button type="button" variant="outline" disabled={busy} onClick={() => void change('/pages', 'DELETE', { revision, slug: page.slug }, 'pageRemoved')}>
@@ -104,7 +111,7 @@ export function DesignHtml({ draft, current, busy, change, refuse }: DesignHtmlP
       <h4 className="text-sm font-medium">{text('pagesTitle')}</h4>
       <p className="text-sm text-muted-foreground">{text('pagesHelp', { count: formatCount(maxWebsitePages) })}</p>
       {pages.length ? <ul className="grid gap-2">
-        {pages.map((page) => <PageRow key={page.slug + ':' + page.title} page={page} draft={draft} busy={busy} change={change} refuse={refuse}/>)}
+        {pages.map((page, at) => <PageRow key={page.slug + ':' + page.title} page={page} first={at === 0} last={at === pages.length - 1} draft={draft} busy={busy} change={change} refuse={refuse}/>)}
       </ul> : <p className="text-sm text-muted-foreground">{text('noPages')}</p>}
       {full ? <p className="text-sm text-muted-foreground">{text('pagesFull', { count: formatCount(maxWebsitePages) })}</p>
         : <form key={form} className="grid min-w-0 gap-3 rounded-md border border-border p-3" onSubmit={(event) => { event.preventDefault(); void addPage(); }}>

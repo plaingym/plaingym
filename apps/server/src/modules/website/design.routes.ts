@@ -83,6 +83,8 @@ export function createDesignSettingsRoutes(options: DesignRouteOptions): readonl
       async (c) => respond(c, options.designs().savePage(staff(c), c.req.valid('json')))),
     route({ ...contract('removeDesignPage'), request: json(contract('removeDesignPage').body), responses: designResponses },
       async (c) => respond(c, options.designs().removePage(staff(c), c.req.valid('json')))),
+    route({ ...contract('moveDesignPage'), request: json(contract('moveDesignPage').body), responses: designResponses },
+      async (c) => respond(c, options.designs().movePage(staff(c), c.req.valid('json')))),
     route({ ...contract('publishDesign'), request: json(contract('publishDesign').body), responses: designResponses },
       async (c) => respond(c, options.designs().publish(staff(c), c.req.valid('json')))),
     route({ ...contract('rollbackDesign'), request: json(contract('rollbackDesign').body), responses: designResponses },

@@ -5,7 +5,7 @@ import { assertRevised, databaseCode, forGym, revisionGuard, RevisionConflictErr
 import { AppError, type Clock } from '@plaingym/shared';
 import {
   maxWebsiteDesignAssetBytes, maxWebsiteDesignAssets, maxWebsiteDesignAssetsBytes, maxWebsitePages, removeWebsiteDesignAssetRequestSchema,
-  removeWebsiteDesignPageRequestSchema, saveWebsiteDesignPageRequestSchema, saveWebsiteDesignPartialRequestSchema, saveWebsiteDesignRequestSchema,
+  moveWebsiteDesignPageRequestSchema, removeWebsiteDesignPageRequestSchema, saveWebsiteDesignPageRequestSchema, saveWebsiteDesignPartialRequestSchema, saveWebsiteDesignRequestSchema,
   uploadWebsiteDesignAssetRequestSchema, websiteDesignAssetNameSchema, websiteDesignAssetTypes, websiteDesignPublishedRequestSchema,
   websiteDesignRevisionRequestSchema, websitePageSlugSchema, websitePartialNames, type WebsiteDesign, type WebsiteDesignMode,
   type WebsiteDesignState, type WebsiteDesignWarning, type WebsitePartialName,
@@ -406,6 +406,25 @@ export function createDesignService(options: DesignOptions = {}) {
         if (!pagesOf(parts).some((page) => page.slug === input.slug)) missing('Page not found');
         const after = await change(tx, draft, { parts: withPages(parts, (stored) => stored.filter((entry) => slugOf(entry) !== input.slug)) });
         await audit(tx, context, 'page_removed', after, summary(draft));
+        return [];
+      });
+    },
+    /**
+     * Moves an extra page one place up or down among the readable pages. It swaps the two entries' places in the stored
+     * list, so an entry this release can't read stays where it is and the readable pages end in the order asked for.
+     */
+    async movePage(context: MutationContext, body: unknown) {
+      const input = moveWebsiteDesignPageRequestSchema.parse(body);
+      return run(context, async (tx) => {
+        const draft = await draftFor(tx, context, input.revision), parts = storedParts(draft.parts), entries = pageEntries(parts.stored);
+        const readable = entries.flatMap((entry, at) => storedPageSchema.safeParse(entry).success ? [at] : []).slice(0, maxWebsitePages);
+        const from = readable.findIndex((at) => slugOf(entries[at]) === input.slug);
+        if (from < 0) missing('Page not found');
+        const to = from + (input.direction === 'up' ? -1 : 1);
+        if (to < 0 || to >= readable.length) throw new AppError('conflict', 'The page can\'t move further.', { page: ['position'] });
+        const a = readable[from]!, b = readable[to]!;
+        const after = await change(tx, draft, { parts: withPages(parts, (stored) => stored.map((item, at) => at === a ? stored[b] : at === b ? stored[a] : item)) });
+        await audit(tx, context, 'page_moved', after, summary(draft));
         return [];
       });
     },

@@ -131,6 +131,18 @@ describe('the website design section', () => {
     await waitFor(() => expect(requests.at(-1)).toMatchObject({ path: '/api/website/design/pages', method: 'DELETE', body: { revision: 2, slug: 'kids-program' } }));
   });
 
+  it('moves an extra page up or down, with the buttons off at the ends', async () => {
+    stored = { ...empty, draft: design('draft', { pages: [{ slug: 'kids', title: 'Kids', bytes: 10 }, { slug: 'teens', title: 'Teens', bytes: 10 }] }) };
+    render(<WebsiteDesignSettings/>);
+    const first = (await screen.findByText('/p/kids')).closest('li')!, last = screen.getByText('/p/teens').closest('li')!;
+    expect((within(first).getByRole('button', { name: 'Move up' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(last).getByRole('button', { name: 'Move down' }) as HTMLButtonElement).disabled).toBe(true);
+    await userEvent.click(within(last).getByRole('button', { name: 'Move up' }));
+    await waitFor(() => expect(requests.at(-1)).toMatchObject({ path: '/api/website/design/pages/move', method: 'POST', body: { revision: 2, slug: 'teens', direction: 'up' } }));
+    await userEvent.click(within(first).getByRole('button', { name: 'Move down' }));
+    await waitFor(() => expect(requests.at(-1)).toMatchObject({ path: '/api/website/design/pages/move', method: 'POST', body: { revision: 2, slug: 'kids', direction: 'down' } }));
+  });
+
   it('keeps Publish off with a hint while the draft has neither a stylesheet nor HTML, and explains the server\'s refusal', async () => {
     stored = { draft: design('draft', { cssBytes: null }), published: null, previous: null };
     render(<WebsiteDesignSettings/>);

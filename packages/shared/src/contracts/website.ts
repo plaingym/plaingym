@@ -122,6 +122,8 @@ export const saveWebsiteDesignPageRequestSchema = z.strictObject({
 });
 export type SaveWebsiteDesignPageRequest = z.infer<typeof saveWebsiteDesignPageRequestSchema>;
 export const removeWebsiteDesignPageRequestSchema = z.strictObject({ revision: revisionSchema, slug: websitePageSlugSchema });
+/** Moves an extra page one place up or down the navigation; the draft changes, nothing else about the page does. */
+export const moveWebsiteDesignPageRequestSchema = z.strictObject({ ...draftRevision, slug: websitePageSlugSchema, direction: z.enum(['up', 'down']) });
 export const websiteDesignRevisionRequestSchema = z.strictObject({ revision: revisionSchema });
 /** Roll back and reset name the published design they act on (its ID), so a repeated click changes nothing twice. */
 export const websiteDesignPublishedRequestSchema = z.strictObject({ publishedId: idSchema.nullable() });
@@ -143,6 +145,7 @@ export const websiteContracts = {
   saveDesignPartial: { method: 'put', path: '/api/website/design/partials', permission: manage, body: saveWebsiteDesignPartialRequestSchema, response: designResponse },
   saveDesignPage: { method: 'put', path: '/api/website/design/pages', permission: manage, body: saveWebsiteDesignPageRequestSchema, response: designResponse },
   removeDesignPage: { method: 'delete', path: '/api/website/design/pages', permission: manage, body: removeWebsiteDesignPageRequestSchema, response: designResponse },
+  moveDesignPage: { method: 'post', path: '/api/website/design/pages/move', permission: manage, body: moveWebsiteDesignPageRequestSchema, response: designResponse },
   publishDesign: { method: 'post', path: '/api/website/design/publish', permission: manage, body: websiteDesignRevisionRequestSchema, response: designResponse },
   rollbackDesign: { method: 'post', path: '/api/website/design/rollback', permission: manage, body: websiteDesignPublishedRequestSchema, response: designResponse },
   resetDesign: { method: 'post', path: '/api/website/design/reset', permission: manage, body: websiteDesignPublishedRequestSchema, response: designResponse },

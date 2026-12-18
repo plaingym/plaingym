@@ -51,7 +51,8 @@ follows the draft's choice: its page copies and its prompt say which one it is.
 ## Your own HTML
 
 The same draft can hold your own HTML for the header, the footer and the home page's banner, and up to 10 extra
-pages at `/p/<address>`, each listed in the website's menu. Upload each as an `.html` file in **Settings →
+pages at `/p/<address>`, each listed in the website's menu in the order shown on the panel (**Move up** and **Move down** change it in the
+draft). Upload each as an `.html` file in **Settings →
 Website design**; preview, publish, roll back and reset carry them with the stylesheet. Placeholders such as
 `{{gym.phone}}` and `{{links.join}}`, and blocks such as `{{schedule}}` and `{{plans}}`, fill in your details and
 the app's own lists, so prices, classes and links stay current. Scripts, forms, frames and other active content

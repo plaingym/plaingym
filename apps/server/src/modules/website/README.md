@@ -376,8 +376,10 @@ navigation and the sitemap.
 
 Settings routes: `PUT /api/website/design/partials` (`{ revision, name, html }`; empty HTML removes the
 partial), `PUT /api/website/design/pages` (`{ revision, slug, title, html? }`; a new page needs its
-HTML, a known slug renames or replaces) and `DELETE /api/website/design/pages` (`{ revision, slug }`),
-each a `website.design.partial_saved`, `page_saved` or `page_removed` audit event. Publishing,
+HTML, a known slug renames or replaces), `DELETE /api/website/design/pages` (`{ revision, slug }`) and
+`POST /api/website/design/pages/move` (`{ revision, slug, direction: 'up' | 'down' }`; swaps the page with its
+readable neighbour in the draft, answers a conflict at either end, and leaves a stored page this release can't
+read where it is), each a `website.design.partial_saved`, `page_saved`, `page_removed` or `page_moved` audit event. Publishing,
 rolling back and resetting carry the HTML with the rest of the design, and
 `GET /api/website/design/preview?p=<slug>` previews a draft's page.
 
