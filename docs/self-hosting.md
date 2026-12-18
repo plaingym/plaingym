@@ -296,6 +296,13 @@ the test data. Members enter card and bank account details on Stripe's hosted pa
   `AUTH_PASSWORD_LOGIN=on` in `.env` and run `sudo docker compose up -d`. `off`
   turns passwords off even without email, which leaves no way to sign in until
   the gym has email (see [configuration.md](configuration.md)).
+* **Passwords and the first emailed link.** With `AUTH_PASSWORD_LOGIN=on`, the owner
+  made at setup and anyone who set a password by accepting an invitation can use
+  either way to sign in. A member who set a password while claiming their portal
+  login after joining online loses it the first time they open an emailed sign-in
+  link, because nobody had confirmed that the address was theirs: their other
+  sessions end, they get an email about it, and the audit log records it. They go on
+  signing in with links, or staff set a new password for them.
 * **Locked out?** Reset the owner's password on the server:
 
   ```sh

@@ -613,6 +613,51 @@ describe('return-to through sign-in', () => {
     expect(localStorage.length).toBe(0);
   });
 
+  // A session that ended on a page, then a sign-in in the same tab within the 15 minutes a saved page lives.
+  const otherCoach: ShellBootstrap = { ...staffCoach, session: { ...staffCoach.session!, userId: '019a0af0-9c00-7000-8000-000000000099', email: 'other@gym.test' } };
+  const samePerson: ShellBootstrap = { ...staffCoach, session: { ...staffCoach.session!, email: 'coach@gym.test' } };
+  async function leavePage() {
+    stubCredentialApis();
+    const link = '/admin/account';
+    render(<App services={{ ...services(), loadBootstrap: vi.fn().mockResolvedValue(samePerson) }}
+      router={createAppRouter(createMemoryHistory({ initialEntries: [link] }))} />);
+    await screen.findByRole('heading', { name: 'Governing body membership' });
+    cleanup();
+    return link;
+  }
+  it.each([
+    ['another person', otherCoach, '/admin'],
+    ['the same person', samePerson, '/admin/account'],
+  ] as const)('after a session ended on a page, %s signing in with a password lands on their own place', async (_who, next, path) => {
+    const link = await leavePage();
+    const shell = services();
+    shell.loadBootstrap = vi.fn().mockResolvedValueOnce(withPassword).mockResolvedValue(next);
+    const router = createAppRouter(createMemoryHistory({ initialEntries: [link] }));
+    render(<App services={shell} router={router} />);
+    await userEvent.type(await screen.findByLabelText('Email address'), next.session!.email!);
+    await userEvent.type(screen.getByLabelText('Password'), 'a-password-123');
+    await userEvent.click(screen.getByRole('button', { name: /^sign in$/i }));
+    await screen.findByTestId('signed-in-identity');
+    await waitFor(() => expect(router.state.location.pathname).toBe(path));
+  });
+  it.each([
+    ['another person', otherCoach, '/admin'],
+    ['the same person', samePerson, '/admin/account'],
+  ] as const)('after a session ended on a page, %s signing in with Google lands on their own place', async (_who, next, path) => {
+    const link = await leavePage();
+    render(<App services={{ ...services(), loadBootstrap: vi.fn().mockResolvedValue(withPassword),
+      signInWithGoogle: vi.fn().mockResolvedValue('https://accounts.google.test/auth?state=left') }}
+      router={createAppRouter(createMemoryHistory({ initialEntries: [link] }))} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Sign in with Google' }));
+    await waitFor(() => expect(assign).toHaveBeenCalledWith('https://accounts.google.test/auth?state=left'));
+    cleanup();
+    const router = createAppRouter(createMemoryHistory({ initialEntries: ['/admin'] }));
+    render(<App services={{ ...services(), loadBootstrap: vi.fn().mockResolvedValue(next) }} router={router} />);
+    await screen.findByTestId('signed-in-identity');
+    await waitFor(() => expect(router.state.location.pathname).toBe(path));
+    expect(readStoredReturnTo(gymId)).toBeNull();
+  });
+
   it.each([
     ['another person', 'other@gym.test', '/admin'],
     ['the same person', 'Coach@gym.test', '/admin/account'],

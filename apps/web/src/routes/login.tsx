@@ -13,7 +13,7 @@ import { TestInstallBanner } from '../components/test-install-banner.js';
 import { ApiError } from '../lib/api.js';
 import { t } from '../lib/i18n.js';
 import { bootstrapKey, useBootstrap, useShellServices } from '../app/context.js';
-import { clearStoredReturnTo, destinationOptions, readSavedReturnTo, rememberReturnTo, resolveDestination, returnToFor, safeReturnTo, type SavedReturnTo } from '../app/return-to.js';
+import { clearStoredReturnTo, destinationOptions, pageLeftBy, readSavedReturnTo, rememberReturnTo, resolveDestination, returnToFor, safeReturnTo, type ReturnToReader, type SavedReturnTo } from '../app/return-to.js';
 import { useDemoDiscoveryStatus, useDemoMode } from '../features/demo/notice.js';
 import { DemoShowcaseSignIn, DemoSignInLink } from '../features/demo/sign-in-link.js';
 import { openInAnsweredLanguage, VisitorLanguageChoice } from '../features/account/language.js';
@@ -69,8 +69,16 @@ function LoginPage() {
   const signedIn = Boolean(bootstrap.data?.session);
   const remembered = useRef<SavedReturnTo | null>(null);
   if (!queryReturnTo && !remembered.current && gymId && (returnedError || signedIn)) remembered.current = readSavedReturnTo(gymId);
-  // A target saved for an email link counts only for a sign-in as that address, whichever way the next attempt is made.
-  const returnToAs = (address: string | undefined) => queryReturnTo ?? returnToFor(remembered.current, address ?? '');
+  // Who left the page the address names, kept here because signing in clears the tab's own record of it.
+  const asked = useRef<SavedReturnTo | null>(null);
+  if (queryReturnTo && gymId && asked.current?.to !== queryReturnTo) {
+    const leftBy = pageLeftBy(gymId, queryReturnTo);
+    asked.current = { to: queryReturnTo, ...(leftBy === undefined ? {} : { leftBy }) };
+  }
+  const saved = queryReturnTo ? asked.current : remembered.current;
+  // A target saved for an email link counts only for a sign-in as that address, whichever way the next attempt is made,
+  // and one a login's session ended on only for that login.
+  const returnToAs = (reader: ReturnToReader | undefined) => returnToFor(saved, reader ?? '');
   const carrying = Boolean(queryReturnTo ?? remembered.current);
   useEffect(() => {
     if (!loaded) return;
@@ -88,7 +96,7 @@ function LoginPage() {
       const url = await services.signInWithGoogle();
       // Google names no address yet, so a target saved for one stays saved for it: the session Google starts must match.
       const target = returnToAs(undefined);
-      if (target && gymId) rememberReturnTo(gymId, target, 'tab');
+      if (target && gymId) rememberReturnTo(gymId, target, 'tab', Date.now(), saved?.leftBy);
       else if (!carrying) clearStoredReturnTo();
       await clearReturnedError();
       setLeaving(true);
@@ -103,7 +111,7 @@ function LoginPage() {
       if (mode === 'magic') {
         await services.requestMagicLink(email);
         const target = returnToAs(email);
-        if (target && gymId) rememberReturnTo(gymId, target, { email });
+        if (target && gymId) rememberReturnTo(gymId, target, { email }, Date.now(), saved?.leftBy);
         else clearStoredReturnTo();
         return null;
       }
@@ -113,7 +121,7 @@ function LoginPage() {
       await queryClient.cancelQueries();
       queryClient.clear();
       const state = await queryClient.fetchQuery({ queryKey: bootstrapKey, queryFn: ({ signal }) => services.loadBootstrap(signal) });
-      const destination = state.session && resolveDestination(state.session, returnToAs(state.session.email));
+      const destination = state.session && resolveDestination(state.session, returnToAs(state.session));
       if (!destination) throw new Error('No account access');
       clearStoredReturnTo();
       if (!openInAnsweredLanguage(state.language, destination)) return destination;
@@ -129,7 +137,7 @@ function LoginPage() {
   if (bootstrap.isPending || reopening) return <main id="main-content" className="mx-auto w-full max-w-md p-4 sm:p-6"><LoadingState /></main>;
   if (!bootstrap.data) return <main id="main-content" className="mx-auto w-full max-w-md p-4 sm:p-6">
     <ErrorState message={t('shell/shell:loadFailed')} onRetry={() => void bootstrap.refetch()} /></main>;
-  const destination = bootstrap.data.session && resolveDestination(bootstrap.data.session, returnToAs(bootstrap.data.session.email));
+  const destination = bootstrap.data.session && resolveDestination(bootstrap.data.session, returnToAs(bootstrap.data.session));
   // A signed-in browser sent back here with a known code sees it, with a link on to its own page; with none it goes on.
   if (destination && knownError) return <><TestInstallBanner shown={bootstrap.data.testInstall} />
   <main id="main-content" className="flex flex-1 items-start justify-center px-4 py-6 sm:items-center sm:p-6">

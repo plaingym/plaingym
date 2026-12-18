@@ -572,8 +572,8 @@ that ran a release before this rule get the same removal once, at the first dail
 run of `staff.leftover_passwords` after the upgrade: while the gym signs in by
 login link, it removes the password of every admin, coach and front-desk login
 whose role was made before that run and signs those staff out of the gym once
-(audited as `auth.password_removed` by the system); the owner's password is never
-touched. The run is recorded as a gym marker outside the audit log
+(audited as `auth.password_removed` by the system); this run never touches the
+owner's password. The run is recorded as a gym marker outside the audit log
 (`auth.leftover_staff_passwords_checked`, with an audit row of the same name as history)
 whatever it removed, so it never runs again, also once old audit rows are gone; in password mode, or in `multi` mode, it removes
 nothing. A staff member whose password it removed signs in by login link, or a
@@ -596,6 +596,25 @@ the person's own.
   `/login?error=failed_to_create_session` once the verification spent it. The
   login page shows such a code to a signed-in browser too, in words that say it is still signed
   in, with a link on to its own page, and never ends or changes its session.
+* **A login's first link proves its address.** Until then the address is unverified,
+  and a password on the login may have been set by someone who typed another
+  person's address. When the first link is opened (after the address limit and the
+  switch page above), a login the gym stood behind keeps its password and sessions
+  and becomes verified: the owner made at setup or on the server, and a login that
+  had no password until it accepted an invitation or staff set one. A
+  password made together with the login by anyone else (a household claiming its
+  portal login after joining online) is removed, also if that login has since
+  accepted an invitation with it, been reset or become staff. Its sessions end in
+  every gym in the same transaction, a password sign-in under way at that moment is
+  refused, and the gym's audit log records `auth.password_removed` by the system.
+  The link still signs in, without waiting for the notice the address then gets
+  (a failed one is only logged). The rule reads when the login,
+  its password and its owner role were made, so logins from before an upgrade are
+  judged alike.
+* **The page a session ended on** is offered after the next sign-in in that tab, or
+  by the email link requested there, for up to 15 minutes once Google or an email
+  link is used, and only to the same login; anyone else lands on their own start
+  page. An email link's page also needs a sign-in as the address it was sent to.
 * **Passwords** are for self-hosted installs without email. `AUTH_PASSWORD_LOGIN`
   is `auto` (on only for a gym with no SMTP), `on` or `off`; multi-gym mode
   requires `off`. Hashes are Argon2id (19 MiB, two passes) with a random salt,

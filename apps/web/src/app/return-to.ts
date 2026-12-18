@@ -4,6 +4,7 @@ import { sessionDestination, type ShellSession } from './services.js';
 
 const dummyOrigin = 'https://gym.invalid';
 const storageKey = 'plaingym.loginReturnTo';
+const openPageKey = 'plaingym.signedInPage';
 /** Matches the magic-link lifetime so a link opened in another tab still lands on the requested page. */
 const browserStorageTtlMs = 15 * 60_000;
 
@@ -13,6 +14,8 @@ interface StoredReturnTo {
   readonly expiresAt: number;
   /** The address an email link was sent to; absent for a Google sign-in's entry. */
   readonly email?: string;
+  /** The login that had the page open when its session ended; absent when nobody was signed in on it. */
+  readonly leftBy?: string;
 }
 
 function hasControlChar(value: string): boolean {
@@ -95,10 +98,31 @@ function sameEmail(a: string, b: string): boolean {
   return a.trim().toLowerCase() === b.trim().toLowerCase();
 }
 
-/** A saved target, and the address it was saved for: only that address's sign-in may use it (`returnToFor`). */
+/**
+ * A saved target, the address it was saved for, and the login that left the page: only a sign-in as that address, and
+ * as that login, may use it (`returnToFor`).
+ */
 export interface SavedReturnTo {
   readonly to: string;
   readonly email?: string;
+  readonly leftBy?: string;
+}
+
+/** Records, in this tab only, the page a signed-in login has open, so a session that ends there leaves it to that login. */
+export function noteSignedInPage(gymId: string, userId: string, path: string): void {
+  const to = safeReturnTo(path);
+  if (!to) return;
+  try { getStorage('session')?.setItem(openPageKey, JSON.stringify({ gymId, userId, to })); } catch { /* storage unavailable */ }
+}
+
+/** The login that last had `path` open in this tab (`noteSignedInPage`), or undefined: a link nobody had open is anyone's. */
+export function pageLeftBy(gymId: string, path: string): string | undefined {
+  try {
+    const page = JSON.parse(getStorage('session')?.getItem(openPageKey) ?? 'null') as { gymId?: unknown; userId?: unknown; to?: unknown } | null;
+    return page && page.gymId === gymId && page.to === path && typeof page.userId === 'string' ? page.userId : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -114,7 +138,8 @@ function readFrom(kind: 'session' | 'local', gymId: string, now: number): SavedR
     // Each kind keeps only its own sort of entry; anything else (an older copy) is not followed.
     if (kind === 'session' ? parsed.email !== undefined : typeof parsed.email !== 'string') return null;
     const to = safeReturnTo(parsed.to);
-    return to ? { to, ...(parsed.email === undefined ? {} : { email: parsed.email }) } : null;
+    return to ? { to, ...(parsed.email === undefined ? {} : { email: parsed.email }),
+      ...(typeof parsed.leftBy === 'string' ? { leftBy: parsed.leftBy } : {}) } : null;
   } catch {
     return null;
   }
@@ -123,13 +148,15 @@ function readFrom(kind: 'session' | 'local', gymId: string, now: number): SavedR
 /**
  * Remembers a validated return-to across external sign-in callbacks. Google returns in this tab: `'tab'` keeps it in
  * this tab's `sessionStorage` only. An email sign-in link may open in a new tab within its lifetime: `{ email }` keeps
- * it in `localStorage` for the address the link was sent to, and no copy stays in this tab.
+ * it in `localStorage` for the address the link was sent to, and no copy stays in this tab. `leftBy` is the login that
+ * left the page, as `SavedReturnTo` has it.
  */
-export function rememberReturnTo(gymId: string, returnTo: unknown, scope: 'tab' | { readonly email: string }, now: number = Date.now()): void {
+export function rememberReturnTo(gymId: string, returnTo: unknown, scope: 'tab' | { readonly email: string }, now: number = Date.now(), leftBy?: string): void {
   const safe = safeReturnTo(returnTo);
   const email = scope === 'tab' ? undefined : scope.email.trim().toLowerCase();
   if (!safe || email === '') { clearStoredReturnTo(); return; }
-  const payload = JSON.stringify({ gymId, to: safe, expiresAt: now + browserStorageTtlMs, ...(email === undefined ? {} : { email }) } satisfies StoredReturnTo);
+  const payload = JSON.stringify({ gymId, to: safe, expiresAt: now + browserStorageTtlMs, ...(email === undefined ? {} : { email }),
+    ...(leftBy === undefined ? {} : { leftBy }) } satisfies StoredReturnTo);
   const [keep, drop] = email === undefined ? ['session', 'local'] as const : ['local', 'session'] as const;
   try { getStorage(keep)?.setItem(storageKey, payload); } catch { /* storage unavailable */ }
   try { getStorage(drop)?.removeItem(storageKey); } catch { /* storage unavailable */ }
@@ -140,16 +167,22 @@ export function readSavedReturnTo(gymId: string, now: number = Date.now()): Save
   return readFrom('session', gymId, now) ?? readFrom('local', gymId, now);
 }
 
-/** The target of `saved` for a sign-in as `email`, or null when it was saved for another address. */
-export function returnToFor(saved: SavedReturnTo | null, email: string): string | null {
-  return saved && (saved.email === undefined || sameEmail(saved.email, email)) ? saved.to : null;
+/** Who a target is read for: a session, or before sign-in only the address typed (its login isn't known yet). */
+export type ReturnToReader = string | Pick<ShellSession, 'userId' | 'email'>;
+
+/** The target of `saved` for `reader`, or null when it was saved for another address or left by another login. */
+export function returnToFor(saved: SavedReturnTo | null, reader: ReturnToReader): string | null {
+  if (!saved) return null;
+  const { email = '', userId } = typeof reader === 'string' ? { email: reader, userId: undefined } : reader;
+  if (saved.email !== undefined && !sameEmail(saved.email, email)) return null;
+  return saved.leftBy !== undefined && userId !== undefined && saved.leftBy !== userId ? null : saved.to;
 }
 
 /**
- * Reads a remembered return-to's target without clearing it. `signedInAs` is the address of the session reading it: an
- * entry saved for another address is not returned. Null reads whatever is saved, for no one in particular.
+ * Reads a remembered return-to's target without clearing it. `signedInAs` is who reads it: an entry saved for another
+ * address, or left by another login, is not returned. Null reads whatever is saved, for no one in particular.
  */
-export function readStoredReturnTo(gymId: string, now: number = Date.now(), signedInAs: string | null = null): string | null {
+export function readStoredReturnTo(gymId: string, now: number = Date.now(), signedInAs: ReturnToReader | null = null): string | null {
   const saved = readSavedReturnTo(gymId, now);
   return signedInAs === null ? saved?.to ?? null : returnToFor(saved, signedInAs);
 }
@@ -159,7 +192,7 @@ export function readStoredReturnTo(gymId: string, now: number = Date.now(), sign
  * Pure read (call `clearStoredReturnTo()` in an effect on commit so StrictMode renders stay consistent).
  */
 export function storedAreaReturnTo(gymId: string, session: ShellSession, currentArea: '/admin' | '/portal', now: number = Date.now()): string | null {
-  const stored = readStoredReturnTo(gymId, now, session.email ?? '');
+  const stored = readStoredReturnTo(gymId, now, session);
   if (!stored) return null;
   const fallback = sessionDestination(session);
   if (!fallback || !underArea(stored, fallback)) return null;
@@ -167,8 +200,9 @@ export function storedAreaReturnTo(gymId: string, session: ShellSession, current
   return stored;
 }
 
-/** Clears any remembered return-to from both tab and browser storage. */
+/** Clears any remembered return-to from both tab and browser storage, and the page this tab's login had open. */
 export function clearStoredReturnTo(): void {
   try { getStorage('session')?.removeItem(storageKey); } catch { /* storage unavailable */ }
+  try { getStorage('session')?.removeItem(openPageKey); } catch { /* storage unavailable */ }
   try { getStorage('local')?.removeItem(storageKey); } catch { /* storage unavailable */ }
 }

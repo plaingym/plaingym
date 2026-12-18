@@ -6,7 +6,7 @@ import { drizzleAdapter } from '@better-auth/drizzle-adapter';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { isIP } from 'node:net';
 import { setTimeout } from 'node:timers/promises';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { jsx } from 'hono/jsx/jsx-runtime';
 import type { Translator } from '@plaingym/shared';
 import { reportedPolicy, reportingEndpoints } from '../../core/csp.js';
@@ -18,6 +18,7 @@ import { portalClaimCodeSchema } from '@plaingym/shared/contracts';
 import type { Auth, Session } from './index.js';
 import { passwordLogin, type AuthConfig } from './config.js';
 import { passwordAdapter } from './password.js';
+import { settleUnverifiedLogin } from './accounts.js';
 import { emailRecipientRefusal, emailServiceFailure, refusalFacts } from '../email/failure.js';
 import { logError, logWarn } from '../../core/log.js';
 import { accountLimitedPaths, reserveAccountAttempt, releaseAccountAttempt, gymAddressStorage, signInLimits, loginLinkCeiling, reserveLoginLinkCeiling,
@@ -51,10 +52,19 @@ function withoutOAuthTokens<T extends Record<string, unknown>>(account: T, alway
   for (const field of oauthTokenFields) if (always || result[field] != null) result[field] = null;
   return result as T;
 }
+/** A login whose first login link removed its password. */
+export interface PasswordRemoval {
+  readonly email: string;
+  readonly gymId: string;
+  /** Whether the gym has password sign-in, so staff there can set a new password. */
+  readonly passwordLogin: boolean;
+}
 export interface AuthServiceOptions {
   readonly config: AuthConfig;
   readonly database?: () => Database;
   readonly sendMagicLink?: (data: { email: string; url: string; gymId: string }) => Promise<void>;
+  /** Tells a login that its first login link removed a password nobody had proved (`createPasswordRemovedSender`). */
+  readonly sendPasswordRemoved?: (data: PasswordRemoval) => Promise<void>;
   readonly magicLinkTtl?: number;
   readonly google?: GoogleAuthExtension;
   /** Each sign-in endpoint's limit per client address (default `signInLimits.address`). */
@@ -273,6 +283,53 @@ export function createAuthService(options: AuthServiceOptions) {
           if (next && next.id !== entry.userId) return { response: loginSwitchResponse({ current: entry.email, next: next.email, token: entry.token, callbackURL: entry.callbackURL }) };
         },
       };
+      // The address of each login whose password a link removed and nobody has told yet, by the link's token.
+      const passwordRemovals = new Map<string, string>();
+      /**
+       * Tells the address of a login that this link removed its password, once the link's verify has answered. The removal
+       * has committed and the answer doesn't wait: a slow mail server never holds up the sign-in, and a failure is only logged.
+       */
+      function tellPasswordRemoved(token: string): void {
+        const email = passwordRemovals.get(token), send = options.sendPasswordRemoved;
+        passwordRemovals.delete(token);
+        if (email === undefined || !send) return;
+        void (async () => {
+          // Staff can set a new password only where the gym has password sign-in.
+          try { await send({ email, gymId: gym.gymId, passwordLogin: config.tenancy === 'single' && passwordEnabled }); }
+          catch (error) { logError('auth.password_removed_notice_failed', { gymId: gym.gymId }, error); }
+        })();
+      }
+      // A working link proves the address of a login that was never verified. The app decides what such a login keeps, and
+      // verifies it, before Better Auth's verify would delete its password and sessions; that then leaves it alone. It runs
+      // last, so never for a call over the limit or one the switch page answers.
+      const unverifiedLogin: BetterAuthPlugin = {
+        id: 'unverified-login',
+        async onRequest(request) {
+          const url = new URL(request.url);
+          if (url.pathname !== '/api/auth/magic-link/verify') return;
+          const token = url.searchParams.get('token') ?? '', login = await linkLogin(token);
+          if (!login || login.verified) return;
+          const removed = await scopedDatabase(database()).forGym(gym.gymId, (tx) =>
+            settleUnverifiedLogin(tx, { gymId: gym.gymId, userId: login.id, clock: { now: () => new Date(now()) } }));
+          if (removed) passwordRemovals.set(token, login.email);
+        },
+      };
+      /**
+       * A password sign-in checks the password and makes its session a moment later, so a removal can commit in between and
+       * miss that session. The removal locks the login, and a session's insert waits for that lock: whichever comes first,
+       * either the removal ends the session or this read, made once the session exists, finds no password. Such a sign-in
+       * is refused as one with a wrong password, and its session ends.
+       */
+      async function withStandingPassword(response: Response): Promise<Response> {
+        const { token } = await response.clone().json() as { token?: unknown };
+        if (typeof token !== 'string') return response;
+        const [standing] = await database().select({ id: authAccount.id }).from(authSession)
+          .innerJoin(authAccount, and(eq(authAccount.userId, authSession.userId), eq(authAccount.providerId, 'credential')))
+          .where(eq(authSession.token, token)).limit(1);
+        if (standing) return response;
+        await database().delete(authSession).where(eq(authSession.token, token));
+        return Response.json({ code: 'INVALID_EMAIL_OR_PASSWORD', message: 'Invalid email or password' }, { status: 401 });
+      }
       // One instance serves every call but Google's, which builds its own with the gym's current provider.
       const build = (google: { clientId: string; clientSecret: string } | null) => betterAuth({
         secret: config.secret, baseURL: origin.origin, basePath: '/api/auth', trustedOrigins: [origin.origin],
@@ -387,7 +444,7 @@ export function createAuthService(options: AuthServiceOptions) {
               throw new APIError('SERVICE_UNAVAILABLE', { code: emailUnavailableCode, message: 'Email unavailable', cause: error });
             }
           },
-        }), accountLimit, loginSwitch, ...(google ? options.google?.plugins?.(gym) ?? [] : [])],
+        }), accountLimit, loginSwitch, unverifiedLogin, ...(google ? options.google?.plugins?.(gym) ?? [] : [])],
       });
       const auth = build(null);
       function headers(request: Request) {
@@ -412,13 +469,14 @@ export function createAuthService(options: AuthServiceOptions) {
        * The login a link's token would sign in as, while its row is unexpired: the login with the row's address, if any.
        * It only reads, so the token stays usable once, by whichever request completes it first.
        */
-      async function linkLogin(token: string): Promise<{ id: string; email: string } | null> {
+      async function linkLogin(token: string): Promise<{ id: string; email: string; verified: boolean } | null> {
         const row = await linkRow(token);
         if (!row) return null;
         let email: unknown;
         try { email = (JSON.parse(row.value) as { email?: unknown } | null)?.email; } catch { return null; }
         if (typeof email !== 'string') return null;
-        const [user] = await database().select({ id: authUser.id, email: authUser.email }).from(authUser).where(eq(authUser.email, email.toLowerCase())).limit(1);
+        const [user] = await database().select({ id: authUser.id, email: authUser.email, verified: authUser.emailVerified }).from(authUser)
+          .where(eq(authUser.email, email.toLowerCase())).limit(1);
         return user ?? null;
       }
       /** The verify call Better Auth runs for a login link: its token, and callbacks rebuilt from the resolved gym. */
@@ -453,6 +511,7 @@ export function createAuthService(options: AuthServiceOptions) {
         const forwarded = headers(request);
         forwarded.delete('content-type'); forwarded.delete('content-length');
         const answer = forwardedAnswer(await routed(auth, new Request(verifyUrl(token, portalClaimCallback(typeof callback === 'string' ? callback : null, origin)), { method: 'GET', headers: forwarded })));
+        tellPasswordRemoved(token);
         // The page's own form always gets a page: for the verify's address limit, with when to retry (the verify spent
         // nothing). For any other error the page follows the token, not the status: the verify spends it before it looks
         // up the login and creates the session, so an error can come before the spend or after it. While the token's row
@@ -560,6 +619,8 @@ export function createAuthService(options: AuthServiceOptions) {
           try {
             response = await routed(google ? build(google) : auth, new Request(safeUrl, { method: request.method, headers: forwarded, ...(body ? { body } : {}) }));
           } finally { if (attemptId) attempts.delete(attemptId); if (switchId) switches.delete(switchId); }
+          if (path === '/magic-link/verify') tellPasswordRemoved(safeUrl.searchParams.get('token')!);
+          if (path === '/sign-in/email' && response.status === 200) response = await withStandingPassword(response);
           // Best effort: the session already exists, so a failed release only leaves this success counted like a failure.
           if (path === '/sign-in/email' && response.status === 200 && attempt?.reservation) await releaseAccountAttempt(database(), attempt.reservation).catch(() => undefined);
           forwardedAnswer(response);

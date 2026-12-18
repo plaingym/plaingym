@@ -30,6 +30,16 @@ export function renderEmailChangedNotice(maskedNewEmail: string, gymName: string
   const description = t('auth/account:noticeDescription', { gym: gymName, email: maskedNewEmail }), help = t('auth/account:noticeHelp', { gym: gymName });
   return { subject, html: fragment(`<p>${escape(description)}</p><p>${escape(help)}</p>`), text: `${description}\n\n${help}` };
 }
+/**
+ * Sent to a login whose first login link removed a password set before anyone proved the address. It says to ask for a new
+ * password only with `passwordLogin`: a gym without password sign-in can't set one.
+ */
+export function renderPasswordRemovedNotice(gymName: string, passwordLogin: boolean, t: Translator): RenderedEmail {
+  const subject = t('auth/account:passwordRemovedSubject', { gym: gymName });
+  const description = t('auth/account:passwordRemovedDescription', { gym: gymName });
+  const help = t('auth/account:passwordRemovedHelp') + (passwordLogin ? ' ' + t('auth/account:passwordRemovedNew', { gym: gymName }) : '');
+  return { subject, html: fragment(`<p>${escape(description)}</p><p>${escape(help)}</p>`), text: `${description}\n\n${help}` };
+}
 /** Sent to the typed address instead of a confirmation link when it already has a login. */
 export function renderEmailInUseNotice(gymName: string, t: Translator): RenderedEmail {
   const subject = t('auth/account:inUseSubject', { gym: gymName });

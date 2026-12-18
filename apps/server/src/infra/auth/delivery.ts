@@ -3,6 +3,9 @@ import { createContextTranslator, currentLanguage, withLocale } from '../../core
 import { commandDigest, createEmailDeliveries, loginLinkKeyPrefix, SmtpEmail, type Email, type EmailDeliveries, type SmtpConfig } from '../email/index.js';
 import { renderPortalSignInLink } from '../../emails/portal/auth.js';
 import { renderAuthLink } from '../../emails/staff/auth.js';
+import { renderPasswordRemovedNotice } from '../../emails/staff/account.js';
+import type { EmailChangeMail } from './email-change.js';
+import type { PasswordRemoval } from './service.js';
 import { createSignInRecipientReader, type SignInRecipientReader } from './recipient-locale.js';
 
 /**
@@ -25,5 +28,17 @@ export function createAuthEmailSender(smtpFor: (gymId: string) => Promise<SmtpCo
     const result = await deliveries.send(input.gymId, loginLinkKeyPrefix + commandDigest([input.url]), transport(config),
       { to: input.email, ...message });
     if (result.status === 'suppressed') throw new Error('Login email was not delivered');
+  };
+}
+
+/**
+ * Sends the notice that a login's first login link removed its password, through the gym's mail and in the language of
+ * the login's own person, as for the link itself. It offers a new password only where the gym has password sign-in.
+ */
+export function createPasswordRemovedSender(mail: EmailChangeMail, recipientFor: SignInRecipientReader = createSignInRecipientReader()) {
+  return async (input: PasswordRemoval) => {
+    const prepared = await mail(input.gymId), recipient = await recipientFor(input.gymId, input.email);
+    await prepared.email.sendEmail({ to: input.email,
+      ...withLocale(recipient.locale, () => renderPasswordRemovedNotice(prepared.gymName, input.passwordLogin, prepared.t)) });
   };
 }

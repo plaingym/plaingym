@@ -6,7 +6,7 @@ import { t } from '../../lib/i18n.js';
 import { Alert } from '../../components/ui/alert.js';
 import { ErrorState, LoadingState } from '../../components/ui/states.js';
 import { useBootstrap, useShellServices } from '../../app/context.js';
-import { clearStoredReturnTo, destinationOptions, isAreaStart, locationPath, loginRedirect, storedAreaReturnTo, underArea } from '../../app/return-to.js';
+import { clearStoredReturnTo, destinationOptions, isAreaStart, locationPath, loginRedirect, noteSignedInPage, storedAreaReturnTo, underArea } from '../../app/return-to.js';
 import { AdminShell } from '../../app/admin-shell.js';
 import { UpdateBanner } from '../../features/health/update-banner.js';
 import { canStaff } from '@plaingym/shared';
@@ -22,6 +22,9 @@ function AdminLayout() {
     if (hasSession) clearStoredReturnTo();
     if (!atStart) forwarded.current = null;
   }, [hasSession, atStart]);
+  // After the clearing above: if the session ends on this page, only the same login returns to it.
+  const gymId = bootstrap.data?.gym.id, userId = bootstrap.data?.session?.userId;
+  useEffect(() => { if (gymId && userId) noteSignedInPage(gymId, userId, currentPath); }, [gymId, userId, currentPath]);
   const logout = useMutation({ mutationFn: () => services.signOut(), onSuccess: async () => {
     clearStoredReturnTo();
     await queryClient.cancelQueries(); queryClient.clear();

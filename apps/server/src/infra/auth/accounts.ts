@@ -50,6 +50,55 @@ export async function removeUnprovenPassword(tx: Transaction, input: { gymId: st
     action: 'auth.password_removed', targetType: 'user', targetId: input.userId, occurredAt: input.clock.now() });
   return true;
 }
+/**
+ * Rows one provisioning transaction wrote are stamped moments apart. A longer gap means the later row came from another
+ * action. Nobody is known to accept an invitation this soon after it was made; one who did would lose the password, not
+ * keep one that isn't theirs.
+ */
+const madeTogetherMs = 10_000;
+const madeTogether = (a: Date, b: Date) => Math.abs(a.getTime() - b.getTime()) <= madeTogetherMs;
+/**
+ * Decides what a login whose address was never verified keeps when a login link to that address is opened. Runs before
+ * Better Auth's own verify, which deletes every password, linked account and session of an unverified login, and reads
+ * only what every release has stored, so logins made by an older one are judged alike.
+ *
+ * The password stays, and the address counts as verified, when the gym stood behind it:
+ * - the login was made as this gym's owner (by setup or the CLI): its owner role was made with the login itself;
+ * - the password was added after the login was made, which only accepting an invitation or a reset by the gym does.
+ *
+ * A password made with the login by anyone else (the join flow's portal claim) may have been set by someone who typed
+ * another person's address. It is removed with an audit row, and so is all that Better Auth's verify would remove:
+ * whatever else was linked, and the login's sessions in every gym.
+ *
+ * Either way the login becomes verified in this same transaction, so no request ever finds one whose password is gone
+ * but whose sessions aren't, and Better Auth's verify, which runs after, ends no session that another link just made.
+ * Needs the gym scope on the authentication connection, which also sees other gyms' sessions. Returns whether it removed
+ * a password.
+ */
+export async function settleUnverifiedLogin(tx: Transaction, input: { gymId: string; userId: string; clock: Clock }): Promise<boolean> {
+  // Two links opened at once take turns: the second finds a verified login and leaves it alone.
+  const [user] = await tx.select({ verified: authUser.emailVerified, createdAt: authUser.createdAt }).from(authUser)
+    .where(eq(authUser.id, input.userId)).for('update');
+  if (!user || user.verified) return false;
+  const linked = await tx.select({ providerId: authAccount.providerId, createdAt: authAccount.createdAt }).from(authAccount)
+    .where(eq(authAccount.userId, input.userId));
+  const credential = linked.find((account) => account.providerId === 'credential');
+  // Another provider never links to an unverified address; should one be there alone, nobody proved it.
+  let unproven = !credential && linked.length > 0;
+  if (credential && madeTogether(user.createdAt, credential.createdAt)) {
+    const [owner] = await tx.select({ createdAt: staffRoles.createdAt }).from(staffRoles)
+      .where(and(eq(staffRoles.gymId, input.gymId), eq(staffRoles.userId, input.userId), eq(staffRoles.role, 'owner')));
+    unproven = !owner || !madeTogether(user.createdAt, owner.createdAt);
+  }
+  let removed = false;
+  if (unproven) {
+    removed = await removeUnprovenPassword(tx, { gymId: input.gymId, userId: input.userId, actorUserId: null, clock: input.clock });
+    await tx.delete(authAccount).where(eq(authAccount.userId, input.userId));
+    await tx.delete(authSession).where(eq(authSession.userId, input.userId));
+  }
+  await tx.update(authUser).set({ emailVerified: true, updatedAt: input.clock.now() }).where(eq(authUser.id, input.userId));
+  return removed;
+}
 /** Runs with the identity write in its gym-scoped transaction. No delivery here. */
 export type ProvisionAccount = (tx: Transaction, userId: string) => Promise<void>;
 /** Who provisions a login without a signed-in user: the system, or the install's operator (creating a gym). */
@@ -90,8 +139,9 @@ export function createAccountService(config: AuthConfig, database = systemDataba
       if (password.length < 12 || password.length > 128) throw new AppError('invalid_request', 'Password must contain 12 to 128 characters');
       const hash = await passwordAdapter.hash(password);
       const result = await forGym(gymId, async (tx) => {
-        const id = uuidv7();
-        const [created] = await tx.insert(authUser).values({ id, email: email.trim().toLowerCase(), name, createdAt: clock.now(), updatedAt: clock.now() })
+        // One instant for the login and its password: `settleUnverifiedLogin` tells this password from one added later by it.
+        const id = uuidv7(), at = clock.now();
+        const [created] = await tx.insert(authUser).values({ id, email: email.trim().toLowerCase(), name, createdAt: at, updatedAt: at })
           .onConflictDoNothing({ target: authUser.email }).returning({ id: authUser.id });
         if (!created) {
           const [user] = await tx.select({ id: authUser.id }).from(authUser).where(eq(authUser.email, email.trim().toLowerCase()));
@@ -99,8 +149,8 @@ export function createAccountService(config: AuthConfig, database = systemDataba
             .where(and(eq(authAccount.userId, user.id), eq(authAccount.providerId, 'credential'))) : [];
           return { userId: user?.id, password: credential?.password, created: false };
         }
-        await tx.insert(authAccount).values({ userId: id, accountId: id, providerId: 'credential', password: hash, createdAt: clock.now(), updatedAt: clock.now() });
-        await writeAudit(tx, { gymId, actorKind: 'system', action: 'auth.user_created', targetType: 'user', targetId: id, occurredAt: clock.now() });
+        await tx.insert(authAccount).values({ userId: id, accountId: id, providerId: 'credential', password: hash, createdAt: at, updatedAt: at });
+        await writeAudit(tx, { gymId, actorKind: 'system', action: 'auth.user_created', targetType: 'user', targetId: id, occurredAt: at });
         await provision?.(tx, id);
         return { userId: id, password: hash, created: true };
       });

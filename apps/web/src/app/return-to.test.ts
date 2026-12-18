@@ -6,6 +6,8 @@ import {
   destinationOptions,
   isAreaStart,
   loginRedirect,
+  noteSignedInPage,
+  pageLeftBy,
   readSavedReturnTo,
   readStoredReturnTo,
   rememberReturnTo,
@@ -153,6 +155,34 @@ describe('stored return-to across external callbacks', () => {
     expect(sessionStorage.length).toBe(0);
     rememberReturnTo('gym-a', '/admin/account?type=t3', { email: '  ' }, now);
     expect(readStoredReturnTo('gym-a', now + 1000)).toBeNull();
+  });
+
+  it('keeps the page a login left for that login, whichever way the next person signs in', () => {
+    const page = '/admin/account?type=t1', other: ShellSession = { ...staff, userId: 'u-other', email: 'other@example.test' };
+    noteSignedInPage('gym-a', staff.userId, page);
+    expect(pageLeftBy('gym-a', page)).toBe(staff.userId);
+    // Another page, or another gym's, was not left by anyone.
+    expect(pageLeftBy('gym-a', '/admin/members')).toBeUndefined();
+    expect(pageLeftBy('gym-b', page)).toBeUndefined();
+    rememberReturnTo('gym-a', page, 'tab', now, staff.userId);
+    expect(storedAreaReturnTo('gym-a', other, '/admin', now + 60_000)).toBeNull();
+    expect(storedAreaReturnTo('gym-a', staff, '/admin', now + 60_000)).toBe(page);
+    // An email link to the other person's own address doesn't hand them the page either.
+    rememberReturnTo('gym-a', page, { email: 'other@example.test' }, now, staff.userId);
+    expect(storedAreaReturnTo('gym-a', other, '/admin', now + 60_000)).toBeNull();
+    expect(storedAreaReturnTo('gym-a', { ...staff, email: 'other@example.test' }, '/admin', now + 60_000)).toBe(page);
+    clearStoredReturnTo();
+    expect(pageLeftBy('gym-a', page)).toBeUndefined();
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  it('records no page outside the signed-in areas, and reads a damaged record as nobody\'s', () => {
+    noteSignedInPage('gym-a', staff.userId, '/login');
+    expect(sessionStorage.length).toBe(0);
+    for (const value of ['{', 'null', '[]', '{"gymId":"gym-a","to":"/admin/account","userId":7}']) {
+      sessionStorage.setItem('plaingym.signedInPage', value);
+      expect(pageLeftBy('gym-a', '/admin/account')).toBeUndefined();
+    }
   });
 
   it('does not follow a copy in the wrong store', () => {

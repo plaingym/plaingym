@@ -8,7 +8,7 @@ import { AccountMenu, useDismiss } from '../../../app/account-menu.js';
 import { useMenuCovers } from '../../../app/menu-covers.js';
 import { DemoHeaderControl } from '../../demo/notice.js';
 import { bootstrapKey, useBootstrap, useShellServices } from '../../../app/context.js';
-import { clearStoredReturnTo, destinationOptions, isAreaStart, locationPath, loginRedirect, storedAreaReturnTo, underArea } from '../../../app/return-to.js';
+import { clearStoredReturnTo, destinationOptions, isAreaStart, locationPath, loginRedirect, noteSignedInPage, storedAreaReturnTo, underArea } from '../../../app/return-to.js';
 import { sessionName } from '../../../app/identity.js';
 import { useAfterMount } from '../../../lib/after-mount.js';
 import { createRegistries } from '../../../lib/registries.js';
@@ -304,6 +304,8 @@ function AuthenticatedPortal() {
     if (hasSession) clearStoredReturnTo();
     if (!atStart) forwarded.current = null;
   }, [hasSession, atStart]);
+  // After the clearing above: if the session ends on this page, only the same login returns to it.
+  useEffect(() => { if (gymId && userId) noteSignedInPage(gymId, userId, currentPath); }, [gymId, userId, currentPath]);
   const previousPath = useRef(pathname);
   useEffect(() => {
     if (previousPath.current !== pathname) clearPortalRecoveryNotice(cache, portalLoginKey(gymId, userId));
