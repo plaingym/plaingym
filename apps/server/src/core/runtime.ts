@@ -21,7 +21,7 @@ import { createAuthService } from '../infra/auth/service.js';
 import { configureCookies } from './cookies.js';
 import { createContextTranslator, createLanguageMiddleware } from './language.js';
 import { createGoogleAuthExtension, googleFromEnvironment } from '../infra/auth/google.js';
-import { createAuthEmailSender, createPasswordKeptSender, createPasswordRemovedSender } from '../infra/auth/delivery.js';
+import { createAuthEmailSender, createPasswordAddedSender, createPasswordKeptSender, createPasswordRemovedSender } from '../infra/auth/delivery.js';
 import { sessionMiddleware } from '../infra/auth/middleware.js';
 import { createEmailDeliveryJobs, SmtpEmail } from '../infra/email/index.js';
 import { PostgresJobs, startJobsWorker } from '../infra/jobs/postgres.js';
@@ -361,10 +361,10 @@ export async function startRuntime(env: NodeJS.ProcessEnv = process.env, composi
   configurePortalProgress({ ranks, attendance });
   // Staff invitations use the gym's SMTP (or the demo outbox); photos use the gym's file storage.
   configureStaffProfiles({ tenancy: mode, invitations: createStaffInvitationService({ config, smtpConfigured,
-    mailer: demo ? demo.emailFor : smtpMailer(smtp!) }), uploadsFor: uploads.forGym, origin: originFor });
+    mailer: demo ? demo.emailFor : smtpMailer(smtp!), sendPasswordAdded: createPasswordAddedSender(gymMail) }), uploadsFor: uploads.forGym, origin: originFor });
   // Passwordless claims prove the address with a login link that returns to the portal claim page.
   const portalInvitations = createPortalInvitationService({ config, smtpConfigured,
-    mailer: demo ? demo.emailFor : smtpMailer(smtp!),
+    mailer: demo ? demo.emailFor : smtpMailer(smtp!), sendPasswordAdded: createPasswordAddedSender(gymMail),
     loginLink: async ({ gymId, email, claim }) =>
       auth.bind({ gymId, origin: await gymOrigin(gymId), clientIp: '127.0.0.1', smtpConfigured: true }).sendLoginLink(email, claim) });
   configurePortalAccess({ service: portalInvitations, origin: originFor });
