@@ -97,6 +97,7 @@ import { createMemberPhotoJobs } from '../areas/members/members.jobs.js';
 import { createSmsResolver } from '../areas/settings/sms.js';
 import { createSmsPhoneDigest } from '../infra/sms/index.js';
 import { createTransitionSmsNotifications } from '../areas/billing/transitions/notifications.sms.js';
+import type { CheckoutReviewTransitions } from '../areas/billing/transitions/refused-checkout.js';
 import { createCardExpirySms } from '../areas/billing/alerts/sms.js';
 import { createSmtpResolver } from '../areas/settings/smtp.js';
 import { configureSignedLinkDelivery, configureSignedLinkSmsDelivery } from '../areas/links/service.js';
@@ -428,7 +429,12 @@ export async function startRuntime(env: NodeJS.ProcessEnv = process.env, composi
   }
   // Settings → Integrations (Email, SMS, Payments and Backups) reuses the setup steps' services with the runtime's key, auth rules and gym origins.
   // A confirmed backup change queues one snapshot through the backup job registered below (installs that take snapshots).
+  // A completed Checkout the app can't record is told to staff through the billing transitions, which are built below
+  // (after the services that need this); each call reaches them only once a request or job runs.
+  const checkoutReview: Pick<CheckoutReviewTransitions, 'refuseCheckout'> = {
+    refuseCheckout: (context, request) => billing.transitions.refuseCheckout(context, request) };
   configureIntegrations({ key, env, config, origin: gymOrigin, hasPassword: (userId) => accounts.hasPassword(userId), sandbox: Boolean(demo), clock,
+    transitions: checkoutReview,
     ...(gate && env.MAINTENANCE_DATABASE_URL ? { requestSnapshot: async (change: string) => { await queue.enqueueSystem('health.backup', { kind: 'manual' },
       { timezone: 'UTC', runAt: clock.now(), idempotencyKey: 'snapshot:' + change, maxAttempts: 3 }); } } : {}) });
   configureUpdateRoutes({ env });
@@ -483,7 +489,7 @@ export async function startRuntime(env: NodeJS.ProcessEnv = process.env, composi
   configureWebhookInboxJobs(inbox);
   // Webhook handlers apply payment outcomes through the one invoice transition service, whose effects
   // (receipts, dunning, membership activation, staff notices) run as jobs. Before the worker starts.
-  const checkout = createSignedLinkCheckout({ paymentsFor: requirePayments, originFor: gymOrigin, clock });
+  const checkout = createSignedLinkCheckout({ paymentsFor: requirePayments, originFor: gymOrigin, clock, transitions: checkoutReview });
   // Join keeps its own membership service: the runtime's assignment callback would invoice sign-up fees separately.
   const join = configureJoin({ clock, waivers, checkout, uploadsFor: uploads.forGym, paymentsConfigured: async gymId => Boolean(await paymentsFor(gymId)),
     paymentsFor, invitations: portalInvitations, accounts, jobs: queue, ...(demo ? { testCardHint: demo.joinTestCardHint } : {}),
