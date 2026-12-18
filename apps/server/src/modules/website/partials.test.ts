@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { compilePart, renderPart, type PartCheck, type PartValues } from './partials.js';
 
 const assets = new Set(['hero.webp', 'logo.png']);
@@ -149,6 +149,45 @@ describe('a gym\'s HTML part', () => {
 
   it('names the line of a refused construct', () => {
     expect(refusal('<p>one</p>\n<p>two</p>\n<p onclick="x()">three</p>')).toEqual({ reason: 'handler', line: '3', detail: 'onclick' });
+  });
+
+  it.each([
+    ['an element', '<form>', 'form'], ['an attribute', '<p data-x="1">x</p>', 'attribute'], ['an attribute on its own line', '<p\n\nonclick="x()">x</p>', 'handler'],
+    ['a link', '<a href="http://example.org/">x</a>', 'url'], ['an image', '<img src="gone.png">', 'image'], ['an unknown placeholder', '<p>{{nope}}</p>', 'placeholder'],
+    ['a misplaced placeholder', '<p>{{links.join}}</p>', 'placeholder_place'], ['a placeholder in an attribute', '<p title="{{nope}}">x</p>', 'placeholder'],
+    ['a declaration', '<!doctype html>', 'document'],
+  ])('names the first, a middle and the last line of a page for %s', (_what, html, reason) => {
+    for (const [before, after, line] of [['', '\n<br>\n<br>', '1'], ['<br>\n<br>\r\n<!-- a\nb -->', '\n<br>', '4'], ['\n\n<br>\n\n', '', '5'], ['<br>\n'.repeat(499), '', '500']] as const)
+      expect(refusal(before + html + after)).toMatchObject({ reason, line });
+  });
+
+  it('names the line a text starts on when a placeholder further down in it is refused', () => {
+    expect(refusal('<p>one</p>\n<p>\ntwo\n{{nope}}</p>')).toEqual({ reason: 'placeholder', line: '2', detail: 'nope' });
+    expect(refusal('one\ntwo {{nope}}')).toEqual({ reason: 'placeholder', line: '1', detail: 'nope' });
+  });
+
+  it.each([
+    ['line breaks', '<br>\n'], ['short elements', '\n<i></i>'], ['prose', '<p>Come as you are and train with us.</p>\n'], ['comments', '<!-- x -->\n'],
+  ])('reads a page of %s a set number of times, however long it is', (_what, unit) => {
+    // Counts the characters the check copies or splits, which doubles with the page when each part of it is read a set
+    // number of times, and grows fourfold when a step reads the page again from its start.
+    const work = (bytes: number, check: PartCheck) => {
+      let characters = 0;
+      const slice = String.prototype.slice, split = String.prototype.split as (this: string, ...args: unknown[]) => string[];
+      const sliced = vi.spyOn(String.prototype, 'slice').mockImplementation(function (this: string, ...args) {
+        const part = slice.apply(this, args); characters += part.length; return part;
+      });
+      const divided = vi.spyOn(String.prototype, 'split').mockImplementation(function (this: string, ...args: unknown[]) {
+        characters += this.length; return split.apply(this, args);
+      });
+      try { compilePart(unit.repeat(Math.floor(bytes / unit.length)), check); } finally { sliced.mockRestore(); divided.mockRestore(); }
+      return characters;
+    };
+    for (const check of [upload('page'), stored('page')]) {
+      const half = work(16 * 1024, check), full = work(32 * 1024, check);
+      expect(full).toBeLessThan(half * 2.5);
+      expect(full).toBeLessThan(32 * 1024 * 10);
+    }
   });
 
   it('never lets markup out of a text or attribute value', () => {

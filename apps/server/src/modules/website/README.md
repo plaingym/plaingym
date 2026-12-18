@@ -325,8 +325,18 @@ addresses a page links (`SiteLinks` in `site.page.ts`): the preview passes staff
 (`/api/staff/profiles/{staffProfileId}/photo`), navigation and language links stay in the preview
 (`?page=<page>`, `?p=<slug>`) and load while the website is off; its canonical address and other metadata
 still name the public pages. Only the website's pages link a design; the core public
-pages, portal, kiosk, displays and admin never do. In demo mode the uploads refuse a visitor's design
-like any other visitor upload; the demo seeds a sample draft with one extra page (`/p/first-class`).
+pages, portal, kiosk, displays and admin never do.
+
+In demo mode a visitor with a private copy can't upload a stylesheet or a file: storage refuses those like
+any other visitor upload. HTML partials and extra pages are stored in the design's row, not in uploads, so
+they can save them, through the same checks as any gym's. They can also change the mode, remove the
+stylesheet, files and HTML the draft has, and publish, roll back, reset or discard. The shared showcase is read-only. The
+demo seeds a sample draft with a stylesheet, a photo and one extra page (`/p/first-class`).
+
+What a page view needs of a design (its checked HTML parts, its served stylesheets, and the draft's warnings
+and refusals) is kept in memory, in caches all of an install's gyms share (`design.cache.ts`). Each gym has
+a share of each cache, enough for its draft and its published design: past it, the gym's own least recently used
+entry goes, so one gym's edits never push out every other's.
 
 ### HTML
 
@@ -377,7 +387,7 @@ is one of the draft's assets by name (served at `/website/assets/`, and in the d
 `assets/`), the logo placeholder, or a path under `/website/` or `/public/pages/logo/`, so the pages'
 `img-src 'self'` stays. A refused upload stores nothing, and an asset the HTML names can't be removed.
 Stored HTML is checked again (leniently: an unknown placeholder renders nothing) before a page shows
-it, cached by the gym, the part and its SHA-256; a part that no longer passes is left out, so the app's
+it, cached by the gym, the kind of part and its SHA-256; a part that no longer passes is left out, so the app's
 own markup shows instead, and an extra page that no longer passes answers 404 and leaves the
 navigation and the sitemap.
 

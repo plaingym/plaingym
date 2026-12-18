@@ -100,6 +100,21 @@ export const escapeHtml = (value: string) => value.replace(/&/g, '&amp;').replac
 const placeholderPattern = /\{\{([^{}]*)\}\}/g;
 const bytesOf = (text: string) => new TextEncoder().encode(text).length;
 
+/** Answers the line (from 1) an offset of `source` is on. The source is read once, so asking for every node stays cheap. */
+function lineFinder(source: string) {
+  const breaks: number[] = [];
+  for (let at = source.indexOf('\n'); at >= 0; at = source.indexOf('\n', at + 1)) breaks.push(at);
+  return (offset: number) => {
+    // How many line breaks come before the offset.
+    let low = 0, high = breaks.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (breaks[middle]! < offset) low = middle + 1; else high = middle;
+    }
+    return low + 1;
+  };
+}
+
 /**
  * A link or image address as written, or null when it isn't one the website allows: an `https` address (links only), a
  * path on the app's own origin (for images, only the app's image routes) or an in-page `#fragment` (links only).
@@ -135,7 +150,8 @@ function allowedAddress(value: string, attribute: 'href' | 'src'): string | null
 export function compilePart(source: string, check: PartCheck): CompiledPart {
   if (bytesOf(source) > (check.kind === 'page' ? maxWebsitePageBytes : maxWebsitePartialBytes)) refusePart('too_large');
   const document = parseDocument(source, { lowerCaseTags: true, lowerCaseAttributeNames: true, decodeEntities: true, withStartIndices: true });
-  const lineOf = (node: { startIndex: number | null }) => node.startIndex === null ? undefined : source.slice(0, node.startIndex).split('\n').length;
+  const lineAt = lineFinder(source);
+  const lineOf = (node: { startIndex: number | null }) => node.startIndex === null ? undefined : lineAt(node.startIndex);
   const pieces: PartPiece[] = [], blocks = new Set<string>(), assets = new Set<string>();
   const emit = (piece: PartPiece) => {
     const last = pieces.length - 1;

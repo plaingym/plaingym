@@ -16,6 +16,7 @@ import type { MutationContext } from '../../core/interfaces/common.js';
 import type { Uploads } from '../../infra/storage/index.js';
 import { releaseFiles } from '../../infra/storage/release.js';
 import { shortHash } from '../../public/short-hash.js';
+import { GymCache } from './design.cache.js';
 import { checkDesignCss, designBaseCss, designFrameVersion, designGuardCss } from './design.css.js';
 import { designWarnings, htmlNames } from './design.warnings.js';
 import { compilePart, type CompiledPart, type PartKind } from './partials.js';
@@ -93,15 +94,17 @@ function withPartial(parts: StoredParts, name: WebsitePartialName, html: string 
 /** The stored parts with the pages `change` makes of the stored entries, each of which it passes through or replaces. */
 const withPages = (parts: StoredParts, change: (entries: readonly unknown[]) => unknown[]) => ({ ...parts.stored, pages: change(pageEntries(parts.stored)) });
 const bytesOf = (text: string) => new TextEncoder().encode(text).length;
-/** A part's compiled form by gym and content hash; null when a check refuses what is stored. The oldest goes first past the limit. */
-const compiledParts = new Map<string, CompiledPart | null>();
+/**
+ * A part's compiled form by gym, kind and content hash; null when a check refuses what is stored. A gym's share holds
+ * every part of a full draft and a full published design, with a few over for the edits between them.
+ */
+const compiledParts = new GymCache<CompiledPart | null>(2 * (websitePartialNames.length + maxWebsitePages) + 6, 128);
 function compiled(gymId: string, kind: PartKind, stored: StoredHtml): CompiledPart | null {
-  const key = `${gymId}:${kind}:${sha256(stored.html)}`;
-  if (compiledParts.has(key)) return compiledParts.get(key)!;
+  const key = `${kind}:${sha256(stored.html)}`, kept = compiledParts.get(gymId, key);
+  if (kept) return kept.value;
   let part: CompiledPart | null;
   try { part = compilePart(stored.html, { kind, strict: false }); } catch { part = null; }
-  if (compiledParts.size >= 128) compiledParts.delete(compiledParts.keys().next().value!);
-  compiledParts.set(key, part);
+  compiledParts.set(gymId, key, part);
   return part;
 }
 
@@ -136,7 +139,8 @@ export interface SiteDesignRead {
  */
 export async function readSiteDesign(tx: Transaction, gymId: string, read: SiteDesignRead = {}): Promise<SiteDesign | null> {
   const rows = await tx.select({ status: websiteDesigns.status, mode: websiteDesigns.mode, cssHash: websiteDesigns.cssHash, assets: websiteDesigns.assets,
-    parts: websiteDesigns.parts }).from(websiteDesigns).where(inArray(websiteDesigns.status, read.preview ? ['draft', 'published'] : ['published']));
+    parts: websiteDesigns.parts }).from(websiteDesigns)
+    .where(and(eq(websiteDesigns.gymId, gymId), inArray(websiteDesigns.status, read.preview ? ['draft', 'published'] : ['published'])));
   const row = rows.find((item) => item.status === 'draft') ?? rows.find((item) => item.status === 'published');
   if (!row) return null;
   const parts = storedParts(row.parts), wanted = websitePartialNames.filter((name) => name !== 'hero' || read.hero);
@@ -219,7 +223,7 @@ export function createDesignService(options: DesignOptions = {}) {
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
   const uploads = async (gymId: string) => options.uploadsFor ? options.uploadsFor(gymId) : missing();
   const release = (gymId: string, keys: readonly string[]) => releaseFiles(gymId, keys, uploads, 'website.design.release_failed');
-  const rows = (gymId: string) => scope(gymId, (tx) => tx.select().from(websiteDesigns));
+  const rows = (gymId: string) => scope(gymId, (tx) => tx.select().from(websiteDesigns).where(eq(websiteDesigns.gymId, gymId)));
   const summary = (row: Row | undefined) => {
     if (!row) return null;
     const parts = storedParts(row.parts);
@@ -230,11 +234,12 @@ export function createDesignService(options: DesignOptions = {}) {
     writeAudit(tx, { gymId: context.gymId, actorKind: context.actor.kind, ...(context.actor.kind === 'user' ? { actorUserId: context.actor.userId } : {}),
       action: 'website.design.' + action, targetType: 'website_design', targetId: row.id, before, after: summary(row), occurredAt: clock.now() });
   /** Locks the gym's designs for one change, so changes run one after another. */
-  const locked = (tx: Transaction) => tx.select().from(websiteDesigns).for('update');
-  /** Keys the deleted or changed rows held that no remaining row names: released once the change commits. */
-  async function unused(tx: Transaction, keys: readonly string[]) {
+  const locked = (tx: Transaction, gymId: string) => tx.select().from(websiteDesigns).where(eq(websiteDesigns.gymId, gymId)).for('update');
+  /** Keys the deleted or changed rows held that no remaining row of the gym names: released once the change commits. */
+  async function unused(tx: Transaction, gymId: string, keys: readonly string[]) {
     if (!keys.length) return [];
-    const named = new Set((await tx.select({ cssKey: websiteDesigns.cssKey, assets: websiteDesigns.assets }).from(websiteDesigns)).flatMap(keysOf));
+    const named = new Set((await tx.select({ cssKey: websiteDesigns.cssKey, assets: websiteDesigns.assets }).from(websiteDesigns)
+      .where(eq(websiteDesigns.gymId, gymId))).flatMap(keysOf));
     return [...new Set(keys)].filter((key) => !named.has(key));
   }
   /**
@@ -242,7 +247,7 @@ export function createDesignService(options: DesignOptions = {}) {
    * design (or empty). A new draft while one exists, or a stale revision, is a conflict.
    */
   async function draftFor(tx: Transaction, context: MutationContext, revision: number | null): Promise<Row> {
-    const { draft, published } = byStatus(await locked(tx));
+    const { draft, published } = byStatus(await locked(tx, context.gymId));
     if (revision === null) {
       if (draft) throw new RevisionConflictError();
       const [created] = await unique(() => tx.insert(websiteDesigns).values({ id: uuidv7(clock.now().getTime()), gymId: context.gymId, createdAt: clock.now(), status: 'draft',
@@ -268,7 +273,7 @@ export function createDesignService(options: DesignOptions = {}) {
   /** The published design, or for the admin's preview the draft when there is one and the published design otherwise. */
   async function shown(gymId: string, status: 'published' | 'preview') {
     const found = await scope(gymId, (tx) => tx.select().from(websiteDesigns)
-      .where(inArray(websiteDesigns.status, status === 'preview' ? ['draft', 'published'] : ['published'])));
+      .where(and(eq(websiteDesigns.gymId, gymId), inArray(websiteDesigns.status, status === 'preview' ? ['draft', 'published'] : ['published']))));
     return found.find((row) => row.status === 'draft') ?? found.find((row) => row.status === 'published');
   }
   async function readCss(gymId: string, key: string) {
@@ -286,12 +291,12 @@ export function createDesignService(options: DesignOptions = {}) {
   async function warningsFor(gymId: string, draft: Row | undefined): Promise<WebsiteDesignWarning[]> {
     if (!draft?.cssKey) return [];
     // The class and ID names of the draft's own HTML aren't flagged: the pages carry them. A part a check refuses shows nothing.
-    const html = shownHtml(gymId, storedParts(draft.parts)), key = `${gymId}:${draft.cssHash}:${sha256(JSON.stringify(html))}`;
-    const seen = warned.get(key);
-    if (seen) return seen;
+    const html = shownHtml(gymId, storedParts(draft.parts)), key = `${draft.cssHash}:${sha256(JSON.stringify(html))}`;
+    const seen = warned.get(gymId, key);
+    if (seen) return seen.value;
     try {
       const warnings = designWarnings(await readCss(gymId, draft.cssKey), htmlNames(html));
-      remember(warned, key, warnings);
+      warned.set(gymId, key, warnings);
       return warnings;
     } catch { return []; }
   }
@@ -301,20 +306,20 @@ export function createDesignService(options: DesignOptions = {}) {
    * nothing about the check.
    */
   async function served(gymId: string, row: Row): Promise<{ css: string } | { refusal: NonNullable<WebsiteDesign['cssRefusal']> } | undefined> {
-    const key = gymId + ':' + designVersion(row), kept = cache.get(key), refusal = refused.get(key);
-    if (kept !== undefined) return { css: kept };
-    if (refusal) return { refusal };
+    const version = designVersion(row), kept = cache.get(gymId, version), refusal = refused.get(gymId, version);
+    if (kept) return { css: kept.value };
+    if (refusal) return { refusal: refusal.value };
     try {
       const { css } = checkDesignCss(await readCss(gymId, row.cssKey!), assetFiles(storedAssets(row.assets)));
       const text = (row.mode === 'replace' ? designBaseCss : '') + css + designGuardCss;
-      remember(cache, key, text);
+      cache.set(gymId, version, text);
       return { css: text };
     } catch (error) {
       const reason = error instanceof AppError && error.code === 'invalid_request' ? error.details?.css?.[0] : undefined;
       if (!reason || !(websiteDesignCssRefusals as readonly string[]).includes(reason)) return undefined;
       const line = Number(error instanceof AppError ? error.details?.line?.[0] : undefined);
       const found = { reason: reason as WebsiteDesignCssRefusal, ...(Number.isInteger(line) && line > 0 ? { line } : {}) };
-      remember(refused, key, found);
+      refused.set(gymId, version, found);
       return { refusal: found };
     }
   }
@@ -357,7 +362,7 @@ export function createDesignService(options: DesignOptions = {}) {
         const after = await change(tx, draft, { mode: input.mode,
           ...(css === undefined ? {} : css === null ? { cssKey: null, cssHash: null, cssBytes: null } : { cssKey: css.key, cssHash: css.hash, cssBytes: css.bytes }) });
         await audit(tx, context, 'saved', after, summary(draft));
-        return css !== undefined && draft.cssKey && draft.cssKey !== after.cssKey ? unused(tx, [draft.cssKey]) : [];
+        return css !== undefined && draft.cssKey && draft.cssKey !== after.cssKey ? unused(tx, context.gymId, [draft.cssKey]) : [];
       });
       if (input.css === undefined) return write(undefined);
       if (!input.css.trim()) return write(null);
@@ -380,7 +385,7 @@ export function createDesignService(options: DesignOptions = {}) {
         assertAssetLimits(assets);
         const after = await change(tx, draft, { assets });
         await audit(tx, context, 'asset_saved', after, summary(draft));
-        return unused(tx, before.filter((asset) => asset.name === input.name).map((asset) => asset.key));
+        return unused(tx, context.gymId, before.filter((asset) => asset.name === input.name).map((asset) => asset.key));
       }));
     },
     /** Removes an asset from the draft; one the draft's stylesheet still names is refused. */
@@ -397,7 +402,7 @@ export function createDesignService(options: DesignOptions = {}) {
           throw new AppError('conflict', 'The design\'s HTML uses this file.', { asset: ['in_use_html'] });
         const after = await change(tx, current, { assets: before.filter((asset) => asset.name !== input.name) });
         await audit(tx, context, 'asset_removed', after, summary(current));
-        return unused(tx, before.filter((asset) => asset.name === input.name).map((asset) => asset.key));
+        return unused(tx, context.gymId, before.filter((asset) => asset.name === input.name).map((asset) => asset.key));
       });
     },
     /** Sets one partial's HTML in the draft, or removes it with an empty one. HTML the check refuses changes nothing. */
@@ -472,27 +477,27 @@ export function createDesignService(options: DesignOptions = {}) {
         const draft = await draftFor(tx, context, input.revision);
         assertRevised(await tx.delete(websiteDesigns).where(and(eq(websiteDesigns.id, draft.id), eq(websiteDesigns.revision, draft.revision))).returning());
         await audit(tx, context, 'discarded', { ...draft, status: 'draft' }, summary(draft));
-        return unused(tx, keysOf(draft));
+        return unused(tx, context.gymId, keysOf(draft));
       });
     },
     /** The draft goes live; the design it replaces becomes the one a roll back restores, and the one before that is removed. */
     async publish(context: MutationContext, body: unknown) {
       const input = websiteDesignRevisionRequestSchema.parse(body);
       return run(context, async (tx) => {
-        const draft = await draftFor(tx, context, input.revision), { published, previous } = byStatus(await locked(tx));
+        const draft = await draftFor(tx, context, input.revision), { published, previous } = byStatus(await locked(tx, context.gymId));
         if (!hasContent(draft)) throw new AppError('conflict', 'Add a stylesheet, a partial or a page before publishing.', { design: ['empty'] });
         if (previous) await tx.delete(websiteDesigns).where(eq(websiteDesigns.id, previous.id));
         if (published) await change(tx, published, { status: 'previous' });
         const after = await unique(() => change(tx, draft, { status: 'published', publishedAt: clock.now() }));
         await audit(tx, context, 'published', after, summary(published));
-        return previous ? unused(tx, keysOf(previous)) : [];
+        return previous ? unused(tx, context.gymId, keysOf(previous)) : [];
       });
     },
     /** The previous design goes live again, and the one it replaces becomes the previous one, so a roll back can be undone. */
     async rollback(context: MutationContext, body: unknown) {
       const input = websiteDesignPublishedRequestSchema.parse(body);
       return run(context, async (tx) => {
-        const { published, previous } = byStatus(await locked(tx));
+        const { published, previous } = byStatus(await locked(tx, context.gymId));
         if ((published?.id ?? null) !== input.publishedId) throw new RevisionConflictError();
         if (!previous) missing('No previous design');
         // One row per status: the previous row is written again as the published one after the swap.
@@ -507,12 +512,12 @@ export function createDesignService(options: DesignOptions = {}) {
     async reset(context: MutationContext, body: unknown) {
       const input = websiteDesignPublishedRequestSchema.parse(body);
       return run(context, async (tx) => {
-        const { published, previous } = byStatus(await locked(tx));
+        const { published, previous } = byStatus(await locked(tx, context.gymId));
         if (!published || published.id !== input.publishedId) throw new RevisionConflictError();
         if (previous) await tx.delete(websiteDesigns).where(eq(websiteDesigns.id, previous.id));
         const after = await change(tx, published, { status: 'previous' });
         await audit(tx, context, 'reset', after, summary(published));
-        return previous ? unused(tx, keysOf(previous)) : [];
+        return previous ? unused(tx, context.gymId, keysOf(previous)) : [];
       });
     },
     /**
@@ -522,11 +527,11 @@ export function createDesignService(options: DesignOptions = {}) {
     async stylesheet(gymId: string, status: 'published' | 'preview') {
       const row = await shown(gymId, status);
       if (!row?.cssKey) missing('Stylesheet not found');
-      const version = designVersion(row!), cached = cache.get(gymId + ':' + version);
-      if (cached !== undefined) return { css: cached, version };
+      const version = designVersion(row!), cached = cache.get(gymId, version);
+      if (cached) return { css: cached.value, version };
       const { css } = checkDesignCss(await readCss(gymId, row!.cssKey!), assetFiles(storedAssets(row!.assets)));
       const served = (row!.mode === 'replace' ? designBaseCss : '') + css + designGuardCss;
-      remember(cache, gymId + ':' + version, served);
+      cache.set(gymId, version, served);
       return { css: served, version };
     },
     /** One of the published design's assets, or of the design the preview shows, by its content-hashed file name. */
@@ -572,14 +577,10 @@ export type DesignService = ReturnType<typeof createDesignService>;
 
 /**
  * Served stylesheets by gym and version, so a page view's stylesheet request doesn't parse the source again. A version
- * names exactly what the stylesheet is made from, so an entry never goes stale; the oldest goes first past the limit.
- * Warnings are kept the same way, by gym and stylesheet hash.
+ * names exactly what the stylesheet is made from, so an entry never goes stale. A gym's share holds its draft's and its
+ * published design's, with a few over for the edits between them. Warnings are kept the same way, by gym and stylesheet hash.
  */
-const cache = new Map<string, string>(), warned = new Map<string, WebsiteDesignWarning[]>();
+const cssShare = 6, cssLimit = 64;
+const cache = new GymCache<string>(cssShare, cssLimit), warned = new GymCache<WebsiteDesignWarning[]>(cssShare, cssLimit);
 /** Why the check refuses a stored stylesheet, by gym and version; the admin shows it. */
-const refused = new Map<string, NonNullable<WebsiteDesign['cssRefusal']>>();
-const cacheLimit = 64;
-function remember<T>(map: Map<string, T>, key: string, value: T) {
-  if (map.size >= cacheLimit) map.delete(map.keys().next().value!);
-  map.set(key, value);
-}
+const refused = new GymCache<NonNullable<WebsiteDesign['cssRefusal']>>(cssShare, cssLimit);

@@ -6,7 +6,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import '@hono/zod-openapi';
 import { eq } from 'drizzle-orm';
-import { auditEvents, uuidv7, websiteDesigns } from '@plaingym/db';
+import { auditEvents, RevisionConflictError, uuidv7, websiteDesigns } from '@plaingym/db';
+// eslint-disable-next-line no-restricted-imports, database/system-tables -- A maintenance connection shows that the queries name the gym themselves.
+import { openConnection, scopedDatabase } from '@plaingym/db/client';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { staffRoles, type StaffRole } from '@plaingym/shared';
@@ -25,7 +27,7 @@ import { demoUploads } from '../../demo/uploads.js';
 import { websiteModule } from './index.js';
 import { createWebsiteRoutes, createWebsiteSettingsRoutes } from './routes.js';
 import { createWebsiteService } from './service.js';
-import { createDesignService } from './design.service.js';
+import { createDesignService, readSiteDesign } from './design.service.js';
 import { designGuardCss } from './design.css.js';
 
 const db = useTestDatabase(), factory = createFactories(db), clock = new TestClock('2026-12-14T12:00:00Z');
@@ -302,9 +304,42 @@ describe('the design API', () => {
     expect(await designFiles()).toEqual([]);
     expect(await db.forGym(gymA, (tx) => tx.select().from(websiteDesigns))).toEqual([]);
   });
+
+  it('lets a demo sandbox save HTML and publish it, checked like any gym\'s', async () => {
+    await clear();
+    const sandbox = createDesignService({ scope: db.forGym, clock, uploadsFor: async (id) => demoUploads(uploads.get(id)!) });
+    const target = app(gymA, staff(gymA), sandbox), page = { slug: 'kids', title: 'Kids' };
+    expect((await send('PUT', '/api/website/design/pages', { ...page, revision: null, html: '<script>x</script>' }, target)).status).toBe(400);
+    const saved = await state(await send('PUT', '/api/website/design/pages', { ...page, revision: null, html: '<p>Ages 4 to 12.</p>' }, target));
+    await state(await send('POST', '/api/website/design/publish', { revision: saved.draft!.revision }, target));
+    expect(await (await get('/p/kids')).text()).toContain('Ages 4 to 12.');
+    expect(await designFiles()).toEqual([]);
+  });
 });
 
 describe('isolation and the other surfaces', () => {
+  it('names the gym in every read and lock of a design, also where row-level security doesn\'t apply', async () => {
+    await clear();
+    await designs.savePage(owner, { revision: null, slug: 'kids', title: 'Kids', html: '<p>North</p>' });
+    const published = await designs.publish(owner, { revision: (await designs.state(gymA)).draft!.revision });
+    const draft = await designs.save(owner, { revision: null, mode: 'extend', css: 'body{color:red}' });
+    // The maintenance role bypasses row-level security, so only the queries' own conditions keep the gyms apart.
+    const open = openConnection(db.maintenanceUrl, 1), scope = scopedDatabase(open.db).forGym;
+    try {
+      const unguarded = createDesignService({ scope, clock, uploadsFor }), south = { gymId: gymB, actor: { kind: 'system' as const } };
+      expect(await unguarded.state(gymB)).toEqual({ draft: null, published: null, previous: null });
+      expect(await scope(gymB, (tx) => readSiteDesign(tx, gymB, { preview: true }))).toBeNull();
+      for (const status of ['published', 'preview'] as const) await expect(unguarded.stylesheet(gymB, status)).rejects.toMatchObject({ code: 'not_found' });
+      await expect(unguarded.publish(south, { revision: draft.draft!.revision })).rejects.toBeInstanceOf(RevisionConflictError);
+      await expect(unguarded.reset(south, { publishedId: published.published!.id })).rejects.toBeInstanceOf(RevisionConflictError);
+      // Gym A's draft doesn't stand in the way of gym B's first one.
+      const own = await unguarded.savePage(south, { revision: null, slug: 'adults', title: 'Adults', html: '<p>South</p>' });
+      expect(own.draft!.pages.map((page) => page.slug)).toEqual(['adults']);
+      await unguarded.discard(south, { revision: own.draft!.revision });
+    } finally { await open.close(); }
+    expect(await designs.state(gymA)).toEqual(draft);
+  });
+
   it('never shows a gym another gym\'s design or assets', async () => {
     await clear();
     let design = await designs.uploadAsset(owner, { revision: null, name: 'logo.png', base64: png.toString('base64') });
