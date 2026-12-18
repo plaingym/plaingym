@@ -68,6 +68,8 @@ it('keeps an invoice waiting for the debit the older release started after one f
   const second = await startOnOlder(f, bill, 'second', 2);
   await catchUp(f.gymId);
   expect(await processingRows(f)).toEqual([[first, 1], [second, 2]]);
+  // The added row says when its debit began, not when the catch-up ran.
+  expect((await table(f.gymId)).find(row => row.paymentIntentId === second)).toMatchObject({ createdAt: f.clock.now(), recordedAt: f.clock.now() });
 
   f.clock.advance(11 * day);
   const find = vi.spyOn(f.provider, 'findCharge');

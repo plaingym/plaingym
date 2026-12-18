@@ -3,7 +3,7 @@ import { eq } from 'drizzle-orm';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { uuidv7 } from './id.js';
 import {
-  classPackSales, gymRestores, invoicePaymentIntents, invoices, paymentAttempts, refunds, signedLinkSessions, stripeEventRecovery,
+  classPackSales, gymRestores, invoicePaymentIntents, invoices, members, paymentAttempts, refunds, signedLinkSessions, stripeEventRecovery,
   unsavedPaymentMethods,
 } from './schema/index.js';
 import { useTestDatabase } from './testing/database.js';
@@ -104,6 +104,36 @@ describe('billing state tables', () => {
     await intent({ kind: 'late', sequence: null });
     await intent({ kind: 'late', sequence: null, resolvedAt: new Date(), resolvedCode: 'canceled' });
     await intent({ kind: 'review', sequence: null, reviewReason: 'attempt_resolved' });
+  });
+
+  it('keeps a debit\'s failure code and staff release on a processing intent of its own gym', async () => {
+    const invoice = await factory('invoices', gymA);
+    const intent = (values: Partial<typeof invoicePaymentIntents.$inferInsert>) => factory('invoicePaymentIntents', gymA, { invoiceId: invoice.id, ...values });
+    const refused = (name: string) => ({ cause: { code: '23514', constraint_name: 'invoice_payment_intents_' + name + '_check' } });
+    const debit = await intent({ kind: 'processing', sequence: 1 });
+    expect(debit).toMatchObject({ failureCode: null, staffReleased: false });
+    for (const failureCode of ['declined', 'canceled', 'provider_error', 'insufficient_funds', 'payment_method_unusable'] as const)
+      await expect(intent({ kind: 'processing', sequence: 2, failureCode, staffReleased: true })).resolves.toMatchObject({ failureCode, staffReleased: true });
+    await expect(intent({ kind: 'processing', sequence: 2, failureCode: 'unknown' as 'declined' })).rejects.toMatchObject(refused('failure_code'));
+    for (const kind of [{ kind: 'late', sequence: null }, { kind: 'review', sequence: null, reviewReason: 'pending' }] as const)
+      for (const outcome of [{ failureCode: 'declined' }, { staffReleased: true }] as const)
+        await expect(intent({ ...kind, ...outcome })).rejects.toMatchObject(refused('outcome'));
+    const write = (gymId: string) => db.forGym(gymId, tx => tx.update(invoicePaymentIntents).set({ failureCode: 'declined', staffReleased: true })
+      .where(eq(invoicePaymentIntents.id, debit.id)).returning({ failureCode: invoicePaymentIntents.failureCode, staffReleased: invoicePaymentIntents.staffReleased }));
+    expect(await write(gymB)).toEqual([]);
+    expect(await db.forGym(gymA, tx => tx.select().from(invoicePaymentIntents).where(eq(invoicePaymentIntents.id, debit.id)))).toEqual([debit]);
+    expect(await write(gymA)).toEqual([{ failureCode: 'declined', staffReleased: true }]);
+  });
+
+  it('stamps a member\'s household join with the database\'s own time, in its own gym only', async () => {
+    const createdAt = new Date('2025-01-01T00:00:00Z'), home = await factory('households', gymA);
+    const first = await factory('members', gymA, { householdId: home.id, createdAt }), second = await factory('members', gymA, { householdId: home.id, createdAt });
+    expect(first.householdJoinedAt.getTime()).toBeGreaterThan(createdAt.getTime());
+    expect(second.householdJoinedAt.getTime()).toBeGreaterThanOrEqual(first.householdJoinedAt.getTime());
+    expect(await db.forGym(gymB, tx => tx.select({ at: members.householdJoinedAt }).from(members).where(eq(members.id, first.id)))).toEqual([]);
+    expect(await db.forGym(gymB, tx => tx.update(members).set({ householdJoinedAt: createdAt }).where(eq(members.id, first.id)).returning())).toEqual([]);
+    expect(await db.forGym(gymA, tx => tx.select({ at: members.householdJoinedAt }).from(members).where(eq(members.id, first.id))))
+      .toEqual([{ at: first.householdJoinedAt }]);
   });
 
   it('keeps a skip\'s mandate and setup only with its time', async () => {

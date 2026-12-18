@@ -11,6 +11,7 @@ import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import type { ImportPlanRequest } from '@plaingym/shared/contracts';
 import { TestClock } from '../../../core/clock.js';
+import { databaseClock } from '../../../lib/database-clock.js';
 import { FakeJobs } from '../../../infra/jobs/index.js';
 import { FakePayments } from '../../../infra/payments/index.js';
 import { StripeFixtures } from '../../../infra/payments/stripe-fixtures.js';
@@ -959,7 +960,7 @@ describe('people mapper through the real import pipeline', () => {
       await tx.select({ id: households.id }).from(households).where(eq(households.id, home.id)).for('update');
       locked.resolve(pid);
       await erase.promise;
-      await tx.update(members).set({ anonymizedAt: clock.now() }).where(eq(members.id, parent.id));
+      await tx.update(members).set({ anonymizedAt: databaseClock }).where(eq(members.id, parent.id));
     });
     let importing: ReturnType<typeof source.run> | undefined;
     try {
@@ -982,7 +983,7 @@ describe('people mapper through the real import pipeline', () => {
     }
     const people = await database.forGym(gymA, tx => tx.select().from(members).where(eq(members.householdId, home.id)));
     const child = people.find(person => person.firstName === 'Lee')!, erased = people.find(person => person.id === parent.id)!;
-    expect(child.createdAt.getTime()).toBeGreaterThanOrEqual(erased.anonymizedAt!.getTime());
+    expect(child.householdJoinedAt.getTime()).toBeGreaterThanOrEqual(erased.anonymizedAt!.getTime());
     clock.advance(1000);
     await createInvoiceTransitions({ scope: database.forGym, clock }).processingFailed({ gymId: gymA, actor: { kind: 'system' } },
       { invoiceId: bill.id, paymentIntentId: 'pi_debit', code: 'declined' });

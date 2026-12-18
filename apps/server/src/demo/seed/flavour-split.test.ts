@@ -49,7 +49,9 @@ const unsplit: NonNullable<Fixture['seedSteps']> = (options) => [foundationSeed(
 
 /** Every gym-owned table the seed writes, read row by row. */
 const tables: Readonly<Record<string, (tx: Transaction) => Promise<readonly object[]>>> = {
-  households: tx => tx.select().from(households), members: tx => tx.select().from(members),
+  households: tx => tx.select().from(households),
+  // A member's `householdJoinedAt` is the database's own time of writing; their `createdAt` is the seed's clock.
+  members: async tx => (await tx.select().from(members)).map(row => ({ ...row, householdJoinedAt: null })),
   householdUsers: tx => tx.select().from(householdUsers), memberTags: tx => tx.select().from(memberTags),
   memberTagLinks: tx => tx.select().from(memberTagLinks), staffRoles: tx => tx.select().from(staffRoles),
   staffProfiles: tx => tx.select().from(staffProfiles), installedPacks: tx => tx.select().from(installedPacks),

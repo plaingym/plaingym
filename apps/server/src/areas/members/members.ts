@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { databaseClock } from '../../lib/database-clock.js';
 import { escapeLike } from '../../lib/escape-like.js';
 // eslint-disable-next-line database/system-tables -- Reviewed `pinSet` expression over the imported households column, used inside forGym only.
 import { and, asc, eq, gt, ilike, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
@@ -374,7 +375,8 @@ export function createMembersService(options: MembersOptions = {}) {
         let row = assertRevised(await tx.update(members).set({ firstName: 'Anonymized', lastName: 'Member', email: null, phone: null, dateOfBirth: null,
           phoneE164: null, smsNoticesConsentAt: null, smsNoticesConsentSource: null, smsAnnouncementsConsentAt: null, smsAnnouncementsConsentSource: null,
           photoKey: null, emergencyContacts: [], medicalNotes: null, staffNotes: null, language: null, emailOptOut: true, emailDeliverable: false, status: 'cancelled',
-          checkinCodeHash: null, anonymizedAt: now, revision: guard.next })
+          // By the database's clock, as each member's `household_joined_at`: `erasedSinceDebit` orders the two.
+          checkinCodeHash: null, anonymizedAt: databaseClock, revision: guard.next })
           .where(and(eq(members.id, id), guard.matches, isNull(members.anonymizedAt))).returning(memberFields));
         await tx.delete(memberTagLinks).where(eq(memberTagLinks.memberId, id));
         // A repeated public request no longer finds the erased member: it makes a new one.
@@ -441,7 +443,7 @@ export function createMembersService(options: MembersOptions = {}) {
           const unpaid = await lockWithoutWaiting(tx, invoices, and(eq(invoices.householdId, home.id), inArray(invoices.status, ['open', 'past_due', 'processing'])), 'no key update');
           // `holdErasedDebit` compares the erasure's time with the debit's, which is read under the invoice lock. A debit may
           // have started while this waited for a lock above, so the time stored is one read with the invoices locked.
-          row = missing((await tx.update(members).set({ anonymizedAt: clock.now() }).where(eq(members.id, id)).returning(memberFields))[0]);
+          row = missing((await tx.update(members).set({ anonymizedAt: databaseClock }).where(eq(members.id, id)).returning(memberFields))[0]);
           // Record erasure's hold even if the runner already held the invoice, so join cleanup keeps it.
           const held = await tx.update(invoices).set({ needsReview: true }).where(and(inArray(invoices.id, unpaid), ne(invoices.status, 'processing'))).returning({ id: invoices.id, checkoutSessionId: invoices.checkoutSessionId });
           for (const invoice of held) await audit(tx, context, 'billing.invoice.held', 'invoice', invoice.id,

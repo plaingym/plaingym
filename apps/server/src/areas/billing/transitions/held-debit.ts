@@ -21,14 +21,17 @@ export const heldNoticeQueued = 'billing.invoice.held_notice_queued';
  *
  * Stored state alone can't tell an erased-debit hold from another review hold, so this runs for any released hold on an
  * unpaid invoice with dunning started, whose latest debit failed without a queued notice and whose household's last
- * member was erased after that debit began (`erasedSinceDebit`, as the hold itself asks). The decision reads the invoice,
- * its attempts, methods and effects and the household's members, never `audit_events`.
+ * member was erased after that debit began (`erasedSinceDebit`, as the hold itself asks). A debit staff stopped waiting
+ * for sent no notice by design, so its hold's release queues none and moves no retry. The decision reads the invoice, its
+ * intents, attempts, methods and effects and the household's members, never `audit_events`.
  */
 export async function queueHeldDebitNotice(tx: Transaction, context: MutationContext, clock: Clock, invoice: InvoiceRow) {
   if (!invoice.dunningStartedAt || !['open', 'past_due'].includes(invoice.status)) return false;
-  const [debit] = await tx.select({ intentId: invoicePaymentIntents.paymentIntentId, startedAt: invoicePaymentIntents.recordedAt })
+  const [debit] = await tx.select({ intentId: invoicePaymentIntents.paymentIntentId, recordedAt: invoicePaymentIntents.recordedAt,
+    failureCode: invoicePaymentIntents.failureCode, staffReleased: invoicePaymentIntents.staffReleased })
     .from(invoicePaymentIntents).where(and(eq(invoicePaymentIntents.invoiceId, invoice.id), eq(invoicePaymentIntents.kind, 'processing')))
     .orderBy(desc(invoicePaymentIntents.sequence)).limit(1);
+  if (debit?.staffReleased) return false;
   const attempts = await tx.select().from(paymentAttempts).where(eq(paymentAttempts.invoiceId, invoice.id))
     .orderBy(asc(paymentAttempts.attemptNumber));
   // The debit's own attempt when the intent names one, else the latest attempt that reached the processor.
@@ -40,15 +43,16 @@ export async function queueHeldDebitNotice(tx: Transaction, context: MutationCon
     // The dunning job drops a notice for an attempt a later one replaced, so none is queued and no retry moves for it.
     if (attempt.id !== latest?.id) return false;
     if (attempt.status !== 'failed' || canceledAttempt(attempt) || await hasFailureNotice(tx, invoice.id, { attemptId: attempt.id })) return false;
-    const failure = attempt.declineCode === 'insufficient_funds' || attempt.declineCode === 'payment_method_unusable'
-      ? attempt.declineCode : undefined;
+    const failure = bankFailure(attempt.declineCode);
     // A card declines with the same codes; only a bank debit's notice has the bank wording.
     const bankCode = failure && await savedBankMethod(tx, invoice, attempt.savedPaymentMethod) ? failure : undefined;
     notice = { kind: 'dunning', invoiceId: invoice.id, attemptId: attempt.id, ...(bankCode ? { bankCode } : {}) };
   } else {
-    // A Checkout debit has no attempt row: its failure notice is any one queued since the debit began.
-    if (!debit || await hasFailureNotice(tx, invoice.id, { since: debit.startedAt })) return false;
-    notice = { kind: 'dunning', invoiceId: invoice.id, checkoutBankFailure: true };
+    // A Checkout debit has no attempt row: its failure notice is any one queued since the debit began. The intent holds
+    // the bank's code, worded as the failure itself would have; a failure from before that column has the general wording.
+    if (!debit || await hasFailureNotice(tx, invoice.id, { since: debit.recordedAt })) return false;
+    const bankCode = bankFailure(debit.failureCode);
+    notice = { kind: 'dunning', invoiceId: invoice.id, ...(bankCode ? { bankCode } : { checkoutBankFailure: true }) };
   }
   await effect(tx, context, clock, notice);
   const moved = await moveNextRetry(tx, context, clock, invoice);
@@ -56,6 +60,9 @@ export async function queueHeldDebitNotice(tx: Transaction, context: MutationCon
     { ...(notice.attemptId ? { attemptId: notice.attemptId } : {}), ...(moved ? { retryRunAt: moved } : {}) });
   return true;
 }
+
+/** The stored failure code, when it is one with its own bank wording. */
+const bankFailure = (code: string | null) => code === 'insufficient_funds' || code === 'payment_method_unusable' ? code : undefined;
 
 /** Whether the processor ID is one of the household's saved bank methods, revoked or not. */
 async function savedBankMethod(tx: Transaction, invoice: InvoiceRow, processorId: string) {

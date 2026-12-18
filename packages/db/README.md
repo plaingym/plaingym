@@ -627,6 +627,23 @@ the size at most 204,800 bytes), its assets as a JSON array of at most 40 entrie
 `parts` as a JSON object, `published_at` (set on every status but `draft`) and a positive revision. The files
 themselves stay in the gym's uploads. It is included in gym exports.
 
+Migration `0089_held_debit_state.sql` adds the stored state behind holding and releasing a failed bank debit
+(`areas/billing/transitions/README.md`). An earlier release names none of the new columns and gets their defaults.
+
+* `members.household_joined_at` (not null, default `clock_timestamp()`): when the member joined their current household,
+  by the database's clock. A writer holds the household's lock when it adds a member, and a write that changes
+  `household_id` sets the column again in the same update, so it compares with `anonymized_at`, which an erasure takes
+  from the same clock under the same lock. Existing members get their `created_at`. It is included in gym exports.
+* `invoice_payment_intents.failure_code`: why a Checkout debit failed, or the code a staff release read (`declined`,
+  `canceled`, `provider_error`, `insufficient_funds` or `payment_method_unusable`;
+  `invoice_payment_intents_failure_code_check`). Existing rows keep null, with no backfill from audit rows.
+* `invoice_payment_intents.staff_released` (not null, default false): staff stopped waiting for the debit. Only a
+  `processing` row has either (`invoice_payment_intents_outcome_check`).
+* A `processing` row's `created_at` now says when its debit began, by the database's clock under the invoice's lock. The
+  migration sets it to `recorded_at`, the app's time, on existing rows: theirs was the start of a transaction that may
+  have waited for that lock, or the later time an audit backfill added them. The audit catch-up does the same for a row
+  it adds.
+
 `databaseCode(error)` returns a database error's SQLSTATE code, also when Drizzle wraps the driver
 error as a cause. `isConnectionError(error)` says whether an error, or one of its causes, means the
 database itself is unusable: a lost, refused or timed-out connection (SQLSTATE class `08`, the

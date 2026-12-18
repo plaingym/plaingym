@@ -213,7 +213,7 @@ describe('membership lifecycle against PostgreSQL', () => {
     const person = await people.getMember(f.gymId, f.member.id);
     if (!person.anonymizedAt) await people.eraseMember(f.context, person.id, { revision: person.revision }, cleanup);
     expect(await f.service.get(f.gymId, f.membership.id)).toMatchObject({ status: 'cancelled' });
-    expect(await people.getMember(f.gymId, f.member.id)).toMatchObject({ status: 'cancelled', anonymizedAt: f.clock.now().toISOString() });
+    expect(await people.getMember(f.gymId, f.member.id)).toMatchObject({ status: 'cancelled', anonymizedAt: expect.any(String) });
   });
   it('erasure waits on an activating household before locking its member', async () => {
     const f = await fixture('trial'), locked = Promise.withResolvers<number>(), release = Promise.withResolvers<void>();

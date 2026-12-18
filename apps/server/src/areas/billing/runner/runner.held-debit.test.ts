@@ -2,10 +2,12 @@
 import '@hono/zod-openapi';
 import { describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { invoicePaymentIntents, invoices, paymentAttempts, paymentMethods, uuidv7 } from '@plaingym/db';
+import { invoicePaymentIntents, invoices, members as memberRows, paymentAttempts, paymentMethods, uuidv7 } from '@plaingym/db';
 import { localDate } from '@plaingym/shared/time';
 import { FakeJobs } from '../../../infra/jobs/index.js';
+import type { FakePayments } from '../../../infra/payments/index.js';
 import { createMembersService } from '../../members/members.js';
+import { createInvoiceTransitions } from '../transitions/index.js';
 import { readEffects, seedEffectEvent, type EffectRecord } from '../transitions/effects.test-helper.js';
 import { heldNoticeQueued } from '../transitions/held-debit.js';
 import { createAbandoned } from '../transitions/store.js';
@@ -119,7 +121,12 @@ describe('releasing a held debit of an erased household', () => {
     ['a bank account', 'us_bank_account', { bankCode: 'insufficient_funds' }],
   ] as const)('words the notice of a debit without an intent row by its method: %s', async (_name, type, wording) => {
     const { f, bill, attempt, notices, release } = await held(type);
-    await db.forGym(f.gymId, tx => tx.delete(invoicePaymentIntents).where(eq(invoicePaymentIntents.invoiceId, bill.id)));
+    // The attempt's own time stands in for the debit's start: a minute before the erasure.
+    await db.forGym(f.gymId, async tx => {
+      const [erased] = await tx.select({ at: memberRows.anonymizedAt }).from(memberRows).where(eq(memberRows.id, f.member.id));
+      await tx.delete(invoicePaymentIntents).where(eq(invoicePaymentIntents.invoiceId, bill.id));
+      await tx.update(paymentAttempts).set({ processingAt: new Date(erased!.at!.getTime() - 60_000) }).where(eq(paymentAttempts.id, attempt.id));
+    });
     await release();
     expect((await notices()).map(row => row.work)).toEqual([{ kind: 'dunning', invoiceId: bill.id, attemptId: attempt.id, ...wording }]);
   });
@@ -180,7 +187,11 @@ describe('releasing a held debit of an erased household', () => {
       await f.transitions.paymentProcessing(context, { invoiceId: bill.id, paymentIntentId: 'pi_checkout' });
       f.clock.advance(3_600_000);
       await f.transitions.releaseProcessing(context, { invoiceId: bill.id, paymentIntentId: 'pi_checkout', code: 'insufficient_funds' });
-      await db.forGym(f.gymId, tx => tx.update(invoices).set({ needsReview: true }).where(eq(invoices.id, bill.id)));
+      await db.forGym(f.gymId, async tx => {
+        await tx.update(invoices).set({ needsReview: true }).where(eq(invoices.id, bill.id));
+        // As an earlier release left it, so only the erasure's time decides.
+        await tx.update(invoicePaymentIntents).set({ staffReleased: false, failureCode: null }).where(eq(invoicePaymentIntents.invoiceId, bill.id));
+      });
       const before = await readEffects(db.forGym, f.gymId, { invoiceId: bill.id });
       expect(before.filter(row => row.work.kind === 'dunning')).toHaveLength(1);
       await toBefore(f, before.find(row => row.work.kind === 'retry')!, (await f.settings.get(f.gymId)).timezone);
@@ -188,4 +199,97 @@ describe('releasing a held debit of an erased household', () => {
       expect(await readEffects(db.forGym, f.gymId, { invoiceId: bill.id })).toEqual(before);
       expect(await queuedAudits(f)).toHaveLength(0);
     });
+});
+
+describe('releasing a held Checkout debit of an erased household', () => {
+  type Outcome = 'released' | 'declined' | 'canceled' | 'provider_error' | 'insufficient_funds' | 'payment_method_unusable';
+  /**
+   * A past-due invoice a card decline started dunning on, with its notice, then a Checkout debit that ended as `outcome`
+   * (`released`: staff stopped waiting for it) after the household's last member was erased, so the invoice is held.
+   */
+  async function held(outcome: Outcome, f?: Fixture) {
+    f ??= await fixture();
+    const own = f, context = { gymId: own.gymId, actor: { kind: 'system' as const } }, bill = await invoice(own), suffix = bill.id.slice(-6);
+    const attempt = await factory('paymentAttempts', own.gymId, { invoiceId: bill.id, attemptNumber: 1, status: 'pending',
+      paymentIntentId: 'pi_card_' + suffix, stripeCustomerId: 'cus_test', savedPaymentMethod: 'pm_test', amountCents: bill.amountCents, currency: bill.currency });
+    await own.transitions.cardFailed(context, { invoiceId: bill.id, paymentIntentId: 'pi_card_' + suffix, attemptId: attempt.id, outcome: 'failed' });
+    own.clock.advance(3_600_000);
+    const debit = { invoiceId: bill.id, paymentIntentId: 'pi_checkout_' + suffix };
+    expect(await own.transitions.paymentProcessing(context, debit)).toMatchObject({ outcome: 'applied' });
+    const members = createMembersService({ scope: db.forGym, clock: own.clock });
+    const erase = (memberId: string) => members.eraseMember(context, memberId, { revision: 1 }, { jobs: new FakeJobs(own.clock), timezone: 'UTC' });
+    await erase(own.member.id);
+    own.clock.advance(3_600_000);
+    if (outcome === 'released') await own.transitions.releaseProcessing(context, { ...debit, code: 'insufficient_funds' });
+    else {
+      // An unusable account is read from the processor again, to revoke it.
+      const found = { id: debit.paymentIntentId, status: 'failed' as const, code: outcome, paymentMethodId: 'pm_bank_' + suffix,
+        metadata: { gymId: own.gymId, invoiceId: bill.id } };
+      const transitions = createInvoiceTransitions({ ...own.serviceOptions,
+        paymentsFor: () => Promise.resolve({ findCharge: () => Promise.resolve(found) } as unknown as FakePayments) });
+      expect(await transitions.processingFailed(context, { ...debit, code: outcome })).toMatchObject({ outcome: 'applied' });
+    }
+    const effects = () => readEffects(db.forGym, own.gymId, { invoiceId: bill.id });
+    const intent = async () => (await db.forGym(own.gymId, tx => tx.select().from(invoicePaymentIntents).where(eq(invoicePaymentIntents.invoiceId, bill.id))))[0]!;
+    const before = await effects();
+    expect(before.filter(row => row.work.kind === 'dunning').map(row => row.work.attemptId)).toEqual([attempt.id]);
+    expect((await own.read()).invoices.find(row => row.id === bill.id)).toMatchObject({ needsReview: true, status: 'past_due' });
+    /** The notices the release of the hold adds. */
+    const release = async () => {
+      expect(await own.transitions.releaseHold(context, { invoiceId: bill.id })).toMatchObject({ outcome: 'applied' });
+      return (await effects()).filter(row => row.work.kind === 'dunning' && row.work.attemptId !== attempt.id).map(row => row.work);
+    };
+    /** Moves the clock to two hours before the first retry is due. */
+    const toRetry = async () => {
+      const tz = (await own.settings.get(own.gymId)).timezone, retry = before.find(row => row.work.kind === 'retry')!;
+      own.clock.advance(retryAt(localDate(retry.createdAt, tz), retry.work.retryDay!, tz).getTime() - own.clock.now().getTime() - 2 * 3_600_000);
+    };
+    return { f: own, bill, context, before, effects, intent, release, toRetry };
+  }
+
+  it('queues nothing and moves no retry for a debit staff stopped waiting for, also when it is held again later', async () => {
+    const { f, bill, before, effects, intent, release, toRetry } = await held('released');
+    expect(await intent()).toMatchObject({ staffReleased: true, failureCode: 'insufficient_funds' });
+    await toRetry();
+    expect(await release()).toEqual([]);
+    expect(await effects()).toEqual(before);
+    await db.forGym(f.gymId, tx => tx.update(invoices).set({ needsReview: true }).where(eq(invoices.id, bill.id)));
+    expect(await release()).toEqual([]);
+    expect(await effects()).toEqual(before);
+    expect((await f.read()).audits.filter(row => row.action === heldNoticeQueued)).toEqual([]);
+  });
+  it.each([
+    ['insufficient_funds', { bankCode: 'insufficient_funds' }], ['payment_method_unusable', { bankCode: 'payment_method_unusable' }],
+    ['declined', { checkoutBankFailure: true }], ['canceled', { checkoutBankFailure: true }], ['provider_error', { checkoutBankFailure: true }],
+  ] as const)('words the notice of a debit that failed with %s by its stored code, once', async (code, wording) => {
+    const { f, bill, context, effects, intent, release } = await held(code), work = { kind: 'dunning', invoiceId: bill.id, ...wording };
+    expect(await intent()).toMatchObject({ staffReleased: false, failureCode: code });
+    expect(await release()).toEqual([work]);
+    expect(await f.transitions.releaseHold(context, { invoiceId: bill.id })).toMatchObject({ outcome: 'ignored' });
+    await db.forGym(f.gymId, tx => tx.update(invoices).set({ needsReview: true }).where(eq(invoices.id, bill.id)));
+    const after = await effects();
+    expect(await release()).toEqual([work]);
+    expect(await effects()).toEqual(after);
+  });
+  it('keeps the general wording for a debit that failed before its code was stored, whatever its audit says', async () => {
+    const { f, bill, release } = await held('insufficient_funds');
+    expect((await f.read()).audits.filter(row => row.targetId === bill.id).map(row => (row.after as { failureCode?: string } | null)?.failureCode))
+      .toContain('insufficient_funds');
+    await db.forGym(f.gymId, tx => tx.update(invoicePaymentIntents).set({ failureCode: null }).where(eq(invoicePaymentIntents.invoiceId, bill.id)));
+    expect(await release()).toEqual([{ kind: 'dunning', invoiceId: bill.id, checkoutBankFailure: true }]);
+  });
+  it('reads only the invoice\'s own debit: another household\'s released debit silences nothing, and another gym\'s stays out of reach', async () => {
+    const first = await held('released'), f = first.f;
+    const home = await factory('households', f.gymId, { billingDay: 1 }), person = await factory('members', f.gymId, { householdId: home.id });
+    const second = await held('insufficient_funds', { ...f, home, member: person });
+    expect(await first.release()).toEqual([]);
+    expect(await second.release()).toEqual([{ kind: 'dunning', invoiceId: second.bill.id, bankCode: 'insufficient_funds' }]);
+    const foreign = await held('insufficient_funds'), context = { ...foreign.context, gymId: f.gymId }, invoiceId = foreign.bill.id;
+    const { paymentIntentId } = await foreign.intent();
+    await expect(f.transitions.releaseHold(context, { invoiceId })).rejects.toMatchObject({ code: 'not_found' });
+    await expect(f.transitions.releaseProcessing(context, { invoiceId, paymentIntentId, code: 'declined' })).rejects.toMatchObject({ code: 'not_found' });
+    await expect(f.transitions.processingFailed(context, { invoiceId, paymentIntentId, code: 'insufficient_funds' })).rejects.toMatchObject({ code: 'not_found' });
+    expect(await foreign.intent()).toMatchObject({ staffReleased: false, failureCode: 'insufficient_funds' });
+    expect(await foreign.effects()).toEqual(foreign.before);
+  });
 });

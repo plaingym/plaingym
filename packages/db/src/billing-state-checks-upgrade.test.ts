@@ -63,8 +63,10 @@ it('accepts every row the earlier backfills wrote, changing none, and adds its c
       .toEqual([{ dispute_id: 'dp_old', own: null }, { dispute_id: 'dp_paid', own: true }]);
 
     await migrateDatabase(database.maintenanceUrl);
-    // Every row and value from before; a later migration may add columns.
-    expect(await rows()).toMatchObject(before);
+    // Every row and value from before; a later migration may add columns, and makes a processing row's `created_at` the
+    // time its debit began.
+    expect(await rows()).toMatchObject({ ...before,
+      intents: before.intents.map(row => row.kind === 'processing' ? { ...row, created_at: row.recorded_at as string } : row) });
     const checks = ['invoice_payment_intents_processing_check', 'invoices_dunning_retry_days_check', 'unsaved_payment_methods_skipped_check'];
     expect(Array.from(await maintenance.sql`select conname, convalidated from pg_constraint where conname in ${maintenance.sql(checks)} order by conname`))
       .toEqual(checks.map(conname => ({ conname, convalidated: true })));

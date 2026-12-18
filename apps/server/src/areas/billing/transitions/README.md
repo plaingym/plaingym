@@ -99,14 +99,25 @@ and any other open, clears the Checkout session fields and records
 settings lock before the invoice lock (the order of `processingFailed`) and, after
 the release, revokes that method with `revokeBankMethod`; an ignored release
 revokes nothing. It sends no notice, starts no dunning or retries and changes no
-payment, attempt or other saved method. When a processing debit fails or is released
+payment, attempt or other saved method. Both store how the debit ended on its
+`processing` row: `failure_code`, and `staff_released` for a release. A later release
+of a review hold (`queueHeldDebitNotice`, `../payments.README.md`) reads them, never
+the audits. When a processing debit fails or is released
 and the household's last member was erased after it started (a runner debit whose
 intent row the audit catch-up hasn't added yet counts from its attempt's processing
 time), `holdErasedDebit` also
 puts the invoice on review hold (`billing.invoice.held`, reason `household_anonymized`),
 as the erasure did for the household's other unpaid invoices, so nobody added to the
 household later is charged for it. A failed debit held this way queues no failure
-notice either, so that person doesn't hear of the erased person's invoice. `recordFlaggedDebit` is the owner's record
+notice either, so that person doesn't hear of the erased person's invoice. The
+last member is the one erased when everyone else there was erased already or joined
+later: `erasedSinceDebit` compares `members.household_joined_at`, `anonymized_at` and
+the debit row's `created_at`, all written from the database's clock
+(`lib/database-clock.ts`) under the household's or the invoice's lock, so app
+processes whose clocks differ can't misorder them, and a longtime member moved there
+after the erasure counts as joining after it. Times stored before migration `0089`
+came from the app's clock, so a debit in flight across that upgrade is ordered only as
+well as the two clocks agree. `recordFlaggedDebit` is the owner's record
 of a settled Checkout debit the sweep flagged for a `customer_mismatch`, called
 after the payments service read the intent from Stripe as succeeded with the
 invoice's amount and currency. In one transaction under the invoice lock it is

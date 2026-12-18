@@ -34,6 +34,12 @@ export const households = pgTable('households', {
 ]).enableRLS();
 export const members = pgTable('members', {
   ...base(), householdId: uuid('household_id').notNull(),
+  /**
+   * When the member joined their current household, by the database's clock: every app process shares it, and the writer
+   * holds the household's lock, so it orders joins against erasures (`anonymized_at`). A change of `household_id` sets it
+   * again (`clock_timestamp()`) in the same update. Members from before the column have their `created_at`.
+   */
+  householdJoinedAt: instant('household_joined_at').notNull().default(sql`clock_timestamp()`),
   firstName: text('first_name').notNull(), lastName: text('last_name').notNull(),
   lastNameFolded: foldedText('last_name_folded').generatedAlwaysAs(sql`lower(last_name)`),
   emailFolded: foldedText('email_folded').generatedAlwaysAs(sql`lower(email)`),

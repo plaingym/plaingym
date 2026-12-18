@@ -10,7 +10,9 @@ import type { CardSuccess, CardFailure, ManualPayment, ProcessingFailure, Refund
 import type { ChargeOutcome } from '../../../infra/payments/index.js';
 import type { PaymentsResolver } from '../webhooks/inbox.js';
 import { isAssignmentInvoice } from '../assignment-invoices.js';
-import { bankAttemptsExhausted, holdErasedDebit, invoiceLateProcessing, invoiceProcessing, processingIntents, retriesStopped, revokeBankMethod } from './bank.js';
+import { databaseClock } from '../../../lib/database-clock.js';
+import { bankAttemptsExhausted, holdErasedDebit, invoiceLateProcessing, invoiceProcessing, processingIntents, recordDebitOutcome, retriesStopped,
+  revokeBankMethod } from './bank.js';
 import { queueHeldDebitNotice } from './held-debit.js';
 import { paymentConflict } from '../payments.errors.js';
 import { nextProcessingAudit } from './processing-audit.js';
@@ -203,7 +205,7 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
         await tx.update(invoices).set({ status: next.status }).where(eq(invoices.id, invoice.id));
         const { paymentIntentId } = request, audited = await nextProcessingAudit(tx, context.gymId, invoice.id);
         await tx.insert(invoicePaymentIntents).values({ id: uuidv7(), gymId: context.gymId, invoiceId: invoice.id,
-          kind: 'processing', paymentIntentId, sequence: history.length + 1, recordedAt: clock.now() });
+          kind: 'processing', paymentIntentId, sequence: history.length + 1, recordedAt: clock.now(), createdAt: databaseClock });
         await audit(tx, context, clock, invoiceProcessing, 'invoice', invoice.id,
           { ...snapshot(next), paymentIntentId, sequence: audited }, snapshot(invoice));
         return result('applied', next);
@@ -233,6 +235,7 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
         if (invoice.status !== 'processing' || (await processingIntents(tx, invoice.id)).at(-1) !== request.paymentIntentId)
           return result('ignored', invoice);
         if (await attempt(tx, invoice, request.paymentIntentId)) conflict('Runner failure requires its attempt');
+        await recordDebitOutcome(tx, invoice.id, request.paymentIntentId, { failureCode: request.code });
         return failedInvoice(tx, context, invoice, undefined, request.code, processorId);
       });
     },
@@ -254,6 +257,7 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
           .where(eq(invoices.id, invoice.id));
         await audit(tx, context, clock, processingReleased, 'invoice', invoice.id,
           { ...snapshot(next), paymentIntentId: request.paymentIntentId, code: request.code }, snapshot(invoice));
+        await recordDebitOutcome(tx, invoice.id, request.paymentIntentId, { failureCode: request.code, staffReleased: true });
         await holdErasedDebit(tx, context, clock, invoice);
         if (unusable !== undefined) await revokeBankMethod(tx, context, clock, invoice, unusable);
         return result('applied', next);

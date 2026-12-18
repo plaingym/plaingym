@@ -25,7 +25,9 @@ function auditedRow(gymId: string, audit: IntentAudit, resolutions: ReadonlyMap<
   const row = { id: audit.id, gymId, invoiceId: audit.targetId, paymentIntentId, recordedAt: audit.occurredAt };
   switch (audit.action) {
     case invoiceProcessing:
-      return /^[1-9][0-9]{0,8}$/.test(String(after.sequence)) ? { ...row, kind: 'processing', sequence: Number(after.sequence) } : undefined;
+      // `created_at` is when the debit began, not when this step adds the row.
+      return /^[1-9][0-9]{0,8}$/.test(String(after.sequence))
+        ? { ...row, kind: 'processing', sequence: Number(after.sequence), createdAt: row.recordedAt } : undefined;
     case invoiceLateProcessing:
       return { ...row, kind: 'late', stripeTestSwitchId: text(after.stripeTestSwitchId), ...resolutions.get(intentKey(row.invoiceId, paymentIntentId)) };
     case checkoutReviewAction:

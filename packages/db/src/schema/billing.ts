@@ -307,18 +307,24 @@ export const billingTransitionEffects = pgTable('billing_transition_effects', {
   check('billing_transition_effects_work_check', sql`jsonb_typeof(${t.work}) = 'object'`),
   check('billing_transition_effects_resets_check', sql`${t.recoveryResets} >= 0`)]).enableRLS();
 const paymentIntentKinds = ['processing', 'late', 'review'] as const;
+const checkoutFailureCodes = ['declined', 'canceled', 'provider_error', 'insufficient_funds', 'payment_method_unusable'] as const;
 /**
  * An invoice's payment intent history: a `processing` row per intent that moved the invoice to processing (with its
  * per-invoice `sequence`), a `late` row per intent that began processing after the invoice was settled (per Stripe
  * switch generation: `stripe_test_switch_id` is the gym's latest switch from test to live, null before any), and a
  * `review` row per Checkout debit staff must review (per `review_reason`). `resolved_at` and `resolved_code` are set
- * only on a `late` row whose debit failed.
+ * only on a `late` row whose debit failed. On a `processing` row, `failure_code` is why a Checkout debit failed or the
+ * code a staff release read (null for an app charge that failed, whose attempt holds its code, and for debits from before
+ * the column), and `staff_released` is set when staff stopped waiting for the debit, which sends the payer no notice. A
+ * `processing` row's `created_at` is when the debit began by the database's clock, read under the invoice's lock;
+ * `recorded_at` is the app's time for it.
  */
 export const invoicePaymentIntents = pgTable('invoice_payment_intents', {
   ...base(), invoiceId: uuid('invoice_id').notNull(), paymentIntentId: text('payment_intent_id').notNull(),
   kind: text('kind', { enum: paymentIntentKinds }).notNull(), sequence: integer('sequence'),
   stripeTestSwitchId: text('stripe_test_switch_id'), reviewReason: text('review_reason'),
   resolvedAt: instant('resolved_at'), resolvedCode: text('resolved_code'), recordedAt: instant('recorded_at').notNull(),
+  failureCode: text('failure_code', { enum: checkoutFailureCodes }), staffReleased: boolean('staff_released').notNull().default(false),
 }, (t) => [...scoped('invoice_payment_intents', t),
   ref('invoice_payment_intents_invoice_fk', t.gymId, t.invoiceId, invoices),
   uniqueIndex('invoice_payment_intents_processing_key').on(t.gymId, t.invoiceId, t.paymentIntentId)
@@ -339,6 +345,8 @@ export const invoicePaymentIntents = pgTable('invoice_payment_intents', {
   // Not unique per invoice: the audit catch-up renumbers an invoice's rows one at a time.
   check('invoice_payment_intents_processing_check', sql`(${t.kind} = 'processing') = (${t.sequence} is not null)`),
   check('invoice_payment_intents_resolved_check', sql`${t.resolvedCode} is null or ${t.resolvedAt} is not null`),
+  choice('invoice_payment_intents_failure_code_check', t.failureCode, checkoutFailureCodes),
+  check('invoice_payment_intents_outcome_check', sql`${t.kind} = 'processing' or (${t.failureCode} is null and not ${t.staffReleased})`),
 ]).enableRLS();
 /**
  * A household's bank method that was never saved as a payment method, by its processor ID: when it was revoked (and

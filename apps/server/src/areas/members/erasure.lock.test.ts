@@ -144,7 +144,7 @@ it('finishes beside a staff pay link that holds the invoice, and revokes that li
   const f = await fixture(), { scope, beside } = paused(tx => tx.select().from(invoices).where(eq(invoices.id, f.bill.id)).for('share'));
   const creating = scope(f.gymId, tx => createSignedLinksIn(tx, f.context, [{ purpose: 'pay_invoice', householdId: f.home.id, invoiceId: f.bill.id, expiresAt }], clock.now()));
   await beside(f.gymId, f.person.id, creating);
-  expect(await f.read()).toMatchObject({ people: [{ anonymizedAt: clock.now() }], bills: [{ needsReview: true }], links: [{ purpose: 'pay_invoice', revokedAt: clock.now() }] });
+  expect(await f.read()).toMatchObject({ people: [{ anonymizedAt: expect.any(Date) }], bills: [{ needsReview: true }], links: [{ purpose: 'pay_invoice', revokedAt: clock.now() }] });
 });
 
 it('finishes beside the removal of a bank account whose debit holds the invoice', async () => {
@@ -157,7 +157,7 @@ it('finishes beside the removal of a bank account whose debit holds the invoice'
   });
   await beside(f.gymId, f.person.id, removing);
   const after = await f.read();
-  expect(after).toMatchObject({ people: [{ anonymizedAt: clock.now() }], bills: [{ needsReview: true }], methods: [{ revokedAt: clock.now(), isDefault: false }] });
+  expect(after).toMatchObject({ people: [{ anonymizedAt: expect.any(Date) }], bills: [{ needsReview: true }], methods: [{ revokedAt: clock.now(), isDefault: false }] });
   // Revoked once, by the removal.
   expect(after.audits.map(row => row.action)).toContain('billing.payment_method.revoked');
   expect(after.audits.map(row => row.action)).not.toContain('billing.card.revoked');
@@ -168,7 +168,7 @@ it('holds an invoice whose bank debit fails while its household is erased', asyn
   await createInvoiceTransitions({ scope: database.forGym, clock }).paymentProcessing(f.context, debit);
   const { scope, beside } = paused(tx => tx.select().from(invoices).where(eq(invoices.id, f.bill.id)).for('update'));
   await beside(f.gymId, f.person.id, createInvoiceTransitions({ scope, clock }).processingFailed(f.context, { ...debit, code: 'declined' }));
-  expect(await f.read()).toMatchObject({ people: [{ anonymizedAt: clock.now() }], bills: [{ status: 'open', needsReview: true }] });
+  expect(await f.read()).toMatchObject({ people: [{ anonymizedAt: expect.any(Date) }], bills: [{ status: 'open', needsReview: true }] });
 });
 
 it('holds an invoice whose bank debit started while the erasure waited for another lock, once that debit fails', async () => {
@@ -259,7 +259,7 @@ it('finishes beside a waiver being signed through its link, and deletes the sign
     ...image, consent: true, signer: { kind: 'self', name: 'Member' } }, { timezone: 'UTC', ipAddress: 'unknown' });
   await beside(f.gymId, f.person.id, signing);
   const after = await f.read();
-  expect(after).toMatchObject({ people: [{ anonymizedAt: clock.now() }], links: [{ usedAt: clock.now(), revokedAt: clock.now() }] });
+  expect(after).toMatchObject({ people: [{ anonymizedAt: expect.any(Date) }], links: [{ usedAt: clock.now(), revokedAt: clock.now() }] });
   expect(after.signatures).toEqual([]);
   expect(after.audits.map(row => row.action)).toEqual(expect.arrayContaining(['waiver.signed', 'member.waivers.deleted']));
 });
@@ -268,11 +268,11 @@ it('finishes beside a staff waiver link that holds the member, and revokes that 
   const f = await fixture(), { scope, beside } = paused(tx => tx.select().from(members).where(eq(members.id, f.person.id)).for('update'));
   const creating = scope(f.gymId, tx => createSignedLinksIn(tx, f.context, [{ purpose: 'sign_waiver', householdId: f.home.id, memberId: f.person.id, expiresAt }], clock.now()));
   await beside(f.gymId, f.person.id, creating);
-  expect(await f.read()).toMatchObject({ people: [{ anonymizedAt: clock.now() }], links: [{ purpose: 'sign_waiver', revokedAt: clock.now() }] });
+  expect(await f.read()).toMatchObject({ people: [{ anonymizedAt: expect.any(Date) }], links: [{ purpose: 'sign_waiver', revokedAt: clock.now() }] });
 });
 
 it('finishes beside an onboarding link claimed for a portal login', async () => {
   const f = await fixture('onboarding'), { scope, beside } = paused(tx => tx.select().from(signedLinks).where(eq(signedLinks.id, f.linkId)).for('update'));
   await beside(f.gymId, f.person.id, scope(f.gymId, tx => assertPortalLoginTarget(tx, f.home.id, null, 'payer', clock)));
-  expect(await f.read()).toMatchObject({ people: [{ anonymizedAt: clock.now() }], links: [{ revokedAt: clock.now() }] });
+  expect(await f.read()).toMatchObject({ people: [{ anonymizedAt: expect.any(Date) }], links: [{ revokedAt: clock.now() }] });
 });

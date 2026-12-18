@@ -317,7 +317,11 @@ past-due invoices for review. It records `billing.invoice.held` with reason
 `household_anonymized` for each, including invoices already held, so unpaid join
 cleanup keeps the join regardless of whether the runner held its invoice first.
 An invoice whose bank debit is still processing is locked but not held: a debit that fails later
-holds it then (`holdErasedDebit`, `../billing/transitions/README.md`).
+holds it then (`holdErasedDebit`, `../billing/transitions/README.md`). That check orders the erasure against
+the household's joins and the debit's start, so `anonymized_at` comes from the database's clock, as
+`household_joined_at` does. The column's default sets that for a new member, inserted under the household's
+lock; a write that changes a member's `household_id` must set it again (`databaseClock`) under both
+households' locks. No service moves a member today.
 For each held invoice that stores a Checkout session it queues
 `members.erasure.release_checkout` (key
 `release-checkout:<household erasure audit ID>:<invoice ID>`, 12 attempts, no

@@ -64,10 +64,13 @@ unpaid with dunning started, its household's last member was erased after the
 latest debit began (the hold's own check), and that debit failed with no notice
 queued for it (keyed by the failed attempt, or, for a Checkout debit, any notice
 queued since the debit began). A failed attempt that a later one replaced gets
-none, unless the later one was abandoned before charging. The notice gives a bank
-failure's reason only for a saved bank method. Releasing again, or a notice already
-queued, adds none, and the decision reads only stored rows, never audit history.
-With the notice, the invoice's next unfinished retry moves to a day after the
+none, unless the later one was abandoned before charging. A debit staff stopped
+waiting for gets none either, and its retries stay where they are: that release
+sends no notice by design. The notice gives a bank failure's reason for a saved bank
+method, and for a Checkout debit from the failure code stored with it (the general
+wording when it has none, as for a debit that failed before codes were stored).
+Releasing again, or a notice already queued, adds none, and the decision reads only
+stored rows, never audit history. With the notice, the invoice's next unfinished retry moves to a day after the
 release when it was due sooner; later retries keep their days, and a retry that
 automatic recovery gave up on stays listed for staff to retry or dismiss. Other
 review holds follow the same rule, since stored state doesn't say why an invoice

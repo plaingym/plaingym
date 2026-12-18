@@ -4,11 +4,13 @@ import { describe, expect, it, vi } from 'vitest';
 import { readFile, writeFile } from 'node:fs/promises';
 import { eq } from 'drizzle-orm';
 // eslint-disable-next-line database/system-tables -- Tests turn billing off on the gym row, which the failure transition reads under its lock.
-import { allocateInvoiceNumber, gyms, households, invoicePaymentIntents, invoices, paymentAttempts, paymentMethods, uuidv7 } from '@plaingym/db';
+import { allocateInvoiceNumber, gyms, households, invoicePaymentIntents, invoices, members as memberRows, paymentAttempts, paymentMethods, uuidv7 } from '@plaingym/db';
 import { StripePayments } from '../../../infra/payments/stripe.js';
 import { replayTransport, recordingTransport } from '../../../infra/payments/transport.js';
 import { FixtureRecorder, type Tape } from '../../../infra/payments/recording.js';
 import { StripeFixtures } from '../../../infra/payments/stripe-fixtures.js';
+import { TestClock } from '../../../core/clock.js';
+import { databaseClock } from '../../../lib/database-clock.js';
 import { createMembershipService } from '../memberships.js';
 import { createPaymentService } from '../payments.js';
 import { createChargeRunner } from './index.js';
@@ -66,7 +68,12 @@ describe('charge runner with PostgreSQL', () => {
         return { invoice: rows.invoices.find(row => row.id === bill.id)!,
           audits: rows.audits.filter(row => row.action === 'billing.invoice.held' && row.targetId === bill.id).map(row => row.after) };
       };
-      return { f, bill, context, members, erase, fail, held };
+      /** A time `seconds` after the erasure, which the database's clock stamped. */
+      const fromErasure = async (seconds: number) => {
+        const [erased] = await db.forGym(f.gymId, tx => tx.select({ at: memberRows.anonymizedAt }).from(memberRows).where(eq(memberRows.id, f.member.id)));
+        return new Date(erased!.at!.getTime() + seconds * 1000);
+      };
+      return { f, bill, context, members, erase, fail, held, fromErasure };
     }
     it('holds the invoice for review, so a person added to the household later is never charged for it', async () => {
       const { f, bill, context, members, erase, fail, held } = await processing();
@@ -105,19 +112,24 @@ describe('charge runner with PostgreSQL', () => {
     // A debit from before the intents table existed has no row there until the audit catch-up adds it: its attempt knows
     // when it started.
     it.runIf(source === 'a charge')('holds the invoice of a runner debit whose intent row is not recorded yet', async () => {
-      const { f, bill, context, members, erase, fail, held } = await processing();
+      const { f, bill, context, members, erase, fail, held, fromErasure } = await processing();
       await erase();
       f.clock.advance(3_600_000);
       await members.createMember(context, { householdId: f.home.id, firstName: 'New', lastName: 'Person' } as Parameters<typeof members.createMember>[1]);
-      await db.forGym(f.gymId, tx => tx.delete(invoicePaymentIntents).where(eq(invoicePaymentIntents.invoiceId, bill.id)));
+      const startedAt = await fromErasure(-60);
+      await db.forGym(f.gymId, async tx => {
+        await tx.delete(invoicePaymentIntents).where(eq(invoicePaymentIntents.invoiceId, bill.id));
+        await tx.update(paymentAttempts).set({ processingAt: startedAt }).where(eq(paymentAttempts.invoiceId, bill.id));
+      });
       expect(await fail()).toMatchObject({ outcome: 'applied', invoice: { status: 'past_due' } });
       expect(await held()).toMatchObject({ invoice: { needsReview: true }, audits: [{ reason: 'household_anonymized' }] });
       // Its attempt started after the erasure: nothing to hold.
       const later = await processing();
       await later.erase();
+      const afterwards = await later.fromErasure(60);
       await db.forGym(later.f.gymId, async tx => {
         await tx.delete(invoicePaymentIntents).where(eq(invoicePaymentIntents.invoiceId, later.bill.id));
-        await tx.update(paymentAttempts).set({ processingAt: new Date(later.f.clock.now().getTime() + 60_000) }).where(eq(paymentAttempts.invoiceId, later.bill.id));
+        await tx.update(paymentAttempts).set({ processingAt: afterwards }).where(eq(paymentAttempts.invoiceId, later.bill.id));
       });
       await later.fail();
       expect(await later.held()).toMatchObject({ invoice: { needsReview: false }, audits: [] });
@@ -130,9 +142,60 @@ describe('charge runner with PostgreSQL', () => {
       expect(await stays.held()).toMatchObject({ invoice: { status: 'past_due', needsReview: false }, audits: [] });
       const later = await processing();
       await later.erase();
-      await db.forGym(later.f.gymId, tx => tx.update(invoicePaymentIntents).set({ recordedAt: new Date(later.f.clock.now().getTime() + 60_000) }));
+      const afterwards = await later.fromErasure(60);
+      await db.forGym(later.f.gymId, tx => tx.update(invoicePaymentIntents).set({ createdAt: afterwards }));
       await later.fail();
       expect(await later.held()).toMatchObject({ invoice: { status: 'past_due', needsReview: false }, audits: [] });
+    });
+    it('orders the debit, the erasure and a person joining later as they happened when each process\'s clock differs', async () => {
+      const { f, bill, context, fail, held } = await processing();
+      // The debit's process is an hour ahead of the others, and the joining process a day behind.
+      const at = (ms: number) => createMembersService({ scope: db.forGym, clock: new TestClock(new Date(f.clock.now().getTime() + ms).toISOString()) });
+      await at(-2 * 3_600_000).eraseMember(context, f.member.id, { revision: 1 }, { jobs: new FakeJobs(f.clock), timezone: 'UTC' });
+      await at(-86_400_000).createMember(context, { householdId: f.home.id, firstName: 'New', lastName: 'Person' } as Parameters<ReturnType<typeof at>['createMember']>[1]);
+      await fail();
+      expect(await held()).toMatchObject({ invoice: { needsReview: true }, audits: [{ reason: 'household_anonymized' }] });
+      expect(await readEffects(db.forGym, f.gymId, { invoiceId: bill.id, kind: 'dunning' })).toEqual([]);
+    });
+    it('doesn\'t hold the invoice when a person whose process\'s clock runs ahead joined before the erasure', async () => {
+      const { f, context, erase, fail, held } = await processing();
+      const ahead = createMembersService({ scope: db.forGym, clock: new TestClock(new Date(f.clock.now().getTime() + 86_400_000).toISOString()) });
+      await ahead.createMember(context, { householdId: f.home.id, firstName: 'New', lastName: 'Person' } as Parameters<typeof ahead.createMember>[1]);
+      await erase();
+      await fail();
+      expect(await held()).toMatchObject({ invoice: { needsReview: false }, audits: [] });
+    });
+    it('holds the invoice for a longtime member moved into the household after the erasure, and not for one moved in before it', async () => {
+      const older = async (f: Fixture) => factory('members', f.gymId, { householdId: (await factory('households', f.gymId)).id,
+        firstName: 'Moved', createdAt: new Date('2025-01-01T00:00:00Z'), householdJoinedAt: new Date('2025-01-01T00:00:00Z') });
+      /** No service moves a member, so this is the write a move makes: both households locked, the join time set again. */
+      const move = (f: Fixture, memberId: string) => db.forGym(f.gymId, async tx => {
+        await tx.select({ id: households.id }).from(households).orderBy(households.id).for('update');
+        await tx.update(memberRows).set({ householdId: f.home.id, householdJoinedAt: databaseClock }).where(eq(memberRows.id, memberId));
+      });
+      const after = await processing(), joinedAfter = await older(after.f);
+      await after.erase();
+      await move(after.f, joinedAfter.id);
+      await after.fail();
+      expect(await after.held()).toMatchObject({ invoice: { needsReview: true }, audits: [{ reason: 'household_anonymized' }] });
+      expect(await readEffects(db.forGym, after.f.gymId, { invoiceId: after.bill.id, kind: 'dunning' })).toEqual([]);
+      const before = await processing(), joinedBefore = await older(before.f);
+      await move(before.f, joinedBefore.id);
+      await before.erase();
+      await before.fail();
+      expect(await before.held()).toMatchObject({ invoice: { needsReview: false }, audits: [] });
+    });
+    it('reads only the debit\'s own household: an erasure or a person joining elsewhere changes nothing', async () => {
+      const { f, context, members, fail, held } = await processing();
+      const other = await factory('households', f.gymId), gone = await factory('members', f.gymId, { householdId: other.id });
+      await members.eraseMember(context, gone.id, { revision: 1 }, { jobs: new FakeJobs(f.clock), timezone: 'UTC' });
+      await fail();
+      expect(await held()).toMatchObject({ invoice: { needsReview: false }, audits: [] });
+      const own = await processing();
+      await factory('members', own.f.gymId, { householdId: (await factory('households', own.f.gymId)).id });
+      await own.erase();
+      await own.fail();
+      expect(await own.held()).toMatchObject({ invoice: { needsReview: true } });
     });
   });
   it.each([
