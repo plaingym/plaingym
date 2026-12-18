@@ -553,14 +553,26 @@ rm "$case_dir/secret-files.yaml"
 patch_run
 grep -q ' -T init' "$CALLS"
 [ -f "$case_dir/secret-files.yaml" ]
+# A file the init may not write is a refusal (exit 3), as a differing one is: the marker is written, and the next --patch
+# run leaves the init alone.
+files_install init-permission files
+in_lib "$case_dir" secret_files_text > "$case_dir/secret-files.yaml"
+unwritable="The init can't write the file AUTH_SECRET_FILE names: /run/secrets/plaingym/auth_secret"
+updated GYM_APP_INIT_STATUS=3 GYM_APP_INIT_STDERR="$unwritable (EACCES). Refusing to start"
+[ ! -e "$case_dir/secret-files.yaml" ]
+[ -s "$case_dir/.secret-files.refused" ]
+grep -qF "$unwritable (EACCES). Refusing to start" "$temporary/output"
+grep -qF 'could not be checked against their files (reason above)' "$temporary/output"
+patch_run
+if grep -q ' -T init' "$CALLS"; then echo 'Ran the init again on a --patch run after a permission refusal.' >&2; exit 1; fi
 # A non-refusal failure from gym-app init (a full disk, EIO, or Node's own exit 1 or 4) isn't mapped to refusal 4: no
 # marker is written, so the next --patch run tries again once the cause clears.
 files_install init-non-refusal files
 in_lib "$case_dir" secret_files_text > "$case_dir/secret-files.yaml"
-updated GYM_APP_INIT_STATUS=1 GYM_APP_INIT_STDERR='ENOSPC: no space left on device'
+updated GYM_APP_INIT_STATUS=1 GYM_APP_INIT_STDERR="$unwritable (ENOSPC). Run the init again once that clears"
 [ ! -e "$case_dir/secret-files.yaml" ]
 [ ! -e "$case_dir/.secret-files.refused" ]
-grep -qF 'ENOSPC: no space left on device' "$temporary/output"
+grep -qF "$unwritable (ENOSPC). Run the init again once that clears" "$temporary/output"
 grep -qF 'checks the bootstrap secrets in .env against their files could not run (reason above)' "$temporary/output"
 if grep -qF 'could not be checked' "$temporary/output"; then echo 'Treated a non-refusal init failure as a refusal.' >&2; exit 1; fi
 if grep -q 'secret-files.yaml up -d ' "$CALLS"; then echo 'Started the app on files after a non-refusal failure.' >&2; exit 1; fi

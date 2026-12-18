@@ -2,7 +2,7 @@
 import { randomBytes } from 'node:crypto';
 import {
   chmodSync, closeSync, fchmodSync, fchownSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync,
-  renameSync, statSync, unlinkSync, writeFileSync,
+  renameSync, statSync, unlinkSync, writeFileSync, writeSync,
 } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import {
@@ -41,17 +41,42 @@ const generate = () => randomBytes(32).toString('hex');
 const partialSuffix = '.partial';
 const setupToken = bootstrapSecrets.find(secret => secret.name === 'SETUP_TOKEN')!;
 
-function existingValue(secret: BootstrapSecret, path: string): string | undefined {
-  try { lstatSync(path); } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
-    throw new SecretFileError(secretFileMessages.unreadable(secret, path));
-  }
-  let content: string;
-  try { content = readFileSync(path, 'utf8'); } catch { throw new SecretFileError(secretFileMessages.unreadable(secret, path)); }
-  return secretFileValue(secret, path, content);
+const errorCode = (error: unknown) => (error as NodeJS.ErrnoException).code ?? 'unknown error';
+
+/**
+ * Errors that clear without a change to the install's settings: a full disk, a full quota, a failed read or write; the
+ * host out of memory or open files; a busy or interrupted call; a network volume that lost its server for a moment.
+ */
+const passingErrors = new Set([
+  'ENOSPC', 'EDQUOT', 'EIO', 'ENOMEM', 'EMFILE', 'ENFILE', 'EAGAIN', 'EBUSY', 'EINTR', 'ESTALE', 'ETIMEDOUT',
+]);
+const passes = (error: unknown) => passingErrors.has(errorCode(error));
+const passingFailure = (what: string, error: unknown) => new Error(`${what} (${errorCode(error)}). Run the init again once that clears`);
+
+/**
+ * The failure of a file operation, whichever step it stopped: a plain error when it clears on its own (exit 1, so the
+ * host scripts try again), a refusal when the owner has to change something (a permission, a read-only mount, say).
+ * An error without a code is no file error, and stays as it is.
+ */
+function fileFailure(what: string, error: unknown): unknown {
+  if (typeof (error as NodeJS.ErrnoException | undefined)?.code !== 'string') return error;
+  return passes(error) ? passingFailure(what, error) : new SecretFileError(`${what} (${errorCode(error)}). Refusing to start`);
 }
 
-const errorCode = (error: unknown) => (error as NodeJS.ErrnoException).code ?? 'unknown error';
+function unreadable(secret: BootstrapSecret, path: string, error: unknown): Error {
+  return passes(error) ? passingFailure(`The init can't read the file ${secret.file} names: ${path}`, error)
+    : new SecretFileError(secretFileMessages.unreadable(secret, path));
+}
+
+function existingValue(secret: BootstrapSecret, path: string): string | undefined {
+  try { lstatSync(path); } catch (error) {
+    if (errorCode(error) === 'ENOENT') return undefined;
+    throw unreadable(secret, path, error);
+  }
+  let content: string;
+  try { content = readFileSync(path, 'utf8'); } catch (error) { throw unreadable(secret, path, error); }
+  return secretFileValue(secret, path, content);
+}
 
 /**
  * Leftovers of an init that stopped while writing, which never became the secret file. The caller holds the
@@ -63,26 +88,25 @@ function removePartials(path: string): void {
   let names: string[];
   try { names = readdirSync(directory); } catch (error) {
     if (errorCode(error) === 'ENOENT') return;
-    throw new SecretFileError(`The init can't read the directory ${directory} (${errorCode(error)}). Refusing to start`);
+    throw fileFailure(`The init can't read the directory ${directory}`, error);
   }
   for (const name of names) {
     if (!name.startsWith(prefix) || !name.endsWith(partialSuffix)) continue;
     const partial = join(directory, name);
     try { unlinkSync(partial); } catch (error) {
-      if (errorCode(error) !== 'ENOENT') throw new SecretFileError(`The init can't remove ${partial}, a stopped init's partial file (${errorCode(error)}). Refusing to start`);
+      if (errorCode(error) !== 'ENOENT') throw fileFailure(`The init can't remove ${partial}, a stopped init's partial file`, error);
     }
   }
 }
 
 /** Makes a secret file's directory. */
 function makeDirectory(directory: string): void {
-  let created: string | undefined;
-  try { created = mkdirSync(directory, { recursive: true }); } catch (error) {
-    throw new SecretFileError(`The init can't make the directory ${directory} (${errorCode(error)}). Refusing to start`);
-  }
-  // The image's entrypoint runs with umask 077, which would leave a new directory to root alone: open each one it
-  // made to the readers, whose files keep their own modes.
-  if (created) for (let made = resolve(directory); made.length >= resolve(created).length; made = dirname(made)) chmodSync(made, 0o755);
+  try {
+    const created = mkdirSync(directory, { recursive: true });
+    // The image's entrypoint runs with umask 077, which would leave a new directory to root alone: open each one it
+    // made to the readers, whose files keep their own modes.
+    if (created) for (let made = resolve(directory); made.length >= resolve(created).length; made = dirname(made)) chmodSync(made, 0o755);
+  } catch (error) { throw fileFailure(`The init can't make the directory ${directory}`, error); }
 }
 
 const noHardLinks = (directory: string, error: unknown) => new SecretFileError(
@@ -114,15 +138,15 @@ function takeLock(directory: string, lock: string): string | undefined {
   let fd: number;
   try { fd = openSync(lock, 'wx', 0o600); } catch (error) {
     if (errorCode(error) === 'EEXIST') return undefined;
-    throw new SecretFileError(`The init can't create files in ${directory} (${errorCode(error)}). Refusing to start`);
+    throw fileFailure(`The init can't create files in ${directory}`, error);
   }
   const token = randomBytes(16).toString('hex');
-  try { writeFileSync(fd, token); } catch (error) {
-    closeSync(fd);
+  try {
+    try { writeFileSync(fd, token); } finally { closeSync(fd); }
+  } catch (error) {
     try { unlinkSync(lock); } catch { /* Left for a later init to judge stopped. */ }
-    throw new SecretFileError(`The init can't write its lock ${lock} (${errorCode(error)}). Refusing to start`);
+    throw fileFailure(`The init can't write its lock ${lock}`, error);
   }
-  closeSync(fd);
   return token;
 }
 
@@ -145,21 +169,24 @@ const tookOver = (directory: string) => new Error(
  * stale only one gets it, and then checked. It is read again just before, so a lock another init took since is left
  * alone. When what this init got is a newer lock all the same (the other init removed the stale one and took its own
  * in between), it is put back; when a third init took the place meanwhile, two inits would hold it, so this one stops
- * and the one whose lock it moved finds the third's lock in its place before it links a file, and stops too.
+ * and the one whose lock it moved finds the third's lock in its place before it links a file, and stops too. An init
+ * that took the place may also have swept the claim before it was read or put back (`sweepLockLeftovers`): then there
+ * is nothing left to put back, and this init holds nothing, so it goes on to wait for the lock like any other.
  */
 function removeStaleLock(lock: string, stale: string): void {
   if (lockHolder(lock) !== stale) return;
   const claimed = `${lock}.${randomBytes(6).toString('hex')}.stale`;
   try { renameSync(lock, claimed); } catch (error) {
     if (errorCode(error) === 'ENOENT') return;
-    throw new SecretFileError(`The init can't remove the stale lock ${lock} (${errorCode(error)}). Refusing to start`);
+    throw fileFailure(`The init can't remove the stale lock ${lock}`, error);
   }
   let putBack: unknown;
-  if (lockHolder(claimed) !== stale) try { linkSync(claimed, lock); } catch (error) { putBack = error; }
+  if (lockHolder(claimed) !== stale) try { linkSync(claimed, lock); } catch (error) {
+    if (errorCode(error) === 'ENOENT') return;
+    putBack = error;
+  }
   try { unlinkSync(claimed); } catch (error) {
-    if (putBack === undefined && errorCode(error) !== 'ENOENT') {
-      throw new SecretFileError(`The init can't remove the stale lock ${claimed} (${errorCode(error)}). Refusing to start`);
-    }
+    if (putBack === undefined && errorCode(error) !== 'ENOENT') throw fileFailure(`The init can't remove the stale lock ${claimed}`, error);
   }
   if (putBack !== undefined) {
     throw new Error(`The init moved another init's new lock ${lock} while removing a stopped one, and couldn't put it back (${errorCode(putBack)}): ` +
@@ -176,43 +203,46 @@ function checkLinks(directory: string, lock: string, retry: boolean): boolean {
   const probe = join(directory, `${lockName}.${randomBytes(6).toString('hex')}.link`);
   try { linkSync(lock, probe); } catch (error) {
     if (retry && errorCode(error) === 'ENOENT') return false;
-    throw noHardLinks(directory, error);
+    throw passes(error) ? passingFailure(`The init can't create files in ${directory}`, error) : noHardLinks(directory, error);
   }
   try { unlinkSync(probe); } catch (error) {
-    if (errorCode(error) !== 'ENOENT') throw new SecretFileError(`The init can't remove its link check ${probe} (${errorCode(error)}). Refusing to start`);
+    if (errorCode(error) !== 'ENOENT') throw fileFailure(`The init can't remove its link check ${probe}`, error);
   }
   return true;
 }
 
 /**
- * Removes what a stopped init's claim of a stale lock (`.stale`) or link check (`.link`) left in a directory whose lock
- * this init holds. A claim another init makes at this moment, which loses its file, stops that init (a failed put-back).
+ * Removes what a stopped init's claim of a stale lock (`.stale`), link check (`.link`) or unfinished list of files
+ * (`writePending`) left in a directory whose lock this init holds. An init still running that loses its claim this way
+ * waits for the lock again (`removeStaleLock`); one that loses its unfinished list was taken over, and stops.
  */
 function sweepLockLeftovers(directory: string): void {
   let names: string[];
-  try { names = readdirSync(directory); } catch (error) {
-    throw new SecretFileError(`The init can't read the directory ${directory} (${errorCode(error)}). Refusing to start`);
-  }
+  try { names = readdirSync(directory); } catch (error) { throw fileFailure(`The init can't read the directory ${directory}`, error); }
   for (const name of names) {
-    if (!name.startsWith(`${lockName}.`) || !(name.endsWith('.stale') || name.endsWith('.link'))) continue;
+    if (!(name.startsWith(`${lockName}.`) && (name.endsWith('.stale') || name.endsWith('.link')))
+      && !(name.startsWith(`${pendingName}.`) && name.endsWith(partialSuffix))) continue;
     const leftover = join(directory, name);
     try { unlinkSync(leftover); } catch (error) {
-      if (errorCode(error) !== 'ENOENT') throw new SecretFileError(`The init can't remove ${leftover}, a stopped init's lock file (${errorCode(error)}). Refusing to start`);
+      if (errorCode(error) !== 'ENOENT') throw fileFailure(`The init can't remove ${leftover}, which a stopped init left`, error);
     }
   }
 }
 
 /** A directory's real path, so that two spellings of it (a symlink, say) share one lock. */
 function realDirectory(directory: string): string {
-  try { return realpathSync.native(directory); } catch (error) {
-    throw new SecretFileError(`The init can't read the directory ${directory} (${errorCode(error)}). Refusing to start`);
-  }
+  try { return realpathSync.native(directory); } catch (error) { throw fileFailure(`The init can't read the directory ${directory}`, error); }
 }
 
 export interface LockOptions {
   /** Whether to check that each directory can hold hard links, which the secret files are put in place with. */
   readonly links: boolean;
   readonly sleep?: ((ms: number) => void) | undefined;
+  /**
+   * The tokens of locks this init let go of: one found again was put back by an init that moved it meanwhile. An init
+   * that takes locks more than once passes one set to each call, which adds to it.
+   */
+  readonly released?: Set<string>;
 }
 
 interface HeldLocks {
@@ -248,8 +278,7 @@ function takeLocks(directories: readonly string[], options: LockOptions): HeldLo
   const sleep = options.sleep ?? sleepSync;
   /** The holder this init last saw in each busy lock, and how long it has waited on it unchanged. */
   const watched = new Map<string, { holder: string; waited: number }>();
-  /** The tokens of locks this init let go of: one found again was put back by an init that moved it meanwhile. */
-  const released = new Set<string>();
+  const released = options.released ?? new Set<string>();
   let moved = 0;
   for (;;) {
     const held: { directory: string; lock: string; token: string }[] = [];
@@ -306,21 +335,21 @@ function takeLocks(directories: readonly string[], options: LockOptions): HeldLo
 function writePartial(secret: BootstrapSecret, path: string, value: string, options: InitOptions): string {
   const owner = secretFileOwners[secret.reader];
   const partial = join(dirname(path), `.${basename(path)}.${randomBytes(6).toString('hex')}${partialSuffix}`);
-  const fd = openSync(partial, 'wx', 0o600);
   try {
-    writeFileSync(fd, value);
-    // The mode first: once the file belongs to another user, root needs a further capability to change it.
-    if (options.root) {
-      fchmodSync(fd, owner.mode);
-      (options.chown ?? fchownSync)(fd, owner.uid, owner.gid);
-    }
-    fsyncSync(fd);
+    const fd = openSync(partial, 'wx', 0o600);
+    try {
+      writeFileSync(fd, value);
+      // The mode first: once the file belongs to another user, root needs a further capability to change it.
+      if (options.root) {
+        fchmodSync(fd, owner.mode);
+        (options.chown ?? fchownSync)(fd, owner.uid, owner.gid);
+      }
+      fsyncSync(fd);
+    } finally { closeSync(fd); }
   } catch (error) {
-    closeSync(fd);
-    try { unlinkSync(partial); } catch { /* Left for the next init, which removes it. */ }
-    throw error;
+    try { unlinkSync(partial); } catch { /* Never made, or left for the next init, which removes it. */ }
+    throw fileFailure(`The init can't write the file ${secret.file} names: ${path}`, error);
   }
-  closeSync(fd);
   return partial;
 }
 
@@ -329,16 +358,14 @@ function writePartial(secret: BootstrapSecret, path: string, value: string, opti
  * run never leaves a partly written secret under the target's name.
  */
 function linkPartial(secret: BootstrapSecret, path: string, partial: string): void {
-  let linkError: unknown;
-  try { linkSync(partial, path); } catch (error) { linkError = error; }
-  // Gone already only if another init judged this one stopped and removed it; a link error says more than this one.
-  try { unlinkSync(partial); } catch (error) { if (linkError === undefined && errorCode(error) !== 'ENOENT') throw error; }
-  if (linkError === undefined) return;
-  if (errorCode(linkError) === 'EEXIST') throw new SecretFileError(`The file ${secret.file} names appeared while the init made it: ${path}. Run the init again`);
-  // Under this init's lock only an init that took it over removes the partial file.
-  if (errorCode(linkError) === 'ENOENT' && !exists(partial) && exists(dirname(path))) throw tookOver(dirname(path));
-  // The lock's link check passed, so links work here: name what did fail (a full disk, say).
-  throw new SecretFileError(`The init can't put the file ${secret.file} names in place: ${path} (${errorCode(linkError)}). Refusing to start`);
+  try { linkSync(partial, path); } catch (error) {
+    // Not a refusal: a rerun keeps the file that appeared.
+    if (errorCode(error) === 'EEXIST') throw new Error(`The file ${secret.file} names appeared while the init made it: ${path}. Run the init again`, { cause: error });
+    // Under this init's lock only an init that took it over removes the partial file.
+    if (errorCode(error) === 'ENOENT' && !exists(partial) && exists(dirname(path))) throw tookOver(dirname(path));
+    // The lock's link check passed, so links work here: name what did fail (a full disk, say).
+    throw fileFailure(`The init can't put the file ${secret.file} names in place: ${path}`, error);
+  }
 }
 
 const exists = (path: string) => { try { lstatSync(path); return true; } catch { return false; } };
@@ -354,7 +381,8 @@ function syncDirectory(directory: string): void {
 /**
  * The names of the secret files an init is putting in place in a directory, written (and synced) before its first link
  * and removed after its last. Found by a later init, it says that a first start (or a `--regenerate`) stopped part way:
- * the files of that set already in place are new and nothing has used them yet, so the rest may be made too.
+ * the files of that set already in place are new and nothing has used them yet, so the rest may be made too. A name is
+ * struck out once its file is linked, so a file that was in place and then went missing is never made anew from it.
  */
 const pendingName = '.gym-app-init.pending';
 
@@ -363,29 +391,61 @@ function pendingNames(directory: string): Set<string> {
   let content: string;
   try { content = readFileSync(pending, 'utf8'); } catch (error) {
     if (errorCode(error) === 'ENOENT') return new Set();
-    throw new SecretFileError(`The init can't read ${pending}, which a stopped init left (${errorCode(error)}). Refusing to start`);
+    throw fileFailure(`The init can't read ${pending}, which a stopped init left`, error);
   }
   return new Set(content.split('\n').filter(Boolean));
 }
 
-function writePending(directory: string, names: readonly string[]): void {
-  const pending = join(directory, pendingName);
+/** A list this init wrote, kept open to strike out each name whose file is in place. */
+interface PendingList {
+  readonly linked: (name: string) => void;
+  readonly close: () => void;
+}
+
+/**
+ * Puts the list in place whole: written and synced under a name of its own, then renamed, so an init stopped meanwhile
+ * leaves the earlier list, or none, never part of one.
+ */
+function writePending(directory: string, names: readonly string[]): PendingList {
+  const pending = join(directory, pendingName), partial = `${pending}.${randomBytes(6).toString('hex')}${partialSuffix}`;
+  let open: number | undefined;
+  const close = () => {
+    const fd = open;
+    open = undefined;
+    // Each write to it was synced, so a failed close loses nothing.
+    if (fd !== undefined) try { closeSync(fd); } catch { /* Closed all the same. */ }
+  };
   try {
-    const fd = openSync(pending, 'w', 0o600);
-    try {
-      writeFileSync(fd, `${names.join('\n')}\n`);
-      fsyncSync(fd);
-    } finally { closeSync(fd); }
+    open = openSync(partial, 'wx', 0o600);
+    writeFileSync(open, names.map(name => `${name}\n`).join(''));
+    fsyncSync(open);
+    renameSync(partial, pending);
   } catch (error) {
-    throw new SecretFileError(`The init can't write ${pending} (${errorCode(error)}). Refusing to start`);
+    // Under this init's lock only an init that took it over removes the unfinished list.
+    const swept = open !== undefined && errorCode(error) === 'ENOENT' && !exists(partial) && exists(directory);
+    close();
+    try { unlinkSync(partial); } catch { /* Never made, or left for the next init, which removes it. */ }
+    throw swept ? tookOver(directory) : fileFailure(`The init can't write ${pending}`, error);
   }
   syncDirectory(directory);
+  return {
+    // One byte written over the name's first: it needs no space on a full disk, can't stop half way, and leaves a name
+    // with a slash, which no file has. It goes to this init's own list, never to one an init that took over put in place.
+    linked: name => {
+      const offset = Buffer.byteLength(names.slice(0, names.indexOf(name)).map(before => `${before}\n`).join(''));
+      try {
+        writeSync(open!, '/', offset);
+        fsyncSync(open!);
+      } catch (error) { throw fileFailure(`The init can't write ${pending}`, error); }
+    },
+    close,
+  };
 }
 
 function removePending(directory: string): void {
   const pending = join(directory, pendingName);
   try { unlinkSync(pending); } catch (error) {
-    if (errorCode(error) !== 'ENOENT') throw new SecretFileError(`The init can't remove ${pending} (${errorCode(error)}). Refusing to start`);
+    if (errorCode(error) !== 'ENOENT') throw fileFailure(`The init can't remove ${pending}`, error);
     return;
   }
   // Else a power loss could bring the list back beside files the install already uses.
@@ -440,8 +500,9 @@ export function initSecretFiles(env: NodeJS.ProcessEnv, options: InitOptions): s
   if (!directories.length) return first.map(({ secret, path }) => `kept ${secret.file} ${path}`);
   // Another init may be making the same files: each directory's lock lets one at a time plan again and write. Whether
   // a missing file is new to the install is decided under the lock too, never from another init's files half made.
+  const released = new Set<string>();
   for (;;) {
-    const locks = takeLocks(directories, { links: true, sleep: options.sleep });
+    const locks = takeLocks(directories, { links: true, sleep: options.sleep, released });
     try {
       const plan = planSecretFiles(env, configured);
       // A file removed since the first plan may be in a directory this init hasn't locked: lock it too and plan again.
@@ -474,7 +535,7 @@ function makeSecretFiles(plan: Plan, directories: readonly string[], regenerate:
   const locked = new Set(directories.map(realDirectory));
   for (const { path } of plan) if (locked.has(realDirectory(dirname(path)))) removePartials(path);
   const made = plan.filter(entry => entry.existing === undefined).map(entry => ({ ...entry, value: entry.given || generate() }));
-  const partials: string[] = [];
+  const partials: string[] = [], lists = new Map<string, PendingList>();
   try {
     for (const { secret, path, value } of made) partials.push(writePartial(secret, path, value, options));
     // Every partial file is written and synced: list them, then link each into place.
@@ -485,7 +546,7 @@ function makeSecretFiles(plan: Plan, directories: readonly string[], regenerate:
       if (!names.has(real)) names.set(real, { directory: dirname(path), names: [] });
       names.get(real)!.names.push(basename(path));
     }
-    for (const { directory, names: listed } of names.values()) writePending(directory, listed);
+    for (const [real, { directory, names: listed }] of names) lists.set(real, writePending(directory, listed));
     // The list lets a later init make these files without --regenerate, so it stays only while this init still holds
     // every lock: once one is gone, an init that took over may have made the files and finished, and the install uses them.
     try { locks.assertHeld(true); } catch (error) {
@@ -493,14 +554,21 @@ function makeSecretFiles(plan: Plan, directories: readonly string[], regenerate:
       throw error;
     }
     made.forEach(({ secret, path }, index) => {
+      const directory = dirname(path), partial = partials[index]!;
       locks.assertHeld();
-      linkPartial(secret, path, partials[index]!);
+      linkPartial(secret, path, partial);
+      // The new name first: after a power loss, a name struck out beside a file that never lasted would be refused.
+      syncDirectory(directory);
+      lists.get(realDirectory(directory))!.linked(basename(path));
+      // Gone already only if another init judged this one stopped and removed it.
+      try { unlinkSync(partial); } catch (error) {
+        if (errorCode(error) !== 'ENOENT') throw fileFailure(`The init can't remove its partial file ${partial}`, error);
+      }
     });
-    for (const { directory } of names.values()) syncDirectory(directory);
   } catch (error) {
     for (const partial of partials) try { unlinkSync(partial); } catch { /* Linked and removed, or left for the next init. */ }
     throw error;
-  }
+  } finally { for (const list of lists.values()) list.close(); }
   for (const directory of directories) removePending(directory);
   return plan.map(({ secret, path, given, existing }) => {
     if (existing !== undefined) return `kept ${secret.file} ${path}`;
@@ -552,14 +620,15 @@ export function initSetupLink(env: NodeJS.ProcessEnv): string {
 
 type Io = { stdout(line: string): void; stderr(line: string): void };
 
-/** Exit status `runInit` returns for a `SecretFileError` refusal, distinct from unexpected failures (1) and bad usage (2). */
+/** Exit status `runInit` returns for a `SecretFileError` refusal, distinct from any other failure (1) and bad usage (2). */
 export const initRefusalStatus = 3;
 
 /**
  * `gym-app init`: checks the HTTPS route when `HTTPS_ROUTE` is set, prints what it did with each file, then the setup
  * link. With `PLAINGYM_ORIGIN_NONCE_FILE` set it also keeps or makes the origin check's files, and leaves the link to
  * `gym-app init --setup-link`, which prints it once the gym's address reaches this install. Returns the exit status:
- * 0 on success, `initRefusalStatus` (3) on a `SecretFileError` refusal, and 1 on any other failure.
+ * 0 on success, `initRefusalStatus` (3) on a `SecretFileError` refusal, which the owner has to resolve, and 1 on any
+ * other failure, one that clears on its own (a full disk, say) among them.
  */
 export function runInit(options: InitOptions, io: Io, env: NodeJS.ProcessEnv = process.env): number {
   try {

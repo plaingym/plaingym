@@ -522,7 +522,9 @@ SMB and CIFS mounts) is refused by name before any file is written. Before the
 first link it lists the files it is putting in place (`.gym-app-init.pending`,
 removed after the last), so when a first start stops among the links (a full
 disk, a killed container) the next run makes the rest without `--regenerate`
-and keeps the files already in place. Two inits at
+and keeps the files already in place. It strikes each file out of the list once
+that file is linked, so one that was in place and then went missing is refused
+like any other. Two inits at
 once take turns through a lock file in each directory (`.gym-app-init.lock`,
 holding a random token, removed when each finishes), so both end with the one set
 of files; a symlinked spelling of a directory shares its lock. An init never waits
@@ -548,11 +550,23 @@ Setup link: https://gym.example.org/setup#token=…
 
 The setup link is built from `PUBLIC_ORIGIN`, else `https://` plus
 `GYM_HOSTNAME`, and the setup token's file, else `SETUP_TOKEN`; it is the only
-line that holds a secret. It exits `0` when every file is in place and the link
-printed, `3` when it refuses (a differing, unusable, unreadable or unwritable
-file, a missing file while the others exist, a `--regenerate` name it doesn't
-know, no root, or a missing address or token for the link), and `1` on any other
-failure, with a message on stderr. Running it again changes nothing.
+line that holds a secret. Its exit status, with a message on stderr unless it is `0`:
+
+* `0`: every file is in place and the link printed. Running it again changes nothing.
+* `3`: it refuses, and you have to change something first. A file differs from its
+  variable, is empty, or can't be read; a variable can't seed its file; two variables
+  name one file; a file is missing while the others exist; a `--regenerate` name is
+  unknown; no `<NAME>_FILE` is set; it has a file to make and doesn't run as root; the
+  directory has no hard links; a secret file, its directory or the init's own files
+  there can't be read or written (a permission error or a read-only mount, say); or the
+  address or token for the link is missing.
+* `1`: any other failure. Those that clear on their own are here, whichever step they
+  stop: a full disk or quota (`ENOSPC`, `EDQUOT`), an I/O error (`EIO`), a host out of
+  memory or open files (`ENOMEM`, `EMFILE`, `ENFILE`), a busy or interrupted call
+  (`EBUSY`, `EAGAIN`, `EINTR`), a network volume that lost its server (`ESTALE`,
+  `ETIMEDOUT`), a file that appeared while the init made it, and a lock another init
+  took over. Run it again.
+
 With `HTTPS_ROUTE` set it first checks the address against the route, and with
 `PLAINGYM_ORIGIN_NONCE_FILE` set it keeps or makes the origin check's files and prints,
 in place of the link, that `gym-app init --setup-link` will print it once the address
@@ -613,7 +627,8 @@ a rollback; only `rotate-key.sh` changes a secret, in `.env` and in its file.
   named without changing `.env` or the image, running `./update.sh` (or deleting
   `.secret-files.refused` before the next hourly run) adopts the files and
   removes the marker. An
-  init that couldn't run leaves no such file, so the next run tries again. An earlier
+  init that couldn't run, or failed without refusing (a full disk, say), leaves no
+  such file, so the next run tries again. An earlier
   release's `rotate-key.sh`, run after a rollback, leaves the key's file behind
   this way, as it changes `.env` alone; run this release's `./rotate-key.sh`
   once, which writes the file again. Nothing changes when `.env` lacks one of
