@@ -25,7 +25,8 @@ export function testModeDispute(tx: Transaction, gymId: string) {
     and(notExists(record(isNotNull(invoiceDisputeRecords.paymentId))), exists(marked), notExists(other)))!;
 }
 
-/** Called inside forGym. The isolated SQL fragment only extracts the audit JSON's dispute identity. */
+/** Called inside forGym: the disputes invoices name that the owner hasn't been told of. The isolated SQL fragment only
+ * extracts the audit JSON's dispute identity. */
 export function unalertedDisputes(tx: Transaction, gymId: string, cursor?: string) {
   // A notice that may have been delivered (uncertain) is never resent, so it counts as alerted too.
   const sent = tx.select({ id: auditEvents.id }).from(auditEvents).where(and(
@@ -36,4 +37,38 @@ export function unalertedDisputes(tx: Transaction, gymId: string, cursor?: strin
   return tx.select({ id: invoices.id, disputeId: invoices.disputeId }).from(invoices).where(and(
     isNotNull(invoices.disputeId), cursor ? gt(invoices.id, cursor) : undefined, notExists(sent), not(testModeDispute(tx, gymId))))
     .orderBy(asc(invoices.id)).limit(100);
+}
+
+/**
+ * Called inside forGym: the live disputes of an invoice that names another one, each with its own status. An invoice names
+ * only one of its disputes, so every read of what an invoice names reads these too. Select from `invoice_dispute_records`.
+ */
+export function otherDisputes(tx: Transaction, gymId: string) {
+  const test = tx.select({ id: payments.id }).from(payments).where(and(eq(payments.invoiceId, invoiceDisputeRecords.invoiceId),
+    eq(payments.id, invoiceDisputeRecords.paymentId), eq(payments.reference, stripeTestPaymentReference)));
+  return { onInvoice: and(eq(invoices.gymId, invoiceDisputeRecords.gymId), eq(invoices.id, invoiceDisputeRecords.invoiceId)),
+    where: and(eq(invoiceDisputeRecords.gymId, gymId), ne(invoiceDisputeRecords.disputeId, invoices.disputeId),
+      isNull(invoiceDisputeRecords.testClosedAt), notExists(test)) };
+}
+/**
+ * Called inside forGym: the `otherDisputes` whose record doesn't say that the owner was told (`owner_alerted_at`). `cursor`
+ * is the last row's `recordId`. One that an earlier release alerted has no mark, so the scan keeps finding it, and its
+ * permanent queue and delivery keys keep it from being sent again.
+ */
+export function unalertedOtherDisputes(tx: Transaction, gymId: string, cursor?: string) {
+  const other = otherDisputes(tx, gymId);
+  return tx.select({ recordId: invoiceDisputeRecords.id, id: invoices.id, disputeId: invoiceDisputeRecords.disputeId }).from(invoiceDisputeRecords)
+    .innerJoin(invoices, other.onInvoice).where(and(other.where, isNull(invoiceDisputeRecords.ownerAlertedAt),
+      cursor ? gt(invoiceDisputeRecords.id, cursor) : undefined))
+    .orderBy(asc(invoiceDisputeRecords.id)).limit(100);
+}
+/** Called inside forGym: the number and the dispute's status, for an alert about one of the invoice's live disputes. */
+export async function alertedDispute(tx: Transaction, gymId: string, invoiceId: string, disputeId: string) {
+  const [named] = await tx.select({ id: invoices.id, number: invoices.number, status: invoices.disputeStatus }).from(invoices)
+    .where(and(eq(invoices.id, invoiceId), eq(invoices.disputeId, disputeId), not(testModeDispute(tx, gymId))));
+  if (named) return named;
+  const other = otherDisputes(tx, gymId);
+  const [kept] = await tx.select({ id: invoices.id, number: invoices.number, status: invoiceDisputeRecords.status }).from(invoiceDisputeRecords)
+    .innerJoin(invoices, other.onInvoice).where(and(other.where, eq(invoices.id, invoiceId), eq(invoiceDisputeRecords.disputeId, disputeId)));
+  return kept;
 }

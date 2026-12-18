@@ -63,14 +63,34 @@ it('keeps no amount in another currency than the payment’s, and a whole step o
   }
 });
 
-it('records nothing for a second dispute on the invoice or a dispute on a payment marked as test', async () => {
-  const f = await fixture();
+it('records a second dispute on the invoice beside the first, and none on a payment marked as test', async () => {
+  const f = await fixture(), other = await f.payment('pi_other');
   await f.dispute('dp_first', 'open');
-  expect(await f.dispute('dp_second', 'open')).toBe('conflict');
+  expect(await f.dispute('dp_second', 'open', other, 300)).toBe('recorded');
+  expect(await f.dispute('dp_second', 'open', other, 300)).toBe('unchanged');
   const marked = await f.payment('pi_marked');
   await f.mark(marked.id);
   expect(await f.dispute('dp_marked', 'open', { ...marked, reference: stripeTestPaymentReference })).toBe('unchanged');
-  expect((await f.records()).map(record => record.disputeId)).toEqual(['dp_first']);
+  expect((await f.records()).sort((a, b) => a.disputeId.localeCompare(b.disputeId))).toMatchObject([
+    { disputeId: 'dp_first', paymentId: f.card.id, status: 'open', reversedAmountCents: null },
+    { disputeId: 'dp_second', paymentId: other.id, status: 'open', disputedAmountCents: 300, reversedAmountCents: null }]);
+});
+
+it('names an open dispute on the invoice while there is one, else the one recorded last', async () => {
+  const f = await fixture(), named = async () => {
+    const [invoice] = await db.forGym(f.gymId, tx => tx.select().from(invoices).where(eq(invoices.id, f.invoice.id)));
+    return [invoice!.disputeId, invoice!.disputeStatus];
+  };
+  await f.dispute('dp_first', 'open'); await f.dispute('dp_second', 'open');
+  expect(await named()).toEqual(['dp_first', 'open']);
+  await f.dispute('dp_first', 'won');
+  expect(await named()).toEqual(['dp_second', 'open']);
+  await f.dispute('dp_third', 'closed');
+  expect(await named()).toEqual(['dp_second', 'open']);
+  await f.dispute('dp_second', 'lost');
+  expect(await named()).toEqual(['dp_second', 'lost']);
+  expect(Object.fromEntries((await f.records()).map(record => [record.disputeId, record.status])))
+    .toEqual({ dp_first: 'won', dp_second: 'lost', dp_third: 'closed' });
 });
 
 it('counts a dispute as test-mode when its recorded payment is marked, whatever the invoice\'s other payments', async () => {

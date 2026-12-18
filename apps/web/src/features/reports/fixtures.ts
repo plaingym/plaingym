@@ -35,10 +35,11 @@ export const coachingOwnFixture: CoachingReportResponse['data'] = { ...coachingF
 export const revenueFixture: RevenueReportResponse['data'] = { ...range, currencies: ['USD', 'JPY', 'KWD'].map(currency => ({ currency,
   buckets: buckets.map((bucket, index) => ({ ...bucket,
     groups: [
-      { kind: 'plan', id: fixtureId, name: '@Plan, "adults"\nMonthly', payments: 5000, refunds: index === 0 ? 0 : 6000, net: index === 0 ? 5000 : -1000 },
-      { kind: 'tax', id: fixtureId, name: 'Local tax', payments: 500, refunds: 0, net: 500 },
-      { kind: 'discount', id: null, name: null, payments: -100, refunds: 0, net: -100 },
-    ], totals: { payments: 5400, refunds: index === 0 ? 0 : 6000, net: index === 0 ? 5400 : -600, netBeforeTax: index === 0 ? 4900 : -1100, netTax: 500 },
+      { kind: 'plan', id: fixtureId, name: '@Plan, "adults"\nMonthly', payments: 5000, refunds: index === 0 ? 0 : 6000, reversals: index === 0 ? 700 : 0, net: index === 0 ? 4300 : -1000 },
+      { kind: 'tax', id: fixtureId, name: 'Local tax', payments: 500, refunds: 0, reversals: 0, net: 500 },
+      { kind: 'discount', id: null, name: null, payments: -100, refunds: 0, reversals: 0, net: -100 },
+    ], totals: { payments: 5400, refunds: index === 0 ? 0 : 6000, reversals: index === 0 ? 700 : 0, net: index === 0 ? 4700 : -600,
+      netBeforeTax: index === 0 ? 4200 : -1100, netTax: 500 },
   })),
 })) };
 export const membershipTypeId = '01900000-0000-7000-8000-000000000021', checkTypeId = '01900000-0000-7000-8000-000000000022';

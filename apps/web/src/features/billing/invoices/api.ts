@@ -37,7 +37,7 @@ export function createInvoiceClient(fetcher: typeof fetch = fetch) {
     /** Without `confirm`, reads a completed Checkout's payment from Stripe for staff to check; with it, settles that payment. */
     settleCheckout: async (invoiceId: string, confirm?: { paymentIntentId: string; action: 'record' | 'release' }) =>
       (await billingRequest(settleCheckoutContract, confirm ? { confirm } : {}, { invoiceId }, {}, checked)).data,
-    invoices: (query: { householdId?: string; status?: InvoiceStatus; refundOwed?: 'cash'; offset?: number }) => client.call('listInvoices', undefined, {}, { ...query, limit: 25 }),
+    invoices: (query: { householdId?: string; status?: InvoiceStatus; refundOwed?: 'cash'; dispute?: 'lost'; offset?: number }) => client.call('listInvoices', undefined, {}, { ...query, limit: 25 }),
     invoice: async (invoiceId: string) => (await client.call('getInvoice', undefined, { invoiceId })).data,
     cards: (householdId: string, offset = 0) => client.call('listPaymentMethods', undefined, { householdId }, { limit: 25, offset }),
     /**

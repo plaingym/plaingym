@@ -46,6 +46,15 @@ describe('dashboard contracts', () => {
     const response = { data: { generatedAt, currency: 'CAD', widgets: [moneyWidget], refundsOwed: owed } };
     expect(billingDashboardResponseSchema.parse(response)).toEqual(response);
   });
+  it('counts lost disputes over the last 30 days, in the gym currency', () => {
+    const lost = { id: 'lost_disputes', titleKey: 'dashboard/billing:lost_disputes', status: 'ready',
+      money: { amountCents: 700, currency: 'CAD' }, count: 2, days: 30 };
+    const response = { data: { generatedAt, currency: 'CAD', widgets: [moneyWidget, lost] } };
+    expect(billingDashboardResponseSchema.parse(response)).toEqual(response);
+    for (const wrong of [{ ...lost, days: 7 }, { ...lost, count: -1 }, { ...lost, money: { amountCents: 700, currency: 'USD' } }])
+      expect(billingDashboardResponseSchema.safeParse({ data: { ...response.data, widgets: [wrong] } }).success).toBe(false);
+    expect(matDashboardResponseSchema.safeParse({ data: { generatedAt, hasRankedPrograms: true, widgets: [lost] } }).success).toBe(false);
+  });
   it('rejects backwards upcoming-charge ranges and duplicate widget identities', () => {
     const upcoming = { id: 'upcoming_charges', titleKey: 'dashboard.upcoming', status: 'ready',
       money: { amountCents: 100, currency: 'CAD' }, invoiceCount: 1, from: '2026-11-01', through: '2026-10-21' };

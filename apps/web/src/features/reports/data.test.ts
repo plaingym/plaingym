@@ -65,9 +65,9 @@ it('shows a monthly table with one Month column in place of the two dates, leavi
   expect(shown.countColumns).toEqual(members.countColumns!.map(column => column - 1));
   expect(shown.percents).toEqual({ ...members.percents, columns: [members.percents!.columns[0]! - 1] });
   const revenue = revenueTable(revenueFixture.currencies[0]!), money = monthlyTable(revenue);
-  expect(money.money).toEqual({ ...revenue.money, columns: [5, 6, 7] });
+  expect(money.money).toEqual({ ...revenue.money, columns: [5, 6, 7, 8] });
   expect(money.textColumns).toEqual([4]);
-  expect(money.columns.slice(5)).toEqual(['Payments', 'Refunds', 'Net']);
+  expect(money.columns.slice(5)).toEqual(['Payments', 'Refunds', 'Lost disputes', 'Net']);
   expect(members.columns.slice(0, 2)).toEqual(['Start date', 'Before date']);
   expect(members.rows[0]!.slice(0, 2)).toEqual(['2026-10-01', '2026-11-01']);
 });

@@ -66,7 +66,17 @@ the billing dashboard's **All invoices owed back** opens the
 list with it checked (`?refundOwed=cash`). The box and the URL stay in step: the
 list follows the URL, and checking or unchecking the box replaces `?refundOwed=cash`
 there, so the admin nav's **Invoices** link, Back and a reload show the list the
-URL names.
+URL names. **Only lost disputes** (`?dispute=lost`) works the same way and shows the invoices with a
+payment a lost dispute took back; the billing dashboard's **Lost disputes** tile opens it.
+
+An invoice a lost dispute took money back from keeps its status and adds a **Reversed** or **Partly
+reversed** badge in the list and the details (`collect-again.tsx`). Its details say how much was taken
+back, that nothing charges it again by itself, and what can still be collected, and link the
+invoices made to collect it. Staff with `refunds.create` get **Collect again**: the form names the
+amount and its button (**Add $X invoice**) adds one new invoice, which the page then links to, and
+charges nothing. Other staff are told to ask an owner or admin. The new invoice links back to the
+original and is collected with the usual actions. Payments and the receipt view list each reversal
+with the day it was recorded.
 
 The registered member profile tab resolves the member's household and requests
 that household's invoices. Cache keys include gym, household/member, filters and

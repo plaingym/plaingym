@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { eq, or } from 'drizzle-orm';
 import { forGym, payments, refunds } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
-import { refundReleased, stripeTestPaymentReference } from '@plaingym/shared/contracts';
+import { refundReleased } from '@plaingym/shared/contracts';
 import { clock as defaultClock } from '../../core/clock.js';
 import { logError } from '../../core/log.js';
 import type { MutationContext } from '../../core/interfaces/common.js';
@@ -11,8 +11,9 @@ import type { InvoiceTransitions, ProcessorRefundTransition } from '../../core/i
 import type { ChargeOutcome, Dispute, Payments, Refund } from '../../infra/payments/index.js';
 import type { BillingAlerts } from './alerts/index.js';
 import { excessCents, recordedCheckouts, refusedPayment, reviewEnd, reviewState } from './refused-checkout.js';
-import { stripeWriteCurrent, stripeWriteScope } from './stripe-writes.js';
-import { attachDispute, isTerminalDispute } from './transitions/disputes.js';
+import { isTerminalDispute } from './dispute-records.js';
+import { stripeWriteScope } from './stripe-writes.js';
+import { createDisputeTransitions, type DisputeRecorded, type DisputeTransitions } from './transitions/disputes.js';
 import { reviewDispute, reviewRefund, type CheckoutReviewTransitions } from './transitions/refused-checkout.js';
 import { recordedByHand } from './transitions/refunds.js';
 import { audit, effect, lockInvoice } from './transitions/store.js';
@@ -35,8 +36,9 @@ export function processorRefundId(gymId: string, processorId: string): string {
 }
 
 export interface DisputeRefundOptions {
-  /** Without `disputeRefusedCheckout`, staff hear of a dispute a review keeps with the hourly publish, not at once. */
-  transitions: Pick<InvoiceTransitions, 'processorRefund'> & Partial<Pick<CheckoutReviewTransitions, 'disputeRefusedCheckout'>>;
+  /** Without `disputeRefusedCheckout` or `recordDispute`, staff hear of a dispute a review keeps, or of a lost one, with the
+   * hourly publish, not at once. */
+  transitions: Pick<InvoiceTransitions, 'processorRefund'> & Partial<Pick<CheckoutReviewTransitions, 'disputeRefusedCheckout'> & DisputeTransitions>;
   scope?: typeof forGym;
   clock?: Clock;
   /** Queues the owner's dispute alert. Without it, the hourly dispute scan still finds the dispute. */
@@ -54,15 +56,15 @@ export function createDisputeRefundWriter(options: DisputeRefundOptions) {
    * Whether a refund, or this `dispute`, is of a payment the app couldn't record for a completed Checkout
    * (`refused-checkout.ts`); null when it isn't, and it is matched as usual. `done`: there is nothing to record on an
    * invoice, because staff let go of the payment or may still settle it. Settling reads the refunds from Stripe, and puts
-   * the dispute the review keeps on the invoice. `payment`: what staff recorded, which the payment's own Stripe details need
-   * not match again. `conflict`: the review keeps another dispute. A refund also reads the payment's other refunds from the
-   * processor, since only all of them tell whether Stripe has given a payment in another currency back.
+   * the disputes the review keeps on the invoice. `payment`: what staff recorded, which the payment's own Stripe details need
+   * not match again. A refund also reads the payment's other refunds from the processor, since only all of them tell whether
+   * Stripe has given a payment in another currency back.
    *
    * Two reviewed payments are matched as usual: one that stands on the invoice it names while another invoice, whose page
    * it paid, has the review; and one Stripe hadn't finished when it was reviewed, which can come to match.
    */
   async function reviewed(gymId: string, intentId: string, provider: Pick<Payments, 'listRefunds'>, dispute?: Dispute):
-    Promise<{ status: 'done' | 'conflict' } | { status: 'payment'; payment: Payment } | null> {
+    Promise<{ status: 'done' } | { status: 'payment'; payment: Payment } | null> {
     const row = await scope(gymId, tx => refusedPayment(tx, intentId)), state = reviewState(row);
     if (!state || state === 'open' && row!.mismatch === 'unresolved') return null;
     const recorded = row!.resolvedCode === reviewEnd.recorded;
@@ -73,7 +75,6 @@ export function createDisputeRefundWriter(options: DisputeRefundOptions) {
       : await reviewRefund(scope, clock, system(gymId), intentId, { before: row!.refundReportedAt,
         refundedCents: (await provider.listRefunds(intentId)).filter(refund => refund.status === 'succeeded').reduce((sum, refund) => sum + refund.amount, 0) });
     if (stands === null) return null;
-    if (stands === 'conflict') return { status: stands };
     const payment = stands === 'recorded' ? await recordedPayment(gymId, intentId) : undefined;
     return payment ? { status: 'payment', payment } : { status: 'done' };
   }
@@ -169,28 +170,19 @@ export function createDisputeRefundWriter(options: DisputeRefundOptions) {
     });
     return true;
   }
-  /** Records a dispute's current status on its payment's invoice, under the invoice lock (`attachDispute`). A dispute newly
-   * attached to its invoice publishes the owner's alert, whose permanent key sends it once; later status changes don't. The
-   * alert never fails the recorded write: the hourly dispute scan recovers one that couldn't be queued. */
-  async function dispute(gymId: string, payment: Payment, value: Dispute): Promise<'recorded' | 'unchanged' | 'conflict'> {
-    let attached = false;
-    const result = await scope(gymId, async tx => {
-      // A switch from test to live holds the gym row for its whole save and closes the open disputes of the card payments
-      // it marks as test: waiting for it first means it either sees this dispute or has marked the payment, whose dispute
-      // is then in the test account and isn't recorded (the live key could never read or answer it).
-      await stripeWriteCurrent(tx, gymId);
-      const invoice = await lockInvoice(tx, payment.invoiceId);
-      const [current] = await tx.select({ method: payments.method, reference: payments.reference }).from(payments).where(eq(payments.id, payment.id));
-      if ((current?.method === 'card' || current?.method === 'bank_debit') && current.reference === stripeTestPaymentReference) return 'unchanged' as const;
-      const stands = await attachDispute(tx, system(gymId), clock, invoice, payment, value);
-      attached = stands === 'recorded' && invoice.disputeId === null;
-      return stands;
-    });
-    if (attached) {
+  const disputes = createDisputeTransitions(scope, clock);
+  /** Records a dispute's current status on its payment's invoice, under the invoice lock, and reverses a lost one's money
+   * (`attachDispute`). A dispute new to its invoice publishes the owner's alert, whose permanent key sends it once; later
+   * status changes don't. The alert never fails the recorded write: the hourly dispute scan recovers one that couldn't be
+   * queued. */
+  async function dispute(gymId: string, payment: Payment, value: Dispute): Promise<DisputeRecorded['outcome']> {
+    const request = { payment, dispute: value };
+    const { outcome, first } = await (options.transitions.recordDispute?.(system(gymId), request) ?? disputes.recordDispute(system(gymId), request));
+    if (first) {
       try { await options.disputeAlerts?.publishDispute(gymId, payment.invoiceId, value.id); }
       catch (error) { logError('billing.dispute.alert_publish_failed', { gymId, invoiceId: payment.invoiceId }, error); }
     }
-    return result;
+    return outcome;
   }
   return { recordedPayment, reviewed, parentPayment, refund, dispute };
 }

@@ -23,11 +23,15 @@ function BillingMetric({ widget }: { widget: DashboardWidget }) {
   return <div className="min-w-0 space-y-3 pt-3">
     <p className="text-3xl font-semibold tabular-nums">{money(widget.money.amountCents, widget.money.currency)}</p>
     {'invoiceCount' in widget && <p className="text-sm text-muted-foreground">{label(widget.id === 'upcoming_charges' ? 'chargeCount' : 'invoiceCount', { count: formatCount(widget.invoiceCount) })}</p>}
-    {widget.id === 'disputes' && <p className="text-sm text-muted-foreground">{label('disputeCount', { count: formatCount(widget.count) })}</p>}
+    {(widget.id === 'disputes' || widget.id === 'lost_disputes') && <p className="text-sm text-muted-foreground">{label('disputeCount', { count: formatCount(widget.count) })}</p>}
+    {widget.id === 'lost_disputes' && <>
+      <p className="text-sm text-muted-foreground">{label('lostDays', { days: formatCount(widget.days) })}</p>
+      <a className="flex min-h-11 items-center font-medium underline underline-offset-4" href="/admin/billing/invoices?dispute=lost">{label('lostDisputesLink')}</a>
+    </>}
     {widget.id === 'upcoming_charges' && <p className="text-sm text-muted-foreground">{label('range', { from: calendarDate(widget.from), through: calendarDate(widget.through) })}</p>}
   </div>;
 }
-export const billingWidgetViews: readonly DashboardView[] = ['mrr', 'past_due', 'upcoming_charges', 'disputes'].map(id => ({
+export const billingWidgetViews: readonly DashboardView[] = ['mrr', 'past_due', 'upcoming_charges', 'disputes', 'lost_disputes'].map(id => ({
   id, permission: 'billing.read', render: widget => <BillingMetric widget={widget}/>, help: () => label('help.' + id),
 }));
 /**

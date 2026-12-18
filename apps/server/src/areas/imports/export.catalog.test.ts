@@ -209,6 +209,20 @@ describe('export schema coverage and secret exclusions', () => {
       expect.objectContaining({ id: plain.id, kind: 'charge', plan_id: null, billed_unit_amount_cents: null, billed_discount: null }),
     ]));
   });
+  it('exports what a lost dispute reversed and the invoice that collects it again, only for the requested gym', async () => {
+    const gymA = uuidv7(), gymB = uuidv7();
+    await factory('gyms', gymA); await factory('gyms', gymB);
+    const household = await factory('households', gymA);
+    const reversed = await factory('invoices', gymA, { householdId: household.id, status: 'paid', number: 1, amountCents: 1000, reversedCents: 700 });
+    const again = await factory('invoices', gymA, { householdId: household.id, kind: 'one_off', amountCents: 700, collectsInvoiceId: reversed.id });
+    await factory('invoices', gymB, { status: 'paid', number: 1, reversedCents: 100 });
+    const rows = await exportCatalog.invoices.page(database.forGym, gymA, new Date('2099-01-01T00:00:00Z'));
+    expect(rows).toHaveLength(2);
+    expect(rows).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: reversed.id, status: 'paid', amount_cents: 1000, reversed_cents: 700, collects_invoice_id: null }),
+      expect.objectContaining({ id: again.id, kind: 'one_off', amount_cents: 700, reversed_cents: 0, collects_invoice_id: reversed.id }),
+    ]));
+  });
   it('accounts for every schema column with an explicit safe projection or exclusion', () => {
     const excluded: Partial<Record<keyof typeof exportCatalog, readonly string[]>> = {
       // The kiosk's wrong-PIN count, its time and the lock are short-lived check-in security state, not gym data.

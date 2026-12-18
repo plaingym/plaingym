@@ -19,7 +19,11 @@ function groupFor({ line, planId, planName, chargeName, taxName, packId, packNam
 }
 const unapplied: Group = { kind: 'unapplied', id: null, name: null };
 const groupKey = (group: Group) => `${group.kind}:${group.id ?? (group.kind === 'tax' ? group.name : '')}`;
-const zeroTotals = () => ({ payments: 0, refunds: 0, net: 0, netBeforeTax: 0, netTax: 0 });
+const zeroTotals = () => ({ payments: 0, refunds: 0, reversals: 0, net: 0, netBeforeTax: 0, netTax: 0 });
+const net = (amounts: { payments: number; refunds: number; reversals: number }) => add(add(amounts.payments, -amounts.refunds), -amounts.reversals);
+type Row = Pick<RevenueData['received'][number], 'payment' | 'invoiceAmount' | 'soldOnInvoiceId'>;
+/** Money of a payment that went back: a refund, its later failure (`failed`, a negative amount), or a lost dispute. */
+interface Returned { row: Row; id: string; instant: number; amount: number; failed: boolean; field: 'refunds' | 'reversals' }
 function add(a: number, b: number) {
   const result = a + b;
   if (!Number.isSafeInteger(result)) throw new RangeError('Revenue exceeds safe integer minor units');
@@ -39,17 +43,17 @@ export function buildRevenueReport(data: RevenueData, boundaries: readonly Repor
   const partsByPayment = new Map<string, ReturnType<typeof allocatePayment>>();
   const groups = new Map<string, Group>([['unapplied', unapplied]]);
   for (const row of data.lines) groups.set(row.line.id, groupFor(row));
-  function paymentParts(row: RevenueData['received'][number]) {
+  function paymentParts(row: Row) {
     let parts = partsByPayment.get(row.payment.id);
     if (!parts) {
-      const lines = linesByInvoice.get(row.payment.invoiceId) ?? [];
+      const lines = linesByInvoice.get(row.soldOnInvoiceId) ?? [];
       parts = allocatePayment(row.payment.amountCents, row.invoiceAmount,
         lines.map(({ line }) => ({ id: line.id, amount: line.amountCents })), row.payment.accepted);
       partsByPayment.set(row.payment.id, parts);
     }
     return parts;
   }
-  function record(row: RevenueData['received'][number], instant: number, values: ReturnType<typeof allocatePayment>, refundAmount?: number) {
+  function record(row: Row, instant: number, values: ReturnType<typeof allocatePayment>, field: 'payments' | 'refunds' | 'reversals', amount: number) {
     const bucketIndex = bounds.findIndex(bucket => instant >= bucket.start && instant < bucket.end);
     if (bucketIndex < 0) return;
     let currency = currencies.get(row.payment.currency);
@@ -60,37 +64,41 @@ export function buildRevenueReport(data: RevenueData, boundaries: readonly Repor
     const bucket = currency.buckets[bucketIndex]!;
     let index = bucketGroups.get(bucket);
     if (!index) { index = new Map(); bucketGroups.set(bucket, index); }
-    const field = refundAmount === undefined ? 'payments' : 'refunds';
     for (const part of values) {
       if (!part.amount) continue;
       const identity = groups.get(part.id)!;
       const key = groupKey(identity);
       let group = index.get(key);
-      if (!group) { group = { ...identity, payments: 0, refunds: 0, net: 0 }; bucket.groups.push(group); index.set(key, group); }
+      if (!group) { group = { ...identity, payments: 0, refunds: 0, reversals: 0, net: 0 }; bucket.groups.push(group); index.set(key, group); }
       group[field] = add(group[field], part.amount);
-      group.net = add(group.payments, -group.refunds);
+      group.net = net(group);
     }
-    bucket.totals[field] = add(bucket.totals[field], refundAmount ?? row.payment.amountCents);
+    bucket.totals[field] = add(bucket.totals[field], amount);
   }
-  for (const row of data.received) record(row, row.payment.paidAt.getTime(), paymentParts(row));
-  const events = data.returned.flatMap(row => {
+  for (const row of data.received) record(row, row.payment.paidAt.getTime(), paymentParts(row), 'payments', row.payment.amountCents);
+  const events = [...data.returned.flatMap((row): Returned[] => {
     const success = row.originalResolvedAt ? new Date(row.originalResolvedAt) : row.refund.resolvedAt;
-    // A reversal never precedes its own success, even if a clock stepped back between them; the running total stays nonnegative.
-    return success ? [{ row, instant: success.getTime(), amount: row.refund.amountCents, reversal: false },
-      ...(row.reversedAt ? [{ row, instant: Math.max(row.reversedAt.getTime(), success.getTime()),
-        amount: -row.refund.amountCents, reversal: true }] : [])] : [];
-  }).sort((a, b) => a.instant - b.instant || a.row.refund.id.localeCompare(b.row.refund.id) || Number(a.reversal) - Number(b.reversal));
+    const refund = { row, id: row.refund.id, field: 'refunds' as const };
+    // A failure never precedes its own success, even if a clock stepped back between them; the running total stays nonnegative.
+    return success ? [{ ...refund, instant: success.getTime(), amount: row.refund.amountCents, failed: false },
+      ...(row.reversedAt ? [{ ...refund, instant: Math.max(row.reversedAt.getTime(), success.getTime()),
+        amount: -row.refund.amountCents, failed: true }] : [])] : [];
+  }), ...data.lost.map((row): Returned => ({ row, id: row.dispute.id, field: 'reversals', instant: row.dispute.reversedAt!.getTime(),
+    amount: row.dispute.amountCents!, failed: false }))]
+    .sort((a, b) => a.instant - b.instant || a.id.localeCompare(b.id) || Number(a.failed) - Number(b.failed));
+  // What was returned of each payment so far, whichever way: together refunds and lost disputes return at most the payment,
+  // so line by line they add up to exactly what it paid.
   const running = new Map<string, { amount: number; values: ReturnType<typeof allocatePayment> }>();
-  for (const { row, instant, amount } of events) {
+  for (const { row, instant, amount, field } of events) {
     const parts = paymentParts(row), previous = running.get(row.payment.id);
     const total = add(previous?.amount ?? 0, amount), values = allocateRevenue(total, parts);
     const before = new Map(previous?.values.map(part => [part.id, part.amount]));
-    record(row, instant, values.map(part => ({ ...part, amount: add(part.amount, -(before.get(part.id) ?? 0)) })), amount);
+    record(row, instant, values.map(part => ({ ...part, amount: add(part.amount, -(before.get(part.id) ?? 0)) })), field, amount);
     running.set(row.payment.id, { amount: total, values });
   }
   for (const currency of currencies.values()) for (const bucket of currency.buckets) {
     bucket.groups.sort((a, b) => groupKey(a).localeCompare(groupKey(b)));
-    bucket.totals.net = add(bucket.totals.payments, -bucket.totals.refunds);
+    bucket.totals.net = net(bucket.totals);
     bucket.totals.netTax = bucket.groups.filter(group => group.kind === 'tax').reduce((sum, group) => add(sum, group.net), 0);
     bucket.totals.netBeforeTax = add(bucket.totals.net, -bucket.totals.netTax);
   }

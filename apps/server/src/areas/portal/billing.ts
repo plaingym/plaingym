@@ -59,7 +59,8 @@ export function createPortalBillingService(options: PortalBillingOptions) {
   /** Invoices, cards and payment actions require the payer, with the household grant checked again in every query. */
   const payer = (identity: PortalIdentity) => households.requirePayer(identity, 'billing.manage');
   const invoice = (row: InvoiceRow): PortalInvoice => portalInvoiceSchema.parse({ id: row.id, number: row.number, kind: row.kind, status: row.status,
-    dueOn: row.dueOn, amountCents: row.amountCents, currency: row.currency, paidAt: row.paidAt?.toISOString() ?? null });
+    dueOn: row.dueOn, amountCents: row.amountCents, currency: row.currency, paidAt: row.paidAt?.toISOString() ?? null,
+    ...(row.reversedCents > 0 ? { reversedCents: row.reversedCents } : {}) });
   const line = (row: LineRow) => ({ id: row.id, kind: row.kind, description: row.description, amountCents: row.amountCents,
     currency: row.currency, quantity: row.quantity, taxRateMillionths: row.taxRateMillionths, taxInclusive: row.taxInclusive });
   async function detail(identity: PortalIdentity, invoiceId: string): Promise<PortalInvoiceDetail> {
@@ -137,6 +138,7 @@ export function createPortalBillingService(options: PortalBillingOptions) {
           ...lines.map(item => ({ kind: 'text' as const, text: `${item.description} × ${formatCount(item.quantity, locale)}: ${money(item.amountCents)}` })),
           { kind: 'text', text: t('portal/billing:receiptTotal', { amount: money(row.amountCents) }), size: 14 },
           ...(refundedCents > 0 ? [{ kind: 'text' as const, text: t('portal/billing:receiptRefunded', { amount: money(refundedCents) }) }] : []),
+          ...(row.reversedCents ? [{ kind: 'text' as const, text: t('portal/billing:receiptReversed', { amount: money(row.reversedCents) }) }] : []),
           ...(row.status === 'paid' ? [] : [{ kind: 'text' as const, text: t('portal/billing:status_' + row.status) }]),
         ] };
       const uploads = await options.uploadsFor()(identity.gymId), render = () => (options.render ?? renderPdf)(input);

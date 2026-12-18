@@ -21,6 +21,7 @@ import { checkoutReviewAction } from '../runner/reconciliation.js';
 import { holdGymSettings, readBillingEnabled, readBillingRules } from '../../settings/settings.js';
 import { applyProcessorRefund, applyRefund, provenanceNeeded, recordRefundProvenance, type RefundWarning } from './refunds.js';
 import { createInvoiceVoid } from './void.js';
+import { createDisputeTransitions, type DisputeTransitions } from './disputes.js';
 import { createCheckoutReviews, endMatchedReview, heldByReview, type CheckoutReviewTransitions } from './refused-checkout.js';
 import { checkoutReviewReason, openCheckoutReview } from '../refused-checkout.js';
 import { latestTestSwitchId, stripeWriteScope } from '../stripe-writes.js';
@@ -50,7 +51,7 @@ export const processingReleased = 'billing.invoice.processing_released';
  */
 export interface FlaggedDebitRecord extends Omit<CardSuccess, 'attemptId'> { stripeCustomerId: string }
 export const flaggedDebitRecorded = 'billing.invoice.flagged_debit_recorded';
-export type BillingInvoiceTransitions = Omit<InvoiceTransitions, 'processingFailed'> & CheckoutReviewTransitions & {
+export type BillingInvoiceTransitions = Omit<InvoiceTransitions, 'processingFailed'> & CheckoutReviewTransitions & DisputeTransitions & {
   processingFailed: (context: MutationContext, request: CheckoutProcessingFailure) => Promise<InvoiceTransitionResult>;
   releaseProcessing: (context: MutationContext, request: ProcessingRelease) => Promise<InvoiceTransitionResult>;
   recordFlaggedDebit: (context: MutationContext, request: FlaggedDebitRecord) => Promise<InvoiceTransitionResult>;
@@ -310,6 +311,7 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
     },
     voidInvoice: createInvoiceVoid(scope, clock),
     ...createCheckoutReviews(scope, clock, pay),
+    ...createDisputeTransitions(scope, clock),
     cardSucceeded: pay,
     manualPayment: pay,
     async settleZero(context, request) {
@@ -494,6 +496,11 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
     recordRefusedCheckout: (context, request) => published(context, service.recordRefusedCheckout(context, request)),
     releaseRefusedCheckout: (context, request) => published(context, service.releaseRefusedCheckout(context, request)),
     disputeRefusedCheckout: (context, request) => published(context, service.disputeRefusedCheckout(context, request)),
+    // Restore reads every open dispute again, and only one that changed can queue a notice.
+    recordDispute: async (context, request) => {
+      const value = await service.recordDispute(context, request);
+      return value.outcome === 'recorded' ? published(context, Promise.resolve(value)) : value;
+    },
     settleZero: (context, request) => published(context, service.settleZero(context, request)),
     cardSucceeded: (context, request) => published(context, service.cardSucceeded(context, request)),
     manualPayment: (context, request) => published(context, service.manualPayment(context, request)),

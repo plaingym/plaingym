@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, asc, count, eq, gt, inArray, isNotNull, isNull, lte } from 'drizzle-orm';
-import { billingTransitionEffects as effects, classCreditEntries, classPackSales, forGym, invoiceLineItems, invoices, paymentAttempts, payments, privateLessonPackSales, refunds,
+import { billingTransitionEffects as effects, classCreditEntries, classPackSales, forGym, invoiceDisputeRecords, invoiceLineItems, invoices, paymentAttempts, payments, privateLessonPackSales, refunds,
   type Transaction } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
-import type { ExhaustedEffect } from '@plaingym/shared/contracts';
+import { stripeTestPaymentReference, type ExhaustedEffect } from '@plaingym/shared/contracts';
 import { localDate } from '@plaingym/shared/time';
 import { clock as defaultClock } from '../../../core/clock.js';
 import { logError } from '../../../core/log.js';
@@ -17,8 +17,8 @@ import type { Payments, Refund } from '../../../infra/payments/index.js';
 import type { TransitionNotifications } from './notifications.js';
 import { retryAt } from '../runner/eligibility.js';
 import { createPackCredits } from '../packs/credits.js';
-import { refusedPayment, reviewEnd, reviewState } from '../refused-checkout.js';
-import { isTerminalDispute } from './disputes.js';
+import { refusedPayment, reviewDisputes, reviewEnd, reviewState } from '../refused-checkout.js';
+import { isTerminalDispute } from '../dispute-records.js';
 import type { PromotionNoticeOptions } from '../../bookings/bookings.js';
 import { createPrivatePackCredits, reinstatePrivateCredits } from '../../privates/packs.credits.js';
 import { pastRefundWindow, sameRefund, settleLapsed } from './lapsed-refunds.js';
@@ -252,8 +252,16 @@ export function createTransitionEffects(options: TransitionEffectOptions) {
       const [privateSale] = work.notice === 'private_credits_not_granted'
         ? await tx.select().from(privateLessonPackSales).where(eq(privateLessonPackSales.invoiceId, invoice.id)) : [];
       const refusedCheckout = (work.notice === 'checkout_refused' || work.notice === 'checkout_disputed') && work.paymentIntentId ? await refusedPayment(tx, work.paymentIntentId) : undefined;
+      const [lost] = work.notice === 'dispute_lost' && work.disputeId ? await tx.select({ reversedCents: invoiceDisputeRecords.reversedAmountCents })
+        .from(invoiceDisputeRecords).where(and(eq(invoiceDisputeRecords.invoiceId, invoice.id), eq(invoiceDisputeRecords.disputeId, work.disputeId))) : [];
+      // A refund reported since took the place of the whole reversal, or a switch to live made this a test payment: nothing
+      // is missing. Completed under the invoice lock, so a reversal that a failed refund brings back queues its own notice.
+      if (lost && (!lost.reversedCents || payment?.reference === stripeTestPaymentReference)) {
+        await markCompleted(tx, effectId, clock.now());
+        return null;
+      }
       const retryStopped = work.kind === 'retry' && invoice.retriesStoppedAt;
-      return { work, invoice, payment, refund, refunded, reversed, attempt, latestAttempt, lines, sale, reversedCredits, retryStopped,
+      return { lost, work, invoice, payment, refund, refunded, reversed, attempt, latestAttempt, lines, sale, reversedCredits, retryStopped,
         missingRefundFound, foundRefundFailed, privateCredits, privateSale, refusedCheckout };
     });
     if (!loaded) return;
@@ -304,9 +312,14 @@ export function createTransitionEffects(options: TransitionEffectOptions) {
       } else if (work.notice === 'checkout_disputed') {
         const review = loaded.refusedCheckout;
         if (!review) throw new Error('Disputed Checkout notice has no review');
-        // A dispute that is over needs no answer, and one staff have since put on the invoice has the owner's own alert.
-        if ((reviewState(review) === 'open' || review.resolvedCode === reviewEnd.released) && !isTerminalDispute(review.disputeStatus))
+        // A dispute that is over needs no answer, and one staff have since put on the invoice has the owner's own alert. A
+        // notice that names none is about the review's first dispute.
+        const dispute = reviewDisputes(review).find(({ id }) => id === (work.disputeId ?? review.disputeId));
+        if ((reviewState(review) === 'open' || review.resolvedCode === reviewEnd.released) && !isTerminalDispute(dispute?.status ?? null))
           await options.notifications.staffNotice({ ...data, reason: 'checkout_disputed', checkout: review });
+      } else if (work.notice === 'dispute_lost') {
+        if (!loaded.lost?.reversedCents || !work.disputeId) throw new Error('Lost dispute notice has no dispute');
+        await options.notifications.staffNotice({ ...data, reason: 'dispute_lost', disputeId: work.disputeId, reversedCents: loaded.lost.reversedCents });
       } else if (work.notice === 'refund_canceled') {
         if (!refund) throw new Error('Canceled refund notice has no refund');
         await options.notifications.staffNotice({ ...data, reason: 'refund_canceled', refund });

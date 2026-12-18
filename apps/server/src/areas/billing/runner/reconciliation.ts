@@ -3,7 +3,7 @@ import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, lte, not, notExists
 // eslint-disable-next-line database/system-tables -- Self-join alias of invoice_payment_intents for a late intent's other Stripe generations; no raw SQL.
 import { alias } from 'drizzle-orm/pg-core';
 import { AppError, type Clock } from '@plaingym/shared';
-import { type forGym, gymRestores, households, invoicePaymentIntents as intents, invoices, paymentAttempts, payments, refunds, uuidv7,
+import { type forGym, gymRestores, households, invoiceDisputeRecords, invoicePaymentIntents as intents, invoices, paymentAttempts, payments, refunds, uuidv7,
   writeAudit, type Transaction } from '@plaingym/db';
 import type { ChargeOutcome, CheckoutSession, PaymentObject, PaymentObjectReference, Payments } from '../../../infra/payments/index.js';
 import { applyChargeOutcome } from '../transitions/outcomes.js';
@@ -12,7 +12,7 @@ import { createAbandoned, lockInvoice, terminal, terminalInvoiceStatuses } from 
 import { createDisputeRefundWriter } from '../disputes-refunds.js';
 import { recordExpiredSessions } from '../expired-sessions.js';
 import { refusedPayment, reviewState } from '../refused-checkout.js';
-import { testModeDispute } from '../alerts/disputes.query.js';
+import { otherDisputes, testModeDispute } from '../alerts/disputes.query.js';
 import { assertStripeSnapshot, latestTestSwitchId, stripeSwitchSnapshot, stripeWriteScope, StripeTestModeSwitched,
   withProviderWrites } from '../stripe-writes.js';
 import { holdRestoreCheckStart, readRestoreCheckStart, stripeConfigStored } from '../../settings/go-live.restore.js';
@@ -91,6 +91,12 @@ export async function recordMissingRefundProvenance(scope: typeof forGym, clock:
 export function restorableDisputes(tx: Transaction, gymId: string) {
   return tx.select({ id: invoices.id, disputeId: invoices.disputeId }).from(invoices)
     .where(and(eq(invoices.disputeStatus, 'open'), not(testModeDispute(tx, gymId))));
+}
+/** The open disputes of an invoice that names another one, which restore reads too. */
+function restorableOtherDisputes(tx: Transaction, gymId: string) {
+  const other = otherDisputes(tx, gymId);
+  return tx.select({ disputeId: invoiceDisputeRecords.disputeId }).from(invoiceDisputeRecords).innerJoin(invoices, other.onInvoice)
+    .where(and(other.where, eq(invoiceDisputeRecords.status, 'open')));
 }
 
 async function staleProcessingCheckouts(tx: Transaction, before: Date): Promise<CheckoutDebit[]> {
@@ -286,12 +292,13 @@ export function createReconciliation(options: Options) {
     // Refunds and disputes are written by the same module as webhook processing, matched through their PaymentIntent.
     // A payment already recorded needs no processor read, and neither does one a completed Checkout left for staff.
     const reviewed = await writer.reviewed(gymId, value.object.chargeId, provider, value.kind === 'dispute' ? value.object : undefined);
-    if (reviewed && reviewed.status !== 'payment') return reviewed.status === 'done';
+    if (reviewed && reviewed.status !== 'payment') return true;
     const payment = reviewed?.payment ?? await writer.recordedPayment(gymId, value.object.chargeId)
       ?? (await writer.parentPayment(gymId, provider, value.object.chargeId, success => apply(gymId, success))).payment;
     if (!payment) return false;
     if (value.kind === 'refund') return await writer.refund(gymId, payment, value.object, provider) && value.object.status !== 'pending';
-    return await writer.dispute(gymId, payment, value.object) !== 'conflict';
+    await writer.dispute(gymId, payment, value.object);
+    return true;
   }
   /**
    * `resolved` is a provider already resolved by the caller, with the switch snapshot read before it; a null provider means
@@ -442,7 +449,7 @@ export function createReconciliation(options: Options) {
             .where(inArray(paymentAttempts.status, ['pending', 'processing', 'requires_action']));
           const checkouts = await tx.select({ checkoutSessionId: invoices.checkoutSessionId }).from(invoices)
             .where(inArray(invoices.status, ['open', 'past_due', 'processing']));
-          const disputes = await restorableDisputes(tx, gymId);
+          const disputes = [...await restorableDisputes(tx, gymId), ...await restorableOtherDisputes(tx, gymId)];
           const returns = await tx.select({ processorId: refunds.processorId }).from(refunds).where(eq(refunds.status, 'pending'));
           return [
             ...attempts.flatMap(row => row.paymentIntentId ? [{ kind: 'charge' as const, id: row.paymentIntentId }] : []),

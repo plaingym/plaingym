@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { billingDashboardWidgetSchema, billingDashboardResponseSchema, extensionDashboardWidgetSchema } from '@plaingym/shared/contracts';
 import { AppError, canStaff } from '@plaingym/shared';
-import { addDays, localDate } from '@plaingym/shared/time';
+import { addDays, localDate, localMidnight } from '@plaingym/shared/time';
 import { cardChargeIssue, formatMinorUnits } from '@plaingym/shared/money';
 import { forGym, households, invoices } from '@plaingym/db';
 import { and, asc, count, eq, exists, gt, inArray, lte, or } from 'drizzle-orm';
@@ -17,6 +17,8 @@ import type { DashboardContext } from './widgets.js';
 
 export const createBillingWidgetRegistry = () => createWidgetRegistry(billingDashboardWidgetSchema);
 const t = createContextTranslator();
+/** How many gym days back, today included, the lost disputes widget looks. */
+const lostDisputeDays = 30;
 
 export interface BillingDashboardServices {
   scope?: typeof forGym;
@@ -74,7 +76,8 @@ export function createBillingDashboardService(services: BillingDashboardServices
     if (!canStaff(context.roles, 'billing.read')) throw new AppError('forbidden', 'Access denied');
     const now = context.clock.now(), gym = await services.settings.get(context.gymId);
     const from = localDate(now, gym.timezone), through = addDays(from, 6);
-    const totals = await readBillingTotals(services.scope ?? forGym, context.gymId, gym.currency, from, through);
+    const lostSince = localMidnight(addDays(from, 1 - lostDisputeDays), gym.timezone);
+    const totals = await readBillingTotals(services.scope ?? forGym, context.gymId, gym.currency, from, through, lostSince);
     const money = (amountCents: number) => ({ amountCents, currency: gym.currency });
     // Dues or relevant invoices in another currency make the gym-currency totals wrong, so those widgets show as
     // unavailable (never an amount). Open disputes shows as unavailable too while one is open (its count holds no
@@ -92,6 +95,11 @@ export function createBillingDashboardService(services: BillingDashboardServices
       ...(Number(totals.dispute_count) ? [{ id: 'disputes' as const, titleKey: 'dashboard/billing:disputes', status: 'ready' as const,
         money: money(Number(totals.disputes)), count: Number(totals.dispute_count) }] : []),
     ];
+    // What lost disputes took back totals by its own payments' currency: one in another leaves only this amount out.
+    const lost = totals.lostDisputes, lostCount = lost.reduce((sum, row) => sum + row.count, 0);
+    const lostReady = lost.every(row => row.currency === gym.currency);
+    if (lostCount) widgets.push({ id: 'lost_disputes', titleKey: 'dashboard/billing:lost_disputes', status: lostReady ? 'ready' : 'unavailable',
+      money: money(lostReady ? lost.reduce((sum, row) => sum + row.amountCents, 0) : 0), count: lostCount, days: lostDisputeDays });
     const registry = createBillingWidgetRegistry();
     registry.registerAll(widgets.map((widget): DashboardWidgetProvider<BillingDashboardWidget> => ({
       id: widget.id, permission: 'billing.read', schema: billingDashboardWidgetSchema,

@@ -59,7 +59,7 @@ function app(f: Fixture, roles: readonly StaffRole[] = ['owner'], principal?: Pr
   return server;
 }
 const url = (input = query) => '/api/reports/revenue?' + new URLSearchParams(input);
-const amounts = (payments: number, refunds = 0) => ({ payments, refunds, net: payments - refunds });
+const amounts = (payments: number, refunds = 0, reversals = 0) => ({ payments, refunds, reversals, net: payments - refunds - reversals });
 
 describe('revenue report with real PostgreSQL and RLS', () => {
   it.each(['parts', 'cents'])('nets every signed group to zero after a full refund in %s, including history before the range', async mode => {
@@ -159,7 +159,7 @@ describe('revenue report with real PostgreSQL and RLS', () => {
     // The invoice and payment predate this range but its refund still carries every allocation/name.
     const april = await service.get(f, { from: '2026-04', to: '2026-04' });
     expect(april.data.currencies[0]!.buckets[0]).toEqual(buckets[2]);
-    for (const bucket of buckets) for (const field of ['payments', 'refunds', 'net'] as const)
+    for (const bucket of buckets) for (const field of ['payments', 'refunds', 'reversals', 'net'] as const)
       expect(bucket.groups.reduce((sum, group) => sum + group[field], 0)).toBe(bucket.totals[field]);
   });
   it('counts both fall DST occurrences and uses the local first of month', async () => {
@@ -194,7 +194,7 @@ describe('revenue report with real PostgreSQL and RLS', () => {
     await simplePayment(jpy, 7, '2026-03-04T12:00:00Z');
     const get = (f: Fixture) => database.forGym(f.gymId, tx => readRevenue(tx, f.gymId, new Date('2026-02-01Z'), new Date('2026-06-01Z')));
     const a = await get(usd), b = await get(jpy);
-    const result = buildRevenueReport({ received: [...a.received, ...b.received], returned: [], lines: [...a.lines, ...b.lines] }, reportBuckets(query, usd));
+    const result = buildRevenueReport({ received: [...a.received, ...b.received], returned: [], lost: [], lines: [...a.lines, ...b.lines] }, reportBuckets(query, usd));
     expect(result.map(row => [row.currency, row.buckets[1]!.totals.payments])).toEqual([['JPY', 7], ['USD', 101]]);
     expect(result).toHaveLength(2);
   });
@@ -256,7 +256,7 @@ describe('revenue report with real PostgreSQL and RLS', () => {
     ]));
     expect(buckets[2]!.totals).toEqual({ ...amounts(0, 3), netBeforeTax: -3, netTax: 0 });
   });
-  it.each(['card', 'cash', 'check', 'other'])('counts %s receipts without subtracting a dispute', async method => {
+  it.each(['card', 'cash', 'check', 'other'])('counts %s receipts without subtracting a dispute lost before reversals were recorded', async method => {
     const f = await fixture(), bill = await invoice(f, [{ kind: 'charge', amountCents: 101 }]);
     await payment(f, bill.id, 101, '2026-03-04T12:00:00Z', method);
     await database.forGym(f.gymId, tx => tx.update(invoices).set({ disputeId: 'dp_' + uuidv7(), disputeStatus: 'lost' }).where(eq(invoices.id, bill.id)));
@@ -329,7 +329,7 @@ describe('revenue report with real PostgreSQL and RLS', () => {
   it.each([{ from: '2024-11', to: '2026-11' }, { from: '2026-04', to: '2026-03' }, { from: '2026-12', to: '2026-12' }])('rejects invalid and future month ranges: %j', async input => {
     const f = await fixture(); expect((await app(f).request(url(input))).status).toBe(400);
   });
-  it('runs exactly three report statements in one scope for empty and populated 24-month reports', async () => {
+  it('runs exactly four report statements in one scope for empty and populated 24-month reports', async () => {
     const f = await fixture();
     const measure = (input: RevenueReportQuery) => measureReportStatements(database.appUrl, scope => createRevenueReportService(scope).get(f, input));
     const short = await measure({ from: '2026-03', to: '2026-03' });
@@ -338,8 +338,8 @@ describe('revenue report with real PostgreSQL and RLS', () => {
       gymId: f.gymId, invoiceId: bill.id, amountCents: 7, currency: 'USD', method: 'cash', paidAt: new Date('2026-03-04T12:00:00Z'),
     }))));
     const long = await measure({ from: '2024-12', to: '2026-11' });
-    expect(short.reportStatements).toHaveLength(3); expect(long.reportStatements).toHaveLength(3);
-    expect(short.statements).toHaveLength(6); expect(long.statements).toHaveLength(6);
+    expect(short.reportStatements).toHaveLength(4); expect(long.reportStatements).toHaveLength(4);
+    expect(short.statements).toHaveLength(7); expect(long.statements).toHaveLength(7);
     expect(long.parameterCounts).toEqual(short.parameterCounts);
     expect(Math.max(...long.parameterCounts)).toBeLessThan(100);
     expect(long.result.data.currencies[0]!.buckets.reduce((sum, bucket) => sum + bucket.totals.payments, 0)).toBe(1050);

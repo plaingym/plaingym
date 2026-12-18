@@ -49,6 +49,9 @@ that its start has died, and an older start gets the plain refusal. Credit reads
 
 Refund totals use the household invoice grant and sum only successful refunds
 across that invoice's payments. Other invoices and households cannot contribute.
+An invoice whose payment a lost dispute took back keeps its status, so it is never payable
+again, and sends `reversedCents`: the page and the receipt say what the bank returned to the payer.
+An invoice staff made to collect it again is an ordinary open invoice.
 A receipt is written in the request's language, with money, dates and counts in
 its formats; dates use the gym's timezone.
 Demo receipts use a dedicated generated-PDF path, capped at 1 MiB, and reuse a

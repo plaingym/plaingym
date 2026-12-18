@@ -171,6 +171,40 @@ describe('one dispute and refund writer for webhooks and restore', () => {
     expect((await f.read()).invoice).toMatchObject({ disputeId: 'dp_status', disputeStatus: 'won' });
     expect(publish).toHaveBeenCalledTimes(1);
   });
+  it.each(['webhook', 'restore', 'hourly scan'] as const)('alerts the owner once for each dispute of an invoice, the second one through the %s', async path => {
+    const f = await fixture(), intentId = await charged(f);
+    const report = async (id: string, status: 'open' | 'lost') => {
+      f.provider.recordDispute({ id, chargeId: intentId, amount: 4000, status });
+      if (path === 'restore') expect(await f.restore()).toMatchObject({ readyForOwnerReview: true, issues: [] });
+      else await f.webhook(status === 'open' ? 'charge.dispute.created' : 'charge.dispute.closed', { kind: 'dispute', id });
+    };
+    await report('dp_first', 'open'); await f.drain();
+    // The scan is all that is left when the alert can't be queued as the dispute is recorded.
+    if (path === 'hourly scan') f.mail.ready = false;
+    await report('dp_second', 'open');
+    f.mail.ready = true;
+    await f.alerts.disputes(f.gymId); await f.drain(); await f.alerts.disputes(f.gymId); await f.drain();
+    await report('dp_second', 'lost'); await report('dp_first', 'lost');
+    await f.alerts.disputes(f.gymId); await f.drain();
+    const rows = await f.read();
+    expect(rows.audits.filter(row => row.action === 'billing.alert.dispute.sent').map(row => (row.after as { disputeId: string }).disputeId).sort())
+      .toEqual(['dp_first', 'dp_second']);
+    expect(rows.alertJobs).toHaveLength(2);
+    expect(f.email.messages).toHaveLength(2);
+    for (const message of f.email.messages) expect(message.text).toContain('/admin/billing/invoices/' + rows.invoice.id);
+    expect(rows.invoice).toMatchObject({ status: 'paid', disputeStatus: 'lost', reversedCents: 8000 });
+  });
+  it('tells staff of a lost dispute whichever path records the loss first, once', async () => {
+    for (const first of ['webhook', 'restore'] as const) {
+      const f = await fixture(), intentId = await charged(f);
+      f.provider.recordDispute({ id: 'dp_lost', chargeId: intentId, amount: 10000, status: 'lost' });
+      const viaWebhook = () => f.webhook('charge.dispute.closed', { kind: 'dispute', id: 'dp_lost' });
+      for (const step of first === 'webhook' ? [viaWebhook, f.restore, viaWebhook] : [f.restore, viaWebhook, f.restore]) await step();
+      expect((await readEffects(db.forGym, f.gymId, { notice: 'dispute_lost' })).map(effect => effect.work.disputeId)).toEqual(['dp_lost']);
+      const { invoice } = await f.read();
+      expect(invoice).toMatchObject({ status: 'paid', disputeId: 'dp_lost', disputeStatus: 'lost', reversedCents: 10000 });
+    }
+  });
   it('records the succeeded payment before a dispute webhook that arrives first', async () => {
     const f = await fixture(), intentId = await charged(f, { lost: true });
     expect((await f.read()).invoice.status).toBe('open');

@@ -68,7 +68,7 @@ describe('report tables and CSV downloads', () => {
       const exported = csvCells(download.value, rendered[0]!.length + 1);
       expect(exported[0]!.slice(0, 2)).toEqual(['Start date', 'Before date']);
       for (const row of exported.slice(1)) expect(row.slice(0, 2).every(cell => /^\d{4}-\d{2}-\d{2}$/.test(cell))).toBe(true);
-      // Revenue's last three columns are amounts: plain decimals in the file, money in the table.
+      // Revenue's last four columns are amounts: plain decimals in the file, money in the table.
       const amount = (column: number) => name === 'revenue' && column >= 6;
       expect(exported.map((row, index) => index === 0 ? ['Month', ...row.slice(2)]
         : [new Intl.DateTimeFormat('en', { timeZone: 'UTC', month: 'long', year: 'numeric' }).format(new Date(row[0]! + 'T00:00:00Z')),
@@ -90,11 +90,11 @@ describe('report tables and CSV downloads', () => {
     } else {
       expect(tables).toHaveLength(3);
       const usd = renderedCells(tables[0]!);
-      expect(usd[1]!.slice(-6)).toEqual(['USD', 'Plan', '@Plan, "adults"\nMonthly', '$50.00', '$0.00', '$50.00']);
-      expect(usd[2]!.slice(-5)).toEqual(['Tax', 'Local tax', '$5.00', '$0.00', '$5.00']);
+      expect(usd[1]!.slice(-7)).toEqual(['USD', 'Plan', '@Plan, "adults"\nMonthly', '$50.00', '$0.00', '$7.00', '$43.00']);
+      expect(usd[2]!.slice(-6)).toEqual(['Tax', 'Local tax', '$5.00', '$0.00', '$0.00', '$5.00']);
       expect(usd[5]!.at(-1)).toBe('-$10.00');
-      expect(renderedCells(tables[1]!)[1]!.at(-1)).toBe('¥5,000');
-      expect(renderedCells(tables[2]!)[1]!.at(-1)).toBe(formatMinorUnits(5000, 'KWD'));
+      expect(renderedCells(tables[1]!)[1]!.at(-1)).toBe('¥4,300');
+      expect(renderedCells(tables[2]!)[1]!.at(-1)).toBe(formatMinorUnits(4300, 'KWD'));
     }
   });
 

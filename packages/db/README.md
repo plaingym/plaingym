@@ -565,8 +565,8 @@ blocks reads and writes of `invoices` until the migration is done.
   check that the payment belongs to the record's invoice; tests of each writer do.
 
 Migration `0080_disputed_amount.sql` adds the nullable `invoice_dispute_records.disputed_amount_cents`: how much of the
-payment the dispute is about, in the payment's currency and at most the payment, positive when set
-(`invoice_dispute_records_disputed_amount_check`). Existing rows keep null, as does a dispute Stripe reports in another
+payment the dispute is about, in the payment's currency and at most what Stripe took for it, which can be more than the
+payment for one staff recorded from a Checkout (`0090`, below), positive when set (`invoice_dispute_records_disputed_amount_check`). Existing rows keep null, as does a dispute Stripe reports in another
 currency; null counts as the whole payment once the dispute is lost. The previous minor release neither reads nor writes it.
 
 Migration `0081_stripe_disconnects.sql` adds two gym-owned tables with forced row-level security
@@ -662,6 +662,32 @@ an invoice such a Checkout left stuck gets its review when its event is retried 
 * `resolved_code` says how the review ended: `recorded`, `released`, `failed`, `matched` or `test_cleared`.
 * `invoice_payment_intents_refused_key`, unique on `(gym_id, payment_intent_id)` for this reason only: a gym reviews one
   Stripe payment at most once.
+
+Migration `0091_dispute_reversals.sql` adds what a lost dispute takes out of the books
+(`areas/billing/transitions/README.md`, Disputes). Nothing is backfilled: a dispute already lost keeps no reversal. The
+invoice's status doesn't change, so an earlier release still reads such an invoice as paid and never charges it, and it
+leaves every new column at its default.
+
+* `invoices.reversed_cents` (not null, default 0, never negative; `invoices_reversed_check`): what lost disputes reversed of
+  the payment that settled the invoice.
+* `invoices.collects_invoice_id`: on a one-off made to collect reversed money again, the invoice it was reversed on first,
+  in the same gym (`invoices_collects_fk`) and never itself (`invoices_collects_check`).
+  `invoices_collects_idx` finds the one-offs made for an invoice. Both columns are included in gym exports.
+* `invoice_dispute_records.status`: the dispute's latest status, as the payment provider names it, so without a `CHECK`.
+  Null on a row an earlier release wrote. For the dispute the invoice names (`invoices.dispute_id`),
+  `invoices.dispute_status` counts instead, since an earlier release updates only that.
+* `invoice_dispute_records.reversed_amount_cents` and `reversed_at`: what losing the dispute reversed and when the app
+  recorded it. Both or neither, never negative, and only with the payment named
+  (`invoice_dispute_records_reversed_check`). `invoice_dispute_records_reversed_idx` on `(gym_id, reversed_at)` serves the
+  revenue report and the dashboard.
+* `invoice_dispute_records.owner_alerted_at`: when the owner's alert of the dispute was sent, or may have been. Null for one
+  an earlier release alerted, with no backfill: the alert's permanent delivery key still keeps it from being sent again.
+* `invoice_payment_intents.excess_refunds`: on a `checkout_refused` row staff recorded although Stripe took more than the
+  invoice's amount, the succeeded refunds made in Stripe that give that excess back first, as a list of `{ id, amountCents }`
+  (`invoice_payment_intents_excess_refunds_check`). Null when there are none. Those within the excess have no `refunds` row.
+* `invoice_payment_intents.other_disputes`: on a `checkout_refused` row, the disputes of its payment beside the one in
+  `dispute_id`, as a list of `{ id, status }` (`invoice_payment_intents_other_disputes_check`), so recording the payment
+  puts every one of them on the invoice. An earlier release knows only the one in `dispute_id`.
 
 `databaseCode(error)` returns a database error's SQLSTATE code, also when Drizzle wraps the driver
 error as a cause. `isConnectionError(error)` says whether an error, or one of its causes, means the
@@ -994,7 +1020,7 @@ guaranteed order either.
 | class_pack_sales | Invoice, payer and member with snapshotted credit count and expiry, and when its credits were marked not granted |
 | class_credit_entries | Per-member append-only credit lots and movements; reason can be redacted |
 | memberships | Member plan assignments, lifecycle dates and next billing date |
-| invoices | Household billing records, display numbers, cycle periods, payment state, and dunning and first-refund times |
+| invoices | Household billing records, display numbers, cycle periods, payment state, what lost disputes reversed and which invoice collects it again, and dunning and first-refund times |
 | invoice_sequences | Per-gym invoice number allocation |
 | invoice_line_items | Membership, charge, discount and tax lines, with each tax's rate snapshot |
 | payment_methods | Tokenized processor references, method type, masked display details, mandate reference and the default flag |
@@ -1035,7 +1061,7 @@ guaranteed order either.
 | expired_checkout_sessions | Checkout sessions known to have expired at Stripe, which can never be paid |
 | household_stripe_customers | Every Stripe customer a household was linked to, how, and when it was adopted |
 | stripe_customer_creations | Per-household state of creating its Stripe customer: reservation, attempt and hold |
-| invoice_dispute_records | Stripe disputes seen on an invoice, the disputed payment and amount, and when clearing test data closed them |
+| invoice_dispute_records | Stripe disputes seen on an invoice, the disputed payment and amount, their status, what losing one reversed, and when clearing test data closed them |
 | payment_method_imports | Saved payment methods imported from Stripe, and when |
 | erasure_customer_redactions | Each erasure that cleared a Stripe customer, keeping the customer ID until its redaction is confirmed and no redaction job for it, or card detach of the household's revoked methods, is pending or running |
 | erasure_redaction_jobs | The daily erasure check's queued redaction jobs, with their keys, ends, releases and resets |

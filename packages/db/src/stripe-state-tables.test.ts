@@ -106,9 +106,15 @@ describe('Stripe state keys and values', () => {
       .rejects.toMatchObject(duplicate);
     const payment = await factory('payments', gymA, { invoiceId: dispute.invoiceId });
     expect(await factory('invoiceDisputeRecords', gymA, { invoiceId: dispute.invoiceId, paymentId: payment.id }))
-      .toMatchObject({ paymentId: payment.id, testClosedAt: null, disputedAmountCents: null });
+      .toMatchObject({ paymentId: payment.id, testClosedAt: null, disputedAmountCents: null, ownerAlertedAt: null });
     expect(await factory('invoiceDisputeRecords', gymA, { disputedAmountCents: 3000 })).toMatchObject({ disputedAmountCents: 3000 });
     await expect(factory('invoiceDisputeRecords', gymA, { disputedAmountCents: 0 })).rejects.toMatchObject(check);
+    // A reversal has its amount, which refunds can leave at 0, its day and its payment, or none of them.
+    expect(await factory('invoiceDisputeRecords', gymA, { invoiceId: dispute.invoiceId, paymentId: payment.id, reversedAmountCents: 0, reversedAt: date }))
+      .toMatchObject({ reversedAmountCents: 0, reversedAt: date });
+    for (const reversal of [{ paymentId: payment.id, reversedAmountCents: 5 }, { paymentId: payment.id, reversedAt: date },
+      { paymentId: payment.id, reversedAmountCents: -1, reversedAt: date }, { reversedAmountCents: 5, reversedAt: date }])
+      await expect(factory('invoiceDisputeRecords', gymA, { invoiceId: dispute.invoiceId, ...reversal })).rejects.toMatchObject(check);
 
     const imported = await factory('paymentMethodImports', gymA);
     await expect(factory('paymentMethodImports', gymA, { paymentMethodId: imported.paymentMethodId })).rejects.toMatchObject(duplicate);

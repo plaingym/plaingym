@@ -19,6 +19,8 @@ import { releaseActionNeeded, releaseCheckout, type ChargeRunner } from './runne
 import { checkoutReviewAction, createReconciliation } from './runner/reconciliation.js';
 import { processingIntents } from './transitions/bank.js';
 import { paymentIntentsCatchup } from './transitions/intents.catchup.js';
+import { collectAgainDetail, createCollectAgain } from './collect-again.js';
+import { invoiceReversals, reversedInvoice } from './dispute-records.js';
 import { hasOpenDispute } from './disputes-refunds.js';
 import { lostToDispute, owedBackInvoiceCondition } from './alerts/refund-owed.js';
 import { chargeSkipped, paymentConflict, paymentUnavailable } from './payments.errors.js';
@@ -50,6 +52,7 @@ export const presentInvoice = (r: typeof invoices.$inferSelect) => c.invoiceSche
   number: r.number, dueOn: r.dueOn, periodStartsOn: r.periodStartsOn, periodEndsOn: r.periodEndsOn,
   amountCents: r.amountCents, currency: r.currency, paidAt: r.paidAt?.toISOString() ?? null,
   needsReview: r.needsReview, disputeId: r.disputeId, disputeStatus: r.disputeStatus,
+  ...(r.reversedCents > 0 ? { reversedCents: r.reversedCents } : {}),
 });
 export const presentPayment = (r: typeof payments.$inferSelect) => c.paymentSchema.parse({
   id: r.id, createdAt: r.createdAt.toISOString(), invoiceId: r.invoiceId, method: r.method,
@@ -100,18 +103,20 @@ const presentAttempt = (r: typeof paymentAttempts.$inferSelect) => c.paymentAtte
 
 /** The caller holds its catalog item's share lock; re-read links after locking tax rates to honor a detach. */
 export async function issueOneOff(tx: Transaction, context: MutationContext, clock: Clock,
-  charge: { householdId: string; dueOn: string; description: string; amountCents: number; currency: c.Currency; chargeTypeId?: string },
+  charge: { householdId: string; dueOn: string; description: string; amountCents: number; currency: c.Currency; chargeTypeId?: string;
+    /** The invoice whose reversed payment this one collects again (`collect-again.ts`). */
+    collectsInvoiceId?: string },
   ids: readonly string[], linkedTaxes?: () => Promise<readonly string[]>) {
   let taxes = ids.length ? await tx.select().from(taxRates).where(inArray(taxRates.id, [...ids])).orderBy(asc(taxRates.id)).for('share') : [];
   const taxIds = (linkedTaxes && taxes.length ? await linkedTaxes() : ids).map(id => id.toLowerCase());
   taxes = taxes.filter(rate => taxIds.includes(rate.id));
   if (taxes.length !== taxIds.length) notFound();
   if (taxes.some(rate => !rate.active)) paymentConflict('tax_rate_inactive', 'Tax rate is inactive');
-  const { householdId, dueOn, ...item } = charge;
+  const { householdId, dueOn, collectsInvoiceId, ...item } = charge;
   const { lineItems, ...invoice } = calculateOneOffInvoice({ householdId, currency: charge.currency, dueOn,
     charges: [{ ...item, kind: 'charge', taxRates: taxes }] });
   // Issuance is the initial state; only transitions change state after this transaction commits.
-  const row = (await tx.insert(invoices).values({ ...invoice, id: uuidv7(), gymId: context.gymId,
+  const row = (await tx.insert(invoices).values({ ...invoice, id: uuidv7(), gymId: context.gymId, collectsInvoiceId,
     number: await allocateInvoiceNumber(tx, context.gymId), status: 'open', createdAt: clock.now() }).returning())[0]!;
   await tx.insert(invoiceLineItems).values(lineItems.map(line => ({ ...line, id: uuidv7(), gymId: context.gymId,
     householdId, invoiceId: row.id, createdAt: clock.now() })));
@@ -178,6 +183,7 @@ export function createPaymentService(options: PaymentOptions = {}) {
       const stripeRefundLeftCents = await stripeRefundLeft(tx, id);
       // What a lost dispute took of each payment, which a refund the app makes can't take again (`applyRefund`).
       const lost = await lostToDispute(tx, id);
+      const reversals = await invoiceReversals(tx, id), again = await collectAgainDetail(tx, row);
       const review = await openCheckoutReview(tx, id), settled = await recordedCheckouts(tx, id);
       const withLost = (payment: typeof paid[number]) => {
         const lostToDisputeCents = lost(payment);
@@ -188,12 +194,15 @@ export function createPaymentService(options: PaymentOptions = {}) {
       return c.invoiceDetailSchema.parse({ invoice: presentInvoice(row), debitFlagged, debitMismatch, ...(stripeRefundLeftCents ? { stripeRefundLeftCents } : {}),
         ...(review ? { checkoutReview: { paymentIntentId: review.paymentIntentId, mismatch: review.mismatch, reportedAmountCents: review.reportedAmountCents,
           reportedCurrency: review.reportedCurrency, reportedAt: review.recordedAt.toISOString() } } : {}),
+        ...(reversals.length ? { reversals: reversals.map(reversal => ({ ...reversal, reversedAt: reversal.reversedAt.toISOString() })) } : {}),
+        ...(again ? { collectAgain: again } : {}),
         lineItems: lines.map(({ gymId: _gym, createdAt, ...line }) => ({ ...line, createdAt: createdAt.toISOString() })),
         payments: paid.map(withLost), refunds: returned.map(r => presentRefund(r.refund)) });
     });
   }
   return {
     ...mutations, getInvoice, recordStripeRefund: createStripeRefundRecord({ scope, clock, caughtUp }),
+    collectAgain: createCollectAgain({ scope, clock, settings }),
     settleCheckout: createCheckoutSettlement({ scope, transitions, paymentsFor: options.paymentsFor }),
     /**
      * Expires the Checkout an open or past-due invoice still stores as `sessionId` and reconciles it, as recording a cash
@@ -384,6 +393,7 @@ export function createPaymentService(options: PaymentOptions = {}) {
           q.dueFrom ? gte(invoices.dueOn, q.dueFrom) : undefined, q.dueThrough ? lte(invoices.dueOn, q.dueThrough) : undefined,
           q.dispute === 'open' ? and(isNotNull(invoices.disputeId), or(isNull(invoices.disputeStatus),
             notInArray(invoices.disputeStatus, [...c.terminalDisputeStatuses]))) : undefined,
+          q.dispute === 'lost' ? reversedInvoice(tx) : undefined,
           q.refundOwed === 'cash' ? owedBackInvoiceCondition(gymId) : undefined);
         const total = await tx.$count(invoices, where);
         const rows = await tx.select().from(invoices).where(where).orderBy(desc(invoices.createdAt), desc(invoices.id)).limit(q.limit).offset(q.offset);

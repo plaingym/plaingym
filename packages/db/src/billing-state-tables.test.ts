@@ -139,8 +139,14 @@ describe('billing state tables', () => {
     const dispute = { disputeId: 'dp_1', disputeStatus: 'open' };
     for (const missing of Object.keys(dispute)) await expect(intent({ ...found, ...dispute, [missing]: null })).rejects.toMatchObject(refused('dispute'));
     await expect(intent({ reviewReason: 'pending', ...dispute })).rejects.toMatchObject(refused('dispute'));
-    await expect(intent({ ...found, paymentIntentId: 'pi_' + uuidv7(), ...dispute })).resolves.toMatchObject(dispute);
-    await expect(intent(found)).resolves.toMatchObject({ ...found, refundReportedAt: null, disputeId: null, disputeStatus: null, resolvedAt: null });
+    const others = [{ id: 'dp_2', status: 'lost' }];
+    await expect(intent({ ...found, ...dispute, otherDisputes: others[0] as unknown as typeof others })).rejects.toMatchObject(refused('other_disputes'));
+    await expect(intent({ ...found, paymentIntentId: 'pi_' + uuidv7(), ...dispute, otherDisputes: others })).resolves.toMatchObject({ ...dispute, otherDisputes: others });
+    const excess = [{ id: 're_1', amountCents: 500 }];
+    await expect(intent({ ...found, excessRefunds: excess[0] as unknown as typeof excess })).rejects.toMatchObject(refused('excess_refunds'));
+    await expect(intent({ ...found, paymentIntentId: 'pi_' + uuidv7(), excessRefunds: excess })).resolves.toMatchObject({ excessRefunds: excess });
+    await expect(intent(found)).resolves.toMatchObject({ ...found, refundReportedAt: null, disputeId: null, disputeStatus: null, otherDisputes: null,
+      excessRefunds: null, resolvedAt: null });
     // Settled or not, on this invoice or another: the payment is never reviewed twice. Another gym has its own.
     await expect(intent({ ...found, invoiceId: other.id })).rejects.toMatchObject(rejected('23505'));
     await expect(factory('invoicePaymentIntents', gymB, { ...review, ...found })).resolves.toMatchObject({ paymentIntentId });
@@ -222,6 +228,17 @@ describe('billing state tables', () => {
     const [updatedSale] = await db.forGym(gymA, tx => tx.update(classPackSales).set({ creditsNotGrantedAt: at })
       .where(eq(classPackSales.id, sale.id)).returning());
     expect(updatedSale).toMatchObject({ creditsNotGrantedAt: at });
+  });
+
+  it('ties an invoice that collects reversed money again to another invoice of its gym, as a one-off', async () => {
+    const reversed = await factory('invoices', gymA, { reversedCents: 500 }), foreign = await factory('invoices', gymB);
+    expect(await factory('invoices', gymA, { kind: 'one_off', collectsInvoiceId: reversed.id })).toMatchObject({ collectsInvoiceId: reversed.id, reversedCents: 0 });
+    await expect(factory('invoices', gymA, { kind: 'one_off', collectsInvoiceId: foreign.id })).rejects.toMatchObject(rejected('23503'));
+    await expect(factory('invoices', gymA, { kind: 'cycle', periodStartsOn: '2026-01-01', periodEndsOn: '2026-02-01', collectsInvoiceId: reversed.id }))
+      .rejects.toMatchObject(rejected('23514'));
+    const id = uuidv7();
+    await expect(factory('invoices', gymA, { id, kind: 'one_off', collectsInvoiceId: id })).rejects.toMatchObject(rejected('23514'));
+    await expect(factory('invoices', gymA, { reversedCents: -1 })).rejects.toMatchObject(rejected('23514'));
   });
 
   it('records an attempt\'s reservation when the attempt is inserted, and never changes it', async () => {

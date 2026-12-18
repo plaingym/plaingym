@@ -31,7 +31,7 @@ it('adds three empty discount tables to a populated database without changing ex
     // Later migrations add nullable scheduling and consent fields, disabled settings defaults, an empty kiosk PIN lock,
     // automatic collection, a leaderboard flag that hides no one, a leaderboard photo opt-in that is off, and English with
     // no country and the language switcher on for the gym, with no language of the member's own, a member who joined their
-    // household when they were created, and an invoice with no dunning or refund state.
+    // household when they were created, and an invoice with no dunning or refund state that no lost dispute reversed.
     const consent = { phone_e164: null, sms_notices_consent_at: null, sms_notices_consent_source: null };
     expect(after).toEqual(before.map(row => ({ ...row,
       gym: { ...row.gym, sms_config_encrypted: null, member_sms_enabled: false, sms_daily_cap: 1000, bank_debits_enabled: false,
@@ -42,7 +42,8 @@ it('adds three empty discount tables to a populated database without changing ex
       member: { ...row.member, ...consent, sms_announcements_consent_at: null, sms_announcements_consent_source: null, leaderboard_hidden: false,
         leaderboard_photo: false, language: null, staff_notes: null, household_joined_at: row.member.created_at },
       membership: { ...row.membership, scheduled_origin: null },
-      invoice: { ...row.invoice, dunning_started_at: null, dunning_retry_days: null, retries_stopped_at: null, first_refunded_at: null },
+      invoice: { ...row.invoice, dunning_started_at: null, dunning_retry_days: null, retries_stopped_at: null, first_refunded_at: null,
+        reversed_cents: 0, collects_invoice_id: null },
     })));
     expect(await database.forGym(gymId, tx => tx.select().from(discounts))).toEqual([]);
     expect(await database.forGym(gymId, tx => tx.select().from(discountPlans))).toEqual([]);

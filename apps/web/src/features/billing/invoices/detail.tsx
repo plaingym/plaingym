@@ -23,13 +23,14 @@ import { Disclosure } from '../../../components/ui/disclosure.js';
 import { CustomerCardImport } from './customer-cards.js';
 import { CardList } from './card-list.js';
 import { CheckoutChoice, CheckoutReviewNotice, type CheckoutWay } from './settle-checkout.js';
+import { CollectAgainNotice, ReversedBadge } from './collect-again.js';
 
 /** `settleDebit`: the owner-only record of a settled bank debit flagged for its Stripe customer. */
 export interface InvoiceAccess { record: boolean; refund: boolean; links: boolean; settleDebit?: boolean }
 /** How long a pay link sent or shown from here works. */
 const payLinkDays = 7;
 type Action = { kind: 'cash' | 'charge' | 'link' | 'receipt' | 'viewReceipt' | 'releaseHold' | 'releaseProcessing' | 'recordDebit' | 'voidInvoice' | 'settleCheckout' } | { kind: 'refund'; payment: Payment }
-  | { kind: 'stripeRefund'; amountCents: number };
+  | { kind: 'stripeRefund' | 'collectAgain'; amountCents: number };
 /** A payment as the invoice detail sends it, with what a lost dispute took of it. */
 type Payment = InvoiceDetail['payments'][number];
 /** A record refusal's own wording where the release's would give the wrong advice. */
@@ -136,6 +137,10 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
         await client.call('recordStripeRefund', { amountCents: action.amountCents, currency: invoice.currency }, { invoiceId });
         setMessage(text('stripeRefundRecorded'));
       }
+      if (action.kind === 'collectAgain') {
+        const made = await client.call('collectAgain', { amountCents: action.amountCents, currency: invoice.currency }, { invoiceId });
+        setMessage(text('collectAgainMade', { number: made.data.number! }));
+      }
       if (action.kind === 'charge') {
         const result = await client.call('chargeInvoice', {}, { invoiceId });
         creditChanged = result.data.status === 'succeeded';
@@ -207,6 +212,7 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
       <dl className="grid min-w-0 gap-3 sm:grid-cols-2">
         <div><dt>{text('number')}</dt><dd>{invoice.number === null ? text('draft') : text('numberValue', { number: invoice.number })}</dd></div>
         <div><dt>{text('status')}</dt><dd className="flex flex-wrap gap-2"><Badge tone={statusTone(invoice.status)}>{text(invoice.status)}</Badge>
+          <ReversedBadge invoice={invoice}/>
           {showsReviewHold(invoice) && <Badge tone="warning">{text('reviewHold')}</Badge>}</dd></div>
         <div><dt>{text('amount')}</dt><dd>{money(invoice.amountCents, invoice.currency)}</dd></div>
         <div><dt>{text('dueOn')}</dt><dd>{calendarDateLabel(invoice.dueOn)}</dd></div>
@@ -214,6 +220,8 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
       {showsReviewHold(invoice) && <Alert variant="warning">{text('needsReview')}</Alert>}
       {data.checkoutReview && !unread && <CheckoutReviewNotice review={data.checkoutReview} blocked={unpaid}
         onSettle={access.refund ? event => open({ kind: 'settleCheckout' }, event) : undefined}/>}
+      {!unread && <CollectAgainNotice data={data}
+        onCollect={access.refund ? event => open({ kind: 'collectAgain', amountCents: data.collectAgain!.leftCents }, event) : undefined}/>}
       {!unread && <div className="flex flex-col flex-wrap gap-2 sm:flex-row">
         {collectible && access.record && <><Button onClick={event => open({ kind: 'cash' }, event)}>{text('recordCash')}</Button><Button variant="outline" disabled={invoice.needsReview || allCards.data !== 'chargeable'}
           aria-describedby={unchargedReason || invoice.needsReview ? chargeReason : undefined} onClick={event => open({ kind: 'charge' }, event)}>{text('charge')}</Button></>}
@@ -246,6 +254,10 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
         </StackedItem>;
       })}</StackedList>
       {data.refunds.length > 0 && <StackedList aria-label={text('refunds')}>{data.refunds.map(r => <StackedItem key={r.id}>{money(r.amountCents, r.currency)} · {text(r.status)}{r.reason && <p>{r.reason === refundedInStripeReason ? text('stripeRefundReason') : r.reason}</p>}</StackedItem>)}</StackedList>}
+      {data.reversals && <StackedList aria-label={text('reversals')}>{data.reversals.map(reversal => <StackedItem key={reversal.id}>
+        <span>{text('reversalLine', { amount: money(reversal.amountCents, reversal.currency) })}</span>
+        <span className="text-sm text-muted-foreground">{instantLabel(reversal.reversedAt)}</span>
+      </StackedItem>)}</StackedList>}
     </PageSection>
     </div>
     <PageSection title={text('cards')}>
@@ -269,6 +281,7 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
           {action.kind === 'releaseHold' && <p>{text(allCards.data === 'none' || allCards.data === 'uncharged' ? 'releaseHoldHelpNoCard' : 'releaseHoldHelp', { amount: amountDue })}</p>}
           {action.kind === 'releaseProcessing' && <p>{text('releaseProcessingHelp')}</p>}
           {action.kind === 'stripeRefund' && <p>{text(data.payments.some(payment => payment.refundInStripeOnly) ? 'stripeRefundCurrencyHelp' : 'stripeRefundHelp', { amount: money(action.amountCents, invoice.currency) })}</p>}
+          {action.kind === 'collectAgain' && <p>{text('collectAgainHelp', { amount: money(action.amountCents, invoice.currency) })}</p>}
           {action.kind === 'recordDebit' && <>
             <p>{text('recordDebitHelp')}</p>
             {debitCheck.isPending ? <LoadingState/> : debitCheck.data && !debitCheck.isError ? <dl className="grid min-w-0 gap-3 sm:grid-cols-2">
@@ -340,7 +353,7 @@ function submitLabel(action: Action, showLink: boolean, amount: string, currency
     case 'settleCheckout': return way ? text(way === 'record' ? 'submit.recordCheckout' : 'submit.releaseCheckout', { amount }) : text('confirm');
     case 'cash': return text('submit.cash', { amount });
     case 'charge': return text('submit.charge', { amount });
-    case 'stripeRefund': return text('submit.stripeRefund', { amount: money(action.amountCents, currency) });
+    case 'stripeRefund': case 'collectAgain': return text('submit.' + action.kind, { amount: money(action.amountCents, currency) });
     case 'link': return text(showLink ? 'submit.showLink' : 'submit.sendLink');
     default: return text('submit.' + action.kind);
   }
@@ -376,5 +389,6 @@ function Receipt({ data }: { data: InvoiceDetail }) {
     amount: money(data.invoice.amountCents, data.invoice.currency) })}</p>
     <LineItems data={data}/>{data.payments.map(p => <p key={p.id}>{text(p.method)} · {money(p.amountCents, p.currency)} · {instantLabel(p.paidAt)}</p>)}
     {data.refunds.map(r => <p key={r.id}>{text('refund')} · {money(r.amountCents, r.currency)} · {text(r.status)}</p>)}
+    {data.reversals?.map(reversal => <p key={reversal.id}>{text('reversalLine', { amount: money(reversal.amountCents, reversal.currency) })} · {instantLabel(reversal.reversedAt)}</p>)}
   </div>;
 }

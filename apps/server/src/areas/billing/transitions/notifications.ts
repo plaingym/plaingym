@@ -56,7 +56,9 @@ export type StaffNotice = TransitionNotice & ({ reason?: 'duplicate_payment' }
   /** A completed Checkout whose payment billing couldn't record: staff settle it on the invoice. */
   | { reason: 'checkout_refused'; checkout: RefusedCheckout }
   /** A dispute of such a payment, which no invoice shows until staff record it: Stripe wants an answer by a date. */
-  | { reason: 'checkout_disputed'; checkout: RefusedCheckout });
+  | { reason: 'checkout_disputed'; checkout: RefusedCheckout }
+  /** A lost dispute took `reversedCents` of the payment back: nothing collects it again unless staff choose to. */
+  | { reason: 'dispute_lost'; disputeId: string; reversedCents: number });
 export interface TransitionNotifications {
   receipt(notice: TransitionNotice, options?: { emailOnly?: boolean }): Promise<void>;
   dunning(notice: TransitionNotice & { actionRequired: boolean }): Promise<void>;
@@ -100,14 +102,14 @@ export function createTransitionNotifications(options: {
   const deliveries = createEmailDeliveries({ scope, clock });
   async function deliver(notice: TransitionNotice, kind: 'receipt' | 'failed' | 'action' | 'duplicate' | 'duplicateReleased' | 'refundFailed' | 'refundReleased'
     | 'refundCanceled' | 'refundArrived' | 'refundReversed' | 'refundMissing' | 'refundFound' | 'refundFoundFailed' | 'creditsNotGranted'
-    | 'privateCreditsNotGranted' | 'checkoutRefused' | 'checkoutDisputed',
+    | 'privateCreditsNotGranted' | 'checkoutRefused' | 'checkoutDisputed' | 'disputeLost',
     subject: { purpose: string; id: string }, amountCents?: number, credits?: number, privateCredits?: PrivateRefundNote, checkout?: RefusedCheckout) {
     assertNoTransaction('invoice notification');
     const { gymId, invoice } = notice;
     const staff = kind === 'duplicate' || kind === 'duplicateReleased' || kind === 'refundFailed' || kind === 'refundReversed' || kind === 'refundReleased'
       || kind === 'refundMissing' || kind === 'refundFound' || kind === 'refundFoundFailed' || kind === 'creditsNotGranted' || kind === 'refundArrived'
       || kind === 'refundCanceled' || kind === 'privateCreditsNotGranted' || kind === 'checkoutRefused'
-      || kind === 'checkoutDisputed';
+      || kind === 'checkoutDisputed' || kind === 'disputeLost';
     const listed = staff ? await options.staffRecipients(gymId) : await memberRecipients(gymId, invoice.householdId);
     // One message per address, in the language listed with its first appearance.
     const recipients = new Map<string, string | null | undefined>();
@@ -263,6 +265,9 @@ export function createTransitionNotifications(options: {
       else if (notice.reason === 'checkout_refused' || notice.reason === 'checkout_disputed')
         await deliver(notice, notice.reason === 'checkout_refused' ? 'checkoutRefused' : 'checkoutDisputed',
           { purpose: notice.reason, id: notice.checkout.paymentIntentId }, undefined, undefined, undefined, notice.checkout);
+      // One per dispute, however often failed refunds bring its reversal back: the key names the invoice, not the effect.
+      else if (notice.reason === 'dispute_lost')
+        await deliver({ ...notice, generation: notice.invoice.id }, 'disputeLost', { purpose: 'dispute_lost', id: notice.disputeId }, notice.reversedCents);
       else if (notice.reason === 'duplicate_released')
         await deliver(notice, 'duplicateReleased', { purpose: 'duplicate_released', id: notice.payment?.id ?? notice.invoice.id }, notice.unrefundedCents);
       else await deliver(notice, 'duplicate', { purpose: 'duplicate_payment', id: notice.payment?.id ?? notice.invoice.id });

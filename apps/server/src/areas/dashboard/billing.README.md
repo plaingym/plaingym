@@ -44,7 +44,11 @@ Definitions, also explained on each widget:
 * Open disputes count flagged invoices until `won`, `lost`, `closed` or
   `warning_closed`. Amounts are invoice totals, not the
   disputed amounts. This widget and the independent `billing.disputes` alert are
-  omitted when there are no open disputes.
+  omitted when there are no open disputes. An invoice with several disputes counts once, as long as any is open.
+* Lost disputes (`lost_disputes`) totals what disputes lost in the last 30 gym days, today included, took out of the
+  books, and counts them. It sums the same reversals, by the day the app recorded the loss, as the revenue report's
+  **Lost disputes** column. It is omitted when there are none, and links to the invoice list filtered to them
+  (`dispute=lost`), which lists those of every date.
 * Owed back (`refundsOwed`, beside the widgets, omitted while nothing is owed) counts the cancelled private
   lessons the cancellation audited as `privates.booking.refund_owed` (the lesson came back and was paid by cash,
   check or another way, so no money moved; `areas/privates/README.md`) whose invoice's manual payments still hold
@@ -60,7 +64,7 @@ Definitions, also explained on each widget:
   owed invoice, and the panel says how many it shows when it lists fewer; **All invoices owed back** opens the invoice list filtered to them (`refundOwed=cash`, built
   on the same owed lessons).
 
-After reading settings, the service calculates all four metrics and the money owed back in one SQL
+After reading settings, the service calculates all five metrics and the money owed back in one SQL
 statement inside a short gym-scoped transaction. Membership estimates are grouped
 by household and due date in SQL; issued cycles suppress those estimates before
 open invoices are added. Annual normalization sums twelfths using PostgreSQL
@@ -69,15 +73,17 @@ paged into Node. Each endpoint holds at most one connection at a time, so loadin
 the mat and billing endpoints together holds at most two of the eight app pool
 connections. Unrelated paid history does not contribute.
 The shared `terminalDisputeStatuses` constant defines terminal disputes for the
-SQL filter, dashboard and existing alert provider. No new index is needed.
+SQL filter, dashboard and existing alert provider. Lost disputes are read by their day
+(`invoice_dispute_records_reversed_idx`); nothing else needs its own index.
 
-All four metrics and the money owed back share one statement's snapshot. Settings are read in a separate
+All five metrics and the money owed back share one statement's snapshot. Settings are read in a separate
 short transaction, so a concurrent settings change may appear on the next refresh.
 All metrics use the gym currency. A membership that is active or due by the
 window's end, or an invoice that is past due, open and overdue, due in the
 window or openly disputed, in another currency fails closed
 instead of displaying false zeroes: MRR, Past due and Upcoming charges come back with `status: 'unavailable'` and a placeholder amount of 0, which
 the panel never shows (it shows them as unavailable). Open disputes comes back the same way (with its count of open
-disputes in any currency) while one is open and is left out while none is, while the money owed back, which totals per currency, still shows. The panel refreshes every five minutes,
+disputes in any currency) while one is open and is left out while none is, while the money owed back, which totals per currency, still shows. Lost disputes is unavailable only when one of its own
+payments is in another currency. The panel refreshes every five minutes,
 on focus, and through Refresh billing. Calendar dates are formatted in UTC to
 keep their calendar day unchanged in every browser timezone.

@@ -22,6 +22,8 @@
   "checkoutRefusedBody": "Um responsável concluiu um pagamento online de {reported} para a fatura {number} ({amount}), mas a cobrança não conseguiu registrá-lo. {reason}\n\nPagamento no Stripe: {paymentId}\n\nA fatura não pode ser cobrada, anulada nem paga de outra forma até que um proprietário ou administrador resolva este pagamento. Abra a fatura na cobrança e escolha Conferir no Stripe.",
   "checkoutDisputedSubject": "Contestação de pagamento da fatura {number}",
   "checkoutDisputedBody": "Um responsável contestou no banco um pagamento online de {reported} da fatura {number} ({amount}). A cobrança não registrou esse pagamento na fatura, então a contestação não aparece nela.\n\nPagamento no Stripe: {paymentId}\n\nResponda à contestação no painel do Stripe antes do prazo. Se o pagamento ainda estiver aguardando uma decisão, registrá-lo na fatura também registra a contestação.",
+  "disputeLostSubject": "Contestação perdida da fatura {number}",
+  "disputeLostBody": "A academia perdeu uma contestação de pagamento, ou um débito bancário foi devolvido, então o banco do responsável tomou de volta {amount} do pagamento da fatura {number}. A cobrança não conta mais esse valor como recebido. A matrícula não mudou, e nada cobra o responsável de novo automaticamente.\n\nPara cobrar o valor de novo, um proprietário ou administrador pode abrir a fatura na cobrança e escolher Cobrar de novo.",
   "checkoutMismatch.invoice": "O pagamento indica outra fatura.",
   "checkoutMismatch.customer": "O cliente dele no Stripe não é o salvo para esta família.",
   "checkoutMismatch.currency": "Ele foi feito em outra moeda que não a da fatura.",

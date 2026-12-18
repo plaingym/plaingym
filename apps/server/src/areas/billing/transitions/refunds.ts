@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, asc, eq, inArray, isNotNull } from 'drizzle-orm';
-import { classPackSales, invoices, payments, refunds, uuidv7, type Transaction } from '@plaingym/db';
+import { classPackSales, invoicePaymentIntents, invoices, payments, refunds, uuidv7, type Transaction } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
 import { idSchema, moneySchema, refundedInStripeReason, refundReleased } from '@plaingym/shared/contracts';
 import { conflict, notFound, type MutationContext } from '../../../core/interfaces/common.js';
@@ -8,9 +8,11 @@ import { logWarn } from '../../../core/log.js';
 import { refundLostToDispute, type RefundTransition, type ProcessorRefundTransition, type InvoiceTransitionResult }
   from '../../../core/interfaces/invoice-transitions.js';
 import { lostToDispute } from '../alerts/refund-owed.js';
-import { chargedAmounts, excessCents, recordedCheckouts, unrefundable } from '../refused-checkout.js';
+import { chargedAmounts, excessCents, excessRefunds, recordedCheckouts, unrefundable, type RefusedCheckout } from '../refused-checkout.js';
+import { settleReversals } from './disputes.js';
 import { findEffect } from './effect-rows.js';
 import { pastRefundWindow, sameRefund } from './lapsed-refunds.js';
+import { checkoutRefusedRefunded } from './refused-checkout.js';
 import { accepted, audit, duplicateReservation, effect, lockInvoice, missingFailedBeforeFound, missingFound, missingFoundFailed,
   result, snapshot, type InvoiceRow, type TransitionEffect } from './store.js';
 
@@ -122,6 +124,8 @@ export async function applyRefund(tx: Transaction, context: MutationContext, clo
   if (!reversed) await audit(tx, context, clock, 'billing.refund.recorded', 'refund', request.refundId, recordedRefund);
   else await audit(tx, context, clock, 'billing.refund.reversed', 'refund', request.refundId, recordedRefund,
     { status: 'succeeded', resolvedAt: previous?.resolvedAt ?? null });
+  // A lost dispute reverses only what the payment's refunds leave, whichever Stripe reports first.
+  await settleReversals(tx, context, clock, invoice.id, payment.id);
   // A local reservation or its provenance fields identify an app-created refund. External pending rows also have
   // a previous row when canceled, so their existence alone must never trigger this notice. A pending row the processor
   // reported missing is released with its own notice and no other.
@@ -192,8 +196,8 @@ export async function applyProcessorRefund(tx: Transaction, context: MutationCon
         processorId: row.processorId, amountCents: row.amountCents, currency: row.currency, status: 'failed' }, { verified: true }, warnings);
   }
   if (value.reservationId === undefined) {
-    const excess = excessCents(payment, (await recordedCheckouts(tx, invoice.id)).get(payment.paymentIntentId ?? ''));
-    if (excess > 0) return applyOverpaidRefund(tx, context, clock, invoice, payment, excess, input, request, warnings);
+    const review = (await recordedCheckouts(tx, invoice.id)).get(payment.paymentIntentId ?? '');
+    if (review && excessCents(payment, review) > 0) return applyOverpaidRefund(tx, context, clock, invoice, payment, review, input, request, warnings);
   }
   const appCreated = rows.some(row => row.taggedAt !== null && row.id === value.reservationId
     && row.amountCents === value.amount && row.currency === request.currency);
@@ -272,30 +276,33 @@ async function makeRoom(tx: Transaction, context: MutationContext, clock: Clock,
 }
 
 /**
- * A refund made in Stripe of a payment staff recorded from a Checkout that took `excess` more than its invoice. What Stripe
- * gives back is that excess first, and only the rest a refund of the invoice. So the rows of these refunds always add up to
- * what Stripe's whole list of them (`input.pendingRefunds`, with the report itself) returns beyond the excess, whatever
+ * A refund made in Stripe of a payment staff recorded from a Checkout that took more than its invoice (`excessCents`). What
+ * Stripe gives back is that excess first, and only the rest a refund of the invoice. So the rows of these refunds always add
+ * up to what Stripe's whole list of them (`input.pendingRefunds`, with the report itself) returns beyond the excess, whatever
  * order they were reported in and whichever failed since: a refund is recorded for the part the others leave, or not at
- * all, and a failed one also ends what another's row no longer returns.
+ * all, and a failed one also ends what another's row no longer returns. The payment's review keeps the list itself
+ * (`excess_refunds`), since a lost dispute takes only what these refunds left of the excess before it takes the invoice's.
  *
  * Two kinds count in full, since staff named the invoice: a refund the app sent, which never comes here, and one staff
  * recorded by hand. A Stripe refund of the same amount is the one such a record stands for. A failed refund without a row
  * takes the rest of them back, as far as the others don't cover it. A pending refund counts once it succeeds.
  */
 async function applyOverpaidRefund(tx: Transaction, context: MutationContext, clock: Clock, invoice: InvoiceRow,
-  payment: typeof payments.$inferSelect, excess: number, input: ProcessorRefundTransition, request: RefundTransition,
+  payment: typeof payments.$inferSelect, review: RefusedCheckout, input: ProcessorRefundTransition, request: RefundTransition,
   warnings: RefundWarning[]): Promise<InvoiceTransitionResult> {
-  const value = input.processorRefund;
+  const value = input.processorRefund, excess = excessCents(payment, review);
   if (value.status === 'pending') return result('ignored', invoice);
   const listed = new Map([...input.pendingRefunds, value].map(refund => [refund.id, refund]));
   const made = [...listed.values()].filter(refund => refund.reservationId === undefined);
   const load = () => tx.select().from(refunds).where(eq(refunds.paymentId, payment.id)).orderBy(asc(refunds.createdAt), asc(refunds.id));
   const before = await load(), own = before.find(row => row.processorId === value.id);
   // A failed refund never succeeds again and a recorded one never leaves Stripe's list: such a list was read before
-  // another report of this payment was recorded, or before staff recorded a refund by hand. The next run reads it again.
+  // another report of this payment was recorded, or before staff recorded a refund by hand. The next run reads it again. So
+  // was one without a refund the review keeps, or with it still pending.
   if (before.some(row => recordedByHand(row) && !input.listedForRecords?.includes(row.id) || row.processorId !== null
     && (row.status === 'succeeded' && !listed.has(row.processorId) || row.status === 'failed' && !row.releasedMissing
-      && listed.get(row.processorId)?.status === 'succeeded'))) conflict('Refunds must be listed again');
+      && listed.get(row.processorId)?.status === 'succeeded'))
+    || review.excessRefunds?.some(({ id }) => (listed.get(id)?.status ?? 'pending') === 'pending')) conflict('Refunds must be listed again');
   const locked = () => lockInvoice(tx, invoice.id);
   const failed = (row: RefundRow) => ({ invoiceId: invoice.id, paymentId: payment.id, refundId: row.id, processorId: row.processorId!,
     amountCents: row.amountCents, currency: row.currency, status: 'failed' as const });
@@ -326,8 +333,13 @@ async function applyOverpaidRefund(tx: Transaction, context: MutationContext, cl
   }
   const byStaff = new Set(rows.filter(row => row.reason === refundedInStripeReason).map(row => row.processorId)), byHand = rows.filter(recordedByHand);
 
-  // 3. What the other rows count against what Stripe returned beyond the excess.
-  const returned = made.filter(refund => refund.status === 'succeeded' && !byStaff.has(refund.id)).reduce((sum, refund) => sum + refund.amount, 0);
+  // 3. What the other rows count against what Stripe returned beyond the excess. The review keeps these refunds before the
+  // writes below settle the payment's reversals.
+  const giving = excessRefunds(made, byStaff), returned = total(giving ?? []);
+  if (JSON.stringify(giving) !== JSON.stringify(review.excessRefunds?.map(({ id, amountCents }) => ({ id, amountCents })) ?? null)) {
+    await tx.update(invoicePaymentIntents).set({ excessRefunds: giving }).where(eq(invoicePaymentIntents.id, review.id));
+    await audit(tx, context, clock, checkoutRefusedRefunded, 'invoice', invoice.id, { paymentIntentId: review.paymentIntentId, refundedCents: returned });
+  }
   const counted = rows.filter(row => row.status === 'succeeded' && row.processorId !== null && !byStaff.has(row.processorId)
     && listed.get(row.processorId)?.reservationId === undefined);
   const uncounted = Math.max(0, returned - excess) - total(counted), over = Math.max(0, -uncounted);
@@ -342,6 +354,7 @@ async function applyOverpaidRefund(tx: Transaction, context: MutationContext, cl
     await makeRoom(tx, context, clock, await locked(), payment, rows, input, part, warnings);
     return applyRefund(tx, context, clock, await locked(), part, {}, warnings);
   }
+  await settleReversals(tx, context, clock, invoice.id, payment.id);
   const current = await locked();
   return result(firstFailure || over > 0 ? 'applied' : 'ignored',
     ['partially_refunded', 'refunded'].includes(current.status) ? await refundedStatus(tx, context, clock, current, true) : current);

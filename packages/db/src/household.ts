@@ -643,7 +643,7 @@ export async function householdQueries(tx: Transaction, scope: HouseholdScope) {
       requireAccess(grant.invoices.kind !== 'none', 'payer_access_required');
       const where = and(invoicePredicate, ne(invoices.status, 'draft'), filter.status ? eq(invoices.status, filter.status) : undefined);
       const rows = await tx.select({ id: invoices.id, number: invoices.number, kind: invoices.kind, status: invoices.status, dueOn: invoices.dueOn,
-        amountCents: invoices.amountCents, currency: invoices.currency, paidAt: invoices.paidAt })
+        amountCents: invoices.amountCents, currency: invoices.currency, paidAt: invoices.paidAt, reversedCents: invoices.reversedCents })
         .from(invoices).where(where).orderBy(desc(invoices.dueOn), desc(invoices.number), desc(invoices.id)).limit(page.limit).offset(page.offset);
       return { rows, total: await countRows(tx, invoices, where) };
     },

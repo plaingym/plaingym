@@ -28,7 +28,7 @@ const reports = [
     get: (context: ReportContext, query: ReportRangeQuery) => createAttendanceReportService(scope).get(context, { ...query, granularity: 'month' }),
   }) },
   { name: 'members', statements: 1, create: createMembersReportService },
-  { name: 'revenue', statements: 3, create: createRevenueReportService },
+  { name: 'revenue', statements: 4, create: createRevenueReportService },
   // The viewer is the first gym's coach login; roles alone decide between every coach and only that login's own.
   { name: 'coaching-owner', statements: 1, create: (scope: typeof database.forGym) => ({
     get: (context: ReportContext, query: ReportRangeQuery) => createCoachingReportService({ scope })
@@ -141,9 +141,10 @@ it('uses revenue time indexes for a selective month and reuses touched IDs witho
   }
   const refundHistory = returned.find(node => node['Index Name'] === 'refunds_payment_idx');
   expect(refundHistory?.['Index Cond']).toMatch(/payment_id = ANY/);
-  expect(measured.plans.slice(2).flatMap(plan => nodes(plan.Plan))
+  // After the payments, the refunds and the lost disputes, the lines' statement reads neither payments nor refunds again.
+  expect(measured.plans.slice(3).flatMap(plan => nodes(plan.Plan))
     .some(node => node['Relation Name'] === 'payments' || node['Relation Name'] === 'refunds')).toBe(false);
-  expect(measured.reportStatements).toHaveLength(3);
+  expect(measured.reportStatements).toHaveLength(4);
   expect(Math.max(...measured.parameterCounts)).toBeLessThan(100);
 }, 60_000);
 

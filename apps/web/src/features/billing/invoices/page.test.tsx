@@ -102,6 +102,32 @@ it('requests only the invoices owed back in cash when staff check that filter on
     params.get('refundOwed') === 'cash' && params.get('offset') === '0')).toBe(true));
   expect(screen.getByRole('checkbox', { name: 'Only lessons owed back' })).toHaveProperty('checked', true);
 });
+it('requests only the invoices with a lost dispute when staff check that filter, from the first page', async () => {
+  const f = transport();
+  function Filtered() {
+    const [lost, setLost] = useState(false);
+    return <InvoiceList gymId={gymId} access={desk} custom catalog lostDispute={lost} onLostDisputeChange={setLost} client={f.client}/>;
+  }
+  start(<Filtered/>);
+  const lost = screen.getByRole('checkbox', { name: 'Only lost disputes' });
+  expect(lost).toHaveProperty('checked', false);
+  await waitFor(() => expect(listRequests(f.fetcher)).not.toHaveLength(0));
+  expect(listRequests(f.fetcher)[0]!.has('dispute')).toBe(false);
+  fireEvent.click(lost);
+  await waitFor(() => expect(listRequests(f.fetcher).some(params =>
+    params.get('dispute') === 'lost' && params.get('offset') === '0' && !params.has('refundOwed'))).toBe(true));
+  expect(screen.getByRole('checkbox', { name: 'Only lost disputes' })).toHaveProperty('checked', true);
+});
+it.each([
+  { reversedCents: 2500, badge: 'Reversed' }, { reversedCents: 1000, badge: 'Partly reversed' }, { reversedCents: undefined, badge: null },
+] as const)('marks an invoice a lost dispute took $reversedCents of with the badge $badge beside its status', async ({ reversedCents, badge }) => {
+  const f = transport({ invoice: { ...invoice, status: 'paid', paidAt: createdAt, ...(reversedCents ? { reversedCents } : {}) } });
+  start(<InvoiceList gymId={gymId} householdId={home} access={desk} custom catalog client={f.client}/>);
+  const row = await screen.findByRole('listitem');
+  expect(within(row).getByText('Paid')).toBeDefined();
+  expect(within(row).queryByText(/^(Partly r|R)eversed$/)?.textContent ?? null).toBe(badge);
+  expect(screen.queryByRole('checkbox', { name: 'Only lost disputes' })).toBeNull();
+});
 it('offers no cash owed back filter on a household invoice list', async () => {
   const f = transport();
   start(<InvoiceList gymId={gymId} householdId={home} access={desk} custom catalog refundOwed={false}

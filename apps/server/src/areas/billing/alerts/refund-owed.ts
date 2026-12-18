@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, asc, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
 // eslint-disable-next-line database/system-tables -- Isolated parameterized owed lessons SQL under forGym, shared by the billing dashboard and the invoice list.
 import { sql } from 'drizzle-orm';
-import {
-  auditEvents, invoiceDisputeRecords, invoices, members, payments, privateBookings, privateLessonTypes, refunds, type Transaction,
-} from '@plaingym/db';
-import { refundReleased, refundStatusSchema, stripeTestPaymentReference, terminalDisputeStatuses } from '@plaingym/shared/contracts';
-import { chargedAmounts, recordedCheckouts, reviewEnd, unrefundable } from '../refused-checkout.js';
+import { auditEvents, invoices, members, payments, privateBookings, privateLessonTypes, refunds, type Transaction } from '@plaingym/db';
+import { refundReleased, refundStatusSchema, stripeTestPaymentReference } from '@plaingym/shared/contracts';
+import { invoiceDisputes, isTerminalDispute, lostDispute, percentBase, takenByDisputes, wholeDisputePercent } from '../dispute-records.js';
+import { chargedAmounts, recordedCheckouts, reviewEnd, stripeAmounts, unrefundable } from '../refused-checkout.js';
 import { duplicateReservation } from '../transitions/store.js';
 
 /**
@@ -23,14 +22,6 @@ export const refundOwedRoles = ['owner', 'admin', 'front_desk'] as const;
 /** Job idempotency key and durable send-state key, both kept permanently: one alert per cancelled booking. */
 export const privateRefundOwedKey = (bookingId: string) => `billing.alert.private_refund_owed:${bookingId}`;
 
-/** The dispute status that means the bank repaid the payer. */
-const lostDispute: typeof terminalDisputeStatuses[number] = 'lost';
-/**
- * A lost dispute Stripe reports at this share of its payment or more took the whole payment: exchange rates can make it
- * report a dispute over the whole payment as slightly less (79.93 of 80.00), and the rest is no refund to make or promise.
- */
-const wholeDisputePercent = 99, percentBase = 100;
-
 const list = (values: readonly string[]) => sql.join(values.map(value => sql`${value}`), sql`, `);
 
 /**
@@ -38,28 +29,31 @@ const list = (values: readonly string[]) => sql.join(values.map(value => sql`${v
  * invoice's cash, check and other payments still hold after the refunds recorded (a failed or canceled refund gave
  * nothing back), and its card and bank-debit payments too when Stripe was disconnected (not test-mode ones, which moved
  * no money). A payment Stripe took in another currency is one from the cancellation on, since only Stripe can refund it
- * (`processorPaymentsForStaff`, the same rule). Each counts less what the bank repaid through a lost dispute
+ * (`processorPaymentsForStaff`, the same rule). Each counts less what the bank repaid through its lost disputes
  * (`lostToDispute`, the same rule) and what Stripe never took of a payment staff recorded from a Checkout that didn't match
- * (`chargedAmounts`, the same rule). A lesson whose payments were all refunded or repaid drops out. One CTE of the billing
- * aggregate.
+ * (`stripeAmounts`, the same rules, also for what Stripe took beside the invoice). A lesson whose payments were all refunded
+ * or repaid drops out. One CTE of the billing aggregate.
  */
 export function owedLessons(gymId: string) {
   const released = refundStatusSchema.options.filter(status => refundReleased({ status }));
   return sql`
     select b.id, b.invoice_id, p.currency, sum(greatest(0, c.cents - coalesce((select sum(r.amount_cents) from refunds r
       where r.gym_id = p.gym_id and r.payment_id = p.id and r.status not in (${list(released)})), 0)
-      - coalesce((select sum(case when d.disputed_amount_cents is null
-          or d.disputed_amount_cents::bigint * ${percentBase}::int >= c.cents::bigint * ${wholeDisputePercent}::int
-          then c.cents else least(c.cents, d.disputed_amount_cents) end) from invoice_dispute_records d
-        join invoices i on i.gym_id = d.gym_id and i.id = d.invoice_id and i.dispute_id = d.dispute_id
-        where d.gym_id = p.gym_id and d.invoice_id = p.invoice_id and d.payment_id = p.id and i.dispute_status = ${lostDispute}), 0))) as amount
+      - greatest(0, coalesce((select sum(case when d.disputed_amount_cents is null
+          or d.disputed_amount_cents::bigint * ${percentBase}::int >= (c.cents + c.excess) * ${wholeDisputePercent}::int
+          then c.cents + c.excess else least(c.cents + c.excess, d.disputed_amount_cents) end) from invoice_dispute_records d
+        join invoices i on i.gym_id = d.gym_id and i.id = d.invoice_id
+        where d.gym_id = p.gym_id and d.invoice_id = p.invoice_id and d.payment_id = p.id
+          and case when i.dispute_id = d.dispute_id then i.dispute_status else d.status end = ${lostDispute}), 0) - c.excess))) as amount
     from private_bookings b
     join payments p on p.gym_id = b.gym_id and p.invoice_id = b.invoice_id
     left join invoice_payment_intents v on v.gym_id = p.gym_id and v.invoice_id = p.invoice_id and v.payment_intent_id = p.payment_intent_id
       and v.review_reason = 'checkout_refused' and v.resolved_code = ${reviewEnd.recorded}
     cross join lateral (select (case when v.id is null then p.amount_cents
       when v.reported_currency = p.currency then least(p.amount_cents, v.reported_amount_cents)
-      when v.refund_reported_at is null then p.amount_cents else 0 end)::int as cents) c
+      when v.refund_reported_at is null then p.amount_cents else 0 end)::int as cents,
+      (case when v.reported_currency = p.currency then greatest(0, v.reported_amount_cents - p.amount_cents
+        - coalesce((select sum((e ->> 'amountCents')::bigint) from jsonb_array_elements(v.excess_refunds) e), 0)) else 0 end)::bigint as excess) c
     where b.gym_id = ${gymId} and b.status = 'cancelled' and b.cancel_returned
       and ((v.reported_currency <> p.currency and p.reference is distinct from ${stripeTestPaymentReference})
         or exists (select 1 from audit_events a where a.gym_id = b.gym_id and a.action = ${privateRefundOwedAction}
@@ -98,48 +92,36 @@ export async function processorPaymentsHeld(tx: Transaction, invoiceId: string) 
  * and otherwise each one only Stripe can refund. */
 const processorPaymentsForStaff = async (tx: Transaction, invoiceId: string, disconnected: boolean) =>
   (await processorPaymentsHeld(tx, invoiceId)).filter(row => disconnected || row.stripeOnly);
-/** The invoice's dispute, with the payment it is about and how much of it: each null when an older release recorded none. */
-async function invoiceDispute(tx: Transaction, invoiceId: string) {
-  const [row] = await tx.select({ status: invoices.disputeStatus, paymentId: invoiceDisputeRecords.paymentId,
-    amountCents: invoiceDisputeRecords.disputedAmountCents }).from(invoices)
-    .leftJoin(invoiceDisputeRecords, and(eq(invoiceDisputeRecords.gymId, invoices.gymId), eq(invoiceDisputeRecords.invoiceId, invoices.id),
-      eq(invoiceDisputeRecords.disputeId, invoices.disputeId)))
-    .where(and(eq(invoices.id, invoiceId), isNotNull(invoices.disputeId)));
-  return row;
-}
-/** The payment whose lost dispute repaid its payer, all or part of it, or null. */
+const lostDisputes = async (tx: Transaction, invoiceId: string) =>
+  (await invoiceDisputes(tx, invoiceId)).filter(dispute => dispute.status === lostDispute);
+/** A payment whose lost dispute repaid its payer, all or part of it, or null. */
 export async function lostDisputePayment(tx: Transaction, invoiceId: string) {
-  const dispute = await invoiceDispute(tx, invoiceId);
-  return dispute?.status === lostDispute ? dispute.paymentId : null;
+  return (await lostDisputes(tx, invoiceId)).find(dispute => dispute.paymentId !== null)?.paymentId ?? null;
 }
 /**
- * How much of a payment a lost dispute of `disputedCents` took: the whole payment when the dispute was recorded without its
- * amount (as by an older release), or for at least `wholeDisputePercent` of it; else that amount.
- */
-const takenByDispute = (paymentCents: number, disputedCents: number | null) =>
-  disputedCents === null || disputedCents * percentBase >= paymentCents * wholeDisputePercent ? paymentCents : Math.min(paymentCents, disputedCents);
-/**
- * How much of each of the invoice's payments the bank repaid through a lost dispute, which nobody refunds again: the
- * whole payment, as far as Stripe took it (`chargedAmounts`), for a dispute recorded without its amount or for nearly all
- * of it (`takenByDispute`).
+ * How much of each of the invoice's payments the bank repaid through lost disputes, which nobody refunds again: the
+ * whole payment, as far as Stripe took it (`stripeAmounts`), for a dispute recorded without its amount or for nearly all
+ * of it, and what several took together otherwise. Without what they took of money the invoice never counted
+ * (`takenByDisputes`).
  */
 export async function lostToDispute(tx: Transaction, invoiceId: string) {
-  const dispute = await invoiceDispute(tx, invoiceId);
-  if (dispute?.status !== lostDispute) return () => 0;
-  const charged = await chargedAmounts(tx, invoiceId);
-  return (payment: Pick<PaymentRow, 'id' | 'amountCents' | 'currency' | 'paymentIntentId'>) => dispute.paymentId === payment.id
-    ? takenByDispute(charged(payment), dispute.amountCents ?? null) : 0;
+  const lost = await lostDisputes(tx, invoiceId);
+  if (!lost.length) return () => 0;
+  const amounts = await stripeAmounts(tx, invoiceId);
+  return (payment: Pick<PaymentRow, 'id' | 'amountCents' | 'currency' | 'paymentIntentId'>) => {
+    const own = lost.filter(dispute => dispute.paymentId === payment.id).map(dispute => dispute.amountCents), took = amounts(payment);
+    return Math.min(took.chargedCents, takenByDisputes(took, own).reduce((sum, cents) => sum + cents, 0));
+  };
 }
 /**
  * Whether staff must look at a dispute before they repay what these payments hold: one of them has an open dispute, or
  * the invoice has an open or lost one that doesn't say which payment it is about.
  */
 async function disputeToCheck(tx: Transaction, invoiceId: string, held: Held) {
-  const dispute = await invoiceDispute(tx, invoiceId);
-  if (!dispute) return false;
-  const final = (terminalDisputeStatuses as readonly (string | null)[]).includes(dispute.status);
-  if (final && !(dispute.status === lostDispute && dispute.paymentId === null)) return false;
-  return held.some(row => row.amountCents > 0 && (dispute.paymentId === null || dispute.paymentId === row.payment.id));
+  return (await invoiceDisputes(tx, invoiceId)).some(dispute => {
+    if (isTerminalDispute(dispute.status) && !(dispute.status === lostDispute && dispute.paymentId === null)) return false;
+    return held.some(row => row.amountCents > 0 && (dispute.paymentId === null || dispute.paymentId === row.payment.id));
+  });
 }
 type Held = Awaited<ReturnType<typeof paymentsHeld>>;
 const total = (held: Held) => ({ amountCents: held.reduce((sum, row) => sum + row.amountCents, 0), currency: held[0]?.payment.currency ?? null });

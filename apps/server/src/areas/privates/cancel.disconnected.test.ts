@@ -552,11 +552,12 @@ describe('a card payment lost in a dispute, with Stripe connected', () => {
 
 describe('a card payment staff recorded from a Checkout that didn’t match its invoice', () => {
   /** What Stripe took for the lesson's $80 payment, as the review staff settled keeps it. */
-  const took = async (f: CancelFixture, invoiceId: string, reportedAmountCents: number, reportedCurrency = 'USD') => {
+  const took = async (f: CancelFixture, invoiceId: string, reportedAmountCents: number, reportedCurrency = 'USD',
+    excessRefunds: { id: string; amountCents: number }[] | null = null) => {
     const { paymentIntentId } = await cardPayment(f, invoiceId);
     await db.forGym(f.gymId, tx => tx.insert(invoicePaymentIntents).values({ id: uuidv7(), gymId: f.gymId, invoiceId, kind: 'review',
       reviewReason: 'checkout_refused', paymentIntentId: paymentIntentId!, checkoutSessionId: 'cs_lesson',
-      mismatch: reportedCurrency === 'USD' ? 'amount' : 'currency', reportedAmountCents, reportedCurrency, recordedAt: f.clock.now(),
+      mismatch: reportedCurrency === 'USD' ? 'amount' : 'currency', reportedAmountCents, reportedCurrency, excessRefunds, recordedAt: f.clock.now(),
       resolvedAt: f.clock.now(), resolvedCode: 'recorded' }));
   };
   const refundedInStripe = (f: CancelFixture) => db.forGym(f.gymId, tx => tx.update(invoicePaymentIntents)
@@ -596,6 +597,28 @@ describe('a card payment staff recorded from a Checkout that didn’t match its 
     expect(await owed(f)).toBeUndefined();
     expect(await owedList(f)).toEqual([]);
   });
+  it.each([['within that', [1500], 0, 0], ['over that', [3000], 0, 1000], ['over what a refund left of that', [3000], 1500, 2500],
+    ['over that together', [1500, 1500], 0, 1000], ['for 99% of all of it', [9900], 0, 8000], ['for an unknown amount', [null], 0, 8000]])(
+    'for more, with disputes lost %s: staff are asked for what those left of the lesson’s amount', async (_name, disputes, refunded, lost) => {
+      const { f, row, invoiceId } = await paidLesson();
+      // Stripe took $100.00 for the lesson's $80.00.
+      await took(f, invoiceId, 10000, 'USD', refunded ? [{ id: 're_excess', amountCents: refunded }] : null);
+      const payment = await cardPayment(f, invoiceId);
+      for (const [index, amount] of disputes.entries()) {
+        await writer(f).dispute(f.gymId, payment, { id: 'dp_lesson_' + index, chargeId: payment.paymentIntentId!, amount: amount ?? 10000, status: 'lost' });
+        if (amount === null) await db.forGym(f.gymId, tx => tx.update(invoiceDisputeRecords).set({ disputedAmountCents: null }));
+        later(f);
+      }
+      const shown = async () => (await f.payments.getInvoice(f.gymId, invoiceId)), left = 8000 - lost;
+      expect((await shown()).payments[0]!.lostToDisputeCents ?? 0).toBe(lost);
+      expect((await shown()).invoice.reversedCents ?? 0).toBe(lost);
+      await saveStripe(f, null);
+      later(f);
+      await cancel(f, row.id);
+      await f.run(privateRefundJob, 2);
+      expect(await owed(f)).toEqual(left ? counted(invoiceId, left) : undefined);
+      expect((await shown()).stripeRefundLeftCents ?? 0).toBe(left);
+    });
   it.each([['Stripe reports it', false], ['staff record it', true]])(
     'in another currency: staff are told at once to refund it in Stripe, and it is owed until %s', async (_until, byHand) => {
       const { f, row, invoiceId, refund } = await paidLesson();

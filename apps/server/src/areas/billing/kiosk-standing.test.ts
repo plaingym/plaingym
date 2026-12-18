@@ -134,7 +134,7 @@ describe('past-due kiosk standing', () => {
     const [all, overdue] = await database.forGym(f.gymId, async tx => [await tx.select().from(invoices),
       await tx.select().from(invoices).where(overdueInvoiceCondition('2026-10-26'))]);
     expect(overdue.map(row => row.id).sort()).toEqual(all.filter(row => isOverdueInvoice(row, '2026-10-26')).map(row => row.id).sort());
-    const totals = await readBillingTotals(database.forGym, f.gymId, f.invoice.currency, '2026-10-26', '2026-11-01');
+    const totals = await readBillingTotals(database.forGym, f.gymId, f.invoice.currency, '2026-10-26', '2026-11-01', new Date('2026-09-26T00:00:00Z'));
     expect(Number(totals.past_due_count)).toBe(overdue.length);
     expect(Number(totals.past_due)).toBe(overdue.reduce((sum, row) => sum + row.amountCents, 0));
   });

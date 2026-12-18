@@ -148,7 +148,6 @@ export function registerBillingWebhookHandlers(inbox: Pick<WebhookInbox, 'regist
   async function parentPayment(gymId: string, provider: Payments, intentId: string, dispute?: Dispute) {
     const reviewed = await writer.reviewed(gymId, intentId, provider, dispute), kind = dispute ? 'Dispute' : 'Refund';
     if (reviewed?.status === 'payment') return reviewed.payment;
-    if (reviewed?.status === 'conflict') throw new Error('Invoice has another dispute; staff resolution required');
     if (reviewed) return null;
     // The adapter's chargeId on refunds/disputes is their parent PaymentIntent, including dashboard objects.
     const { outcome, payment } = await writer.parentPayment(gymId, provider, intentId, success => applyIntent(gymId, success));
@@ -225,8 +224,7 @@ export function registerBillingWebhookHandlers(inbox: Pick<WebhookInbox, 'regist
     } else if (current.kind === 'refund') await applyRefund(gymId, provider, current.object);
     else if (current.kind === 'dispute') {
       const payment = await parentPayment(gymId, provider, current.object.chargeId, current.object);
-      if (payment && await writer.dispute(gymId, payment, current.object) === 'conflict')
-        throw new Error('Invoice has another dispute; staff resolution required');
+      if (payment) await writer.dispute(gymId, payment, current.object);
     } else if (current.kind === 'checkout') {
       const session = current.object;
       if (session.status === 'expired') {

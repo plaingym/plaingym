@@ -543,6 +543,80 @@ it('offers nothing of a payment a lost dispute took whole', async () => {
   expect(screen.getByText('Remaining refundable amount: $0.00')).toBeDefined();
   expect(screen.getByText(/A lost dispute took \$80\.00 of this payment/)).toBeDefined();
 });
+/** A $25.00 payment a lost dispute took whole, with the invoices staff made to collect it and what none collects yet. */
+const reversedDetail = (leftCents: number, made: NonNullable<InvoiceDetail['collectAgain']>['invoices'] = []): InvoiceDetail => ({ ...paid,
+  invoice: { ...paid.invoice, disputeId: 'dp_test', disputeStatus: 'lost', reversedCents: 2500 },
+  payments: [{ ...paid.payments[0]!, lostToDisputeCents: 2500 }],
+  reversals: [{ id: id(11), paymentId: id(4), amountCents: 2500, currency: 'USD', reversedAt: createdAt }],
+  collectAgain: { leftCents, invoices: made } });
+const madeInvoice = { id: id(12), number: 43, status: 'open' as const, amountCents: 2500 };
+function startReversed(refund: boolean, answer: () => Response = () => Response.json({ data: { ...invoice, id: madeInvoice.id, number: 43 } }, { status: 201 }),
+  initial = reversedDetail(2500)) {
+  let shown = initial;
+  const bodies: unknown[] = [];
+  const client = createInvoiceClient(async (path, init) => {
+    const url = new URL(String(path), 'http://gym.test'), base = '/api/billing/invoices/' + invoice.id;
+    if (url.pathname === base) return Response.json({ data: shown });
+    if (url.pathname === base + '/collect-again' && init?.method === 'POST') {
+      bodies.push(JSON.parse(String(init.body)));
+      const response = answer();
+      if (response.ok) shown = reversedDetail(0, [madeInvoice]);
+      return response;
+    }
+    return fetcher(path);
+  });
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}>
+    <ShellServicesContext.Provider value={createShellServices(async () => bootstrap)}>
+      <InvoiceDetails gymId={gymId} invoiceId={invoice.id} client={client} access={{ record: true, refund, links: true }}/>
+    </ShellServicesContext.Provider></QueryClientProvider>);
+  return bodies;
+}
+it('collects reversed money again with a new invoice, for the amount the button names, and then links to it', async () => {
+  const bodies = startReversed(true);
+  const collect = await screen.findByRole('button', { name: 'Collect again' });
+  expect(screen.getByText('Reversed')).toBeDefined();
+  expect(message('Paid')).toBeUndefined();
+  expect(within(screen.getByRole('list', { name: 'Lost disputes' })).getByText('Lost dispute · $25.00 taken back')).toBeDefined();
+  // The reversed invoice itself is never collected again.
+  for (const name of ['Record cash or check', 'Charge saved payment method', 'Send or share pay link', 'Void invoice'])
+    expect(screen.queryByRole('button', { name })).toBeNull();
+  collect.focus(); fireEvent.click(collect);
+  expect(screen.getByText(/This adds a new invoice for \$25\.00, due today, and charges nothing yet\./)).toBeDefined();
+  expect(bodies).toEqual([]);
+  fireEvent.click(screen.getByRole('button', { name: 'Add $25.00 invoice' }));
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Back to invoice' })).toBeNull());
+  expect(bodies).toEqual([{ amountCents: 2500, currency: 'USD' }]);
+  expect(screen.getByText('Invoice #43 is ready to collect. Nothing has been charged yet.')).toBeDefined();
+  expect(screen.getByRole('link', { name: 'Invoice #43: $25.00, Open' }).getAttribute('href')).toBe('/admin/billing/invoices/' + madeInvoice.id);
+  expect(screen.queryByRole('button', { name: 'Collect again' })).toBeNull();
+});
+it('shows front desk staff what was reversed, and who can collect it', async () => {
+  startReversed(false);
+  expect(await screen.findByText('Ask an owner or admin to collect it.')).toBeDefined();
+  expect(screen.getByText('$25.00 can be collected again.')).toBeDefined();
+  expect(screen.queryByRole('button', { name: 'Collect again' })).toBeNull();
+});
+it('links an invoice that collects reversed money again to the one it was reversed on', async () => {
+  const collecting: InvoiceDetail = { ...detail, collectAgain: { leftCents: 0, original: { id: id(13), number: 12 },
+    invoices: [{ id: invoice.id, number: 42, status: 'open', amountCents: 2500 }] } };
+  startReversed(true, undefined, collecting);
+  expect((await screen.findByRole('link', { name: 'Original invoice #12' })).getAttribute('href')).toBe('/admin/billing/invoices/' + id(13));
+  expect(screen.getByText('This invoice collects money a lost dispute took back. The billing run never charges it.')).toBeDefined();
+  // It doesn't list itself, and staff collect it like any other open invoice.
+  expect(screen.queryByRole('link', { name: /^Invoice #42/ })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Collect again' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Record cash or check' })).toBeDefined();
+});
+it.each([
+  ['nothing_to_collect', 'Nothing is left to collect again for this invoice.'],
+  ['collect_again_changed', 'The amount left to collect has changed, so no invoice was made.'],
+])('keeps the form open and says why collecting again was refused: %s', async (reason, expected) => {
+  startReversed(true, () => Response.json({ error: { code: 'conflict', message: 'Refused', details: { reason: [reason] } } }, { status: 409 }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Collect again' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Add $25.00 invoice' }));
+  expect((await screen.findByRole('alert')).textContent).toContain(expected);
+  expect(screen.getByRole('button', { name: 'Back to invoice' })).toBeDefined();
+});
 const processing: InvoiceDetail ={ ...detail, invoice: { ...invoice, status: 'processing' }, debitFlagged: true };
 function startProcessing(refund: boolean, release?: () => Response,
   { shown = processing, cards = () => [{ ...card, isDefault: true }] }: { shown?: InvoiceDetail; cards?: () => MaskedPaymentMethod[] | null } = {}) {

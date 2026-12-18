@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { beforeAll, expect, it } from 'vitest';
 // eslint-disable-next-line database/system-tables -- Explain the restore check's dispute query in the disposable test database.
-import { sql } from 'drizzle-orm';
-import { invoices, uuidv7 } from '@plaingym/db';
+import { eq, sql } from 'drizzle-orm';
+import { invoiceDisputeRecords, invoices, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { stripeTestPaymentReference } from '@plaingym/shared/contracts';
 import { restorableDisputes } from '../runner/reconciliation.js';
 import { stripeAuditFactory } from '../stripe-state.test-helper.js';
-import { testModeDispute, unalertedDisputes } from './disputes.query.js';
+import { alertedDispute, testModeDispute, unalertedDisputes, unalertedOtherDisputes } from './disputes.query.js';
 
 const db = useTestDatabase(), factory = createFactories(db), stripeAudit = stripeAuditFactory(db.forGym);
 const gymId = uuidv7();
@@ -61,14 +61,39 @@ it('marks the cleared dispute and those on test payments as test-mode, as before
   expect(unalerted.map(row => row.id).sort()).toEqual(live());
 });
 
+it('lists the other disputes of an invoice for an alert until the owner was told, leaving out test-mode ones', async () => {
+  const gym = uuidv7();
+  await factory('gyms', gym);
+  const home = await factory('households', gym);
+  const invoice = await factory('invoices', gym, { householdId: home.id, currency: 'USD', disputeId: 'dp_named', disputeStatus: 'open' });
+  const pay = (reference: string | null) => factory('payments', gym, { invoiceId: invoice.id, currency: 'USD', method: 'card', reference });
+  const livePayment = await pay(null), testPayment = await pay(stripeTestPaymentReference);
+  const record = (disputeId: string, change: object) => factory('invoiceDisputeRecords', gym, { invoiceId: invoice.id, disputeId, ...change });
+  await record('dp_named', { paymentId: livePayment.id, status: 'open' });
+  await record('dp_other', { paymentId: livePayment.id, status: 'lost' });
+  await record('dp_test', { paymentId: testPayment.id, status: 'open' });
+  await record('dp_cleared', { paymentId: livePayment.id, status: 'closed', testClosedAt: new Date('2028-03-02T00:00:00Z') });
+  const others = (of = gym) => db.forGym(of, tx => unalertedOtherDisputes(tx, of));
+  expect((await others()).map(row => [row.id, row.disputeId])).toEqual([[invoice.id, 'dp_other']]);
+  expect(await others(gymId)).toEqual([]);
+  const status = async (disputeId: string) => (await db.forGym(gym, tx => alertedDispute(tx, gym, invoice.id, disputeId)))?.status;
+  expect([await status('dp_named'), await status('dp_other'), await status('dp_test'), await status('dp_cleared')]).toEqual(['open', 'lost', undefined, undefined]);
+  // The dispute's own record says whether the owner was told, not the alert's audit.
+  await factory('auditEvents', gym, { action: 'billing.alert.dispute.sent', targetType: 'invoice', targetId: invoice.id, after: { disputeId: 'dp_other' } });
+  expect(await others()).toHaveLength(1);
+  await db.forGym(gym, tx => tx.update(invoiceDisputeRecords).set({ ownerAlertedAt: new Date('2028-03-03T00:00:00Z') }).where(eq(invoiceDisputeRecords.disputeId, 'dp_other')));
+  expect(await others()).toEqual([]);
+});
+
 type PlanNode = { 'Node Type': string; 'Relation Name'?: string; Plans?: PlanNode[] };
 const relations = (node: PlanNode): string[] =>
   [...node['Relation Name'] ? [node['Relation Name']] : [], ...(node.Plans ?? []).flatMap(relations)];
 
-it('reads the dispute records, not audit rows, in the restore check\'s query', async () => {
+it.each([['the restore check\'s query', restorableDisputes], ['the scan of disputes no invoice names', unalertedOtherDisputes]] as const)(
+  'reads the dispute records, not audit rows, in %s', async (_name, query) => {
   const plan = await db.forGym(gymId, async tx => {
-    // eslint-disable-next-line database/system-tables -- Explain the query the restore check runs.
-    const [row] = await tx.execute<{ 'QUERY PLAN': { Plan: PlanNode }[] }>(sql`explain (format json) ${restorableDisputes(tx, gymId).getSQL()}`);
+    // eslint-disable-next-line database/system-tables -- Explain the query the restore check or the alert scan runs.
+    const [row] = await tx.execute<{ 'QUERY PLAN': { Plan: PlanNode }[] }>(sql`explain (format json) ${query(tx, gymId).getSQL()}`);
     return row!['QUERY PLAN'][0]!.Plan;
   });
   expect(relations(plan)).toContain('invoice_dispute_records');

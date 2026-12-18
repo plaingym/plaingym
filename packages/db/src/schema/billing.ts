@@ -155,7 +155,18 @@ export const invoices = pgTable('invoices', {
   retriesStoppedAt: instant('retries_stopped_at'),
   /** When the invoice's first refund succeeded; null until then. */
   firstRefundedAt: instant('first_refunded_at'),
+  /**
+   * What lost disputes took out of the books of the invoice's accepted payments (`invoice_dispute_records` holds each
+   * part). The invoice keeps its paid or refunded status, so nothing collects it again by itself.
+   */
+  reversedCents: integer('reversed_cents').notNull().default(0),
+  /** On a one-off staff made to collect reversed money again: the invoice whose payment was reversed first. */
+  collectsInvoiceId: uuid('collects_invoice_id'),
 }, (t) => [...scoped('invoices', t), ref('invoices_household_fk', t.gymId, t.householdId, households),
+  ref('invoices_collects_fk', t.gymId, t.collectsInvoiceId, t),
+  index('invoices_collects_idx').on(t.gymId, t.collectsInvoiceId).where(sql`${t.collectsInvoiceId} is not null`),
+  check('invoices_reversed_check', sql`${t.reversedCents} >= 0`),
+  check('invoices_collects_check', sql`${t.collectsInvoiceId} is null or (${t.kind} = 'one_off' and ${t.collectsInvoiceId} <> ${t.id})`),
   gymCurrency('invoices_currency_fk', t),
   unique('invoices_gym_household_id_key').on(t.gymId, t.householdId, t.id),
   unique('invoices_gym_household_id_currency_key').on(t.gymId, t.householdId, t.id, t.currency),
@@ -323,8 +334,10 @@ const checkoutMismatches = ['invoice', 'customer', 'currency', 'amount', 'unreso
  * matches (`matched`), or a switch to live cleared the test data (`test_cleared`). One row per payment intent in a gym,
  * so a payment is never attached twice. `refund_reported_at` is when Stripe last reported a refund of it while it waited.
  * After staff recorded it from another currency, whose refunds have no row in `refunds`, it is set only while Stripe has
- * refunded all of it. `dispute_id` and `dispute_status` are the dispute Stripe last reported of it before staff recorded
- * it, or after they let go of it: recording puts it on the invoice.
+ * refunded all of it. `dispute_id` and `dispute_status` are the first dispute Stripe reported of it before staff recorded
+ * it, or after they let go of it, with its latest status, and `other_disputes` lists any others: recording puts them all on
+ * the invoice. `excess_refunds` lists, for one recorded although Stripe took more than the invoice's amount, the refunds made
+ * in Stripe that give that excess back first. Those within it have no row in `refunds`, so this is their only record.
  *
  * On a `processing` row, `failure_code` is why a Checkout debit failed or the
  * code a staff release read (null for an app charge that failed, whose attempt holds its code, and for debits from before
@@ -342,6 +355,8 @@ export const invoicePaymentIntents = pgTable('invoice_payment_intents', {
   // Stripe's own amount, which can be in a currency with more minor units than the invoice's: wider than an invoice amount.
   reportedAmountCents: bigint('reported_amount_cents', { mode: 'number' }), reportedCurrency: text('reported_currency'),
   refundReportedAt: instant('refund_reported_at'), disputeId: text('dispute_id'), disputeStatus: text('dispute_status'),
+  otherDisputes: jsonb('other_disputes').$type<{ id: string; status: string }[]>(),
+  excessRefunds: jsonb('excess_refunds').$type<{ id: string; amountCents: number }[]>(),
 }, (t) => [...scoped('invoice_payment_intents', t),
   ref('invoice_payment_intents_invoice_fk', t.gymId, t.invoiceId, invoices),
   uniqueIndex('invoice_payment_intents_processing_key').on(t.gymId, t.invoiceId, t.paymentIntentId)
@@ -363,6 +378,8 @@ export const invoicePaymentIntents = pgTable('invoice_payment_intents', {
   check('invoice_payment_intents_refund_reported_check', sql`${t.refundReportedAt} is null or ${t.checkoutSessionId} is not null`),
   check('invoice_payment_intents_dispute_check', sql`(${t.disputeId} is null) = (${t.disputeStatus} is null)
     and (${t.disputeId} is null or ${t.checkoutSessionId} is not null)`),
+  check('invoice_payment_intents_other_disputes_check', sql`jsonb_typeof(${t.otherDisputes}) = 'array'`),
+  check('invoice_payment_intents_excess_refunds_check', sql`jsonb_typeof(${t.excessRefunds}) = 'array'`),
   check('invoice_payment_intents_review_check', sql`(${t.kind} = 'review') = (${t.reviewReason} is not null)`),
   // Any kind of an invoice's rows, or of one intent's: each key above covers only part of one kind.
   index('invoice_payment_intents_invoice_idx').on(t.gymId, t.invoiceId, t.paymentIntentId),

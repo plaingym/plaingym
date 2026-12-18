@@ -332,7 +332,7 @@ describe('billing endpoint permissions', () => {
     'createTaxRate', 'updateTaxRate', 'createPlan', 'updatePlan', 'previewPlanPriceChange', 'applyPlanPriceChange', 'createChargeType', 'updateChargeType',
     'assignMembership', 'updateMembership', 'activateMembership', 'freezeMembership', 'resumeMembership', 'setMembershipDiscount', 'removeMembershipDiscount',
     'cancelMembership', 'switchMembershipPlan', 'cancelMembershipSwitch', 'previewMembershipSwitch', 'createRefund', 'releaseInvoiceHold', 'releaseInvoiceProcessing',
-    'voidInvoice', 'recordStripeRefund', 'settleCheckout',
+    'voidInvoice', 'recordStripeRefund', 'settleCheckout', 'collectAgain',
   ]);
   const ownerOnly = new Set(['recordFlaggedDebit']);
   it.each(Object.entries(billingContracts))('covers allowed and denied staff roles for %s', (name, endpoint) => {
@@ -354,7 +354,9 @@ describe('locked schema compatibility', () => {
     expectTypeOf<Exclude<keyof Omit<ChargeType, 'taxRateIds'>, keyof typeof chargeTypes.$inferSelect>>().toEqualTypeOf<never>();
     expectTypeOf<TaxRate>().toExtend<Partial<Wire<typeof taxRates.$inferSelect>>>();
     expectTypeOf<Membership>().toExtend<Partial<Wire<typeof memberships.$inferSelect>>>();
-    expectTypeOf<Invoice>().toExtend<Partial<Wire<typeof invoices.$inferSelect>>>();
+    // `reversedCents` is left out when nothing was reversed, where the column holds 0.
+    expectTypeOf<Omit<Invoice, 'reversedCents'>>().toExtend<Partial<Wire<typeof invoices.$inferSelect>>>();
+    expectTypeOf<NonNullable<Invoice['reversedCents']>>().toEqualTypeOf<typeof invoices.$inferSelect['reversedCents']>();
     expectTypeOf<InvoiceLineItem>().toExtend<Partial<Wire<typeof invoiceLineItems.$inferSelect>>>();
     expectTypeOf<MaskedPaymentMethod>().toExtend<Partial<Wire<typeof paymentMethods.$inferSelect>>>();
     expectTypeOf<Payment>().toExtend<Partial<Wire<typeof payments.$inferSelect>>>();

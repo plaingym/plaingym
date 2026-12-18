@@ -208,7 +208,7 @@ describe('runner review regression cases with PostgreSQL', () => {
     await expect(job.handler({}, enabled.context)).rejects.toThrow('Charge runner is not configured');
     await expect(job.handler({}, disabled.context)).resolves.toBeUndefined();
   });
-  it.each(['won', 'lost', 'closed'])('preserves terminal %s disputes, rejects another dispute, and audits before/after', async terminal => {
+  it.each(['won', 'lost', 'closed'])('preserves terminal %s disputes, records another one beside it, and audits before/after', async terminal => {
     const f = await fixture(); await f.runner.daily(f.gymId); await f.enable(false);
     const intentId = (await f.read()).attempts[0]!.paymentIntentId!;
     f.provider.recordDispute({ id: 'dp_original', chargeId: intentId, amount: 10000, status: 'open' });
@@ -218,13 +218,25 @@ describe('runner review regression cases with PostgreSQL', () => {
     f.provider.recordDispute({ id: 'dp_original', chargeId: intentId, amount: 10000, status: 'open' });
     f.provider.recordDispute({ id: 'dp_other', chargeId: intentId, amount: 10000, status: 'open' });
     const result = await f.runner.postRestore(f.gymId, f.clock.now());
-    expect(result.readyForOwnerReview).toBe(false); expect(result.issues).toContainEqual({ kind: 'dispute', id: 'dp_other', reason: 'manual_resolution_required' });
-    const rows = await f.read(); expect(rows.invoices[0]).toMatchObject({ disputeId: 'dp_original', disputeStatus: terminal });
+    expect(result).toMatchObject({ readyForOwnerReview: true, issues: [] });
+    const rows = await f.read(), paymentId = rows.payments[0]!.id, reversedCents = terminal === 'lost' ? 10000 : 0;
+    // The invoice names the dispute that is open now; the first one keeps its own outcome.
+    expect(rows.invoices[0]).toMatchObject({ disputeId: 'dp_other', disputeStatus: 'open', reversedCents });
     const audits = rows.audits.filter(row => row.action === 'billing.invoice.disputed');
-    expect(audits).toHaveLength(2);
+    expect(audits).toHaveLength(3);
+    const none = { disputeId: null, disputeStatus: null };
     expect(audits).toEqual(expect.arrayContaining([
-      expect.objectContaining({ before: { disputeId: null, disputeStatus: null }, after: { disputeId: 'dp_original', disputeStatus: 'open', paymentId: rows.payments[0]!.id } }),
-      expect.objectContaining({ before: { disputeId: 'dp_original', disputeStatus: 'open' }, after: { disputeId: 'dp_original', disputeStatus: terminal, paymentId: rows.payments[0]!.id } }),
+      expect.objectContaining({ before: none, after: { disputeId: 'dp_original', disputeStatus: 'open', paymentId } }),
+      expect.objectContaining({ before: { disputeId: 'dp_original', disputeStatus: 'open' }, after: { disputeId: 'dp_original', disputeStatus: terminal, paymentId } }),
+      expect.objectContaining({ before: none, after: { disputeId: 'dp_other', disputeStatus: 'open', paymentId } }),
     ]));
+    // Restore also reads an open dispute the invoice doesn't name.
+    f.provider.recordDispute({ id: 'dp_third', chargeId: intentId, amount: 10000, status: 'open' });
+    await f.runner.postRestore(f.gymId, f.clock.now());
+    f.provider.recordDispute({ id: 'dp_third', chargeId: intentId, amount: 10000, status: 'won' });
+    const reads = vi.spyOn(f.provider, 'readPaymentObject');
+    await f.runner.postRestore(f.gymId, f.clock.now());
+    expect(reads.mock.calls.map(([reference]) => reference.id)).toEqual(expect.arrayContaining(['dp_other', 'dp_third']));
+    expect((await f.read()).invoices[0]).toMatchObject({ disputeId: 'dp_other', disputeStatus: 'open', reversedCents });
   });
 });

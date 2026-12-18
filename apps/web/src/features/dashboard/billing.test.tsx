@@ -94,6 +94,19 @@ describe('billing dashboard panel', () => {
     expect(screen.getByRole('heading', { name: 'Open disputes' })).toBeDefined();
     expect(document.body.textContent).not.toContain('dashboard/billing:');
   });
+  it('shows what lost disputes took back in the last 30 days, linking to their invoices', async () => {
+    const lost = { id: 'lost_disputes', titleKey: 'dashboard/billing:lost_disputes', status: 'ready', money: { currency: 'CAD', amountCents: 9900 }, count: 2, days: 30 };
+    vi.mocked(api.GET).mockResolvedValueOnce({ response: new Response(), data: { data: { generatedAt: '2026-10-26T12:00:00Z', currency: 'CAD',
+      widgets: [...widgets, lost] } } } as Awaited<ReturnType<typeof api.GET>>);
+    start();
+    const card = (await screen.findByRole('heading', { name: 'Lost disputes' })).closest('[aria-labelledby]')!;
+    expect(card.textContent).toContain('99.00');
+    expect(card.textContent).toContain('Disputes: 2');
+    expect(card.textContent).toContain('Last 30 days');
+    expect(card.querySelector('a')!.getAttribute('href')).toBe('/admin/billing/invoices?dispute=lost');
+    expect(screen.getByRole('heading', { name: 'Open disputes' })).toBeDefined();
+    expect(document.body.textContent).not.toContain('dashboard/billing:');
+  });
   it('shows amounts and counts in the page’s Portuguese formats', async () => {
     await loadLanguage('pt-BR', 'BR');
     try {

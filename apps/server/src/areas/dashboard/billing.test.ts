@@ -227,6 +227,23 @@ describe('billing dashboard through production route composition and PostgreSQL'
     expect(data.widgets.find(w => w.id === 'past_due')).toMatchObject({ invoiceCount: 3, money: { amountCents: 3500 } });
     expect(data.widgets.find(w => w.id === 'disputes')).toMatchObject({ count: 1, money: { amountCents: 900 } });
   });
+  it('totals what disputes lost in the last 30 gym days took back, and leaves the tile out without one', async () => {
+    const f = await fixture(), foreign = await fixture();
+    const lost = async (gym: typeof f, reversedAt: string, reversedAmountCents: number, currency = 'CAD') => {
+      const invoice = await gym.invoice({ status: 'paid', disputeId: 'dp_' + uuidv7(), disputeStatus: 'lost' });
+      const payment = await factory('payments', gym.gymId, { invoiceId: invoice.id, amountCents: 500, currency });
+      await factory('invoiceDisputeRecords', gym.gymId, { invoiceId: invoice.id, disputeId: invoice.disputeId!, paymentId: payment.id, status: 'lost',
+        reversedAmountCents, reversedAt: new Date(reversedAt) });
+    };
+    const tile = async () => (await read(f)).widgets.find(widget => widget.id === 'lost_disputes');
+    // Today is October 31 in Los Angeles, so the 30 days start at its midnight on October 2.
+    await lost(f, '2026-10-02T06:59:59Z', 100); await lost(f, '2026-10-31T12:00:00Z', 0); await lost(foreign, '2026-10-31T12:00:00Z', 400);
+    expect(await tile()).toBeUndefined();
+    await lost(f, '2026-10-02T07:00:00Z', 300); await lost(f, '2026-11-01T00:00:00Z', 200);
+    expect(await tile()).toEqual({ id: 'lost_disputes', titleKey: 'dashboard/billing:lost_disputes', status: 'ready',
+      money: { amountCents: 500, currency: 'CAD' }, count: 2, days: 30 });
+    expect((await read(foreign)).widgets.find(widget => widget.id === 'lost_disputes')).toMatchObject({ money: { amountCents: 400 }, count: 1 });
+  });
   it('counts invoices and memberships beyond the former page size', async () => {
     const f = await fixture();
     for (let i = 0; i < 101; i++) { await f.membership({ amountCents: 1 }); await f.invoice({ status: 'past_due', amountCents: 1, dueOn: '2026-10-30' }); }

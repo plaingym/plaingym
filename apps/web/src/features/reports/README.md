@@ -80,7 +80,8 @@ its names or amounts are unusually long; on phones and tablets the wide ones scr
 periods, so a month's coaches or a week's programs stay together; a period
 longer than a page gets its own page, and new data starts again on the first
 page. The CSV always holds every row. Revenue has one section per currency, with separate tax rows and a
-total including tax; it never adds currencies together. The table and the chart
+total including tax; it never adds currencies together. **Lost disputes** is its own column beside
+**Refunds**, and **Net** is payments less both. The table and the chart
 show amounts as money in the page's display locale (`@plaingym/shared/money`);
 the CSV file keeps them as plain decimals alongside currency codes.
 

@@ -178,6 +178,8 @@ export const portalInvoiceSchema = z.strictObject({
   status: invoiceStatusSchema.exclude(['draft']),
   dueOn: dateSchema, amountCents: amountCentsSchema.nonnegative(), currency: currencySchema,
   paidAt: instantSchema.nullable(),
+  /** What the bank returned to the payer after a lost dispute; absent when nothing. It isn't owed on this invoice. */
+  reversedCents: amountCentsSchema.positive().optional(),
 });
 export const portalInvoiceLineSchema = z.discriminatedUnion('kind', [
   z.strictObject({ id: idSchema, kind: z.enum(['membership', 'signup_fee', 'charge', 'discount']), description: z.string(), amountCents: amountCentsSchema, currency: currencySchema, quantity: z.int32().positive(), taxRateMillionths: z.null(), taxInclusive: z.null() }),

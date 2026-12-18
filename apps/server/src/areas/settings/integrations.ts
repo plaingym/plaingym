@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, count, desc, eq, gt, inArray, isNotNull, isNull, notInArray, or } from 'drizzle-orm';
+import { and, count, desc, eq, gt, inArray, isNotNull, isNull, ne, notInArray, or } from 'drizzle-orm';
 import { z } from 'zod';
 import { auditEvents, databaseCode, forGym, gyms, households, invoiceDisputeRecords, invoices, paymentAttempts, paymentMethods, payments, refunds, revisionGuard, assertRevised,
   signedLinks, signedLinkSessions, stripeCustomerCreations, writeAudit, type Transaction } from '@plaingym/db';
@@ -344,17 +344,24 @@ export function createIntegrationsService(options: IntegrationsOptions) {
     const disputed = await tx.select({ id: invoices.id, disputeId: invoices.disputeId, disputeStatus: invoices.disputeStatus }).from(invoices)
       .where(testDisputes(tx)).for('update', { noWait: true });
     if (disputed.length) {
+      // An invoice with several disputes names an open one as long as it has any, so its other open ones are found through it.
+      const others = await tx.select({ id: invoiceDisputeRecords.invoiceId, disputeId: invoiceDisputeRecords.disputeId, disputeStatus: invoiceDisputeRecords.status })
+        .from(invoiceDisputeRecords).innerJoin(invoices, and(eq(invoices.gymId, invoiceDisputeRecords.gymId), eq(invoices.id, invoiceDisputeRecords.invoiceId)))
+        .where(and(inArray(invoices.id, disputed.map((row) => row.id)), ne(invoiceDisputeRecords.disputeId, invoices.disputeId),
+          or(isNull(invoiceDisputeRecords.status), notInArray(invoiceDisputeRecords.status, [...terminalDisputeStatuses]))));
+      const closed = [...disputed, ...others];
       await tx.update(invoices).set({ disputeStatus: closedTestDispute }).where(inArray(invoices.id, disputed.map((row) => row.id)));
-      await tx.insert(auditEvents).values(disputed.map((row) => ({ gymId, actorKind: 'user', actorUserId: userId,
+      await tx.insert(auditEvents).values(closed.map((row) => ({ gymId, actorKind: 'user', actorUserId: userId,
         action: 'billing.invoice.disputed', targetType: 'invoice', targetId: row.id,
         before: { disputeId: row.disputeId, disputeStatus: row.disputeStatus },
         after: { disputeId: row.disputeId, disputeStatus: closedTestDispute, reason: 'stripe_test_cleared' }, occurredAt: now })));
       // Each closed dispute stays a test-mode one: alerts and reconciliation pass over it.
-      for (let index = 0; index < disputed.length; index += 500)
-        await tx.insert(invoiceDisputeRecords).values(disputed.slice(index, index + 500).map((row) => ({ gymId, invoiceId: row.id,
-          disputeId: row.disputeId!, testClosedAt: now })))
+      const change = { status: closedTestDispute, testClosedAt: now };
+      for (let index = 0; index < closed.length; index += 500)
+        await tx.insert(invoiceDisputeRecords).values(closed.slice(index, index + 500).map((row) => ({ gymId, invoiceId: row.id,
+          disputeId: row.disputeId!, ...change })))
           .onConflictDoUpdate({ target: [invoiceDisputeRecords.gymId, invoiceDisputeRecords.invoiceId, invoiceDisputeRecords.disputeId],
-            set: { testClosedAt: now } });
+            set: change });
     }
     await tx.select({ id: payments.id }).from(payments).where(unmarkedCardPayments)
       .orderBy(payments.id).for('update', { noWait: true });

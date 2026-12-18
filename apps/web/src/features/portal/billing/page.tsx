@@ -88,6 +88,7 @@ export function PortalBillingPage({ navigate = leave }: { navigate?: (url: strin
           <div className="flex items-center gap-2"><Badge tone={tones[row.status]}>{text('status_' + row.status)}</Badge>
             <span className="font-semibold tabular-nums">{money(row.amountCents, row.currency)}</span></div>
         </div>
+        {row.reversedCents && <p className="text-sm">{text('reversed', { amount: money(row.reversedCents, row.currency) })}</p>}
         {open === row.id && <InvoiceLines invoiceId={row.id} scope={scope} />}
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" aria-expanded={open === row.id} onClick={() => setOpen(open === row.id ? null : row.id)}>{text(open === row.id ? 'hideDetails' : 'details')}</Button>

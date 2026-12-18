@@ -75,6 +75,19 @@ it.each([
   expect(screen.queryByText(bankNote)).toBeNull();
 });
 
+it('says what the bank returned of a paid invoice and asks only for the invoice that is open', async () => {
+  const paid: PortalInvoice = { id: id(7), number: 7, kind: 'one_off', status: 'paid', dueOn: '2026-10-20', amountCents: 2500, currency: 'USD',
+    paidAt: '2026-10-20T12:00:00Z' };
+  mount({ data: [], invoices: [{ ...paid, id: id(8), number: 8, status: 'open', amountCents: 1500, paidAt: null }, { ...paid, reversedCents: 1500 },
+    { ...paid, id: id(9), number: 6 }] });
+  const lines = await screen.findAllByText('Your bank returned $15.00 of this payment to you.');
+  expect(lines).toHaveLength(1);
+  const item = within(lines[0]!.closest('li')!);
+  expect(item.getByText('Paid')).toBeTruthy();
+  expect(item.queryByRole('button', { name: 'Pay now' })).toBeNull();
+  expect(screen.getAllByRole('button', { name: 'Pay now' })).toHaveLength(1);
+});
+
 it.each([
   ['checkout_in_progress', 'A payment was started at the same time, perhaps in another tab. Please try again.'],
   ['checkout_review', "Your payment arrived and the gym is checking it. You don't need to pay again."],

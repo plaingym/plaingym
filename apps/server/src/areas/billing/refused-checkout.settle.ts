@@ -4,10 +4,10 @@ import { paymentAttempts, payments, uuidv7, type forGym, type Transaction } from
 import * as c from '@plaingym/shared/contracts';
 import { logError } from '../../core/log.js';
 import type { MutationContext } from '../../core/interfaces/common.js';
-import { isProviderOutage, type ChargeOutcome, type Dispute, type Payments } from '../../infra/payments/index.js';
+import { isProviderOutage, type ChargeOutcome, type Dispute, type Payments, type Refund } from '../../infra/payments/index.js';
 import { paymentConflict, paymentUnavailable } from './payments.errors.js';
 import { loadHousehold, loadInvoice, presentInvoice, rejectedKey } from './payments.js';
-import { excessCents, openCheckoutReview, refusedPayment, reviewEnd, type RefusedCheckout } from './refused-checkout.js';
+import { excessCents, openCheckoutReview, refusedPayment, reviewDisputes, reviewEnd, type RefusedCheckout } from './refused-checkout.js';
 import type { CheckoutReviewTransitions } from './transitions/refused-checkout.js';
 
 interface Options {
@@ -20,9 +20,9 @@ const payable = ['open', 'past_due'];
 
 /**
  * Staff settle the invoice's earliest completed Checkout the app couldn't record (`refused-checkout.ts`). Every call reads
- * the payment, its refunds and the dispute the review keeps from Stripe first, outside any transaction, and writes nothing
+ * the payment, its refunds and the disputes the review keeps from Stripe first, outside any transaction, and writes nothing
  * there. Without `confirm` it only answers what Stripe says and which ways are open; `record` marks the invoice as paid for
- * its own amount, with that dispute, and `release` lets go of the Checkout, whose payment staff then refund in Stripe.
+ * its own amount, with those disputes, and `release` lets go of the Checkout, whose payment staff then refund in Stripe.
  *
  * Recording needs a payment Stripe reports as succeeded and not refunded, but for what it took over the invoice's amount
  * (`excessCents`), and an invoice still unpaid. Letting go needs nothing from Stripe but that the payment isn't on its way:
@@ -36,8 +36,9 @@ const payable = ['open', 'past_due'];
  */
 export function createCheckoutSettlement({ scope, transitions, paymentsFor }: Options) {
   /** The payment as Stripe has it now, or null when no key is saved or the saved one has no such payment of this gym. */
-  async function read(gymId: string, invoiceId: string, { paymentIntentId, disputeId }: RefusedCheckout):
-    Promise<{ outcome: Known; refundedCents: number; dispute: Dispute | null } | null> {
+  async function read(gymId: string, invoiceId: string, review: RefusedCheckout):
+    Promise<{ outcome: Known; refunds: readonly Refund[]; refundedCents: number; disputes: Dispute[] } | null> {
+    const { paymentIntentId } = review;
     const unavailable = () => paymentUnavailable('payments_unavailable', 'Stripe is unavailable; check the payment again shortly');
     let provider: Payments | null | undefined;
     try { provider = await paymentsFor?.(gymId); }
@@ -51,8 +52,12 @@ export function createCheckoutSettlement({ scope, transitions, paymentsFor }: Op
       if (outcome.status === 'unknown' || outcome.id !== paymentIntentId || outcome.metadata.gymId !== gymId) return null;
       const refunds = outcome.status === 'succeeded' ? await provider.listRefunds(paymentIntentId) : [];
       const refundedCents = refunds.filter(refund => !c.refundReleased(refund)).reduce((sum, refund) => sum + refund.amount, 0);
-      const disputed = disputeId ? await provider.readPaymentObject({ kind: 'dispute', id: disputeId }) : null;
-      return { outcome, refundedCents, dispute: disputed?.status === 'found' && disputed.value.kind === 'dispute' ? disputed.value.object : null };
+      const disputes: Dispute[] = [];
+      for (const { id } of reviewDisputes(review)) {
+        const disputed = await provider.readPaymentObject({ kind: 'dispute', id });
+        if (disputed.status === 'found' && disputed.value.kind === 'dispute') disputes.push(disputed.value.object);
+      }
+      return { outcome, refunds, refundedCents, disputes };
     } catch (error) {
       // A rejected or rolled key fails every read the same way until it is replaced, so it is no passing outage.
       if (isProviderOutage(error) && !rejectedKey(error)) return unavailable();
@@ -110,13 +115,15 @@ export function createCheckoutSettlement({ scope, transitions, paymentsFor }: Op
       if (refunded) paymentConflict('checkout_refunded', 'This payment was refunded in Stripe, so it cannot pay the invoice');
       if (taken) paymentConflict('checkout_recorded_elsewhere', 'This payment is already recorded on an invoice');
       if (!paid) return paymentUnavailable('payments_unavailable', 'Stripe has not reported when this payment was made; check it again shortly');
-      // Never without the dispute it goes on the invoice with: its own event is over, so nothing would add it later.
-      if (review.disputeId && !current?.dispute) return paymentUnavailable('payments_unavailable', 'Stripe did not return the dispute of this payment; check it again shortly');
+      // Never without every dispute it goes on the invoice with: their own events are over, so nothing would add one later.
+      if ((current?.disputes.length ?? 0) < reviewDisputes(review).length)
+        return paymentUnavailable('payments_unavailable', 'Stripe did not return a dispute of this payment; check it again shortly');
     }
     const settled = confirm.action === 'record' && paid
       ? await transitions.recordRefusedCheckout(context, { invoiceId: invoice.id, paymentId: uuidv7(), paymentIntentId, chargeId: paid.chargeId,
         paidAt: paid.paidAt, method: paid.outcome.paymentMethodType && paid.outcome.paymentMethodType !== 'card' ? 'bank_debit' : 'card',
-        stripeCustomerId: paid.outcome.customerId, reported, seen: review, dispute: current?.dispute ?? null })
+        stripeCustomerId: paid.outcome.customerId, reported, seen: review, disputes: current?.disputes ?? [],
+        refunds: current?.refunds ?? [] })
       : await transitions.releaseRefusedCheckout(context, { invoiceId: invoice.id, paymentIntentId });
     // A colleague or a report from Stripe got there first.
     if (settled.outcome !== 'applied') return await repeated() ?? changed();

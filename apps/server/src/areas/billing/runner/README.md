@@ -164,7 +164,9 @@ suppresses the fee invoice. Catalog edits do not alter locked-in terms.
 
 Automatic collection includes cycles and one-offs with at least one line whose
 lines are all membership, sign-up fee, discount or tax. Staff one-offs with a
-`charge` line, including mixed invoices, never auto-charge. The assignment route
+`charge` line, including mixed invoices, never auto-charge, and neither does one
+that collects a reversed payment again (`collects_invoice_id`,
+`../payments.README.md`): only a staff charge takes it. The assignment route
 must call `collectAssigned` after commit to collect proration and fees immediately;
 the daily sweep recovers uncollected assignment invoices after downtime.
 
@@ -475,10 +477,10 @@ the field, beside a `billing.refund.provenance` audit with the system actor, in 
 (`recordMissingRefundProvenance`), so later passes read it. Enumeration errors fail
 the pass. There is no search-based outcome inference or automatic billing resume.
 Refunds and disputes are recorded by the writer shared with webhook processing
-(`../disputes-refunds.ts`): another dispute already attached to the invoice is a
-manual-resolution issue, won/lost/closed states are terminal, each change records
-`billing.invoice.disputed` with before and after values and publishes the owner's
-alert, and refunds get the same local IDs as from webhooks. A refund or dispute
+(`../disputes-refunds.ts`): each dispute of an invoice has its own record, so the open ones
+the invoice doesn't name are read too, won/lost/closed states are terminal, each change records
+`billing.invoice.disputed` with before and after values, a dispute new to its invoice publishes the owner's
+alert, a lost one is reversed (`../transitions/README.md`, Disputes), and refunds get the same local IDs as from webhooks. A refund or dispute
 whose payment is already recorded costs no processor read. The optional
 `disputeAlerts` option (the billing alerts service) receives those alerts; without it,
 the hourly dispute scan still finds them.

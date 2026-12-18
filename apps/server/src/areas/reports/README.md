@@ -122,9 +122,16 @@ the earlier payment month unchanged. If a successful processor refund later fail
 the `billing.refund.reversed` audit event preserves its original success instant:
 the success month stays unchanged, and a negative refund increases net revenue in
 the reversal month. A refund staff recorded by hand as made in Stripe is reversed the
-same way when a larger Stripe refund replaces it or fails. Pending refunds, failures without a previous success, canceled
-refunds and disputes do not reduce revenue. No invoice means no revenue, including
+same way when a larger Stripe refund replaces it or fails. Pending refunds, failures without a previous success and canceled
+refunds do not reduce revenue. No invoice means no revenue, including
 a frozen month without an invoice.
+
+A lost dispute or returned bank debit counts in its own column, `reversals`, in the local month the app recorded the loss
+(`invoice_dispute_records.reversed_at`), leaving the payment's month unchanged. Its amount is the dispute's current
+reversal (`areas/billing/transitions/README.md`, Disputes), so a refund recorded later that lowers the reversal changes
+that month. Open, won and closed disputes, and those lost before the app recorded reversals, do not reduce revenue. A
+payment of an invoice that collects reversed money again counts in its own month, in the groups of what the original
+invoice sold: its allocation uses the original's lines.
 
 Payment amounts up to the invoice amount are allocated proportionally to its
 signed line amounts using largest remainder, with ties broken by line ID.
@@ -135,13 +142,13 @@ Billing transitions mark unaccepted duplicate card receipts with
 `accepted = false` on the payment: their entire received amount is
 Unapplied until a successful refund reverses it. The report reads the field
 from the payment rows it already selects, matching billing transitions. An empty
-or zero-amount invoice also leaves its receipt Unapplied. Refunds are allocated
+or zero-amount invoice also leaves its receipt Unapplied. Refunds and lost disputes are allocated
 over their own payment's allocated parts, including discounts and Unapplied,
-with the same exact integer rule. For each payment, successes and reversals are
-ordered by instant and refund ID. Each contributes the allocation of the running
-net refund total minus its previous allocation. Earlier events outside the range
-establish the starting allocation; a full refund therefore nets every group to
-zero, even when paid back one minor unit at a time. Reversals reduce that running
+with the same exact integer rule. For each payment, refund successes, refund failures and lost disputes are
+ordered by instant and ID. Each contributes the allocation of the running
+total returned minus its previous allocation. Earlier events outside the range
+establish the starting allocation; a payment returned in full therefore nets every group to
+zero, whichever way and even one minor unit at a time. Failed refunds reduce that running
 total in their own month, leaving earlier allocations unchanged. With three or
 more parts, largest-remainder allocation is not monotone as the running total
 increases: a positive refund can allocate a negative minor unit to one group and
@@ -158,19 +165,19 @@ sold (through `class_pack_sales`); `other` covers the remaining untyped charges.
 `unapplied` are separate groups. Archived plans, charge types and taxes retain
 their current names. Built-in groups have null IDs/names for client localization;
 tax lines without a tax ID retain their description. Tax allocations are shown
-apart: monthly `netBeforeTax + netTax = net`. Every group's `payments - refunds =
-net`, including signed discount refunds; groups add exactly to monthly totals.
+apart: monthly `netBeforeTax + netTax = net`. Every group's `payments - refunds -
+reversals = net`, including signed discount refunds; groups add exactly to monthly totals.
 
 `revenue.allocation.ts` uses BigInt products and signed floor/remainder arithmetic
 internally, returning safe integer minor units. `createRevenueReportService`
-reuses the shared local-month boundaries. `revenue.query.ts` performs three
+reuses the shared local-month boundaries. `revenue.query.ts` performs four
 statements in one short `forGym` call: received payments, refund histories with
-their payments and reversal snapshots, touched invoice lines joined to current
-catalog names. Payment acceptance is a column of the payments the first two reads
+their payments and reversal snapshots, lost disputes with their payments, touched invoice lines joined to current
+catalog names. Payment acceptance is a column of the payments the first three reads
 return. Touched lines use the IDs from those reads as bound UUID arrays, so bind counts stay
-fixed as payment counts grow without re-reading payment history. The refund
-candidate subquery unions the indexed success range with reversal audit events;
-an `ARRAY` InitPlan supplies payment IDs for indexed refund-history lookups.
+fixed as payment counts grow without re-reading payment history. The
+candidate subquery of the refund and dispute reads unions the indexed success range, reversal audit events and
+the indexed range of lost disputes; an `ARRAY` InitPlan supplies payment IDs for indexed history lookups.
 No statement is added per invoice or month.
 The report only reads billing data and requires no extra runtime configuration.
 
@@ -258,7 +265,7 @@ The attendance, members and revenue reports, and the coaching report for an owne
 and for a coach, each run over December alone, all twelve months of 2025, and
 January 2024 through December 2025 (24 months, including an empty preceding
 year), with the equally sized second gym present. Tests assert 1 attendance, 1
-members and 3 revenue statements and 1 coaching statement for each viewer, plus
+members and 4 revenue statements and 1 coaching statement for each viewer, plus
 BEGIN, gym context and COMMIT, and a generous **15 s** bound per service call.
 They compare each 24-month result before and after adding the second gym, check
 the underlying readers' rows, IDs and known totals, and check each coaching

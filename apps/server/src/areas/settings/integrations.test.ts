@@ -761,8 +761,16 @@ describe('Settings → Payments: test to live', () => {
     const bill = await factory('invoices', gym, { status: 'paid', number: 1, disputeId: 'dp_second', disputeStatus: 'needs_response' });
     await factory('payments', gym, { id: paymentId, invoiceId: bill.id, method: 'card', paymentIntentId: 'pi_second', chargeId: 'ch_second' });
     await factory('paymentAttempts', gym, { id: attemptId, invoiceId: bill.id, status: 'requires_action', paymentIntentId: 'pi_action_second' });
+    // Two more test disputes of the same payment: one still open, which the switch closes too, and one already lost.
+    for (const [disputeId, change] of [['dp_beside', { status: 'needs_response' }],
+      ['dp_over', { status: 'lost', reversedAmountCents: 400, reversedAt: new Date('2026-10-20T12:00:00Z') }]] as const)
+      await factory('invoiceDisputeRecords', gym, { invoiceId: bill.id, disputeId, paymentId, ...change });
     expect((await read(app())).payments.testData).toMatchObject({ payments: 1, disputes: 1 });
     expect((await saveTo(app(), 'rk_live_second', { clearTestData: true })).status).toBe(200);
+    const closed = await database.forGym(gym, (tx) => tx.select().from(invoiceDisputeRecords));
+    expect(Object.fromEntries(closed.map((row) => [row.disputeId, [row.status, row.testClosedAt !== null, row.reversedAmountCents]])))
+      .toEqual({ dp_second: ['closed', true, null], dp_beside: ['closed', true, null], dp_over: ['lost', false, 400] });
+    expect((await audits(gym, 'billing.invoice.disputed')).map((row) => (row.before as { disputeId: string }).disputeId).sort()).toEqual(['dp_beside', 'dp_second']);
     const state = await snapshot(gym);
     expect(state.payments).toMatchObject([{ id: paymentId, reference: stripeTestPaymentReference }]);
     expect(state.attempts).toMatchObject([{ id: attemptId, status: 'failed', declineCode: 'test_cleared' }]);

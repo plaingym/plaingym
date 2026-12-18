@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, asc, count, eq, gt, isNotNull, isNull, not, notInArray, or } from 'drizzle-orm';
-import { auditEvents, forGym, invoices, paymentMethods, writeAudit, type Transaction } from '@plaingym/db';
+import { and, asc, count, eq, gt, isNotNull, isNull, notInArray, or } from 'drizzle-orm';
+import { auditEvents, forGym, invoiceDisputeRecords, invoices, paymentMethods, writeAudit, type Transaction } from '@plaingym/db';
 import { AppError, canStaff, type Clock, type Translator } from '@plaingym/shared';
 import { dateSchema, extensionDashboardWidgetSchema, idSchema, terminalDisputeStatuses } from '@plaingym/shared/contracts';
 import { addDays, localDate, zonedInstant } from '@plaingym/shared/time';
@@ -14,7 +14,7 @@ import type { JobContext, Jobs } from '../../../infra/jobs/index.js';
 import { renderBillingAlert } from '../../../emails/billing/alerts.js';
 import { createSignedLinksService } from '../../links/service.js';
 import { householdRecipient } from '../../members/household-recipient.js';
-import { testModeDispute, unalertedDisputes } from './disputes.query.js';
+import { alertedDispute, unalertedDisputes, unalertedOtherDisputes } from './disputes.query.js';
 import type { CardExpirySms } from './sms.js';
 import { trustedBillingOrigin } from '../transitions/notifications.js';
 import { cardForCycle, smsCardKey } from './cards.query.js';
@@ -148,13 +148,21 @@ export function createBillingAlerts(options: BillingAlertsOptions) {
     const gym = await options.settings.get(gymId);
     if (!await disputeReady(gymId)) return;
     const languages = await disputeLanguages(gymId);
+    // Include already resolved disputes: an owner must still learn about one resolved between polls.
     let cursor: string | undefined;
     for (;;) {
-      // Include already resolved disputes: an owner must still learn about one resolved between polls.
       const rows = await scope(gymId, tx => unalertedDisputes(tx, gymId, cursor));
       for (const row of rows) await enqueueDispute(gymId, gym.timezone, row.id, row.disputeId!, languages);
-      if (rows.length < 100) return;
+      if (rows.length < 100) break;
       cursor = rows.at(-1)!.id;
+    }
+    // An invoice names one of its disputes, and the owner hears of each.
+    cursor = undefined;
+    for (;;) {
+      const rows = await scope(gymId, tx => unalertedOtherDisputes(tx, gymId, cursor));
+      for (const row of rows) await enqueueDispute(gymId, gym.timezone, row.id, row.disputeId, languages);
+      if (rows.length < 100) return;
+      cursor = rows.at(-1)!.recordId;
     }
   }
   /** Called after a dispute is recorded (webhook or restore). The scan's key makes the two paths send one notice. */
@@ -170,7 +178,8 @@ export function createBillingAlerts(options: BillingAlertsOptions) {
     await scope(gymId, tx => write(tx, gymId, kind, targetId, after, outcome));
   }
   /** Repairs an outcome audit a crash lost after the send state was recorded; `match` names the cycle or dispute. The
-   * alert's card or invoice row is locked, so concurrent attempts write one audit between them. */
+   * alert's card or invoice row is locked, so concurrent attempts write one audit between them. A dispute's record is marked
+   * with it, for the scan of the disputes no invoice names (`unalertedOtherDisputes`). */
   async function auditOnce(gymId: string, kind: AlertPayload['kind'], targetId: string, match: Record<string, string>, outcome: string) {
     await scope(gymId, async tx => {
       if (kind === 'card_expiry') await tx.select({ id: paymentMethods.id }).from(paymentMethods).where(eq(paymentMethods.id, targetId)).for('update');
@@ -180,6 +189,8 @@ export function createBillingAlerts(options: BillingAlertsOptions) {
         eq(auditEvents.targetId, targetId)));
       const [field, value] = Object.entries(match)[0]!;
       if (!rows.some(row => (row.after as Record<string, unknown> | null)?.[field] === value)) await write(tx, gymId, kind, targetId, match, outcome);
+      if (kind === 'dispute') await tx.update(invoiceDisputeRecords).set({ ownerAlertedAt: clock.now() }).where(and(
+        eq(invoiceDisputeRecords.invoiceId, targetId), eq(invoiceDisputeRecords.disputeId, match.disputeId!), isNull(invoiceDisputeRecords.ownerAlertedAt)));
     });
   }
   async function send(payload: unknown, context: JobContext) {
@@ -258,16 +269,15 @@ export function createBillingAlerts(options: BillingAlertsOptions) {
         prepared.t));
     } else {
       // A test-mode dispute (one a switch to live closed, say, while its alert was queued or retrying) is never sent.
-      const [invoice] = await scope(gymId, tx => tx.select().from(invoices)
-        .where(and(eq(invoices.id, work.invoiceId), not(testModeDispute(tx, gymId)))));
-      if (!invoice || invoice.disputeId !== work.disputeId) return;
+      const invoice = await scope(gymId, tx => alertedDispute(tx, gymId, work.invoiceId, work.disputeId));
+      if (!invoice) return;
       const groups = await staffGroups(gymId, disputeKey(work.disputeId), await options.accounts.staffLogins(gymId, disputeRoles), work.languages);
       if (!groups.length) throw new Error('No owner email configured for dispute alerts');
       const prepared = await options.prepare(gymId);
       const url = new URL('/admin/billing/invoices/' + invoice.id, trustedBillingOrigin(prepared.origin)).href;
       await sendToStaff(gymId, work.kind, invoice.id, { disputeId: work.disputeId }, prepared.email, groups,
         () => renderBillingAlert({ gymName: prepared.gymName, kind: 'dispute', timezone: gym.timezone, number: invoice.number ?? invoice.id,
-          disputeId: work.disputeId, status: invoice.disputeStatus ?? 'unknown', url }, prepared.t));
+          disputeId: work.disputeId, status: invoice.status ?? 'unknown', url }, prepared.t));
     }
   }
   /**

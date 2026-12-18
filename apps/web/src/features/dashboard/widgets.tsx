@@ -18,7 +18,7 @@ export interface DashboardView {
 const label = (key: string) => t('dashboard/dashboard:' + key);
 const knownPermissions: Partial<Record<DashboardWidget['id'], StaffPermission>> = {
   active_members: 'members.read', not_seen: 'members.read', promotion_ready: 'promotions.manage',
-  mrr: 'billing.read', past_due: 'billing.read', upcoming_charges: 'billing.read', disputes: 'billing.read',
+  mrr: 'billing.read', past_due: 'billing.read', upcoming_charges: 'billing.read', disputes: 'billing.read', lost_disputes: 'billing.read',
 };
 /** Shared count and shortlist presentation. */
 export function CountWidget({ widget, footer }: { widget: DashboardWidget; footer?: ReactNode }) {

@@ -7,8 +7,9 @@ management, and receipt resend. `createPaymentRoutes` mounts the shared billing
 contracts. The invoice navigation and member profile tab are registered by
 `features/billing/invoices/registrations.ts`. The list's `refundOwed=cash` filter
 keeps the invoices the billing dashboard counts as owed back for cancelled
-private lessons (`owedBackInvoiceCondition` in `alerts/refund-owed.ts`), before
-counting and paging.
+private lessons (`owedBackInvoiceCondition` in `alerts/refund-owed.ts`), and
+`dispute=lost` those with a payment a lost dispute reversed (`reversedInvoice` in
+`dispute-records.ts`), before counting and paging.
 
 One-off charges use `calculateOneOffInvoice`, including immutable tax snapshots,
 and allocate a gym-local invoice number. They never join a household billing
@@ -203,7 +204,28 @@ audit naming the staff member, amount and refunds. No email is queued. Stripe's 
 report of that refund is then matched to the record
 ([invoice transitions](transitions/README.md)).
 
-They may also void an open or past-due invoice through
+### Collecting a reversed payment again
+
+A lost dispute or returned bank debit takes its money out of the books and leaves the invoice as it is
+([invoice transitions](transitions/README.md), Disputes). The list and detail then send the invoice's `reversedCents`, and
+the detail each reversal (`reversals`) and `collectAgain`: what is left to collect, the original invoice and the
+invoices made to collect it. Nothing charges the payer again by itself. Owners and admins start it with
+`POST /api/billing/invoices/{invoiceId}/collect-again` (`refunds.create`, `collect-again.ts`), naming the original
+invoice or one made for it:
+
+* It makes one new one-off invoice, due today, with a single line and no tax lines of its own, and sends and charges
+  nothing. Staff then collect that invoice like any other: a saved payment method, a pay link, cash or check. The charge run and
+  retries skip it (`not_auto_collectable`), also after a staff charge that failed.
+* `invoices.collects_invoice_id` names the original. What is left is everything reversed on the original and on those
+  invoices, which can be disputed too, less the amounts of those that aren't void. So voiding one lets staff collect again,
+  and refunding one doesn't. A payment that a switch from test to live marked as a Stripe test payment moved no money, so
+  what a dispute reversed of it is never left to collect, and an invoice made for it in test mode takes nothing off what
+  live disputes reversed.
+* The body is the whole amount staff confirmed. Under the original invoice's lock it refuses `nothing_to_collect`, and
+  `collect_again_changed` for any other amount, so two requests make one invoice. Each is audited as
+  `billing.invoice.collect_again` on the original, beside the new invoice's own audit.
+
+Owners and admins may also void an open or past-due invoice through
 `POST /api/billing/invoices/{invoiceId}/void` (`refunds.create`) with a required
 reason. The void first releases what blocks it, outside any transaction: it
 cancels an authentication-needed card attempt and expires a stored Checkout

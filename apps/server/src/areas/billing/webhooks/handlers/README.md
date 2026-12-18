@@ -87,17 +87,17 @@ is external, and an untagged reservation it leaves no room for is released like 
 reservation the same way, and the worker's own reconciliation takes only a refund
 naming its reservation.
 
-Disputes update only the invoice's dispute ID/status, under its row lock, with an
-audit; the invoice transitions alone change its status. `won`, `lost`, and `closed`
-(`terminalDisputeStatuses`) are terminal and cannot be reopened. Each recorded
-dispute change calls `disputeAlerts.publishDispute`, which queues the owner's notice
+Disputes go through the `recordDispute` transition, which keeps each dispute of an invoice
+on its own record and takes a lost one's money out of the books without changing the invoice's
+status (`../../transitions/README.md`, Disputes). `won`, `lost`, and `closed`
+(`terminalDisputeStatuses`) are terminal and cannot be reopened. A dispute new to its
+invoice calls `disputeAlerts.publishDispute`, which queues the owner's notice
 under its permanent per-dispute key. A failed publish is logged and never fails the
 recorded dispute; it, and any dispute recorded without `disputeAlerts`, is found by
 the hourly dispute scan. The adapter
 normalizes closed inquiries, refunded disputes, and prevented disputes to
-`closed`; this does not assert that either party won. Multiple dispute IDs on one
-invoice require staff resolution rather than overwriting the earlier dispute. The
-writer first takes `holdGymSettings`, so it waits for a switch from test to live in
+`closed`; this does not assert that either party won. The
+transition first takes `holdGymSettings`, so it waits for a switch from test to live in
 progress (which closes the open disputes of the card payments it marks `Stripe test
 mode`), and leaves a dispute of a marked payment unrecorded (`unchanged`, with no
 alert): it is in the test account, and the live key could never read or answer it.

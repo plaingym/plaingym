@@ -7,6 +7,7 @@ import { staffRoles, type StaffRole } from '@plaingym/shared';
 import { createApp } from '../../app.js';
 import type { Principal } from '../../core/context.js';
 import { authorize } from '../staff/auth.permissions.js';
+import { createDisputeRefundWriter } from './disputes-refunds.js';
 import { createPaymentService } from './payments.js';
 import { createPaymentRoutes } from './payments.routes.js';
 import { clearJobs, origin, workflowFixture } from './scenarios/workflow-fixture.js';
@@ -54,18 +55,24 @@ async function stuck(mismatch: Mismatch | 'none') {
   /** What counts as refunded, by Stripe refund. */
   const refunded = async () => Object.fromEntries((await f.read()).refunds.filter(row => row.status === 'succeeded')
     .map(row => [row.processorId ?? '', row.amountCents] as const));
-  const dispute = async (status: 'needs_response' | 'won' | 'lost') => {
-    f.transport.objects.set('dp_stuck', { id: 'dp_stuck', object: 'dispute', charge: intent.latest_charge!, amount: intent.amount!, currency: intent.currency!,
+  const dispute = async (status: 'needs_response' | 'won' | 'lost', id = 'dp_stuck', amount = intent.amount!) => {
+    f.transport.objects.set(id, { id, object: 'dispute', charge: intent.latest_charge!, amount, currency: intent.currency!,
       status, metadata: {}, created: f.transport.now });
-    await f.deliver(status === 'needs_response' ? 'charge.dispute.created' : 'charge.dispute.closed', 'dp_stuck'); await f.drain();
+    await f.deliver(status === 'needs_response' ? 'charge.dispute.created' : 'charge.dispute.closed', id); await f.drain();
   };
   const disputeNotices = () => f.email.messages.filter(message => message.subject === `Payment dispute for invoice ${bill.number}`);
+  const lostNotices = () => f.email.messages.filter(message => message.subject === `Payment dispute lost for invoice ${bill.number}`);
+  /** What its invoice's disputes reversed, by dispute. */
+  const reversals = async () => Object.fromEntries((await db.forGym(f.gymId, tx => tx.select().from(invoiceDisputeRecords)))
+    .map(row => [row.disputeId, row.reversedAmountCents]));
   /** Everything the app stores but its queue and its event inbox, which a replay always changes. */
   const books = async () => {
-    return { ...await f.read(), jobs: [], events: [], review: await review(), sent: f.email.messages.length };
+    const state = await f.read();
+    // The database answers audits in no fixed order.
+    return { ...state, audits: state.audits.sort((a, b) => a.id < b.id ? -1 : 1), jobs: [], events: [], review: await review(), sent: f.email.messages.length };
   };
   return { f, bill, other, pay, intent, session, intentId, cash, settle, review, invoice, report, notices, audits, refund, returns, refunded,
-    dispute, disputeNotices, books };
+    dispute, disputeNotices, lostNotices, reversals, books };
 }
 type Stuck = Awaited<ReturnType<typeof stuck>>;
 /** Delivers every report Stripe may still send of this payment, the first event again included, and expects no change. */
@@ -392,15 +399,16 @@ describe('refunds of a payment that did not match', () => {
   });
 });
 
-describe('refunds made in Stripe of a payment it took 150.00 for, recorded for the invoice’s 100.00', () => {
-  async function overpaid(record = true) {
-    const s = await stuck('none');
-    s.intent.amount = 15000;
-    await s.report();
-    if (record) { await s.settle('record'); await s.f.drain(); }
-    return s;
-  }
+async function overpaid(record = true) {
+  const s = await stuck('none');
+  s.intent.amount = 15000;
+  await s.report();
+  if (record) { await s.settle('record'); await s.f.drain(); }
+  return s;
+}
+const recordedDisputes = (s: Stuck) => db.forGym(s.f.gymId, tx => tx.select().from(invoiceDisputeRecords));
 
+describe('refunds made in Stripe of a payment it took 150.00 for, recorded for the invoice’s 100.00', () => {
   it('count only once they give back more than the extra 50.00', async () => {
     const s = await overpaid(), { f } = s;
     await s.returns('re_excess', 5000);
@@ -475,9 +483,101 @@ describe('refunds made in Stripe of a payment it took 150.00 for, recorded for t
   });
 });
 
-describe('a dispute of a payment that did not match', () => {
-  const recordedDisputes = (s: Stuck) => db.forGym(s.f.gymId, tx => tx.select().from(invoiceDisputeRecords));
+describe('lost disputes of a payment Stripe took 150.00 for, recorded for the invoice’s 100.00', () => {
+  const excessRefunds = async (s: Stuck) => (await s.review())!.excessRefunds;
 
+  it.each([['less than the extra 50.00', 3000, 0], ['all of it', 5000, 0], ['more than it', 12000, 7000], ['everything', 15000, 10000],
+    ['99% of everything, which counts as all', 14900, 10000]])('over %s take only the invoice’s part out of the books', async (_name, amount, taken) => {
+    const s = await overpaid(), { f, bill } = s;
+    await s.dispute('lost', 'dp_stuck', amount);
+    expect(await s.invoice()).toMatchObject({ status: 'paid', disputeStatus: 'lost', reversedCents: taken });
+    // The record keeps what the dispute is really over.
+    expect(await recordedDisputes(s)).toMatchObject([{ disputedAmountCents: amount, reversedAmountCents: taken }]);
+    const detail = await f.service.getInvoice(f.gymId, bill.id);
+    expect(detail.payments[0]!.lostToDisputeCents ?? 0).toBe(taken);
+    expect(detail.collectAgain?.leftCents ?? 0).toBe(taken);
+    expect(s.lostNotices()).toHaveLength(taken ? 1 : 0);
+    const before = await s.books();
+    await s.dispute('lost', 'dp_stuck', amount);
+    expect(await s.books()).toEqual(before);
+    // The app can still send back all that is left of the invoice's amount.
+    if (taken < 10000) await f.service.refund(f.context, detail.payments[0]!.id, { amountCents: 10000 - taken, ...refundReason });
+    else await expect(f.service.refund(f.context, detail.payments[0]!.id, { amountCents: 100, ...refundReason })).rejects.toMatchObject(refused('refund_lost_to_dispute'));
+    expect(await s.invoice()).toMatchObject({ reversedCents: taken });
+  });
+
+  it.each([['before', true], ['after', false]])('take what a refund within the extra 50.00 left of it, reported %s the loss', async (_when, first) => {
+    const s = await overpaid();
+    if (first) await s.returns('re_excess', 3000);
+    await s.dispute('lost', 'dp_stuck', 12000);
+    expect(await s.invoice()).toMatchObject({ reversedCents: first ? 10000 : 7000 });
+    if (!first) await s.returns('re_excess', 3000);
+    // Stripe gave back 150.00 in all: the extra 50.00 and the invoice's 100.00. The refund itself records nothing.
+    expect(await s.invoice()).toMatchObject({ status: 'paid', reversedCents: 10000 });
+    expect(await s.refunded()).toEqual({});
+    expect(await excessRefunds(s)).toEqual([{ id: 're_excess', amountCents: 3000 }]);
+    const before = await s.books();
+    await s.returns('re_excess', 3000); await s.dispute('lost', 'dp_stuck', 12000);
+    expect(await s.books()).toEqual(before);
+    // It fails, so the dispute took that part of the extra 50.00 after all.
+    await s.returns('re_excess', 3000, 'failed');
+    expect(await s.invoice()).toMatchObject({ status: 'paid', reversedCents: 7000 });
+    expect(await excessRefunds(s)).toBeNull();
+  });
+
+  it.each([['before', true], ['after', false]])('count beside a refund of more than the extra 50.00, reported %s the loss', async (_when, first) => {
+    const s = await overpaid();
+    if (first) await s.returns('re_more', 8000);
+    await s.dispute('lost', 'dp_stuck', 4000);
+    expect(await s.invoice()).toMatchObject({ reversedCents: first ? 4000 : 0 });
+    if (!first) await s.returns('re_more', 8000);
+    // 120.00 went back in all, so 70.00 of the invoice's: 30.00 refunded and 40.00 lost.
+    expect(await s.refunded()).toEqual({ re_more: 3000 });
+    expect(await s.invoice()).toMatchObject({ status: 'partially_refunded', reversedCents: 4000 });
+  });
+
+  it.each([['before', true], ['after', false]])('take the invoice’s part when the extra 50.00 went back before staff recorded the payment, lost %s that', async (_when, first) => {
+    const s = await overpaid(false);
+    await s.returns('re_before', 5000);
+    if (first) await s.dispute('lost', 'dp_stuck', 4000);
+    await s.settle('record'); await s.f.drain();
+    expect(await excessRefunds(s)).toEqual([{ id: 're_before', amountCents: 5000 }]);
+    if (!first) await s.dispute('lost', 'dp_stuck', 4000);
+    expect(await s.invoice()).toMatchObject({ status: 'paid', reversedCents: 4000 });
+    expect(s.lostNotices()).toHaveLength(1);
+  });
+
+  it('share the extra 50.00 between them once', async () => {
+    const s = await overpaid();
+    await s.dispute('lost', 'dp_first', 3000);
+    expect(await s.reversals()).toEqual({ dp_first: 0 });
+    s.f.clock.advance(60_000);
+    await s.dispute('lost', 'dp_second', 4000);
+    expect(await s.reversals()).toEqual({ dp_first: 0, dp_second: 2000 });
+    s.f.clock.advance(60_000);
+    await s.dispute('lost', 'dp_third', 8000);
+    expect(await s.reversals()).toEqual({ dp_first: 0, dp_second: 2000, dp_third: 8000 });
+    expect(await s.invoice()).toMatchObject({ status: 'paid', reversedCents: 10000 });
+    expect(s.lostNotices()).toHaveLength(2);
+  });
+
+  it('never forget a refund the review keeps when a report’s list was read before it', async () => {
+    const s = await overpaid(), { f } = s;
+    await s.returns('re_excess', 3000);
+    const [payment] = (await f.read()).payments, kept = await s.books();
+    s.refund('re_stale', 1000);
+    const read = await f.provider.readPaymentObject({ kind: 'refund', id: 're_stale' });
+    if (read.status !== 'found' || read.value.kind !== 'refund') throw new Error('The refund was not found');
+    vi.spyOn(f.provider, 'listRefunds').mockResolvedValueOnce([read.value.object]);
+    const writer = createDisputeRefundWriter({ scope: db.forGym, clock: f.clock, transitions: f.billing.transitions });
+    await expect(writer.refund(f.gymId, payment!, read.value.object, f.provider)).rejects.toMatchObject({ code: 'conflict' });
+    expect(await s.books()).toEqual(kept);
+    await s.returns('re_stale', 1000);
+    expect(await excessRefunds(s)).toEqual([{ id: 're_excess', amountCents: 3000 }, { id: 're_stale', amountCents: 1000 }]);
+  });
+});
+
+describe('a dispute of a payment that did not match', () => {
   it.each(['needs_response', 'lost'] as const)('goes on the invoice when staff record it, however long after its event (%s)', async status => {
     const s = await stuck('amount'), { f, bill } = s; await s.report();
     await s.dispute('needs_response');
@@ -501,6 +601,45 @@ describe('a dispute of a payment that did not match', () => {
     await s.dispute('won');
     expect(await s.invoice()).toMatchObject({ ...expected, disputeStatus: status === 'lost' ? 'lost' : 'won' });
     expect(s.disputeNotices()).toHaveLength(1);
+  });
+
+  it('is kept beside another one, and both go on the invoice with what losing them took', async () => {
+    const s = await stuck('amount'), { f } = s; await s.report();
+    await s.dispute('needs_response', 'dp_first', 5000); await s.dispute('needs_response', 'dp_second', 6000);
+    expect(await s.review()).toMatchObject({ disputeId: 'dp_first', disputeStatus: 'open', otherDisputes: [{ id: 'dp_second', status: 'open' }] });
+    expect(s.disputeNotices()).toHaveLength(2);
+    await s.dispute('lost', 'dp_first', 5000);
+    // Losing the second one while staff record the payment makes them check again too.
+    vi.spyOn(f.provider, 'listRefunds').mockImplementationOnce(async () => { await s.dispute('lost', 'dp_second', 6000); return []; });
+    await expect(s.settle('record')).rejects.toMatchObject(refused('checkout_review_changed'));
+    expect(await s.review()).toMatchObject({ disputeId: 'dp_first', disputeStatus: 'lost', otherDisputes: [{ id: 'dp_second', status: 'lost' }] });
+    expect((await f.read()).events.every(event => event.processedAt !== null && event.error === null)).toBe(true);
+    await s.settle('record'); await f.drain();
+    // Stripe took 90.00 of the invoice's 100.00, so both together reverse no more than that.
+    expect(await s.invoice()).toMatchObject({ status: 'paid', disputeId: 'dp_second', disputeStatus: 'lost', reversedCents: 9000 });
+    expect(Object.values(await s.reversals()).sort()).toEqual([4000, 5000]);
+    expect(s.disputeNotices()).toHaveLength(2); expect(s.lostNotices()).toHaveLength(2);
+    const before = await s.books();
+    await s.dispute('needs_response', 'dp_second', 6000); await s.dispute('lost', 'dp_second', 6000); await s.dispute('lost', 'dp_first', 5000);
+    expect(await s.books()).toEqual(before);
+  });
+
+  it('takes nothing once lost while Stripe has refunded all of a payment in another currency', async () => {
+    const s = await stuck('currency'); await s.report(); await s.settle('record'); await s.f.drain();
+    await s.returns('re_full', 9200);
+    await s.dispute('lost');
+    expect(await s.invoice()).toMatchObject({ status: 'paid', disputeStatus: 'lost', reversedCents: 0 });
+    expect(s.lostNotices()).toEqual([]);
+    // That refund fails, so the dispute took the whole payment after all.
+    await s.returns('re_full', 9200, 'failed');
+    expect(await s.invoice()).toMatchObject({ status: 'paid', reversedCents: 10000 });
+    expect(await s.reversals()).toEqual({ dp_stuck: 10000 });
+    // Its refunds record nothing on the invoice, so the hourly sweep sends the notice.
+    await s.f.runJob('billing.transitions.publish');
+    expect(s.lostNotices()).toHaveLength(1);
+    await s.returns('re_again', 9200);
+    expect(await s.invoice()).toMatchObject({ status: 'paid', reversedCents: 0 });
+    expect(s.lostNotices()).toHaveLength(1);
   });
 
   it('that arrives while staff record it makes them check again', async () => {

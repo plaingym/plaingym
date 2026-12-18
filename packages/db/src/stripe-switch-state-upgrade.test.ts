@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { readFileSync } from 'node:fs';
+import { sql as query } from 'drizzle-orm';
 import { expect, it } from 'vitest';
 import { openConnection } from './client.js';
 import { uuidv7 } from './id.js';
@@ -100,8 +101,13 @@ it('fills each gym\'s Stripe state and dispute records from the audit rows of th
   // Disputes on the switched gym's invoices.
   const household = await factory('households', gyms.switched);
   let number = 0;
-  const invoice = (disputeId: string) => factory('invoices', gyms.switched, { householdId: household.id, status: 'paid',
-    number: ++number, disputeId, disputeStatus: 'open' });
+  // As raw SQL, since the schema here has none of the columns later migrations add to invoices.
+  const invoice = async (disputeId: string) => {
+    const id = uuidv7();
+    await database.forGym(gyms.switched, tx => tx.execute(query`insert into invoices (id, gym_id, household_id, kind, status, number, due_on, amount_cents, currency, dispute_id, dispute_status)
+      values (${id}, ${gyms.switched}, ${household.id}, 'one_off', 'paid', ${++number}, '2026-01-15', 10000, 'USD', ${disputeId}, 'open')`));
+    return { id };
+  };
   const payment = async (invoiceId: string, test: boolean) => (await factory('payments', gyms.switched, { invoiceId, method: 'card',
     reference: test ? testReference : null })).id;
   const dispute = (name: string, invoiceId: string, after: Record<string, unknown>, time: string) =>

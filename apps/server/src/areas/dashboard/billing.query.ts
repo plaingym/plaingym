@@ -5,6 +5,7 @@ import { sql } from 'drizzle-orm';
 import { invoices, forGym } from '@plaingym/db';
 import { terminalDisputeStatuses } from '@plaingym/shared/contracts';
 import { minimumChargeAmount, minorUnitStep } from '@plaingym/shared/money';
+import { sqlInstant } from '@plaingym/shared/time';
 import { owedLessons } from '../billing/alerts/refund-owed.js';
 
 /** What the aggregate's `refunds_owed` column holds: one row per currency, in currency order. */
@@ -26,8 +27,12 @@ export function skippedAmountCondition(currency: string) {
     ne(sql<number>`mod(${invoices.amountCents}, ${step}::integer)`, 0));
 }
 
-/** Isolated SQL aggregation, always executed inside the caller's gym RLS transaction. */
-export function readBillingTotals(scope: typeof forGym, gymId: string, currency: string, from: string, through: string) {
+/** What the aggregate's `lost_disputes` column holds: one row per currency. */
+const parseLostDisputes = (value: string) => (JSON.parse(value) as { currency: string; count: number | string; total: number | string }[])
+  .map(row => ({ currency: row.currency, count: Number(row.count), amountCents: Number(row.total) }));
+
+/** Isolated SQL aggregation, always executed inside the caller's gym RLS transaction. `lostSince` starts the lost disputes. */
+export function readBillingTotals(scope: typeof forGym, gymId: string, currency: string, from: string, through: string, lostSince: Date) {
   // One open-dispute rule for both the relevant set and the disputes total.
   const openDispute = sql`(dispute_id is not null and (dispute_status is null
     or dispute_status not in (${sql.join(terminalDisputeStatuses.map(status => sql`${status}`), sql`, `)})))`;
@@ -36,7 +41,7 @@ export function readBillingTotals(scope: typeof forGym, gymId: string, currency:
     const [row] = await tx.execute<{
       mrr: string; past_due: string; past_due_count: string; upcoming: string; upcoming_count: string;
       disputes: string; dispute_count: string; refunds_owed: string; refunds_owed_invoices: string;
-      refunds_owed_invoice_count: string;
+      refunds_owed_invoice_count: string; lost_disputes: string;
       mismatch: boolean;
     }>(sql`
       with dues as (
@@ -74,6 +79,10 @@ export function readBillingTotals(scope: typeof forGym, gymId: string, currency:
         where o.amount > 0 group by o.invoice_id, i.number, o.currency
       ), owed_invoices as (
         select * from owed_invoice_rows order by number nulls last, invoice_id limit 20
+      ), lost as (
+        select p.currency, count(*) as count, sum(d.reversed_amount_cents) as total from invoice_dispute_records d
+        join payments p on p.gym_id = d.gym_id and p.id = d.payment_id
+        where d.gym_id = ${gymId} and d.reversed_at >= ${sqlInstant(lostSince)} and d.reversed_amount_cents > 0 group by p.currency
       )
       select
         (select floor((coalesce(sum(amount_cents::bigint * case when "interval" = 'annual' then 1 else 12 end), 0) + 6) / 12) from dues where status = 'active')::text as mrr,
@@ -88,10 +97,13 @@ export function readBillingTotals(scope: typeof forGym, gymId: string, currency:
         (select coalesce(json_agg(json_build_object('invoiceId', invoice_id, 'number', number, 'currency', currency, 'total', total)
           order by number nulls last, invoice_id), '[]') from owed_invoices)::text as refunds_owed_invoices,
         (select count(*) from owed_invoice_rows)::text as refunds_owed_invoice_count,
+        (select coalesce(json_agg(json_build_object('currency', currency, 'count', count, 'total', total) order by currency), '[]')
+          from lost)::text as lost_disputes,
         (exists(select 1 from dues where currency <> ${currency})
           or exists(select 1 from relevant_invoices where currency <> ${currency})) as mismatch
     `);
     return { ...row!, refundsOwed: parseRefundsOwed(row!.refunds_owed),
+      lostDisputes: parseLostDisputes(row!.lost_disputes),
       refundsOwedInvoices: parseOwedInvoices(row!.refunds_owed_invoices),
       refundsOwedInvoiceCount: Number(row!.refunds_owed_invoice_count) };
   });

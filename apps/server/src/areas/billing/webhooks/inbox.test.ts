@@ -168,7 +168,7 @@ it('builds failure diagnostics without reading message text, top level or nested
     evt_multiline: new Error('line one\n    at fake (cus_123:1:1)'),
     evt_query: new Error('Failed query: select * from payer where email = alice@example.com'),
     evt_cause: new Error('Webhook gym mismatch', { cause: new Error('secret and payer details\n    at x (pm_999:1:1)') }),
-    // A handler's own fixed text, but not letters and spaces only.
+    // A fixed text of an earlier release, which no handler throws any more.
     evt_punctuated: new Error('Invoice has another dispute; staff resolution required'),
   };
   const { output, byEvent } = await failAndLog(failures);

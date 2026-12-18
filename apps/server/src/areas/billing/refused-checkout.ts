@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, asc, eq, isNull } from 'drizzle-orm';
 import { invoicePaymentIntents, type Transaction } from '@plaingym/db';
+import type { Refund } from '../../infra/payments/index.js';
 
 /**
  * A completed Checkout whose payment the app couldn't record: one `checkout_refused` review row per Stripe payment, open
@@ -50,6 +51,9 @@ export function reviewState(row: RefusedCheckout | undefined): 'open' | 'settled
   if (!row.resolvedAt) return 'open';
   return row.resolvedCode === reviewEnd.failed || row.resolvedCode === reviewEnd.matched ? null : 'settled';
 }
+/** Every dispute the review keeps of its payment, the first one reported first, each with its latest status. */
+export const reviewDisputes = (row: Pick<RefusedCheckout, 'disputeId' | 'disputeStatus' | 'otherDisputes'>) =>
+  [...row.disputeId && row.disputeStatus ? [{ id: row.disputeId, status: row.disputeStatus }] : [], ...row.otherDisputes ?? []];
 /**
  * What the app can't refund of a payment staff recorded from a refused Checkout: all of it when Stripe took it in another
  * currency, whose amounts don't map to the invoice's, and otherwise the part of the recorded amount Stripe never took.
@@ -62,20 +66,39 @@ export function unrefundable(payment: { amountCents: number; currency: string },
 }
 /**
  * How much more Stripe took than the payment staff recorded, in the payment's own currency. The gym never counted it, so
- * what Stripe gives back is this excess first (`applyOverpaidRefund`, `transitions/refunds.ts`).
+ * what Stripe gives back is this excess first: to refunds made there (`applyOverpaidRefund`, `transitions/refunds.ts`), and
+ * what they leave of it to lost disputes (`takenByDisputes`).
  */
 export const excessCents = (payment: { amountCents: number; currency: string },
   row: Pick<RefusedCheckout, 'reportedAmountCents' | 'reportedCurrency'> | undefined) =>
   row?.reportedCurrency === payment.currency ? Math.max(0, row.reportedAmountCents - payment.amountCents) : 0;
 /**
- * How much there was to give back of each of the invoice's payments, before its refunds and disputes: all of it, less what
- * Stripe never took (`unrefundable`), and nothing of one taken in another currency that Stripe has since refunded in full.
- * `owedLessons` has the same rule in SQL.
+ * The refunds that give such an excess back, as the review keeps them (`excess_refunds`): the succeeded ones made in Stripe,
+ * without those staff recorded by hand for the invoice (`byStaff`). Sorted, so the same refunds always store the same.
  */
-export async function chargedAmounts(tx: Transaction, invoiceId: string) {
+export function excessRefunds(refunds: readonly Refund[], byStaff: ReadonlySet<string | null> = new Set()) {
+  const made = refunds.filter(refund => refund.status === 'succeeded' && refund.reservationId === undefined && !byStaff.has(refund.id))
+    .map(({ id, amount }) => ({ id, amountCents: amount })).sort((a, b) => a.id.localeCompare(b.id));
+  return made.length ? made : null;
+}
+type ChargedPayment = { amountCents: number; currency: string; paymentIntentId: string | null };
+/**
+ * What Stripe took for each of the invoice's payments. `chargedCents`: how much of it there was to give back before its
+ * refunds and disputes, which is all of it, less what Stripe never took (`unrefundable`), and nothing of one taken in
+ * another currency that Stripe has since refunded in full. `excessCents`: what Stripe's refunds left of the excess it took
+ * beside that. `owedLessons` has the same rules in SQL.
+ */
+export async function stripeAmounts(tx: Transaction, invoiceId: string) {
   const settled = await recordedCheckouts(tx, invoiceId);
-  return (payment: { amountCents: number; currency: string; paymentIntentId: string | null }) => {
+  return (payment: ChargedPayment) => {
     const row = settled.get(payment.paymentIntentId ?? ''), { stripeOnly, notChargedCents } = unrefundable(payment, row);
-    return stripeOnly && row?.refundReportedAt ? 0 : payment.amountCents - notChargedCents;
+    const returned = (row?.excessRefunds ?? []).reduce((sum, refund) => sum + refund.amountCents, 0);
+    return { chargedCents: stripeOnly && row?.refundReportedAt ? 0 : payment.amountCents - notChargedCents,
+      excessCents: Math.max(0, excessCents(payment, row) - returned) };
   };
+}
+/** The `chargedCents` of `stripeAmounts` alone. */
+export async function chargedAmounts(tx: Transaction, invoiceId: string) {
+  const amounts = await stripeAmounts(tx, invoiceId);
+  return (payment: ChargedPayment) => amounts(payment).chargedCents;
 }

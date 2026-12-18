@@ -22,6 +22,8 @@
   "checkoutRefusedBody": "A payer completed an online payment of {reported} for invoice {number} ({amount}), but billing couldn't record it. {reason}\n\nStripe payment: {paymentId}\n\nThe invoice can't be charged, voided or paid another way until an owner or admin settles this payment. Open the invoice in billing and choose Check with Stripe.",
   "checkoutDisputedSubject": "Payment dispute for invoice {number}",
   "checkoutDisputedBody": "A payer disputed an online payment of {reported} for invoice {number} ({amount}) with their bank. Billing hasn't recorded this payment on the invoice, so the dispute doesn't show there.\n\nStripe payment: {paymentId}\n\nAnswer the dispute in your Stripe dashboard before its deadline. If the payment still waits to be settled, recording it on the invoice also records the dispute.",
+  "disputeLostSubject": "Payment dispute lost for invoice {number}",
+  "disputeLostBody": "The gym lost a payment dispute, or a bank debit was returned, so the payer's bank took back {amount} of the payment for invoice {number}. Billing no longer counts that amount as received. The membership hasn't changed, and nothing charges the payer again by itself.\n\nTo collect the amount again, an owner or admin can open the invoice in billing and choose Collect again.",
   "checkoutMismatch.invoice": "The payment names another invoice.",
   "checkoutMismatch.customer": "Its Stripe customer isn't the one saved for this household.",
   "checkoutMismatch.currency": "It was made in another currency than the invoice.",

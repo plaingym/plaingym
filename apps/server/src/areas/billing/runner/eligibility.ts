@@ -35,6 +35,8 @@ export async function eligibility(tx: Transaction, gym: GymSettings, clock: Cloc
   // Stripe may hold this invoice's money already: staff say first whether a completed Checkout paid it.
   if (await openCheckoutReview(tx, invoice.id)) return skipped(checkoutReviewReason);
   if (invoice.needsReview) return skipped('needs_review');
+  // What a lost dispute took back is charged again only when staff do it.
+  if (mode !== 'staff' && invoice.collectsInvoiceId) return skipped('not_auto_collectable');
   if (mode !== 'staff' && invoice.dueOn > localDate(clock.now(), gym.timezone)) return skipped('not_due');
   if (mode === 'automatic' && invoice.kind !== 'cycle' && !await isAssignmentInvoice(tx, invoiceId))
     return skipped('not_auto_collectable');

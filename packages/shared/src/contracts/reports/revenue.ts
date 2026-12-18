@@ -3,8 +3,9 @@ import { z } from 'zod';
 import { currencySchema, idSchema } from '../common.js';
 import type { reportBucketSchema, reportRangeQuerySchema, ReportRangeQuery } from '../reports.js';
 
-// Discounts have negative payments and refunds. Aggregates can exceed a DB int32.
-export const revenueAmountsSchema = z.strictObject({ payments: z.int(), refunds: z.int(), net: z.int() });
+// Discounts have negative payments, refunds and reversals. Aggregates can exceed a DB int32.
+// `reversals` is what lost disputes took back; `net` is payments less refunds and reversals.
+export const revenueAmountsSchema = z.strictObject({ payments: z.int(), refunds: z.int(), reversals: z.int(), net: z.int() });
 export const revenueGroupSchema = revenueAmountsSchema.extend({
   kind: z.enum(['plan', 'signup_fee', 'charge_type', 'class_pack', 'other', 'discount', 'tax', 'unapplied']),
   id: idSchema.nullable(), name: z.string().nullable(),

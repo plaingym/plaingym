@@ -28,6 +28,11 @@ export const invoiceSchema = z.strictObject({
   needsReview: z.boolean(),
   disputeId: z.string().nullable(),
   disputeStatus: z.string().nullable(),
+  /**
+   * What lost disputes took out of the books of the invoice's own payment, absent when nothing was. The status stays paid
+   * or refunded: the money is collected again only with an invoice staff make for it (`collectAgainContract`).
+   */
+  reversedCents: amountCentsSchema.positive().optional(),
 }).superRefine((invoice, context) => {
   if ((invoice.status === 'draft') !== (invoice.number === null)) {
     context.addIssue({ code: 'custom', path: ['number'], message: 'Only drafts have no display number.' });
@@ -136,6 +141,23 @@ export const invoiceDetailSchema = z.strictObject({
    * left or a refund of them is pending; recording them as already refunded in Stripe is offered only with it.
    */
   stripeRefundLeftCents: amountCentsSchema.positive().optional(),
+  /**
+   * Each lost dispute's reversal of one of these payments, dated when the app recorded the loss; absent without one. With
+   * the payment's refunds it never passes the payment. One of a duplicate payment isn't part of `reversedCents`.
+   */
+  reversals: z.array(z.strictObject({ id: idSchema, paymentId: idSchema, ...moneySchema.shape,
+    amountCents: amountCentsSchema.positive(), reversedAt: instantSchema })).optional(),
+  /**
+   * Collecting reversed money again, shown on the invoice it was reversed on (`original` absent) and on each one-off made
+   * for it. `leftCents` is what is reversed on all of them and that no such one-off collects yet, not counting void ones;
+   * `invoices` are those one-offs, oldest first. Absent when nothing was reversed.
+   */
+  collectAgain: z.strictObject({
+    leftCents: amountCentsSchema.nonnegative(),
+    original: z.strictObject({ id: idSchema, number: z.int32().positive() }).optional(),
+    invoices: z.array(z.strictObject({ id: idSchema, number: z.int32().positive(), status: invoiceStatusSchema,
+      amountCents: amountCentsSchema.nonnegative() })),
+  }).optional(),
 }).superRefine((detail, context) => {
   for (const [index, line] of detail.lineItems.entries()) {
     if (line.currency !== detail.invoice.currency || line.invoiceId !== detail.invoice.id ||
@@ -152,6 +174,11 @@ export const invoiceDetailSchema = z.strictObject({
   for (const [index, refund] of detail.refunds.entries()) {
     if (refund.currency !== detail.invoice.currency || !paymentIds.has(refund.paymentId)) {
       context.addIssue({ code: 'custom', path: ['refunds', index], message: 'Refund must match an invoice payment.' });
+    }
+  }
+  for (const [index, reversal] of (detail.reversals ?? []).entries()) {
+    if (reversal.currency !== detail.invoice.currency || !paymentIds.has(reversal.paymentId)) {
+      context.addIssue({ code: 'custom', path: ['reversals', index], message: 'Reversal must match an invoice payment.' });
     }
   }
 });
@@ -194,6 +221,20 @@ export const recordStripeRefundContract = {
   permission: { kind: 'staff', capability: 'refunds.create' },
   params: z.strictObject({ invoiceId: idSchema }), body: recordStripeRefundRequestSchema,
   response: invoiceResponseSchema, successStatus: 200,
+} as const satisfies EndpointContract;
+/** The whole amount staff confirmed (`collectAgain.leftCents`): the request fails if it has changed since. */
+export const collectAgainRequestSchema = moneySchema.extend({ amountCents: amountCentsSchema.positive() });
+export type CollectAgainRequest = z.input<typeof collectAgainRequestSchema>;
+/**
+ * Owners and admins make one new one-off invoice, due today, for what lost disputes reversed and nothing collects yet. The
+ * request may name the original invoice or a one-off made for it. Nothing is charged or sent: the new invoice is collected
+ * like any other, with a card charge, a pay link or cash, and no automatic run ever charges it.
+ */
+export const collectAgainContract = {
+  method: 'post', path: '/api/billing/invoices/{invoiceId}/collect-again',
+  permission: { kind: 'staff', capability: 'refunds.create' },
+  params: z.strictObject({ invoiceId: idSchema }), body: collectAgainRequestSchema,
+  response: invoiceResponseSchema, successStatus: 201,
 } as const satisfies EndpointContract;
 /**
  * A check sends no `confirm` and records nothing. A record sends the payment and customer the check showed, and fails
@@ -279,7 +320,7 @@ export const invoiceListQuerySchema = paginationSchema.extend({
   status: invoiceStatusSchema.optional(),
   dueFrom: dateSchema.optional(),
   dueThrough: dateSchema.optional(),
-  dispute: z.literal('open').optional().describe('Only invoices with a non-terminal dispute.'),
+  dispute: z.enum(['open', 'lost']).optional().describe('`open`: only invoices with a non-terminal dispute. `lost`: only invoices with a payment a lost dispute reversed.'),
   refundOwed: z.literal('cash').optional().describe('Only invoices with a cancelled private lesson whose payment staff still owe back (cash, check or other, or a card or bank payment left to them by a Stripe disconnect), as the billing dashboard counts them.'),
 }).refine((value) => !value.dueFrom || !value.dueThrough || value.dueThrough >= value.dueFrom,
   'The due-date range must be increasing.');

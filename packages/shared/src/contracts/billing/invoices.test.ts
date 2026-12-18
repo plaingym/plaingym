@@ -2,7 +2,7 @@
 import { expect, it } from 'vitest';
 import { canStaff } from '@plaingym/shared';
 import { releaseInvoiceHoldContract as contract } from './invoices.js';
-import { invoiceLineItemSchema, invoiceListQuerySchema, recordFlaggedDebitContract, releaseInvoiceProcessingContract,
+import { collectAgainContract, invoiceLineItemSchema, invoiceListQuerySchema, recordFlaggedDebitContract, releaseInvoiceProcessingContract,
   settleCheckoutContract, voidInvoiceContract } from './invoices.js';
 
 const planId = '019a08bf-1234-7000-8000-000000000003';
@@ -35,8 +35,18 @@ it('carries a nullable plan on membership and signup-fee lines only', () => {
   expect(invoiceLineItemSchema.safeParse({ ...tax, planId }).success).toBe(false);
 });
 
-it('accepts only the explicit open-dispute filter', () => {
-  expect(invoiceListQuerySchema.parse({ dispute: 'open' }).dispute).toBe('open');
+it('lets only an owner or admin collect reversed money again, for the exact amount they confirmed', () => {
+  expect(collectAgainContract).toMatchObject({ method: 'post', path: '/api/billing/invoices/{invoiceId}/collect-again', successStatus: 201 });
+  for (const role of ['owner', 'admin', 'front_desk', 'coach'] as const)
+    expect(canStaff([role], collectAgainContract.permission.capability)).toBe(role === 'owner' || role === 'admin');
+  expect(collectAgainContract.body.parse({ amountCents: 700, currency: 'USD' })).toEqual({ amountCents: 700, currency: 'USD' });
+  for (const body of [{}, { amountCents: 700 }, { amountCents: 0, currency: 'USD' }, { amountCents: -1, currency: 'USD' },
+    { amountCents: 1.5, currency: 'USD' }, { amountCents: 700, currency: 'USD', charge: true }])
+    expect(collectAgainContract.body.safeParse(body).success).toBe(false);
+});
+
+it('accepts only the explicit dispute filters', () => {
+  for (const dispute of ['open', 'lost']) expect(invoiceListQuerySchema.parse({ dispute }).dispute).toBe(dispute);
   expect(invoiceListQuerySchema.parse({}).dispute).toBeUndefined();
   for (const dispute of ['true', 'false', true, false, 'closed', ''])
     expect(invoiceListQuerySchema.safeParse({ dispute }).success).toBe(false);

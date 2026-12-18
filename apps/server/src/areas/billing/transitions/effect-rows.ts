@@ -83,6 +83,12 @@ export async function findEffect(tx: Transaction, gymId: string, work: Transitio
     .orderBy(asc(effects.createdAt), asc(effects.id)).limit(1))[0];
 }
 
+/** Whether `work`'s invoice has an effect with exactly this instruction that never completed: it is still to run, or staff dismissed it. */
+export async function hasUncompleted(tx: Transaction, gymId: string, work: TransitionEffect): Promise<boolean> {
+  return (await tx.select({ id: effects.id }).from(effects).where(and(eq(effects.gymId, gymId), eq(effects.invoiceId, work.invoiceId),
+    eq(effects.kind, work.kind), eq(effects.work, work), isNull(effects.completedAt))).limit(1)).length > 0;
+}
+
 /**
  * Whether a failure notice is already queued for a failed debit: any dunning effect naming its attempt, or, for a debit
  * with no attempt row, one created at or after `since` (when the debit began).

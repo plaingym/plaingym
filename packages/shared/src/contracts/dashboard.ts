@@ -31,6 +31,8 @@ export const billingDashboardWidgetSchema = z.discriminatedUnion('id', [
   z.strictObject({ ...common, id: z.literal('upcoming_charges'), money: metricMoney, invoiceCount: count,
     from: dateSchema, through: dateSchema }).refine((value) => value.from <= value.through, 'Invalid date range'),
   z.strictObject({ ...common, id: z.literal('disputes'), money: metricMoney, count }),
+  // What disputes lost in the last `days` took out of the books, as the revenue report counts it. Shown only when there is one.
+  z.strictObject({ ...common, id: z.literal('lost_disputes'), money: metricMoney, count, days: z.literal(30) }),
 ]);
 /** A registry extension has a namespaced ID and a rendering kind the UI already knows. */
 export const extensionDashboardWidgetSchema = z.strictObject({

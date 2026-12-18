@@ -588,6 +588,35 @@ describe('portal billing routes', () => {
     expect((await server.request(`/api/portal/invoices/${f.other.id}/receipt`)).status).toBe(404);
     expect(render).toHaveBeenCalledOnce();
   });
+  it('shows the payer what a lost dispute returned, and asks only for the invoice staff made to collect it again', async () => {
+    const f = await fixture(), render = vi.fn(async (_input: PdfInput) => new Uint8Array([37, 80, 68, 70]));
+    const service = createPortalBillingService({ households: createMemberHouseholdContext(db.forGym), householdScope: db.forHousehold, clock: f.clock,
+      checkout: () => f.checkout, uploadsFor: () => async () => f.uploads, render });
+    const as = (principal: Principal) => portalApp(db, f, principal, createPortalBillingRoutes(service, () => receipts), f.clock);
+    const server = as(payerPrincipal(f)), receipt = `/api/portal/invoices/${f.paid.id}/receipt`;
+    const text = () => render.mock.lastCall![0].blocks.map(block => block.kind === 'text' ? block.text : '');
+    const list = async () => (await json(await server.request('/api/portal/invoices'), contracts.invoices.response)).data;
+    expect((await list()).every(row => !('reversedCents' in row))).toBe(true);
+    expect((await server.request(receipt)).status).toBe(200);
+    expect(text().filter(line => line.includes('Returned by the bank'))).toEqual([]);
+    await db.forGym(f.gymId, tx => tx.update(invoices).set({ disputeId: 'dp_portal', disputeStatus: 'lost', reversedCents: 700 }).where(eq(invoices.id, f.paid.id)));
+    // The invoice keeps its status, so the member is never told that it is due again.
+    expect((await list()).find(row => row.id === f.paid.id)).toMatchObject({ status: 'paid', amountCents: 1000, reversedCents: 700 });
+    const detail = await json(await server.request(`/api/portal/invoices/${f.paid.id}`), contracts.invoice.response);
+    expect(detail.data.invoice).toMatchObject({ id: f.paid.id, status: 'paid', reversedCents: 700 });
+    expect(JSON.stringify(detail)).not.toContain('dp_portal');
+    expect((await send(server, 'POST', `/api/portal/invoices/${f.paid.id}/checkout`)).status).toBe(409);
+    expect((await server.request(receipt)).status).toBe(200);
+    expect(text()).toEqual(expect.arrayContaining(['Total: $10.00', 'Returned by the bank: $7.00']));
+    const again = await factory('invoices', f.gymId, { householdId: f.household.id, number: 10, status: 'open', amountCents: 700,
+      dueOn: '2026-10-29', collectsInvoiceId: f.paid.id });
+    expect((await list()).filter(row => row.status === 'open').map(row => row.id)).toEqual([again.id, f.open.id]);
+    for (const other of [as(otherPayerPrincipal(f)), as(adultPrincipal(f))])
+      for (const id of [f.paid.id, again.id])
+        for (const [method, path] of routes(id).filter(([, path]) => path.includes(id))) expect((await send(other, method, path)).status, `${method} ${path}`).toBe(404);
+    expect((await send(server, 'POST', `/api/portal/invoices/${again.id}/checkout`)).status).toBe(200);
+    expect(await f.invoice(f.paid.id)).toMatchObject({ status: 'paid', checkoutSessionId: null, reversedCents: 700 });
+  });
   it('downloads a real PDF through the production routes in a demo sandbox and reuses its bounded copy', async () => {
     const f = await fixture(), uploads = demoUploads(f.uploads);
     configurePortalBilling({ checkout: f.checkout, receiptKey, uploadsFor: async () => uploads });

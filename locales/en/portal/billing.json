@@ -64,5 +64,7 @@
   "receiptPaid": "Paid on {date}",
   "receiptTotal": "Total: {amount}",
   "receiptRefunded": "Refunded: {amount}",
+  "receiptReversed": "Returned by the bank: {amount}",
+  "reversed": "Your bank returned {amount} of this payment to you.",
   "receiptFooter": "{gym} · Invoice #{number}"
 }

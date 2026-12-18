@@ -107,11 +107,11 @@ export function revenueTable(data: RevenueReportResponse['data']['currencies'][n
   const current = currentPeriod(data.buckets);
   const lines = data.buckets.flatMap(bucket => [
     ...bucket.groups.map(group => ({ cells: [...period(bucket, current), data.currency, text(group.kind), group.name ?? text(group.kind)],
-      amounts: [group.payments, group.refunds, group.net] })),
+      amounts: [group.payments, group.refunds, group.reversals, group.net] })),
     { cells: [...period(bucket, current), data.currency, text('total'), text('total')],
-      amounts: [bucket.totals.payments, bucket.totals.refunds, bucket.totals.net] },
+      amounts: [bucket.totals.payments, bucket.totals.refunds, bucket.totals.reversals, bucket.totals.net] },
   ]);
-  const columns = [...periodColumns(), text('currency'), text('groupType'), text('group'), text('payments'), text('refunds'), text('net')];
-  return { dateColumns: [0, 1], columns, textColumns: [5], money: { currency: data.currency, columns: [6, 7, 8], values: lines.map(line => line.amounts) },
+  const columns = [...periodColumns(), text('currency'), text('groupType'), text('group'), text('payments'), text('refunds'), text('lostDisputes'), text('net')];
+  return { dateColumns: [0, 1], columns, textColumns: [5], money: { currency: data.currency, columns: [6, 7, 8, 9], values: lines.map(line => line.amounts) },
     rows: lines.map(line => [...line.cells, ...line.amounts.map(value => minorUnitsToInput(value, data.currency))]) };
 }

@@ -3,7 +3,7 @@ import '@hono/zod-openapi';
 import { describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 // eslint-disable-next-line database/system-tables -- Integration tests inspect persistent delivery keys and change the gym email switch in their isolated database.
-import { auditEvents, emailDeliveries, gyms, invoices, jobs, members, memberships, paymentAttempts, paymentMethods, payments, staffRoles as staffRoleTable, uuidv7 } from '@plaingym/db';
+import { auditEvents, emailDeliveries, gyms, invoiceDisputeRecords, invoices, jobs, members, memberships, paymentAttempts, paymentMethods, payments, staffRoles as staffRoleTable, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { AppError, staffRoles, type StaffRole } from '@plaingym/shared';
@@ -283,6 +283,42 @@ describe('billing alerts with the real PostgreSQL queue and RLS', () => {
     await db.forGym(f.gymId, tx => tx.update(invoices).set({ disputeId: 'dp_next' }).where(eq(invoices.id, invoice.id)));
     await f.alerts.disputes(f.gymId); await drain(f.queue);
     expect(enqueue).toHaveBeenCalledTimes(1); expect(f.email.messages).toHaveLength(2);
+  });
+  it.each([['sent', undefined], ['possibly sent', new DeliveryError('unknown', 'SMTP delivery outcome is unknown')]] as const)(
+    'marks the dispute’s record once its alert was %s, so it isn’t scanned again after another takes its place on the invoice', async (_name, outcome) => {
+      const f = await fixture();
+      const invoice = await factory('invoices', f.gymId, { disputeId: 'dp_first', disputeStatus: 'open' });
+      for (const disputeId of ['dp_first', 'dp_second']) await factory('invoiceDisputeRecords', f.gymId, { invoiceId: invoice.id, disputeId, status: 'open' });
+      const marks = async () => Object.fromEntries((await db.forGym(f.gymId, tx => tx.select().from(invoiceDisputeRecords)))
+        .map(row => [row.disputeId, row.ownerAlertedAt]));
+      expect(await marks()).toEqual({ dp_first: null, dp_second: null });
+      if (outcome) f.email.respondNext(outcome);
+      await f.alerts.publishDispute(f.gymId, invoice.id, 'dp_first'); await drain(f.queue);
+      const first = f.clock.now();
+      expect(await marks()).toEqual({ dp_first: first, dp_second: null });
+      // The invoice names the other one from now on: only that one is still to be told.
+      await db.forGym(f.gymId, tx => tx.update(invoices).set({ disputeId: 'dp_second' }).where(eq(invoices.id, invoice.id)));
+      f.clock.advance(60_000);
+      const enqueue = vi.spyOn(f.queue, 'enqueue');
+      await f.alerts.disputes(f.gymId); await drain(f.queue);
+      expect(enqueue).toHaveBeenCalledTimes(1);
+      expect(enqueue).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ disputeId: 'dp_second' }), expect.anything());
+      expect(await marks()).toEqual({ dp_first: first, dp_second: f.clock.now() });
+      enqueue.mockClear();
+      await f.alerts.disputes(f.gymId);
+      expect(enqueue).not.toHaveBeenCalled();
+    });
+  it('tells the owner once of a dispute an earlier release alerted, whose record has no mark', async () => {
+    const f = await fixture();
+    const invoice = await factory('invoices', f.gymId, { disputeId: 'dp_old', disputeStatus: 'open' });
+    await f.alerts.disputes(f.gymId); await drain(f.queue);
+    expect(f.email.messages).toHaveLength(1);
+    // A second dispute has taken its place on the invoice since, and its record names no alert.
+    await factory('invoiceDisputeRecords', f.gymId, { invoiceId: invoice.id, disputeId: 'dp_old', status: 'open' });
+    await db.forGym(f.gymId, tx => tx.update(invoices).set({ disputeId: 'dp_new' }).where(eq(invoices.id, invoice.id)));
+    for (let scan = 0; scan < 2; scan++) { await f.alerts.disputes(f.gymId); await drain(f.queue); }
+    expect(f.email.messages).toHaveLength(2);
+    expect(await f.readJobs()).toHaveLength(2);
   });
   it('never sends or scans a test-mode dispute a switch to live closed, even with its alert already queued', async () => {
     const f = await fixture();

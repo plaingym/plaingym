@@ -49,7 +49,8 @@ Every notice sends through `createEmailDeliveries`, under the key
 `billing.<purpose>:<object>:<generation>:<recipient hash>`. Member notices use `receipt` or `dunning`.
 Staff notices use the purpose for that notice, such as `refund_missing` with the missing refund's ID.
 The object is the invoice, payment or refund the notice concerns. The generation is the persisted
-work that asked for it: the effect, or the receipt job for a requested resend. So a repeated job sends
+work that asked for it: the effect, or the receipt job for a requested resend. Only `dispute_lost` names the invoice there
+instead, beside the dispute's ID, since a dispute can queue it more than once (Disputes, below). So a repeated job sends
 nothing more, each new failure or resend has its own key, and a member's address changed between retries
 gets no second notice. A member notice's key holds no address, so an erased member's address leaves
 nothing in delivery records (`infra/email/README.md`). A staff notice tries every recipient before it fails, so one refused address
@@ -154,16 +155,16 @@ Owners and admins settle the review (`settle-checkout`, `../payments.README.md`)
 which rechecks under the lock that the review is still open, so two staff members can't settle it twice:
 
 * `recordRefusedCheckout` pays the invoice for its own amount, as `cardSucceeded` does, stores what Stripe took
-  beside it, and puts the dispute the review keeps (below), as Stripe reports it now, on the invoice. It is ignored when
-  a refund or a dispute was reported since Stripe was read.
+  beside it, and puts the disputes the review keeps (below), as Stripe reports them now, on the invoice. It is ignored
+  when a refund or a dispute was reported since Stripe was read.
 * `releaseRefusedCheckout` clears the session if the invoice still stores it, and records nothing. The invoice can be
   collected, voided or paid by hand, and staff refund the payment in Stripe.
 
 A refund Stripe reports for a payment still waiting only marks the review (`refund_reported_at`), and one for a payment
 let go of records nothing. A dispute of either is kept on the review with its latest status (`disputeRefusedCheckout`,
-`dispute_id`, `dispute_status`, audited as `billing.checkout.refused_disputed`), so its event is done and recording the
-payment finds it however much later that is. Staff get one `checkout_disputed` notice, unless the dispute is already
-final. A payment already recorded on the invoice it names, while the invoice whose page it paid has the review, takes its
+audited as `billing.checkout.refused_disputed`), so its event is done and recording the payment finds it however much
+later that is: the first one in `dispute_id` and `dispute_status`, any others in `other_disputes`. Staff get one
+`checkout_disputed` notice per dispute, unless it is already final when it is first reported. A payment already recorded on the invoice it names, while the invoice whose page it paid has the review, takes its
 refunds and disputes there as usual, before and after staff let go of that page.
 
 A payment recorded in the invoice's currency takes refunds and disputes like any other, with these differences:
@@ -175,19 +176,59 @@ A payment recorded in the invoice's currency takes refunds and disputes like any
   for a 100.00 invoice a refund of 50.00 records nothing, and the next one counts in full. The writer passes Stripe's
   whole list, and `applyOverpaidRefund` records only the part of a refund the others leave. When one fails, what another
   one's row no longer returns ends too (`canceled`, audited as `billing.refund.replaced`), so the order of the reports
-  never matters. Refunds the app sends, and those staff recorded by hand (below), count in full.
+  never matters. Refunds the app sends, and those staff recorded by hand (below), count in full. Refunds within the
+  excess have no `refunds` row, so the review keeps the list of all that give it back (`excess_refunds`, audited as
+  `billing.checkout.refused_refunded`), from when staff record the payment on. What they leave of the excess, lost
+  disputes take before they take anything of the invoice's amount (below).
 
 One recorded from another currency can be refunded in Stripe only (`refund_in_stripe_only`). Its refunds add no
 `refunds` row and leave the invoice paid: the review is marked as refunded only while Stripe's succeeded refunds return all it took, so a partial or failed
-one doesn't count. `chargedAmounts` (`../refused-checkout.ts`) turns both rules into what there is to give back of each
-payment, which a cancelled private lesson's refund, what staff still owe (`../alerts/refund-owed.ts`) and a lost
-dispute's share all start from. Switching from test to live ends open reviews (`clearTestReviews`, `test_cleared`).
+one doesn't count. `stripeAmounts` (`../refused-checkout.ts`) turns these rules into what there is to give back of each
+payment and what is left of the excess beside it, which a cancelled private lesson's refund, what staff still owe
+(`../alerts/refund-owed.ts`) and a lost dispute's share all start from, so a change of the mark also settles the payment's
+reversals again (below). Switching from test to live ends open reviews (`clearTestReviews`, `test_cleared`).
+
+## Disputes
+
+`recordDispute(context, { payment, dispute })` (`disputes.ts`) records a dispute's current status on its payment's invoice,
+under the invoice's lock, with a `billing.invoice.disputed` audit. Webhooks and the restore check reach it through the
+writer in `../disputes-refunds.ts`, which also publishes the owner's alert of a dispute new to the invoice. An invoice can
+have several disputes, and each has its own `invoice_dispute_records` row with its status, payment and amount. The invoice
+names one of them (`dispute_id`, `dispute_status`): an open one as long as it has any, else the one recorded last. A won,
+lost or closed dispute never reopens, so a repeated or late report changes nothing.
+
+The first report that a dispute is lost takes its money out of the books (`settleReversals`), also when nothing was reported
+of it before, as with a returned bank debit:
+
+* The record keeps what the dispute reversed (`reversed_amount_cents`) and when the app recorded the loss (`reversed_at`),
+  audited as `billing.invoice.dispute_reversed`. It is the disputed amount, the whole payment when that isn't known or is at
+  least 99% of it, and at most what the payment's refunds (pending ones too) and its other reversals leave. So refunds and
+  reversals together never pass the payment. Every refund recorded later settles the reversals again: one that succeeds lowers
+  them and one that fails raises them, and the day stays.
+* Of a payment Stripe took more for than the invoice (above), the record keeps what the dispute is really over
+  (`disputed_amount_cents`), also when that is more than the payment, and the disputes take first what refunds left of the
+  excess (`takenByDisputes`, `../dispute-records.ts`). Of 150.00 taken for a 100.00 invoice, a loss of 50.00 reverses
+  nothing and one of 120.00 reverses 70.00. A refund of 30.00 made in Stripe leaves 20.00 of the excess, so that loss then
+  reverses 100.00, whichever is reported first, and 70.00 again if the refund fails.
+* `invoices.reversed_cents` is the total over the payment that settled the invoice. A duplicate payment's reversal isn't part
+  of it.
+* The invoice keeps its status, paid or refunded. The charge run, retries, dunning and membership pauses take only unpaid
+  invoices, so none of them touches it, and the membership stays as it is.
+* Owners and admins get one `dispute_lost` notice per dispute (`disputeLostSubject` in `locales/en/billing/transitions.json`).
+  One whose whole amount a refund took before it was sent, or whose payment a switch to live marked as a test one, says
+  nothing and completes under the invoice's lock. If that refund then fails, the reversal comes back and queues the notice
+  again, unless one is still to be sent or staff dismissed it. The delivery key is the dispute's, so nobody gets two.
+
+A dispute that was already lost when the app was upgraded is final, so it gets no reversal. Staff collect reversed money
+again with a new invoice (`../payments.README.md`, Collecting a reversed payment again).
+
+## Payment transitions
 
 `createInvoiceTransitions({ scope?, clock?, paymentsFor? })` implements the frozen
 `InvoiceTransitions` interface. Its billing-local type, `BillingInvoiceTransitions`,
 widens `processingFailed` to accept every normalized Checkout failure code and
-adds `releaseProcessing`, `recordFlaggedDebit` and the Checkout review's four
-transitions (above). Issued invoices are locked for every payment, failure and
+adds `releaseProcessing`, `recordFlaggedDebit`, `recordDispute` and the Checkout review's four
+transitions (both above). Issued invoices are locked for every payment, failure and
 refund. Processor intent/Charge IDs and local payment/refund UUIDs deduplicate commands. Reusing an identity with different money or ownership is
 a conflict. Payment timestamps can differ between a runner result and a webhook;
 the first accepted timestamp is retained. A missing attempt ID on a Checkout or
@@ -511,8 +552,7 @@ after commit for immediate proration/fee collection. Staff may deliberately
 retry a declined one-off through the runner's user-attributed charge option.
 Provider failures remain pending for reconciliation; skips carry reason codes,
 and daily failures retain their invoice ID and message. Dispute reconciliation
-matches webhook rules (reject a different dispute, preserve won/lost, audit
-`billing.invoice.disputed` before/after); it does not change payment state here.
+uses the same `recordDispute` as webhooks (Disputes, above).
 
 An additional card payment reserves its full duplicate refund, tagged in the same
 transaction, and queues a staff notice. The worker reconciles existing refunds before

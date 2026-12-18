@@ -89,7 +89,9 @@ Stripe before paying anything back.
 What a lost dispute took of a payment is left out, as the bank repaid its payer, and the rest is asked for
 (`lostToDispute`, from `disputed_amount_cents` in the dispute's record). A lost dispute recorded without its amount, by an
 older release or because Stripe reported it in another currency, counts as the whole payment, and so does one Stripe
-reports at 99% or more of the payment (exchange rates can make it report 79.93 of 80.00). A payment with an open dispute stays in the amount, and the alert first says that it is disputed and to check the dispute in
+reports at 99% or more of the payment (exchange rates can make it report 79.93 of 80.00). When Stripe took more than the
+lesson's invoice, lost disputes take what its refunds left of that excess first (`stripeAmounts`,
+`../transitions/README.md`), and only the rest is left out here. A payment with an open dispute stays in the amount, and the alert first says that it is disputed and to check the dispute in
 Stripe. So does a lost dispute an older release recorded without its payment, since nothing says which payment it repaid.
 Of a payment staff recorded from a Checkout that didn't match its invoice, only what Stripe took is asked for
 (`chargedAmounts`, `../transitions/README.md`). One Stripe took in another currency can't be refunded by the app, so it is
@@ -107,7 +109,11 @@ and webhook replay.
 The dispute query excludes invoices with a matching `billing.alert.dispute.sent`
 audit event (gym, invoice target type/ID and JSON dispute ID); the permanent queue
 key remains the final guard against concurrent scans. Resolved but unreported
-disputes remain eligible. A different dispute on the same invoice is eligible too.
+disputes remain eligible. An invoice names one of its disputes; the scan finds the others
+through their records (`unalertedOtherDisputes`), so the owner hears of each once. For those it reads no audit: a record's
+`owner_alerted_at` says that the owner was told, set with the alert's outcome audit, `.sent` or `.uncertain`. One that an
+earlier release alerted has no mark, so the scan keeps finding it, and the permanent keys keep it from being sent again. That a lost
+dispute took its money out of the books is a separate staff notice (`dispute_lost`, `../transitions/README.md`).
 A Stripe test-mode dispute is never alerted (`testModeDispute` in `disputes.query.ts`),
 read from the dispute's `invoice_dispute_records` row (one per invoice and dispute ID):
 one a switch from test to live closed (the switch sets its `test_closed_at` beside
