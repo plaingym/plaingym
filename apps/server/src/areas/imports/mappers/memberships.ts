@@ -180,7 +180,8 @@ async function analyze(tx: Reader, rows: readonly CsvRow[], plan: ImportPlanRequ
             && !exempt.has(item.id) && anchoredDate(item.nextDueOn, billingDay!) !== item.nextDueOn))
             fail('nextDueOn', 'conflict', 'existingScheduleConflict');
         }
-        Object.assign(values, { memberId: member.id, householdId: home.id, planId: selectedPlan.id,
+        Object.assign(values, { member: `${member.firstName} ${member.lastName}`.trim(),
+          memberId: member.id, householdId: home.id, planId: selectedPlan.id,
           householdRevision: home.revision, planRevision: selectedPlan.revision,
           membershipId: duplicates.length === 1 ? duplicates[0]!.id : null, membershipRevision: duplicates.length === 1 ? duplicates[0]!.revision : null,
           amountCents: source.amountCents ?? selectedPlan.amountCents, currency: selectedPlan.currency, interval,

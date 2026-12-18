@@ -10,6 +10,7 @@ import { FakeJobs } from '../../../infra/jobs/index.js';
 import { FakeUploads } from '../../../infra/storage/index.js';
 import { autoMatch, csvLine, parseCsv } from '../pipeline.csv.js';
 import { createImportPipeline } from '../pipeline.js';
+import { reviewNoticeJob, reviewNoticeKey } from '../../credentials/review.js';
 import { credentialsMapper } from './credentials.js';
 import { message } from './credentials.parse.js';
 import type { MapperContext } from './registry.js';
@@ -56,20 +57,22 @@ function services() {
     const plan: ImportPlanRequest = { uploadId: upload.id, mapper: 'credentials', duplicatePolicy: options.policy ?? 'error',
       mapping: autoMatch(parseCsv(text).columns) };
     return { preview: () => pipeline.preview(actor, plan, { limit: 100, offset: 0 }, 'America/Vancouver'),
-      async run(dryRun = false) {
+      /** Starts and runs the import; `waiting` happens between the two, while the run is queued. */
+      async run(dryRun = false, waiting?: () => Promise<void>) {
         const job = await pipeline.start(actor, { ...plan, dryRun }, 'America/Vancouver');
+        await waiting?.();
         await pipeline.run(gym, job.id);
         return { job: await pipeline.get(gym, job.id), errors: await pipeline.errors(gym, job.id, { limit: 100, offset: 0 }) };
       } };
   }
-  return { load, storage };
+  return { load, storage, jobs, pipeline };
 }
-/** A record holding a stored proof file, as staff attaching one leaves it. */
+/** A record holding a stored proof file, as staff attaching one leaves it, made before any run the test starts. */
 async function withProof(storage: Map<string, FakeUploads>, fields: Partial<typeof credentialRecords.$inferInsert>) {
   const key = `${gymId}/credentials/${uuidv7()}`;
   if (!storage.has(gymId)) storage.set(gymId, new FakeUploads(gymId, clock));
   await storage.get(gymId)!.put(key, new Uint8Array([1]), 'image/png');
-  const record = await factory('credentialRecords', gymId, { ...fields, proofKey: key });
+  const record = await factory('credentialRecords', gymId, { createdAt: new Date('2026-01-15T12:00:00Z'), ...fields, proofKey: key });
   return { record, key, deleted: async () => !!(await storage.get(gymId)!.head(key))?.deletedAt };
 }
 const audited = (action: string) => database.forGym(gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, action)));
@@ -270,6 +273,217 @@ describe('credential records from a CSV', () => {
     expect(job).toMatchObject({ committedRows: 0, errorCount: 1 });
     expect(await records()).toEqual([expect.objectContaining({ id: current.record.id, proofKey: current.key })]);
     expect(await current.deleted()).toBe(false);
+  });
+
+  describe('a holder\'s rows more than a chunk apart', () => {
+    /** Rows that fill the rest of a chunk of 100 with errors, so the next row opens the following chunk. */
+    const filler = (count: number): Cells[] => Array.from({ length: count }, (_, index) =>
+      ({ email: `nobody-${index}@example.test`, credentialType: 'Governing body membership', expiresOn: '2027-01-01' }));
+
+    it('releases a verified submission\'s file when a later record from the file committed in an earlier chunk', async () => {
+      const f = await fixture(), source = services(), user = await factory('authUser', gymId);
+      const pending = await withProof(source.storage, { typeId: f.body.id, memberId: f.member.id, expiresOn: '2027-06-30', status: 'pending' });
+      const row = (expiresOn: string) => ({ email: f.member.email!, credentialType: f.body.id, expiresOn });
+      // Row 1 is the later record (chunk one); the submission it renews is verified 101 rows on (chunk two).
+      const { job } = await (await source.load([row('2028-06-30'), ...filler(99), row('2027-06-30')], { policy: 'update', userId: user.id })).run();
+      expect(job).toMatchObject({ totalRows: 101, committedRows: 2, errorCount: 99 });
+      expect((await records()).find(item => item.id === pending.record.id)).toMatchObject({ status: 'current', proofKey: null });
+      expect(await pending.deleted()).toBe(true);
+    });
+
+    it('keeps the file when the file\'s record in the earlier chunk expires before the verified one', async () => {
+      const f = await fixture(), source = services(), user = await factory('authUser', gymId);
+      const pending = await withProof(source.storage, { typeId: f.body.id, memberId: f.member.id, expiresOn: '2027-06-30', status: 'pending' });
+      const row = (expiresOn: string) => ({ email: f.member.email!, credentialType: f.body.id, expiresOn });
+      await (await source.load([row('2026-06-30'), ...filler(99), row('2027-06-30')], { policy: 'update', userId: user.id })).run();
+      expect(await pending.deleted()).toBe(false);
+    });
+
+    it('keeps the file when the earlier chunk only touched a record that was already current', async () => {
+      const f = await fixture(), source = services(), user = await factory('authUser', gymId);
+      const held = await withProof(source.storage, { typeId: f.body.id, memberId: f.member.id, expiresOn: '2028-06-30' });
+      const pending = await withProof(source.storage, { typeId: f.body.id, memberId: f.member.id, expiresOn: '2027-06-30', status: 'pending' });
+      const row = (expiresOn: string) => ({ email: f.member.email!, credentialType: f.body.id, expiresOn });
+      await (await source.load([row('2028-06-30'), ...filler(99), row('2027-06-30')], { policy: 'update', userId: user.id })).run();
+      expect((await records()).find(item => item.id === pending.record.id)).toMatchObject({ status: 'current', proofKey: pending.key });
+      expect([await held.deleted(), await pending.deleted()]).toEqual([false, false]);
+    });
+
+    it('keeps the file when the earlier chunk\'s new record renewed a different record', async () => {
+      const f = await fixture(), source = services(), user = await factory('authUser', gymId);
+      const renewed = await withProof(source.storage, { typeId: f.body.id, memberId: f.member.id, expiresOn: '2027-12-31' });
+      const pending = await withProof(source.storage, { typeId: f.body.id, memberId: f.member.id, expiresOn: '2027-06-30', status: 'pending' });
+      const row = (expiresOn: string) => ({ email: f.member.email!, credentialType: f.body.id, expiresOn });
+      await (await source.load([row('2028-06-30'), ...filler(99), row('2027-06-30')], { policy: 'update', userId: user.id })).run();
+      expect([await renewed.deleted(), await pending.deleted()]).toEqual([true, false]);
+    });
+
+    it('releases the file a submission verified in the earlier chunk replaces, as approving both in one chunk does', async () => {
+      const f = await fixture(), source = services(), user = await factory('authUser', gymId);
+      const later = await withProof(source.storage, { typeId: f.body.id, memberId: f.member.id, expiresOn: '2028-06-30', status: 'pending' });
+      const earlier = await withProof(source.storage, { typeId: f.body.id, memberId: f.member.id, expiresOn: '2027-06-30', status: 'pending' });
+      const row = (expiresOn: string) => ({ email: f.member.email!, credentialType: f.body.id, expiresOn });
+      await (await source.load([row('2028-06-30'), ...filler(99), row('2027-06-30')], { policy: 'update', userId: user.id })).run();
+      expect([await later.deleted(), await earlier.deleted()]).toEqual([false, true]);
+    });
+
+    it('releases that file also when the later submission was sent in after the run was started', async () => {
+      const f = await fixture(), source = services(), user = await factory('authUser', gymId);
+      await withProof(source.storage, { typeId: f.body.id, memberId: f.member.id, expiresOn: '2027-12-31' });
+      const earlier = await withProof(source.storage, { typeId: f.body.id, memberId: f.member.id, expiresOn: '2027-06-30', status: 'pending' });
+      const row = (expiresOn: string) => ({ email: f.member.email!, credentialType: f.body.id, expiresOn });
+      const loaded = await source.load([row('2028-06-30'), ...filler(99), row('2027-06-30')], { policy: 'update', userId: user.id });
+      await loaded.run(false, async () => {
+        clock.advance(60_000);
+        await withProof(source.storage, { typeId: f.body.id, memberId: f.member.id, expiresOn: '2028-06-30', status: 'pending', createdAt: clock.now() });
+        clock.advance(60_000);
+      });
+      expect(await earlier.deleted()).toBe(true);
+    });
+
+    it('keeps the file when a colleague adds or approves a later record by hand while the run waits', async () => {
+      const f = await fixture(), source = services(), user = await factory('authUser', gymId), colleague = await factory('authUser', gymId);
+      const pending = await withProof(source.storage, { typeId: f.body.id, memberId: f.member.id, expiresOn: '2027-06-30', status: 'pending' });
+      const loaded = await source.load([{ email: f.member.email!, credentialType: f.body.id, expiresOn: '2027-06-30' }],
+        { policy: 'update', userId: user.id });
+      const { job } = await loaded.run(false, async () => {
+        clock.advance(60_000);
+        const byHand = { typeId: f.body.id, memberId: f.member.id, verifiedBy: colleague.id, verifiedAt: clock.now() };
+        await factory('credentialRecords', gymId, { ...byHand, expiresOn: '2028-06-30', createdAt: clock.now() });
+        await factory('credentialRecords', gymId, { ...byHand, expiresOn: '2029-06-30', createdAt: new Date('2026-01-15T12:00:00Z') });
+        clock.advance(60_000);
+      });
+      expect(job).toMatchObject({ committedRows: 1, errorCount: 0 });
+      expect((await records()).find(item => item.id === pending.record.id)).toMatchObject({ status: 'current', proofKey: pending.key });
+      expect(await pending.deleted()).toBe(false);
+    });
+
+    it('releases the file of the record they renew once, whatever order the file gives them', async () => {
+      const f = await fixture(), source = services();
+      const current = await withProof(source.storage, { typeId: f.body.id, memberId: f.member.id, expiresOn: '2026-06-30' });
+      const row = (expiresOn: string) => ({ email: f.member.email!, credentialType: f.body.id, expiresOn });
+      await (await source.load([row('2028-06-30'), ...filler(99), row('2027-06-30')])).run();
+      expect((await records()).map(item => item.expiresOn).sort()).toEqual(['2026-06-30', '2027-06-30', '2028-06-30']);
+      expect(await current.deleted()).toBe(true);
+      expect(await audited('credential.proof.deleted')).toHaveLength(1);
+    });
+  });
+
+  describe('a record that never expires', () => {
+    const dated = (source: ReturnType<typeof services>, f: Awaited<ReturnType<typeof fixture>>, issuedOn: string, expiresOn: string) =>
+      withProof(source.storage, { typeId: f.course.id, memberId: f.member.id, issuedOn, expiresOn });
+    // The course stopped expiring, and its earlier records kept the dates they had.
+    it('renews only a dated record issued on or before it', async () => {
+      const f = await fixture(), source = services();
+      const older = await dated(source, f, '2024-03-01', '2025-03-01'), newer = await dated(source, f, '2026-03-01', '2027-03-01');
+      const { job } = await (await source.load([{ email: f.member.email!, credentialType: f.course.id, issuedOn: '2025-06-01' }])).run();
+      expect(job).toMatchObject({ committedRows: 1, errorCount: 0 });
+      expect([await older.deleted(), await newer.deleted()]).toEqual([true, false]);
+      const renewed = await audited('credential.record.renewed');
+      expect(renewed).toEqual([expect.objectContaining({ before: { renews: older.record.id } })]);
+    });
+
+    it('renews nothing when it has no issue date', async () => {
+      const f = await fixture(), source = services();
+      const older = await dated(source, f, '2024-03-01', '2025-03-01'), newer = await dated(source, f, '2026-03-01', '2027-03-01');
+      await (await source.load([{ email: f.member.email!, credentialType: f.course.id }])).run();
+      expect([await older.deleted(), await newer.deleted()]).toEqual([false, false]);
+      expect(await audited('credential.record.renewed')).toEqual([]);
+      expect(await audited('credential.record.added')).toHaveLength(1);
+    });
+
+    it('renews nothing when the dated record has no issue date', async () => {
+      const f = await fixture(), source = services();
+      const undated = await withProof(source.storage, { typeId: f.course.id, memberId: f.member.id, issuedOn: null, expiresOn: '2025-03-01' });
+      await (await source.load([{ email: f.member.email!, credentialType: f.course.id, issuedOn: '2026-01-01' }])).run();
+      expect(await undated.deleted()).toBe(false);
+    });
+  });
+
+  describe('the notice to a holder whose submission an import verifies', () => {
+    const notices = (jobs: FakeJobs) => jobs.jobs.filter(job => job.name === reviewNoticeJob);
+
+    it('is queued once the chunk has committed, and not for a record that stays waiting', async () => {
+      const f = await fixture(), source = services(), user = await factory('authUser', gymId);
+      const pending = await withProof(source.storage, { typeId: f.body.id, memberId: f.member.id, expiresOn: '2027-06-30', status: 'pending' });
+      const row = { email: f.member.email!, credentialType: f.body.id, expiresOn: '2027-06-30' };
+      await (await source.load([row], { policy: 'skip', userId: user.id })).run();
+      await (await source.load([row], { policy: 'update', userId: user.id })).run(true);
+      expect(notices(source.jobs)).toEqual([]);
+      await (await source.load([row], { policy: 'update', userId: user.id })).run();
+      expect(notices(source.jobs)).toEqual([expect.objectContaining({ payload: { recordId: pending.record.id },
+        options: expect.objectContaining({ gymId, idempotencyKey: reviewNoticeKey(pending.record.id) }) })]);
+    });
+
+    it('is not queued when the chunk rolls back', async () => {
+      const f = await fixture(), source = services(), user = await factory('authUser', gymId);
+      await withProof(source.storage, { typeId: f.body.id, memberId: f.member.id, expiresOn: '2027-06-30', status: 'pending' });
+      const failing = vi.spyOn(credentialsMapper, 'commit').mockImplementationOnce(async (tx, rows, context) => {
+        await commit(tx, rows, context);
+        throw new Error('after the writes');
+      });
+      await (await source.load([{ email: f.member.email!, credentialType: f.body.id, expiresOn: '2027-06-30' }],
+        { policy: 'update', userId: user.id })).run();
+      failing.mockRestore();
+      expect(notices(source.jobs)).toEqual([]);
+    });
+
+    it('is not queued for a system import, which verifies nobody', async () => {
+      const f = await fixture(), source = services();
+      const pending = await withProof(source.storage, { typeId: f.body.id, memberId: f.member.id, expiresOn: '2027-06-30', status: 'pending' });
+      const queued = vi.fn(async () => undefined);
+      const document = parseCsv(csv([{ email: f.member.email!, credentialType: f.body.id, expiresOn: '2027-06-30' }]));
+      const plan: ImportPlanRequest = { uploadId: uuidv7(), mapper: 'credentials', mapping: autoMatch(document.columns), duplicatePolicy: 'update' };
+      const context: MapperContext = { gymId, actor: { kind: 'system' }, clock, runId: uuidv7(), timezone: 'America/Vancouver',
+        sourceRows: document.rows, enqueue: queued };
+      await database.forGym(gymId, async tx => {
+        const planned = (await credentialsMapper.analyze(tx, document.rows, plan, context)).map(row => ({ ...row, action: 'update' as const }));
+        await commit(tx, planned, context);
+      });
+      expect((await records()).find(item => item.id === pending.record.id)).toMatchObject({ status: 'current' });
+      expect(queued).not.toHaveBeenCalled();
+    });
+
+    it('goes once when the run is delivered again after its chunk committed', async () => {
+      const f = await fixture(), source = services(), user = await factory('authUser', gymId);
+      const pending = await withProof(source.storage, { typeId: f.body.id, memberId: f.member.id, expiresOn: '2027-06-30', status: 'pending' });
+      const { job } = await (await source.load([{ email: f.member.email!, credentialType: f.body.id, expiresOn: '2027-06-30' }],
+        { policy: 'update', userId: user.id })).run();
+      await source.pipeline.run(gymId, job.id);
+      await source.pipeline.run(gymId, job.id);
+      expect(notices(source.jobs)).toEqual([expect.objectContaining({ payload: { recordId: pending.record.id } })]);
+    });
+
+    it('is queued with the chunk: a queue that fails keeps the submission waiting and no notice is lost', async () => {
+      const f = await fixture(), source = services(), user = await factory('authUser', gymId);
+      const pending = await withProof(source.storage, { typeId: f.body.id, memberId: f.member.id, expiresOn: '2027-06-30', status: 'pending' });
+      // The import's own job is queued as usual; the first notice fails.
+      const original = source.jobs.enqueue.bind(source.jobs);
+      let failed = false;
+      const failing = vi.spyOn(source.jobs, 'enqueue').mockImplementation(async (name, payload, options, transaction) => {
+        if (name === reviewNoticeJob && !failed) { failed = true; throw new Error('queue down'); }
+        return original(name, payload, options, transaction);
+      });
+      const loaded = await source.load([{ email: f.member.email!, credentialType: f.body.id, expiresOn: '2027-06-30' }],
+        { policy: 'update', userId: user.id });
+      const first = await loaded.run();
+      failing.mockRestore();
+      expect(first.job).toMatchObject({ committedRows: 0, errorCount: 1 });
+      expect((await records()).find(item => item.id === pending.record.id)).toMatchObject({ status: 'pending', proofKey: pending.key });
+      expect(notices(source.jobs)).toEqual([]);
+      // Importing the row again verifies it and queues its notice in the same transaction.
+      await (await source.load([{ email: f.member.email!, credentialType: f.body.id, expiresOn: '2027-06-30' }],
+        { policy: 'update', userId: user.id })).run();
+      expect(notices(source.jobs)).toHaveLength(1);
+    });
+  });
+
+  it('keeps a preview row the same size however many rows the file has for one holder', async () => {
+    const f = await fixture();
+    const day = (index: number) => new Date(Date.UTC(2030, 0, 1 + index)).toISOString().slice(0, 10);
+    const planned = await analyzed(Array.from({ length: 250 }, (_, index) => ({ email: f.member.email!, credentialType: f.body.id, expiresOn: day(index) })));
+    const sizes = planned.map(row => JSON.stringify(row.values).length);
+    expect(Math.max(...sizes)).toBe(Math.min(...sizes));
   });
 
   it('never matches another gym\'s members or types, and writes only to its own gym', async () => {

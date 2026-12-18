@@ -10,7 +10,7 @@ import { clock as defaultClock } from '../../core/clock.js';
 import { currentLanguage, currentLocale, withLocale, type Locale } from '../../core/language.js';
 import { readStaffLocale } from '../../core/tenancy-locale.js';
 import type { MutationContext } from '../../core/interfaces/common.js';
-import type { Jobs } from '../../infra/jobs/index.js';
+import { withJobTransaction, type JobTransaction, type Jobs } from '../../infra/jobs/index.js';
 import type { Payments } from '../../infra/payments/index.js';
 import type { Uploads } from '../../infra/storage/index.js';
 import { releaseFiles } from '../../infra/storage/release.js';
@@ -79,6 +79,9 @@ export function createImportPipeline(options: PipelineOptions) {
     credentialsMapper]);
   const key = (gymId: string, id: string, file: string) => store.key(gymId, 'runs', id, file);
   const stateKey = (gymId: string, id: string, index: number) => key(gymId, id, `state-${String(index).padStart(8, '0')}.json`);
+  /** Lets a mapper queue a job in its chunk's transaction: the worker sees it once the chunk commits, a rollback drops it. */
+  const enqueueIn = (transaction: JobTransaction, timezone: string): NonNullable<MapperContext['enqueue']> =>
+    async (name, payload, jobOptions) => { await options.jobs.enqueue(name, payload, { gymId: transaction.gymId, timezone, ...jobOptions }, transaction); };
   const runWhere = (gymId: string, id: string) => and(eq(importRuns.gymId, gymId), eq(importRuns.id, id));
   const findRun = (gymId: string, id: string) => scope(gymId, async (tx) =>
     (await tx.select().from(importRuns).where(runWhere(gymId, id)))[0]);
@@ -481,7 +484,8 @@ export function createImportPipeline(options: PipelineOptions) {
       const document = await load(gymId, saved.input), mapper = mappers.get(saved.input.mapper);
       // `start` took the row count from the upload's metadata: never run chunks against a file with a different count.
       if (document.rows.length !== saved.totalRows) throw new Error('Upload does not match the run');
-      const context: MapperContext = { gymId, actor: saved.actor, clock, runId: id, timezone: saved.timezone, sourceRows: document.rows };
+      const context: MapperContext = { gymId, actor: saved.actor, clock, runId: id, timezone: saved.timezone, sourceRows: document.rows,
+        startedAt: saved.createdAt };
       const chunks = await scope(gymId, (tx) => tx.select().from(importChunks)
         .where(and(eq(importChunks.gymId, gymId), eq(importChunks.runId, id))).orderBy(asc(importChunks.position)));
       for (const chunk of chunks) {
@@ -490,7 +494,8 @@ export function createImportPipeline(options: PipelineOptions) {
         const prepared = await mapper.prepare?.(source, saved.input, context) ?? context;
         async function commitChunk(failure?: ChunkResult): Promise<void> {
           const releasedFiles: string[] = [];
-          await scope(gymId, async (tx) => {
+          await withJobTransaction(scope, gymId, async (transaction) => {
+            const { tx } = transaction;
             // A short run-row lock serializes deliveries and counters. Domain writes, chunk result and
             // aggregate progress commit together; a restarted worker never depends on storage checkpoints.
             const [run] = await tx.select().from(importRuns).where(runWhere(gymId, id)).for('update');
@@ -504,7 +509,8 @@ export function createImportPipeline(options: PipelineOptions) {
               if (planned.length !== source.length || planned.some((row, index) => row.rowNumber !== source[index]!.rowNumber))
                 throw new Error('Invalid mapper results');
               const valid = planned.filter((row) => !row.issues.length && (row.action === 'create' || row.action === 'update'));
-              const count = saved.dryRun || !valid.length ? 0 : await mapper.commit(tx, valid, { ...prepared, releasedFiles });
+              const count = saved.dryRun || !valid.length ? 0 : await mapper.commit(tx, valid, { ...prepared, releasedFiles,
+                enqueue: enqueueIn(transaction, prepared.timezone) });
               if (!Number.isInteger(count) || count < 0 || count > valid.length) throw new Error('Invalid mapper commit count');
               result = { count, issues: planned.flatMap((row) => row.issues) };
             }
@@ -623,7 +629,8 @@ export function createImportPipeline(options: PipelineOptions) {
       await store.putOnce(gymId, stateKey(gymId, id, 1), job);
       try {
         const document = await load(gymId, saved.input), mapper = mappers.get(saved.input.mapper);
-        const context: MapperContext = { gymId, actor: saved.actor, clock, runId: id, timezone: saved.timezone ?? 'UTC', sourceRows: document.rows };
+        const context: MapperContext = { gymId, actor: saved.actor, clock, runId: id, timezone: saved.timezone ?? 'UTC', sourceRows: document.rows,
+          startedAt: new Date(saved.job.createdAt) };
         for (let i = 0; i < document.rows.length; i += IMPORT_CHUNK_SIZE) {
           const source = document.rows.slice(i, i + IMPORT_CHUNK_SIZE);
           let result: ChunkResult;
@@ -645,13 +652,15 @@ export function createImportPipeline(options: PipelineOptions) {
           const prepared = !prior ? await mapper.prepare?.(source, saved.input, context) ?? context : context;
           try {
             const releasedFiles: string[] = [];
-            result = prior ?? await scope(gymId, async (tx) => {
+            result = prior ?? await withJobTransaction(scope, gymId, async (transaction) => {
+              const { tx } = transaction;
               if (!saved.input.dryRun) { const committed = await existing(tx); if (committed) return committed; }
               const planned = policy(await mapper.analyze(tx, source, saved.input, prepared), saved.input);
               if (planned.length !== source.length || planned.some((row, index) => row.rowNumber !== source[index]!.rowNumber))
                 throw new Error('Invalid mapper results');
               const valid = planned.filter((row) => !row.issues.length && (row.action === 'create' || row.action === 'update'));
-              const count = saved.input.dryRun || !valid.length ? 0 : await mapper.commit(tx, valid, { ...prepared, releasedFiles });
+              const count = saved.input.dryRun || !valid.length ? 0 : await mapper.commit(tx, valid, { ...prepared, releasedFiles,
+                enqueue: enqueueIn(transaction, prepared.timezone) });
               if (!Number.isInteger(count) || count < 0 || count > valid.length) throw new Error('Invalid mapper commit count');
               return checkpoint(tx, { count, issues: planned.flatMap((row) => row.issues) });
             });

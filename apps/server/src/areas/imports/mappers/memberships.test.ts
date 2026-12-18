@@ -103,7 +103,8 @@ describe('membership renewals through the durable pipeline', () => {
       { email: '  MIXED@example.test  ', firstName: '  JO  ', lastName: 'family', plan: f.plan.id, nextDueOn: '2026-11-20' },
       { firstName: 'jo', lastName: '  FAMILY ', plan: f.plan.id, nextDueOn: '2026-11-20' },
     ]);
-    expect(planned[0]).toMatchObject({ action: 'create', values: { memberId: f.member.id }, issues: [] });
+    // The preview names the member each row matched.
+    expect(planned[0]).toMatchObject({ action: 'create', values: { memberId: f.member.id, member: 'Jo Family' }, issues: [] });
     expect(planned[1]!.issues.some(issue => issue.code === 'duplicate')).toBe(true);
   });
   it('matches folded emails and names literally without widening identity matches', async () => {

@@ -208,7 +208,10 @@ normalized identities. Never use an unscoped duplicate cache.
 It must use revision checks for updates and audit its domain writes in that same
 transaction. It must never call storage, HTTP or a nested scope: a file its
 writes stop naming goes in `context.releasedFiles`, and the pipeline deletes it
-once the transaction has committed, never after a rollback. The pipeline
+once the transaction has committed, never after a rollback. A job it must queue,
+such as a notice, goes through `context.enqueue`, which queues it in the chunk's own
+transaction: the worker sees it only after the chunk commits, a rollback drops it,
+and a chunk delivered again queues nothing. The pipeline
 keeps a preview chunk's planned rows out of its transaction's result, since
 `postgres` keeps a transaction's result with its connection until that
 connection's next transaction and the rows slice the upload text.

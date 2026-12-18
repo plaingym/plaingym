@@ -117,7 +117,8 @@ one. A submission whose expiry date no longer fits its type (sent before the typ
 can't be approved until staff correct the date: **Edit** it in the waiting submission on the holder's
 **Credentials** tab, then approve. Rejecting needs a reason. The
 holder gets an email either way, in their language, with the reason when rejected; nobody is emailed when the
-holder has no address that takes email.
+holder has no address that takes email. A [credentials import](importing.md#credentials-columns) that verifies a waiting
+submission sends the approval email too.
 
 ## States
 

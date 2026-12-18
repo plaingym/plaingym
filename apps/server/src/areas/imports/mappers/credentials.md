@@ -44,10 +44,20 @@ import's ID and the same fields as a record changed by hand (`recordAudit`), nev
 * **Updating a pending record verifies it**, as approving a submission does (`areas/credentials/review.ts`): it
   becomes `current`, verified by the importer, audited `credential.record.approved`; the holder's current records
   of the type that expire on or before it give up their proof files (when it never expires, those issued on or
-  before it; none when either has no issue date), and its own goes if its type deletes on approval. No review notice
-  is emailed.
+  before it; none when either has no issue date), and its own goes if its type deletes on approval. Its holder's review notice is queued in the
+  chunk's own transaction (`context.enqueue`), under the same job and key as an approval in review: the worker sees it
+  only once the chunk commits, a rollback (or a queue that fails) drops it with the chunk, and a chunk delivered again
+  finds itself done, so it goes once; a system actor verifies nobody, so it queues none. In a later chunk than a
+  record the same import wrote, the verified submission also gives up its file when that record would have taken it
+  within one chunk (`takenOver`): a record the import created that renews it, or one it verified that approval
+  replaces it with. The import's own records are those verified by the importer since the run's start
+  (`context.startedAt`); one it created has the same `createdAt` and `verifiedAt`. A record it only updated, one that
+  renewed another record, or one a colleague added or approved meanwhile takes nothing; a system actor verifies
+  nobody, so its runs take nothing either. A record the importer adds or approves by hand while their own run is
+  going can't be told apart and counts as the run's.
 * **A later record renews.** A new record renews the holder's latest current record of the type that expires
-  before it (any dated one, when the new one never does): audited `credential.record.renewed` with `renews`, and
+  before it (when the new one never does, of those issued on or before it; none when either has no issue date):
+  audited `credential.record.renewed` with `renews`, and
   that record gives up its proof file, as a renewal recorded by hand does (`records.ts`). Updates in a chunk run
   before its new records, so a submission an update verifies can be renewed by the same file, and its new records
   run by expiry date, so each renews the one before it whatever the file's order.

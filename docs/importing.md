@@ -4,8 +4,8 @@
 How to bring members, memberships, ranks and attendance, and credentials over from your old gym
 software using CSV files. You can import during the [setup wizard](self-hosting.md#setup-wizard)
 (its last step) or any time later from the admin's **Import and export** page
-(`/admin/imports`). Importing never charges anyone, never sends an email and never
-changes your plans.
+(`/admin/imports`). Importing never charges anyone, never changes your plans and sends
+no email, except the approval notice for a waiting credential submission a credentials import verifies.
 
 Plan for a few days of running both systems side by side: import, check the result,
 collect cards ([card-recollection.md](card-recollection.md)), and only then turn
@@ -86,7 +86,7 @@ Each row needs an email (or both names), the **plan's name** (or its ID) exactly
 it is in **Billing catalog**, and **Next due date** as `YYYY-MM-DD`. Optional: amount in
 cents, billing interval (`monthly` or `annual`), currency (it must equal the plan's),
 commitment end date, billing day. Missing prices and intervals use the plan's. The
-catalog is never changed by a price in the file. An amount must be one Stripe can charge:
+catalog is never changed by a price in the file. The preview shows the member each row matched. An amount must be one Stripe can charge:
 a multiple of 100 in ISK and UGX (whole units), and of 10 in BHD, JOD, KWD, OMR and TND.
 
 Check the next due dates. Each membership keeps the date as given, even a past one.
@@ -133,12 +133,22 @@ date is a duplicate: *Skip* leaves it, *Update one match* writes the file's numb
 it (empty cells keep what is stored), and *Report an error* refuses the row. *Update one match* on a
 record waiting for review also approves it, as
 [approving it in review](credentials.md#sent-in-by-holders) does (the type's proof file choice applies, and
-the current records it replaces give up their files), except that nobody is emailed.
+the current records it replaces give up their files), and the member is emailed that it was
+approved, as in review, once the rows around it have been saved. That email goes only when a
+person runs the import, and only from a gym with email set up. A row that fails to save
+sends nothing.
 
 A record with a later expiry date is a new record that renews the member's latest earlier current
 record of that type, as **Renew** does: the earlier one stays as history and its proof file is
-deleted. A later row naming the same member, type and expiry date as an earlier row in the file is
-an error. Each imported record has an audit event naming the import, without its number.
+deleted. A record that never expires renews only an earlier dated record issued on or before
+it, and none when either has no issue date, as approving a submission decides. The file's order
+doesn't matter, also for a member's rows more than 100 rows apart: a submission an update
+verifies gives up its file only when a record this import saved renews it, or another
+submission it approved replaces it, as in one batch; a record the file merely matched or
+changed takes nothing, nor does one a colleague adds or approves by hand while the import runs, and
+records a system run saved are not counted. While your own import runs, don't add or approve credentials by
+hand for the members in the file: those count as the import's. A later row naming the same member, type
+and expiry date as an earlier row in the file is an error. Each imported record has an audit event naming the import, without its number.
 
 ## 2. Upload, match, check, commit
 

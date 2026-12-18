@@ -7,6 +7,7 @@ import { credentialRecords, credentialTypes, members, RevisionConflictError, ass
 import { dateSchema, idSchema, type ImportIssue, type ImportPlanRequest, type ImportTargetField } from '@plaingym/shared/contracts';
 import { escapeLike } from '../../../lib/escape-like.js';
 import { applyProofRetention, clearProof } from '../../credentials/proofs.js';
+import { reviewNoticeJob, reviewNoticeKey } from '../../credentials/review.js';
 import { recordAudit } from '../../credentials/view.js';
 import type { CsvRow } from '../pipeline.csv.js';
 import type { CsvMapper, MapperContext, PlannedRow } from './registry.js';
@@ -106,13 +107,19 @@ async function heldRecords(tx: Reader, gymId: string, memberIds: string[], typeI
 }
 
 /**
- * The holder's latest current record of the type that a record expiring on `expiresOn` renews: one expiring earlier, or
- * any dated one when the new record never expires.
+ * Whether a record with these dates renews `older`, a dated current record of the same holder and type: one expiring before
+ * it, or, when it never expires, one issued on or before it (none when either has no issue date), as approval decides.
  */
+function renews(newer: Pick<CredentialRecord, 'expiresOn' | 'issuedOn'>, older: CredentialRecord): boolean {
+  if (older.status !== 'current' || older.expiresOn === null) return false;
+  if (newer.expiresOn !== null) return older.expiresOn < newer.expiresOn;
+  return newer.issuedOn !== null && older.issuedOn !== null && older.issuedOn <= newer.issuedOn;
+}
+
+/** The holder's latest current record of the type that a record with these dates renews. */
 function renewedBy<T extends CredentialRecord & { holder: string }>(records: readonly T[], holder: string, typeId: string,
-  expiresOn: string | null): T | undefined {
-  return records.filter(record => record.holder === holder && record.typeId === typeId && record.status === 'current'
-    && record.expiresOn !== null && (expiresOn === null || record.expiresOn < expiresOn))
+  newer: Pick<CredentialRecord, 'expiresOn' | 'issuedOn'>): T | undefined {
+  return records.filter(record => record.holder === holder && record.typeId === typeId && renews(newer, record))
     .sort((a, b) => b.expiresOn!.localeCompare(a.expiresOn!) || b.createdAt.getTime() - a.createdAt.getTime())[0];
 }
 
@@ -124,6 +131,25 @@ function renewedBy<T extends CredentialRecord & { holder: string }>(records: rea
 function replacedByApproval(approved: CredentialRecord, held: CredentialRecord): boolean {
   if (approved.expiresOn !== null) return held.expiresOn !== null && held.expiresOn <= approved.expiresOn;
   return approved.issuedOn !== null && held.issuedOn !== null && held.issuedOn <= approved.issuedOn;
+}
+
+/**
+ * Whether a record this import wrote in an earlier chunk takes `verified`'s file, exactly as it would have within one chunk:
+ * one the import created that renews it (`renewedBy` picks it among the records the new one could renew), or one the import
+ * verified that approval replaces it with. Only records the importer verified since the run began count, so one a colleague
+ * adds or approves meanwhile takes nothing. A system actor verifies nobody, so its runs, and a run with no start, keep the file.
+ */
+function takenOver<T extends CredentialRecord & { holder: string }>(verified: T, records: readonly T[], importer: string | null,
+  startedAt: Date | undefined): boolean {
+  if (!importer || !startedAt) return false;
+  return records.some(held => {
+    if (held.id === verified.id || held.holder !== verified.holder || held.typeId !== verified.typeId || held.status !== 'current'
+      || held.verifiedBy !== importer || !held.verifiedAt || held.verifiedAt < startedAt) return false;
+    // A record the import creates is verified at the instant it is created; a submission was sent in before that.
+    return held.createdAt.getTime() === held.verifiedAt.getTime()
+      ? renewedBy(records.filter(other => other.id !== held.id), held.holder, held.typeId, held)?.id === verified.id
+      : replacedByApproval(held, verified);
+  });
 }
 
 async function analyze(tx: Reader, rows: readonly CsvRow[], plan: ImportPlanRequest, context: MapperContext): Promise<PlannedRow[]> {
@@ -218,18 +244,23 @@ async function commit(tx: Transaction, rows: readonly PlannedRow[], context: Map
   };
   let count = 0;
   // Updates go first: a submission one of them verifies is then renewed by a later record from the same file. A holder's
-  // new records of one type take their places in the file by expiry, so each renews the one before it whatever the order.
-  const creates = items.filter(item => item.action === 'create'), holderType = (item: (typeof items)[number]) =>
-    JSON.stringify([item.memberId, item.typeId]), byExpiry = new Map<string, typeof items>();
-  for (const item of [...creates].sort((a, b) => (a.expiresOn ?? '9999-12-31').localeCompare(b.expiresOn ?? '9999-12-31')))
-    byExpiry.set(holderType(item), [...byExpiry.get(holderType(item)) ?? [], item]);
-  const ordered = [...items.filter(item => item.action !== 'create'), ...creates.map(item => byExpiry.get(holderType(item))!.shift()!)];
+  // rows of one type take their places in the chunk by expiry, so each renews the one before it whatever the order. Rows
+  // in an earlier chunk are already committed: an update here asks `takenOver` about them.
+  type Item = (typeof items)[number];
+  const holderType = (item: Item) => JSON.stringify([item.memberId, item.typeId]);
+  const byExpiry = (list: Item[]) => {
+    const queues = new Map<string, Item[]>();
+    for (const item of [...list].sort((a, b) => (a.expiresOn ?? '9999-12-31').localeCompare(b.expiresOn ?? '9999-12-31')))
+      queues.set(holderType(item), [...queues.get(holderType(item)) ?? [], item]);
+    return list.map(item => queues.get(holderType(item))!.shift()!);
+  };
+  const ordered = [...byExpiry(items.filter(item => item.action !== 'create')), ...byExpiry(items.filter(item => item.action === 'create'))];
   for (const item of ordered) {
     if (item.action === 'create') {
       const key = recordKey(item.memberId, item.typeId, item.expiresOn);
       // A replay, or another import that committed after this one's analysis, already holds this record.
       if (seen.has(key)) continue;
-      const renewed = renewedBy(records, item.memberId, item.typeId, item.expiresOn);
+      const renewed = renewedBy(records, item.memberId, item.typeId, item);
       const [row] = await tx.insert(credentialRecords).values({ id: uuidv7(now.getTime()), gymId, createdAt: now,
         typeId: item.typeId, memberId: item.memberId, staffProfileId: null, number: item.credentialNumber,
         issuedOn: item.issuedOn, expiresOn: item.expiresOn, status: 'current', ...verified }).returning();
@@ -256,6 +287,12 @@ async function commit(tx: Transaction, rows: readonly PlannedRow[], context: Map
             && held.typeId === record.typeId && held.status === 'current' && replacedByApproval(record, held))) await supersede(earlier);
           const type = types.find(row => row.id === record.typeId)!;
           cleared(record, await applyProofRetention(tx, { gymId, recordId: record.id, type, actorUserId, now }));
+          // A record this import wrote in an earlier chunk may already have renewed it, as one in this chunk would after it.
+          if (record.proofKey && takenOver(record, records, actorUserId, context.startedAt)) await supersede(record);
+          // The holder is told, as when staff approve it: queued in this transaction, so it follows the commit and a rollback
+          // drops it. The job key keeps it to one notice however often the chunk is delivered.
+          if (actorUserId) await context.enqueue?.(reviewNoticeJob, { recordId: record.id },
+            { idempotencyKey: reviewNoticeKey(record.id), maxAttempts: 18 });
         }
       }
     }

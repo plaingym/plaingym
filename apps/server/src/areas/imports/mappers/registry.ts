@@ -19,6 +19,14 @@ export interface MapperContext extends MutationContext {
   preview?: boolean;
   /** Set for a commit: storage keys it stops naming, which the pipeline deletes only once the transaction has committed. */
   releasedFiles?: string[];
+  /** When the run was created, for a mapper that tells records this run wrote from older ones. Unset for a preview. */
+  startedAt?: Date;
+  /**
+   * Set for a commit: queues a job in the chunk's own transaction, such as a notice to a member. The worker sees it only once
+   * the chunk commits, a rollback drops it, and a chunk that is delivered again finds itself done and queues nothing. Give
+   * the job an idempotency key as well.
+   */
+  enqueue?: (name: string, payload: unknown, options: { idempotencyKey?: string; maxAttempts?: number }) => Promise<void>;
   stripePaymentMethods?: {
     currency: string;
     settingsRevision: number;
