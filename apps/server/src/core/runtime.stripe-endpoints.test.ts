@@ -22,7 +22,7 @@ const db = useTestDatabase(), factory = createFactories(db);
 let runtime: Runtime | undefined, directory: string | undefined;
 const origin = 'https://gym.example.test';
 const env = () => ({ DATABASE_URL: db.appUrl, APP_ENCRYPTION_KEY: 'ab'.repeat(32), AUTH_SECRET: 'runtime-endpoints-secret-at-least-32-characters',
-  AUTH_PASSWORD_LOGIN: 'auto', TENANCY: 'single', PUBLIC_ORIGIN: origin, NODE_ENV: 'production', UPLOADS_DIR: join(directory!, 'uploads') });
+  AUTH_PASSWORD_LOGIN: 'on', TENANCY: 'single', PUBLIC_ORIGIN: origin, NODE_ENV: 'production', UPLOADS_DIR: join(directory!, 'uploads') });
 async function gymWithEndpoint(transport: StripeFixtures, events: string[]) {
   const gymId = uuidv7(), apiKey = 'rk_test_RUNTIME';
   const endpoint = await transport.request({ method: 'POST', path: '/v1/webhook_endpoints', params: { url: origin + '/webhooks/stripe',
