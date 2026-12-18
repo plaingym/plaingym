@@ -17,8 +17,10 @@ judged on the visit's own gym-zone day (`checkinRefusals` in `areas/credentials`
 refused with 409 `conflict`, `details.reason: ['credential_required']` and
 `details.types` naming the required types the caller may read (a restricted type only
 with `credentials.restricted`), after the replay checks. The same request with an
-`overrideReason` (1 to 500 characters) records it and writes an
-`attendance.credential_override` audit row (the member, the reason, the type IDs)
+`overrideReason` (1 to 500 characters) records it with the reason on the
+visit (`attendances.credential_override_reason`, in no response; the member's erasure clears it)
+and writes an `attendance.credential_override` audit row (the member, `hasReason`, the type IDs;
+never the reason, nor does the `attendance.undone` row carry it)
 beside `attendance.recorded`; the roster and the open-mat form ask for the reason in a
 dialog. A reason sent when nothing refuses is ignored. Only the request whose insert records
 the visit writes the override row: a request that replays a visit already recorded (a

@@ -280,8 +280,8 @@ During the grace period nothing changes. Once it has passed:
   owners and admins);
 * a staff check-in, from a class's roster (a walk-in included) or as an open training visit on the member's
   profile, opens a dialog asking for a reason, listing the required types the staff user may see (a restricted
-  type only to owners and admins). With a reason the visit is recorded and an `attendance.credential_override` audit
-  row keeps the reason, the member and the types; closing the dialog records nothing.
+  type only to owners and admins). With a reason the visit is recorded with it, and an `attendance.credential_override`
+  audit row keeps the member and the types, and that there was a reason; closing the dialog records nothing.
 
 A staff check-in is judged on the visit's own day, so a visit recorded late for a day still within the grace period
 needs no reason. A renewal recorded at the desk ends the refusal at once. Turning the requirement on records when, so
@@ -309,8 +309,9 @@ turns them on in the type's **Requirements** panel (**Settings → Credentials**
   a class to another day checks its coach again on the new day.
 
 There is no grace period: an expired record doesn't count. Staff who still want to go ahead give a reason in the
-refusal's form; the promotion or coach then goes through, and an audit row records the override with the reason, the
-types and the promotion or class.
+refusal's form; the promotion or coach then goes through, and an audit row records the override with the types and the
+promotion or class. A promotion's reason is kept on the promotion, and the audit says only that there was one; a coach's
+is in the audit row.
 
 A requirement is checked when a coach is set, never afterwards. A coach whose credential lapses later stays the
 class's coach: the class shows a badge beside the coach naming the lapsed type, until it is renewed or the coach
@@ -372,7 +373,9 @@ that state.
 
 ## Erasure and export
 
-Erasing a member's personal details deletes all their credential records and their proof files.
+Erasing a member's personal details deletes all their credential records and their proof files, including those on a
+staff profile linked to them. It also clears the reasons staff gave for checking them in or promoting them despite a
+requirement (audit rows from earlier releases keep theirs).
 
 Deleting a member added by mistake deletes their records of the types members hold, with their files. A
 coach's records are kept: when a staff profile is linked to the member, each record of a type staff hold

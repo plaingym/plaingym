@@ -295,7 +295,7 @@ restricted when it is created and holds only a status, the provider, a reference
 and no record route takes a file. Its type and records need `credentials.restricted` (owners and admins) as well, on every
 route: the type list, a holder's credentials and history, a record's edit and revoke, and the warnings read
 (`POST /api/credentials/warnings`, every staff role) leave them out or answer 404 without it, so a coach or front desk user never learns that one exists. A restricted type is in no email: it can't
-send expiry reminders, and the weekly staff digest, which front desk gets too, leaves it out. A type's check-in requirement is enforced whoever is checking in, restricted types included: the kiosk's reason code (`credential`) names no type, and the staff standing read (`GET /api/kiosk/standing/{memberId}`) and a staff check-in's refusal name only the types the caller may read. Checking in a member past the grace period takes a reason, kept in an `attendance.credential_override` audit row. A restricted type required for promotion or to coach is still enforced for every role: the refusal of a promotion or a coach, and the lapsed-coach read (`POST /api/credentials/coach-lapses`, every staff role), say only that a requirement isn't met (`unnamed`), never the type's name or state, without `credentials.restricted`. Going ahead despite a requirement takes a reason, audited with it. Restricted records are in
+send expiry reminders, and the weekly staff digest, which front desk gets too, leaves it out. A type's check-in requirement is enforced whoever is checking in, restricted types included: the kiosk's reason code (`credential`) names no type, and the staff standing read (`GET /api/kiosk/standing/{memberId}`) and a staff check-in's refusal name only the types the caller may read. Checking in a member past the grace period takes a reason, kept on the visit and cleared by the member's erasure; the `attendance.credential_override` audit row says only that there was one. A restricted type required for promotion or to coach is still enforced for every role: the refusal of a promotion or a coach, and the lapsed-coach read (`POST /api/credentials/coach-lapses`, every staff role), say only that a requirement isn't met (`unnamed`), never the type's name or state, without `credentials.restricted`. Going ahead despite a requirement takes a reason and is audited: a promotion's reason is kept on the promotion and cleared by the member's erasure, with the audit saying only that there was one, and a coach's is in the audit row. Restricted records are in
 the owner's full data export (`data.export`). Credential rows have forced gym RLS and composite references, every change writes an audit row in
 its transaction with the record's type, holder, status and dates (never its number, provider or reference), and erasing
 or deleting a member deletes their records and releases their proof files after commit. Every credential route answers
@@ -1122,11 +1122,21 @@ or signed copies.
   on request: contact details, birth date, emergency contacts, medical notes, staff
   notes, photo, signed waivers and signature images, lead contacts and lost reasons,
   logins and links, the reasons on class credit adjustments and private lesson
-  credit removals, the commitment override reason on their memberships, and the language saved on the member and
-  on their lead (language changes are audited without the language itself,
+  credit removals, the commitment override reason on their memberships, the notes, certificate number and credential
+  override reason on their promotions, the credential override reason on their visits, their credential records
+  with the proof files, including those made on their staff profile before it was linked to them, and the
+  language saved on the member and on their lead (language changes are audited without the language itself,
   though rows an earlier release wrote keep the tag). The lead row
   and the credit ledger rows remain for aggregate counts and the books. Invoices and
-  attendance keep their IDs for the books. Erasure clears the household's billing
+  attendance keep their IDs for the books. Audit rows can't be changed: the audit of a
+  credential override at check-in or promotion says only that there was a reason, but rows
+  an earlier release wrote keep the reason itself, and so does the audit of a coach
+  requirement's override, which names no member. When other members remain, erasure clears
+  the household's contact name and phone (with the phone's text consent) when they match
+  the member's, the name ignoring case and extra spaces. A phone that a remaining member
+  has too goes only when the contact name is the erased member's. The household's address stays,
+  since the others share it, and the erase form asks staff to review the household. When
+  none remain, it clears all of them. Erasure also clears the household's billing
   email when it matches the member's address, ignoring case and surrounding spaces, even when other
   members remain. Household mail stops until staff enter a new billing address.
   When other members remain and the household has a Stripe Customer, the same
@@ -1200,6 +1210,11 @@ or signed copies.
   marker. For a marker out of resets held back either way, it
   logs `members.erasure.customer_redaction_abandon_deferred` at info (identifiers
   only) instead of the abandon audit and error, and a later run decides again.
+  Health's **Erased customers in Stripe** tile is in error, naming the customers and what
+  to do in Stripe, while a redaction given up (abandoned, or its job gone from the queue)
+  has left a customer unredacted that no household links. A week after each is given up,
+  the sweep audits `members.erasure.customer_redaction_retried` and queues the erasure
+  again, so fixing the Stripe connection or deleting the customer in Stripe clears the tile.
   This state lives in gym-scoped tables with forced row-level security, not in
   audit rows (the audits stay as history): `erasure_customer_redactions` keeps
   each erased Stripe customer ID until a redaction of it succeeds, and the daily

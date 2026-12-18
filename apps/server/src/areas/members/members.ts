@@ -108,11 +108,31 @@ async function notesHiddenFromActor(tx: Transaction, context: MutationContext, m
     && mayBeMember(tx, context.gymId, memberId, context.actor.userId, now);
 }
 
-async function unlinkStaffProfiles(tx: Transaction, memberId: string) {
+/** Returns the IDs of the profiles it unlinked, which stay locked until the transaction ends. */
+async function unlinkStaffProfiles(tx: Transaction, memberId: string): Promise<string[]> {
   const profiles = await tx.select({ id: staffProfiles.id, revision: staffProfiles.revision }).from(staffProfiles)
     .where(eq(staffProfiles.memberId, memberId)).orderBy(asc(staffProfiles.id)).for('update');
   for (const profile of profiles) await tx.update(staffProfiles).set({ memberId: null, revision: profile.revision + 1 })
     .where(eq(staffProfiles.id, profile.id));
+  return profiles.map(profile => profile.id);
+}
+type Phone = { phone: string | null; phoneE164: string | null };
+type Contact = Phone & { name: string };
+/**
+ * Whether the household's contact name and phone are the erased member's: the name ignoring case and extra spaces, the
+ * phone by its international form or, when either has none, by its digits. Joining online gives every member the
+ * contact's phone, so one that a member who stays (`others`) has too is the erased member's only when the name is.
+ */
+function matchingContact(home: Contact, person: Contact, others: readonly Phone[], country: string | null): { name: boolean; phone: boolean } {
+  const plain = (name: string) => name.normalize('NFC').trim().replace(/\s+/g, ' ').toLowerCase();
+  const digits = (contact: Phone) => contact.phone?.replace(/\D/g, '') ?? '';
+  const international = (contact: Phone) => contact.phoneE164 ?? normalizePhone(contact.phone, country);
+  const isHomePhone = (contact: Phone) => {
+    const [homePhone, phone] = [international(home), international(contact)];
+    return homePhone && phone ? homePhone === phone : digits(home) !== '' && digits(home) === digits(contact);
+  };
+  const name = plain(home.name) === plain(person.name);
+  return { name, phone: isHomePhone(person) && (name || !others.some(isHomePhone)) };
 }
 async function queueReleasedFiles(transaction: JobTransaction, cleanup: ErasureQueue, files: string[], key: string, now: Date) {
   if (files.length) await cleanup.jobs.enqueue(releaseErasedFilesJob, { keys: files }, {
@@ -441,12 +461,15 @@ export function createMembersService(options: MembersOptions = {}) {
           tx.select({ id: leads.id }).from(leads).where(eq(leads.memberId, id))));
         await tx.update(memberships).set({ switchOverrideReason: null })
           .where(and(eq(memberships.memberId, id), isNotNull(memberships.switchOverrideReason)));
+        // Visits stay, without why staff checked them in past a credential requirement.
+        await tx.update(attendances).set({ credentialOverrideReason: null }).where(and(eq(attendances.gymId, context.gymId),
+          eq(attendances.memberId, id), isNotNull(attendances.credentialOverrideReason)));
         // Only upcoming places are freed; bookings for sessions that have started stay as history.
         const freedSessionIds = await freeUpcomingPlaces(tx, id, now, context);
         // Upcoming private lessons are cancelled after commit, each by its own job queued here so a failure is retried.
         await queueErasedMemberCancellations(transaction, id, { jobs: cleanup.jobs, timezone: cleanup.timezone,
           userId: context.actor.kind === 'user' ? context.actor.userId : undefined, now });
-        await unlinkStaffProfiles(tx, id);
+        const staffProfileIds = await unlinkStaffProfiles(tx, id);
         // An erased member is never billed again: their memberships end with the erasure, in the same transaction.
         const open = await tx.select({ id: memberships.id, revision: memberships.revision }).from(memberships)
           .where(and(eq(memberships.memberId, id), ne(memberships.status, 'cancelled'))).for('update');
@@ -458,17 +481,21 @@ export function createMembersService(options: MembersOptions = {}) {
             .where(eq(memberships.id, membership.id));
           await audit(tx, context, 'billing.membership.cancelled', 'membership', membership.id);
         }
-        // Promotion history stays (ranks, dates, IDs); its free-text notes and governing-body certificate numbers can identify the member.
-        await tx.update(memberRanks).set({ notes: null, certificateNumber: null }).where(eq(memberRanks.memberId, id));
+        // Promotion history stays (ranks, dates, IDs); its free-text notes, governing-body certificate numbers and the reason
+        // a credential requirement was overridden can identify the member.
+        await tx.update(memberRanks).set({ notes: null, certificateNumber: null, credentialOverrideReason: null,
+          revision: sql`${memberRanks.revision} + 1` }).where(and(eq(memberRanks.gymId, context.gymId), eq(memberRanks.memberId, id)));
         // Erasure on request removes signed waivers too: their snapshot, signature image and IP address.
         const waivers = await tx.delete(waiverSignatures).where(eq(waiverSignatures.memberId, id)).returning({ key: waiverSignatures.signatureImageKey });
-        // And every credential record, with its proof file: numbers and dates that identify the person.
-        const credentials = await eraseMemberCredentials(tx, id);
+        // And every credential record, with its proof file: numbers and dates that identify the person. Those made on a
+        // linked staff profile before it was linked are still on the profile.
+        const credentials = await eraseMemberCredentials(tx, context.gymId, id, staffProfileIds);
         const unlinked = await tx.delete(householdUsers).where(eq(householdUsers.memberId, id)).returning({ userId: householdUsers.userId });
         await tx.update(signedLinks).set({ revokedAt: now }).where(and(eq(signedLinks.memberId, id), isNull(signedLinks.revokedAt)));
         // No delivery record keeps a value derived from the member's address (`infra/email/README.md`).
         await forgetErasedAddressDigests(tx, context.gymId, id, before.emailAddress);
-        const remaining = await tx.select({ id: members.id }).from(members).where(and(eq(members.householdId, home.id), isNull(members.anonymizedAt))).limit(1);
+        const remaining = await tx.select({ phone: members.phone, phoneE164: members.phoneE164 }).from(members)
+          .where(and(eq(members.householdId, home.id), isNull(members.anonymizedAt)));
         const last = remaining.length === 0;
         // The provider's copy of the payer is redacted after commit (erasure keeps the customer for the books).
         const [billing] = await tx.select({ customerId: households.stripeCustomerId }).from(households).where(eq(households.id, home.id));
@@ -476,12 +503,19 @@ export function createMembersService(options: MembersOptions = {}) {
         // `email_address` is stored trimmed and lowercased; the household email is compared the same way.
         const erasedBillingAddress = !!before.emailAddress && home.email?.trim().toLowerCase() === before.emailAddress;
         const billingEmailCleared = home.email !== null && (last || erasedBillingAddress);
+        // While others remain, the household keeps its contact name and phone unless they are the erased member's. Its
+        // address stays, being the others' too: the erase form asks staff to review it.
+        const contact = last ? { name: false, phone: false } : matchingContact(home, { name: `${before.firstName} ${before.lastName}`,
+          phone: before.phone, phoneE164: before.phoneE164 }, remaining,
+        await phoneCountry(tx, context.gymId, [home.phone, before.phone, ...remaining.map(other => other.phone)]));
+        const noName = { name: 'Anonymized household' }, noPhone = { phone: null, phoneE164: null, ...clearedHouseholdSms };
         await tx.update(households).set({ pinHash: null, revision: homeGuard.next,
-          ...(erasedBillingAddress ? { email: null } : {}),
-          ...(last ? { name: 'Anonymized household', email: null, phone: null, phoneE164: null, smsNoticesConsentAt: null, smsNoticesConsentSource: null, address: {}, stripeCustomerId: null } : {}) }).where(eq(households.id, home.id));
+          ...(erasedBillingAddress ? { email: null } : {}), ...(contact.name ? noName : {}), ...(contact.phone ? noPhone : {}),
+          ...(last ? { ...noName, ...noPhone, email: null, address: {}, stripeCustomerId: null } : {}) }).where(eq(households.id, home.id));
         // With both phones cleared, a number on the STOP list that no current record holds leaves the list.
         await forgetUnheldSmsOptOut(tx, before.phoneE164);
         if (last) await forgetUnheldSmsOptOut(tx, home.phoneE164);
+        else if (contact.phone && home.phoneE164) await auditSmsCleared(tx, context, 'household', home.id, home, 'staff', now);
         const revokedCards: { id: string; processorId: string }[] = [];
         const releases: { invoiceId: string; sessionId: string }[] = [];
         if (last) {
@@ -508,9 +542,11 @@ export function createMembersService(options: MembersOptions = {}) {
         if (waivers.length) await audit(tx, context, 'member.waivers.deleted', 'member', id);
         if (credentials.count) await audit(tx, context, 'member.credentials.deleted', 'member', id);
         // The cleared provider customer ID (not personal data) stays on record until its redaction is confirmed.
+        const cleared = { ...(billingEmailCleared ? { billingEmailCleared: true } : {}), ...(contact.name ? { contactNameCleared: true } : {}),
+          ...(contact.phone ? { contactPhoneCleared: true } : {}) };
         const erasure = await audit(tx, context, last ? 'household.anonymized' : 'household.pin.cleared', 'household', home.id,
           last && billing?.customerId ? { stripeCustomerId: billing.customerId } : undefined,
-          billingEmailCleared ? { billingEmailCleared: true } : undefined);
+          Object.keys(cleared).length ? cleared : undefined);
         // The cleared customer is kept for its redaction at the provider, under the erasure's ID.
         if (last) await recordErasedCustomer(tx, context.gymId, { id: erasure.id, householdId: home.id, customerId: billing?.customerId ?? null, at: now });
         // Each cleared reference and its durable provider or storage cleanup commit together; the calls stay after commit.
@@ -598,7 +634,7 @@ export function createMembersService(options: MembersOptions = {}) {
           const waivers = await tx.delete(waiverSignatures).where(eq(waiverSignatures.memberId, id)).returning({ key: waiverSignatures.signatureImageKey });
           // A linked coach keeps the records of types staff hold; the member's own types go with the member.
           await keepStaffCredentials(tx, context, id, now);
-          const credentials = await eraseMemberCredentials(tx, id);
+          const credentials = await eraseMemberCredentials(tx, context.gymId, id);
           const lead = await tx.select({ id: leads.id }).from(leads).where(eq(leads.memberId, id));
           if (lead.length) await tx.delete(leadContacts).where(inArray(leadContacts.leadId, lead.map((row) => row.id)));
           await tx.delete(leads).where(eq(leads.memberId, id));

@@ -325,11 +325,20 @@ describe('the credential check-in requirement against PostgreSQL and forced RLS'
     const visit = c.recordAttendanceResponseSchema.parse(await checked.json()).data;
     const [audit] = await overrides(target);
     expect(audit).toMatchObject({ actorUserId: target.users.coach, targetType: 'attendance', targetId: visit.id,
-      after: { memberId: both.id, reason: 'Renewal shown on paper' } });
+      after: { memberId: both.id, hasReason: true } });
     expect(new Set((audit!.after as { typeIds: string[] }).typeIds)).toEqual(new Set([open.id, check.id]));
+    // The reason is on the visit, which an erasure clears, and in no audit row.
+    expect(await visits(target, both.id)).toEqual([expect.objectContaining({ id: visit.id, credentialOverrideReason: 'Renewal shown on paper' })]);
+    const audited = JSON.stringify(await db.forGym(target.gymId, tx => tx.select().from(auditEvents)));
+    expect(audited).not.toContain('Renewal shown on paper');
     // A retry of the recorded visit replays it without asking again.
     expect((await staffCheckIn(target, 'coach', { memberId: both.id })).status).toBe(200);
     expect(await overrides(target)).toHaveLength(1);
+    // Undoing the visit audits the deleted row, again without the reason.
+    await createAttendanceService({ scope: db.forGym, clock }).undo({ gymId: target.gymId, actor: { kind: 'user', userId: target.users.owner } }, visit.id);
+    const events = await db.forGym(target.gymId, tx => tx.select().from(auditEvents));
+    expect(events.find(event => event.action === 'attendance.undone')?.before).toMatchObject({ id: visit.id, hasCredentialOverrideReason: true });
+    expect(JSON.stringify(events)).not.toContain('Renewal shown on paper');
   });
 
   it('judges a staff check-in on the visit\'s gym day, and leaves one within the grace period alone', async () => {
@@ -385,7 +394,7 @@ describe('the credential check-in requirement against PostgreSQL and forced RLS'
     const audits = await overrides(target);
     expect(audits).toHaveLength(1);
     expect(audits[0]).toMatchObject({ targetId: recorded[0]!.id, after: { memberId: person.id, typeIds: [type.id] } });
-    expect(reasons).toContain((audits[0]!.after as { reason: string }).reason);
+    expect(reasons).toContain(recorded[0]!.credentialOverrideReason);
   });
 
   it('keeps another gym\'s requirement and members apart', async () => {

@@ -453,10 +453,25 @@ describe('the opted-out numbers list', () => {
     it('keeps a number the household still holds after a member who is not the last is erased', async () => {
       const { gymId } = await listed();
       const home = await factory('households', gymId, stored);
-      const person = await factory('members', gymId, { householdId: home.id, ...stored });
+      const person = await factory('members', gymId, { householdId: home.id, phone: '202-555-0199', phoneE164: '+12025550199' });
       await factory('members', gymId, { householdId: home.id });
       await erase(gymId, person.id);
       expect(await listedNumbers(gymId)).toEqual([normalized]);
+    });
+    it('drops a household number that is the erased member\'s, which the erasure clears, unless another household holds it', async () => {
+      const { gymId, other } = await listed();
+      const home = await factory('households', gymId, stored), elsewhere = await factory('households', gymId, stored);
+      const person = await factory('members', gymId, { householdId: home.id, ...stored });
+      await factory('members', gymId, { householdId: home.id });
+      await erase(gymId, person.id);
+      expect((await service.getHousehold(gymId, home.id)).phone).toBeNull();
+      expect(await listedNumbers(gymId)).toEqual([normalized]);
+      // A member whose own number has no international form still takes the household's with them.
+      const unparsed = await factory('members', gymId, { householdId: elsewhere.id, phone: stored.phone, phoneE164: null });
+      await factory('members', gymId, { householdId: elsewhere.id });
+      await erase(gymId, unparsed.id);
+      expect(await listedNumbers(gymId)).toEqual([]);
+      expect(await listedNumbers(other)).toEqual([normalized]);
     });
     it('drops the household number when its last member is erased', async () => {
       const { gymId } = await listed();

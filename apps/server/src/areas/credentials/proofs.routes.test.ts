@@ -228,7 +228,7 @@ describe('credential proof files against PostgreSQL and forced RLS', () => {
     expect(await deletions(rejected.id)).toEqual([{ after: { reason: 'rejected' } }]);
     expect(await uploads.head(kept)).toMatchObject({ key: kept });
     expect((await uploads.head(kept))?.deletedAt).toBeFalsy();
-    const erased = await db.forGym(gyms.a.gymId, tx => eraseMemberCredentials(tx, member.id));
+    const erased = await db.forGym(gyms.a.gymId, tx => eraseMemberCredentials(tx, gyms.a.gymId, member.id));
     expect(erased.files).toEqual([kept]);
   });
 

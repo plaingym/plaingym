@@ -197,7 +197,7 @@ export function createAttendanceService(options: AttendanceOptions = {}) {
           if (origin.source === 'coach' && member.status === 'cancelled') throw new AppError('conflict', 'Member is cancelled');
         }
         // A member past a credential check-in requirement's grace period on the visit's day is checked in by staff only
-        // with a reason, audited below. The refusal names only the types the staff user may read.
+        // with a reason, kept on the visit. The refusal names only the types the staff user may read.
         let overridden: readonly CheckinShortfall[] = [];
         if (origin.source === 'coach' && context.actor.kind === 'user') {
           overridden = await checkinRefusals(tx, { gymId, memberId: value.memberId, at: value.occurredAt ? new Date(value.occurredAt) : now });
@@ -211,6 +211,7 @@ export function createAttendanceService(options: AttendanceOptions = {}) {
           id: uuidv7(now.getTime()), gymId, memberId: value.memberId, sessionId: value.sessionId,
           programId: value.programId, occurredAt: value.occurredAt ? new Date(value.occurredAt) : now,
           source: origin.source, sourceKey: origin.sourceKey ?? null, createdAt: now,
+          credentialOverrideReason: overridden.length ? value.overrideReason ?? null : null,
         }).onConflictDoNothing().returning();
         if (!inserted) {
           if (!value.sessionId && !origin.sourceKey) throw new AppError('conflict', 'Attendance already exists');
@@ -237,10 +238,11 @@ export function createAttendanceService(options: AttendanceOptions = {}) {
           action: 'attendance.recorded', targetType: 'attendance', targetId: inserted.id,
           after: origin.source === 'import' ? data : { ...data, creditSpent } });
         // Only the request whose insert recorded the visit writes its override; one that replays a visit another request
-        // recorded returned above, so the visit keeps exactly the override row of the request that made it.
+        // recorded returned above, so the visit keeps exactly the override row of the request that made it. The row says
+        // only that there was a reason: audit rows can't be changed, and the member's erasure clears the one on the visit.
         if (overridden.length) await writeAudit(tx, { gymId, createdAt: now, occurredAt: now, ...auditActor(context.actor),
           action: 'attendance.credential_override', targetType: 'attendance', targetId: inserted.id,
-          after: { memberId: value.memberId, reason: value.overrideReason ?? null, typeIds: overridden.map(item => item.typeId) } });
+          after: { memberId: value.memberId, hasReason: true, typeIds: overridden.map(item => item.typeId) } });
         if (origin.source !== 'import' && (member.leadId || isLeadMember(member.status)))
           await advanceLeadOnCheckIn(tx, { gymId, memberId: value.memberId, actor: context.actor, now,
             occurredAt: inserted.occurredAt, memberStatus: member.status });
@@ -263,8 +265,10 @@ export function createAttendanceService(options: AttendanceOptions = {}) {
         await correctLeadAfterUndo(tx, { gymId, memberId: row.memberId, undoneAt: row.occurredAt, now, actor: context.actor });
         // A credit the visit spent goes back to its lot, unless the pack was refunded in full since.
         const creditReturned = await returnCredit(tx, { gymId, memberId: row.memberId, attendanceId: id, now });
+        const { credentialOverrideReason, ...undone } = row;
         await writeAudit(tx, { gymId, createdAt: now, occurredAt: now, ...auditActor(context.actor),
-          action: 'attendance.undone', targetType: 'attendance', targetId: id, before: row,
+          action: 'attendance.undone', targetType: 'attendance', targetId: id,
+          before: { ...undone, hasCredentialOverrideReason: credentialOverrideReason !== null },
           ...(creditReturned === null ? {} : { after: { creditReturned } }) });
         return present(row);
       });

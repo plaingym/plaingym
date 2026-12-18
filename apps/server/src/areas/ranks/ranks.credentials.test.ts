@@ -100,15 +100,17 @@ describe('the promotion requirement', () => {
     await database.forGym(f.gymId, tx => tx.update(credentialTypes).set({ archivedAt: new Date('2026-10-22Z') }).where(eq(credentialTypes.id, insurance.id)));
   });
 
-  it('promotes with a reason and audits the override with it', async () => {
+  it('promotes with a reason kept on the promotion, and audits the override without it', async () => {
     const card = await f.type({ name: 'Grading card', requiredForPromotion: true });
     const member = await f.member('Override');
     const before = (await overrides(f)).length;
     const promoted = await f.service.promote(f.as('coach'), f.promotion(member.id, { overrideReason: '  Card renewed at the desk today  ' }));
-    expect(await promotions(f, member.id)).toHaveLength(1);
+    expect(await promotions(f, member.id)).toEqual([expect.objectContaining({ id: promoted.id, credentialOverrideReason: 'Card renewed at the desk today' })]);
+    expect(promoted).not.toHaveProperty('credentialOverrideReason');
+    expect(JSON.stringify(await database.forGym(f.gymId, tx => tx.select().from(auditEvents)))).not.toContain('Card renewed at the desk today');
     const audits = (await overrides(f)).slice(before);
     expect(audits.map(event => [event.actorUserId, event.targetType, event.targetId, event.after])).toEqual([[f.users.coach, 'member', member.id, {
-      requirement: 'promotion', reason: 'Card renewed at the desk today', typeIds: [card.id], memberId: member.id, promotionId: promoted.id,
+      requirement: 'promotion', hasReason: true, typeIds: [card.id], memberId: member.id, promotionId: promoted.id,
       programId: f.program.id, rankId: f.rank.id, subRank: 0 }]]);
     await database.forGym(f.gymId, tx => tx.update(credentialTypes).set({ archivedAt: new Date('2026-10-22Z') }).where(eq(credentialTypes.id, card.id)));
   });
@@ -137,6 +139,7 @@ describe('the promotion requirement', () => {
     expect((await promotions(f, held.id)).length + (await promotions(f, lacking.id)).length).toBe(2);
     // Only the member who lacked it is an override.
     expect((await overrides(f)).slice(before).map(event => event.targetId)).toEqual([lacking.id]);
+    expect([...await promotions(f, held.id), ...await promotions(f, lacking.id)].map(row => row.credentialOverrideReason)).toEqual([null, 'Grading day']);
     await database.forGym(f.gymId, tx => tx.update(credentialTypes).set({ archivedAt: new Date('2026-10-22Z') }).where(eq(credentialTypes.id, card.id)));
   });
 

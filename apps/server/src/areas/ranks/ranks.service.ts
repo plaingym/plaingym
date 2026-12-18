@@ -63,7 +63,8 @@ function currentRanks(history: Awaited<ReturnType<typeof latestOnSystems>>) {
 }
 
 const present = <T extends { createdAt: Date }>(row: T) => ({ ...row, createdAt: row.createdAt.toISOString() });
-const presentPromotion = (row: typeof memberRanks.$inferSelect) => promotionSchema.parse({
+/** The reason a credential requirement was overridden stays in the row: no response or audit carries it. */
+const presentPromotion = ({ credentialOverrideReason: _reason, ...row }: typeof memberRanks.$inferSelect) => promotionSchema.parse({
   ...present(row), promotedAt: row.promotedAt.toISOString(),
 });
 /** Notes and governing-body certificate numbers can identify a member, and audit rows are append-only. */
@@ -127,14 +128,17 @@ export function createRanksService(options: { scope?: typeof forGym; clock: Cloc
       conflict('The member has already reached this rank or a later promotion');
     const [staff] = context.actor.kind === 'user'
       ? await tx.select({ id: staffProfiles.id }).from(staffProfiles).where(eq(staffProfiles.userId, context.actor.userId)) : [];
-    const [row] = await tx.insert(memberRanks).values({ ...base(context.gymId), ...input,
+    const record = base(context.gymId);
+    // A required credential is judged on the promotion's own day in the gym's zone. The reason staff went ahead without it
+    // is kept on the promotion, never in its audit rows.
+    const credentialOverrideReason = await assertPromotionCredentials(tx, context, { memberIds: [input.memberId],
+      day: credentialDay(new Date(input.promotedAt), timezone), overrideReason, now: clock.now(),
+      subject: { promotionId: record.id, programId: input.programId, rankId: input.rankId, subRank: input.subRank } });
+    const [row] = await tx.insert(memberRanks).values({ ...record, ...input,
       promotedAt: new Date(input.promotedAt), promotedBy: staff?.id ?? null, notes: input.notes ?? null,
-      certificateNumber: input.certificateNumber ?? null }).returning();
+      certificateNumber: input.certificateNumber ?? null, credentialOverrideReason }).returning();
     const result = presentPromotion(row!);
     await audit(tx, context, 'promotion.created', row!.id, null, auditedPromotion(result));
-    // A required credential is judged on the promotion's own day in the gym's zone; a refusal rolls the promotion back.
-    await assertPromotionCredentials(tx, context, { memberIds: [input.memberId], day: credentialDay(new Date(input.promotedAt), timezone),
-      overrideReason, now: clock.now(), subject: { promotionId: row!.id, programId: input.programId, rankId: input.rankId, subRank: input.subRank } });
     return result;
   }
   return {

@@ -2,7 +2,8 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 // eslint-disable-next-line database/system-tables -- Fixtures place audit rows and age a gym's marks by the database's own time.
 import { asc, eq, getTableColumns, sql } from 'drizzle-orm';
-import { auditCatchupMarks, auditEvents, erasureBillingEmailClears, erasureCustomerRedactions, erasureRedactionJobs, households, leads, members,
+import { attendances, auditCatchupMarks, auditEvents, erasureBillingEmailClears, erasureCustomerRedactions, erasureRedactionJobs, households, leads,
+  memberRanks, members,
   privateCreditEntries, publicRequests, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
@@ -11,7 +12,7 @@ import { TestClock } from '../../core/clock.js';
 import { FakeJobs } from '../../infra/jobs/index.js';
 import { guardRedaction, queueEarlierRedactions, redactCustomerJob } from './erasure-redaction.js';
 import { erasedCustomerOf, recordBillingEmailEvent } from './erasure-redaction.query.js';
-import { erasedMemberLanguagesCatchup, erasureCatchup } from './erasure.catchup.js';
+import { erasedMemberLanguagesCatchup, erasedOverrideReasonsCatchup, erasureCatchup } from './erasure.catchup.js';
 import { createMembersService } from './members.js';
 
 const database = useTestDatabase(), factory = createFactories(database), clock = new TestClock('2026-12-01T12:00:00Z');
@@ -317,6 +318,33 @@ it.each([500, 1])('clears the languages and public request of members erased wit
   expect(after).toEqual({ members: languages, leads: languages, requests: [{ id: current, version }] });
   expect(await rows(otherGym)).toEqual(kept);
   await run(pageSize);
+  expect(await rows()).toEqual(after);
+});
+
+it.each([500, 1])('clears the override reasons of members erased without it, once, %i audit rows to a page', async pageSize => {
+  async function overridden(values: { erased: boolean; gym?: string }) {
+    const gym = values.gym ?? gymId, person = await factory('members', gym, { anonymizedAt: values.erased ? clock.now() : null });
+    const reason = { memberId: person.id, credentialOverrideReason: 'Renewal shown on paper' };
+    const visit = await factory('attendances', gym, reason), promotion = await factory('memberRanks', gym, reason);
+    await audit('member.anonymized', 'member', person.id, { gym });
+    return { visit, promotion };
+  }
+  const rows = (gym = gymId) => database.forGym(gym, async tx => ({
+    visits: await tx.select().from(attendances).orderBy(asc(attendances.id)), promotions: await tx.select().from(memberRanks).orderBy(asc(memberRanks.id)) }));
+  // Two erased members, one named by an audit but not erased now, and an erased member of another gym.
+  const first = await overridden({ erased: true }), second = await overridden({ erased: true }), current = await overridden({ erased: false });
+  await overridden({ erased: true, gym: otherGym });
+  const kept = await rows(otherGym);
+  await run(pageSize, [erasedOverrideReasonsCatchup]);
+  const after = await rows();
+  expect(after.visits).toHaveLength(3);
+  expect(after.visits).toEqual(expect.arrayContaining([{ ...first.visit, credentialOverrideReason: null }, { ...second.visit, credentialOverrideReason: null }, current.visit]));
+  expect(after.promotions).toHaveLength(3);
+  expect(after.promotions).toEqual(expect.arrayContaining([...[first, second].map(({ promotion }) =>
+    ({ ...promotion, credentialOverrideReason: null, revision: promotion.revision + 1 })), current.promotion]));
+  expect(await rows(otherGym)).toEqual(kept);
+  // Reading the audits again writes nothing more.
+  await run(pageSize, [erasedOverrideReasonsCatchup]);
   expect(await rows()).toEqual(after);
 });
 

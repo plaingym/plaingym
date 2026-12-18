@@ -140,7 +140,12 @@ in the Profile tab and erase/delete actions in a separate final section.
 Erasure clears the household billing email when it matches the erased member's
 address, ignoring case and surrounding spaces, even if another member remains. A different household
 address is preserved. Receipts and notices stop for a cleared address until staff
-enter a new billing email.
+enter a new billing email. While another member remains, the household's contact name becomes
+`Anonymized household` when it is the erased member's (ignoring case and extra spaces), and its contact
+phone goes, with its text consent, when it is theirs (compared as E.164, or by digits when either has no
+E.164 form). Joining online gives every member the contact's phone, so a phone a remaining member has too
+goes only when the contact name is the erased member's. The `household.pin.cleared` audit says so (`contactNameCleared`, `contactPhoneCleared`). The
+household's address stays; the erase form asks staff to review the household.
 
 `createMembersService` implements staff member, household, tag, medical-note and
 anonymization operations. Mutations compare revisions and audit their action and
@@ -213,8 +218,9 @@ Anonymization erases a member's personal data on request; ordinary off-boarding 
 the status to `cancelled` instead. It keeps member, household, invoice and attendance
 identifiers. It
 clears the member's contact details, birth date, emergency contacts, medical
-notes, staff notes, own language, photo and check-in hash, clears the notes and certificate numbers on its promotion history (ranks
-and dates stay), deletes the public request IDs it was made under (`public_requests`, so a
+notes, staff notes, own language, photo and check-in hash, clears the notes, certificate numbers and credential override reasons on its promotion history (ranks
+and dates stay, and each revision advances), clears the credential override reasons on its visits, deletes its credential
+records and those on its linked staff profiles with their proof files, deletes the public request IDs it was made under (`public_requests`, so a
 repeated public request makes a new person), clears its lead's lost reason and language and deletes its lead contact rows
 (the lead row stays for aggregate history), clears the reasons on its class credit adjustments and private lesson credit removals (the credit ledger rows stay), clears the commitment override reason on its memberships, deletes the member's signed waivers and their signature images,
 removes tag and member-login links, revokes
@@ -421,7 +427,7 @@ card removal can still find the customer; the ID goes at the next daily check on
 failed for good keeps nothing, and once the household's link moved on no detach does. A run reads at most 1,000
 redacted erasures that still keep an ID, oldest first, 200 at a time and past those it keeps.
 `erasure_redaction_jobs` holds each job the daily check queued (its marker), with its key, how it
-ended, the linked skip that released it and its resets; `erasure_billing_email_clears` each billing email clear an
+ended, what released it (a linked skip, or the retry of one given up) and its resets; `erasure_billing_email_clears` each billing email clear an
 erasure queued, with its outcomes, abandonment, retired method and resets. An upgrade fills all three from the audit
 rows the cleanup read before. An earlier release that runs after that upgrade (a rollback) writes only the audit rows;
 once the install upgrades again, the audit catch-up (`erasure.catchup.ts`, `areas/health/README.md`) adds what they say
@@ -429,11 +435,12 @@ before the daily check reads the tables. It adds missing rows and fills in missi
 skip and larger reset count, and never writes a customer ID to a row that exists, so a dropped one stays dropped.
 
 An earlier release also leaves what it doesn't know when it erases a member, who can't be erased again: the reasons on
-their removed private lesson credits, the language saved on them and on their lead, and their public request record
-(`public_requests`). The audit catch-up reads `member.anonymized` audits and, for each member they name who is erased
+their removed private lesson credits, the language saved on them and on their lead, their public request record
+(`public_requests`), and the credential override reasons on their visits and promotions. The audit catch-up reads `member.anonymized` audits and, for each member they name who is erased
 now, blanks those reasons (the `erasure` step, leaving the entries' credits and dates), clears both languages and deletes
 that record (the `erased_member_languages` step, with a mark of its own, so an install whose `erasure` step already read
-past those audits before it cleared languages still clears them).
+past those audits before it cleared languages still clears them), and clears those override reasons (the
+`erased_override_reasons` step, with its own mark for the same reason).
 
 Customers erased before the redaction covered every field are handled by `members.erasure.redact_earlier`, a daily job
 (`erasure-redaction.ts`): per gym it reads the pending redactions above and queues one
@@ -454,7 +461,11 @@ skipped its customer as linked (`members.erasure.customer_redaction_skipped` wit
 redaction with no marker (the erasure's own attempt or job, or a daily check job queued before its payload named the
 erasure) skipped its customer as linked after it (the same audit on
 the gym, with the customer ID, settling every earlier marker for the customer), or its job is gone from the queue (the
-same audit with `reason: 'missing_job'` on the marker, written by the run that finds it gone). Another daily check job's
+same audit with `reason: 'missing_job'` on the marker, written by the run that finds it gone). Seven days after a marker
+is given up (abandoned, or its job gone), while its erasure is still unredacted, a run audits
+`members.erasure.customer_redaction_retried` on it and releases it, so the erasure is queued again with a new marker,
+whose key names that audit, and four resets of its own. Until a redaction succeeds, Health's Erased customers in Stripe tile
+names the customer (`unredactedCustomers`), unless a household links it. Another daily check job's
 linked skip settles only that job's marker, so an exhausted marker for the same customer is still reset, and redacts
 the customer once no household links it. A linked skip on a marker settles it for the reset sweep for good: once a
 household lets the customer go without an erasure, an erasure whose marker its own job's skip settled is queued again,

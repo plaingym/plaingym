@@ -57,7 +57,9 @@ describe('rank and promotion contracts', () => {
     expectTypeOf<Program>().toExtend<WireRow<typeof programs.$inferSelect>>();
     expectTypeOf<Rank>().toExtend<WireRow<typeof ranks.$inferSelect>>();
     expectTypeOf<RankSystem>().toExtend<WireRow<typeof rankSystems.$inferSelect>>();
-    expectTypeOf<Promotion>().toExtend<Omit<typeof memberRanks.$inferSelect, 'createdAt' | 'promotedAt'>
+    // The reason a credential requirement was overridden stays in the table.
+    expect(promotionSchema.safeParse({ ...promotion, credentialOverrideReason: 'Private reason' }).success).toBe(false);
+    expectTypeOf<Promotion>().toExtend<Omit<typeof memberRanks.$inferSelect, 'createdAt' | 'promotedAt' | 'credentialOverrideReason'>
       & { createdAt: string; promotedAt: string }>();
     expectTypeOf<InstalledPack>().toExtend<WireRow<typeof installedPacks.$inferSelect>>();
   });

@@ -10,10 +10,10 @@ import { detachJob } from '../billing/payments.mutations.js';
 import { logError, logInfo } from '../../core/log.js';
 import { billingEmailAbandonedAction, billingEmailClearedAction, billingEmailErasuresToRetry, billingEmailMissingAction, billingEmailNoMatchAction,
   billingEmailOutcomes, billingEmailQueuedAction, billingEmailResetAction, billingEmailSkippedAction, customerRedactedAction,
-  customerRedactionAbandonedAction, customerRedactionKeys, customerRedactionResetAction, customerRedactionSkippedAction, customerRedactionsToRetry,
-  dropRedactedCustomers, erasuresToRedact, lockBillingEmailErasure, recordBillingEmailEvent, recordCustomerRedacted, recordLinkedSkip,
-  recordRedactionEnded, recordRedactionQueued, recordRetryReset, redactedCustomers, redactedSinceErasure, redactionMarkerFor,
-  redactionQueuedAction, resettableRedactionKeys } from './erasure-redaction.query.js';
+  customerRedactionAbandonedAction, customerRedactionKeys, customerRedactionResetAction, customerRedactionRetriedAction, customerRedactionSkippedAction,
+  customerRedactionsToRetry, dropRedactedCustomers, erasuresToRedact, givenUpRedactions, lockBillingEmailErasure, recordBillingEmailEvent,
+  recordCustomerRedacted, recordLinkedSkip, recordRedactionEnded, recordRedactionQueued, recordRetryReset, redactedCustomers, redactedSinceErasure,
+  redactionMarkerFor, redactionQueuedAction, releaseGivenUpRedaction, resettableRedactionKeys } from './erasure-redaction.query.js';
 
 /**
  * With `eraseRemovalReasons`, the only updates of either credit ledger: erase free text while preserving the append-only
@@ -173,6 +173,8 @@ export const redactedReadLimit = 1_000;
 /** At most four extra sets of queue attempts, after exponentially increasing delays from the final failure. */
 export const billingEmailMaxResets = 4;
 export const billingEmailResetDelayMs = 24 * 60 * 60_000;
+/** A customer redaction the daily check gave up is queued again this long after, as long as Health shows it. */
+export const givenUpRetryDelayMs = 7 * 24 * 60 * 60_000;
 
 /**
  * Redaction of erased households' provider customers that erasure's own job missed: customers erased before the
@@ -199,7 +201,10 @@ export const billingEmailResetDelayMs = 24 * 60 * 60_000;
  * only the new job redacts the customer. Each is reset, while no other redaction job for its customer is pending or
  * running, after 1, 2, 4 and 8 days from its final failure, at most four times, then audited and logged (identifiers
  * only) as abandoned and never selected again. A customer redaction out of resets isn't abandoned while another job for
- * its customer is pending or running, or failed with resets left: the run logs that (info, identifiers only), and a later run decides again. First,
+ * its customer is pending or running, or failed with resets left: the run logs that (info, identifiers only), and a later run decides again.
+ * Health shows a customer whose redaction was given up (abandoned, or its job gone) until one succeeds
+ * (`unredactedCustomers`), and a week after each is given up its erasure is queued again with a new marker and key, so
+ * what staff fix at the provider settles it (`retryGivenUp`). First,
  * drops the customer ID of redacted erasures once no redaction or card detach job that needs it waits or runs, and no
  * failed detach can still be retried (`dropRedactedIds`). Returns
  * the number of customer redactions queued plus email clears and customer redactions reset (each capped at `batch`).
@@ -207,6 +212,7 @@ export const billingEmailResetDelayMs = 24 * 60 * 60_000;
 export async function queueEarlierRedactions(options: { gymId: string; timezone: string; jobs: Pick<Jobs, 'enqueue'> & Partial<JobRecovery>; clock: Clock; scope?: typeof forGym; batch?: number }): Promise<number> {
   const { gymId, timezone, jobs, clock, scope = forGym, batch = redactEarlierBatch } = options;
   await dropRedactedIds(options);
+  await retryGivenUp({ gymId, clock, scope, batch });
   /** Those of these customers with a redaction job that still waits or runs (a marker's, or an erasure's own). */
   const customersWaiting = async (customerIds: readonly string[]) => {
     if (!jobs.unfinishedJobs || customerIds.length === 0) return new Set<string>();
@@ -295,6 +301,21 @@ export async function queueEarlierRedactions(options: { gymId: string; timezone:
     },
   });
   return queued + emails + customers;
+}
+
+/**
+ * Releases each redaction given up at least `givenUpRetryDelayMs` ago, so the run queues its erasure again as it does one a
+ * linked skip released: never while a household links the customer or another redaction job for it waits or runs.
+ */
+async function retryGivenUp(options: { gymId: string; clock: Clock; scope: typeof forGym; batch: number }) {
+  const { gymId, clock, scope, batch } = options, now = clock.now();
+  await scope(gymId, async tx => {
+    for (const marker of await givenUpRedactions(tx, gymId, new Date(now.getTime() - givenUpRetryDelayMs), batch)) {
+      const retry = await writeAudit(tx, { gymId, actorKind: 'system', action: customerRedactionRetriedAction, targetType: 'audit_event',
+        targetId: marker.id, after: { erasure: marker.erasureId }, occurredAt: now });
+      await releaseGivenUpRedaction(tx, gymId, marker.id, retry.id);
+    }
+  });
 }
 
 /**

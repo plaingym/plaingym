@@ -90,15 +90,16 @@ export async function readCredentialCriterion(scope: typeof forGym, gymId: strin
 
 /**
  * Inside the promotion's transaction: refuses when a member doesn't hold every type required for promotion current on
- * `day` (the promotion's gym-zone day), naming the unmet types of all of them, unless staff give a reason, which is
- * audited on the first member with the promotion's subject. A bulk promotion checks every member before promoting any.
+ * `day` (the promotion's gym-zone day), naming the unmet types of all of them, unless staff give a reason. The override is
+ * audited on the first member with the promotion's subject, without the reason, which is returned (null when nothing was
+ * overridden) for the promotion's own row. A bulk promotion checks every member before promoting any.
  */
 export async function assertPromotionCredentials(tx: Transaction, context: MutationContext, input: {
   memberIds: readonly [string, ...string[]]; day: string; overrideReason: string | undefined; now: Date; subject: Record<string, unknown>;
-}) {
+}): Promise<string | null> {
   const { unmet } = await unmetPromotionRequirements(tx, { memberIds: input.memberIds, day: input.day });
   const types = new Map([...unmet.values()].flat().map(type => [type.id, type]));
-  await enforceRequirement(tx, context, { unmet: [...types.values()], overrideReason: input.overrideReason, requirement: 'promotion',
+  return enforceRequirement(tx, context, { unmet: [...types.values()], overrideReason: input.overrideReason, requirement: 'promotion',
     now: input.now, target: { type: 'member', id: input.memberIds[0] }, subject: { memberId: input.memberIds[0], ...input.subject } });
 }
 

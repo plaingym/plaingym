@@ -10,7 +10,7 @@ import { paymentIntentsCatchup } from '../billing/transitions/intents.catchup.js
 import { refundsCatchup } from '../billing/transitions/refunds.catchup.js';
 import { unsavedMethodsCatchup } from '../billing/webhooks/methods.catchup.js';
 import { webhookRecoveryCatchup } from '../billing/webhooks/recovery.catchup.js';
-import { erasedMemberLanguagesCatchup, erasureCatchup } from '../members/erasure.catchup.js';
+import { erasedMemberLanguagesCatchup, erasedOverrideReasonsCatchup, erasureCatchup } from '../members/erasure.catchup.js';
 import { stripeStateCatchup } from '../settings/stripe-state.catchup.js';
 import { gymMarkersCatchup } from './markers.catchup.js';
 import { restoresCatchup } from './restore.catchup.js';
@@ -34,6 +34,7 @@ export const auditCatchupSteps = (): readonly AuditCatchupStep[] => [
   transitionEffectsCatchup,
   erasureCatchup,
   erasedMemberLanguagesCatchup,
+  erasedOverrideReasonsCatchup,
   gymMarkersCatchup,
   publicRequestsCatchup,
 ];

@@ -52,6 +52,15 @@ stale; and a replaced listing that finishes still fills the cache unless a later
 already has), dropped sooner when a backup or prune finishes or the destination or
 the backup runs change; pruning always reads the bucket itself.
 
+The Erased customers in Stripe tile (`customer_redactions`) is in error while the
+redaction of an erased household's Stripe customer was given up and none has
+succeeded since (`unredactedCustomers` in `areas/members/erasure-redaction.query.ts`).
+Its message names up to five customer IDs and says to check the Stripe connection or
+delete the customer in Stripe; `details.abandoned` counts them all. A customer a
+household links again is left out. It has no action: the daily erasure check queues
+each again a week after it was given up (`areas/members/README.md`), and the tile
+clears once a redaction succeeds, which a customer deleted in Stripe counts as.
+
 The Invoice effects tile (`invoice_effects`) stays in error while any invoice
 effect has exhausted automatic recovery. It reads the durable effect rows
 (`exhausted_at` set, neither completed nor dismissed) rather than failed jobs, so

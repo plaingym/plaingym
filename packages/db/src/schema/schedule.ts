@@ -78,12 +78,15 @@ export const attendances = pgTable('attendances', {
   sourceKey: text('source_key'),
   // No longer read or written (new rows take the default); programs decide what a visit counts toward.
   kind: text('kind').notNull().default('class'),
+  // Why staff checked in a member past a credential requirement; the member's erasure clears it.
+  credentialOverrideReason: text('credential_override_reason'),
 }, (t) => [...scoped('attendances', t), ref('attendances_member_fk', t.gymId, t.memberId, members),
   ref('attendances_session_fk', t.gymId, t.sessionId, classSessions), ref('attendances_program_fk', t.gymId, t.programId, programs),
   unique('attendances_session_member_key').on(t.gymId, t.sessionId, t.memberId),
   unique('attendances_source_key').on(t.gymId, t.sourceKey),
   index('attendances_member_time_idx').on(t.gymId, t.memberId, t.occurredAt),
   index('attendances_gym_occurred_at_idx').on(t.gymId, t.occurredAt),
+  check('attendances_credential_override_reason_check', sql`char_length(${t.credentialOverrideReason}) between 1 and 500`),
   choice('attendances_source_check', t.source, ['kiosk', 'coach', 'import']),
   choice('attendances_kind_check', t.kind, ['class', 'open_mat'])]).enableRLS();
 export const classBookings = pgTable('class_bookings', {

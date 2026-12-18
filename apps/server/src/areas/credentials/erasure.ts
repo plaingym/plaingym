@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, asc, eq, inArray } from 'drizzle-orm';
+import { and, asc, eq, inArray, or } from 'drizzle-orm';
 import { credentialRecords, credentialTypes, staffProfiles, writeAudit, type Transaction } from '@plaingym/db';
 import type { MutationContext } from '../../core/interfaces/common.js';
 import { recordAudit } from './view.js';
 
 /**
  * A member's erasure or deletion removes every credential record on the member (their reminder sends go with them) in
- * the caller's transaction. Returns how many went and the proof files' keys, which the caller releases after commit with
- * the member's other files.
+ * the caller's transaction. An erasure also names the staff profiles that were linked to the member, which it holds
+ * locked: records made on a profile before its link are still on it, and are the same person's. Returns how many went and
+ * the proof files' keys, which the caller releases after commit with the member's other files.
  */
-export async function eraseMemberCredentials(tx: Transaction, memberId: string): Promise<{ count: number; files: string[] }> {
-  const removed = await tx.delete(credentialRecords).where(eq(credentialRecords.memberId, memberId))
+export async function eraseMemberCredentials(tx: Transaction, gymId: string, memberId: string,
+  staffProfileIds: readonly string[] = []): Promise<{ count: number; files: string[] }> {
+  const removed = await tx.delete(credentialRecords).where(and(eq(credentialRecords.gymId, gymId),
+    or(eq(credentialRecords.memberId, memberId), staffProfileIds.length ? inArray(credentialRecords.staffProfileId, [...staffProfileIds]) : undefined)))
     .returning({ proofKey: credentialRecords.proofKey });
   return { count: removed.length, files: removed.map(row => row.proofKey).filter((key): key is string => key !== null) };
 }

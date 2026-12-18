@@ -5,10 +5,8 @@ import { uuidv7 } from './id.js';
 import { migrateDatabase } from './migrate.js';
 import { attendances, payments, refunds } from './schema/index.js';
 import { useUpgradeTestDatabase } from './testing/database-upgrade.js';
-import { createFactories } from './testing/factories.js';
 
 const database = useUpgradeTestDatabase('0027_class_packs', { applySecurity: true });
-const factory = createFactories(database);
 
 it('adds only the report time indexes to populated tables, preserving rows and gym isolation', async () => {
   const gymId = uuidv7(), otherGymId = uuidv7(), householdId = uuidv7(), memberId = uuidv7(), invoiceId = uuidv7(), paymentId = uuidv7();
@@ -25,15 +23,19 @@ it('adds only the report time indexes to populated tables, preserving rows and g
     await seed.sql`insert into refunds (id, gym_id, payment_id, amount_cents, currency, status, resolved_at)
       values (${uuidv7()}, ${gymId}, ${paymentId}, 1000, 'USD', 'succeeded', ${instant.toISOString()}::timestamptz),
         (${uuidv7()}, ${gymId}, ${paymentId}, 1000, 'USD', 'pending', null)`;
+    await seed.sql`insert into attendances (id, gym_id, member_id, occurred_at, source)
+      values (${uuidv7()}, ${gymId}, ${memberId}, ${instant.toISOString()}::timestamptz, 'coach')`;
   } finally { await seed.close(); }
-  await factory('attendances', gymId, { memberId, occurredAt: instant });
-  // Payment and refund columns this fixture's starting migration already had.
+  // Visit, payment and refund columns this fixture's starting migration already had.
+  const visit = { id: attendances.id, gymId: attendances.gymId, createdAt: attendances.createdAt, memberId: attendances.memberId,
+    sessionId: attendances.sessionId, programId: attendances.programId, occurredAt: attendances.occurredAt, source: attendances.source,
+    sourceKey: attendances.sourceKey, kind: attendances.kind };
   const receipt = { id: payments.id, gymId: payments.gymId, createdAt: payments.createdAt, invoiceId: payments.invoiceId, method: payments.method,
     amountCents: payments.amountCents, currency: payments.currency, paidAt: payments.paidAt };
   const refund = { id: refunds.id, gymId: refunds.gymId, createdAt: refunds.createdAt, paymentId: refunds.paymentId,
     amountCents: refunds.amountCents, currency: refunds.currency, processorId: refunds.processorId, status: refunds.status,
     reason: refunds.reason, resolvedAt: refunds.resolvedAt };
-  const read = (id: string) => database.forGym(id, async tx => ({ visits: await tx.select().from(attendances),
+  const read = (id: string) => database.forGym(id, async tx => ({ visits: await tx.select(visit).from(attendances),
     receipts: await tx.select(receipt).from(payments), returned: await tx.select(refund).from(refunds).orderBy(refunds.id) }));
   const before = await read(gymId);
   const maintenance = openConnection(database.maintenanceUrl, 1);

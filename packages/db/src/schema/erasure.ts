@@ -32,9 +32,10 @@ export const erasureCustomerRedactions = pgTable('erasure_customer_redactions', 
  * A redaction job the daily erasure check queued for an erasure, under `job_key`. The ID is the job's marker (its
  * `members.erasure.redaction_queued` audit row's), which the job's payload names. `ended_reason`: `linked` when a
  * redaction skipped the customer because a household linked it, `missing_job` when the queue no longer held the job,
- * `abandoned` when its resets ran out; an ended job is never reset again. `released_by` names the newest linked skip
- * (its audit row's ID) that released the job: once no household links the customer, the erasure is queued again under a
- * key naming that skip. `resets` counts the times the check reset the job after it ran out of attempts.
+ * `abandoned` when its resets ran out; an ended job is never reset again. `released_by` names what released the
+ * job (an audit row's ID), the newest linked skip or, for a job given up (`missing_job`, `abandoned`), the daily check's
+ * retry a week later: once no household links the customer, the erasure is queued again under a key naming it. `resets`
+ * counts the times the check reset the job after it ran out of attempts.
  */
 export const erasureRedactionJobs = pgTable('erasure_redaction_jobs', {
   ...base(),

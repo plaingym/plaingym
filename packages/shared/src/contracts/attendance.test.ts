@@ -64,11 +64,12 @@ describe('attendance contracts', () => {
     expect(attendanceTotalsResponseSchema.safeParse({ data: { ...result.data, total: -1 } }).success).toBe(false);
     expect(attendanceTotalsResponseSchema.safeParse({ data: { ...result.data, byTag: [{ tagId: id, count: 1.5 }] } }).success).toBe(false);
   });
-  it('matches the persisted projection without exposing internal source keys', () => {
+  it('matches the persisted projection without exposing internal source keys or override reasons', () => {
     // `kind` stays in the table, unread, until a later release drops it.
     expectTypeOf<Omit<Attendance, 'createdAt' | 'occurredAt'>>()
-      .toExtend<Omit<typeof attendances.$inferSelect, 'gymId' | 'createdAt' | 'occurredAt' | 'sourceKey' | 'kind'>>();
+      .toExtend<Omit<typeof attendances.$inferSelect, 'gymId' | 'createdAt' | 'occurredAt' | 'sourceKey' | 'kind' | 'credentialOverrideReason'>>();
     expect(attendanceSchema.safeParse({ ...attendance, sourceKey: 'private-key' }).success).toBe(false);
+    expect(attendanceSchema.safeParse({ ...attendance, credentialOverrideReason: 'Private reason' }).success).toBe(false);
   });
   it('allows all staff to manage attendance and declares no unauthenticated endpoint', () => {
     for (const endpoint of Object.values(attendanceContracts)) {

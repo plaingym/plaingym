@@ -150,12 +150,14 @@ describe('attendance credits and undo with PostgreSQL', () => {
     const f = await fixture();
     const lot = await factory('classCreditEntries', f.gymId, { memberId: f.member.id, credits: 1 });
     const visit = await service.record(f.context, f.input, { source: 'kiosk' });
-    const raw = (await snapshot(f.gymId)).rows[0]!;
+    const { credentialOverrideReason, ...raw } = (await snapshot(f.gymId)).rows[0]!;
+    expect(credentialOverrideReason).toBeNull();
     const response = await undo(app(f), visit.id);
     expect(response.status).toBe(200); expect(await response.json()).toEqual({ data: visit });
     expect(await balance(f)).toBe(1);
     expect((await ledger(f.gymId)).filter(row => row.kind === 'reverse')).toMatchObject([{ credits: 1, lotId: lot.id, attendanceId: visit.id }]);
-    expect((await snapshot(f.gymId)).audits.find(row => row.action === 'attendance.undone')?.before).toEqual(JSON.parse(JSON.stringify(raw)));
+    expect((await snapshot(f.gymId)).audits.find(row => row.action === 'attendance.undone')?.before)
+      .toEqual(JSON.parse(JSON.stringify({ ...raw, hasCredentialOverrideReason: false })));
     expect((await undo(app(f), visit.id)).status).toBe(404);
     const again = await service.record(f.context, f.input);
     expect(again.id).not.toBe(visit.id); expect(await balance(f)).toBe(0);

@@ -2,7 +2,7 @@
 import { and, eq, inArray, isNotNull } from 'drizzle-orm';
 // eslint-disable-next-line database/system-tables -- The reviewed backfill of the erasure tables as upserts, bound to one gym in every read, with every value bound as data.
 import { sql } from 'drizzle-orm';
-import { leads, members, publicRequests, type Transaction } from '@plaingym/db';
+import { attendances, leads, memberRanks, members, publicRequests, type Transaction } from '@plaingym/db';
 import type { AuditCatchupStep, CatchupAuditRow } from '../../core/audit-catchup.js';
 import { eraseRemovalReasons } from './erasure-redaction.js';
 import { billingEmailAbandonedAction, billingEmailClearedAction, billingEmailMissingAction, billingEmailNoMatchAction, billingEmailQueuedAction,
@@ -166,6 +166,23 @@ export const erasedMemberLanguagesCatchup: AuditCatchupStep = {
   actions: [memberErasedAction],
   async apply(tx, gymId, rows) {
     await catchUpErasedLanguages(tx, gymId, memberIdsOf(rows));
+  },
+};
+
+/**
+ * What a release before stored override reasons leaves when it erases a member: why staff checked them in or promoted them
+ * short of a required credential. One who has none isn't written.
+ */
+export const erasedOverrideReasonsCatchup: AuditCatchupStep = {
+  key: 'erased_override_reasons',
+  actions: [memberErasedAction],
+  async apply(tx, gymId, rows) {
+    const erased = await erasedAmong(tx, gymId, memberIdsOf(rows));
+    if (!erased.length) return;
+    await tx.update(attendances).set({ credentialOverrideReason: null })
+      .where(and(eq(attendances.gymId, gymId), inArray(attendances.memberId, erased), isNotNull(attendances.credentialOverrideReason)));
+    await tx.update(memberRanks).set({ credentialOverrideReason: null, revision: sql`${memberRanks.revision} + 1` })
+      .where(and(eq(memberRanks.gymId, gymId), inArray(memberRanks.memberId, erased), isNotNull(memberRanks.credentialOverrideReason)));
   },
 };
 

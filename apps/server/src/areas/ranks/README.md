@@ -120,8 +120,9 @@ judged on today in the gym's zone, and nothing while no type is required. A
 restricted type counts there without being named. Promote checks the same types in
 its transaction on the promotion's gym-zone day: a member lacking one is a 409
 `credential_requirement` (`criteria.ts`, `assertPromotionCredentials`) unless the
-request carries an `overrideReason`, which is audited as
-`credential.requirement_overridden` with the promotion. A bulk request without a
+request carries an `overrideReason`, which is kept on the promotion
+(`member_ranks.credential_override_reason`, in no response; the member's erasure clears it)
+and audited as `credential.requirement_overridden` with the promotion, without its text. A bulk request without a
 reason checks every member before promoting any; with one, each member's override is
 audited. `memberProgress` (the portal) leaves the criterion out.
 

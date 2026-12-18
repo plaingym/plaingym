@@ -5,10 +5,12 @@ import { and, eq } from 'drizzle-orm';
 import { auditEvents, erasureCustomerRedactions, erasureRedactionJobs, households, jobs as jobRows, uuidv7, writeAudit } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
+import { healthTileSchema } from '@plaingym/shared/contracts';
+import { createStatusProviders } from '../health/status.providers.js';
 import { createMembersService } from './members.js';
 import { createErasureJobs, redactCustomerJob } from './members.routes.js';
-import { billingEmailMaxResets, billingEmailResetDelayMs, customerRedactedAction, guardRedaction, queueEarlierRedactions, redactEarlierJob, redactionQueuedAction } from './erasure-redaction.js';
-import { customerRedactionAbandonedAction, customerRedactionResetAction, customerRedactionSkippedAction, customerRedactionsToRetry, recordCustomerRedacted } from './erasure-redaction.query.js';
+import { billingEmailMaxResets, billingEmailResetDelayMs, customerRedactedAction, givenUpRetryDelayMs, guardRedaction, queueEarlierRedactions, redactEarlierJob, redactionQueuedAction } from './erasure-redaction.js';
+import { customerRedactionAbandonedAction, customerRedactionResetAction, customerRedactionRetriedAction, customerRedactionSkippedAction, customerRedactionsToRetry, recordCustomerRedacted } from './erasure-redaction.query.js';
 import { FakePayments } from '../../infra/payments/index.js';
 import { FakeJobs, PostgresJobs } from '../../infra/jobs/index.js';
 import { TestClock } from '../../core/clock.js';
@@ -270,10 +272,62 @@ describe('recovery of exhausted customer redactions', () => {
     expect(lines.join('')).not.toContain(f.customerId);
     // An abandoned marker is never selected again.
     expect((await database.forGym(f.gymId, tx => customerRedactionsToRetry(tx, f.gymId, 1000))).map(row => row.id)).not.toContain(f.marker.id);
-    f.recoveryClock.advance(100 * billingEmailResetDelayMs);
+    f.recoveryClock.advance(givenUpRetryDelayMs - 1);
     expect(await f.sweep()).toBe(0);
     expect(await f.audits(customerRedactionAbandonedAction)).toHaveLength(1);
     expect(await f.audits(customerRedactionResetAction)).toHaveLength(billingEmailMaxResets);
+  });
+  /** The fixture's job given up: out of attempts with every reset used. */
+  async function givenUp() {
+    const f = await queued(), erasure = (f.marker.after as { erasure: string }).erasure;
+    await f.fail();
+    await database.forGym(f.gymId, tx => tx.update(erasureRedactionJobs).set({ resets: billingEmailMaxResets }).where(eq(erasureRedactionJobs.id, f.marker.id)));
+    f.recoveryClock.advance(100 * billingEmailResetDelayMs);
+    expect(await f.sweep()).toBe(0);
+    expect(await f.audits(customerRedactionAbandonedAction)).toHaveLength(1);
+    const tile = async (gymId = f.gymId) => healthTileSchema.parse(await createStatusProviders({ env: {}, scope: database.forGym })
+      .find(provider => provider.id === 'customer_redactions')!.read({ gymId, roles: ['owner'], clock: f.recoveryClock }));
+    return { ...f, erasure, tile };
+  }
+  it('shows a given-up redaction on Health, queues it again a week later, and clears once the customer is redacted', async () => {
+    const f = await givenUp();
+    expect(await f.tile()).toMatchObject({ status: 'error', details: { abandoned: 1 }, message: expect.stringContaining(f.customerId) });
+    expect((await f.tile()).message).toContain('delete the customer in Stripe');
+    // Another gym's Health shows nothing of it.
+    expect(await f.tile(f.otherGym)).toMatchObject({ status: 'healthy', details: { abandoned: 0 } });
+    f.recoveryClock.advance(givenUpRetryDelayMs - 1);
+    expect(await f.sweep()).toBe(0);
+    f.recoveryClock.advance(1);
+    expect(await f.sweep(f.otherGym)).toBe(0);
+    expect(await f.sweep()).toBe(1);
+    const [retry, ...others] = await f.audits(customerRedactionRetriedAction);
+    expect(others).toEqual([]);
+    expect(retry).toMatchObject({ actorKind: 'system', targetType: 'audit_event', targetId: f.marker.id, after: { erasure: f.erasure } });
+    const again = (await f.audits(redactionQueuedAction)).find(marker => marker.id !== f.marker.id)!;
+    expect(again.after).toEqual({ stripeCustomerId: f.customerId, erasure: f.erasure, key: `redact-earlier:${f.erasure}:${retry!.id}` });
+    // It stays on Health while the new job waits, and no later sweep queues another beside it.
+    expect(await f.sweep()).toBe(0);
+    expect(await f.tile()).toMatchObject({ status: 'error', details: { abandoned: 1 } });
+    const redact = vi.fn(async (_gymId: string, _customerId: string) => undefined);
+    const handler = createErasureJobs({ redactCustomer: guardRedaction(redact, { clock: f.recoveryClock, scope: database.forGym }), scope: database.forGym })
+      .find(registration => registration.id === redactCustomerJob)!.handler;
+    await handler({ customerId: f.customerId, erasure: f.erasure, marker: again.id }, { jobId: uuidv7(), gymId: f.gymId, timezone: 'UTC', attempt: 1, clock: f.recoveryClock });
+    expect(redact).toHaveBeenCalledWith(f.gymId, f.customerId);
+    expect(await f.tile()).toMatchObject({ status: 'healthy', details: { abandoned: 0 } });
+    f.recoveryClock.advance(givenUpRetryDelayMs);
+    await f.sweep();
+    expect(await f.audits(customerRedactionRetriedAction)).toHaveLength(1);
+  });
+  it('leaves a given-up customer a household links again off Health, and never queues it while linked', async () => {
+    const f = await givenUp(), live = await factory('households', f.gymId);
+    const link = (value: string | null) => database.forGym(f.gymId, tx => tx.update(households).set({ stripeCustomerId: value }).where(eq(households.id, live.id)));
+    await link(f.customerId);
+    expect(await f.tile()).toMatchObject({ status: 'healthy', details: { abandoned: 0 } });
+    f.recoveryClock.advance(givenUpRetryDelayMs);
+    expect(await f.sweep()).toBe(0);
+    await link(null);
+    expect(await f.tile()).toMatchObject({ status: 'error', details: { abandoned: 1 } });
+    expect(await f.sweep()).toBe(1);
   });
   it('never resets a marker whose customer was redacted after it', async () => {
     const f = await queued();

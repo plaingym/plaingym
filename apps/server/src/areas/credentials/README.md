@@ -60,7 +60,8 @@ member's records first (deletion moves those a linked staff profile keeps before
   Record audit rows hold type, holder, status, dates and revision, never the number, provider or reference.
 * A type with records is archived, not deleted (`in_use`). An archived type takes no new records.
 * `erasure.ts` deletes a member's records and returns their proof keys; member erasure and deletion call it. Erasure
-  on request removes every record. Deleting a member added by mistake first calls `keepStaffCredentials`: when a staff
+  on request removes every record, those on the staff profiles linked to the member included (a record made before the
+  link stays on the profile). Deleting a member added by mistake first calls `keepStaffCredentials`: when a staff
   profile is linked to the member (the oldest by ID when several are), each record on the member of a `staff` or
   `both` type moves to that profile, in the deletion's transaction, with its proof file, reminder sends and revision
   history, under a row lock on the profile and the record, audited as `credential.record.moved` (before and after hold
@@ -103,7 +104,9 @@ member's records first (deletion moves those a linked staff profile keeps before
   `enforceRequirement` refuses with a 409 `conflict` whose details are `reason: ['credential_requirement']`,
   `typeNames` (the unmet types the actor may see, sorted) and `unnamed: ['true']` when a restricted type is unmet and
   the actor lacks `credentials.restricted`. With an `overrideReason` it writes `credential.requirement_overridden`
-  instead (`requirement`, `reason`, `typeIds` and the promotion or class). A change of a class's tags with the same
+  instead (`requirement`, `typeIds` and the promotion or class) and returns the reason. A promotion's reason goes on the
+  promotion's row, which the member's erasure clears, and its audit says only `hasReason`; a coach's, which names no
+  member, is in the audit (`reason`). A change of a class's tags with the same
   coach on the same day checks only the types the change adds; moving it to another day checks them all again.
   `coachLapses` lists, for up to 200 sessions, the scheduled ones whose coach doesn't hold a required type on the
   class's day (the gym-zone date it starts, so a past class keeps the standing it had), restricted

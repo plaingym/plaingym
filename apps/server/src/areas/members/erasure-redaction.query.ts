@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, notExists } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, lte, notExists } from 'drizzle-orm';
 // eslint-disable-next-line database/system-tables -- Isolated fragments: counters and first-time stamps (coalesce), the newest release, the page cursor and an advisory lock, with values bound as data.
 import { sql } from 'drizzle-orm';
 import { auditEvents, erasureBillingEmailClears, erasureCustomerRedactions, erasureRedactionJobs, households, paymentMethods, uuidv7, type Transaction } from '@plaingym/db';
@@ -34,6 +34,8 @@ export const customerRedactionAbandonedAction = 'members.erasure.customer_redact
  * erasure query queues their erasures again.
  */
 export const customerRedactionSkippedAction = 'members.erasure.customer_redaction_skipped';
+/** Audited (target: the marker) when the daily check lets an erasure whose redaction it had given up be queued again. */
+export const customerRedactionRetriedAction = 'members.erasure.customer_redaction_retried';
 
 const erasures = erasureCustomerRedactions, markers = erasureRedactionJobs, clears = erasureBillingEmailClears;
 const stripeCustomerId = /^cus_[A-Za-z0-9_]+$/;
@@ -110,6 +112,35 @@ export async function recordLinkedSkip(tx: Transaction, gymId: string, skip: { i
 /** Ends a daily check job for the reset sweep: its job is gone from the queue, or its resets ran out. */
 export async function recordRedactionEnded(tx: Transaction, gymId: string, markerId: string, reason: 'missing_job' | 'abandoned', at: Date) {
   await tx.update(markers).set({ endedAt: at, endedReason: reason }).where(and(eq(markers.gymId, gymId), eq(markers.id, markerId), isNull(markers.endedAt)));
+}
+
+/** A redaction the daily check gave up (its resets ran out, or its job is gone) whose customer hasn't been redacted since. */
+const givenUp = (gymId: string) => and(eq(markers.gymId, gymId), inArray(markers.endedReason, ['abandoned', 'missing_job']), isNull(erasures.redactedAt),
+  isNotNull(erasures.stripeCustomerId));
+const erasureOfMarker = and(eq(erasures.gymId, markers.gymId), eq(erasures.id, markers.erasureId));
+
+/** The given-up daily check jobs that ended by `until` and that nothing has released, oldest first, at most `limit`. */
+export function givenUpRedactions(tx: Transaction, gymId: string, until: Date, limit: number) {
+  return tx.select({ id: markers.id, erasureId: markers.erasureId }).from(markers).innerJoin(erasures, erasureOfMarker)
+    .where(and(givenUp(gymId), isNull(markers.releasedBy), lte(markers.endedAt, until))).orderBy(asc(markers.endedAt), asc(markers.id)).limit(limit);
+}
+
+/** Releases a given-up job (`retryId`: the retry's audit), so its erasure is queued again under a key naming the retry. */
+export async function releaseGivenUpRedaction(tx: Transaction, gymId: string, markerId: string, retryId: string) {
+  await tx.update(markers).set({ releasedBy: retryId }).where(and(eq(markers.gymId, gymId), eq(markers.id, markerId), isNull(markers.releasedBy)));
+}
+
+/**
+ * The Stripe customers whose redaction the daily check gave up and that still hold an erased household's details, for
+ * Health. One stays until a redaction of it succeeds, also while it is tried again. A customer a household of the gym
+ * links today is left out: the gym reused it, so its details are that household's.
+ */
+export async function unredactedCustomers(tx: Transaction, gymId: string): Promise<string[]> {
+  const linked = tx.select({ id: households.id }).from(households)
+    .where(and(eq(households.gymId, gymId), eq(households.stripeCustomerId, erasures.stripeCustomerId)));
+  const rows = await tx.selectDistinct({ customerId: erasures.stripeCustomerId }).from(markers).innerJoin(erasures, erasureOfMarker)
+    .where(and(givenUp(gymId), notExists(linked))).orderBy(asc(erasures.stripeCustomerId));
+  return rows.map(row => row.customerId!);
 }
 
 /** Counts one reset of a daily check job or a billing email clear. */
@@ -197,13 +228,13 @@ export function customerRedactionsToRetry(tx: Transaction, gymId: string, limit:
 
 /**
  * Called inside forGym: the oldest erasures whose customer still needs a redaction queued, at most `limit`. An erasure
- * is handled once a redaction of its customer succeeded after it, or while the check has a job for it that no linked
- * skip released. A customer a household of the gym links today is left out: the gym reused it. Once none does, an
- * erasure whose every job a linked skip released is due again, and `released` names the newest such skip, which the
- * check puts in the new job's key (`redact-earlier:<erasure>:<skip>`) since the first job's key stays taken. The
- * selection and the limit run in the database, so a page holds only erasures still due (the caller reads on past one
- * it leaves waiting for an unfinished job). `afterId`: the last erasure an earlier page read; this page starts after it,
- * in the same order.
+ * is handled once a redaction of its customer succeeded after it, or while the check has a job for it that nothing
+ * released (a linked skip, or the retry of one given up). A customer a household of the gym links today is left out: the
+ * gym reused it. Once none does, an erasure whose every job was released is due again, and `released` names the newest
+ * release, which the check puts in the new job's key (`redact-earlier:<erasure>:<release>`) since the first job's key
+ * stays taken. The selection and the limit run in the database, so a page holds only erasures still due (the caller
+ * reads on past one it leaves waiting for an unfinished job). `afterId`: the last erasure an earlier page read; this
+ * page starts after it, in the same order.
  */
 export function erasuresToRedact(tx: Transaction, gymId: string, limit: number, afterId?: string) {
   const handled = tx.select({ id: markers.id }).from(markers)

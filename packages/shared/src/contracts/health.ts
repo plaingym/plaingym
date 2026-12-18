@@ -8,6 +8,7 @@ import type { RoutePermission } from '../permissions.js';
 export const healthTileIds = [
   'last_backup', 'failed_jobs', 'smtp', 'disk', 'version', 'stripe_webhooks',
   'last_charge_run', 'automatic_updates', 'update_available', 'google_login', 'sms', 'invoice_effects',
+  'customer_redactions',
 ] as const;
 export const healthTileIdSchema = z.enum(healthTileIds);
 export const healthStatusSchema = z.enum(['healthy', 'warning', 'error', 'not_configured', 'unavailable']);
@@ -88,6 +89,8 @@ export const healthTileSchema = z.discriminatedUnion('id', [
   z.strictObject({ ...common, id: z.literal('last_backup'), details: backupHealthDetailsSchema.nullable() }),
   z.strictObject({ ...common, id: z.literal('failed_jobs'), details: failedJobsHealthDetailsSchema.nullable() }),
   z.strictObject({ ...common, id: z.literal('invoice_effects'), details: z.strictObject({ exhausted: count }).nullable() }),
+  /** `abandoned`: Stripe customers of erased households that still hold their details after the automatic redaction gave up. */
+  z.strictObject({ ...common, id: z.literal('customer_redactions'), details: z.strictObject({ abandoned: count }).nullable() }),
   z.strictObject({ ...common, id: z.literal('smtp'), details: smtpHealthDetailsSchema.nullable() }),
   z.strictObject({ ...common, id: z.literal('sms'), details: smsHealthDetailsSchema.nullable() }),
   z.strictObject({ ...common, id: z.literal('disk'), details: diskHealthDetailsSchema.nullable() }),

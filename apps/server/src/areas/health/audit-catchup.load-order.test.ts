@@ -40,7 +40,7 @@ it.each(first)('has every step\'s actions when %s loads first', async file => {
   vi.resetModules();
   await import(/* @vite-ignore */ resolve(root, file));
   const { auditCatchupSteps } = await import('./audit-catchup.steps.js');
-  expect(auditCatchupSteps()).toHaveLength(steps.length + 2); // customers.catchup.ts and erasure.catchup.ts hold two each.
+  expect(auditCatchupSteps()).toHaveLength(steps.length + 3); // customers.catchup.ts holds two and erasure.catchup.ts three.
   for (const step of auditCatchupSteps()) {
     expect(step.actions.length, step.key).toBeGreaterThan(0);
     expect(step.actions.filter(action => typeof action !== 'string' || !action), step.key).toEqual([]);

@@ -689,6 +689,11 @@ leaves every new column at its default.
   `dispute_id`, as a list of `{ id, status }` (`invoice_payment_intents_other_disputes_check`), so recording the payment
   puts every one of them on the invoice. An earlier release knows only the one in `dispute_id`.
 
+Migration `0092_credential_override_reasons.sql` adds the nullable `credential_override_reason` (1 to 500 characters) to
+`attendances` and `member_ranks`: why staff checked in or promoted a member short of a required credential. The member's
+erasure clears it. Reasons in earlier audit rows aren't copied, and an earlier release leaves the columns null. Both are
+included in gym exports.
+
 `databaseCode(error)` returns a database error's SQLSTATE code, also when Drizzle wraps the driver
 error as a cause. `isConnectionError(error)` says whether an error, or one of its causes, means the
 database itself is unusable: a lost, refused or timed-out connection (SQLSTATE class `08`, the

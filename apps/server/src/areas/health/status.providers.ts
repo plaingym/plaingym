@@ -22,6 +22,7 @@ import { healthProvider, statusMessage } from './status.js';
 import { createBackupHealthProvider } from './status-backups.js';
 import { createUpdateAvailableProvider } from './updates.js';
 import { countExhaustedEffects } from '../billing/transitions/effects.js';
+import { unredactedCustomers } from '../members/erasure-redaction.query.js';
 
 export interface StatusOptions {
   env?: NodeJS.ProcessEnv;
@@ -38,6 +39,8 @@ const gigabytes = (bytes: number) => (bytes / 1_000_000_000)
 /** A count in a message with plural forms: `count` picks the form, the formatted number is what it shows. */
 const counted = <Name extends string>(name: Name, value: number) =>
   ({ count: value, [name]: formatCount(value, currentFormattingLocale()) });
+/** How many Stripe customer IDs the Erased customers in Stripe tile names. */
+const namedCustomers = 5;
 const emailTestActions = ['integrations.email_saved', 'integrations.email_removed', 'setup.step_completed', 'integrations.email_tested', 'setup.email_tested'];
 /**
  * The latest submitted SMTP test and its outcome, while the gym's own settings are in use (legacy saves too);
@@ -68,6 +71,15 @@ export function createStatusProviders(options: StatusOptions = {}) {
       const exhausted = await countExhaustedEffects(context.gymId, scope);
       return { id: 'invoice_effects', status: exhausted ? 'error' : 'healthy', checkedAt: context.clock.now().toISOString(),
         message: statusMessage(exhausted ? 'effectsExhausted' : 'effectsHealthy', counted('exhausted', exhausted)), details: { exhausted } };
+    }),
+    healthProvider('customer_redactions', async context => {
+      const customers = await scope(context.gymId, tx => unredactedCustomers(tx, context.gymId));
+      const abandoned = customers.length, named = customers.slice(0, namedCustomers);
+      const list = new Intl.ListFormat(currentFormattingLocale(), { style: 'narrow', type: 'unit' });
+      return { id: 'customer_redactions', status: abandoned ? 'error' : 'healthy', checkedAt: context.clock.now().toISOString(),
+        message: abandoned ? statusMessage(abandoned > named.length ? 'redactionsAbandonedMore' : 'redactionsAbandoned',
+          { ...counted('abandoned', abandoned), customers: list.format(named) }) : statusMessage('redactionsHealthy'),
+        details: { abandoned } };
     }),
     healthProvider('failed_jobs', async (context) => {
       const stats = await jobs.get(context.gymId);

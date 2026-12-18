@@ -137,19 +137,23 @@ function chunks<T>(values: readonly T[], size = 1000): T[][] {
 
 async function actorRoles(tx: Transaction, context: MutationContext): Promise<StaffRole[]> {
   if (context.actor.kind !== 'user') return [];
-  return (await tx.select({ role: staffRoles.role }).from(staffRoles).where(eq(staffRoles.userId, context.actor.userId))).map(row => row.role as StaffRole);
+  return (await tx.select({ role: staffRoles.role }).from(staffRoles)
+    .where(and(eq(staffRoles.gymId, context.gymId), eq(staffRoles.userId, context.actor.userId)))).map(row => row.role as StaffRole);
 }
 
 /**
  * Applies a requirement's outcome inside the caller's transaction. Nothing unmet: nothing happens. Unmet without a
  * reason: refused (`conflict`, reason `credential_requirement`), naming only the types the actor may read. Unmet with a
- * reason: the change goes through and an audit row records the override, its reason and the unmet types.
+ * reason: the change goes through and an audit row records the override and the unmet types. Returns the reason the
+ * override used, else null. A promotion's reason is about a member, so its caller stores it on the promotion, which the
+ * member's erasure clears, and the audit says only that there was one. A coach's names no member and a class has no
+ * column for it, so the audit keeps it.
  */
 export async function enforceRequirement(tx: Transaction, context: MutationContext, input: {
   unmet: readonly RequiredType[]; overrideReason: string | undefined; requirement: 'promotion' | 'coach'; now: Date;
   target: { type: string; id: string }; subject: Record<string, unknown>;
-}): Promise<void> {
-  if (!input.unmet.length) return;
+}): Promise<string | null> {
+  if (!input.unmet.length) return null;
   const reason = input.overrideReason?.trim();
   if (!reason) {
     const sees = seesRestricted({ roles: await actorRoles(tx, context) });
@@ -162,8 +166,10 @@ export async function enforceRequirement(tx: Transaction, context: MutationConte
   await writeAudit(tx, { gymId: context.gymId, actorKind: context.actor.kind,
     ...(context.actor.kind === 'user' ? { actorUserId: context.actor.userId } : {}), action: 'credential.requirement_overridden',
     targetType: input.target.type, targetId: input.target.id, before: null,
-    after: { requirement: input.requirement, reason, typeIds: input.unmet.map(type => type.id).sort(), ...input.subject },
+    after: { requirement: input.requirement, ...(input.requirement === 'promotion' ? { hasReason: true } : { reason }),
+      typeIds: input.unmet.map(type => type.id).sort(), ...input.subject },
     occurredAt: input.now, createdAt: input.now });
+  return reason;
 }
 
 /**

@@ -656,8 +656,10 @@ describe('members and households', () => {
     expect(raw.home).toMatchObject({ phoneE164: null, smsNoticesConsentAt: null, smsNoticesConsentSource: null });
     expect(raw.invoice[0]).toEqual(invoice); expect(raw.line[0]).toEqual(line); expect(raw.attendance[0]).toEqual(attendance);
     expect(raw.users).toHaveLength(0); expect(raw.signed.revokedAt).toEqual(clock.now());
-    // Promotion history is kept with its rank and date; only the notes and certificate number are cleared, and only for this member.
-    expect(raw.promotions).toEqual(expect.arrayContaining([{ ...promotion, notes: null, certificateNumber: null }, otherPromotion]));
+    // Promotion history is kept with its rank and date; only its free text and certificate number are cleared, and only for
+    // this member. The revision moves on, so an edit opened before the erasure can't write them back.
+    expect(raw.promotions).toEqual(expect.arrayContaining([{ ...promotion, notes: null, certificateNumber: null,
+      credentialOverrideReason: null, revision: promotion.revision + 1 }, otherPromotion]));
     // Signed waivers are erased with the member (rows and signature image); other members keep theirs.
     expect(raw.waivers.map((waiver) => waiver.id)).toEqual([otherWaiver.id]);
     expect((await (await uploadsFor(gymA)).head(signatureKey))!.deletedAt).toEqual(clock.now());
@@ -674,6 +676,74 @@ describe('members and households', () => {
     expect(await service.getHousehold(gymA, home.id)).toMatchObject({ name: home.name });
     expect((await database.forGym(gymA, tx => tx.select().from(households).where(eq(households.id, home.id))))[0]).toMatchObject(consent);
     expect(await service.getMember(gymA, sibling.id)).toMatchObject({ firstName: sibling.firstName });
+  });
+  /** A household of two adults whose contact name and phone are the first's, and a same-named household elsewhere in `gymId`. */
+  async function sharedHousehold(gymId: string, contact: Record<string, unknown> = {}) {
+    const details = { phone: '(202) 555-0177', phoneE164: '+12025550177' };
+    const home = await factory('households', gymId, { name: ' dana  SILVA', ...details, address: { line1: '1 Shared street' },
+      smsNoticesConsentAt: clock.now(), smsNoticesConsentSource: 'portal', ...contact });
+    const erased = await factory('members', gymId, { householdId: home.id, firstName: 'Dana', lastName: 'Silva', phone: '2025550177', phoneE164: '+12025550177' });
+    const partner = await factory('members', gymId, { householdId: home.id, firstName: 'Robin', lastName: 'Silva', phone: '2025550188', phoneE164: '+12025550188' });
+    const elsewhere = await factory('households', gymId, { name: 'Dana Silva', ...details, smsNoticesConsentAt: clock.now(), smsNoticesConsentSource: 'portal' });
+    return { home, erased, partner, elsewhere };
+  }
+  const homeRow = async (gymId: string, id: string) => (await database.forGym(gymId, tx => tx.select().from(households).where(eq(households.id, id))))[0]!;
+  const memberRow = async (gymId: string, id: string) => (await database.forGym(gymId, tx => tx.select().from(members).where(eq(members.id, id))))[0]!;
+  it('clears the household contact name and phone that are the erased adult\'s, and nobody else\'s', async () => {
+    const own = await sharedHousehold(gymA), foreign = await sharedHousehold(gymB);
+    await service.eraseMember(context(), own.erased.id, { revision: 1 }, erasureQueue());
+    const cleared = await homeRow(gymA, own.home.id);
+    expect(cleared).toMatchObject({ name: 'Anonymized household', phone: null, phoneE164: null, smsNoticesConsentAt: null, smsNoticesConsentSource: null,
+      address: { line1: '1 Shared street' } });
+    // The other adult, a household of the same name and phone, and another gym's household and members are untouched.
+    expect(await memberRow(gymA, own.partner.id)).toEqual(own.partner);
+    expect(await homeRow(gymA, own.elsewhere.id)).toEqual(own.elsewhere);
+    expect(await homeRow(gymB, foreign.home.id)).toEqual(foreign.home);
+    expect(await memberRow(gymB, foreign.erased.id)).toEqual(foreign.erased);
+    const events = await database.forGym(gymA, tx => tx.select().from(auditEvents).where(eq(auditEvents.targetId, own.home.id)));
+    expect(events.find(event => event.action === 'household.pin.cleared')?.after).toEqual({ contactNameCleared: true, contactPhoneCleared: true });
+    expect(events.map(event => event.action)).toContain('household.sms_consent_changed');
+    expect(JSON.stringify(events)).not.toMatch(/Silva|2025550177|555-0177/i);
+  });
+  it('matches a phone stored without its international form by its digits', async () => {
+    const own = await sharedHousehold(gymA, { name: 'Silva family', phone: '555 01-77', phoneE164: null, smsNoticesConsentAt: null, smsNoticesConsentSource: null });
+    await database.forGym(gymA, tx => tx.update(members).set({ phone: '5550177', phoneE164: null }).where(eq(members.id, own.erased.id)));
+    await service.eraseMember(context(), own.erased.id, { revision: 1 }, erasureQueue());
+    expect(await homeRow(gymA, own.home.id)).toMatchObject({ name: 'Silva family', phone: null });
+  });
+  it('keeps the contact\'s phone and text consent when a child who shares the number is erased, and clears them with the contact', async () => {
+    // As joining online stores a family: the contact's phone on every member.
+    const own = await sharedHousehold(gymA), child = await factory('members', gymA, { householdId: own.home.id, firstName: 'Kit', lastName: 'Silva',
+      phone: own.home.phone, phoneE164: own.home.phoneE164 });
+    const sibling = await factory('members', gymA, { householdId: own.home.id, firstName: 'Max', lastName: 'Silva', phone: own.home.phone, phoneE164: own.home.phoneE164 });
+    await service.eraseMember(context(), child.id, { revision: 1 }, erasureQueue());
+    expect(await homeRow(gymA, own.home.id)).toEqual({ ...own.home, pinHash: null, revision: own.home.revision + 1 });
+    await service.eraseMember(context(), own.erased.id, { revision: 1 }, erasureQueue());
+    expect(await homeRow(gymA, own.home.id)).toMatchObject({ name: 'Anonymized household', phone: null, phoneE164: null, smsNoticesConsentAt: null });
+    expect(await memberRow(gymA, sibling.id)).toEqual(sibling);
+  });
+  it('keeps household contact details that aren\'t the erased adult\'s', async () => {
+    const own = await sharedHousehold(gymA, { name: 'Robin Silva', phone: '(202) 555-0188', phoneE164: '+12025550188' });
+    await service.eraseMember(context(), own.erased.id, { revision: 1 }, erasureQueue());
+    expect(await homeRow(gymA, own.home.id)).toEqual({ ...own.home, pinHash: null, revision: own.home.revision + 1 });
+    const [event] = await database.forGym(gymA, tx => tx.select().from(auditEvents)
+      .where(and(eq(auditEvents.targetId, own.home.id), eq(auditEvents.action, 'household.pin.cleared'))));
+    expect(event!.after).toBeNull();
+  });
+  it('clears why staff overrode a credential requirement for the erased member\'s visits and promotions only', async () => {
+    const own = await sharedHousehold(gymA), foreign = await sharedHousehold(gymB);
+    const reason = { credentialOverrideReason: 'Dana showed the renewal on paper' };
+    const seeded = async (gymId: string, memberId: string) => ({ visit: await factory('attendances', gymId, { memberId, ...reason }),
+      promotion: await factory('memberRanks', gymId, { memberId, ...reason }) });
+    const erased = await seeded(gymA, own.erased.id), partner = await seeded(gymA, own.partner.id);
+    const stranger = await seeded(gymA, (await factory('members', gymA)).id), other = await seeded(gymB, foreign.erased.id);
+    await service.eraseMember(context(), own.erased.id, { revision: 1 }, erasureQueue());
+    const read = (gymId: string, row: typeof erased) => database.forGym(gymId, async tx => ({
+      visit: (await tx.select().from(attendances).where(eq(attendances.id, row.visit.id)))[0],
+      promotion: (await tx.select().from(memberRanks).where(eq(memberRanks.id, row.promotion.id)))[0] }));
+    expect(await read(gymA, erased)).toEqual({ visit: { ...erased.visit, credentialOverrideReason: null },
+      promotion: { ...erased.promotion, credentialOverrideReason: null, revision: erased.promotion.revision + 1 } });
+    for (const [gymId, kept] of [[gymA, partner], [gymA, stranger], [gymB, other]] as const) expect(await read(gymId, kept)).toEqual(kept);
   });
   it.each([false, true])('revokes billing only when erasing the last member (another member: %s)', async another => {
     const { home, person } = await routeFixture(gymA);
