@@ -980,7 +980,7 @@ back itself; otherwise (`.schema-recovery`, above) the way out is forward recove
 [restoring a backup](../docs/restoring.md), the only way back.
 
 **Tests.** `node test/updater-sidecar.mjs IMAGE UPDATER_IMAGE` (the **updater-sidecar** job
-of Deploy tests) publishes releases v1.0.0 to v1.2.1 from the two images, relabelled, with
+of Deploy tests) publishes releases v1.0.0 to v1.2.3 from the two images, relabelled, with
 `release/publish.sh` to a registry on the runner and signs them with a throwaway key;
 `test/github-stand-in.mjs` serves their release list and assets as `github.com` and
 `api.github.com`, with a certificate from a throwaway authority the app and the updater
@@ -988,7 +988,7 @@ trust through lines the test adds to `compose.yaml`. On v1.0.0's `compose.yaml` 
 nightly run installs a patch and pins it and its updater image, and the updater then runs
 on that image, that a patch whose health check fails rolls back and keeps both pins and the
 updater, that Update now installs a newer minor and the updater moves with it (each moved
-updater's log naming the result of the run before the move, then how the move ended), that Update
+updater's log naming the result of the run before the move and how the move ended), that Update
 now refuses and records a release whose rollback floor is above the running version, and
 requests the app never offered (written straight into its database; one for an older
 version the app ends as updated without naming it to the updater), that a patch whose
@@ -997,9 +997,15 @@ had, that after an update by hand (v1.2.0's `compose.yaml` and no pins) the upda
 v1.2.0 and runs v1.2.0's updater and a stop and start keeps it, that a patch whose manifest
 names another Caddy moves Caddy with the app and names `infrastructure-images.yaml` in
 `.env`'s `COMPOSE_FILE`, which a stop and start keeps, and that only the updater holds the
-Docker socket and the folder. It waits for each of the updater's moves to have happened and
-reads what a run printed and what it left, not `docker compose exec`'s exit status, which a
-move can change. `test/patch.sh` covers `--request` with fixtures, including a failed
+Docker socket and the folder. Two more patches name a different `cloudflared` image (an older
+one, then the pinned one), which the updater pulls from Docker Hub and checks as it does on
+any install: on the default route, which leaves the tunnel off, the update moves `.env`'s
+`TUNNEL_IMAGE` and starts nothing; on the tunnel route, where the tunnel's service runs a
+Caddy copied into it in place of `cloudflared` (a token needs Cloudflare), the update
+recreates the running tunnel on the new image and a stop and start keeps it. It waits for
+each of the updater's moves to have happened and reads what a run printed and what it left,
+not `docker compose exec`'s exit status, which a move can change.
+`test/patch.sh` covers `--request` with fixtures, including a failed
 rollback that is reported once and Update now's marker finished by other runs, and the
 move's own steps: the record and the run's result, the images it removes, a move cut short
 (also with no updater container), a wait that keeps an unprinted record, a container that

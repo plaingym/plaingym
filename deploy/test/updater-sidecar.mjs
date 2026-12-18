@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The updater sidecar on the one-file Compose install (deploy/README.md, "The updater sidecar"), end to end on a plain
-// Docker host. Releases v1.0.0 to v1.2.1 are built from IMAGE and UPDATER_IMAGE (relabelled; v1.0.2's health check
+// Docker host. Releases v1.0.0 to v1.2.3 are built from IMAGE and UPDATER_IMAGE (relabelled; v1.0.2's health check
 // always fails, v1.1.1's updater image exits as it starts, and v1.2.1's manifest names another Caddy), published with
 // release/publish.sh to a registry on this machine and signed with a throwaway key, and served by a GitHub stand-in
 // (github-stand-in.mjs) that the updater and the app reach as github.com and api.github.com. The install is v1.0.0's
@@ -25,7 +25,12 @@
 //      it starts, so a stop and start keeps it;
 //   8. the nightly patch v1.2.1, whose manifest names another Caddy, moves Caddy with the app and names
 //      infrastructure-images.yaml in .env's COMPOSE_FILE, which a stop and start of the project keeps;
-//   9. only the updater holds the Docker socket or the project folder, publishes no port and shares no network with the app.
+//   9. only the updater holds the Docker socket or the project folder, publishes no port and shares no network with the app;
+//  10. the patch v1.2.2, whose manifest names an older cloudflared, moves .env's TUNNEL_IMAGE and starts no tunnel on this
+//      route, which leaves the tunnel off;
+//  11. on the tunnel route (a Caddy copied into the tunnel's service in place of cloudflared, which needs a token Cloudflare
+//      checks), the patch v1.2.3, whose manifest names the pinned cloudflared again, recreates the running tunnel on it,
+//      which a stop and start keeps.
 //
 // The updater's move replaces its container, which can end a `compose exec` in it before the run's command returns, and
 // starts only once a run has ended: the steps assert on a run's output and the install's state, never the exec status,
@@ -89,19 +94,49 @@ const imageOf = (service) => docker(['inspect', '-f', '{{.Config.Image}}', conta
 /** The short-lived container that moves the updater to the image .env names, once an update's run has ended. */
 const mover = `${project}-updater-replace`;
 const moving = () => run('docker', ['container', 'inspect', mover], { check: false }).status === 0;
-/** Waits for the updater's log to say how its move ended (OUTCOME), after the result of the run before the move (RUN). */
+/**
+ * Waits for the updater's log to say how its move ended (OUTCOME) and what the run before the move gave (RUN). The updater
+ * writes the second to its standard output and a kept image's outcome to its standard error, which the container's log
+ * doesn't keep in order, so either may come first.
+ */
 async function movedLog(outcome, run) {
   const before = `Before the updater's move: ${run}`;
   for (let attempt = 0; ; attempt += 1) {
     const log = updaterLog();
-    const at = log.indexOf(before);
-    if (at >= 0 && log.indexOf(outcome, at) > at) return;
-    assert.ok(attempt < 60, `The moved updater did not log "${before}" and then "${outcome}":\n${log}`);
+    if (log.includes(before) && log.includes(outcome)) return;
+    assert.ok(attempt < 60, `The moved updater did not log "${before}" and "${outcome}":\n${log}`);
     await pause(2000);
   }
 }
 /** An older Caddy compose.yaml once pinned, which v1.2.1's manifest names: the test needs one that isn't the current pin. */
 const otherCaddy = 'caddy:2.11.7-alpine@sha256:3095ad245c353e3bdb27a38f22a095c1cfa9e295ab21c0214c3e72b0e2960525';
+/** An older cloudflared release than the one compose.yaml pins, which v1.2.2's manifest names for the tunnel. */
+const olderTunnel = 'cloudflare/cloudflared:2026.9.3@sha256:072c067d25ccbe61d46e18f0d0723255f2bb5304f7317caa95b27031520ff92c';
+const tunnelLine = /^ {4}image: (cloudflare\/cloudflared:\S+@sha256:[a-f0-9]{64})$/m;
+
+/**
+ * compose.yaml on the tunnel route, with a Caddy in the tunnel container's place on whichever cloudflared image the
+ * install names, as the HTTPS routes' test does: the image is cloudflared's, which has no shell, so the Caddy binary
+ * (STAND_IN, a folder beside compose.yaml) comes in as a file, and a token is no use without Cloudflare to check it.
+ */
+function onTunnelRoute(text) {
+  const lines = text.split('\n');
+  const routes = lines.filter((line) => /^#?x-https: /.test(line));
+  assert.equal(routes.filter((line) => line.includes('&https_route tunnel,')).length, 1, 'compose.yaml has one x-https line for the tunnel');
+  const routed = lines.map((line) => (/^#?x-https: /.test(line) ? `${line.includes('&https_route tunnel,') ? '' : '#'}${line.replace(/^#/, '')}` : line)).join('\n');
+  const command = '    command: [tunnel, run]\n';
+  const token = '      TUNNEL_TOKEN: *tunnel_token\n';
+  assert.equal(routed.split(command).length, 2, 'compose.yaml has one tunnel command');
+  assert.equal(routed.split(token).length, 2, 'compose.yaml has one tunnel token line');
+  return routed.replace(command, () => [
+    '    entrypoint: [/stand-in/caddy]',
+    '    command: [run, --config, /stand-in/Caddyfile, --adapter, caddyfile]',
+    '    volumes:',
+    '      - ./tunnel-stand-in:/stand-in:ro',
+    '    tmpfs:',
+    '      - /tmp:mode=1777',
+    ''].join('\n')).replace(token, () => `${token}      HOME: /tmp\n`);
+}
 
 /**
  * The two values an owner fills in, on their own lines at the top of the file, and this test's own lines: trust for the
@@ -175,9 +210,9 @@ async function updater(args) {
 
 /**
  * A release: the app's and the updater's images relabelled with its version, published and signed as a release is. With
- * `caddy`, its manifest names that Caddy image instead of the commit's compose.yaml's.
+ * `caddy` or `tunnel`, its manifest names that image instead of the commit's compose.yaml's.
  */
-function publish(version, { floor, failing = false, brokenUpdater = false, caddy, revision, key, publicKey, registry }) {
+function publish(version, { floor, failing = false, brokenUpdater = false, caddy, tunnel, revision, key, publicKey, registry }) {
   const bare = version.slice(1);
   const derive = (base, tag, lines) => {
     // Docker's own builder, which sees the images this machine holds (a CI job's buildx builder may be another).
@@ -202,11 +237,15 @@ function publish(version, { floor, failing = false, brokenUpdater = false, caddy
     OUT: join(github, 'download', version) } });
   rmSync(app, { force: true });
   rmSync(sidecar, { force: true });
-  if (caddy) {
+  if (caddy || tunnel) {
     const assets = join(github, 'download', version), manifest = join(assets, 'release-manifest.txt');
-    const named = readFileSync(manifest, 'utf8');
-    assert.match(named, /^caddy_image=/m);
-    writeFileSync(manifest, named.replace(/^caddy_image=.*$/m, () => `caddy_image=${caddy}`));
+    let named = readFileSync(manifest, 'utf8');
+    for (const [key, value] of [['caddy_image', caddy], ['tunnel_image', tunnel]]) {
+      if (!value) continue;
+      assert.match(named, new RegExp(`^${key}=`, 'm'));
+      named = named.replace(new RegExp(`^${key}=.*$`, 'm'), () => `${key}=${value}`);
+    }
+    writeFileSync(manifest, named);
     // Signed again with the same key, and checked as an install checks it.
     run('openssl', ['pkeyutl', '-sign', '-inkey', key, '-rawin', '-in', 'release-manifest.txt', '-out', 'release-manifest.txt.sig'], { cwd: assets });
     run('openssl', ['pkeyutl', '-verify', '-pubin', '-inkey', publicKey, '-rawin', '-in', 'release-manifest.txt', '-sigfile', 'release-manifest.txt.sig'], { cwd: assets });
@@ -287,9 +326,20 @@ async function main() {
   publish('v1.2.0', { ...release, floor: 'v1.1.5' });
   // A patch of it that moves Caddy.
   publish('v1.2.1', { ...release, floor: 'v1.1.5', caddy: otherCaddy });
+  // Two more patches that move only the tunnel's image, back and forth between an older cloudflared and the one
+  // compose.yaml pins (v1.2.2 names the older, v1.2.3 the pinned one), both real images that Docker Hub serves.
+  const pinnedTunnel = tunnelLine.exec(readFileSync(join(github, 'download/v1.0.0/nas/compose.yaml'), 'utf8'))?.[1];
+  assert.ok(pinnedTunnel && pinnedTunnel !== olderTunnel, 'the one-file install pins a cloudflared image other than the older one');
+  publish('v1.2.2', { ...release, floor: 'v1.1.5', caddy: otherCaddy, tunnel: olderTunnel });
+  publish('v1.2.3', { ...release, floor: 'v1.1.5', caddy: otherCaddy, tunnel: pinnedTunnel });
   // The image the test brings in goes again, once the project that runs it is gone.
   if (run('docker', ['image', 'inspect', otherCaddy], { check: false }).status !== 0) {
     cleanups.push(() => run('docker', ['image', 'rm', otherCaddy], { check: false }));
+  }
+  for (const tunnelImage of [olderTunnel, pinnedTunnel]) {
+    if (run('docker', ['image', 'inspect', tunnelImage], { check: false }).status !== 0) {
+      cleanups.push(() => run('docker', ['image', 'rm', tunnelImage], { check: false }));
+    }
   }
   list('v1.0.0');
 
@@ -558,11 +608,73 @@ async function main() {
   // It gets none of the bootstrap secrets: no secrets volume, and no secret among its settings.
   const environment = JSON.parse(docker(['inspect', '-f', '{{json .Config.Env}}', container('updater')]));
   assert.deepEqual(environment.filter((entry) => /^[A-Z_]*(PASSWORD|SECRET|KEY|TOKEN)[A-Z_]*=/.test(entry)), []);
+  step('10. A patch that names another tunnel image, on the route that leaves the tunnel off, moves .env and starts nothing');
+  const tunnelContainer = () => docker(['ps', '-a', '-q', '--filter', `label=com.docker.compose.project=${project}`,
+    '--filter', 'label=com.docker.compose.service=tunnel']).trim();
+  assert.equal(tunnelContainer(), '', 'the certificate route has no tunnel container');
+  list('v1.0.0', 'v1.0.1', 'v1.0.2', 'v1.1.0', 'v1.1.1', 'v1.2.0', 'v1.2.1', 'v1.2.2');
+  const idle = await updater(['patch', '--now']);
+  assert.match(idle, /Automatic patch update: updated from v1\.2\.1 to v1\.2\.2\./);
+  assert.ok(idle.includes(`The tunnel isn't running, so it isn't started; it runs ${olderTunnel} once the tunnel route starts it.`),
+    'the update says the tunnel is not started');
+  await healthy('on v1.2.2');
+  assert.equal(running(), 'v1.2.2');
+  assertPinned('v1.2.2');
+  await assertUpdaterOn('v1.2.2');
+  assert.equal(envValue('TUNNEL_IMAGE'), olderTunnel, '.env names the release\'s tunnel image');
+  assert.equal(tunnelContainer(), '', 'the update started no tunnel');
+  // The update pulled it and ran its checks on it, with the flags the updater gives them.
+  docker(['image', 'inspect', olderTunnel]);
+
+  step('11. On the tunnel route, a patch that names another tunnel image recreates the running tunnel on it');
+  // The route's compose.yaml, with a Caddy in the tunnel's place (onTunnelRoute); Caddy, which publishes nothing there, is
+  // reached through the app's own health from here on.
+  const standIn = join(folder, 'tunnel-stand-in');
+  mkdirSync(standIn);
+  writeFileSync(join(standIn, 'Caddyfile'), '{\n\tadmin off\n\tauto_https off\n}\n:8082 {\n\trespond "tunnel stand-in"\n}\n');
+  // As a plain copy: the image's own file carries a capability that the tunnel's hardening refuses.
+  docker(['run', '--rm', '--network', 'none', '--memory', '128m', '--cpus', '1', '-v', './tunnel-stand-in:/out', '--entrypoint', 'cp',
+    imageOf('caddy'), '/usr/bin/caddy', '/out/caddy'], { cwd: folder });
+  compose(['stop', '--timeout', '60']);
+  writeFileSync(join(folder, 'compose.yaml'), onTunnelRoute(readFileSync(join(folder, 'compose.yaml'), 'utf8')));
+  compose(['up', '-d']);
+  const appHealthy = async (what) => {
+    for (let attempt = 0; ; attempt += 1) {
+      const state = run('docker', ['inspect', '-f', '{{.State.Health.Status}}', container('app')], { check: false }).stdout.trim();
+      if (state === 'healthy') return;
+      assert.ok(attempt < 90, `${what}: the app is ${state || 'missing'}`);
+      await pause(2000);
+    }
+  };
+  await appHealthy('on the tunnel route');
+  const tunnelState = (id) => docker(['inspect', '-f', '{{.Config.Image}} {{.State.Status}} {{.RestartCount}}', id]).trim();
+  const tunnelBefore = tunnelContainer();
+  assert.ok(tunnelBefore, 'the tunnel route starts the tunnel');
+  assert.equal(tunnelState(tunnelBefore), `${olderTunnel} running 0`, 'the tunnel runs the image .env names');
+  list('v1.0.0', 'v1.0.1', 'v1.0.2', 'v1.1.0', 'v1.1.1', 'v1.2.0', 'v1.2.1', 'v1.2.2', 'v1.2.3');
+  const tunneled = await updater(['patch', '--now']);
+  assert.match(tunneled, /Automatic patch update: updated from v1\.2\.2 to v1\.2\.3\./);
+  assert.ok(!tunneled.includes("The tunnel isn't running"), 'the update found the tunnel running');
+  await appHealthy('on v1.2.3');
+  assert.equal(running(), 'v1.2.3');
+  assertPinned('v1.2.3');
+  await assertUpdaterOn('v1.2.3');
+  assert.equal(envValue('TUNNEL_IMAGE'), pinnedTunnel, '.env names the release\'s tunnel image');
+  const tunnelAfter = tunnelContainer();
+  assert.ok(tunnelAfter && tunnelAfter !== tunnelBefore, 'the tunnel\'s container was recreated');
+  assert.equal(tunnelState(tunnelAfter), `${pinnedTunnel} running 0`, 'the tunnel runs the release\'s image and kept running');
+  // A stop and start of the project keeps it.
+  compose(['stop', '--timeout', '60']);
+  compose(['up', '-d']);
+  await appHealthy('on v1.2.3 after a stop and start');
+  assert.equal(tunnelState(tunnelContainer()), `${pinnedTunnel} running 0`, 'the tunnel starts on the release\'s image');
+
   console.log('PASS: the updater sidecar installed a nightly patch and moved to its updater image, rolled back a patch that failed '
     + 'its health check and stayed as it was, installed the newer minor an owner confirmed with Update now and moved with it, '
     + 'refused and recorded requests for a version above its rollback floor, an unlisted one and an older one, kept its image '
     + 'when a patch\'s updater image did not keep running, pinned the release of an update by hand, moved Caddy with a patch '
-    + 'that names another one and kept it across a stop and start, and alone holds the Docker socket.');
+    + 'that names another one and kept it across a stop and start, alone holds the Docker socket, moved .env\'s tunnel image '
+    + 'without starting a tunnel on the route that leaves it off, and recreated a running tunnel on the tunnel route.');
 }
 
 try {

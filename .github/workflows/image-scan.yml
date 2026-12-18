@@ -231,7 +231,7 @@ jobs:
           tunnel_image=$(compose_image deploy/compose.nas.yaml tunnel)
           printf '%s\n' "$postgres_image" | grep -Eq "$postgres_image_pattern"
           printf '%s\n' "$caddy_image" | grep -Eq "$caddy_image_pattern"
-          printf '%s\n' "$tunnel_image" | grep -Eq '^cloudflare/cloudflared:[0-9]{4}\.[0-9]{1,2}\.[0-9]{1,3}@sha256:[a-f0-9]{64}$'
+          printf '%s\n' "$tunnel_image" | grep -Eq "$tunnel_image_pattern"
           printf 'POSTGRES_IMAGE=%s\nCADDY_IMAGE=%s\nTUNNEL_IMAGE=%s\n' "$postgres_image" "$caddy_image" "$tunnel_image" >> "$GITHUB_ENV"
       - name: List every high and critical advisory
         id: list
