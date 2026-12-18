@@ -12,6 +12,7 @@ import { Select } from '../../components/ui/select.js';
 import { Alert } from '../../components/ui/alert.js';
 import { t } from '../../lib/i18n.js';
 import { ApiError, createJsonTransport, refusalError } from '../../lib/api.js';
+import { Legend } from '../../components/ui/legend.js';
 import { createSetupClient } from './api.js';
 import { SetupActions, SetupSecondaryActions } from './actions.js';
 import { SetupDoneContext, SetupFinishingContext } from './hold.js';
@@ -116,7 +117,7 @@ export function ImportStep({ fetcher = fetch, pollMs = 1500 }: { fetcher?: typeo
           className="items-center py-1.5 file:me-3 file:h-full file:rounded file:border-0 file:bg-muted file:px-3 file:text-sm file:font-medium file:text-foreground"
           onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadFile(file); }}/></div>
       {upload && <fieldset disabled={active} className="min-w-0 space-y-3">
-        <legend className="font-medium">{pipeline('mapping')}</legend>
+        <Legend>{pipeline('mapping')}</Legend>
         <p className="wrap-anywhere">{upload.filename} · {pipeline('rows')}: {formatCount(upload.rowCount)}</p>
         <Label className="grid gap-2">{pipeline('mapper')}<Select value={mapper}
           onChange={(event) => { setMapper(event.target.value as ImportMapper); setJob(undefined); }}>

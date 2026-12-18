@@ -170,8 +170,8 @@ export function WebsiteSettings() {
           <Input value={draft.tagline ?? ''} maxLength={160} aria-describedby={describedBy} onChange={(event) => set({ tagline: event.target.value })}/>}</Field></div>
         <div className="sm:col-span-2"><Field label={text('about')} help={text('aboutHelp')}>{(describedBy) =>
           <Textarea value={draft.about ?? ''} maxLength={5000} rows={6} aria-describedby={describedBy} onChange={(event) => set({ about: event.target.value })}/>}</Field></div>
-        <PhoneInput id="website-phone" label={text('phone')} autoComplete="tel" maxLength={34} value={draft.phone ?? ''} onChange={(value) => { set({ phone: value }); setPhoneTooLong(false); }} defaultCountry={country}
-          error={phoneTooLong ? text('phoneTooLong') : undefined} {...(country ? {} : { hint: t('shell/phone:noGymCountry') })}/>
+        <div className="min-w-0 sm:col-span-2"><PhoneInput id="website-phone" label={text('phone')} autoComplete="tel" maxLength={34} value={draft.phone ?? ''} onChange={(value) => { set({ phone: value }); setPhoneTooLong(false); }} defaultCountry={country}
+          error={phoneTooLong ? text('phoneTooLong') : undefined} {...(country ? {} : { hint: t('shell/phone:noGymCountry') })}/></div>
         <Field label={text('email')}>{() => <Input type="email" autoComplete="email" value={draft.email ?? ''} maxLength={254} onChange={(event) => set({ email: event.target.value })}/>}</Field>
         <p className="text-sm sm:col-span-2"><a className="inline-flex min-h-11 items-center underline" href="#settingsSections.settings.general">{text('brandInGymDetails')}</a></p>
       </fieldset>

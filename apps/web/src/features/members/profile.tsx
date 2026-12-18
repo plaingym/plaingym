@@ -15,7 +15,7 @@ import { birthdayAge, memberAge } from './birthday.js';
 import { cn } from '../../lib/utils.js';
 import { Alert } from '../../components/ui/alert.js';
 import { Button } from '../../components/ui/button.js';
-import { Tab, tabListClass } from '../../components/ui/tabs.js';
+import { scrollCurrentTab, Tab, tabListClass } from '../../components/ui/tabs.js';
 import { Input } from '../../components/ui/input.js';
 import { Label } from '../../components/ui/label.js';
 import { Page, PageHeader } from '../../components/ui/page.js';
@@ -68,13 +68,7 @@ export function MemberTabs({ memberId, roles, enabledModules, overview, registri
   // Below the desktop breakpoint the tabs are one row that scrolls inside its own box. The open tab (a link's, say) is
   // scrolled into that box, without moving the page; a tab listed later can push it out again.
   const strip = useRef<HTMLDivElement>(null), shownTabs = entries.map((entry) => entry.id).join(' ');
-  useLayoutEffect(() => {
-    const box = strip.current, tab = box?.querySelector('[aria-selected="true"]');
-    if (!box || !tab) return;
-    const outer = box.getBoundingClientRect(), inner = tab.getBoundingClientRect();
-    if (inner.left < outer.left) box.scrollLeft -= outer.left - inner.left;
-    else if (inner.right > outer.right) box.scrollLeft += inner.right - outer.right;
-  }, [active, shownTabs]);
+  useLayoutEffect(() => { scrollCurrentTab(strip.current); }, [active, shownTabs]);
   if (!entries.length) return probes.length ? <>{probes}</> : null;
   return <div className="space-y-4">{probes}<div ref={strip} role="tablist" aria-label={text('profileTabs')} className={cn(tabListClass, '-mx-1 overflow-x-auto px-1 pt-1 lg:flex-wrap')}>{entries.map((entry) => <Tab key={entry.id} current={active === entry.id} role="tab" id={'tab-' + entry.id} aria-controls={'panel-' + entry.id} aria-selected={active === entry.id} className="shrink-0 whitespace-nowrap" onClick={() => setActive(entry.id)}>{t(entry.labelKey)}</Tab>)}</div>
     {entries.map((entry) => { const Component = entry.component; return <section role="tabpanel" id={'panel-' + entry.id} aria-labelledby={'tab-' + entry.id} hidden={active !== entry.id} key={entry.id} className="min-w-0"><MemberTabActivity value={active === entry.id}>{entry.id === 'memberTabs.profile' ? overview : <Component memberId={memberId}/>}</MemberTabActivity></section>; })}</div>;

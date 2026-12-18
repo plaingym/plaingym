@@ -58,8 +58,8 @@ export function MemberForm({ member, householdId, onSaved }: { member?: c.Member
   }
   return <form className="space-y-4" onSubmit={submit}><ErrorMessage error={state.error}/>
     <div className="grid gap-3 sm:grid-cols-2"><Field name="firstName" value={values.firstName} onChange={(value) => set('firstName', value)} required/><Field name="lastName" value={values.lastName} onChange={(value) => set('lastName', value)} required/>
-      <Field name="email" type="email" value={values.email} onChange={(value) => set('email', value)}/><PhoneInput id="member-phone" label={text('phone')} value={values.phone} onChange={(value) => set('phone', value)} defaultCountry={country}
-        resetKey={resets} {...(country ? {} : { hint: t('shell/phone:noGymCountry') })}/>
+      <Field name="email" type="email" value={values.email} onChange={(value) => set('email', value)}/><div className="min-w-0 sm:col-span-2"><PhoneInput id="member-phone" label={text('phone')} value={values.phone} onChange={(value) => set('phone', value)} defaultCountry={country}
+        resetKey={resets} {...(country ? {} : { hint: t('shell/phone:noGymCountry') })}/></div>
       <div className="min-w-0 space-y-2"><div className="flex items-center gap-1"><Label htmlFor={dateOfBirthId}>{text('dateOfBirth')}</Label>
         <HelpTip label={text('dateOfBirth')}>{text('dateOfBirthHint')}</HelpTip></div>
         <Input id={dateOfBirthId} type="date" ref={dateOfBirthInput} aria-invalid={birthDateRefused || undefined}

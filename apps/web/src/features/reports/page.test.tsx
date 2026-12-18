@@ -202,6 +202,22 @@ describe('report tables and CSV downloads', () => {
     await userEvent.keyboard('{End}'); expect(document.activeElement?.textContent).toBe('Credentials');
     await userEvent.keyboard('{Home}'); expect(document.activeElement?.textContent).toBe('Attendance');
   });
+  it('scrolls the tab strip to the tab an arrow key selects, without wrapping the tabs', async () => {
+    const box = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.getAttribute('role') === 'tablist') return { left: 0, right: 100, top: 0, bottom: 40, width: 100, height: 40 } as DOMRect;
+      if (this.getAttribute('aria-selected') === 'true') return { left: 140, right: 240, top: 0, bottom: 40, width: 100, height: 40 } as DOMRect;
+      return { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 } as DOMRect;
+    });
+    try {
+      mount(); await screen.findByRole('table');
+      const strip = screen.getByRole('tablist');
+      expect(strip.className).not.toContain('flex-wrap');
+      screen.getByRole('tab', { name: 'Attendance' }).focus();
+      const before = strip.scrollLeft;
+      await userEvent.keyboard('{ArrowRight}');
+      await waitFor(() => expect(strip.scrollLeft).toBe(before + 140));
+    } finally { box.mockRestore(); }
+  });
   it.each(['attendance', 'coaching', 'members', 'revenue'] as const)('shows %s error and retry without server details', async report => {
     const service = client(); vi.mocked(service[report]).mockRejectedValueOnce(new Error('private database details'));
     mount(service); await userEvent.click(screen.getByRole('tab', { name: titles[report] }));

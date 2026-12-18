@@ -20,6 +20,7 @@ import { PortalRecovery } from '../../household/recovery.js';
 import { portalClient, type PortalClient } from '../../schedule/client.js';
 import { MemberPicker, usePortalMembers } from '../../schedule/members.js';
 import { portalSend } from '../../shell/sends.js';
+import { Legend } from '../../../../components/ui/legend.js';
 import { portalPrivateBookingClient, type PortalPrivateBookingClient } from './api.js';
 
 export const text = (key: string, values?: Record<string, string | number>) => t('privates/portal:' + key, values);
@@ -141,7 +142,7 @@ function BookingPage({ client = portalPrivateBookingClient, members: membersClie
       {type && date && !times.data && (times.isError ? <Alert variant="error">{refusal(times.error)}</Alert> : <LoadingState />)}
       {type && times.data && times.data.length === 0 && <p role="status">{text('noTimes')}</p>}
       {type && times.data && times.data.length > 0 && <fieldset className="min-w-0 space-y-2" disabled={saving}>
-        <legend className="mb-2 text-sm font-medium">{text('times')}</legend>
+        <Legend className="mb-2">{text('times')}</Legend>
         <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
           {times.data.flatMap(time => time.instructors.map(row => {
             const key = choiceKey(time.startsAt, row.instructorId);
@@ -154,7 +155,7 @@ function BookingPage({ client = portalPrivateBookingClient, members: membersClie
         </div>
       </fieldset>}
       {type && offered.length > 0 && <fieldset className="min-w-0 space-y-2" disabled={saving}>
-        <legend className="mb-2 text-sm font-medium">{text('payment')}</legend>
+        <Legend className="mb-2">{text('payment')}</Legend>
         {offered.map(way => <label key={way} className="flex min-h-11 cursor-pointer items-center gap-3">
           <input type="radio" name={id + '-pay'} value={way} checked={pay === way} onChange={() => setPay(way)} />
           <span>{text(payKey[way], way === 'credit' ? { count: formatCount(type.credits) } : undefined)}</span></label>)}

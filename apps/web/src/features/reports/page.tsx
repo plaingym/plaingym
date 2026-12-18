@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { monthLabel } from '../../lib/instant.js';
-import { useState, type KeyboardEvent } from 'react';
+import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { canStaff, type StaffRole } from '@plaingym/shared';
 import { reportRangeQuerySchema } from '@plaingym/shared/contracts';
 import { localDate } from '@plaingym/shared/time';
@@ -8,8 +8,7 @@ import { useBootstrap } from '../../app/context.js';
 import { Page, PageHeader } from '../../components/ui/page.js';
 import { Alert } from '../../components/ui/alert.js';
 import { Button } from '../../components/ui/button.js';
-import { Tab, tabListClass } from '../../components/ui/tabs.js';
-import { cn } from '../../lib/utils.js';
+import { scrollCurrentTab, Tab, tabListClass } from '../../components/ui/tabs.js';
 import { Input } from '../../components/ui/input.js';
 import { Label } from '../../components/ui/label.js';
 import { LoadingState, ErrorState } from '../../components/ui/states.js';
@@ -49,6 +48,8 @@ function ReportsContent({ gymId, userId, timezone, client = reportClient, report
   const [row, setRow] = useState<string>(allRows);
   const currentMonth = localDate(new Date(), timezone).slice(0, 7);
   const view = { gymId, userId, range, client };
+  const strip = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => { scrollCurrentTab(strip.current); }, [selected]);
   function tabKey(event: KeyboardEvent<HTMLButtonElement>, index: number) {
     const target = event.key === 'Home' ? 0 : event.key === 'End' ? reports.length - 1
       : event.key === 'ArrowRight' ? (index + 1) % reports.length : event.key === 'ArrowLeft' ? (index + reports.length - 1) % reports.length : null;
@@ -78,7 +79,7 @@ function ReportsContent({ gymId, userId, timezone, client = reportClient, report
       <p id="report-range-help" className="text-sm text-muted-foreground">{text('rangeHelp', { timezone })}</p>
       {invalid && <Alert variant="error" focusOnReveal role="alert">{text('rangeError')}</Alert>}
     </form>}
-    <div role="tablist" aria-label={text('reportTabs')} className={cn(tabListClass, 'flex-wrap')}>
+    <div ref={strip} role="tablist" aria-label={text('reportTabs')} className={tabListClass}>
       {reports.map((report, index) => <Tab key={report} current={selected === report} role="tab" id={'report-tab-' + report} aria-controls="report-panel"
         aria-selected={selected === report} tabIndex={selected === report ? 0 : -1}
         onClick={() => setSelected(report)} onKeyDown={event => tabKey(event, index)}>{tabLabel(report)}</Tab>)}
