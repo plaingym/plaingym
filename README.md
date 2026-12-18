@@ -191,10 +191,10 @@ A tablet at the front desk. Members check in with a name and PIN or a QR code,
 families together. Payment issues stay off the shared screen.
 
 <p align="center">
-<a href="apps/server/src/demo/screenshots/kiosk-light-2x-f7d5dda8c78be825.webp">
+<a href="apps/server/src/demo/screenshots/kiosk-light-2x-300c9e2b2f7c16a8.webp">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/kiosk-dark-2x-9b89c90b3e98ad0c.webp">
-  <img src="apps/server/src/demo/screenshots/kiosk-light-2x-f7d5dda8c78be825.webp" alt="The tablet check-in screen" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/kiosk-dark-2x-f5dc56b7a65703be.webp">
+  <img src="apps/server/src/demo/screenshots/kiosk-light-2x-300c9e2b2f7c16a8.webp" alt="The tablet check-in screen" width="100%">
 </picture>
 </a>
 </p>

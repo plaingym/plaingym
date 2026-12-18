@@ -75,12 +75,12 @@
     "width": 768,
     "height": 900,
     "light": [
-      "kiosk-light-1x-6fc632d23f95690c.webp",
-      "kiosk-light-2x-f7d5dda8c78be825.webp"
+      "kiosk-light-1x-489af9bdcb41a8fa.webp",
+      "kiosk-light-2x-300c9e2b2f7c16a8.webp"
     ],
     "dark": [
-      "kiosk-dark-1x-3a3243d86097e531.webp",
-      "kiosk-dark-2x-9b89c90b3e98ad0c.webp"
+      "kiosk-dark-1x-47ba69f8f27877e3.webp",
+      "kiosk-dark-2x-f5dc56b7a65703be.webp"
     ]
   },
   "displays": {

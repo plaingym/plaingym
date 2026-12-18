@@ -78,6 +78,6 @@ export function QrCheckin({ token, onUnauthorized, onClose, onNamePin, onProgres
         <Button variant="outline" className={big} disabled={busy} onClick={() => { if (code.current) void submit(code.current, null); }}>{text('openMat')}</Button>
       </div>}
     </div>}
-    <Button variant="outline" className={big + ' w-full'} onClick={close}>{text('done')}</Button>
+    <Button variant={result && result.status !== 'select_session' ? 'default' : 'outline'} className={big + ' w-full'} onClick={close}>{text('done')}</Button>
   </section>;
 }

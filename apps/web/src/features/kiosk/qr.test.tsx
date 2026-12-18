@@ -158,6 +158,28 @@ it('keeps Try again as the filled primary action on camera and request errors', 
   expect(screen.getByRole('button', { name: 'Try again' }).classList.contains('bg-primary')).toBe(true);
   expect(screen.getByRole('button', { name: 'Use name and PIN' }).classList.contains('border')).toBe(true);
 });
+it('fills Start over for a result that needs no class choice and keeps it outlined otherwise', async () => {
+  const filled = () => screen.getByRole('button', { name: 'Start over' }).classList.contains('bg-primary');
+  for (const status of ['checked_in', 'already_checked_in'] as const) {
+    vi.mocked(qrCheckin).mockResolvedValue({ status, member } as never);
+    render(<QrCheckin {...flow()}/>); await start(); await scan();
+    expect(filled()).toBe(true);
+    cleanup();
+  }
+  vi.mocked(qrCheckin).mockResolvedValue({ status: 'see_front_desk' });
+  render(<QrCheckin {...flow()}/>); await start(); await scan();
+  expect(filled()).toBe(true);
+  cleanup();
+  render(<QrCheckin {...flow()}/>); await start();
+  expect(filled()).toBe(false);
+  vi.mocked(qrCheckin).mockResolvedValue({ status: 'select_session', member, sessions: [] });
+  await scan();
+  expect(filled()).toBe(false);
+  cleanup();
+  vi.mocked(qrCheckin).mockRejectedValue(new Error('offline'));
+  render(<QrCheckin {...flow()}/>); await start(); await scan();
+  expect(filled()).toBe(false);
+});
 it('ignores a request that finishes after Start over and stops a late camera grant after unmount', async () => {
   let finish!: (value: { status: 'checked_in'; member: typeof member }) => void;
   vi.mocked(qrCheckin).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
