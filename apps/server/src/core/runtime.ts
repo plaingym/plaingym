@@ -21,7 +21,7 @@ import { createAuthService } from '../infra/auth/service.js';
 import { configureCookies } from './cookies.js';
 import { createContextTranslator, createLanguageMiddleware } from './language.js';
 import { createGoogleAuthExtension, googleFromEnvironment } from '../infra/auth/google.js';
-import { createAuthEmailSender } from '../infra/auth/delivery.js';
+import { createAuthEmailSender, createPasswordRemovedSender } from '../infra/auth/delivery.js';
 import { sessionMiddleware } from '../infra/auth/middleware.js';
 import { createEmailDeliveryJobs, SmtpEmail } from '../infra/email/index.js';
 import { PostgresJobs, startJobsWorker } from '../infra/jobs/postgres.js';
@@ -287,7 +287,7 @@ export async function startRuntime(env: NodeJS.ProcessEnv = process.env, composi
   // The install's GOOGLE_* variables win; otherwise a single-gym owner's stored client. Each Google request and the login methods look it up.
   const googleClients = createGoogleClientResolver({ key, env, tenancy: mode });
   const auth = createAuthService({ config, sendMagicLink: demo?.sendMagicLink ?? createAuthEmailSender((gymId) => smtp!.config(gymId)),
-    google: createGoogleAuthExtension({ credentials: googleClients.credentials }) });
+    google: createGoogleAuthExtension({ credentials: googleClients.credentials }), sendPasswordRemoved: createPasswordRemovedSender(gymMail) });
   configureLoginMethods(async (gymId) => {
     const configured = await smtpConfigured(gymId);
     return { password: passwordLogin(config, configured), magicLink: configured, ...(await googleClients.credentials(gymId) ? { google: true } : {}) };
