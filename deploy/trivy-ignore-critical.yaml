@@ -8,5 +8,5 @@ vulnerabilities:
   # postgres:18 (Go standard library in gosu)
   - id: CVE-2025-68121
     paths: [usr/local/bin/gosu]
-    statement: Critical, excepted for this advisory only. gosu only drops privileges when the container starts and opens no TLS connection, so the crypto/tls session-resumption check can't be reached; govulncheck finds none of the affected code in its binary (checked 2026-12-07). The gosu project doesn't rebuild for Go advisories its binary can't reach, so a newer postgres image may still list this. Reviewed for gosu 1.20 with Go standard library v1.24.6.
+    statement: Critical, excepted for this advisory only. gosu only drops privileges when the container starts and opens no TLS connection, so the crypto/tls session-resumption check can't be reached; govulncheck finds none of the affected code in its binary (checked 2026-12-18). The gosu project doesn't rebuild for Go advisories its binary can't reach, so a newer postgres image may still list this. Reviewed for gosu 1.20 with Go standard library v1.24.6.
     expired_at: 2026-12-27

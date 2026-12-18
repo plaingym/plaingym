@@ -18,146 +18,212 @@
 # Critical advisories get no entry here. The one reviewed critical exception is in
 # deploy/trivy-ignore-critical.yaml.
 vulnerabilities:
-  # postgres:18 (Debian packages). The cloudflare/cloudflared pin in deploy/compose.nas.yaml has
-  # the same Debian base, so the libssl3t64 and glibc entries cover it too.
+  # postgres:18 (Debian packages)
   - id: CVE-2026-124851
     purls: ['pkg:deb/debian/libzstd1@1.5.7+dfsg-1', 'pkg:deb/debian/zstd@1.5.7+dfsg-1']
-    statement: No official postgres image includes the fix yet (checked sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 on 2026-12-07).
+    statement: Fixed in the official image of 2026-12-16 (sha256:768da55bc59463b98ff61568830df30af8bd092a37cd58b96de65ce3ceb8b2a1), which still lacks the fix for CVE-2026-150246; the pin waits for an image with both (checked 2026-12-18).
     expired_at: 2026-12-27
   - id: CVE-2026-107494
     purls: ['pkg:deb/debian/libssl3t64@3.5.9-1~deb13u1', 'pkg:deb/debian/openssl@3.5.9-1~deb13u1', 'pkg:deb/debian/openssl-provider-legacy@3.5.9-1~deb13u1']
-    statement: The flaw is in OpenSSL's QUIC code, and PostgreSQL doesn't use QUIC. No official postgres image includes the fix yet (checked sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 on 2026-12-07). The cloudflared image has the same packages, and no official cloudflared image includes the fix yet (checked sha256:cfe98613e211b393c5dd7dfd7adc4d302a16d87d7601b5f193edf343cc1e0254 on 2026-12-11).
+    statement: The flaw is in OpenSSL's QUIC code, and PostgreSQL doesn't use QUIC. Fixed in the official image of 2026-12-16 (sha256:768da55bc59463b98ff61568830df30af8bd092a37cd58b96de65ce3ceb8b2a1), which still lacks the fix for CVE-2026-150246; the pin waits for an image with both (checked 2026-12-18).
     expired_at: 2026-12-27
   - id: CVE-2026-124709
     purls: ['pkg:deb/debian/libssl3t64@3.5.9-1~deb13u1', 'pkg:deb/debian/openssl@3.5.9-1~deb13u1', 'pkg:deb/debian/openssl-provider-legacy@3.5.9-1~deb13u1']
-    statement: The flaw is in OpenSSL's QUIC code, and PostgreSQL doesn't use QUIC. No official postgres image includes the fix yet (checked sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 on 2026-12-07). The cloudflared image has the same packages, and no official cloudflared image includes the fix yet (checked sha256:cfe98613e211b393c5dd7dfd7adc4d302a16d87d7601b5f193edf343cc1e0254 on 2026-12-11).
+    statement: The flaw is in OpenSSL's QUIC code, and PostgreSQL doesn't use QUIC. Fixed in the official image of 2026-12-16 (sha256:768da55bc59463b98ff61568830df30af8bd092a37cd58b96de65ce3ceb8b2a1), which still lacks the fix for CVE-2026-150246; the pin waits for an image with both (checked 2026-12-18).
     expired_at: 2026-12-27
   - id: CVE-2026-136270
     purls: ['pkg:deb/debian/libc-bin@2.41-12+deb13u5', 'pkg:deb/debian/libc-l10n@2.41-12+deb13u5', 'pkg:deb/debian/libc6@2.41-12+deb13u5', 'pkg:deb/debian/locales@2.41-12+deb13u5']
-    statement: No official postgres or cloudflared image includes the fix yet (checked sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 and sha256:cfe98613e211b393c5dd7dfd7adc4d302a16d87d7601b5f193edf343cc1e0254 on 2026-12-11).
+    statement: Fixed in the official image of 2026-12-16 (sha256:768da55bc59463b98ff61568830df30af8bd092a37cd58b96de65ce3ceb8b2a1), which still lacks the fix for CVE-2026-150246; the pin waits for an image with both (checked 2026-12-18).
     expired_at: 2027-01-10
+  - id: CVE-2026-150246
+    purls: ['pkg:deb/debian/login.defs@4.17.4-2', 'pkg:deb/debian/passwd@4.17.4-2']
+    statement: The flaw needs a privileged process that passes a local user's text to usermod. The container runs only PostgreSQL, has no AccountsService, and nothing in this repository runs usermod in it. No official postgres image includes the fix yet (checked sha256:768da55bc59463b98ff61568830df30af8bd092a37cd58b96de65ce3ceb8b2a1 on 2026-12-18).
+    expired_at: 2026-12-27
   # postgres:18 (Go standard library in gosu). The gosu project doesn't rebuild for Go advisories
   # its binary can't reach (its SECURITY.md), so a newer postgres image may still list these. To
   # review them again, run `govulncheck -mode=binary` on the image's /usr/local/bin/gosu.
   - id: CVE-2025-61726
     paths: [usr/local/bin/gosu]
-    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-07). Reviewed for gosu 1.20 with Go standard library v1.24.6.
+    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-18). Reviewed for gosu 1.20 with Go standard library v1.24.6.
     expired_at: 2026-12-27
   - id: CVE-2025-61729
     paths: [usr/local/bin/gosu]
-    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-07). Reviewed for gosu 1.20 with Go standard library v1.24.6.
+    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-18). Reviewed for gosu 1.20 with Go standard library v1.24.6.
     expired_at: 2026-12-27
   - id: CVE-2026-111943
     paths: [usr/local/bin/gosu]
-    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-07). Reviewed for gosu 1.20 with Go standard library v1.24.6.
+    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-18). Reviewed for gosu 1.20 with Go standard library v1.24.6.
     expired_at: 2026-12-27
   - id: CVE-2026-25679
     paths: [usr/local/bin/gosu]
-    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-07). Reviewed for gosu 1.20 with Go standard library v1.24.6.
+    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-18). Reviewed for gosu 1.20 with Go standard library v1.24.6.
     expired_at: 2026-12-27
   - id: CVE-2026-27145
     paths: [usr/local/bin/gosu]
-    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-07). Reviewed for gosu 1.20 with Go standard library v1.24.6.
+    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-18). Reviewed for gosu 1.20 with Go standard library v1.24.6.
     expired_at: 2026-12-27
   - id: CVE-2026-32280
     paths: [usr/local/bin/gosu]
-    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-07). Reviewed for gosu 1.20 with Go standard library v1.24.6.
+    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-18). Reviewed for gosu 1.20 with Go standard library v1.24.6.
     expired_at: 2026-12-27
   - id: CVE-2026-32281
     paths: [usr/local/bin/gosu]
-    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-07). Reviewed for gosu 1.20 with Go standard library v1.24.6.
+    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-18). Reviewed for gosu 1.20 with Go standard library v1.24.6.
     expired_at: 2026-12-27
   - id: CVE-2026-32283
     paths: [usr/local/bin/gosu]
-    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-07). Reviewed for gosu 1.20 with Go standard library v1.24.6.
+    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-18). Reviewed for gosu 1.20 with Go standard library v1.24.6.
     expired_at: 2026-12-27
   - id: CVE-2026-33811
     paths: [usr/local/bin/gosu]
-    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-07). Reviewed for gosu 1.20 with Go standard library v1.24.6.
+    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-18). Reviewed for gosu 1.20 with Go standard library v1.24.6.
     expired_at: 2026-12-27
   - id: CVE-2026-33814
     paths: [usr/local/bin/gosu]
-    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-07). Reviewed for gosu 1.20 with Go standard library v1.24.6.
+    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-18). Reviewed for gosu 1.20 with Go standard library v1.24.6.
     expired_at: 2026-12-27
   - id: CVE-2026-33818
     paths: [usr/local/bin/gosu]
-    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-07). Reviewed for gosu 1.20 with Go standard library v1.24.6.
+    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-18). Reviewed for gosu 1.20 with Go standard library v1.24.6.
     expired_at: 2026-12-27
   - id: CVE-2026-39820
     paths: [usr/local/bin/gosu]
-    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-07). Reviewed for gosu 1.20 with Go standard library v1.24.6.
+    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-18). Reviewed for gosu 1.20 with Go standard library v1.24.6.
     expired_at: 2026-12-27
   - id: CVE-2026-39821
     paths: [usr/local/bin/gosu]
-    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-07). Reviewed for gosu 1.20 with Go standard library v1.24.6.
+    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-18). Reviewed for gosu 1.20 with Go standard library v1.24.6.
     expired_at: 2026-12-27
   - id: CVE-2026-39822
     paths: [usr/local/bin/gosu]
-    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-07). Reviewed for gosu 1.20 with Go standard library v1.24.6.
+    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-18). Reviewed for gosu 1.20 with Go standard library v1.24.6.
     expired_at: 2026-12-27
   - id: CVE-2026-39836
     paths: [usr/local/bin/gosu]
-    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-07). Reviewed for gosu 1.20 with Go standard library v1.24.6.
+    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-18). Reviewed for gosu 1.20 with Go standard library v1.24.6.
     expired_at: 2026-12-27
   - id: CVE-2026-42499
     paths: [usr/local/bin/gosu]
-    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-07). Reviewed for gosu 1.20 with Go standard library v1.24.6.
+    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-18). Reviewed for gosu 1.20 with Go standard library v1.24.6.
     expired_at: 2026-12-27
   - id: CVE-2026-42504
     paths: [usr/local/bin/gosu]
-    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-07). Reviewed for gosu 1.20 with Go standard library v1.24.6.
+    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-18). Reviewed for gosu 1.20 with Go standard library v1.24.6.
     expired_at: 2026-12-27
   - id: CVE-2026-56853
     paths: [usr/local/bin/gosu]
-    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-07). Reviewed for gosu 1.20 with Go standard library v1.24.6.
+    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-18). Reviewed for gosu 1.20 with Go standard library v1.24.6.
     expired_at: 2026-12-27
   - id: CVE-2026-56858
     paths: [usr/local/bin/gosu]
-    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-07). Reviewed for gosu 1.20 with Go standard library v1.24.6.
+    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-18). Reviewed for gosu 1.20 with Go standard library v1.24.6.
     expired_at: 2026-12-27
   - id: CVE-2026-56859
     paths: [usr/local/bin/gosu]
-    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-07). Reviewed for gosu 1.20 with Go standard library v1.24.6.
+    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-18). Reviewed for gosu 1.20 with Go standard library v1.24.6.
     expired_at: 2026-12-27
   - id: CVE-2026-56860
     paths: [usr/local/bin/gosu]
-    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-07). Reviewed for gosu 1.20 with Go standard library v1.24.6.
+    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-18). Reviewed for gosu 1.20 with Go standard library v1.24.6.
     expired_at: 2026-12-27
   - id: CVE-2026-56862
     paths: [usr/local/bin/gosu]
-    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-07). Reviewed for gosu 1.20 with Go standard library v1.24.6.
+    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-18). Reviewed for gosu 1.20 with Go standard library v1.24.6.
     expired_at: 2026-12-27
   - id: CVE-2026-78667
     paths: [usr/local/bin/gosu]
-    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-07). Reviewed for gosu 1.20 with Go standard library v1.24.6.
+    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-18). Reviewed for gosu 1.20 with Go standard library v1.24.6.
     expired_at: 2026-12-27
   - id: CVE-2026-78669
     paths: [usr/local/bin/gosu]
-    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-07). Reviewed for gosu 1.20 with Go standard library v1.24.6.
+    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-18). Reviewed for gosu 1.20 with Go standard library v1.24.6.
     expired_at: 2026-12-27
   - id: CVE-2026-97031
     paths: [usr/local/bin/gosu]
-    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-07). Reviewed for gosu 1.20 with Go standard library v1.24.6.
+    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-18). Reviewed for gosu 1.20 with Go standard library v1.24.6.
+    expired_at: 2026-12-27
+  - id: CVE-2026-97044
+    paths: [usr/local/bin/gosu]
+    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-18). Reviewed for gosu 1.20 with Go standard library v1.24.6.
+    expired_at: 2026-12-27
+  - id: CVE-2026-97047
+    paths: [usr/local/bin/gosu]
+    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-18). Reviewed for gosu 1.20 with Go standard library v1.24.6.
+    expired_at: 2026-12-27
+  - id: CVE-2026-97048
+    paths: [usr/local/bin/gosu]
+    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-18). Reviewed for gosu 1.20 with Go standard library v1.24.6.
+    expired_at: 2026-12-27
+  - id: CVE-2026-97049
+    paths: [usr/local/bin/gosu]
+    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-18). Reviewed for gosu 1.20 with Go standard library v1.24.6.
+    expired_at: 2026-12-27
+  - id: CVE-2026-97053
+    paths: [usr/local/bin/gosu]
+    statement: gosu only drops privileges when the container starts, and govulncheck finds none of the affected code in its binary (checked 2026-12-18). Reviewed for gosu 1.20 with Go standard library v1.24.6.
     expired_at: 2026-12-27
   # caddy:2.11.9-alpine (Alpine packages)
+  - id: CVE-2026-124747
+    purls: ['pkg:apk/alpine/busybox@1.37.0-r31', 'pkg:apk/alpine/busybox-binsh@1.37.0-r31', 'pkg:apk/alpine/ssl_client@1.37.0-r31']
+    statement: The flaw is in BusyBox wget's FTP resume, and nothing runs wget in the container. No official caddy image includes the fixed packages yet (checked sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 on 2026-12-18).
+    expired_at: 2026-12-27
+  - id: CVE-2026-38754
+    purls: ['pkg:apk/alpine/busybox@1.37.0-r31', 'pkg:apk/alpine/busybox-binsh@1.37.0-r31', 'pkg:apk/alpine/ssl_client@1.37.0-r31']
+    statement: The flaw is in the BusyBox shell's word splitting. The shell runs only the fixed start command in deploy/compose.nas.yaml, on the install's own settings. No official caddy image includes the fixed packages yet (checked sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 on 2026-12-18).
+    expired_at: 2026-12-27
   - id: CVE-2026-107494
     purls: ['pkg:apk/alpine/libcrypto3@3.5.9-r0', 'pkg:apk/alpine/libssl3@3.5.9-r0']
-    statement: The flaw is in OpenSSL's QUIC code. Caddy is a static Go binary that doesn't use OpenSSL, and the image's curl has no HTTP/3 libraries. No official caddy image includes the fix yet (checked sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 on 2026-12-07).
+    statement: The flaw is in OpenSSL's QUIC code. Caddy is a static Go binary that doesn't use OpenSSL, and the image's curl has no HTTP/3 libraries. No official caddy image includes the fix yet (checked sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 on 2026-12-18).
     expired_at: 2026-12-27
   - id: CVE-2026-124709
     purls: ['pkg:apk/alpine/libcrypto3@3.5.9-r0', 'pkg:apk/alpine/libssl3@3.5.9-r0']
-    statement: The flaw is in OpenSSL's QUIC code. Caddy is a static Go binary that doesn't use OpenSSL, and the image's curl has no HTTP/3 libraries. No official caddy image includes the fix yet (checked sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 on 2026-12-07).
+    statement: The flaw is in OpenSSL's QUIC code. Caddy is a static Go binary that doesn't use OpenSSL, and the image's curl has no HTTP/3 libraries. No official caddy image includes the fix yet (checked sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 on 2026-12-18).
     expired_at: 2026-12-27
   - id: CVE-2026-140044
     purls: ['pkg:apk/alpine/busybox@1.37.0-r31', 'pkg:apk/alpine/busybox-binsh@1.37.0-r31', 'pkg:apk/alpine/ssl_client@1.37.0-r31']
-    statement: The flaw is in the OpenRC script that starts BusyBox httpd (busybox-extras-openrc). The image has no httpd, no OpenRC scripts and no busybox-extras. No official caddy image includes the fixed packages yet (checked sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 on 2026-12-07).
+    statement: The flaw is in the OpenRC script that starts BusyBox httpd (busybox-extras-openrc). The image has no httpd, no OpenRC scripts and no busybox-extras. No official caddy image includes the fixed packages yet (checked sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 on 2026-12-18).
     expired_at: 2026-12-27
   # caddy:2.11.9-alpine (Go module in the caddy binary)
   - id: CVE-2026-78661
     paths: [usr/bin/caddy]
-    statement: No official caddy image includes the fix yet (checked sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 on 2026-12-07). Reviewed for golang.org/x/net v0.60.0 in caddy 2.11.9.
+    statement: No official caddy image includes the fix yet (checked sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 on 2026-12-18). Reviewed for golang.org/x/net v0.60.0 in caddy 2.11.9.
     expired_at: 2026-12-27
   - id: CVE-2026-116591
     paths: [usr/bin/caddy]
-    statement: No official caddy image includes the fix yet (checked sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 on 2026-12-11). Reviewed for github.com/klauspost/compress v1.20.1 in caddy 2.11.9.
+    statement: No official caddy image includes the fix yet (checked sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 on 2026-12-18). Reviewed for github.com/klauspost/compress v1.20.1 in caddy 2.11.9.
     expired_at: 2027-01-10
+  # caddy:2.11.9-alpine (Go standard library and golang.org/x/net in the caddy binary)
+  - id: CVE-2026-97044
+    paths: [usr/bin/caddy]
+    statement: No official caddy image includes the fix yet (checked sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 on 2026-12-18). Reviewed for golang.org/x/net v0.60.0 and Go standard library v1.27.3 in caddy 2.11.9.
+    expired_at: 2026-12-27
+  - id: CVE-2026-97047
+    paths: [usr/bin/caddy]
+    statement: The flaw needs a malicious backend, and the Caddyfile proxies only to the app. No official caddy image includes the fix yet (checked sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 on 2026-12-18). Reviewed for golang.org/x/net v0.60.0 and Go standard library v1.27.3 in caddy 2.11.9.
+    expired_at: 2026-12-27
+  - id: CVE-2026-97048
+    paths: [usr/bin/caddy]
+    statement: No official caddy image includes the fix yet (checked sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 on 2026-12-18). Reviewed for Go standard library v1.27.3 in caddy 2.11.9.
+    expired_at: 2026-12-27
+  - id: CVE-2026-97049
+    paths: [usr/bin/caddy]
+    statement: No official caddy image includes the fix yet (checked sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 on 2026-12-18). Reviewed for Go standard library v1.27.3 in caddy 2.11.9.
+    expired_at: 2026-12-27
+  - id: CVE-2026-97050
+    paths: [usr/bin/caddy]
+    statement: No official caddy image includes the fix yet (checked sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 on 2026-12-18); the Caddyfile turns Caddy's JSON admin API off. Reviewed for Go standard library v1.27.3 in caddy 2.11.9.
+    expired_at: 2026-12-27
+  - id: CVE-2026-97053
+    paths: [usr/bin/caddy]
+    statement: The flaw needs an HTTP client set to use an https:// proxy, and the Compose files set none for Caddy. No official caddy image includes the fix yet (checked sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 on 2026-12-18). Reviewed for Go standard library v1.27.3 in caddy 2.11.9.
+    expired_at: 2026-12-27
+  # The updater image on arm64 (Alpine packages). Its build takes the newest packages of Alpine 3.22,
+  # so these stop matching once Alpine publishes the fixed ones for arm64, as it has for amd64.
+  - id: CVE-2026-124747
+    purls: ['pkg:apk/alpine/busybox@1.37.0-r21', 'pkg:apk/alpine/busybox-binsh@1.37.0-r21', 'pkg:apk/alpine/ssl_client@1.37.0-r21']
+    statement: The flaw is in BusyBox wget's FTP resume, and the updater's scripts download with curl. Alpine 3.22 has no fixed package for arm64 yet (checked 2026-12-18).
+    expired_at: 2026-12-27
+  - id: CVE-2026-38754
+    purls: ['pkg:apk/alpine/busybox@1.37.0-r21', 'pkg:apk/alpine/busybox-binsh@1.37.0-r21', 'pkg:apk/alpine/ssl_client@1.37.0-r21']
+    statement: The flaw is in the BusyBox shell's word splitting, and the image's sh is dash. Alpine 3.22 has no fixed package for arm64 yet (checked 2026-12-18).
+    expired_at: 2026-12-27

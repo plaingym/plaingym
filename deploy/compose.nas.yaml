@@ -248,7 +248,7 @@ services:
     # The tunnel route (x-https above): cloudflared connects out to Cloudflare with the tunnel's token, and Cloudflare
     # sends the gym's visitors back through it to Caddy at http://caddy:8081, so nothing is published on the NAS. Its
     # own network reaches Caddy and the internet, never the app. Off (its profile) in every other route.
-    image: cloudflare/cloudflared:2026.12.0@sha256:cfe98613e211b393c5dd7dfd7adc4d302a16d87d7601b5f193edf343cc1e0254
+    image: cloudflare/cloudflared:2026.12.2@sha256:1984c699f48667554b8249e4f4953bf3d217ec20a9f6974a3770fb79712087e4
     profiles: *tunnel_profiles
     restart: unless-stopped
     command: [tunnel, run]
