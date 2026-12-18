@@ -951,7 +951,9 @@ finishes it (the nightly run, Update now's next check, a failed restore of Postg
 Caddy, or an update by hand or `--rollback` that settles its attempt record) reports the
 outcome as Update now's: `Update now: …` on the journal and a queue line ending in
 `request`, with when the app went down taken from the marker. A run that settles the
-attempt also ends the marker with it, so no later run finishes it a second time.
+attempt also ends the marker with it, so no later run finishes it a second time. An
+attempt record with no marker was left by an update by hand, so whichever run settles it
+(Update now's check or the nightly run too) labels its journal line `Update by hand: …`.
 
 **Not in the sidecar:** an installer install keeps its systemd timer and `update.sh` on the
 host. The sidecar never takes a rollback or a key rotation from the app. Rolling this
@@ -1485,9 +1487,9 @@ Each night, in order, the updater:
    untouched.
 
 The journal line for each result names what happened: "updated from v1.2.3 to
-v1.2.4", "up to date (v1.2.4; no newer patch)" (on the nightly channel, "no newer
-nightly or patch"), "failed, rollback_failed (from v1.2.3 to v1.2.4)", or the
-result and reason with the running and newest versions for a skip or a rollback.
+v1.2.4", "up to date (v1.2.4; no newer patch)" (on the nightly channel, "the newest
+release of its major version on the nightly channel"), "failed, rollback_failed (from
+v1.2.3 to v1.2.4)", or the result and reason with the running and newest versions for a skip or a rollback.
 
 A run that is stopped (the unit's 90-minute limit, a shutdown) restarts the
 previous image before it exits. One killed outright leaves `.auto-update.inflight`,

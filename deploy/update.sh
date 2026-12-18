@@ -128,6 +128,8 @@ now=false
 requested_rollback=false
 # Update now: the version comes from the app, and every outcome goes back to it.
 owner_request=false
+# Set when this run settles the attempt record an update by hand left: its result carries that update's label.
+settled_by_hand=false
 # --unsigned allows only an image with no release version label; a labelled image is always verified.
 unsigned=false
 request=
@@ -1102,9 +1104,11 @@ summary() { # RESULT REASON: the journal's words for one result
   case "$1:$2" in
     updated:*) printf 'updated from %s to %s' "$from_version" "$to_version" ;;
     up_to_date:*)
-      newer='patch'
-      [ "$channel" != nightly ] || newer='nightly or patch'
-      printf 'up to date (%s; no newer %s)' "$from_version" "$newer" ;;
+      if [ "$channel" = nightly ]; then
+        printf 'up to date (%s; the newest release of its major version on the nightly channel)' "$from_version"
+      else
+        printf 'up to date (%s; no newer patch)' "$from_version"
+      fi ;;
     failed:*) printf 'failed, %s (from %s to %s)' "$2" "$from_version" "$to_version" ;;
     *:-) printf '%s (running %s, newest %s)' "$1" "$from_version" "$to_version" ;;
     *) printf '%s, %s (running %s, newest %s)' "$1" "$2" "$from_version" "$to_version" ;;
@@ -1123,6 +1127,8 @@ queue_result() { # RESULT REASON: stamp the result and keep it after any still u
     "$([ "$owner_request" = false ] || echo ' request')" >> "$PENDING"
   if [ "$requested_rollback" = true ]; then
     result_line=$(printf 'Rollback: %s%s (from %s to %s).' "$1" "$([ "$2" = - ] || printf ', %s' "$2")" "$from_version" "$to_version")
+  elif [ "$settled_by_hand" = true ]; then
+    result_line="Update by hand: $(summary "$1" "$2")."
   elif [ "$owner_request" = true ]; then
     result_line="Update now: $(summary "$1" "$2")."
   elif [ "$patch" = false ]; then
@@ -1499,6 +1505,9 @@ if [ -f "$ATTEMPT" ]; then
       inflight_kind
       read -r _ _ inflight_down _ < "$INFLIGHT" || true
       if valid_instant "${inflight_down:-}"; then down_since=$inflight_down; fi
+    else
+      # No marker: an update by hand made this attempt, whatever run settles it, so the journal labels it that way.
+      settled_by_hand=true
     fi
     reported=$(value_of "$STATE" attempt_rollback_failed)
     if [ -n "$reported" ] && [ "${reported%% *}" = "$(attempt_id)" ]; then

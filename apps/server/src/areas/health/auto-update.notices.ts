@@ -13,7 +13,7 @@ import { createEmailDeliveries, DeliveryError, recipientDigest, SmtpEmail, type 
 import { createSmtpResolver } from '../settings/smtp.js';
 import { createSettingsService } from '../settings/settings.js';
 import { renderAutoUpdateNotice } from '../../emails/health/auto-update.js';
-import { describeAttempt, formatAutoUpdateTime, updaterMode, type AutoUpdateAttempt } from './auto-update.js';
+import { describeAttempt, formatAutoUpdateTime, updateChannel, updaterMode, type AutoUpdateAttempt } from './auto-update.js';
 
 export interface AutoUpdateNoticeOptions {
   env?: NodeJS.ProcessEnv;
@@ -85,7 +85,7 @@ export function createAutoUpdateNotices(options: AutoUpdateNoticeOptions = {}) {
     const locales = await lookup(() => ownerLocales(gymId, addresses.length > 0));
     const render = (locale: Locale) => withLocale(locale, () => renderAutoUpdateNotice({ gymName: gym.name, timezone: gym.timezone,
       time: formatAutoUpdateTime(attempt.attemptedAt, gym.timezone),
-      message: describeAttempt(true, attempt, new Date(attempt.attemptedAt), { timezone: gym.timezone }, updaterMode(env)).message }));
+      message: describeAttempt(true, attempt, new Date(attempt.attemptedAt), { timezone: gym.timezone }, updaterMode(env), updateChannel(env)).message }));
     const rendered = new Map<string, RenderedEmail>();
     const messages: { to: string; mail: RenderedEmail }[] = [];
     try {

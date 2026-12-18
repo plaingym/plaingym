@@ -19,6 +19,7 @@ import { ChargeFailures } from './charge-failures.js';
 import { EffectFailures } from './effect-failures.js';
 import { BackupActions } from './backups.js';
 import { FailedJobsActions, parseHealthResponse, type ShownHealthTile } from './failed-jobs.js';
+import { updatingGuideUrl } from './update-banner.js';
 
 const label = (key: string) => t('health/status:' + key);
 /** A tile's status is a badge: its word with a tone, never color alone. */
@@ -149,6 +150,9 @@ function HealthPanel({ gymId, owner, timezone, testInstall = false }: { gymId: s
     {/* An exception to the rule that a failed background read shows nothing: this page says whether the server answers. */}
     {query.isError && query.data && <div ref={failure} onFocus={() => { retryHeld.current = true; }}><ErrorState title={label('readFailed')} message={label('readFailedHelp')} retryDisabled={query.isFetching} onRetry={() => void cache.invalidateQueries({ queryKey: ['health', gymId] })}/></div>}
     {query.isPending ? <p role="status" data-loading>{label('loading')}</p> : !query.data ? <Alert variant="error">{label('loadFailed')}</Alert> : <HealthTiles tiles={query.data.tiles} timezone={timezone} extras={{
+      // The tile's message names no setting, so an install that can't read the release list has this link to the fix.
+      update_available: <p className="mt-4 text-sm"><a href={updatingGuideUrl} target="_blank" rel="noreferrer"
+        className="inline-flex min-h-11 items-center font-medium underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{t('health/updates:banner.guide')}</a></p>,
       last_backup: <BackupActions gymId={gymId} owner={owner}/>,
       failed_jobs: <FailedJobsActions gymId={gymId} tile={query.data.tiles.find(tile => tile.id === 'failed_jobs')}/>,
       invoice_effects: <EffectFailures gymId={gymId} timezone={timezone} reporting={query.data.tiles.some(tile => tile.id === 'invoice_effects' && tile.status === 'error')}/>,

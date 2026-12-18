@@ -80,6 +80,17 @@ describe('health page', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
     await waitFor(() => expect(healthCalls()).toBe(2));
   });
+  it('links the updating guide under the update tile, whatever the update check says', async () => {
+    start();
+    await waitFor(() => expect(screen.getAllByRole('heading', { level: 2 })).toHaveLength(healthTileIds.length));
+    const card = document.getElementById('health-update_available')!.closest('[aria-labelledby="health-update_available"]') as HTMLElement;
+    const link = within(card).getByRole('link', { name: 'Updating guide' });
+    expect(link.getAttribute('href')).toBe('https://github.com/plaingym/plaingym/blob/main/docs/updating.md');
+    expect(link.getAttribute('target')).toBe('_blank');
+    expect(link.getAttribute('rel')).toBe('noreferrer');
+    // Only that tile has it.
+    expect(screen.getAllByRole('link', { name: 'Updating guide' })).toHaveLength(1);
+  });
   it.each(['healthy', 'warning', 'error', 'not_configured', 'unavailable'] as const)('renders %s with text, safe details, source link and key reminder', (status) => {
     const backup = healthTileSchema.parse({ id: 'last_backup', status, checkedAt, message: 'Backup check',
       details: { latestRestorableAt: checkedAt, ageSeconds: 60, overdue: false, retainedBytes: 100, retentionBudgetBytes: 1000, pruningStopped: false, keyReminder: true } });

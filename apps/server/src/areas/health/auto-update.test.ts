@@ -185,7 +185,7 @@ describe('automatic updates tile', () => {
     ['held.twice', rolledBack(2), 'sudo ./update.sh --patch --now', command],
     ['held.times', rolledBack(3), 'sudo ./update.sh --patch --now', command],
     ['reason.repeated_failure', skipped('repeated_failure', { failures: 2 }), 'sudo ./update.sh --patch --now', command],
-    ['reason.migrations_changed', skipped('migrations_changed'), 'Install it by hand with update.sh', 'Update now in Settings → Updates installs it'],
+    ['reason.migrations_changed', skipped('migrations_changed'), 'Install it by hand with update.sh', 'When it offers nothing, install it by hand'],
     ['reason.no_signing_key', skipped('no_signing_key', { toVersion: null }), 'Re-run install.sh', 'The updater container puts release-signing.pem back'],
     ['reason.no_prerelease_key', skipped('no_prerelease_key', { toVersion: null }), 'as the updating guide describes', 'The updater container puts prerelease-signing.pem'],
     ['reason.rollback_floor_above', skipped('rollback_floor_above'), 'install it by hand with update.sh', nasGuide],
@@ -219,14 +219,14 @@ describe('automatic updates tile', () => {
         .read({ gymId: f.gymId, roles: ['owner'], clock: f.clock }));
     expect((await portuguese()).message).toBe(portugueseMessages['tile.sidecar.neverRun']);
     const sidecarKeys = Object.keys(messages).filter(key => key.includes('.sidecar.'));
-    expect(sidecarKeys).toHaveLength(13);
+    expect(sidecarKeys).toHaveLength(21);
     for (const key of sidecarKeys) expect(portugueseMessages, key).toHaveProperty([key]);
   });
   it.each([
     ['stable', 'host', 'Version v1.2.3 is the newest patch release.', 'Installs set up with the installer check for patch releases each night.'],
     ['stable', 'sidecar', 'Version v1.2.3 is the newest patch release.', 'The updater container checks each hour'],
-    ['nightly', 'host', 'Version v1.2.3 is the newest nightly.', 'Installs set up with the installer check for patch releases each night.'],
-    ['nightly', 'sidecar', 'Version v1.2.3 is the newest nightly.', 'The updater container checks each hour'],
+    ['nightly', 'host', 'Version v1.2.3 is the newest release of its major version on the nightly channel.', 'Installs set up with the installer check for new releases on the nightly channel each night.'],
+    ['nightly', 'sidecar', 'Version v1.2.3 is the newest release of its major version on the nightly channel.', 'The updater container checks each hour'],
   ] as const)('words the never-run and up-to-date tiles on the %s channel with a %s updater', async (channel, updater, upToDate, neverRun) => {
     const f = await fixture();
     const provider = createAutoUpdateHealthProvider({ scope: db.forGym, settings: f.settings, tenancy: 'single',
@@ -578,15 +578,24 @@ describe('gym-app auto-update', () => {
     const state = await createAutoUpdateStateReader({ scope: db.forGym, settings: f.settings })(f.gymId, f.clock);
     const hold = patchHoldReason({ ...state, previousAttempt: state.attempt }, f.clock.now(), () => false);
     expect(hold).toContain(askAgain.en);
-    // Once the owner asks again, the neutral reason text is used while the new request is pending.
+    // Once the owner asks again, the neutral reason text is used while the new request is pending: the updater's next
+    // check ends it, so the text of a reason that promises a nightly retry has its own wording without the promise.
+    const pendingKey = `reason.pending.${reason}`, englishTexts: Record<string, string> = messages, portugueseTexts: Record<string, string> = portugueseMessages;
+    const pendingText = { en: englishTexts[pendingKey] ?? nightlyText.en, 'pt-BR': portugueseTexts[pendingKey] ?? nightlyText['pt-BR'] };
+    expect(pendingKey in messages).toBe(reason !== 'rollback_floor_above');
     await f.settings.requestUpdate({ gymId: f.gymId, actor: { kind: 'user', userId: f.user.id } }, { version: '1.3.0', revision: (await f.settings.request(f.gymId)).revision });
     const pendingEnglish = await f.tile(), pendingPortuguese = await portuguese();
-    expect(pendingEnglish.message).toContain(nightlyText.en);
+    expect(pendingEnglish.message).toContain(pendingText.en);
     expect(pendingEnglish.message).not.toContain(askAgain.en);
-    expect(pendingPortuguese.message).toContain(nightlyText['pt-BR']);
+    expect(pendingPortuguese.message).toContain(pendingText['pt-BR']);
     expect(pendingPortuguese.message).not.toContain(askAgain['pt-BR']);
+    if (reason !== 'rollback_floor_above') {
+      expect(pendingEnglish.message).not.toContain(nightlyText.en);
+      expect(pendingEnglish.message).not.toMatch(/next nightly check tries again/i);
+      expect(pendingPortuguese.message).not.toContain(nightlyText['pt-BR']);
+    }
     const pendingState = await createAutoUpdateStateReader({ scope: db.forGym, settings: f.settings })(f.gymId, f.clock);
-    expect(patchHoldReason({ ...pendingState, previousAttempt: pendingState.attempt }, f.clock.now(), () => false)).toContain(nightlyText.en);
+    expect(patchHoldReason({ ...pendingState, previousAttempt: pendingState.attempt }, f.clock.now(), () => false)).toContain(pendingText.en);
   });
   it('prints the window start hour the owner picked after the timezone', async () => {
     const f = await fixture(), out = f.io();

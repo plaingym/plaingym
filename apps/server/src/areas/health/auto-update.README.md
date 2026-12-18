@@ -86,10 +86,18 @@ The app never holds the Docker socket. This area reports update status and sends
 * **Server steps.** The messages listed in `sidecarKeys` (`auto-update.ts`) name a step on the server, and each has
   a second text for `UPDATER=sidecar` (`*.sidecar.*`), which names Update now, the updater container's command
   (`docker compose exec updater plaingym-updater patch --now`) or the NAS guide's step instead. The tile, the
-  update banner's hold reason and the owner notices all choose it. A few others still give the installer's
-  wording on both installs: `reason.rollback_failed` (`sudo docker compose ps`), the release key copy's
-  "install directory", and `hold.badRepository`'s updating guide. On the nightly channel
-  (`UPDATE_CHANNEL=nightly`) the up-to-date tile says the version is the newest nightly.
+  update banner's hold reason and the owner notices all choose it. That includes `reason.rollback_failed`
+  (the host's `sudo docker compose ps`), the release key copy's refusals (the host's "install directory") and
+  `hold.badRepository`. The banner's stale-check text on a server with its own timer (`hold.stale`) leaves the timer
+  command to the updating guide the banner links; the tile keeps the command.
+* **Channel and pending request.** The messages in `nightlyKeys` speak of patch releases, so on the nightly channel
+  (`UPDATE_CHANNEL=nightly`, which installs any newer release of its major that doesn't change the database) each has
+  a `<section>.nightly.*` text (`held.sidecar.nightly.*` where both apply); the up-to-date tile there says the version
+  is the newest release of its major version there (the updater never looks past it). While an Update now request is pending, `pull_failed` and
+  `release_key_copy_failed` use a `<section>.pending.*` text with no promise of a nightly retry, since the updater's
+  next check ends the request and the nightly run never installs a minor or major release. `stepMessage` picks the
+  text for the install: the variants that exist for the key (sidecar, nightly, pending, in that order), falling back
+  to the one without the last variant when no combined text exists.
 * **Update now.** Where the updater container installs updates (`UPDATER=sidecar`, read once when the routes are
   created; `auto-update.ts`, `updaterMode`), `POST /api/health/auto-update/request` (owners, `integrations.manage`) stores an
   owner's confirmed request for the version the update check offers (`offeredUpdate`: on the stable channel the latest

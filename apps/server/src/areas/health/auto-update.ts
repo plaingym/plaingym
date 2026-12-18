@@ -106,10 +106,36 @@ export function updateChannel(env: NodeJS.ProcessEnv): UpdateChannel {
  * `<section>.sidecar.*` text, which names Update now, the updater container or the NAS guide's step instead.
  */
 const sidecarKeys: ReadonlySet<string> = new Set(['tile.neverRun', 'tile.neverRunStale', 'tile.stale', 'tile.waitingForStable',
-  'held.twice', 'held.times', 'hold.byHand', 'reason.repeated_failure', 'reason.migrations_changed', 'reason.no_signing_key',
-  'reason.no_prerelease_key', 'reason.rollback_floor_above', 'reason.updateNow.rollback_floor_above']);
-const stepMessage = (key: string, updater: Updater, values?: Record<string, string>) =>
-  message(updater === 'sidecar' && sidecarKeys.has(key) ? key.replace('.', '.sidecar.') : key, values);
+  'held.twice', 'held.times', 'hold.byHand', 'hold.badRepository', 'reason.repeated_failure', 'reason.migrations_changed',
+  'reason.no_signing_key', 'reason.no_prerelease_key', 'reason.rollback_floor_above', 'reason.rollback_failed',
+  'reason.release_key_copy_failed', 'reason.updateNow.rollback_floor_above', 'reason.updateNow.release_key_copy_failed']);
+/**
+ * The messages that speak of patch releases or of nightlies only. On the nightly channel (`UPDATE_CHANNEL=nightly`), which
+ * installs any newer release of its major, each has its own `<section>.nightly.*` text.
+ */
+const nightlyKeys: ReadonlySet<string> = new Set(['tile.neverRun', 'retry.once', 'held.twice', 'held.times', 'reason.repeated_failure']);
+/**
+ * The refusals whose text promises that the next nightly check tries again. While an Update now request is pending, the
+ * nightly run won't install a minor or major release, so each has its own `<section>.pending.*` text with no such promise.
+ */
+const pendingKeys: ReadonlySet<string> = new Set(['reason.pull_failed', 'reason.release_key_copy_failed']);
+interface StepVariants { updater?: Updater; channel?: UpdateChannel; pending?: boolean }
+/**
+ * A message's text for the install it is shown on: the variants that exist for its key, in the order sidecar, nightly,
+ * pending, as `<section>.<variants>.<name>`; one the install has no combined text for falls back to the one without its last variant.
+ */
+function stepMessage(key: string, variants: StepVariants, values?: Record<string, string>) {
+  const names = [variants.updater === 'sidecar' && sidecarKeys.has(key) ? 'sidecar' : '', variants.channel === 'nightly' && nightlyKeys.has(key) ? 'nightly' : '',
+    variants.pending && pendingKeys.has(key) ? 'pending' : ''].filter(Boolean);
+  const dot = key.indexOf('.');
+  for (let used = names.length; used > 0; used -= 1) {
+    const candidate = key.slice(0, dot) + '.' + names.slice(0, used).join('.') + key.slice(dot);
+    if (Object.hasOwn(messages, candidate)) return message(candidate, values);
+  }
+  return message(key, values);
+}
+/** The text of a message that has a sidecar variant, for the install's updater; the one the updater doesn't use falls back to the host's. */
+export const autoUpdateStepMessage = (key: string, updater: Updater, values?: Record<string, string>) => stepMessage(key, { updater }, values);
 /** Records and reads the host updater's attempts; the switch itself lives with the gym's settings. */
 /** What the tile reads: the latest attempts (newest first), the last change, and when a restore last replaced the database. */
 export interface AutoUpdateHistory { attempts: AutoUpdateAttempt[]; lastChange: AutoUpdateAttempt | null; restoredAt: string | null }
@@ -194,9 +220,14 @@ const transient = (attempt: AutoUpdateAttempt | null | undefined) => attempt?.re
 export function formatAutoUpdateTime(instant: string, timezone = 'UTC'): string {
   return new Intl.DateTimeFormat(currentFormattingLocale(), { timeZone: timezone, dateStyle: 'medium', timeStyle: 'short' }).format(new Date(instant));
 }
-function staleMessage(state: AutoUpdateState, updater: Updater = 'host') {
-  return state.attempt ? stepMessage('tile.stale', updater, { time: formatAutoUpdateTime(state.attempt.attemptedAt, state.timezone) })
-    : stepMessage('tile.neverRunStale', updater);
+/**
+ * The stale check's text. The banner's is shorter on a server whose own timer runs the updater: it leaves the diagnostic
+ * command to the updating guide the banner links, where the updater container's text names no command.
+ */
+function staleMessage(state: AutoUpdateState, updater: Updater = 'host', banner = false) {
+  const time = state.attempt ? formatAutoUpdateTime(state.attempt.attemptedAt, state.timezone) : '';
+  if (banner && updater === 'host') return state.attempt ? message('hold.stale', { time }) : message('hold.neverRunStale');
+  return state.attempt ? autoUpdateStepMessage('tile.stale', updater, { time }) : autoUpdateStepMessage('tile.neverRunStale', updater);
 }
 /**
  * Reasons whose wording says the next nightly check tries again. Update now's own refusal ended the owner's request, and
@@ -210,10 +241,12 @@ function byUpdateNow(attempt: AutoUpdateAttempt, state: Pick<AutoUpdateState, 'r
   return attempt.result === 'skipped' && last?.result === 'failed' && last.attemptedAt === attempt.attemptedAt;
 }
 /** The attempt's reason as a sentence; a release held after repeated failures says how many. */
-function reasonText(attempt: AutoUpdateAttempt, state: Pick<AutoUpdateState, 'request' | 'lastRequest'>, updater: Updater) {
+function reasonText(attempt: AutoUpdateAttempt, state: Pick<AutoUpdateState, 'request' | 'lastRequest'>, updater: Updater, channel: UpdateChannel) {
   if (!attempt.reason) return '';
   const updateNow = askAgainReasons.includes(attempt.reason) && byUpdateNow(attempt, state);
-  return stepMessage((updateNow ? 'reason.updateNow.' : 'reason.') + attempt.reason, updater, { count: count(attempt.failures ?? 2) });
+  // A pending request ends at the updater's next check, which no nightly retry follows for a minor or major release.
+  return stepMessage((updateNow ? 'reason.updateNow.' : 'reason.') + attempt.reason, { updater, channel, pending: !!state.request },
+    { count: count(attempt.failures ?? 2) });
 }
 /**
  * Update now's refusal of a version the server already runs or has passed: a nightly run installed it or a newer one
@@ -224,10 +257,10 @@ const overtaken = (attempt: AutoUpdateAttempt | null | undefined) =>
 /** Two messages as one; the first may end in a command rather than a full stop. */
 const join = (first: string, second: string) => !second ? first : first + (first.endsWith('.') ? ' ' : '. ') + second;
 /** After a failed automatic attempt: whether the next night tries the release again, or waits for a newer patch. */
-function failureNote(attempt: AutoUpdateAttempt, updater: Updater) {
+function failureNote(attempt: AutoUpdateAttempt, updater: Updater, channel: UpdateChannel) {
   if (!attempt.failures || !attempt.toVersion || attempt.result === 'skipped') return '';
-  if (attempt.failures === 1) return message('retry.once');
-  return stepMessage(attempt.failures === 2 ? 'held.twice' : 'held.times', updater, { to: attempt.toVersion, count: count(attempt.failures) });
+  if (attempt.failures === 1) return stepMessage('retry.once', { channel });
+  return stepMessage(attempt.failures === 2 ? 'held.twice' : 'held.times', { updater, channel }, { to: attempt.toVersion, count: count(attempt.failures) });
 }
 /** What a nightly run reports after its own result: the newer versions it refused or held back that night. */
 const followingReasons: readonly string[] = [...refusedReasons, 'migrations_changed'];
@@ -291,7 +324,7 @@ export function describeAttempt(enabled: boolean, attempt: AutoUpdateAttempt | n
     }
     return { status: 'warning', message: staleMessage(state, updater) };
   }
-  if (!attempt) return { status: 'not_configured', message: stepMessage('tile.neverRun', updater) };
+  if (!attempt) return { status: 'not_configured', message: stepMessage('tile.neverRun', { updater, channel }) };
   // A run that rolled back or failed a later check, then reported the newer versions it refused: its own result first.
   const run = sameRun(attempt, metadata);
   if (run.length > 1) return run.map(one => describeResult(one, verdict, metadata, updater, channel))
@@ -302,20 +335,20 @@ export function describeAttempt(enabled: boolean, attempt: AutoUpdateAttempt | n
 function describeResult(attempt: AutoUpdateAttempt, verdict: AttemptVerdict, metadata: Omit<AutoUpdateState, 'enabled' | 'attempt'>,
   updater: Updater, channel: UpdateChannel): Pick<Tile, 'status' | 'message'> {
   const versions = { from: attempt.fromVersion ?? '', to: attempt.toVersion ?? '' };
-  const reason = reasonText(attempt, metadata, updater), time = (instant: string) => formatAutoUpdateTime(instant, metadata.timezone);
+  const reason = reasonText(attempt, metadata, updater, channel), time = (instant: string) => formatAutoUpdateTime(instant, metadata.timezone);
   switch (attempt.result) {
     case 'up_to_date': return { status: 'healthy', message: message(channel === 'nightly' ? 'tile.upToDateNightly' : 'tile.upToDate', { version: versions.from }) };
     case 'updated': return { status: 'healthy', message: message('tile.updated', versions) };
     case 'rolled_back':
       // The update and its rollback failed, and a later run started the previous version again: say how long the site was down.
       if (attempt.reason === 'rollback_failed') return { status: 'warning', message: join(message(attempt.downAt ? 'tile.recovered' : 'tile.recoveredUntil',
-        { ...versions, up: time(attempt.attemptedAt), ...attempt.downAt ? { down: time(attempt.downAt) } : {} }), failureNote(attempt, updater)) };
-      return { status: 'warning', message: join(message('tile.rolledBack', { ...versions, reason }), failureNote(attempt, updater)) };
-    case 'failed': return { status: 'error', message: join(message('tile.failed', { ...versions, reason }), failureNote(attempt, updater)) };
+        { ...versions, up: time(attempt.attemptedAt), ...attempt.downAt ? { down: time(attempt.downAt) } : {} }), failureNote(attempt, updater, channel)) };
+      return { status: 'warning', message: join(message('tile.rolledBack', { ...versions, reason }), failureNote(attempt, updater, channel)) };
+    case 'failed': return { status: 'error', message: join(message('tile.failed', { ...versions, reason }), failureNote(attempt, updater, channel)) };
     case 'skipped':
       // Turned back on after a night it was off: nothing is wrong, the next check simply hasn't run.
       if (verdict === 'resumed') return { status: 'not_configured', message: message('tile.resumed') };
-      if (waitingForStable(attempt)) return { status: 'healthy', message: stepMessage('tile.waitingForStable', updater, versions) };
+      if (waitingForStable(attempt)) return { status: 'healthy', message: autoUpdateStepMessage('tile.waitingForStable', updater, versions) };
       if (overtaken(attempt)) return { status: 'healthy', message: message('tile.overtaken', versions) };
       return { status: refusedReasons.includes(attempt.reason ?? '') ? 'error' : 'warning',
         message: message(attempt.toVersion ? 'tile.skippedTarget' : 'tile.skipped', { ...versions, reason }) };
@@ -357,18 +390,18 @@ export const requestAutoUpdateState = createRequestAutoUpdateStateReader();
  * whatever newer version is offered, while the server still runs (`running`) the version that attempt started from.
  */
 export function patchHoldReason(state: AutoUpdateState, now: Date, isOlder: (version: string) => boolean, updater: Updater = 'host', running?: string,
-  byHand = false): string | null {
+  byHand = false, channel: UpdateChannel = 'stable'): string | null {
   const verdict = classifyAttempt(state, now), attempt = state.attempt;
-  const byHandStep = stepMessage('hold.byHand', updater);
+  const byHandStep = autoUpdateStepMessage('hold.byHand', updater);
   const step = updater === 'sidecar' && !byHand ? message('hold.updateNow') : byHandStep;
   // One sentence before the step, not the tile's two, so the banner stays short.
   if (verdict === 'off') return message('hold.off') + ' ' + step;
   if (verdict === 'stale') {
     const refused = attempt?.result === 'skipped' && refusedReasons.includes(attempt.reason ?? '') && (!attempt.toVersion || !isOlder(attempt.toVersion));
-    return staleMessage(state, updater) + ' ' + (refused ? reasonText(attempt, state, updater) + ' ' + message('hold.wait') : byHandStep);
+    return staleMessage(state, updater, true) + ' ' + (refused ? reasonText(attempt, state, updater, channel) + ' ' + message('hold.wait') : byHandStep);
   }
   // Healthy on the tile, but no release installs by itself until the next stable minor one, which the owner installs.
-  if (verdict === 'ok' && attempt && waitingForStable(attempt)) return reasonText(attempt, state, updater);
+  if (verdict === 'ok' && attempt && waitingForStable(attempt)) return reasonText(attempt, state, updater, channel);
   const sameFrom = !!running && !!attempt?.fromVersion && atOrPast(attempt.fromVersion, running) && atOrPast(running, attempt.fromVersion);
   const dropped = attempt?.reason === 'migrations_changed'
     ? (running ? !sameFrom : Boolean(attempt.toVersion && isOlder(attempt.toVersion)))
@@ -376,8 +409,8 @@ export function patchHoldReason(state: AutoUpdateState, now: Date, isOlder: (ver
   if (verdict !== 'problem' || !attempt?.reason || dropped) return null;
   if (transient(attempt) && !transient(state.previousAttempt)) return null;
   // A recovery from a failed rollback says what happened; the release itself is held like any other rollback.
-  const reason = attempt.result === 'rolled_back' && attempt.reason === 'rollback_failed' ? message('reason.recovered') : reasonText(attempt, state, updater);
-  return join(reason + (refusedReasons.includes(attempt.reason) ? ' ' + message('hold.wait') : ''), failureNote(attempt, updater));
+  const reason = attempt.result === 'rolled_back' && attempt.reason === 'rollback_failed' ? message('reason.recovered') : reasonText(attempt, state, updater, channel);
+  return join(reason + (refusedReasons.includes(attempt.reason) ? ' ' + message('hold.wait') : ''), failureNote(attempt, updater, channel));
 }
 /**
  * The owner's "Update now" beside the attempts: a pending request says it waits for the updater; a finished one is named

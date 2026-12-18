@@ -2225,7 +2225,7 @@ tag_manifest v2.0.0-nightly.1 c
 expect_status 0 CURRENT_LABEL=v1.2.0-nightly.1 --patch --now
 recorded '--result up_to_date --from v1.2.0-nightly.1'
 never 'releases/download/'; never ' pull app'
-grep -q '^Automatic patch update: up to date (v1.2.0-nightly.1; no newer nightly or patch).$' "$temporary/output"
+grep -q '^Automatic patch update: up to date (v1.2.0-nightly.1; the newest release of its major version on the nightly channel).$' "$temporary/output"
 # A nightly not marked prerelease, a release marked so and a draft are no candidates.
 nightly_install nightly-flags
 printf '[{"tag_name": "v1.2.0-nightly.2", "draft": false, "prerelease": false}, {"prerelease": true, "draft": false, "tag_name": "v1.2.1"},\n {"tag_name": "v1.2.0", "draft": true, "prerelease": false}]\n' > "$FIXTURES/releases.json"
@@ -2658,6 +2658,25 @@ expect_status 0 "$target"
 pinned "$target"
 grep -qx 'Update by hand: updated from v1.2.3 to v1.2.5.' "$temporary/output"
 if grep -q 'interrupted' "$temporary/output"; then echo 'The update by hand was taken over again.' >&2; exit 1; fi
+# An update by hand killed outright leaves its attempt record and no marker. Update now's check and the nightly run that
+# settle it report it as the update by hand it was, not under their own label.
+make_install hand-killed-by-request
+printf 'request=1.2.5\n' >> "$FIXTURES/check"
+expect_status 137 FAIL_AT=startup_killed --request
+rm -f "$case_dir/.auto-update.inflight"
+[ -e "$case_dir/.schema-attempt" ]
+: > "$RECORDS"
+expect_status 1 --request
+recorded '--result rolled_back --reason interrupted --from v1.2.3 --to v1.2.5 --failures 1'
+grep -qx 'Update by hand: rolled_back, interrupted (running v1.2.3, newest v1.2.5).' "$temporary/output"
+[ ! -e "$case_dir/.schema-attempt" ]
+make_install hand-killed-by-patch
+printf 'request=1.2.5\n' >> "$FIXTURES/check"
+expect_status 137 FAIL_AT=startup_killed --request
+rm -f "$case_dir/.auto-update.inflight"
+: > "$RECORDS"
+expect_status 1 --patch
+grep -qx 'Update by hand: rolled_back, interrupted (running v1.2.3, newest v1.2.5).' "$temporary/output"
 # One by hand whose rollback fails keeps the marker, marked as reported, with the outage start the marker had; the run
 # that puts v1.2.3 back reports the recovery from then.
 make_install request-killed-rollback-failed
