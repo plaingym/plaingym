@@ -286,11 +286,12 @@ routes return 404. The dashboard's "Follow-ups due" tile also needs
 The `credentials.*` capabilities cover members' and staff's credentials ([credentials.md](credentials.md)).
 `credentials.read` lets every staff role read credential types and the records on a member or a staff profile;
 `credentials.manage` lets owners, admins and front desk add, renew, edit and revoke records; setting types up in
-**Settings → Credentials** needs `settings.manage`. Checking a credential the user holds or sent in (approving it, or
-recording, renewing or editing a current one) needs `credentials.restricted` too, so front desk staff don't vouch for their own. Theirs is
-what their staff profile or portal login is linked to: a portal login linked to a household but to no member isn't matched to one,
-and another household member's credential is theirs only where they sent it in (for recording a new one, while that submission
-waits for review). A **restricted** type (a background check, say) is fixed as
+**Settings → Credentials** needs `settings.manage`. Checking a credential the user holds or sent in, or one of
+anyone in a household they have a portal login for (approving it, recording, renewing or editing a current one, or
+attaching or removing a current one's proof file) needs `credentials.restricted` too, so front desk staff don't vouch
+for themselves or their family. A portal login counts whether or not it names a member; the link from a staff profile
+covers only the member it names, not the rest of that household. One they sent in for another household is theirs too
+(for recording a new one, while that submission waits for review). A **restricted** type (a background check, say) is fixed as
 restricted when it is created and holds only a status, the provider, a reference and dates: the server refuses a number,
 and no record route takes a file. Its type and records need `credentials.restricted` (owners and admins) as well, on every
 route: the type list, a holder's credentials and history, a record's edit and revoke, and the warnings read

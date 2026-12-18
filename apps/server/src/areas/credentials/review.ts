@@ -3,13 +3,14 @@
 // type's proof retention applied) or rejecting with a reason. Either way the holder is emailed, by a job queued in the
 // reviewing transaction (`review.notices.ts`).
 import { and, asc, eq, inArray, isNotNull, lte, ne } from 'drizzle-orm';
-import { credentialRecords, credentialTypes, forGym, householdUsers, members, revisionGuard, assertRevised, staffProfiles, writeAudit,
+import { credentialRecords, credentialTypes, forGym, members, revisionGuard, assertRevised, staffProfiles, writeAudit,
   type Transaction } from '@plaingym/db';
 import { AppError, type Clock } from '@plaingym/shared';
 import * as c from '@plaingym/shared/contracts';
 import { clock as systemClock } from '../../core/clock.js';
 import { withJobTransaction, type Jobs } from '../../infra/jobs/index.js';
-import { holderRecordFilter, linkedIdentity, type CredentialRecordRow, type HolderIdentity } from './holders.query.js';
+import { holderRecordFilter, type CredentialRecordRow } from './holders.query.js';
+import { holderOf, refuseOwnCredential } from './own.js';
 import { applyProofRetention, clearProof, configuredProofUploads, releaseProofs, type ProofUploads } from './proofs.js';
 import { credentialDay, judging } from './state.js';
 import { recordAudit, recordView, seesRestricted, type CredentialActor, type CredentialTypeRow } from './view.js';
@@ -26,32 +27,6 @@ export function configureCredentialReview(options: { jobs: Jobs }) { configuredJ
 
 const recordMissing = () => new AppError('not_found', 'Credential record not found');
 
-/**
- * The rows the record's holder reads as theirs (`holderRecordFilter`): a member with the profiles linked to it, or a
- * profile with the member it is linked to and every profile linked to that member.
- */
-async function holderOf(tx: Transaction, record: Pick<CredentialRecordRow, 'memberId' | 'staffProfileId'>): Promise<HolderIdentity> {
-  if (record.memberId) return linkedIdentity(tx, { memberId: record.memberId });
-  const [profile] = await tx.select({ memberId: staffProfiles.memberId }).from(staffProfiles).where(eq(staffProfiles.id, record.staffProfileId!));
-  return linkedIdentity(tx, { memberId: profile?.memberId ?? null, staffProfileId: record.staffProfileId });
-}
-/**
- * Checking a credential the user holds or sent in takes `credentials.restricted` (owners and admins): otherwise a front
- * desk user who also coaches could meet their own requirement. Theirs are the records on their staff profile, on the
- * member it or their portal login is linked to, and on the other profiles linked to that member.
- */
-export async function refuseOwnCredential(tx: Transaction, actor: CredentialActor,
-  record: Pick<CredentialRecordRow, 'memberId' | 'staffProfileId' | 'submittedBy'>) {
-  if (seesRestricted(actor)) return;
-  const refusal = () => new AppError('forbidden', 'An owner or admin checks a credential you hold or sent in', { reason: ['own_credential'] });
-  if (record.submittedBy === actor.userId) throw refusal();
-  const holder = await holderOf(tx, record);
-  const [profile] = holder.staffProfileIds.length ? await tx.select({ id: staffProfiles.id }).from(staffProfiles)
-    .where(and(eq(staffProfiles.gymId, actor.gymId), eq(staffProfiles.userId, actor.userId), inArray(staffProfiles.id, [...holder.staffProfileIds]))).limit(1) : [];
-  const [login] = !profile && holder.memberId ? await tx.select({ id: householdUsers.id }).from(householdUsers)
-    .where(and(eq(householdUsers.gymId, actor.gymId), eq(householdUsers.userId, actor.userId), eq(householdUsers.memberId, holder.memberId))).limit(1) : [];
-  if (profile || login) throw refusal();
-}
 /**
  * The current records an approved one replaces: those expiring on or before it; when it never expires, those issued on
  * or before it (none when either has no issue date), so approving an older certificate never takes a newer one's file.
@@ -125,7 +100,7 @@ export function createCredentialReviewService(options: { scope?: typeof forGym; 
      * current record of the same type on the holder that it replaces gives up its file: one expiring on or before it, or,
      * when it has no expiry, one issued on or before it. A record expiring after it, or never when it does, keeps its
      * file. A submission whose expiry date no longer fits its type (sent before the type started or stopped expiring)
-     * is refused until staff correct the date. One the reviewer holds or sent in needs an owner or admin.
+     * is refused until staff correct the date. One the reviewer may not check (`refuseOwnCredential`) needs an owner or admin.
      */
     async approve(actor: CredentialActor, id: string, input: { revision: number }) {
       const { revision } = c.approveCredentialSubmissionRequestSchema.parse(input);

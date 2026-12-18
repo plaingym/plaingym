@@ -13,6 +13,7 @@ import { releaseFiles } from '../../infra/storage/release.js';
 import type { Uploads } from '../../infra/storage/index.js';
 import { validateDocumentPdf } from '../../infra/pdf/document.js';
 import type { CredentialRecordRow } from './holders.query.js';
+import { refuseOwnCredential } from './own.js';
 import { credentialDay, judging } from './state.js';
 import { typeViews } from './types.js';
 import { recordView, seesRestricted, visibleType, type CredentialActor, type CredentialTypeRow } from './view.js';
@@ -182,7 +183,8 @@ export function createCredentialProofsService(options: { scope?: typeof forGym; 
     },
     /**
      * Staff attach a file to a current or pending record of a type that takes one, replacing any earlier file. A
-     * staff-recorded record of a type that deletes on approval takes none: it was approved when recorded.
+     * staff-recorded record of a type that deletes on approval takes none: it was approved when recorded. A current record
+     * the actor may not check (`refuseOwnCredential`) takes no change of file either.
      */
     async attach(actor: CredentialActor, recordId: string, revision: number, bytes: Uint8Array) {
       const uploads = await storage()(actor.gymId);
@@ -193,6 +195,7 @@ export function createCredentialProofsService(options: { scope?: typeof forGym; 
         ({ result, replaced } = await scope(actor.gymId, async tx => {
           const { row: before, type } = await found(tx, actor, recordId, true);
           if (before.status !== 'current' && before.status !== 'pending') throw new AppError('conflict', 'A revoked or rejected record takes no file', { reason: ['closed'] });
+          if (before.status === 'current') await refuseOwnCredential(tx, actor, before);
           if (!type.allowsProof || type.restricted) throw invalid('no_proof', 'This credential type takes no file');
           if (before.status === 'current' && effectiveRetention(type, install()) === 'delete_on_approval')
             throw invalid('retention', 'This credential type deletes its file once the record is approved');
@@ -211,13 +214,14 @@ export function createCredentialProofsService(options: { scope?: typeof forGym; 
       if (replaced) await releaseProofs(actor.gymId, [replaced], async () => uploads);
       return result;
     },
-    /** Staff remove a record's file; the record keeps its number and dates. */
+    /** Staff remove a record's file; the record keeps its number and dates. A current record the actor may not check keeps it. */
     async remove(actor: CredentialActor, recordId: string, input: { revision: number }) {
       const { revision } = c.removeCredentialProofRequestSchema.parse(input);
       const { result, keys } = await scope(actor.gymId, async tx => {
         const { row: before, type } = await found(tx, actor, recordId, true);
         if (before.revision !== revision) throw new RevisionConflictError();
         if (!before.proofKey) throw missingProof();
+        if (before.status === 'current') await refuseOwnCredential(tx, actor, before);
         const keys = await clearProof(tx, { gymId: actor.gymId, recordId, reason: 'removed', actorUserId: actor.userId, now: clock.now() });
         const [row] = await tx.select().from(credentialRecords).where(eq(credentialRecords.id, recordId));
         return { result: await view(tx, actor, row!, type), keys };

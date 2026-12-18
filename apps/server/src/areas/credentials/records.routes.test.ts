@@ -241,6 +241,30 @@ describe('credential records against PostgreSQL and forced RLS', () => {
     await add({ ...body, memberId: child.id }, 'admin');
     for (const role of ['owner', 'admin'] as const) await add({ ...body, staffProfileId: (await own(role)).id }, role);
   });
+  it('keeps front desk staff from checking a credential of anyone in a household they have a portal login for, a payer login naming no member included', async () => {
+    const reasonOf = async (response: Response) => ((await response.json()) as { error: { details?: { reason?: string[] } } }).error.details?.reason;
+    const body = { typeId: regional, expiresOn: '2028-01-01' }, parent = await member(), child = await member();
+    const home = await gyms.factory('households', gyms.a.gymId);
+    await db.forGym(gyms.a.gymId, tx => tx.update(members).set({ householdId: home.id }).where(eq(members.id, child.id)));
+    await gyms.factory('householdUsers', gyms.a.gymId, { householdId: home.id, userId: gyms.a.users.front_desk, scope: 'payer', memberId: null });
+    const refused = async (holder: Record<string, string>) => {
+      const response = await send(app('front_desk'), 'POST', '/api/credentials/records', { ...body, ...holder });
+      expect(response.status, JSON.stringify(holder)).toBe(403);
+      expect(await reasonOf(response)).toEqual(['own_credential']);
+    };
+    // A child's record they never sent in: not recorded, not corrected, and not approved when someone else sent it.
+    await refused({ memberId: child.id });
+    const checked = await add({ ...body, memberId: child.id }, 'admin');
+    const edit = (role: StaffRole) => send(app(role), 'PATCH', `/api/credentials/records/${checked.id}`, { revision: 1, expiresOn: '2030-01-01' });
+    expect((await edit('front_desk')).status).toBe(403);
+    expect((await edit('admin')).status).toBe(200);
+    // Another household is theirs to check.
+    await add({ ...body, memberId: parent.id }, 'front_desk');
+    // Another gym's front desk, with a login there, reaches nothing of this gym's household.
+    const foreignHome = await gyms.factory('households', gyms.b.gymId);
+    await gyms.factory('householdUsers', gyms.b.gymId, { householdId: foreignHome.id, userId: gyms.b.users.front_desk, scope: 'payer', memberId: null });
+    expect((await send(app('front_desk', gyms.b), 'POST', '/api/credentials/records', { ...body, memberId: child.id })).status).toBe(404);
+  });
   it('renews a checked or a rejected record, never a submission still waiting for review', async () => {
     const kim = await member();
     const earlier = (status: string, values: Record<string, unknown> = {}) => gyms.factory('credentialRecords', gyms.a.gymId, { typeId: regional,

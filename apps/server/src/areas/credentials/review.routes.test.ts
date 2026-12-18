@@ -182,6 +182,25 @@ describe('reviewing submissions against PostgreSQL and forced RLS', () => {
     expect((await approve(owners.id, 'owner')).status).toBe(200);
   });
 
+  it('refuses front desk approving a submission for anyone in a household they have a portal login for, whoever sent it', async () => {
+    const approve = (id: string, role: StaffRole) => send(app(role), 'POST', `/api/credentials/submissions/${id}/approve`, { revision: 1 });
+    const pending = (memberId: string) => gyms.factory('credentialRecords', gyms.a.gymId, { typeId: card, memberId, status: 'pending', expiresOn: '2027-06-30',
+      submittedBy: gyms.a.users.coach });
+    const home = await gyms.factory('households', gyms.a.gymId);
+    const child = await gyms.factory('members', gyms.a.gymId, { firstName: 'Bia', lastName: 'Silva', householdId: home.id });
+    const stranger = await gyms.factory('members', gyms.a.gymId, { firstName: 'Cai', lastName: 'Souza' });
+    // A payer login that names no member, as the online sign-up leaves it.
+    await gyms.factory('householdUsers', gyms.a.gymId, { householdId: home.id, userId: gyms.a.users.front_desk, scope: 'payer', memberId: null });
+    const theirs = await pending(child.id), others = await pending(stranger.id);
+    const refused = await approve(theirs.id, 'front_desk');
+    expect(refused.status).toBe(403);
+    expect(await reasonOf(refused)).toEqual(['own_credential']);
+    expect(await row(theirs.id)).toMatchObject({ status: 'pending', verifiedBy: null, revision: 1 });
+    expect((await approve(others.id, 'front_desk')).status).toBe(200);
+    expect((await approve(theirs.id, 'admin')).status).toBe(200);
+    expect((await send(app('admin', gyms.b), 'POST', `/api/credentials/submissions/${theirs.id}/approve`, { revision: 2 })).status).toBe(404);
+  });
+
   it('names the gym when it reads who approved, also where row-level security doesn\'t apply', async () => {
     const { record } = await submitted(card), login = await gyms.factory('authUser', gyms.a.gymId);
     // The same login is staff in both gyms; the other gym's profile is the older one.

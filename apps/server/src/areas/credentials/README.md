@@ -49,11 +49,14 @@ member's records first (deletion moves those a linked staff profile keeps before
 * Restricted types and their records reach only `credentials.restricted` (owner, admin). Every read drops them
   otherwise, and a restricted type's or record's ID answers 404, so a coach or front desk user never learns one
   exists. A restricted record refuses a number.
-* Nobody below `credentials.restricted` checks their own credential: `refuseOwnCredential` (`review.ts`) answers 403
-  `own_credential` to recording or renewing one, editing a current one and approving a submission, when the user sent
-  it in or holds it (it sits on their staff profile, on the member that profile or their portal login is linked to, or
-  on another profile linked to that member). Recording one for a holder the user sent that type in for is refused while
-  the submission waits. They may still edit or revoke one that is waiting, and reject it.
+* Nobody below `credentials.restricted` checks their own or their household's credential: `refuseOwnCredential`
+  (`own.ts`) answers 403 `own_credential` to recording or renewing one, editing a current one, approving a submission and
+  attaching or removing the proof file of a current record, when the user sent it in, holds it (it sits on their staff
+  profile or another profile linked to the same member), or it belongs to a member of a household the user has a portal
+  login for, whatever that login's scope and whether or not it names a member. Recording one for a holder the user sent
+  that type in for is refused while the submission waits. They may still edit or revoke one that is waiting, attach a
+  file to it, and reject it. Nor can they remove their own portal login; an owner, admin or
+  colleague can (`members/household-users.ts`).
 * A renewal names a decided record: one still `pending` answers 409 `renews_pending` and keeps its file for its reviewer.
 * Each change runs in one transaction with `revisionGuard` where a revision is sent, and writes its audit row
   there: `credential.type.created|updated|archived|restored|deleted`, `credential.record.added|renewed|updated|revoked` (and `credential.record.moved` from member deletion and staff profile link edits, below).

@@ -8,7 +8,7 @@ import * as c from '@plaingym/shared/contracts';
 import { clock as systemClock } from '../../core/clock.js';
 import { holderRecordFilter, linkedIdentity, type CredentialRecordRow, type HolderIdentity } from './holders.query.js';
 import { clearProof, releaseProofs, type ProofUploads } from './proofs.js';
-import { refuseOwnCredential } from './review.js';
+import { refuseOwnCredential } from './own.js';
 import { bestRecord, credentialDay, judging } from './state.js';
 import { typeViews } from './types.js';
 import { recordAudit, recordView, seesRestricted, visibleType, type CredentialActor, type CredentialTypeRow } from './view.js';
@@ -98,7 +98,8 @@ export function createCredentialRecordsService(options: { scope?: typeof forGym;
   return {
     /**
      * Records a credential staff checked: `current`, verified by them now. `renews` names the holder's earlier record of the
-     * same type, already reviewed, which stays unchanged as history. One the user holds needs an owner or admin.
+     * same type, already reviewed, which stays unchanged as history. One of the user's own or of their household needs an owner
+     * or admin (`refuseOwnCredential`).
      */
     async create(actor: CredentialActor, input: c.CreateCredentialRecordRequest) {
       const body = c.createCredentialRecordRequestSchema.parse(input);
@@ -146,7 +147,7 @@ export function createCredentialRecordsService(options: { scope?: typeof forGym;
     },
     /**
      * A current or pending record's number, dates, provider and reference. A current one counts as edited with no review,
-     * so one the user holds or sent in needs an owner or admin, as recording it does.
+     * so one the user may not check needs an owner or admin, as recording it does.
      */
     async update(actor: CredentialActor, id: string, input: c.UpdateCredentialRecordRequest) {
       const { revision, ...changes } = c.updateCredentialRecordRequestSchema.parse(input);

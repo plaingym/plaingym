@@ -186,7 +186,7 @@ describe('member credentials', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(services.addRecord).toHaveBeenCalledWith(expect.objectContaining({ typeId: license.id, renews: older.id })));
     expect(await within(dialog).findByRole('alert')).toHaveProperty('textContent',
-      'You hold this credential or sent it in, so an owner or admin has to check it.');
+      'This credential is yours, your household\'s, or one you sent in, so an owner or admin has to check it.');
   });
 
   it('adds a restricted record with no number field, and revokes a record after confirming', async () => {

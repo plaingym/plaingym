@@ -365,7 +365,7 @@ describe('reviewing what holders send in', () => {
     const dialog = await screen.findByRole('dialog');
     await user.click(within(dialog).getByRole('button', { name: 'Approve' }));
     expect(await within(dialog).findByRole('alert')).toHaveProperty('textContent',
-      'You hold this credential or sent it in, so an owner or admin has to check it.');
+      'This credential is yours, your household\'s, or one you sent in, so an owner or admin has to check it.');
   });
 
   it('shows a coach the list without review actions', async () => {

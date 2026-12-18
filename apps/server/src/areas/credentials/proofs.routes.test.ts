@@ -2,7 +2,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { and, eq } from 'drizzle-orm';
-import { auditEvents, credentialRecords } from '@plaingym/db';
+import { auditEvents, credentialRecords, householdUsers, staffProfiles } from '@plaingym/db';
 // eslint-disable-next-line no-restricted-imports, database/system-tables -- A maintenance connection shows that the queries name the gym themselves.
 import { openConnection, scopedDatabase } from '@plaingym/db/client';
 import { useTestDatabase } from '@plaingym/db/testing/database';
@@ -192,6 +192,54 @@ describe('credential proof files against PostgreSQL and forced RLS', () => {
     const none = await upload(app(), plain.id, plain.revision, png());
     expect((await none.json()).error.details.reason).toEqual(['no_proof']);
     expect(await keyOf(saved.id)).toBeNull();
+  });
+
+  it('keeps front desk staff from changing the file of a checked record in their own household, but not of another household or a waiting one', async () => {
+    const { member, record: saved } = await record(card);
+    const withFile = await attached(saved.id, saved.revision), heldKey = await keyOf(saved.id);
+    const refusedReason = async (response: Response) => {
+      expect(response.status).toBe(403);
+      return ((await response.json()) as { error: { details?: { reason?: string[] } } }).error.details?.reason;
+    };
+    // Their portal login is a payer's that names no member: the child's record is in the household all the same.
+    const login = await gyms.factory('householdUsers', gyms.a.gymId, { householdId: member.householdId, userId: gyms.a.users.front_desk, scope: 'payer', memberId: null });
+    expect(await refusedReason(await upload(app('front_desk'), saved.id, withFile.revision, png(), 'other.png'))).toEqual(['own_credential']);
+    expect(await refusedReason(await send(app('front_desk'), 'DELETE', `/api/credentials/proofs/${saved.id}`, { revision: withFile.revision }))).toEqual(['own_credential']);
+    expect((await db.forGym(gyms.a.gymId, tx => tx.select().from(credentialRecords).where(eq(credentialRecords.id, saved.id))))[0])
+      .toMatchObject({ proofKey: heldKey, revision: withFile.revision });
+    // An admin still can, and a record waiting for review takes the household's own file.
+    const swapped = c.credentialRecordResponseSchema.parse(await (await upload(app('admin'), saved.id, withFile.revision, png(), 'admin.png')).json()).data;
+    const waiting = await gyms.factory('credentialRecords', gyms.a.gymId, { typeId: card, memberId: member.id, status: 'pending', expiresOn: '2027-06-01',
+      submittedBy: gyms.a.users.front_desk });
+    expect((await upload(app('front_desk'), waiting.id, waiting.revision, png())).status).toBe(200);
+    // Another household's checked record is theirs to change.
+    const { record: stranger } = await record(card);
+    const strangerFile = await attached(stranger.id, stranger.revision);
+    expect((await upload(app('front_desk'), stranger.id, strangerFile.revision, png())).status).toBe(200);
+    // Without the login the same record is no longer theirs.
+    await db.forGym(gyms.a.gymId, tx => tx.delete(householdUsers).where(eq(householdUsers.id, login.id)));
+    const removed = await send(app('front_desk'), 'DELETE', `/api/credentials/proofs/${saved.id}`, { revision: swapped.revision });
+    expect(removed.status).toBe(200);
+    expect(await keyOf(saved.id)).toBeNull();
+  });
+
+  it('keeps front desk staff from changing the file of their own checked record, the member their staff profile is linked to', async () => {
+    const { member, record: saved } = await record(card);
+    const withFile = await attached(saved.id, saved.revision), heldKey = await keyOf(saved.id);
+    const own = and(eq(staffProfiles.gymId, gyms.a.gymId), eq(staffProfiles.userId, gyms.a.users.front_desk));
+    await db.forGym(gyms.a.gymId, tx => tx.update(staffProfiles).set({ memberId: member.id }).where(own));
+    try {
+      for (const response of [await upload(app('front_desk'), saved.id, withFile.revision, png(), 'other.png'),
+        await send(app('front_desk'), 'DELETE', `/api/credentials/proofs/${saved.id}`, { revision: withFile.revision })]) {
+        expect(response.status).toBe(403);
+        expect(await response.json()).toMatchObject({ error: { details: { reason: ['own_credential'] } } });
+      }
+      expect(await keyOf(saved.id)).toBe(heldKey);
+      expect((await send(app('admin'), 'DELETE', `/api/credentials/proofs/${saved.id}`, { revision: withFile.revision })).status).toBe(200);
+      expect(await keyOf(saved.id)).toBeNull();
+    } finally {
+      await db.forGym(gyms.a.gymId, tx => tx.update(staffProfiles).set({ memberId: null }).where(own));
+    }
   });
 
   it('answers another gym\'s record with 404 on every proof route, whatever the body', async () => {
