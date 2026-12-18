@@ -20,10 +20,11 @@ import { createEmailDeliveries, MemberEmail, type Email } from '../../infra/emai
 import type { JobContext } from '../../infra/jobs/index.js';
 import { renderPrivateCancellation, renderPrivateCancellationStaffNotice, type PrivateCancelEmailResult } from '../../emails/privates/cancel.js';
 import { isManualPayment, lostToDispute, manualPaymentsOwed } from '../billing/alerts/refund-owed.js';
+import { chargedAmounts, recordedCheckouts } from '../billing/refused-checkout.js';
 import { createGymSettingsAccessor } from '../settings/settings.js';
 import {
   isTestPayment, privateBookingJobPayload, privateCancelNoticeJob, privateCancelNoticeKey, privateCancelNoticePayload, privateCancelReason, privateCancelTerms,
-  privateRefundJob, privateRefundResumeJob, privateVoidJob, refundLeftToStaff, runtimeCancellation, type PrivateCancellation,
+  privateRefundJob, privateRefundResumeJob, privateVoidJob, refundLeftToStaff, runtimeCancellation, stripeOnly, type PrivateCancellation,
 } from './cancel.js';
 
 export interface PrivateCancelNoticesOptions {
@@ -59,8 +60,8 @@ export function createPrivateCancelNotices(options: PrivateCancelNoticesOptions)
    * refunds may already be under way): only what's left (`refunded_rest`) when such a refund took part of the payments. With
    * neither left of a payment taken, it was already handed back (`handed_back`), or is being handed back while one of
    * those refunds is still pending (`refund_under_way`). A card or bank part left to staff by a Stripe disconnect
-   * (`refundLeftToStaff`) promises no automatic refund: the gym refunds it, and any manual part, itself (`refunded_by_gym`,
-   * `refunded_rest_by_gym`). What the bank repaid through a lost dispute counts as handed back: the email promises only
+   * (`refundLeftToStaff`), or taken by Stripe in another currency (`stripeOnly`), promises no automatic refund: the gym
+   * refunds it, and any manual part, itself (`refunded_by_gym`, `refunded_rest_by_gym`). What the bank repaid through a lost dispute counts as handed back: the email promises only
    * what's left, with Stripe connected or not. A payment made in Stripe test mode moved no money and counts for none of this; a lesson paid
    * only that way has nothing to refund (`nothing_taken`).
    */
@@ -81,18 +82,20 @@ export function createPrivateCancelNotices(options: PrivateCancelNoticesOptions)
       const made = cards.length ? (await tx.select().from(refunds).where(inArray(refunds.paymentId, cards.map(row => row.id))))
         .filter(refund => !refundReleased(refund)) : [];
       // Nobody refunds what the bank repaid through a lost dispute, unless Stripe took this cancellation's refund first.
-      const lost = await lostToDispute(tx, invoiceId);
+      // Every amount here is out of what Stripe took, which for a payment staff recorded by hand can be less than its row.
+      const lost = await lostToDispute(tx, invoiceId), charged = await chargedAmounts(tx, invoiceId);
       const repaid = (row: typeof cards[number]) => made.some(refund => refund.paymentId === row.id && refund.reason === privateCancelReason
         && refund.processorId !== null) ? 0 : lost(row);
       // Stripe took this cancellation's refund of the whole payment: a dispute lost since then isn't left out of what was refunded.
       const covered = (row: typeof cards[number]) => made.filter(refund => refund.paymentId === row.id && refund.reason === privateCancelReason
-        && refund.processorId !== null).reduce((sum, refund) => sum + refund.amountCents, 0) >= row.amountCents;
-      const processor = cards.filter(row => repaid(row) < row.amountCents);
-      const byStaff = processor.length > 0 && await refundLeftToStaff(tx, gymId, booking.id);
+        && refund.processorId !== null).reduce((sum, refund) => sum + refund.amountCents, 0) >= charged(row);
+      const processor = cards.filter(row => repaid(row) < charged(row));
+      const checkouts = await recordedCheckouts(tx, invoiceId);
+      const byStaff = processor.some(row => stripeOnly(row, checkouts)) || processor.length > 0 && await refundLeftToStaff(tx, gymId, booking.id);
       // Left to staff, every refund counts: the cancellation makes none after it.
       const earlier = made.filter(refund => processor.some(row => row.id === refund.paymentId)
         && (byStaff || (refund.reason !== privateCancelReason && (!cancelledAt || refund.createdAt < cancelledAt))));
-      const left = processor.filter(row => row.amountCents > (byStaff ? lost(row) : repaid(row))
+      const left = processor.filter(row => charged(row) > (byStaff ? lost(row) : repaid(row))
         + earlier.filter(refund => refund.paymentId === row.id).reduce((sum, refund) => sum + refund.amountCents, 0));
       const owed = (await manualPaymentsOwed(tx, invoiceId)).amountCents;
       return { owed, processorLeft: left.length > 0,

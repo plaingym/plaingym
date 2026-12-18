@@ -25,6 +25,7 @@
   "stripe.billingOn": "A cobrança está ligada. Desligue-a primeiro em Entrada no ar e depois desconecte a Stripe.",
   "stripe.inProgress": "A Stripe continua conectada: há um pagamento ou reembolso em andamento. Um pagamento com cartão termina em minutos; um pagamento bancário pode levar vários dias. Tente de novo quando ele terminar.",
   "stripe.eventsPending": "A Stripe continua conectada: uma atualização da Stripe ainda está sendo processada. Tente de novo em instantes. Se isso continuar, confira a Stripe em Saúde do sistema.",
+  "stripe.checkoutReview": "A Stripe continua conectada: um pagamento online que a cobrança não conseguiu registrar precisa ser resolvido primeiro. Abra cada uma destas faturas e escolha Conferir no Stripe: {invoices}.",
   "stripe.busy": "A Stripe continua conectada: outro pagamento ou alteração estava sendo salvo. Tente de novo em instantes.",
   "stripe.unreachable": "A Stripe continua conectada: a Stripe não respondeu, então as páginas de pagamento abertas não puderam ser fechadas. Tente de novo em instantes.",
   "stripe.notConnected": "A Stripe já está desconectada.",

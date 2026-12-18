@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
-import { auditEvents, forGym, households, invoices, members, paymentAttempts, paymentMethods, signedLinks, signedLinkSessions, uuidv7, writeAudit } from '@plaingym/db';
+import { auditEvents, forGym, households, invoices, members, paymentAttempts, paymentMethods, payments, signedLinks, signedLinkSessions, uuidv7, writeAudit } from '@plaingym/db';
 import type { Transaction } from '@plaingym/db';
 import { AppError, type Clock } from '@plaingym/shared';
 import { cardChargeIssue } from '@plaingym/shared/money';
@@ -21,6 +21,9 @@ import { completeCampaignIn } from '../links/campaigns.model.js';
 import { checkoutInProgress } from '../links/in-progress.js';
 import { defaultRefusal } from './payments.mutations.js';
 import { householdLocaleIn } from './recipient-locale.js';
+import { checkoutReviewReason, openCheckoutReview, refusedSession, reviewState } from './refused-checkout.js';
+import { createInvoiceTransitions } from './transitions/index.js';
+import type { CheckoutReviewTransitions } from './transitions/refused-checkout.js';
 import { localDate } from '@plaingym/shared/time';
 
 const t = createContextTranslator();
@@ -53,6 +56,8 @@ async function usableDefaultMethod(tx: Transaction, gymId: string, householdId: 
 }
 function missing(): never { throw new AppError('not_found', 'Signed link or resource not found'); }
 function unavailable(): never { throw new AppError('unavailable', 'Checkout is not available'); }
+/** The payer already completed a Checkout of this invoice, and staff must say what its payment was for. */
+function waitsForGym(): never { throw new AppError('conflict', 'The payment arrived and the gym is checking it', { reason: [checkoutReviewReason] }); }
 export class CustomerNotLinked extends AppError {
   constructor(cause?: unknown) { super('unavailable', 'Card setup is not available yet'); this.cause = cause; }
 }
@@ -73,6 +78,8 @@ export interface SignedCheckoutOptions {
   originFor(gymId: string): Promise<string>;
   /** Run before a customer is created or a returning browser's card is saved, so what an earlier release only audited counts. */
   caughtUp?: EnsureCaughtUp;
+  /** The runtime's invoice transitions send the staff notice of a refused payment at once; without them the hourly sweep does. */
+  transitions?: Pick<CheckoutReviewTransitions, 'refuseCheckout'>;
 }
 export function createSignedLinkCheckout(options: SignedCheckoutOptions) {
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
@@ -80,6 +87,23 @@ export function createSignedLinkCheckout(options: SignedCheckoutOptions) {
   const customers = createCustomersService({ scope, clock, paymentsFor: options.paymentsFor, caughtUp });
   const settings = (gymId: string) => scope(gymId, tx => readGymSettings(tx, gymId));
   const cards = createCardHandlers({ scope, clock });
+  const transitions = options.transitions ?? createInvoiceTransitions({ scope, clock });
+  /**
+   * Whether the payment of a completed Checkout, just read, is one staff must settle, also when no report from Stripe has
+   * said so yet. A read that fails answers no: the payer then hears that the Checkout is closed, and Stripe's own report
+   * decides.
+   */
+  async function refused(gymId: string, provider: Payments, session: CheckoutSession) {
+    if (!session.chargeId) return false;
+    try {
+      const outcome = await provider.findCharge({ kind: 'charge', id: session.chargeId });
+      return outcome.status !== 'unknown'
+        && (await transitions.refuseCheckout({ gymId, actor: { kind: 'system' } }, { session, outcome })).status === 'open';
+    } catch (error) {
+      logError('billing.checkout.review_unread', { gymId, sessionId: session.id }, error);
+      return false;
+    }
+  }
   async function checkBilling(gymId: string, payment: boolean) {
     if (payment && !(await settings(gymId)).billingEnabled) unavailable();
   }
@@ -259,6 +283,7 @@ export function createSignedLinkCheckout(options: SignedCheckoutOptions) {
     return unavailable();
   }
   async function payable(tx: Transaction, invoice: typeof invoices.$inferSelect) {
+    if (['open', 'past_due'].includes(invoice.status) && await openCheckoutReview(tx, invoice.id)) waitsForGym();
     const [pending] = await tx.select({ id: paymentAttempts.id }).from(paymentAttempts)
       .where(and(eq(paymentAttempts.invoiceId, invoice.id), eq(paymentAttempts.status, 'pending'))).limit(1);
     if (!['open', 'past_due'].includes(invoice.status) || invoice.amountCents <= 0 || invoice.needsReview || pending)
@@ -421,6 +446,7 @@ export function createSignedLinkCheckout(options: SignedCheckoutOptions) {
         });
         return start(gymId, linkId, true, flow, portal);
       }
+      if (session.status === 'complete' && await refused(gymId, provider, session)) waitsForGym();
       if (session.status !== 'open') throw new AppError('conflict', 'Checkout is no longer open');
     } else {
       const invoice = prepared.invoice;
@@ -560,9 +586,14 @@ export function createSignedLinkCheckout(options: SignedCheckoutOptions) {
       }
       if (!session) return false;
       const tagged = session.metadata.linkId !== undefined;
+      // What this link's own Checkout paid counts even when the invoice has since stored another page, or the household
+      // another customer: the recorded payment says so, also when staff recorded it themselves.
+      const [recorded] = tagged && link.purpose === 'pay_invoice' && session.chargeId ? await tx.select({ id: payments.id }).from(payments)
+        .where(and(eq(payments.invoiceId, link.invoiceId!), eq(payments.paymentIntentId, session.chargeId))) : [];
       if (tagged) {
-        if (session.status !== 'complete' || session.metadata.gymId !== gymId
-          || session.metadata.linkId !== linkId || session.customerId !== household.stripeCustomerId) return false;
+        if (session.status !== 'complete' || session.metadata.gymId !== gymId || session.metadata.linkId !== linkId) return false;
+        if (link.purpose === 'pay_invoice' && reviewState(await refusedSession(tx, session.id)) === 'open') waitsForGym();
+        if (session.customerId !== household.stripeCustomerId && !recorded) return false;
         const starts = await tx.select({ after: auditEvents.after }).from(auditEvents).where(and(
           eq(auditEvents.gymId, gymId), eq(auditEvents.targetType, 'signed_link'), eq(auditEvents.targetId, linkId),
           eq(auditEvents.action, link.purpose === 'pay_invoice' ? 'billing.checkout.started' : 'billing.card_setup.started')));
@@ -573,7 +604,7 @@ export function createSignedLinkCheckout(options: SignedCheckoutOptions) {
       if (link.purpose === 'pay_invoice') {
         const [invoice] = await tx.select().from(invoices).where(and(eq(invoices.id, link.invoiceId!), eq(invoices.householdId, link.householdId)));
         if (!invoice) missing();
-        if (tagged && (session.mode !== 'payment' || session.metadata.invoiceId !== invoice.id || invoice.checkoutSessionId !== session.id)) return false;
+        if (tagged && (session.mode !== 'payment' || !recorded && (session.metadata.invoiceId !== invoice.id || invoice.checkoutSessionId !== session.id))) return false;
         // Only this link's own tagged Checkout can leave the invoice processing; another debit's doesn't use the link.
         if (!(tagged ? ['processing', 'paid', 'partially_refunded', 'refunded'] : ['paid', 'partially_refunded', 'refunded']).includes(invoice.status)) return false;
       } else {
@@ -593,5 +624,14 @@ export function createSignedLinkCheckout(options: SignedCheckoutOptions) {
       return true;
     });
   }
-  return { start, complete, keepableCard };
+  /** Whether the link's unpaid invoice waits for the gym to check a completed Checkout, so its page offers no second payment. */
+  async function waiting(gymId: string, linkId: string): Promise<boolean> {
+    return scope(gymId, async tx => {
+      const [row] = await tx.select({ id: invoices.id, status: invoices.status }).from(signedLinks)
+        .innerJoin(invoices, and(eq(invoices.id, signedLinks.invoiceId), eq(invoices.householdId, signedLinks.householdId)))
+        .where(and(eq(signedLinks.id, linkId), eq(signedLinks.purpose, 'pay_invoice')));
+      return !!row && ['open', 'past_due'].includes(row.status) && await openCheckoutReview(tx, row.id) !== undefined;
+    });
+  }
+  return { start, complete, keepableCard, waiting };
 }

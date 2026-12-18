@@ -283,8 +283,16 @@ setup for the gym and household customer with an unrevoked recorded card.
 Onboarding still requires its current waivers. Tagged sessions always require
 the exact link and persisted start association.
 
+When the payer completed a Checkout whose payment doesn't match the invoice
+(`areas/billing/transitions/README.md`), the invoice's pay links show that the payment
+arrived and the gym is checking it, with no pay button, until staff settle it. Starting
+or completing a Checkout answers 409 with the reason `checkout_review`, also in the
+member portal, and the page's script shows the same message.
+
 Pay links complete when the matching Checkout and invoice are paid or the bank debit
-is processing. A returning payer's matching encrypted receipt can show the processing
+is processing. A payment already recorded on the invoice counts for the link whose
+Checkout made it, also when the invoice has since stored another page or staff recorded
+the payment themselves. A returning payer's matching encrypted receipt can show the processing
 notice after the link has been consumed, or the payment confirmation once that
 session's payment went through. A used token alone shows generic completion.
 Setup completion requires the matching session and recorded method. A bank setup

@@ -1,26 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createHash } from 'node:crypto';
 import { eq, or } from 'drizzle-orm';
-import { forGym, invoiceDisputeRecords, invoices, payments, refunds } from '@plaingym/db';
+import { forGym, payments, refunds } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
-import { refundReleased, stripeTestPaymentReference, terminalDisputeStatuses } from '@plaingym/shared/contracts';
-import { minorUnitStep } from '@plaingym/shared/money';
+import { refundReleased, stripeTestPaymentReference } from '@plaingym/shared/contracts';
 import { clock as defaultClock } from '../../core/clock.js';
 import { logError } from '../../core/log.js';
 import type { MutationContext } from '../../core/interfaces/common.js';
 import type { InvoiceTransitions, ProcessorRefundTransition } from '../../core/interfaces/invoice-transitions.js';
 import type { ChargeOutcome, Dispute, Payments, Refund } from '../../infra/payments/index.js';
 import type { BillingAlerts } from './alerts/index.js';
+import { excessCents, recordedCheckouts, refusedPayment, reviewEnd, reviewState } from './refused-checkout.js';
 import { stripeWriteCurrent, stripeWriteScope } from './stripe-writes.js';
+import { attachDispute, isTerminalDispute } from './transitions/disputes.js';
+import { reviewDispute, reviewRefund, type CheckoutReviewTransitions } from './transitions/refused-checkout.js';
 import { recordedByHand } from './transitions/refunds.js';
 import { audit, effect, lockInvoice } from './transitions/store.js';
 
 type Payment = typeof payments.$inferSelect;
 type Succeeded = Extract<ChargeOutcome, { status: 'succeeded' }>;
 
-const terminal = new Set<string>(terminalDisputeStatuses);
-/** Won, lost and closed disputes are final. */
-export const isTerminalDispute = (status: string | null) => status !== null && terminal.has(status);
 export const hasOpenDispute = (invoice: { disputeId: string | null; disputeStatus: string | null }) =>
   Boolean(invoice.disputeId) && !isTerminalDispute(invoice.disputeStatus);
 
@@ -36,7 +35,8 @@ export function processorRefundId(gymId: string, processorId: string): string {
 }
 
 export interface DisputeRefundOptions {
-  transitions: Pick<InvoiceTransitions, 'processorRefund'>;
+  /** Without `disputeRefusedCheckout`, staff hear of a dispute a review keeps with the hourly publish, not at once. */
+  transitions: Pick<InvoiceTransitions, 'processorRefund'> & Partial<Pick<CheckoutReviewTransitions, 'disputeRefusedCheckout'>>;
   scope?: typeof forGym;
   clock?: Clock;
   /** Queues the owner's dispute alert. Without it, the hourly dispute scan still finds the dispute. */
@@ -50,6 +50,33 @@ export function createDisputeRefundWriter(options: DisputeRefundOptions) {
   /** The payment already recorded for a PaymentIntent, read without calling the processor. */
   const recordedPayment = (gymId: string, intentId: string) =>
     scope(gymId, async tx => (await tx.select().from(payments).where(eq(payments.paymentIntentId, intentId)))[0]);
+  /**
+   * Whether a refund, or this `dispute`, is of a payment the app couldn't record for a completed Checkout
+   * (`refused-checkout.ts`); null when it isn't, and it is matched as usual. `done`: there is nothing to record on an
+   * invoice, because staff let go of the payment or may still settle it. Settling reads the refunds from Stripe, and puts
+   * the dispute the review keeps on the invoice. `payment`: what staff recorded, which the payment's own Stripe details need
+   * not match again. `conflict`: the review keeps another dispute. A refund also reads the payment's other refunds from the
+   * processor, since only all of them tell whether Stripe has given a payment in another currency back.
+   *
+   * Two reviewed payments are matched as usual: one that stands on the invoice it names while another invoice, whose page
+   * it paid, has the review; and one Stripe hadn't finished when it was reviewed, which can come to match.
+   */
+  async function reviewed(gymId: string, intentId: string, provider: Pick<Payments, 'listRefunds'>, dispute?: Dispute):
+    Promise<{ status: 'done' | 'conflict' } | { status: 'payment'; payment: Payment } | null> {
+    const row = await scope(gymId, tx => refusedPayment(tx, intentId)), state = reviewState(row);
+    if (!state || state === 'open' && row!.mismatch === 'unresolved') return null;
+    const recorded = row!.resolvedCode === reviewEnd.recorded;
+    if (!recorded && await recordedPayment(gymId, intentId)) return null;
+    if (state === 'settled' && !recorded && !dispute) return { status: 'done' };
+    const stands = dispute ? await (options.transitions.disputeRefusedCheckout?.(system(gymId), { paymentIntentId: intentId, dispute })
+        ?? reviewDispute(scope, clock, system(gymId), intentId, dispute))
+      : await reviewRefund(scope, clock, system(gymId), intentId, { before: row!.refundReportedAt,
+        refundedCents: (await provider.listRefunds(intentId)).filter(refund => refund.status === 'succeeded').reduce((sum, refund) => sum + refund.amount, 0) });
+    if (stands === null) return null;
+    if (stands === 'conflict') return { status: stands };
+    const payment = stands === 'recorded' ? await recordedPayment(gymId, intentId) : undefined;
+    return payment ? { status: 'payment', payment } : { status: 'done' };
+  }
   /** Refunds and disputes match their recorded payment through the parent PaymentIntent, never their own metadata.
    * One that arrives before the intent's success (or after restoring an earlier snapshot) first records the
    * succeeded intent, with its processor success time, through the caller's charge-outcome path. */
@@ -75,8 +102,9 @@ export function createDisputeRefundWriter(options: DisputeRefundOptions) {
    * are released (untagged ones too, once a refund naming another reservation leaves them unmatched). A later success
    * for a refund billing released as missing changes nothing: the transition records it once for staff and answers
    * ignored, so it still counts as handled. False when the refund does not belong to this payment. */
-  async function refund(gymId: string, payment: Payment, value: Refund,
+  async function refund(gymId: string, payment: Payment, reported: Refund,
     provider: Pick<Payments, 'readPaymentObject' | 'listRefunds'>): Promise<boolean> {
+    let value = reported;
     const currency = value.currency.toUpperCase();
     if (value.metadata.gymId !== gymId || currency !== payment.currency
       || ![payment.paymentIntentId, payment.chargeId].includes(value.chargeId)) return false;
@@ -87,10 +115,26 @@ export function createDisputeRefundWriter(options: DisputeRefundOptions) {
     // another gym's metadata, an uncertain object) goes in neither list, so the row counts as unread and blocks a
     // release. A read that throws fails this write before the transition runs, even for the app's own refund or a
     // replay. Once the reads finish, those paths do not need to release other reservations.
-    const rows = await scope(gymId, tx => tx.select().from(refunds).where(eq(refunds.paymentId, payment.id)));
+    const { rows, excess } = await scope(gymId, async tx => ({ rows: await tx.select().from(refunds).where(eq(refunds.paymentId, payment.id)),
+      excess: excessCents(payment, (await recordedCheckouts(tx, payment.invoiceId)).get(payment.paymentIntentId ?? '')) }));
+    const byHand = rows.filter(recordedByHand).map(row => row.id), pendingRefunds: Refund[] = [];
+    // Staff recorded the invoice's own amount for a Checkout Stripe took more for, and Stripe's refunds give that excess
+    // back first (`applyOverpaidRefund`): only all of them, read after the rows, tell how much of this one is the invoice's.
+    const overpaid = excess > 0 && value.reservationId === undefined;
+    if (overpaid) {
+      const listed = await provider.listRefunds(value.chargeId);
+      value = listed.find(refund => refund.id === reported.id) ?? value;
+      pendingRefunds.push(...listed.filter(refund => refund.id !== reported.id));
+    } else if (excess > 0) {
+      // One the app sent counts in full, up to what is left of the payment: Stripe can return more than that.
+      const others = rows.filter(row => row.processorId !== value.id && row.id !== value.reservationId && !refundReleased(row));
+      const amount = rows.find(row => row.processorId === value.id)?.amountCents
+        ?? Math.min(value.amount, payment.amountCents - others.reduce((sum, row) => sum + row.amountCents, 0));
+      if (amount <= 0) return true;
+      value = { ...value, amount };
+    }
     const pending = refundReleased(value) ? []
       : rows.filter(row => row.status === 'pending' && row.processorId !== null && row.processorId !== value.id);
-    const pendingRefunds: Refund[] = [];
     const missingRefunds: string[] = [];
     for (const row of pending) {
       const found = await provider.readPaymentObject({ kind: 'refund', id: row.processorId! });
@@ -101,8 +145,8 @@ export function createDisputeRefundWriter(options: DisputeRefundOptions) {
     // that money. Those with no row either are passed with the pending reads, which are only ever looked up by a row's ID.
     // When staff make another such record after the rows were read, the report is refused under the lock, and a webhook
     // job's next run lists again.
-    const listedForRecords = rows.some(row => row.processorId === value.id) ? [] : rows.filter(recordedByHand).map(row => row.id);
-    if (listedForRecords.length)
+    const listedForRecords = !overpaid && rows.some(row => row.processorId === value.id) ? [] : byHand;
+    if (!overpaid && listedForRecords.length)
       pendingRefunds.push(...(await provider.listRefunds(value.chargeId)).filter(listed => listed.id !== value.id
         && !refundReleased(listed) && !rows.some(row => row.processorId === listed.id)));
     const request: ProcessorRefundTransition = { invoiceId: payment.invoiceId, paymentId: payment.id,
@@ -115,7 +159,7 @@ export function createDisputeRefundWriter(options: DisputeRefundOptions) {
       const [released] = await tx.select().from(refunds).where(eq(refunds.id, value.reservationId!));
       const [external] = await tx.select().from(refunds).where(eq(refunds.processorId, value.id));
       if (!released || released.paymentId !== payment.id || released.status !== 'failed' || released.processorId !== null
-        || released.taggedAt === null || released.amountCents !== value.amount || released.currency !== currency
+        || released.taggedAt === null || released.amountCents !== reported.amount || released.currency !== currency
         || !external || external.status !== 'succeeded' || external.paymentId !== payment.id
         || released.releaseCorrectedAt !== null) return;
       await tx.update(refunds).set({ releaseCorrectedAt: clock.now() }).where(eq(refunds.id, released.id));
@@ -125,10 +169,9 @@ export function createDisputeRefundWriter(options: DisputeRefundOptions) {
     });
     return true;
   }
-  /** Records a dispute's current status on its payment's invoice, under the invoice lock. Only the dispute ID and
-   * status change, with an audit; final statuses never reopen. Another dispute on the invoice needs staff resolution.
-   * A dispute newly attached to its invoice publishes the owner's alert, whose permanent key sends it once; later status
-   * changes don't. The alert never fails the recorded write: the hourly dispute scan recovers one that couldn't be queued. */
+  /** Records a dispute's current status on its payment's invoice, under the invoice lock (`attachDispute`). A dispute newly
+   * attached to its invoice publishes the owner's alert, whose permanent key sends it once; later status changes don't. The
+   * alert never fails the recorded write: the hourly dispute scan recovers one that couldn't be queued. */
   async function dispute(gymId: string, payment: Payment, value: Dispute): Promise<'recorded' | 'unchanged' | 'conflict'> {
     let attached = false;
     const result = await scope(gymId, async tx => {
@@ -139,26 +182,9 @@ export function createDisputeRefundWriter(options: DisputeRefundOptions) {
       const invoice = await lockInvoice(tx, payment.invoiceId);
       const [current] = await tx.select({ method: payments.method, reference: payments.reference }).from(payments).where(eq(payments.id, payment.id));
       if ((current?.method === 'card' || current?.method === 'bank_debit') && current.reference === stripeTestPaymentReference) return 'unchanged' as const;
-      if (invoice.disputeId && invoice.disputeId !== value.id) return 'conflict' as const;
-      if (invoice.disputeId === value.id && (invoice.disputeStatus === value.status || isTerminalDispute(invoice.disputeStatus)))
-        return 'unchanged' as const;
-      const after = { disputeId: value.id, disputeStatus: value.status };
-      await tx.update(invoices).set(after).where(eq(invoices.id, invoice.id));
-      // The disputed payment is recorded with the dispute: restore skips one on a payment a switch to live marked as test.
-      await audit(tx, system(gymId), clock, 'billing.invoice.disputed', 'invoice', invoice.id, { ...after, paymentId: payment.id },
-        { disputeId: invoice.disputeId, disputeStatus: invoice.disputeStatus });
-      // A dispute can be over part of the payment, or, through exchange rates, over slightly more than it. An amount in
-      // another currency says nothing about the part. Rounded up to the currency's step, so the rest can be refunded.
-      const usable = Number.isSafeInteger(value.amount) && value.amount > 0
-        && (value.currency === undefined || value.currency.toUpperCase() === payment.currency);
-      const step = minorUnitStep(payment.currency);
-      const disputed = { paymentId: payment.id,
-        disputedAmountCents: usable ? Math.min(Math.ceil(value.amount / step) * step, payment.amountCents) : null };
-      await tx.insert(invoiceDisputeRecords).values({ gymId, invoiceId: invoice.id, disputeId: value.id, ...disputed })
-        .onConflictDoUpdate({ target: [invoiceDisputeRecords.gymId, invoiceDisputeRecords.invoiceId, invoiceDisputeRecords.disputeId],
-          set: disputed });
-      attached = invoice.disputeId === null;
-      return 'recorded' as const;
+      const stands = await attachDispute(tx, system(gymId), clock, invoice, payment, value);
+      attached = stands === 'recorded' && invoice.disputeId === null;
+      return stands;
     });
     if (attached) {
       try { await options.disputeAlerts?.publishDispute(gymId, payment.invoiceId, value.id); }
@@ -166,6 +192,6 @@ export function createDisputeRefundWriter(options: DisputeRefundOptions) {
     }
     return result;
   }
-  return { recordedPayment, parentPayment, refund, dispute };
+  return { recordedPayment, reviewed, parentPayment, refund, dispute };
 }
 export type DisputeRefundWriter = ReturnType<typeof createDisputeRefundWriter>;

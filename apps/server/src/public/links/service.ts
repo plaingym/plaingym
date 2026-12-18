@@ -100,6 +100,11 @@ export function createLinkPageService(options: LinkPageOptions) {
       if (data.purpose === 'sign_waiver' || data.purpose === 'unsubscribe') throw new AppError('not_found', 'Link not found');
       return options.checkout.complete(p.gymId, p.linkId, sessionId, keepCard && data.purpose === 'onboarding');
     },
+    /** Whether a payment link's invoice waits for the gym to check a payment the payer already made. */
+    async paymentWaiting(context: RequestContext) {
+      const p = linkPrincipal(context);
+      return p.link.purpose === 'pay_invoice' && await options.checkout.waiting(p.gymId, p.linkId);
+    },
     /** The saved default method an onboarding link offers to keep, masked; null for every other link. */
     async keepableCard(context: RequestContext) {
       const p = linkPrincipal(context);

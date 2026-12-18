@@ -17,6 +17,7 @@ import { catalogAudit } from './catalog.js';
 import { processorRefundId } from './disputes-refunds.js';
 import { loadHousehold, loadInvoice, presentRefund, type PaymentOptions } from './payments.js';
 import { paymentConflict, paymentUnavailable } from './payments.errors.js';
+import { recordedCheckouts, unrefundable } from './refused-checkout.js';
 import { markRefundSending, markRefundSent, pastRefundWindow, sameRefund, settleLapsed } from './transitions/lapsed-refunds.js';
 import { duplicateReservation } from './transitions/store.js';
 import { withJobTransaction } from '../../infra/jobs/index.js';
@@ -274,6 +275,15 @@ export function createPaymentMutations({ scope, clock, settings, transitions, jo
         const pending = open.find(row => retryable(context.gymId, row));
         if (!lapsed.length && open.length && (!pending || pending.amountCents !== request.amountCents
           || pending.reason !== null && pending.reason !== request.reason)) paymentConflict('pending_refund', 'Resolve the pending refund first');
+        // A payment staff recorded from a Checkout that didn't match its invoice: Stripe took another amount or currency.
+        const { stripeOnly, notChargedCents } = unrefundable(payment, (await recordedCheckouts(tx, invoice.id)).get(payment.paymentIntentId ?? ''));
+        if (stripeOnly) paymentConflict('refund_in_stripe_only', 'Stripe took this payment in another currency; refund it in Stripe');
+        if (notChargedCents) {
+          const held = (await tx.select().from(refunds).where(eq(refunds.paymentId, payment.id)))
+            .filter(row => !c.refundReleased(row) && row.id !== pending?.id).reduce((sum, row) => sum + row.amountCents, 0);
+          if (held + request.amountCents > payment.amountCents - notChargedCents)
+            paymentConflict('refund_not_charged', 'Stripe took less than the recorded payment; refund at most what it took');
+        }
         return { payment, invoice, pending, lapsed, processorPayment, switched: await stripeSwitchSnapshot(tx, context.gymId) };
       });
       const { payment, invoice, pending, lapsed, processorPayment, switched } = loaded;

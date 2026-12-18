@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { eq } from 'drizzle-orm';
 import { describe, expect, it, vi } from 'vitest';
-import { invoiceDisputeRecords, invoices, members, payments as paymentRows, refunds as refundRows, uuidv7 } from '@plaingym/db';
+import { invoiceDisputeRecords, invoicePaymentIntents, invoices, members, payments as paymentRows, refunds as refundRows, uuidv7 } from '@plaingym/db';
 // eslint-disable-next-line database/system-tables -- Test-only: stores and clears the gym's Stripe settings directly.
 import { gyms } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
@@ -547,6 +547,120 @@ describe('a card payment lost in a dispute, with Stripe connected', () => {
     await f.run(privateRefundJob, 2);
     expect(refund.mock.calls.map(([request]) => request.amount)).toEqual([100]);
     expect((await f.payments.getInvoice(f.gymId, invoiceId)).payments).toEqual([expect.objectContaining({ lostToDisputeCents: 7900 })]);
+  });
+});
+
+describe('a card payment staff recorded from a Checkout that didn’t match its invoice', () => {
+  /** What Stripe took for the lesson's $80 payment, as the review staff settled keeps it. */
+  const took = async (f: CancelFixture, invoiceId: string, reportedAmountCents: number, reportedCurrency = 'USD') => {
+    const { paymentIntentId } = await cardPayment(f, invoiceId);
+    await db.forGym(f.gymId, tx => tx.insert(invoicePaymentIntents).values({ id: uuidv7(), gymId: f.gymId, invoiceId, kind: 'review',
+      reviewReason: 'checkout_refused', paymentIntentId: paymentIntentId!, checkoutSessionId: 'cs_lesson',
+      mismatch: reportedCurrency === 'USD' ? 'amount' : 'currency', reportedAmountCents, reportedCurrency, recordedAt: f.clock.now(),
+      resolvedAt: f.clock.now(), resolvedCode: 'recorded' }));
+  };
+  const refundedInStripe = (f: CancelFixture) => db.forGym(f.gymId, tx => tx.update(invoicePaymentIntents)
+    .set({ refundReportedAt: f.clock.now() }).where(eq(invoicePaymentIntents.reviewReason, 'checkout_refused')));
+
+  it('for less: only what Stripe took is refunded', async () => {
+    const { f, row, invoiceId, refund } = await paidLesson();
+    await took(f, invoiceId, 6000);
+    await cancel(f, row.id);
+    await f.run(privateRefundJob, 2);
+    expect(refund.mock.calls.map(([request]) => request.amount)).toEqual([6000]);
+    expect((await f.read.commands(row.id))[0]!.completedAt).not.toBeNull();
+    expect(alertsQueued(f)).toEqual([]);
+  });
+  it('for less, with part of that lost in a dispute: only the rest is refunded', async () => {
+    const { f, row, invoiceId, refund } = await paidLesson();
+    await took(f, invoiceId, 6000);
+    const payment = await cardPayment(f, invoiceId);
+    await writer(f).dispute(f.gymId, payment, { id: 'dp_lesson', chargeId: payment.paymentIntentId!, amount: 2500, status: 'lost' });
+    expect((await f.payments.getInvoice(f.gymId, invoiceId)).payments)
+      .toEqual([expect.objectContaining({ lostToDisputeCents: 2500, notChargedCents: 2000 })]);
+    await expect(f.payments.refund(f.context, payment.id, { amountCents: 3501, currency: 'USD', reason: null })).rejects.toMatchObject(lostRefusal);
+    await cancel(f, row.id);
+    await f.run(privateRefundJob, 2);
+    expect(refund.mock.calls.map(([request]) => request.amount)).toEqual([3500]);
+  });
+  it('for less, with Stripe disconnected: staff are asked for what Stripe took', async () => {
+    const { f, row, invoiceId } = await paidLesson();
+    await took(f, invoiceId, 6000);
+    await saveStripe(f, null);
+    later(f);
+    await cancel(f, row.id);
+    await f.run(privateRefundJob, 2);
+    expect(await owed(f)).toEqual(counted(invoiceId, 6000));
+    expect((await f.payments.getInvoice(f.gymId, invoiceId)).stripeRefundLeftCents).toBe(6000);
+    await f.payments.recordStripeRefund(f.context, invoiceId, { amountCents: 6000, currency: 'USD' });
+    expect(await owed(f)).toBeUndefined();
+    expect(await owedList(f)).toEqual([]);
+  });
+  it.each([['Stripe reports it', false], ['staff record it', true]])(
+    'in another currency: staff are told at once to refund it in Stripe, and it is owed until %s', async (_until, byHand) => {
+      const { f, row, invoiceId, refund } = await paidLesson();
+      await took(f, invoiceId, 7400, 'EUR');
+      expect(await owed(f)).toBeUndefined();
+      await cancel(f, row.id);
+      await f.run(privateRefundJob, 2);
+      expect((await f.read.commands(row.id))[0]!.completedAt).not.toBeNull();
+      expect((await f.read.audits(privateRefundOwedAction)).map(event => event.after)).toEqual([{ invoiceId, amountCents: 8000, currency: 'USD' }]);
+      expect(await owed(f)).toEqual(counted(invoiceId, 8000));
+      const sent = await sendAlerts(f);
+      expect(sent.map(message => message.subject)).toEqual(['Payment to refund for a cancelled private lesson']);
+      expect(flat(sent[0]!.text)).toContain('Stripe took it in another currency than invoice');
+      expect(flat(sent[0]!.text)).toContain('recorded here as $80.00');
+      expect(flat(sent[0]!.text)).not.toContain('Stripe was disconnected');
+      // The invoice offers the choice only until Stripe reports the refund, so the email doesn't promise it.
+      expect(flat(sent[0]!.text)).toContain('If the invoice still offers Already refunded in Stripe after that');
+      await f.run(privateCancelNoticeJob);
+      expect(texts(f, 'robin@example.invalid')).toEqual([expect.stringContaining('The gym will refund your payment itself.')]);
+      expect(refund).not.toHaveBeenCalled();
+
+      expect((await f.payments.getInvoice(f.gymId, invoiceId)).stripeRefundLeftCents).toBe(8000);
+      if (byHand) await f.payments.recordStripeRefund(f.context, invoiceId, { amountCents: 8000, currency: 'USD' });
+      else await refundedInStripe(f);
+      expect(await owed(f)).toBeUndefined();
+      expect(await owedList(f)).toEqual([]);
+      expect((await f.payments.getInvoice(f.gymId, invoiceId)).stripeRefundLeftCents).toBeUndefined();
+    });
+  it('in another currency, beside cash: one alert covers both', async () => {
+    const { f, row, invoiceId, refund } = await paidLesson(true);
+    await took(f, invoiceId, 4600, 'EUR');
+    await cancel(f, row.id);
+    await f.run(privateRefundJob, 2);
+    expect(await owed(f)).toEqual(counted(invoiceId, 8000));
+    const sent = await sendAlerts(f);
+    expect(sent).toHaveLength(1);
+    expect(flat(sent[0]!.text)).toContain('recorded here as $50.00');
+    expect(flat(sent[0]!.text)).toContain('Another $30.00 was paid by cash, check or another way');
+    await f.run(privateCancelNoticeJob);
+    expect(texts(f, 'robin@example.invalid')).toEqual([expect.stringContaining('The gym will refund your payment itself.')]);
+    expect(refund).not.toHaveBeenCalled();
+  });
+  it('in another currency, refunded in Stripe before the lesson was cancelled: nobody is asked for it again', async () => {
+    const { f, row, invoiceId, refund } = await paidLesson();
+    await took(f, invoiceId, 7400, 'EUR');
+    await refundedInStripe(f);
+    await cancel(f, row.id);
+    await f.run(privateRefundJob, 2);
+    await f.run(privateCancelNoticeJob);
+    expect((await f.read.commands(row.id))[0]!.completedAt).not.toBeNull();
+    expect(texts(f, 'robin@example.invalid')).toEqual([expect.stringContaining('Your payment has already been refunded.')]);
+    expect(refund).not.toHaveBeenCalled();
+    expect(alertsQueued(f)).toEqual([]);
+  });
+  it('in another currency, with Stripe disconnected: is owed until Stripe refunded all of it', async () => {
+    const { f, row, invoiceId } = await paidLesson();
+    await took(f, invoiceId, 7400, 'EUR');
+    await saveStripe(f, null);
+    later(f);
+    await cancel(f, row.id);
+    await f.run(privateRefundJob, 2);
+    expect(await owed(f)).toEqual(counted(invoiceId, 8000));
+    await refundedInStripe(f);
+    expect(await owed(f)).toBeUndefined();
+    expect((await f.payments.getInvoice(f.gymId, invoiceId)).stripeRefundLeftCents).toBeUndefined();
   });
 });
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { linksContracts, membersContracts, recordFlaggedDebitContract, releaseInvoiceHoldContract, releaseInvoiceProcessingContract }
+import { linksContracts, membersContracts, recordFlaggedDebitContract, releaseInvoiceHoldContract, releaseInvoiceProcessingContract, settleCheckoutContract }
   from '@plaingym/shared/contracts';
 import type { CreateSignedLinkRequest, InvoiceStatus, Member } from '@plaingym/shared/contracts';
 import { billingRequest, createBillingClient } from '../catalog/api.js';
@@ -34,6 +34,9 @@ export function createInvoiceClient(fetcher: typeof fetch = fetch) {
     /** Without `confirm`, reads the flagged debit from Stripe for the owner to check; with it, records that debit. */
     recordFlaggedDebit: async (invoiceId: string, confirm?: { paymentIntentId: string; stripeCustomerId: string }) =>
       (await billingRequest(recordFlaggedDebitContract, confirm ? { confirm } : {}, { invoiceId }, {}, checked)).data,
+    /** Without `confirm`, reads a completed Checkout's payment from Stripe for staff to check; with it, settles that payment. */
+    settleCheckout: async (invoiceId: string, confirm?: { paymentIntentId: string; action: 'record' | 'release' }) =>
+      (await billingRequest(settleCheckoutContract, confirm ? { confirm } : {}, { invoiceId }, {}, checked)).data,
     invoices: (query: { householdId?: string; status?: InvoiceStatus; refundOwed?: 'cash'; offset?: number }) => client.call('listInvoices', undefined, {}, { ...query, limit: 25 }),
     invoice: async (invoiceId: string) => (await client.call('getInvoice', undefined, { invoiceId })).data,
     cards: (householdId: string, offset = 0) => client.call('listPaymentMethods', undefined, { householdId }, { limit: 25, offset }),

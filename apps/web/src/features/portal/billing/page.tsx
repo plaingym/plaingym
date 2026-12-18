@@ -27,6 +27,8 @@ const tones: Record<PortalInvoice['status'], 'default' | 'success' | 'warning' |
 const pageSize = 20;
 /** Another Checkout by this login (another tab, say) started at the same moment and took over. */
 const inProgress = (error: unknown) => error instanceof ApiError && error.reason.includes('checkout_in_progress');
+/** The payer already paid this invoice online, and the gym is checking the payment. */
+const inReview = (error: unknown) => error instanceof ApiError && error.reason.includes('checkout_review');
 /** Leaves for Stripe-hosted Checkout; the page never collects card details itself. */
 export function leave(url: string) { location.assign(url); }
 
@@ -70,7 +72,7 @@ export function PortalBillingPage({ navigate = leave }: { navigate?: (url: strin
       </StackedItem>)}</StackedList>}
     </PageSection>}
     {payer && <>
-    {failure && <Alert variant="error" focusOnReveal role="alert">{text(checkout.error && inProgress(checkout.error) ? (checkout.variables === null ? 'cardInProgress' : 'checkoutInProgress') : unavailable(failure) ? unavailableKey : 'failed')}</Alert>}
+    {failure && <Alert variant="error" focusOnReveal role="alert">{text(checkout.error && inReview(checkout.error) ? 'checkoutReview' : checkout.error && inProgress(checkout.error) ? (checkout.variables === null ? 'cardInProgress' : 'checkoutInProgress') : unavailable(failure) ? unavailableKey : 'failed')}</Alert>}
     {checkout.isPending && <Alert role="status">{text('redirecting')}</Alert>}
     {receipt && <Alert role="status">{text('receiptReady')} <a className="inline-flex min-h-11 items-center font-medium underline" href={receipt} target="_blank" rel="noreferrer">{text('openReceipt')}</a></Alert>}
     <PageSection title={text('invoices')}>

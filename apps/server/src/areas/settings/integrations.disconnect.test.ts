@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
 // eslint-disable-next-line database/system-tables -- Fixtures store received Stripe events and read whether they were finished.
@@ -296,6 +296,32 @@ describe('a refused disconnect changes nothing', () => {
     const g = await connected(), second = await g.payPage();
     g.stripe.before = (_method, path) => { if (path.endsWith('/expire')) { g.stripe.before = undefined; g.stripe.completeCheckout(second.session.id); } };
     await refused(g, 409, { restrictedKey: ['payments_in_progress'] }, { leavePagesOpen: true });
+  });
+
+  it('when a completed page’s payment doesn’t match its invoice, naming the invoice, until staff settle it', async () => {
+    const f = await connected(), { bill, session } = await f.payPage(), context = { gymId: f.gymId, actor: { kind: 'user' as const, userId: f.owner } };
+    const intent = f.stripe.completeCheckout(session.id), details = { stripe: ['checkout_review'], invoices: [String(bill.number)] };
+    intent.amount = 9000;
+    // Nothing had reported it yet, as with an invoice an earlier release left stuck: the disconnect itself finds it.
+    const first = await f.disconnect({ leavePagesOpen: true });
+    expect({ status: first.status, details: first.details }).toEqual({ status: 409, details });
+    expect(await removals(f.gymId)).toEqual([]);
+    await refused(f, 409, details);
+    const payments = createPaymentService({ scope: database.forGym, clock, transitions: createInvoiceTransitions({ scope: database.forGym, clock }), paymentsFor: storedKey });
+    await payments.settleCheckout(context, bill.id, { confirm: { paymentIntentId: String(intent.id), action: 'release' } });
+    const done = await f.disconnect();
+    expect(done.status, JSON.stringify(done.json)).toBe(200);
+    expect(await removals(f.gymId)).toHaveLength(1);
+  });
+
+  it('when a completed page’s payment doesn’t match its invoice, which the configured transitions tell staff about', async () => {
+    const f = await connected(), { bill, session } = await f.payPage();
+    f.stripe.completeCheckout(session.id).amount = 9000;
+    const transitions = createInvoiceTransitions({ scope: database.forGym, clock }), refuseCheckout = vi.spyOn(transitions, 'refuseCheckout');
+    const app = server(f.gymId, f.owner, { service: createIntegrationsService({ ...base, transitions }) });
+    expect((await f.disconnect({}, app)).details).toEqual({ stripe: ['checkout_review'], invoices: [String(bill.number)] });
+    expect(refuseCheckout).toHaveBeenCalledTimes(1);
+    expect(await refuseCheckout.mock.results[0]!.value).toEqual({ status: 'open', invoiceId: bill.id });
   });
 
   it('when the payer finishes an action-needed charge first', async () => {

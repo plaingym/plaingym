@@ -35,6 +35,7 @@
   "due": "Vencimento: {date}",
   "total": "Total",
   "pay": "Pagar com segurança pela Stripe",
+  "checkoutReview": "Seu pagamento chegou e a academia está conferindo. Você não precisa pagar de novo.",
   "paymentPending": "Seu pagamento está sendo confirmado. Verifique de novo em instantes.",
   "card": "Cartão de pagamento",
   "cardHelp": "Informe seu cartão na página segura da Stripe. Ele ficará salvo para os próximos pagamentos da academia.",

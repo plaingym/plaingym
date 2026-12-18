@@ -91,6 +91,11 @@ What a lost dispute took of a payment is left out, as the bank repaid its payer,
 older release or because Stripe reported it in another currency, counts as the whole payment, and so does one Stripe
 reports at 99% or more of the payment (exchange rates can make it report 79.93 of 80.00). A payment with an open dispute stays in the amount, and the alert first says that it is disputed and to check the dispute in
 Stripe. So does a lost dispute an older release recorded without its payment, since nothing says which payment it repaid.
+Of a payment staff recorded from a Checkout that didn't match its invoice, only what Stripe took is asked for
+(`chargedAmounts`, `../transitions/README.md`). One Stripe took in another currency can't be refunded by the app, so it is
+left to staff the same way without a disconnect, as soon as the lesson is cancelled (`stripeOnly`,
+`processorPaymentsForStaff`). The alert then says why, and asks for the whole payment. Nothing is owed once Stripe
+refunded all of it or staff recorded that.
 
 Delivery keys are `billing.alert.card_expiry:<paymentMethodId>:<dueOn>`,
 `billing.alert.dispute:<disputeId>` and `billing.alert.private_refund_owed:<bookingId>`. The queue hashes each together with the job

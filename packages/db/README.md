@@ -644,6 +644,25 @@ Migration `0089_held_debit_state.sql` adds the stored state behind holding and r
   have waited for that lock, or the later time an audit backfill added them. The audit catch-up does the same for a row
   it adds.
 
+Migration `0090_checkout_review_state.sql` adds the review of a completed Checkout whose payment the app couldn't record
+(`areas/billing/transitions/README.md`): an `invoice_payment_intents` row of kind `review` with the new reason
+`checkout_refused`. An earlier release names none of the new columns, which stay null on its rows. Nothing is backfilled:
+an invoice such a Checkout left stuck gets its review when its event is retried or its session is read again.
+
+* `checkout_session_id`, `mismatch` (`invoice`, `customer`, `currency`, `amount` or `unresolved`;
+  `invoice_payment_intents_mismatch_check`), `reported_amount_cents` (`bigint`, in the minor units of the currency Stripe
+  took) and `reported_currency`: all four set on a `checkout_refused` row and none on any other
+  (`invoice_payment_intents_refused_check`).
+* `refund_reported_at`: when Stripe last reported a refund of the payment while it waited for staff; after they recorded
+  it from another currency, set only while Stripe has refunded all of it
+  (`invoice_payment_intents_refund_reported_check`).
+* `dispute_id` and `dispute_status`: the dispute Stripe reported of the payment before staff recorded it, with its latest
+  status, for the invoice to take over when they do. Both or neither, on a `checkout_refused` row only
+  (`invoice_payment_intents_dispute_check`).
+* `resolved_code` says how the review ended: `recorded`, `released`, `failed`, `matched` or `test_cleared`.
+* `invoice_payment_intents_refused_key`, unique on `(gym_id, payment_intent_id)` for this reason only: a gym reviews one
+  Stripe payment at most once.
+
 `databaseCode(error)` returns a database error's SQLSTATE code, also when Drizzle wraps the driver
 error as a cause. `isConnectionError(error)` says whether an error, or one of its causes, means the
 database itself is unusable: a lost, refused or timed-out connection (SQLSTATE class `08`, the

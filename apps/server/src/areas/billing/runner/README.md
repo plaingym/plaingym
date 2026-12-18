@@ -181,7 +181,10 @@ The default mode is automatic; the retry callback selects `{ mode: 'retry' }`.
 Skip reasons include `billing_disabled`, `not_payable`, `needs_review`,
 `pending_attempt`, `no_saved_card`, `already_attempted`, `outside_retry_window`,
 `not_auto_collectable`, `not_due`, `checkout_changed`, `reservation_lost`,
-`action_required`, `collection_changed`, `below_minimum`, `off_step` and `manual_collection`.
+`action_required`, `collection_changed`, `below_minimum`, `off_step`, `manual_collection` and `checkout_review`.
+`checkout_review` skips, in every mode, an invoice whose completed Checkout waits for staff
+(`transitions/README.md`), since Stripe may already hold its money. A retry skipped for it has used up its day: the
+next one, or a staff charge, collects once staff let go of the payment.
 `manual_collection` skips a nonzero invoice of a household that pays at the gym in
 automatic and retry mode, and so in `collectAssigned`, before the amount and
 saved-card checks: no attempt is reserved, and staff record its payment. A staff
@@ -323,7 +326,9 @@ assignment invoice awaiting authentication isn't charged again every day.
 `releaseActionNeeded` and `releaseCheckout` are shared with staff cash/check
 collection. Provider calls run outside transactions and all results use
 reconciliation and the transitions. Expired Checkout references are cleared under
-the invoice lock with an audit, without waiting for a webhook. All terminal
+the invoice lock with an audit, without waiting for a webhook. `releaseCheckout`
+answers `review` when the session's payment waits for staff, also when its own read
+of Stripe is what found that, so callers don't report a Stripe outage for it. All terminal
 provider results use `applyChargeOutcome` with the provider's `latestChargeId`.
 The runner does not set invoice processing, paid or failed states itself.
 

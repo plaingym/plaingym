@@ -7,6 +7,7 @@ import type { InvoiceTransitions } from '../../../core/interfaces/invoice-transi
 import { notFound } from '../../../core/interfaces/common.js';
 import { revokeSignedLinkIn } from '../../links/service.js';
 import { paymentConflict } from '../payments.errors.js';
+import { checkoutReviewReason, openCheckoutReview } from '../refused-checkout.js';
 import { audit, result, snapshot } from './store.js';
 
 export function createInvoiceVoid(scope: typeof forGym, clock: Clock): InvoiceTransitions['voidInvoice'] {
@@ -20,6 +21,7 @@ export function createInvoiceVoid(scope: typeof forGym, clock: Clock): InvoiceTr
       const invoice = (await tx.select().from(invoices).where(eq(invoices.id, invoiceId)).for('update'))[0] ?? notFound();
       if (invoice.status === 'void') return result('ignored', invoice);
       if (!['open', 'past_due'].includes(invoice.status)) paymentConflict('not_payable', 'Only unpaid invoices can be voided');
+      if (await openCheckoutReview(tx, invoiceId)) paymentConflict(checkoutReviewReason, 'Settle the completed Checkout of this invoice before voiding');
       // The invoice lock serializes both charge-runner and Checkout reservations.
       const unresolved = await tx.select().from(paymentAttempts).where(eq(paymentAttempts.invoiceId, invoiceId));
       if (unresolved.some(row => row.status === 'pending')) paymentConflict('pending_attempt', 'Resolve the pending card attempt before voiding');

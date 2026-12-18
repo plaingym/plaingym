@@ -25,6 +25,7 @@
   "stripe.billingOn": "Billing is on. Turn it off under Go-live first, then disconnect Stripe.",
   "stripe.inProgress": "Stripe is still connected: a payment or refund is in progress. A card payment finishes within minutes, a bank payment can take several days. Try again once it has finished.",
   "stripe.eventsPending": "Stripe is still connected: an update from Stripe is still being processed. Try again in a moment. If this keeps happening, check Stripe under System health.",
+  "stripe.checkoutReview": "Stripe is still connected: an online payment that billing couldn't record must be settled first. Open each of these invoices and choose Check with Stripe: {invoices}.",
   "stripe.busy": "Stripe is still connected: another payment or change was being saved. Try again in a moment.",
   "stripe.unreachable": "Stripe is still connected: Stripe didn't answer, so open payment pages couldn't be closed. Try again in a moment.",
   "stripe.notConnected": "Stripe is already disconnected.",

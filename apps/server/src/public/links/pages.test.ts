@@ -19,6 +19,16 @@ describe('signed-link presentation and return receipts', () => {
     expect(checkoutClasses).toEqual(expect.arrayContaining(['bg-primary', 'focus-visible:outline-2', 'hover:not-disabled:bg-primary/90']));
     expect(page).toMatch(/class="[^"]*border-border bg-background[^"]*" data-complete/);
   });
+  it('offers no second payment while the gym checks the first', () => {
+    const page = (paymentWaiting: boolean) => linkPage({ now, timezone: 'UTC', t, paymentWaiting, data: { purpose: 'pay_invoice', invoice: { lines: [], invoice: {
+      id: 'invoice', number: 1, kind: 'one_off', status: 'open', dueOn: '2026-10-25', amountCents: 2500, currency: 'USD', paidAt: null,
+    } } } });
+    const said = '<p role="status">Your payment arrived and the gym is checking it. You don&#39;t need to pay again.</p>';
+    expect(page(true)).toContain(said); expect(page(true)).not.toContain('data-checkout');
+    expect(page(false)).not.toContain(said); expect(page(false)).toContain('data-checkout');
+    // The script says it too, when the payment is found only after the page was opened.
+    expect(page(false)).toContain('data-message="checkoutReview"');
+  });
   it.each(['paid', 'processing'] as const)('makes completion primary when a %s invoice offers no payment', status => {
     const page = linkPage({ now, timezone: 'UTC', t, data: { purpose: 'pay_invoice', invoice: { lines: [], invoice: {
       id: 'invoice', number: 1, kind: 'one_off', status, dueOn: '2026-10-25', amountCents: 2500, currency: 'USD', paidAt: null,

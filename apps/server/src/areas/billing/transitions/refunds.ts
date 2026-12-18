@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, eq, inArray, isNotNull } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull } from 'drizzle-orm';
 import { classPackSales, invoices, payments, refunds, uuidv7, type Transaction } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
 import { idSchema, moneySchema, refundedInStripeReason, refundReleased } from '@plaingym/shared/contracts';
@@ -8,15 +8,17 @@ import { logWarn } from '../../../core/log.js';
 import { refundLostToDispute, type RefundTransition, type ProcessorRefundTransition, type InvoiceTransitionResult }
   from '../../../core/interfaces/invoice-transitions.js';
 import { lostToDispute } from '../alerts/refund-owed.js';
+import { chargedAmounts, excessCents, recordedCheckouts, unrefundable } from '../refused-checkout.js';
 import { findEffect } from './effect-rows.js';
 import { pastRefundWindow, sameRefund } from './lapsed-refunds.js';
-import { accepted, audit, duplicateReservation, effect, missingFailedBeforeFound, missingFound, missingFoundFailed,
+import { accepted, audit, duplicateReservation, effect, lockInvoice, missingFailedBeforeFound, missingFound, missingFoundFailed,
   result, snapshot, type InvoiceRow, type TransitionEffect } from './store.js';
 
 export type RefundWarning = {
   event: 'billing.refunds.missing_found' | 'billing.refunds.missing_found_failed';
   fields: { gymId: string; invoiceId: string; refundId: string };
 };
+type RefundRow = typeof refunds.$inferSelect;
 
 /** The caller holds the invoice lock; every reservation, audit and effect commits with the refund. `verified` marks a
  * report or pending read the processor returned for the row's own processor ID, which only the processor refund path
@@ -94,10 +96,12 @@ export async function applyRefund(tx: Transaction, context: MutationContext, clo
   const reserved = existing.filter(row => row.id !== request.refundId && !refundReleased(row))
     .reduce((sum, row) => sum + row.amountCents, 0);
   if (!refundReleased(request) && reserved + request.amountCents > payment.amountCents) conflict('Refund exceeds payment');
-  // A new reservation of ours can't pass what a lost dispute left of the payment. One the processor reports, and a retry of
-  // a reservation made before the dispute was lost, are already made or are settled as they are.
-  if (!previous && request.status === 'pending' && request.processorId === undefined
-    && reserved + request.amountCents + (await lostToDispute(tx, invoice.id))(payment) > payment.amountCents) refundLostToDispute();
+  // A new reservation of ours can't pass what a lost dispute left of what Stripe took. One the processor reports, and a
+  // retry of a reservation made before the dispute was lost, are already made or are settled as they are.
+  if (!previous && request.status === 'pending' && request.processorId === undefined) {
+    const lost = (await lostToDispute(tx, invoice.id))(payment);
+    if (lost > 0 && reserved + request.amountCents + lost > (await chargedAmounts(tx, invoice.id))(payment)) refundLostToDispute();
+  }
   const values = { status: request.status, processorId: request.processorId ?? null,
     resolvedAt: request.status === 'pending' ? null : clock.now() };
   const missingEffectId = missing && request.status === 'failed' ? uuidv7() : undefined;
@@ -139,11 +143,19 @@ export async function applyRefund(tx: Transaction, context: MutationContext, clo
   const lowered = reversed || tookBack;
   if (!(request.status === 'succeeded' || lowered && ['partially_refunded', 'refunded'].includes(invoice.status))
     || !await accepted(tx, payment.id)) return result('applied', invoice);
-  const successful = await tx.select({ refund: refunds, payment: payments }).from(refunds)
-    .innerJoin(payments, eq(payments.id, refunds.paymentId)).where(and(eq(payments.invoiceId, invoice.id), eq(refunds.status, 'succeeded')));
-  let total = 0;
-  for (const row of successful) if (row.payment.accepted) total += row.refund.amountCents;
-  const next = { ...invoice, status: total === 0 ? 'paid' : total >= invoice.amountCents ? 'refunded' : 'partially_refunded' };
+  return result('applied', await refundedStatus(tx, context, clock, invoice, Boolean(lowered)));
+}
+
+/** Sets the invoice's status from its succeeded refunds. The caller holds its lock; `lowered` marks refunds that gave money
+ * back to the gym. An invoice is refunded in full once they return what there was to give back: its amount, less what
+ * Stripe never took of a payment staff recorded from a Checkout that took less (`unrefundable`). */
+async function refundedStatus(tx: Transaction, context: MutationContext, clock: Clock, invoice: InvoiceRow, lowered: boolean): Promise<InvoiceRow> {
+  const paid = await tx.select().from(payments).where(and(eq(payments.invoiceId, invoice.id), eq(payments.accepted, true)));
+  const returned = total(await tx.select({ amountCents: refunds.amountCents }).from(refunds)
+    .where(and(inArray(refunds.paymentId, paid.map(payment => payment.id)), eq(refunds.status, 'succeeded'))));
+  const checkouts = await recordedCheckouts(tx, invoice.id);
+  const full = paid.reduce((left, payment) => left - unrefundable(payment, checkouts.get(payment.paymentIntentId ?? '')).notChargedCents, invoice.amountCents);
+  const next = { ...invoice, status: returned === 0 ? 'paid' : returned >= full ? 'refunded' : 'partially_refunded' };
   if (next.status !== invoice.status) {
     // The earliest refund time bounds the credit reversal lookup, so a later refund from a slower clock moves it back. It
     // is read before the reversal effect's own time below.
@@ -155,7 +167,7 @@ export async function applyRefund(tx: Transaction, context: MutationContext, clo
       .where(eq(classPackSales.invoiceId, invoice.id)).limit(1)).length)
       await effect(tx, context, clock, { kind: 'reverse_credits', invoiceId: invoice.id });
   }
-  return result('applied', next);
+  return next;
 }
 
 /** Select the refund row and make room for an external refund under the invoice lock. */
@@ -168,7 +180,7 @@ export async function applyProcessorRefund(tx: Transaction, context: MutationCon
   if (payment.invoiceId !== invoice.id) notFound();
   if (value.metadata.gymId !== context.gymId || value.currency.toUpperCase() !== payment.currency
     || ![payment.paymentIntentId, payment.chargeId].includes(value.chargeId)) notFound();
-  let rows = await tx.select().from(refunds).where(eq(refunds.paymentId, payment.id));
+  const rows = await tx.select().from(refunds).where(eq(refunds.paymentId, payment.id));
   // A pending read taken for this report can show another refund failed after a concurrent write released that row as
   // missing. That read is as verified as the refund's own report, so it gets the same treatment before this report's
   // own write, on every path below. Rows it doesn't match exactly are left alone.
@@ -178,6 +190,10 @@ export async function applyProcessorRefund(tx: Transaction, context: MutationCon
       && sameRefund(current, row, payment, context.gymId))
       await applyRefund(tx, context, clock, invoice, { invoiceId: invoice.id, paymentId: payment.id, refundId: row.id,
         processorId: row.processorId, amountCents: row.amountCents, currency: row.currency, status: 'failed' }, { verified: true }, warnings);
+  }
+  if (value.reservationId === undefined) {
+    const excess = excessCents(payment, (await recordedCheckouts(tx, invoice.id)).get(payment.paymentIntentId ?? ''));
+    if (excess > 0) return applyOverpaidRefund(tx, context, clock, invoice, payment, excess, input, request, warnings);
   }
   const appCreated = rows.some(row => row.taggedAt !== null && row.id === value.reservationId
     && row.amountCents === value.amount && row.currency === request.currency);
@@ -207,49 +223,128 @@ export async function applyProcessorRefund(tx: Transaction, context: MutationCon
     if (matched || tookBack) return applyRefund(tx, context, clock, invoice,
       { ...request, refundId: matched ?? request.refundId, status: value.status === 'succeeded' ? 'succeeded' : 'failed' }, { tookBack }, warnings);
   }
-  if (!refundReleased(value)) {
-    // Unread processor rows keep their reservations, including rows linked after the processor reads.
-    // Release confirmed missing rows newest first. If the external refund still needs room, an unread row forces a retry.
-    const unread: string[] = [];
-    const missing: (typeof refunds.$inferSelect)[] = [];
-    for (const row of rows.filter(row => row.processorId !== null && row.status === 'pending')) {
-      const current = input.pendingRefunds.find(refund => refund.id === row.processorId);
-      if (!current && input.missingRefunds?.includes(row.processorId!)) {
-        missing.push(row);
-        continue;
-      }
-      if (!current || !sameRefund(current, row, payment, context.gymId)) {
-        unread.push(row.id);
-        continue;
-      }
-      if (refundReleased(current)) await applyRefund(tx, context, clock, invoice, { ...request,
-        refundId: row.id, processorId: current.id, amountCents: current.amount, currency: row.currency, status: current.status }, {}, warnings);
-    }
-    rows = await tx.select().from(refunds).where(eq(refunds.paymentId, payment.id));
-    let excess = rows.filter(row => !refundReleased(row)).reduce((sum, row) => sum + row.amountCents, value.amount - payment.amountCents);
-    const newestFirst = (a: typeof refunds.$inferSelect, b: typeof refunds.$inferSelect) =>
-      b.createdAt.getTime() - a.createdAt.getTime() || b.id.localeCompare(a.id);
-    for (const row of missing.sort(newestFirst)) {
-      if (excess <= 0) break;
-      await applyRefund(tx, context, clock, invoice, { invoiceId: invoice.id, paymentId: payment.id, refundId: row.id,
-        processorId: row.processorId!, amountCents: row.amountCents, currency: row.currency, status: 'failed' }, { missing: true }, warnings);
-      excess -= row.amountCents;
-    }
-    if (excess > 0 && unread.length) {
-      // An unverified row (an unread, unknown or mismatched read) blocks until the processor confirms it.
-      for (const refundId of unread) logWarn('billing.refunds.unverified', { gymId: context.gymId, invoiceId: invoice.id, refundId });
-      conflict('Pending refund must be reconciled before recording an external refund');
-    }
-    const outrun = [...reservations].sort(newestFirst);
-    if (excess > outrun.reduce((sum, row) => sum + row.amountCents, 0)) conflict('Refund exceeds payment');
-    for (const row of outrun) {
-      if (excess <= 0) break;
-      await applyRefund(tx, context, clock, invoice, { invoiceId: invoice.id, paymentId: payment.id, refundId: row.id,
-        amountCents: row.amountCents, currency: row.currency, status: 'failed' }, {}, warnings);
-      excess -= row.amountCents;
-    }
-  }
+  if (!refundReleased(value)) await makeRoom(tx, context, clock, invoice, payment, rows, input, request, warnings);
   return applyRefund(tx, context, clock, invoice, request, { appCreated }, warnings);
+}
+
+const newestFirst = (a: RefundRow, b: RefundRow) => b.createdAt.getTime() - a.createdAt.getTime() || b.id.localeCompare(a.id);
+
+/** Releases what `request`, a processor refund with no row of its own, needs of the payment's pending `rows`, or refuses it. */
+async function makeRoom(tx: Transaction, context: MutationContext, clock: Clock, invoice: InvoiceRow, payment: typeof payments.$inferSelect,
+  rows: readonly RefundRow[], input: ProcessorRefundTransition, request: RefundTransition, warnings: RefundWarning[]) {
+  // Unread processor rows keep their reservations, including rows linked after the processor reads.
+  // Release confirmed missing rows newest first. If the external refund still needs room, an unread row forces a retry.
+  const unread: string[] = [], missing: RefundRow[] = [];
+  for (const row of rows.filter(row => row.processorId !== null && row.status === 'pending')) {
+    const current = input.pendingRefunds.find(refund => refund.id === row.processorId);
+    if (!current && input.missingRefunds?.includes(row.processorId!)) {
+      missing.push(row);
+      continue;
+    }
+    if (!current || !sameRefund(current, row, payment, context.gymId)) {
+      unread.push(row.id);
+      continue;
+    }
+    if (refundReleased(current)) await applyRefund(tx, context, clock, invoice, { ...request,
+      refundId: row.id, processorId: current.id, amountCents: current.amount, currency: row.currency, status: current.status }, {}, warnings);
+  }
+  const held = await tx.select().from(refunds).where(eq(refunds.paymentId, payment.id));
+  let excess = total(held.filter(row => !refundReleased(row))) + request.amountCents - payment.amountCents;
+  for (const row of missing.sort(newestFirst)) {
+    if (excess <= 0) break;
+    await applyRefund(tx, context, clock, invoice, { invoiceId: invoice.id, paymentId: payment.id, refundId: row.id,
+      processorId: row.processorId!, amountCents: row.amountCents, currency: row.currency, status: 'failed' }, { missing: true }, warnings);
+    excess -= row.amountCents;
+  }
+  if (excess > 0 && unread.length) {
+    // An unverified row (an unread, unknown or mismatched read) blocks until the processor confirms it.
+    for (const refundId of unread) logWarn('billing.refunds.unverified', { gymId: context.gymId, invoiceId: invoice.id, refundId });
+    conflict('Pending refund must be reconciled before recording an external refund');
+  }
+  const outrun = rows.filter(row => row.processorId === null && row.status === 'pending').sort(newestFirst);
+  if (excess > total(outrun)) conflict('Refund exceeds payment');
+  for (const row of outrun) {
+    if (excess <= 0) break;
+    await applyRefund(tx, context, clock, invoice, { invoiceId: invoice.id, paymentId: payment.id, refundId: row.id,
+      amountCents: row.amountCents, currency: row.currency, status: 'failed' }, {}, warnings);
+    excess -= row.amountCents;
+  }
+}
+
+/**
+ * A refund made in Stripe of a payment staff recorded from a Checkout that took `excess` more than its invoice. What Stripe
+ * gives back is that excess first, and only the rest a refund of the invoice. So the rows of these refunds always add up to
+ * what Stripe's whole list of them (`input.pendingRefunds`, with the report itself) returns beyond the excess, whatever
+ * order they were reported in and whichever failed since: a refund is recorded for the part the others leave, or not at
+ * all, and a failed one also ends what another's row no longer returns.
+ *
+ * Two kinds count in full, since staff named the invoice: a refund the app sent, which never comes here, and one staff
+ * recorded by hand. A Stripe refund of the same amount is the one such a record stands for. A failed refund without a row
+ * takes the rest of them back, as far as the others don't cover it. A pending refund counts once it succeeds.
+ */
+async function applyOverpaidRefund(tx: Transaction, context: MutationContext, clock: Clock, invoice: InvoiceRow,
+  payment: typeof payments.$inferSelect, excess: number, input: ProcessorRefundTransition, request: RefundTransition,
+  warnings: RefundWarning[]): Promise<InvoiceTransitionResult> {
+  const value = input.processorRefund;
+  if (value.status === 'pending') return result('ignored', invoice);
+  const listed = new Map([...input.pendingRefunds, value].map(refund => [refund.id, refund]));
+  const made = [...listed.values()].filter(refund => refund.reservationId === undefined);
+  const load = () => tx.select().from(refunds).where(eq(refunds.paymentId, payment.id)).orderBy(asc(refunds.createdAt), asc(refunds.id));
+  const before = await load(), own = before.find(row => row.processorId === value.id);
+  // A failed refund never succeeds again and a recorded one never leaves Stripe's list: such a list was read before
+  // another report of this payment was recorded, or before staff recorded a refund by hand. The next run reads it again.
+  if (before.some(row => recordedByHand(row) && !input.listedForRecords?.includes(row.id) || row.processorId !== null
+    && (row.status === 'succeeded' && !listed.has(row.processorId) || row.status === 'failed' && !row.releasedMissing
+      && listed.get(row.processorId)?.status === 'succeeded'))) conflict('Refunds must be listed again');
+  const locked = () => lockInvoice(tx, invoice.id);
+  const failed = (row: RefundRow) => ({ invoiceId: invoice.id, paymentId: payment.id, refundId: row.id, processorId: row.processorId!,
+    amountCents: row.amountCents, currency: row.currency, status: 'failed' as const });
+
+  // 1. What Stripe has taken back since it was counted, and this report's own failure when nothing holds it yet.
+  for (const row of before) {
+    const read = row.status === 'succeeded' && row.processorId !== null ? listed.get(row.processorId) : undefined;
+    if (read && read.reservationId === undefined && refundReleased(read)) await applyRefund(tx, context, clock, await locked(), failed(row), { verified: true }, warnings);
+  }
+  const firstFailure = refundReleased(value) && (!own || own.status === 'succeeded' || own.status === 'canceled' && own.reversedAt !== null && value.status === 'failed');
+  if (firstFailure && !own) await applyRefund(tx, context, clock, await locked(), request, {}, warnings);
+  else if (firstFailure && own!.status === 'canceled') {
+    // Its row had already ended, for a refund before it that failed (below).
+    const now = { status: 'failed', resolvedAt: clock.now(), releasedMissing: false };
+    await tx.update(refunds).set(now).where(eq(refunds.id, own!.id));
+    await audit(tx, context, clock, 'billing.refund.recorded', 'refund', own!.id, { ...failed(own!), ...now }, { status: own!.status });
+    await effect(tx, context, clock, { kind: 'staff_notice', notice: 'refund_failed', invoiceId: invoice.id, paymentId: payment.id, refundId: own!.id });
+  }
+
+  // 2. The refunds staff recorded by hand.
+  const rows = await load();
+  for (const refund of made) if (refund.status === 'succeeded' && !rows.some(row => row.processorId === refund.id)) {
+    const same = rows.find(row => recordedByHand(row) && row.amountCents === refund.amount);
+    if (!same) continue;
+    await tx.update(refunds).set({ processorId: refund.id }).where(eq(refunds.id, same.id));
+    await auditMatched(tx, context, clock, refund.id, same);
+    same.processorId = refund.id;
+  }
+  const byStaff = new Set(rows.filter(row => row.reason === refundedInStripeReason).map(row => row.processorId)), byHand = rows.filter(recordedByHand);
+
+  // 3. What the other rows count against what Stripe returned beyond the excess.
+  const returned = made.filter(refund => refund.status === 'succeeded' && !byStaff.has(refund.id)).reduce((sum, refund) => sum + refund.amount, 0);
+  const counted = rows.filter(row => row.status === 'succeeded' && row.processorId !== null && !byStaff.has(row.processorId)
+    && listed.get(row.processorId)?.reservationId === undefined);
+  const uncounted = Math.max(0, returned - excess) - total(counted), over = Math.max(0, -uncounted);
+  await endRefunds(tx, context, clock, counted.sort(newestFirst), over, 'canceled', value.id);
+  if (firstFailure) {
+    const own = before.find(row => row.processorId === value.id && row.status === 'succeeded')?.amountCents ?? 0;
+    await endRefunds(tx, context, clock, byHand, Math.min(total(byHand) - Math.max(0, uncounted), value.amount - own - over), 'failed', value.id);
+  }
+  const share = Math.min(value.amount, uncounted - total(byHand));
+  if (value.status === 'succeeded' && share > 0 && !rows.some(row => row.processorId === value.id)) {
+    const part = { ...request, amountCents: share };
+    await makeRoom(tx, context, clock, await locked(), payment, rows, input, part, warnings);
+    return applyRefund(tx, context, clock, await locked(), part, {}, warnings);
+  }
+  const current = await locked();
+  return result(firstFailure || over > 0 ? 'applied' : 'ignored',
+    ['partially_refunded', 'refunded'].includes(current.status) ? await refundedStatus(tx, context, clock, current, true) : current);
 }
 
 /** A refund staff recorded as already made in Stripe that no Stripe refund has been matched to yet. */
@@ -312,9 +407,8 @@ function uncoveredByOthers(rows: readonly (typeof refunds.$inferSelect)[], payme
  */
 async function matchByHand(tx: Transaction, context: MutationContext, clock: Clock, byHand: readonly (typeof refunds.$inferSelect)[],
   request: RefundTransition, uncoveredCents: number): Promise<{ matched?: string; tookBack?: boolean }> {
-  const processorId = request.processorId!, matchedAudit = (id: string, fromRefundId?: string) => audit(tx, context, clock,
-    'billing.refund.matched', 'refund', id, { processorId, amountCents: request.amountCents, currency: request.currency,
-      ...(fromRefundId ? { fromRefundId } : {}) });
+  const processorId = request.processorId!, matchedAudit = (id: string, fromRefundId?: string) =>
+    auditMatched(tx, context, clock, processorId, { ...request, id }, fromRefundId);
   const same = byHand.find(row => row.amountCents === request.amountCents);
   if (same) {
     await tx.update(refunds).set({ processorId }).where(eq(refunds.id, same.id));
@@ -328,27 +422,38 @@ async function matchByHand(tx: Transaction, context: MutationContext, clock: Clo
     await matchedAudit(request.refundId, larger.id);
     return { matched: request.refundId };
   }
-  const replaced = request.status === 'succeeded', status = replaced ? 'canceled' : 'failed';
-  let left = Math.min(request.amountCents, uncoveredCents);
-  const tookBack = !replaced && left > 0;
-  for (const row of byHand) {
+  const replaced = request.status === 'succeeded', amountCents = Math.min(request.amountCents, uncoveredCents);
+  await endRefunds(tx, context, clock, byHand, amountCents, replaced ? 'canceled' : 'failed', processorId);
+  return { tookBack: !replaced && amountCents > 0 };
+}
+const auditMatched = (tx: Transaction, context: MutationContext, clock: Clock, processorId: string,
+  row: { id: string; amountCents: number; currency: string }, fromRefundId?: string) => audit(tx, context, clock, 'billing.refund.matched', 'refund',
+  row.id, { processorId, amountCents: row.amountCents, currency: row.currency, ...(fromRefundId ? { fromRefundId } : {}) });
+
+/**
+ * Ends `amountCents` of these succeeded refunds in their order, splitting the last one when it holds more; the ended part
+ * has no Stripe ID. `canceled`: the Stripe refund `by` replaced it, or its failure left it counting nothing; `failed`: that
+ * refund's money came back. Each part ends as a reversal, dated now, so the revenue of the month it was recorded in stays
+ * as it was. A replacing refund is dated now too, so the two cancel out.
+ */
+async function endRefunds(tx: Transaction, context: MutationContext, clock: Clock, rows: readonly RefundRow[], amountCents: number,
+  status: 'canceled' | 'failed', by: string) {
+  let left = amountCents;
+  for (const row of rows) {
     if (left <= 0) break;
-    // Each part ends as a reversal, dated now, so the revenue of the month it was recorded in stays as it was. A
-    // replacing refund is dated now too, so the two cancel out.
-    const amountCents = Math.min(row.amountCents, left), part = amountCents < row.amountCents, id = part ? uuidv7() : row.id, now = clock.now();
-    const ended = { status, resolvedAt: now, releasedMissing: false };
+    const taken = Math.min(row.amountCents, left), part = taken < row.amountCents, id = part ? uuidv7() : row.id, now = clock.now();
+    const ended = { status, resolvedAt: now, releasedMissing: false }, processorId = part ? null : row.processorId;
     if (part) {
-      await tx.update(refunds).set({ amountCents: row.amountCents - amountCents }).where(eq(refunds.id, row.id));
-      await tx.insert(refunds).values({ ...row, ...ended, id, amountCents, reversedAt: now });
+      await tx.update(refunds).set({ amountCents: row.amountCents - taken }).where(eq(refunds.id, row.id));
+      await tx.insert(refunds).values({ ...row, ...ended, id, processorId, amountCents: taken, reversedAt: now });
     } else await tx.update(refunds).set({ ...ended, reversedAt: now }).where(eq(refunds.id, id));
-    if (replaced) await audit(tx, context, clock, 'billing.refund.replaced', 'refund', id,
-      { processorId, amountCents, ...(part ? { fromRefundId: row.id } : {}) });
-    await audit(tx, context, clock, 'billing.refund.reversed', 'refund', id, { paymentId: row.paymentId, amountCents, currency: row.currency,
-      processorId: null, ...ended, takenBackBy: processorId, ...(part ? { fromRefundId: row.id } : {}) },
+    if (status === 'canceled') await audit(tx, context, clock, 'billing.refund.replaced', 'refund', id,
+      { processorId: by, amountCents: taken, ...(part ? { fromRefundId: row.id } : {}) });
+    await audit(tx, context, clock, 'billing.refund.reversed', 'refund', id, { paymentId: row.paymentId, amountCents: taken, currency: row.currency,
+      processorId, ...ended, takenBackBy: by, ...(part ? { fromRefundId: row.id } : {}) },
     { status: 'succeeded', resolvedAt: row.resolvedAt });
-    left -= amountCents;
+    left -= taken;
   }
-  return { tookBack };
 }
 
 const refundProvenance = 'billing.refund.provenance';

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { and, eq } from 'drizzle-orm';
-import { auditEvents, invoices, uuidv7 } from '@plaingym/db';
+import { auditEvents, invoicePaymentIntents, invoices, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { TestClock } from '../../core/clock.js';
@@ -186,20 +186,20 @@ describe('a release that fails', () => {
     expect((await invoiceRow(f)).checkoutSessionId).toBe(session.id);
   });
 
-  it('never treats a session paid during the outage as closed', async () => {
+  it('leaves a session paid during the outage to staff, never treating it as closed', async () => {
     const f = await fixture(), session = await stored(f), { queue, pass } = releaseQueue(f);
     const key = await eraseInto(f, queue);
     const recover = outage(f);
     await pass(hour, minute);
-    f.provider.completeCheckout(session.id);
+    const paid = f.provider.completeCheckout(session.id);
     recover();
     await pass(2 * hour, 10 * minute);
-    expect(await unfinished(f, queue, key)).toEqual([key]);
+    // The household's customer link is gone, so the payment can't be recorded: it waits for staff, and the job is done.
+    expect(await unfinished(f, queue, key)).toEqual([]);
+    expect(await failed(f, queue, key)).toEqual([]);
     expect(await invoiceRow(f)).toMatchObject({ status: 'open', needsReview: true, checkoutSessionId: session.id });
-
-    await pass(36 * hour, 40 * minute);
-    expect(await failed(f, queue, key)).toHaveLength(1);
-    expect(await invoiceRow(f)).toMatchObject({ status: 'open', needsReview: true, checkoutSessionId: session.id });
+    expect(await db.forGym(f.gymId, tx => tx.select().from(invoicePaymentIntents))).toMatchObject([{ invoiceId: f.invoice.id,
+      reviewReason: 'checkout_refused', mismatch: 'customer', paymentIntentId: paid.chargeId, checkoutSessionId: session.id, resolvedAt: null }]);
   });
 
   it('runs a payload without an erasure time, and counts its failures from the first', async () => {

@@ -227,7 +227,9 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   (`refunded`), which refunds each card or bank-debit payment's still unrefunded amount through the payment service
   (resending a refund of its own still pending under the same key) and then sets `completed_at`, so a retry refunds only
   what's left. What the bank repaid through a lost dispute (`lostToDispute`) isn't refunded again: the job sends only the
-  rest, and nothing of a payment lost whole. A refund of its own still unanswered from before the dispute was lost, for
+  rest, and nothing of a payment lost whole. Of a payment staff recorded from a Checkout that didn't match its invoice, it
+  sends at most what Stripe took (`chargedAmounts`); one taken in another currency only Stripe can refund, so the job
+  never sends it and leaves it to staff like a cash payment, and the booker's email says the gym refunds it itself. A refund of its own still unanswered from before the dispute was lost, for
   more than the dispute left, isn't sent again: the job retries until the hourly check has settled it
   (`areas/billing/payments.README.md`). A payment marked as made in Stripe test mode (`isTestPayment`) moved no money and is skipped, so it never
   holds up the rest. A cash, check or other manual payment is left as paid (no money would move): the transaction that sets

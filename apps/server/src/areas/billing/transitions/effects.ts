@@ -17,6 +17,8 @@ import type { Payments, Refund } from '../../../infra/payments/index.js';
 import type { TransitionNotifications } from './notifications.js';
 import { retryAt } from '../runner/eligibility.js';
 import { createPackCredits } from '../packs/credits.js';
+import { refusedPayment, reviewEnd, reviewState } from '../refused-checkout.js';
+import { isTerminalDispute } from './disputes.js';
 import type { PromotionNoticeOptions } from '../../bookings/bookings.js';
 import { createPrivatePackCredits, reinstatePrivateCredits } from '../../privates/packs.credits.js';
 import { pastRefundWindow, sameRefund, settleLapsed } from './lapsed-refunds.js';
@@ -249,9 +251,10 @@ export function createTransitionEffects(options: TransitionEffectOptions) {
       const privateCredits = reinstated && reversed ? reinstated : undefined;
       const [privateSale] = work.notice === 'private_credits_not_granted'
         ? await tx.select().from(privateLessonPackSales).where(eq(privateLessonPackSales.invoiceId, invoice.id)) : [];
+      const refusedCheckout = (work.notice === 'checkout_refused' || work.notice === 'checkout_disputed') && work.paymentIntentId ? await refusedPayment(tx, work.paymentIntentId) : undefined;
       const retryStopped = work.kind === 'retry' && invoice.retriesStoppedAt;
       return { work, invoice, payment, refund, refunded, reversed, attempt, latestAttempt, lines, sale, reversedCredits, retryStopped,
-        missingRefundFound, foundRefundFailed, privateCredits, privateSale };
+        missingRefundFound, foundRefundFailed, privateCredits, privateSale, refusedCheckout };
     });
     if (!loaded) return;
     const { work, invoice, payment, refund, refunded, reversed, attempt, latestAttempt, lines, sale, reversedCredits, privateCredits } = loaded;
@@ -293,6 +296,17 @@ export function createTransitionEffects(options: TransitionEffectOptions) {
       } else if (work.notice === 'private_credits_not_granted') {
         if (!loaded.privateSale) throw new Error('Credits notice has no private lesson pack sale');
         await options.notifications.staffNotice({ ...data, reason: 'private_credits_not_granted', credits: loaded.privateSale.lessons });
+      } else if (work.notice === 'checkout_refused') {
+        if (!loaded.refusedCheckout) throw new Error('Refused Checkout notice has no review');
+        // Settled, or ended by a later report, before this notice went out: nothing is left to ask staff.
+        if (reviewState(loaded.refusedCheckout) === 'open')
+          await options.notifications.staffNotice({ ...data, reason: 'checkout_refused', checkout: loaded.refusedCheckout });
+      } else if (work.notice === 'checkout_disputed') {
+        const review = loaded.refusedCheckout;
+        if (!review) throw new Error('Disputed Checkout notice has no review');
+        // A dispute that is over needs no answer, and one staff have since put on the invoice has the owner's own alert.
+        if ((reviewState(review) === 'open' || review.resolvedCode === reviewEnd.released) && !isTerminalDispute(review.disputeStatus))
+          await options.notifications.staffNotice({ ...data, reason: 'checkout_disputed', checkout: review });
       } else if (work.notice === 'refund_canceled') {
         if (!refund) throw new Error('Canceled refund notice has no refund');
         await options.notifications.staffNotice({ ...data, reason: 'refund_canceled', refund });

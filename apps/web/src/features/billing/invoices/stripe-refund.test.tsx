@@ -70,6 +70,13 @@ it('names the amount, records exactly it, and shows the refund as recorded by st
   expect(screen.queryByRole('button', { name: button })).toBeNull();
 });
 
+it('says that Stripe shows another amount for a payment it took in another currency', async () => {
+  start(true, { ...left, payments: [{ ...payment, refundInStripeOnly: true }] });
+  fireEvent.click(await screen.findByRole('button', { name: button }));
+  await screen.findByText(/Stripe took it in another currency, so the amount there isn't the \$50\.00 recorded here/);
+  expect(screen.queryByText(/shows that \$50\.00 was refunded/)).toBeNull();
+});
+
 it('keeps the form open with the reason when the amount has changed', async () => {
   start(true, left, 'stripe_refund_changed');
   fireEvent.click(await screen.findByRole('button', { name: button }));

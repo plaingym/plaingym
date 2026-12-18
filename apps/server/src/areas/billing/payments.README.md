@@ -40,7 +40,8 @@ invoice transitions. Reconciliation clears an expired Checkout reference under
 the invoice lock, so cash works immediately without a webhook. A cancellation or
 expiry that reveals success pays the invoice and refuses cash as already paid.
 Pending and processing attempts block cash, and an expiry that finds a bank debit
-left the invoice processing refuses cash and void with `pending_attempt`. Unavailable Stripe blocks any required release.
+left the invoice processing refuses cash and void with `pending_attempt`. A completed Checkout whose payment waits for
+staff refuses charge, cash and void with `checkout_review` (below). Unavailable Stripe blocks any required release.
 `releaseStoredCheckout(context, invoiceId, sessionId)` releases, the same way, the
 session an open or past-due invoice still stores, and does nothing for another
 session; a member erasure's job uses it for the household's held invoices.
@@ -159,16 +160,43 @@ bank debit** on an invoice with `debitMismatch`, so not on a debit flagged only 
 another reason; its dialog shows the check's answer and confirms exactly that intent
 and customer. The sweep itself still records nothing for a mismatched customer.
 
-When a Stripe disconnect left a cancelled private lesson's card or bank-debit refund
-to staff (`processorPaymentsLeftToStaff` in `alerts/refund-owed.ts`), the invoice
+A completed Checkout whose payment billing couldn't record (`refuseCheckout`, [invoice transitions](transitions/README.md))
+shows in the invoice detail as `checkoutReview`: the Stripe payment, what didn't match (`mismatch`), the amount and
+currency Stripe reported, and when. Owners and admins settle it through
+`POST /api/billing/invoices/{invoiceId}/settle-checkout` (`refunds.create`, `refused-checkout.settle.ts`). Every call first
+reads the payment and its refunds from Stripe, outside any transaction, and sends Stripe nothing. A body without `confirm`
+is the check: it returns the payment as Stripe has it now, with `canRecord` and `canRelease`, and changes nothing. A body
+with `confirm: { paymentIntentId, action }` settles it:
+
+* `record` marks the invoice as paid for its own amount with this payment. It needs a payment Stripe reports as succeeded
+  and not refunded, recorded on no other invoice, and an invoice still unpaid; else it refuses `checkout_not_paid`,
+  `checkout_refunded`, `checkout_recorded_elsewhere` or `not_payable`. Refunds of no more than Stripe took beyond the
+  invoice's amount don't count, so staff can give that excess back in Stripe before or after recording. A dispute reported
+  while the payment waited is read from Stripe too and recorded with it; when that read gets no answer, recording refuses
+  `payments_unavailable`.
+* `release` lets go of the Checkout for good, so the invoice can be charged, voided or paid by hand. The payment is
+  refunded in Stripe. It also works with no Stripe key saved, or for a payment the saved key doesn't know (`status` is
+  then `unknown`), since the invoice would otherwise stay blocked.
+
+Both refuse `checkout_unfinished` while Stripe still processes the payment or waits for the payer,
+`checkout_review_changed` for another payment than the one waiting or one that changed meanwhile,
+`checkout_not_in_review` when nothing waits, `checkout_unreadable` when Stripe refuses the read for a lasting reason
+(logged as `billing.checkout_review.unreadable`) and 503 `payments_unavailable` during an outage. Repeating a confirmed
+action answers with the invoice, `payment: null`, and changes nothing. In the invoice detail, a payment recorded this way
+from another currency has `refundInStripeOnly`, and one for less than the invoice `notChargedCents`, the part Stripe
+never took, which the app can't refund.
+
+When a cancelled private lesson's card or bank-debit refund is left to staff, because
+Stripe was disconnected or took the payment in another currency
+(`processorPaymentsLeftToStaff` in `alerts/refund-owed.ts`), the invoice
 detail has `stripeRefundLeftCents`, what those payments still hold, and staff who
 may refund can record it as already refunded in the Stripe Dashboard through
 `POST /api/billing/invoices/{invoiceId}/record-stripe-refund` (`refunds.create`,
 `stripe-refund-record.ts`). It never calls Stripe, so it works connected or not. The
 body is the whole amount staff confirmed. Under the invoice lock it refuses
 `pending_refund` while one of those payments has a pending refund,
-`stripe_refund_not_left` when nothing is left (also on a repeat, or an invoice no
-disconnect left to staff) and `stripe_refund_changed` for any other amount. Otherwise
+`stripe_refund_not_left` when nothing is left (also on a repeat, or an invoice that
+wasn't left to staff) and `stripe_refund_changed` for any other amount. Otherwise
 each payment gets one succeeded refund with no processor ID and the reason
 `refunded_in_stripe`, and the invoice one `billing.invoice.stripe_refund_recorded`
 audit naming the staff member, amount and refunds. No email is queued. Stripe's own

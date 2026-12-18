@@ -21,6 +21,8 @@ import { checkoutReviewAction } from '../runner/reconciliation.js';
 import { holdGymSettings, readBillingEnabled, readBillingRules } from '../../settings/settings.js';
 import { applyProcessorRefund, applyRefund, provenanceNeeded, recordRefundProvenance, type RefundWarning } from './refunds.js';
 import { createInvoiceVoid } from './void.js';
+import { createCheckoutReviews, endMatchedReview, heldByReview, type CheckoutReviewTransitions } from './refused-checkout.js';
+import { checkoutReviewReason, openCheckoutReview } from '../refused-checkout.js';
 import { latestTestSwitchId, stripeWriteScope } from '../stripe-writes.js';
 import { audit, canceledAttempt, confirmAbandoned, createAbandoned, effect, lockInvoice, paymentRecorded, result, snapshot, terminal,
   type InvoiceRow } from './store.js';
@@ -48,7 +50,7 @@ export const processingReleased = 'billing.invoice.processing_released';
  */
 export interface FlaggedDebitRecord extends Omit<CardSuccess, 'attemptId'> { stripeCustomerId: string }
 export const flaggedDebitRecorded = 'billing.invoice.flagged_debit_recorded';
-export type BillingInvoiceTransitions = Omit<InvoiceTransitions, 'processingFailed'> & {
+export type BillingInvoiceTransitions = Omit<InvoiceTransitions, 'processingFailed'> & CheckoutReviewTransitions & {
   processingFailed: (context: MutationContext, request: CheckoutProcessingFailure) => Promise<InvoiceTransitionResult>;
   releaseProcessing: (context: MutationContext, request: ProcessingRelease) => Promise<InvoiceTransitionResult>;
   recordFlaggedDebit: (context: MutationContext, request: FlaggedDebitRecord) => Promise<InvoiceTransitionResult>;
@@ -87,8 +89,9 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
     return row;
   }
   /**
-   * `flaggedTx` is `recordFlaggedDebit`'s transaction, which already holds the invoice lock. Its caller has just read the
-   * intent from Stripe as succeeded, so there an attempt recorded as canceled doesn't ignore the payment.
+   * `flaggedTx` is the transaction of `recordFlaggedDebit` or `recordRefusedCheckout`, which already holds the invoice lock.
+   * Its caller has just read the intent from Stripe as succeeded, so there an attempt recorded as canceled doesn't ignore
+   * the payment, and neither does the Checkout review staff are settling. Every other payment of a reviewed intent does.
    */
   async function pay(context: MutationContext, request: CardSuccess | ManualPayment, flaggedTx?: Transaction) {
     idSchema.parse(request.paymentId); idSchema.parse(request.invoiceId); instant(request.paidAt);
@@ -98,6 +101,7 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
       if (request.amountCents <= 0) conflict('Payment must be positive');
       const card = 'paymentIntentId' in request;
       if (card && (!request.paymentIntentId || !request.chargeId)) conflict('Processor payment IDs are required');
+      if (card && !flaggedTx && await heldByReview(tx, request.paymentIntentId)) return result('ignored', invoice);
       const linkedAttempt = card ? await attempt(tx, invoice, request.paymentIntentId, request.attemptId) : undefined;
       if (!flaggedTx && linkedAttempt && canceledAttempt(linkedAttempt) && invoice.status !== 'void') return result('ignored', invoice);
       const method = request.method;
@@ -111,6 +115,8 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
       }
       if (invoice.status === 'void' && !card) conflict('Void invoice cannot accept payment');
       if (terminal(invoice) && !card) conflict('Invoice is already paid');
+      // A completed Checkout waits for staff to say whether it paid this invoice: cash or a check could pay it twice.
+      if (!card && await openCheckoutReview(tx, invoice.id)) paymentConflict(checkoutReviewReason, 'A completed Checkout of this invoice must be settled first');
       const isAccepted = !terminal(invoice);
       // Unique keys also guard processor/local IDs racing on different invoices.
       const inserted = await tx.insert(payments).values({ id: request.paymentId, gymId: context.gymId,
@@ -122,6 +128,7 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
       if (!inserted.length) conflict('Payment identity already recorded');
       await audit(tx, context, clock, paymentRecorded, 'payment', request.paymentId,
         { invoiceId: invoice.id, method, amountCents: request.amountCents, currency: request.currency, accepted: isAccepted });
+      if (card && !flaggedTx) await endMatchedReview(tx, clock, request.paymentIntentId);
       if (linkedAttempt) await resolveAttempt(tx, context, linkedAttempt, 'succeeded', null);
       if (!isAccepted) {
         const refundId = uuidv7();
@@ -158,8 +165,8 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
       eq(paymentMethods.householdId, invoice.householdId), eq(paymentMethods.processorId, row.savedPaymentMethod),
       isNull(paymentMethods.revokedAt)));
     const movable = !terminal(invoice) && invoice.status !== 'processing';
-    return (movable && (invoice.needsReview || invoice.checkoutSessionId !== null)) || home?.stripeCustomerId !== row.stripeCustomerId
-      || !method;
+    return (movable && (invoice.needsReview || invoice.checkoutSessionId !== null || await openCheckoutReview(tx, invoice.id) !== undefined))
+      || home?.stripeCustomerId !== row.stripeCustomerId || !method;
   }
   async function resolveAttempt(tx: Transaction, context: MutationContext, row: typeof paymentAttempts.$inferSelect,
     status: string, declineCode: string | null) {
@@ -175,6 +182,8 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
         // must read the test switch after any switch about to commit, or no check would list it.
         await holdGymSettings(tx, context.gymId);
         const invoice = await lockInvoice(tx, request.invoiceId);
+        // A debit staff must still settle, or already have, isn't one the invoice waits for.
+        if (await heldByReview(tx, request.paymentIntentId)) return result('ignored', invoice);
         const row = await attempt(tx, invoice, request.paymentIntentId, request.attemptId);
         const isTerminal = terminal(invoice);
         if (isTerminal && !row) {
@@ -185,6 +194,7 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
           const [inserted] = await tx.insert(invoicePaymentIntents).values({ id: uuidv7(), gymId: context.gymId, invoiceId: invoice.id,
             kind: 'late', ...late, recordedAt: clock.now() }).onConflictDoNothing().returning({ id: invoicePaymentIntents.id });
           if (inserted) await audit(tx, context, clock, invoiceLateProcessing, 'invoice', invoice.id, late);
+          await endMatchedReview(tx, clock, request.paymentIntentId);
           return result('ignored', invoice);
         }
         const history = isTerminal ? [] : await processingIntents(tx, invoice.id);
@@ -208,6 +218,7 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
           kind: 'processing', paymentIntentId, sequence: history.length + 1, recordedAt: clock.now(), createdAt: databaseClock });
         await audit(tx, context, clock, invoiceProcessing, 'invoice', invoice.id,
           { ...snapshot(next), paymentIntentId, sequence: audited }, snapshot(invoice));
+        await endMatchedReview(tx, clock, paymentIntentId);
         return result('applied', next);
       });
     },
@@ -298,6 +309,7 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
       });
     },
     voidInvoice: createInvoiceVoid(scope, clock),
+    ...createCheckoutReviews(scope, clock, pay),
     cardSucceeded: pay,
     manualPayment: pay,
     async settleZero(context, request) {
@@ -461,7 +473,7 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
     return result('applied', next);
   }
   // The transition has committed; a failed publish is recovered by the hourly sweep.
-  async function published(context: MutationContext, work: Promise<InvoiceTransitionResult>) {
+  async function published<T>(context: MutationContext, work: Promise<T>) {
     const value = await work;
     try { await options.afterCommit?.(context.gymId); }
     catch (error) { logError('billing.transitions.publish_failed', { gymId: context.gymId }, error); }
@@ -474,6 +486,14 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
     releaseProcessing: (context, request) => published(context, service.releaseProcessing(context, request)),
     releaseHold: (context, request) => published(context, service.releaseHold(context, request)),
     recordFlaggedDebit: (context, request) => published(context, service.recordFlaggedDebit(context, request)),
+    // Asked for nearly every Stripe report, and only one it holds back queues a notice.
+    refuseCheckout: async (context, request) => {
+      const value = await service.refuseCheckout(context, request);
+      return value.status === 'open' ? published(context, Promise.resolve(value)) : value;
+    },
+    recordRefusedCheckout: (context, request) => published(context, service.recordRefusedCheckout(context, request)),
+    releaseRefusedCheckout: (context, request) => published(context, service.releaseRefusedCheckout(context, request)),
+    disputeRefusedCheckout: (context, request) => published(context, service.disputeRefusedCheckout(context, request)),
     settleZero: (context, request) => published(context, service.settleZero(context, request)),
     cardSucceeded: (context, request) => published(context, service.cardSucceeded(context, request)),
     manualPayment: (context, request) => published(context, service.manualPayment(context, request)),

@@ -340,7 +340,9 @@ hour, using no attempts, for 24 hours after the erasure (the payload's
 `erasedAt`), logged each time as `members.erasure.release_checkout_deferred`.
 From then on a failure counts as an attempt, so the job ends up failed. A session
 that was paid is never cleared this way: with the household's customer link gone
-the payment isn't recorded, so the job keeps failing. A job queued without
+the payment can't be recorded, so it waits for staff on the invoice
+(`../billing/transitions/README.md`, "A completed Checkout that can't be recorded") and
+the job is done. A job queued without
 `erasedAt` uses its attempts from the first failure.
 `eraseMember` takes the job queue and the gym's
 timezone as a required argument and inserts every cleanup job in the erasure

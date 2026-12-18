@@ -21,7 +21,8 @@ export async function stripeRefundLeft(tx: Transaction, invoiceId: string) {
 
 /**
  * Records that staff already refunded, in the Stripe Dashboard, everything the card and bank-debit payments of a
- * cancelled private lesson still hold, when a Stripe disconnect left that refund to them. Nothing is sent to Stripe. Each
+ * cancelled private lesson still hold, when that refund was left to them: by a Stripe disconnect, or because Stripe took
+ * the payment in another currency (`processorPaymentsLeftToStaff`). Nothing is sent to Stripe. Each
  * payment gets one succeeded refund with no processor ID, under the invoice lock; when Stripe reports the refund itself,
  * `applyProcessorRefund` matches it to that row instead of counting the money again.
  */

@@ -211,7 +211,9 @@ again, and every change is recorded in the audit log without them.
   first time that member pays or saves a card; a test key can't read live
   customers, so with one, those members' payment and card links aren't available.
   **Disconnect Stripe** deletes the stored key and removes the webhook endpoint.
-  Turn billing off first, and wait for any payment or refund in progress. The app
+  Turn billing off first, and wait for any payment or refund in progress. If a Stripe
+  payment didn't match its invoice, settle it on that invoice first (**Check with
+  Stripe**); the page names the invoices. The app
   closes the Stripe payment and card pages that are open, so nobody can pay on one
   afterwards. Members can't pay online and saved cards aren't charged until you
   connect again; staff still record cash, checks and other payments. Customers, saved

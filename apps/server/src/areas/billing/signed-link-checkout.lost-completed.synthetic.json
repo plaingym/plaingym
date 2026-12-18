@@ -451,6 +451,47 @@
           }
         }
       }
+    },
+    {
+      "operation": "stripe",
+      "input": {
+        "method": "GET",
+        "path": "/v1/payment_intents/pi_2",
+        "params": {
+          "expand": [
+            "latest_charge"
+          ]
+        }
+      },
+      "output": {
+        "id": "pi_2",
+        "created": 1793102400,
+        "livemode": false,
+        "object": "payment_intent",
+        "customer": "cus_fixture",
+        "metadata": {
+          "gym_id": "00000000-0000-7000-8000-000000000001",
+          "invoice_id": "00000000-0000-7000-8000-000000000002",
+          "link_id": "00000000-0000-7000-8000-000000000003"
+        },
+        "status": "succeeded",
+        "payment_method": "pm_3",
+        "amount": 100,
+        "currency": "usd",
+        "setup_future_usage": null,
+        "latest_charge": {
+          "id": "ch_4",
+          "created": 1793102400,
+          "livemode": false,
+          "object": "charge",
+          "payment_intent": "pi_2",
+          "metadata": {
+            "gym_id": "00000000-0000-7000-8000-000000000001",
+            "invoice_id": "00000000-0000-7000-8000-000000000002",
+            "link_id": "00000000-0000-7000-8000-000000000003"
+          }
+        }
+      }
     }
   ]
 }

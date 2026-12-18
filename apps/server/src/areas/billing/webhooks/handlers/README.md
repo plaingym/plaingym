@@ -22,6 +22,21 @@ link that started a setup session, or on a row of its own (target type
 `checkout_session`). A session a disconnect or a skipped test-mode event already
 recorded, and a replay, add none there.
 
+A completed payment Checkout whose payment names another invoice, or doesn't match the
+invoice's household customer, currency or amount, or isn't finished at Stripe, ends its
+event without a payment: `refuseCheckout` stores its review, staff are told once, and
+owners and admins settle it on the invoice (`../../transitions/README.md`). Payment,
+refund and dispute events of that payment ask the same review first. They are done while
+it is open or after staff let go of it: the review keeps a dispute, and recording the
+payment puts it on the invoice. A payment already recorded on the invoice it names takes
+its refunds and disputes there, whatever review another invoice's page has. A session or
+payment of another gym still fails its event.
+
+An invoice can store a newer page than the one that was paid: a Stripe disconnect leaves
+open pages behind when the key no longer works, and a reconnect lets the payer start
+another. The paid page's payment is recorded on the invoice, or reviewed, and
+`closeOtherPage` then expires the page the invoice stores, so the payer can't pay twice.
+
 Intents use `applyChargeOutcome`; payment Checkout uses `cardSucceeded` without
 an attempt ID. Charge IDs come from `latestChargeId`. Both paths request
 `findCharge(reference, { includeSuccessTime: true })` and use the returned

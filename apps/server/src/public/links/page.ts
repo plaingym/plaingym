@@ -30,6 +30,8 @@ export interface PageInput {
   processing?: boolean;
   /** An onboarding link's saved default method it may keep instead of card setup, masked. */
   keepCard?: { type: string; bankName: string | null; last4: string } | null;
+  /** The payer already paid this unpaid invoice online, and the gym is checking the payment: no second one is offered. */
+  paymentWaiting?: boolean;
   tablet?: boolean;
   now: Date;
   timezone: string;
@@ -44,7 +46,7 @@ export function linkPage(input: PageInput) {
   const { language } = input;
   return language ? withLocale({ language, formattingLocale: input.locale ?? language }, () => linkDocument(input)) : linkDocument(input);
 }
-function linkDocument({ data, state, portalClaim, keepCard, processing = false, tablet = false, now, timezone, language, locale: formats, t, documentBase, gymName, logoKey, scheme, contact: published = {} }: PageInput) {
+function linkDocument({ data, state, portalClaim, keepCard, paymentWaiting = false, processing = false, tablet = false, now, timezone, language, locale: formats, t, documentBase, gymName, logoKey, scheme, contact: published = {} }: PageInput) {
   const locale = formats ?? currentFormattingLocale(), lang = language ?? formats ?? currentLanguage();
   // A shared tablet waits for the next person at the gym, so it shows no contact card and its messages say to ask at the gym.
   const contact: PublicContact = tablet || state === 'cleared' ? {} : published;
@@ -53,7 +55,7 @@ function linkDocument({ data, state, portalClaim, keepCard, processing = false, 
     && (data.purpose === 'onboarding' ? data.members : [data.member]).some(member => data.templates.some(template =>
       !data.signatures.some(signature => signature.memberId === member.id && signature.templateId === template.id)));
   // The pay button shows only for an open, card-payable invoice; otherwise checking completion is what is left to do.
-  const payable = data?.purpose === 'pay_invoice' && ['open', 'past_due'].includes(data.invoice.invoice.status) && data.invoice.invoice.amountCents !== 0
+  const payable = data?.purpose === 'pay_invoice' && !paymentWaiting && ['open', 'past_due'].includes(data.invoice.invoice.status) && data.invoice.invoice.amountCents !== 0
     && !cardChargeIssue(data.invoice.invoice.amountCents, data.invoice.invoice.currency);
   const kept = data?.purpose === 'onboarding' ? keepCard ?? null : null;
   // Portal access is optional, so it is never the primary: the card or the next signature is.
@@ -99,7 +101,8 @@ function linkDocument({ data, state, portalClaim, keepCard, processing = false, 
     h('dl', { class: 'space-y-3' }, ...data.invoice.lines.map(l => h('div', { class: 'flex flex-wrap justify-between gap-2' },
       h('dt', { class: 'min-w-0 break-words' }, l.description), h('dd', null, money(l.amountCents, l.currency))))),
     h('p', { class: 'text-xl font-semibold' }, text('total') + ': ' + money(data.invoice.invoice.amountCents, data.invoice.invoice.currency)),
-    ['open', 'past_due'].includes(data.invoice.invoice.status)
+    paymentWaiting ? h('p', { role: 'status' }, text('checkoutReview'))
+      : ['open', 'past_due'].includes(data.invoice.invoice.status)
       ? data.invoice.invoice.amountCents === 0
         ? h('p', { role: 'status' }, text('zeroInvoice'))
         : cardChargeIssue(data.invoice.invoice.amountCents, data.invoice.invoice.currency)
@@ -177,7 +180,7 @@ function linkDocument({ data, state, portalClaim, keepCard, processing = false, 
         h('h1', { class: 'text-2xl font-bold' }, text('completedTitle')),
         h('p', null, text(settling ? 'bankProcessing' : 'completed_' + (data?.purpose ?? 'onboarding'))),
         h('a', { class: button, href: '/portal' }, text('portalSignIn')))) : null,
-      ...['failed', 'conflict', 'retry', 'limited', 'customerMissing', 'busy', 'confirming', 'signatureRequired', 'signerRequired', 'signerRefused', 'guardianRequired', 'incomplete', ...(kept ? ['keepUnsigned', 'keepGone'] : []), 'done', 'doneBody', 'portalReady', 'portalEmailSent'].map(key => h('span', { hidden: true, 'data-message': key },
+      ...['failed', 'conflict', ...(data?.purpose === 'pay_invoice' ? ['checkoutReview'] : []), 'retry', 'limited', 'customerMissing', 'busy', 'confirming', 'signatureRequired', 'signerRequired', 'signerRefused', 'guardianRequired', 'incomplete', ...(kept ? ['keepUnsigned', 'keepGone'] : []), 'done', 'doneBody', 'portalReady', 'portalEmailSent'].map(key => h('span', { hidden: true, 'data-message': key },
         text(['failed', 'limited', 'customerMissing'].includes(key) ? contactKey(key, contact) : key))),
       // How the server words each refused signer, so the script can tell those refusals from any other.
       ...(waiverData ? Object.entries(signerRefusals).flatMap(([key, texts]) => texts.map(said => h('span', { hidden: true, 'data-refusal': key }, said))) : []))).toString();

@@ -420,7 +420,8 @@ prevents further collection. A late Stripe success is recorded and refunded as a
 
 Recording a cancelled private lesson's card payment as already refunded in Stripe also uses
 `refunds.create`. It calls Stripe for nothing, is audited with the staff member, and is refused
-unless a Stripe disconnect left that refund to staff.
+unless that refund was left to staff, by a Stripe disconnect or because Stripe took the payment in
+another currency.
 
 ### Member capabilities
 

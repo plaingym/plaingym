@@ -39,6 +39,7 @@ export function createPaymentRoutes(service?: PaymentService) {
     billingRoute(c.releaseInvoiceProcessingContract, async (ctx, p) => ({ data: await read().releaseProcessing(billingMutation(ctx), p.invoiceId!) })),
     billingRoute(c.recordFlaggedDebitContract, async (ctx, p, _q, b) => ({ data: await read().recordFlaggedDebit(billingMutation(ctx), p.invoiceId!, c.recordFlaggedDebitRequestSchema.parse(b)) })),
     billingRoute(c.recordStripeRefundContract, async (ctx, p, _q, b) => ({ data: await read().recordStripeRefund(billingMutation(ctx), p.invoiceId!, c.recordStripeRefundRequestSchema.parse(b)) })),
+    billingRoute(c.settleCheckoutContract, async (ctx, p, _q, b) => ({ data: await read().settleCheckout(billingMutation(ctx), p.invoiceId!, c.settleCheckoutRequestSchema.parse(b)) })),
     billingRoute(c.voidInvoiceContract, async (ctx, p, _q, b) => ({ data: await read().voidInvoice(billingMutation(ctx), p.invoiceId!, c.voidInvoiceRequestSchema.parse(b)) })),
     billingRoute(c.billingContracts.recordManualPayment, async (ctx, p, _q, b) => ({ data: await read().manualPayment(billingMutation(ctx), p.invoiceId!, c.recordManualPaymentRequestSchema.parse(b)) })),
     billingRoute(c.billingContracts.listPayments, (ctx, _p, q) => read().listPayments(ctx.gym.gymId, q)),

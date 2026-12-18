@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import '@hono/zod-openapi';
 import { eq } from 'drizzle-orm';
-import { auditEvents, invoices, members, signedLinks, waiverSignatures, waiverTemplates, uuidv7 } from '@plaingym/db';
+import { auditEvents, invoicePaymentIntents, invoices, members, signedLinks, waiverSignatures, waiverTemplates, uuidv7 } from '@plaingym/db';
 import englishLinks from '../../../../../locales/en/public/links.json' with { type: 'json' };
 import portugueseLinks from '../../../../../locales/pt-BR/public/links.json' with { type: 'json' };
 import { createLanguageMiddleware, createOwnLanguageReader } from '../../core/language.js';
@@ -699,6 +699,21 @@ describe('signed-link pages through production registrations', () => {
       await used('?returned=1'), await used('?returned=1', seal({ linkId: uuidv7() })), await used('?returned=1', seal({ sessionId: 'cs_abandoned' }))]) {
       expect(text).toContain('data-state="alreadyDone"'); expect(text).toContain('Already done');
     }
+  });
+  it('says that the gym is checking a payment that didn’t match, offers no second one, and leaves other invoices’ links alone', async () => {
+    const f = await fixture('pay_invoice'), said = 'Your payment arrived and the gym is checking it.';
+    const shown = async (token: string) => (await f.app().request('https://gym.example.test/l/' + token)).text();
+    expect(await shown(f.link.token)).toContain('data-checkout');
+    const review = await factory('invoicePaymentIntents', f.gymId, { invoiceId: f.invoice.id, kind: 'review', sequence: null, reviewReason: 'checkout_refused',
+      checkoutSessionId: 'cs_done', mismatch: 'amount', reportedAmountCents: 9000, reportedCurrency: 'USD' });
+    const page = await shown(f.link.token);
+    expect(page).toContain(`<p role="status">${said}`); expect(page).not.toContain('data-checkout');
+    const otherLink = await f.links.create(f.mutation, { purpose: 'pay_invoice', invoiceId: f.invoiceB.id, householdId: f.household.id,
+      expiresAt: new Date(f.clock.now().getTime() + 86400_000).toISOString() });
+    expect(await shown(otherLink.token)).toContain('data-checkout');
+    await expect(f.checkout.start(f.gymId, f.link.link.id)).rejects.toMatchObject({ code: 'conflict', details: { reason: ['checkout_review'] } });
+    await db.forGym(f.gymId, tx => tx.update(invoicePaymentIntents).set({ resolvedAt: f.clock.now(), resolvedCode: 'released' }).where(eq(invoicePaymentIntents.id, review.id)));
+    expect(await shown(f.link.token)).toContain('data-checkout');
   });
   for (const [name, contract] of Object.entries({ ...contracts, ...actions })) {
     if (contract.permission.kind !== 'signed_link' || contract.permission.purpose === 'unsubscribe') continue;

@@ -98,6 +98,14 @@ describe('Disconnect Stripe', () => {
     expect(screen.queryByText('private server text')).toBeNull();
   });
 
+  it('names the invoices whose completed payment must be settled first', async () => {
+    client.DELETE.mockResolvedValue(reply(409, { error: { code: 'conflict', message: 'private server text', details: { stripe: ['checkout_review'], invoices: ['12', '31'] } } }));
+    renderSection();
+    const { user, dialog } = await open();
+    await user.click(within(dialog).getByRole('button', { name: 'Disconnect Stripe' }));
+    expect(await screen.findByText(/must be settled first\..*Check with Stripe: #12, #31\./)).toBeTruthy();
+  });
+
   it('is offered for settings that can’t be read, and not without a key or where the operator manages payments', async () => {
     current = { ...integrations, payments: { ...integrations.payments, unreadable: true } };
     renderSection();

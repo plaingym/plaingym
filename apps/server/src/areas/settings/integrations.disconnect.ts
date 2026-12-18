@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, eq, exists, gt, inArray, isNotNull, isNull, or } from 'drizzle-orm';
-import { assertRevised, auditEvents, databaseCode, gyms, invoices, paymentAttempts, payments, privateBookingRefunds, refunds, type forGym, type Transaction } from '@plaingym/db';
+import { and, asc, eq, exists, gt, inArray, isNotNull, isNull, or } from 'drizzle-orm';
+import { assertRevised, auditEvents, databaseCode, gyms, invoicePaymentIntents, invoices, paymentAttempts, payments, privateBookingRefunds, refunds, type forGym, type Transaction } from '@plaingym/db';
 import { AppError, type Clock } from '@plaingym/shared';
 import type { RemoveStripeIntegrationRequest } from '@plaingym/shared/contracts';
 import type { MutationContext } from '../../core/interfaces/common.js';
@@ -8,8 +8,11 @@ import { logError } from '../../core/log.js';
 import { StripePayments } from '../../infra/payments/stripe.js';
 import type { PaymentTransport } from '../../infra/payments/transport.js';
 import { recordExpiredSessions } from '../billing/expired-sessions.js';
+import { checkoutReviewReason } from '../billing/refused-checkout.js';
 import { countLateDebits } from '../billing/runner/reconciliation.js';
 import { recordStripeSave, stripeRemovedAction } from '../billing/stripe-writes.js';
+import { createInvoiceTransitions } from '../billing/transitions/index.js';
+import type { CheckoutReviewTransitions } from '../billing/transitions/refused-checkout.js';
 import { finishStripeEvents, unfinishedStripeEvents, unprocessedExpiredSessions } from '../billing/webhooks/inbox-unfinished.js';
 import { readStripeConfig, type StripeConfig, type createStripeConnection } from '../setup/stripe-step.js';
 import type { IntegrationSave } from './integrations.js';
@@ -18,8 +21,12 @@ import { recordStripeDisconnect } from './stripe-disconnected.js';
 type Gym = typeof gyms.$inferSelect;
 /** What a payer could still complete at Stripe: payment pages, card setup pages and action-needed PaymentIntents. */
 interface StripePages { checkouts: string[]; setups: string[]; intents: string[] }
-/** Counts of what the app still waits for Stripe to settle: invoices being paid, refunds, and received events. */
-interface Unfinished { payments: number; refunds: number; events: number }
+/**
+ * Counts of what the app still waits for Stripe to settle: invoices being paid, refunds, and received events. `reviews`,
+ * counted in `payments` too, names the invoice of each completed Checkout staff must settle first: without the key they
+ * can't read its payment.
+ */
+interface Unfinished { payments: number; reviews: string[]; refunds: number; events: number }
 const every = (pages: StripePages) => [...pages.checkouts, ...pages.setups, ...pages.intents];
 /** A page opened while the others were being closed is closed too, this many times over, before the owner is asked to try again. */
 const maxRounds = 3;
@@ -28,6 +35,7 @@ const refundUnderWayMs = 24 * 60 * 60 * 1000;
 /** Found inside the save's transaction, which rolls back: a page opened since the others were closed. */
 class PagesOpened extends Error {}
 
+export type StripeDisconnectTransitions = Pick<CheckoutReviewTransitions, 'refuseCheckout'>;
 export interface DisconnectOptions {
   key: Buffer; scope: typeof forGym; clock: Clock;
   transportFor: (apiKey: string) => PaymentTransport;
@@ -37,11 +45,25 @@ export interface DisconnectOptions {
   openSetups: (tx: Transaction) => Promise<string[]>;
   /** The audit catch-up: the keys of the steps that aren't caught up. */
   caughtUp: (gymId: string) => Promise<readonly string[]>;
+  /** Without the runtime's transitions, the staff notice of a Checkout found here goes out with the hourly sweep. */
+  transitions?: StripeDisconnectTransitions;
   paymentsInProgress: () => never;
   rowBusy: () => never;
 }
 
 const statusOf = (error: unknown) => (error as { statusCode?: number } | null)?.statusCode ?? 0;
+/** The number of the invoice of each completed Checkout that waits for staff (`refused-checkout.ts`), the earliest first. */
+async function waitingInvoices(tx: Transaction): Promise<string[]> {
+  const rows = await tx.select({ number: invoices.number }).from(invoicePaymentIntents).innerJoin(invoices, eq(invoices.id, invoicePaymentIntents.invoiceId))
+    .where(and(eq(invoicePaymentIntents.reviewReason, 'checkout_refused'), isNull(invoicePaymentIntents.resolvedAt)))
+    .orderBy(asc(invoicePaymentIntents.recordedAt), asc(invoicePaymentIntents.id));
+  return rows.map(row => String(row.number ?? ''));
+}
+/** Waiting doesn't help here, unlike for a payment in progress: staff must settle the Checkout on its invoice first. */
+function checkoutWaits(numbers: readonly string[]): never {
+  throw new AppError('conflict', 'A completed Checkout must be settled on its invoice before Stripe is disconnected',
+    { stripe: [checkoutReviewReason], invoices: numbers.slice(0, 5) });
+}
 /** Stripe answered that this key can't reach the object: a rejected key, a missing permission, or another account's object. */
 const refusedByStripe = (error: unknown) => [401, 403, 404].includes(statusOf(error));
 
@@ -82,13 +104,15 @@ export function createStripeDisconnect(options: DisconnectOptions) {
       .filter(lesson => !refunding.some(refund => refund.invoiceId === lesson.invoiceId));
     const events = await unfinishedStripeEvents(tx, gymId);
     const closings = events.filter(event => event.closing !== null && closed.has(event.closing)).map(event => event.id);
+    const reviews = await waitingInvoices(tx);
     // A debit still settling on an invoice paid another way counts as a payment too.
-    return { payments: paying.size + await countLateDebits(tx, gymId, clock), refunds: refunding.length + lessons.length,
+    return { payments: paying.size + await countLateDebits(tx, gymId, clock) + reviews.length, reviews, refunds: refunding.length + lessons.length,
       events: events.length - closings.length, closings };
   }
   const isQuiet = (work: Unfinished) => !work.payments && !work.refunds && !work.events;
   /** The key works, or Stripe can't be asked: what is unfinished still settles, so the disconnect waits for it. */
   function assertQuiet(work: Unfinished) {
+    if (work.reviews.length) checkoutWaits(work.reviews);
     if (work.payments || work.refunds) options.paymentsInProgress();
     if (work.events) throw new AppError('conflict', 'A Stripe event is still being processed; try again in a moment', { stripe: ['events_pending'] });
   }
@@ -139,7 +163,15 @@ export function createStripeDisconnect(options: DisconnectOptions) {
     async function closeCheckout(id: string, setup: boolean) {
       const expiry = await provider.expireCheckout(id);
       // A completed card setup moved no money: its card is recorded by its webhook, or imported from Stripe later.
-      if (expiry.status === 'already_completed' && !setup) options.paymentsInProgress();
+      if (expiry.status === 'already_completed' && !setup) {
+        // Its payment is recorded by its webhook, unless the app can't: then it goes to staff here, also when an earlier
+        // release left the invoice stuck on it. One that took no money left the invoice, so its page is closed.
+        const outcome = await provider.findCharge({ kind: 'checkout', id });
+        const review = outcome.status === 'unknown' ? null : await (options.transitions ?? createInvoiceTransitions({ scope, clock }))
+          .refuseCheckout({ gymId, actor: { kind: 'system' } }, { session: expiry.session, outcome });
+        if (review?.status === 'open') checkoutWaits(await scope(gymId, waitingInvoices));
+        if (review?.status !== 'failed') options.paymentsInProgress();
+      }
       if (expiry.status === 'uncertain') {
         // The provider hides why. Ask Stripe again for its answer, and expire only a session tagged for this gym.
         const path = '/v1/checkout/sessions/' + encodeURIComponent(id);

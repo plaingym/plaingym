@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { sql } from 'drizzle-orm';
-import { boolean, check, date, foreignKey, index, integer, jsonb, pgTable, text, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { bigint, boolean, check, date, foreignKey, index, integer, jsonb, pgTable, text, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import type { AppliedMembershipDiscount } from '@plaingym/shared/contracts';
 import { base, choice, currencyCheck, gymCurrency, instant, ref, revision, revisionCheck, scoped } from './common.js';
 import { households, members } from './members.js';
@@ -308,12 +308,25 @@ export const billingTransitionEffects = pgTable('billing_transition_effects', {
   check('billing_transition_effects_resets_check', sql`${t.recoveryResets} >= 0`)]).enableRLS();
 const paymentIntentKinds = ['processing', 'late', 'review'] as const;
 const checkoutFailureCodes = ['declined', 'canceled', 'provider_error', 'insufficient_funds', 'payment_method_unusable'] as const;
+const checkoutMismatches = ['invoice', 'customer', 'currency', 'amount', 'unresolved'] as const;
 /**
  * An invoice's payment intent history: a `processing` row per intent that moved the invoice to processing (with its
  * per-invoice `sequence`), a `late` row per intent that began processing after the invoice was settled (per Stripe
  * switch generation: `stripe_test_switch_id` is the gym's latest switch from test to live, null before any), and a
  * `review` row per Checkout debit staff must review (per `review_reason`). `resolved_at` and `resolved_code` are set
- * only on a `late` row whose debit failed. On a `processing` row, `failure_code` is why a Checkout debit failed or the
+ * on a `late` row whose debit failed, and on a `checkout_refused` review once it is settled.
+ *
+ * A `checkout_refused` review is a completed Checkout (`checkout_session_id`) whose payment the app couldn't record:
+ * what didn't match its invoice (`mismatch`) and the amount and currency Stripe reports, in that currency's minor units.
+ * While it is open nothing charges the invoice. `resolved_code` is how it ended: staff recorded the invoice as paid with
+ * it (`recorded`) or let go of it (`released`), no money was taken (`failed`), Stripe later reported a payment that
+ * matches (`matched`), or a switch to live cleared the test data (`test_cleared`). One row per payment intent in a gym,
+ * so a payment is never attached twice. `refund_reported_at` is when Stripe last reported a refund of it while it waited.
+ * After staff recorded it from another currency, whose refunds have no row in `refunds`, it is set only while Stripe has
+ * refunded all of it. `dispute_id` and `dispute_status` are the dispute Stripe last reported of it before staff recorded
+ * it, or after they let go of it: recording puts it on the invoice.
+ *
+ * On a `processing` row, `failure_code` is why a Checkout debit failed or the
  * code a staff release read (null for an app charge that failed, whose attempt holds its code, and for debits from before
  * the column), and `staff_released` is set when staff stopped waiting for the debit, which sends the payer no notice. A
  * `processing` row's `created_at` is when the debit began by the database's clock, read under the invoice's lock;
@@ -325,6 +338,10 @@ export const invoicePaymentIntents = pgTable('invoice_payment_intents', {
   stripeTestSwitchId: text('stripe_test_switch_id'), reviewReason: text('review_reason'),
   resolvedAt: instant('resolved_at'), resolvedCode: text('resolved_code'), recordedAt: instant('recorded_at').notNull(),
   failureCode: text('failure_code', { enum: checkoutFailureCodes }), staffReleased: boolean('staff_released').notNull().default(false),
+  checkoutSessionId: text('checkout_session_id'), mismatch: text('mismatch', { enum: checkoutMismatches }),
+  // Stripe's own amount, which can be in a currency with more minor units than the invoice's: wider than an invoice amount.
+  reportedAmountCents: bigint('reported_amount_cents', { mode: 'number' }), reportedCurrency: text('reported_currency'),
+  refundReportedAt: instant('refund_reported_at'), disputeId: text('dispute_id'), disputeStatus: text('dispute_status'),
 }, (t) => [...scoped('invoice_payment_intents', t),
   ref('invoice_payment_intents_invoice_fk', t.gymId, t.invoiceId, invoices),
   uniqueIndex('invoice_payment_intents_processing_key').on(t.gymId, t.invoiceId, t.paymentIntentId)
@@ -335,9 +352,17 @@ export const invoicePaymentIntents = pgTable('invoice_payment_intents', {
     .where(sql`${t.kind} = 'late' and ${t.stripeTestSwitchId} is null`),
   uniqueIndex('invoice_payment_intents_review_key').on(t.gymId, t.invoiceId, t.paymentIntentId, t.reviewReason)
     .where(sql`${t.kind} = 'review'`),
+  uniqueIndex('invoice_payment_intents_refused_key').on(t.gymId, t.paymentIntentId)
+    .where(sql`${t.reviewReason} = 'checkout_refused'`),
   index('invoice_payment_intents_open_idx').on(t.gymId, t.kind, t.recordedAt).where(sql`${t.resolvedAt} is null`),
   choice('invoice_payment_intents_kind_check', t.kind, paymentIntentKinds),
-  choice('invoice_payment_intents_review_reason_check', t.reviewReason, ['customer_mismatch', 'pending', 'attempt_resolved']),
+  choice('invoice_payment_intents_review_reason_check', t.reviewReason, ['customer_mismatch', 'pending', 'attempt_resolved', 'checkout_refused']),
+  choice('invoice_payment_intents_mismatch_check', t.mismatch, checkoutMismatches),
+  check('invoice_payment_intents_refused_check', sql`num_nonnulls(${t.checkoutSessionId}, ${t.mismatch}, ${t.reportedAmountCents}, ${t.reportedCurrency})
+    = case when ${t.reviewReason} = 'checkout_refused' then 4 else 0 end`),
+  check('invoice_payment_intents_refund_reported_check', sql`${t.refundReportedAt} is null or ${t.checkoutSessionId} is not null`),
+  check('invoice_payment_intents_dispute_check', sql`(${t.disputeId} is null) = (${t.disputeStatus} is null)
+    and (${t.disputeId} is null or ${t.checkoutSessionId} is not null)`),
   check('invoice_payment_intents_review_check', sql`(${t.kind} = 'review') = (${t.reviewReason} is not null)`),
   // Any kind of an invoice's rows, or of one intent's: each key above covers only part of one kind.
   index('invoice_payment_intents_invoice_idx').on(t.gymId, t.invoiceId, t.paymentIntentId),

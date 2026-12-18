@@ -3,7 +3,7 @@ import { expect, it } from 'vitest';
 import { canStaff } from '@plaingym/shared';
 import { releaseInvoiceHoldContract as contract } from './invoices.js';
 import { invoiceLineItemSchema, invoiceListQuerySchema, recordFlaggedDebitContract, releaseInvoiceProcessingContract,
-  voidInvoiceContract } from './invoices.js';
+  settleCheckoutContract, voidInvoiceContract } from './invoices.js';
 
 const planId = '019a08bf-1234-7000-8000-000000000003';
 it('requires an audited reason for an owner or admin to void an invoice', () => {
@@ -75,6 +75,24 @@ it('limits stopping a bank-debit wait to owners and admins without a body', () =
   expect(releaseInvoiceProcessingContract.body.parse({})).toEqual({});
   expect(releaseInvoiceProcessingContract.body.safeParse({ paymentIntentId: 'pi_1' }).success).toBe(false);
   expect(releaseInvoiceProcessingContract.params.safeParse({ invoiceId: 'invalid' }).success).toBe(false);
+});
+
+it('limits settling a completed Checkout to owners and admins, with a check before the confirmed action', () => {
+  expect(settleCheckoutContract.path).toBe('/api/billing/invoices/{invoiceId}/settle-checkout');
+  expect(settleCheckoutContract.method).toBe('post');
+  for (const role of ['owner', 'admin', 'front_desk', 'coach'] as const)
+    expect(canStaff([role], settleCheckoutContract.permission.capability)).toBe(role === 'owner' || role === 'admin');
+  expect(settleCheckoutContract.body.parse({})).toEqual({});
+  for (const action of ['record', 'release'] as const)
+    expect(settleCheckoutContract.body.parse({ confirm: { paymentIntentId: 'pi_1', action } })).toEqual({ confirm: { paymentIntentId: 'pi_1', action } });
+  for (const body of [{ confirm: { paymentIntentId: 'pi_1' } }, { confirm: { action: 'record' } }, { confirm: { paymentIntentId: 'pi_1', action: 'refund' } },
+    { confirm: { paymentIntentId: 'pi_1', action: 'record', amountCents: 100 } }, { action: 'record' }])
+    expect(settleCheckoutContract.body.safeParse(body).success).toBe(false);
+  // Stripe's amount can be in a currency with more minor units than an invoice amount holds.
+  const payment = { paymentIntentId: 'pi_1', mismatch: 'currency', status: 'succeeded', amountCents: 3_000_000_000, currency: 'IDR',
+    stripeCustomerId: 'cus_1', householdCustomerId: null, refunded: false, canRecord: true, canRelease: true };
+  expect(settleCheckoutContract.response.parse({ data: { payment, invoice: null } }).data.payment).toEqual(payment);
+  expect(settleCheckoutContract.response.safeParse({ data: { payment: { ...payment, mismatch: 'gym' }, invoice: null } }).success).toBe(false);
 });
 
 it('limits recording a flagged bank debit to owners, with a check before the confirmed record', () => {

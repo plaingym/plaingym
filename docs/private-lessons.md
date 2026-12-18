@@ -314,6 +314,11 @@ refund."
 With Stripe disconnected, the app can't refund a card or bank payment, so staff do: the student's email says the gym will
 refund the payment itself, and the same staff get one email ("Payment to refund for a cancelled private lesson") with the
 amount to refund in the Stripe Dashboard, and any cash part to hand back. The billing dashboard counts the lesson too.
+The same goes, with Stripe connected too, for an online payment Stripe took in another currency than the invoice's and
+staff recorded on it: only Stripe can refund that one, and the staff email says so. With Stripe connected, the lesson
+leaves the billing dashboard by itself once Stripe reports the full refund, and the invoice stays paid. Record such a
+refund by hand only once Stripe shows it as succeeded: if it fails after that, the app doesn't count the lesson as owed
+again or email anyone.
 A refund the app had already given up on before the disconnect reaches staff the same way, within about an hour.
 One it gives up on after the disconnect is tried again once a day.
 The app never sends that refund later, not even once Stripe is connected again, since the gym may already have made it.

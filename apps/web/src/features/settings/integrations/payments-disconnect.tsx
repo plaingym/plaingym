@@ -8,7 +8,10 @@ import { failedText, integrationsOf, refusedText, type useIntegrations } from '.
 
 const label = (key: string, values?: Record<string, string | number>) => t('settings/integration-removal:stripe.' + key, values);
 const refusals: Record<string, string> = { billing_on: 'billingOn', events_pending: 'eventsPending', payments_in_progress: 'inProgress', busy: 'busy',
-  unreachable: 'unreachable', not_configured: 'notConnected', catchup_failed: 'catchUp' };
+  unreachable: 'unreachable', not_configured: 'notConnected', catchup_failed: 'catchUp', checkout_review: 'checkoutReview' };
+/** The invoices a `checkout_review` refusal names, for its message. */
+const invoicesOf = (details: Record<string, unknown> | undefined) =>
+  Array.isArray(details?.invoices) ? details.invoices.map(number => '#' + String(number)).join(', ') : '';
 /** What a key Stripe refuses leaves unfinished. */
 interface Unfinished { payments: number; refunds: number; events: number; pages: number }
 /** The counts a refusal carries when the second confirmation covers what is in progress; null for any other refusal. */
@@ -41,7 +44,7 @@ export function DisconnectStripe({ billingOn, busy, setBusy, setMessage, state }
       if (reply.status < 300) setMessage({ kind: 'status', text: label('done') });
       else if (reply.reason === 'pages_open') setAsking('pagesOpen');
       else if (counts) { setUnfinished(counts); setAsking('unfinished'); }
-      else setMessage({ kind: 'alert', text: refusal ? label(refusal) : refusedText(reply) });
+      else setMessage({ kind: 'alert', text: refusal ? label(refusal, { invoices: invoicesOf(reply.details) }) : refusedText(reply) });
     } catch (error) { setMessage({ kind: 'alert', text: failedText(error) }); }
     finally { setBusy(false); setSending(false); }
   }

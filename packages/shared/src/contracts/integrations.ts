@@ -132,8 +132,9 @@ export const saveStripeIntegrationRequestSchema = z.strictObject({
 });
 /**
  * Disconnects Stripe: the gym's open Stripe pages are closed, the stored key is deleted and the webhook endpoint removed.
- * Refused while billing is on (`billing_on`), while a payment or refund is in progress (`payments_in_progress`) and while
- * a received Stripe event is still to be processed (`events_pending`). When Stripe refuses the stored key, or it can't be
+ * Refused while billing is on (`billing_on`), while a payment or refund is in progress (`payments_in_progress`), while a
+ * completed Checkout waits for staff (`checkout_review`, with up to five of their invoice numbers in `invoices`) and while a
+ * received Stripe event is still to be processed (`events_pending`). When Stripe refuses the stored key, or it can't be
  * read, open pages can't be closed (`pages_open`): `leavePagesOpen` is the owner's second confirmation, which disconnects
  * anyway. It changes nothing while the pages can be closed.
  */

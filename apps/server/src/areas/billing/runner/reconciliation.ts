@@ -11,6 +11,7 @@ import { knownRefundRelease, recordRefundProvenance, refundEffectSearch } from '
 import { createAbandoned, lockInvoice, terminal, terminalInvoiceStatuses } from '../transitions/store.js';
 import { createDisputeRefundWriter } from '../disputes-refunds.js';
 import { recordExpiredSessions } from '../expired-sessions.js';
+import { refusedPayment, reviewState } from '../refused-checkout.js';
 import { testModeDispute } from '../alerts/disputes.query.js';
 import { assertStripeSnapshot, latestTestSwitchId, stripeSwitchSnapshot, stripeWriteScope, StripeTestModeSwitched,
   withProviderWrites } from '../stripe-writes.js';
@@ -148,6 +149,9 @@ export function createReconciliation(options: Options) {
     if (context.gymId !== gymId) throw new Error('Payment outcome actor gym mismatch');
     if (outcome.status === 'unknown' || (checkout ? outcome.id !== checkout.paymentIntentId : outcome.status === 'pending')) return 'unresolved';
     if (outcome.metadata.gymId !== gymId) return 'unresolved';
+    // A completed Checkout's payment that waits for staff stays listed, and one they settled is never recorded again.
+    const review = await options.transitions.refuseCheckout(context, { outcome });
+    if (review.status !== 'matches') return review.status === 'open' ? 'unresolved' : undefined;
     let paidAt: string;
     if (outcome.status === 'succeeded') {
       // Confirm/cancel responses may omit the Charge timestamp. Resolve it by ID,
@@ -238,6 +242,13 @@ export function createReconciliation(options: Options) {
   }
   async function applyCheckout(gymId: string, id: string, session: CheckoutSession, provider: Payments, context: MutationContext) {
     if (session.metadata.gymId !== gymId || session.mode !== 'payment') return false;
+    let paid: ChargeOutcome | undefined;
+    if (session.status === 'complete') {
+      paid = await provider.findCharge({ kind: 'checkout', id }, { includeSuccessTime: true });
+      // Also for an invoice stuck on a Checkout an earlier release couldn't record: reading it again puts it under review.
+      const review = paid.status === 'unknown' ? null : await options.transitions.refuseCheckout(context, { session, outcome: paid });
+      if (review && review.status !== 'matches') return review.status !== 'open';
+    }
     const invoice = await scope(gymId, async tx => (await tx.select().from(invoices).where(eq(invoices.checkoutSessionId, id)))[0]);
     if (!invoice || session.metadata.invoiceId !== invoice.id) return false;
     if (session.status === 'expired') return scope(gymId, async tx => {
@@ -248,8 +259,7 @@ export function createReconciliation(options: Options) {
       await audit(tx, context, clock, 'billing.runner.checkout_released', 'invoice', current.id, { checkoutSessionId: null, expiredSessionId: id });
       return true;
     });
-    if (session.status !== 'complete') return false;
-    return apply(gymId, await provider.findCharge({ kind: 'checkout', id }, { includeSuccessTime: true }), context);
+    return paid ? apply(gymId, paid, context) : false;
   }
   /** `switched` is the snapshot read before `provider` was resolved; a write to Stripe first compares it. */
   async function object(gymId: string, value: PaymentObject, provider: Payments, switched: string | null): Promise<boolean> {
@@ -257,11 +267,14 @@ export function createReconciliation(options: Options) {
       const outcome = value.object;
       if (outcome.status !== 'pending') return apply(gymId, outcome);
       // Cancel only stale/unconfirmed work; the adapter serializes cancel against confirm and re-reads races.
-      const attempt = await scope(gymId, async tx => {
+      const { attempt, review } = await scope(gymId, async tx => {
         // Under the gym row lock and whatever the key mode: never cancel with a key a switch has since replaced.
         await assertStripeSnapshot(tx, gymId, switched);
-        return (await tx.select().from(paymentAttempts).where(eq(paymentAttempts.paymentIntentId, outcome.id)))[0];
+        return { attempt: (await tx.select().from(paymentAttempts).where(eq(paymentAttempts.paymentIntentId, outcome.id)))[0],
+          review: reviewState(await refusedPayment(tx, outcome.id)) };
       });
+      // A completed Checkout's payment is the payer's to finish or staff's to settle, never work this app left behind.
+      if (review) return review === 'settled';
       if (attempt && (attempt.status === 'processing' || attempt.createdAt.getTime() > clock.now().getTime() - staleAfterMs)) return false;
       const canceled = await provider.cancelCharge(outcome.id);
       if (await apply(gymId, canceled)) return true;
@@ -271,8 +284,10 @@ export function createReconciliation(options: Options) {
     if (value.kind === 'checkout') return applyCheckout(gymId, value.object.id, value.object, provider, system(gymId));
     if (value.kind === 'setup' || value.kind === 'payment_method') return true; // Card collection is webhook-owned.
     // Refunds and disputes are written by the same module as webhook processing, matched through their PaymentIntent.
-    // A payment already recorded needs no processor read.
-    const payment = await writer.recordedPayment(gymId, value.object.chargeId)
+    // A payment already recorded needs no processor read, and neither does one a completed Checkout left for staff.
+    const reviewed = await writer.reviewed(gymId, value.object.chargeId, provider, value.kind === 'dispute' ? value.object : undefined);
+    if (reviewed && reviewed.status !== 'payment') return reviewed.status === 'done';
+    const payment = reviewed?.payment ?? await writer.recordedPayment(gymId, value.object.chargeId)
       ?? (await writer.parentPayment(gymId, provider, value.object.chargeId, success => apply(gymId, success))).payment;
     if (!payment) return false;
     if (value.kind === 'refund') return await writer.refund(gymId, payment, value.object, provider) && value.object.status !== 'pending';

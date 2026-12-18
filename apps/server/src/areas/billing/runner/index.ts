@@ -18,6 +18,7 @@ import type { DisputeRefundOptions } from '../disputes-refunds.js';
 import { assignmentInvoiceCondition, eligibility, isAssignmentInvoice, retryAt, retryDeadlines, skipped, type ChargeMode,
   type Skipped } from './eligibility.js';
 import { abandonedAttempt, createAbandoned, recorded } from '../transitions/store.js';
+import { checkoutReviewReason, openCheckoutReview } from '../refused-checkout.js';
 import { releaseActionNeeded, releaseCheckout } from './releases.js';
 import { dismissChargeFailures, failureCause, openChargeFailures, ReconciliationRequired, reportChargeFailures,
   type ChargeFailureCause } from './failures.js';
@@ -149,6 +150,7 @@ export function createChargeRunner(options: RunnerOptions) {
         if (released === 'paid') return skipped('not_payable');
         if (released === 'processing') return skipped('pending_attempt');
         if (released === 'changed') return skipped('checkout_changed');
+        if (released === 'review') return skipped(checkoutReviewReason);
       }
       const reservation = await reserve(context, invoiceId, mode, null, request.mode === 'retry' ? request.jobId : undefined, switched);
       if (reservation.status === 'switched')
@@ -165,7 +167,8 @@ export function createChargeRunner(options: RunnerOptions) {
       // The invoice still collects with this household's customer and an active saved method.
       const eligible = () => scope(gymId, async tx => {
         const row = (await tx.select().from(invoices).where(eq(invoices.id, invoiceId)))[0];
-        if (!row || !['open', 'past_due'].includes(row.status) || row.checkoutSessionId || row.needsReview) return false;
+        if (!row || !['open', 'past_due'].includes(row.status) || row.checkoutSessionId || row.needsReview
+          || await openCheckoutReview(tx, invoiceId)) return false;
         const home = (await tx.select().from(households).where(eq(households.id, row.householdId)))[0];
         const card = (await tx.select({ id: paymentMethods.id }).from(paymentMethods).where(and(
           eq(paymentMethods.householdId, row.householdId), eq(paymentMethods.processorId, attempt.savedPaymentMethod), isNull(paymentMethods.revokedAt))))[0];

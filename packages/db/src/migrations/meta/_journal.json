@@ -624,6 +624,13 @@
       "when": 1797593264610,
       "tag": "0089_held_debit_state",
       "breakpoints": true
+    },
+    {
+      "idx": 90,
+      "version": "7",
+      "when": 1797600076177,
+      "tag": "0090_checkout_review_state",
+      "breakpoints": true
     }
   ]
 }

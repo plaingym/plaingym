@@ -35,6 +35,7 @@
   "due": "Due {date}",
   "total": "Total",
   "pay": "Pay securely with Stripe",
+  "checkoutReview": "Your payment arrived and the gym is checking it. You don't need to pay again.",
   "paymentPending": "Your payment is being confirmed. Please check again shortly.",
   "card": "Payment card",
   "cardHelp": "Enter your card on Stripe's secure page. Your card will be saved for future gym payments.",

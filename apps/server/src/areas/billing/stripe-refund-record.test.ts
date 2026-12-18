@@ -2,7 +2,7 @@
 import '@hono/zod-openapi';
 import { eq } from 'drizzle-orm';
 import { describe, expect, it, vi } from 'vitest';
-import { billingTransitionEffects, payments as paymentRows, refunds, uuidv7 } from '@plaingym/db';
+import { billingTransitionEffects, invoicePaymentIntents, payments as paymentRows, refunds, uuidv7 } from '@plaingym/db';
 // eslint-disable-next-line database/system-tables -- Test-only: stores and clears the gym's Stripe settings directly.
 import { gyms } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
@@ -490,6 +490,63 @@ describe('a Stripe refund larger than every record', () => {
     await l.report('re_80', 8000, 'failed');
     expect(await l.owed()).toEqual([usd(8000)]);
     expect(await months('2027-06')).toEqual([8000, 0, 0, -8000]);
+  });
+});
+
+describe('a record for a payment Stripe took more for than staff recorded', () => {
+  /** Staff recorded the lesson's $80 from a Checkout that took $120, and the refund of all of it by hand. */
+  async function overpaidLesson() {
+    const l = await cancelledLesson();
+    await db.forGym(l.f.gymId, tx => tx.insert(invoicePaymentIntents).values({ id: uuidv7(), gymId: l.f.gymId, invoiceId: l.invoiceId, kind: 'review',
+      reviewReason: 'checkout_refused', paymentIntentId: l.payment.paymentIntentId!, checkoutSessionId: 'cs_lesson', mismatch: 'amount',
+      reportedAmountCents: 12000, reportedCurrency: 'USD', recordedAt: l.f.clock.now(), resolvedAt: l.f.clock.now(), resolvedCode: 'recorded' }));
+    expect((await l.record()).status).toBe('refunded');
+    return l;
+  }
+
+  it('stands for the refund of all Stripe took, and ends when that fails', async () => {
+    const l = await overpaidLesson(), recorded = await l.refunds();
+    for (let delivery = 0; delivery < 2; delivery++) await l.report('re_all', 12000);
+    expect(await l.refunds()).toEqual(recorded);
+    expect(await l.status()).toBe('refunded');
+    for (let delivery = 0; delivery < 2; delivery++) await l.report('re_all', 12000, 'failed');
+    expect(await l.refunds()).toEqual([{ amountCents: 8000, status: 'failed', processorId: null },
+      { amountCents: 12000, status: 'failed', processorId: 're_all' }]);
+    expect(await l.status()).toBe('paid');
+    expect(await l.owed()).toEqual([usd(8000)]);
+    expect(await l.notices()).toBe(1);
+    // Staff refund and record it again, this time only the lesson's own amount.
+    await l.record();
+    await l.report('re_again', 8000);
+    expect((await l.refunds()).filter(refund => refund.status === 'succeeded')).toEqual([{ amountCents: 8000, status: 'succeeded', processorId: 're_again' }]);
+    expect(await l.status()).toBe('refunded');
+    expect(await l.owed()).toBeUndefined();
+  });
+
+  it('stands for the refund of its own amount, and ends when that fails', async () => {
+    const l = await overpaidLesson();
+    await l.report('re_own', 8000);
+    expect(await l.refunds()).toEqual([{ amountCents: 8000, status: 'succeeded', processorId: 're_own' }]);
+    // The other $40 was never the lesson's.
+    await l.report('re_excess', 4000);
+    expect(await l.refunds()).toEqual([{ amountCents: 8000, status: 'succeeded', processorId: 're_own' }]);
+    for (let delivery = 0; delivery < 2; delivery++) await l.report('re_own', 8000, 'failed');
+    expect(await l.refunds()).toEqual([{ amountCents: 8000, status: 'failed', processorId: 're_own' }]);
+    expect(await l.status()).toBe('paid');
+    expect(await l.owed()).toEqual([usd(8000)]);
+    expect(await l.notices()).toBe(1);
+  });
+
+  it.each([['re_first', 're_second'], ['re_second', 're_first']])('keeps the part the other of two refunds still returns (%s reported failed, beside %s)', async (failing, kept) => {
+    const l = await overpaidLesson();
+    l.inStripe(failing, 6000); l.inStripe(kept, 6000);
+    await l.report(failing, 6000); await l.report(kept, 6000);
+    expect(await l.refunds()).toEqual([{ amountCents: 8000, status: 'succeeded', processorId: null }]);
+    // Stripe returned 60.00 now, 40.00 of it the extra.
+    await l.report(failing, 6000, 'failed');
+    expect((await l.refunds()).filter(refund => refund.status === 'succeeded')).toEqual([{ amountCents: 2000, status: 'succeeded', processorId: null }]);
+    expect(await l.status()).toBe('partially_refunded');
+    expect(await l.owed()).toEqual([usd(6000)]);
   });
 });
 

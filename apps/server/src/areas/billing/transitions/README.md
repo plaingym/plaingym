@@ -129,26 +129,80 @@ transaction), except that a canceled attempt doesn't ignore it, and adds one
 and the household's. A webhook for the intent that arrives later finds its payment
 and is ignored; one that recorded it first leaves this transition ignored.
 
+## A completed Checkout that can't be recorded
+
+`refuseCheckout` (`refused-checkout.ts`) decides whether a completed payment Checkout's payment can be recorded on its
+invoice: the one storing the session, else the one the session or its payment names. Webhooks, reconciliation, the pay
+link and a Stripe disconnect ask it before they record or release anything, after reading Stripe. It locks the gym's
+settings, then the invoice, like `paymentProcessing`, and answers one of four:
+
+| Answer | Meaning |
+| :--- | :--- |
+| `matches` | Nothing to review: the caller records the payment as usual. Also a payment this invoice already has, and a bank debit it already waits for, which has its own reviews (below) |
+| `open` | The payment names another invoice (`invoice`), Stripe customer, `currency` or `amount`, or the page completed with a payment Stripe neither finished nor is settling (`unresolved`). One `checkout_refused` review row holds it, with one audit (`billing.checkout.refused`) and one staff notice naming the invoice and the Stripe payment |
+| `settled` | Staff already decided, or a switch to live cleared it: nothing is recorded, whatever Stripe sends later |
+| `failed` | Stripe took no money: the review ends by itself and the invoice lets go of the session |
+
+Another gym's object is never reviewed: the caller still refuses it. The review row decides, never the audit log, and a
+gym has at most one per Stripe payment, so a replayed or late report never records, notifies or attaches twice.
+While a review is open, the invoice stays `open` or `past_due` and keeps its session, so an earlier release running on
+this database after a rollback also refuses to charge it. Charges (`eligibility`), the void, cash and check payments
+and a new Checkout refuse with the reason `checkout_review`. A review of `unresolved` ends by itself (`matched`) when the
+payment later succeeds and matches; any other waits for staff.
+
+Owners and admins settle the review (`settle-checkout`, `../payments.README.md`) with one of two transitions, each of
+which rechecks under the lock that the review is still open, so two staff members can't settle it twice:
+
+* `recordRefusedCheckout` pays the invoice for its own amount, as `cardSucceeded` does, stores what Stripe took
+  beside it, and puts the dispute the review keeps (below), as Stripe reports it now, on the invoice. It is ignored when
+  a refund or a dispute was reported since Stripe was read.
+* `releaseRefusedCheckout` clears the session if the invoice still stores it, and records nothing. The invoice can be
+  collected, voided or paid by hand, and staff refund the payment in Stripe.
+
+A refund Stripe reports for a payment still waiting only marks the review (`refund_reported_at`), and one for a payment
+let go of records nothing. A dispute of either is kept on the review with its latest status (`disputeRefusedCheckout`,
+`dispute_id`, `dispute_status`, audited as `billing.checkout.refused_disputed`), so its event is done and recording the
+payment finds it however much later that is. Staff get one `checkout_disputed` notice, unless the dispute is already
+final. A payment already recorded on the invoice it names, while the invoice whose page it paid has the review, takes its
+refunds and disputes there as usual, before and after staff let go of that page.
+
+A payment recorded in the invoice's currency takes refunds and disputes like any other, with these differences:
+
+* Stripe took less: the app refunds no more than that (`refund_not_charged`), and the invoice is `refunded`, with its
+  class credits taken back, once all of that is given back.
+* Stripe took more: the invoice never counted that excess (`excessCents`), so refunds made in Stripe give it back first.
+  Their rows always add up to what all of Stripe's refunds of the payment return beyond the excess, so for 150.00 taken
+  for a 100.00 invoice a refund of 50.00 records nothing, and the next one counts in full. The writer passes Stripe's
+  whole list, and `applyOverpaidRefund` records only the part of a refund the others leave. When one fails, what another
+  one's row no longer returns ends too (`canceled`, audited as `billing.refund.replaced`), so the order of the reports
+  never matters. Refunds the app sends, and those staff recorded by hand (below), count in full.
+
+One recorded from another currency can be refunded in Stripe only (`refund_in_stripe_only`). Its refunds add no
+`refunds` row and leave the invoice paid: the review is marked as refunded only while Stripe's succeeded refunds return all it took, so a partial or failed
+one doesn't count. `chargedAmounts` (`../refused-checkout.ts`) turns both rules into what there is to give back of each
+payment, which a cancelled private lesson's refund, what staff still owe (`../alerts/refund-owed.ts`) and a lost
+dispute's share all start from. Switching from test to live ends open reviews (`clearTestReviews`, `test_cleared`).
+
 `createInvoiceTransitions({ scope?, clock?, paymentsFor? })` implements the frozen
 `InvoiceTransitions` interface. Its billing-local type, `BillingInvoiceTransitions`,
 widens `processingFailed` to accept every normalized Checkout failure code and
-adds `releaseProcessing` and `recordFlaggedDebit`. Issued invoices are locked for every payment,
-failure and refund. Processor intent/Charge IDs and local payment/refund UUIDs
-deduplicate commands. Reusing an identity with different money or ownership is
+adds `releaseProcessing`, `recordFlaggedDebit` and the Checkout review's four
+transitions (above). Issued invoices are locked for every payment, failure and
+refund. Processor intent/Charge IDs and local payment/refund UUIDs deduplicate commands. Reusing an identity with different money or ownership is
 a conflict. Payment timestamps can differ between a runner result and a webhook;
 the first accepted timestamp is retained. A missing attempt ID on a Checkout or
 webhook does not bypass a stored intent cancellation, except that a void invoice
 records a late success as a duplicate to refund it. Only `recordFlaggedDebit`
-(above) pays an invoice whose attempt on the intent was canceled.
+and `recordRefusedCheckout` (above) pay an invoice whose attempt on the intent was canceled.
 
 `voidInvoice(context, { invoiceId, reason })` voids an open or past-due invoice.
 Owners and admins use the payments area's `POST /api/billing/invoices/{invoiceId}/void`
 route (`refunds.create`), supplying a nonblank reason of at most 1,000 characters.
 The transition locks the invoice and its pay links in Checkout's lock order,
-refuses any pending or authentication-needed attempt and any stored Checkout
-session or unexpired reservation, and audits `billing.invoice.voided` with the
-reason and before/after state. The payments service's `voidInvoice` releases an
-authentication-needed attempt and a reserved Checkout at Stripe, and clears a
+refuses any pending or authentication-needed attempt, any stored Checkout
+session or unexpired reservation and any open Checkout review (`checkout_review`),
+and audits `billing.invoice.voided` with the reason and before/after state. The
+payments service's `voidInvoice` releases an authentication-needed attempt and a reserved Checkout at Stripe, and clears a
 reservation with no session, before it calls the transition; other callers that
 released nothing still get these refusals. It revokes unused pay links in the same transaction.
 Link creation shares the invoice lock and refuses void invoices; a link created

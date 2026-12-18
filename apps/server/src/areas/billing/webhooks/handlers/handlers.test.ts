@@ -3,7 +3,7 @@ import { createHmac } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { auditEvents, expiredCheckoutSessions, households, invoices, paymentAttempts, paymentMethods, payments, refunds, signedLinks, uuidv7, writeAudit } from '@plaingym/db';
+import { auditEvents, expiredCheckoutSessions, households, invoicePaymentIntents, invoices, paymentAttempts, paymentMethods, payments, refunds, signedLinks, uuidv7, writeAudit } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { TestClock } from '../../../../core/clock.js';
@@ -1367,17 +1367,31 @@ describe('billing webhook handlers with PostgreSQL and Stripe adapter fixtures',
     await expect(f.run('checkout.session.completed', { kind: 'checkout', id: session.id })).rejects.toThrow('customer mismatch');
     expect(await everyRow(f)).toEqual(before);
   });
-  it('still refuses a payment_intent.succeeded and a checkout.session.completed under another Stripe customer that have no stored payment', async () => {
+  it('still refuses a payment_intent.succeeded under another Stripe customer that has no stored payment, and leaves such a completed Checkout to staff', async () => {
     const f = await fixture();
     await db.forGym(f.gymId, tx => tx.update(households).set({ stripeCustomerId: 'cus_household' }).where(eq(households.id, f.household.id)));
     await expect(f.run('payment_intent.succeeded')).rejects.toThrow('customer mismatch');
     const session = await f.provider.createCheckout({ mode: 'payment', amount: 10000, currency: 'usd', invoiceId: f.invoice.id,
       customerId: 'cus_fixture', successUrl: 'https://gym.example.invalid/ok', cancelUrl: 'https://gym.example.invalid/cancel',
       saveForOffSession: false, idempotencyKey: 'checkout-unrecorded' });
-    f.transport.completeCheckout(session.id);
-    await expect(f.run('checkout.session.completed', { kind: 'checkout', id: session.id })).rejects.toThrow('customer mismatch');
+    const intent = f.transport.completeCheckout(session.id);
+    await f.run('checkout.session.completed', { kind: 'checkout', id: session.id });
     const rows = await f.read();
     expect(rows.payments).toEqual([]); expect(rows.invoice.status).toBe('open');
+    expect(await db.forGym(f.gymId, tx => tx.select().from(invoicePaymentIntents))).toMatchObject([{ invoiceId: f.invoice.id,
+      paymentIntentId: intent.id, reviewReason: 'checkout_refused', mismatch: 'customer', resolvedAt: null }]);
+  });
+  it('still refuses a completed Checkout whose session or payment belongs to another gym, and stores nothing', async () => {
+    const f = await fixture(), checkout = (key: string) => f.provider.createCheckout({ mode: 'payment', amount: 9000, currency: 'usd', invoiceId: f.invoice.id,
+      customerId: 'cus_fixture', successUrl: 'https://gym.example.invalid/ok', cancelUrl: 'https://gym.example.invalid/cancel',
+      saveForOffSession: false, idempotencyKey: key });
+    const foreign = { gym_id: uuidv7(), invoice_id: f.invoice.id }, before = await everyRow(f);
+    const session = await checkout('checkout-foreign-session'), payment = await checkout('checkout-foreign-payment');
+    f.transport.completeCheckout(session.id); f.transport.objects.get(session.id)!.metadata = foreign;
+    f.transport.completeCheckout(payment.id).metadata = foreign;
+    for (const { id } of [session, payment]) await expect(f.run('checkout.session.completed', { kind: 'checkout', id })).rejects.toThrow();
+    expect(await everyRow(f)).toEqual(before);
+    expect(await db.forGym(f.gymId, tx => tx.select().from(invoicePaymentIntents))).toEqual([]);
   });
   it('still refuses a refund or dispute of an intent under another Stripe customer that has no recorded payment', async () => {
     const f = await fixture();

@@ -77,6 +77,7 @@ it.each([
 
 it.each([
   ['checkout_in_progress', 'A payment was started at the same time, perhaps in another tab. Please try again.'],
+  ['checkout_review', "Your payment arrived and the gym is checking it. You don't need to pay again."],
   ['other_reason', "That didn't work. Please try again."],
 ])('words a 409 Checkout refusal with reason %s', async (reason, alert) => {
   const invoice: PortalInvoice = { id: id(7), number: 7, kind: 'one_off', status: 'open', dueOn: '2026-10-20', amountCents: 2500, currency: 'USD', paidAt: null };

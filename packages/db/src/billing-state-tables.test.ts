@@ -125,6 +125,27 @@ describe('billing state tables', () => {
     expect(await write(gymA)).toEqual([{ failureCode: 'declined', staffReleased: true }]);
   });
 
+  it('keeps one refused Checkout per payment in a gym, with its session, its mismatch and what Stripe reports', async () => {
+    const invoice = await factory('invoices', gymA), other = await factory('invoices', gymA), paymentIntentId = 'pi_' + uuidv7();
+    const review = { kind: 'review', sequence: null, reviewReason: 'checkout_refused', paymentIntentId } as const;
+    // More than an integer column holds: Stripe reports a small-valued currency's amounts in the same minor units.
+    const found = { checkoutSessionId: 'cs_1', mismatch: 'currency', reportedAmountCents: 3_000_000_000, reportedCurrency: 'COP' } as const;
+    const intent = (values: Partial<typeof invoicePaymentIntents.$inferInsert>) => factory('invoicePaymentIntents', gymA, { invoiceId: invoice.id, ...review, ...values });
+    const refused = (name: string) => ({ cause: { code: '23514', constraint_name: 'invoice_payment_intents_' + name + '_check' } });
+    for (const missing of Object.keys(found)) await expect(intent({ ...found, [missing]: null })).rejects.toMatchObject(refused('refused'));
+    await expect(intent({ ...found, mismatch: 'unknown' as 'amount' })).rejects.toMatchObject(refused('mismatch'));
+    await expect(intent({ ...found, reviewReason: 'pending' })).rejects.toMatchObject(refused('refused'));
+    await expect(intent({ reviewReason: 'pending', refundReportedAt: new Date() })).rejects.toMatchObject(refused('refund_reported'));
+    const dispute = { disputeId: 'dp_1', disputeStatus: 'open' };
+    for (const missing of Object.keys(dispute)) await expect(intent({ ...found, ...dispute, [missing]: null })).rejects.toMatchObject(refused('dispute'));
+    await expect(intent({ reviewReason: 'pending', ...dispute })).rejects.toMatchObject(refused('dispute'));
+    await expect(intent({ ...found, paymentIntentId: 'pi_' + uuidv7(), ...dispute })).resolves.toMatchObject(dispute);
+    await expect(intent(found)).resolves.toMatchObject({ ...found, refundReportedAt: null, disputeId: null, disputeStatus: null, resolvedAt: null });
+    // Settled or not, on this invoice or another: the payment is never reviewed twice. Another gym has its own.
+    await expect(intent({ ...found, invoiceId: other.id })).rejects.toMatchObject(rejected('23505'));
+    await expect(factory('invoicePaymentIntents', gymB, { ...review, ...found })).resolves.toMatchObject({ paymentIntentId });
+  });
+
   it('stamps a member\'s household join with the database\'s own time, in its own gym only', async () => {
     const createdAt = new Date('2025-01-01T00:00:00Z'), home = await factory('households', gymA);
     const first = await factory('members', gymA, { householdId: home.id, createdAt }), second = await factory('members', gymA, { householdId: home.id, createdAt });

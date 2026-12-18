@@ -22,12 +22,13 @@ import { HelpTip } from '../../../components/ui/help-tip.js';
 import { Disclosure } from '../../../components/ui/disclosure.js';
 import { CustomerCardImport } from './customer-cards.js';
 import { CardList } from './card-list.js';
+import { CheckoutChoice, CheckoutReviewNotice, type CheckoutWay } from './settle-checkout.js';
 
 /** `settleDebit`: the owner-only record of a settled bank debit flagged for its Stripe customer. */
 export interface InvoiceAccess { record: boolean; refund: boolean; links: boolean; settleDebit?: boolean }
 /** How long a pay link sent or shown from here works. */
 const payLinkDays = 7;
-type Action = { kind: 'cash' | 'charge' | 'link' | 'receipt' | 'viewReceipt' | 'releaseHold' | 'releaseProcessing' | 'recordDebit' | 'voidInvoice' } | { kind: 'refund'; payment: Payment }
+type Action = { kind: 'cash' | 'charge' | 'link' | 'receipt' | 'viewReceipt' | 'releaseHold' | 'releaseProcessing' | 'recordDebit' | 'voidInvoice' | 'settleCheckout' } | { kind: 'refund'; payment: Payment }
   | { kind: 'stripeRefund'; amountCents: number };
 /** A payment as the invoice detail sends it, with what a lost dispute took of it. */
 type Payment = InvoiceDetail['payments'][number];
@@ -36,6 +37,8 @@ const recordErrors: Record<string, string> = { debit_open: 'errors.record_debit_
   payments_unavailable: 'errors.record_unavailable' };
 const recordError = (error: unknown) => error instanceof InvoiceRequestError && recordErrors[error.reason]
   ? text(recordErrors[error.reason]!) : invoiceError(error);
+const settleError = (error: unknown) => error instanceof InvoiceRequestError && error.reason === 'payments_unavailable'
+  ? text('errors.settle_unavailable') : invoiceError(error);
 export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClient, onCreditChange, showCardImport = true }: {
   gymId: string; invoiceId: string; access: InvoiceAccess; client?: InvoiceClient; onCreditChange?: () => void; showCardImport?: boolean;
 }) {
@@ -77,8 +80,15 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
   const debitKey = ['flaggedDebit', gymId, invoiceId];
   const debitCheck = useQuery({ queryKey: debitKey, queryFn: async () => (await client.recordFlaggedDebit(invoiceId)).debit,
     enabled: action?.kind === 'recordDebit', retry: false, staleTime: 0, gcTime: 0 });
+  // A completed Checkout's payment, read the same way, and what staff chose it was for.
+  const checkoutKey = ['refusedCheckout', gymId, invoiceId], [way, setWay] = useState<CheckoutWay | null>(null);
+  const checkoutCheck = useQuery({ queryKey: checkoutKey, queryFn: async () => (await client.settleCheckout(invoiceId)).payment,
+    enabled: action?.kind === 'settleCheckout', retry: false, staleTime: 0, gcTime: 0 });
+  // A failed re-read keeps the earlier answer as data: it is no longer Stripe's current one.
+  const checkedPayment = checkoutCheck.isError ? undefined : checkoutCheck.data ?? undefined;
+  const settling = way && checkedPayment && !checkoutCheck.isFetching && (way === 'record' ? checkedPayment.canRecord : checkedPayment.canRelease) ? way : null;
   // The clicked button, not `document.activeElement`: Safari and Firefox on macOS don't focus a clicked button, which would leave the page body as the opener.
-  function open(next: Action, event: MouseEvent<HTMLElement>) { if (next.kind === 'recordDebit') cache.removeQueries({ queryKey: debitKey }); linkSend.reset(); succeeded.current = false; trigger.current = event.currentTarget; setError(''); setMessage(''); setFocusMessage(false); setUrl(''); setDraft(false); setDiscard(false); setShowLink(false); setAction(next); }
+  function open(next: Action, event: MouseEvent<HTMLElement>) { if (next.kind === 'recordDebit') cache.removeQueries({ queryKey: debitKey }); if (next.kind === 'settleCheckout') cache.removeQueries({ queryKey: checkoutKey }); setWay(null); linkSend.reset(); succeeded.current = false; trigger.current = event.currentTarget; setError(''); setMessage(''); setFocusMessage(false); setUrl(''); setDraft(false); setDiscard(false); setShowLink(false); setAction(next); }
   /** Focus returning to the button that opened the form would scroll a phone past the message above the invoice. */
   function stayOnMessage() { trigger.current = null; setFocusMessage(true); }
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -111,6 +121,12 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
         await client.recordFlaggedDebit(invoiceId, { paymentIntentId: checked.paymentIntentId, stripeCustomerId: checked.stripeCustomerId });
         creditChanged = true;
         setMessage(text('debitRecorded'));
+      }
+      if (action.kind === 'settleCheckout') {
+        if (!settling || !checkedPayment) return;
+        await client.settleCheckout(invoiceId, { paymentIntentId: checkedPayment.paymentIntentId, action: settling });
+        creditChanged = settling === 'record';
+        setMessage(text(settling === 'record' ? 'checkoutRecorded' : 'checkoutReleased'));
       }
       if (action.kind === 'voidInvoice') {
         await client.call('voidInvoice', { reason: String(form.get('reason') ?? '') }, { invoiceId });
@@ -158,17 +174,20 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
       if (action.kind !== 'link') { succeeded.current = true; setUnread(action.kind !== 'receipt' && cache.getQueryState(key)?.status === 'error'); setAction(null); }
     } catch (error) {
       if (error instanceof AmountInputError) { setError(text(error.reason === 'step' ? 'errors.refund_off_step' : 'errors.invalid_amount')); return; }
-      setError(action.kind === 'recordDebit' ? recordError(error)
+      setError(action.kind === 'recordDebit' ? recordError(error) : action.kind === 'settleCheckout' ? settleError(error)
         : action.kind === 'releaseProcessing' && error instanceof InvoiceRequestError && error.reason === 'payments_unavailable'
           ? text('errors.release_unavailable') : invoiceError(error));
       // Stripe answered differently from the check shown: show its current answer to check again.
       if (action.kind === 'recordDebit' && error instanceof InvoiceRequestError && error.reason === 'debit_changed') void debitCheck.refetch();
+      if (action.kind === 'settleCheckout') { setWay(null); void checkoutCheck.refetch(); }
       await cache.invalidateQueries({ queryKey: key });
     } finally { setBusy(false); }
   }
   if (detail.isPending) return <LoadingState/>;
   if (!detail.data) return <ErrorState onRetry={() => void detail.refetch()}/>;
-  const data = detail.data, invoice = data.invoice, collectible = ['open', 'past_due'].includes(invoice.status);
+  const data = detail.data, invoice = data.invoice, unpaid = ['open', 'past_due'].includes(invoice.status);
+  // The server refuses every way of collecting or voiding while a completed Checkout waits, so none is offered.
+  const collectible = unpaid && !data.checkoutReview;
   const stripeRefundLeft = access.refund ? data.stripeRefundLeftCents : undefined;
   // The method list shows a default the run can't charge, so the disabled Charge button says why.
   const unchargedReason = allCards.data === 'uncharged';
@@ -193,10 +212,12 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
         <div><dt>{text('dueOn')}</dt><dd>{calendarDateLabel(invoice.dueOn)}</dd></div>
       </dl>
       {showsReviewHold(invoice) && <Alert variant="warning">{text('needsReview')}</Alert>}
+      {data.checkoutReview && !unread && <CheckoutReviewNotice review={data.checkoutReview} blocked={unpaid}
+        onSettle={access.refund ? event => open({ kind: 'settleCheckout' }, event) : undefined}/>}
       {!unread && <div className="flex flex-col flex-wrap gap-2 sm:flex-row">
         {collectible && access.record && <><Button onClick={event => open({ kind: 'cash' }, event)}>{text('recordCash')}</Button><Button variant="outline" disabled={invoice.needsReview || allCards.data !== 'chargeable'}
           aria-describedby={unchargedReason || invoice.needsReview ? chargeReason : undefined} onClick={event => open({ kind: 'charge' }, event)}>{text('charge')}</Button></>}
-        {collectible && invoice.needsReview && access.refund && <Button variant="outline" onClick={event => open({ kind: 'releaseHold' }, event)}>{text('releaseHold')}</Button>}
+        {unpaid && invoice.needsReview && access.refund && <Button variant="outline" onClick={event => open({ kind: 'releaseHold' }, event)}>{text('releaseHold')}</Button>}
         {invoice.status === 'processing' && access.refund && data.debitFlagged === true && <Button variant="outline" onClick={event => open({ kind: 'releaseProcessing' }, event)}>{text('releaseProcessing')}</Button>}
         {invoice.status === 'processing' && access.settleDebit && data.debitMismatch === true && <Button variant="outline" onClick={event => open({ kind: 'recordDebit' }, event)}>{text('recordDebit')}</Button>}
         {collectible && invoice.amountCents > 0 && access.links && <Button variant="outline" onClick={event => open({ kind: 'link' }, event)}>{text('payLink')}</Button>}
@@ -216,11 +237,12 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
     <PageSection title={text('payments')}>
       {!data.payments.length && <EmptyState title={text('noPayments')}/>}
       <StackedList>{data.payments.map(payment => {
-        const reserved = data.refunds.filter(r => r.paymentId === payment.id && !refundReleased(r)).reduce((sum, r) => sum + r.amountCents, 0);
+        const reserved = data.refunds.filter(r => r.paymentId === payment.id && !refundReleased(r)).reduce((sum, r) => sum + r.amountCents, 0) + (payment.notChargedCents ?? 0);
         return <StackedItem key={payment.id}><span>{text(payment.method)} · {money(payment.amountCents, payment.currency)}</span>
           <span className="text-sm text-muted-foreground">{instantLabel(payment.paidAt)}</span>
           {payment.reference && <p>{payment.reference}</p>}
-          {access.refund && !unread && reserved < payment.amountCents && <Button variant="outline" onClick={event => open({ kind: 'refund', payment }, event)}>{text('refund')}</Button>}
+          {access.refund && payment.refundInStripeOnly && <p className="text-sm text-muted-foreground">{text('refundInStripeOnly')}</p>}
+          {access.refund && !unread && !payment.refundInStripeOnly && reserved < payment.amountCents && <Button variant="outline" onClick={event => open({ kind: 'refund', payment }, event)}>{text('refund')}</Button>}
         </StackedItem>;
       })}</StackedList>
       {data.refunds.length > 0 && <StackedList aria-label={text('refunds')}>{data.refunds.map(r => <StackedItem key={r.id}>{money(r.amountCents, r.currency)} · {text(r.status)}{r.reason && <p>{r.reason === refundedInStripeReason ? text('stripeRefundReason') : r.reason}</p>}</StackedItem>)}</StackedList>}
@@ -246,7 +268,7 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
           {action.kind === 'cash' && <p>{text('cashHelp', { amount: amountDue })}</p>}
           {action.kind === 'releaseHold' && <p>{text(allCards.data === 'none' || allCards.data === 'uncharged' ? 'releaseHoldHelpNoCard' : 'releaseHoldHelp', { amount: amountDue })}</p>}
           {action.kind === 'releaseProcessing' && <p>{text('releaseProcessingHelp')}</p>}
-          {action.kind === 'stripeRefund' && <p>{text('stripeRefundHelp', { amount: money(action.amountCents, invoice.currency) })}</p>}
+          {action.kind === 'stripeRefund' && <p>{text(data.payments.some(payment => payment.refundInStripeOnly) ? 'stripeRefundCurrencyHelp' : 'stripeRefundHelp', { amount: money(action.amountCents, invoice.currency) })}</p>}
           {action.kind === 'recordDebit' && <>
             <p>{text('recordDebitHelp')}</p>
             {debitCheck.isPending ? <LoadingState/> : debitCheck.data && !debitCheck.isError ? <dl className="grid min-w-0 gap-3 sm:grid-cols-2">
@@ -256,6 +278,11 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
               <div className="min-w-0"><dt>{text('debitHouseholdCustomer')}</dt><dd className="break-all font-mono text-sm">{debitCheck.data.householdCustomerId ?? text('debitNoCustomer')}</dd></div>
               <div><dt>{text('debitSettledAt')}</dt><dd>{instantLabel(debitCheck.data.settledAt)}</dd></div>
             </dl> : <ErrorState title={text('debitCheckFailed')} message={recordError(debitCheck.error)} onRetry={() => void debitCheck.refetch()}/>}
+          </>}
+          {action.kind === 'settleCheckout' && <>
+            <p>{text('settleCheckoutHelp')}</p>
+            {checkoutCheck.isPending ? <LoadingState/> : checkedPayment ? <CheckoutChoice payment={checkedPayment} invoice={invoice} way={way} onChange={setWay}/>
+              : <ErrorState title={text('checkoutCheckFailed')} message={settleError(checkoutCheck.error)} onRetry={() => void checkoutCheck.refetch()}/>}
           </>}
           {action.kind === 'cash' && <>
             <Label className="block">{text('method')}<Select name="method"><option value="cash">{text('cash')}</option><option value="check">{text('check')}</option></Select></Label>
@@ -270,6 +297,8 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
             {action.payment.method === 'card' && <Disclosure summary={text('pendingRefundsTitle')}>{text('pendingRefunds')}</Disclosure>}
             {action.payment.lostToDisputeCents !== undefined && <p>
               {text('lostToDisputeHelp', { amount: money(action.payment.lostToDisputeCents, action.payment.currency) })}</p>}
+            {action.payment.notChargedCents !== undefined && <p>
+              {text('notChargedHelp', { amount: money(action.payment.notChargedCents, action.payment.currency) })}</p>}
             <Label className="block">{text('amount')}<Input name="amount" required inputMode="decimal" defaultValue={minorUnitsToInput(refundable(data, action.payment), action.payment.currency)}/></Label>
             <Label className="block">{text('reason')}<Input name="reason"/></Label>
           </>}
@@ -297,8 +326,8 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
           {url && <Label className="block">{text('linkReady')}<Input readOnly value={url} onFocus={event => event.target.select()}/></Label>}
         </fieldset>
         <div className="flex flex-col gap-2 sm:flex-row">
-          {!url && <Button type="submit" className="w-full sm:w-auto" variant={action.kind === 'voidInvoice' || action.kind === 'refund' ? 'destructive' : 'default'} disabled={busy || (action.kind === 'recordDebit' && (!debitCheck.data || debitCheck.isError || debitCheck.isFetching))}>
-            {busy ? text('saving') : uncertain ? text('sendAgain') : submitLabel(action, showLink, amountDue, invoice.currency)}</Button>}
+          {!url && <Button type="submit" className="w-full sm:w-auto" variant={action.kind === 'voidInvoice' || action.kind === 'refund' ? 'destructive' : 'default'} disabled={busy || (action.kind === 'recordDebit' && (!debitCheck.data || debitCheck.isError || debitCheck.isFetching)) || (action.kind === 'settleCheckout' && !settling)}>
+            {busy ? text('saving') : uncertain ? text('sendAgain') : submitLabel(action, showLink, amountDue, invoice.currency, way)}</Button>}
           {back}
         </div>
       </form>}
@@ -306,8 +335,9 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
   </div>;
 }
 /** The action's button names its result, with the amount where the action fixes it (`docs/ui-guidelines.md`, A4). */
-function submitLabel(action: Action, showLink: boolean, amount: string, currency: string) {
+function submitLabel(action: Action, showLink: boolean, amount: string, currency: string, way: CheckoutWay | null) {
   switch (action.kind) {
+    case 'settleCheckout': return way ? text(way === 'record' ? 'submit.recordCheckout' : 'submit.releaseCheckout', { amount }) : text('confirm');
     case 'cash': return text('submit.cash', { amount });
     case 'charge': return text('submit.charge', { amount });
     case 'stripeRefund': return text('submit.stripeRefund', { amount: money(action.amountCents, currency) });
@@ -326,9 +356,12 @@ function memberSmsRefusal(person: Member, household?: Household) {
     || person.email?.trim().toLowerCase() !== household.email.trim().toLowerCase()
     ? ' — ' + text('smsPayerOnly') : '';
 }
-/** What the app may still refund of a payment: less its refunds kept and what a lost dispute took, which the server refuses. */
+/**
+ * What the app may still refund of a payment: less its refunds kept, what Stripe never took, and what a lost dispute took
+ * of the rest, which the server refuses.
+ */
 function refundable(data: InvoiceDetail, payment: Payment) {
-  return Math.max(0, payment.amountCents - (payment.lostToDisputeCents ?? 0)
+  return Math.max(0, payment.amountCents - (payment.lostToDisputeCents ?? 0) - (payment.notChargedCents ?? 0)
     - data.refunds.filter(r => r.paymentId === payment.id && !refundReleased(r)).reduce((sum, r) => sum + r.amountCents, 0));
 }
 function LineItems({ data }: { data: InvoiceDetail }) {

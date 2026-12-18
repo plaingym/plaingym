@@ -2,7 +2,7 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { asc, desc, eq } from 'drizzle-orm';
-import { auditEvents, gymStripeStates, gyms, households, invoiceDisputeRecords, invoices, paymentAttempts, paymentMethods, payments,
+import { auditEvents, gymStripeStates, gyms, households, invoiceDisputeRecords, invoicePaymentIntents, invoices, paymentAttempts, paymentMethods, payments,
   stripeCustomerCreations, uuidv7, type Transaction }
   from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
@@ -427,6 +427,24 @@ describe('Settings → Payments: test to live', () => {
     expect(await snapshot(gymId)).toEqual(state);
     expect(await audits(gymId, 'billing.card.default_changed')).toEqual(changed);
   });
+  it('ends a completed test Checkout that waited for staff, so its invoice can be collected with the live key', async () => {
+    const gymId = uuidv7(), reviews = () => database.forGym(gymId, tx => tx.select().from(invoicePaymentIntents));
+    await factory('gyms', gymId);
+    const user = await factory('authUser', gymId), app = server({ gymId, userId: user.id });
+    expect((await saveTo(app, 'rk_test_refusedcheckout')).status).toBe(200);
+    const bill = await factory('invoices', gymId, { status: 'open', number: 1, checkoutSessionId: 'cs_test_done', checkoutExpiresAt: clock.now() });
+    const review = { invoiceId: bill.id, kind: 'review', sequence: null, reviewReason: 'checkout_refused', checkoutSessionId: 'cs_test_done',
+      mismatch: 'amount', reportedAmountCents: 9000, reportedCurrency: 'USD' } as const;
+    const waiting = await factory('invoicePaymentIntents', gymId, review);
+    const settled = await factory('invoicePaymentIntents', gymId, { ...review, checkoutSessionId: 'cs_test_old', resolvedAt: clock.now(), resolvedCode: 'released' });
+    expect((await saveTo(app, 'rk_live_refusedcheckout', { clearTestData: true })).status).toBe(200);
+    const rows = await reviews();
+    expect(rows.find(row => row.id === waiting.id)).toMatchObject({ resolvedCode: 'test_cleared', resolvedAt: expect.any(Date) });
+    expect(rows.find(row => row.id === settled.id)).toEqual(settled);
+    expect(await audits(gymId, 'billing.checkout.refused_ended')).toMatchObject([{ targetId: bill.id }]);
+    expect(await database.forGym(gymId, tx => tx.select({ sessionId: invoices.checkoutSessionId }).from(invoices))).toEqual([{ sessionId: null }]);
+  });
+
   it('keeps an imported default when the switch revokes only a non-default card', async () => {
     const gymId = uuidv7();
     await factory('gyms', gymId);

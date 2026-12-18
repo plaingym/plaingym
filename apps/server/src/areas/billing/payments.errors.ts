@@ -13,6 +13,7 @@ const skipMessages = {
   off_step: 'Invoice amount is finer than a card charge in its currency allows; record a manual payment',
   // Only automatic collection skips these; a staff charge still uses the saved method.
   manual_collection: 'The household pays at the gym; record a manual payment',
+  checkout_review: 'A completed Checkout of this invoice must be settled first',
 } satisfies Record<SkipReason, string>;
 export function chargeSkipped(reason: SkipReason): never { return paymentConflict(reason, skipMessages[reason]); }
 export function paymentConflict(reason: string, message: string): never { throw new AppError('conflict', message, { reason: [reason] }); }

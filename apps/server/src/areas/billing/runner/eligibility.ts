@@ -8,6 +8,7 @@ import { addDays, localDate, zonedInstant } from '@plaingym/shared/time';
 import type { GymSettings } from '../../../core/interfaces/gym-settings.js';
 import { isAssignmentInvoice } from '../assignment-invoices.js';
 import { defaultRefusal } from '../payments.mutations.js';
+import { checkoutReviewReason, openCheckoutReview } from '../refused-checkout.js';
 import { abandonedAttempt } from '../transitions/store.js';
 import { bankAttemptsExhausted } from '../transitions/bank.js';
 export { assignmentInvoiceCondition, isAssignmentInvoice } from '../assignment-invoices.js';
@@ -15,7 +16,7 @@ export { assignmentInvoiceCondition, isAssignmentInvoice } from '../assignment-i
 export type ChargeMode = 'automatic' | 'retry' | 'staff';
 export type SkipReason = 'billing_disabled' | 'not_payable' | 'needs_review' | 'pending_attempt' | 'no_saved_card'
   | 'already_attempted' | 'outside_retry_window' | 'not_auto_collectable' | 'not_due' | 'checkout_changed'
-  | 'reservation_lost' | 'action_required' | 'collection_changed' | 'below_minimum' | 'off_step' | 'manual_collection';
+  | 'reservation_lost' | 'action_required' | 'collection_changed' | 'below_minimum' | 'off_step' | 'manual_collection' | 'checkout_review';
 export const skipped = (reason: SkipReason) => ({ status: 'skipped' as const, reason });
 export type Skipped = ReturnType<typeof skipped>;
 export interface Eligible {
@@ -31,6 +32,8 @@ export async function eligibility(tx: Transaction, gym: GymSettings, clock: Cloc
   const query = tx.select().from(invoices).where(eq(invoices.id, invoiceId));
   const invoice = (await (lock ? query.for('update') : query))[0];
   if (!invoice || !['open', 'past_due'].includes(invoice.status)) return skipped('not_payable');
+  // Stripe may hold this invoice's money already: staff say first whether a completed Checkout paid it.
+  if (await openCheckoutReview(tx, invoice.id)) return skipped(checkoutReviewReason);
   if (invoice.needsReview) return skipped('needs_review');
   if (mode !== 'staff' && invoice.dueOn > localDate(clock.now(), gym.timezone)) return skipped('not_due');
   if (mode === 'automatic' && invoice.kind !== 'cycle' && !await isAssignmentInvoice(tx, invoiceId))

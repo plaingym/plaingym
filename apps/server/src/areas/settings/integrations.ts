@@ -34,6 +34,7 @@ import { signedLinkSessionsCatchup } from '../billing/signed-link-sessions.catch
 import { endErasedCustomerLinks } from '../members/erasure-redaction.query.js';
 import { promoteDefaultCard } from '../billing/payments.mutations.js';
 import { recordStripeSave, recordTestSwitch, stripeTestClearedAction as testClearedAction } from '../billing/stripe-writes.js';
+import { clearTestReviews } from '../billing/transitions/refused-checkout.js';
 import { testCleared } from '../billing/transitions/store.js';
 import { configuredWebhookInbox } from '../billing/webhooks/inbox.jobs.js';
 import { importedOnly, linkedCustomer, readsStripeReference, savedStripeMode, stripeReference, testCards } from './integrations.query.js';
@@ -42,7 +43,7 @@ import { readEmailSendFailure, type EmailSendFailure } from './email-status.js';
 import { createGoogleClientResolver, encryptGoogleConfig, readGoogleConfig, requireGoogleClient, type CheckGoogle } from './google-login.js';
 import { readStoredSecret } from './unreadable-secret.js';
 import { requireBackupDestination, type CheckBackupDestination } from './backup-destination.js';
-import { createStripeDisconnect } from './integrations.disconnect.js';
+import { createStripeDisconnect, type StripeDisconnectTransitions } from './integrations.disconnect.js';
 import { createSmsIntegration, type SmsIntegrationOptions } from './integrations.sms.js';
 import { stripeStateCatchup } from './stripe-state.catchup.js';
 
@@ -96,6 +97,8 @@ export interface IntegrationsOptions {
   requestSnapshot?: (key: string) => Promise<void>;
   /** Proves a new backup destination answers with its credentials before a key is made for it; tests replace it. */
   checkDestination?: CheckBackupDestination;
+  /** The runtime's invoice transitions, so staff are told at once about a completed Checkout a Stripe disconnect can't record. */
+  transitions?: StripeDisconnectTransitions;
   clock?: Clock; scope?: typeof forGym;
   /** Tests replace SMTP delivery, Stripe provisioning and the Stripe transport used to identify an account. */
   sendTest?: SendSmtpTest; provisioner?: StripeProvisionerFactory; transport?: (key: string) => PaymentTransport;
@@ -320,6 +323,8 @@ export function createIntegrationsService(options: IntegrationsOptions) {
     for (let index = 0; index < sessions.length; index += 500)
       await tx.update(invoices).set({ checkoutSessionId: null, checkoutExpiresAt: null })
         .where(inArray(invoices.id, sessions.slice(index, index + 500).map((row) => row.id)));
+    // A completed test Checkout that still waited for staff took no money, and the live key can't read it.
+    await clearTestReviews(tx, { gymId, actor: { kind: 'user', userId } }, clock);
     const actionNeeded = await tx.select({ id: paymentAttempts.id, intentId: paymentAttempts.paymentIntentId, declineCode: paymentAttempts.declineCode })
       .from(paymentAttempts)
       .where(eq(paymentAttempts.status, 'requires_action'))
@@ -479,7 +484,7 @@ export function createIntegrationsService(options: IntegrationsOptions) {
   const sms = createSmsIntegration({ key: options.key, scope, clock, tenancy: options.config.tenancy, sandbox,
     assertChangeable: () => assertChangeable('sms'), userOf, assertCurrent, save, ...(options.smsFactory ? { smsFactory: options.smsFactory } : {}) });
   const disconnectStripe = createStripeDisconnect({ key: options.key, scope, clock, transportFor, origin: options.origin, connection: stripe, save,
-    openSetups, caughtUp, paymentsInProgress, rowBusy });
+    openSetups, caughtUp, paymentsInProgress, rowBusy, ...(options.transitions ? { transitions: options.transitions } : {}) });
   return {
     async bankDebitStatus(gymId: string) {
       return scope(gymId, async tx => {

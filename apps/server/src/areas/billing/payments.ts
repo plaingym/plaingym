@@ -23,6 +23,8 @@ import { hasOpenDispute } from './disputes-refunds.js';
 import { lostToDispute, owedBackInvoiceCondition } from './alerts/refund-owed.js';
 import { chargeSkipped, paymentConflict, paymentUnavailable } from './payments.errors.js';
 import { createPaymentMutations } from './payments.mutations.js';
+import { checkoutReviewReason, openCheckoutReview, recordedCheckouts, unrefundable } from './refused-checkout.js';
+import { createCheckoutSettlement } from './refused-checkout.settle.js';
 import { createStripeRefundRecord, stripeRefundLeft } from './stripe-refund-record.js';
 
 export interface PaymentOptions {
@@ -70,6 +72,7 @@ export async function requireCollectible(tx: Transaction, invoice: typeof invoic
   if (['paid', 'partially_refunded', 'refunded'].includes(invoice.status)) paymentConflict('already_paid', 'Invoice is already paid');
   if (!['open', 'past_due'].includes(invoice.status)) paymentConflict('not_payable', 'Invoice is not available for collection');
   if (hasOpenDispute(invoice)) paymentConflict('open_dispute', 'Invoice has an open dispute');
+  if (await openCheckoutReview(tx, invoice.id)) chargeSkipped(checkoutReviewReason);
   if (invoice.checkoutSessionId) paymentConflict('checkout_changed', 'Resolve the existing Checkout before recording another payment');
   if ((await tx.select({ id: paymentAttempts.id }).from(paymentAttempts).where(and(eq(paymentAttempts.invoiceId, invoice.id),
     inArray(paymentAttempts.status, ['pending', 'processing', 'requires_action']))).limit(1)).length) chargeSkipped('pending_attempt');
@@ -84,7 +87,7 @@ async function flaggedDebit(tx: Transaction, row: typeof invoices.$inferSelect):
   return findings.some(event => (event.after as { paymentIntentId?: unknown } | null)?.paymentIntentId === latest) ? latest : null;
 }
 /** Stripe rejected the gym's key itself (rolled or revoked). */
-const rejectedKey = (error: unknown) => {
+export const rejectedKey = (error: unknown) => {
   if (typeof error !== 'object' || error === null) return false;
   const { type, statusCode } = error as { type?: unknown; statusCode?: unknown };
   return type === 'StripeAuthenticationError' || statusCode === 401;
@@ -175,22 +178,29 @@ export function createPaymentService(options: PaymentOptions = {}) {
       const stripeRefundLeftCents = await stripeRefundLeft(tx, id);
       // What a lost dispute took of each payment, which a refund the app makes can't take again (`applyRefund`).
       const lost = await lostToDispute(tx, id);
+      const review = await openCheckoutReview(tx, id), settled = await recordedCheckouts(tx, id);
       const withLost = (payment: typeof paid[number]) => {
         const lostToDisputeCents = lost(payment);
-        return { ...presentPayment(payment), ...(lostToDisputeCents > 0 ? { lostToDisputeCents } : {}) };
+        const { stripeOnly, notChargedCents } = unrefundable(payment, settled.get(payment.paymentIntentId ?? ''));
+        return { ...presentPayment(payment), ...(lostToDisputeCents > 0 ? { lostToDisputeCents } : {}),
+          ...(stripeOnly ? { refundInStripeOnly: true as const } : {}), ...(notChargedCents ? { notChargedCents } : {}) };
       };
       return c.invoiceDetailSchema.parse({ invoice: presentInvoice(row), debitFlagged, debitMismatch, ...(stripeRefundLeftCents ? { stripeRefundLeftCents } : {}),
+        ...(review ? { checkoutReview: { paymentIntentId: review.paymentIntentId, mismatch: review.mismatch, reportedAmountCents: review.reportedAmountCents,
+          reportedCurrency: review.reportedCurrency, reportedAt: review.recordedAt.toISOString() } } : {}),
         lineItems: lines.map(({ gymId: _gym, createdAt, ...line }) => ({ ...line, createdAt: createdAt.toISOString() })),
         payments: paid.map(withLost), refunds: returned.map(r => presentRefund(r.refund)) });
     });
   }
   return {
     ...mutations, getInvoice, recordStripeRefund: createStripeRefundRecord({ scope, clock, caughtUp }),
+    settleCheckout: createCheckoutSettlement({ scope, transitions, paymentsFor: options.paymentsFor }),
     /**
      * Expires the Checkout an open or past-due invoice still stores as `sessionId` and reconciles it, as recording a cash
-     * payment does; `none` when the invoice can't be paid or stores no session or another one.
+     * payment does; `none` when the invoice can't be paid or stores no session or another one, and `review` when the
+     * completed Checkout waits for staff.
      */
-    async releaseStoredCheckout(context: MutationContext, invoiceId: string, sessionId: string): Promise<'none' | 'released' | 'paid' | 'changed' | 'processing'> {
+    async releaseStoredCheckout(context: MutationContext, invoiceId: string, sessionId: string): Promise<'none' | 'released' | 'paid' | 'changed' | 'processing' | 'review'> {
       const invoice = await scope(context.gymId, tx => loadInvoice(tx, invoiceId));
       if (!['open', 'past_due'].includes(invoice.status) || invoice.checkoutSessionId !== sessionId) return 'none';
       return releaseCheckout(context.gymId, invoiceId, sessionId, await providerFor(context.gymId), reconciliation, scope, context);
@@ -200,6 +210,8 @@ export function createPaymentService(options: PaymentOptions = {}) {
       const unpaid = (status: string) => ['open', 'past_due'].includes(status);
       const loaded = await scope(context.gymId, async tx => {
         const invoice = await loadInvoice(tx, invoiceId);
+        // Before any provider work is released: a completed Checkout waiting for staff refuses the void whatever else is open.
+        if (unpaid(invoice.status) && await openCheckoutReview(tx, invoiceId)) chargeSkipped(checkoutReviewReason);
         const attempts = await tx.select().from(paymentAttempts).where(eq(paymentAttempts.invoiceId, invoiceId)).orderBy(desc(paymentAttempts.attemptNumber));
         return { invoice, pending: attempts.some(a => a.status === 'pending'), action: attempts.find(a => a.status === 'requires_action') };
       });
@@ -218,6 +230,7 @@ export function createPaymentService(options: PaymentOptions = {}) {
             if (released === 'paid') paymentConflict('not_payable', 'Only unpaid invoices can be voided');
             if (released === 'processing') chargeSkipped('pending_attempt');
             if (released === 'changed') chargeSkipped('checkout_changed');
+            if (released === 'review') chargeSkipped(checkoutReviewReason);
           }
         } catch (error) {
           if (error instanceof AppError) throw error;
@@ -407,6 +420,7 @@ export function createPaymentService(options: PaymentOptions = {}) {
         if (['paid', 'partially_refunded', 'refunded'].includes(invoice.status)) paymentConflict('already_paid', 'Invoice is already paid');
         if (!['open', 'past_due'].includes(invoice.status)) paymentConflict('not_payable', 'Invoice is not available for collection');
         if (hasOpenDispute(invoice)) paymentConflict('open_dispute', 'Invoice has an open dispute');
+        if (await openCheckoutReview(tx, invoiceId)) chargeSkipped(checkoutReviewReason);
         if (request.amountCents !== invoice.amountCents || request.currency !== invoice.currency)
           paymentConflict('payment_mismatch', 'Payment amount or currency does not match');
         const attempts = await tx.select().from(paymentAttempts).where(eq(paymentAttempts.invoiceId, invoiceId)).orderBy(desc(paymentAttempts.attemptNumber));
@@ -426,6 +440,7 @@ export function createPaymentService(options: PaymentOptions = {}) {
             if (released === 'paid') paymentConflict('already_paid', 'Invoice is already paid');
             if (released === 'processing') chargeSkipped('pending_attempt');
             if (released === 'changed') chargeSkipped('checkout_changed');
+            if (released === 'review') chargeSkipped(checkoutReviewReason);
           }
         } catch (error) {
           if (error instanceof AppError) throw error;

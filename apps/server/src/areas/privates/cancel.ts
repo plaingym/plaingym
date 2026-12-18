@@ -22,6 +22,7 @@ import {
 } from '../billing/alerts/refund-owed.js';
 import { staffLanguagesIn } from '../billing/recipient-locale.js';
 import type { PaymentService } from '../billing/payments.js';
+import { chargedAmounts, recordedCheckouts, unrefundable } from '../billing/refused-checkout.js';
 import { refundsSending } from '../billing/transitions/lapsed-refunds.js';
 import { applyRefund } from '../billing/transitions/refunds.js';
 import { lockInvoice } from '../billing/transitions/store.js';
@@ -116,20 +117,24 @@ export const isTestPayment = (payment: Pick<typeof payments.$inferSelect, 'metho
 /**
  * Whether the invoice has card or bank-debit payments and the app refunds none of them: each was made in Stripe test mode,
  * or the bank repaid all of it through a lost dispute, or its refunds and what a lost dispute took leave none of it and no
- * refund of it is pending (staff refunded the rest of a payment a dispute took part of).
+ * refund of it is pending (staff refunded the rest of a payment a dispute took part of), or Stripe took it in another
+ * currency, so staff refund it there.
  */
 async function nothingToSend(tx: Transaction, invoiceId: string) {
   const processor = (await tx.select().from(payments).where(eq(payments.invoiceId, invoiceId))).filter(row => !isManualPayment(row.method));
-  const lost = await lostToDispute(tx, invoiceId);
+  const lost = await lostToDispute(tx, invoiceId), charged = await chargedAmounts(tx, invoiceId), checkouts = await recordedCheckouts(tx, invoiceId);
   const made = processor.length ? (await tx.select().from(refunds).where(inArray(refunds.paymentId, processor.map(row => row.id))))
     .filter(refund => !refundReleased(refund)) : [];
   const settled = (row: typeof processor[number]) => {
     const own = made.filter(refund => refund.paymentId === row.id);
     return !own.some(refund => refund.status === 'pending')
-      && row.amountCents - lost(row) - own.reduce((sum, refund) => sum + refund.amountCents, 0) <= 0;
+      && charged(row) - lost(row) - own.reduce((sum, refund) => sum + refund.amountCents, 0) <= 0;
   };
-  return processor.length > 0 && processor.every(row => isTestPayment(row) || lost(row) >= row.amountCents || settled(row));
+  return processor.length > 0 && processor.every(row => isTestPayment(row) || stripeOnly(row, checkouts) || lost(row) >= charged(row) || settled(row));
 }
+/** Whether Stripe took the payment in another currency than the invoice's, so the app can't refund it (`unrefundable`). */
+export const stripeOnly = (payment: typeof payments.$inferSelect, checkouts: Awaited<ReturnType<typeof recordedCheckouts>>) =>
+  unrefundable(payment, checkouts.get(payment.paymentIntentId ?? '')).stripeOnly;
 
 type RefundCommand = typeof privateBookingRefunds.$inferSelect;
 /**
@@ -152,20 +157,21 @@ export function createPrivateCancellation(options: PrivateCancelOptions = {}) {
 
   /**
    * Completes a refund command once and, in the same transaction, audits what is left for staff to give back and queues
-   * their one alert: the manual payments, and with `stripe` the card and bank-debit payments too, `unansweredCents` of
-   * which Stripe was asked to refund and never answered for.
+   * their one alert: the manual payments, those only Stripe can refund (it took them in another currency), and with
+   * `stripe` every other card and bank-debit payment too, `unansweredCents` of which Stripe was asked to refund and never
+   * answered for.
    */
   async function completeRefund(transaction: JobTransaction, command: RefundCommand, stripe: boolean, unansweredCents = 0) {
     const { tx, gymId } = transaction, { bookingId, invoiceId } = command;
     const [completed] = await tx.update(privateBookingRefunds).set({ completedAt: clock.now() })
       .where(and(eq(privateBookingRefunds.id, command.id), isNull(privateBookingRefunds.completedAt))).returning({ id: privateBookingRefunds.id });
     if (!completed) return;
-    const manual = await manualPaymentsOwed(tx, invoiceId), processor = stripe ? await processorPaymentsOwed(tx, invoiceId) : null;
-    const amountCents = manual.amountCents + (processor?.amountCents ?? 0);
+    const manual = await manualPaymentsOwed(tx, invoiceId), processor = await processorPaymentsOwed(tx, invoiceId, stripe);
+    const amountCents = manual.amountCents + processor.amountCents;
     if (amountCents <= 0) return;
     const { timezone } = await readPrivateLessonRules(tx, gymId);
     await writeAudit(tx, { gymId, actorKind: 'system', action: privateRefundOwedAction, targetType: 'private_booking', targetId: bookingId,
-      after: { invoiceId, amountCents, currency: manual.currency ?? processor?.currency, ...(stripe ? { stripeDisconnected: true } : {}),
+      after: { invoiceId, amountCents, currency: manual.currency ?? processor.currency, ...(stripe ? { stripeDisconnected: true } : {}),
         ...(unansweredCents ? { unansweredCents } : {}) }, occurredAt: clock.now() });
     const languages = await staffLanguagesIn(tx, gymId, refundOwedRoles);
     await jobs().enqueue(sendAlertJob, { kind: 'private_refund_owed', bookingId, ...(languages ? { languages } : {}) } satisfies AlertPayload, { gymId, timezone,
@@ -311,9 +317,10 @@ export function createPrivateCancellation(options: PrivateCancelOptions = {}) {
    * lost dispute, so a retry after a crash refunds only what's left. A refund of ours still pending (its reservation
    * committed, the processor call unanswered) is sent again under its own key first, unless a dispute lost since then
    * leaves less than it. A payment marked as made in Stripe test mode moved no money and is skipped.
-   * A cash, check or other manual payment is left as paid, since no money would move:
-   * completing the command queues one billing alert telling staff what to hand back. After a Stripe disconnect nothing is
-   * sent and that alert covers the card and bank-debit payments too (`leaveToStaff`); an outage or a refused key is retried.
+   * A cash, check or other manual payment is left as paid, since no money would move, and so is one Stripe took in another
+   * currency, which only Stripe can refund: completing the command queues one billing alert telling staff what to give
+   * back. After a Stripe disconnect nothing is sent and that alert covers the other card and bank-debit payments too
+   * (`leaveToStaff`); an outage or a refused key is retried.
    */
   async function settleRefund(gymId: string, bookingId: string) {
     const [command] = await scope(gymId, tx => tx.select().from(privateBookingRefunds).where(eq(privateBookingRefunds.bookingId, bookingId)));
@@ -330,16 +337,21 @@ export function createPrivateCancellation(options: PrivateCancelOptions = {}) {
       await lockInvoice(transaction.tx, command.invoiceId);
       return leaveToStaff(transaction, command, true);
     })) return;
-    const paidRows = await scope(gymId, tx => tx.select().from(payments).where(eq(payments.invoiceId, command.invoiceId)).orderBy(asc(payments.id)));
-    for (const payment of paidRows.filter(row => !isManualPayment(row.method) && !isTestPayment(row))) {
+    const paidRows = await scope(gymId, async tx => {
+      const settled = await recordedCheckouts(tx, command.invoiceId);
+      return (await tx.select().from(payments).where(eq(payments.invoiceId, command.invoiceId)).orderBy(asc(payments.id)))
+        .filter(row => !isManualPayment(row.method) && !isTestPayment(row) && !stripeOnly(row, settled));
+    });
+    for (const payment of paidRows) {
       const existing = () => scope(gymId, async tx => {
         const rows = await tx.select().from(refunds).where(eq(refunds.paymentId, payment.id)).orderBy(asc(refunds.id));
-        const lost = (await lostToDispute(tx, command.invoiceId))(payment);
-        return { rows, lost, left: payment.amountCents - lost - rows.filter(row => !refundReleased(row)).reduce((sum, row) => sum + row.amountCents, 0) };
+        const lost = (await lostToDispute(tx, command.invoiceId))(payment), charged = (await chargedAmounts(tx, command.invoiceId))(payment);
+        return { rows, lost, charged,
+          left: charged - lost - rows.filter(row => !refundReleased(row)).reduce((sum, row) => sum + row.amountCents, 0) };
       });
       const before = await existing();
-      // The bank repaid it all. A refund of it still unanswered isn't sent again: the hourly check settles it.
-      if (before.lost >= payment.amountCents) continue;
+      // The bank repaid it all, and a refund of it still unanswered isn't sent again: the hourly check settles it.
+      if (before.lost >= before.charged) continue;
       // Only one the processor never answered for: a refund it holds as pending settles through its webhook.
       const unanswered = before.rows.filter(row => row.status === 'pending' && row.processorId === null && row.reason === privateCancelReason);
       // Reserved before the dispute was lost, for more than it left: the job tries again once the hourly check has settled it.

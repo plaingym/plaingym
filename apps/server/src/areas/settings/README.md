@@ -115,6 +115,8 @@ added kept active card becomes the default (`createdAt`, then ID descending),
 using the same promotion as card removal. The revocation and
 `billing.card.default_changed` audit commit together under the household lock.
 A kept default stays unchanged; a household with no kept active card has no default.
+The switch also ends each completed test Checkout that still waited for staff
+(`clearTestReviews`), so its invoice can be collected again.
 
 `DELETE /api/settings/integrations/stripe` (`integrations.disconnect.ts`) disconnects
 Stripe. Before it checks anything it runs the audit catch-up (`areas/health/README.md`,
@@ -123,9 +125,11 @@ audit row; while a step isn't caught up it answers 503 `unavailable` (`catchup_f
 Stripe stays connected. It is refused while billing is on (`billing_on`), while a charge,
 debit or refund is in progress (`payments_in_progress`: a pending or processing attempt,
 a processing invoice, a pending refund, a Checkout debit still settling on an invoice paid
-another way, or a cancelled private lesson's card refund queued within the last day), and
-while a received Stripe event is still to be processed (`events_pending`; one that a saved
-key queued again and that has failed since doesn't count). A key that no
+another way, or a cancelled private lesson's card refund queued within the last day),
+while a completed Checkout waits for staff (`checkout_review`, with up to five of those
+invoices' numbers in `invoices`; also when closing an invoice's page is what finds its
+payment doesn't match), and while a received Stripe event is still to be processed
+(`events_pending`; one that a saved key queued again and that has failed since doesn't count). A key that no
 longer works would never finish these. So while something is unfinished, and before any
 page is closed, it lists one PaymentIntent with the stored key. When Stripe refuses that
 (401 or 403), or the settings can't be read, the refusal keeps its reason and adds the

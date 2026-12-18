@@ -3,7 +3,7 @@ import { createHmac } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { describe, expect, it, vi } from 'vitest';
 import { and, eq } from 'drizzle-orm';
-import { auditEvents, households, invoices, members, paymentMethods, signedLinks, uuidv7, writeAudit } from '@plaingym/db';
+import { auditEvents, households, invoicePaymentIntents, invoices, members, paymentMethods, signedLinks, uuidv7, writeAudit } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { AppError, createTranslator } from '@plaingym/shared';
@@ -797,7 +797,14 @@ describe('signed-link webhook completion with real PostgreSQL', () => {
     const eventId = await f.deliver(session);
     await db.forGym(f.gymId, tx => tx.update(households).set({ stripeCustomerId: 'cus_other' }).where(eq(households.id, f.household.id)));
     expect(await f.checkout.complete(f.gymId, f.linkId, session.id)).toBe(false);
-    await expect(f.dispatch(eventId)).rejects.toThrow(/customer|household/);
+    if (purpose === 'update_card') await expect(f.dispatch(eventId)).rejects.toThrow(/customer|household/);
+    else {
+      // The payer's money arrived, so it waits for staff, and the link says so.
+      await f.dispatch(eventId);
+      expect(await db.forGym(f.gymId, tx => tx.select().from(invoicePaymentIntents))).toMatchObject([{ invoiceId: f.invoice.id,
+        reviewReason: 'checkout_refused', mismatch: 'customer', checkoutSessionId: session.id, resolvedAt: null }]);
+      await expect(f.checkout.complete(f.gymId, f.linkId, session.id)).rejects.toMatchObject({ details: { reason: ['checkout_review'] } });
+    }
     const gymB = uuidv7(); await factory('gyms', gymB);
     await expect(f.checkout.complete(gymB, f.linkId, session.id)).rejects.toMatchObject({ code: 'not_found' });
     expect(await f.used()).toHaveLength(0);

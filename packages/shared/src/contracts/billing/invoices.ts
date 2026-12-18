@@ -92,15 +92,36 @@ export const invoiceLineItemSchema = z.discriminatedUnion('kind', [
   if (line.billedDiscount !== null && (line.billedUnitAmountCents === null || line.billedDiscount.currency !== line.currency))
     context.addIssue({ code: 'custom', path: ['billedDiscount'], message: 'Billed discount needs a known price in the line currency.' });
 });
+const stripeObjectIdSchema = z.string().min(1).max(255);
+/** What of a completed Checkout's payment doesn't match its invoice, or that Stripe hasn't finished the payment. */
+export const checkoutMismatchSchema = z.enum(['invoice', 'customer', 'currency', 'amount', 'unresolved']);
+export type CheckoutMismatch = z.infer<typeof checkoutMismatchSchema>;
+/** An amount Stripe reports, in its own currency's minor units: that currency can have more of them than the invoice's. */
+const reportedAmountSchema = z.number().int().nonnegative();
 export const invoiceDetailSchema = z.strictObject({
   invoice: invoiceSchema,
   lineItems: z.array(invoiceLineItemSchema),
   /**
    * Each payment with what a lost dispute took of it (`lostToDisputeCents`, absent when none did): the bank repaid that part,
    * so a refund the app makes can't take it again. A lost dispute recorded without its amount counts as the whole payment.
+   * A payment staff recorded from a Checkout that didn't match its invoice says what the app can't refund:
+   * `refundInStripeOnly` when Stripe took it in another currency, and `notChargedCents` for the part of the recorded amount
+   * Stripe never took.
    */
-  payments: z.array(paymentSchema.extend({ lostToDisputeCents: amountCentsSchema.positive().optional() })),
+  payments: z.array(paymentSchema.extend({ lostToDisputeCents: amountCentsSchema.positive().optional(),
+    refundInStripeOnly: z.literal(true).optional(), notChargedCents: amountCentsSchema.positive().optional() })),
   refunds: z.array(refundSchema),
+  /**
+   * The earliest completed Checkout of this invoice whose payment the app couldn't record and staff haven't settled, with
+   * what Stripe reported when it was found. Nothing charges the invoice while there is one.
+   */
+  checkoutReview: z.strictObject({
+    paymentIntentId: stripeObjectIdSchema,
+    mismatch: checkoutMismatchSchema,
+    reportedAmountCents: reportedAmountSchema,
+    reportedCurrency: currencySchema,
+    reportedAt: instantSchema,
+  }).optional(),
   /** True when the invoice is processing and its latest bank debit was flagged for checking; a release is offered only then. */
   debitFlagged: z.boolean().optional(),
   /**
@@ -110,9 +131,9 @@ export const invoiceDetailSchema = z.strictObject({
    */
   debitMismatch: z.boolean().optional(),
   /**
-   * What the card and bank payments of a cancelled private lesson still hold when a Stripe disconnect left their refund
-   * to staff, in the invoice's currency. Absent when nothing is left or a refund of them is pending; recording them as
-   * already refunded in Stripe is offered only with it.
+   * What the card and bank payments of a cancelled private lesson still hold when their refund is left to staff, by a
+   * Stripe disconnect or because Stripe took them in another currency, in the invoice's currency. Absent when nothing is
+   * left or a refund of them is pending; recording them as already refunded in Stripe is offered only with it.
    */
   stripeRefundLeftCents: amountCentsSchema.positive().optional(),
 }).superRefine((detail, context) => {
@@ -166,7 +187,7 @@ export const recordStripeRefundRequestSchema = moneySchema.extend({ amountCents:
 export type RecordStripeRefundRequest = z.input<typeof recordStripeRefundRequestSchema>;
 /**
  * Staff record that they already refunded a cancelled private lesson's card and bank payments in the Stripe Dashboard,
- * after a Stripe disconnect left that refund to them. Nothing is sent to Stripe, connected or not.
+ * when that refund was left to them (`stripeRefundLeftCents`). Nothing is sent to Stripe, connected or not.
  */
 export const recordStripeRefundContract = {
   method: 'post', path: '/api/billing/invoices/{invoiceId}/record-stripe-refund',
@@ -174,7 +195,6 @@ export const recordStripeRefundContract = {
   params: z.strictObject({ invoiceId: idSchema }), body: recordStripeRefundRequestSchema,
   response: invoiceResponseSchema, successStatus: 200,
 } as const satisfies EndpointContract;
-const stripeObjectIdSchema = z.string().min(1).max(255);
 /**
  * A check sends no `confirm` and records nothing. A record sends the payment and customer the check showed, and fails
  * if Stripe's answer no longer names them.
@@ -207,6 +227,48 @@ export const recordFlaggedDebitContract = {
   permission: { kind: 'staff', capability: 'integrations.manage' },
   params: z.strictObject({ invoiceId: idSchema }), body: recordFlaggedDebitRequestSchema,
   response: recordFlaggedDebitResponseSchema, successStatus: 200,
+} as const satisfies EndpointContract;
+/**
+ * A check sends no `confirm` and settles nothing. `record` marks the invoice as paid for its own amount with the named
+ * payment; `release` lets go of the Checkout, so the invoice can be collected, voided or paid by hand.
+ */
+export const settleCheckoutRequestSchema = z.strictObject({
+  confirm: z.strictObject({ paymentIntentId: stripeObjectIdSchema, action: z.enum(['record', 'release']) }).optional(),
+});
+export type SettleCheckoutRequest = z.input<typeof settleCheckoutRequestSchema>;
+/**
+ * The payment as Stripe reports it for this request, beside what didn't match when it was found. `unknown`: no Stripe key
+ * is saved, or the saved one has no such payment; the amount is then the one first reported. `open`: Stripe still waits
+ * for the payer. `refunded`: Stripe gave back more than it took over the invoice's amount, if anything.
+ * `canRecord` and `canRelease` say which way `confirm` accepts now.
+ */
+export const checkoutPaymentSchema = z.strictObject({
+  paymentIntentId: stripeObjectIdSchema,
+  mismatch: checkoutMismatchSchema,
+  status: z.enum(['succeeded', 'processing', 'open', 'failed', 'unknown']),
+  amountCents: reportedAmountSchema,
+  currency: currencySchema,
+  stripeCustomerId: stripeObjectIdSchema.nullable(),
+  householdCustomerId: stripeObjectIdSchema.nullable(),
+  refunded: z.boolean(),
+  canRecord: z.boolean(),
+  canRelease: z.boolean(),
+});
+export type CheckoutPayment = z.infer<typeof checkoutPaymentSchema>;
+/** `invoice` is the invoice after it was settled, null after a check. */
+export const settleCheckoutResponseSchema = z.strictObject({
+  data: z.strictObject({ payment: checkoutPaymentSchema.nullable(), invoice: invoiceSchema.nullable() }),
+});
+/**
+ * Owners and admins settle a completed Checkout whose payment the app couldn't record (`checkoutReview`). The server reads
+ * the payment from Stripe on every call. Nothing is sent to Stripe: a payment let go of is refunded there. Repeating a
+ * confirmed action answers with the invoice and changes nothing (`payment` is then null).
+ */
+export const settleCheckoutContract = {
+  method: 'post', path: '/api/billing/invoices/{invoiceId}/settle-checkout',
+  permission: { kind: 'staff', capability: 'refunds.create' },
+  params: z.strictObject({ invoiceId: idSchema }), body: settleCheckoutRequestSchema,
+  response: settleCheckoutResponseSchema, successStatus: 200,
 } as const satisfies EndpointContract;
 export const invoiceDetailResponseSchema = z.strictObject({ data: invoiceDetailSchema });
 export const invoiceListResponseSchema = listResponseSchema(invoiceSchema);

@@ -100,9 +100,18 @@ see **Record this settled bank debit**: its dialog reads Stripe when it opens an
 and the settled time), with **Record debit** disabled until that read answers; it
 records exactly that intent and customer, and the page then says the invoice is
 paid. A refusal of the read or the record shows its reason (a changed debit reads
-Stripe again); long Stripe IDs wrap on a phone. An invoice with
-`stripeRefundLeftCents` (a cancelled private lesson whose card refund a Stripe
-disconnect left to staff) offers staff with `refunds.create` **Already refunded in
+Stripe again); long Stripe IDs wrap on a phone. An invoice with a `checkoutReview` (a
+completed Checkout whose payment didn't match it) shows what Stripe reported and what
+didn't match, and offers no charge, cash, pay link or void. Staff with `refunds.create`
+get **Check with Stripe** (`settle-checkout.tsx`); others are told to ask an owner or
+admin. Its dialog reads the payment when it opens and offers **It paid this invoice**
+(**Record $X as paid**) and **It didn't pay this invoice** (**Let go of the payment**),
+each disabled when the server would refuse it. A refused confirm reads Stripe again and
+asks for the choice again. A payment recorded from another currency has no **Refund**
+button and says to refund it in the Stripe Dashboard; one recorded for more than Stripe
+took offers at most what Stripe took. An invoice with
+`stripeRefundLeftCents` (a cancelled private lesson whose card refund is left to staff,
+by a Stripe disconnect or since Stripe took it in another currency) offers staff with `refunds.create` **Already refunded in
 Stripe**: the form names the amount, and its button (**Record $X refund**) records exactly that amount without
 sending money, and the page then says it is recorded. Server routes enforce the same permissions. A
 failed charge reports that the invoice remains open; unresolved outcomes tell

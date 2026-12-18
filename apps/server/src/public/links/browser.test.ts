@@ -107,6 +107,14 @@ it.each([201, 409, 503])('stops on HTTP %s and preserves the existing error mess
   await vi.advanceTimersByTimeAsync(20000);
   expect(f.fetch).toHaveBeenCalledOnce(); expect(f.feedback.textContent).toBe(status === 409 ? 'conflict' : 'failed');
 });
+it('says that the gym is checking a payment, and neither reloads nor asks again', async () => {
+  const f = fixture('pay_invoice');
+  document.body.insertAdjacentHTML('beforeend', '<span hidden data-message="checkoutReview">checkoutReview</span>');
+  f.fetch.mockResolvedValue(new Response(JSON.stringify({ error: { code: 'conflict', details: { reason: ['checkout_review'] } } }), { status: 409 }));
+  linkBrowser(); await vi.advanceTimersByTimeAsync(20000);
+  expect(f.fetch).toHaveBeenCalledOnce(); expect(f.feedback.textContent).toBe('checkoutReview');
+  expect(f.location.reload).not.toHaveBeenCalled();
+});
 it('does not automatically retry waiver signing', async () => {
   const f = fixture('sign_waiver'); linkBrowser(); await vi.advanceTimersByTimeAsync(20000); expect(f.fetch).not.toHaveBeenCalled();
 });

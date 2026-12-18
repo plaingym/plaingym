@@ -203,7 +203,7 @@ export function createLinkRoutes(supplied?: PageRoutesOptions): readonly RouteRe
         const keepCard = await config.service.keepableCard(verified);
         // Completed while this page rendered: the used page, without its processing note until a reload.
         if (keepCard === 'used') return html(c, { ...common, state: 'alreadyDone' });
-        return html(c, { ...common, data, keepCard });
+        return html(c, { ...common, data, keepCard, paymentWaiting: await config.service.paymentWaiting(verified) });
       } catch (error) {
         if (error instanceof AppError && error.code === 'not_found') return html(c, { ...common, state: 'unavailable' }, 404);
         throw error;

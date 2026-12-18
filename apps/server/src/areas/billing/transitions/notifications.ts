@@ -14,6 +14,7 @@ import { formatMoney } from '../../../core/money.js';
 import { createContextTranslator, currentLanguage, personLocale, withLocale, type GymLocale, type Locale } from '../../../core/language.js';
 import { readGymLocale } from '../../../core/tenancy-locale.js';
 import { householdLocaleIn, type StaffRecipient } from '../recipient-locale.js';
+import type { RefusedCheckout } from '../refused-checkout.js';
 import { createSignedLinksIn, createSignedLinksService } from '../../links/service.js';
 import { householdRecipient } from '../../members/household-recipient.js';
 
@@ -51,7 +52,11 @@ export type StaffNotice = TransitionNotice & ({ reason?: 'duplicate_payment' }
   /** A class pack paid for a member erased before it was paid: its credits weren't granted. */
   | { reason: 'credits_not_granted'; credits: number }
   /** A private lesson pack paid for a member erased before it was paid: its lesson credits weren't granted. */
-  | { reason: 'private_credits_not_granted'; credits: number });
+  | { reason: 'private_credits_not_granted'; credits: number }
+  /** A completed Checkout whose payment billing couldn't record: staff settle it on the invoice. */
+  | { reason: 'checkout_refused'; checkout: RefusedCheckout }
+  /** A dispute of such a payment, which no invoice shows until staff record it: Stripe wants an answer by a date. */
+  | { reason: 'checkout_disputed'; checkout: RefusedCheckout });
 export interface TransitionNotifications {
   receipt(notice: TransitionNotice, options?: { emailOnly?: boolean }): Promise<void>;
   dunning(notice: TransitionNotice & { actionRequired: boolean }): Promise<void>;
@@ -95,13 +100,14 @@ export function createTransitionNotifications(options: {
   const deliveries = createEmailDeliveries({ scope, clock });
   async function deliver(notice: TransitionNotice, kind: 'receipt' | 'failed' | 'action' | 'duplicate' | 'duplicateReleased' | 'refundFailed' | 'refundReleased'
     | 'refundCanceled' | 'refundArrived' | 'refundReversed' | 'refundMissing' | 'refundFound' | 'refundFoundFailed' | 'creditsNotGranted'
-    | 'privateCreditsNotGranted',
-    subject: { purpose: string; id: string }, amountCents?: number, credits?: number, privateCredits?: PrivateRefundNote) {
+    | 'privateCreditsNotGranted' | 'checkoutRefused' | 'checkoutDisputed',
+    subject: { purpose: string; id: string }, amountCents?: number, credits?: number, privateCredits?: PrivateRefundNote, checkout?: RefusedCheckout) {
     assertNoTransaction('invoice notification');
     const { gymId, invoice } = notice;
     const staff = kind === 'duplicate' || kind === 'duplicateReleased' || kind === 'refundFailed' || kind === 'refundReversed' || kind === 'refundReleased'
       || kind === 'refundMissing' || kind === 'refundFound' || kind === 'refundFoundFailed' || kind === 'creditsNotGranted' || kind === 'refundArrived'
-      || kind === 'refundCanceled' || kind === 'privateCreditsNotGranted';
+      || kind === 'refundCanceled' || kind === 'privateCreditsNotGranted' || kind === 'checkoutRefused'
+      || kind === 'checkoutDisputed';
     const listed = staff ? await options.staffRecipients(gymId) : await memberRecipients(gymId, invoice.householdId);
     // One message per address, in the language listed with its first appearance.
     const recipients = new Map<string, string | null | undefined>();
@@ -165,7 +171,9 @@ export function createTransitionNotifications(options: {
             const payUrl = pending.created[0] ? new URL(`/l/${pending.created[0].token}`, origin).href : '';
             const updateUrl = pending.created[1] ? new URL(`/l/${pending.created[1].token}`, origin).href : '';
             const values = { number: invoice.number, amount: formatMoney(amountCents ?? notice.payment?.amountCents ?? invoice.amountCents,
-              invoice.currency, recipientLocale.formattingLocale), payUrl, updateUrl, credits: credits ?? 0, count: credits ?? 0 };
+              invoice.currency, recipientLocale.formattingLocale), payUrl, updateUrl, credits: credits ?? 0, count: credits ?? 0,
+              ...(checkout ? { paymentId: checkout.paymentIntentId, reason: t(`billing/transitions:checkoutMismatch.${checkout.mismatch}`),
+                reported: formatMoney(checkout.reportedAmountCents, checkout.reportedCurrency, recipientLocale.formattingLocale) } : {}) };
             const message = notice.bankCode ? bankFailureMessage(notice.bankCode) : manualPayment ? 'manual' : kind;
             const title = t(`billing/transitions:${message}Subject`, values);
             const refundNote = kind === 'refundFailed' || kind === 'refundReversed';
@@ -252,6 +260,9 @@ export function createTransitionNotifications(options: {
         await deliver(notice, 'creditsNotGranted', { purpose: 'credits_not_granted', id: notice.invoice.id }, undefined, notice.credits);
       else if (notice.reason === 'private_credits_not_granted')
         await deliver(notice, 'privateCreditsNotGranted', { purpose: 'private_credits_not_granted', id: notice.invoice.id }, undefined, notice.credits);
+      else if (notice.reason === 'checkout_refused' || notice.reason === 'checkout_disputed')
+        await deliver(notice, notice.reason === 'checkout_refused' ? 'checkoutRefused' : 'checkoutDisputed',
+          { purpose: notice.reason, id: notice.checkout.paymentIntentId }, undefined, undefined, undefined, notice.checkout);
       else if (notice.reason === 'duplicate_released')
         await deliver(notice, 'duplicateReleased', { purpose: 'duplicate_released', id: notice.payment?.id ?? notice.invoice.id }, notice.unrefundedCents);
       else await deliver(notice, 'duplicate', { purpose: 'duplicate_payment', id: notice.payment?.id ?? notice.invoice.id });
