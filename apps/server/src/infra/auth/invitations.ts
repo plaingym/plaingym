@@ -7,6 +7,7 @@ import { AppError, type Clock } from '@plaingym/shared';
 import { assertNoTransaction } from '@plaingym/shared/transaction';
 import { z } from 'zod';
 import { passwordAdapter } from './password.js';
+import { readPasswordAdded, type PasswordAdded } from './accounts.js';
 import { releaseAccountAttempt, reserveAccountAttempt, signInLimits } from './account-limit.js';
 
 /** The staff role an invitation was issued for; a changed or revoked role no longer matches. */
@@ -71,24 +72,30 @@ export function createInvitationStore(database = systemDatabase) {
       if (existing && !await passwordAdapter.verify({ hash: existing, password: input.password! }))
         throw new AppError('forbidden', 'Existing account requires its current password');
       const hash = input.passwordMode && !credential?.password ? await passwordAdapter.hash(input.password!) : undefined;
-      await forGym(input.gymId, async (tx) => {
+      const added = await forGym(input.gymId, async (tx) => {
         const [invite] = await tx.select().from(authVerification).where(eq(authVerification.id, snapshot.id)).for('update');
         if (!invite || invite.expiresAt <= input.clock.now() || invite.value !== snapshot.value) throw invalid();
         const [user] = await tx.select({ id: authUser.id }).from(authUser).where(eq(authUser.id, binding.userId)).for('update');
         if (!user) throw invalid();
         await consume(tx, binding);
+        let passwordAdded: PasswordAdded | null = null;
         if (input.passwordMode) {
           const [current] = await tx.select().from(authAccount).where(and(eq(authAccount.userId, user.id), eq(authAccount.providerId, 'credential'))).for('update');
           if (current?.password !== credential?.password) throw new AppError('conflict', 'Account credentials changed');
           if (hash) {
             if (current) await tx.update(authAccount).set({ password: hash, updatedAt: input.clock.now() }).where(eq(authAccount.id, current.id));
             else await tx.insert(authAccount).values({ userId: user.id, accountId: user.id, providerId: 'credential', password: hash, createdAt: input.clock.now(), updatedAt: input.clock.now() });
+            // The login is locked, so a login link's verify takes its turn before or after this: the address is told by one of them.
+            passwordAdded = await readPasswordAdded(tx, { gymId: input.gymId, userId: user.id });
           }
         }
         await tx.delete(authVerification).where(eq(authVerification.id, invite.id));
+        return passwordAdded;
       });
       // Only a right password whose acceptance committed gives its slot back; a refused or failed one stays counted.
       if (reservation) await releaseAccountAttempt(database(), reservation).catch(() => undefined);
+      // A first password on a login whose address a link had already proved: the caller tells that address once it has answered.
+      return { passwordAdded: added };
     },
   };
 }

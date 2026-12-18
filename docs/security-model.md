@@ -625,7 +625,18 @@ the person's own.
   about the password, account or sessions changes, a failed notice never stops the
   sign-in, and the owner role's logins are never told. The rule reads when the login,
   its password and its owner role were made, so logins from before an upgrade are
-  judged alike.
+  judged alike. The other order is told too: when an acceptance (staff or
+  household, printed or emailed) commits a login's first password and the login's
+  address was already verified by an earlier link, the acceptance sends the
+  address one email that a password was set for its account, never what it is, with
+  the same advice (ask the gym for a new one, which replaces it and signs out every
+  device that used it). The acceptance never waits for it or fails for it, the gym's
+  audit log records `auth.password_added_notice_sent`, which nothing reads back, and
+  an unverified login is left to its first link's notice, so an address never gets
+  both. Neither notice is tried again: one that can't be sent, as while the gym has
+  no email set up, is only logged. A first password that staff set by a reset on an
+  already verified login sends none. Nothing about the password, account or sessions
+  changes, and the owner role's logins are never told.
 * **The page a session ended on** is offered after the next sign-in in that tab, or
   by the email link requested there, for up to 15 minutes once Google or an email
   link is used, and only to the same login; anyone else lands on their own start

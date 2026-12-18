@@ -105,6 +105,29 @@ export async function recordPasswordKeptNotice(tx: Transaction, input: { gymId: 
   await writeAudit(tx, { gymId: input.gymId, actorKind: 'system', action: 'auth.password_kept_notice_sent', targetType: 'user', targetId: input.userId,
     occurredAt: input.clock.now() });
 }
+/**
+ * A login a first password was just added to, whose address a login link had already proved: the address's owner may not be
+ * the person who accepted the invitation (a printed one proves who held the paper, not whose address it names), and no later
+ * link will say so. Read in the accepting transaction, with the login locked, so it takes turns with a link's verify: whichever
+ * commits first decides whether the link (`settleUnverifiedLogin`) or this tells the address, never both. A login with an
+ * owner role in the gym is never told, as there.
+ */
+export interface PasswordAdded {
+  readonly userId: string;
+  readonly email: string;
+}
+export async function readPasswordAdded(tx: Transaction, input: { gymId: string; userId: string }): Promise<PasswordAdded | null> {
+  const [user] = await tx.select({ email: authUser.email, verified: authUser.emailVerified }).from(authUser).where(eq(authUser.id, input.userId));
+  if (!user?.verified) return null;
+  const [owner] = await tx.select({ id: staffRoles.id }).from(staffRoles)
+    .where(and(eq(staffRoles.gymId, input.gymId), eq(staffRoles.userId, input.userId), eq(staffRoles.role, 'owner')));
+  return owner ? null : { userId: input.userId, email: user.email };
+}
+/** Records, as the system, that a login's address was told a password was added after it was verified. Nothing reads it back. */
+export async function recordPasswordAddedNotice(tx: Transaction, input: { gymId: string; userId: string; clock: Clock }): Promise<void> {
+  await writeAudit(tx, { gymId: input.gymId, actorKind: 'system', action: 'auth.password_added_notice_sent', targetType: 'user', targetId: input.userId,
+    occurredAt: input.clock.now() });
+}
 /** Runs with the identity write in its gym-scoped transaction. No delivery here. */
 export type ProvisionAccount = (tx: Transaction, userId: string) => Promise<void>;
 /** Who provisions a login without a signed-in user: the system, or the install's operator (creating a gym). */

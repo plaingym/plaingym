@@ -3,8 +3,9 @@ import { createContextTranslator, currentLanguage, withLocale } from '../../core
 import { commandDigest, createEmailDeliveries, loginLinkKeyPrefix, SmtpEmail, type Email, type EmailDeliveries, type SmtpConfig } from '../email/index.js';
 import { renderPortalSignInLink } from '../../emails/portal/auth.js';
 import { renderAuthLink } from '../../emails/staff/auth.js';
-import { renderPasswordKeptNotice, renderPasswordRemovedNotice } from '../../emails/staff/account.js';
+import { renderPasswordAddedNotice, renderPasswordKeptNotice, renderPasswordRemovedNotice } from '../../emails/staff/account.js';
 import type { EmailChangeMail } from './email-change.js';
+import type { PasswordAddedNotice } from './password-added.js';
 import type { PasswordKept, PasswordRemoval } from './service.js';
 import { createSignInRecipientReader, type SignInRecipientReader } from './recipient-locale.js';
 
@@ -40,6 +41,18 @@ export function createPasswordRemovedSender(mail: EmailChangeMail, recipientFor:
     const prepared = await mail(input.gymId), recipient = await recipientFor(input.gymId, input.email);
     await prepared.email.sendEmail({ to: input.email,
       ...withLocale(recipient.locale, () => renderPasswordRemovedNotice(prepared.gymName, input.passwordLogin, prepared.t)) });
+  };
+}
+
+/**
+ * Sends the notice that a first password was added, by an accepted invitation, to a login whose address a login link had
+ * already proved, through the gym's mail and in the login's own language. It says what was done, never what the password is.
+ */
+export function createPasswordAddedSender(mail: EmailChangeMail, recipientFor: SignInRecipientReader = createSignInRecipientReader()) {
+  return async (input: PasswordAddedNotice) => {
+    const prepared = await mail(input.gymId), recipient = await recipientFor(input.gymId, input.email);
+    await prepared.email.sendEmail({ to: input.email,
+      ...withLocale(recipient.locale, () => renderPasswordAddedNotice(prepared.gymName, prepared.t)) });
   };
 }
 

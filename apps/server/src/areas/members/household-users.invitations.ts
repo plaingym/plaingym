@@ -7,6 +7,7 @@ import { portalClaimCompletionRequestSchema, portalClaimRequestSchema, portalInv
 import type { z } from 'zod';
 import { createAccountService, existingAccountRefusal } from '../../infra/auth/accounts.js';
 import { assertLoginKept } from '../../infra/auth/erased-login.js';
+import { tellPasswordAdded, type PasswordAddedSender } from '../../infra/auth/password-added.js';
 import { createPortalClaimCodes, createPortalInvitationStore, type PortalInvitationBinding, type PortalInvitationStore } from '../../infra/auth/portal-invitations.js';
 import { passwordLogin, type AuthConfig } from '../../infra/auth/config.js';
 import { createEmailDeliveries, createKeyedCommandDigest, normalizeAddress, portalInvitationKeyPrefix, type Email, type EmailReservation } from '../../infra/email/index.js';
@@ -47,6 +48,8 @@ export interface PortalInvitationOptions {
   database?: Parameters<typeof createAccountService>[1];
   householdScope?: typeof forHousehold;
   scope?: typeof forGym;
+  /** Tells an address that an accepted invitation added a password to its already verified login (`createPasswordAddedSender`). */
+  sendPasswordAdded?: PasswordAddedSender;
 }
 /** A claim code outlives the login link it rides on, but never the onboarding link or invitation it names. */
 const claimLifetime = 60 * 60 * 1000;
@@ -179,7 +182,8 @@ export function createPortalInvitationService(options: PortalInvitationOptions) 
         await writeAudit(tx, { gymId, actorKind: 'user', actorUserId: binding.userId, action: 'household_user.claimed', targetType: 'household_user', targetId: login.id, occurredAt: clock.now() });
       };
       if (passwordMode) {
-        await store.accept({ gymId, token: input.token, password: input.password, passwordMode, clock }, consume);
+        const { passwordAdded } = await store.accept({ gymId, token: input.token, password: input.password, passwordMode, clock }, consume);
+        tellPasswordAdded({ gymId, added: passwordAdded, send: options.sendPasswordAdded, clock, scope });
         return { data: { status: 'claimed' as const } };
       }
       if (input.password !== undefined) throw new AppError('forbidden', 'Password login is disabled');

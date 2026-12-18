@@ -76,6 +76,11 @@ held the paper, not whose address it names, so when the gym also signs in by ema
 link, the address's first login link sends it one email saying its login already has
 a password (never what it is) and, if the reader didn't set it, to ask the gym for a
 new one. The password and the sessions stay as they are, and that email is sent once.
+If the address's owner had already opened a login link before the invitation was
+accepted, no later link would say so: the acceptance itself then sends the address one
+email that a password was set for its account (again never what it is, and what to do
+if the reader didn't set it). An address never gets both emails, for an emailed
+invitation as for a printed one, and one that can't be sent isn't tried again.
 
 When the gym signs in by email, online joiners see the same conditional sign-in link
 message. If the address belongs to a staff login, the household's **Portal access** tab

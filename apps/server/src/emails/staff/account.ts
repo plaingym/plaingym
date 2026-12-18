@@ -52,6 +52,17 @@ export function renderPasswordKeptNotice(gymName: string, passwordLogin: boolean
   const help = t(passwordLogin ? 'auth/account:passwordKeptHelp' : 'auth/account:passwordKeptOff', { gym: gymName });
   return { subject, html: fragment(`<p>${escape(description)}</p><p>${escape(help)}</p>`), text: `${description}\n\n${help}` };
 }
+/**
+ * Sent to a login's address when a first password was added to a login whose address was already proved (an accepted
+ * invitation): no first link is involved, so it says what was done, never what the password is, and what to do if the
+ * reader didn't set it. Only a gym with password sign-in accepts a password, so it always offers a new one.
+ */
+export function renderPasswordAddedNotice(gymName: string, t: Translator): RenderedEmail {
+  const subject = t('auth/account:passwordAddedSubject', { gym: gymName });
+  const description = t('auth/account:passwordAddedDescription', { gym: gymName });
+  const help = t('auth/account:passwordAddedHelp', { gym: gymName });
+  return { subject, html: fragment(`<p>${escape(description)}</p><p>${escape(help)}</p>`), text: `${description}\n\n${help}` };
+}
 /** Sent to the typed address instead of a confirmation link when it already has a login. */
 export function renderEmailInUseNotice(gymName: string, t: Translator): RenderedEmail {
   const subject = t('auth/account:inUseSubject', { gym: gymName });
