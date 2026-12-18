@@ -60,8 +60,12 @@ export const checkinColour = { fill: 'bg-primary', onFill: 'text-primary-foregro
  * A paged-out row leaves the screen but not a screen reader.
  */
 export const pageRow = 'data-paged-out:sr-only';
-/** A two-column list of rows drops its fixed rows while paged (`data-paged`), so a page's rows stay together. */
-export const pagedColumns = 'lg:data-paged:grid-flow-row lg:data-paged:grid-rows-none';
+/**
+ * A two-column list of rows drops its fixed rows while paged (`data-paged`), so a page's rows stay together. While
+ * `data-stacked` it sets two columns that each stack on their own row heights, still reading down.
+ */
+export const pagedColumns = 'lg:data-paged:grid-flow-row lg:data-paged:grid-rows-none lg:data-stacked:block lg:data-stacked:columns-2 '
+  + 'lg:data-stacked:gap-x-2 lg:data-stacked:*:mb-2 lg:data-stacked:*:break-inside-avoid';
 
 // A row's avatar is a little smaller from `lg`, so ten rows fit a TV; so is one on a crowded podium step (`crowded`).
 // A screen shorter than a TV (`data-short-screen`) draws the podium's large ones smaller.

@@ -31,8 +31,10 @@ const standings = {
 type Standing = { readonly [Key in keyof (typeof standings)['roomy']]: (typeof standings)[keyof typeof standings][Key] };
 
 /** How much room a letter takes against a plain lowercase one: `M` and `W` most, then `m`, `w` and the other capitals. */
-const letterWeight = (letter: string) => (letter === 'M' || letter === 'W' ? 1.7 : letter === 'm' || letter === 'w' ? 1.4
-  : letter !== letter.toLowerCase() ? 1.3 : 1);
+const letterWeight = (letter: string) => (wideScript.test(letter) ? 2 : letter === 'M' || letter === 'W' ? 1.7
+  : letter === 'm' || letter === 'w' ? 1.4 : letter !== letter.toLowerCase() ? 1.3 : 1);
+/** East Asian wide characters (CJK, kana, Hangul, full-width forms): each is about two plain letters wide. */
+const wideScript = /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6\u{20000}-\u{3fffd}]/u;
 /** The most room a name takes before it counts as long: eleven plain lowercase letters. */
 const roomLimit = 11;
 /** A name this short or shorter is never long, whatever its letters. */
@@ -40,13 +42,14 @@ const shortName = 8;
 /**
  * Whether a first name is long enough to take extra lines on a step or in a bar: more than eleven letters' room, where
  * capitals and the wide letters count for more, so a name in a wide font still fits a 1080p TV. A name of eight
- * characters or fewer is never long.
+ * characters or fewer is never long, unless it holds an East Asian wide character (two letters wide).
  */
 export function isLongName(firstName: string): boolean {
   const letters = [...firstName];
-  // The first letter counts as plain: most names start with a capital, which the limit already allows for.
-  return letters.length > shortName
-    && letters.reduce((room, letter, index) => room + (index === 0 ? 1 : letterWeight(letter)), 0) > roomLimit;
+  // A plain capital first letter counts as plain: most names start with one, which the limit already allows for.
+  // A lowercase, M or W start weighs as it is. Wide characters are left out of the short-name guard.
+  const room = letters.reduce((sum, letter, index) => sum + (index === 0 && letterWeight(letter) === 1.3 ? 1 : letterWeight(letter)), 0);
+  return (letters.length > shortName || letters.some((letter) => wideScript.test(letter))) && room > roomLimit;
 }
 const long = (entry: LeaderboardEntry) => isLongName(entry.firstName);
 /** The fewest members whose long names are drawn smaller on their step: fewer have room for them. */

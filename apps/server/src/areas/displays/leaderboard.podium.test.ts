@@ -126,13 +126,28 @@ describe('the Podium board', () => {
   });
   it('counts a wide name as long sooner than a narrow one, and never a name of eight characters or fewer', () => {
     // Mixed names of nine to eleven letters with wide ones among them, and all-capital names of eleven.
-    for (const name of ['Maximiliano', 'Mwamwemban', 'McWilliams', 'ABCDEFGHIJK', 'KONSTANTIN', 'MWAMBAWAMBA']) {
+    for (const name of ['Maximiliano', 'Mwamwemban', 'McWilliams', 'ABCDEFGHIJK', 'KONSTANTIN', 'MWAMBAWAMBA', 'Wilhelmina']) {
       expect(isLongName(name), name).toBe(true);
     }
-    for (const name of ['Christopher', 'Alexander', 'Bartholome', 'Wilhelmina', 'Ada', 'MWMWMWMW', 'WWWWWWWW', 'Maximili', '']) {
+    for (const name of ['Christopher', 'Alexander', 'Bartholome', 'Ada', 'MWMWMWMW', 'WWWWWWWW', 'Maximili', '']) {
       expect(isLongName(name), name).toBe(false);
     }
     expect(isLongName('Konstantinos')).toBe(true);
+  });
+  it('weighs a first letter in lowercase, M or W like the rest, and a wide East Asian character at two', () => {
+    expect(isLongName('mwamwemban')).toBe(true);
+    expect(isLongName('Wwmwwmwwmw')).toBe(true);
+    // A lowercase m start costs 0.4 more than a plain letter, an M start 0.7.
+    expect(isLongName('maximilian')).toBe(false);
+    expect(isLongName('Maximilian')).toBe(true);
+    // The first letter's weight matters at the limit: ten plain letters plus an M or W start cross it, a plain one does not.
+    expect(isLongName('Mbcdefghijk')).toBe(true);
+    expect(isLongName('Abcdefghijk')).toBe(false);
+    expect(isLongName('mbcdefghijk')).toBe(true);
+    expect(isLongName('abcdefghijk')).toBe(false);
+    // Eight CJK characters are 16 letters wide, so long; four are not.
+    expect(isLongName('一二三四五六七八')).toBe(true);
+    expect(isLongName('一二三四')).toBe(false);
   });
   it('measures each bar against the leader\'s count', () => {
     expect(bars(draw(week(4, 3, 2, 1)))).toEqual([['4', '25%']]);

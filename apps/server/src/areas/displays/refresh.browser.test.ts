@@ -418,6 +418,18 @@ describe('a board that does not fit a wall screen', () => {
     expect(document.querySelector('[data-page-rows]')!.hasAttribute('data-paged')).toBe(true);
     expect(document.documentElement.scrollHeight).toBeLessThanOrEqual(document.documentElement.clientHeight);
   });
+  it('reads down in two stacked columns when they fit although the fixed rows do not', async () => {
+    wall(true);
+    const list = () => document.querySelector('[data-page-rows]');
+    Object.defineProperty(document.documentElement, 'scrollHeight', { configurable: true, get: () =>
+      list()?.hasAttribute('data-stacked') ? 700 : list()?.hasAttribute('data-paged') ? 400 + 40 * onScreen().length : 900 });
+    load(ten, () => ({ status: 200, html: page(ten) }));
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(onScreen()).toHaveLength(10);
+    expect(pageShown().hidden).toBe(true);
+    expect(list()!.hasAttribute('data-stacked')).toBe(true);
+    expect(list()!.hasAttribute('data-paged')).toBe(false);
+  });
   it('keeps every row when the page is too tall even with one, since pages would not help', async () => {
     wall(true);
     Object.defineProperty(document.documentElement, 'scrollHeight', { configurable: true, get: () => 900 + 100 * onScreen().length });

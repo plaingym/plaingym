@@ -78,6 +78,7 @@ export const displayRefreshBrowserScript = String.raw`// SPDX-License-Identifier
     const all = rows(), note = pageNote();
     showRows(all, 0, all.length);
     all[0]?.parentElement.removeAttribute('data-paged');
+    all[0]?.parentElement.removeAttribute('data-stacked');
     if (note) note.hidden = true;
     root.toggleAttribute('data-short-screen', wall() && window.innerHeight < 1000);
     pages = [];
@@ -110,6 +111,14 @@ export const displayRefreshBrowserScript = String.raw`// SPDX-License-Identifier
       showPage();
       // Every row on one page is no paging: the tighter layout already made room.
       if (note && pages.length < 2) note.hidden = true;
+      // Every row fits only in row order: two columns that each stack on their own row heights read down instead.
+      if (pages.length < 2) {
+        const list = all[0].parentElement;
+        list.removeAttribute('data-paged');
+        list.setAttribute('data-stacked', '');
+        showRows(all, 0, all.length);
+        if (!fits()) { list.removeAttribute('data-stacked'); list.setAttribute('data-paged', ''); }
+      }
     }
     if (pages.length < 2) { clearInterval(turns); turns = null; return; }
     turns ??= setInterval(() => {
