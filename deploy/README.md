@@ -924,6 +924,13 @@ as on an installer install. `plaingym-updater` (the container's command):
   stop signal reaches the running `update.sh`, whose exit handler puts the app back;
   `stop_grace_period` is three minutes.
 
+**When it stops.** The app keeps when the updater last asked `gym-app auto-update check` (to
+within half an hour). Once it hasn't asked for 24 hours, the **Automatic updates** tile on the
+Health page warns, names that time and says to check that the container is running and read its
+log, with automatic updates off too, since Update now waits for the same container. After 50
+hours without a reported nightly check, the tile says that instead. An installer install's
+systemd timer gets only the 50-hour warning.
+
 **`update.sh --request`** reads `request=` from `gym-app auto-update check` as untrusted. It
 installs the version only when it is a newer release of the install's channel (else
 `not_offered`), backups are set up, the signed manifest lists it, the image's digest and

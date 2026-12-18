@@ -83,6 +83,16 @@ The app never holds the Docker socket. This area reports update status and sends
   with that stale note appended. The time uses the gym's timezone. An install with no attempts gets the
   same warning 50 hours after its first observation. The message carries the reason
   (`locales/en/health/auto-update.json`).
+* **Check-in.** Each `check` keeps when the updater asked as `automaticUpdatesCheckedInAt` in the gym's settings
+  (`recordCheckIn`, after the answer is printed; a failure to keep it changes neither the answer nor the exit, and a
+  statement that waits two seconds for a lock is given up, since the updater waits for the command to exit). The
+  updater container asks every few minutes, so a stored time under half an hour old stays and nothing is written; as a
+  sign of life, like a kiosk device's last-seen time, it writes no audit row and moves no revision. With
+  `UPDATER=sidecar`, the tile adds a warning once the container hasn't asked for 24 hours (`checkInAfterHours`), also with
+  the switch off, since Update now waits for the same container; an error stays an error, and the 50-hour stale text,
+  which already names the container, stands alone. The day counts from the latest of the kept check-in (before the first,
+  the install's first observation), the latest reported attempt and a restore. A server with its own timer gets no such
+  warning.
 * **Server steps.** The messages listed in `sidecarKeys` (`auto-update.ts`) name a step on the server, and each has
   a second text for `UPDATER=sidecar` (`*.sidecar.*`), which names Update now, the updater container's command
   (`docker compose exec updater plaingym-updater patch --now`) or the NAS guide's step instead. The tile, the
@@ -93,8 +103,9 @@ The app never holds the Docker socket. This area reports update status and sends
 * **Channel and pending request.** The messages in `nightlyKeys` speak of patch releases, so on the nightly channel
   (`UPDATE_CHANNEL=nightly`, which installs any newer release of its major that doesn't change the database) each has
   a `<section>.nightly.*` text (`held.sidecar.nightly.*` where both apply); the up-to-date tile there says the version
-  is the newest release of its major version there (the updater never looks past it). While an Update now request is pending, `pull_failed` and
-  `release_key_copy_failed` use a `<section>.pending.*` text with no promise of a nightly retry, since the updater's
+  is the newest release of its major version there (the updater never looks past it). `hold.badRepository` has both
+  (`hold.sidecar.nightly.*`). While an Update now request is pending, `pull_failed`, `release_key_copy_failed`,
+  `snapshot_failed` and `manifest_unavailable` use a `<section>.pending.*` text with no promise of a nightly retry, since the updater's
   next check ends the request and the nightly run never installs a minor or major release. `stepMessage` picks the
   text for the install: the variants that exist for the key (sidecar, nightly, pending, in that order), falling back
   to the one without the last variant when no combined text exists.
@@ -124,8 +135,8 @@ The app never holds the Docker socket. This area reports update status and sends
   the channel, `rollback_floor_above`, `manifest_unavailable` and the like), and the request ends as `failed` instead
   of being asked for again at every check. A `not_offered` refusal of a version the server already runs or has passed
   (a nightly run got there after Update now read the request) ends it as `updated` instead, and the tile reads it as
-  healthy. For Update now's refusals the `pull_failed`, `rollback_floor_above` and `release_key_copy_failed` texts say
-  to ask again from Settings → Updates (`reason.updateNow.*`), since no nightly run retries them; the nightly run's
+  healthy. For Update now's refusals the `pull_failed`, `rollback_floor_above`, `release_key_copy_failed`,
+  `snapshot_failed` and `manifest_unavailable` texts say to ask again from Settings → Updates (`reason.updateNow.*`), since no nightly run retries them; the nightly run's
   keep their own, and so does any reason while a new request is pending. A nightly run's skip of the version, which carries no trigger, leaves it. The app never acts on a
   request: the updater checks it against the signed release manifest itself. The tile appends the pending request
   (not one the running version already reached), or names the finished one, each with who asked and when, while the attempt that finished it is the

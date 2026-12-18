@@ -113,12 +113,14 @@ const sidecarKeys: ReadonlySet<string> = new Set(['tile.neverRun', 'tile.neverRu
  * The messages that speak of patch releases or of nightlies only. On the nightly channel (`UPDATE_CHANNEL=nightly`), which
  * installs any newer release of its major, each has its own `<section>.nightly.*` text.
  */
-const nightlyKeys: ReadonlySet<string> = new Set(['tile.neverRun', 'retry.once', 'held.twice', 'held.times', 'reason.repeated_failure']);
+const nightlyKeys: ReadonlySet<string> = new Set(['tile.off', 'tile.neverRun', 'retry.once', 'held.twice', 'held.times', 'hold.badRepository',
+  'reason.repeated_failure', 'reason.rolled_back_version']);
 /**
  * The refusals whose text promises that the next nightly check tries again. While an Update now request is pending, the
  * nightly run won't install a minor or major release, so each has its own `<section>.pending.*` text with no such promise.
  */
-const pendingKeys: ReadonlySet<string> = new Set(['reason.pull_failed', 'reason.release_key_copy_failed']);
+const pendingKeys: ReadonlySet<string> = new Set(['reason.pull_failed', 'reason.release_key_copy_failed', 'reason.snapshot_failed',
+  'reason.manifest_unavailable']);
 interface StepVariants { updater?: Updater; channel?: UpdateChannel; pending?: boolean }
 /**
  * A message's text for the install it is shown on: the variants that exist for its key, in the order sidecar, nightly,
@@ -134,8 +136,12 @@ function stepMessage(key: string, variants: StepVariants, values?: Record<string
   }
   return message(key, values);
 }
-/** The text of a message that has a sidecar variant, for the install's updater; the one the updater doesn't use falls back to the host's. */
-export const autoUpdateStepMessage = (key: string, updater: Updater, values?: Record<string, string>) => stepMessage(key, { updater }, values);
+/**
+ * The text of a message that has a sidecar variant, for the install's updater; the one the updater doesn't use falls back to
+ * the host's. `channel` matters only to a message that has a nightly variant too.
+ */
+export const autoUpdateStepMessage = (key: string, updater: Updater, values?: Record<string, string>, channel?: UpdateChannel) =>
+  stepMessage(key, { updater, ...channel ? { channel } : {} }, values);
 /** Records and reads the host updater's attempts; the switch itself lives with the gym's settings. */
 /** What the tile reads: the latest attempts (newest first), the last change, and when a restore last replaced the database. */
 export interface AutoUpdateHistory { attempts: AutoUpdateAttempt[]; lastChange: AutoUpdateAttempt | null; restoredAt: string | null }
@@ -199,6 +205,8 @@ export function createAutoUpdateAttempts(options: Pick<AutoUpdateOptions, 'scope
 }
 /** Hours without a reported attempt before the tile asks the owner to check the server's timer. */
 export const staleAfterHours = 50;
+/** Hours without a check from the updater container, which asks every few minutes, before the tile warns about it. */
+export const checkInAfterHours = 24;
 /** Releases the updater refuses on purpose: installing one by hand would skip the checks that refused it. */
 const refusedReasons: readonly string[] = ['signature_invalid', 'digest_mismatch', 'manifest_invalid', 'migration_in_patch'];
 type Tile = Extract<HealthTile, { id: 'automatic_updates' }>;
@@ -210,6 +218,8 @@ type Tile = Extract<HealthTile, { id: 'automatic_updates' }>;
  */
 export interface AutoUpdateState { enabled: boolean; attempt: AutoUpdateAttempt | null; previousAttempt?: AutoUpdateAttempt | null;
   recentAttempts?: AutoUpdateAttempt[]; lastChange?: AutoUpdateAttempt | null; firstSeen?: string; timezone?: string;
+  /** When the updater last asked the app what to do, or since when this install has waited for its first time. */
+  lastCheckIn?: string;
   /**
    * The owner's pending "Update now", and how the latest finished one ended (`areas/settings/auto-update.ts`), each with
    * the asking staff member's name (null once they're no longer on the gym's staff).
@@ -233,7 +243,7 @@ function staleMessage(state: AutoUpdateState, updater: Updater = 'host', banner 
  * Reasons whose wording says the next nightly check tries again. Update now's own refusal ended the owner's request, and
  * the nightly run never installs a minor release, so for that run they say to ask again instead.
  */
-const askAgainReasons: readonly string[] = ['pull_failed', 'rollback_floor_above', 'release_key_copy_failed'];
+const askAgainReasons: readonly string[] = ['pull_failed', 'rollback_floor_above', 'release_key_copy_failed', 'snapshot_failed', 'manifest_unavailable'];
 /** Whether Update now's own run reported this skip: the request it ended as failed kept the attempt's time, and no new request is pending. */
 function byUpdateNow(attempt: AutoUpdateAttempt, state: Pick<AutoUpdateState, 'request' | 'lastRequest'>) {
   if (state.request) return false;
@@ -315,7 +325,7 @@ export function classifyAttempt(state: AutoUpdateState, now: Date): AttemptVerdi
 export function describeAttempt(enabled: boolean, attempt: AutoUpdateAttempt | null, now: Date, metadata: Omit<AutoUpdateState, 'enabled' | 'attempt'> = {}, updater: Updater = 'host',
   channel: UpdateChannel = 'stable'): Pick<Tile, 'status' | 'message'> {
   const state = { ...metadata, enabled, attempt }, verdict = classifyAttempt(state, now);
-  if (verdict === 'off') return { status: 'not_configured', message: message('tile.off') };
+  if (verdict === 'off') return { status: 'not_configured', message: stepMessage('tile.off', { channel }) };
   if (verdict === 'stale') {
     const error = attempt?.result === 'failed' || (attempt?.result === 'skipped' && refusedReasons.includes(attempt.reason ?? ''));
     if (error && attempt) {
@@ -359,12 +369,16 @@ export function createAutoUpdateStateReader(options: Pick<AutoUpdateOptions, 'sc
   const scope = options.scope ?? forGym;
   return async (gymId: string, clock: Clock): Promise<AutoUpdateState> => {
     const settings = options.settings ?? createAutoUpdateSettings({ scope, clock });
-    const [setting, history, recorded, request] = await Promise.all([settings.get(gymId), createAutoUpdateAttempts({ scope, clock }).history(gymId),
-      settings.firstSeen(gymId), settings.namedRequest(gymId)]);
+    const [setting, history, recorded, request, checkIn] = await Promise.all([settings.get(gymId), createAutoUpdateAttempts({ scope, clock }).history(gymId),
+      settings.firstSeen(gymId), settings.namedRequest(gymId), settings.lastCheckIn(gymId)]);
     const { attempts, lastChange, restoredAt } = history;
+    const later = (first: string, second: string | null | undefined) => second && Date.parse(second) > Date.parse(first) ? second : first;
     // A restore brings the old server's first observation along: the grace for this install's first check starts at the restore.
-    const firstSeen = restoredAt && Date.parse(restoredAt) > Date.parse(recorded) ? restoredAt : recorded;
-    return { enabled: setting.enabled, timezone: setting.timezone, firstSeen, attempt: attempts[0] ?? null, previousAttempt: attempts[1] ?? null,
+    const firstSeen = later(recorded, restoredAt);
+    // So does its last check-in. The updater's latest reported attempt counts as one too: with none kept yet, or only an old
+    // one (the app was just updated from a version that doesn't keep it), the tile doesn't warn until the updater asks again.
+    const lastCheckIn = later(checkIn ? later(checkIn, restoredAt) : firstSeen, attempts[0]?.attemptedAt);
+    return { enabled: setting.enabled, timezone: setting.timezone, firstSeen, lastCheckIn, attempt: attempts[0] ?? null, previousAttempt: attempts[1] ?? null,
       recentAttempts: attempts, lastChange, request: request.request, lastRequest: request.lastRequest };
   };
 }
@@ -427,6 +441,17 @@ function requestText(state: AutoUpdateState, running: string) {
   return last && shown.includes(last.attemptedAt)
     ? message('tile.requestFinished', { version: last.version, name: name(last), time: time(last.requestedAt) }) : '';
 }
+/**
+ * The tile's text and status with a warning once the updater container hasn't asked the app anything for
+ * {@link checkInAfterHours}. It shows with the owner's switch off too, since Update now waits for the same container. A
+ * stale check already says to look at the container, and the server's own timer has only that stale check.
+ */
+function withCheckIn(described: Pick<Tile, 'status' | 'message'>, state: AutoUpdateState, now: Date, updater: Updater): Pick<Tile, 'status' | 'message'> {
+  if (updater !== 'sidecar' || !state.lastCheckIn || now.getTime() - Date.parse(state.lastCheckIn) <= checkInAfterHours * 3_600_000
+    || classifyAttempt(state, now) === 'stale') return described;
+  return { status: described.status === 'error' ? 'error' : 'warning',
+    message: join(described.message, message('tile.checkInMissing', { time: formatAutoUpdateTime(state.lastCheckIn, state.timezone) })) };
+}
 /** The `automatic_updates` health tile: the owner's switch and the host updater's latest reported attempt. */
 export function createAutoUpdateHealthProvider(options: AutoUpdateOptions = {}) {
   const readState = options.state ?? (options.scope || options.settings ? createRequestAutoUpdateStateReader(createAutoUpdateStateReader(options)) : requestAutoUpdateState);
@@ -441,7 +466,7 @@ export function createAutoUpdateHealthProvider(options: AutoUpdateOptions = {}) 
       lastAttemptAt: lead?.attemptedAt ?? null, result: lead?.result ?? 'never_run',
       fromVersion: lead?.fromVersion ?? null, toVersion: lead?.toVersion ?? null });
     const env = options.env ?? process.env, updater = options.updater ?? updaterMode(env);
-    const described = describeAttempt(enabled, attempt, context.clock.now(), state, updater, updateChannel(env));
+    const now = context.clock.now(), described = withCheckIn(describeAttempt(enabled, attempt, now, state, updater, updateChannel(env)), state, now, updater);
     const running = runningVersion(env).version.trim();
     return { id: 'automatic_updates', checkedAt, details, ...described, message: join(join(described.message, lastChangeText(state)), requestText(state, running)) };
   });

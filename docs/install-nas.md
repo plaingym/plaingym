@@ -472,7 +472,8 @@ The project's `updater` container, the updater sidecar, keeps the gym up to date
 * **Fixes install by themselves at night.** A patch release (1.2.3 to 1.2.4, say) installs
   in the nightly window you pick in **Settings → Updates**, where you can also turn this
   off. The updater takes a backup snapshot first, and if the new version doesn't start
-  healthy it goes back to the one before; **System health** shows how each night went.
+  healthy it goes back to the one before; **System health** shows how each night went, and
+  warns when the `updater` container hasn't checked in for a day.
 * **Newer releases install when you ask.** When a newer minor or major release is out,
   **Settings → Updates** names it, links to its release notes and offers **Update now**.
   Once you confirm, the updater installs it within a few minutes, with the same snapshot,

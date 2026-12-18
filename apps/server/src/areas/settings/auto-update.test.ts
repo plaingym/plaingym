@@ -6,7 +6,7 @@ import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { TestClock } from '../../core/clock.js';
 import { createStaffDirectory } from '../../infra/auth/staff-directory.js';
-import { createAutoUpdateSettings } from './auto-update.js';
+import { checkInIntervalMs, createAutoUpdateSettings } from './auto-update.js';
 
 const db = useTestDatabase(), factory = createFactories(db);
 const staffNames = (mode: 'single' | 'multi') => createStaffDirectory(() => db.system.db, mode).names;
@@ -41,6 +41,30 @@ describe('automatic update setting', () => {
     expect(await f.service.firstSeen(f.gymId)).toBe(seen);
     const asOther = ((_gymId: string, fn: Parameters<typeof db.forGym>[1]) => db.forGym(other.gymId, fn)) as typeof db.forGym;
     await expect(createAutoUpdateSettings({ scope: asOther, clock: f.clock }).firstSeen(f.gymId)).rejects.toMatchObject({ code: 'not_found' });
+  });
+  it('keeps the updater\'s last check-in, written at most every half hour, with no audit row or revision', async () => {
+    const f = await fixture({ setup: { completed: true } }), other = await fixture(), before = await f.row(), first = f.clock.now().toISOString();
+    expect(await f.service.lastCheckIn(f.gymId)).toBeNull();
+    await Promise.all([f.service.recordCheckIn(f.gymId), f.service.recordCheckIn(f.gymId)]);
+    expect((await f.row()).settings).toEqual({ setup: { completed: true }, automaticUpdatesCheckedInAt: first });
+    f.clock.advance(checkInIntervalMs - 1);
+    await f.service.recordCheckIn(f.gymId);
+    expect(await f.service.lastCheckIn(f.gymId)).toBe(first);
+    f.clock.advance(1);
+    await f.service.recordCheckIn(f.gymId);
+    const second = f.clock.now().toISOString();
+    expect(await f.service.lastCheckIn(f.gymId)).toBe(second);
+    // The server's clock was set back: the time ahead of it is replaced, so a stopped updater can't hide behind it.
+    f.clock.advance(-86_400_000);
+    await f.service.recordCheckIn(f.gymId);
+    expect(await f.service.lastCheckIn(f.gymId)).toBe(f.clock.now().toISOString());
+    expect((await f.row()).revision).toBe(before.revision);
+    expect(await db.forGym(f.gymId, tx => tx.select().from(auditEvents))).toEqual([]);
+    expect(await other.service.lastCheckIn(other.gymId)).toBeNull();
+    for (const automaticUpdatesCheckedInAt of [null, 5, 'soon']) {
+      const odd = await fixture({ automaticUpdatesCheckedInAt });
+      expect(await odd.service.lastCheckIn(odd.gymId)).toBeNull();
+    }
   });
   it('is on by default and reports the gym timezone the updater uses for its nightly window', async () => {
     const f = await fixture();

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { dirname } from 'node:path';
-import type { forGym } from '@plaingym/db';
+import { withStatementTimeout, type forGym } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
 import { readableZone, timeZoneId } from '@plaingym/shared/time';
 import type { Command } from '../../cli/index.js';
@@ -33,6 +33,8 @@ export interface AutoUpdateCommandOptions {
 const usage = 'Usage: gym-app auto-update check | gym-app auto-update record|notice --at INSTANT --result RESULT [--reason REASON] [--from VERSION] [--to VERSION] [--failures COUNT] [--down-at INSTANT] [--notice deferred] [--trigger request]';
 const flags = { '--at': 'attemptedAt', '--result': 'result', '--reason': 'reason', '--from': 'fromVersion', '--to': 'toVersion',
   '--failures': 'failures', '--down-at': 'downAt' } as const;
+/** How long a statement that keeps the check-in time may wait, such as for the gym row's lock, before it is given up. */
+const checkInTimeoutMs = 2000;
 /**
  * The stored zone as the host's zone files name it (`PST` is `America/Los_Angeles`, `america/denver` is
  * `America/Denver`); a name Temporal doesn't know goes out as `readableZone` gives it.
@@ -49,7 +51,8 @@ function hostZone(timezone: string): string {
  *   created the gym, or `enabled=…`, `backups=…`, the gym's `timezone=…` (named as the host's zone files are: an old three-letter name such as `PST` as the zone it stands for, and any other name in its canonical case) and `window_start=…` (the hour, 0 to 21, the
  *   owner's three-hour nightly window opens in that timezone), one `key=value` per line. While an owner's "Update now" is
  *   pending, a last line `request=…` names its version (`1.2.3`, as the update check offered it). When the app already
- *   runs that version or a newer one, the line is left out and the request ends as updated.
+ *   runs that version or a newer one, the line is left out and the request ends as updated. After answering, it keeps the
+ *   time the updater asked, which the health tile reads (a failure to keep it never fails the check).
  * * `record` stores one attempt's result for the `automatic_updates` health tile; one that leaves the server at the
  *   requested version or past it ends the request as updated, one that rolled back from or failed at the requested
  *   version finishes it so, and so does a skip of it with `--trigger request` (a result of `update.sh --request`, Update
@@ -85,6 +88,9 @@ export function createAutoUpdateCommand(options: AutoUpdateCommandOptions = {}):
         if (request.request && !pending) await settings.settleRequest(gymId, running).catch(() => false);
         io.stdout(['restore=false', 'setup=true', `enabled=${setting.enabled}`, `backups=${await backups()}`, `timezone=${hostZone(setting.timezone)}`,
           `window_start=${setting.windowStart}`, ...pending ? [`request=${pending.version}`] : []].join('\n'));
+        // Health warns once an updater container stops asking. The answer is already out, and a failure to save changes nothing.
+        // The updater waits for this command to exit, so a save stuck behind another session's lock is given up too.
+        await withStatementTimeout(checkInTimeoutMs, () => settings.recordCheckIn(gymId)).catch(() => undefined);
         return 0;
       }
       if (['record', 'notice'].includes(args[0] ?? '') && args.length % 2 === 1) {

@@ -241,7 +241,7 @@ export function createUpdateAvailableProvider(options: UpdateProviderOptions = {
     if (!current || isDevelopmentBuild(current) || (current.nightly !== undefined && !nightly)) return empty('not_configured', 'notRelease');
     const repository = releaseRepository(env);
     if (!repository) return { id: 'update_available' as const, status: 'warning' as const, checkedAt: now.toISOString(),
-      message: autoUpdateStepMessage('hold.badRepository', updaterMode(env)), details: { currentVersion: formatVersion(current), latestVersion: 'unknown', available: true, releaseUrl: null, channel } };
+      message: autoUpdateStepMessage('hold.badRepository', updaterMode(env), undefined, channel), details: { currentVersion: formatVersion(current), latestVersion: 'unknown', available: true, releaseUrl: null, channel } };
     const check = options.check ?? sharedReleaseCheck(repository, channel, current.major);
     let latest = await check.latest(now);
     if (!latest) {

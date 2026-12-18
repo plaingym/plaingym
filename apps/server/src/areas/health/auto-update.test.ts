@@ -219,7 +219,7 @@ describe('automatic updates tile', () => {
         .read({ gymId: f.gymId, roles: ['owner'], clock: f.clock }));
     expect((await portuguese()).message).toBe(portugueseMessages['tile.sidecar.neverRun']);
     const sidecarKeys = Object.keys(messages).filter(key => key.includes('.sidecar.'));
-    expect(sidecarKeys).toHaveLength(21);
+    expect(sidecarKeys).toHaveLength(22);
     for (const key of sidecarKeys) expect(portugueseMessages, key).toHaveProperty([key]);
   });
   it.each([
@@ -450,6 +450,65 @@ describe('gym-app auto-update', () => {
     expect(await f.command({ backups: async () => false }).run(['check'], off.io)).toBe(0);
     expect(off.out.join('\n').split('\n')).toEqual(['restore=false', 'setup=true', 'enabled=false', 'backups=false', 'timezone=Australia/Sydney', 'window_start=2']);
   });
+  it('keeps when the updater asked, and Health warns once its container has not asked for a day', async () => {
+    const f = await fixture();
+    const tile = (updater: string) => createAutoUpdateHealthProvider({ scope: db.forGym, settings: f.settings, tenancy: 'single', env: { APP_VERSION: '1.2.3', UPDATER: updater } })
+      .read({ gymId: f.gymId, roles: ['owner'], clock: f.clock });
+    const check = async (options: Parameters<typeof f.command>[0] = {}) => { const out = f.io(); return { status: await f.command(options).run(['check'], out.io), ...out }; };
+    const asked = f.clock.now().toISOString(), answer = await check();
+    expect(await f.settings.lastCheckIn(f.gymId)).toBe(asked);
+    // A restore in progress is answered before the database is read, so nothing is kept.
+    f.clock.advance(3_600_000);
+    await check({ restoring: async () => true });
+    expect(await f.settings.lastCheckIn(f.gymId)).toBe(asked);
+    // A failure to keep the time leaves the answer and the exit as they are.
+    const failing = { ...f.settings, recordCheckIn: async () => { throw new Error('database unavailable'); } };
+    expect(await check({ settings: failing })).toMatchObject({ status: 0, out: answer.out, err: [] });
+    expect(await f.settings.lastCheckIn(f.gymId)).toBe(asked);
+    // A save stuck behind another session's lock on the gym (here, a new row that refers to it) is given up, so the updater never waits on it.
+    let locked!: () => void, release!: () => void;
+    const held = new Promise<void>((resolve) => { locked = resolve; }), released = new Promise<void>((resolve) => { release = resolve; });
+    const holder = db.forGym(f.gymId, async (tx) => {
+      await writeAudit(tx, { gymId: f.gymId, actorKind: 'system', action: 'test.lock_held', targetType: 'gym', targetId: f.gymId, occurredAt: f.clock.now() });
+      locked();
+      await released;
+    });
+    try {
+      await Promise.race([held, holder]);
+      expect(await check()).toMatchObject({ status: 0, out: answer.out, err: [] });
+    } finally { release(); await holder; }
+    expect(await f.settings.lastCheckIn(f.gymId)).toBe(asked);
+    await f.attempts.record(f.gymId, attempt({ attemptedAt: asked }));
+    f.clock.advance(22 * 3_600_000);
+    expect((await tile('sidecar')).status).toBe('healthy');
+    f.clock.advance(2 * 3_600_000);
+    expect(await tile('sidecar')).toMatchObject({ status: 'warning', message: expect.stringContaining('hasn\'t checked in since Nov 4, 2026, 3:30 AM') });
+    expect((await tile('host')).status).toBe('healthy');
+    await check();
+    expect((await tile('sidecar')).status).toBe('healthy');
+  });
+  it('counts the day from the latest of the check-in (or the first observation), the latest report and a restore', async () => {
+    const f = await fixture(), read = async () => (await createAutoUpdateStateReader({ scope: db.forGym, settings: f.settings })(f.gymId, f.clock)).lastCheckIn;
+    const first = f.clock.now().toISOString();
+    expect(await read()).toBe(first);
+    // An app just updated to a version that keeps the time: the attempt that installed it stands in.
+    f.clock.advance(3_600_000);
+    const reported = f.clock.now().toISOString();
+    await f.attempts.record(f.gymId, attempt({ attemptedAt: reported }));
+    expect(await read()).toBe(reported);
+    // A restored backup brings the old server's time along: the day starts at the restore.
+    await f.settings.recordCheckIn(f.gymId);
+    f.clock.advance(30 * 3_600_000);
+    expect(await read()).toBe(reported);
+    // An app back from a version that doesn't keep the time: the attempt is newer than the time kept before.
+    const updated = f.clock.now().toISOString();
+    await f.attempts.record(f.gymId, attempt({ attemptedAt: updated }));
+    expect(await read()).toBe(updated);
+    f.clock.advance(3_600_000);
+    const restored = f.clock.now().toISOString();
+    await db.forGym(f.gymId, tx => writeAudit(tx, { gymId: f.gymId, actorKind: 'system', action: 'restore.completed', targetType: 'gym', targetId: f.gymId, occurredAt: f.clock.now() }));
+    expect(await read()).toBe(restored);
+  });
   it('prints an owner\'s pending update request last, and a record of an attempt at it finishes the request', async () => {
     const f = await fixture(), lines = async () => { const out = f.io(); expect(await f.command().run(['check'], out.io)).toBe(0); return out.out.join('\n').split('\n'); };
     expect((await lines()).some(line => line.startsWith('request='))).toBe(false);
@@ -549,7 +608,7 @@ describe('gym-app auto-update', () => {
     // A version that isn't a newer release of the channel is still a refusal.
     expect(classifyAttempt({ enabled: true, attempt: attempt({ attemptedAt: at, result: 'skipped', reason: 'not_offered', fromVersion: 'v1.2.9', toVersion: 'v1.3.0-nightly.1' }) }, f.clock.now())).toBe('problem');
   });
-  it.each(['pull_failed', 'rollback_floor_above', 'release_key_copy_failed'] as const)('words %s for the run that reported it, in each language', async (reason) => {
+  it.each(['pull_failed', 'rollback_floor_above', 'release_key_copy_failed', 'snapshot_failed', 'manifest_unavailable'] as const)('words %s for the run that reported it, in each language', async (reason) => {
     const f = await fixture();
     const record = async (...flags: string[]) => { const out = f.io(); expect(await f.command({ notify: async () => {} }).run(['record', ...flags], out.io), out.err.join()).toBe(0); };
     const skip = () => ['--at', f.clock.now().toISOString(), '--result', 'skipped', '--reason', reason, '--from', 'v1.2.9', '--to', 'v1.3.0'];

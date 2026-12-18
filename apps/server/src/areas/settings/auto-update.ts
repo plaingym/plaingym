@@ -46,6 +46,12 @@ function storedRequest(settings: unknown): AutoUpdateRequestState {
   return { revision, request: autoUpdateRequestSchema.safeParse(value?.pending).data ?? null,
     lastRequest: autoUpdateRequestResultSchema.safeParse(value?.last).data ?? null };
 }
+/** How old the stored time of the updater's last check gets before another check replaces it. */
+export const checkInIntervalMs = 30 * 60_000;
+function storedCheckIn(settings: unknown): string | null {
+  const value = (settings as { automaticUpdatesCheckedInAt?: unknown } | null)?.automaticUpdatesCheckedInAt;
+  return typeof value === 'string' && Number.isFinite(Date.parse(value)) ? value : null;
+}
 /** A version as the updater reports it (`v1.2.3`) in the update check's form (`1.2.3`). */
 const bareVersion = (version: string) => version.replace(/^v/, '');
 /** The results that end an attempt at a requested version: the updater tried it, so the request is done. */
@@ -92,6 +98,30 @@ export function createAutoUpdateSettings(options: { scope?: typeof forGym; clock
         await writeAudit(tx, { gymId, actorKind: 'system', action: 'settings.automatic_updates.first_seen',
           targetType: 'gym', targetId: gymId, after: { firstSeen }, occurredAt: now });
         return firstSeen;
+      });
+    },
+    /** When the updater last asked `gym-app auto-update check`, to within {@link checkInIntervalMs}; null before its first. */
+    async lastCheckIn(gymId: string): Promise<string | null> {
+      return storedCheckIn((await scope(gymId, tx => readGym(tx, gymId, false))).settings);
+    },
+    /**
+     * Keeps the time the updater asked, beside the switch as `automaticUpdatesCheckedInAt`. The updater container asks
+     * every few minutes, so a time stored within the last {@link checkInIntervalMs} stays and nothing is locked or
+     * written. Like a kiosk device's last-seen time it is a sign of life, not a change to the gym: it writes no audit
+     * row and moves neither a revision nor the gym's `updatedAt`.
+     */
+    async recordCheckIn(gymId: string): Promise<void> {
+      const now = clock.now();
+      const fresh = (settings: unknown) => {
+        const last = storedCheckIn(settings), age = last === null ? -1 : now.getTime() - Date.parse(last);
+        // A time ahead of the clock (the server's was set back) is replaced.
+        return age >= 0 && age < checkInIntervalMs;
+      };
+      if (fresh((await scope(gymId, tx => readGym(tx, gymId, false))).settings)) return;
+      await scope(gymId, async (tx) => {
+        const row = await readGym(tx, gymId, true);
+        if (fresh(row.settings)) return;
+        await tx.update(gyms).set({ settings: { ...row.settings as object, automaticUpdatesCheckedInAt: now.toISOString() } }).where(eq(gyms.id, gymId));
       });
     },
     async get(gymId: string): Promise<AutoUpdateSetting> {

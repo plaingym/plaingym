@@ -5,7 +5,9 @@ import type { UpdateChannel, Updater } from '@plaingym/shared/contracts';
 import messages from '../../../../../locales/en/health/auto-update.json' with { type: 'json' };
 import portugueseMessages from '../../../../../locales/pt-BR/health/auto-update.json' with { type: 'json' };
 import { withLocale } from '../../core/language.js';
-import { describeAttempt, patchHoldReason, type AutoUpdateAttempt, type AutoUpdateState } from './auto-update.js';
+import { TestClock } from '../../core/clock.js';
+import { createAutoUpdateHealthProvider, describeAttempt, patchHoldReason, type AutoUpdateAttempt, type AutoUpdateState } from './auto-update.js';
+import { createUpdateAvailableProvider } from './updates.js';
 
 // The wording of the update texts for each channel and updater, with no database: the tile and the banner's hold reason
 // read the same attempts the database-backed tests record.
@@ -98,7 +100,8 @@ describe('update texts for each channel and updater', () => {
 
   describe('while an Update now request is pending', () => {
     const request = { version: '1.3.0', requestedBy: uuidv7(), requestedByName: 'Sam', requestedAt: at('2026-11-03T16:30:00Z') };
-    it.each([['pull_failed', 'The new version\'s image couldn\'t be downloaded.'], ['release_key_copy_failed', 'free space and permissions']])(
+    it.each([['pull_failed', 'The new version\'s image couldn\'t be downloaded.'], ['release_key_copy_failed', 'free space and permissions'],
+      ['snapshot_failed', 'The backup before the update failed.'], ['manifest_unavailable', 'The release manifest couldn\'t be downloaded.']])(
       'promises no nightly retry after a %s refusal', (reason, text) => {
         const recorded = skipped(reason as AutoUpdateAttempt['reason']);
         for (const updater of updaters) {
@@ -109,13 +112,79 @@ describe('update texts for each channel and updater', () => {
         }
       });
     it('leaves the other refusals alone', () => {
-      const recorded = skipped('snapshot_failed');
+      const recorded = skipped('image_check_failed');
       expect(tile(recorded, 'sidecar', 'stable', { request })).toBe(tile(recorded, 'sidecar', 'stable'));
     });
     it('keeps the retry for the banner of a version nothing is waiting on', () => {
       const state: AutoUpdateState = { enabled: true, attempt: skipped('release_key_copy_failed'), previousAttempt: skipped('release_key_copy_failed', { attemptedAt: at('2026-11-02T16:05:00Z') }) };
       expect(patchHoldReason(state, now, () => false, 'sidecar')).toContain('the next nightly check tries again');
       expect(patchHoldReason({ ...state, request }, now, () => false, 'sidecar')).not.toMatch(/tries again/i);
+    });
+  });
+
+  it.each([['snapshot_failed', 'The backup before the update failed, so nothing was installed.'], ['manifest_unavailable', 'The release manifest couldn\'t be downloaded.']])(
+    'says to ask again after Update now\'s own %s, and keeps the retry for the nightly run\'s', (reason, text) => {
+      const recorded = skipped(reason as AutoUpdateAttempt['reason']);
+      const state: Partial<AutoUpdateState> = { lastRequest: { version: '1.2.4', requestedBy: uuidv7(), requestedByName: 'Sam', requestedAt: at('2026-11-03T15:00:00Z'), attemptedAt: recorded.attemptedAt, result: 'failed' } };
+      for (const updater of updaters) {
+        expect(tile(recorded, updater, 'stable')).toContain('The next nightly check tries again.');
+        const refused = tile(recorded, updater, 'stable', state);
+        expect(refused).toContain(text);
+        expect(refused).toMatch(/[Aa]sk (for it )?again from Settings → Updates\.$/);
+        expect(refused).not.toMatch(/nightly check|tries again/);
+        const portuguese = withLocale({ language: 'pt-BR', formattingLocale: 'pt-BR' }, () => tile(recorded, updater, 'stable', state));
+        expect(portuguese).toMatch(/[Pp]eça de novo em Configurações → Atualizações\.$/);
+      }
+    });
+
+  describe('for texts that name patch releases', () => {
+    const badRepository = async (updater: Updater, channel: UpdateChannel) => (await createUpdateAvailableProvider({
+      env: { APP_VERSION: '1.2.3', RELEASE_REPOSITORY: 'not a repository', UPDATER: updater, UPDATE_CHANNEL: channel },
+    }).read({ gymId: uuidv7(), roles: ['owner'], clock: new TestClock(now.toISOString()) })).message;
+    it.each(updaters)('words the switch being off and a version rolled back from for the channel (%s)', (updater) => {
+      const off = (channel: UpdateChannel) => describeAttempt(false, null, now, {}, updater, channel).message;
+      expect(off('stable')).toBe('Automatic patch updates are off. Turn them on in Settings → Updates.');
+      expect(off('nightly')).toBe('Automatic updates are off. Turn them on in Settings → Updates.');
+      const recorded = skipped('rolled_back_version');
+      expect(tile(recorded, updater, 'stable')).toContain('A newer patch release will.');
+      expect(tile(recorded, updater, 'nightly')).toContain('A newer release on the nightly channel will, unless it changes the database.');
+      expect(tile(recorded, updater, 'nightly')).not.toMatch(/patch/i);
+    });
+    it.each(updaters)('words an invalid release repository for the channel (%s)', async (updater) => {
+      const stable = await badRepository(updater, 'stable'), nightly = await badRepository(updater, 'nightly');
+      expect(stable).toContain('Patch releases can\'t install');
+      expect(nightly).toContain('New releases can\'t install');
+      expect(nightly).not.toMatch(/patch/i);
+      for (const text of [stable, nightly]) expect(text.includes('project folder')).toBe(updater === 'sidecar');
+    });
+  });
+
+  describe('when the updater last checked in', () => {
+    const hoursAgo = (hours: number) => new Date(now.getTime() - hours * 3_600_000).toISOString();
+    const read = async (updater: Updater, state: Partial<AutoUpdateState>) => createAutoUpdateHealthProvider({ tenancy: 'single', env: { APP_VERSION: '1.2.3', UPDATER: updater },
+      state: async () => ({ enabled: true, attempt: attempt({}), timezone: 'UTC', ...state }) }).read({ gymId: uuidv7(), roles: ['owner'], clock: new TestClock(now.toISOString()) });
+    const warning = 'The updater container hasn\'t checked in since Nov 2, 2026, 4:00 PM. Check that it is running and read its log.';
+    it('warns a day after the updater container\'s last check, and not before', async () => {
+      expect(await read('sidecar', { lastCheckIn: hoursAgo(25) })).toMatchObject({ status: 'warning', message: 'Version v1.2.3 is the newest patch release. ' + warning });
+      for (const hours of [0, 23, 24]) expect(await read('sidecar', { lastCheckIn: hoursAgo(hours) })).toMatchObject({ status: 'healthy', message: 'Version v1.2.3 is the newest patch release.' });
+    });
+    it('never warns on a server whose own timer runs the updater', async () => {
+      expect(await read('host', { lastCheckIn: hoursAgo(25) })).toMatchObject({ status: 'healthy', message: 'Version v1.2.3 is the newest patch release.' });
+    });
+    it('warns with the switch off too, since Update now waits for the same container', async () => {
+      expect(await read('sidecar', { enabled: false, lastCheckIn: hoursAgo(25) })).toMatchObject({ status: 'warning',
+        message: 'Automatic patch updates are off. Turn them on in Settings → Updates. ' + warning });
+    });
+    it('keeps an error an error, and a stale check\'s own text', async () => {
+      const failed = attempt({ result: 'failed', reason: 'rollback_failed', toVersion: 'v1.2.4' });
+      expect(await read('sidecar', { attempt: failed, lastCheckIn: hoursAgo(25) })).toMatchObject({ status: 'error', message: expect.stringContaining(warning) });
+      const stale = await read('sidecar', { attempt: attempt({ attemptedAt: hoursAgo(51) }), lastCheckIn: hoursAgo(51) });
+      expect(stale).toMatchObject({ status: 'warning', message: expect.stringContaining('No nightly update check since') });
+      expect(stale.message).not.toContain('checked in');
+    });
+    it('reads in Portuguese', async () => {
+      expect((await withLocale({ language: 'pt-BR', formattingLocale: 'pt-BR' }, () => read('sidecar', { lastCheckIn: hoursAgo(25) }))).message)
+        .toContain('O contêiner de atualização não faz contato desde');
     });
   });
 
