@@ -74,7 +74,7 @@ export const updateRankRequestSchema = createRankRequestSchema.omit({ rankSystem
 /**
  * The service resolves both IDs and rejects a program/rank outside rankSystemId. A member who doesn't hold a credential
  * the gym requires for promotion current on the promotion's day is refused (`conflict`, reason `credential_requirement`)
- * unless `overrideReason` is given; an override is audited with it.
+ * unless `overrideReason` is given; the reason is kept on the promotion (the audit says only that there was one).
  */
 export const createPromotionRequestSchema = z.strictObject({
   memberId: idSchema, programId: idSchema, rankId: idSchema, rankSystemId: idSchema,

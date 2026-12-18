@@ -21,7 +21,7 @@ export const credentialTypeRequirementsRequestSchema = z.strictObject({
 /**
  * A staff override's reason: optional on a promotion, a coach assignment and taking cover. Without it a change that a
  * credential requirement refuses answers `conflict` with reason `credential_requirement`; with it the change goes
- * through and the override is audited with the reason.
+ * through. A coach override's reason is in the audit; a promotion's and a visit's is kept on the promotion or the visit.
  */
 export const credentialOverrideReasonSchema = z.string().trim().min(1, 'A reason is required').max(500);
 

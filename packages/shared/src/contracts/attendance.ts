@@ -20,8 +20,8 @@ export const attendanceOverrideReasonLimit = 500;
 /**
  * Source and import deduplication keys are assigned by the service, never by the coach form. A visit without a
  * session counts toward a program's promotion criteria only through the program staff picked for it. `overrideReason`
- * checks in a member who is past a credential check-in requirement's grace period; it is audited with the visit, and
- * ignored when nothing refuses the visit.
+ * checks in a member who is past a credential check-in requirement's grace period; the reason is kept with the visit
+ * (the audit says only that there was one), and it is ignored when nothing refuses the visit.
  */
 export const recordAttendanceRequestSchema = z.strictObject({
   memberId: idSchema, sessionId: idSchema.nullable(), programId: idSchema.nullable(),
