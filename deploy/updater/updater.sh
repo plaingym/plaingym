@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
 # The updater sidecar (deploy/README.md, "The updater sidecar"): the one-file Compose install's update path. It runs the
-# installer's updater, update.sh, in the project folder Compose started it from, on a schedule: `update.sh --patch`
+# installer's updater, update.sh, on the project folder Compose started it from, on a schedule: `update.sh --patch`
 # every hour (the nightly patch run, which acts once a night in the window the owner picks in Settings → Updates) and
 # `update.sh --request` every few minutes (Update now: a version an owner confirmed there). Both ask the app through
 # `gym-app auto-update check` in its container, as the installer's timer does; this container listens on nothing.
@@ -10,10 +10,12 @@
 #   plaingym-updater patch [--now]   one nightly run now (--now: outside the night's window too)
 #   plaingym-updater request         one check for Update now, now
 #
-# The project folder, mounted at /install, is the install folder update.sh works in: compose.yaml, the .env whose
-# APP_IMAGE pins the app's image (compose.yaml reads it, so every start of the project keeps the installed version),
-# and update.sh's files, which this image puts there on the first start and each release replaces. The folder is
-# reached at its path on the host too, so the paths Compose gives Docker (the zip's config files) are the host's.
+# update.sh, lib.sh and the release signing keys are this image's own. The project folder, mounted at /install, holds
+# only what they work on: compose.yaml, the .env whose APP_IMAGE pins the app's image (compose.yaml reads it, so every
+# start of the project keeps the installed version), and update.sh's state. A script or key in the folder, such as the
+# ones an earlier release's updater kept there, is never run or trusted. The folder is reached at its path on the host
+# too, so the paths Compose gives Docker (the zip's config files) are the host's. compose.yaml and .env decide what runs
+# on the host as root, so a folder that its group or others can write in gets a warning, here and on the Health page.
 #
 # This container moves with the releases too: an update to a newer release pins that release's updater image in .env
 # (UPDATER_IMAGE) with the app's, and once its run has ended a short-lived container of this image replaces this one
@@ -24,7 +26,7 @@
 set -eu
 umask 077
 mount=/install
-seed=/usr/share/plaingym-updater
+scripts=/usr/share/plaingym-updater
 request_seconds=${UPDATER_REQUEST_SECONDS:-300}
 patch_seconds=${UPDATER_PATCH_SECONDS:-3600}
 log() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
@@ -33,7 +35,7 @@ case "$request_seconds:$patch_seconds" in
 esac
 ROOT=$mount
 # shellcheck source=deploy/lib.sh
-. "$seed/lib.sh"
+. "$scripts/lib.sh"
 
 # This container's ID, from the hostname file Docker mounts into it (the hostname itself can be set to anything).
 self_id() {
@@ -43,8 +45,7 @@ self_id() {
 }
 
 # Sets ROOT to the project folder's path on the host and COMPOSE_PROJECT_NAME to the project, from this container's
-# own Compose label and mount, puts update.sh's files and the app's pin in place, and returns 1 (after saying why) when
-# nothing can run yet.
+# own Compose label and mount, puts the app's pin in place, and returns 1 (after saying why) when nothing can run yet.
 prepare() {
   inspected=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}}|{{range .Mounts}}{{if eq .Destination "/install"}}{{.Source}}{{end}}{{end}}' "$(self_id)") \
     || { log 'Docker did not answer through /var/run/docker.sock; check that compose.yaml mounts it.'; return 1; }
@@ -76,15 +77,36 @@ prepare() {
     '${APP_IMAGE:'*) ;;
     *) log 'compose.yaml names the app'"'"'s image itself, so an update could not keep the version it installs. Use the compose.yaml of a release.'; return 1 ;;
   esac
-  for file in update.sh lib.sh release-signing.pem; do
-    [ -e "$ROOT/$file" ] || install -m "$(host_mode "$file")" "$seed/$file" "$ROOT/$file" || { log "Could not write $file in the project folder."; return 1; }
-  done
-  mkdir -p "$SYSTEMD_UNIT_DIR" || return 1
   pin_app || return 1
   share_files
-  # As the installer does, the prerelease key only for an install that follows nightly prereleases.
-  if [ "$(update_channel 2>/dev/null || true)" = nightly ] && [ ! -e "$ROOT/prerelease-signing.pem" ]; then
-    install -m 0644 "$seed/prerelease-signing.pem" "$ROOT/prerelease-signing.pem" || { log 'Could not write prerelease-signing.pem in the project folder.'; return 1; }
+  check_folder
+}
+
+# Whether the group or others can write in the project folder, or change its compose.yaml, its .env, a Compose file
+# update.sh keeps there or one of the install's own, in UPDATER_FOLDER (loose or closed), which update.sh gives the app
+# for the Health page. The log says so once, and again after a change. It stops nothing: an update that waits leaves the
+# gym without its fixes.
+UPDATER_FOLDER=
+loose_path() { # "MODE PATH" of the first of them that the group or others can write to, or nothing.
+  { printf '%s\n' "$ROOT/." "$ROOT/compose.yaml" "$ROOT/.env" "$ROOT/schema-compatibility.yaml" \
+      "$ROOT/infrastructure-images.yaml" "$ROOT/update-channel.yaml" "$ROOT/secret-files.yaml"
+    owner_compose_files; } | while IFS= read -r folder_path; do
+    folder_mode=$(stat -L -c %a "$folder_path" 2>/dev/null) || continue
+    case "$folder_mode" in *[2367]?|*?[2367]) printf '%s %s\n' "$folder_mode" "${folder_path%/.}"; break ;; esac
+  done
+}
+folder_loose=
+check_folder() {
+  folder_before=$UPDATER_FOLDER folder_loose_before=$folder_loose
+  folder_loose=$(loose_path)
+  UPDATER_FOLDER=closed
+  [ -z "$folder_loose" ] || UPDATER_FOLDER=loose
+  export UPDATER_FOLDER
+  [ "$UPDATER_FOLDER $folder_loose" != "$folder_before $folder_loose_before" ] || return 0
+  if [ "$UPDATER_FOLDER" = loose ]; then
+    log "Warning: accounts other than the owner can write to ${folder_loose#* } (mode ${folder_loose%% *}). The project folder's Compose files and .env decide what runs on this server as root: let only administrators change them (docs/install-nas.md, \"Who can change the project folder\"). Updates go on."
+  elif [ -n "$folder_before" ]; then
+    log 'Only the owner can write in the project folder now.'
   fi
 }
 
@@ -134,7 +156,8 @@ share_files() {
   done
 }
 
-# update.sh in the background, so a stop signal reaches it and its exit handler puts the app back.
+# This image's update.sh, told which folder is the install (update.sh, PLAINGYM_INSTALL_ROOT), in the background, so a
+# stop signal reaches it and its exit handler puts the app back.
 child=
 stop() {
   trap - TERM INT
@@ -143,7 +166,7 @@ stop() {
 }
 trap stop TERM INT
 run_update() { # ARGS
-  sh "$ROOT/update.sh" "$@" &
+  PLAINGYM_INSTALL_ROOT=$ROOT sh "$scripts/update.sh" "$@" &
   child=$!
   status=0
   wait "$child" || status=$?

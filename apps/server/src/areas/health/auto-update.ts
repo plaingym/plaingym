@@ -8,7 +8,7 @@ import { automaticUpdatesHealthDetailsSchema, instantSchema, type AutomaticUpdat
 import messages from '../../../../../locales/en/health/auto-update.json' with { type: 'json' };
 import { createContextTranslator, currentFormattingLocale } from '../../core/language.js';
 import { tenancyMode, type TenancyMode } from '../../core/tenancy.js';
-import { createAutoUpdateSettings, type AutoUpdateSettings } from '../settings/auto-update.js';
+import { createAutoUpdateSettings, requestLapsed, type AutoUpdateSettings } from '../settings/auto-update.js';
 import { atOrPast } from './release-version.js';
 import { healthProvider } from './status.js';
 import { runningVersion } from './version.js';
@@ -224,7 +224,11 @@ export interface AutoUpdateState { enabled: boolean; attempt: AutoUpdateAttempt 
    * The owner's pending "Update now", and how the latest finished one ended (`areas/settings/auto-update.ts`), each with
    * the asking staff member's name (null once they're no longer on the gym's staff).
    */
-  request?: AutoUpdateRequestView | null; lastRequest?: AutoUpdateRequestResultView | null }
+  request?: AutoUpdateRequestView | null; lastRequest?: AutoUpdateRequestResultView | null;
+  /** A request the updater didn't install within a day (`requestLapsed`): it is no longer pending, and `request` is null. */
+  lapsedRequest?: AutoUpdateRequestView | null;
+  /** Whether the updater container found that accounts other than the project folder's owner can write there. */
+  folderWritable?: boolean }
 const transientReasons: readonly string[] = ['release_list_unavailable', 'manifest_unavailable', 'pull_failed', 'snapshot_failed', 'check_failed'];
 const transient = (attempt: AutoUpdateAttempt | null | undefined) => attempt?.result === 'skipped' && transientReasons.includes(attempt.reason ?? '');
 export function formatAutoUpdateTime(instant: string, timezone = 'UTC'): string {
@@ -369,8 +373,9 @@ export function createAutoUpdateStateReader(options: Pick<AutoUpdateOptions, 'sc
   const scope = options.scope ?? forGym;
   return async (gymId: string, clock: Clock): Promise<AutoUpdateState> => {
     const settings = options.settings ?? createAutoUpdateSettings({ scope, clock });
-    const [setting, history, recorded, request, checkIn] = await Promise.all([settings.get(gymId), createAutoUpdateAttempts({ scope, clock }).history(gymId),
-      settings.firstSeen(gymId), settings.namedRequest(gymId), settings.lastCheckIn(gymId)]);
+    const [setting, history, recorded, request, checkIn, folderWritable] = await Promise.all([settings.get(gymId), createAutoUpdateAttempts({ scope, clock }).history(gymId),
+      settings.firstSeen(gymId), settings.namedRequest(gymId), settings.lastCheckIn(gymId), settings.folderWritable(gymId)]);
+    const lapsed = !!request.request && requestLapsed(request.request, clock.now());
     const { attempts, lastChange, restoredAt } = history;
     const later = (first: string, second: string | null | undefined) => second && Date.parse(second) > Date.parse(first) ? second : first;
     // A restore brings the old server's first observation along: the grace for this install's first check starts at the restore.
@@ -379,7 +384,8 @@ export function createAutoUpdateStateReader(options: Pick<AutoUpdateOptions, 'sc
     // one (the app was just updated from a version that doesn't keep it), the tile doesn't warn until the updater asks again.
     const lastCheckIn = later(checkIn ? later(checkIn, restoredAt) : firstSeen, attempts[0]?.attemptedAt);
     return { enabled: setting.enabled, timezone: setting.timezone, firstSeen, lastCheckIn, attempt: attempts[0] ?? null, previousAttempt: attempts[1] ?? null,
-      recentAttempts: attempts, lastChange, request: request.request, lastRequest: request.lastRequest };
+      recentAttempts: attempts, lastChange, request: lapsed ? null : request.request, lapsedRequest: lapsed ? request.request : null,
+      lastRequest: request.lastRequest, folderWritable };
   };
 }
 /** The health service passes the same context to both tiles; a new request gets a fresh read. */
@@ -430,13 +436,16 @@ export function patchHoldReason(state: AutoUpdateState, now: Date, isOlder: (ver
  * The owner's "Update now" beside the attempts: a pending request says it waits for the updater; a finished one is named
  * while the attempt that finished it is the one the tile shows (the latest, or the last change), whose own text says how it
  * went. An attempt is matched by its time, which the request kept when it finished. A pending request the server already
- * reached (`running` is its version or a newer one) isn't named: the updater's next check ends it as updated.
+ * reached (`running` is its version or a newer one) isn't named: the updater's next check ends it as updated. One that
+ * lapsed says so, and to ask again, until a new request replaces it or the server reaches its version; on a server that
+ * no longer uses the updater container there is nowhere to ask, so it isn't named.
  */
-function requestText(state: AutoUpdateState, running: string) {
+function requestText(state: AutoUpdateState, running: string, updater: Updater) {
   const time = (instant: string) => formatAutoUpdateTime(instant, state.timezone);
   const name = (request: AutoUpdateRequestView) => request.requestedByName ?? message('requester.removed');
-  if (state.request) return atOrPast(running, state.request.version) ? ''
-    : message('tile.requestPending', { version: state.request.version, name: name(state.request), time: time(state.request.requestedAt) });
+  const open = state.request ?? (updater === 'sidecar' ? state.lapsedRequest : null);
+  if (open) return atOrPast(running, open.version) ? ''
+    : message(state.request ? 'tile.requestPending' : 'tile.requestLapsed', { version: open.version, name: name(open), time: time(open.requestedAt) });
   const last = state.lastRequest, shown = [state.attempt, state.lastChange].map(one => one?.attemptedAt);
   return last && shown.includes(last.attemptedAt)
     ? message('tile.requestFinished', { version: last.version, name: name(last), time: time(last.requestedAt) }) : '';
@@ -452,6 +461,15 @@ function withCheckIn(described: Pick<Tile, 'status' | 'message'>, state: AutoUpd
   return { status: described.status === 'error' ? 'error' : 'warning',
     message: join(described.message, message('tile.checkInMissing', { time: formatAutoUpdateTime(state.lastCheckIn, state.timezone) })) };
 }
+/**
+ * The tile with a warning while the updater container finds that accounts other than the project folder's owner can write
+ * there: the folder's compose.yaml and .env decide what the server runs. It shows with the owner's switch off too, and
+ * stops no update.
+ */
+function withFolder(described: Pick<Tile, 'status' | 'message'>, state: AutoUpdateState, updater: Updater): Pick<Tile, 'status' | 'message'> {
+  if (updater !== 'sidecar' || !state.folderWritable) return described;
+  return { status: described.status === 'error' ? 'error' : 'warning', message: join(described.message, message('tile.folderWritable')) };
+}
 /** The `automatic_updates` health tile: the owner's switch and the host updater's latest reported attempt. */
 export function createAutoUpdateHealthProvider(options: AutoUpdateOptions = {}) {
   const readState = options.state ?? (options.scope || options.settings ? createRequestAutoUpdateStateReader(createAutoUpdateStateReader(options)) : requestAutoUpdateState);
@@ -466,8 +484,8 @@ export function createAutoUpdateHealthProvider(options: AutoUpdateOptions = {}) 
       lastAttemptAt: lead?.attemptedAt ?? null, result: lead?.result ?? 'never_run',
       fromVersion: lead?.fromVersion ?? null, toVersion: lead?.toVersion ?? null });
     const env = options.env ?? process.env, updater = options.updater ?? updaterMode(env);
-    const now = context.clock.now(), described = withCheckIn(describeAttempt(enabled, attempt, now, state, updater, updateChannel(env)), state, now, updater);
+    const now = context.clock.now(), described = withFolder(withCheckIn(describeAttempt(enabled, attempt, now, state, updater, updateChannel(env)), state, now, updater), state, updater);
     const running = runningVersion(env).version.trim();
-    return { id: 'automatic_updates', checkedAt, details, ...described, message: join(join(described.message, lastChangeText(state)), requestText(state, running)) };
+    return { id: 'automatic_updates', checkedAt, details, ...described, message: join(join(described.message, lastChangeText(state)), requestText(state, running, updater)) };
   });
 }

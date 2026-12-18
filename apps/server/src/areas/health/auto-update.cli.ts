@@ -8,7 +8,7 @@ import { clock as defaultClock } from '../../core/clock.js';
 import { restoreStagingDirectory } from '../../core/maintenance-credentials.js';
 import { parseEncryptionKey } from '../../core/secrets.js';
 import { listGyms, singleGymId, tenancyMode } from '../../core/tenancy.js';
-import { createAutoUpdateSettings, type AutoUpdateSettings } from '../settings/auto-update.js';
+import { createAutoUpdateSettings, requestLapsed, type AutoUpdateSettings } from '../settings/auto-update.js';
 import { autoUpdateAttemptSchema, createAutoUpdateAttempts, type AutoUpdateAttempt } from './auto-update.js';
 import { createAutoUpdateNotices, retryableAutoUpdateNoticeError } from './auto-update.notices.js';
 import { atOrPast } from './release-version.js';
@@ -30,7 +30,7 @@ export interface AutoUpdateCommandOptions {
   hasGym?: () => Promise<boolean>;
   notify?: (gymId: string, attempt: AutoUpdateAttempt) => Promise<void>;
 }
-const usage = 'Usage: gym-app auto-update check | gym-app auto-update record|notice --at INSTANT --result RESULT [--reason REASON] [--from VERSION] [--to VERSION] [--failures COUNT] [--down-at INSTANT] [--notice deferred] [--trigger request]';
+const usage = 'Usage: gym-app auto-update check [--folder loose|closed] | gym-app auto-update record|notice --at INSTANT --result RESULT [--reason REASON] [--from VERSION] [--to VERSION] [--failures COUNT] [--down-at INSTANT] [--notice deferred] [--trigger request]';
 const flags = { '--at': 'attemptedAt', '--result': 'result', '--reason': 'reason', '--from': 'fromVersion', '--to': 'toVersion',
   '--failures': 'failures', '--down-at': 'downAt' } as const;
 /** How long a statement that keeps the check-in time may wait, such as for the gym row's lock, before it is given up. */
@@ -51,8 +51,11 @@ function hostZone(timezone: string): string {
  *   created the gym, or `enabled=…`, `backups=…`, the gym's `timezone=…` (named as the host's zone files are: an old three-letter name such as `PST` as the zone it stands for, and any other name in its canonical case) and `window_start=…` (the hour, 0 to 21, the
  *   owner's three-hour nightly window opens in that timezone), one `key=value` per line. While an owner's "Update now" is
  *   pending, a last line `request=…` names its version (`1.2.3`, as the update check offered it). When the app already
- *   runs that version or a newer one, the line is left out and the request ends as updated. After answering, it keeps the
- *   time the updater asked, which the health tile reads (a failure to keep it never fails the check).
+ *   runs that version or a newer one, the line is left out and the request ends as updated; it is left out too once the
+ *   request is 24 hours old and has lapsed. After answering, it keeps the
+ *   time the updater asked, which the health tile reads (a failure to keep it never fails the check). With `--folder`
+ *   the updater container also says whether accounts other than the project folder's owner can write there (`loose`) or
+ *   not (`closed`), which is kept with that time and which the health tile warns about.
  * * `record` stores one attempt's result for the `automatic_updates` health tile; one that leaves the server at the
  *   requested version or past it ends the request as updated, one that rolled back from or failed at the requested
  *   version finishes it so, and so does a skip of it with `--trigger request` (a result of `update.sh --request`, Update
@@ -71,7 +74,8 @@ export function createAutoUpdateCommand(options: AutoUpdateCommandOptions = {}):
       const restoring = options.restoring ?? (async () => staging ? new RestoreGate(dirname(staging)).isClosed() : false);
       const resolveGymId = options.resolveGymId ?? (() => singleGymId());
       const settings = options.settings ?? createAutoUpdateSettings({ ...options.scope ? { scope: options.scope } : {}, clock: options.clock ?? defaultClock });
-      if (args.length === 1 && args[0] === 'check') {
+      const folder = args[2];
+      if (args[0] === 'check' && (args.length === 1 || (args.length === 3 && args[1] === '--folder' && (folder === 'loose' || folder === 'closed')))) {
         // A restore may be replacing the database: answer before reading it.
         if (await restoring()) { io.stdout('restore=true'); return 0; }
         // A new install has no gym until the wizard's first step: nothing to update yet, and nothing wrong.
@@ -84,13 +88,15 @@ export function createAutoUpdateCommand(options: AutoUpdateCommandOptions = {}):
         // newer one, however it got there, there is nothing to ask for: the request ends as updated. Ending it is only
         // tidying, so a failure to save leaves the answer as it is and the next recorded attempt ends it.
         const running = runningVersion(env).version.trim();
-        const pending = request.request && !atOrPast(running, request.request.version) ? request.request : null;
-        if (request.request && !pending) await settings.settleRequest(gymId, running).catch(() => false);
+        const reached = !!request.request && atOrPast(running, request.request.version);
+        // One older than a day has lapsed: an updater that starts again after a long stop never installs it by surprise.
+        const pending = request.request && !reached && !requestLapsed(request.request, (options.clock ?? defaultClock).now()) ? request.request : null;
+        if (reached) await settings.settleRequest(gymId, running).catch(() => false);
         io.stdout(['restore=false', 'setup=true', `enabled=${setting.enabled}`, `backups=${await backups()}`, `timezone=${hostZone(setting.timezone)}`,
           `window_start=${setting.windowStart}`, ...pending ? [`request=${pending.version}`] : []].join('\n'));
         // Health warns once an updater container stops asking. The answer is already out, and a failure to save changes nothing.
         // The updater waits for this command to exit, so a save stuck behind another session's lock is given up too.
-        await withStatementTimeout(checkInTimeoutMs, () => settings.recordCheckIn(gymId)).catch(() => undefined);
+        await withStatementTimeout(checkInTimeoutMs, () => settings.recordCheckIn(gymId, folder === undefined ? undefined : folder === 'loose')).catch(() => undefined);
         return 0;
       }
       if (['record', 'notice'].includes(args[0] ?? '') && args.length % 2 === 1) {

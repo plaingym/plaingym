@@ -52,6 +52,18 @@ function storedCheckIn(settings: unknown): string | null {
   const value = (settings as { automaticUpdatesCheckedInAt?: unknown } | null)?.automaticUpdatesCheckedInAt;
   return typeof value === 'string' && Number.isFinite(Date.parse(value)) ? value : null;
 }
+/** Hours an "Update now" request waits for the updater before it lapses. */
+export const requestLapsesAfterHours = 24;
+/**
+ * Whether a pending request is too old to act on: the updater didn't install it in time (it was stopped, say), so the
+ * owner isn't expecting it any more. It is then no longer named to the updater and the settings page offers Update now
+ * again; it stays stored until a new request replaces it or the server reaches its version, so Health can say it lapsed.
+ */
+export const requestLapsed = (request: AutoUpdateRequest, now: Date) =>
+  now.getTime() - Date.parse(request.requestedAt) >= requestLapsesAfterHours * 3_600_000;
+function storedFolderWritable(settings: unknown): boolean {
+  return (settings as { automaticUpdatesFolderWritable?: unknown } | null)?.automaticUpdatesFolderWritable === true;
+}
 /** A version as the updater reports it (`v1.2.3`) in the update check's form (`1.2.3`). */
 const bareVersion = (version: string) => version.replace(/^v/, '');
 /** The results that end an attempt at a requested version: the updater tried it, so the request is done. */
@@ -109,10 +121,15 @@ export function createAutoUpdateSettings(options: { scope?: typeof forGym; clock
      * every few minutes, so a time stored within the last {@link checkInIntervalMs} stays and nothing is locked or
      * written. Like a kiosk device's last-seen time it is a sign of life, not a change to the gym: it writes no audit
      * row and moves neither a revision nor the gym's `updatedAt`.
+     *
+     * `folderWritable` is what the updater container said about the project folder in the same check: whether accounts
+     * other than its owner can write there. A change is kept at once, as `automaticUpdatesFolderWritable`; left out (the
+     * server's own updater, or an older container), what is stored stays.
      */
-    async recordCheckIn(gymId: string): Promise<void> {
+    async recordCheckIn(gymId: string, folderWritable?: boolean): Promise<void> {
       const now = clock.now();
       const fresh = (settings: unknown) => {
+        if (folderWritable !== undefined && folderWritable !== storedFolderWritable(settings)) return false;
         const last = storedCheckIn(settings), age = last === null ? -1 : now.getTime() - Date.parse(last);
         // A time ahead of the clock (the server's was set back) is replaced.
         return age >= 0 && age < checkInIntervalMs;
@@ -121,8 +138,13 @@ export function createAutoUpdateSettings(options: { scope?: typeof forGym; clock
       await scope(gymId, async (tx) => {
         const row = await readGym(tx, gymId, true);
         if (fresh(row.settings)) return;
-        await tx.update(gyms).set({ settings: { ...row.settings as object, automaticUpdatesCheckedInAt: now.toISOString() } }).where(eq(gyms.id, gymId));
+        await tx.update(gyms).set({ settings: { ...row.settings as object, automaticUpdatesCheckedInAt: now.toISOString(),
+          ...folderWritable === undefined ? {} : { automaticUpdatesFolderWritable: folderWritable } } }).where(eq(gyms.id, gymId));
       });
+    },
+    /** Whether the updater container last said that accounts other than the project folder's owner can write there. */
+    async folderWritable(gymId: string): Promise<boolean> {
+      return storedFolderWritable((await scope(gymId, tx => readGym(tx, gymId, false))).settings);
     },
     async get(gymId: string): Promise<AutoUpdateSetting> {
       const row = await scope(gymId, tx => readGym(tx, gymId, false));

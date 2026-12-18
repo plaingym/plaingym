@@ -2,18 +2,21 @@
 // The updater sidecar on the one-file Compose install (deploy/README.md, "The updater sidecar"), end to end on a plain
 // Docker host. Releases v1.0.0 to v1.2.3 are built from IMAGE and UPDATER_IMAGE (relabelled; v1.0.2's health check
 // always fails, v1.1.1's updater image exits as it starts, and v1.2.1's manifest names another Caddy), published with
-// release/publish.sh to a registry on this machine and signed with a throwaway key, and served by a GitHub stand-in
-// (github-stand-in.mjs) that the updater and the app reach as github.com and api.github.com. The install is v1.0.0's
-// compose.yaml asset in an empty folder with its two values filled in, the throwaway key as release-signing.pem, the
-// updater's schedule short in .env, and a few lines added to compose.yaml that make the stand-in's certificate trusted
+// release/publish.sh to a registry on this machine and signed with a throwaway key, which the updater images hold in place
+// of the release key, and served by a GitHub stand-in (github-stand-in.mjs) that the updater and the app reach as
+// github.com and api.github.com. v1.0.0's updater is an earlier release's, which put its scripts and key in the project
+// folder and ran them there. The install is v1.0.0's compose.yaml asset in an empty folder with its two values filled in,
+// the updater's schedule short in .env, and a few lines added to compose.yaml that make the stand-in's certificate trusted
 // and the settle wait short. It has no Compose file of its own, which would keep its PostgreSQL and Caddy images.
 // Then, after the gym's setup with backups to an S3 stand-in:
 //
 //   1. the nightly patch run (`plaingym-updater patch --now`) installs v1.0.1 and pins it in .env, with v1.0.1's updater
-//      image, and once the run has ended the updater replaces itself with one on that image;
+//      image, and once the run has ended the updater replaces itself with one on that image, which runs its own scripts
+//      and trusts its own key. The folder's update.sh, lib.sh and key are then replaced with others, which have no effect
+//      on any later step, and a folder that others can write in gets a warning in the log and on Health;
 //   2. the next one tries v1.0.2, whose health check fails, rolls back to v1.0.1 and keeps both pins and the updater;
-//   3. Update now, confirmed by the owner through the API, has the updater's schedule install the newer minor v1.1.0,
-//      and the updater moves to v1.1.0's image;
+//   3. a request for v1.1.0 from 25 hours ago isn't installed, and Health says it lapsed; Update now, confirmed by the
+//      owner through the API, has the updater's schedule install that newer minor, and the updater moves to its image;
 //   4. Update now for v1.2.0, whose signed rollback floor is above v1.1.0, is refused and recorded, which ends the request;
 //   5. requests the app never offered, written straight into its database as a compromised app could, for an unlisted
 //      version and a nightly prerelease on the stable channel, are refused and recorded the same way; one for an older
@@ -139,6 +142,14 @@ function onTunnelRoute(text) {
 }
 
 /**
+ * A commit whose updater still ran update.sh, lib.sh and the signing key from the project folder, where it put them: an
+ * install from before the updater ran its image's own has such an updater.
+ */
+const earlierCommit = '3fa3b23d8365b182befc01f0795dc145e6c32a28';
+/** The Health page's warning about the project folder, as the app says it. */
+const { 'tile.folderWritable': folderWarning } = JSON.parse(readFileSync(join(repository, 'locales/en/health/auto-update.json'), 'utf8'));
+
+/**
  * The two values an owner fills in, on their own lines at the top of the file, and this test's own lines: trust for the
  * stand-in's authority in the app and the updater, and a short wait for a start to settle.
  */
@@ -210,13 +221,14 @@ async function updater(args) {
 
 /**
  * A release: the app's and the updater's images relabelled with its version, published and signed as a release is. With
- * `caddy` or `tunnel`, its manifest names that image instead of the commit's compose.yaml's.
+ * `caddy` or `tunnel`, its manifest names that image instead of the commit's compose.yaml's; with `earlierUpdater`, its
+ * updater is the one of `earlierCommit`.
  */
-function publish(version, { floor, failing = false, brokenUpdater = false, caddy, tunnel, revision, key, publicKey, registry }) {
+function publish(version, { floor, failing = false, brokenUpdater = false, earlierUpdater = false, caddy, tunnel, revision, key, publicKey, registry }) {
   const bare = version.slice(1);
-  const derive = (base, tag, lines) => {
+  const derive = (base, tag, lines, context = 'empty') => {
     // Docker's own builder, which sees the images this machine holds (a CI job's buildx builder may be another).
-    docker(['build', '-q', '-t', tag, '-f', '-', 'empty'], { cwd: work, env: { ...process.env, BUILDX_BUILDER: 'default' },
+    docker(['build', '-q', '-t', tag, '-f', '-', context], { cwd: work, env: { ...process.env, BUILDX_BUILDER: 'default' },
       input: [`FROM ${base}`, ...lines, `LABEL org.opencontainers.image.version="${version}" org.opencontainers.image.revision="${revision}"`, ''].join('\n') });
     cleanups.push(() => run('docker', ['image', 'rm', '-f', tag], { check: false }));
     const name = `${tag.replace(/[^\w.-]/g, '_')}.tar`;
@@ -226,8 +238,12 @@ function publish(version, { floor, failing = false, brokenUpdater = false, caddy
   // The app reports this version (APP_VERSION) and offers what is newer. v1.0.2 starts, but its health check fails.
   const app = derive(image, `plaingym-sidecar-${id}:app-${version}`, [`ENV APP_VERSION=${bare}`,
     ...(failing ? ['HEALTHCHECK --interval=2s --timeout=2s --start-period=2s --retries=1 CMD ["false"]'] : [])]);
-  // A broken updater image exits at once, every time it starts.
-  const sidecar = derive(updaterBase, `plaingym-sidecar-${id}:updater-${version}`, brokenUpdater ? ['ENTRYPOINT ["sh", "-c", "exit 3"]'] : []);
+  // The updater's image holds the key it trusts: here the throwaway one. A broken one exits at once, every time it starts.
+  const sidecar = derive(updaterBase, `plaingym-sidecar-${id}:updater-${version}`, ['COPY release-signing.pem /usr/share/plaingym-updater/',
+    ...(earlierUpdater ? ['COPY update.sh lib.sh /usr/share/plaingym-updater/', 'COPY updater.sh /usr/local/bin/plaingym-updater',
+      'COPY systemctl /usr/local/bin/systemctl', 'RUN chmod 0755 /usr/local/bin/plaingym-updater /usr/local/bin/systemctl',
+      'ENV SYSTEMD_UNIT_DIR=/run/plaingym-updater/systemd'] : []),
+    ...(brokenUpdater ? ['ENTRYPOINT ["sh", "-c", "exit 3"]'] : [])], earlierUpdater ? 'earlier-updater' : 'updater');
   // From deploy/, naming the script relative to it. The temporary folder's files reach it through its environment, so
   // their paths stay off the command line, which is the same text every time.
   run('sh', ['-c', 'exec sh release/publish.sh "$@" --archive "$ARCHIVE" --updater-archive "$UPDATER_ARCHIVE" --key "$KEY" --public-key "$PUBLIC_KEY" --out "$OUT"',
@@ -259,7 +275,8 @@ function list(...tags) {
 
 async function main() {
   const revision = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repository, encoding: 'utf8' }).trim();
-  for (const directory of [folder, github, images, keys, join(work, 'empty'), join(github, 'download')]) mkdirSync(directory, { recursive: true });
+  const updaterImage = join(work, 'updater'), earlierImage = join(work, 'earlier-updater');
+  for (const directory of [folder, github, images, keys, join(work, 'empty'), updaterImage, earlierImage, join(github, 'download')]) mkdirSync(directory, { recursive: true });
   // The updater wrote some of the folder's files as root: those go as root, from inside the temporary folder, then the
   // folder itself. The delete runs only where it finds the marker, so a sudo that starts in another directory (a
   // sudoers runcwd) deletes nothing.
@@ -287,6 +304,12 @@ async function main() {
   const key = join(keys, 'key.pem'), publicKey = join(keys, 'public.pem');
   run('openssl', ['genpkey', '-algorithm', 'ed25519', '-out', 'key.pem'], { cwd: keys });
   run('openssl', ['pkey', '-in', 'key.pem', '-pubout', '-out', 'public.pem'], { cwd: keys });
+  for (const directory of [updaterImage, earlierImage]) writeFileSync(join(directory, 'release-signing.pem'), readFileSync(publicKey), { mode: 0o644 });
+  for (const path of ['deploy/update.sh', 'deploy/lib.sh', 'deploy/updater/updater.sh', 'deploy/updater/systemctl']) {
+    const text = execFileSync('git', ['show', `${earlierCommit}:${path}`], { cwd: repository, encoding: 'utf8', maxBuffer: options.maxBuffer });
+    // Stamped as its image's build stamps it.
+    writeFileSync(join(earlierImage, path.split('/').at(-1)), text.replace(/^updater_version=$/m, 'updater_version=v1.0.0'), { mode: 0o644 });
+  }
   const release = { revision, key, publicKey, registry };
   /** .env pins the app's image of VERSION from this registry, by digest. */
   const assertPinned = (version) => {
@@ -316,7 +339,7 @@ async function main() {
       await pause(2000);
     }
   };
-  publish('v1.0.0', { ...release, floor: 'v1.0.0' });
+  publish('v1.0.0', { ...release, floor: 'v1.0.0', earlierUpdater: true });
   publish('v1.0.1', { ...release, floor: 'v1.0.0' });
   publish('v1.0.2', { ...release, floor: 'v1.0.0', failing: true });
   publish('v1.1.0', { ...release, floor: 'v1.0.0' });
@@ -354,9 +377,9 @@ async function main() {
   openssl(['x509', '-req', '-in', 'tls.csr', '-CA', 'ca.pem', '-CAkey', 'ca.key', '-CAcreateserial', '-out', 'tls.pem', '-days', '2', '-extfile', 'extensions.cnf']);
   for (const file of ['tls.key', 'tls.pem']) writeFileSync(join(github, file), readFileSync(join(tls, file)));
 
-  step("Install v1.0.0's compose.yaml asset in an empty folder, with the release key and the stand-in's authority");
-  writeFileSync(join(folder, 'compose.yaml'), fillIn(readFileSync(join(github, 'download/v1.0.0/nas/compose.yaml'), 'utf8')));
-  writeFileSync(join(folder, 'release-signing.pem'), readFileSync(publicKey));
+  step("Install v1.0.0's compose.yaml asset in an empty folder, with the stand-in's authority");
+  run('chmod', ['0755', 'project'], { cwd: work });
+  writeFileSync(join(folder, 'compose.yaml'), fillIn(readFileSync(join(github, 'download/v1.0.0/nas/compose.yaml'), 'utf8')), { mode: 0o644 });
   writeFileSync(join(folder, 'test-ca.pem'), readFileSync(join(tls, 'ca.pem')));
   // A short schedule: a request is picked up within 15 seconds, and the hourly patch run waits for this test's own runs.
   writeFileSync(join(folder, '.env'), `HTTP_PORT=${loopback}:80\nHTTPS_PORT=${loopback}:443\nUPDATER_REQUEST_SECONDS=15\nUPDATER_PATCH_SECONDS=86400\n`, { mode: 0o600 });
@@ -373,7 +396,7 @@ async function main() {
   // The updater runs the image compose.yaml names, which .env doesn't name yet.
   assert.equal(updaterPinned(), undefined);
   assert.ok(imageOf('updater').startsWith(`${registry}/plaingym-sidecar/updater:v1.0.0@sha256:`), `the updater runs ${imageOf('updater')}`);
-  // The updater put update.sh's files in the folder, and kept the release key it found there.
+  // The earlier updater put update.sh's files and its key in the folder, where it runs them.
   assert.equal(inFolder(['cat', 'release-signing.pem']).stdout, readFileSync(publicKey, 'utf8'));
   inFolder(['test', '-f', 'update.sh', '-a', '-f', 'lib.sh']);
 
@@ -447,6 +470,60 @@ async function main() {
   const envFile = statSync(join(folder, '.env'));
   assert.deepEqual([envFile.uid, envFile.mode & 0o777], [process.getuid(), 0o600], '.env is the folder owner\'s again, mode 600');
 
+  // From here on the updater is this commit's. The scripts and the key the earlier one left in the folder are replaced
+  // with ones that leave a mark when they run and with another key, so every later step shows they have no effect.
+  run('openssl', ['genpkey', '-algorithm', 'ed25519', '-out', 'other.pem'], { cwd: keys });
+  const planted = {
+    'release-signing.pem': run('openssl', ['pkey', '-in', 'other.pem', '-pubout'], { cwd: keys }).stdout,
+    ...Object.fromEntries(['update.sh', 'lib.sh'].map((name) => [name, `#!/bin/sh\necho ${name} >> /install/folder-scripts-ran\nexit 9\n`])),
+  };
+  inFolder(['rm', '-f', 'release-signing.pem', 'update.sh', 'lib.sh']);
+  for (const [name, text] of Object.entries(planted)) writeFileSync(join(folder, name), text, { mode: 0o755 });
+  const assertPlantedUnused = () => {
+    assert.ok(!existsSync(join(folder, 'folder-scripts-ran')), 'no script in the project folder ran');
+    for (const [name, text] of Object.entries(planted)) assert.equal(inFolder(['cat', name]).stdout, text, `the updater left the folder's ${name} as it was`);
+  };
+  /** The Health page's tile about automatic updates, once its message passes CHECK. */
+  const tileWhere = async (what, check) => {
+    for (let attempt = 0; ; attempt += 1) {
+      const tile = (await ok('/api/health', { headers: owner })).data.tiles.find((one) => one.id === 'automatic_updates');
+      if (check(tile.message)) return tile;
+      assert.ok(attempt < 20, `Health does not say ${what}: ${JSON.stringify(tile)}`);
+      await pause(3000);
+    }
+  };
+
+  step('   A folder that others can write in gets a warning in the log and on Health until that is put right');
+  await tileWhere('nothing about the folder', (message) => !message.includes(folderWarning));
+  const folderLog = 'Warning: accounts other than the owner can write to ';
+  inFolder(['chmod', '0775', '.']);
+  assert.ok((await updater(['request'])).includes(folderLog), 'the updater logs the warning');
+  assert.equal((await tileWhere('that others can write in the folder', (message) => message.includes(folderWarning))).status, 'warning');
+  inFolder(['chmod', '0755', '.']);
+  assert.ok(!(await updater(['request'])).includes(folderLog), 'the warning is gone from the log');
+  await tileWhere('nothing about the folder', (message) => !message.includes(folderWarning));
+  // The other Compose files decide what runs as compose.yaml does: one that updates keep there,
+  inFolder(['chmod', '0664', 'schema-compatibility.yaml']);
+  assert.ok((await updater(['request'])).includes('/schema-compatibility.yaml (mode 664)'), 'the updater names the Compose file updates keep');
+  inFolder(['chmod', '0600', 'schema-compatibility.yaml']); // as update.sh writes it
+  // and one of the install's own. The update to v1.0.1 listed its files in .env's COMPOSE_FILE, so Compose loads this one,
+  // and the updater checks it, only once it is listed there too.
+  const envBefore = readEnv();
+  const ownComposition = envValue('COMPOSE_FILE');
+  assert.ok(ownComposition, 'the update listed its Compose files in .env');
+  const replaceEnv = (text) => { // In one rename, since the updater reads .env on its own schedule too.
+    writeFileSync(join(folder, '.env.test-next'), text, { mode: 0o600 });
+    inFolder(['mv', '-f', '.env.test-next', '.env']);
+  };
+  writeFileSync(join(folder, 'compose.override.yaml'), 'services: {}\n');
+  inFolder(['chmod', '0664', 'compose.override.yaml']);
+  replaceEnv(envBefore.replace(`COMPOSE_FILE=${ownComposition}\n`, () => `COMPOSE_FILE=${ownComposition}:compose.override.yaml\n`));
+  assert.ok((await updater(['request'])).includes('/compose.override.yaml (mode 664)'), 'the updater names the install\'s own Compose file');
+  replaceEnv(envBefore);
+  inFolder(['rm', '-f', 'compose.override.yaml']);
+  assert.ok(!(await updater(['request'])).includes(folderLog), 'the warning is gone with the file');
+  await tileWhere('nothing about the folder', (message) => !message.includes(folderWarning));
+
   step('2. A patch whose health check fails rolls back, and the updater stays as it is');
   // v1.1.0 is listed too: a nightly run takes only patches of the running minor; the owner's Update now takes it below.
   list('v1.0.0', 'v1.0.1', 'v1.0.2', 'v1.1.0');
@@ -481,8 +558,25 @@ async function main() {
       await pause(3000);
     }
   };
-  step('3. Update now installs the newer minor v1.1.0 the owner confirmed');
-  const before = await offered('1.1.0');
+  // A request straight in the gym's settings, past the app's own check of the offer, made HOURS ago.
+  const plant = (version, hours = 0) => {
+    const sql = "UPDATE gyms SET settings = jsonb_set(settings, '{automaticUpdateRequest}', jsonb_build_object("
+      + "'revision', COALESCE((settings->'automaticUpdateRequest'->>'revision')::int, 1) + 1, "
+      + `'pending', jsonb_build_object('version', '${version}', 'requestedAt', to_char((clock_timestamp() - interval '${hours} hours') AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), `
+      + "'requestedBy', (SELECT user_id FROM staff_roles WHERE role = 'owner' LIMIT 1)), "
+      + "'last', settings->'automaticUpdateRequest'->'last'))";
+    assert.equal(compose(['exec', '-T', 'postgres', 'psql', '-U', 'postgres', '-d', 'plaingym', '-v', 'ON_ERROR_STOP=1', '-At', '-c', sql]).stdout.trim(), 'UPDATE 1');
+  };
+
+  step('3. A request from 25 hours ago is not installed; Update now installs the newer minor v1.1.0 the owner confirmed');
+  const newer = await offered('1.1.0');
+  plant('1.1.0', 25);
+  assert.doesNotMatch(await updater(['request']), /the app asks for/, 'the updater is not asked for a lapsed request');
+  assert.equal(running(), 'v1.0.1', 'still v1.0.1 after a lapsed request');
+  await tileWhere('that the request lapsed', (message) => /Update now: the request for version 1\.1\.0 by .+ lapsed/.test(message));
+  // Update now is offered again, and a new request takes the lapsed one's place.
+  const before = await updates();
+  assert.deepEqual([before.request, before.offer?.version, before.requestRevision], [null, '1.1.0', newer.requestRevision + 1]);
   await ok('/api/health/auto-update/request', { method: 'POST', headers: owner, body: { version: '1.1.0', revision: before.requestRevision, confirmed: true } });
   const minor = await finished('1.1.0');
   assert.equal(minor.result, 'updated');
@@ -503,16 +597,8 @@ async function main() {
   assert.equal(running(), 'v1.1.0');
 
   step('5. Requests the app never offered are refused and recorded: an unlisted version and one off the channel; an older one just ends');
-  // As a compromised app could: straight into the gym's settings, past the app's own check of the offer.
-  const plant = (version) => {
-    const sql = "UPDATE gyms SET settings = jsonb_set(settings, '{automaticUpdateRequest}', jsonb_build_object("
-      + "'revision', COALESCE((settings->'automaticUpdateRequest'->>'revision')::int, 1) + 1, "
-      + `'pending', jsonb_build_object('version', '${version}', 'requestedAt', to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), `
-      + "'requestedBy', settings->'automaticUpdateRequest'->'last'->>'requestedBy'), "
-      + "'last', settings->'automaticUpdateRequest'->'last'))";
-    assert.equal(compose(['exec', '-T', 'postgres', 'psql', '-U', 'postgres', '-d', 'plaingym', '-v', 'ON_ERROR_STOP=1', '-At', '-c', sql]).stdout.trim(), 'UPDATE 1');
-  };
-  // A nightly prerelease sorts above the running release, so the app names it; this install follows stable releases.
+  // As a compromised app could. A nightly prerelease sorts above the running release, so the app names it; this install
+  // follows stable releases.
   for (const [version, reason] of [['1.3.0', 'manifest_unavailable'], ['1.2.0-nightly.1', 'not_offered']]) {
     plant(version);
     assert.equal((await finished(version)).result, 'failed', version);
@@ -608,6 +694,7 @@ async function main() {
   // It gets none of the bootstrap secrets: no secrets volume, and no secret among its settings.
   const environment = JSON.parse(docker(['inspect', '-f', '{{json .Config.Env}}', container('updater')]));
   assert.deepEqual(environment.filter((entry) => /^[A-Z_]*(PASSWORD|SECRET|KEY|TOKEN)[A-Z_]*=/.test(entry)), []);
+
   step('10. A patch that names another tunnel image, on the route that leaves the tunnel off, moves .env and starts nothing');
   const tunnelContainer = () => docker(['ps', '-a', '-q', '--filter', `label=com.docker.compose.project=${project}`,
     '--filter', 'label=com.docker.compose.service=tunnel']).trim();
@@ -668,9 +755,12 @@ async function main() {
   compose(['up', '-d']);
   await appHealthy('on v1.2.3 after a stop and start');
   assert.equal(tunnelState(tunnelContainer()), `${pinnedTunnel} running 0`, 'the tunnel starts on the release\'s image');
+  assertPlantedUnused();
 
-  console.log('PASS: the updater sidecar installed a nightly patch and moved to its updater image, rolled back a patch that failed '
-    + 'its health check and stayed as it was, installed the newer minor an owner confirmed with Update now and moved with it, '
+  console.log('PASS: an earlier updater installed a nightly patch and moved to its updater image, which ran only its own scripts and key, '
+    + 'whatever the project folder held; it warned of a folder others can write in, rolled back a patch that failed '
+    + 'its health check and stayed as it was, left a request from 25 hours ago alone, '
+    + 'installed the newer minor an owner confirmed with Update now and moved with it, '
     + 'refused and recorded requests for a version above its rollback floor, an unlisted one and an older one, kept its image '
     + 'when a patch\'s updater image did not keep running, pinned the release of an update by hand, moved Caddy with a patch '
     + 'that names another one and kept it across a stop and start, alone holds the Docker socket, moved .env\'s tunnel image '

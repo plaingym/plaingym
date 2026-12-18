@@ -323,8 +323,8 @@ await runTest(async () => {
   const installed = checkInstalled(folder, name, first, { release: `${stable} (release)`, asset: 'compose.yaml (one file)', verifier: 'this machine\'s OpenSSL' });
   assert.match(installed.report, /^TUNNEL_TOKEN is filled in, but HTTPS_ROUTE is local, so the file leaves it out\.$/m);
   // Beside what the updater sidecar keeps there once it starts (deploy/README.md, "The updater sidecar"): the pin in
-  // .env, update.sh's files and its lock and state.
-  const updaterFiles = /^(?:\.env|\.update\.lock|update\.sh|lib\.sh|(?:pre)?release-signing\.pem|auto-update\.[a-z]+)$/;
+  // .env, and update.sh's lock and state.
+  const updaterFiles = /^(?:\.env|\.update\.lock|auto-update\.[a-z]+)$/;
   assert.deepEqual(readdirSync(folder).filter((file) => !updaterFiles.test(file)).sort(), ['compose.yaml', 'plaingym-setup.txt'],
     'the folder holds the filled-in file and the text file');
   assertPrivate(join(folder, 'compose.yaml'), 'a first run\'s compose.yaml');

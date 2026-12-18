@@ -122,6 +122,10 @@ case "$*" in
   *' up -d '*' tunnel') [ "${FAIL_AT:-}" != tunnel_up ] ;;
   *' exec -T postgres '*server_version_num*) echo "${PG_CHECK:-18|t}" ;;
   *' exec -T app gym-app auto-update check') cat "$FIXTURES/check" ;;
+  # NO_FOLDER: an app from before --folder refuses it.
+  *' exec -T app gym-app auto-update check --folder '*)
+    if [ -n "${NO_FOLDER:-}" ]; then echo 'Usage: gym-app auto-update check' >&2; exit 2; fi
+    cat "$FIXTURES/check" ;;
   # APP_TENANCY: the app's own TENANCY, which compose.yaml sets (not .env).
   *' exec -T app sh -c '*TENANCY*) echo "${APP_TENANCY:-single}" ;;
   # database_down: PostgreSQL can't be read (FAIL_AT=health_database leaves it so).
@@ -1017,7 +1021,7 @@ host_release() {
   cp -R "$case_dir/systemd" "$case_dir/postgres" "$FIXTURES/host/deploy/"
   for file in update.sh lib.sh rotate-key.sh restore.sh compose.yaml Caddyfile release-signing.pem; do cp "$case_dir/$file" "$FIXTURES/host/deploy/"; done
   # This generation cannot run with the old library, even just after sourcing it.
-  awk '{ print; if ($0 == ". \"$ROOT/lib.sh\"") print "new_library_only" }' "$case_dir/update.sh" > "$FIXTURES/host/deploy/update.sh"
+  awk '{ print; if ($0 == ". \"$SCRIPTS/lib.sh\"") print "new_library_only" }' "$case_dir/update.sh" > "$FIXTURES/host/deploy/update.sh"
   awk '{ print; if ($0 == ". \"$ROOT/lib.sh\"") print "new_library_only" }' "$case_dir/rotate-key.sh" > "$FIXTURES/host/deploy/rotate-key.sh"
   # The generated function reads FIXTURES when the new library is loaded.
   # shellcheck disable=SC2016
@@ -2915,4 +2919,108 @@ for left in none stopped gone waiting; do
   else [ "$(line_of '^rm -f plaingym-updater-replace')" -lt "$(line_of '^run -d ')" ]; fi
 done
 
-echo 'PASS:patch selection,signature, digest and migration checks, setting off, skipped snapshot, rollback, window, pending results; signed host generations, tampering, partial failure, interruption and rollback; PostgreSQL and Caddy image updates, checks, restores and the marker, pulled images that never ran, a failed restore after a killed automatic update, and an edited compose.yaml image line; the tunnel'"'"'s image, moved only where compose.yaml has its service and started only where it ran, its failed swap, restore and marker; the nightly channel; the updater updating itself, labels it does not understand, and restoring the old updater; Update now (--request), its refusals and their trigger, its settle and rollback, its failed rollbacks and their recovery reported once, its marker beside a recovery record, and an interrupted nightly run it finishes; Update now'"'"'s marker, reported as Update now by the run that finishes it, an update by hand settling its attempt included; the updater'"'"'s move to a release'"'"'s image, its record and the run'"'"'s result, the images it leaves, a move cut short, also with no updater container, an unreported record a wait keeps, a container that can'"'"'t remove itself, and a move that can'"'"'t write in the folder.'
+# --- The updater container's own scripts (PLAINGYM_INSTALL_ROOT) -----------------------------------------------------
+# own_install NAME: the install's folder with an earlier release's updater files in it, which say so when they run, and
+# another signing key; update.sh, lib.sh and the keys a run uses are in $own_scripts, as in the updater's image.
+own_install() {
+  updater_install "$1"
+  own_scripts="$temporary/$1-image"
+  mkdir "$own_scripts"
+  mv "$case_dir/update.sh" "$case_dir/lib.sh" "$own_scripts/"
+  mv "$case_dir/release-signing.pem" "$own_scripts/release-signing.pem"
+  cp "$temporary/release/prerelease-public.pem" "$own_scripts/prerelease-signing.pem"
+  for file in update.sh lib.sh rotate-key.sh restore.sh; do printf '#!/bin/sh\necho ran >> "%s/folder-ran"\nexit 9\n' "$temporary" > "$case_dir/$file"; done
+  openssl pkey -in "$temporary/release/other.pem" -pubout -out "$case_dir/release-signing.pem"
+  cp "$case_dir/release-signing.pem" "$case_dir/prerelease-signing.pem"
+  rm -f "$temporary/folder-ran"
+  own_before=$(own_folder)
+}
+own_folder() { (cd "$case_dir" && sha256sum update.sh lib.sh rotate-key.sh restore.sh release-signing.pem prerelease-signing.pem); }
+own_run() { # STATUS [NAME=VALUE...] ARGS...
+  own_expected=$1; shift
+  own_status=0
+  own_assignments=
+  while [ "$#" -gt 0 ]; do case "$1" in [A-Z]*=*) own_assignments="$own_assignments $1"; shift ;; *) break ;; esac; done
+  # Fixture values hold no spaces.
+  # shellcheck disable=SC2086
+  env PLAINGYM_INSTALL_ROOT="$case_dir" UPDATER_STAGED_SCRIPTS="$own_scripts/self" $own_assignments sh "$own_scripts/update.sh" "$@" \
+    > "$temporary/output" 2>&1 || own_status=$?
+  [ "$own_status" -eq "$own_expected" ] || { echo "Expected exit $own_expected, got $own_status:$own_assignments $*" >&2; exit 1; }
+  [ ! -e "$temporary/folder-ran" ] || { echo "A script in the project folder ran." >&2; exit 1; }
+  [ "$own_before" = "$(own_folder)" ] || { echo "The run changed a script or key in the project folder." >&2; exit 1; }
+  [ -z "$(find "$case_dir" -maxdepth 1 -name '.host-*' -print)" ] || { echo 'The run left host files in the project folder.' >&2; exit 1; }
+}
+# The nightly run and Update now use the image's scripts and key, whatever the folder holds, and write no host file there.
+# The container that moves the updater reads lib.sh from the image too.
+own_install own-night
+own_run 0 "UPDATER_REPO_DIGEST=ghcr.io/example/updater@${updater_v5##*@}" --patch --now
+pinned "$target"
+recorded '--result updated --from v1.2.3 --to v1.2.5'
+grep -qx "UPDATER_IMAGE=$updater_v5" "$case_dir/.env"
+called '^run -d --restart unless-stopped --name plaingym-updater-replace '
+called " updater-replace $case_dir updater-1 $updater_v5 .* /usr/share/plaingym-updater"
+own_install own-request
+printf 'request=1.2.5\n' >> "$FIXTURES/check"
+own_run 0 --request
+pinned "$target"
+# A release signed with the folder's key, not the image's, is refused.
+own_install own-folder-key
+write_manifest v1.2.5 "$temporary/release/other.pem"
+own_run 1 --patch --now
+recorded '--result skipped --reason signature_invalid --from v1.2.3 --to v1.2.5'
+pinned ghcr.io/example/app:v1.2.3
+# What the folder's old updater left halfway is dropped, not put back or run.
+own_install own-old-journals
+mkdir -p "$case_dir/.host-update/before/files" "$case_dir/.host-update/before/units" "$case_dir/.host-self-update/before/files" "$case_dir/.host-retired.abc"
+echo ghcr.io/example/app:v1.2.4 > "$case_dir/.host-update/target"
+echo ghcr.io/example/app:v1.2.3 > "$case_dir/.host-self-update/pin"
+echo v1.2.4 > "$case_dir/.host-self-update/label"
+for file in update.sh lib.sh; do
+  printf 'exit 9\n' > "$case_dir/.host-update/before/files/$file"
+  printf 'exit 9\n' > "$case_dir/.host-self-update/before/files/$file"
+done
+own_run 0 --patch --now
+pinned "$target"
+# A release this updater doesn't understand: its update.sh and lib.sh run from the container's own files, with the
+# image's key, and the folder and the image's scripts stay as they are.
+own_install own-self-update
+# host_release copies the installer's files, so it works on a copy of the folder.
+own_dir=$case_dir
+case_dir="$temporary/own-self-source"
+mkdir "$case_dir"
+cp "$own_scripts/update.sh" "$own_scripts/lib.sh" "$own_scripts/release-signing.pem" "$own_dir/compose.yaml" "$case_dir/"
+self_release v1.2.5 3 3
+case_dir=$own_dir
+own_image=$(cd "$own_scripts" && sha256sum update.sh lib.sh release-signing.pem prerelease-signing.pem)
+own_run 0 --patch
+pinned "$target"
+grep -q 'installed the update.sh and lib.sh of v1.2.5' "$temporary/output"
+[ "$(generations)" -eq 1 ]
+[ "$own_image" = "$(cd "$own_scripts" && sha256sum update.sh lib.sh release-signing.pem prerelease-signing.pem)" ]
+cmp -s "$own_scripts/self/release-signing.pem" "$own_scripts/release-signing.pem"
+# One that stops before it installs leaves nothing to put back: the image's scripts take the next run.
+own_install own-self-failed
+own_dir=$case_dir
+case_dir="$temporary/own-self-failed-source"
+mkdir "$case_dir"
+cp "$own_scripts/update.sh" "$own_scripts/lib.sh" "$own_scripts/release-signing.pem" "$own_dir/compose.yaml" "$case_dir/"
+self_release v1.2.5 3 3
+case_dir=$own_dir
+own_run 1 FAIL_AT=pull --patch
+pinned ghcr.io/example/app:v1.2.3
+[ "$(generations)" -eq 1 ]
+checks
+own_run 0 --request
+[ "$(generations)" -eq 1 ]
+# A check says whether others can write in the folder; an app from before the flag is asked again without it.
+own_install own-folder-said
+own_run 0 UPDATER_FOLDER=loose --request
+called 'auto-update check --folder loose IMAGE='
+never 'auto-update check IMAGE='
+own_install own-folder-old-app
+printf 'request=1.2.5\n' >> "$FIXTURES/check"
+own_run 0 NO_FOLDER=1 UPDATER_FOLDER=closed --request
+pinned "$target"
+if grep -q '^Usage: gym-app' "$temporary/output"; then echo 'Showed the old app refusing the flag.' >&2; exit 1; fi
+
+echo 'PASS:patch selection,signature, digest and migration checks, setting off, skipped snapshot, rollback, window, pending results; signed host generations, tampering, partial failure, interruption and rollback; PostgreSQL and Caddy image updates, checks, restores and the marker, pulled images that never ran, a failed restore after a killed automatic update, and an edited compose.yaml image line; the tunnel'"'"'s image, moved only where compose.yaml has its service and started only where it ran, its failed swap, restore and marker; the nightly channel; the updater updating itself, labels it does not understand, and restoring the old updater; Update now (--request), its refusals and their trigger, its settle and rollback, its failed rollbacks and their recovery reported once, its marker beside a recovery record, and an interrupted nightly run it finishes; Update now'"'"'s marker, reported as Update now by the run that finishes it, an update by hand settling its attempt included; the updater'"'"'s move to a release'"'"'s image, its record and the run'"'"'s result, the images it leaves, a move cut short, also with no updater container, an unreported record a wait keeps, a container that can'"'"'t remove itself, and a move that can'"'"'t write in the folder; the updater container'"'"'s own scripts and key, whatever the project folder holds.'

@@ -17,7 +17,13 @@
 # shellcheck disable=SC2317,SC2329
 set -eu
 umask 077
-ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+# Where this script runs from, with its lib.sh and the release signing keys beside it: the install folder (ROOT) on an
+# installer install. The updater container runs its image's copies instead and names the install folder in
+# PLAINGYM_INSTALL_ROOT (updater/updater.sh). It then runs and trusts no script or key in that folder, and writes none.
+SCRIPTS=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+ROOT=${PLAINGYM_INSTALL_ROOT:-$SCRIPTS}
+own_scripts=false
+[ -z "${PLAINGYM_INSTALL_ROOT:-}" ] || own_scripts=true
 # Bootstrap recovery must stay self-contained: this script and lib.sh may be different generations.
 # Keep this protocol in sync with rotate-key.sh; take the lock before reading or restoring host files.
 [ "$(id -u)" -eq 0 ] || { echo 'Run update.sh as root.' >&2; exit 1; }
@@ -65,8 +71,20 @@ self_settle() {
   sync -f "$ROOT" || return 1
   rm -rf -- "$self_retired"
 }
-if [ -n "$self_label" ] && [ -d "$ROOT/.host-self-update" ] && [ "$self_label" = "$(cat "$ROOT/.host-self-update/label" 2>/dev/null || true)" ]; then
+# Whether this run is the one an updater that updated itself started.
+self_updated=false
+if [ "$own_scripts" = true ]; then
+  # A run of the updater container's own scripts installs no host files, so it has no journal of them. One here is from
+  # an earlier release's updater, which ran the folder's scripts: it goes, and nothing it kept is put back or run.
+  for self_leftover in "$ROOT"/.host-update "$ROOT"/.host-self-update "$ROOT"/.host-prepare.* "$ROOT"/.host-retired.* \
+    "$ROOT"/.host-self-prepare.* "$ROOT"/.host-self-retired.*; do
+    { [ ! -e "$self_leftover" ] && [ ! -L "$self_leftover" ]; } || rm -rf -- "$self_leftover" \
+      || { echo "Could not remove $self_leftover." >&2; exit 1; }
+  done
+  [ -z "$self_label" ] || self_updated=true
+elif [ -n "$self_label" ] && [ -d "$ROOT/.host-self-update" ] && [ "$self_label" = "$(cat "$ROOT/.host-self-update/label" 2>/dev/null || true)" ]; then
   self_journal=true
+  self_updated=true
   # Until the update's own exit handler takes over, an early exit settles the journal too.
   self_exit() {
     self_status=$?
@@ -117,7 +135,7 @@ bootstrap_recover() {
 bootstrap_recover || { echo 'Host file recovery failed; run update.sh again to retry it.' >&2; exit 1; }
 if [ "${bootstrap_restored:-false}" = true ]; then exec sh "$ROOT/update.sh" "$@" 9>&-; fi
 # shellcheck source=deploy/lib.sh
-. "$ROOT/lib.sh"
+. "$SCRIPTS/lib.sh"
 [ "$(id -u)" -eq 0 ] || fail 'Run update.sh as root.'
 [ -f "$ROOT/.env" ] || fail 'Missing installation .env.'
 # PostgreSQL, Caddy and the tunnel run the images .env names, except where a call below passes a new one.
@@ -491,7 +509,8 @@ swap_image() { # TARGET
     infrastructure_settle tunnel || fail "The tunnel on $infra_tunnel did not keep running; restoring the previous images."
     infra_step=
   fi
-  if [ -n "$host_source" ]; then host_apply "$host_source" "$1" "$previous_id" || fail 'Could not install the signed host files; restoring the previous copies.'; fi
+  # The updater container's own scripts move with its image (updater_plan): the folder gets no host files.
+  if [ -n "$host_source" ] && [ "$own_scripts" = false ]; then host_apply "$host_source" "$1" "$previous_id" || fail 'Could not install the signed host files; restoring the previous copies.'; fi
   # Startup completes migrations before reporting healthy. Publish the pin only afterwards, in one rename with the
   # PostgreSQL, Caddy and tunnel images it ran with (the tunnel's whether or not it runs, so the tunnel route starts the
   # new one) and the updater image the run's end moves the updater to (updater_plan).
@@ -696,7 +715,7 @@ infrastructure_settle() { # SERVICE (caddy or tunnel) keeps running on its new i
 # either key; prerelease-signing.pem is no host file at all.
 keep_release_key() {
   [ -n "$host_source" ] && nightly_version "$to_version" || return 0
-  cp "$ROOT/release-signing.pem" "$host_source/release-signing.pem"
+  cp "$SCRIPTS/release-signing.pem" "$host_source/release-signing.pem"
 }
 infrastructure_prune() { # NEW_IMAGE BEFORE_ID: after a successful update, the image a service ran before goes.
   [ -n "$1" ] && [ -n "$2" ] || return 0
@@ -866,7 +885,8 @@ updater_plan() { # MANIFEST: sets updater_next to the image to move to, or to no
 }
 # The run's last step, from the exit handler once the pin named updater_next: a container of the updater's current
 # image, with the socket and the project folder at its path on the host, that waits for the update lock (up to two
-# hours) and then runs lib.sh's updater_replace from the folder, with this run's own result for the moved updater's log.
+# hours) and then runs lib.sh's updater_replace, with this run's own result for the moved updater's log: from that image
+# (its fifth argument names lib.sh's folder) when this run's scripts came from it, else from the install folder.
 # Its name allows one at a time; a second update's pin waits for the first's. Docker starts it again when Docker or the
 # host restarts, so a move cut short is finished (lib.sh, updater_replace); it removes itself once it has ended, and where
 # that fails it stays stopped for the next move to remove, instead of being started again. A record no run has printed
@@ -884,7 +904,7 @@ if ! flock -w 7200 9; then
   ended 1
 fi
 ROOT=$1
-. "$ROOT/lib.sh"
+. "${5:-$ROOT}/lib.sh"
 command -v updater_replace >/dev/null 2>&1 || ended 0
 updater_replace "$2" "$4"
 ended "$?"'
@@ -908,11 +928,13 @@ updater_replace_start() {
     return 0
   fi
   [ -z "$replace_running" ] || docker rm -f "$replace_project-updater-replace" >/dev/null 2>&1 || true
+  replace_scripts=$ROOT
+  [ "$own_scripts" = false ] || replace_scripts=$updater_image_scripts
   docker run -d --restart unless-stopped --name "$replace_project-updater-replace" --network none --cap-drop ALL \
     --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER --security-opt no-new-privileges:true \
     --memory 256m --pids-limit 128 --log-driver json-file --log-opt max-size=1m \
     -e "COMPOSE_PROJECT_NAME=$replace_project" -v /var/run/docker.sock:/var/run/docker.sock -v "$ROOT:$ROOT" \
-    --entrypoint sh "$replace_image" -c "$updater_replace_script" updater-replace "$ROOT" "$replace_container" "$updater_next" "$run_result" >/dev/null \
+    --entrypoint sh "$replace_image" -c "$updater_replace_script" updater-replace "$ROOT" "$replace_container" "$updater_next" "$run_result" "$replace_scripts" >/dev/null \
     || return 1
   echo "Once this run ends, the updater moves to $updater_next."
 }
@@ -1028,6 +1050,18 @@ state_unset() { # KEY
 # The manual update's attempt record names one attempt: its database state, versions, image and snapshot.
 attempt_id() { sha256sum < "$ATTEMPT" | cut -c1-64; }
 app_running() { compose ps --status running --services 2>/dev/null | grep -qx app; }
+# The app's answer to `gym-app auto-update check`, in $work/check. The updater container also says in UPDATER_FOLDER
+# whether others can write in the project folder (updater/updater.sh), which Health shows; an app from before that
+# refuses the flag with exit 2, and is asked without it.
+ask_app() {
+  case "${UPDATER_FOLDER:-}" in
+    loose|closed)
+      ask_status=0
+      compose exec -T app gym-app auto-update check --folder "$UPDATER_FOLDER" > "$work/check" 2> "$work/check-error" || ask_status=$?
+      if [ "$ask_status" -ne 2 ]; then cat "$work/check-error" >&2; return "$ask_status"; fi ;;
+  esac
+  compose exec -T app gym-app auto-update check > "$work/check"
+}
 pending_args() { # COMMAND: the current checked queue line, shared by result recording and notice retries.
   set -- "$1" --at "$pending_at" --result "$pending_result"
   [ "$pending_reason" = - ] || set -- "$@" --reason "$pending_reason"
@@ -1406,7 +1440,7 @@ prune_host_history() { # After prune_images, which keeps saved pins only for ima
 release_source() {
   repository=$(read_env RELEASE_REPOSITORY); [ -n "$repository" ] || repository=plaingym/plaingym
   valid_repository "$repository" || fail 'Invalid release repository.'
-  [ -f "$ROOT/release-signing.pem" ] || fail 'Install the release signing public key before updating a release. For forks, set RELEASE_REPOSITORY to the repository publishing its signed releases; see docs/update-reference.md#the-release-signing-key. Nothing was changed.'
+  [ -f "$SCRIPTS/release-signing.pem" ] || fail 'Install the release signing public key before updating a release. For forks, set RELEASE_REPOSITORY to the repository publishing its signed releases; see docs/update-reference.md#the-release-signing-key. Nothing was changed.'
 }
 signing_key_check() {
   [ -f "$signing_key" ] || fail 'Install the prerelease signing public key (prerelease-signing.pem) before updating to a nightly prerelease; see docs/update-reference.md#nightly-prereleases. Nothing was changed.'
@@ -1438,17 +1472,24 @@ self_update() { # TAG
   # The key that verified the manifest is the one its channel names: the prerelease key only for channel=prerelease.
   self_problem=invalid
   case "$signing_key:$(manifest_value "$work/manifest" channel)" in
-    "$ROOT/prerelease-signing.pem:prerelease"|"$ROOT/release-signing.pem:") ;;
+    "$SCRIPTS/prerelease-signing.pem:prerelease"|"$SCRIPTS/release-signing.pem:") ;;
     *) return 1 ;;
   esac
   self_status=0
   self_update_prepare "$work/manifest" "https://github.com/$repository/releases/download/$1" "$work" "$1" || self_status=$?
   [ "$self_status" -ne 2 ] || self_problem=unavailable
   [ "$self_status" -eq 0 ] || return 1
-  # From here the exit handler puts the old pair back if this run stops before the new update.sh starts.
-  self_journal=true
   self_problem=install_failed
-  self_update_install "$work" "$1" || return 1
+  if [ "$own_scripts" = true ]; then
+    # In the container's own files, for this run only: the next one starts from the image's scripts again.
+    self_update_stage "$work" || return 1
+    self_scripts=$updater_staged_scripts
+  else
+    # From here the exit handler puts the old pair back if this run stops before the new update.sh starts.
+    self_journal=true
+    self_update_install "$work" "$1" || return 1
+    self_scripts=$ROOT
+  fi
   echo "This updater doesn't understand $1, so it installed the update.sh and lib.sh of $1 from its signed release, and runs them now."
   self_tag=$1
   if [ "$patch" = true ]; then set -- --patch; [ "$now" = false ] || set -- --patch --now
@@ -1458,7 +1499,7 @@ self_update() { # TAG
   work=
   PLAINGYM_SELF_UPDATE=$self_tag
   export PLAINGYM_SELF_UPDATE
-  exec sh "$ROOT/update.sh" "$@"
+  exec sh "$self_scripts/update.sh" "$@"
 }
 # Why self_update didn't run TAG's updater, as the end of a sentence.
 self_refusal() { # TAG
@@ -1639,10 +1680,10 @@ if [ "$requested_rollback" = true ]; then
       # Replace the timed shell so the deadline follows the Compose client through signal handling.
       # shellcheck disable=SC2016
       if snapshot_check=$(APP_IMAGE="$check_image" timeout -k 5 40 sh -c '
-        ROOT=$1; shift
-        . "$ROOT/lib.sh"
+        ROOT=$1; scripts=$2; shift 2
+        . "$scripts/lib.sh"
         compose_exec "$@"
-      ' sh "$ROOT" run --rm --name "$snapshot_check_name" --no-deps -T --entrypoint node app /app/maintenance.mjs snapshot-check "$restore_snapshot" 2>/dev/null); then
+      ' sh "$ROOT" "$SCRIPTS" run --rm --name "$snapshot_check_name" --no-deps -T --entrypoint node app /app/maintenance.mjs snapshot-check "$restore_snapshot" 2>/dev/null); then
         :
       else
         snapshot_check_status=$?
@@ -1701,7 +1742,7 @@ if [ "$owner_request" = true ]; then
   # After a failed update that changed the database, the owner recovers by hand (docs/restoring.md).
   if [ -f "$RECOVERY" ]; then recovery_notice; exit 0; fi
   app_running || exit 0
-  compose exec -T app gym-app auto-update check > "$work/check" || { echo 'The app did not answer the update check; the next run asks again.' >&2; exit 1; }
+  ask_app || { echo 'The app did not answer the update check; the next run asks again.' >&2; exit 1; }
   [ "$(value_of "$work/check" restore)" != true ] || exit 0
   [ "$(value_of "$work/check" setup)" != false ] || exit 0
   wanted=$(value_of "$work/check" request)
@@ -1718,8 +1759,8 @@ if [ "$owner_request" = true ]; then
   [ "$from_version" != - ] || finish skipped version_unknown 1
   [ "$(version_order "$to_version" "$from_version")" = 1 ] || finish skipped not_offered 1
   [ "$(value_of "$work/check" backups)" = true ] || finish skipped backups_not_configured 1
-  [ -f "$ROOT/release-signing.pem" ] || finish skipped no_signing_key 1
-  [ "$channel" != nightly ] || [ -f "$ROOT/prerelease-signing.pem" ] || finish skipped no_prerelease_key 1
+  [ -f "$SCRIPTS/release-signing.pem" ] || finish skipped no_signing_key 1
+  [ "$channel" != nightly ] || [ -f "$SCRIPTS/prerelease-signing.pem" ] || finish skipped no_prerelease_key 1
   repository=$(read_env RELEASE_REPOSITORY)
   [ -n "$repository" ] || repository=plaingym/plaingym
   valid_repository "$repository" || finish skipped release_list_unavailable 1
@@ -1812,8 +1853,8 @@ if [ "$patch" = false ]; then
       || fail "$label_refusal, and it couldn't download the signed release manifest of $label_release from $repository to update itself. Check network access and that the release exists, then retry. Nothing was changed."
     # The manifest's channel names the one key it may verify with, as a known version does (lib.sh, release_key_for).
     case "$(manifest_value "$work/manifest" channel)" in
-      '') signing_key=$ROOT/release-signing.pem ;;
-      prerelease) [ "$channel" = nightly ] || fail "$nightly_refusal"; signing_key=$ROOT/prerelease-signing.pem ;;
+      '') signing_key=$SCRIPTS/release-signing.pem ;;
+      prerelease) [ "$channel" = nightly ] || fail "$nightly_refusal"; signing_key=$SCRIPTS/prerelease-signing.pem ;;
       *) fail "$label_refusal, and its release manifest names a channel this updater has no key for. Nothing was changed." ;;
     esac
     signing_key_check
@@ -1910,7 +1951,7 @@ answered=false
 app_up=false
 if app_running; then
   app_up=true
-  if compose exec -T app gym-app auto-update check > "$work/check"; then answered=true; fi
+  if ask_app; then answered=true; fi
 fi
 timezone=$cached
 window_start=$cached_start
@@ -1925,7 +1966,7 @@ if [ "$answered" = true ] && [ "$(value_of "$work/check" restore)" != true ]; th
   [ "$window_start" = "$(value_of "$STATE" window_start)" ] || state_set window_start "$window_start"
 fi
 # The run an updater that updated itself started is tonight's run, already in the window.
-if [ "$now" = false ] && [ "$self_journal" = false ] && [ -n "$timezone" ] && ! due "$timezone" "$window_start"; then exit 0; fi
+if [ "$now" = false ] && [ "$self_updated" = false ] && [ -n "$timezone" ] && ! due "$timezone" "$window_start"; then exit 0; fi
 if [ "$answered" = false ]; then
   [ "$app_up" = true ] || echo 'The app is not running.' >&2
   finish skipped check_failed 1
@@ -1941,8 +1982,8 @@ if "$published" "$version"; then from_version=$version; fi
 [ "$channel" != invalid ] || finish skipped invalid_update_channel 1
 [ "$(value_of "$work/check" enabled)" = true ] || finish skipped disabled
 [ "$(value_of "$work/check" backups)" = true ] || finish skipped backups_not_configured
-[ -f "$ROOT/release-signing.pem" ] || finish skipped no_signing_key
-[ "$channel" != nightly ] || [ -f "$ROOT/prerelease-signing.pem" ] || finish skipped no_prerelease_key
+[ -f "$SCRIPTS/release-signing.pem" ] || finish skipped no_signing_key
+[ "$channel" != nightly ] || [ -f "$SCRIPTS/prerelease-signing.pem" ] || finish skipped no_prerelease_key
 # An install that left the nightly channel while on a nightly waits, as expected, for the next stable minor release,
 # which the owner installs by hand.
 if [ "$from_version" = - ] && [ "$channel" = stable ] && nightly_version "$version"; then
@@ -2032,7 +2073,7 @@ else
   [ -n "$tag" ] || finish up_to_date -
   to_version=$tag
   held_back "$tag"
-  signing_key=$ROOT/release-signing.pem
+  signing_key=$SCRIPTS/release-signing.pem
   if ! fetch_manifest "$tag"; then
     [ "$problem" != updater_outdated ] || self_update_night "$tag"
     finish skipped "$problem" 1

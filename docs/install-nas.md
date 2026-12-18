@@ -514,12 +514,53 @@ The project's `updater` container, the updater sidecar, keeps the gym up to date
 * **Newer releases install when you ask.** When a newer minor or major release is out,
   **Settings → Updates** names it, links to its release notes and offers **Update now**.
   Once you confirm, the updater installs it within a few minutes, with the same snapshot,
-  checks and rollback, and the page shows how it went. Read the release notes first.
+  checks and rollback, and the page shows how it went. Read the release notes first. A
+  request the updater couldn't act on within 24 hours (its container was stopped, say)
+  lapses: nothing installs, **System health** says so, and you can ask again.
 
 The updater installs only a release whose signed release manifest names it, checked with
-the release key in the project folder (`release-signing.pem`). It reads which version you
-asked for from the app but checks that version itself, and the app never holds the Docker
-socket. The updater publishes no port.
+the release key its own image holds. Its scripts are its image's own too. It reads which
+version you asked for from the app but checks that version itself, and the app never holds
+the Docker socket. The updater publishes no port.
+
+### Who can change the project folder
+
+Let only administrators of the NAS write to the project folder. Its `compose.yaml` and
+`.env` decide which containers the NAS runs and what they may reach, so whoever can change
+either can do anything on the NAS: treat both files like the administrator (root) password.
+`.env` and `compose.yaml` can also hold secrets, such as a tunnel token, so others shouldn't
+read them either.
+
+A Compose file you added yourself (`compose.override.yaml`, or one `.env`'s `COMPOSE_FILE`
+lists) is as sensitive.
+
+The updater checks the folder, `compose.yaml`, `.env` and the other Compose files in the
+folder (your own, and those updates keep there, such as `infrastructure-images.yaml`) at
+every run. When their permissions let the group or everyone write, it says so in its
+container's log, which names the folder or file, and **System health → Automatic updates**
+shows a warning. Updates go on meanwhile. To put it right (if the log then names another
+file, add that file to the first line below):
+
+* **On a Synology NAS**: in File Station, right-click the project folder, choose
+  **Properties → Permission**, and leave write access to administrators only, for this
+  folder and everything in it. If the warning stays, the folder's Linux permissions are
+  still open: run the two lines below, over SSH or as a Task Scheduler script run by `root`.
+* **On another machine**, or over SSH, with the project folder's own path:
+
+  ```sh
+  sudo chmod go-w /volume1/docker/plaingym /volume1/docker/plaingym/compose.yaml
+  sudo chmod 600 /volume1/docker/plaingym/.env
+  ```
+
+  On a Synology NAS these replace the permissions File Station set: afterwards only the
+  folder's owner can change it. After the install script that is `root`, so to keep editing
+  `compose.yaml` in File Station, first give both to your own administrator account:
+  `sudo chown ACCOUNT /volume1/docker/plaingym /volume1/docker/plaingym/compose.yaml`.
+
+The warning goes at the updater's next check, within about five minutes. Don't share the
+folder with other people or sync it to a computer others use.
+
+### How updates are kept
 
 **The updater moves with each release.** Each release names its own updater image in its
 signed release manifest. When an update installs a newer release, the updater also writes
@@ -534,10 +575,15 @@ image, by its exact digest, as the `APP_IMAGE` line of a file named `.env` in th
 folder, beside `compose.yaml`, and each update changes that line. `compose.yaml` takes the
 app's image from it (`${APP_IMAGE:-…}`, with the release's own image only where `.env`
 has none), so stopping and starting the project, restarting the NAS, or rebuilding the
-project in Container Manager keeps the installed version. Leave `.env` and the files the
-updater keeps beside it (`update.sh`, `lib.sh` and its state files) in the folder. On a
-machine where you run `docker compose` yourself, the updater gives `.env` back to the owner
-of `compose.yaml`, so you can run it without `sudo`.
+project in Container Manager keeps the installed version. Leave `.env` and the state files
+the updater keeps beside it in the folder. On a machine where you run `docker compose`
+yourself, the updater gives `.env` back to the owner of `compose.yaml`, so you can run it
+without `sudo`.
+
+An install first made with an older release may also have `update.sh`, `lib.sh` and
+`release-signing.pem` (and `prerelease-signing.pem`) in the folder, from when the updater
+used them there. Once an update has moved the updater to its new release, it neither runs
+nor reads them, and you can delete them.
 
 **Update by hand.** For a release Update now doesn't offer (Update now refuses a release
 whose rollback floor is above the running version, which then needs one in between first),
@@ -573,10 +619,10 @@ the one each release names, as they move PostgreSQL's and Caddy's
 security fix in it reaches the NAS with the next update. The updater writes it as the
 `TUNNEL_IMAGE` line of `.env` whichever way in you chose, so the tunnel route starts the new
 image when you switch to it, and recreates the `tunnel` container only while it runs. From
-then on `.env` decides that image, not `compose.yaml`'s line. An updater from before this (the
-project folder's `update.sh` doesn't mention `TUNNEL_IMAGE`) leaves the image `compose.yaml`
-names for the update it runs; that update installs the new updater, and the next update to a
-newer release moves the image. To take a newer one before then, replace `compose.yaml` as above.
+then on `.env` decides that image, not `compose.yaml`'s line. An updater from before this
+leaves the image `compose.yaml` names for the update it runs (`.env` then has no
+`TUNNEL_IMAGE` line); that update installs the new updater, and the next update to a newer
+release moves the image. To take a newer one before then, replace `compose.yaml` as above.
 
 Don't go back to an older release once a newer one has started: the newer release may have
 changed the database. There is no command to roll this install back by hand: when an update
@@ -616,6 +662,7 @@ beside it. Unpack it into the project's folder on the NAS, fill in that `compose
 | The tunnel container's log says the token is wrong | Copy the token again (step 2 of [the tunnel](#through-a-cloudflare-tunnel)) onto the `x-tunnel-token` line, and start the project again. |
 | The browser can't reach the name, or the certificate isn't issued | Read the `setup-link` container's log first. With the gym's own certificate, the `caddy` container's log says why the certificate authority couldn't check the name. |
 | An update didn't install, or Update now ended as failed | **System health → Automatic updates** names the reason, and the log of the project's `updater` container has the details. Fix what it names (backups not set up, say), then ask again from **Settings → Updates**. |
+| **Automatic updates** says accounts other than administrators may be able to change the project folder | Let only administrators write to it: [Who can change the project folder](#who-can-change-the-project-folder). |
 
 ## How it compares
 

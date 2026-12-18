@@ -303,9 +303,11 @@ services:
   updater:
     # The updater sidecar (deploy/README.md, "The updater sidecar"): installs the nightly patch release and the version
     # an owner confirms with Update now in Settings → Updates, through the installer's update.sh and its checks (the
-    # signed release manifest, the rollback floor, a backup first, a health check and rollback). It works in this
-    # project folder: update.sh and its files live here, and .env's APP_IMAGE pins the app's image, which every start
-    # of the project reads. The only service holding the Docker socket; it publishes no port and listens on nothing.
+    # signed release manifest, the rollback floor, a backup first, a health check and rollback). It runs its own image's
+    # update.sh and checks releases with that image's signing keys, never files in this project folder; here it keeps
+    # its state and .env, whose APP_IMAGE pins the app's image, which every start of the project reads. The only
+    # service holding the Docker socket; it publishes no port and listens on nothing. This file and .env decide what
+    # runs here as root, so only administrators may write in this folder (docs/install-nas.md); it warns otherwise.
     # Each update to a newer release pins that release's updater image in .env too (UPDATER_IMAGE, by digest, from the
     # signed release manifest), and once the update's run has ended the updater replaces itself with this service on
     # that image; it keeps its image when the new one doesn't keep running.
@@ -315,7 +317,7 @@ services:
     # Time to put the app back when an update is stopped halfway.
     stop_grace_period: 3m
     cap_drop: [ALL]
-    # Root, to use the socket and to write update.sh's files in the project folder whoever owns it; the files Compose
+    # Root, to use the socket and to write update.sh's state in the project folder whoever owns it; the files Compose
     # reads (.env among them) go back to the owner of compose.yaml.
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
     security_opt: [no-new-privileges:true]

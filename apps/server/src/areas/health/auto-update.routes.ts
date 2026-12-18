@@ -5,7 +5,7 @@ import { autoUpdateContracts, type AutoUpdateOffer, type AutoUpdateSettings as A
 import { route, type RouteRegistration } from '../../core/registry.js';
 import { tenancyMode, type TenancyMode } from '../../core/tenancy.js';
 import { createContextTranslator } from '../../core/language.js';
-import { createAutoUpdateSettings, type AutoUpdateRequestState, type AutoUpdateSetting, type NamedAutoUpdateRequestState,
+import { createAutoUpdateSettings, requestLapsed, type AutoUpdateRequestState, type AutoUpdateSetting, type NamedAutoUpdateRequestState,
   type AutoUpdateSettings } from '../settings/auto-update.js';
 import { atOrPast } from './release-version.js';
 import { offeredUpdate, updateChannel, updaterMode } from './updates.js';
@@ -42,12 +42,13 @@ export function createAutoUpdateRoutes(options: AutoUpdateRouteOptions = {}): re
   const present = async (value: AutoUpdateSetting, request: NamedAutoUpdateRequestState, now: Date): Promise<AutoUpdateSettingsResponse> => {
     const running = runningVersion(env).version.trim();
     // A pending request the server already reached is left out until the updater ends it, and so is the result before it,
-    // which the settings page would otherwise show as the last request.
-    const reached = !!request.request && atOrPast(running, request.request.version);
+    // which the settings page would otherwise show as the last request. So is one that has lapsed: the page offers Update
+    // now again, and Health says the request lapsed.
+    const over = !!request.request && (atOrPast(running, request.request.version) || requestLapsed(request.request, now));
     return {
       enabled: value.enabled, available: available(), revision: value.revision, windowStart: value.windowStart, channel: updateChannel(env),
       updater, offer: updater === 'sidecar' && available() ? await offer(now) : null,
-      request: reached ? null : request.request, lastRequest: reached ? null : request.lastRequest, requestRevision: request.revision,
+      request: over ? null : request.request, lastRequest: over ? null : request.lastRequest, requestRevision: request.revision,
     };
   };
   const owner = (c: Context) => {

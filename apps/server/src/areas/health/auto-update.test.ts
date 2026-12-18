@@ -186,8 +186,8 @@ describe('automatic updates tile', () => {
     ['held.times', rolledBack(3), 'sudo ./update.sh --patch --now', command],
     ['reason.repeated_failure', skipped('repeated_failure', { failures: 2 }), 'sudo ./update.sh --patch --now', command],
     ['reason.migrations_changed', skipped('migrations_changed'), 'Install it by hand with update.sh', 'When it offers nothing, install it by hand'],
-    ['reason.no_signing_key', skipped('no_signing_key', { toVersion: null }), 'Re-run install.sh', 'The updater container puts release-signing.pem back'],
-    ['reason.no_prerelease_key', skipped('no_prerelease_key', { toVersion: null }), 'as the updating guide describes', 'The updater container puts prerelease-signing.pem'],
+    ['reason.no_signing_key', skipped('no_signing_key', { toVersion: null }), 'Re-run install.sh', nasGuide],
+    ['reason.no_prerelease_key', skipped('no_prerelease_key', { toVersion: null }), 'as the updating guide describes', nasGuide],
     ['reason.rollback_floor_above', skipped('rollback_floor_above'), 'install it by hand with update.sh', nasGuide],
     ['tile.waitingForStable', skipped('waiting_for_stable', { toVersion: null, fromVersion: 'v1.2.0-nightly.3' }), 'by hand with update.sh when it ships', nasGuide],
   ];
@@ -562,6 +562,58 @@ describe('gym-app auto-update', () => {
     // Once a later attempt leads the tile, a finished request isn't named any more.
     await f.settings.finishRequest(f.gymId, { result: 'failed', toVersion: 'v1.3.0', attemptedAt: '2026-11-03T16:40:00Z' });
     expect((await f.tile()).message).toBe(before.message);
+  });
+  it('stops naming a request to the updater once it is a day old, and Health says it lapsed until it is asked again', async () => {
+    const f = await fixture(), owner = { gymId: f.gymId, actor: { kind: 'user' as const, userId: f.user.id } };
+    const requested = async () => { const out = f.io(); expect(await f.command().run(['check'], out.io)).toBe(0); return out.out.join('\n').split('\n').find(line => line.startsWith('request=')); };
+    await f.settings.requestUpdate(owner, { version: '1.3.0', revision: 1 });
+    f.clock.advance(24 * 3_600_000 - 1);
+    expect(await requested()).toBe('request=1.3.0');
+    expect((await f.tile()).message).toContain('The updater installs it at its next check.');
+    f.clock.advance(1);
+    expect(await requested()).toBeUndefined();
+    f.clock.advance(3_600_000);
+    expect(await requested()).toBeUndefined();
+    await f.attempts.record(f.gymId, attempt({ attemptedAt: f.clock.now().toISOString() }));
+    const updaterTile = () => createAutoUpdateHealthProvider({ scope: db.forGym, settings: f.settings, tenancy: 'single', env: { APP_VERSION: '1.2.3', UPDATER: 'sidecar' } })
+      .read({ gymId: f.gymId, roles: ['owner'], clock: f.clock });
+    const lapsed = await updaterTile();
+    expect(lapsed.status).toBe('healthy');
+    expect(lapsed.message).toContain('the request for version 1.3.0 by a removed staff member on Nov 4, 2026, 3:30 AM lapsed');
+    expect(lapsed.message).not.toContain('at its next check');
+    // A server without the updater container offers no Update now to ask with again.
+    expect((await f.tile()).message).not.toContain('lapsed');
+    // Asking again starts a new day.
+    await f.settings.requestUpdate(owner, { version: '1.3.0', revision: 2 });
+    expect(await requested()).toBe('request=1.3.0');
+    expect((await updaterTile()).message).not.toContain('lapsed');
+    // A lapsed request the server reached some other way still ends as updated.
+    f.clock.advance(25 * 3_600_000);
+    const out = f.io();
+    expect(await f.command({ env: { TENANCY: 'single', APP_ENCRYPTION_KEY: '07'.repeat(32), APP_VERSION: '1.3.0' } }).run(['check'], out.io)).toBe(0);
+    expect(await f.settings.request(f.gymId)).toMatchObject({ request: null, lastRequest: { version: '1.3.0', result: 'updated' } });
+  });
+  it('keeps what the updater container says about the project folder, which Health warns about', async () => {
+    const f = await fixture();
+    const check = async (...args: string[]) => { const out = f.io(); return { status: await f.command().run(['check', ...args], out.io), out: out.out, err: out.err }; };
+    const tile = (updater: string) => createAutoUpdateHealthProvider({ scope: db.forGym, settings: f.settings, tenancy: 'single', env: { APP_VERSION: '1.2.3', UPDATER: updater } })
+      .read({ gymId: f.gymId, roles: ['owner'], clock: f.clock });
+    await f.attempts.record(f.gymId, attempt({}));
+    const plain = await check('--folder', 'closed');
+    expect((await tile('sidecar')).status).toBe('healthy');
+    // Said within the half hour the check-in time is kept: a change is stored at once, and the answer is the same.
+    expect(await check('--folder', 'loose')).toEqual(plain);
+    expect(await tile('sidecar')).toMatchObject({ status: 'warning', message: expect.stringContaining('may be able to change the project folder') });
+    expect((await tile('host')).status).toBe('healthy');
+    // It shows with automatic updates off too, and a check that says nothing about the folder leaves it.
+    await f.turn(false);
+    await check();
+    expect((await tile('sidecar')).status).toBe('warning');
+    await f.turn(true);
+    await check('--folder', 'closed');
+    expect((await tile('sidecar')).status).toBe('healthy');
+    for (const args of [['--folder'], ['--folder', 'open'], ['--mode', 'loose'], ['--folder', 'loose', 'now']])
+      expect(await check(...args), args.join(' ')).toMatchObject({ status: 2, out: [] });
   });
   it('leaves out a request the app already runs or has passed, off the tile too, and ends it as updated', async () => {
     const f = await fixture(), env = { TENANCY: 'single', APP_ENCRYPTION_KEY: '07'.repeat(32) };

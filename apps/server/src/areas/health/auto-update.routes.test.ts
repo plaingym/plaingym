@@ -35,7 +35,7 @@ async function fixture(tenancy: TenancyMode = 'single', env: NodeJS.ProcessEnv =
   const ask = (role: Role, body: unknown, sessionGym = gymId) => request(role, 'POST', body, sessionGym, '/api/health/auto-update/request');
   const cancel = (role: Role, body: unknown, sessionGym = gymId) => request(role, 'POST', body, sessionGym, '/api/health/auto-update/request/cancel');
   const read = async (response: Response) => autoUpdateSettingsResponseSchema.parse(await response.json()).data;
-  return { gymId, user, settings, request, ask, cancel, read, offers };
+  return { gymId, user, clock, settings, request, ask, cancel, read, offers };
 }
 
 describe('automatic update setting routes', () => {
@@ -127,6 +127,15 @@ describe('update now routes', () => {
       expect((await f.ask('owner', body)).status, JSON.stringify(body)).toBe(400);
     expect((await f.cancel('owner', {})).status).toBe(400);
     expect(await f.settings.request(f.gymId)).toMatchObject({ revision: 2, request: { version: '1.3.0' } });
+  });
+  it('shows a request that lapsed as none, so the owner can ask again', async () => {
+    const f = await fixture('single', sidecar);
+    await f.ask('owner', { version: '1.3.0', revision: 1, confirmed: true });
+    f.clock.advance(24 * 3_600_000 - 1);
+    expect(await f.read(await f.request('owner'))).toMatchObject({ request: { version: '1.3.0' }, requestRevision: 2 });
+    f.clock.advance(1);
+    expect(await f.read(await f.request('owner'))).toMatchObject({ offer: offered, request: null, lastRequest: null, requestRevision: 2 });
+    expect(await f.read(await f.ask('owner', { version: '1.3.0', revision: 2, confirmed: true }))).toMatchObject({ request: { version: '1.3.0' }, requestRevision: 3 });
   });
   it('refuses a version the update check doesn\'t offer', async () => {
     const f = await fixture('single', sidecar);

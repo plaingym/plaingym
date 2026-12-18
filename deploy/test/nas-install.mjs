@@ -113,6 +113,8 @@ async function checkUpdater(stack) {
   }
   assert.equal(statSync(file).mode & 0o777, 0o600, '.env keeps mode 600');
   assert.equal(pinned, app, '.env pins the image the app runs');
+  // Its scripts and signing keys are its image's own.
+  assert.deepEqual(readdirSync(stack.folder).filter((name) => /\.(?:sh|pem)$/.test(name)), [], 'the updater puts no script or key in the folder');
   for (const service of Object.keys(JSON.parse(stack.compose(['config', '--format', 'json'])).services)) {
     const mounts = JSON.parse(docker(['inspect', '-f', '{{json .Mounts}}', stack.container(service)]));
     const socket = mounts.some((mount) => mount.Destination === '/var/run/docker.sock' || /docker\.sock$/.test(mount.Source ?? ''));

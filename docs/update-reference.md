@@ -41,8 +41,15 @@ off (`UPDATE_CHECK=off`) or not answered yet, there is nothing to ask for.
   that moment, a stale page (another owner asked or cancelled first) or an install that
   serves several gyms answers 409. One request is pending at a time; an owner can cancel
   it until the updater acts.
+* **It lapses after 24 hours.** A request the updater didn't install by then (its container
+  was stopped, say) is no longer named to it, so a version asked for days ago never installs
+  by surprise. Settings → Updates offers **Update now** again, and the **Automatic updates**
+  tile on the Health page says which request lapsed until an owner asks again or the server
+  reaches that version.
 * **What the updater reads.** `gym-app auto-update check` prints `request=1.2.3` as its
-  last line while a request is pending. The [updater sidecar](../deploy/README.md#the-updater-sidecar)
+  last line while a request is pending. The updater sidecar adds `--folder loose` or
+  `--folder closed` to that check: whether the group or others can write in the project
+  folder, which the Health page then warns about. The [updater sidecar](../deploy/README.md#the-updater-sidecar)
   runs `update.sh --request` every few minutes, which reads it as untrusted: it installs the
   version only when it is a newer release of the install's channel, its signed release
   manifest names it with the image's digest, and its signed rollback floor covers the running
@@ -88,7 +95,8 @@ off (`UPDATE_CHECK=off`) or not answered yet, there is nothing to ask for.
   screens are as before: newer minor and major releases are installed by hand with
   `update.sh` ([Update by hand](update-by-hand.md)), and a request answers 409. A request
   still pending from when the server used the updater container stays on **Settings →
-  Updates**, so an owner can cancel it.
+  Updates**, so an owner can cancel it, until it lapses; nothing installs it, and the Health
+  page doesn't mention it after that.
 
 ## Notices
 
@@ -191,6 +199,12 @@ updater always matches the installed release; the next attempt updates the updat
 After a power loss or a killed run, the next `update.sh` run puts them back before anything
 else (`rotate-key.sh` refuses to run until it has). A successful update keeps the old pair
 with the previous image, so `--rollback` restores it.
+
+The [updater sidecar](../deploy/README.md#the-updater-sidecar) of the one-file Compose
+install does the same with the scripts and the key of its own image instead of the installed
+ones: it runs the release's checked `update.sh` and `lib.sh` from a folder inside its
+container, keeps no `.host-self-update`, and has nothing to put back, since each run starts
+from its image's scripts. A successful update then moves it to the release's updater image.
 
 The updater updates itself at most once per run, and only from a release newer than the
 one it came with. A release's `lib.sh` records which release that is, so this works even
@@ -315,10 +329,9 @@ image. One whose `compose.yaml`
 names its own image for a service (anything but the official pin) keeps that service, and the
 others still move.
 
-An updater from before it moved the tunnel (one whose `update.sh` doesn't mention
-`TUNNEL_IMAGE`) leaves the `cloudflared` image `compose.yaml` names for the update it runs.
-That update installs the release's own `update.sh` and `lib.sh`, so the next update to a newer
-release moves the tunnel; [the NAS guide](install-nas.md#updates) says how to take a newer
+An updater from before it moved the tunnel leaves the `cloudflared` image `compose.yaml` names
+for the update it runs. That update also moves the updater to the release's own, so the next
+update to a newer release moves the tunnel; [the NAS guide](install-nas.md#updates) says how to take a newer
 image by hand before then.
 
 On the one-file Compose install the updater sidecar's own image moves with releases too: the
@@ -336,6 +349,12 @@ change, verify the replacement through the maintainer's trusted release instruct
 install it explicitly before updating. This is separate from rotating the installation's
 encryption key with `rotate-key.sh`.
 
+On an installer install the trusted keys are the files beside `update.sh`. On the one-file
+Compose install they are in the updater's image, and a key in the project folder has no
+effect: the install trusts the keys of the updater image its `compose.yaml` and `.env` name,
+so a changed key arrives with a release's `compose.yaml`
+([update by hand](install-nas.md#how-updates-are-kept)).
+
 An image with a release version label requires its signed release manifest and signature,
 even when it came from a mirror or a local build, and `--unsigned` doesn't change that. A
 request with a `vX.Y.Z` tag (or a nightly's `vX.Y.0-nightly.N`, [below](#nightly-prereleases))
@@ -345,8 +364,9 @@ requested tag. Nothing was changed." Only an image with no release version label
 development build) installs without a signature, and only with `./update.sh --unsigned IMAGE`;
 a recovery update still requires a signed release. For a
 fork, set `RELEASE_REPOSITORY=owner/repository` in the install's `.env` to the GitHub
-repository publishing its signed releases, and install its release signing public key. A
-network outage, missing release assets, an invalid signature or a digest mismatch stops the
+repository publishing its signed releases, and install its release signing public key (on the
+one-file Compose install, start from the fork's own `compose.yaml`: its updater image is built
+with the fork's `deploy/release-signing.pem`). A network outage, missing release assets, an invalid signature or a digest mismatch stops the
 update while the current app keeps running: check the reported repository and release,
 restore network access or publish the correct signed assets, then retry.
 
@@ -377,6 +397,9 @@ in two steps, in `/opt/plaingym`:
 1. add the line `UPDATE_CHANNEL=nightly` to `.env`;
 2. copy `prerelease-signing.pem` from its deployment files (the `deploy/` folder of a release's
    `plaingym-deploy-vX.Y.Z.tar.gz`) beside `update.sh`, readable by all (`chmod 644`).
+
+On the one-file Compose install only the first step is needed, in the project folder's
+`.env`: the updater's image holds both keys.
 
 Then restart the app (`sudo docker compose up -d`) so its update check reads the channel; the
 Health page, the update banner and Settings → Updates name it ("Nightly prereleases" or

@@ -66,6 +66,27 @@ describe('automatic update setting', () => {
       expect(await odd.service.lastCheckIn(odd.gymId)).toBeNull();
     }
   });
+  it('keeps a change in who can write in the project folder at once, in its own gym, with no audit row', async () => {
+    const f = await fixture(), other = await fixture(), first = f.clock.now().toISOString();
+    await f.service.recordCheckIn(f.gymId, false);
+    expect((await f.row()).settings).toEqual({ automaticUpdatesCheckedInAt: first, automaticUpdatesFolderWritable: false });
+    f.clock.advance(60_000);
+    await f.service.recordCheckIn(f.gymId, true);
+    expect(await f.service.folderWritable(f.gymId)).toBe(true);
+    expect(await other.service.folderWritable(other.gymId)).toBe(false);
+    // Unchanged or unsaid, nothing is written within the half hour, and what is stored stays after it.
+    const kept = (await f.row()).settings;
+    f.clock.advance(60_000);
+    await f.service.recordCheckIn(f.gymId, true);
+    await f.service.recordCheckIn(f.gymId);
+    expect((await f.row()).settings).toEqual(kept);
+    f.clock.advance(checkInIntervalMs);
+    await f.service.recordCheckIn(f.gymId);
+    expect(await f.service.folderWritable(f.gymId)).toBe(true);
+    await f.service.recordCheckIn(f.gymId, false);
+    expect(await f.service.folderWritable(f.gymId)).toBe(false);
+    expect(await db.forGym(f.gymId, tx => tx.select().from(auditEvents))).toEqual([]);
+  });
   it('is on by default and reports the gym timezone the updater uses for its nightly window', async () => {
     const f = await fixture();
     expect(await f.service.get(f.gymId)).toEqual({ enabled: true, revision: 1, windowStart: 2, timezone: 'America/Denver' });

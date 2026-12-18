@@ -875,7 +875,7 @@ own Compose files name no other image for it (`update.sh`, `updater_plan`):
   project folder at its path on the host, restart policy `unless-stopped`), and ends. That
   container waits up to two hours for the update lock, so the replacement starts only once
   that run and any other have released it, and none starts while it holds it; then it runs
-  `lib.sh`'s `updater_replace`: `docker compose up -d --no-deps --pull never updater`, and
+  `updater_replace` of its image's `lib.sh`: `docker compose up -d --no-deps --pull never updater`, and
   a check that the new container still runs, never restarted, on the image `.env` names 20
   seconds later. When it doesn't, `UPDATER_IMAGE=` goes back to the image the updater ran
   before, which is on the host, and the updater starts on it again. A replacement already
@@ -906,9 +906,18 @@ own Compose files name no other image for it (`update.sh`, `updater_plan`):
   printed yet is never replaced by a later replacement's wait that ran out. An update that
   didn't finish removes the updater image it pulled.
 
-**What it runs** is the installer's own updater, the project folder's `update.sh`, so its
-lock, signed manifests, rollback floor, snapshot, health check and rollback are the same
-as on an installer install. `plaingym-updater` (the container's command):
+**What it runs** is the installer's own updater, so its lock, signed manifests, rollback
+floor, snapshot, health check and rollback are the same as on an installer install. But it
+runs its image's `update.sh` and `lib.sh` and trusts its image's signing keys, never a copy in
+the project folder: `PLAINGYM_INSTALL_ROOT` tells `update.sh` which folder is the install,
+and without it (an installer install) `update.sh` works on the folder it is in. With it,
+`update.sh` installs no host files or systemd units: a release brings its scripts and keys
+with its updater image. It still checks the release's signed deployment files, and drops
+what an earlier release's updater left half done with them in the folder (`.host-update`,
+`.host-self-update`). A release it doesn't understand
+([How the updater updates itself](../docs/update-reference.md#how-the-updater-updates-itself))
+has its checked `update.sh` and `lib.sh` run from `/run/plaingym-updater/self` inside the
+container, with the image's keys. `plaingym-updater` (the container's command):
 
 * finds its own Compose project and the project folder's path on the host from its own
   container (through the socket), and links that path to `/install` inside the
@@ -916,11 +925,14 @@ as on an installer install. `plaingym-updater` (the container's command):
   gives Docker (the zip's config files) are the host's;
 * refuses to run while `compose.yaml`'s app image line doesn't read `${APP_IMAGE:…`, since
   an update couldn't keep its version;
-* puts `update.sh`, `lib.sh` and `release-signing.pem` from its image in the folder where
-  they are missing (and `prerelease-signing.pem` on the nightly channel); after that each
-  release's signed deployment files replace `update.sh` and `lib.sh` there, as on an
-  installer install, and its systemd units go to a folder inside the container nobody
-  reads (`systemctl` is a stand-in that only reloads);
+* checks the modes of the folder, `compose.yaml`, `.env`, the Compose files `update.sh`
+  keeps in the folder (`infrastructure-images.yaml`, say) and those of the install's own
+  (`owner_compose_files`), which decide what runs on the host as root. While the group or
+  others can write to one of them, its log names the first such one (once, and again after a
+  change), and `update.sh` passes `--folder loose` to `gym-app auto-update check`
+  (`--folder closed` otherwise), so the **Automatic updates** tile on the Health page warns
+  too. It updates all the same. An app from before the flag refuses it and is asked
+  again without it;
 * on its first start writes `APP_IMAGE=` to `.env` with the image `compose.yaml` names when
   `.env` names none (the release's, by digest, which is what that start runs), keeping any
   other line, and from then on `update.sh` changes it. With a release's `compose.yaml` it
@@ -943,12 +955,18 @@ as on an installer install. `plaingym-updater` (the container's command):
   stop signal reaches the running `update.sh`, whose exit handler puts the app back;
   `stop_grace_period` is three minutes.
 
+**An install from before.** The updater of an earlier release put `update.sh`, `lib.sh` and
+the signing keys in the project folder and ran them there. It installs the next release as it
+did before, and its move to that release's updater image ends that; the files it left in the
+folder have no effect any more.
+
 **When it stops.** The app keeps when the updater last asked `gym-app auto-update check` (to
 within half an hour). Once it hasn't asked for 24 hours, the **Automatic updates** tile on the
 Health page warns, names that time and says to check that the container is running and read its
 log, with automatic updates off too, since Update now waits for the same container. After 50
 hours without a reported nightly check, the tile says that instead. An installer install's
-systemd timer gets only the 50-hour warning.
+systemd timer gets only the 50-hour warning. An Update now request it didn't install within 24
+hours lapses: `check` no longer prints it, and the tile says so.
 
 **`update.sh --request`** reads `request=` from `gym-app auto-update check` as untrusted. It
 installs the version only when it is a newer release of the install's channel (else
@@ -993,9 +1011,13 @@ of Deploy tests) publishes releases v1.0.0 to v1.2.3 from the two images, relabe
 `release/publish.sh` to a registry on the runner and signs them with a throwaway key;
 `test/github-stand-in.mjs` serves their release list and assets as `github.com` and
 `api.github.com`, with a certificate from a throwaway authority the app and the updater
-trust through lines the test adds to `compose.yaml`. On v1.0.0's `compose.yaml` asset it checks that the
-nightly run installs a patch and pins it and its updater image, and the updater then runs
-on that image, that a patch whose health check fails rolls back and keeps both pins and the
+trust through lines the test adds to `compose.yaml`. The updater images hold the throwaway key,
+and v1.0.0's is the updater of an earlier commit, which ran the folder's scripts. On v1.0.0's
+`compose.yaml` asset it checks that the nightly run installs a patch and pins it and its
+updater image, and the updater then runs on that image, that another `update.sh`, `lib.sh` and key put in the folder then have no
+effect on any later update, that a folder others can write in gets the warning in the log and
+on the Health page until it is closed, that a request from 25 hours ago isn't installed and
+the Health page says it lapsed, that a patch whose health check fails rolls back and keeps both pins and the
 updater, that Update now installs a newer minor and the updater moves with it (each moved
 updater's log naming the result of the run before the move and how the move ended), that Update
 now refuses and records a release whose rollback floor is above the running version, and
@@ -1018,7 +1040,10 @@ not `docker compose exec`'s exit status, which a move can change.
 rollback that is reported once and Update now's marker finished by other runs, and the
 move's own steps: the record and the run's result, the images it removes, a move cut short
 (also with no updater container), a wait that keeps an unprinted record, a container that
-can't remove itself, a folder it can't write in, and the checks before a move.
+can't remove itself, a folder it can't write in, and the checks before a move. It also runs
+the sidecar's way (`PLAINGYM_INSTALL_ROOT`) with other scripts and keys in the folder: none
+runs, is trusted or is changed, a release signed with the folder's key is refused, and a
+self-update leaves both the folder's and the image's scripts as they were.
 
 #### The Synology install script
 
@@ -1454,7 +1479,7 @@ container installs updates, not `update.sh` under the systemd timer), **Settings
 its release notes, and stores an owner's confirmed request. `check` then prints
 a last line `request=1.2.3` (the version without its `v`) until a `record` of an
 attempt at that version (`updated`, `rolled_back` or `failed`) or the owner's
-cancel clears it, or the app already runs that version or a newer one, which ends
+cancel clears it, it lapses 24 hours after the owner asked, or the app already runs that version or a newer one, which ends
 the request as updated. The app never acts on it: the updater must treat the line as
 untrusted and check the version against the signed release manifest itself.
 `update.sh` ignores the line, and with `UPDATER` unset or any other value the

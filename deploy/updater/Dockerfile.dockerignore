@@ -6,4 +6,3 @@
 !deploy/release-signing.pem
 !deploy/prerelease-signing.pem
 !deploy/updater/updater.sh
-!deploy/updater/systemctl

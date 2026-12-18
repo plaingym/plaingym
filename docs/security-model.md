@@ -1378,13 +1378,22 @@ the same `update.sh` runs in the updater sidecar instead (`deploy/README.md`, "T
 updater sidecar"), the only container that holds the Docker socket and the project
 folder: it publishes no port, listens on nothing, shares no network with the app and
 gets none of the bootstrap secrets, and it passes the app nothing but the results it
-records. It reads the version an owner asked for with Update now from the app as
-untrusted, and installs it only when it is a newer signed release of the install's
-channel whose rollback floor covers the running version. After recording a rolled-back or failed
+records and whether others can write in the folder. The scripts it runs and the signing
+keys it trusts are its image's own, never files of the project folder, so each release
+brings them with its updater image, whose digest the release's signed manifest names. The
+folder's `compose.yaml` and `.env` still decide what runs on the server, as root, so only
+administrators may write to the folder, and both files are as sensitive as the root
+password, as is any other Compose file it loads (the install's own `compose.override.yaml`,
+say, or one that updates keep there). While the mode of the folder or of one of these files
+in it lets the group or others write, the updater warns in its log and the Health page shows
+a warning; updates go on, because a held one would leave the gym without its fixes. The updater reads the version an owner asked
+for with Update now from the app as untrusted, and installs it only when it is a newer
+signed release of the install's channel whose rollback floor covers the running version. A
+request lapses after 24 hours: the app no longer names it to the updater. After recording a rolled-back or failed
 attempt, or a release refused for its manifest (`signature_invalid` or `manifest_invalid`, once per
 version), the app emails the owners once through the gym's SMTP settings; it still holds no Docker socket. The updater installs only an
 image named by a release manifest signed with the project's Ed25519 key
-(`release-signing.pem` in the install directory), pulls it by digest and checks
+(`release-signing.pem` in the install directory, or in the updater sidecar's image), pulls it by digest and checks
 the digest and version it got, and refuses a patch whose migrations differ from
 the running image's. The same signed manifest names the PostgreSQL, Caddy and tunnel
 images the update moves to, pulled by digest and limited to PostgreSQL 18, Caddy 2

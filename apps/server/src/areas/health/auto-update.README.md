@@ -93,6 +93,11 @@ The app never holds the Docker socket. This area reports update status and sends
   which already names the container, stands alone. The day counts from the latest of the kept check-in (before the first,
   the install's first observation), the latest reported attempt and a restore. A server with its own timer gets no such
   warning.
+* **Project folder.** The updater container adds `--folder loose` or `--folder closed` to `check`: whether the group or
+  others can write in the project folder, whose `compose.yaml` and `.env` decide what the server runs. `recordCheckIn`
+  keeps it beside the check-in as `automaticUpdatesFolderWritable`, a change at once, also without an audit row. While it
+  is true, the tile on a server with `UPDATER=sidecar` adds a warning (`tile.folderWritable`), with the switch off too; an
+  error stays an error, and no update waits for it. A `check` without the flag leaves what is stored.
 * **Server steps.** The messages listed in `sidecarKeys` (`auto-update.ts`) name a step on the server, and each has
   a second text for `UPDATER=sidecar` (`*.sidecar.*`), which names Update now, the updater container's command
   (`docker compose exec updater plaingym-updater patch --now`) or the NAS guide's step instead. The tile, the
@@ -138,7 +143,10 @@ The app never holds the Docker socket. This area reports update status and sends
   healthy. For Update now's refusals the `pull_failed`, `rollback_floor_above`, `release_key_copy_failed`,
   `snapshot_failed` and `manifest_unavailable` texts say to ask again from Settings → Updates (`reason.updateNow.*`), since no nightly run retries them; the nightly run's
   keep their own, and so does any reason while a new request is pending. A nightly run's skip of the version, which carries no trigger, leaves it. The app never acts on a
-  request: the updater checks it against the signed release manifest itself. The tile appends the pending request
+  request: the updater checks it against the signed release manifest itself. A pending request lapses 24 hours after it
+  was made (`requestLapsed`, worked out on each read; nothing is written): `check` leaves it out, `GET` answers
+  `request` and `lastRequest` null, so Settings → Updates offers Update now again, and with `UPDATER=sidecar` the
+  tile says it lapsed (`tile.requestLapsed`) until a new request replaces it or the server reaches its version. The tile appends the pending request
   (not one the running version already reached), or names the finished one, each with who asked and when, while the attempt that finished it is the
   one it shows.
 * **Update banner.** A transient skipped attempt holds the patch banner only after two consecutive distinct

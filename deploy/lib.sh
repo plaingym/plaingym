@@ -650,7 +650,7 @@ host_download() { # MANIFEST BASE_URL WORK [TRUSTED_PUBLIC_KEY]
   printf '%s  %s\n' "$(manifest_value "$1" deploy_archive_sha256 | sed 's/^sha256://')" "$3/host.tar.gz" | sha256sum -c - >/dev/null 2>&1 || return 1
   mkdir "$3/host" || return 1
   # Expand only the fixed allowlist, and decompress the archive once.
-  host_manifest=$1; host_base=$2; host_archive=$3; host_public=${4:-$ROOT/release-signing.pem}
+  host_manifest=$1; host_base=$2; host_archive=$3; host_public=${4:-${SCRIPTS:-$ROOT}/release-signing.pem}
   set --
   for host_file in $host_files; do set -- "$@" "deploy/$host_file"; done
   tar -xzf "$host_archive/host.tar.gz" -C "$host_archive/host" --no-same-owner -- "$@" || return 1
@@ -842,6 +842,23 @@ self_update_install() { # WORK TAG
   host_replace "$1/self/deploy/update.sh" "$ROOT/update.sh" "$(host_mode update.sh)" || return 1
   sync -f "$ROOT"
 }
+# The updater container's scripts and signing keys in its image, and where update.sh puts a newer release's update.sh and
+# lib.sh for one run there, inside the container (PLAINGYM_INSTALL_ROOT; update.sh, self_update). Both are the container's
+# own files: the project folder holds none of what it runs or checks with.
+# shellcheck disable=SC2034
+updater_image_scripts=/usr/share/plaingym-updater
+updater_staged_scripts=${UPDATER_STAGED_SCRIPTS:-/run/plaingym-updater/self}
+# The update.sh and lib.sh self_update_prepare left in WORK, with the keys beside the running update.sh: a release never
+# brings its own key.
+self_update_stage() { # WORK
+  rm -rf -- "$updater_staged_scripts" || return 1
+  mkdir -p "$updater_staged_scripts" || return 1
+  install -m 0700 "$1/self/deploy/update.sh" "$updater_staged_scripts/update.sh" || return 1
+  for self_file in "$1/self/deploy/lib.sh" "$SCRIPTS/release-signing.pem" "$SCRIPTS/prerelease-signing.pem"; do
+    [ -f "$self_file" ] || continue
+    install -m 0644 "$self_file" "$updater_staged_scripts/${self_file##*/}" || return 1
+  done
+}
 valid_timezone() { printf '%s\n' "$1" | grep -Eq '^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*$' && [ -f "/usr/share/zoneinfo/$1" ]; }
 # in_window ZONE [START]: the hour in ZONE is within the three hours from START (0 to 21; default 2), which ends by midnight.
 in_window() {
@@ -890,9 +907,10 @@ update_channel() {
 # A nightly prerelease's version, before any dry run's build metadata.
 nightly_version() { printf '%s\n' "${1%%+*}" | grep -Eq "$nightly_version_pattern"; }
 # The one public key a version's manifest verifies with: a nightly prerelease's only with prerelease-signing.pem, a
-# release's only with release-signing.pem. The keys are never tried in turn.
+# release's only with release-signing.pem. The keys are never tried in turn. They are beside update.sh (its SCRIPTS): in
+# the install folder, or in the updater container's own files.
 release_key_for() { # VERSION
-  if nightly_version "$1"; then printf '%s\n' "$ROOT/prerelease-signing.pem"; else printf '%s\n' "$ROOT/release-signing.pem"; fi
+  if nightly_version "$1"; then printf '%s\n' "${SCRIPTS:-$ROOT}/prerelease-signing.pem"; else printf '%s\n' "${SCRIPTS:-$ROOT}/release-signing.pem"; fi
 }
 # A verified manifest's channel fits the key that verified it: channel=prerelease for a nightly, no channel for a release.
 manifest_channel_check() { # MANIFEST VERSION
