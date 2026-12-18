@@ -18,6 +18,7 @@
   "coachDecides": "Your coach decides when you are ready.",
   "noNext": "No further rank in this program.",
   "history": "Promotion history",
+  "certificate": "Certificate no. {number}",
   "attendance": "Attendance",
   "attendanceTotal": "Visits: {count}",
   "noAttendance": "No attendance recorded yet",

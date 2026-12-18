@@ -73,7 +73,9 @@ export function PortalProgressPage({ client = portalClient }: { client?: PortalC
           {data.history.length > 0 && <PageSection title={text('history')}>
             <ul className="divide-y divide-border rounded-xl border border-border">{data.history.map(row => <li key={row.id} className="flex flex-col gap-1 p-3 text-sm sm:flex-row sm:justify-between">
               <span>{programName(row.programId) ?? text('program')} · {rankLabel(data.ranks, row.rankId, row.subRank)}</span>
-              <span className="text-muted-foreground">{date(row.promotedAt)}</span></li>)}</ul>
+              <span className="flex flex-col gap-1 text-muted-foreground sm:items-end">
+                <span>{date(row.promotedAt)}</span>
+                {row.certificateNumber && <span className="break-all">{text('certificate', { number: row.certificateNumber })}</span>}</span></li>)}</ul>
           </PageSection>}
         </>}
     <PageSection title={text('attendance')}>

@@ -20,7 +20,7 @@ import { demoWebhookMiddleware } from '../webhook.js';
 import { createSeedCommand } from '../seed-cli.js';
 import { demoPin } from './members.js';
 import { baseEnv, pinKey, portalFixture, studentRows as rowsOf } from './portal.fixture.test-helper.js';
-import { demoStudent, studentClassesPerWeek, waitlistFillers } from './portal.js';
+import { demoStudent, demoStudentCertificateNumber, studentClassesPerWeek, waitlistFillers } from './portal.js';
 import { studentPromotions, waitlistClass } from './flavours/bjj.js';
 
 // A second sandbox's student and QR key are checked against the first in `portal.isolation.test.ts`.
@@ -46,6 +46,10 @@ it('gives the sandbox student bookings, a waitlist place, rank progress, paid in
 
   // Rank progress: every visit counts toward the next stripe (the portal's criteria are checked through the runtime).
   expect(rows.promotions).toHaveLength(studentPromotions.length);
+  // Only the latest promotion carries a certificate number, so the student's promotion history shows one.
+  const latestPromotion = rows.promotions.reduce((a, b) => (b.promotedAt > a.promotedAt ? b : a));
+  expect(rows.promotions.filter(row => row.certificateNumber !== null).map(row => [row.id, row.certificateNumber]))
+    .toEqual([[latestPromotion.id, demoStudentCertificateNumber]]);
   // The displays seed adds the student's visits without a class for this week's leaderboard, in no program.
   const classes = rows.visits.filter(row => row.sessionId !== null);
   expect(classes).toHaveLength(4 * studentClassesPerWeek);

@@ -427,11 +427,12 @@ export async function householdQueries(tx: Transaction, scope: HouseholdScope) {
         .where(own);
       return (await direct.union(linked)).map(row => row.programId!);
     },
-    /** One member's promotions. Promotion notes and the promoting coach are never selected. */
+    /** One member's promotions and their certificate numbers. Promotion notes and the promoting coach are never selected. */
     rankHistory: async (memberId: string) => {
       requireAccess(grant.memberActivity);
       return tx.select({ id: memberRanks.id, memberId: memberRanks.memberId, programId: memberRanks.programId, rankId: memberRanks.rankId,
-        rankSystemId: memberRanks.rankSystemId, subRank: memberRanks.subRank, promotedAt: memberRanks.promotedAt, createdAt: memberRanks.createdAt })
+        rankSystemId: memberRanks.rankSystemId, subRank: memberRanks.subRank, promotedAt: memberRanks.promotedAt, createdAt: memberRanks.createdAt,
+        certificateNumber: memberRanks.certificateNumber })
         .from(memberRanks).where(and(eq(memberRanks.gymId, grant.gymId), inArray(memberRanks.memberId, memberIds), eq(memberRanks.memberId, memberId)));
     },
     /** Only logged-in users' visible members; no ledger, sale or invoice fields leave this read. */

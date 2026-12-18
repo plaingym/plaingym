@@ -12,7 +12,7 @@ vi.mock('../../../app/context.js', () => ({ useBootstrap: () => ({ data: { gym: 
 const parent = '00000000-0000-7000-8000-000000000001', child = '00000000-0000-7000-8000-000000000002';
 const program = '00000000-0000-7000-8000-000000000003', first = '00000000-0000-7000-8000-000000000004', second = '00000000-0000-7000-8000-000000000005';
 const progress = {
-  history: [{ id: 'h1', memberId: child, programId: program, rankId: first, rankSystemId: program, subRank: 1, promotedAt: '2026-10-01T00:00:00.000Z' }],
+  history: [{ id: 'h1', memberId: child, programId: program, rankId: first, rankSystemId: program, subRank: 1, promotedAt: '2026-10-01T00:00:00.000Z', certificateNumber: null }],
   programs: [{ id: program, name: 'Grappling', current: { rankId: first, subRank: 1 }, next: { rankId: second, subRank: 0 } }],
   ranks: [{ id: first, name: 'First', color: '#ffffff', subRanks: [{ id: 'one', name: 'One stripe' }] }, { id: second, name: 'Second', color: '#0000ff', subRanks: [] }],
   criteria: [{ programId: program, rankId: second, criterionId: 'classes-since-promotion', labelKey: 'ranks/ranks:classes', current: 1, required: 2, eligible: false }],
@@ -145,6 +145,13 @@ describe('portal progress', () => {
     expect(screen.getByRole('heading', { name: 'Promotion history' })).toBeDefined();
     expect(screen.queryByRole('heading', { name: 'Ranks' })).toBeNull();
     expect(screen.queryByText('Attendance history.')).toBeNull();
+  });
+  it('shows a promotion certificate number only on the promotion that has one', async () => {
+    const numbered = { ...progress.history[0], id: 'h2', subRank: 0, certificateNumber: 'REG-2026-0412' };
+    client.progress.mockResolvedValue(answer({ ...progress, history: [progress.history[0], numbered] }));
+    page();
+    await screen.findByText('Certificate no. REG-2026-0412');
+    expect(screen.getAllByText(/Certificate no\./)).toHaveLength(1);
   });
   it('shows the current rank the server chose, even when a same-time promotion is listed first', async () => {
     const tied = { ...progress.history[0], id: 'h2', subRank: 0 };

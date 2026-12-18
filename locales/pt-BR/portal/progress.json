@@ -18,6 +18,7 @@
   "coachDecides": "Seu professor decide quando você está pronto.",
   "noNext": "Não há outra graduação neste programa.",
   "history": "Histórico de promoções",
+  "certificate": "Certificado nº {number}",
   "attendance": "Presença",
   "attendanceTotal": "Visitas: {count}",
   "noAttendance": "Ainda não há presenças registradas",

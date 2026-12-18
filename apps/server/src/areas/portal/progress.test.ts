@@ -23,15 +23,19 @@ async function ranked(f: PortalFixture) {
     criteria: [{ providerId: 'classes-since-promotion', config: { target: 2 } }, { providerId: 'minimum-age', config: { target: 16 } }] });
   const third = await factory('ranks', f.gymId, { rankSystemId: system.id, name: 'Third', position: 2 });
   const coach = await factory('staffProfiles', f.gymId, { userId: f.staff.id });
-  const promote = (memberId: string, rankId: string, subRank: number, promotedAt: string, programId = program.id, notes: string | null = null) =>
-    factory('memberRanks', f.gymId, { memberId, programId, rankId, rankSystemId: system.id, subRank, promotedAt: new Date(promotedAt), notes, promotedBy: coach.id });
+  const promote = (memberId: string, rankId: string, subRank: number, promotedAt: string, programId = program.id, notes: string | null = null,
+    certificateNumber: string | null = null) =>
+    factory('memberRanks', f.gymId, { memberId, programId, rankId, rankSystemId: system.id, subRank, promotedAt: new Date(promotedAt), notes, promotedBy: coach.id,
+      certificateNumber });
+  // Each gym's numbers carry its own id, so a leak from another gym or household is recognisable.
+  const tag = f.gymId.slice(-8), numbers = { child: `CERT-${tag}-CHILD`, parent: `CERT-${tag}-PARENT` };
   await promote(f.child.id, first.id, 0, '2026-09-01T00:00:00Z');
-  await promote(f.child.id, first.id, 1, '2026-10-01T00:00:00Z', program.id, 'Private coach note');
+  await promote(f.child.id, first.id, 1, '2026-10-01T00:00:00Z', program.id, 'Private coach note', numbers.child);
   await promote(f.child.id, first.id, 0, '2026-08-01T00:00:00Z', retired.id);
-  await promote(f.parent.id, third.id, 0, '2026-06-01T00:00:00Z');
+  await promote(f.parent.id, third.id, 0, '2026-06-01T00:00:00Z', program.id, null, numbers.parent);
   const attend = (memberId: string, occurredAt: string) => factory('attendances', f.gymId, { memberId, programId: program.id, occurredAt: new Date(occurredAt) });
   await attend(f.child.id, '2026-09-15T18:00:00Z'); await attend(f.child.id, '2026-10-15T18:00:00Z'); await attend(f.parent.id, '2026-10-16T18:00:00Z');
-  return { system, program, retired, first, second, third, coach };
+  return { system, program, retired, first, second, third, coach, numbers };
 }
 async function progress(f: PortalFixture, principal: Principal, memberId: string) {
   const response = await services.app(f.gymId, principal).request(`/api/portal/members/${memberId}/progress`);
@@ -61,6 +65,25 @@ describe('portal progress', () => {
     expect(staff.subRank).toBe(0);
     expect(staff.criteria.map(item => [item.providerId, item.current, item.target, item.met]))
       .toEqual(data.criteria.map(item => [item.criterionId, item.current, item.required, item.eligible]));
+  });
+  it("shows a promotion's certificate number to its member's household, never its notes, and no other household's or gym's number", async () => {
+    const f = await portalFixture(factory), foreign = await portalFixture(factory), r = await ranked(f), other = await ranked(foreign);
+    const child = await progress(f, f.principal('payer'), f.child.id);
+    // Only the numbered promotion carries one; the others answer null rather than an empty label.
+    expect(child.data.history.map(row => row.certificateNumber)).toEqual([r.numbers.child, null, null]);
+    for (const hidden of [r.numbers.parent, other.numbers.child, other.numbers.parent, 'Private coach note']) expect(child.raw).not.toContain(hidden);
+    for (const row of child.data.history) expect(Object.keys(row).sort()).toEqual(
+      ['certificateNumber', 'id', 'memberId', 'programId', 'promotedAt', 'rankId', 'rankSystemId', 'subRank']);
+    // The payer reads the payer's own number; the adult non-payer reads only their own member, which has none.
+    expect((await progress(f, f.principal('payer'), f.parent.id)).data.history.map(row => row.certificateNumber)).toEqual([r.numbers.parent]);
+    expect((await progress(f, f.principal('adult'), f.grown.id)).raw).not.toContain(r.numbers.child);
+    // Another household's member, another gym's member and another gym's login read nothing.
+    const server = services.app(f.gymId, f.principal('neighbour'));
+    expect((await server.request(`/api/portal/members/${f.child.id}/progress`)).status).toBe(404);
+    const crossGym = services.app(f.gymId, foreign.principal('payer'));
+    const response = await crossGym.request(`/api/portal/members/${foreign.child.id}/progress`);
+    expect(response.status).toBe(404);
+    expect(await response.text()).not.toContain(other.numbers.child);
   });
   it('returns no next step at the top rank', async () => {
     const f = await portalFixture(factory), r = await ranked(f);

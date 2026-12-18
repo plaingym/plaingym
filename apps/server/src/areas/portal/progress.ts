@@ -40,7 +40,7 @@ export function createPortalProgressService(options: PortalProgressOptions) {
         // The ranks service returns the history in the order that chose each program's current rank.
         history: progress.history.map(row => portalRankHistorySchema.parse({
           id: row.id, memberId: row.memberId, programId: row.programId, rankId: row.rankId, rankSystemId: row.rankSystemId,
-          subRank: row.subRank, promotedAt: row.promotedAt.toISOString() })) } }).data;
+          subRank: row.subRank, promotedAt: row.promotedAt.toISOString(), certificateNumber: row.certificateNumber })) } }).data;
     },
     async attendance(identity: PortalIdentity, memberId: string, input: unknown) {
       const query = portalAttendanceQuerySchema.parse(input), queries = options.attendance?.() ?? fallback;

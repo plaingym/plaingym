@@ -40,6 +40,8 @@ import type { SeedContext, SeedStep } from './index.js';
 
 const page = { limit: 100, offset: 0 } as const, hour = 3_600_000;
 export { demoStudent };
+/** Fictional registration number on the student's latest promotion, shown in their portal's promotion history. */
+export const demoStudentCertificateNumber = 'REG-2026-0187';
 /** The student's visits a week since their last promotion (the flavour's `student.promotions`), so the next is partly earned. */
 export const studentClassesPerWeek = 2;
 /** The competition team fills the flavour's small class (`student.waitlistClass`), so the student holds the first waitlist place. */
@@ -191,12 +193,14 @@ async function progress(scope: typeof forGym, ranks: ReturnType<typeof createRan
     const list = (await ranks.listRanks(gymId, { ...page, rankSystemId: program.rankSystemId })).data;
     const done = await seededPromotions(ranks, gymId, memberId, program.id, [program.rankSystemId]);
     // Null: the student is already graded in another program on these ranks and gets no grades here.
-    if (done) for (const [rankName, subRank, daysAgo] of program.promotions) {
+    if (done) for (const [index, [rankName, subRank, daysAgo]] of program.promotions.entries()) {
       const rank = list.find(row => row.name === rankName);
       if (!rank) throw new Error(`Demo seed requires the "${rankName}" rank`);
       if (done.has(`${rank.id}:${subRank}`)) continue;
+      // The latest promotion carries a certificate number, which the student's progress page shows.
       await ranks.promote(actor, { memberId, programId: program.id, rankId: rank.id, rankSystemId: program.rankSystemId,
-        subRank, promotedAt: new Date(now.getTime() - daysAgo * day).toISOString() });
+        subRank, promotedAt: new Date(now.getTime() - daysAgo * day).toISOString(),
+        ...(index === program.promotions.length - 1 ? { certificateNumber: demoStudentCertificateNumber } : {}) });
     }
   }
   const at = settableClock(now), attendance = createAttendanceService({ scope, clock: at }), target = 4 * studentClassesPerWeek;

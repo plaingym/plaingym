@@ -84,7 +84,8 @@ proof file is kept or deleted once its record is approved ([docs/credentials.md]
 
 Belts and stripes, or kyu and dan. Set criteria for classes, time at rank and age,
 see who is ready, promote several members together, and keep an optional certificate
-or registration number on any promotion.
+or registration number on any promotion; members see that number in their portal's
+promotion history.
 
 <p align="center">
 <a href="apps/server/src/demo/screenshots/ranks-light-2x-820ccb57fcd23e09.webp">

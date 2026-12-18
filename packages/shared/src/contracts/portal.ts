@@ -126,6 +126,8 @@ export const portalAttendanceResponseSchema = listResponseSchema(portalAttendanc
 export const portalRankHistorySchema = z.strictObject({
   id: idSchema, memberId: idSchema, programId: idSchema, rankId: idSchema, rankSystemId: idSchema,
   subRank: z.int32().nonnegative(), promotedAt: instantSchema,
+  /** The certificate or registration number staff recorded; null when none. Promotion notes never reach the portal. */
+  certificateNumber: z.string().min(1).max(100).nullable(),
 });
 export const portalProgressResponseSchema = z.strictObject({ data: z.strictObject({
   history: z.array(portalRankHistorySchema),
