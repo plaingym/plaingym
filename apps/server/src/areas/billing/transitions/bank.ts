@@ -24,16 +24,12 @@ export async function processingIntents(tx: Transaction, invoiceId: string) {
 }
 
 /**
- * Caller holds the invoice, just moved out of processing by its failed debit. Holds it for review when the household was
- * erased after the debit started: an erasure holds only the invoices unpaid at that moment, and someone added to the
- * household later must not be charged for this one. An erasure locks processing invoices too, so it either committed
- * first and is read here, or waits and then holds the invoice itself. Both times compared are read under the invoice's
- * lock, so a debit that started before the erasure reached the invoice is never the later one. Answers whether it held the
- * invoice: the caller then queues no failure notice, which would tell a person added since of the erased person's invoice.
- * A runner debit's `attemptId` stands in for an intent row the audit catch-up hasn't added yet (a debit that began before
- * the table existed): the attempt's own processing time, set under the same invoice lock.
+ * Caller holds the invoice. Whether its household's last member was erased after its latest debit started. Both times
+ * compared are read under the invoice's lock, so a debit that started before the erasure reached the invoice is never the
+ * later one. A runner debit's `attemptId` stands in for an intent row the audit catch-up hasn't added yet (a debit that
+ * began before the table existed): the attempt's own processing time, set under the same invoice lock.
  */
-export async function holdErasedDebit(tx: Transaction, context: MutationContext, clock: Clock, invoice: InvoiceRow, attemptId?: string) {
+export async function erasedSinceDebit(tx: Transaction, invoice: InvoiceRow, attemptId?: string) {
   const people = await tx.select({ createdAt: members.createdAt, erasedAt: members.anonymizedAt }).from(members)
     .where(eq(members.householdId, invoice.householdId));
   // The last member's erasure: everyone else was erased by then or added later.
@@ -46,7 +42,18 @@ export async function holdErasedDebit(tx: Transaction, context: MutationContext,
   const [attempt] = debit || !attemptId ? [] : await tx.select({ startedAt: paymentAttempts.processingAt }).from(paymentAttempts)
     .where(and(eq(paymentAttempts.id, attemptId), eq(paymentAttempts.invoiceId, invoice.id)));
   const startedAt = debit?.startedAt ?? attempt?.startedAt;
-  if (!startedAt || !erasures.some(at => at >= startedAt)) return false;
+  return !!startedAt && erasures.some(at => at >= startedAt);
+}
+
+/**
+ * Caller holds the invoice, just moved out of processing by its failed debit. Holds it for review when the household was
+ * erased after the debit started (`erasedSinceDebit`): an erasure holds only the invoices unpaid at that moment, and
+ * someone added to the household later must not be charged for this one. An erasure locks processing invoices too, so it
+ * either committed first and is read here, or waits and then holds the invoice itself. Answers whether it held the
+ * invoice: the caller then queues no failure notice, which would tell a person added since of the erased person's invoice.
+ */
+export async function holdErasedDebit(tx: Transaction, context: MutationContext, clock: Clock, invoice: InvoiceRow, attemptId?: string) {
+  if (!await erasedSinceDebit(tx, invoice, attemptId)) return false;
   await tx.update(invoices).set({ needsReview: true }).where(eq(invoices.id, invoice.id));
   await audit(tx, context, clock, 'billing.invoice.held', 'invoice', invoice.id, { reason: 'household_anonymized' });
   return true;

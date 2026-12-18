@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, asc, desc, eq, isNotNull } from 'drizzle-orm';
-import { invoicePaymentIntents, members, paymentAttempts, type Transaction } from '@plaingym/db';
+import { and, asc, desc, eq, inArray } from 'drizzle-orm';
+import { invoicePaymentIntents, paymentAttempts, paymentMethods, type Transaction } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
 import { localDate } from '@plaingym/shared/time';
 import type { MutationContext } from '../../../core/interfaces/common.js';
 import { readGymTimezone } from '../../settings/settings.js';
 import { retryAt } from '../runner/eligibility.js';
+import { erasedSinceDebit } from './bank.js';
 import { hasFailureNotice, listUnfinishedRetries, markDismissed } from './effect-rows.js';
 import { abandonedAttempt, audit, canceledAttempt, effect, type InvoiceRow, type TransitionEffect } from './store.js';
 
@@ -19,26 +20,30 @@ export const heldNoticeQueued = 'billing.invoice.held_notice_queued';
  * is already queued for that debit, and moves the next retry to a day after `now` when it would run sooner.
  *
  * Stored state alone can't tell an erased-debit hold from another review hold, so this runs for any released hold on an
- * unpaid invoice with dunning started, whose latest debit failed without a queued notice and whose household has an
- * erased member. The decision reads the invoice, its attempts and its effects, never `audit_events`.
+ * unpaid invoice with dunning started, whose latest debit failed without a queued notice and whose household's last
+ * member was erased after that debit began (`erasedSinceDebit`, as the hold itself asks). The decision reads the invoice,
+ * its attempts, methods and effects and the household's members, never `audit_events`.
  */
 export async function queueHeldDebitNotice(tx: Transaction, context: MutationContext, clock: Clock, invoice: InvoiceRow) {
   if (!invoice.dunningStartedAt || !['open', 'past_due'].includes(invoice.status)) return false;
-  if (!(await tx.select({ id: members.id }).from(members)
-    .where(and(eq(members.householdId, invoice.householdId), isNotNull(members.anonymizedAt))).limit(1)).length) return false;
   const [debit] = await tx.select({ intentId: invoicePaymentIntents.paymentIntentId, startedAt: invoicePaymentIntents.recordedAt })
     .from(invoicePaymentIntents).where(and(eq(invoicePaymentIntents.invoiceId, invoice.id), eq(invoicePaymentIntents.kind, 'processing')))
     .orderBy(desc(invoicePaymentIntents.sequence)).limit(1);
   const attempts = await tx.select().from(paymentAttempts).where(eq(paymentAttempts.invoiceId, invoice.id))
     .orderBy(asc(paymentAttempts.attemptNumber));
   // The debit's own attempt when the intent names one, else the latest attempt that reached the processor.
-  const attempt = debit ? attempts.find(row => row.paymentIntentId === debit.intentId)
-    : attempts.filter(row => !abandonedAttempt(row)).at(-1);
+  const latest = attempts.filter(row => !abandonedAttempt(row)).at(-1);
+  const attempt = debit ? attempts.find(row => row.paymentIntentId === debit.intentId) : latest;
+  if (!await erasedSinceDebit(tx, invoice, attempt?.id)) return false;
   let notice: TransitionEffect;
   if (attempt) {
+    // The dunning job drops a notice for an attempt a later one replaced, so none is queued and no retry moves for it.
+    if (attempt.id !== latest?.id) return false;
     if (attempt.status !== 'failed' || canceledAttempt(attempt) || await hasFailureNotice(tx, invoice.id, { attemptId: attempt.id })) return false;
-    const bankCode = attempt.declineCode === 'insufficient_funds' ? 'insufficient_funds' as const
-      : attempt.declineCode === 'method_unusable' ? 'payment_method_unusable' as const : undefined;
+    const failure = attempt.declineCode === 'insufficient_funds' || attempt.declineCode === 'payment_method_unusable'
+      ? attempt.declineCode : undefined;
+    // A card declines with the same codes; only a bank debit's notice has the bank wording.
+    const bankCode = failure && await savedBankMethod(tx, invoice, attempt.savedPaymentMethod) ? failure : undefined;
     notice = { kind: 'dunning', invoiceId: invoice.id, attemptId: attempt.id, ...(bankCode ? { bankCode } : {}) };
   } else {
     // A Checkout debit has no attempt row: its failure notice is any one queued since the debit began.
@@ -52,11 +57,21 @@ export async function queueHeldDebitNotice(tx: Transaction, context: MutationCon
   return true;
 }
 
-/** Moves the earliest unfinished retry to a day after now when it is due sooner: the dismissed row is replaced by one at the new time. */
+/** Whether the processor ID is one of the household's saved bank methods, revoked or not. */
+async function savedBankMethod(tx: Transaction, invoice: InvoiceRow, processorId: string) {
+  return (await tx.select({ id: paymentMethods.id }).from(paymentMethods).where(and(eq(paymentMethods.householdId, invoice.householdId),
+    eq(paymentMethods.processorId, processorId), inArray(paymentMethods.type, ['us_bank_account', 'acss_debit']))).limit(1)).length > 0;
+}
+
+/**
+ * Moves the earliest unfinished retry to a day after now when it is due sooner: the dismissed row is replaced by one at
+ * the new time. An exhausted retry runs again only when staff retry it, so it stays theirs to retry or dismiss, which
+ * also acknowledges its failed job.
+ */
 async function moveNextRetry(tx: Transaction, context: MutationContext, clock: Clock, invoice: InvoiceRow) {
   if (invoice.retriesStoppedAt) return undefined;
   const timezone = await readGymTimezone(tx, context.gymId);
-  const due = (await listUnfinishedRetries(tx, invoice.id)).map(row => {
+  const due = (await listUnfinishedRetries(tx, invoice.id)).filter(row => !row.exhaustedAt).map(row => {
     const work = row.work as TransitionEffect;
     return { row, work, at: work.runAt ? new Date(work.runAt) : retryAt(localDate(row.createdAt, timezone), work.retryDay!, timezone) };
   }).sort((a, b) => a.at.getTime() - b.at.getTime() || (a.row.id < b.row.id ? -1 : 1))[0];

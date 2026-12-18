@@ -2,21 +2,24 @@
 import '@hono/zod-openapi';
 import { describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { invoices, uuidv7 } from '@plaingym/db';
+import { invoicePaymentIntents, invoices, paymentAttempts, paymentMethods, uuidv7 } from '@plaingym/db';
 import { localDate } from '@plaingym/shared/time';
 import { FakeJobs } from '../../../infra/jobs/index.js';
 import { createMembersService } from '../../members/members.js';
-import { readEffects } from '../transitions/effects.test-helper.js';
+import { readEffects, seedEffectEvent, type EffectRecord } from '../transitions/effects.test-helper.js';
+import { heldNoticeQueued } from '../transitions/held-debit.js';
+import { createAbandoned } from '../transitions/store.js';
 import { retryAt } from './eligibility.js';
-import { useRunnerFixture } from './runner.fixture.test-helper.js';
+import { useRunnerFixture, type Fixture } from './runner.fixture.test-helper.js';
 
 const { db, factory, fixture, invoice } = useRunnerFixture();
 const day = 86_400_000;
 
 describe('releasing a held debit of an erased household', () => {
   /** A bank debit that failed after its household's last member was erased, so the invoice is held and nothing was sent. */
-  async function held() {
+  async function held(type: 'card' | 'us_bank_account' = 'us_bank_account') {
     const f = await fixture(), bill = await invoice(f), context = { gymId: f.gymId, actor: { kind: 'system' as const } };
+    await db.forGym(f.gymId, tx => tx.update(paymentMethods).set({ type }).where(eq(paymentMethods.processorId, 'pm_test')));
     const attempt = await factory('paymentAttempts', f.gymId, { invoiceId: bill.id, attemptNumber: 1, status: 'pending',
       paymentIntentId: 'pi_debit', stripeCustomerId: 'cus_test', savedPaymentMethod: 'pm_test', amountCents: bill.amountCents, currency: bill.currency });
     const request = { invoiceId: bill.id, paymentIntentId: 'pi_debit', attemptId: attempt.id };
@@ -35,6 +38,11 @@ describe('releasing a held debit of an erased household', () => {
     return { f, bill, context, attempt, notices, retries, release };
   }
   const unfinished = (rows: Awaited<ReturnType<Awaited<ReturnType<typeof held>>['retries']>>) => rows.filter(row => !row.dismissedAt && !row.completedAt);
+  /** Moves the clock to two hours before the retry is due. */
+  async function toBefore(f: Fixture, retry: EffectRecord, tz: string) {
+    f.clock.advance(retryAt(localDate(retry.createdAt, tz), retry.work.retryDay!, tz).getTime() - f.clock.now().getTime() - 2 * 3_600_000);
+  }
+  const queuedAudits = async (f: Fixture) => (await f.read()).audits.filter(row => row.action === heldNoticeQueued);
 
   it('queues the skipped failure notice once, for the failed attempt, and a second release queues none', async () => {
     const { f, bill, attempt, notices, release } = await held();
@@ -76,4 +84,108 @@ describe('releasing a held debit of an erased household', () => {
     expect(unfinished(after).map(row => row.work)).toHaveLength(rest.length + 1);
     expect(unfinished(after).map(row => row.work)).toEqual(expect.arrayContaining([moved, ...rest.map(row => row.work)]));
   });
+  it('leaves an exhausted retry to staff and moves the next one instead', async () => {
+    const { f, bill, notices, retries, release } = await held(), tz = (await f.settings.get(f.gymId)).timezone;
+    const [exhausted, next, ...rest] = unfinished(await retries());
+    await toBefore(f, next!, tz);
+    const releasedAt = f.clock.now();
+    await seedEffectEvent(db.forGym, f.gymId, exhausted!.id, 'recovery_exhausted', { at: releasedAt });
+    await release();
+    expect(await notices()).toHaveLength(1);
+    const after = await retries(), runAt = new Date(releasedAt.getTime() + day).toISOString();
+    expect(after.find(row => row.id === exhausted!.id)).toMatchObject({ dismissedAt: null, completedAt: null, exhaustedAt: releasedAt });
+    expect(after.find(row => row.id === next!.id)?.dismissedAt).toEqual(releasedAt);
+    expect(after).toHaveLength(rest.length + 3);
+    expect(after.filter(row => row.work.runAt).map(row => row.work)).toEqual([{ ...next!.work, runAt }]);
+    expect(await queuedAudits(f)).toMatchObject([{ targetId: bill.id, after: { retryRunAt: runAt } }]);
+  });
+  it('queues nothing and moves no retry when a later attempt replaced the debit\'s, unless that one was abandoned', async () => {
+    for (const abandoned of [false, true]) {
+      const { f, bill, attempt, notices, retries, release } = await held(), tz = (await f.settings.get(f.gymId)).timezone;
+      await factory('paymentAttempts', f.gymId, { invoiceId: bill.id, attemptNumber: 2, status: 'failed', stripeCustomerId: 'cus_test',
+        savedPaymentMethod: 'pm_test', amountCents: bill.amountCents, currency: bill.currency, resolvedAt: f.clock.now(),
+        ...(abandoned ? { declineCode: createAbandoned } : { paymentIntentId: 'pi_later' }) });
+      const before = unfinished(await retries());
+      await toBefore(f, before[0]!, tz);
+      expect(await release()).toMatchObject({ outcome: 'applied' });
+      expect((await notices()).map(row => row.work.attemptId)).toEqual(abandoned ? [attempt.id] : []);
+      expect(await queuedAudits(f)).toHaveLength(abandoned ? 1 : 0);
+      const same = unfinished(await retries()).map(row => row.id).join() === before.map(row => row.id).join();
+      expect(same).toBe(!abandoned);
+    }
+  });
+  it.each([
+    ['a card', 'card', {}],
+    ['a bank account', 'us_bank_account', { bankCode: 'insufficient_funds' }],
+  ] as const)('words the notice of a debit without an intent row by its method: %s', async (_name, type, wording) => {
+    const { f, bill, attempt, notices, release } = await held(type);
+    await db.forGym(f.gymId, tx => tx.delete(invoicePaymentIntents).where(eq(invoicePaymentIntents.invoiceId, bill.id)));
+    await release();
+    expect((await notices()).map(row => row.work)).toEqual([{ kind: 'dunning', invoiceId: bill.id, attemptId: attempt.id, ...wording }]);
+  });
+  it('says the bank account can\'t be charged when a later debit failed for that, and moves no stopped retry', async () => {
+    const f = await fixture(), bill = await invoice(f), context = { gymId: f.gymId, actor: { kind: 'system' as const } };
+    await db.forGym(f.gymId, tx => tx.update(paymentMethods).set({ type: 'us_bank_account' }).where(eq(paymentMethods.processorId, 'pm_test')));
+    const debit = async (attemptNumber: number) => {
+      const paymentIntentId = `pi_debit_${attemptNumber}`;
+      const attempt = await factory('paymentAttempts', f.gymId, { invoiceId: bill.id, attemptNumber, status: 'pending', paymentIntentId,
+        stripeCustomerId: 'cus_test', savedPaymentMethod: 'pm_test', amountCents: bill.amountCents, currency: bill.currency });
+      const request = { invoiceId: bill.id, paymentIntentId, attemptId: attempt.id };
+      await f.transitions.paymentProcessing(context, request);
+      f.clock.advance(3_600_000);
+      return request;
+    };
+    const effects = (kind: 'dunning' | 'retry') => readEffects(db.forGym, f.gymId, { invoiceId: bill.id, kind });
+    // The first failure starts dunning, with its notice; the household is erased while the second debit settles.
+    const first = await debit(1);
+    await f.transitions.cardFailed(context, { ...first, outcome: 'insufficient_funds' });
+    const second = await debit(2);
+    await createMembersService({ scope: db.forGym, clock: f.clock })
+      .eraseMember(context, f.member.id, { revision: 1 }, { jobs: new FakeJobs(f.clock), timezone: 'UTC' });
+    f.clock.advance(3_600_000);
+    await f.transitions.cardFailed(context, { ...second, outcome: 'payment_method_unusable' });
+    expect((await f.read()).invoices.find(row => row.id === bill.id)).toMatchObject({ needsReview: true, status: 'past_due' });
+    expect(await effects('dunning')).toHaveLength(1);
+    const before = await effects('retry');
+    await toBefore(f, before[0]!, (await f.settings.get(f.gymId)).timezone);
+    expect(await f.transitions.releaseHold(context, { invoiceId: bill.id })).toMatchObject({ outcome: 'applied' });
+    expect((await effects('dunning')).map(row => row.work).filter(work => work.attemptId === second.attemptId))
+      .toEqual([{ kind: 'dunning', invoiceId: bill.id, attemptId: second.attemptId, bankCode: 'payment_method_unusable' }]);
+    expect(await effects('retry')).toEqual(before);
+  });
+  it('queues nothing for a card decline that was never a debit', async () => {
+    const { f, bill, notices, retries, release } = await held('card');
+    await db.forGym(f.gymId, async tx => {
+      await tx.delete(invoicePaymentIntents).where(eq(invoicePaymentIntents.invoiceId, bill.id));
+      await tx.update(paymentAttempts).set({ processingAt: null }).where(eq(paymentAttempts.invoiceId, bill.id));
+    });
+    const before = await retries();
+    await toBefore(f, before[0]!, (await f.settings.get(f.gymId)).timezone);
+    expect(await release()).toMatchObject({ outcome: 'applied' });
+    expect(await notices()).toHaveLength(0);
+    expect(await retries()).toEqual(before);
+  });
+  it.each(['another member stays', 'the household was empty'] as const)(
+    'queues nothing for a member erased before the debit began: %s', async household => {
+      const f = await fixture(), bill = await invoice(f), context = { gymId: f.gymId, actor: { kind: 'system' as const } };
+      const members = createMembersService({ scope: db.forGym, clock: f.clock });
+      if (household === 'another member stays') await factory('members', f.gymId, { householdId: f.home.id });
+      await members.eraseMember(context, f.member.id, { revision: 1 }, { jobs: new FakeJobs(f.clock), timezone: 'UTC' });
+      f.clock.advance(3_600_000);
+      // A card decline starts dunning, with its notice; then staff stop waiting for a Checkout debit, which sends none.
+      const attempt = await factory('paymentAttempts', f.gymId, { invoiceId: bill.id, attemptNumber: 1, status: 'pending',
+        paymentIntentId: 'pi_card', stripeCustomerId: 'cus_test', savedPaymentMethod: 'pm_test', amountCents: bill.amountCents, currency: bill.currency });
+      await f.transitions.cardFailed(context, { invoiceId: bill.id, paymentIntentId: 'pi_card', attemptId: attempt.id, outcome: 'failed' });
+      f.clock.advance(3_600_000);
+      await f.transitions.paymentProcessing(context, { invoiceId: bill.id, paymentIntentId: 'pi_checkout' });
+      f.clock.advance(3_600_000);
+      await f.transitions.releaseProcessing(context, { invoiceId: bill.id, paymentIntentId: 'pi_checkout', code: 'insufficient_funds' });
+      await db.forGym(f.gymId, tx => tx.update(invoices).set({ needsReview: true }).where(eq(invoices.id, bill.id)));
+      const before = await readEffects(db.forGym, f.gymId, { invoiceId: bill.id });
+      expect(before.filter(row => row.work.kind === 'dunning')).toHaveLength(1);
+      await toBefore(f, before.find(row => row.work.kind === 'retry')!, (await f.settings.get(f.gymId)).timezone);
+      expect(await f.transitions.releaseHold(context, { invoiceId: bill.id })).toMatchObject({ outcome: 'applied' });
+      expect(await readEffects(db.forGym, f.gymId, { invoiceId: bill.id })).toEqual(before);
+      expect(await queuedAudits(f)).toHaveLength(0);
+    });
 });

@@ -60,13 +60,18 @@ holds a released invoice again.
 A bank debit that fails after its household's last member was erased is held
 without a failure notice, yet dunning still starts. The release therefore also
 queues that notice, in the release's own transaction, when the invoice is still
-unpaid with dunning started, its household has an erased member, and the latest
-debit failed with no notice queued for it (keyed by the failed attempt, or, for
-a Checkout debit, any notice queued since the debit began). Releasing again, or
-a notice already queued, adds none, and the decision reads only stored invoice,
-attempt and effect rows. The invoice's next unfinished retry moves to a day after
-the release when it was due sooner; later retries keep their days. Other review
-holds follow the same rule, since stored state doesn't say why an invoice is held.
+unpaid with dunning started, its household's last member was erased after the
+latest debit began (the hold's own check), and that debit failed with no notice
+queued for it (keyed by the failed attempt, or, for a Checkout debit, any notice
+queued since the debit began). A failed attempt that a later one replaced gets
+none, unless the later one was abandoned before charging. The notice gives a bank
+failure's reason only for a saved bank method. Releasing again, or a notice already
+queued, adds none, and the decision reads only stored rows, never audit history.
+With the notice, the invoice's next unfinished retry moves to a day after the
+release when it was due sooner; later retries keep their days, and a retry that
+automatic recovery gave up on stays listed for staff to retry or dismiss. Other
+review holds follow the same rule, since stored state doesn't say why an invoice
+is held.
 
 Owners and admins may also stop waiting for a Checkout bank debit through
 `POST /api/billing/invoices/{invoiceId}/release-processing` (`refunds.create`). It
