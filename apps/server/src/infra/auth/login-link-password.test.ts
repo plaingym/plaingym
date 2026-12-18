@@ -17,7 +17,7 @@ import { setLogSink } from '../../core/log.js';
 import { FakeEmail } from '../email/index.js';
 import { createAccountService } from './accounts.js';
 import { authConfig } from './config.js';
-import { createPasswordRemovedSender } from './delivery.js';
+import { createPasswordKeptSender, createPasswordRemovedSender } from './delivery.js';
 import { passwordAdapter } from './password.js';
 import { createSignInRecipientReader } from './recipient-locale.js';
 import { createAuthService, type AuthServiceOptions } from './service.js';
@@ -37,13 +37,14 @@ beforeAll(async () => {
 });
 afterAll(async () => { await closeDatabase(); vi.unstubAllEnvs(); });
 
-async function fixture(overrides: Partial<Pick<AuthServiceOptions, 'config' | 'sendPasswordRemoved'>> = {}) {
+async function fixture(overrides: Partial<Pick<AuthServiceOptions, 'config' | 'sendPasswordRemoved' | 'sendPasswordKept'>> = {}) {
   const gymId = uuidv7(), otherGymId = uuidv7(), clock = new TestClock(start);
   await factory('gyms', gymId, { name: 'Alder Gym' }); await factory('gyms', otherGymId);
   const origin = `https://${gymId}.example.test`, links: string[] = [], notices = new FakeEmail();
+  const mail = async () => ({ origin, email: notices, gymName: 'Alder Gym', t: createContextTranslator() });
+  const recipients = createSignInRecipientReader(() => database.system.db);
   const service = createAuthService({ config, database: () => database.system.db, sendMagicLink: async ({ url }) => { links.push(url); },
-    sendPasswordRemoved: createPasswordRemovedSender(async () => ({ origin, email: notices, gymName: 'Alder Gym', t: createContextTranslator() }),
-      createSignInRecipientReader(() => database.system.db)), ...overrides });
+    sendPasswordRemoved: createPasswordRemovedSender(mail, recipients), sendPasswordKept: createPasswordKeptSender(mail, recipients), ...overrides });
   const auth = service.bind({ gymId, origin, clientIp: `192.0.2.${address++}` });
   const call = (url: string, body?: unknown, cookie?: string) => auth.handler(new Request(new URL(url, origin), {
     method: body === undefined ? 'GET' : 'POST', ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -62,13 +63,18 @@ async function fixture(overrides: Partial<Pick<AuthServiceOptions, 'config' | 's
   const sessions = async (userId: string) => database.system.db.select().from(authSession).where(eq(authSession.userId, userId));
   const providers = async (userId: string) => (await database.system.db.select().from(authAccount).where(eq(authAccount.userId, userId))).map(row => row.providerId);
   const removals = () => database.forGym(gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, 'auth.password_removed')));
-  return { gymId, otherGymId, clock, origin, auth, call, signIn, link, switchTo, sessionOf, login, sessions, providers, removals, notices };
+  const keptNotices = (userId: string) => database.forGym(gymId, tx => tx.select().from(auditEvents)
+    .where(and(eq(auditEvents.action, 'auth.password_kept_notice_sent'), eq(auditEvents.targetId, userId))));
+  return { gymId, otherGymId, clock, origin, auth, call, signIn, link, switchTo, sessionOf, login, sessions, providers, removals, keptNotices, notices };
 }
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 const cookies = (response: Response) => response.headers.getSetCookie().map(value => value.split(';')[0]).join('; ');
 
-/** Signs in by password, opens the login's first link on another device, and expects both ways in to go on working. */
-async function expectKept(f: Fixture, email: string, secret = password) {
+/**
+ * Signs in by password, opens the login's first link on another device, and expects both ways in to go on working. With
+ * `told`, the address gets one notice that the login has a password and one audit row records it; without, nothing is sent.
+ */
+async function expectKept(f: Fixture, email: string, told: boolean, secret = password) {
   expect(await f.login(email)).toMatchObject({ emailVerified: false });
   const before = await f.signIn(email, secret);
   expect(before.status).toBe(200);
@@ -81,7 +87,24 @@ async function expectKept(f: Fixture, email: string, secret = password) {
     expect(await f.auth.getSession(new Request(f.origin + '/api/auth/get-session', { headers: { cookie: cookies(response) } }))).toEqual({ userId: user.id });
   expect((await f.signIn(email, secret)).status).toBe(200);
   expect(await f.removals()).toEqual([]);
-  expect(f.notices.messages).toEqual([]);
+  const toThem = () => f.notices.messages.filter(message => message.to === email), audited = () => f.keptNotices(user.id);
+  if (!told) {
+    expect(toThem()).toEqual([]);
+    expect(await audited()).toEqual([]);
+    return;
+  }
+  // The notice follows the answer, which doesn't wait for it, then its audit row.
+  await vi.waitFor(async () => { expect(toThem()).toHaveLength(1); expect(await audited()).toHaveLength(1); });
+  expect(toThem()[0]!.subject).toBe('Your account at Alder Gym has a password');
+  expect(toThem()[0]!.text).toContain('already had a password');
+  expect(toThem()[0]!.text).toContain('ask Alder Gym to set a new password for you');
+  expect(toThem()[0]!.text).not.toContain(secret);
+  expect(await audited()).toMatchObject([{ actorKind: 'system', actorUserId: null, targetType: 'user', targetId: user.id }]);
+  // A second link finds a verified login: nothing more to say or record, and nothing changes.
+  expect((await f.call(await f.link(email))).status).toBe(302);
+  expect((await f.signIn(email, secret)).status).toBe(200);
+  expect(toThem()).toHaveLength(1);
+  expect(await audited()).toHaveLength(1);
 }
 /** Opens the login's first link and expects the password gone, with its sessions in every gym, one audit row and one notice. */
 async function expectRemoved(f: Fixture, email: string, secret = password) {
@@ -105,6 +128,8 @@ async function expectRemoved(f: Fixture, email: string, secret = password) {
   expect((await f.call(await f.link(email))).status).toBe(302);
   expect(await f.removals()).toHaveLength(1);
   expect(f.notices.messages).toHaveLength(1);
+  // Today's notice only: a removed password isn't also reported as kept.
+  expect(await f.keptNotices(user.id)).toEqual([]);
 }
 const setupOwner = (f: Fixture, email: string) => createOwnerService({ accounts, clock: f.clock, sendMagicLink: async () => undefined })(
   { gymId: f.gymId, email, name: 'Olive Owner', origin: f.origin, password });
@@ -127,7 +152,8 @@ describe('a login the gym stood behind keeps its password at its first login lin
   it('the owner made at setup', async () => {
     const f = await fixture(), email = newAddress();
     await setupOwner(f, email);
-    await expectKept(f, email);
+    // Its owner typed that password at setup: nobody is told about it.
+    await expectKept(f, email, false);
   });
 
   it('an owner whose password was set on the server', async () => {
@@ -140,7 +166,7 @@ describe('a login the gym stood behind keeps its password at its first login lin
     const errors: string[] = [], commands = createAuthCommands(() => ({ accounts, resolveGymId: async () => f.gymId, readPassword: async () => 'set-on-the-server-1' }));
     expect(await commands[0]!.run(['reset-password', email], { stdout: () => undefined, stderr: message => { errors.push(message); } })).toBe(0);
     expect(errors).toEqual([]);
-    await expectKept(f, email, 'set-on-the-server-1');
+    await expectKept(f, email, false, 'set-on-the-server-1');
   });
 
   it('an accepted staff invitation', async () => {
@@ -149,7 +175,7 @@ describe('a login the gym stood behind keeps its password at its first login lin
     if (invited.data.delivery !== 'print') throw new Error('Expected a printed invitation');
     f.clock.set('2026-12-01T15:00:00Z');
     await staff.acceptInvitation(f.gymId, { token: tokenOf(invited.data.invitationUrl), name: 'Casey Coach', password }, f.clock);
-    await expectKept(f, email);
+    await expectKept(f, email, true);
   });
 
   it('an accepted portal invitation', async () => {
@@ -159,7 +185,29 @@ describe('a login the gym stood behind keeps its password at its first login lin
     if (invited.data.delivery !== 'print') throw new Error('Expected a printed invitation');
     f.clock.set('2026-12-01T15:00:00Z');
     await portal.accept(f.gymId, { token: tokenOf(invited.data.invitationUrl), password }, f.clock);
-    await expectKept(f, email);
+    await expectKept(f, email, true);
+  });
+
+  // Emailed invitations carry the same link as printed ones; the address that received one is no safer than a printed one's.
+  const emailed = (inbox: FakeEmail) => new URL(/https?:\/\/\S+#\S+/.exec(inbox.messages.at(-1)!.text)![0].replace(/[).,]+$/, '')).hash.slice(1);
+  it('an accepted staff invitation that was emailed', async () => {
+    const f = await fixture(), email = newAddress(), inbox = new FakeEmail();
+    const emailing = createStaffInvitationService({ config, smtpConfigured: async () => true, mailer: async () => inbox, database: () => database.system.db, scope: database.forGym });
+    await emailing.inviteStaff({ gymId: f.gymId, actorUserId: await actorOf(f), clock: f.clock }, { email, role: 'coach', delivery: 'email', sendGeneration: uuidv7() }, f.origin);
+    f.clock.set('2026-12-01T15:00:00Z');
+    await emailing.acceptInvitation(f.gymId, { token: emailed(inbox), name: 'Casey Coach', password }, f.clock);
+    await expectKept(f, email, true);
+  });
+
+  it('an accepted portal invitation that was emailed', async () => {
+    const f = await fixture(), email = newAddress(), home = await factory('households', f.gymId), inbox = new FakeEmail();
+    await factory('members', f.gymId, { householdId: home.id });
+    const emailing = createPortalInvitationService({ config, database: () => database.system.db, smtpConfigured: async () => true, mailer: async () => inbox,
+      scope: database.forGym, householdScope: database.forHousehold, loginLink: async () => undefined });
+    await emailing.invite({ gymId: f.gymId, userId: await actorOf(f), timezone: 'UTC', clock: f.clock }, home.id, { email, scope: 'payer', delivery: 'email', sendGeneration: uuidv7() }, f.origin);
+    f.clock.set('2026-12-01T15:00:00Z');
+    await emailing.accept(f.gymId, { token: emailed(inbox), password }, f.clock);
+    await expectKept(f, email, true);
   });
 
   // Rows as an older release left them: no mark of their origin, each stamped a few milliseconds after the one before.
@@ -172,8 +220,8 @@ describe('a login the gym stood behind keeps its password at its first login lin
     };
     await made(owner, 'owner', '2026-03-01T09:00:00.012Z');
     await made(coach, 'coach', '2026-03-02T18:30:00.000Z');
-    await expectKept(f, owner);
-    await expectKept(f, coach);
+    await expectKept(f, owner, false);
+    await expectKept(f, coach, true);
   });
 
   it('a login with no password is verified, and its sessions at other gyms stay', async () => {
@@ -307,6 +355,70 @@ describe('a password someone else may have set is removed at the first login lin
       for (const answer of answers) expect(await f.sessionOf(answer)).toEqual({ userId: user.id });
       await vi.waitFor(() => expect(f.notices.messages).toHaveLength(1));
     } finally { resume(); spy.mockRestore(); }
+  });
+});
+
+describe('the address of a kept password is told once', () => {
+  /** A coach whose password came with an accepted invitation, so the first link keeps it. */
+  async function invitedCoach(f: Fixture, email: string) {
+    const invited = await staff.inviteStaff({ gymId: f.gymId, actorUserId: await actorOf(f), clock: f.clock }, { email, role: 'coach', delivery: 'print' }, f.origin);
+    if (invited.data.delivery !== 'print') throw new Error('Expected a printed invitation');
+    f.clock.set('2026-12-01T15:00:00Z');
+    await staff.acceptInvitation(f.gymId, { token: tokenOf(invited.data.invitationUrl), name: 'Casey Coach', password }, f.clock);
+  }
+
+  it('signs in, logs without the address and records nothing when the notice can\'t be sent', async () => {
+    const f = await fixture({ sendPasswordKept: async ({ email }) => { throw new Error('refused ' + email); } }), email = newAddress();
+    await invitedCoach(f, email);
+    const url = await f.link(email), logs: string[] = [], previous = setLogSink(line => logs.push(line));
+    try {
+      const opened = await f.call(url);
+      expect(opened.status).toBe(302);
+      expect(await f.sessionOf(opened)).toEqual({ userId: (await f.login(email)).id });
+      await vi.waitFor(() => expect(logs.filter(line => line.includes('auth.password_kept_notice_failed'))).toHaveLength(1));
+    } finally { setLogSink(previous); }
+    const user = await f.login(email);
+    expect(user.emailVerified).toBe(true);
+    expect(await f.providers(user.id)).toEqual(['credential']);
+    expect((await f.signIn(email)).status).toBe(200);
+    expect(await f.keptNotices(user.id)).toEqual([]);
+    expect(logs.join('\n')).not.toContain(email);
+  });
+
+  it('signs in without waiting for the notice', async () => {
+    const told: string[] = [];
+    const f = await fixture({ sendPasswordKept: ({ email }) => { told.push(email); return new Promise(() => undefined); } }), email = newAddress();
+    await invitedCoach(f, email);
+    const opened = await f.call(await f.link(email));
+    expect(opened.headers.get('location')).toBe(f.origin + '/admin');
+    expect(await f.sessionOf(opened)).toEqual({ userId: (await f.login(email)).id });
+    expect(told).toEqual([email]);
+  });
+
+  it('offers no new password where the gym has no password sign-in', async () => {
+    // `auto` turns password sign-in off once email is set up.
+    const f = await fixture({ config: authConfig({ ...env, AUTH_PASSWORD_LOGIN: 'auto' }, true) }), email = newAddress();
+    await invitedCoach(f, email);
+    expect((await f.call(await f.link(email))).status).toBe(302);
+    await vi.waitFor(() => expect(f.notices.messages).toHaveLength(1));
+    expect(f.notices.messages[0]!.text).toContain('Password sign-in is turned off at Alder Gym');
+    expect(f.notices.messages[0]!.text).not.toContain('set a new password');
+    // The password can't sign in here, so the notice doesn't say it works, and says what helps instead.
+    expect(f.notices.messages[0]!.text).not.toContain('still works');
+    expect(f.notices.messages[0]!.text).toContain("If you didn't set the password, contact Alder Gym");
+  });
+
+  it('reads the notice in its person\'s own language, and tells it once when two links are opened together', async () => {
+    const f = await fixture(), email = newAddress();
+    await invitedCoach(f, email);
+    const user = await f.login(email);
+    await database.forGym(f.gymId, tx => tx.update(staffProfiles).set({ language: 'pt-BR' }).where(eq(staffProfiles.userId, user.id)));
+    const links = [await f.link(email), await f.link(email)];
+    const answers = await Promise.all(links.map(url => f.call(url)));
+    expect(answers.map(answer => answer.status)).toEqual([302, 302]);
+    await vi.waitFor(async () => { expect(f.notices.messages).toHaveLength(1); expect(await f.keptNotices((await f.login(email)).id)).toHaveLength(1); });
+    expect(f.notices.messages[0]!.subject).toBe('Sua conta em Alder Gym tem uma senha');
+    expect((await f.signIn(email)).status).toBe(200);
   });
 });
 

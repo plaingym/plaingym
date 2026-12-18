@@ -72,32 +72,38 @@ const madeTogether = (a: Date, b: Date) => Math.abs(a.getTime() - b.getTime()) <
  *
  * Either way the login becomes verified in this same transaction, so no request ever finds one whose password is gone
  * but whose sessions aren't, and Better Auth's verify, which runs after, ends no session that another link just made.
- * Needs the gym scope on the authentication connection, which also sees other gyms' sessions. Returns whether it removed
- * a password.
+ * Needs the gym scope on the authentication connection, which also sees other gyms' sessions. Returns `removed` when it
+ * removed a password, `kept` when the login keeps one that someone may have set for an address that isn't theirs (staff
+ * printed or sent an invitation, or set it, and nobody proved the address until now), so the address's owner is told,
+ * and `unchanged` otherwise. A login with an owner role in this gym is never `kept`: its password was set by the person
+ * who installed or recovered the gym, who isn't told about their own password.
  */
-export async function settleUnverifiedLogin(tx: Transaction, input: { gymId: string; userId: string; clock: Clock }): Promise<boolean> {
+export async function settleUnverifiedLogin(tx: Transaction, input: { gymId: string; userId: string; clock: Clock }): Promise<'removed' | 'kept' | 'unchanged'> {
   // Two links opened at once take turns: the second finds a verified login and leaves it alone.
   const [user] = await tx.select({ verified: authUser.emailVerified, createdAt: authUser.createdAt }).from(authUser)
     .where(eq(authUser.id, input.userId)).for('update');
-  if (!user || user.verified) return false;
+  if (!user || user.verified) return 'unchanged';
   const linked = await tx.select({ providerId: authAccount.providerId, createdAt: authAccount.createdAt }).from(authAccount)
     .where(eq(authAccount.userId, input.userId));
   const credential = linked.find((account) => account.providerId === 'credential');
+  const [owner] = await tx.select({ createdAt: staffRoles.createdAt }).from(staffRoles)
+    .where(and(eq(staffRoles.gymId, input.gymId), eq(staffRoles.userId, input.userId), eq(staffRoles.role, 'owner')));
   // Another provider never links to an unverified address; should one be there alone, nobody proved it.
   let unproven = !credential && linked.length > 0;
-  if (credential && madeTogether(user.createdAt, credential.createdAt)) {
-    const [owner] = await tx.select({ createdAt: staffRoles.createdAt }).from(staffRoles)
-      .where(and(eq(staffRoles.gymId, input.gymId), eq(staffRoles.userId, input.userId), eq(staffRoles.role, 'owner')));
-    unproven = !owner || !madeTogether(user.createdAt, owner.createdAt);
-  }
-  let removed = false;
+  if (credential && madeTogether(user.createdAt, credential.createdAt)) unproven = !owner || !madeTogether(user.createdAt, owner.createdAt);
+  let outcome: 'removed' | 'kept' | 'unchanged' = credential && !unproven && !owner ? 'kept' : 'unchanged';
   if (unproven) {
-    removed = await removeUnprovenPassword(tx, { gymId: input.gymId, userId: input.userId, actorUserId: null, clock: input.clock });
+    if (await removeUnprovenPassword(tx, { gymId: input.gymId, userId: input.userId, actorUserId: null, clock: input.clock })) outcome = 'removed';
     await tx.delete(authAccount).where(eq(authAccount.userId, input.userId));
     await tx.delete(authSession).where(eq(authSession.userId, input.userId));
   }
   await tx.update(authUser).set({ emailVerified: true, updatedAt: input.clock.now() }).where(eq(authUser.id, input.userId));
-  return removed;
+  return outcome;
+}
+/** Records, as the system, that a login's address was told its password was kept (`settleUnverifiedLogin`'s `kept`). Nothing reads it back. */
+export async function recordPasswordKeptNotice(tx: Transaction, input: { gymId: string; userId: string; clock: Clock }): Promise<void> {
+  await writeAudit(tx, { gymId: input.gymId, actorKind: 'system', action: 'auth.password_kept_notice_sent', targetType: 'user', targetId: input.userId,
+    occurredAt: input.clock.now() });
 }
 /** Runs with the identity write in its gym-scoped transaction. No delivery here. */
 export type ProvisionAccount = (tx: Transaction, userId: string) => Promise<void>;

@@ -40,6 +40,18 @@ export function renderPasswordRemovedNotice(gymName: string, passwordLogin: bool
   const help = t('auth/account:passwordRemovedHelp') + (passwordLogin ? ' ' + t('auth/account:passwordRemovedNew', { gym: gymName }) : '');
   return { subject, html: fragment(`<p>${escape(description)}</p><p>${escape(help)}</p>`), text: `${description}\n\n${help}` };
 }
+/**
+ * Sent to a login's address when its first login link proves it while the login keeps a password set before: it says the
+ * password exists, never what it is. It offers staff setting a new one only with `passwordLogin`: a gym without password
+ * sign-in can't, and the password can't sign in there either, but sessions it opened before may still stand, so there it
+ * says to contact the gym.
+ */
+export function renderPasswordKeptNotice(gymName: string, passwordLogin: boolean, t: Translator): RenderedEmail {
+  const subject = t('auth/account:passwordKeptSubject', { gym: gymName });
+  const description = t('auth/account:passwordKeptDescription', { gym: gymName });
+  const help = t(passwordLogin ? 'auth/account:passwordKeptHelp' : 'auth/account:passwordKeptOff', { gym: gymName });
+  return { subject, html: fragment(`<p>${escape(description)}</p><p>${escape(help)}</p>`), text: `${description}\n\n${help}` };
+}
 /** Sent to the typed address instead of a confirmation link when it already has a login. */
 export function renderEmailInUseNotice(gymName: string, t: Translator): RenderedEmail {
   const subject = t('auth/account:inUseSubject', { gym: gymName });

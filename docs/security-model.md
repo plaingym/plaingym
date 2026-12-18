@@ -613,7 +613,16 @@ the person's own.
   every gym in the same transaction, a password sign-in under way at that moment is
   refused, and the gym's audit log records `auth.password_removed` by the system.
   The link still signs in, without waiting for the notice the address then gets
-  (a failed one is only logged). The rule reads when the login,
+  (a failed one is only logged). A password that stays because the gym added it
+  later (an accepted invitation, printed or emailed, or a reset) may still have been set
+  for an address that isn't the invitee's: a printed invitation proves who held the
+  paper, not whose address it names. So the address is told once, at that first link,
+  that its login already has a password, never what it is, with what to do if the
+  reader didn't set it (ask the gym for a new one, where the gym has password
+  sign-in, which replaces it and signs out every device that used it; elsewhere,
+  contact the gym, whose staff can remove the login's access); the gym's audit log records `auth.password_kept_notice_sent`, which nothing reads back. Nothing
+  about the password, account or sessions changes, a failed notice never stops the
+  sign-in, and the owner role's logins are never told. The rule reads when the login,
   its password and its owner role were made, so logins from before an upgrade are
   judged alike.
 * **The page a session ended on** is offered after the next sign-in in that tab, or

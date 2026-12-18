@@ -3,9 +3,9 @@ import { createContextTranslator, currentLanguage, withLocale } from '../../core
 import { commandDigest, createEmailDeliveries, loginLinkKeyPrefix, SmtpEmail, type Email, type EmailDeliveries, type SmtpConfig } from '../email/index.js';
 import { renderPortalSignInLink } from '../../emails/portal/auth.js';
 import { renderAuthLink } from '../../emails/staff/auth.js';
-import { renderPasswordRemovedNotice } from '../../emails/staff/account.js';
+import { renderPasswordKeptNotice, renderPasswordRemovedNotice } from '../../emails/staff/account.js';
 import type { EmailChangeMail } from './email-change.js';
-import type { PasswordRemoval } from './service.js';
+import type { PasswordKept, PasswordRemoval } from './service.js';
 import { createSignInRecipientReader, type SignInRecipientReader } from './recipient-locale.js';
 
 /**
@@ -40,5 +40,18 @@ export function createPasswordRemovedSender(mail: EmailChangeMail, recipientFor:
     const prepared = await mail(input.gymId), recipient = await recipientFor(input.gymId, input.email);
     await prepared.email.sendEmail({ to: input.email,
       ...withLocale(recipient.locale, () => renderPasswordRemovedNotice(prepared.gymName, input.passwordLogin, prepared.t)) });
+  };
+}
+
+/**
+ * Sends the notice that a login's address was proved by its first login link while its password stayed, through the gym's
+ * mail and in the login's own language. It says a password exists, never what it is, and offers a new one only where the
+ * gym has password sign-in.
+ */
+export function createPasswordKeptSender(mail: EmailChangeMail, recipientFor: SignInRecipientReader = createSignInRecipientReader()) {
+  return async (input: PasswordKept) => {
+    const prepared = await mail(input.gymId), recipient = await recipientFor(input.gymId, input.email);
+    await prepared.email.sendEmail({ to: input.email,
+      ...withLocale(recipient.locale, () => renderPasswordKeptNotice(prepared.gymName, input.passwordLogin, prepared.t)) });
   };
 }

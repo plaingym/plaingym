@@ -71,7 +71,11 @@ When the gym signs in by password, a household that joins online through `/join`
 listed on the dashboard under **Households awaiting portal confirmation**, and its
 **Portal access** tab shows **Awaiting portal confirmation**. A password login can't
 prove who owns an email address, so check the person, then **Confirm and print
-invitation**; they set their password from it.
+invitation**; they set their password from it. A printed invitation proves who
+held the paper, not whose address it names, so when the gym also signs in by email
+link, the address's first login link sends it one email saying its login already has
+a password (never what it is) and, if the reader didn't set it, to ask the gym for a
+new one. The password and the sessions stay as they are, and that email is sent once.
 
 When the gym signs in by email, online joiners see the same conditional sign-in link
 message. If the address belongs to a staff login, the household's **Portal access** tab

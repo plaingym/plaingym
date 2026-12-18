@@ -18,7 +18,7 @@ import { portalClaimCodeSchema } from '@plaingym/shared/contracts';
 import type { Auth, Session } from './index.js';
 import { passwordLogin, type AuthConfig } from './config.js';
 import { passwordAdapter } from './password.js';
-import { settleUnverifiedLogin } from './accounts.js';
+import { recordPasswordKeptNotice, settleUnverifiedLogin } from './accounts.js';
 import { emailRecipientRefusal, emailServiceFailure, refusalFacts } from '../email/failure.js';
 import { logError, logWarn } from '../../core/log.js';
 import { accountLimitedPaths, reserveAccountAttempt, releaseAccountAttempt, gymAddressStorage, signInLimits, loginLinkCeiling, reserveLoginLinkCeiling,
@@ -59,12 +59,18 @@ export interface PasswordRemoval {
   /** Whether the gym has password sign-in, so staff there can set a new password. */
   readonly passwordLogin: boolean;
 }
+/** A login whose first login link proved its address while its password stayed. */
+export interface PasswordKept extends PasswordRemoval {
+  readonly userId: string;
+}
 export interface AuthServiceOptions {
   readonly config: AuthConfig;
   readonly database?: () => Database;
   readonly sendMagicLink?: (data: { email: string; url: string; gymId: string }) => Promise<void>;
   /** Tells a login that its first login link removed a password nobody had proved (`createPasswordRemovedSender`). */
   readonly sendPasswordRemoved?: (data: PasswordRemoval) => Promise<void>;
+  /** Tells an address that its login already has a password, once, when its first login link proves it (`createPasswordKeptSender`). */
+  readonly sendPasswordKept?: (data: PasswordKept) => Promise<void>;
   readonly magicLinkTtl?: number;
   readonly google?: GoogleAuthExtension;
   /** Each sign-in endpoint's limit per client address (default `signInLimits.address`). */
@@ -283,20 +289,36 @@ export function createAuthService(options: AuthServiceOptions) {
           if (next && next.id !== entry.userId) return { response: loginSwitchResponse({ current: entry.email, next: next.email, token: entry.token, callbackURL: entry.callbackURL }) };
         },
       };
-      // The address of each login whose password a link removed and nobody has told yet, by the link's token.
-      const passwordRemovals = new Map<string, string>();
+      // Each login whose first link removed its password, or proved an address whose password stayed, that nobody has told yet, by the link's token.
+      const settledLogins = new Map<string, { outcome: 'removed' | 'kept'; email: string; userId: string }>();
       /**
-       * Tells the address of a login that this link removed its password, once the link's verify has answered. The removal
-       * has committed and the answer doesn't wait: a slow mail server never holds up the sign-in, and a failure is only logged.
+       * Tells the address of a login what this link did to its password, once the link's verify has answered: that it was
+       * removed, or that the login already has one. The change has committed and the answer doesn't wait: a slow mail server
+       * never holds up the sign-in, and a failure is only logged. The notice that a password was kept is audited once it was sent.
        */
-      function tellPasswordRemoved(token: string): void {
-        const email = passwordRemovals.get(token), send = options.sendPasswordRemoved;
-        passwordRemovals.delete(token);
-        if (email === undefined || !send) return;
+      function tellSettledLogin(token: string): void {
+        const settled = settledLogins.get(token);
+        settledLogins.delete(token);
+        if (settled === undefined) return;
+        // Staff can set a new password only where the gym has password sign-in.
+        const { email, userId } = settled, passwordLogin = config.tenancy === 'single' && passwordEnabled;
+        if (settled.outcome === 'removed') {
+          const send = options.sendPasswordRemoved;
+          if (!send) return;
+          void (async () => {
+            try { await send({ email, gymId: gym.gymId, passwordLogin }); }
+            catch (error) { logError('auth.password_removed_notice_failed', { gymId: gym.gymId }, error); }
+          })();
+          return;
+        }
+        const send = options.sendPasswordKept;
+        if (!send) return;
         void (async () => {
-          // Staff can set a new password only where the gym has password sign-in.
-          try { await send({ email, gymId: gym.gymId, passwordLogin: config.tenancy === 'single' && passwordEnabled }); }
-          catch (error) { logError('auth.password_removed_notice_failed', { gymId: gym.gymId }, error); }
+          try {
+            await send({ email, gymId: gym.gymId, userId, passwordLogin });
+            await scopedDatabase(database()).forGym(gym.gymId, (tx) =>
+              recordPasswordKeptNotice(tx, { gymId: gym.gymId, userId, clock: { now: () => new Date(now()) } }));
+          } catch (error) { logError('auth.password_kept_notice_failed', { gymId: gym.gymId }, error); }
         })();
       }
       // A working link proves the address of a login that was never verified. The app decides what such a login keeps, and
@@ -309,9 +331,9 @@ export function createAuthService(options: AuthServiceOptions) {
           if (url.pathname !== '/api/auth/magic-link/verify') return;
           const token = url.searchParams.get('token') ?? '', login = await linkLogin(token);
           if (!login || login.verified) return;
-          const removed = await scopedDatabase(database()).forGym(gym.gymId, (tx) =>
+          const outcome = await scopedDatabase(database()).forGym(gym.gymId, (tx) =>
             settleUnverifiedLogin(tx, { gymId: gym.gymId, userId: login.id, clock: { now: () => new Date(now()) } }));
-          if (removed) passwordRemovals.set(token, login.email);
+          if (outcome !== 'unchanged') settledLogins.set(token, { outcome, email: login.email, userId: login.id });
         },
       };
       /**
@@ -511,7 +533,7 @@ export function createAuthService(options: AuthServiceOptions) {
         const forwarded = headers(request);
         forwarded.delete('content-type'); forwarded.delete('content-length');
         const answer = forwardedAnswer(await routed(auth, new Request(verifyUrl(token, portalClaimCallback(typeof callback === 'string' ? callback : null, origin)), { method: 'GET', headers: forwarded })));
-        tellPasswordRemoved(token);
+        tellSettledLogin(token);
         // The page's own form always gets a page: for the verify's address limit, with when to retry (the verify spent
         // nothing). For any other error the page follows the token, not the status: the verify spends it before it looks
         // up the login and creates the session, so an error can come before the spend or after it. While the token's row
@@ -619,7 +641,7 @@ export function createAuthService(options: AuthServiceOptions) {
           try {
             response = await routed(google ? build(google) : auth, new Request(safeUrl, { method: request.method, headers: forwarded, ...(body ? { body } : {}) }));
           } finally { if (attemptId) attempts.delete(attemptId); if (switchId) switches.delete(switchId); }
-          if (path === '/magic-link/verify') tellPasswordRemoved(safeUrl.searchParams.get('token')!);
+          if (path === '/magic-link/verify') tellSettledLogin(safeUrl.searchParams.get('token')!);
           if (path === '/sign-in/email' && response.status === 200) response = await withStandingPassword(response);
           // Best effort: the session already exists, so a failed release only leaves this success counted like a failure.
           if (path === '/sign-in/email' && response.status === 200 && attempt?.reservation) await releaseAccountAttempt(database(), attempt.reservation).catch(() => undefined);
