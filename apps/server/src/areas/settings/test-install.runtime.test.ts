@@ -41,4 +41,11 @@ it('turns a test install\'s go-live switches off before any job runs, and leaves
   const off = { billingEnabled: false, memberEmailsEnabled: false, memberSmsEnabled: false };
   expect(await atWorkerStart).toEqual(off);
   expect(await switches(gymId)).toEqual(off);
+
+  // A suspended gym can be resumed while the process runs, so its switches go off at start too.
+  await runtime.stop();
+  runtime = undefined;
+  await db.forSystem(tx => tx.update(gyms).set({ ...on, status: 'suspended' }).where(eq(gyms.id, gymId)));
+  runtime = await startRuntime({ ...env(), LOCAL_TEST_MODE: 'true' });
+  expect(await switches(gymId)).toEqual(off);
 });

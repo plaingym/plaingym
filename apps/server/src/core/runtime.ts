@@ -422,7 +422,7 @@ export async function startRuntime(env: NodeJS.ProcessEnv = process.env, composi
   // sent first; a failure stops the start. A closed restore gate leaves the database alone: a restore ends with every
   // switch off.
   if (testInstall && !demo) {
-    const turnOff = () => turnOffSwitchesForTestInstall({ clock, gyms: () => listGyms() });
+    const turnOff = () => turnOffSwitchesForTestInstall({ clock });
     if (!gate) await turnOff();
     else if (!await gate.isClosed()) await gate.activity(turnOff);
   }
