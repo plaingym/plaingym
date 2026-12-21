@@ -59,7 +59,9 @@ Definitions, also explained on each widget:
   counts what its card and bank-debit payments still hold (not test-mode ones, and less what a lost dispute took), and
   any lesson counts one Stripe took in another currency, which the app can't refund. Those leave the count when their refund
   is recorded here: one made in the app or reported by Stripe's webhook, both only with Stripe connected again, or one
-  staff record as already refunded in Stripe, connected or not (`areas/billing/payments.README.md`). The answer names up to 20 of those invoices (`invoices`,
+  staff record as already refunded in Stripe, connected or not (`areas/billing/payments.README.md`). The payments of the
+  invoices that collected a lesson's lost payment again count too, on the invoice that holds them, so one lesson can have
+  two owed invoices and still counts once. The answer names up to 20 of those invoices (`invoices`,
   by invoice number), each with what it still owes back, and the panel links each one; `invoiceCount` counts every
   owed invoice, and the panel says how many it shows when it lists fewer; **All invoices owed back** opens the invoice list filtered to them (`refundOwed=cash`, built
   on the same owed lessons).

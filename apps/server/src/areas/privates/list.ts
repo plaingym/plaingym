@@ -3,7 +3,7 @@ import { and, asc, eq, gte, inArray, isNull, lt, type SQL } from 'drizzle-orm';
 // eslint-disable-next-line database/system-tables -- Self-join aliases of private_credit_entries (a booking's use row and its lot); no raw SQL.
 import { alias } from 'drizzle-orm/pg-core';
 import {
-  auditActor, auditEvents, forGym, forHousehold, invoices, members, privateBookings, privateCreditEntries, privateInstructors, privateLessonPackSales, privateLessonTypes,
+  auditActor, auditEvents, forGym, forHousehold, invoices, members, privateBookings, privateCreditEntries, privateInstructors, privateLessonTypes,
   RevisionConflictError, staffProfiles, writeAudit, type Transaction,
 } from '@plaingym/db';
 import { AppError, canMember, canStaff, type Clock, type StaffRole } from '@plaingym/shared';
@@ -18,7 +18,7 @@ import type { MemberHouseholdContext, PortalIdentity } from '../../core/interfac
 import { createMemberHouseholdContext } from '../members/household-users.context.js';
 import { householdReader, type HouseholdQueries } from '../portal/household.js';
 import { privateCancelTerms, privateCutoffAt, runtimeCancellation, type PrivateCancellation } from './cancel.js';
-import { privateCreditReturnWithheld } from './credits.js';
+import { privateCreditReturnWithheld, refundedPrivateSales } from './credits.js';
 
 export const privateBookingMarked = 'privates.booking.marked';
 /** A signed-in staff member. Without `privates.book` they reach only the bookings they teach. */
@@ -66,11 +66,9 @@ async function creditFacts(tx: Transaction, rows: readonly StaffRow[]) {
   if (sales.length) for (const entry of await tx.select({ saleId: privateCreditEntries.saleId, kind: privateCreditEntries.kind })
     .from(privateCreditEntries).where(and(inArray(privateCreditEntries.saleId, sales), inArray(privateCreditEntries.kind, ['reverse', 'reinstate']))))
     balance.set(entry.saleId!, (balance.get(entry.saleId!) ?? 0) + (entry.kind === 'reverse' ? 1 : -1));
-  // A sale whose invoice is refunded in full withholds the credit too, as returnPrivateCredit checks: a reversal that
+  // A sale refunded in full (`refundedInFull`) withholds the credit too, as returnPrivateCredit checks: a reversal that
   // found nothing left wrote no entry.
-  const refundedSales = new Set(sales.length ? (await tx.select({ saleId: privateLessonPackSales.id }).from(privateLessonPackSales)
-    .innerJoin(invoices, and(eq(invoices.gymId, privateLessonPackSales.gymId), eq(invoices.id, privateLessonPackSales.invoiceId)))
-    .where(and(inArray(privateLessonPackSales.id, sales), eq(invoices.status, 'refunded')))).map(row => row.saleId) : []);
+  const refundedSales = await refundedPrivateSales(tx, sales);
   return { withheld: (bookingId: string) => withheld.has(bookingId),
     refunded: (saleId: string | null) => saleId !== null && ((balance.get(saleId) ?? 0) > 0 || refundedSales.has(saleId)) };
 }

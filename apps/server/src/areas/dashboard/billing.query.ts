@@ -72,7 +72,7 @@ export function readBillingTotals(scope: typeof forGym, gymId: string, currency:
         select amount_cents from relevant_invoices where ${openDispute}
       ), owed_lessons as (${owedLessons(gymId)}
       ), owed as (
-        select currency, count(*) as count, sum(amount) as total from owed_lessons where amount > 0 group by currency
+        select currency, count(distinct id) as count, sum(amount) as total from owed_lessons where amount > 0 group by currency
       ), owed_invoice_rows as (
         select o.invoice_id, i.number, o.currency, sum(o.amount) as total from owed_lessons o
         join invoices i on i.gym_id = ${gymId} and i.id = o.invoice_id

@@ -76,6 +76,26 @@ describe('staff transition notices', () => {
     expect(text['en@example.invalid']).toMatch(/^A refund of \$25\.00 for invoice 7 failed/);
     expect(text['none@example.invalid']).toMatch(/^Um reembolso de US\$ 25,00 da fatura 7 falhou/);
   });
+  it.each([['class', 'The payment was for the class pack "Ten classes". Credits used: 3. Credits left: 7.', 'choose Adjust credits on the member\'s Packs tab to remove them. That takes the credits that expire first',
+    'O pagamento era do pacote de aulas "Ten classes". Créditos usados: 3. Créditos restantes: 7.', 'escolha Ajustar créditos na aba Pacotes do aluno para removê-los. Isso tira primeiro os créditos que vencem antes'],
+  ['private', 'The payment was for the private lesson pack "Ten classes". Lesson credits used: 3. Lesson credits left: 7.',
+    'choose Remove credits on the member\'s Private lessons tab',
+    'O pagamento era do pacote de aulas particulares "Ten classes". Créditos de aula usados: 3. Créditos de aula restantes: 7.',
+    'escolha Remover créditos na aba Aulas particulares do aluno']] as const)(
+    'names a %s pack whose payment was lost in a dispute, and where to review its credits', async (kind, en, enWhere, pt, ptWhere) => {
+      const f = await fixture(english);
+      await f.owner('en@example.invalid', 'en');
+      await f.owner('pt@example.invalid', 'pt-BR');
+      const lost = { ...f.notice(), reason: 'dispute_lost', disputeId: 'dp_language', reversedCents: 10000 } as const;
+      await f.notifications.staffNotice({ ...lost, pack: { kind, name: 'Ten classes', used: 3, unused: 7 } });
+      const text = Object.fromEntries(f.sent().map(message => [message.to, message.text]));
+      for (const part of [en, enWhere, 'The member keeps the credits left, so review the pack.']) expect(text['en@example.invalid']).toContain(part);
+      for (const part of [pt, ptWhere, 'O aluno mantém os créditos restantes, então revise o pacote.']) expect(text['pt@example.invalid']).toContain(part);
+      // Without a pack the notice says nothing about credits.
+      await f.notifications.staffNotice({ ...lost, disputeId: 'dp_other' });
+      expect(f.sent()).toHaveLength(4);
+      for (const message of f.sent().slice(2)) expect(message.text).not.toMatch(/credit|crédito/i);
+    });
   it('retries only the reader whose message was refused, in their language', async () => {
     const f = await fixture(english);
     await f.owner('a-pt@example.invalid', 'pt-BR');

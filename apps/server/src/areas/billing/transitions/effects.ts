@@ -17,6 +17,8 @@ import type { Payments, Refund } from '../../../infra/payments/index.js';
 import type { TransitionNotifications } from './notifications.js';
 import { retryAt } from '../runner/eligibility.js';
 import { createPackCredits } from '../packs/credits.js';
+import { paidPack } from '../packs/lost-payment.js';
+import { soldInvoiceId } from '../sale-invoices.js';
 import { refusedPayment, reviewDisputes, reviewEnd, reviewState } from '../refused-checkout.js';
 import { isTerminalDispute } from '../dispute-records.js';
 import type { PromotionNoticeOptions } from '../../bookings/bookings.js';
@@ -86,10 +88,15 @@ export function createTransitionEffects(options: TransitionEffectOptions) {
   /** The effect's invoice locked, then the effect's state read under that lock (every writer takes it). */
   async function lockedEffect(tx: Transaction, effectId: string) {
     const work = ((await readEffect(tx, effectId)) ?? notFound()).work as TransitionEffect;
+    // A failed refund can put back credits of the pack its invoice paid for. When the invoice only collects that sale's lost
+    // payment again, the sale's own invoice is locked too, and first, as everywhere (`lockSaleInvoices`).
+    const [named] = await tx.select({ id: invoices.id, collectsInvoiceId: invoices.collectsInvoiceId }).from(invoices).where(eq(invoices.id, work.invoiceId));
+    const soldId = named ? soldInvoiceId(named) : work.invoiceId;
+    const original = work.notice === 'refund_failed' && soldId !== work.invoiceId ? await lockInvoice(tx, soldId) : undefined;
     const invoice = await lockInvoice(tx, work.invoiceId);
     const row = (await readEffect(tx, effectId)) ?? notFound();
     const completed = row.completedAt !== null, dismissed = row.dismissedAt !== null;
-    return { work, invoice, completed, dismissed, resets: row.recoveryResets, staffRetried: row.staffRetriedAt !== null,
+    return { work, invoice, soldId, sold: original ?? invoice, completed, dismissed, resets: row.recoveryResets, staffRetried: row.staffRetriedAt !== null,
       // A completed or dismissed effect has no open exhaustion, whatever its column still holds.
       exhaustedAt: completed || dismissed ? null : row.exhaustedAt };
   }
@@ -216,7 +223,7 @@ export function createTransitionEffects(options: TransitionEffectOptions) {
   async function run(effectId: string, context: JobContext) {
     const { gymId } = context;
     const loaded = await scope(gymId, async tx => {
-      const { work, invoice, completed, dismissed } = await lockedEffect(tx, effectId);
+      const { work, invoice, soldId, sold, completed, dismissed } = await lockedEffect(tx, effectId);
       if (completed || dismissed) return null;
       const payment = work.paymentId ? (await tx.select().from(payments).where(eq(payments.id, work.paymentId)))[0] : undefined;
       if (payment && payment.invoiceId !== invoice.id) notFound();
@@ -240,14 +247,14 @@ export function createTransitionEffects(options: TransitionEffectOptions) {
         .from(invoiceLineItems).where(and(eq(invoiceLineItems.invoiceId, invoice.id), eq(invoiceLineItems.kind, 'membership'))) : [];
       // A class pack sale's credits: those not granted (an erased member), or those a full refund took back before it failed.
       const [sale] = work.kind === 'activate_memberships' || work.notice === 'credits_not_granted' || work.notice === 'refund_failed'
-        ? await tx.select().from(classPackSales).where(eq(classPackSales.invoiceId, invoice.id)) : [];
+        ? await tx.select().from(classPackSales).where(eq(classPackSales.invoiceId, sold.id)) : [];
       const reversedCredits = sale && work.notice === 'refund_failed'
         ? (await tx.select({ credits: classCreditEntries.credits }).from(classCreditEntries).where(and(
           eq(classCreditEntries.saleId, sale.id), eq(classCreditEntries.kind, 'reverse')))).reduce((total, row) => total - row.credits, 0) : 0;
       // A private lesson pack's standing reversal is put back here, under the invoice lock, unless the reversal sweep did
       // first. The notice names its credits only when this refund is the one that was reversed (it succeeded first) and,
       // once they are back, the one they were put back for: another failed refund's notice names none.
-      const reinstated = work.notice === 'refund_failed' ? await reinstatePrivateCredits(tx, gymId, clock, invoice, refund?.id) : undefined;
+      const reinstated = work.notice === 'refund_failed' ? await reinstatePrivateCredits(tx, gymId, clock, sold, refund?.id) : undefined;
       const privateCredits = reinstated && reversed ? reinstated : undefined;
       const [privateSale] = work.notice === 'private_credits_not_granted'
         ? await tx.select().from(privateLessonPackSales).where(eq(privateLessonPackSales.invoiceId, invoice.id)) : [];
@@ -260,8 +267,10 @@ export function createTransitionEffects(options: TransitionEffectOptions) {
         await markCompleted(tx, effectId, clock.now());
         return null;
       }
+      // The pack the lost payment was for, also when it was one that collected an earlier loss again.
+      const pack = lost ? await paidPack(tx, soldId, clock.now()) : undefined;
       const retryStopped = work.kind === 'retry' && invoice.retriesStoppedAt;
-      return { lost, work, invoice, payment, refund, refunded, reversed, attempt, latestAttempt, lines, sale, reversedCredits, retryStopped,
+      return { lost, pack, soldId, work, invoice, payment, refund, refunded, reversed, attempt, latestAttempt, lines, sale, reversedCredits, retryStopped,
         missingRefundFound, foundRefundFailed, privateCredits, privateSale, refusedCheckout };
     });
     if (!loaded) return;
@@ -279,7 +288,7 @@ export function createTransitionEffects(options: TransitionEffectOptions) {
       if (sale) await credits.grant(gymId, invoice.id);
       await options.afterInvoicePaid?.(gymId, invoice.id);
     } else if (work.kind === 'reverse_credits') {
-      await credits.reverse(gymId, invoice.id);
+      await credits.reverse(gymId, invoice.id, work.collectedAgain);
     } else if (work.kind === 'dunning') {
       const bankFailure = work.bankCode || work.checkoutBankFailure;
       // Only an assignment invoice can be a past-due one-off: a bank failure made it past due.
@@ -319,7 +328,8 @@ export function createTransitionEffects(options: TransitionEffectOptions) {
           await options.notifications.staffNotice({ ...data, reason: 'checkout_disputed', checkout: review });
       } else if (work.notice === 'dispute_lost') {
         if (!loaded.lost?.reversedCents || !work.disputeId) throw new Error('Lost dispute notice has no dispute');
-        await options.notifications.staffNotice({ ...data, reason: 'dispute_lost', disputeId: work.disputeId, reversedCents: loaded.lost.reversedCents });
+        await options.notifications.staffNotice({ ...data, reason: 'dispute_lost', disputeId: work.disputeId, reversedCents: loaded.lost.reversedCents,
+          ...(loaded.pack ? { pack: loaded.pack } : {}) });
       } else if (work.notice === 'refund_canceled') {
         if (!refund) throw new Error('Canceled refund notice has no refund');
         await options.notifications.staffNotice({ ...data, reason: 'refund_canceled', refund });
@@ -344,7 +354,7 @@ export function createTransitionEffects(options: TransitionEffectOptions) {
       else if (refund) {
         // A full refund that succeeded before a private lesson pack's grant ran left no credits to take back; with the
         // invoice paid again, the pack is granted now (once).
-        await privatePacks.grant(gymId, invoice.id);
+        await privatePacks.grant(gymId, loaded.soldId);
         await options.notifications.staffNotice({ ...data, reason: 'refund_failed', refund, reversed,
           ...(reversedCredits > 0 ? { reversedCredits } : {}), ...(privateCredits ? { privateCredits } : {}) });
       } else throw new Error('Failed refund notice has no refund');

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, eq, isNull, or } from 'drizzle-orm';
-import { classCreditEntries, classPackSales, forGym, uuidv7 } from '@plaingym/db';
+import { classCreditEntries, classPackSales, forGym, invoices, uuidv7 } from '@plaingym/db';
 import { addDays, localDate, localMidnight } from '@plaingym/shared/time';
 import { clock as defaultClock } from '../../../core/clock.js';
 import { gymSettingsAccessor } from '../../settings/settings.js';
 import type { CatalogSettingsOptions } from '../catalog.js';
+import { collectingInvoices, refundedInFull, soldInvoiceId } from '../sale-invoices.js';
 import { audit, effect, hasCreditReversal, lockInvoice, systemContext as system } from '../transitions/store.js';
 import { markLeadWon } from '../../leads/stages.js';
 import { promoteWaitlistForMember, type PromotionNoticeOptions } from '../../bookings/bookings.js';
@@ -26,7 +27,7 @@ export function createPackCredits(options: CatalogSettingsOptions & PromotionNot
         if (!sale) return;
         const member = await lockMemberCredits(tx, sale.memberId);
         // A failed full refund can reopen a paid invoice. It must not resurrect a skipped grant either.
-        if (await hasCreditReversal(tx, invoice.id)) return;
+        if (await hasCreditReversal(tx, invoice.id) || (await refundedInFull(tx, [invoice])).has(invoice.id)) return;
         if (!invoice.paidAt) throw new Error('Paid pack invoice has no payment time');
         // A member erased before the pack was paid can't use credits: staff are told, once, so they can refund the payer.
         if (member.anonymizedAt) {
@@ -53,12 +54,18 @@ export function createPackCredits(options: CatalogSettingsOptions & PromotionNot
       // New credits may let the member book again: a prospect, or a pack holder whose credits ran out.
       if (granted) await promoteWaitlistForMember(gymId, granted, { scope, clock, notices: options.promotionNotices });
     },
-    /** Called only by the durable full-refund effect; a later failed refund never cancels this reversal. */
-    async reverse(gymId: string, invoiceId: string) {
+    /**
+     * Called only by the durable refund effect; a later failed refund never cancels this reversal. `invoiceId` is the
+     * sale's invoice or one that collects its lost payment again. With any of those, now or when the effect was queued
+     * (`collectedAgain`), credits go only once the sale stands refunded in full across all of them (`refundedInFull`).
+     */
+    async reverse(gymId: string, invoiceId: string, collectedAgain = false) {
       await scope(gymId, async tx => {
-        await lockInvoice(tx, invoiceId);
-        const sale = (await tx.select().from(classPackSales).where(eq(classPackSales.invoiceId, invoiceId)))[0];
+        const [named] = await tx.select({ id: invoices.id, collectsInvoiceId: invoices.collectsInvoiceId }).from(invoices).where(eq(invoices.id, invoiceId));
+        const invoice = await lockInvoice(tx, named ? soldInvoiceId(named) : invoiceId);
+        const sale = (await tx.select().from(classPackSales).where(eq(classPackSales.invoiceId, invoice.id)))[0];
         if (!sale) return;
+        if ((collectedAgain || (await collectingInvoices(tx, [invoice.id])).length) && !(await refundedInFull(tx, [invoice])).has(invoice.id)) return;
         await lockMemberCredits(tx, sale.memberId);
         const grant = (await tx.select().from(classCreditEntries).where(and(eq(classCreditEntries.memberId, sale.memberId),
           eq(classCreditEntries.saleId, sale.id), eq(classCreditEntries.kind, 'grant'), isNull(classCreditEntries.lotId))))[0];

@@ -98,6 +98,9 @@ Of a payment staff recorded from a Checkout that didn't match its invoice, only 
 left to staff the same way without a disconnect, as soon as the lesson is cancelled (`stripeOnly`,
 `processorPaymentsForStaff`). The alert then says why, and asks for the whole payment. Nothing is owed once Stripe
 refunded all of it or staff recorded that.
+The amount covers the lesson's invoice and those that collected its lost payment again (`saleInvoices`,
+`../sale-invoices.ts`). The alert names and links the first of them that still holds money; the billing dashboard names
+each.
 
 Delivery keys are `billing.alert.card_expiry:<paymentMethodId>:<dueOn>`,
 `billing.alert.dispute:<disputeId>` and `billing.alert.private_refund_owed:<bookingId>`. The queue hashes each together with the job

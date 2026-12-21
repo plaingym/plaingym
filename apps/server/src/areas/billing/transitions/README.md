@@ -218,6 +218,9 @@ of it before, as with a returned bank debit:
   One whose whole amount a refund took before it was sent, or whose payment a switch to live marked as a test one, says
   nothing and completes under the invoice's lock. If that refund then fails, the reversal comes back and queues the notice
   again, unless one is still to be sent or staff dismissed it. The delivery key is the dispute's, so nobody gets two.
+* When the payment was for a class pack or private lesson pack, also through an invoice that collected an earlier loss
+  again, the notice names the pack and its credits used and left, and asks staff to review it (`paidPack`,
+  `../packs/lost-payment.ts`). Nothing takes those credits back by itself.
 
 A dispute that was already lost when the app was upgraded is final, so it gets no reversal. Staff collect reversed money
 again with a new invoice (`../payments.README.md`, Collecting a reversed payment again).

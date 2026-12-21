@@ -9,6 +9,7 @@ import { refundLostToDispute, type RefundTransition, type ProcessorRefundTransit
   from '../../../core/interfaces/invoice-transitions.js';
 import { lostToDispute } from '../alerts/refund-owed.js';
 import { chargedAmounts, excessCents, excessRefunds, recordedCheckouts, unrefundable, type RefusedCheckout } from '../refused-checkout.js';
+import { collectingInvoices, soldInvoiceId } from '../sale-invoices.js';
 import { settleReversals } from './disputes.js';
 import { findEffect } from './effect-rows.js';
 import { pastRefundWindow, sameRefund } from './lapsed-refunds.js';
@@ -167,10 +168,13 @@ async function refundedStatus(tx: Transaction, context: MutationContext, clock: 
     await tx.update(invoices).set({ status: next.status, ...(first ? { firstRefundedAt: at } : {}) }).where(eq(invoices.id, invoice.id));
     await audit(tx, context, clock, lowered ? 'billing.invoice.refund_reversed' : 'billing.invoice.refunded', 'invoice',
       invoice.id, snapshot(next), snapshot(invoice));
-    if (next.status === 'refunded' && (await tx.select({ id: classPackSales.id }).from(classPackSales)
-      .where(eq(classPackSales.invoiceId, invoice.id)).limit(1)).length)
-      await effect(tx, context, clock, { kind: 'reverse_credits', invoiceId: invoice.id });
   }
+  // A class pack's credits. Once its lost payment was collected again, a refund of any of its invoices can be the one that
+  // leaves the gym nothing of the sale. Another of them may be refunded right now, so the effect decides, after both.
+  const soldId = soldInvoiceId(invoice), again = soldId !== invoice.id || (await collectingInvoices(tx, [soldId])).length > 0;
+  if ((again || next.status === 'refunded' && next.status !== invoice.status)
+    && (await tx.select({ id: classPackSales.id }).from(classPackSales).where(eq(classPackSales.invoiceId, soldId)).limit(1)).length)
+    await effect(tx, context, clock, { kind: 'reverse_credits', invoiceId: invoice.id, ...(again ? { collectedAgain: true } : {}) });
   return next;
 }
 

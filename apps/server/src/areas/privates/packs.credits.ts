@@ -10,6 +10,7 @@ import { notFound, type MutationContext } from '../../core/interfaces/common.js'
 import { gymSettingsAccessor } from '../settings/settings.js';
 import type { CatalogSettingsOptions } from '../billing/catalog.js';
 import { paymentConflict } from '../billing/payments.errors.js';
+import { refundedInFull, saleInvoices as invoicesOfSale } from '../billing/sale-invoices.js';
 import { audit, effect, lockInvoice, recorded, systemContext as system, type InvoiceRow } from '../billing/transitions/store.js';
 import { markLeadWon } from '../leads/stages.js';
 import { lockMemberPrivateCredits, privateCreditReturnWithheld, saleReversal, type PrivateCreditEntry } from './credits.js';
@@ -80,8 +81,9 @@ const reinstatedAudits = async (tx: Transaction, saleId: string) => (await tx.se
  * full, puts the standing reversal back on the sale's lot: one `reinstate` entry of exactly what it took, and the
  * `privates.credits.reinstated` audit. A sale reversed again later can be put back again. Credits used before the
  * reversal stay used; a lesson cancelled while it stood gets the credit it was refused (`privates.credits.return_withheld`)
- * and reads as returned, unless the lot has expired. A member erased since gets nothing back. The caller holds the
- * invoice lock (the member lock comes second). The audit's `refundId` is the refund whose failure undid the full refund
+ * and reads as returned, unless the lot has expired. A member erased since gets nothing back. `invoice` is the sale's own,
+ * also when the refund that failed was of one that collected its lost payment again, and the caller holds its lock (the
+ * member lock comes second). The audit's `refundId` is the refund whose failure undid the full refund
  * (see `reversedRefund`), whichever caller puts the credits back: the `refund_failed` staff notice effect or the
  * reversal sweep.
  *
@@ -109,7 +111,9 @@ async function putBack(tx: Transaction, gymId: string, clock: Clock, invoice: In
   : Promise<{ credits: number; reinstated: boolean; expired?: boolean; refundId?: string | null } | undefined> {
   const member = await lockMemberPrivateCredits(tx, sale.memberId);
   const reversal = await saleReversal(tx, sale.id);
-  const paidAgain = ['paid', 'partially_refunded'].includes(invoice.status) && !member.anonymizedAt;
+  // A refunded invoice can still have its money held by one that collected its lost payment again.
+  const paidAgain = ['paid', 'partially_refunded', 'refunded'].includes(invoice.status) && !member.anonymizedAt
+    && !(await refundedInFull(tx, [invoice])).has(invoice.id);
   if (!reversal.standing) {
     if (paidAgain) await returnUnreversed(tx, gymId, clock, invoice, sale);
     return undefined;
@@ -146,7 +150,7 @@ async function returnUnreversed(tx: Transaction, gymId: string, clock: Clock, in
 }
 
 /**
- * The refund a standing reversal is put back for: the first of the invoice's refunds whose success was reversed
+ * The refund a standing reversal is put back for: the first refund of the sale's invoices whose success was reversed
  * (`billing.refund.reversed`) at or after the reversal was written and that no earlier reinstatement of the sale names.
  * A refund that never succeeded has no such audit, so it is never the one. Null when none matches.
  */
@@ -156,9 +160,10 @@ async function reversedRefund(tx: Transaction, invoiceId: string, saleId: string
     .orderBy(desc(privateCreditEntries.createdAt), desc(privateCreditEntries.id)).limit(1);
   if (!standing) return null;
   const named = new Set((await reinstatedAudits(tx, saleId)).map(row => row.refundId));
+  const sale = (await invoicesOfSale(tx, invoiceId)).map(row => row.id);
   const failed = await tx.select({ refundId: auditEvents.targetId }).from(auditEvents)
     .innerJoin(refunds, eq(refunds.id, auditEvents.targetId)).innerJoin(payments, eq(payments.id, refunds.paymentId))
-    .where(and(eq(auditEvents.action, refundReversed), eq(auditEvents.targetType, 'refund'), eq(payments.invoiceId, invoiceId),
+    .where(and(eq(auditEvents.action, refundReversed), eq(auditEvents.targetType, 'refund'), inArray(payments.invoiceId, sale),
       gte(auditEvents.createdAt, standing.createdAt)))
     .orderBy(asc(auditEvents.createdAt), asc(auditEvents.id));
   return failed.find(row => !named.has(row.refundId))?.refundId ?? null;
@@ -220,7 +225,7 @@ export function createPrivatePackCredits(options: CatalogSettingsOptions = {}) {
         // A failed full refund can return the invoice to paid: its staff notice effect or the reversal sweep puts a
         // standing reversal back (`reinstatePrivateCredits`), so a grant never writes reversed credits a second time. A reversal that found no
         // lot wrote no entry, so it doesn't block the grant once the invoice is paid again.
-        if ((await saleReversal(tx, sale.id)).standing) return;
+        if ((await saleReversal(tx, sale.id)).standing || (await refundedInFull(tx, [invoice])).has(invoice.id)) return;
         if (!invoice.paidAt) throw new Error('Paid private lesson pack invoice has no payment time');
         // A member erased before the pack was paid can't use credits: staff are told, once, so they can refund the payer.
         if (member.anonymizedAt) {
@@ -260,7 +265,8 @@ export function createPrivatePackCredits(options: CatalogSettingsOptions = {}) {
       });
     },
     /**
-     * After a sale's invoice is refunded in full, takes back what is left of its lot: one `reverse` entry, unless a reversal
+     * After a sale is refunded in full (`refundedInFull`, so also through the invoices that collected its lost payment
+     * again, and never by a lost dispute), takes back what is left of its lot: one `reverse` entry, unless a reversal
      * already stands (one put back after its refund failed doesn't, so a later full refund reverses again). Used and expired
      * credits stay used. With nothing left it writes no entry, only the audit (once). Answers 1 when it reversed.
      */
@@ -270,7 +276,7 @@ export function createPrivatePackCredits(options: CatalogSettingsOptions = {}) {
           .where(eq(privateLessonPackSales.id, saleId));
         if (!found) return 0;
         const invoice = await lockInvoice(tx, found.invoiceId);
-        if (invoice.status !== 'refunded') return 0;
+        if (!(await refundedInFull(tx, [invoice])).has(invoice.id)) return 0;
         const sale = (await tx.select().from(privateLessonPackSales).where(eq(privateLessonPackSales.id, saleId)))[0]!;
         await lockMemberPrivateCredits(tx, sale.memberId);
         if ((await saleReversal(tx, sale.id)).standing) return 0;

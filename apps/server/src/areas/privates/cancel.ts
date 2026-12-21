@@ -25,7 +25,8 @@ import type { PaymentService } from '../billing/payments.js';
 import { chargedAmounts, recordedCheckouts, unrefundable } from '../billing/refused-checkout.js';
 import { refundsSending } from '../billing/transitions/lapsed-refunds.js';
 import { applyRefund } from '../billing/transitions/refunds.js';
-import { lockInvoice } from '../billing/transitions/store.js';
+import { byInvoice, lockSaleInvoices, saleInvoices } from '../billing/sale-invoices.js';
+import { lockInvoice, type InvoiceRow } from '../billing/transitions/store.js';
 import { readPrivateLessonRules } from '../settings/private-lessons.js';
 import { lastStripeDisconnect, stripeDisconnectedSince } from '../settings/stripe-disconnected.js';
 import { lockMemberPrivateCredits, returnPrivateCredit } from './credits.js';
@@ -118,11 +119,14 @@ export const isTestPayment = (payment: Pick<typeof payments.$inferSelect, 'metho
  * Whether the invoice has card or bank-debit payments and the app refunds none of them: each was made in Stripe test mode,
  * or the bank repaid all of it through a lost dispute, or its refunds and what a lost dispute took leave none of it and no
  * refund of it is pending (staff refunded the rest of a payment a dispute took part of), or Stripe took it in another
- * currency, so staff refund it there.
+ * currency, so staff refund it there. The payments of the invoices that collected a lost one again count too, and while one
+ * of those is unpaid the job still has it to void.
  */
-async function nothingToSend(tx: Transaction, invoiceId: string) {
-  const processor = (await tx.select().from(payments).where(eq(payments.invoiceId, invoiceId))).filter(row => !isManualPayment(row.method));
-  const lost = await lostToDispute(tx, invoiceId), charged = await chargedAmounts(tx, invoiceId), checkouts = await recordedCheckouts(tx, invoiceId);
+async function nothingToSend(tx: Transaction, sale: readonly InvoiceRow[]) {
+  if (sale.slice(1).some(row => unsettled(row.status))) return false;
+  const ids = sale.map(row => row.id);
+  const processor = (await tx.select().from(payments).where(inArray(payments.invoiceId, ids))).filter(row => !isManualPayment(row.method));
+  const lost = await byInvoice(tx, ids, lostToDispute), charged = await byInvoice(tx, ids, chargedAmounts), onlyStripe = await byInvoice(tx, ids, stripeOnlyOf);
   const made = processor.length ? (await tx.select().from(refunds).where(inArray(refunds.paymentId, processor.map(row => row.id))))
     .filter(refund => !refundReleased(refund)) : [];
   const settled = (row: typeof processor[number]) => {
@@ -130,11 +134,22 @@ async function nothingToSend(tx: Transaction, invoiceId: string) {
     return !own.some(refund => refund.status === 'pending')
       && charged(row) - lost(row) - own.reduce((sum, refund) => sum + refund.amountCents, 0) <= 0;
   };
-  return processor.length > 0 && processor.every(row => isTestPayment(row) || stripeOnly(row, checkouts) || lost(row) >= charged(row) || settled(row));
+  return processor.length > 0 && processor.every(row => isTestPayment(row) || onlyStripe(row) || lost(row) >= charged(row) || settled(row));
 }
-/** Whether Stripe took the payment in another currency than the invoice's, so the app can't refund it (`unrefundable`). */
-export const stripeOnly = (payment: typeof payments.$inferSelect, checkouts: Awaited<ReturnType<typeof recordedCheckouts>>) =>
-  unrefundable(payment, checkouts.get(payment.paymentIntentId ?? '')).stripeOnly;
+/** Which of an invoice's payments Stripe took in another currency than the invoice's, so the app can't refund them (`unrefundable`). */
+export async function stripeOnlyOf(tx: Transaction, invoiceId: string) {
+  const checkouts = await recordedCheckouts(tx, invoiceId);
+  return (payment: typeof payments.$inferSelect) => unrefundable(payment, checkouts.get(payment.paymentIntentId ?? '')).stripeOnly;
+}
+const unpaid = (status: string) => ['open', 'past_due', 'draft'].includes(status);
+/** An invoice that can still be paid: unpaid, or its bank debit is under way. */
+const unsettled = (status: string) => unpaid(status) || status === 'processing';
+/** Whether handing the refund to staff now would leave them something: card or bank money these invoices hold, or a refund Stripe never answered for. */
+async function leavesToStaff(tx: Transaction, sale: readonly InvoiceRow[]) {
+  for (const { id } of sale)
+    if ((await processorPaymentsHeld(tx, id)).some(row => row.amountCents > 0) || (await unansweredRefunds(tx, id)).length) return true;
+  return false;
+}
 
 type RefundCommand = typeof privateBookingRefunds.$inferSelect;
 /**
@@ -183,27 +198,33 @@ export function createPrivateCancellation(options: PrivateCancelOptions = {}) {
    * answered for is still owed: its row is released as missing, so nothing sends it again, and a refund Stripe reports
    * later is still recorded. One a request may be sending right now can't be released yet: the job (`inJob`) throws and
    * tries again. With no such payment left to repay, the job completes the command for the manual payments alone, or the
-   * cancellation does when a dispute was lost. False when Stripe stayed connected, or when the command is left to the job.
+   * cancellation does when a dispute was lost. False when Stripe stayed connected, or when the command is left to the job:
+   * also when nothing is held yet and an invoice that collects the lost payment again can still be paid.
    */
   async function leaveToStaff(transaction: JobTransaction, command: RefundCommand, inJob = false) {
     const { tx, gymId } = transaction;
     if (!await stripeDisconnectedSince(tx, gymId, command.createdAt)) return false;
-    const invoice = await lockInvoice(tx, command.invoiceId);
+    const sale = await lockSaleInvoices(tx, command.invoiceId), [invoice, ...collecting] = sale;
     // Another run may have handed it over while this one waited: a refund staff started since then isn't this one's.
     const [current] = await tx.select({ completedAt: privateBookingRefunds.completedAt }).from(privateBookingRefunds).where(eq(privateBookingRefunds.id, command.id));
     if (current?.completedAt) return true;
-    const unanswered = await unansweredRefunds(tx, invoice.id);
+    const unanswered: (Awaited<ReturnType<typeof unansweredRefunds>>[number] & { of: InvoiceRow })[] = [];
+    for (const of of sale) for (const row of await unansweredRefunds(tx, of.id)) unanswered.push({ ...row, of });
     if ((await refundsSending(tx, clock, unanswered.map(row => row.id))).size) {
       if (inJob) throw new Error('A refund request for this payment is still being sent to Stripe');
       return false;
     }
-    for (const row of unanswered) await applyRefund(tx, system(gymId), clock, invoice, { invoiceId: invoice.id, paymentId: row.paymentId,
+    for (const row of unanswered) await applyRefund(tx, system(gymId), clock, row.of, { invoiceId: row.of.id, paymentId: row.paymentId,
       refundId: row.id, amountCents: row.amountCents, currency: row.currency, status: 'failed' }, { handedOver: true }, []);
-    const held = await processorPaymentsHeld(tx, invoice.id);
+    const held: Awaited<ReturnType<typeof processorPaymentsHeld>> = [];
+    for (const { id } of sale) held.push(...await processorPaymentsHeld(tx, id));
     if (held.every(row => row.amountCents <= 0)) {
+      if (collecting.some(row => unsettled(row.status))) return false;
       // Nothing may be sent here either: a payment whose dispute was lost still holds its money, but the bank repaid it.
       // So that one isn't left to the job, which a reconnect could come before. A bank debit in progress still is.
-      if (!inJob && (!await lostDisputePayment(tx, invoice.id) || invoice.status === 'processing')) return false;
+      let lost = false;
+      for (const { id } of sale) lost ||= await lostDisputePayment(tx, id) !== null;
+      if (!inJob && (!lost || invoice.status === 'processing')) return false;
       await completeRefund(transaction, command, false);
       return true;
     }
@@ -237,8 +258,9 @@ export function createPrivateCancellation(options: PrivateCancelOptions = {}) {
       const { tx } = transaction;
       const [found] = await tx.select().from(privateBookings).where(eq(privateBookings.id, input.bookingId));
       if (!found || (actor.kind === 'portal' && !actor.memberIds.includes(found.memberId))) notFound();
-      // Lock order for private lesson writes: invoice, household, member, instructor, booking.
-      const invoice = found.invoiceId ? await lockInvoice(tx, found.invoiceId) : null;
+      // Lock order for private lesson writes: invoice (with those that collect its lost payment again), household, member,
+      // instructor, booking.
+      const invoice = found.invoiceId ? (await lockSaleInvoices(tx, found.invoiceId))[0] : null;
       const member = await lockMemberPrivateCredits(tx, found.memberId);
       // After the member lock, as a portal booking checks it, so a member erasure can't interleave.
       if (actor.kind === 'portal') await requirePortalStudent(tx, { gymId, userId: actor.identity.userId }, actor.identity, member, 'cancel');
@@ -321,37 +343,51 @@ export function createPrivateCancellation(options: PrivateCancelOptions = {}) {
    * currency, which only Stripe can refund: completing the command queues one billing alert telling staff what to give
    * back. After a Stripe disconnect nothing is sent and that alert covers the other card and bank-debit payments too
    * (`leaveToStaff`); an outage or a refused key is retried.
+   *
+   * The invoices staff made to collect a lost payment again (`saleInvoices`) paid for the same lesson: their payments are
+   * refunded the same way, and one still unpaid is voided, also when the refund was already left to staff. One that can't
+   * be voided yet, or that a bank debit is paying, fails the job after everything else is done, so it tries again, and so
+   * does a payment whose refund fails.
    */
   async function settleRefund(gymId: string, bookingId: string) {
     const [command] = await scope(gymId, tx => tx.select().from(privateBookingRefunds).where(eq(privateBookingRefunds.bookingId, bookingId)));
-    if (!command || command.completedAt) return;
+    if (!command) return;
     const service = paymentService(), context = system(gymId);
     // The command's foreign key keeps its invoice.
-    const [invoice] = await scope(gymId, tx => tx.select({ status: invoices.status }).from(invoices).where(eq(invoices.id, command.invoiceId)));
+    const [invoice, ...collecting] = await scope(gymId, tx => saleInvoices(tx, command.invoiceId));
     if (!invoice) notFound();
+    let waiting: unknown;
+    for (const row of collecting) {
+      if (row.status === 'processing') waiting ??= new Error('An invoice that collects the payment again is waiting for a bank debit');
+      if (unpaid(row.status)) {
+        try { await service.voidInvoice(context, row.id, { reason: privateCancelReason }); } catch (error) { waiting ??= error; }
+      }
+    }
+    const settled = () => { if (waiting !== undefined) throw waiting; };
+    if (command.completedAt) return settled();
     if (invoice.status === 'processing') throw new Error('The invoice is waiting for a bank debit');
     // A bank debit that failed leaves the invoice unpaid: nothing to refund, so it is voided.
-    if (['open', 'past_due', 'draft'].includes(invoice.status)) await service.voidInvoice(context, command.invoiceId, { reason: privateCancelReason });
+    if (unpaid(invoice.status)) await service.voidInvoice(context, command.invoiceId, { reason: privateCancelReason });
     // Under the invoice lock, so a staff refund being reserved is either counted or not yet made.
     if (await withJobTransaction(scope, gymId, async transaction => {
       await lockInvoice(transaction.tx, command.invoiceId);
       return leaveToStaff(transaction, command, true);
-    })) return;
+    })) return settled();
     const paidRows = await scope(gymId, async tx => {
-      const settled = await recordedCheckouts(tx, command.invoiceId);
-      return (await tx.select().from(payments).where(eq(payments.invoiceId, command.invoiceId)).orderBy(asc(payments.id)))
-        .filter(row => !isManualPayment(row.method) && !isTestPayment(row) && !stripeOnly(row, settled));
+      const ids = [invoice, ...collecting].map(row => row.id), onlyStripe = await byInvoice(tx, ids, stripeOnlyOf);
+      return (await tx.select().from(payments).where(inArray(payments.invoiceId, ids)).orderBy(asc(payments.id)))
+        .filter(row => !isManualPayment(row.method) && !isTestPayment(row) && !onlyStripe(row));
     });
-    for (const payment of paidRows) {
+    const refundRest = async (payment: typeof paidRows[number]) => {
       const existing = () => scope(gymId, async tx => {
         const rows = await tx.select().from(refunds).where(eq(refunds.paymentId, payment.id)).orderBy(asc(refunds.id));
-        const lost = (await lostToDispute(tx, command.invoiceId))(payment), charged = (await chargedAmounts(tx, command.invoiceId))(payment);
+        const lost = (await lostToDispute(tx, payment.invoiceId))(payment), charged = (await chargedAmounts(tx, payment.invoiceId))(payment);
         return { rows, lost, charged,
           left: charged - lost - rows.filter(row => !refundReleased(row)).reduce((sum, row) => sum + row.amountCents, 0) };
       });
       const before = await existing();
       // The bank repaid it all, and a refund of it still unanswered isn't sent again: the hourly check settles it.
-      if (before.lost >= before.charged) continue;
+      if (before.lost >= before.charged) return;
       // Only one the processor never answered for: a refund it holds as pending settles through its webhook.
       const unanswered = before.rows.filter(row => row.status === 'pending' && row.processorId === null && row.reason === privateCancelReason);
       // Reserved before the dispute was lost, for more than it left: the job tries again once the hourly check has settled it.
@@ -360,8 +396,17 @@ export function createPrivateCancellation(options: PrivateCancelOptions = {}) {
         await service.refund(context, payment.id, { amountCents: pending.amountCents, currency: payment.currency, reason: privateCancelReason });
       const { left } = await existing();
       if (left > 0) await service.refund(context, payment.id, { amountCents: left, currency: payment.currency, reason: privateCancelReason });
-    }
-    await withJobTransaction(scope, gymId, transaction => completeRefund(transaction, command, false));
+    };
+    // One Stripe refuses must not hold back the others: the job fails after them, and tries only what's left again.
+    for (const payment of paidRows) try { await refundRest(payment); } catch (error) { waiting ??= error; }
+    settled();
+    await withJobTransaction(scope, gymId, async transaction => {
+      // Under the lock no new one can be made: one staff made while this ran is voided or refunded by the next run.
+      const [, ...now] = await lockSaleInvoices(transaction.tx, command.invoiceId);
+      if (now.some(row => unsettled(row.status) || !collecting.some(({ id }) => id === row.id)))
+        throw new Error('The payment is being collected again on a new invoice');
+      await completeRefund(transaction, command, false);
+    });
   }
 
   /**
@@ -373,7 +418,8 @@ export function createPrivateCancellation(options: PrivateCancelOptions = {}) {
    * lost dispute took, in full and with no refund pending): the cash beside them was never reported, and finishing the job sends nothing.
    *
    * Queueing a failed job again takes it, and its acknowledgement, out of System health. So one whose invoice still waits
-   * for a bank debit, which can't finish, is left alone, and one that failed after the latest disconnect waits a day.
+   * for a bank debit, which can't finish, is left alone, and one that failed after the latest disconnect waits a day. While
+   * the debit pays an invoice that collects a lost payment again, a disconnect still hands staff what the others hold.
    */
   async function resumeRefunds(gymId: string) {
     const { bookingIds, disconnectedAt } = await scope(gymId, async tx => {
@@ -381,8 +427,12 @@ export function createPrivateCancellation(options: PrivateCancelOptions = {}) {
         .innerJoin(invoices, eq(invoices.id, privateBookingRefunds.invoiceId))
         .where(and(isNull(privateBookingRefunds.completedAt), ne(invoices.status, 'processing'))).orderBy(asc(privateBookingRefunds.id));
       const left: string[] = [];
-      for (const { command } of open)
-        if (await stripeDisconnectedSince(tx, gymId, command.createdAt) || await nothingToSend(tx, command.invoiceId)) left.push(command.bookingId);
+      for (const { command } of open) {
+        const sale = await saleInvoices(tx, command.invoiceId);
+        const disconnected = await stripeDisconnectedSince(tx, gymId, command.createdAt);
+        if (sale.some(row => row.status === 'processing') && !(disconnected && await leavesToStaff(tx, sale))) continue;
+        if (disconnected || await nothingToSend(tx, sale)) left.push(command.bookingId);
+      }
       return { bookingIds: left, disconnectedAt: left.length ? await lastStripeDisconnect(tx, gymId) : undefined };
     });
     for (const bookingId of bookingIds) await withJobTransaction(scope, gymId, async transaction => {

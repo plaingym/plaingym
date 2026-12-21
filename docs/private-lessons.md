@@ -167,6 +167,12 @@ Packs are a catalog of their own, apart from class packs. Owners and admins set 
   and can't be used; another failed refund's email names none. If the email's work never runs, credits
   the refund took back are still put back, credits of lessons cancelled meanwhile come back, and a pack's
   credits never added are added, within 15 minutes. A later full refund takes them back again.
+* **Lost disputes.** When the bank takes a pack's payment back through a lost dispute, the member keeps the pack's
+  credits. The email that tells owners and admins about the loss names the pack and how many of its credits are used
+  and left, so they can review it and remove credits by hand (below). If staff collect the lost payment again on a new
+  invoice (**Collect again**), refunding that invoice counts as a refund of the pack: once the pack's whole price has
+  been refunded and the gym holds none of its money, the credits left are taken back as above. After a dispute over part
+  of the payment, that means refunding both invoices.
 * **Removing credits.** Owners, admins and front desk can take unused credits back without a refund: **Remove
   credits** beside a pack's credits, or beside the new credit of a lesson the gym cancelled, on the member's
   **Private lessons** tab, with how many and a reason. Removed credits can't be put back, no money is refunded
@@ -306,6 +312,12 @@ owners, admins and front desk get one email ("Cash or check owed back for a canc
 lesson, the student and the amount owed back, to hand it back and then record the refund on the invoice. That email
 needs the gym's email settings, and isn't sent once the refund is recorded. Either way, the billing dashboard counts
 the lesson under "Owed back for cancelled private lessons" until staff record its refund.
+
+When a lost dispute took the lesson's payment and staff collected it again on a new invoice (**Collect again**), that
+invoice belongs to the lesson too. If it's paid, its payment comes back in the same ways: a card or bank payment is
+refunded automatically, and a cash or check payment is owed back by the gym on that invoice. If it's still unpaid, it's
+voided. If a bank debit is still paying it, the refund waits for the debit. The student never gets back more than the
+gym holds for the lesson.
 
 A payment marked "Stripe test mode" took no money, so nothing is refunded for it; cash or a check beside it is still
 handed back. The email for a lesson paid only that way says "No money was taken for this lesson, so there is nothing to

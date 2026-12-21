@@ -224,6 +224,9 @@ invoice or one made for it:
 * The body is the whole amount staff confirmed. Under the original invoice's lock it refuses `nothing_to_collect`, and
   `collect_again_changed` for any other amount, so two requests make one invoice. Each is audited as
   `billing.invoice.collect_again` on the original, beside the new invoice's own audit.
+* What the original sold is found through `collects_invoice_id` (`sale-invoices.ts`). A pack's unused credits are
+  taken back once refunds on its invoices returned its whole price and the gym holds none of its money (`packs/README.md`). Cancelling a private
+  lesson refunds or voids the new invoices with its own (`areas/privates/README.md`).
 
 Owners and admins may also void an open or past-due invoice through
 `POST /api/billing/invoices/{invoiceId}/void` (`refunds.create`) with a required

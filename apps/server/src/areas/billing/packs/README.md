@@ -101,6 +101,17 @@ The durable `reverse_credits` command suppresses late grants; refund audit
 snapshot fields are not used as billing state. Non-pack invoices skip credit grants
 and queue no credit reversal.
 
+A lost dispute takes no credits back. Its `dispute_lost` staff notice names the pack, of
+either kind, with its credits used and left (`paidPack` in `lost-payment.ts`; nothing when
+they were never granted), so staff review it and adjust the credits themselves. Once staff
+collected the lost payment again (`../payments.README.md`), those invoices pay for the same
+sale. Every refund of one of its invoices then queues `reverse_credits` with
+`collectedAgain`, and the effect, under the lock of the sale's own invoice, reverses only
+when the sale is refunded in full (`refundedInFull` in `../sale-invoices.ts`): succeeded
+refunds of all its payments return the whole price, and the gym holds none of its money.
+What a dispute took never counts towards the price. After a dispute over part of the
+payment, refunding only the invoice that collected that part therefore changes no credits.
+
 ## Balance, draws and adjustments
 
 `packs/index.ts` exports the helpers used inside a caller's existing gym
@@ -125,7 +136,7 @@ transaction. They never open a nested transaction or call external services:
   `pending`, `frozen` and `cancelled` do not count.
 * `isPackHolder(tx, memberId)` checks for a lot, including exhausted or expired
   balances and credits staff added. A pack refunded in full (a sale `reverse` row,
-  or its invoice `refunded`) doesn't count, so a sale undone that way leaves the
+  or `refundedInFull`) doesn't count, so a sale undone that way leaves the
   member as before it.
 * `lacksClassEligibility(tx, memberId, now)` shares the pack-holder, membership and
   usable-credit rule between portal booking, waitlist promotion of a member-made

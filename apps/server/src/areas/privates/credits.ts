@@ -6,6 +6,7 @@ import { AppError } from '@plaingym/shared';
 import type { PrivateCancelledByKind } from '@plaingym/shared/contracts';
 import { addDays, localDate, localMidnight } from '@plaingym/shared/time';
 import { notFound } from '../../core/interfaces/common.js';
+import { refundedInFull } from '../billing/sale-invoices.js';
 
 // Only private_credit_entries is read here: a class credit never pays a private lesson, and a private credit never
 // pays a class.
@@ -81,11 +82,14 @@ export async function saleReversal(tx: Transaction, saleId: string) {
     reverse: reverses[0], reverses: reverses.length };
 }
 
-/** Whether the sale's invoice is refunded in full. */
-async function saleRefunded(tx: Transaction, saleId: string) {
-  const [row] = await tx.select({ status: invoices.status }).from(privateLessonPackSales)
-    .innerJoin(invoices, eq(invoices.id, privateLessonPackSales.invoiceId)).where(eq(privateLessonPackSales.id, saleId));
-  return row?.status === 'refunded';
+/** Which of these private lesson pack sales stand refunded in full (`refundedInFull`). */
+export async function refundedPrivateSales(tx: Transaction, saleIds: readonly string[]): Promise<Set<string>> {
+  const sold = saleIds.length ? await tx.select({ saleId: privateLessonPackSales.id, invoice: { id: invoices.id, status: invoices.status,
+    amountCents: invoices.amountCents, reversedCents: invoices.reversedCents } }).from(privateLessonPackSales)
+    .innerJoin(invoices, and(eq(invoices.gymId, privateLessonPackSales.gymId), eq(invoices.id, privateLessonPackSales.invoiceId)))
+    .where(inArray(privateLessonPackSales.id, [...saleIds])) : [];
+  const refunded = await refundedInFull(tx, sold.map(row => row.invoice));
+  return new Set(sold.filter(row => refunded.has(row.invoice.id)).map(row => row.saleId));
 }
 
 async function returnWithheld(tx: Transaction, bookingId: string) {
@@ -145,7 +149,7 @@ export async function returnPrivateCredit(tx: Transaction, input: { gymId: strin
   // A reversal put back after its refund failed no longer takes the money back, so the credit returns. While it stands,
   // or while the sale's invoice is refunded in full (a reversal that found nothing left writes no entry), the credit is
   // withheld, once per booking: a later reinstatement, or the failed refund's notice, gives it back.
-  if (lot?.saleId && ((await saleReversal(tx, lot.saleId)).standing || await saleRefunded(tx, lot.saleId))) {
+  if (lot?.saleId && ((await saleReversal(tx, lot.saleId)).standing || (await refundedPrivateSales(tx, [lot.saleId])).size > 0)) {
     if (!await returnWithheld(tx, input.bookingId)) await writeAudit(tx, { gymId: input.gymId, actorKind: 'system',
       action: privateCreditReturnWithheld, targetType: 'private_booking', targetId: input.bookingId,
       after: { lotId: use.lotId, saleId: lot.saleId }, occurredAt: input.now, createdAt: input.now });

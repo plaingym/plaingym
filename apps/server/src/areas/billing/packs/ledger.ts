@@ -3,6 +3,7 @@ import { and, eq, inArray, isNotNull, isNull, sum } from 'drizzle-orm';
 import { classCreditEntries, classPackSales, invoices, members, memberships, uuidv7, type Transaction } from '@plaingym/db';
 import { AppError } from '@plaingym/shared';
 import { notFound } from '../../../core/interfaces/common.js';
+import { refundedInFull } from '../sale-invoices.js';
 
 export type CreditEntry = typeof classCreditEntries.$inferSelect;
 export type CreditLot = CreditEntry & { remaining: number; expired: boolean };
@@ -90,14 +91,16 @@ export async function lacksClassEligibility(tx: Transaction, memberId: string, n
   return (await usableLots(tx, memberId, now)).length === 0;
 }
 
-/** The sales whose credits a full refund reversed: a `reverse` row on the sale, or its invoice refunded in full. */
+/** The sales whose credits a full refund reversed: a `reverse` row on the sale, or its money refunded in full (`refundedInFull`). */
 async function refundedSales(tx: Transaction, memberId: string): Promise<Set<string>> {
   const reversed = await tx.select({ saleId: classCreditEntries.saleId }).from(classCreditEntries).where(and(
     eq(classCreditEntries.memberId, memberId), eq(classCreditEntries.kind, 'reverse'), isNotNull(classCreditEntries.saleId)));
-  const refunded = await tx.select({ saleId: classPackSales.id }).from(classPackSales)
+  const sold = await tx.select({ saleId: classPackSales.id, invoice: { id: invoices.id, status: invoices.status,
+    amountCents: invoices.amountCents, reversedCents: invoices.reversedCents } }).from(classPackSales)
     .innerJoin(invoices, and(eq(invoices.gymId, classPackSales.gymId), eq(invoices.id, classPackSales.invoiceId)))
-    .where(and(eq(classPackSales.memberId, memberId), eq(invoices.status, 'refunded')));
-  return new Set([...reversed, ...refunded].map(row => row.saleId!));
+    .where(eq(classPackSales.memberId, memberId));
+  const refunded = await refundedInFull(tx, sold.map(row => row.invoice));
+  return new Set([...reversed, ...sold.filter(row => refunded.has(row.invoice.id))].map(row => row.saleId!));
 }
 
 /**

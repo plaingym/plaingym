@@ -49,8 +49,10 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   `usablePrivateLots` orders a member's lots of one lesson type as they are spent (earliest expiry, oldest,
   ID, never-expiring last; a lot is unusable from its exact expiry). `spendPrivateCredit` (with the member
   lock) writes one `use` per booking (only a confirmed booking paid by credit; 409 otherwise) or returns `insufficient_credits` writing nothing;
-  `returnPrivateCredit` writes one `return` per booking, gives `false` while the lot's sale stands reversed or its
-  invoice is `refunded` (and audits `privates.credits.return_withheld` on the booking, once), `'expired'` (writing nothing) when the lot has
+  `returnPrivateCredit` writes one `return` per booking, gives `false` while the lot's sale stands reversed or is
+  refunded in full (`refundedPrivateSales`: `refundedInFull` of `areas/billing/sale-invoices.ts`, by its invoice's status or,
+  once a lost payment was collected again, across all of the sale's invoices; it holds wherever "refunded" is said of a
+  sale below) (and audits `privates.credits.return_withheld` on the booking, once), `'expired'` (writing nothing) when the lot has
   expired and the booker or staff for them cancelled, and `null` when the booking spent nothing. When the gym cancelled
   (`by: 'gym'`, with the gym's timezone) and the lot has expired, it writes one fresh `grant` of one credit instead,
   tied to the booking and to no sale (one per booking by `private_credit_entries_grant_booking_key`), of the lot's
@@ -93,14 +95,15 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   the expiry at local midnight starting the day `expiryDays` after the later of the local paid date and the
   grant's (null never expires); audit `privates.credits.granted`; and marks the buyer's lead won (`markLeadWon`). An
   erased member gets nothing, one `privates.credits.not_granted` audit and one `private_credits_not_granted` staff
-  notice effect. `reverse(gymId, saleId)` writes, for a sale whose invoice is `refunded`,
+  notice effect. `reverse(gymId, saleId)` writes, for a sale refunded in full (never for a lost dispute alone),
   one `reverse` of its lot's remainder unless a reversal stands, or with nothing left only the audit, once; a reversal
   put back lets a later full refund reverse again. `reinstatePrivateCredits(tx, gymId, clock, invoice, refundId?)`,
   which the invoice transitions' `refund_failed` staff notice effect calls under the invoice lock, writes for a sale
-  standing reversed whose invoice is `paid` or `partially_refunded` again one `reinstate` of what that `reverse` took
+  standing reversed that is no longer refunded in full (also when the failed refund was of an invoice that collected its lost
+  payment again; `invoice` is always the sale's own) one `reinstate` of what that `reverse` took
   (none for a member erased since), a `return` for each lesson whose credit was withheld meanwhile (unless the lot has
   expired; the booking then reads `cancelReturned: true`, with a new revision and no second member email), and audits
-  `privates.credits.reinstated` with the refund it was put back for: the first of the invoice's refunds audited
+  `privates.credits.reinstated` with the refund it was put back for: the first refund of the sale's invoices audited
   `billing.refund.reversed` since the reversal and not named by an earlier reinstatement. It answers, for the notice of
   `refundId`, what the standing reversal took and that it stays, or what was put back when the reinstatement is that
   refund's (a replay answers the same and writes nothing), or nothing. With no reversal standing and the invoice paid
@@ -124,7 +127,8 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   `grant`, no standing reversal and a member not erased, which it grants; lots past expiry with no `expire` entry and
   credits left, a sale's or a gym cancellation's alike) and takes one short transaction per sale or member. A sale that throws is logged
   (`privates.packs.sweep_failed`) and skipped, so later sales and passes still run; the run then fails with the first
-  error. A partial refund changes nothing.
+  error. A partial refund changes nothing. The query also takes in sales whose lost payment was collected again, by those
+  invoices' statuses, and `refundedPrivateSales` then decides which of the page stand refunded in full.
 * `packs.routes.ts`: the staff routes in `docs/private-lessons.md` (Private lesson packs), mounted without `moduleId`;
   `configurePrivatePackSales(service)` selects the sale service they use.
 * `portal-packs.ts`: `createPortalPrivatePacksService({ sales, billing })`. `list(identity, { memberId? }, timezone)`
@@ -235,7 +239,12 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   holds up the rest. A cash, check or other manual payment is left as paid (no money would move): the transaction that sets
   `completed_at` audits `privates.booking.refund_owed` (invoice, amount still owed back, currency) and queues one
   `private_refund_owed` billing alert (`billing.alerts.send`, `areas/billing/alerts/README.md`) for staff; the billing
-  dashboard's `refundsOwed` counts the lesson until staff record its refund (`areas/dashboard/billing.README.md`). With
+  dashboard's `refundsOwed` counts the lesson until staff record its refund (`areas/dashboard/billing.README.md`). The
+  invoices staff made to collect a lost payment again (`saleInvoices` of `areas/billing/sale-invoices.ts`, void ones aside)
+  paid for the same lesson, so all of this covers their payments too: the job voids one still unpaid, refunds their card and
+  bank-debit payments and leaves their manual ones to staff. It voids an unpaid one also when the refund was already left to
+  staff. While one can't be voided, or a bank debit is paying it, or staff made a new one during the run, the job fails
+  and tries again. So it does when a payment's refund fails, after it has refunded the others. The locks are the lesson's own invoice first, then those invoices by number (`lockSaleInvoices`). With
   Stripe disconnected (`stripeDisconnectedSince`, `areas/settings/stripe-disconnected.ts`), a card or bank-debit refund is
   left to staff the same way: the cancelling transaction sets `completed_at`, and the one audit (with
   `stripeDisconnected: true`) and alert cover those payments too. A refund queued before the disconnect is left to staff
@@ -255,8 +264,9 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   up before reporting the cash beside it, or has nothing left to refund: a dispute took all of it, or its refunds and
   what a lost dispute took leave none of it and no refund of it is pending (staff refunded the rest). Finishing the job
   then sends nothing and reports the cash beside it. Queueing a job again also takes its acknowledgement out of System health, so a
-  job whose invoice is still `processing` is left alone, and one that failed after the latest disconnect is queued again
-  at most once a day. An outage or a refused key is retried as before. The booker's email then says the gym refunds the
+  job whose invoice is still `processing` is left alone (so is one waiting for the debit of an invoice that collects a lost
+  payment again, unless a disconnect leaves staff what the others hold), and one that failed after the latest disconnect is
+  queued again at most once a day. An outage or a refused key is retried as before. The booker's email then says the gym refunds the
   payment itself (`refunded_by_gym`, or `refunded_rest_by_gym` when part was already refunded). Otherwise `kept`. The booking becomes `cancelled` with `cancelled_by_kind` and `cancel_returned`, audited
   `privates.booking.cancelled` with the outcome. `erasure: true` (a member's erasure; only `by: 'gym'` by staff, or by the system actor, which cancels nothing else) also
   cancels a `held` booking, clearing its hold, and marks the notice `memberNotice: false`, so the student gets no email.
@@ -301,7 +311,7 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   `not_started`; never an `attendances` row), all `privates.teach`, and cancel (`privates.book`); without
   `privates.book` only the viewer's own instructor's bookings are reachable (404 otherwise). A credit booking's
   `creditExpiresAt` is its `use` row's lot's `expires_at`; `creditWithheld` says the lot's sale stands refunded now
-  (more `reverse` than `reinstate` entries, or its invoice is `refunded`) for a booking not cancelled; `creditExpired` is the lot's `expires_at` at or
+  (more `reverse` than `reinstate` entries, or the sale refunded in full) for a booking not cancelled; `creditExpired` is the lot's `expires_at` at or
   before the clock's now for a booking not cancelled, and for a cancelled one true only when its credit wasn't returned,
   its terms at `cancelled_at` gave it back, no `privates.credits.return_withheld` audit names it, and the lot had expired
   by `cancelled_at`. The portal shows these and `cancelReturned` only for the household that paid (null otherwise); its

@@ -33,6 +33,8 @@ export interface TransitionEffect {
   paymentIntentId?: string;
   /** The dispute of a `dispute_lost` notice, and of a `checkout_disputed` one about another dispute than the first. */
   disputeId?: string;
+  /** A `reverse_credits` of a sale whose lost payment was collected again: credits go only once nothing is held for it. */
+  collectedAgain?: true;
 }
 /** A refund released as missing that Stripe later reported succeeded, and the failure Stripe reported after that. */
 export const missingFound = 'billing.refund.missing_found', missingFoundFailed = 'billing.refund.missing_found_failed';
