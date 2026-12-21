@@ -973,9 +973,9 @@ Details: `apps/server/src/infra/auth/README.md`.
   before buffering (including join forms, signatures, CSV uploads, documents,
   credential proofs and website design images). Credential submissions and proofs
   and display documents over 1 MiB also share a limit on uploads running at once,
-  one for each login, two for each gym and four in each app process, so uploads
-  can't fill the app's memory. One over it gets a 429 with the `busy` reason before
-  its body is read.
+  one for each login, two for each gym and four in each app process, so these
+  uploads can't fill the app's memory. One over it gets a 429 with the `busy`
+  reason before its body is read.
 * **Headers.** Every response enforces a Content Security Policy. By default (the
   admin, portal, kiosk, setup wizard and API) scripts, styles, fonts, connections and
   form submissions stay on the app's origin, server-rendered inline scripts need the
