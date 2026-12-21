@@ -61,7 +61,9 @@ async function uploadFile(kind: 'pdf' | 'image', file: File): Promise<FileRef> {
   const response = await fetch('/api/displays/document-files', { method: 'POST', body: form, credentials: 'same-origin', redirect: 'error' });
   if (!response.ok) {
     const refusal = await readRefusal(response, [{ status: 400, code: 'invalid_request' }]);
-    throw new RefusedFile(refusal.message ?? text('error'));
+    // The app's body limit refuses a large file before the request's language is known, so its message may be English.
+    const reason = refusal.reasons.find((key) => key === 'tooLarge' || key === 'busy');
+    throw new RefusedFile(reason ? text(reason) : refusal.message ?? text('error'));
   }
   const { key, hash } = parseResponse(displayDocumentFileResponseSchema, await response.json()).data;
   return { key, hash };

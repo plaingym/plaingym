@@ -4,14 +4,13 @@ import { z } from '@hono/zod-openapi';
 import { bodyLimit } from 'hono/body-limit';
 import type { MiddlewareHandler } from 'hono';
 import { AppError } from '@plaingym/shared';
-import { pdfText } from '../../infra/pdf/messages.js';
 import * as c from '@plaingym/shared/contracts';
 import { route } from '../../core/registry.js';
 import { readJsonBody } from '../../core/errors.js';
 import { rateLimit } from '../../core/rate-limit.js';
 import type { RequestContext, RequestEnvironment } from '../../core/context.js';
 import { createWaiversService, type WaiversService, type WaiverOptions } from './waivers.js';
-import { documentByteLimit } from '../../infra/pdf/document.js';
+import { documentByteLimit, documentTooLarge } from '../../infra/pdf/document.js';
 import { createWaiverDocumentDownloadRoute, previewOrigin } from './document-delivery.js';
 import { documentReadLimit } from './document-read.js';
 import { configureWaiverImageSweep } from './waivers.jobs.js';
@@ -51,7 +50,7 @@ export function createWaiverRoutes(service?: WaiversService) {
   return [createWaiverDocumentDownloadRoute(() => get().documentDelivery()), ...Object.entries(c.waiverContracts).map(([key, value]) => {
     const contract: c.EndpointContract = value;
     return route({ ...contract,
-      middleware: [bodyLimit({ maxSize: key === 'uploadDocument' ? documentByteLimit : 400_000, onError: () => { throw new AppError('invalid_request', key === 'uploadDocument' ? pdfText('byteLimit') : waiverValidation('requestSize')); } }),
+      middleware: [bodyLimit({ maxSize: key === 'uploadDocument' ? documentByteLimit : 400_000, onError: () => { throw key === 'uploadDocument' ? documentTooLarge() : new AppError('invalid_request', waiverValidation('requestSize')); } }),
         ...(key === 'pdf' ? [limitDemoPdf] : key === 'document' ? [documentLimit] : key === 'uploadDocument' ? [uploadLimit] : [])],
       request: { ...(contract.params instanceof z.ZodObject ? { params: contract.params } : {}), ...(contract.query instanceof z.ZodObject ? { query: contract.query } : {}),
         ...(key === 'uploadDocument' ? { body: { required: true, content: { 'application/pdf': { schema: z.string().openapi({ format: 'binary' }) } } } }

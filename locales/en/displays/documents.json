@@ -40,6 +40,7 @@
   "moved": "Order saved.",
   "conflict": "The documents were changed somewhere else. They have been reloaded.",
   "error": "The request failed. Try again.",
+  "busy": "The server is busy with other files. Wait a moment, then try again.",
   "uploading": "Uploading the file…",
   "fileRequired": "Choose a file.",
   "pdfTooLarge": "The PDF must be no larger than 10 MiB.",

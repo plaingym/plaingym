@@ -86,7 +86,7 @@ export function linkedSubmission<T extends c.OwnCredential>(credentials: readonl
   return credentials.find(credential => credential.type.id === linked.typeId && credential.canSubmit) ?? null;
 }
 
-const reasons = ['no_submission', 'pending', 'held', 'proof_required', 'no_proof', 'expiry_required', 'no_expiry', 'dates', 'holder', 'too_large', 'file_type'];
+const reasons = ['no_submission', 'pending', 'held', 'proof_required', 'no_proof', 'expiry_required', 'no_expiry', 'dates', 'holder', 'too_large', 'file_type', 'busy'];
 /** What went wrong sending a credential in, in words. */
 export function submissionFailure(error: unknown) {
   if (error instanceof RefusedProof) return error.message;

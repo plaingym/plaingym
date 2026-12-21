@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { expect, it, vi } from 'vitest';
 import type { MiddlewareHandler } from 'hono';
-import { credentialSubmissionContracts, portalCredentialContracts, websiteContracts } from '@plaingym/shared/contracts';
+import { credentialSubmissionContracts, portalCredentialContracts, waiverContracts, websiteContracts } from '@plaingym/shared/contracts';
 import { createApp } from './app.js';
 import { areaContributions } from './registry-areas.js';
 import type { Principal } from './context.js';
@@ -19,6 +19,7 @@ import { TestClock } from './clock.js';
 import { defaultBodyLimits, websiteDesignAssetBytes } from './body-limit.js';
 import { proofTooLarge, proofUploadBytes } from '../areas/credentials/proofs.js';
 import { documentUploadBytes } from '../areas/displays/documents.js';
+import { documentByteLimit } from '../infra/pdf/document.js';
 
 /** Every cap a route sets for itself with `bodyLimit`, found from the middleware it returns. */
 const ownCaps = vi.hoisted(() => new WeakMap<object, number>());
@@ -118,6 +119,10 @@ it('answers an oversized display document upload with the route\'s own reason, a
   const proof = await post(app, `/api/credentials/proofs/${crypto.randomUUID()}`, new Uint8Array(proofUploadBytes + 1));
   expect(proof.status).toBe(400);
   expect(await proof.json()).toMatchObject({ error: { code: 'invalid_request', details: { reason: ['too_large'] } } });
+  // A waiver's PDF carries a reason the admin words itself, since this limit runs before the language is known.
+  const waiver = await post(app, waiverContracts.uploadDocument.path, new Uint8Array(documentByteLimit + 1), { 'content-type': 'application/pdf' });
+  expect(waiver.status).toBe(400);
+  expect(await waiver.json()).toMatchObject({ error: { code: 'invalid_request', details: { reason: ['too_large'] } } });
   const other = await post(app, '/api/members', new Uint8Array(defaultBodyLimits.default + 1));
   expect(other.status).toBe(400);
   expect(await other.json()).toMatchObject({ error: { code: 'invalid_request', message: 'Request too large' } });

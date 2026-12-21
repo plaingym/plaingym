@@ -7,6 +7,7 @@ import type { RequestContext, RequestEnvironment } from '../../core/context.js';
 import { setPolicy } from '../../core/csp.js';
 import { rateLimit } from '../../core/rate-limit.js';
 import { route, type RouteRegistration } from '../../core/registry.js';
+import { largeUploadLimit } from '../../core/upload-limit.js';
 import { createCredentialProofsService, proofTooLarge, proofUploadBytes, type CredentialProofsService } from './proofs.js';
 import { credentialRoute, credentialStaff } from './route-helpers.js';
 
@@ -35,7 +36,8 @@ export function createCredentialProofsRoutes(supplied?: CredentialProofsService)
     credentialRoute(contracts.updateTypeProofs, (actor, params, _query, body, context) =>
       current(context).updateType(actor, params.typeId!, body as c.UpdateCredentialTypeProofsRequest)),
     route({ method: upload.method, path: upload.path, permission: upload.permission, description: upload.description,
-      middleware: [uploadLimit, recordFound, multipartOnly, bodyLimit({ maxSize: proofUploadBytes, onError: () => { throw proofTooLarge(); } })],
+      middleware: [uploadLimit, recordFound, multipartOnly, largeUploadLimit,
+        bodyLimit({ maxSize: proofUploadBytes, onError: () => { throw proofTooLarge(); } })],
       request: { params: upload.params, body: { required: true, content: { 'multipart/form-data': { schema: upload.body } } } },
       responses: { 200: { description: 'The record with its new file', content: { 'application/json': { schema: upload.response } } } },
     }, async ctx => {

@@ -2,7 +2,8 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest';
 import { onApiError } from '../../lib/api.js';
-import { createWaiversClient } from './api.js';
+import { loadLanguage } from '../../lib/i18n.js';
+import { createWaiversClient, WaiverRequestError } from './api.js';
 
 describe('waivers HTTP client', () => {
   it('notifies refusal listeners once on a 403 uploadDocument response and throws Error', async () => {
@@ -26,4 +27,16 @@ describe('waivers HTTP client', () => {
       unsubscribe();
     }
   });
+  it.each([['en', 'The PDF must be no larger than 10 MiB.'], ['pt-BR', 'O PDF deve ter no máximo 10 MiB.']])(
+    'words the app\'s refusal of a large PDF in the page\'s language (%s)', async (language, message) => {
+      await loadLanguage(language);
+      try {
+        // The app-wide body limit answers in English: it runs before the request's language is known.
+        const client = createWaiversClient(async () => Response.json({ error: { code: 'invalid_request', message: 'The PDF must be no larger than 10 MiB',
+          details: { reason: ['too_large'] } } }, { status: 400 }));
+        const failure = await client.uploadDocument(new File(['%PDF-1.4'], 'waiver.pdf', { type: 'application/pdf' })).catch((error: unknown) => error);
+        expect(failure).toBeInstanceOf(WaiverRequestError);
+        expect((failure as Error).message).toBe(message);
+      } finally { await loadLanguage('en'); }
+    });
 });

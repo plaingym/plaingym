@@ -56,6 +56,7 @@
   "documentKind": "Document format",
   "uploadDocument": "Upload a PDF",
   "documentLimits": "Up to 10 MiB and 20 pages.",
+  "documentTooLarge": "The PDF must be no larger than 10 MiB.",
   "documentRules": "Plain web, email and page links are allowed. Use a PDF without passwords, forms, attachments or active content.",
   "documentRetryTitle": "Document could not be opened",
   "documentRetryBody": "The server is busy. Wait a minute, then reload this document. Read it before signing; if it still will not open, contact the gym.",

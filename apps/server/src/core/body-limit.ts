@@ -4,8 +4,7 @@ import type { MiddlewareHandler } from 'hono';
 import { AppError } from '@plaingym/shared';
 import { brandingContracts, credentialSubmissionContracts, maxDisplayBackgroundBytes, portalCredentialContracts, publicContracts, waiverContracts,
   websiteContracts } from '@plaingym/shared/contracts';
-import { documentByteLimit } from '../infra/pdf/document.js';
-import { pdfText } from '../infra/pdf/messages.js';
+import { documentByteLimit, documentTooLarge } from '../infra/pdf/document.js';
 import { proofTooLarge, proofUploadBytes } from '../areas/credentials/proofs.js';
 import { documentsText, documentUploadBytes } from '../areas/displays/documents.js';
 import { MAX_CSV_BYTES } from '../areas/imports/pipeline.csv.js';
@@ -51,7 +50,7 @@ export const defaultBodyLimits: BodyLimits = {
     [brandingContracts.uploadDisplayBackground.path]: Math.ceil(maxDisplayBackgroundBytes / 3) * 4 + 1024 },
   refusals: { '/api/displays/document-files': documentUploadTooLarge, '/api/credentials/proofs/*': proofTooLarge,
     [credentialSubmissionContracts.submitOwn.path]: proofTooLarge, [portalCredentialContracts.submit.path]: proofTooLarge,
-    [waiverContracts.uploadDocument.path]: () => new AppError('invalid_request', pdfText('byteLimit')) },
+    [waiverContracts.uploadDocument.path]: documentTooLarge },
 };
 
 /**

@@ -15,6 +15,7 @@
   "pageTree": "A árvore de páginas do PDF está malformada",
   "pageCount": "O PDF deve ter entre 1 e 20 páginas",
   "busy": "O processamento de PDF está ocupado; tente de novo em instantes",
+  "uploadsBusy": "O servidor está ocupado com outros arquivos. Espere um momento e tente de novo.",
   "rendererBusy": "O gerador de PDF está ocupado; tente de novo em instantes",
   "inputLimit": "O PDF é grande demais",
   "outputLimit": "PDF grande demais",

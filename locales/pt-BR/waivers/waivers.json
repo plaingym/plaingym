@@ -56,6 +56,7 @@
   "documentKind": "Formato do documento",
   "uploadDocument": "Enviar um PDF",
   "documentLimits": "Até 10 MiB e 20 páginas.",
+  "documentTooLarge": "O PDF deve ter no máximo 10 MiB.",
   "documentRules": "Links simples de web, e-mail e página são permitidos. Use um PDF sem senha, formulários, anexos ou conteúdo ativo.",
   "documentRetryTitle": "Não foi possível abrir o documento",
   "documentRetryBody": "O servidor está ocupado. Espere um minuto e recarregue o documento. Leia antes de assinar; se ele ainda não abrir, fale com a academia.",

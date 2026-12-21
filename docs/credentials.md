@@ -88,7 +88,9 @@ panel says so when a type in use is turned off.
 A file is a PNG, JPEG, WebP or PDF of at most 10 MB. The server checks the file's contents, not its name, and
 refuses a PDF with scripts, forms or attached files. The admin redraws a photo before sending it, which drops
 its location and camera details. Staff open a file from the record (**Open proof file**); it is never at a
-public address, and only the gym's staff can open it. A restricted type never takes a file.
+public address, and only the gym's staff can open it. A restricted type never takes a file. The server takes only a
+few large files at once: one sent while it is full gets "The server is busy with other files", and can be sent again a
+moment later.
 
 The install setting `CREDENTIAL_PROOF_RETENTION` ([configuration.md](configuration.md)) picks the choice a type
 starts from, or makes every type delete its file once a record is approved; Settings then shows that choice

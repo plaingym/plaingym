@@ -15,6 +15,7 @@
   "pageTree": "The PDF page tree is malformed",
   "pageCount": "The PDF must contain between 1 and 20 pages",
   "busy": "PDF processing is busy; please retry shortly",
+  "uploadsBusy": "The server is busy with other files. Wait a moment, then try again.",
   "rendererBusy": "PDF renderer busy; retry shortly",
   "inputLimit": "PDF is too large",
   "outputLimit": "PDF too large",

@@ -8,6 +8,8 @@ import { scanPdfObject } from './document-syntax.js';
 
 export const documentByteLimit = 10 * 1024 * 1024;
 function invalid(message = pdfText('malformed')): never { throw new AppError('invalid_request', message); }
+/** A PDF over its size, refused the same by the app's body limit, the waiver upload route and the content check. */
+export const documentTooLarge = () => new AppError('invalid_request', pdfText('byteLimit'), { reason: ['too_large'] });
 const activeMessage = () => pdfText('active');
 const forbidden = new Set(['JavaScript', 'JS', 'AA', 'Launch', 'EmbeddedFiles', 'EmbeddedFile', 'Filespec',
   // A file specification's /Type is optional in practice, so its file entries are refused by name.
@@ -171,7 +173,7 @@ function resolveSections(entries: Map<string, EnvelopeObject>, sections: Map<num
 /** Structural parsing and resource bounds are shared by uploads and immutable records.
  * Upload acceptance policy lives separately, so later policy changes cannot invalidate a signed record. */
 async function load(bytes: Uint8Array) {
-  if (bytes.length > documentByteLimit) invalid(pdfText('byteLimit'));
+  if (bytes.length > documentByteLimit) throw documentTooLarge();
   const { objects: entries, sections, tails } = envelope(bytes);
   // Bound object-stream expansion before PDFDocument.load inflates it. A parser accepting a
   // compressed bomb cannot be protected by a Promise timeout on the same event loop.

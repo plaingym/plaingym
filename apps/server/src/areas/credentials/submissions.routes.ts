@@ -6,17 +6,19 @@ import * as c from '@plaingym/shared/contracts';
 import type { RequestContext, RequestEnvironment } from '../../core/context.js';
 import { rateLimit } from '../../core/rate-limit.js';
 import { route, type RouteRegistration } from '../../core/registry.js';
+import { largeUploadLimit } from '../../core/upload-limit.js';
 import { proofTooLarge, proofUploadBytes } from './proofs.js';
 import { credentialRoute, credentialStaff } from './route-helpers.js';
 import { createCredentialSubmissionsService, type CredentialSubmissionsService } from './submissions.js';
 
-/** A submission's form is multipart, its file at most a proof's size; anything else is refused before it is read. */
+/** A submission's form is multipart, its file at most a proof's size, and one of the few large uploads running at once;
+ * anything else is refused before it is read. */
 export function submissionBody(): MiddlewareHandler<RequestEnvironment>[] {
   return [async (ctx, next) => {
     if (ctx.req.header('content-type')?.split(';', 1)[0]?.trim().toLowerCase() !== 'multipart/form-data')
       throw new AppError('invalid_request', 'Send the submission as multipart/form-data');
     await next();
-  }, bodyLimit({ maxSize: proofUploadBytes, onError: () => { throw proofTooLarge(); } })];
+  }, largeUploadLimit, bodyLimit({ maxSize: proofUploadBytes, onError: () => { throw proofTooLarge(); } })];
 }
 
 export function createCredentialSubmissionsRoutes(supplied?: CredentialSubmissionsService): readonly RouteRegistration[] {

@@ -11,6 +11,7 @@ import { setPolicy } from '../../core/csp.js';
 import { createContextTranslator, personLocale, withLocale } from '../../core/language.js';
 import { route, type RouteRegistration } from '../../core/registry.js';
 import { rateLimit } from '../../core/rate-limit.js';
+import { largeUploadLimit } from '../../core/upload-limit.js';
 import { sandboxSettings } from '../../demo/config.js';
 import { currentDemoGym } from '../../demo/request.js';
 import { createSettingsService } from '../settings/settings.js';
@@ -72,7 +73,7 @@ export function createDocumentRoutes(options: DocumentRouteOptions = {}): readon
   return [
     route({ ...staff(documents), responses: json(200, 'The gym\'s display documents, in order', documents.response) },
       async (c) => c.json({ data: await service().list(mutation(c).gymId) }, 200)),
-    route({ ...staff(uploadDocumentFile), middleware: [uploadLimit, multipartOnly, bodyLimit({ maxSize: documentUploadBytes,
+    route({ ...staff(uploadDocumentFile), middleware: [uploadLimit, multipartOnly, largeUploadLimit, bodyLimit({ maxSize: documentUploadBytes,
       onError: () => { throw documentUploadTooLarge(); } })],
     request: { body: { required: true, content: { 'multipart/form-data': { schema: uploadSchema } } } },
     responses: json(200, 'The checked file, named for creating or changing a document', uploadDocumentFile.response) },

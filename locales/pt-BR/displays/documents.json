@@ -40,6 +40,7 @@
   "moved": "Ordem salva.",
   "conflict": "Os documentos foram alterados em outro lugar. Eles foram recarregados.",
   "error": "A solicitação falhou. Tente de novo.",
+  "busy": "O servidor está ocupado com outros arquivos. Espere um momento e tente de novo.",
   "uploading": "Enviando o arquivo…",
   "fileRequired": "Escolha um arquivo.",
   "pdfTooLarge": "O PDF deve ter no máximo 10 MiB.",

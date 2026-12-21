@@ -120,7 +120,8 @@ The app's body limits (`defaultBodyLimits` in `core/body-limit.ts`) allow
 `infra/pdf/document.ts` (10 MiB), and a composition passing its own `bodyLimits` must
 keep that entry: the default 1 MiB cap would reject larger documents before
 the waiver handler. Like other large uploads, this route requires a valid `Content-Length` and refuses transfer
-encoding before reading the body.
+encoding before reading the body. A PDF over the limit is refused with the reason `too_large`, which the admin words
+in the page's language.
 
 `configureWaivers` also configures the prewired daily image-sweep registration.
 `core/runtime.ts` calls `configureWaivers({ uploadsFor: uploads.forGym, clock,

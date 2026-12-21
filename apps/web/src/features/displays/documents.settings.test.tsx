@@ -114,6 +114,26 @@ describe('the documents panel', () => {
     expect(await within(dialog).findByText('The PDF must contain between 1 and 20 pages')).toBeDefined();
     expect(client.POST).not.toHaveBeenCalled();
   });
+  it.each([
+    [400, 'invalid_request', 'tooLarge', 'O arquivo deve ter no máximo 10 MiB.'],
+    [429, 'rate_limited', 'busy', 'O servidor está ocupado com outros arquivos. Espere um momento e tente de novo.'],
+  ])('words the upload\'s %s refusal in the page\'s language', async (status, code, reason, message) => {
+    client.GET.mockResolvedValue(list());
+    await loadLanguage('pt-BR');
+    try {
+      const user = userEvent.setup(); panel();
+      await user.click(await screen.findByRole('button', { name: 'Adicionar documento' }));
+      const dialog = screen.getByRole('dialog');
+      await user.selectOptions(within(dialog).getByLabelText('Formato'), 'pdf');
+      await user.type(within(dialog).getByLabelText('Título'), 'Regras');
+      fetcher.mockResolvedValue(new Response(JSON.stringify({ error: { code, message: 'An English message', details: { reason: [reason] } } }),
+        { status, headers: { 'content-type': 'application/json' } }));
+      await user.upload(within(dialog).getByLabelText('Arquivo'), new File(['%PDF-1.7'], 'rules.pdf', { type: 'application/pdf' }));
+      await user.click(within(dialog).getByRole('button', { name: 'Salvar' }));
+      expect(await within(dialog).findByText(message)).toBeDefined();
+      expect(client.POST).not.toHaveBeenCalled();
+    } finally { await loadLanguage('en'); }
+  });
   it('redraws an image at up to 3840 px before uploading it', async () => {
     client.GET.mockResolvedValueOnce(list()).mockResolvedValue(list());
     client.POST.mockResolvedValue(reply(201, { data: text }));

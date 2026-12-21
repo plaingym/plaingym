@@ -127,7 +127,8 @@ only through the staff route, never a public or signed address.
   document check (no scripts, forms or attachments). The object is stored first, then the record names it in a
   transaction; a failed save releases the new object, and a replaced file is released after commit. Only a current or
   pending record of a type with `allows_proof` takes one, and never a restricted type. Another gym's record answers
-  404 before the body is read.
+  404 before the body is read. An upload or submission over 1 MiB counts in the app's limit on large uploads running
+  at once (`largeUploadLimit`, `core/app.md`); one over it answers 429 with the `busy` reason.
 * **Read** (`GET /api/credentials/proofs/{recordId}`): the file inline, `private, no-store`, `nosniff`, and a
   sandboxed content security policy, as the waiver and display documents.
 * **Retention** (`effectiveRetention`): each type's `proof_retention` is `keep` or `delete_on_approval`; the install

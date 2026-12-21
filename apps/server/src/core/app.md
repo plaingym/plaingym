@@ -68,6 +68,16 @@ route with a cap of its own above 1 MiB needs an entry in `defaultBodyLimits`
 fails without one. A body over its cap answers `Request too large`, except where
 the route has its own refusal in `refusals`: display documents, credential proofs
 and waiver PDFs answer with their own too-large message, as the route itself would.
+These limits run before the request's language is known, so the message may be English:
+clients word the refusal from its `details.reason`.
+
+`largeUploadLimit` (`upload-limit.ts`) limits how many large uploads run at once, since a
+10 MiB file sent as a form takes several times its size in memory: 4 in each app
+process and 2 for each gym (`uploadLimits`), one of them for each login. The credential
+submissions, credential proofs and display documents share it. It goes in a route's
+middleware before anything that reads the body. An upload over any of these is never
+queued: it gets a 429 with the `busy` reason, its body unread. The slot is freed when the
+route answers, fails or loses its client. A body of at most 1 MiB takes no slot.
 
 ## Content-Security-Policy reports
 
@@ -179,8 +189,8 @@ the address before any lookup once spent. Known expired, revoked, used and
 wrong-purpose links are not charged.
 
 A 429 sets `Retry-After: 1` only for a refusal carrying the `busy` reason
-(`details.reason`, `busyReason` in `errors.ts`): a queue full for the moment, such
-as the PDF queues. Rate limits set their own `Retry-After`, and a lasting quota (the
+(`details.reason`, `busyReason` in `errors.ts`): a queue or limit full for the moment, such
+as the PDF queues and the large upload limit. Rate limits set their own `Retry-After`, and a lasting quota (the
 demo's) sends none, so clients tell "try again now" from "limited for now".
 
 A stale save (`RevisionConflictError`) becomes a 409 with `details.reason:

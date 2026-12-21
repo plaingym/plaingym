@@ -132,6 +132,12 @@ describe('the portal Credentials page', () => {
     await user.upload(within(dialog).getByLabelText('Photo or PDF of the card or certificate'), pdf());
     await user.click(within(dialog).getByRole('button', { name: 'Send' }));
     expect(await within(dialog).findByRole('alert')).toHaveProperty('textContent', 'One of these is already waiting for review.');
+    // Too many large files at once: the form stays filled in and says to try again.
+    fetcher.mockResolvedValue(new Response(JSON.stringify({ error: { code: 'rate_limited', details: { reason: ['busy'] } } }),
+      { status: 429, headers: { 'Content-Type': 'application/json', 'Retry-After': '1' } }));
+    await user.click(within(dialog).getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(within(dialog).getByRole('alert').textContent).toBe('The server is busy with other files. Wait a moment, then try again.'));
+    expect((within(dialog).getByLabelText('Expiry date') as HTMLInputElement).value).toBe('2027-02-28');
   });
 
   it('opens the renewal form a reminder links to, clears its query so a reload does not reopen it, and opens nothing for a type not taking submissions', async () => {

@@ -72,16 +72,19 @@ describe('proof files on credential records', () => {
     expect(link.getAttribute('target')).toBe('_blank');
   });
 
-  it('keeps the record when its file is refused, and says why', async () => {
+  it.each([
+    [400, 'file_type', 'Choose a PNG, JPEG or WebP photo, or a PDF.'],
+    [429, 'busy', 'The server is busy with other files. Wait a moment, then try again.'],
+  ])('keeps the record when its file is refused, and says why (%s %s)', async (status, reason, message) => {
     const user = userEvent.setup(), type = credentialType();
-    const files = proofs('keep', { upload: vi.fn(async () => { throw new ApiError(400, 'invalid_request', ['file_type']); }) });
+    const files = proofs('keep', { upload: vi.fn(async () => { throw new ApiError(status, 'request_failed', [reason]); }) });
     view('owner', <HolderCredentials holder={{ memberId: id(2) }} client={client([{ type, state: 'missing', record: null, history: [] }])} proofs={files}/>);
     await user.click(await screen.findByRole('button', { name: `Add ${type.name}` }));
     const dialog = await screen.findByRole('dialog');
     await user.type(within(dialog).getByLabelText('Expires on'), '2027-03-31');
     await user.upload(await within(dialog).findByLabelText('Proof file (optional)'), pdf());
     await user.click(within(dialog).getByRole('button', { name: 'Save' }));
-    expect(await screen.findByText('Record saved, but not its proof file: Choose a PNG, JPEG or WebP photo, or a PDF.')).toBeDefined();
+    expect(await screen.findByText('Record saved, but not its proof file: ' + message)).toBeDefined();
   });
 
   it('refuses a file over 10 MB before sending it', async () => {

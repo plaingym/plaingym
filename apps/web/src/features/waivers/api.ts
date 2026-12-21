@@ -9,10 +9,12 @@ export function createWaiversClient(fetcher: typeof fetch = fetch) {
   const transport: typeof fetch = async (url, init) => {
     const response = await fetcher(url, init);
     if (response.status === 409 || response.status === 403 || response.status === 429 || (response.status === 400 && String(url).startsWith('/api/waivers/template'))) {
-      const { message } = await readRefusal(response, [
+      const { message, reasons } = await readRefusal(response, [
         { status: 400, code: 'invalid_request' }, { status: 409, code: 'conflict' }, { status: 429, code: 'rate_limited' },
         { status: 403, code: 'forbidden', message: t('demo/demo:uploadsDisabled') },
       ]);
+      // The app's body limit refuses a large PDF before the request's language is known, so its message may be English.
+      if (reasons.includes('too_large')) throw new WaiverRequestError(t('waivers/waivers:documentTooLarge'));
       if (message) throw new WaiverRequestError(message);
     }
     return response;

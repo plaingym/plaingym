@@ -77,7 +77,7 @@ export function staffAttaches(type: c.CredentialType, install: c.CredentialProof
 
 const reasons: Record<string, string> = { too_large: 'tooLarge', file_type: 'fileType', no_proof: 'noProof', retention: 'retention',
   closed: 'closed', forced: 'forced', restricted: 'restricted', revision_conflict: 'stale',
-  own_credential: 'ownCredential' };
+  own_credential: 'ownCredential', busy: 'busy' };
 /** What went wrong with a file or a type's proof options, in words. */
 export function proofFailure(error: unknown) {
   if (error instanceof RefusedProof) return error.message;
