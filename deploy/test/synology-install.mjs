@@ -10,6 +10,8 @@
 //     anything starts: no project folder, no container, no volume. A folder with another install's .env and no
 //     compose.yaml is refused and left as it is. A release without the one-file install's assets stops it the same
 //     way: the newest one points a tester at a nightly prerelease, one named in RELEASE only says it is older.
+//   * With the tunnel, a start that fails with the tunnel's token in Docker's lines prints none of those lines, and no
+//     process the script runs gets the token as an argument.
 //   * In local test mode with the newest release, it installs from the one file, leaves the setup link in its text
 //     file (the link the app gives), prints no secret but the link, and reports what it found; a short placeholder
 //     left in TUNNEL_TOKEN with another way in hides nothing.
@@ -311,6 +313,49 @@ await runTest(async () => {
   nothingMade(oldFolder, oldName, result.output);
   console.log('PASS: a newest release without the NAS assets points a tester at a nightly; a named one stays about its version.');
   console.log('PASS: a manifest signed by another key, a tampered compose.yaml, a download over its cap, one that never ends, too little memory, a copy with Windows line endings and another install\'s .env stop the script before anything starts.');
+
+  // The tunnel route with a token, and a start that fails with the token in Docker's and the containers' lines (a docker
+  // stand-in, so nothing starts): those lines are left out of the output and the text file, and no process gets the
+  // token as an argument, where another user of the machine could read it. Every tool the script runs is a stand-in
+  // that logs its arguments; grep's also logs the mode and owner of a pattern file. The second run finds the first
+  // one's token in the installed file and has another at its top.
+  site.releases[stable] = release(stable, files, { key: releaseKey });
+  const tunnelFolder = join(temporary, `tunnel-${run}`), tunnelName = `tunnel-${run}`;
+  removeAfterwards(tunnelFolder, tunnelName);
+  const tokens = ['installed', 'top'].map((label) => Buffer.from(`${label} stand-in tunnel token ${run}`).toString('base64'));
+  const argumentLog = join(temporary, 'arguments.log'), patternLog = join(temporary, 'patterns.log');
+  for (const file of [argumentLog, patternLog]) writeFileSync(file, '');
+  const logged = (tool, lines = []) => [`printf '%s\\n' "${tool} $*" >> ${argumentLog}`, ...lines, `exec ${real(tool)} "$@"`];
+  const watched = standIns('watched', {
+    ...Object.fromEntries(['awk', 'basename', 'cat', 'chmod', 'cp', 'curl', 'cut', 'date', 'head', 'hostname', 'id', 'ip', 'ls', 'mkdir', 'mktemp', 'mv',
+      'openssl', 'rm', 'rmdir', 'sed', 'sha256sum', 'tail', 'tr', 'uname', 'wc'].map((tool) => [tool, logged(tool)])),
+    grep: logged('grep', ['previous=', 'for argument do', `  [ "$previous" != -f ] || stat -c '%a %u' "$argument" >> ${patternLog}`, '  previous=$argument', 'done']),
+    docker: logged('docker', ['case "$*" in',
+      `  *' up -d') echo 'up refused: ${tokens[0]}'; echo 'up refused: ${tokens[1]}'; echo 'up refused by the test'; exit 1 ;;`,
+      `  'ps -aq '*service=init|'ps -aq '*service=setup-link) echo stand-in; exit 0 ;;`,
+      `  'logs '*stand-in) echo 'log line with ${tokens[0]}'; echo 'log line with ${tokens[1]}'; echo 'log line without a token'; exit 0 ;;`,
+      `  'inspect '*stand-in) echo 'exited (exit 1)'; exit 0 ;;`, 'esac']),
+  });
+  for (const [index, token] of tokens.entries()) {
+    const installer = scriptCopy(script, `tunnel-${index}.sh`, port, values(tunnelFolder, { GYM_HOSTNAME: 'gym.example.org', HTTPS_ROUTE: 'tunnel', TUNNEL_TOKEN: token }));
+    result = await runScript(installer, ca, `${watched}:${process.env.PATH}`);
+    assert.equal(result.status, 1, result.output);
+    assert.match(result.output, index ? /already installed, but the project did not start/ : /PlainGym on this NAS: the project did not start/, result.output);
+    assert.match(result.output, /^up refused by the test$/m, result.output);
+    assert.match(result.output, /^log line without a token$/m, result.output);
+    assert.ok(composeFile(tunnelFolder).includes(`x-tunnel-token: &tunnel_token "${tokens[0]}"`), 'the installed file holds the first run\'s token');
+    const report = readFileSync(join(tunnelFolder, 'plaingym-setup.txt'), 'utf8'), processArguments = readFileSync(argumentLog, 'utf8');
+    // The first run knows only its own token; the second also the installed one.
+    for (const known of tokens.slice(0, index + 1)) {
+      assert.ok(!result.output.includes(known) && !report.includes(known), 'the output and the text file hold no known tunnel token');
+      assert.ok(!processArguments.includes(known), 'no process gets the tunnel token as an argument');
+    }
+  }
+  const patternFiles = readFileSync(patternLog, 'utf8').trim().split('\n'), argumentLines = readFileSync(argumentLog, 'utf8').split('\n');
+  assert.ok(patternFiles.length >= 6, `both runs filtered lines with a pattern file (${patternFiles.length})`);
+  assert.deepEqual([...new Set(patternFiles)], ['600 0'], 'only root can read a pattern file');
+  assert.equal(argumentLines.filter((line) => /^rm -f -- \S+\/tokens$/.test(line)).length, patternFiles.length, 'each pattern file is removed after its use');
+  console.log('PASS: a failed start leaves the tunnel token out of the output and the text file, and no process gets it as an argument.');
 
   // The newest release in local test mode, from the one file.
   site.releases[stable] = release(stable, files, { key: releaseKey });

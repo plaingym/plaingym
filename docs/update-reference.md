@@ -43,9 +43,9 @@ off (`UPDATE_CHECK=off`) or not answered yet, there is nothing to ask for.
   it until the updater acts.
 * **It lapses after 24 hours.** A request the updater didn't install by then (its container
   was stopped, say) is no longer named to it, so a version asked for days ago never installs
-  by surprise. Settings → Updates offers **Update now** again, and the **Automatic updates**
-  tile on the Health page says which request lapsed until an owner asks again or the server
-  reaches that version.
+  by surprise. Settings → Updates says which request lapsed and offers **Update now** again,
+  and the **Automatic updates** tile on the Health page names it too, until an owner
+  chooses **Dismiss** in Settings → Updates or asks again, or the server reaches that version.
 * **What the updater reads.** `gym-app auto-update check` prints `request=1.2.3` as its
   last line while a request is pending. The updater sidecar adds `--folder loose` or
   `--folder closed` to that check: whether the group or others can write in the project
@@ -97,8 +97,8 @@ off (`UPDATE_CHECK=off`) or not answered yet, there is nothing to ask for.
   screens are as before: newer minor and major releases are installed by hand with
   `update.sh` ([Update by hand](update-by-hand.md)), and a request answers 409. A request
   still pending from when the server used the updater container stays on **Settings →
-  Updates**, so an owner can cancel it, until it lapses; nothing installs it, and the Health
-  page doesn't mention it after that.
+  Updates**, so an owner can cancel it, until it lapses; nothing installs it, and neither
+  page mentions it after that.
 
 ## Notices
 

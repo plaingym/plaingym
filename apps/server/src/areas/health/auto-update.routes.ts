@@ -42,13 +42,16 @@ export function createAutoUpdateRoutes(options: AutoUpdateRouteOptions = {}): re
   const present = async (value: AutoUpdateSetting, request: NamedAutoUpdateRequestState, now: Date): Promise<AutoUpdateSettingsResponse> => {
     const running = runningVersion(env).version.trim();
     // A pending request the server already reached is left out until the updater ends it, and so is the result before it,
-    // which the settings page would otherwise show as the last request. So is one that has lapsed: the page offers Update
-    // now again, and Health says the request lapsed.
-    const over = !!request.request && (atOrPast(running, request.request.version) || requestLapsed(request.request, now));
+    // which the settings page would otherwise show as the last request. One that has lapsed is `lapsedRequest` instead,
+    // where the updater container installs updates, as on Health: the page says so, lets an owner dismiss it (the same
+    // cancel) and offers Update now again.
+    const reached = !!request.request && atOrPast(running, request.request.version);
+    const lapsed = !reached && !!request.request && requestLapsed(request.request, now), over = reached || lapsed;
     return {
       enabled: value.enabled, available: available(), revision: value.revision, windowStart: value.windowStart, channel: updateChannel(env),
       updater, offer: updater === 'sidecar' && available() ? await offer(now) : null,
-      request: over ? null : request.request, lastRequest: over ? null : request.lastRequest, requestRevision: request.revision,
+      request: over ? null : request.request, lapsedRequest: lapsed && updater === 'sidecar' ? request.request : null,
+      lastRequest: over ? null : request.lastRequest, requestRevision: request.revision,
     };
   };
   const owner = (c: Context) => {

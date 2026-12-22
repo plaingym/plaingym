@@ -78,7 +78,9 @@ fail() { printf 'Stopped: %s\n' "$*" >&2; exit 1; }
 # Lines from Docker or the containers, without a tunnel token (the installed file's, or the one above with the tunnel)
 # in case one ever repeats it. With another way in, a value left in TUNNEL_TOKEN is no token: a placeholder such as
 # "token" would otherwise hide the setup link's line. An installed file whose way in can't be read counts as the
-# tunnel when the values above say so.
+# tunnel when the values above say so. grep reads the tokens from a file only its owner may read, removed right after:
+# on its command line, another user of this machine could see them in the process list. printf is the shell's own.
+# Where that file can't be written, no line is shown.
 installed_token=
 filtered() {
   top_token=
@@ -86,9 +88,16 @@ filtered() {
     tunnel) top_token=$TUNNEL_TOKEN ;;
     unknown) [ "$HTTPS_ROUTE" != tunnel ] || top_token=$TUNNEL_TOKEN ;;
   esac
-  if [ -n "$top_token$installed_token" ]; then
-    grep -vF -e "${top_token:-$installed_token}" -e "${installed_token:-$top_token}" || true
-  else cat; fi
+  if [ -z "$top_token$installed_token" ]; then cat; return; fi
+  patterns="$work/tokens"
+  if ( umask 077 && : > "$patterns" ) && chmod 600 "$patterns" \
+    && printf '%s\n%s\n' "${top_token:-$installed_token}" "${installed_token:-$top_token}" > "$patterns"; then
+    grep -vF -f "$patterns" || true
+  else
+    cat > /dev/null
+    say 'Log lines are left out here: the temporary folder could not be written (is the system partition full?).'
+  fi
+  rm -f -- "$patterns"
 }
 # The last N lines of a service's log, leaving out every line with a token: for a failure's report.
 last_lines() { # SERVICE N

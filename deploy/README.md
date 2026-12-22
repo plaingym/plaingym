@@ -382,8 +382,10 @@ installer uses the hostname's DNS response code to distinguish missing records
 from resolver failures. Otherwise it probes the dual-stack `api64.ipify.org` name;
 that fallback cannot distinguish a failure confined to the gym's zone. Public
 address responses must be canonical public unicast addresses (checked with
-Ubuntu's Python standard library). A failed lookup identifies IPv4 or IPv6; without
-global IPv6, check both the AAAA record and outbound IPv6, including IPv6 NAT.
+Ubuntu's Python standard library). A failed lookup identifies IPv4 or IPv6. For an IPv6
+address every refusal says to remove the AAAA record, since a hostname needs only its A
+record, and to add an A record first when the hostname has none. An AAAA record that points at this server passes with a warning to remove it
+(**IPv4 and IPv6** above), so a re-run on an install that has one still works.
 
 `install.sh --repository OWNER/REPO` saves the updater repository in `.env` and
 refuses a re-run with another repository. A release bootstrap supplies its stamped
@@ -1001,10 +1003,12 @@ folder have no effect any more.
 **When it stops.** The app keeps when the updater last asked `gym-app auto-update check` (to
 within half an hour). Once it hasn't asked for 24 hours, the **Automatic updates** tile on the
 Health page warns, names that time and says to check that the container is running and read its
-log, with automatic updates off too, since Update now waits for the same container. After 50
-hours without a reported nightly check, the tile says that instead. An installer install's
-systemd timer gets only the 50-hour warning. An Update now request it didn't install within 24
-hours lapses: `check` no longer prints it, and the tile says so.
+log, with automatic updates off too, since Update now waits for the same container. An app up
+for less than ten minutes doesn't warn yet, so a server back from a long power cut gives the
+container time to ask. After 50 hours without a reported nightly check, the tile says that
+instead. An installer install's systemd timer gets only the 50-hour warning. An Update now
+request it didn't install within 24 hours lapses: `check` no longer prints it, and the tile
+and **Settings → Updates** say so until an owner dismisses it there or asks again.
 
 **`update.sh --request`** reads `request=` from `gym-app auto-update check` as untrusted. It
 installs the version only when it is a newer release of the install's channel (else

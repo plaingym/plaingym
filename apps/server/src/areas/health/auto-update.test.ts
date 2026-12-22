@@ -13,7 +13,7 @@ import messages from '../../../../../locales/en/health/auto-update.json' with { 
 import portugueseMessages from '../../../../../locales/pt-BR/health/auto-update.json' with { type: 'json' };
 import { withLocale } from '../../core/language.js';
 import {
-  autoUpdateAttemptAction, autoUpdateAttemptSchema, autoUpdateReasons, createAutoUpdateAttempts, createAutoUpdateHealthProvider, createAutoUpdateStateReader, createRequestAutoUpdateStateReader, classifyAttempt, patchHoldReason,
+  autoUpdateAttemptAction, autoUpdateAttemptSchema, autoUpdateReasons, createAutoUpdateAttempts, createAutoUpdateHealthProvider, createAutoUpdateStateReader, createRequestAutoUpdateStateReader, checkInGraceMs, classifyAttempt, patchHoldReason,
   describeAttempt, type AutoUpdateAttempt, type AutoUpdateState,
 } from './auto-update.js';
 import { createAutoUpdateCommand } from './auto-update.cli.js';
@@ -452,8 +452,8 @@ describe('gym-app auto-update', () => {
   });
   it('keeps when the updater asked, and Health warns once its container has not asked for a day', async () => {
     const f = await fixture();
-    const tile = (updater: string) => createAutoUpdateHealthProvider({ scope: db.forGym, settings: f.settings, tenancy: 'single', env: { APP_VERSION: '1.2.3', UPDATER: updater } })
-      .read({ gymId: f.gymId, roles: ['owner'], clock: f.clock });
+    const tile = (updater: string, uptimeMs = checkInGraceMs) => createAutoUpdateHealthProvider({ scope: db.forGym, settings: f.settings, tenancy: 'single',
+      env: { APP_VERSION: '1.2.3', UPDATER: updater }, uptimeMs: () => uptimeMs }).read({ gymId: f.gymId, roles: ['owner'], clock: f.clock });
     const check = async (options: Parameters<typeof f.command>[0] = {}) => { const out = f.io(); return { status: await f.command(options).run(['check'], out.io), ...out }; };
     const asked = f.clock.now().toISOString(), answer = await check();
     expect(await f.settings.lastCheckIn(f.gymId)).toBe(asked);
@@ -484,6 +484,8 @@ describe('gym-app auto-update', () => {
     f.clock.advance(2 * 3_600_000);
     expect(await tile('sidecar')).toMatchObject({ status: 'warning', message: expect.stringContaining('hasn\'t checked in since Nov 4, 2026, 3:30 AM') });
     expect((await tile('host')).status).toBe('healthy');
+    // Back from a day off, the app gives the container ten minutes to ask before it warns.
+    expect((await tile('sidecar', checkInGraceMs - 1)).status).toBe('healthy');
     await check();
     expect((await tile('sidecar')).status).toBe('healthy');
   });

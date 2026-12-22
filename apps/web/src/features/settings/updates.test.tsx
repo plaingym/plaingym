@@ -250,7 +250,7 @@ describe('Update now', () => {
       if (body.revision !== current.requestRevision) return reply(409);
       const request = path.endsWith('/cancel') ? null
         : { version: body.version!, requestedAt: '2026-11-03T12:00:00.000Z', requestedBy: userId, requestedByName: 'Ana Owner' };
-      stored = { ...current, request, requestRevision: current.requestRevision + 1 };
+      stored = { ...current, request, lapsedRequest: null, requestRevision: current.requestRevision + 1 };
       return reply(200, { data: stored });
     });
   });
@@ -331,6 +331,25 @@ describe('Update now', () => {
     expect(await screen.findByText(/^No newer version is offered right now/)).toBeDefined();
     expect(screen.queryByRole('button', { name: 'Update now' })).toBeNull();
     expect(screen.getByText(/^Last request: version 1.3.0 didn't work, so the updater went back to the previous version/)).toBeDefined();
+  });
+  it('says that a request lapsed and lets an owner dismiss it, beside the offer', async () => {
+    const user = userEvent.setup();
+    stored = { ...stored, ...sidecar, requestRevision: 2,
+      lapsedRequest: { version: '1.3.0', requestedAt: '2026-11-03T11:00:00.000Z', requestedBy: userId, requestedByName: 'Ana Owner' } };
+    section();
+    expect(await screen.findByText(/^The request for version 1.3.0 by Ana Owner on Nov 3, 2026, 10:00\sPM lapsed, because/)).toBeDefined();
+    expect(screen.queryByRole('button', { name: 'Cancel the request' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Update now' })).toBeDefined();
+    // A failed dismissal keeps it there.
+    client.POST.mockResolvedValueOnce(reply(500));
+    await user.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(await screen.findByText('Unable to send. Try again.')).toBeDefined();
+    await user.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(client.POST).toHaveBeenLastCalledWith('/api/health/auto-update/request/cancel', { body: { revision: 2 } });
+    expect(await screen.findByText('The lapsed request is dismissed.')).toBeDefined();
+    expect(screen.queryByText(/^The request for version 1.3.0/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Dismiss' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Update now' })).toBeDefined();
   });
   it('still lets an owner withdraw a request left pending after the server stopped using the updater container, in the gym\'s timezone', async () => {
     const user = userEvent.setup();

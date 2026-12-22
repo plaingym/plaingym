@@ -232,7 +232,7 @@ def dns_check(config):
         elif resolved and all(any(ipaddress.ip_address(value) in network for network in networks) for value in resolved):
             modes.add("proxied")
         else:
-            raise ValueError("Both base and wildcard DNS must point at this server, DNS only or through Cloudflare's proxy (including AAAA).")
+            raise ValueError("Both base and wildcard DNS must point at this server, DNS only or through Cloudflare's proxy. Remove any AAAA record.")
     if len(modes) > 1:
         raise ValueError("Proxy both the base and wildcard records through Cloudflare, or neither.")
     return modes == {"proxied"}

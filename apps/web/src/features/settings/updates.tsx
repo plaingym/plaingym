@@ -103,11 +103,12 @@ export function AutoUpdateSettings() {
   </div>;
 }
 
-type RequestNotice = 'requested' | 'cancelled' | 'failed' | 'changed' | null;
+type RequestNotice = 'requested' | 'cancelled' | 'dismissed' | 'failed' | 'changed' | null;
 /**
  * "Update now": the newer version the update check offers, its release notes and a confirmation that says the app
  * restarts. The server only stores the request; the updater reads it, checks the signed release manifest itself and
  * installs it at its next check. A pending request can be withdrawn until then; the result shows here and on the Health page.
+ * One the updater didn't install within a day has lapsed: it is named until an owner dismisses it, beside the offer.
  */
 function UpdateNow({ data, busy: loading }: { data: AutoUpdateSettings; busy: boolean }) {
   const headingId = useId();
@@ -131,14 +132,19 @@ function UpdateNow({ data, busy: loading }: { data: AutoUpdateSettings; busy: bo
     } catch { setNotice('failed'); } finally { setBusy(false); }
   }
   const request = (version: string) => send(() => api.POST(autoUpdateContracts.request.path, { body: { version, revision, confirmed: true } }), 'requested');
-  const cancel = () => send(() => api.POST(autoUpdateContracts.cancel.path, { body: { revision } }), 'cancelled');
-  const last = !data.request && data.lastRequest;
+  const cancel = (done: RequestNotice) => send(() => api.POST(autoUpdateContracts.cancel.path, { body: { revision } }), done);
+  const last = !data.request && data.lastRequest, lapsed = !data.request && data.lapsedRequest;
   return <section aria-labelledby={headingId} className="min-w-0 space-y-3 border-t border-border pt-4">
     <h3 id={headingId} className="text-base font-semibold">{text('now.title')}</h3>
+    {lapsed && <>
+      <p className="min-w-0 text-sm wrap-anywhere">{text('now.lapsed', { version: lapsed.version,
+        name: lapsed.requestedByName ?? text('requester.removed'), time: instantLabel(lapsed.requestedAt) })}</p>
+      <Button type="button" variant="outline" className="w-full sm:w-auto" disabled={busy || loading} onClick={() => void cancel('dismissed')}>{text('now.dismiss')}</Button>
+    </>}
     {data.request ? <>
       <p className="min-w-0 text-sm wrap-anywhere">{text('now.pending', { version: data.request.version,
         name: data.request.requestedByName ?? text('requester.removed'), time: instantLabel(data.request.requestedAt) })}</p>
-      <Button type="button" variant="outline" className="w-full sm:w-auto" disabled={busy || loading} onClick={() => void cancel()}>{text('now.withdraw')}</Button>
+      <Button type="button" variant="outline" className="w-full sm:w-auto" disabled={busy || loading} onClick={() => void cancel('cancelled')}>{text('now.withdraw')}</Button>
     </> : data.offer ? <>
       <div className="flex min-w-0 flex-col gap-1 text-sm sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-3">
         <p className="min-w-0 wrap-anywhere">{text('now.offer', { version: data.offer.version })}</p>
@@ -149,7 +155,8 @@ function UpdateNow({ data, busy: loading }: { data: AutoUpdateSettings; busy: bo
     </> : <p className="text-sm text-muted-foreground">{text('now.none')}</p>}
     {last && <p className="text-sm text-muted-foreground">{text('now.last.' + last.result, { version: last.version, time: instantLabel(last.attemptedAt) })}</p>}
     <p role="status" aria-live="polite" className="text-sm text-muted-foreground">
-      {notice === 'requested' ? text('now.requested') : notice === 'cancelled' ? text('now.cancelled') : notice === 'changed' ? text('now.changed') : ''}
+      {notice === 'requested' ? text('now.requested') : notice === 'cancelled' ? text('now.cancelled')
+        : notice === 'dismissed' ? text('now.dismissed') : notice === 'changed' ? text('now.changed') : ''}
     </p>
     {notice === 'failed' && confirming === null && <Alert variant="error" focusOnReveal>{text('now.failed')}</Alert>}
     {confirming !== null && <Dialog title={text('now.confirmTitle', { version: confirming })} description={text('now.confirmBody', { version: confirming })}

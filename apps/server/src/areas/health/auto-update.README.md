@@ -91,7 +91,9 @@ The app never holds the Docker socket. This area reports update status and sends
   `UPDATER=sidecar`, the tile adds a warning once the container hasn't asked for 24 hours (`checkInAfterHours`), also with
   the switch off, since Update now waits for the same container; an error stays an error, and the 50-hour stale text,
   which already names the container, stands alone. The day counts from the latest of the kept check-in (before the first,
-  the install's first observation), the latest reported attempt and a restore. A server with its own timer gets no such
+  the install's first observation), the latest reported attempt and a restore. An app up for less than ten minutes
+  (`checkInGraceMs`, the process's uptime) doesn't warn yet: after the whole server was off for a day, the container's
+  first checks can find no app, and it asks again a few minutes later. A server with its own timer gets no such
   warning.
 * **Project folder.** The updater container adds `--folder loose` or `--folder closed` to `check`: whether the group or
   others can write in the project folder, whose `compose.yaml` and `.env` decide what the server runs. `recordCheckIn`
@@ -130,7 +132,7 @@ The app never holds the Docker socket. This area reports update status and sends
   in the gym's `settings` as `automaticUpdateRequest: { revision, pending, last }` with its own revision (a stale one
   is a 409), never in audit rows; each request and cancel writes an audit event (`settings.automatic_updates.update_requested`,
   `…update_request_cancelled`), and nothing reads them back. `GET /api/health/auto-update` adds `updater`, `offer`
-  (only for the updater container), `request`, `lastRequest` and `requestRevision`. While a pending request's version is
+  (only for the updater container), `request`, `lapsedRequest`, `lastRequest` and `requestRevision`. While a pending request's version is
   one the running version already reached, both `request` and `lastRequest` are null there. `request` and `lastRequest`
   (and in the tile) carry `requestedByName`: who asked, read from the gym's current staff after the request
   (`namedRequest`, through the staff directory's `names`: profile name, else the sign-in name on a one-gym install,
@@ -152,8 +154,9 @@ The app never holds the Docker socket. This area reports update status and sends
   keep their own, and so does any reason while a new request is pending. A nightly run's skip of the version, which carries no trigger, leaves it. The app never acts on a
   request: the updater checks it against the signed release manifest itself. A pending request lapses 24 hours after it
   was made (`requestLapsed`, worked out on each read; nothing is written): `check` leaves it out, `GET` answers
-  `request` and `lastRequest` null, so Settings → Updates offers Update now again, and with `UPDATER=sidecar` the
-  tile says it lapsed (`tile.requestLapsed`) until a new request replaces it or the server reaches its version. The tile appends the pending request
+  `request` and `lastRequest` null, so Settings → Updates offers Update now again, and with `UPDATER=sidecar` both
+  that page (`lapsedRequest` in the same answer) and the tile (`tile.requestLapsed`) say it lapsed, until an owner
+  dismisses it on that page (the same cancel route), a new request replaces it or the server reaches its version. The tile appends the pending request
   (not one the running version already reached), or names the finished one, each with who asked and when, while the attempt that finished it is the
   one it shows.
 * **Update banner.** A transient skipped attempt holds the patch banner only after two consecutive distinct

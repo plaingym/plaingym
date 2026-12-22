@@ -57,7 +57,8 @@ export const requestLapsesAfterHours = 24;
 /**
  * Whether a pending request is too old to act on: the updater didn't install it in time (it was stopped, say), so the
  * owner isn't expecting it any more. It is then no longer named to the updater and the settings page offers Update now
- * again; it stays stored until a new request replaces it or the server reaches its version, so Health can say it lapsed.
+ * again; it stays stored until an owner dismisses it (`cancelRequest`), a new request replaces it or the server reaches
+ * its version, so Health and the settings page can say it lapsed.
  */
 export const requestLapsed = (request: AutoUpdateRequest, now: Date) =>
   now.getTime() - Date.parse(request.requestedAt) >= requestLapsesAfterHours * 3_600_000;
@@ -215,7 +216,7 @@ export function createAutoUpdateSettings(options: { scope?: typeof forGym; clock
           before: before.request ? { version: before.request.version } : null, after: { version } } };
       });
     },
-    /** Withdraws the pending request. With none pending it changes nothing; a stale revision still throws. */
+    /** Withdraws the pending request, or dismisses one that lapsed. With none stored it changes nothing; a stale revision still throws. */
     async cancelRequest(context: MutationContext, input: CancelAutoUpdateRequest): Promise<AutoUpdateRequestState> {
       const { revision } = cancelAutoUpdateRequestSchema.parse(input);
       return saveRequest(context.gymId, revision, (before) => !before.request ? null : { pending: null, last: before.lastRequest,

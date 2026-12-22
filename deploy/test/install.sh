@@ -29,6 +29,7 @@ printf '2a01:4f8:100::20 api64.ipify.org\n2a01:4f8::1 mixed.invalid\n49.12.0.9 m
 printf '8.8.8.6 multi4.invalid\n9.9.9.10 multi4.invalid\n2a01:4f8:100::6 multi6.invalid\n2a01:4f8:100::10 multi6.invalid\n9.9.9.10 foreign4.invalid\n9.9.9.11 foreign4.invalid\n2a01:4f8:100::10 foreign6.invalid\n2a01:4f8:100::11 foreign6.invalid\n2a01:4f8:100:1:2:3:4:6 full6.invalid\n' >> "$HOSTS"
 stub() { printf '#!/bin/sh\n%s\n' "$2" > "$temporary/bin/$1"; chmod 0700 "$temporary/bin/$1"; }
 for command in apt-get systemctl ufw fallocate mkswap; do stub "$command" "printf '$command %s\n' \"\$*\" >> \"\$CALLS\""; done
+printf '::1 loopback6.invalid\n8.8.8.5 own6.invalid\n2a01:4f8:100::5 own6.invalid\n' >> "$HOSTS"
 # Cloudflare proxy addresses (deploy/cloudflare-ranges.txt) for a proxied hostname.
 printf '104.16.1.1 proxied.invalid\n2606:4700::1111 proxied.invalid\n' >> "$HOSTS"
 stub swapon 'echo /swapfile partition 1G 0B -2'
@@ -99,7 +100,8 @@ expect_dns_refusal() {
   grep -qF 'retry the installer after that' "$temporary/output"
   [ ! -e "$root" ]
 }
-expect_dns_refusal does-not-exist.invalid 'does not resolve yet'
+expect_dns_refusal does-not-exist.invalid 'Check that its A record points at this server.'
+if grep -q AAAA "$temporary/output"; then echo 'A missing record is told of an AAAA record.' >&2; exit 1; fi
 expect_dns_refusal missing.localhost 'does not resolve yet'
 DNS_CODE=NOERROR expect_dns_refusal does-not-exist.invalid 'does not resolve yet'
 # A CNAME without an address record (dangling, or to a name with no A/AAAA) is still a missing record.
@@ -112,7 +114,9 @@ expect_lookup_refusal() {
   grep -qF "$2" "$temporary/output"
   case "$2" in
     *'could not query DNS') grep -qF "Check the server's DNS resolver and network connectivity" "$temporary/output" ;;
-    *) grep -qF 'Check that curl is installed and outbound HTTPS works with no filtering proxy or captive portal in the way' "$temporary/output" ;;
+    *) if grep -qF 'lookup failed for IPv4' "$temporary/output"; then
+        grep -qF 'Check that curl is installed and outbound HTTPS works with no filtering proxy or captive portal in the way' "$temporary/output"
+      else grep -qF 'Remove the AAAA record. Then retry the installer.' "$temporary/output"; fi ;;
   esac
   if grep -Eq 'TTL|does not resolve yet|which is not this server' "$temporary/output"; then
     echo 'A failed lookup was reported as a DNS mismatch or told the owner to wait.' >&2
@@ -130,9 +134,19 @@ DNS_CODE=unreadable expect_lookup_refusal does-not-exist.invalid 'This server co
 DNS_CODE=NOERROR DNS_ANSWERS=1 expect_lookup_refusal does-not-exist.invalid 'This server could not query DNS'
 PUBLIC4_STATUS=22 expect_lookup_refusal nat.invalid 'The public-address lookup failed'
 GLOBAL6=true PUBLIC6_STATUS=22 expect_lookup_refusal nat6.invalid 'The public-address lookup failed'
-PUBLIC6_STATUS=22 expect_lookup_refusal elsewhere6.invalid 'Remove the AAAA record or configure working public IPv6'
-grep -qF 'AAAA record may be wrong, or outbound IPv6 may not be working' "$temporary/output"
-grep -qF 'lookup failed for IPv6' "$temporary/output"
+PUBLIC6_STATUS=22 expect_lookup_refusal elsewhere6.invalid 'The public-address lookup failed for IPv6'
+# For an IPv6 answer the refusal says only to remove the AAAA record, never to get IPv6 working.
+expect_aaaa_removal() {
+  grep -qF 'Remove the AAAA record.' "$temporary/output"
+  if grep -Eq "configure|outbound|Point (it|the record)" "$temporary/output"; then echo 'An AAAA refusal offers more than removing the record.' >&2; exit 1; fi
+}
+expect_aaaa_removal
+expect_dns_refusal loopback6.invalid 'resolves to a loopback address (::1)'
+expect_aaaa_removal
+# Without an A record, removing the AAAA record alone would leave the name with no address.
+add_a_first='First add an A record that points at this server. Remove the AAAA record.'
+grep -qF "$add_a_first" "$temporary/output"
+expect_dns_refusal mixed-reverse.invalid '2a01:4f8:100::10, which is not this server. Remove the AAAA record.'
 PUBLIC4='' expect_lookup_refusal nat.invalid 'The public-address lookup failed'
 # HTTP 200 pages from a proxy, malformed or repeated addresses, and the wrong family do not
 # confirm a public address or turn a lookup failure into a DNS mismatch.
@@ -160,6 +174,7 @@ PUBLIC4_STATUS=22 expect_lookup_refusal foreign4.invalid 'The public-address loo
 expect_dns_refusal foreign6.invalid 'which is not this server'
 grep -qF '2a01:4f8:100::10' "$temporary/output"
 grep -qF '2a01:4f8:100::11' "$temporary/output"
+expect_aaaa_removal
 [ "$(cat "$CALLS")" = 'public lookup 6' ]
 GLOBAL6=true PUBLIC6_STATUS=22 expect_lookup_refusal foreign6.invalid 'The public-address lookup failed'
 grep -qF 'lookup failed for IPv6' "$temporary/output"
@@ -217,6 +232,23 @@ PUBLIC6=2a01:4f8:100:1:2:3:4:6 check_dns_only full6.invalid
 : > "$CALLS"
 PUBLIC4_STATUS=22 PUBLIC6_STATUS=22 check_dns_only gym.localhost
 [ ! -s "$CALLS" ]
+# An AAAA record at this server's own address, on an interface or behind NAT, passes with a warning to remove it; an A
+# record alone, or Cloudflare's own IPv6 addresses, passes with none.
+expect_aaaa_warning() {
+  check_dns_only "$1" > "$temporary/output" 2>&1
+  [ "$(grep -c "^Warning: $1 has an AAAA record that points at this server ($2)\..* Remove the AAAA record" "$temporary/output")" = 1 ]
+  [ "$(wc -l < "$temporary/output")" = 1 ]
+}
+GLOBAL6=true expect_aaaa_warning own6.invalid 2a01:4f8:100::5
+if grep -qF 'First add an A record' "$temporary/output"; then echo 'A name with an A record is told to add one.' >&2; exit 1; fi
+expect_aaaa_warning nat6.invalid 2a01:4f8:100::6
+grep -qF "$add_a_first" "$temporary/output"
+for name in nat.invalid gym.localhost; do
+  check_dns_only "$name" > "$temporary/output" 2>&1
+  [ ! -s "$temporary/output" ]
+done
+CLOUDFLARE_RANGES="$source_dir/cloudflare-ranges.txt" check_dns_only proxied.invalid > "$temporary/output" 2>&1
+[ ! -s "$temporary/output" ]
 # The timer's unit names the directory, so odd characters are refused before anything changes.
 : > "$CALLS"
 if sh "$source_dir/install.sh" --directory "$temporary/with space" --image plaingym:v0.0.0-local --hostname gym.localhost --email owner@example.org > "$temporary/output" 2>&1; then exit 1; fi
@@ -327,6 +359,14 @@ install_gym --hostname gym.localhost --email owner@example.org
 if grep -q '^public lookup' "$CALLS"; then echo 'A local-address re-run queried a public-address service.' >&2; exit 1; fi
 if grep -q '^docker load' "$CALLS"; then echo 'A re-run replaced the loaded image.' >&2; exit 1; fi
 grep -q 'setup#token=fixture' "$temporary/output"
+# With an AAAA record at the server's own address as well, a re-run warns and goes on as before.
+cp "$HOSTS" "$temporary/hosts_saved"
+printf '2a01:4f8:100::5 gym.localhost\n' >> "$HOSTS"
+GLOBAL6=true install_gym --hostname gym.localhost --email owner@example.org
+grep -qF 'Warning: gym.localhost has an AAAA record that points at this server (2a01:4f8:100::5).' "$temporary/output"
+grep -q 'setup#token=fixture' "$temporary/output"
+[ "$before" = "$(hashes)" ]
+cp "$temporary/hosts_saved" "$HOSTS"
 SETUP_STATUS=404 install_gym --hostname gym.localhost --email owner@example.org
 grep -q 'Setup is complete. Sign in at https://gym.localhost/login' "$temporary/output"
 if grep -q 'token=' "$temporary/output"; then echo 'Printed a setup link after setup.' >&2; exit 1; fi

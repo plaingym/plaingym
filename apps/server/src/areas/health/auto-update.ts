@@ -86,7 +86,9 @@ export interface AutoUpdateOptions { scope?: typeof forGym; settings?: AutoUpdat
   /** What installs this server's updates; by default `UPDATER` from `env`. */
   updater?: Updater;
   /** Where the running version is read (`APP_VERSION`), to leave off the tile a request the server already reached. */
-  env?: NodeJS.ProcessEnv }
+  env?: NodeJS.ProcessEnv;
+  /** How long the app has been up, in milliseconds; by default this process's own uptime. */
+  uptimeMs?: () => number }
 /**
  * What installs this server's updates (`UPDATER`): `sidecar`, the updater container, only for exactly that value; anything
  * else, unset included, is the server's own `update.sh` (`host`).
@@ -207,6 +209,11 @@ export function createAutoUpdateAttempts(options: Pick<AutoUpdateOptions, 'scope
 export const staleAfterHours = 50;
 /** Hours without a check from the updater container, which asks every few minutes, before the tile warns about it. */
 export const checkInAfterHours = 24;
+/**
+ * How long the app must have been up before that warning: after the whole server was off for longer than a day, the
+ * container's first checks can find no app yet, and it then waits a few minutes before it asks again.
+ */
+export const checkInGraceMs = 10 * 60_000;
 /** Releases the updater refuses on purpose: installing one by hand would skip the checks that refused it. */
 const refusedReasons: readonly string[] = ['signature_invalid', 'digest_mismatch', 'manifest_invalid', 'migration_in_patch'];
 type Tile = Extract<HealthTile, { id: 'automatic_updates' }>;
@@ -440,8 +447,8 @@ export function patchHoldReason(state: AutoUpdateState, now: Date, isOlder: (ver
  * while the attempt that finished it is the one the tile shows (the latest, or the last change), whose own text says how it
  * went. An attempt is matched by its time, which the request kept when it finished. A pending request the server already
  * reached (`running` is its version or a newer one) isn't named: the updater's next check ends it as updated. One that
- * lapsed says so, and to ask again, until a new request replaces it or the server reaches its version; on a server that
- * no longer uses the updater container there is nowhere to ask, so it isn't named.
+ * lapsed says so, and to ask again or dismiss it, until an owner dismisses it, a new request replaces it or the server
+ * reaches its version; on a server that no longer uses the updater container there is nowhere to ask, so it isn't named.
  */
 function requestText(state: AutoUpdateState, running: string, updater: Updater) {
   const time = (instant: string) => formatAutoUpdateTime(instant, state.timezone);
@@ -456,11 +463,12 @@ function requestText(state: AutoUpdateState, running: string, updater: Updater) 
 /**
  * The tile's text and status with a warning once the updater container hasn't asked the app anything for
  * {@link checkInAfterHours}. It shows with the owner's switch off too, since Update now waits for the same container. A
- * stale check already says to look at the container, and the server's own timer has only that stale check.
+ * stale check already says to look at the container, and the server's own timer has only that stale check. An app up for
+ * less than {@link checkInGraceMs} doesn't warn yet; the 24 hours count on.
  */
-function withCheckIn(described: Pick<Tile, 'status' | 'message'>, state: AutoUpdateState, now: Date, updater: Updater): Pick<Tile, 'status' | 'message'> {
-  if (updater !== 'sidecar' || !state.lastCheckIn || now.getTime() - Date.parse(state.lastCheckIn) <= checkInAfterHours * 3_600_000
-    || classifyAttempt(state, now) === 'stale') return described;
+function withCheckIn(described: Pick<Tile, 'status' | 'message'>, state: AutoUpdateState, now: Date, updater: Updater, uptimeMs: number): Pick<Tile, 'status' | 'message'> {
+  if (updater !== 'sidecar' || !state.lastCheckIn || uptimeMs < checkInGraceMs
+    || now.getTime() - Date.parse(state.lastCheckIn) <= checkInAfterHours * 3_600_000 || classifyAttempt(state, now) === 'stale') return described;
   return { status: described.status === 'error' ? 'error' : 'warning',
     message: join(described.message, message('tile.checkInMissing', { time: formatAutoUpdateTime(state.lastCheckIn, state.timezone) })) };
 }
@@ -501,8 +509,8 @@ export function createAutoUpdateHealthProvider(options: AutoUpdateOptions = {}) 
       lastAttemptAt: lead?.attemptedAt ?? null, result: lead?.result ?? 'never_run',
       fromVersion: lead?.fromVersion ?? null, toVersion: lead?.toVersion ?? null });
     const env = options.env ?? process.env, updater = options.updater ?? updaterMode(env);
-    const now = context.clock.now(), running = runningVersion(env).version.trim();
-    const checkedIn = withCheckIn(describeAttempt(enabled, attempt, now, state, updater, updateChannel(env)), state, now, updater);
+    const now = context.clock.now(), running = runningVersion(env).version.trim(), uptimeMs = options.uptimeMs?.() ?? process.uptime() * 1000;
+    const checkedIn = withCheckIn(describeAttempt(enabled, attempt, now, state, updater, updateChannel(env)), state, now, updater, uptimeMs);
     const described = withUpdaterBehind(withFolder(checkedIn, state, updater), state, now, running, updater);
     return { id: 'automatic_updates', checkedAt, details, ...described, message: join(join(described.message, lastChangeText(state)), requestText(state, running, updater)) };
   });

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { uuidv7 } from '@plaingym/db';
 import type { UpdateChannel, Updater } from '@plaingym/shared/contracts';
 import messages from '../../../../../locales/en/health/auto-update.json' with { type: 'json' };
@@ -161,12 +161,28 @@ describe('update texts for each channel and updater', () => {
 
   describe('when the updater last checked in', () => {
     const hoursAgo = (hours: number) => new Date(now.getTime() - hours * 3_600_000).toISOString();
-    const read = async (updater: Updater, state: Partial<AutoUpdateState>) => createAutoUpdateHealthProvider({ tenancy: 'single', env: { APP_VERSION: '1.2.3', UPDATER: updater },
-      state: async () => ({ enabled: true, attempt: attempt({}), timezone: 'UTC', ...state }) }).read({ gymId: uuidv7(), roles: ['owner'], clock: new TestClock(now.toISOString()) });
+    const minutes = 60_000;
+    const read = async (updater: Updater, state: Partial<AutoUpdateState>, uptimeMs = 60 * minutes) => createAutoUpdateHealthProvider({ tenancy: 'single', env: { APP_VERSION: '1.2.3', UPDATER: updater },
+      uptimeMs: () => uptimeMs, state: async () => ({ enabled: true, attempt: attempt({}), timezone: 'UTC', ...state }) }).read({ gymId: uuidv7(), roles: ['owner'], clock: new TestClock(now.toISOString()) });
     const warning = 'The updater container hasn\'t checked in since Nov 2, 2026, 4:00 PM. Check that it is running and read its log.';
     it('warns a day after the updater container\'s last check, and not before', async () => {
       expect(await read('sidecar', { lastCheckIn: hoursAgo(25) })).toMatchObject({ status: 'warning', message: 'Version v1.2.3 is the newest patch release. ' + warning });
       for (const hours of [0, 23, 24]) expect(await read('sidecar', { lastCheckIn: hoursAgo(hours) })).toMatchObject({ status: 'healthy', message: 'Version v1.2.3 is the newest patch release.' });
+    });
+    it('waits until the app has been up ten minutes, since the container may not have found it yet at boot', async () => {
+      const healthy = { status: 'healthy', message: 'Version v1.2.3 is the newest patch release.' };
+      for (const uptime of [0, 10 * minutes - 1]) expect(await read('sidecar', { lastCheckIn: hoursAgo(25) }, uptime)).toMatchObject(healthy);
+      expect(await read('sidecar', { lastCheckIn: hoursAgo(25) }, 10 * minutes)).toMatchObject({ status: 'warning', message: healthy.message + ' ' + warning });
+      // Without the option it is this process's own uptime.
+      const uptime = vi.spyOn(process, 'uptime');
+      const own = () => createAutoUpdateHealthProvider({ tenancy: 'single', env: { APP_VERSION: '1.2.3', UPDATER: 'sidecar' },
+        state: async () => ({ enabled: true, attempt: attempt({}), timezone: 'UTC', lastCheckIn: hoursAgo(25) }) }).read({ gymId: uuidv7(), roles: ['owner'], clock: new TestClock(now.toISOString()) });
+      try {
+        uptime.mockReturnValue(599);
+        expect((await own()).status).toBe('healthy');
+        uptime.mockReturnValue(600);
+        expect((await own()).status).toBe('warning');
+      } finally { uptime.mockRestore(); }
     });
     it('never warns on a server whose own timer runs the updater', async () => {
       expect(await read('host', { lastCheckIn: hoursAgo(25) })).toMatchObject({ status: 'healthy', message: 'Version v1.2.3 is the newest patch release.' });

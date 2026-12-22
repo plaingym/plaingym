@@ -197,11 +197,14 @@ export const autoUpdateRequestResultViewSchema = z.strictObject({ ...autoUpdateR
  * `updater`, `offer`, `request`, `lastRequest` and `requestRevision` are absent from an app that predates "Update now".
  * `request` is the pending one (null when none), `lastRequest` how the latest finished one ended, and `requestRevision`
  * guards both the request and its cancel, apart from the switch's `revision`. `offer` is null while the update check
- * has nothing newer (or is off, or hasn't answered yet).
+ * has nothing newer (or is off, or hasn't answered yet). `lapsedRequest` is a request the updater didn't install within a
+ * day: `request` is then null, and the same cancel dismisses it. It is null where no updater container installs updates,
+ * and absent from an app that predates it.
  */
 export const autoUpdateSettingsSchema = z.strictObject({ enabled: z.boolean(), available: z.boolean(), revision: revisionSchema,
   windowStart: autoUpdateWindowStartSchema, channel: updateChannelSchema.optional(), updater: updaterSchema.optional(),
   offer: autoUpdateOfferSchema.nullable().optional(), request: autoUpdateRequestViewSchema.nullable().optional(),
+  lapsedRequest: autoUpdateRequestViewSchema.nullable().optional(),
   lastRequest: autoUpdateRequestResultViewSchema.nullable().optional(), requestRevision: revisionSchema.optional() });
 export const autoUpdateSettingsResponseSchema = z.strictObject({ data: autoUpdateSettingsSchema });
 /** An omitted `windowStart` keeps the stored one. */
@@ -244,7 +247,7 @@ export const autoUpdateContracts = {
       + 'several gyms answers 409. The app stores the request and never installs anything itself.',
     body: requestAutoUpdateRequestSchema, response: autoUpdateSettingsResponseSchema },
   cancel: { method: 'post', path: '/api/health/auto-update/request/cancel', permission: manageIntegrations,
-    description: 'Withdraws a pending update request. A stale request revision answers 409.',
+    description: 'Withdraws a pending update request, or dismisses one that lapsed. A stale request revision answers 409.',
     body: cancelAutoUpdateRequestSchema, response: autoUpdateSettingsResponseSchema },
 } as const satisfies Record<string, EndpointContract>;
 export const healthContracts = {

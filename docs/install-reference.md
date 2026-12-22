@@ -80,8 +80,8 @@ server.
 
 The installer checks the hostname before it changes anything. A hostname must resolve (A,
 and AAAA if present) only to this server, or to Cloudflare's proxy. The check accepts an
-AAAA record that points here, but don't add one: the app can't tell visitors who arrive
-over IPv6 apart ([install, step 2](install.md#2-point-a-name-at-the-server)).
+AAAA record that points here, with a warning to remove it: the app can't tell visitors who
+arrive over IPv6 apart ([install, step 2](install.md#2-point-a-name-at-the-server)).
 
 * **The name doesn't resolve yet.** Check that its record points here. A recently added or
   changed record, including a cached "no such record" answer, can take until its TTL
@@ -95,8 +95,9 @@ over IPv6 apart ([install, step 2](install.md#2-point-a-name-at-the-server)).
 * **"Could not confirm the address".** An address that isn't on this server's network
   interfaces (a server behind NAT) makes the installer look up its public address. If that
   lookup failed, or a filtering proxy or captive portal answered with something other than
-  an address, check that `curl` is installed and outbound HTTPS works. A confirmed mismatch
-  takes priority over an unconfirmed address.
+  an address, check that `curl` is installed and outbound HTTPS works. If the address is an
+  IPv6 one, remove the AAAA record instead. A confirmed mismatch takes priority over an
+  unconfirmed address.
 
 Each refusal ends with "Nothing was changed."
 

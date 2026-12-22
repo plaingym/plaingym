@@ -1007,7 +1007,7 @@ try:
     # Python before 3.13 labels most of this special-purpose /24 global; retain only its public anycast pair.
     if family == 4 and address in ipaddress.ip_network("192.0.0.0/24") and text not in ("192.0.0.9", "192.0.0.10"):
         sys.exit(1)
-    # is_global also passes IPv6 outside global unicast (fec0::/10, 64:ff9b::/96), which check_dns never treats as public.
+    # is_global also passes IPv6 outside global unicast (fec0::/10, 64:ff9b::/96), which is never a public address here.
     if family == 6 and address not in ipaddress.ip_network("2000::/3"):
         sys.exit(1)
     sys.exit(not address.is_global or address.is_multicast)
@@ -1068,22 +1068,30 @@ check_dns() {
       *) missing=false ;;
     esac
     if [ "$missing" = true ]; then
-      fail "$1 does not resolve yet. Check that its A record (and AAAA, if used) points at this server. $dns_retry"
+      fail "$1 does not resolve yet. Check that its A record points at this server. $dns_retry"
     fi
     fail "This server could not query DNS for $1. Check the server's DNS resolver and network connectivity, then retry the installer. Nothing was changed."
   fi
   own=$(ip -o address show | awk '{sub(/\/.*/, "", $4); print $4}')
-  # Global unicast IPv6 uses 2000::/3; link-local and private addresses do not
-  # establish that this server can have a public IPv6 address behind NAT.
-  global6=$(printf '%s\n' "$own" | grep -E '^[23][[:xdigit:]]{3}:' || true)
   public4_state=unchecked
   public6_state=unchecked
   dns_problems=''
+  own6=''
+  # A name needs no AAAA record (deploy/README.md, "IPv4 and IPv6"), so the way out of a bad one is always to remove it.
+  # Where it is the name's only address, removing it alone would take the site offline, so the A record comes first.
+  case "$resolved" in
+    *.*) remove6='Remove the AAAA record.' ;;
+    *) remove6='First add an A record that points at this server. Remove the AAAA record.' ;;
+  esac
   for address in $resolved; do
+    case "$address" in
+      *:*) fix=$remove6 ;;
+      *) fix="Point it at this server's public IP." ;;
+    esac
     case "$address" in
       127.*|::1) case "$1" in *.localhost) continue ;; esac
         dns_problems="$dns_problems
-$1 resolves to a loopback address ($address). Point it at this server's public IP. $dns_retry"
+$1 resolves to a loopback address ($address). $fix $dns_retry"
         continue ;;
     esac
     if [ -n "${CLOUDFLARE_RANGES:-}" ] && in_cloudflare_ranges "$address" "$CLOUDFLARE_RANGES"; then
@@ -1109,19 +1117,25 @@ $public"
         fi
         case "$family" in 4) public4_state=$state ;; 6) public6_state=$state ;; esac
       fi
-      if printf '%s\n' "$own" | grep -qxF "$address"; then continue; fi
-      if [ "$state" = failed ]; then
-        extra=''
-        if [ "$family" = 6 ] && [ -z "$global6" ]; then
-          extra=' This server has no global IPv6 address: the AAAA record may be wrong, or outbound IPv6 may not be working (including behind IPv6 NAT). Remove the AAAA record or configure working public IPv6.'
-        fi
-        dns_problems="$dns_problems
-$1 resolves to $address, which is not assigned to this server's network interfaces. The public-address lookup failed for IPv$family, so the installer could not confirm this server's public address.$extra Check that curl is installed and outbound HTTPS works with no filtering proxy or captive portal in the way, then retry the installer. Nothing was changed."
-      else
-        dns_problems="$dns_problems
-$1 resolves to $address, which is not this server. Point the record here, DNS only or through Cloudflare's proxy; other proxies aren't supported. $dns_retry"
-      fi
+    fi
+    # On one of the server's interfaces, or its public address behind NAT.
+    if printf '%s\n' "$own" | grep -qxF "$address"; then
+      case "$address" in *:*) own6="$own6 $address" ;; esac
+      continue
+    fi
+    if [ "$state" = failed ]; then
+      [ "$family" = 6 ] || fix='Check that curl is installed and outbound HTTPS works with no filtering proxy or captive portal in the way.'
+      dns_problems="$dns_problems
+$1 resolves to $address, which is not assigned to this server's network interfaces. The public-address lookup failed for IPv$family, so the installer could not confirm this server's public address. $fix Then retry the installer. Nothing was changed."
+    else
+      [ "$family" = 6 ] || fix="Point the record here, DNS only or through Cloudflare's proxy; other proxies aren't supported."
+      dns_problems="$dns_problems
+$1 resolves to $address, which is not this server. $fix $dns_retry"
     fi
   done
   [ -z "$dns_problems" ] || fail "$dns_problems"
+  # Not a refusal: a re-run on an install whose name has such a record still works.
+  if [ -n "$own6" ]; then
+    printf '%s\n' "Warning: $1 has an AAAA record that points at this server (${own6# }). The app can't tell visitors who arrive over IPv6 apart: they all share one sign-in limit, and waivers they sign record the same address. $remove6 An A record is all the name needs." >&2
+  fi
 }

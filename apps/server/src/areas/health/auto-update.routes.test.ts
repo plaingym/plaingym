@@ -12,12 +12,13 @@ import { createStaffDirectory } from '../../infra/auth/staff-directory.js';
 import { authorize } from '../staff/auth.permissions.js';
 import { createAutoUpdateSettings } from '../settings/auto-update.js';
 import { createAutoUpdateRoutes } from './auto-update.routes.js';
+import { createAutoUpdateHealthProvider } from './auto-update.js';
 
 const db = useTestDatabase(), factory = createFactories(db);
 const roles = ['owner', 'admin', 'coach', 'front_desk'] as const;
 type Role = (typeof roles)[number];
 /** What an app without a pending request and with the server's own update.sh answers beside the switch. */
-const host = { updater: 'host', offer: null, request: null, lastRequest: null, requestRevision: 1 } as const;
+const host = { updater: 'host', offer: null, request: null, lapsedRequest: null, lastRequest: null, requestRevision: 1 } as const;
 const offered: AutoUpdateOffer = { version: '1.3.0', releaseUrl: 'https://github.com/plaingym/plaingym/releases/tag/v1.3.0' };
 async function fixture(tenancy: TenancyMode = 'single', env: NodeJS.ProcessEnv = {}, extra: { updater?: Updater; offer?: AutoUpdateOffer | null } = {}) {
   const gymId = uuidv7(); await factory('gyms', gymId);
@@ -128,14 +129,41 @@ describe('update now routes', () => {
     expect((await f.cancel('owner', {})).status).toBe(400);
     expect(await f.settings.request(f.gymId)).toMatchObject({ revision: 2, request: { version: '1.3.0' } });
   });
-  it('shows a request that lapsed as none, so the owner can ask again', async () => {
+  it('shows a request that lapsed as lapsed, not pending, so the owner can ask again', async () => {
     const f = await fixture('single', sidecar);
     await f.ask('owner', { version: '1.3.0', revision: 1, confirmed: true });
     f.clock.advance(24 * 3_600_000 - 1);
-    expect(await f.read(await f.request('owner'))).toMatchObject({ request: { version: '1.3.0' }, requestRevision: 2 });
+    expect(await f.read(await f.request('owner'))).toMatchObject({ request: { version: '1.3.0' }, lapsedRequest: null, requestRevision: 2 });
     f.clock.advance(1);
-    expect(await f.read(await f.request('owner'))).toMatchObject({ offer: offered, request: null, lastRequest: null, requestRevision: 2 });
-    expect(await f.read(await f.ask('owner', { version: '1.3.0', revision: 2, confirmed: true }))).toMatchObject({ request: { version: '1.3.0' }, requestRevision: 3 });
+    expect(await f.read(await f.request('owner'))).toMatchObject({ offer: offered, request: null, lastRequest: null, requestRevision: 2,
+      lapsedRequest: { version: '1.3.0', requestedAt: '2026-11-03T12:00:00.000Z', requestedBy: f.user.id, requestedByName: null } });
+    expect(await f.read(await f.ask('owner', { version: '1.3.0', revision: 2, confirmed: true }))).toMatchObject({ request: { version: '1.3.0' }, lapsedRequest: null, requestRevision: 3 });
+  });
+  it('lets an owner dismiss a lapsed request, which Settings and Health then no longer name', async () => {
+    const f = await fixture('single', sidecar), other = await fixture('single', sidecar);
+    const health = async () => (await createAutoUpdateHealthProvider({ scope: db.forGym, settings: f.settings, tenancy: 'single', env: { APP_VERSION: '1.2.3', ...sidecar } })
+      .read({ gymId: f.gymId, roles: ['owner'], clock: f.clock })).message;
+    await f.ask('owner', { version: '1.3.0', revision: 1, confirmed: true });
+    f.clock.advance(24 * 3_600_000);
+    expect(await f.read(await f.request('owner'))).toMatchObject({ lapsedRequest: { version: '1.3.0' }, requestRevision: 2 });
+    expect(await health()).toContain('the request for version 1.3.0');
+    // Not another role's or another gym's to dismiss, nor from a page that read an older request.
+    for (const role of roles.filter(role => role !== 'owner')) expect((await f.cancel(role, { revision: 2 })).status, role).toBe(403);
+    expect((await f.cancel('owner', { revision: 2 }, other.gymId)).status).toBe(403);
+    expect((await f.cancel('owner', { revision: 1 })).status).toBe(409);
+    expect(await health()).toContain('the request for version 1.3.0');
+    expect(await f.read(await f.cancel('owner', { revision: 2 }))).toMatchObject({ offer: offered, request: null, lapsedRequest: null, requestRevision: 3 });
+    expect(await f.read(await f.request('owner'))).toMatchObject({ request: null, lapsedRequest: null, requestRevision: 3 });
+    expect(await f.settings.request(f.gymId)).toMatchObject({ revision: 3, request: null });
+    expect(await health()).not.toContain('1.3.0');
+  });
+  it('names no lapsed request the server reached, nor on a server without the updater container, as on Health', async () => {
+    const reached = await fixture('single', { ...sidecar, APP_VERSION: '1.3.0' }), onHost = await fixture('single', { APP_VERSION: '1.2.9' });
+    for (const f of [reached, onHost]) {
+      await f.settings.requestUpdate({ gymId: f.gymId, actor: { kind: 'user', userId: f.user.id } }, { version: '1.3.0', revision: 1 });
+      f.clock.advance(24 * 3_600_000);
+      expect(await f.read(await f.request('owner'))).toMatchObject({ request: null, lapsedRequest: null, requestRevision: 2 });
+    }
   });
   it('refuses a version the update check doesn\'t offer', async () => {
     const f = await fixture('single', sidecar);
