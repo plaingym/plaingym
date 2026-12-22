@@ -12,6 +12,8 @@ export interface Target {
 }
 export interface Config {
   localFixture?: boolean; localGateway?: string; resume?: boolean; localSnapshotRetry?: boolean;
+  /** Leaves overnight restarts on in the local guests; local.mjs sets it from VM_RESTARTS=on. */
+  localRestarts?: boolean;
   source: Target; restore: Target;
   /** A bundle from deploy/test/prepare-bundle.ps1. Remote runs install from its HTTPS URLs, exactly as an operator does. */
   email: string; bundle: { file: string; url?: string; bootstrapUrl?: string };
@@ -24,6 +26,7 @@ export async function configuration(): Promise<Config> {
   const config = JSON.parse((await readFile(process.env.E2E_VM_CONFIG, 'utf8')).replace(/^\uFEFF/, '')) as Config;
   if(config.localGateway && (!config.localFixture || !/^\d{1,3}(\.\d{1,3}){3}$/.test(config.localGateway))) throw new Error('The fixture gateway is local-only');
   if(config.localSnapshotRetry && !config.localFixture) throw new Error('Snapshot retry is local-only');
+  if(config.localRestarts && !config.localFixture) throw new Error('The restart option is local-only');
   const base = dirname(resolve(process.env.E2E_VM_CONFIG));
   for(const target of [config.source, config.restore]) {
     const url = new URL(target.url);
@@ -115,6 +118,14 @@ async function stage(config: Config, target: Target) {
     'tar -cf ' + remote + '/bundle.tar -C "$staging" deploy', 'rm -rf -- "$staging"', '',
   ].join('\n'));
 }
+/**
+ * A local guest powers off when it restarts (boot.sh), so unless the fixture was made with restarts on, its .env holds
+ * overnight restarts back. A nightly run can restart only once the gym exists, which is after the install. A remote
+ * host's .env is the installer's own.
+ */
+export function restartSetting(config: Config, file = '/opt/plaingym/.env'): string | undefined {
+  return config.localFixture && !config.localRestarts ? "printf 'SERVER_RESTART=off\\n' >> " + quote(file) + '\n' : undefined;
+}
 /** The bootstrap run against the staged bundle, verified by its own checksum. */
 const stagedCommand = (args: string) => 'sh ' + remote + '/bootstrap.sh --bundle-file ' + remote + '/bundle.tar --sha256 "$(sha256sum '
   + remote + "/bundle.tar | cut -d ' ' -f1)\" -- " + args;
@@ -148,6 +159,8 @@ export async function provision(config: Config, target: Target, name: string): P
   const setupLink = result.out.match(/https:\/\/[^\s]+\/setup#token=[a-zA-Z0-9_-]+/)?.[0];
   await writeFile(resolve(config.artifacts, name + '-install.log'), redact(result.out), { mode: 0o600 });
   if(result.code !== 0 || !setupLink) throw new Error(name + ' bootstrap failed; see ' + name + '-install.log');
+  const setting = restartSetting(config);
+  if(setting) await checked(target, setting);
   return auditInstall(config, target, name, {
     setupLink, findings: [], before: baseline.out, sourceHash, rerunCode: 0, hostChecks: '', configurationUnchanged: true, installCommand,
   });

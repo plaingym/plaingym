@@ -4,14 +4,14 @@ services:
   source:
     build: .
     cpus: ${VM_CPUS:-1.5}
-    environment: {VM_SMP: '${VM_SMP:-2}', VM_LIFETIME: '${VM_LIFETIME:-4h}'}
+    environment: {VM_SMP: '${VM_SMP:-2}', VM_LIFETIME: '${VM_LIFETIME:-4h}', VM_RESTARTS: '${VM_RESTARTS:-off}'}
     ports: ['127.0.0.1:${VM_SOURCE_SSH_PORT:-2241}:2222', '127.0.0.1:${VM_SOURCE_HTTPS_PORT:-443}:443']
     volumes: ['cache:/cache', 'source:/vm', '${VM_SEEDS:?required}/source:/seed:ro']
     depends_on: [s3]
   restore:
     build: .
     cpus: ${VM_CPUS:-1.5}
-    environment: {VM_SMP: '${VM_SMP:-2}', VM_LIFETIME: '${VM_LIFETIME:-4h}'}
+    environment: {VM_SMP: '${VM_SMP:-2}', VM_LIFETIME: '${VM_LIFETIME:-4h}', VM_RESTARTS: '${VM_RESTARTS:-off}'}
     ports: ['127.0.0.1:${VM_RESTORE_SSH_PORT:-2242}:2222', '127.0.0.2:${VM_RESTORE_HTTPS_PORT:-443}:443']
     volumes: ['cache:/cache', 'restore:/vm', '${VM_SEEDS:?required}/restore:/seed:ro']
     depends_on: [s3]

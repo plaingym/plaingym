@@ -143,6 +143,32 @@ in for the bucket (including multipart uploads); it does not prove real provider
 credentials, public DNS, ACME issuance or 1 GB pressure. The Ubuntu publisher's
 image checksum is verified and retained in the fixture cache.
 
+### Overnight restarts
+
+A local guest doesn't come back from a restart: QEMU runs with `-no-reboot`, so
+it powers off instead. So that a security update never ends a run that way, the
+runner adds `SERVER_RESTART=off` to each local guest's `.env` straight after the
+install, before the gym exists and a nightly run could restart it
+(`deploy/README.md`, **Overnight restarts**). Remote hosts keep the installer's
+`.env`.
+
+To check the overnight restart by hand, make a new fixture with `VM_RESTARTS=on`:
+the guests restart instead of powering off, and their `.env` keeps restarts on.
+In bash:
+
+    VM_RESTARTS=on node e2e/vm/local.mjs
+
+In PowerShell, set `$env:VM_RESTARTS = 'on'` first, and run
+`Remove-Item Env:VM_RESTARTS` afterwards, or later fixtures made in that window
+have restarts on too. A reattached fixture keeps the choice it was made with; if
+the first run stopped before it printed the config path, give `VM_RESTARTS=on`
+again.
+
+A guest restarts only once its gym is set up, inside the update window, when
+`/var/run/reboot-required` exists: create that file over SSH and move the start
+hour in **Settings → Updates** so the window covers the current hour.
+`VM_LIFETIME` still ends the guest, so give it enough time to get there.
+
 ## Results and gaps
 
 Private artifacts contain install logs with setup tokens redacted, protected

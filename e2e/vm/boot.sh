@@ -22,8 +22,11 @@ socat TCP-LISTEN:9000,bind=0.0.0.0,reuseaddr,fork TCP:s3:9000 &
 # TCG emulates every guest instruction. Run below other containers (such as the test
 # database) and power off after VM_LIFETIME, so an interrupted run can't keep the host busy.
 # `docker compose start` boots the same disk again.
+# A guest that restarts powers off, unless VM_RESTARTS=on: for checking the overnight restart by hand (README.md).
+no_reboot=-no-reboot
+[ "${VM_RESTARTS:-off}" != on ] || no_reboot=
 exec nice -n 10 timeout --signal=TERM "${VM_LIFETIME:-4h}"   qemu-system-x86_64 -machine accel=tcg -cpu max -smp "${VM_SMP:-2}" -m 2048 \
-  -nographic -no-reboot -drive file=/vm/disk.qcow2,if=virtio,format=qcow2 \
+  -nographic $no_reboot -drive file=/vm/disk.qcow2,if=virtio,format=qcow2 \
   -drive file=/vm/seed.img,format=raw,if=virtio \
   -netdev user,id=net,hostfwd=tcp:0.0.0.0:2222-:22,hostfwd=tcp:0.0.0.0:443-:443,hostfwd=tcp:0.0.0.0:80-:80 \
   -device virtio-net-pci,netdev=net

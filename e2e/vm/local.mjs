@@ -47,6 +47,9 @@ for (const name of ['source', 'restore']) {
 }
 const env = { ...savedEnvironment, ...process.env, VM_SEEDS: directory.replaceAll('\\', '/'),
   VM_S3_USER: previous?.s3.accessKeyId ?? 'qa' + randomBytes(8).toString('hex'), VM_S3_PASSWORD: previous?.s3.secretAccessKey ?? randomBytes(24).toString('hex') };
+// Chosen when the fixture is made, since it decides what the install writes; a reattached fixture keeps its choice.
+const restarts = previous ? previous.localRestarts === true : process.env.VM_RESTARTS === 'on';
+env.VM_RESTARTS = restarts ? 'on' : 'off';
 const sourceSsh = Number(env.VM_SOURCE_SSH_PORT ?? 2241), restoreSsh = Number(env.VM_RESTORE_SSH_PORT ?? 2242);
 const sourceHttps = Number(env.VM_SOURCE_HTTPS_PORT ?? 443), restoreHttps = Number(env.VM_RESTORE_HTTPS_PORT ?? 443);
 const project = process.argv[3] ?? 'plaingym-vm-' + randomBytes(4).toString('hex');
@@ -87,7 +90,7 @@ const gateway = await new Promise((ok, fail) => {
 });
 const target = (port, address, connectPort) => ({ url: 'https://gym.localhost', address, connectPort, fresh: true,
   ssh: { host: '127.0.0.1', port, user: 'root', identity: key, knownHosts } });
-const config = previous ?? { localFixture: true, localGateway: gateway, source: target(sourceSsh, '127.0.0.1', sourceHttps), restore: target(restoreSsh, '127.0.0.2', restoreHttps),
+const config = previous ?? { localFixture: true, localGateway: gateway, localRestarts: restarts, source: target(sourceSsh, '127.0.0.1', sourceHttps), restore: target(restoreSsh, '127.0.0.2', restoreHttps),
   bundle: { file: resolve(here, '../../deploy/dist/plaingym-amd64.tar') },
   email: 'qa@example.org', s3: { endpoint: 'http://10.0.2.2:9000', region: 'auto', bucket: 'qa-backups',
     accessKeyId: env.VM_S3_USER, secretAccessKey: env.VM_S3_PASSWORD },

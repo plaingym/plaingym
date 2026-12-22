@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { configuration } from './host.ts';
+import { existsSync } from 'node:fs';
+import { configuration, restartSetting } from './host.ts';
 import { summarizeMemory } from './memory-summary.ts';
 import { clientAddressFindings } from './client-address.ts';
 import { execFileSync } from 'node:child_process';
@@ -73,6 +74,37 @@ test('the client address check expects an IPv4 visitor\'s own address, and the D
   assert.match(clientAddressFindings('gateway=172.18.0.1\nipv4=172.18.0.1\nipv6=172.18.0.1\n').join(), /IPv4 visitor as 172\.18\.0\.1/);
   assert.match(clientAddressFindings('gateway=172.18.0.1\nipv4=198.51.100.2\nipv6=2001:db8:51::\n').join(), /docs\/install\.md/);
   assert.throws(() => clientAddressFindings(''), /no result/);
+});
+
+// Git's sh on Windows, where a bare `sh` may not be on PATH.
+const gitSh = 'C:/Program Files/Git/bin/sh.exe';
+const sh = (script, env = {}) => execFileSync(process.platform === 'win32' && existsSync(gitSh) ? gitSh : 'sh', ['-c', script],
+  { encoding: 'utf8', timeout: 10_000, env: { ...process.env, ...env } });
+
+test('a local guest\'s .env holds overnight restarts back, unless the fixture was made with them on', async () => {
+  const env = resolve(directory, 'guest.env');
+  await writeFile(env, 'APP_IMAGE=fixture\n');
+  sh(restartSetting({ localFixture: true }, env));
+  assert.equal(await readFile(env, 'utf8'), 'APP_IMAGE=fixture\nSERVER_RESTART=off\n');
+  assert.match(restartSetting({ localFixture: true }), />> '\/opt\/plaingym\/\.env'/);
+  assert.equal(restartSetting({ localFixture: true, localRestarts: true }), undefined);
+  assert.equal(restartSetting({}), undefined);
+  await assert.rejects(load({ ...base(), localRestarts: true }), /local-only/);
+});
+test('QEMU powers a restarting guest off, unless VM_RESTARTS is on', async () => {
+  const boot = (await readFile(new URL('./boot.sh', import.meta.url), 'utf8')).replaceAll('\r', '');
+  // The script from the option on, printing QEMU's command line in place of running it.
+  const start = boot.indexOf('no_reboot=-no-reboot');
+  assert.ok(start > 0);
+  const script = boot.slice(start).replace('exec nice', "printf '%s\\n' nice");
+  const args = (restarts) => sh('set -eu\n' + script, { VM_RESTARTS: restarts, VM_LIFETIME: '', VM_SMP: '' }).trim().split('\n');
+  const off = args('');
+  const on = args('on');
+  assert.ok(off.includes('qemu-system-x86_64') && off.includes('-no-reboot'));
+  assert.deepEqual(on, off.filter((arg) => arg !== '-no-reboot'));
+  assert.deepEqual(args('off'), off);
+  // The guest's limits are the same either way.
+  for (const limit of ['4h', '2048', '2']) assert.ok(on.includes(limit));
 });
 
 const MiB = 1024 ** 2;
