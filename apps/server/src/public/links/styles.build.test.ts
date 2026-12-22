@@ -54,6 +54,13 @@ describe('public stylesheet sources', () => {
     expect(css).toContain('::-webkit-details-marker');
   });
 
+  it("compiles the child variants that give a design's extra pages their headings and lists", async () => {
+    const css = await stylesheet([fileURLToPath(new URL('../../modules/website/site.page.ts', import.meta.url))]);
+    for (const [element, utility] of [['h2', 'text-2xl'], ['h2', 'font-bold'], ['h3', 'text-xl'], ['h3', 'font-semibold'],
+      ['ol', 'list-decimal'], ['ol', 'pl-6'], ['ul', 'list-disc'], ['ul', 'pl-6']])
+      expect(css).toContain(`.\\[\\&\\>${element}\\]\\:${utility}`);
+  });
+
   it('keeps the staff invitation layout classes even without any other page', async () => {
     const source = fileURLToPath(new URL('../../areas/staff/profiles.accept.ts', import.meta.url));
     expect(await linkStyleSources()).toContain(source);
