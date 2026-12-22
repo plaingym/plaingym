@@ -211,10 +211,13 @@ current one. A type both hold goes to the member while they are active or frozen
 type members hold, kept on a trial, visitor or prospect member, reaches them too, though the report doesn't list it; for
 a type both hold, only while they aren't also a current coach.
 
-A record kept on a current coach's own profile has one more way to reach them. When the linked member can't be
+A record kept on a coach's own profile has one more way to reach them. When the linked member can't be
 written to (their address bounced or is missing, the gym has member emails off, or their status gets no reminder for
-this record), it goes to that profile's staff login. It doesn't when the member opted out of email, or when
-the login's address is the one that bounced or, for a coach read at the household's address, opted out. A former
+this record), it goes to that profile's staff login, or, when that profile has no current login, to the login of
+another current profile linked to the same member. It doesn't when the member opted out of email, or when
+the login's address is the one that bounced or, for a coach read at the household's address, opted out. The same
+happens for a record of a type members hold that was left on a current coach's profile with no member linked (the
+type changed since it was recorded): it goes to that profile's staff login. A former
 coach's login is never written to, and a staff type's record that no current coach holds sends nothing.
 
 It is in the reader's own language, else the gym's. Like other member notices, the email to a member skips an address
@@ -229,7 +232,12 @@ their own records, the email's button opens the renewal form for that credential
 **Your account** too: the portal sends a staff login to the staff area. The form opens once the holder is signed in, if they can still send that credential
 in — carrying the link through sign-in when they start signed out (in the same browser for Google and email
 sign-in links) — and the query is cleared so reloading doesn't open it again.
-For a type that doesn't take submissions, the email says to renew with the gym and has no button.
+A staff login that reads a reminder about someone else, such as a parent who coaches reading a child's, has no
+screen to send it from. That email has no button: it says to send the new details to the gym, whose staff add them on
+the member's profile.
+For a type that doesn't take submissions, the email says to renew with the gym and has no button. So does the email
+for a type members hold that reaches a coach's profile with no member linked, since **Your account** has no form for
+it.
 
 ## Weekly staff digest
 

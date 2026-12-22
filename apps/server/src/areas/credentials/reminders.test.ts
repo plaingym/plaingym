@@ -419,6 +419,141 @@ describe('expiry reminders', () => {
     expect(await other.sends()).toHaveLength(0);
   });
 
+  const link = 'https://gym.example.invalid';
+  const messageTo = (f: Awaited<ReturnType<typeof fixture>>, address: string) => {
+    const found = f.email.messages.filter(message => message.to.toLowerCase() === address.toLowerCase());
+    expect(found).toHaveLength(1);
+    return found[0]!;
+  };
+
+  it('send a staff login that reads about someone else to the gym\'s staff, without a portal link', async () => {
+    const f = await fixture(), typeId = await f.type({ allowsSelfSubmission: true }), desk = await f.type({ name: 'First aid' });
+    const suffix = `.${f.gymId.slice(-12)}@example.invalid`;
+    const childOf = async (parent: string, values: Record<string, unknown> = {}, type = typeId) => {
+      const household = await factory('households', f.gymId, { email: `${parent}${suffix}` });
+      await coachOf(f, parent, await f.member({ email: `${parent}${suffix}`, householdId: household.id, ...values }), { email: `${parent}${suffix}` });
+      const child = await f.member({ firstName: 'Mia', email: null, householdId: household.id, dateOfBirth: '2016-01-01' });
+      await f.record(type, { memberId: child, expiresOn: '2026-06-10' });
+    };
+    await childOf('parent');
+    await childOf('pai', { language: 'pt-BR' });
+    await childOf('desk', {}, desk);
+    // An adult without an address of their own, read at the household's, which is the coach's login.
+    const shared = await factory('households', f.gymId, { email: `shared${suffix}` });
+    await coachOf(f, 'shared', null);
+    const adult = await f.member({ firstName: 'Ana', email: null, householdId: shared.id });
+    await f.record(typeId, { memberId: adult, expiresOn: '2026-06-10' });
+    // A coach whose profile isn't linked to their member record: the portal's link would open the admin for them too.
+    await coachOf(f, 'unlinked', null);
+    await f.record(typeId, { memberId: await f.member({ firstName: 'Uma', email: `unlinked${suffix}` }), expiresOn: '2026-06-10' });
+    await day(f, '2026-05-11T15:00:00Z');
+
+    // One email for each record, to its own household's address and nobody else's.
+    expect(recipients(f)).toEqual([`desk${suffix}`, `pai${suffix}`, `parent${suffix}`, `shared${suffix}`, `unlinked${suffix}`]);
+    for (const [address, holder] of [[`parent${suffix}`, 'Mia'], [`shared${suffix}`, 'Ana'], [`unlinked${suffix}`, 'Uma']] as const) {
+      const message = messageTo(f, address);
+      expect(message.text).toContain(`please send the new details to the gym, whose staff add them on ${holder}'s member profile.`);
+      expect(message.text).not.toContain(link);
+      expect(message.html).not.toContain('/portal');
+    }
+    const portuguese = messageTo(f, `pai${suffix}`);
+    expect(portuguese.text).toContain('envie os novos dados para a academia, cuja equipe os adiciona ao perfil de aluno de Mia.');
+    expect(portuguese.text).not.toContain(link);
+    // A type that takes no submissions reads as before.
+    expect(messageTo(f, `desk${suffix}`).text).toContain('please give the new details to the gym.');
+  });
+
+  it('reach a current coach\'s login for a members\' record on a profile with no member linked, with no page that lacks the form', async () => {
+    const f = await fixture(), typeId = await f.type({ holders: 'members', allowsSelfSubmission: true });
+    const record = (profileId: string) => f.record(typeId, { staffProfileId: profileId, expiresOn: '2026-06-10' });
+    // Another household's coach, and another unlinked login: neither reads anyone else's.
+    await coachOf(f, 'stranger', await f.member({ householdId: (await factory('households', f.gymId, { email: null })).id }));
+    await coachOf(f, 'loose', null);
+    const coach = await coachOf(f, 'coach', null);
+    await record(coach.id);
+    await record((await coachOf(f, 'former', null, { current: false })).id);
+    await record((await factory('staffProfiles', f.gymId, { userId: null, displayName: 'Guest', memberId: null })).id);
+    const other = await fixture(), otherType = await other.type({ holders: 'members' });
+    const elsewhere = await coachOf(other, 'elsewhere', null);
+    await other.record(otherType, { staffProfileId: elsewhere.id, expiresOn: '2026-06-10' });
+
+    await day(f, '2026-05-11T15:00:00Z');
+    await day(f, '2026-05-12T15:00:00Z');
+    expect(recipients(f)).toEqual([coach.email]);
+    expect(f.email.messages[0]!.text).toContain('coach\'s Governing body membership expires on June 10, 2026.');
+    expect(f.email.messages[0]!.text).toContain('please give the new details to the gym.');
+    expect(f.email.messages[0]!.text).not.toContain(link);
+    expect(await f.sends()).toHaveLength(1);
+    expect(other.email.messages).toHaveLength(0);
+    expect(await other.sends()).toHaveLength(0);
+    // The account page has no form for that type on that profile.
+    const own = await createCredentialSubmissionsService({ scope: db.forGym, clock: f.clock })
+      .own({ gymId: f.gymId, userId: coach.userId, roles: ['coach'], timezone });
+    expect(own.data.credentials.find(credential => credential.type.id === typeId)?.canSubmit).not.toBe(true);
+  });
+
+  it('try the login of another current profile of the same member when the record\'s own profile has none', async () => {
+    const f = await fixture(), typeId = await f.type({ holders: 'members', allowsSelfSubmission: true });
+    const suffix = `.${f.gymId.slice(-12)}@example.invalid`;
+    const noLogin = (memberId: string | null) => factory('staffProfiles', f.gymId, { userId: null, displayName: 'Old', memberId });
+    const record = (profileId: string) => f.record(typeId, { staffProfileId: profileId, expiresOn: '2026-06-10' });
+    const memberAt = (name: string, values: Record<string, unknown> = {}) =>
+      f.member({ firstName: name, email: `${name}.member${suffix}`, emailDeliverable: false, ...values });
+    // Another household's coach, a login with no member, and a profile with neither: none of these is anyone else's way in.
+    const household = await factory('households', f.gymId, { email: `stranger${suffix}` });
+    await coachOf(f, 'stranger', await f.member({ email: `stranger${suffix}`, householdId: household.id }));
+    await coachOf(f, 'loose', null);
+    await record((await noLogin(null)).id);
+
+    // Two current logins: one email, at the older profile's. A former profile older than both is passed over.
+    const two = await memberAt('two'), twoOld = await noLogin(two);
+    await coachOf(f, 'before', two, { current: false });
+    const first = await coachOf(f, 'first', two);
+    await coachOf(f, 'later', two);
+    await record(twoOld.id);
+    // The record on a former profile, while the same member coaches through another login.
+    const back = await memberAt('back');
+    const gone = await coachOf(f, 'gone', back, { current: false });
+    const returned = await coachOf(f, 'returned', back);
+    await record(gone.id);
+    // Only a former profile besides: nobody.
+    const left = await memberAt('left'), leftOld = await noLogin(left);
+    await coachOf(f, 'leftformer', left, { current: false });
+    await record(leftOld.id);
+    // The record's own login comes before an older profile's.
+    const mine = await memberAt('mine');
+    await coachOf(f, 'oldermine', mine);
+    const own = await coachOf(f, 'ownmine', mine);
+    await record(own.id);
+    // The other login is at the address that bounced: not written to, and the step stays open.
+    const bounced = await memberAt('bounced'), bouncedOld = await noLogin(bounced);
+    await coachOf(f, 'bouncedlogin', bounced, { email: `bounced.member${suffix}` });
+    const bouncedRecord = await record(bouncedOld.id);
+    // Opted out of email: not through any login.
+    const out = await memberAt('out', { emailDeliverable: true, emailOptOut: true }), outOld = await noLogin(out);
+    await coachOf(f, 'outlogin', out);
+    await record(outOld.id);
+    // A member who can be reached is, and no login is used.
+    const fine = await memberAt('fine', { emailDeliverable: true }), fineOld = await noLogin(fine);
+    await coachOf(f, 'finelogin', fine);
+    await record(fineOld.id);
+    // Another gym's coach gets that gym's alone.
+    const other = await fixture(), otherType = await other.type({ holders: 'members' });
+    const theirs = await other.member({ email: 'theirs@example.invalid', emailDeliverable: false });
+    const theirsOld = await factory('staffProfiles', other.gymId, { userId: null, displayName: 'Old', memberId: theirs });
+    await coachOf(other, 'theirs', theirs);
+    await other.record(otherType, { staffProfileId: theirsOld.id, expiresOn: '2026-06-10' });
+
+    await day(f, '2026-05-11T15:00:00Z');
+    await day(f, '2026-05-12T15:00:00Z');
+    expect(recipients(f)).toEqual([`fine.member${suffix}`, first.email, own.email, returned.email].sort());
+    for (const coach of [first, returned, own]) expect(messageTo(f, coach.email).text).toContain(`${link}/admin/account?type=${typeId}`);
+    expect((await f.sends())).toHaveLength(4);
+    expect((await f.sends()).map(send => send.recordId)).not.toContain(bouncedRecord);
+    expect(other.email.messages).toHaveLength(0);
+    expect(await other.sends()).toHaveLength(0);
+  });
+
   it('link a member who is also staff to their account page, which holds the form, and anyone else to the portal', async () => {
     const f = await fixture(), typeId = await f.type({ allowsSelfSubmission: true });
     const suffix = `.${f.gymId.slice(-12)}@example.invalid`;
@@ -433,10 +568,9 @@ describe('expiry reminders', () => {
     const plain = await memberAt(`ana${suffix}`);
     const former = await memberAt(`bo${suffix}`);
     await coachOf(f, 'bo', former, { current: false, email: `bo${suffix}` });
-    // A parent who coaches reads a child's reminder: their account page holds their own credentials, not the child's.
+    // A parent with no staff login reads a child's reminder.
     const household = await factory('households', f.gymId, { email: `parent${suffix}` });
     const child = await memberAt(`child${suffix}`, { householdId: household.id, dateOfBirth: '2016-01-01' });
-    await coachOf(f, 'parent', await f.member({ email: `parent${suffix}`, householdId: household.id }), { email: `parent${suffix}` });
     // A coach login in another gym only is not staff here.
     const elsewhere = await memberAt(`uma${suffix}`);
     const other = await fixture();

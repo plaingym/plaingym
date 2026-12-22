@@ -28,6 +28,8 @@ export interface CredentialReminderContent {
   readonly onDay: boolean;
   /** Where the holder sends the renewal, when the type takes submissions. */
   readonly submitUrl?: string | undefined;
+  /** Without a link: the reader has no page to send it from, so the gym's staff add it on the member's profile. */
+  readonly onProfile?: boolean | undefined;
 }
 
 export function renderCredentialReminder(input: CredentialReminderContent) {
@@ -38,7 +40,8 @@ export function renderCredentialReminder(input: CredentialReminderContent) {
     children: createElement('div', null,
       createElement(EmailHeading, { t, messageKey: subjectKey, values }),
       createElement(EmailText, { t, messageKey: `${ns}:${input.onDay ? 'reminderBodyToday' : 'reminderBody'}`, values }),
-      createElement(EmailText, { t, messageKey: `${ns}:${input.submitUrl ? 'reminderRenewOnline' : 'reminderRenewDesk'}`, values }),
+      createElement(EmailText, { t,
+        messageKey: `${ns}:${input.submitUrl ? 'reminderRenewOnline' : input.onProfile ? 'reminderRenewProfile' : 'reminderRenewDesk'}`, values }),
       input.submitUrl ? createElement(EmailButton, { t, messageKey: `${ns}:reminderButton`, href: input.submitUrl }) : null),
   });
 }

@@ -181,15 +181,19 @@ Both are off until a gym turns them on, and neither ever names a restricted type
     nobody is listed for still reaches the trial, visitor or prospect member it sits on (`waitingMemberStatuses`).
   * A staff holder: that profile's login, else the login of another current profile of the same member (the oldest);
     with neither, the member the record sits on, unless they are cancelled or erased.
-  * Else, for a record on a current staff profile linked to a member (the member has no address, one that bounced or
-    a status that gets no reminder, or member emails are off): that profile's login. Not when the member opted out of
-    email, nor when the login's address is the one that bounced or, for a coach read at the household's address, opted
-    out (`refused`, checked before the step is taken and again at send); never a former coach's, and never for a record
-    on the member's row.
+  * Else, for a record on a staff profile (nobody is listed for it, or the member has no address, one that bounced or
+    a status that gets no reminder, or member emails are off): that profile's login, else that of another current
+    profile of the same member. Not when the member opted out of email, nor when the login's address is the one that
+    bounced or, for a coach read at the household's address, opted out (`refused`, checked before the step is taken and
+    again at send); never a former coach's, and never for a record on the member's row. This also covers a members'
+    type left on a current coach's profile with no member linked (its type changed since), at that profile's login.
   * Nobody: no step is taken, so a later day can still send it.
 * For a type that takes submissions the email links to the renewal form (`renewalUrl`): `/portal/credentials?member=…&type=…`
   for a member, `/admin/account?type=…` for a staff login, and for a member whose address is the login of a current
-  staff profile linked to them (the portal sends a staff login to the admin without the query).
+  staff profile linked to them (the portal sends a staff login to the admin without the query). Two readers have no page
+  with the form, so get no link: any other member reminder read at a staff login's address (a parent who coaches), which
+  says to send the new details to the gym for its staff to add on the member's profile; and a members' type at the login of
+  a profile with no member, which reads as for a type that takes no submissions.
 * `digest.ts`: `composeDigest` reads the four sections for a day in one transaction (expiring in 30 days, lapsed in
   the last 30, pending, and coaches of scheduled classes in the next 14 days who won't hold a credential the class
   requires, read through `unmetCoachingBySession` in `requirements.ts`, the check `coachLapses` makes, without
