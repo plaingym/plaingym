@@ -153,7 +153,8 @@ A preview computed before any of those changes is never found again, and a ready
 computed before one answers that the preview changed. That covers previews of every upload (people
 before memberships) and runs that start or finish while a preview is computing;
 `start` itself does no storage work after the run is committed and queued. Edits
-made by hand are not tracked, so a preview can be up to five minutes behind them.
+made by hand are not tracked, so a preview can be up to five minutes behind them;
+the admin preview says so and points to the dry run, which reads current data.
 
 Upload keys are immutable, so every computation writes new keys. A computation
 that fails, or passes its deadline, marks its own row files deleted, within a

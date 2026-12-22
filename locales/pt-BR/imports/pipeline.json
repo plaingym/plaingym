@@ -35,5 +35,6 @@
   "field.issuedOn": "Data de emissão", "field.expiresOn": "Data de vencimento", "field.member": "Aluno correspondente",
   "steps": "Etapas da importação", "stepUpload": "Enviar um CSV", "stepMatch": "Relacionar colunas",
   "stepCheck": "Prévia e simulação", "stepCommit": "Confirmar", "commitHelp": "Faça uma simulação sem erros antes de confirmar. Mudar o tipo, os duplicados ou as colunas exige uma nova simulação.",
-  "previewTable": "Linhas da prévia", "errorReport": "Relatório de erros"
+  "previewTable": "Linhas da prévia", "errorReport": "Relatório de erros",
+  "previewAge": "Esta prévia pode não incluir alterações feitas nos últimos minutos. A simulação está sempre atualizada."
 }

@@ -158,6 +158,7 @@ function ImportPanel({ gymId }: { gymId: string }) {
         {(['create', 'update', 'skip'] as const).map((key) => <li key={key}><Badge tone={summaryTone[key]}>{label(key)}: {formatCount(preview.summary[key])}</Badge></li>)}
         <li><Badge tone={preview.summary.errors ? 'destructive' : 'muted'}>{label('errors')}: {formatCount(preview.summary.errors)}</Badge></li>
       </ul>
+      <p className="text-sm text-muted-foreground">{label('previewAge')}</p>
       <TableContainer label={label('previewTable')}><table className="w-full min-w-[32rem] text-left text-sm">
         <thead className="bg-muted"><tr><th scope="col" className="p-2">{label('row')}</th><th scope="col" className="p-2">{label('action')}</th>{columns.map(field => <th scope="col" className="p-2" key={field}>{label('field.' + field)}</th>)}</tr></thead>
         <tbody>{preview.data.map((row) => <tr key={row.rowNumber} className="border-t border-border"><td className="p-2 tabular-nums">{row.rowNumber}</td><td className="p-2">{label(row.action)}</td>

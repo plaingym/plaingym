@@ -102,6 +102,7 @@ describe('CSV admin workflow', () => {
     fireEvent.change(await screen.findByLabelText('Import type'), { target: { value: mapper } });
     fireEvent.click(await screen.findByRole('button', { name: 'Preview' }));
     await screen.findByRole('table');
+    expect(screen.getByText(t('imports/pipeline:previewAge'))).toBeTruthy();
     expect(screen.getAllByRole('columnheader').map(header => header.textContent)).toEqual(['Row', 'Action', ...headers]);
     if (mapper === 'mat') expect(screen.getByRole('cell', { name: 'Promotion' })).toBeTruthy();
     if (mapper === 'people') expect(screen.getByRole('cell', { name: 'No' })).toBeTruthy();
@@ -192,6 +193,18 @@ describe('CSV admin workflow', () => {
     expect(status.textContent).toContain('Committed: ' + new Intl.NumberFormat('en').format(counts.committedRows));
     expect(status.textContent).toContain('Processed: ' + new Intl.NumberFormat('en').format(counts.processedRows) + '/1,000');
     if (counts.processedRows === 1000) expect(status.textContent).not.toContain('Failed');
+  });
+  it('says nothing about a preview\'s age on a dry run\'s result', async () => {
+    const job = { id: runId, uploadId: id, mapper: 'people', dryRun: true, status: 'succeeded', totalRows: 1,
+      processedRows: 1, committedRows: 0, errorCount: 0, createdAt, completedAt: createdAt };
+    request.mockResolvedValue({ data: job });
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => Response.json(path === '/api/imports/uploads'
+      ? { data: uploaded } : { data: [], pagination: { limit: 50, offset: 0, total: 0 } })));
+    start();
+    fireEvent.change(screen.getByLabelText(/CSV file/), { target: { files: [new File(['Name\nTest'], 'people.csv')] } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Dry run' }));
+    await waitFor(() => expect(screen.getByRole('status').textContent).toContain('Dry run: Complete'));
+    expect(screen.queryByText(t('imports/pipeline:previewAge'))).toBeNull();
   });
   it('ignores a pending preview after the import type changes', async () => {
     let resolvePreview!: (response: Response) => void;

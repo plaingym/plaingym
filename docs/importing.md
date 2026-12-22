@@ -163,7 +163,9 @@ For each file, in order:
 4. **Preview and dry run.** The preview lists each row as create, update, skip or
    error. A dry run checks the whole file and writes no member data. Fix the errors
    in your CSV and upload it again until the dry run is clean. Changing the type,
-   duplicates setting or column matches needs a new dry run.
+   duplicates setting or column matches needs a new dry run. A preview may miss
+   changes made in the last few minutes, such as a member you have just edited;
+   a dry run is always up to date.
 5. **Commit.** The import runs in the background in batches; a progress count shows
    how far it is. When it reports *Complete*, check **Members**.
 

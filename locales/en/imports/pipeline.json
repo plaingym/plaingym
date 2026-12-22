@@ -35,5 +35,6 @@
   "field.issuedOn": "Issue date", "field.expiresOn": "Expiry date", "field.member": "Matched member",
   "steps": "Import steps", "stepUpload": "Upload a CSV", "stepMatch": "Match columns",
   "stepCheck": "Preview and dry run", "stepCommit": "Commit", "commitHelp": "Run a dry run with no errors before committing. Changing the type, duplicates or columns needs a new dry run.",
-  "previewTable": "Preview rows", "errorReport": "Error report"
+  "previewTable": "Preview rows", "errorReport": "Error report",
+  "previewAge": "This preview may miss changes made in the last few minutes. A dry run is always up to date."
 }
