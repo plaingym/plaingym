@@ -20,6 +20,6 @@ export function reportRoute<Q extends z.ZodObject>(
     // Hono cannot infer ComputeInput for an unresolved generic schema; route validation above establishes Q's output.
     const request = c.req as typeof c.req & { valid(target: 'query'): z.output<Q> };
     return c.json(await service.get({ gymId: context.gym.gymId, timezone: context.gym.timezone, clock: context.clock,
-      staff: { userId: principal.userId, roles: principal.roles } }, request.valid('query')), 200);
+      region: context.gym.region, staff: { userId: principal.userId, roles: principal.roles } }, request.valid('query')), 200);
   });
 }

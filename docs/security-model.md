@@ -313,8 +313,8 @@ after commit. An hourly sweep deletes a rejected record's file, retries a failed
 failed. The audit row says why
 a file went, never its key. `CREDENTIAL_PROOF_RETENTION` can make every type delete its file once a record is approved.
 
-`reports.read` allows owners, admins and coaches to read `GET /api/reports/attendance`
-and `GET /api/reports/coaching`. The coaching answer depends on the viewer: owners
+`reports.read` allows owners, admins and coaches to read `GET /api/reports/attendance`,
+`GET /api/reports/attendance/hours` and `GET /api/reports/coaching`. The coaching answer depends on the viewer: owners
 and admins get every coach's counts, and anyone else only the staff profile linked
 to their own login (none without one), so a coach never sees another coach's ID,
 name or counts.

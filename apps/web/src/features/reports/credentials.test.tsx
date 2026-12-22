@@ -15,7 +15,8 @@ import { ReportsWorkspace } from './page.js';
 afterEach(() => { cleanup(); vi.restoreAllMocks(); window.history.replaceState(null, '', '/'); });
 function client(): ReportClient {
   const unused = vi.fn(async () => { throw new Error('not this report'); });
-  return { attendance: unused, members: unused, revenue: unused, coaching: unused, credentials: vi.fn(async () => credentialsFixture) };
+  return { attendance: unused, attendanceHours: unused, members: unused, revenue: unused, coaching: unused,
+    credentials: vi.fn(async () => credentialsFixture) };
 }
 function mount(service = client(), roles: readonly StaffRole[] = ['owner']) {
   return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>

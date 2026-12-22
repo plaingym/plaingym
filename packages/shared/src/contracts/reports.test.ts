@@ -42,6 +42,19 @@ describe('reports contracts', () => {
       { tagId: id, tagName: 'Striking', checkIns: -1, uniqueMembers: 1 }])
       expect(attendanceReportResponseSchema.safeParse(answer({ ...period, tags: [row] })).success).toBe(false);
   });
+  it('serves check-ins by weekday and hour at reports.read, with only the hours that have any', () => {
+    const range = { from: '2026-10', to: '2026-11' };
+    expect(reportsContracts.attendanceHours).toMatchObject({ method: 'get', path: '/api/reports/attendance/hours',
+      permission: { kind: 'staff', capability: 'reports.read' } });
+    const schema = reportsContracts.attendanceHours.response;
+    const slot = { weekday: 0, hour: 23, checkIns: 2 };
+    const data = { ...range, timezone: 'UTC', weekStartsOn: 1, weekdayCounts: [9, 9, 9, 9, 8, 8, 9], checkIns: 2, hours: [slot] };
+    expect(schema.safeParse({ data }).success).toBe(true);
+    expect(schema.safeParse({ data: { ...data, checkIns: 0, hours: [] } }).success).toBe(true);
+    for (const wrong of [{ weekStartsOn: 7 }, { weekdayCounts: [9] }, { hours: [{ ...slot, weekday: 7 }] },
+      { hours: [{ ...slot, hour: 24 }] }, { hours: [{ ...slot, checkIns: 0 }] }])
+      expect(schema.safeParse({ data: { ...data, ...wrong } }).success).toBe(false);
+  });
   it('serves the coaching report at reports.read with the month range and both scopes', () => {
     const range = { from: '2026-10', to: '2026-11' }, id = '0190f5f0-0000-7000-8000-000000000001';
     expect(reportsContracts.coaching).toMatchObject({ method: 'get', path: '/api/reports/coaching',

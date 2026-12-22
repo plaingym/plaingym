@@ -14,7 +14,7 @@ import { Label } from '../../components/ui/label.js';
 import { LoadingState, ErrorState } from '../../components/ui/states.js';
 import { reportClient, type ReportClient } from './api.js';
 import { allRows, defaultRange, text, type AttendanceBreakdown } from './data.js';
-import { AttendanceReport, CoachingReport, MembersReport, RevenueReport } from './views.js';
+import { AttendanceReport, BusyHoursReport, CoachingReport, MembersReport, RevenueReport } from './views.js';
 import { credentialFiltersFromSearch, credentialText, CredentialsReport } from './credentials.js';
 
 export type ReportName = 'attendance' | 'coaching' | 'members' | 'revenue' | 'credentials';
@@ -86,8 +86,9 @@ function ReportsContent({ gymId, userId, timezone, client = reportClient, report
     </div>
     <div id="report-panel" role="tabpanel" aria-labelledby={'report-tab-' + selected} tabIndex={0} className="min-w-0 space-y-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
       {selected !== 'credentials' && <p className="text-sm text-muted-foreground">{text('shownRange', { from: monthLabel(range.from), to: monthLabel(range.to) })}</p>}
-      {selected === 'attendance' && <AttendanceReport {...view} granularity={granularity} onGranularity={next => { setGranularity(next); setRow(allRows); }}
-        breakdown={breakdown} onBreakdown={next => { setBreakdown(next); setRow(allRows); }} selected={row} onSelect={setRow} />}
+      {selected === 'attendance' && <><AttendanceReport {...view} granularity={granularity} onGranularity={next => { setGranularity(next); setRow(allRows); }}
+        breakdown={breakdown} onBreakdown={next => { setBreakdown(next); setRow(allRows); }} selected={row} onSelect={setRow} />
+        <BusyHoursReport {...view} /></>}
       {selected === 'coaching' && <CoachingReport {...view} />}
       {selected === 'members' && <MembersReport {...view} />}
       {selected === 'revenue' && <RevenueReport {...view} />}

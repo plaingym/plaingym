@@ -74,6 +74,27 @@ test('the owner, coach and student logins see a filled year of attendance, on a 
   }
 });
 
+test('the owner and coach logins see when the sample gym is busy, on a phone and on desktop', async ({ browser, sandboxes }, info) => {
+  const sandbox = sandboxes[0];
+  for (const role of ['owner', 'coach'] as const) {
+    const context = await browser.newContext({ ignoreHTTPSErrors: true });
+    try {
+      await (await demoClient(sandbox, role)).browser(context);
+      const page = await context.newPage();
+      await page.setViewportSize({ width: 360, height: 740 });
+      await page.goto(sandbox.origin + '/admin/reports');
+      const busy = page.getByRole('grid', { name: 'Check-ins by day and hour' });
+      await expect(busy).toBeVisible();
+      // The sample week's classes meet at several times on several days, so many hours have check-ins.
+      expect(await busy.getByRole('gridcell').and(page.getByLabel(/: \d[\d,]* check-ins?, /)).count(), role).toBeGreaterThan(5);
+      await accessibleThemes(page, info, `busy-hours-${role}-360`);
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await expect(busy).toBeVisible();
+      await accessibleLayout(page, info, `busy-hours-${role}-1280`);
+    } finally { await context.close(); }
+  }
+});
+
 test('foreign resource IDs, sessions, device tokens and household PINs stay isolated', async ({ sandboxes }) => {
   const [a, b] = sandboxes, clientA = await demoClient(a, 'owner'), clientB = await demoClient(b, 'owner');
   const foreign = (await clientB.json<{ data: Person[] }>('/api/members?limit=100')).data.find((member) => member.firstName === 'Marcus')!;

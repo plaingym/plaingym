@@ -28,6 +28,18 @@ export const attendanceReportResponseSchema = z.strictObject({ data: z.strictObj
     totals: z.strictObject(counts),
   })),
 }) });
+/** A day of the week, 0 (Sunday) to 6 (Saturday), as `weekday` in `@plaingym/shared/time` numbers them. */
+const weekdaySchema = z.int().min(0).max(6);
+export const attendanceHoursReportResponseSchema = z.strictObject({ data: z.strictObject({
+  from: reportMonthSchema, to: reportMonthSchema, timezone: z.string(),
+  /** The day the gym's week starts on, by its country's custom. */
+  weekStartsOn: weekdaySchema,
+  /** How many of each weekday, Sunday first, the range has had up to today in the gym's time zone. */
+  weekdayCounts: z.array(z.int().nonnegative()).length(7),
+  checkIns: z.int().nonnegative(),
+  /** Check-ins by gym-local weekday and hour of day; an hour with none is left out. */
+  hours: z.array(z.strictObject({ weekday: weekdaySchema, hour: z.int().min(0).max(23), checkIns: z.int().positive() })),
+}) });
 export const membersReportQuerySchema = reportRangeQuerySchema;
 export const membersReportResponseSchema = z.strictObject({ data: z.strictObject({
   from: reportMonthSchema, to: reportMonthSchema, timezone: z.string(),
@@ -52,6 +64,9 @@ export const reportsContracts = {
   attendance: { method: 'get', path: '/api/reports/attendance',
     permission: { kind: 'staff', capability: 'reports.read' },
     query: attendanceReportQuerySchema, response: attendanceReportResponseSchema },
+  attendanceHours: { method: 'get', path: '/api/reports/attendance/hours',
+    permission: { kind: 'staff', capability: 'reports.read' },
+    query: reportRangeQuerySchema, response: attendanceHoursReportResponseSchema },
   members: { method: 'get', path: '/api/reports/members',
     permission: { kind: 'staff', capability: 'reports.read' },
     additionalPermissions: [{ kind: 'staff', capability: 'billing.read' }],
@@ -65,6 +80,7 @@ export type ReportRangeQuery = z.infer<typeof reportRangeQuerySchema>;
 export type ReportBucket = z.infer<typeof reportBucketSchema>;
 export type AttendanceReportQuery = z.infer<typeof attendanceReportQuerySchema>;
 export type AttendanceReportResponse = z.infer<typeof attendanceReportResponseSchema>;
+export type AttendanceHoursReportResponse = z.infer<typeof attendanceHoursReportResponseSchema>;
 export type MembersReportQuery = z.infer<typeof membersReportQuerySchema>;
 export type MembersReportResponse = z.infer<typeof membersReportResponseSchema>;
 export type CoachingReportQuery = z.infer<typeof coachingReportQuerySchema>;

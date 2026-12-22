@@ -52,6 +52,32 @@ several tags appears in several rows, so tag rows can add up to more than the
 totals. The same single statement returns them, as a JSON list on each bucket's
 total row.
 
+## Busy hours
+
+`GET /api/reports/attendance/hours?from=2026-01&to=2026-11` returns the range's
+check-ins by gym-local weekday and hour of day, with the attendance report's
+access (`reports.read`), range rules and `Cache-Control: no-store`. `hours` lists
+only the weekday and hour pairs that have check-ins (weekday 0 is Sunday), and
+`checkIns` is their total, which equals the attendance report's check-in total
+for the same range: both count the visits between the same two instants. A
+check-in belongs to the hour it was recorded in, so someone who arrives before a
+class counts in the hour they arrive, and an imported visit with a date and no
+time counts at midnight, where the import stores it. `weekdayCounts` says how many of each
+weekday, Sunday first, the range has had up to today in the gym's time zone, for
+a weekly average that the current month's later days don't water down.
+
+`weekStartsOn` is the day the gym's week starts on, by the custom of its country
+(`Intl.Locale`'s week information: Sunday in the United States, Monday in
+Germany), and Monday for a gym with no country. Only this report's row order
+follows it.
+
+`createAttendanceHoursReportService` (`attendance.hours.ts`) runs one aggregate
+statement in one `forGym` transaction for any range. `attendance.hours.query.ts`
+counts visits by UTC quarter hour and converts no time zone: every zone is a
+whole number of quarter hours from UTC, so the service places each quarter hour
+in one local weekday and hour with `@plaingym/shared/time`, on both sides of a
+daylight saving change.
+
 ## Members
 
 `GET /api/reports/members?from=2026-01&to=2026-11` returns monthly member
@@ -261,11 +287,11 @@ each within the time budget in at most eight statements, rows only from its
 own gym, and the expiring read's expiry range in the index condition of
 `credential_records_expiry_idx`.
 
-The attendance, members and revenue reports, and the coaching report for an owner
-and for a coach, each run over December alone, all twelve months of 2025, and
+The attendance, busy hours, members and revenue reports, and the coaching report for
+an owner and for a coach, each run over December alone, all twelve months of 2025, and
 January 2024 through December 2025 (24 months, including an empty preceding
 year), with the equally sized second gym present. Tests assert 1 attendance, 1
-members and 4 revenue statements and 1 coaching statement for each viewer, plus
+busy hours, 1 members and 4 revenue statements and 1 coaching statement for each viewer, plus
 BEGIN, gym context and COMMIT, and a generous **15 s** bound per service call.
 They compare each 24-month result before and after adding the second gym, check
 the underlying readers' rows, IDs and known totals, and check each coaching

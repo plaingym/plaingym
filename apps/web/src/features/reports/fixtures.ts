@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Shared fixtures for component tests and the standalone browser check.
-import type { AttendanceReportResponse, CoachingReportResponse, CredentialReportResponse, MembersReportResponse, RevenueReportResponse } from '@plaingym/shared/contracts';
+import type { AttendanceHoursReportResponse, AttendanceReportResponse, CoachingReportResponse, CredentialReportResponse, MembersReportResponse, RevenueReportResponse } from '@plaingym/shared/contracts';
 
 export const fixtureId = '01900000-0000-7000-8000-000000000001';
 export const tagId = '01900000-0000-7000-8000-000000000011', otherTagId = '01900000-0000-7000-8000-000000000012';
@@ -18,7 +18,12 @@ export const attendanceFixture: AttendanceReportResponse['data'] = { ...range, g
     { tagId: null, tagName: null, checkIns: 2, uniqueMembers: 2 }] : [],
   totals: { checkIns: index === 0 ? 9 : 0, uniqueMembers: index === 0 ? 4 : 0 },
 })) };
-export const membersFixture: MembersReportResponse['data'] = { ...range, buckets: buckets.map((bucket, index) => ({ ...bucket,
+/** The same nine check-ins by weekday (0 is Sunday) and hour, for a gym whose week starts on Sunday, read on 10 November. */
+export const busyHoursFixture: AttendanceHoursReportResponse['data'] = { ...range, weekStartsOn: 0,
+  weekdayCounts: [6, 6, 6, 5, 6, 6, 6], checkIns: 9,
+  hours: [{ weekday: 1, hour: 6, checkIns: 1 }, { weekday: 1, hour: 18, checkIns: 4 }, { weekday: 3, hour: 18, checkIns: 2 },
+    { weekday: 6, hour: 10, checkIns: 2 }] };
+export const membersFixture: MembersReportResponse['data'] ={ ...range, buckets: buckets.map((bucket, index) => ({ ...bucket,
   activeAtStart: index === 0 ? 10 : 0, new: 2, imported: 1, cancelled: 3, netChange: 0, activeAtEnd: 10, frozenAtEnd: 2,
   churn: index === 0 ? { numerator: 3, denominator: 10 } : null,
 })) };

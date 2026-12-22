@@ -10,6 +10,7 @@ import { useTestDatabase } from '@plaingym/db/testing/database';
 import type { ReportRangeQuery } from '@plaingym/shared/contracts';
 import { TestClock } from '../../core/clock.js';
 import { createAttendanceReportService } from './attendance.js';
+import { createAttendanceHoursReportService } from './attendance.hours.js';
 import { attendanceAggregate } from './attendance.query.js';
 import { createCoachingReportService } from './coaching.js';
 import { createCredentialReportService } from './credentials.js';
@@ -27,6 +28,7 @@ const reports = [
   { name: 'attendance', statements: 1, create: (scope: typeof database.forGym) => ({
     get: (context: ReportContext, query: ReportRangeQuery) => createAttendanceReportService(scope).get(context, { ...query, granularity: 'month' }),
   }) },
+  { name: 'attendance-hours', statements: 1, create: createAttendanceHoursReportService },
   { name: 'members', statements: 1, create: createMembersReportService },
   { name: 'revenue', statements: 4, create: createRevenueReportService },
   // The viewer is the first gym's coach login; roles alone decide between every coach and only that login's own.

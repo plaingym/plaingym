@@ -8,6 +8,8 @@ const t = createContextTranslator();
 
 export interface ReportContext {
   readonly gymId: string; readonly timezone: string; readonly clock: Clock;
+  /** The gym's country, for reports that follow its customs. */
+  readonly region?: string | null | undefined;
   /** The staff viewer, for reports whose answer depends on who reads them. */
   readonly staff?: { readonly userId: string; readonly roles: readonly StaffRole[] };
 }

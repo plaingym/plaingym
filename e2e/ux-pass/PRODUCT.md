@@ -73,7 +73,8 @@ leaderboard picture. The credentials screen is the owner's **Credentials** repor
 with the seeded types and records. The packs screen is the ranks page of a judo club, a private copy of
 the `judo` flavour, which the capture's demo runs beside `bjj`. The private lesson screen
 is the portal's booking form with tomorrow's open times. The portal screen is the student's
-progress page, scrolled to their year of attendance. The languages screen is the
+progress page, scrolled to their year of attendance. The reports screen is the owner's
+attendance report, scrolled to when the gym is busy. The languages screen is the
 portal's class schedule: in the English set it reads in the next maintained language, and
 in another language's set in that language. So after a run of that language alone, run
 `--language en` too, or the English page keeps its old picture. The admin, portal, kiosk, gym display, public join page and signed waiver form

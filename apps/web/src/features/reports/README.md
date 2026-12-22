@@ -23,6 +23,18 @@ filters to one program or tag, including **No program** or **No tag**, so its
 visits can be read over time; its total choice is All programs or All class
 tags. The table, chart and CSV follow both controls.
 
+Under the attendance report, **When the gym is busy** (`BusyHoursReport`) draws
+the applied range's check-ins by weekday and hour in the gym's time zone, from
+its own request. It counts every check-in, whatever the breakdown and filter, so
+its total is the report's check-in total for the range. The shared heatmap
+(`components/heatmap.tsx`) has a column per hour, from the first to the last with
+a check-in and at least twelve, and a row per weekday from the day the gym's week
+starts on. A cell's words, the table under the grid and the CSV file give the
+total and the average per week: the total divided by how many times that weekday
+has come round in the range up to today. A phone draws more than fourteen hours
+as two halves. A range without check-ins leaves the section out, and its own
+failure leaves the report above it in place.
+
 The **Credentials** tab, last (`credentials.tsx`), is a standing on the gym's
 current day, so the month range form and its shown-range line are hidden while
 it is selected. Its filters (credential, holders, state, **Expiring within**

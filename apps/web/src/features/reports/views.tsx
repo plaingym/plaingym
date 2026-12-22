@@ -9,9 +9,12 @@ import { Label } from '../../components/ui/label.js';
 import { Select } from '../../components/ui/select.js';
 import { PageSection } from '../../components/ui/page.js';
 import { Disclosure } from '../../components/ui/disclosure.js';
+import { Button } from '../../components/ui/button.js';
+import { Heatmap } from '../../components/heatmap.js';
 import type { ReportClient } from './api.js';
-import { text, attendanceRows, attendanceTable, coachingTable, membersTable, monthlyTable, revenueTable, allRows, unassignedRow, breakdownKeys, type AttendanceBreakdown } from './data.js';
+import { text, attendanceRows, attendanceTable, busyHours, coachingTable, membersTable, monthlyTable, revenueTable, allRows, unassignedRow, breakdownKeys, type AttendanceBreakdown } from './data.js';
 import { ReportChart } from './chart.js';
+import { downloadCsv } from './csv.js';
 import { DataTable } from './table.js';
 
 function Result<T>({ query, children }: { query: UseQueryResult<T>; children: (data: T) => ReactNode }) {
@@ -80,6 +83,31 @@ export function AttendanceReport({ gymId, userId, range, client, granularity, on
           <DataTable title={text('attendanceTable')} table={shown} csv={table}
             filename={filename('attendance', range, '-' + granularity + (breakdown === 'tag' ? '-tags' : ''))} />
         </>}
+      </>;
+    }}</Result>
+  </PageSection>;
+}
+/** When the gym is busy: the range's check-ins by weekday and hour, whatever the attendance report's filters. */
+export function BusyHoursReport({ gymId, userId, range, client }: ReportViewProps) {
+  const query = useQuery({ queryKey: ['reports', gymId, userId, 'attendance-hours', range], staleTime,
+    queryFn: ({ signal }) => client.attendanceHours(range, signal) });
+  const model = useMemo(() => query.data && busyHours(query.data), [query.data]);
+  // With no check-ins there is nothing to draw, and the attendance report above already says the range is empty.
+  if (query.data?.checkIns === 0) return null;
+  return <PageSection title={text('busyTitle')}>
+    <Result query={query}>{data => {
+      const { rowLabels, columns, splitAt, rows, csv } = model!;
+      return <>
+        <Disclosure summary={text('busyHowCounted')}>{text('busyHelp', { timezone: data.timezone })}</Disclosure>
+        <p>{text('busyTotal', { count: data.checkIns })}</p>
+        <Button variant="outline" onClick={() => downloadCsv(csv, filename('attendance-hours', range))}
+          aria-label={text('downloadNamed', { name: text('busyTitle') })}>{text('download')}</Button>
+        <div className="max-w-3xl">
+          <Heatmap label={text('busyGrid')} rowLabels={rowLabels} columns={columns} {...(splitAt ? { splitAt } : {})} hint={text('busyHint')}
+            legend={{ label: text('busyLegend'), levels: [text('busyNone'), text('busyFew'), text('busySome'), text('busyMost')] }}
+            table={{ summary: text('busyTable'), caption: text('busyTableCaption'), headings: [text('busySlotColumn'), text('checkIns')],
+              rows, empty: text('empty') }} />
+        </div>
       </>;
     }}</Result>
   </PageSection>;

@@ -129,13 +129,14 @@ through Checkout. Failed payments can be retried through a payment link.
 ### Leads and reports
 
 A leads board with sources, conversion and search by name, email or phone, member activity, revenue by plan,
-attendance by program and class tag, classes taught by each coach, and member emails.
+attendance by program and class tag, a heatmap of check-ins by weekday and hour that shows when the gym is busy,
+classes taught by each coach, and member emails.
 
 <p align="center">
-<a href="apps/server/src/demo/screenshots/reports-light-2x-77d4ed84f2363697.webp">
+<a href="apps/server/src/demo/screenshots/reports-light-2x-1433d1588107f35a.webp">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/reports-dark-2x-8de243135cb3bfed.webp">
-  <img src="apps/server/src/demo/screenshots/reports-light-2x-77d4ed84f2363697.webp" alt="Membership and attendance reports" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/reports-dark-2x-b52102c9aeb27579.webp">
+  <img src="apps/server/src/demo/screenshots/reports-light-2x-1433d1588107f35a.webp" alt="A heatmap of the attendance report's check-ins by weekday and hour" width="100%">
 </picture>
 </a>
 </p>

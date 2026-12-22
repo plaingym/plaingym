@@ -10,6 +10,11 @@ export const reportClient = {
     return parseResponse(reportsContracts.attendance.response,
       checked(await api.GET('/api/reports/attendance', { params: { query }, ...(signal ? { signal } : {}) }))).data;
   },
+  async attendanceHours(input: ReportRangeQuery, signal?: AbortSignal) {
+    const query = reportsContracts.attendanceHours.query.parse(input);
+    return parseResponse(reportsContracts.attendanceHours.response,
+      checked(await api.GET('/api/reports/attendance/hours', { params: { query }, ...(signal ? { signal } : {}) }))).data;
+  },
   async members(input: ReportRangeQuery, signal?: AbortSignal) {
     const query = reportsContracts.members.query.parse(input);
     return parseResponse(reportsContracts.members.response,

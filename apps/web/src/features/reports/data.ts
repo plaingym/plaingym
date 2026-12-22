@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { minorUnitsToInput } from '@plaingym/shared/money';
 import { localDate } from '@plaingym/shared/time';
-import type { AttendanceReportResponse, CoachingReportResponse, MembersReportResponse, RevenueReportResponse, ReportRangeQuery, ReportBucket } from '@plaingym/shared/contracts';
-import { t } from '../../lib/i18n.js';
+import type { AttendanceHoursReportResponse, AttendanceReportResponse, CoachingReportResponse, MembersReportResponse, RevenueReportResponse, ReportRangeQuery, ReportBucket } from '@plaingym/shared/contracts';
+import type { HeatmapColumn, HeatmapLevel } from '../../components/heatmap.js';
+import { displayLocale, t } from '../../lib/i18n.js';
+import { wallTimeLabel } from '../../lib/instant.js';
 
 export const text = (key: string, values?: Record<string, string | number>) => t('reports/screens:' + key, values);
 /**
@@ -92,6 +94,67 @@ export function attendanceTable(data: AttendanceReportResponse['data'], selected
       if (selected !== allRows) return [row(selectedName, rows.find(item => item.key === selected) ?? { checkIns: 0, uniqueMembers: 0 })];
       return [row(text(messages.all), bucket.totals), ...rows.map(item => row(item.name, item))];
     }) };
+}
+/** The fewest hour columns drawn, so a gym with a few busy hours doesn't get cells as large as a button. */
+const fewestHours = 12;
+/** With more hour columns than this, a phone draws the grid as two halves, so the cells stay readable. */
+const mostUnsplitHours = 14;
+/** The words of a day or an hour, from a date in a week that starts on Sunday, 4 January 2026. */
+const clockWords = (options: Intl.DateTimeFormatOptions, day: number, hour = 12) =>
+  new Intl.DateTimeFormat(displayLocale(), { timeZone: 'UTC', ...options }).format(new Date(Date.UTC(2026, 0, 4 + day, hour)));
+
+/**
+ * The check-ins by weekday and hour as the heatmap draws them: a column per hour, from the first to the last with a
+ * check-in, and a row per weekday from the day the gym's week starts on. The table under the heatmap and the CSV file
+ * list the same hours in the same order, those with a check-in.
+ */
+export function busyHours(data: AttendanceHoursReportResponse['data']) {
+  const days = Array.from({ length: 7 }, (_, index) => (data.weekStartsOn + index) % 7);
+  const slots = new Map(data.hours.map(slot => [slot.weekday * 24 + slot.hour, slot.checkIns]));
+  const most = Math.max(1, ...slots.values());
+  let first = Math.min(23, ...data.hours.map(slot => slot.hour)), last = Math.max(0, ...data.hours.map(slot => slot.hour));
+  if (!data.hours.length) [first, last] = [6, 17];
+  while (last - first + 1 < fewestHours) {
+    if (last < 23) last++;
+    if (last - first + 1 < fewestHours && first > 0) first--;
+  }
+  const hours = Array.from({ length: last - first + 1 }, (_, index) => first + index);
+  const splitAt = hours.length > mostUnsplitHours ? Math.ceil(hours.length / 2) : undefined;
+  const decimal = (value: number, locale: string, useGrouping = true) =>
+    new Intl.NumberFormat(locale, { maximumFractionDigits: 2, useGrouping }).format(value);
+  // A column heading names the hour alone. In words and in the file it has its minutes: a 24-hour language writes the
+  // hour alone as a bare number, which doesn't read as a time.
+  const heading = (hour: number) => clockWords({ hour: 'numeric' }, 0, hour);
+  const clockTime = (hour: number) => `${String(hour).padStart(2, '0')}:00`;
+  const dayName = (day: number) => clockWords({ weekday: 'long' }, day);
+  const slotName = (day: number, hour: number) =>
+    text('busySlot', { day: dayName(day), hour: wallTimeLabel(clockTime(hour), displayLocale()) });
+  const average = (day: number, count: number) => count / Math.max(1, data.weekdayCounts[day]!);
+  const value = (day: number, count: number) =>
+    count ? text('busyValue', { count, average: decimal(average(day, count), displayLocale()) }) : text('busyNoValue');
+
+  const columns: HeatmapColumn[] = hours.map((hour, index) => {
+    // Every third hour is named, from the left of each half; a half's last column has no room for a name.
+    const inHalf = splitAt && index >= splitAt ? index - splitAt : index;
+    const halfEnd = splitAt && index < splitAt ? splitAt : hours.length;
+    return { key: String(hour), heading: inHalf % 3 === 0 && index < halfEnd - 1 ? heading(hour) : undefined,
+      cells: days.map(day => {
+        const count = slots.get(day * 24 + hour) ?? 0;
+        return { key: `${day}-${hour}`, level: Math.ceil(count / most * 3) as HeatmapLevel,
+          label: text('busyCell', { slot: slotName(day, hour), value: value(day, count) }) };
+      }) };
+  });
+  const listed = days.flatMap(day => hours.flatMap(hour => {
+    const count = slots.get(day * 24 + hour);
+    return count ? [{ day, hour, count }] : [];
+  }));
+  const csv: ReportTable = {
+    columns: [text('busyDay'), text('busyHour'), text('checkIns'), text('busyAverage')],
+    rows: listed.map(({ day, hour, count }) =>
+      [dayName(day), clockTime(hour), String(count), decimal(average(day, count), 'en-US', false)]),
+  };
+  return { rowLabels: days.map(day => clockWords({ weekday: 'short' }, day)), columns, splitAt, csv,
+    rows: listed.map(({ day, hour, count }) => ({ key: `${day}-${hour}`, name: slotName(day, hour), value: value(day, count) })) };
 }
 /** Every coach: a row per month and coach. Own scope: a row per month, without the coach column. */
 export function coachingTable(data: CoachingReportResponse['data']): ReportTable {

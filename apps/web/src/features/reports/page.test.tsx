@@ -13,11 +13,13 @@ import { createRegistries } from '../../lib/registries.js';
 import { ReportsPage, ReportsWorkspace, type ReportName } from './page.js';
 import { reportClient, type ReportClient } from './api.js';
 import * as csv from './csv.js';
-import { attendanceFixture, coachingFixture, coachingOwnFixture, coachId, credentialsFixture, membersFixture, otherCoachId, otherTagId, revenueFixture, fixtureId } from './fixtures.js';
+import { attendanceFixture, busyHoursFixture, coachingFixture, coachingOwnFixture, coachId, credentialsFixture, membersFixture, otherCoachId, otherTagId, revenueFixture, fixtureId } from './fixtures.js';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 function client(): ReportClient {
+  // No busy hours, so the attendance tab has its report's table alone; the busy hours tests answer with the fixture.
   return { attendance: vi.fn(async () => attendanceFixture), members: vi.fn(async () => membersFixture), revenue: vi.fn(async () => revenueFixture),
+    attendanceHours: vi.fn(async () => ({ ...busyHoursFixture, checkIns: 0, hours: [] })),
     coaching: vi.fn(async () => coachingFixture), credentials: vi.fn(async () => credentialsFixture) };
 }
 function provider(content: React.ReactNode) {
@@ -283,6 +285,63 @@ it('keeps the attendance period select while another period loads or fails, so a
   expect(await screen.findByRole('table')).toBeDefined();
 });
 
+describe('when the gym is busy', () => {
+  const busy = (data = busyHoursFixture) => ({ ...client(), attendanceHours: vi.fn(async () => data) });
+  const title = 'When the gym is busy';
+  it('shows the range check-ins by weekday and hour, and downloads the rows the table lists', async () => {
+    const downloads: { value: string; filename: string }[] = [];
+    vi.spyOn(csv, 'downloadCsv').mockImplementation((table, filename) => { downloads.push({ value: csv.reportCsv(table), filename }); });
+    const service = busy(); mount(service);
+    const grid = await screen.findByRole('grid', { name: 'Check-ins by day and hour' });
+    expect(screen.getByRole('heading', { name: title })).toBeDefined();
+    // The attendance fixture's check-in total for the same range.
+    expect(screen.getByText('9 check-ins in this range.')).toBeDefined();
+    expect(within(grid).getByRole('gridcell', { name: 'Monday, 6:00 PM: 4 check-ins, 0.67 a week on average' })).toBeDefined();
+    expect(within(grid).getAllByRole('gridcell')).toHaveLength(7 * 13);
+    const table = screen.getByRole('table', { name: 'Hours with check-ins, by day of the week' });
+    expect(renderedCells(table)).toEqual([['Day and hour', 'Check-ins'],
+      ['Monday, 6:00 AM', '1 check-in, 0.17 a week on average'], ['Monday, 6:00 PM', '4 check-ins, 0.67 a week on average'],
+      ['Wednesday, 6:00 PM', '2 check-ins, 0.4 a week on average'], ['Saturday, 10:00 AM', '2 check-ins, 0.33 a week on average']]);
+    await userEvent.click(screen.getByRole('button', { name: 'Download CSV: ' + title }));
+    expect(downloads.at(-1)!.filename).toMatch(/^attendance-hours-\d{4}-\d{2}-\d{4}-\d{2}\.csv$/);
+    expect(csvCells(downloads.at(-1)!.value, 4)).toEqual([['Day', 'Hour', 'Check-ins', 'Average per week'],
+      ['Monday', '06:00', '1', '0.17'], ['Monday', '18:00', '4', '0.67'], ['Wednesday', '18:00', '2', '0.4'], ['Saturday', '10:00', '2', '0.33']]);
+  });
+  it('asks for the applied month range, whatever the attendance report is filtered to', async () => {
+    const service = busy(); mount(service);
+    await screen.findByRole('grid');
+    fireEvent.change(screen.getByLabelText('From month'), { target: { value: '2026-02' } });
+    fireEvent.change(screen.getByLabelText('Through month'), { target: { value: '2026-03' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Apply range' }));
+    await waitFor(() => expect(service.attendanceHours).toHaveBeenLastCalledWith({ from: '2026-02', to: '2026-03' }, expect.any(AbortSignal)));
+    const calls = service.attendanceHours.mock.calls.length;
+    await userEvent.selectOptions(await screen.findByLabelText('Program', { exact: true }), fixtureId);
+    await userEvent.selectOptions(screen.getByLabelText('Attendance period'), 'week');
+    expect(service.attendanceHours).toHaveBeenCalledTimes(calls);
+  });
+  it('leaves the section out of a range without check-ins', async () => {
+    const service = client(); mount(service);
+    await screen.findByRole('table');
+    await waitFor(() => expect(screen.queryByRole('heading', { name: title })).toBeNull());
+    expect(screen.queryByRole('grid')).toBeNull();
+  });
+  it('keeps the attendance report when the hours fail, and reads them again on request', async () => {
+    const service = busy();
+    service.attendanceHours.mockRejectedValueOnce(new Error('private database detail'));
+    mount(service);
+    expect(await screen.findByRole('alert')).toBeDefined();
+    expect(screen.getByRole('table', { name: 'Attendance data' })).toBeDefined();
+    expect(document.body.textContent).not.toContain('private database detail');
+    await userEvent.click(within(screen.getByRole('alert')).getByRole('button'));
+    expect(await screen.findByRole('grid')).toBeDefined();
+  });
+  it('is not read for another report', async () => {
+    const service = busy(); mount(service, ['front_desk']);
+    await screen.findByRole('table');
+    expect(service.attendanceHours).not.toHaveBeenCalled();
+  });
+});
+
 describe('report access through production composition', () => {
   it.each(['owner', 'admin', 'coach', 'front_desk'] as const)('shows the registered Reports navigation to %s', role => {
     const navigation = visibleAdminNavigation(createRegistries().adminNav.all(), { userId: fixtureId, displayName: 'Staff', roles: [role], member: false }, []);
@@ -308,6 +367,7 @@ describe('report access through production composition', () => {
     const members = vi.spyOn(reportClient, 'members').mockResolvedValue(membersFixture);
     const revenue = vi.spyOn(reportClient, 'revenue').mockResolvedValue(revenueFixture);
     const coaching = vi.spyOn(reportClient, 'coaching').mockResolvedValue(role === 'coach' ? coachingOwnFixture : coachingFixture);
+    vi.spyOn(reportClient, 'attendanceHours').mockResolvedValue({ ...busyHoursFixture, checkIns: 0, hours: [] });
     const services = createShellServices(async () => ({ gym: { id: fixtureId, name: 'Gym', timezone: 'UTC', currency: 'USD', enabledModules: [] },
       session: { userId: fixtureId, displayName: null, roles: [role], member: false }, login: { password: true, magicLink: false } }));
     provider(<ShellServicesContext.Provider value={services}><ReportsPage /></ShellServicesContext.Provider>);

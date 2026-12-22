@@ -6,7 +6,7 @@
 import { createRequire } from 'node:module';
 import { mkdir, readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { attendanceFixture, coachingFixture, coachingOwnFixture, credentialsFixture, membersFixture, revenueFixture, fixtureId, otherTagId } from './fixtures.ts';
+import { attendanceFixture, busyHoursFixture, coachingFixture, coachingOwnFixture, credentialsFixture, membersFixture, revenueFixture, fixtureId, otherTagId } from './fixtures.ts';
 const webRequire = createRequire(new URL('../../../package.json', import.meta.url));
 const e2eRequire = createRequire(new URL('../../../../../e2e/package.json', import.meta.url));
 const { build, preview } = webRequire('vite');
@@ -41,7 +41,7 @@ try {
     let role = 'owner', mode = 'normal';
     const requested = [];
     const fixtures = { attendance: attendanceFixture, coaching: coachingFixture, members: membersFixture, revenue: revenueFixture,
-      credentials: credentialsFixture };
+      credentials: credentialsFixture, hours: busyHoursFixture };
     await page.route('**/api/**', async route => {
       const path = new URL(route.request().url()).pathname;
       if (path === '/api/auth/bootstrap') return route.fulfill({ json: { data: {
@@ -60,7 +60,10 @@ try {
       }
       if (report === 'revenue') data.currencies[0].buckets[0].groups[0].name = '@Plan ' + 'x'.repeat(160);
       if (report === 'credentials') data.rows[0].holder.name = '=Member ' + 'x'.repeat(160);
-      if (mode === 'empty') { if (report === 'revenue') data.currencies = []; else if (report === 'credentials') data.rows = []; else data.buckets = []; }
+      if (mode === 'empty') {
+        if (report === 'revenue') data.currencies = []; else if (report === 'credentials') data.rows = [];
+        else if (report === 'hours') Object.assign(data, { checkIns: 0, hours: [] }); else data.buckets = [];
+      }
       return route.fulfill({ json: { data } });
     });
     const check = async name => {
@@ -91,7 +94,21 @@ try {
       expect(errors).toEqual([]);
       await page.screenshot({ path: fileURLToPath(new URL(`${width}-${name}.png`, output)), fullPage: true });
     };
-    await page.goto(url); await page.getByRole('table').waitFor(); await check('attendance');
+    await page.goto(url); await page.getByRole('table').waitFor();
+    // When the gym is busy, under the attendance report: its cells' words, its table open and its CSV file.
+    const busy = page.getByRole('grid', { name: 'Check-ins by day and hour' });
+    await busy.getByRole('gridcell', { name: /^Monday, 6:00\sPM: 4 check-ins/ }).click();
+    await expect(page.getByTestId('heatmap-chosen')).toContainText('Monday, 6:00 PM');
+    await check('attendance');
+    await page.getByText('Show as a table').click();
+    await expect(page.getByRole('table', { name: 'Hours with check-ins, by day of the week' })).toContainText('Saturday, 10:00 AM');
+    await check('busy-table');
+    const busyDownloadEvent = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Download CSV: When the gym is busy', exact: true }).click();
+    const busyDownload = await busyDownloadEvent;
+    expect(busyDownload.suggestedFilename()).toBe('attendance-hours-2025-12-2026-11.csv');
+    expect(await readFile(await busyDownload.path(), 'utf8')).toContain('"Monday","18:00","4","0.67"');
+    await page.getByText('Show as a table').click();
     await page.getByLabel('Program', { exact: true }).selectOption(fixtureId); await check('attendance-filter');
     await page.getByLabel('Attendance period').selectOption('week');
     await expect(page.getByLabel('Program', { exact: true })).toHaveValue('all'); await check('attendance-week');
@@ -133,14 +150,16 @@ try {
       mode = state; await page.reload();
       for (const name of ['Attendance', 'Coaching', 'Members', 'Revenue', 'Credentials']) {
         await page.getByRole('tab', { name, exact: true }).click();
-        if (state === 'error') { await page.getByRole('alert').waitFor(); await expect(page.getByText('private database detail')).toHaveCount(0); }
+        // The attendance tab has two answers to fail: the report's and the busy hours'.
+        if (state === 'error') { await page.getByRole('alert').first().waitFor(); await expect(page.getByText('private database detail')).toHaveCount(0); }
         else await page.getByText(name === 'Credentials' ? 'Nobody matches these filters' : 'No activity in this range').waitFor();
         await check(`${name.toLowerCase()}-${state}`);
       }
     }
     role = 'coach'; mode = 'normal'; requested.length = 0; await page.reload();
     await page.getByRole('table').waitFor(); expect(await page.getByRole('tab').count()).toBe(3);
-    expect(requested).toEqual(['attendance']); await check('coach');
+    await busy.waitFor();
+    expect([...requested].sort()).toEqual(['attendance', 'hours']); await check('coach');
     await page.getByRole('tab', { name: 'Coaching', exact: true }).click();
     await page.getByRole('heading', { name: 'Classes you taught' }).waitFor(); await page.getByRole('table').first().waitFor();
     await check('coach-coaching');

@@ -121,11 +121,12 @@ test('capture the seeded product screens in both themes and densities, in each l
               // The board lays its rows out again for the room the switcher leaves, as after a resize.
               await page.evaluate(() => { dispatchEvent(new Event('resize')); });
             }
-            if (key === 'portal') {
-              // The student's year of attendance, under the ranks and promotions that fill the page's first screen.
-              const year = page.locator('main section').filter({ has: page.getByRole('grid') });
-              await expect(year.getByRole('gridcell').first()).toBeVisible();
-              await year.evaluate(element => element.scrollIntoView({ block: 'start' }));
+            if (key === 'portal' || key === 'reports') {
+              // A heatmap under what fills the page's first screen: the student's year of attendance, below their ranks
+              // and promotions, and the gym's busy hours, below the attendance report.
+              const heatmap = page.locator('main section').filter({ has: page.getByRole('grid') });
+              await expect(heatmap.getByRole('gridcell').first()).toBeVisible();
+              await heatmap.evaluate(element => element.scrollIntoView({ block: 'start' }));
               await page.evaluate(() => scrollBy(0, -96));
               await settle(page);
             }
