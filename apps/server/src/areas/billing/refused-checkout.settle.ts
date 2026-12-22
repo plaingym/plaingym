@@ -1,17 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { eq, or } from 'drizzle-orm';
 import { paymentAttempts, payments, uuidv7, type forGym, type Transaction } from '@plaingym/db';
+import type { Clock } from '@plaingym/shared';
 import * as c from '@plaingym/shared/contracts';
 import { logError } from '../../core/log.js';
 import type { MutationContext } from '../../core/interfaces/common.js';
+import type { JobRecovery, Jobs } from '../../infra/jobs/index.js';
 import { isProviderOutage, type ChargeOutcome, type Dispute, type Payments, type Refund } from '../../infra/payments/index.js';
 import { paymentConflict, paymentUnavailable } from './payments.errors.js';
 import { loadHousehold, loadInvoice, presentInvoice, rejectedKey } from './payments.js';
 import { excessCents, openCheckoutReview, refusedPayment, reviewDisputes, reviewEnd, type RefusedCheckout } from './refused-checkout.js';
 import type { CheckoutReviewTransitions } from './transitions/refused-checkout.js';
+import { createCardHandlers } from './webhooks/handlers/methods.js';
+import { queueReviewedVoids } from '../privates/cancel.js';
 
 interface Options {
   scope: typeof forGym;
+  clock: Clock;
+  jobs?: Pick<Jobs, 'enqueue'> | undefined;
+  recovery?: Pick<JobRecovery, 'failedJobs' | 'retryFailed'> | undefined;
   transitions: Pick<CheckoutReviewTransitions, 'recordRefusedCheckout' | 'releaseRefusedCheckout'>;
   paymentsFor?: ((gymId: string) => Promise<Payments | null>) | undefined;
 }
@@ -29,12 +36,16 @@ const payable = ['open', 'past_due'];
  * it also works without a Stripe key and for a payment the saved key doesn't know, or the invoice would be stuck again.
  * Repeating a confirmed action changes nothing.
  *
+ * Settling also finishes what the review had stopped: recording saves the card the Checkout collected for the household's
+ * customer, and either way a cancelled private lesson's void is queued again (`queueReviewedVoids`; hourly without `jobs`).
+ *
  * Refusals: nothing waiting is `checkout_not_in_review`; another payment than the confirmed one, or one that changed
  * meanwhile, is `checkout_review_changed`; a read Stripe refuses for a lasting reason is `checkout_unreadable`, and an
  * outage `payments_unavailable`; a payment still on its way is `checkout_unfinished`; one that can't be recorded is
  * `checkout_refunded`, `checkout_not_paid`, `checkout_recorded_elsewhere` or, for the invoice, `not_payable`.
  */
-export function createCheckoutSettlement({ scope, transitions, paymentsFor }: Options) {
+export function createCheckoutSettlement({ scope, clock, transitions, paymentsFor, jobs, recovery }: Options) {
+  const cards = createCardHandlers({ scope, clock });
   /** The payment as Stripe has it now, or null when no key is saved or the saved one has no such payment of this gym. */
   async function read(gymId: string, invoiceId: string, review: RefusedCheckout):
     Promise<{ outcome: Known; refunds: readonly Refund[]; refundedCents: number; disputes: Dispute[] } | null> {
@@ -72,6 +83,24 @@ export function createCheckoutSettlement({ scope, transitions, paymentsFor }: Op
     const [attempt] = await tx.select({ invoiceId: paymentAttempts.invoiceId }).from(paymentAttempts)
       .where(eq(paymentAttempts.paymentIntentId, outcome.id)).limit(1);
     return !!paid || !!attempt && attempt.invoiceId !== invoiceId;
+  }
+  /** The decision is already recorded, so a failure here is logged and never answered as if it weren't. */
+  async function afterwards(event: string, gymId: string, invoiceId: string, step: () => Promise<unknown>) {
+    try { await step(); }
+    catch (error) { logError('billing.checkout_review.' + event, { gymId, invoiceId }, error); }
+  }
+  /**
+   * Saves the card a recorded Checkout collected, as its event would have (`checkout.session.completed`). Only the caller's
+   * customer, which is the household's: one saved on another Stripe customer stays there, and the settled message says how
+   * to import it, as it does when this fails.
+   */
+  async function saveCard(gymId: string, sessionId: string, customerId: string) {
+    const provider = await paymentsFor?.(gymId), found = await provider?.readPaymentObject({ kind: 'checkout', id: sessionId });
+    if (!provider || found?.status !== 'found' || found.value.kind !== 'checkout') throw new Error('Recorded Checkout is unresolved');
+    const session = found.value.object;
+    if (!session.savesCard || session.metadata.gymId !== gymId || session.customerId !== customerId) return;
+    if (!session.paymentMethodId) throw new Error('Collected payment method is unresolved');
+    await cards.collect(gymId, provider, customerId, session.paymentMethodId, session.mandateId);
   }
   return async (context: MutationContext, invoiceId: string, input: c.SettleCheckoutRequest): Promise<{ payment: c.CheckoutPayment | null; invoice: c.Invoice | null }> => {
     const { confirm } = c.settleCheckoutRequestSchema.parse(input), { gymId } = context;
@@ -127,6 +156,9 @@ export function createCheckoutSettlement({ scope, transitions, paymentsFor }: Op
       : await transitions.releaseRefusedCheckout(context, { invoiceId: invoice.id, paymentIntentId });
     // A colleague or a report from Stripe got there first.
     if (settled.outcome !== 'applied') return await repeated() ?? changed();
+    if (confirm.action === 'record' && outcome && outcome.customerId === household.stripeCustomerId)
+      await afterwards('card_failed', gymId, invoice.id, () => saveCard(gymId, review.checkoutSessionId, outcome.customerId));
+    if (jobs) await afterwards('void_queue_failed', gymId, invoice.id, () => queueReviewedVoids({ scope, clock, jobs, recovery }, gymId, invoice.id));
     return { payment, invoice: await scope(gymId, async tx => presentInvoice(await loadInvoice(tx, invoice.id))) };
   };
 }

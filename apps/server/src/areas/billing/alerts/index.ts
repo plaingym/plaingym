@@ -265,7 +265,7 @@ export function createBillingAlerts(options: BillingAlertsOptions) {
       await sendToStaff(gymId, work.kind, owed.invoiceId, { bookingId: work.bookingId }, prepared.email, groups,
         () => renderBillingAlert({ gymName: prepared.gymName, kind: owed.processorCents > 0 ? 'privateRefundOwedStripe' : 'privateRefundOwed',
           timezone: gym.timezone, number: owed.number ?? owed.invoiceId, student: owed.student, lessonType: owed.lessonType, startsAt: owed.startsAt,
-          processorCents: owed.processorCents, otherCurrency: owed.otherCurrency, unanswered: owed.unanswered, disputed: owed.disputed, manualCents: owed.amountCents - owed.processorCents, currency, url },
+          processorCents: owed.processorCents, excessCents: owed.excessCents, otherCurrency: owed.otherCurrency, unanswered: owed.unanswered, disputed: owed.disputed, manualCents: owed.amountCents - owed.processorCents, currency, url },
         prepared.t));
     } else {
       // A test-mode dispute (one a switch to live closed, say, while its alert was queued or retrying) is never sent.

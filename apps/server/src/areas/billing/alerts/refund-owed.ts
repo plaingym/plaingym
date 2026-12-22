@@ -4,7 +4,7 @@ import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
 import { sql } from 'drizzle-orm';
 import { auditEvents, invoices, members, payments, privateBookings, privateLessonTypes, refunds, type Transaction } from '@plaingym/db';
 import { refundReleased, refundStatusSchema, stripeTestPaymentReference } from '@plaingym/shared/contracts';
-import { invoiceDisputes, isTerminalDispute, lostDispute, percentBase, takenByDisputes, wholeDisputePercent } from '../dispute-records.js';
+import { invoiceDisputes, isTerminalDispute, lostDispute, percentBase, takenByDispute, takenByDisputes, wholeDisputePercent } from '../dispute-records.js';
 import { chargedAmounts, recordedCheckouts, reviewEnd, stripeAmounts, unrefundable } from '../refused-checkout.js';
 import { saleInvoices, soldInvoiceId } from '../sale-invoices.js';
 import { duplicateReservation } from '../transitions/store.js';
@@ -198,12 +198,26 @@ async function leftToStaff(tx: Transaction, bookingId: string) {
 export const processorRefundLeftToStaff = async (tx: Transaction, bookingId: string) => Boolean(await leftToStaff(tx, bookingId));
 
 /**
+ * What Stripe still holds beyond these payments' recorded amounts (`stripeAmounts`), for each one still owed: its refunds
+ * give this back first, so staff must refund it too before the lesson's own money returns. Without what lost disputes took
+ * of it (`takenByDisputes`).
+ */
+async function excessHeld(tx: Transaction, invoiceId: string, held: Held) {
+  const amounts = await stripeAmounts(tx, invoiceId), lost = await lostDisputes(tx, invoiceId);
+  return held.filter(row => row.amountCents > 0).reduce((sum, { payment }) => {
+    const { chargedCents, excessCents } = amounts(payment);
+    const repaid = lost.filter(dispute => dispute.paymentId === payment.id)
+      .reduce((cents, dispute) => cents + takenByDispute(chargedCents + excessCents, dispute.amountCents), 0);
+    return sum + Math.max(0, excessCents - repaid);
+  }, 0);
+}
+/**
  * A cancelled private lesson whose payment comes back, with what staff still owe back on its invoice and on those that
  * collected its lost payment again (`invoiceId` and `number` are the first of them with money left; `amountCents`, of which
- * `processorCents` was paid by card or bank debit and is left to them (`processorPaymentsForStaff`); `otherCurrency` when
- * Stripe took all of that part in another currency, `unanswered` when the app had asked Stripe for some of it and got no
- * answer, `disputed` when staff must check a dispute first), or undefined when it isn't such a booking. An erased student is
- * named as nobody.
+ * `processorCents` was paid by card or bank debit and is left to them (`processorPaymentsForStaff`); `excessCents` is what
+ * they must refund in Stripe beside that (`excessHeld`); `otherCurrency` when Stripe took all of that part in another
+ * currency, `unanswered` when the app had asked Stripe for some of it and got no answer, `disputed` when staff must check a
+ * dispute first), or undefined when it isn't such a booking. An erased student is named as nobody.
  */
 export async function privateRefundOwed(tx: Transaction, bookingId: string) {
   const [row] = await tx.select({ startsAt: privateBookings.startsAt, invoiceId: invoices.id, number: invoices.number,
@@ -219,10 +233,14 @@ export async function privateRefundOwed(tx: Transaction, bookingId: string) {
   const left = await leftToStaff(tx, bookingId), held = await processorForStaff(tx, ids, Boolean(left)), processor = total(held);
   const holders = new Set([...byHand, ...held].filter(({ amountCents }) => amountCents > 0).map(({ payment }) => payment.invoiceId));
   const holding = sale.find(invoice => holders.has(invoice.id)) ?? sale[0]!;
-  let disputed = false;
-  for (const id of ids) disputed ||= await disputeToCheck(tx, id, held.filter(({ payment }) => payment.invoiceId === id));
+  let disputed = false, excessCents = 0;
+  for (const id of ids) {
+    const own = held.filter(({ payment }) => payment.invoiceId === id);
+    disputed ||= await disputeToCheck(tx, id, own);
+    excessCents += await excessHeld(tx, id, own);
+  }
   return { ...row, invoiceId: holding.id, number: holding.number,
-    student: row.erased ? null : `${row.firstName} ${row.lastName}`.trim(), processorCents: processor.amountCents,
+    student: row.erased ? null : `${row.firstName} ${row.lastName}`.trim(), processorCents: processor.amountCents, excessCents,
     otherCurrency: processor.amountCents > 0 && held.every(payment => payment.stripeOnly || payment.amountCents <= 0),
     unanswered: typeof left?.unansweredCents === 'number', disputed,
     amountCents: manual.amountCents + processor.amountCents, currency: manual.currency ?? processor.currency };

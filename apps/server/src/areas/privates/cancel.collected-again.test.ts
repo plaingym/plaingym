@@ -3,10 +3,11 @@
 import { eq } from 'drizzle-orm';
 import { describe, expect, it, vi } from 'vitest';
 // eslint-disable-next-line database/system-tables -- Test-only: stores and clears the gym's Stripe settings directly.
-import { gyms, invoices, payments as paymentRows, privateBookingRefunds, uuidv7 } from '@plaingym/db';
+import { gyms, invoicePaymentIntents, invoices, payments as paymentRows, privateBookingRefunds, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { AppError } from '@plaingym/shared';
 import { createBillingAlerts, sendAlertJob } from '../billing/alerts/index.js';
+import { privateRefundOwed } from '../billing/alerts/refund-owed.js';
 import { createDisputeRefundWriter } from '../billing/disputes-refunds.js';
 import { collectingInvoices, saleInvoices } from '../billing/sale-invoices.js';
 import { recordStripeSave } from '../billing/stripe-writes.js';
@@ -274,6 +275,22 @@ describe('a cancelled lesson whose lost payment was collected again', () => {
       expect(now).toMatchObject({ count: 1, totals: [usd(8000)], invoiceCount: 2 });
       expect(now!.invoices).toMatchObject([{ invoiceId, ...usd(5000) }, { invoiceId: again.id, ...usd(3000) }]);
       expect((await owedList(f)).sort()).toEqual([invoiceId, again.id].sort());
+    });
+
+    it('asks for what Stripe took beyond the invoice that collected it again too', async () => {
+      const { f, row, again } = await lostLesson(3000);
+      await pay(f, again, 'pay link');
+      // Stripe took $45.00 for the second invoice's $30.00.
+      const { paymentIntentId } = await paymentOf(f, again.id);
+      await db.forGym(f.gymId, tx => tx.insert(invoicePaymentIntents).values({ id: uuidv7(), gymId: f.gymId, invoiceId: again.id, kind: 'review',
+        reviewReason: 'checkout_refused', paymentIntentId: paymentIntentId!, checkoutSessionId: 'cs_again', mismatch: 'amount', reportedAmountCents: 4500,
+        reportedCurrency: 'USD', recordedAt: f.clock.now(), resolvedAt: f.clock.now(), resolvedCode: 'recorded' }));
+      await saveStripe(f, null);
+      later(f);
+      await cancel(f, row.id);
+      await f.run(privateRefundJob, 2);
+      expect(await owed(f)).toMatchObject({ count: 1, totals: [usd(8000)], invoiceCount: 2 });
+      expect(await db.forGym(f.gymId, tx => privateRefundOwed(tx, row.id))).toMatchObject({ processorCents: 8000, excessCents: 1500 });
     });
 
     it('voids the unpaid one also when the rest was already left to staff', async () => {

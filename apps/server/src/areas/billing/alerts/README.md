@@ -94,7 +94,9 @@ lesson's invoice, lost disputes take what its refunds left of that excess first 
 `../transitions/README.md`), and only the rest is left out here. A payment with an open dispute stays in the amount, and the alert first says that it is disputed and to check the dispute in
 Stripe. So does a lost dispute an older release recorded without its payment, since nothing says which payment it repaid.
 Of a payment staff recorded from a Checkout that didn't match its invoice, only what Stripe took is asked for
-(`chargedAmounts`, `../transitions/README.md`). One Stripe took in another currency can't be refunded by the app, so it is
+(`chargedAmounts`, `../transitions/README.md`). When Stripe took more than the invoice, its refunds give the excess back
+first, so the amount to refund in Stripe also includes what is left of it (`excessCents`), and a line says how much that
+is. One Stripe took in another currency can't be refunded by the app, so it is
 left to staff the same way without a disconnect, as soon as the lesson is cancelled (`stripeOnly`,
 `processorPaymentsForStaff`). The alert then says why, and asks for the whole payment. Nothing is owed once Stripe
 refunded all of it or staff recorded that.

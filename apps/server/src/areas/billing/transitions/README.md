@@ -176,14 +176,19 @@ A payment recorded in the invoice's currency takes refunds and disputes like any
   for a 100.00 invoice a refund of 50.00 records nothing, and the next one counts in full. The writer passes Stripe's
   whole list, and `applyOverpaidRefund` records only the part of a refund the others leave. When one fails, what another
   one's row no longer returns ends too (`canceled`, audited as `billing.refund.replaced`), so the order of the reports
-  never matters. Refunds the app sends, and those staff recorded by hand (below), count in full. Refunds within the
+  never matters. Refunds the app sends, and those staff recorded by hand (below), count in full. A Stripe refund of no
+  more than the excess is never matched to such a record, even with the same amount. Refunds within the
   excess have no `refunds` row, so the review keeps the list of all that give it back (`excess_refunds`, audited as
   `billing.checkout.refused_refunded`), from when staff record the payment on. What they leave of the excess, lost
   disputes take before they take anything of the invoice's amount (below).
 
 One recorded from another currency can be refunded in Stripe only (`refund_in_stripe_only`). Its refunds add no
 `refunds` row and leave the invoice paid: the review is marked as refunded only while Stripe's succeeded refunds return all it took, so a partial or failed
-one doesn't count. `stripeAmounts` (`../refused-checkout.ts`) turns these rules into what there is to give back of each
+one doesn't count (`refundRefusedCheckout`, `refunds.ts`). What staff recorded by hand for it stands for those refunds
+together. The first report that one of them failed ends that record (`failed`), with the `refund_failed` notice, unless
+the others, pending ones too, still return all Stripe took. The review lists every failure it has seen in
+`excess_refunds`, with no amount, so a replay, or a failure from before staff recorded the refund, never ends a later
+record. A record made after Stripe's refunds were listed fails the report, which lists them again. `stripeAmounts` (`../refused-checkout.ts`) turns these rules into what there is to give back of each
 payment and what is left of the excess beside it, which a cancelled private lesson's refund, what staff still owe
 (`../alerts/refund-owed.ts`) and a lost dispute's share all start from, so a change of the mark also settles the payment's
 reversals again (below). Switching from test to live ends open reviews (`clearTestReviews`, `test_cleared`).

@@ -36,6 +36,9 @@ An invoice can store a newer page than the one that was paid: a Stripe disconnec
 open pages behind when the key no longer works, and a reconnect lets the payer start
 another. The paid page's payment is recorded on the invoice, or reviewed, and
 `closeOtherPage` then expires the page the invoice stores, so the payer can't pay twice.
+For a recorded payment that comes last, after the card is saved and the link completed, and
+also when one of those fails. A page Stripe can't close yet fails the event, whose retry
+repeats all three without recording anything twice.
 
 Intents use `applyChargeOutcome`; payment Checkout uses `cardSucceeded` without
 an attempt ID. Charge IDs come from `latestChargeId`. Both paths request

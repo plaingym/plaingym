@@ -266,7 +266,11 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   then sends nothing and reports the cash beside it. Queueing a job again also takes its acknowledgement out of System health, so a
   job whose invoice is still `processing` is left alone (so is one waiting for the debit of an invoice that collects a lost
   payment again, unless a disconnect leaves staff what the others hold), and one that failed after the latest disconnect is
-  queued again at most once a day. An outage or a refused key is retried as before. The booker's email then says the gym refunds the
+  queued again at most once a day. An outage or a refused key is retried as before. A void can't finish while the invoice
+  has a completed Checkout waiting for staff (`checkout_review`), which may outlast its 25 attempts, and neither can the
+  refund job while an invoice that collects a lost payment again has one. So `queueReviewedVoids` queues that job again once
+  the review ended, whichever way: at once when staff settle it (`settle-checkout`), else in the same hourly run. A job that
+  used up its attempts after the review ended is left alone. The booker's email then says the gym refunds the
   payment itself (`refunded_by_gym`, or `refunded_rest_by_gym` when part was already refunded). Otherwise `kept`. The booking becomes `cancelled` with `cancelled_by_kind` and `cancel_returned`, audited
   `privates.booking.cancelled` with the outcome. `erasure: true` (a member's erasure; only `by: 'gym'` by staff, or by the system actor, which cancels nothing else) also
   cancels a `held` booking, clearing its hold, and marks the notice `memberNotice: false`, so the student gets no email.

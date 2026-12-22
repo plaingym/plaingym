@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, asc, eq, inArray, isNotNull } from 'drizzle-orm';
-import { classPackSales, invoicePaymentIntents, invoices, payments, refunds, uuidv7, type Transaction } from '@plaingym/db';
+import { classPackSales, invoicePaymentIntents, invoices, payments, refunds, uuidv7, type forGym, type Transaction } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
 import { idSchema, moneySchema, refundedInStripeReason, refundReleased } from '@plaingym/shared/contracts';
 import { conflict, notFound, type MutationContext } from '../../../core/interfaces/common.js';
 import { logWarn } from '../../../core/log.js';
 import { refundLostToDispute, type RefundTransition, type ProcessorRefundTransition, type InvoiceTransitionResult }
   from '../../../core/interfaces/invoice-transitions.js';
+import type { Refund } from '../../../infra/payments/index.js';
+import { holdGymSettings } from '../../settings/settings.js';
 import { lostToDispute } from '../alerts/refund-owed.js';
-import { chargedAmounts, excessCents, excessRefunds, recordedCheckouts, unrefundable, type RefusedCheckout } from '../refused-checkout.js';
+import { chargedAmounts, excessCents, excessRefunds, failedRefunds, recordedCheckouts, refusedPayment, reviewEnd, reviewState, unrefundable,
+  type RefusedCheckout } from '../refused-checkout.js';
 import { collectingInvoices, soldInvoiceId } from '../sale-invoices.js';
 import { settleReversals } from './disputes.js';
 import { findEffect } from './effect-rows.js';
@@ -288,8 +291,9 @@ async function makeRoom(tx: Transaction, context: MutationContext, clock: Clock,
  * (`excess_refunds`), since a lost dispute takes only what these refunds left of the excess before it takes the invoice's.
  *
  * Two kinds count in full, since staff named the invoice: a refund the app sent, which never comes here, and one staff
- * recorded by hand. A Stripe refund of the same amount is the one such a record stands for. A failed refund without a row
- * takes the rest of them back, as far as the others don't cover it. A pending refund counts once it succeeds.
+ * recorded by hand. A Stripe refund of the same amount is the one such a record stands for, if it returns more than the excess
+ * alone. A failed refund without a row takes the rest of them back, as far as the others don't cover it. A pending refund
+ * counts once it succeeds.
  */
 async function applyOverpaidRefund(tx: Transaction, context: MutationContext, clock: Clock, invoice: InvoiceRow,
   payment: typeof payments.$inferSelect, review: RefusedCheckout, input: ProcessorRefundTransition, request: RefundTransition,
@@ -326,9 +330,10 @@ async function applyOverpaidRefund(tx: Transaction, context: MutationContext, cl
     await effect(tx, context, clock, { kind: 'staff_notice', notice: 'refund_failed', invoiceId: invoice.id, paymentId: payment.id, refundId: own!.id });
   }
 
-  // 2. The refunds staff recorded by hand.
+  // 2. The refunds staff recorded by hand. One that returns no more than the excess isn't theirs, whatever its amount: it
+  // counts with the others below, which cover the record as far as they return the invoice's money.
   const rows = await load();
-  for (const refund of made) if (refund.status === 'succeeded' && !rows.some(row => row.processorId === refund.id)) {
+  for (const refund of made) if (refund.status === 'succeeded' && refund.amount > excess && !rows.some(row => row.processorId === refund.id)) {
     const same = rows.find(row => recordedByHand(row) && row.amountCents === refund.amount);
     if (!same) continue;
     await tx.update(refunds).set({ processorId: refund.id }).where(eq(refunds.id, same.id));
@@ -362,6 +367,72 @@ async function applyOverpaidRefund(tx: Transaction, context: MutationContext, cl
   const current = await locked();
   return result(firstFailure || over > 0 ? 'applied' : 'ignored',
     ['partially_refunded', 'refunded'].includes(current.status) ? await refundedStatus(tx, context, clock, current, true) : current);
+}
+
+/**
+ * All of a reviewed payment's `refunds` as Stripe lists them, read after what `before` and `listedForRecords` say: the
+ * review's mark, and the refunds staff had recorded by hand (`recordedByHand`).
+ */
+export interface CheckoutRefundReport { paymentIntentId: string; refunds: readonly Refund[]; before: Date | null; listedForRecords: readonly string[] }
+export interface CheckoutRefundTransitions {
+  /** Keeps a refund Stripe reports of a reviewed payment on its review (`reviewRefund`). */
+  refundRefusedCheckout(context: MutationContext, request: CheckoutRefundReport): ReturnType<typeof reviewRefund>;
+}
+/**
+ * A refund Stripe reports of a reviewed payment: marks one waiting for staff, and answers how its review stands, or null
+ * without one. `stripe_only` is a payment staff recorded from another currency: its refunds don't map to the invoice's
+ * amounts, so none is recorded, and it is marked only while Stripe's succeeded refunds return all it took. The mark says
+ * whether a lost dispute took anything, so its reversal is settled again with it. A changed mark means another report read
+ * Stripe after this one, so its mark stays.
+ *
+ * What staff recorded by hand for such a payment stands for those refunds together. So the first report that one of them
+ * failed ends it, unless the others, pending ones too, still return all Stripe took: the money is owed again, and staff get
+ * the failed refund's notice. The review keeps every failure (`failedRefunds`), so its replay never ends a later record.
+ */
+export async function reviewRefund(scope: typeof forGym, clock: Clock, context: MutationContext,
+  { paymentIntentId, refunds: listed, before, listedForRecords }: CheckoutRefundReport): Promise<'open' | 'recorded' | 'stripe_only' | 'released' | null> {
+  return scope(context.gymId, async tx => {
+    const known = await refusedPayment(tx, paymentIntentId);
+    if (!known) return null;
+    await holdGymSettings(tx, context.gymId);
+    const invoice = await lockInvoice(tx, known.invoiceId), row = (await refusedPayment(tx, paymentIntentId))!, state = reviewState(row);
+    if (state === null) return null;
+    if (state === 'settled' && row.resolvedCode !== reviewEnd.recorded) return 'released';
+    if (state === 'settled' && row.reportedCurrency === invoice.currency) return 'recorded';
+    const review = (change: Partial<typeof invoicePaymentIntents.$inferInsert>) =>
+      tx.update(invoicePaymentIntents).set(change).where(eq(invoicePaymentIntents.id, row.id));
+    // A failure is final, so a list that still has it as made was read before another report's.
+    const failedBefore = new Set(state === 'open' ? [] : row.excessRefunds?.map(({ id }) => id));
+    const standing = listed.filter(refund => !refundReleased(refund) && !failedBefore.has(refund.id));
+    const returned = (made: readonly Refund[]) => made.reduce((sum, refund) => sum + refund.amount, 0), refundedCents = returned(standing.filter(hasSucceeded));
+    if (state === 'open') {
+      // Any report: staff who read Stripe before it must read again before they record the payment.
+      await review({ refundReportedAt: clock.now() });
+      if (!row.refundReportedAt) await audit(tx, context, clock, checkoutRefusedRefunded, 'invoice', invoice.id, { paymentIntentId, refundedCents });
+      return 'open';
+    }
+    const failed = listed.filter(refund => refundReleased(refund) && !failedBefore.has(refund.id));
+    const refunded = refundedCents >= row.reportedAmountCents;
+    const marked = refunded !== !!row.refundReportedAt && (row.refundReportedAt?.getTime() ?? null) === (before?.getTime() ?? null);
+    if (!failed.length && !marked) return 'stripe_only';
+    const [payment] = await tx.select().from(payments).where(eq(payments.paymentIntentId, paymentIntentId));
+    const byHand = payment && failed.length && returned(standing) < row.reportedAmountCents
+      ? (await tx.select().from(refunds).where(eq(refunds.paymentId, payment.id)).orderBy(asc(refunds.createdAt), asc(refunds.id))).filter(recordedByHand) : [];
+    // Recorded since the list was read, which may then lack the refund it stands for: the next run lists again.
+    if (byHand.some(record => !listedForRecords.includes(record.id))) conflict('Refunds must be listed again');
+    await review({ ...(marked ? { refundReportedAt: refunded ? clock.now() : null } : {}),
+      ...(failed.length ? { excessRefunds: failedRefunds(row.excessRefunds, failed) } : {}) });
+    await audit(tx, context, clock, checkoutRefusedRefunded, 'invoice', invoice.id, { paymentIntentId, refundedCents, refunded,
+      ...(failed.length ? { failedRefundIds: failed.map(({ id }) => id) } : {}) });
+    if (!payment) return 'stripe_only';
+    if (byHand.length) await endRefunds(tx, context, clock, byHand, total(byHand), 'failed', failed[0]!.id);
+    await settleReversals(tx, context, clock, invoice.id, payment.id);
+    for (const record of byHand) await effect(tx, context, clock, { kind: 'staff_notice', notice: 'refund_failed', invoiceId: invoice.id,
+      paymentId: payment.id, refundId: record.id });
+    if (byHand.length && ['partially_refunded', 'refunded'].includes(invoice.status) && await accepted(tx, payment.id))
+      await refundedStatus(tx, context, clock, invoice, true);
+    return 'stripe_only';
+  });
 }
 
 /** A refund staff recorded as already made in Stripe that no Stripe refund has been matched to yet. */

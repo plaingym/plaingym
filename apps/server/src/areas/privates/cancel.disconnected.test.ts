@@ -619,6 +619,29 @@ describe('a card payment staff recorded from a Checkout that didn’t match its 
       expect(await owed(f)).toEqual(left ? counted(invoiceId, left) : undefined);
       expect((await shown()).stripeRefundLeftCents ?? 0).toBe(left);
     });
+  it.each([['nothing went back', null, 0, 8000, 2000], ['part of that went back', 1500, 0, 8000, 500], ['all of that went back', 2000, 0, 8000, 0],
+    ['a lost dispute took part of that', null, 500, 8000, 1500], ['a lost dispute took more than that', null, 3000, 7000, 0]])(
+    'for more, with Stripe disconnected after %s: the alert asks for the lesson’s money and what is left of the extra, and names it',
+    async (_name, refunded, disputed, lesson, extra) => {
+      const { f, row, invoiceId } = await paidLesson();
+      // Stripe took $100.00 for the lesson's $80.00.
+      await took(f, invoiceId, 10000, 'USD', refunded ? [{ id: 're_excess', amountCents: refunded }] : null);
+      const payment = await cardPayment(f, invoiceId);
+      if (disputed) await writer(f).dispute(f.gymId, payment, { id: 'dp_lesson', chargeId: payment.paymentIntentId!, amount: disputed, status: 'lost' });
+      await saveStripe(f, null);
+      later(f);
+      await cancel(f, row.id);
+      await f.run(privateRefundJob, 2);
+      const sent = await sendAlerts(f), usd = (cents: number) => `$${(cents / 100).toFixed(2)}`;
+      expect(sent).toHaveLength(1);
+      expect(flat(sent[0]!.text)).toContain(`Refund ${usd(lesson + extra)} in your Stripe Dashboard`);
+      if (extra) expect(flat(sent[0]!.text)).toContain(`The ${usd(lesson + extra)} includes ${usd(extra)} that Stripe took on top of what was invoiced`);
+      else expect(flat(sent[0]!.text)).not.toContain('on top of');
+      expect(flat(sent[0]!.text)).not.toContain('by cash, check');
+      // What the lesson owes, and what staff record once it's refunded, stays its own amount.
+      expect(await owed(f)).toEqual(counted(invoiceId, lesson));
+      expect((await f.payments.getInvoice(f.gymId, invoiceId)).stripeRefundLeftCents).toBe(lesson);
+    });
   it.each([['Stripe reports it', false], ['staff record it', true]])(
     'in another currency: staff are told at once to refund it in Stripe, and it is owed until %s', async (_until, byHand) => {
       const { f, row, invoiceId, refund } = await paidLesson();

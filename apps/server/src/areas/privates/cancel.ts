@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, asc, eq, inArray, isNull, ne } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, ne, notInArray, or } from 'drizzle-orm';
 import {
-  auditActor, forGym, invoices, payments, privateBookingRefunds, privateBookings, refunds, RevisionConflictError, uuidv7, writeAudit,
+  auditActor, forGym, invoicePaymentIntents, invoices, payments, privateBookingRefunds, privateBookings, refunds, RevisionConflictError, uuidv7, writeAudit,
   type Transaction,
 } from '@plaingym/db';
 import { AppError, type Clock } from '@plaingym/shared';
@@ -105,7 +105,7 @@ type RefundRecovery = Pick<JobRecovery, 'failedJobs' | 'retryFailed'>;
 export interface PrivateCancelOptions {
   scope?: typeof forGym;
   clock?: Clock;
-  /** The queue; `resumeRefunds` also resets its used-up refund jobs. */
+  /** The queue; `resumeRefunds` also resets its used-up refund and void jobs. */
   jobs?: () => Jobs & Partial<RefundRecovery> | undefined;
   /** The payment service: `voidInvoice` for an unpaid invoice, `refund` for each payment of a paid one. */
   payments?: () => Pick<PaymentService, 'voidInvoice' | 'refund'> | undefined;
@@ -141,7 +141,8 @@ export async function stripeOnlyOf(tx: Transaction, invoiceId: string) {
   const checkouts = await recordedCheckouts(tx, invoiceId);
   return (payment: typeof payments.$inferSelect) => unrefundable(payment, checkouts.get(payment.paymentIntentId ?? '')).stripeOnly;
 }
-const unpaid = (status: string) => ['open', 'past_due', 'draft'].includes(status);
+const unpaidStatuses = ['open', 'past_due', 'draft'];
+const unpaid = (status: string) => unpaidStatuses.includes(status);
 /** An invoice that can still be paid: unpaid, or its bank debit is under way. */
 const unsettled = (status: string) => unpaid(status) || status === 'processing';
 /** Whether handing the refund to staff now would leave them something: card or bank money these invoices hold, or a refund Stripe never answered for. */
@@ -164,6 +165,52 @@ export async function refundLeftToStaff(tx: Transaction, gymId: string, bookingI
 const system = (gymId: string): MutationContext => ({ gymId, actor: { kind: 'system' } });
 const auditOf = (actor: PrivateCancelActor) => auditActor(actor.kind === 'staff' ? { kind: 'user', userId: actor.userId }
   : actor.kind === 'portal' ? { kind: 'user', userId: actor.identity.userId } : { kind: 'system' });
+
+const settleJobs = { void: { name: privateVoidJob, key: privateVoidKey }, refund: { name: privateRefundJob, key: privateRefundKey } };
+const enqueueSettle = (jobs: Pick<Jobs, 'enqueue'>, transaction: JobTransaction, kind: keyof typeof settleJobs, bookingId: string, timezone: string) =>
+  jobs.enqueue(settleJobs[kind].name, { bookingId },
+    { gymId: transaction.gymId, timezone, idempotencyKey: settleJobs[kind].key(bookingId), maxAttempts: 25 }, transaction);
+/**
+ * Queues again the void of each cancelled booking whose invoice had a completed Checkout waiting for staff
+ * (`refused-checkout.ts`), once that review ended, whichever way: until then `settleVoid` can't finish, and staff may take
+ * longer than its attempts last. The job then voids the invoice, or refunds a payment staff recorded. When the invoice was one
+ * that collects the lesson's lost payment again (`saleInvoices`), that is its refund job, which voids or refunds those too. A
+ * job still waiting or running is left alone, and so is one that used up its attempts after the review ended, so this queues
+ * each at most once. Runs hourly, and for one invoice (`invoiceId`) as staff settle it.
+ */
+export async function queueReviewedVoids({ scope, clock, jobs, recovery }: { scope: typeof forGym; clock: Clock; jobs: Pick<Jobs, 'enqueue'>;
+  recovery?: Partial<RefundRecovery> | undefined }, gymId: string, invoiceId?: string) {
+  const ended = await scope(gymId, async tx => {
+    const command = privateBookingRefunds;
+    const rows = await tx.select({ bookingId: privateBookings.id, commandId: command.id, resolvedAt: invoicePaymentIntents.resolvedAt }).from(privateBookings)
+      .innerJoin(invoices, or(eq(invoices.id, privateBookings.invoiceId), eq(invoices.collectsInvoiceId, privateBookings.invoiceId)))
+      .innerJoin(invoicePaymentIntents, and(eq(invoicePaymentIntents.invoiceId, invoices.id), eq(invoicePaymentIntents.reviewReason, 'checkout_refused')))
+      .leftJoin(command, eq(command.bookingId, privateBookings.id))
+      .where(and(eq(privateBookings.status, 'cancelled'), eq(privateBookings.cancelReturned, true),
+        notInArray(invoices.status, ['void', 'processing']), or(and(isNull(command.id), isNull(invoices.collectsInvoiceId)),
+          // A finished refund still has the invoice to void.
+          and(isNotNull(command.id), isNotNull(invoices.collectsInvoiceId), or(isNull(command.completedAt), inArray(invoices.status, unpaidStatuses)))),
+        ...(invoiceId ? [eq(invoices.id, invoiceId)] : [])))
+      .orderBy(asc(privateBookings.id));
+    // The latest of a booking's reviews, or null while one of them is still open.
+    const latest = new Map<string, { kind: keyof typeof settleJobs; endedAt: Date | null }>();
+    for (const { bookingId, commandId, resolvedAt } of rows) {
+      const other = latest.get(bookingId)?.endedAt;
+      latest.set(bookingId, { kind: commandId ? 'refund' : 'void',
+        endedAt: other === null || !resolvedAt ? null : other && other > resolvedAt ? other : resolvedAt });
+    }
+    return latest;
+  });
+  for (const [bookingId, { kind, endedAt }] of ended) if (endedAt) await withJobTransaction(scope, gymId, async transaction => {
+    const { name, key } = settleJobs[kind];
+    const [failed] = await recovery?.failedJobs?.(name, [key(bookingId)], { gymId }, transaction) ?? [];
+    if (failed && failed.failedAt > endedAt) return;
+    if (failed && await recovery?.retryFailed?.(failed.jobId, { gymId, runAt: clock.now() }, transaction)) return;
+    // The key keeps a waiting or running job as it is; a failed one the queue has since deleted is written again.
+    const { timezone } = await readPrivateLessonRules(transaction.tx, gymId);
+    await enqueueSettle(jobs, transaction, kind, bookingId, timezone);
+  });
+}
 
 export function createPrivateCancellation(options: PrivateCancelOptions = {}) {
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
@@ -245,8 +292,7 @@ export function createPrivateCancellation(options: PrivateCancelOptions = {}) {
     if (command) await leaveToStaff(transaction, command);
     await enqueueRefund(transaction, booking.id, timezone);
   }
-  const enqueueRefund = (transaction: JobTransaction, bookingId: string, timezone: string) => jobs().enqueue(privateRefundJob, { bookingId },
-    { gymId: transaction.gymId, timezone, idempotencyKey: privateRefundKey(bookingId), maxAttempts: 25 }, transaction);
+  const enqueueRefund = (transaction: JobTransaction, bookingId: string, timezone: string) => enqueueSettle(jobs(), transaction, 'refund', bookingId, timezone);
 
   async function cancel(context: { gymId: string }, input: PrivateCancelInput): Promise<PrivateCancelResult> {
     const { gymId } = context, { actor, by } = input;
@@ -291,7 +337,7 @@ export function createPrivateCancellation(options: PrivateCancelOptions = {}) {
         before: { status: booking.status }, after: { status: 'cancelled', by, outcome }, occurredAt: now });
       if (outcome === 'refunded') await commandRefund(transaction, cancelled!, timezone);
       if (outcome === 'voided' && invoice!.status !== 'void')
-        await queue.enqueue(privateVoidJob, { bookingId: booking.id }, { gymId, timezone, idempotencyKey: privateVoidKey(booking.id), maxAttempts: 25 }, transaction);
+        await enqueueSettle(queue, transaction, 'void', booking.id, timezone);
       await queue.enqueue(privateCancelNoticeJob, { bookingId: booking.id, outcome, ...(input.erasure ? { memberNotice: false } : {}) }, { gymId, timezone,
         idempotencyKey: privateCancelNoticeKey(booking.id), maxAttempts: 18 }, transaction);
       return { booking: cancelled!, outcome, voidNow: outcome === 'voided' && invoice!.status !== 'void' };
@@ -420,8 +466,11 @@ export function createPrivateCancellation(options: PrivateCancelOptions = {}) {
    * Queueing a failed job again takes it, and its acknowledgement, out of System health. So one whose invoice still waits
    * for a bank debit, which can't finish, is left alone, and one that failed after the latest disconnect waits a day. While
    * the debit pays an invoice that collects a lost payment again, a disconnect still hands staff what the others hold.
+   *
+   * The same hourly run first does so for the voids a settled Checkout had stopped (`queueReviewedVoids`).
    */
   async function resumeRefunds(gymId: string) {
+    await queueReviewedVoids({ scope, clock, jobs: jobs(), recovery: jobs() }, gymId);
     const { bookingIds, disconnectedAt } = await scope(gymId, async tx => {
       const open = await tx.select({ command: privateBookingRefunds }).from(privateBookingRefunds)
         .innerJoin(invoices, eq(invoices.id, privateBookingRefunds.invoiceId))

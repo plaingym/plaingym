@@ -15,10 +15,12 @@ type AlertContent = { kind: 'cardExpiry'; dueOn: string; expiryMonth: number; ex
   | { kind: 'dispute'; number: number | string; disputeId: string; status: string }
   // `privateRefundOwedStripe`: a card or bank part (`processorCents`) was left to staff too, as Stripe was disconnected, or
   // with `otherCurrency` as Stripe took it in another currency than the invoice's, whose own amount is the one to refund.
+  // `excessCents` is what Stripe took beside the invoice, which its refunds give back first: the amount to refund there has
+  // it too, and a paragraph names it.
   // With `unanswered`, the app had asked Stripe for that refund and got no answer, so it may already be made.
   // With `disputed`, a warning to check the payment's dispute comes first.
   | { kind: 'privateRefundOwed' | 'privateRefundOwedStripe'; number: number | string; student: string | null; lessonType: string; startsAt: Date;
-    processorCents: number; otherCurrency?: boolean; unanswered?: boolean; disputed?: boolean; manualCents: number; currency: string };
+    processorCents: number; excessCents?: number; otherCurrency?: boolean; unanswered?: boolean; disputed?: boolean; manualCents: number; currency: string };
 export function renderBillingAlert(input: AlertContent & {
   url: string; timezone: string; gymName?: string | undefined;
 }, translator?: Translator) {
@@ -38,7 +40,8 @@ export function renderBillingAlert(input: AlertContent & {
         '12:00', input.timezone, { gap: 'shift' })!),
   } : input.kind === 'dispute' ? { number: input.number, disputeId: input.disputeId, status: input.status } : {
     number: input.number, lessonType: input.lessonType, amount: formatMinorUnits(input.manualCents, input.currency, language),
-    processorAmount: formatMinorUnits(input.processorCents, input.currency, language),
+    processorAmount: formatMinorUnits(input.processorCents + (input.excessCents ?? 0), input.currency, language),
+    excessAmount: formatMinorUnits(input.excessCents ?? 0, input.currency, language),
     student: input.student ?? t('billing/alerts:privateRefundOwedStudentFallback'),
     when: new Intl.DateTimeFormat(language, { dateStyle: 'long', timeStyle: 'short', timeZone: input.timezone }).format(input.startsAt),
   };
@@ -53,6 +56,8 @@ export function renderBillingAlert(input: AlertContent & {
       createElement(EmailText, { t, messageKey: input.kind === 'privateRefundOwedStripe' && input.otherCurrency
         ? 'billing/alerts:privateRefundOwedStripeCurrency' : input.kind === 'privateRefundOwedStripe' && input.unanswered
           ? 'billing/alerts:privateRefundOwedStripeUnanswered' : `billing/alerts:${input.kind}Body`, values }),
+      input.kind === 'privateRefundOwedStripe' && input.excessCents
+        ? createElement(EmailText, { t, messageKey: 'billing/alerts:privateRefundOwedStripeExcess', values }) : null,
       input.kind === 'privateRefundOwedStripe' && input.manualCents > 0
         ? createElement(EmailText, { t, messageKey: 'billing/alerts:privateRefundOwedStripeManual', values }) : null,
       createElement(EmailButton, { t, messageKey: `billing/alerts:${input.kind}Button`, href: input.url })),

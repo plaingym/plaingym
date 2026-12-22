@@ -14,8 +14,8 @@ import { excessCents, recordedCheckouts, refusedPayment, reviewEnd, reviewState 
 import { isTerminalDispute } from './dispute-records.js';
 import { stripeWriteScope } from './stripe-writes.js';
 import { createDisputeTransitions, type DisputeRecorded, type DisputeTransitions } from './transitions/disputes.js';
-import { reviewDispute, reviewRefund, type CheckoutReviewTransitions } from './transitions/refused-checkout.js';
-import { recordedByHand } from './transitions/refunds.js';
+import { reviewDispute, type CheckoutReviewTransitions } from './transitions/refused-checkout.js';
+import { recordedByHand, reviewRefund, type CheckoutRefundTransitions } from './transitions/refunds.js';
 import { audit, effect, lockInvoice } from './transitions/store.js';
 
 type Payment = typeof payments.$inferSelect;
@@ -36,9 +36,10 @@ export function processorRefundId(gymId: string, processorId: string): string {
 }
 
 export interface DisputeRefundOptions {
-  /** Without `disputeRefusedCheckout` or `recordDispute`, staff hear of a dispute a review keeps, or of a lost one, with the
-   * hourly publish, not at once. */
-  transitions: Pick<InvoiceTransitions, 'processorRefund'> & Partial<Pick<CheckoutReviewTransitions, 'disputeRefusedCheckout'> & DisputeTransitions>;
+  /** Without `disputeRefusedCheckout`, `refundRefusedCheckout` or `recordDispute`, staff hear of a dispute or failed refund a
+   * review keeps, or of a lost dispute, with the hourly publish, not at once. */
+  transitions: Pick<InvoiceTransitions, 'processorRefund'>
+    & Partial<Pick<CheckoutReviewTransitions, 'disputeRefusedCheckout'> & CheckoutRefundTransitions & DisputeTransitions>;
   scope?: typeof forGym;
   clock?: Clock;
   /** Queues the owner's dispute alert. Without it, the hourly dispute scan still finds the dispute. */
@@ -65,15 +66,23 @@ export function createDisputeRefundWriter(options: DisputeRefundOptions) {
    */
   async function reviewed(gymId: string, intentId: string, provider: Pick<Payments, 'listRefunds'>, dispute?: Dispute):
     Promise<{ status: 'done' } | { status: 'payment'; payment: Payment } | null> {
-    const row = await scope(gymId, tx => refusedPayment(tx, intentId)), state = reviewState(row);
+    const { row, listedForRecords } = await scope(gymId, async tx => {
+      const found = await refusedPayment(tx, intentId);
+      const rows = found && !dispute ? await tx.select({ refund: refunds }).from(refunds).innerJoin(payments, eq(payments.id, refunds.paymentId))
+        .where(eq(payments.paymentIntentId, intentId)) : [];
+      return { row: found, listedForRecords: rows.filter(({ refund }) => recordedByHand(refund)).map(({ refund }) => refund.id) };
+    });
+    const state = reviewState(row);
     if (!state || state === 'open' && row!.mismatch === 'unresolved') return null;
     const recorded = row!.resolvedCode === reviewEnd.recorded;
     if (!recorded && await recordedPayment(gymId, intentId)) return null;
     if (state === 'settled' && !recorded && !dispute) return { status: 'done' };
+    const refund = async () => {
+      const report = { paymentIntentId: intentId, before: row!.refundReportedAt, listedForRecords, refunds: await provider.listRefunds(intentId) };
+      return options.transitions.refundRefusedCheckout?.(system(gymId), report) ?? reviewRefund(scope, clock, system(gymId), report);
+    };
     const stands = dispute ? await (options.transitions.disputeRefusedCheckout?.(system(gymId), { paymentIntentId: intentId, dispute })
-        ?? reviewDispute(scope, clock, system(gymId), intentId, dispute))
-      : await reviewRefund(scope, clock, system(gymId), intentId, { before: row!.refundReportedAt,
-        refundedCents: (await provider.listRefunds(intentId)).filter(refund => refund.status === 'succeeded').reduce((sum, refund) => sum + refund.amount, 0) });
+      ?? reviewDispute(scope, clock, system(gymId), intentId, dispute)) : await refund();
     if (stands === null) return null;
     const payment = stands === 'recorded' ? await recordedPayment(gymId, intentId) : undefined;
     return payment ? { status: 'payment', payment } : { status: 'done' };

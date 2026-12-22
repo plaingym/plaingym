@@ -154,6 +154,29 @@ describe('a completed Checkout whose payment does not match its invoice', () => 
     expect(s.notices()).toHaveLength(1);
   });
 
+  it.each([['amount', true], ['customer', false]] as const)(
+    'recorded, saves the card the payer saved there only for the household’s own Stripe customer (%s)', async (mismatch, saved) => {
+      const s = await stuck(mismatch), { f } = s;
+      Object.assign(s.intent, { setup_future_usage: 'off_session', payment_method: 'pm_3155' });
+      const cards = async () => (await f.read()).methods.map(row => row.processorId).sort();
+      const event = await s.report();
+      expect(await cards()).toEqual(['pm_4242']);
+      await s.settle('record'); await f.drain();
+      expect(await cards()).toEqual(saved ? ['pm_3155', 'pm_4242'] : ['pm_4242']);
+      await replays(s, event);
+      await s.settle('record');
+      expect(await cards()).toHaveLength(saved ? 2 : 1);
+    });
+  it('is recorded although its card can’t be read, and saves none when staff let go of it', async () => {
+    const s = await stuck('amount'), t = await stuck('amount');
+    for (const { intent } of [s, t]) Object.assign(intent, { setup_future_usage: 'off_session', payment_method: 'pm_3155' });
+    await s.report(); await t.report();
+    vi.spyOn(s.f.provider, 'readPaymentObject').mockRejectedValue(new Error('Stripe is down'));
+    expect((await s.settle('record')).invoice).toMatchObject({ status: 'paid' });
+    await t.settle('release');
+    for (const { f } of [s, t]) expect((await f.read()).methods).toHaveLength(1);
+  });
+
   it('is not sent to staff when the payment matches', async () => {
     const s = await stuck('none'); await s.report();
     expect(await s.invoice()).toMatchObject({ status: 'paid' });
@@ -387,6 +410,31 @@ describe('refunds of a payment that did not match', () => {
     expect(await s.review()).toMatchObject({ resolvedCode: 'recorded', refundReportedAt: null });
     expect((await f.read()).refunds).toEqual([]);
     expect(await s.invoice()).toMatchObject({ status: 'paid' });
+  });
+
+  it('tells staff once when a refund they recorded by hand fails, but not of one that failed before they recorded the payment', async () => {
+    const s = await stuck('currency'), { f, bill } = s; await s.report();
+    await s.returns('re_old', 9200, 'failed');
+    await s.settle('record'); await f.drain();
+    // The invoice paid for a private lesson, now cancelled: staff refund it in Stripe and record that.
+    const profile = await f.factory('staffProfiles', f.gymId), instructor = await f.factory('privateInstructors', f.gymId, { staffProfileId: profile.id });
+    const type = await f.factory('privateLessonTypes', f.gymId);
+    await f.factory('privateBookings', f.gymId, { memberId: f.member.id, householdId: f.home.id, instructorId: instructor.id, lessonTypeId: type.id,
+      payment: 'invoice', invoiceId: bill.id, status: 'cancelled', cancelledAt: f.clock.now(), cancelledByKind: 'gym', cancelReturned: true });
+    s.refund('re_lesson', 9200);
+    await f.service.recordStripeRefund(f.context, bill.id, { amountCents: 10000, currency: 'USD' });
+    const told = () => f.email.messages.filter(message => /refund/i.test(message.subject) && message.subject.includes(String(bill.number)));
+    await s.returns('re_old', 9200, 'failed');
+    await s.returns('re_lesson', 9200);
+    expect(await s.invoice()).toMatchObject({ status: 'refunded' });
+    expect(told()).toEqual([]);
+    await s.returns('re_lesson', 9200, 'failed');
+    expect(await s.invoice()).toMatchObject({ status: 'paid' });
+    expect((await f.service.getInvoice(f.gymId, bill.id)).stripeRefundLeftCents).toBe(10000);
+    expect(told()).toMatchObject([{ to: 'owner@example.invalid', text: expect.stringContaining('$100.00') }]);
+    const before = await s.books();
+    await f.deliver('charge.refunded', s.intentId); await s.returns('re_lesson', 9200, 'failed'); await s.returns('re_old', 9200, 'failed');
+    expect(await s.books()).toEqual(before);
   });
 
   it('forgets a refund that failed before staff recorded the payment', async () => {
@@ -718,6 +766,30 @@ describe('a payment page a disconnect left open, paid after a reconnect', () => 
     expect((await f.read()).payments).toHaveLength(1);
     expect(f.transport.objects.get(second.session.id)!.status).toBe('expired');
     expect(await f.checkout.complete(f.gymId, first.link.id, first.session.id)).toBe(true);
+  });
+  it('saves its card and completes its link although the second page can’t be closed yet, which is tried again', async () => {
+    const { f, first, second, intentId, invoice } = await twoPages();
+    Object.assign(f.transport.objects.get(intentId)!, { setup_future_usage: 'off_session', payment_method: 'pm_3155' });
+    const expire = vi.spyOn(f.provider, 'expireCheckout').mockResolvedValue({ status: 'uncertain' });
+    const event = await f.deliver('checkout.session.completed', first.session.id);
+    while (await f.queue.runNext());
+    const stored = async () => (await f.read()).events.find(row => row.eventId === event)!;
+    const done = async () => {
+      const state = await f.read();
+      return { cards: state.methods.map(row => row.processorId).sort(), link: state.links.find(row => row.id === first.link.id)!.usedAt, payments: state.payments.length };
+    };
+    expect((await stored()).processedAt).toBeNull();
+    expect((await stored()).error).toBe('handler_failed');
+    expect(await invoice()).toMatchObject({ status: 'paid' });
+    const before = await done();
+    expect(before).toEqual({ cards: ['pm_3155', 'pm_4242'], link: expect.any(Date), payments: 1 });
+    expect(f.transport.objects.get(second.session.id)!.status).toBe('open');
+    expire.mockRestore();
+    f.clock.advance(3_600_000);
+    while (await f.queue.runNext());
+    expect((await stored()).processedAt).not.toBeNull();
+    expect(f.transport.objects.get(second.session.id)!.status).toBe('expired');
+    expect(await done()).toEqual(before);
   });
   it('waits for staff when it doesn’t match, and the second page is closed', async () => {
     const { f, bill, first, second, intentId, invoice } = await twoPages(9000);

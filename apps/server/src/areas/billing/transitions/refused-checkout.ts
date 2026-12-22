@@ -8,9 +8,9 @@ import type { CardSuccess, InvoiceTransitionResult } from '../../../core/interfa
 import type { ChargeOutcome, CheckoutSession, Dispute, Refund } from '../../../infra/payments/index.js';
 import { holdGymSettings } from '../../settings/settings.js';
 import { isTerminalDispute } from '../dispute-records.js';
-import { excessCents, excessRefunds, refusedPayment, reviewDisputes, reviewEnd, reviewState, type CheckoutMismatch, type RefusedCheckout }
+import { excessCents, excessRefunds, failedRefunds, refusedPayment, reviewDisputes, reviewEnd, reviewState, type CheckoutMismatch, type RefusedCheckout }
   from '../refused-checkout.js';
-import { attachDispute, settleReversals } from './disputes.js';
+import { attachDispute } from './disputes.js';
 import { audit, effect, lockInvoice, result, type InvoiceRow } from './store.js';
 
 export const checkoutRefused = 'billing.checkout.refused';
@@ -33,7 +33,7 @@ export interface CheckoutRefusalResult { status: 'matches' | 'open' | 'settled' 
  * not refunded below that amount. `seen` is what the review said of its refunds and disputes before Stripe was asked: one
  * reported since ends it. `disputes` are all it keeps, as Stripe has them now, and go on the invoice with the payment.
  * `refunds` are the payment's refunds in Stripe: the review keeps those that gave back what Stripe took over the invoice's
- * amount (`excessRefunds`), since no other row says so.
+ * amount (`excessRefunds`), since no other row says so, and for another currency those that failed (`failedRefunds`).
  */
 export interface CheckoutRecord extends Pick<CardSuccess, 'invoiceId' | 'paymentId' | 'chargeId' | 'paidAt' | 'method'> {
   paymentIntentId: string; stripeCustomerId: string; reported: { amountCents: number; currency: string };
@@ -175,7 +175,8 @@ export function createCheckoutReviews(scope: typeof forGym, clock: Clock,
         const now = { reportedAmountCents: reported.amountCents, reportedCurrency: reported.currency };
         // A refund reported while it waited failed, or gave back only what Stripe took over the invoice's amount.
         const returned = excessCents(invoice, now) > 0 ? excessRefunds(request.refunds) : null;
-        await end(tx, row.id, reviewEnd.recorded, { ...now, refundReportedAt: null, excessRefunds: returned });
+        await end(tx, row.id, reviewEnd.recorded, { ...now, refundReportedAt: null,
+          excessRefunds: reported.currency === invoice.currency ? returned : failedRefunds(null, request.refunds) });
         // After the review, which says how much Stripe took and gave back: a dispute already lost reverses no more than that
         // leaves. The owner's alerts come from the hourly dispute scan. Each one changes which dispute the invoice names, so
         // the invoice is read again.
@@ -212,42 +213,6 @@ export function createCheckoutReviews(scope: typeof forGym, clock: Clock,
 export async function heldByReview(tx: Transaction, paymentIntentId: string): Promise<boolean> {
   const row = await refusedPayment(tx, paymentIntentId), state = reviewState(row);
   return state === 'settled' || state === 'open' && row!.mismatch !== 'unresolved';
-}
-/**
- * A refund Stripe reports of a reviewed payment: marks one waiting for staff, and answers how its review stands, or null
- * without one. `stripe_only` is a payment staff recorded from another currency: its refunds don't map to the invoice's
- * amounts, so none is recorded, and it is marked only while Stripe's succeeded refunds (`refundedCents`) return all it
- * took. The mark says whether a lost dispute took anything, so its reversal is settled again with it; a notice that
- * queues goes out with the hourly publish. `before` is the mark read before Stripe was: another report that changed it
- * since then read Stripe later.
- */
-export async function reviewRefund(scope: typeof forGym, clock: Clock, context: MutationContext, paymentIntentId: string,
-  { before, refundedCents }: { before: Date | null; refundedCents: number }): Promise<'open' | 'recorded' | 'stripe_only' | 'released' | null> {
-  return scope(context.gymId, async tx => {
-    const known = await refusedPayment(tx, paymentIntentId);
-    if (!known) return null;
-    await holdGymSettings(tx, context.gymId);
-    const invoice = await lockInvoice(tx, known.invoiceId), row = (await refusedPayment(tx, paymentIntentId))!, state = reviewState(row);
-    if (state === null) return null;
-    if (state === 'settled' && row.resolvedCode !== reviewEnd.recorded) return 'released';
-    if (state === 'settled' && row.reportedCurrency === invoice.currency) return 'recorded';
-    const mark = (refundReportedAt: Date | null) =>
-      tx.update(invoicePaymentIntents).set({ refundReportedAt }).where(eq(invoicePaymentIntents.id, row.id));
-    if (state === 'open') {
-      // Any report: staff who read Stripe before it must read again before they record the payment.
-      await mark(clock.now());
-      if (!row.refundReportedAt) await audit(tx, context, clock, checkoutRefusedRefunded, 'invoice', invoice.id, { paymentIntentId, refundedCents });
-      return 'open';
-    }
-    const refunded = refundedCents >= row.reportedAmountCents;
-    if (refunded !== !!row.refundReportedAt && (row.refundReportedAt?.getTime() ?? null) === (before?.getTime() ?? null)) {
-      await mark(refunded ? clock.now() : null);
-      await audit(tx, context, clock, checkoutRefusedRefunded, 'invoice', invoice.id, { paymentIntentId, refundedCents, refunded });
-      const [payment] = await tx.select({ id: payments.id }).from(payments).where(eq(payments.paymentIntentId, paymentIntentId));
-      if (payment) await settleReversals(tx, context, clock, invoice.id, payment.id);
-    }
-    return 'stripe_only';
-  });
 }
 /**
  * A dispute Stripe reports of a reviewed payment, and how its review stands, or null without one. Until staff record the

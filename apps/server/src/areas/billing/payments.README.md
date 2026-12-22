@@ -179,6 +179,13 @@ with `confirm: { paymentIntentId, action }` settles it:
   refunded in Stripe. It also works with no Stripe key saved, or for a payment the saved key doesn't know (`status` is
   then `unknown`), since the invoice would otherwise stay blocked.
 
+After that commits, `record` saves the card the Checkout collected, as its event would have, when the payment's Stripe
+customer is the household's. A card on another customer is never saved: the settled message in the invoice detail names
+that customer and says how to get the card. Either action also queues again the void of a cancelled private lesson the
+review had stopped (`queueReviewedVoids`, `areas/privates/README.md`). A failure of either step is logged
+(`billing.checkout_review.card_failed`, `billing.checkout_review.void_queue_failed`) and doesn't change the answer: the
+card can still be imported, and the void is queued by the hourly run.
+
 Both refuse `checkout_unfinished` while Stripe still processes the payment or waits for the payer,
 `checkout_review_changed` for another payment than the one waiting or one that changed meanwhile,
 `checkout_not_in_review` when nothing waits, `checkout_unreadable` when Stripe refuses the read for a lasting reason

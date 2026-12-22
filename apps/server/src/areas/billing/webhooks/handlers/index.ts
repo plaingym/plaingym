@@ -280,12 +280,17 @@ export function registerBillingWebhookHandlers(inbox: Pick<WebhookInbox, 'regist
         }
         if (!standing) await applyChargeOutcome(options.transitions, system(gymId), { invoiceId: invoice.id, paymentId: payment?.id ?? uuidv7(),
           paidAt: outcome.status === 'succeeded' ? successTime(outcome) : clock.now().toISOString() }, outcome);
-        await closeOtherPage(gymId, provider, invoice.id, session.id);
-        // The payment's customer was matched to the household; a session naming another one saves no card under it.
-        if (session.savesCard && session.customerId === outcome.customerId) {
-          if (!session.paymentMethodId) throw new Error('Collected payment method is unresolved');
-          await cards.collect(gymId, provider, session.customerId, session.paymentMethodId, session.mandateId);
-        }
+        // The other page comes last, and also when a step before it fails: a page Stripe can't close holds back neither the
+        // card nor the link, and either way the event is retried until all three are done.
+        try {
+          // The payment's customer was matched to the household; a session naming another one saves no card under it.
+          if (session.savesCard && session.customerId === outcome.customerId) {
+            if (!session.paymentMethodId) throw new Error('Collected payment method is unresolved');
+            await cards.collect(gymId, provider, session.customerId, session.paymentMethodId, session.mandateId);
+          }
+          await afterCheckoutRecorded(gymId, provider, session.metadata, { kind: 'checkout', id: session.id }, session);
+        } finally { await closeOtherPage(gymId, provider, invoice.id, session.id); }
+        return;
       } else {
         if (!session.setupId) throw new Error('Completed Checkout setup is unresolved');
         await cards.setup(gymId, provider, session.setupId);

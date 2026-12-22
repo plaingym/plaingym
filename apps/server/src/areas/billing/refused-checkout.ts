@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, asc, eq, isNull } from 'drizzle-orm';
 import { invoicePaymentIntents, type Transaction } from '@plaingym/db';
+import { refundReleased } from '@plaingym/shared/contracts';
 import type { Refund } from '../../infra/payments/index.js';
 
 /**
@@ -80,6 +81,15 @@ export function excessRefunds(refunds: readonly Refund[], byStaff: ReadonlySet<s
   const made = refunds.filter(refund => refund.status === 'succeeded' && refund.reservationId === undefined && !byStaff.has(refund.id))
     .map(({ id, amount }) => ({ id, amountCents: amount })).sort((a, b) => a.id.localeCompare(b.id));
   return made.length ? made : null;
+}
+/**
+ * For a payment recorded from another currency, `excess_refunds` instead lists the refunds Stripe is known to have failed or
+ * canceled, which never succeed again, each with no amount: there is no excess, and nothing else in the app has a row of
+ * them. So a failure can end what staff recorded by hand only the first time it is seen (`reviewRefund`). Sorted, as above.
+ */
+export function failedRefunds(known: RefusedCheckout['excessRefunds'], refunds: readonly Refund[]) {
+  const ids = new Set([...(known ?? []).map(({ id }) => id), ...refunds.filter(refundReleased).map(({ id }) => id)]);
+  return ids.size ? [...ids].sort((a, b) => a.localeCompare(b)).map(id => ({ id, amountCents: 0 })) : null;
 }
 type ChargedPayment = { amountCents: number; currency: string; paymentIntentId: string | null };
 /**

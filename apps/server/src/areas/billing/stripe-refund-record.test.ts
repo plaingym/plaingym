@@ -2,7 +2,7 @@
 import '@hono/zod-openapi';
 import { eq } from 'drizzle-orm';
 import { describe, expect, it, vi } from 'vitest';
-import { billingTransitionEffects, invoicePaymentIntents, payments as paymentRows, refunds, uuidv7 } from '@plaingym/db';
+import { auditEvents, billingTransitionEffects, invoicePaymentIntents, payments as paymentRows, refunds, uuidv7 } from '@plaingym/db';
 // eslint-disable-next-line database/system-tables -- Test-only: stores and clears the gym's Stripe settings directly.
 import { gyms } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
@@ -39,8 +39,12 @@ async function saveStripe(f: CancelFixture, mode: 'live' | null) {
   f.stripe.connected = mode !== null;
   f.clock.set(new Date(f.clock.now().getTime() + 60_000));
 }
-/** A lesson paid $80 by card, or $50 by card and $30 in cash, and cancelled; with Stripe disconnected first unless `connected`. */
-async function cancelledLesson({ mixed = false, connected = false } = {}) {
+/**
+ * A lesson paid $80 by card, or $50 by card and $30 in cash, and cancelled; with Stripe disconnected first unless `connected`.
+ * `took`: what Stripe took for the card payment, which staff recorded from a Checkout that didn't match its invoice.
+ */
+async function cancelledLesson({ mixed = false, connected = false, took }: { mixed?: boolean; connected?: boolean;
+  took?: { amountCents: number; currency: string } } = {}) {
   const f = await cancelFixture(db);
   await saveStripe(f, 'live');
   const row = await f.invoiceBooking('paid'), invoiceId = row.invoiceId!;
@@ -48,10 +52,14 @@ async function cancelledLesson({ mixed = false, connected = false } = {}) {
     await db.forGym(f.gymId, tx => tx.update(paymentRows).set({ amountCents: 5000 }).where(eq(paymentRows.invoiceId, invoiceId)));
     await f.factory('payments', f.gymId, { invoiceId, method: 'cash', amountCents: 3000, currency: 'USD', paidAt: fixtureNow });
   }
-  if (!connected) await saveStripe(f, null);
-  await f.cancellation.cancel({ gymId: f.gymId }, { bookingId: row.id, by: 'booker', actor: { kind: 'link' } });
   const payment = (await db.forGym(f.gymId, tx => tx.select().from(paymentRows).where(eq(paymentRows.invoiceId, invoiceId))))
     .find(paid => paid.method === 'card')!;
+  if (took) await db.forGym(f.gymId, tx => tx.insert(invoicePaymentIntents).values({ id: uuidv7(), gymId: f.gymId, invoiceId, kind: 'review',
+    reviewReason: 'checkout_refused', paymentIntentId: payment.paymentIntentId!, checkoutSessionId: 'cs_lesson',
+    mismatch: took.currency === 'USD' ? 'amount' : 'currency', reportedAmountCents: took.amountCents, reportedCurrency: took.currency,
+    recordedAt: f.clock.now(), resolvedAt: f.clock.now(), resolvedCode: 'recorded' }));
+  if (!connected) await saveStripe(f, null);
+  await f.cancellation.cancel({ gymId: f.gymId }, { bookingId: row.id, by: 'booker', actor: { kind: 'link' } });
   const writer = createDisputeRefundWriter({ scope: db.forGym, clock: f.clock, transitions: createInvoiceTransitions({ scope: db.forGym, clock: f.clock }) });
   // The refunds Stripe holds on the payment, reported or not: its list and its single reads answer from these.
   const atStripe = new Map<string, Refund>();
@@ -68,7 +76,15 @@ async function cancelledLesson({ mixed = false, connected = false } = {}) {
     atStripe.set(id, refund);
     return refund;
   };
-  return { f, invoiceId, payment, inStripe, send: vi.spyOn(f.provider, 'refund'),
+  return { f, invoiceId, payment, inStripe, atStripe,
+    /** The same report of a payment Stripe took in another currency, which only its review answers (`reviewed`). */
+    reportReviewed: async (...refund: Parameters<typeof inStripe>) => {
+      inStripe(...refund);
+      f.clock.set(new Date(f.clock.now().getTime() + 1000));
+      expect(await writer.reviewed(f.gymId, payment.paymentIntentId!, f.provider)).toEqual({ status: 'done' });
+    },
+    review: async () => (await db.forGym(f.gymId, tx => tx.select().from(invoicePaymentIntents).where(eq(invoicePaymentIntents.reviewReason, 'checkout_refused'))))[0],
+    send: vi.spyOn(f.provider, 'refund'),
     record: (amountCents = 8000) => f.payments.recordStripeRefund(f.context, invoiceId, usd(amountCents)),
     /** Stripe's report of a refund made in its Dashboard, as a webhook or the restore check passes it on. */
     report: (...refund: Parameters<typeof inStripe>) => writer.refund(f.gymId, payment, inStripe(...refund), f.provider),
@@ -657,6 +673,124 @@ describe('a failed Stripe refund reported out of step with good ones', () => {
       { amountCents: 7000, status: 'failed', processorId: 're_70' }]);
     await l.report('re_a', 2000);
     expect(await l.owed()).toEqual([usd(4000)]);
+  });
+});
+
+describe('a record of a payment staff recorded from a Checkout in another currency', () => {
+  /** €74.00 Stripe took for the $80.00 lesson. */
+  const euros = { amountCents: 7400, currency: 'EUR' };
+  type Lesson = Awaited<ReturnType<typeof cancelledLesson>>;
+  const state = async (l: Lesson) => ({ review: await l.review(), refunds: await l.refunds(), status: await l.status(), notices: await l.notices(),
+    owed: await l.owed(), left: await l.left(), audits: (await db.forGym(l.f.gymId, tx => tx.select().from(auditEvents))).length });
+  const standing = { amountCents: 8000, status: 'succeeded', processorId: null }, ended = { ...standing, status: 'failed' };
+
+  it.each([['before', true], ['after', false]])('ends once the refund fails, recorded %s Stripe reported it as made', async (_when, first) => {
+    const l = await cancelledLesson({ connected: true, took: euros });
+    l.inStripe('re_all', 7400);
+    if (!first) {
+      await l.reportReviewed('re_all', 7400);
+      expect(await l.left()).toBeUndefined();
+      // Reported as failed first, so the lesson is owed again and staff record it.
+      await l.reportReviewed('re_all', 7400, 'failed');
+      expect(await l.notices()).toBe(0);
+      l.inStripe('re_next', 7400);
+    }
+    const id = first ? 're_all' : 're_next';
+    expect(await l.left()).toBe(8000);
+    await l.record();
+    expect(await l.owed()).toBeUndefined();
+    await l.reportReviewed(id, 7400);
+    expect(await l.refunds()).toEqual([standing]);
+    expect(await l.status()).toBe('refunded');
+
+    await l.reportReviewed(id, 7400, 'failed');
+    expect(await l.refunds()).toEqual([ended]);
+    expect(await l.status()).toBe('paid');
+    expect(await l.owed()).toEqual([usd(8000)]);
+    expect(await l.left()).toBe(8000);
+    expect(await l.notices()).toBe(1);
+    expect(await l.review()).toMatchObject({ refundReportedAt: null });
+    const before = await state(l);
+    await l.reportReviewed(id, 7400, 'failed');
+    expect(await state(l)).toEqual(before);
+
+    // Staff refund it again: the old failure says nothing about the new record.
+    l.inStripe('re_again', 7400);
+    await l.record();
+    l.atStripe.delete('re_again');
+    await l.reportReviewed(id, 7400, 'failed');
+    expect(await l.status()).toBe('refunded');
+    expect(await l.notices()).toBe(1);
+    expect(l.send).not.toHaveBeenCalled();
+  });
+
+  it('ends when the failure is the first report of the refund', async () => {
+    const l = await cancelledLesson({ connected: true, took: euros });
+    await l.record();
+    await l.reportReviewed('re_all', 7400, 'canceled');
+    expect(await l.refunds()).toEqual([ended]);
+    expect(await l.owed()).toEqual([usd(8000)]);
+    expect(await l.notices()).toBe(1);
+  });
+
+  it('stands while the other refunds, a pending one too, return all Stripe took', async () => {
+    const l = await cancelledLesson({ connected: true, took: euros });
+    await l.record();
+    l.inStripe('re_a', 4000); l.inStripe('re_b', 3400);
+    await l.reportReviewed('re_a', 4000); await l.reportReviewed('re_b', 3400);
+    l.inStripe('re_c', 4000, 'pending');
+    await l.reportReviewed('re_a', 4000, 'failed');
+    expect(await l.refunds()).toEqual([standing]);
+    expect(await l.notices()).toBe(0);
+    expect(await l.owed()).toBeUndefined();
+    await l.reportReviewed('re_c', 4000, 'failed');
+    expect(await l.refunds()).toEqual([ended]);
+    expect(await l.owed()).toEqual([usd(8000)]);
+    expect(await l.notices()).toBe(1);
+  });
+
+  it('made while Stripe’s list is being read has the failure reported again', async () => {
+    const l = await cancelledLesson({ connected: true, took: euros });
+    const failed = l.inStripe('re_all', 7400, 'failed');
+    vi.mocked(l.f.provider.listRefunds).mockImplementationOnce(async () => { await l.record(); return [failed]; });
+    await expect(l.reportReviewed('re_all', 7400, 'failed')).rejects.toMatchObject({ code: 'conflict' });
+    expect(await l.refunds()).toEqual([standing]);
+    await l.reportReviewed('re_all', 7400, 'failed');
+    expect(await l.refunds()).toEqual([ended]);
+  });
+});
+
+describe('a record of a payment staff recorded from a Checkout that took as much again as the lesson', () => {
+  const twice = { amountCents: 16000, currency: 'USD' }, standing = { amountCents: 8000, status: 'succeeded', processorId: null };
+
+  it.each([['first', 're_extra', 're_lesson'], ['last', 're_lesson', 're_extra']])(
+    'isn’t linked to a refund that gives back only the extra, reported %s, and ends when either refund fails', async (_when, one, two) => {
+      const l = await cancelledLesson({ took: twice });
+      await l.record();
+      await l.report(one, 8000);
+      expect(await l.refunds()).toEqual([standing]);
+      await l.report(two, 8000);
+      expect(await l.refunds()).toEqual([standing]);
+      expect(await l.owed()).toBeUndefined();
+      expect(await l.review()).toMatchObject({ excessRefunds: [{ id: 're_extra', amountCents: 8000 }, { id: 're_lesson', amountCents: 8000 }] });
+
+      // Only the extra is back now, so the lesson is owed again.
+      await l.report('re_lesson', 8000, 'failed');
+      expect(await l.refunds()).toEqual([{ amountCents: 8000, status: 'failed', processorId: 're_lesson' }, { ...standing, status: 'failed' }]
+        .sort((a, b) => (a.processorId ?? '').localeCompare(b.processorId ?? '')));
+      expect(await l.status()).toBe('paid');
+      expect(await l.owed()).toEqual([usd(8000)]);
+      expect(await l.notices()).toBe(1);
+      await l.report('re_lesson', 8000, 'failed'); await l.report('re_extra', 8000);
+      expect(await l.owed()).toEqual([usd(8000)]);
+      expect(await l.notices()).toBe(1);
+    });
+
+  it('is linked to one of its amount that gives back more than the extra', async () => {
+    const l = await cancelledLesson({ took: { amountCents: 10000, currency: 'USD' } });
+    await l.record();
+    await l.report('re_lesson', 8000);
+    expect(await l.refunds()).toEqual([{ ...standing, processorId: 're_lesson' }]);
   });
 });
 

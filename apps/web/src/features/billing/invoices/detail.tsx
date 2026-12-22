@@ -127,7 +127,10 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
         if (!settling || !checkedPayment) return;
         await client.settleCheckout(invoiceId, { paymentIntentId: checkedPayment.paymentIntentId, action: settling });
         creditChanged = settling === 'record';
-        setMessage(text(settling === 'record' ? 'checkoutRecorded' : 'checkoutReleased'));
+        // A card the payer saved while paying is on the household only when Stripe took the payment for its own customer.
+        const { stripeCustomerId: customer, householdCustomerId: own } = checkedPayment;
+        setMessage(settling === 'release' ? text('checkoutReleased') : !customer ? text('checkoutRecorded')
+          : customer === own ? text('checkoutRecordedCard') : text(own ? 'checkoutRecordedOtherCustomer' : 'checkoutRecordedNoCustomer', { customer }));
       }
       if (action.kind === 'voidInvoice') {
         await client.call('voidInvoice', { reason: String(form.get('reason') ?? '') }, { invoiceId });

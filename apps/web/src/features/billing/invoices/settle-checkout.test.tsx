@@ -76,7 +76,7 @@ it('names the payment, offers no other way to collect, and lets only staff who m
 });
 
 it.each([
-  ['record', record, 'Record $100.00 as paid', 'The payment is recorded and the invoice is paid.'],
+  ['record', record, 'Record $100.00 as paid', /The payment is recorded and the invoice is paid\..*now in the household's payment methods/],
   ['release', release, 'Let go of the payment', /Billing let go of the payment/],
 ] as const)('settles the payment shown: %s', async (action, choice, label, message) => {
   const bodies = start();
@@ -90,6 +90,20 @@ it.each([
   expect(await screen.findByText(message)).toBeDefined();
   expect(bodies).toEqual([{}, { confirm: { paymentIntentId: 'pi_3Q0refused', action } }]);
   await waitFor(() => expect(screen.queryByRole('button', { name: check })).toBeNull());
+});
+
+it.each([
+  ['no Stripe customer', 'cus_payer', null, /with Stripe customer cus_payer, and this household has none.*people import.*Import cards from Stripe/],
+  ['another Stripe customer', 'cus_payer', 'cus_home', /with Stripe customer cus_payer, not this household's own.*Update card link/],
+  ['a payment without a customer', null, 'cus_home', 'The payment is recorded and the invoice is paid.'],
+] as const)('says where a card saved while paying is, for a household with %s', async (_name, stripeCustomerId, householdCustomerId, message) => {
+  const shown = { ...payment, stripeCustomerId, householdCustomerId };
+  start(admin, body => Response.json({ data: { payment: shown, invoice: body.confirm ? { ...invoice, status: 'paid', paidAt: createdAt } : null } }));
+  await open();
+  await screen.findByText('pi_3Q0refused');
+  fireEvent.click(radio(record));
+  fireEvent.click(screen.getByRole('button', { name: 'Record $100.00 as paid' }));
+  expect(await screen.findByText(message)).toBeDefined();
 });
 
 it('offers only the ways the server accepts, with the reason beside them', async () => {

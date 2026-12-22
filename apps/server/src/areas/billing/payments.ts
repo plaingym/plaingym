@@ -203,7 +203,7 @@ export function createPaymentService(options: PaymentOptions = {}) {
   return {
     ...mutations, getInvoice, recordStripeRefund: createStripeRefundRecord({ scope, clock, caughtUp }),
     collectAgain: createCollectAgain({ scope, clock, settings }),
-    settleCheckout: createCheckoutSettlement({ scope, transitions, paymentsFor: options.paymentsFor }),
+    settleCheckout: createCheckoutSettlement({ scope, clock, transitions, paymentsFor: options.paymentsFor, jobs: options.jobs, recovery: options.recovery }),
     /**
      * Expires the Checkout an open or past-due invoice still stores as `sessionId` and reconciles it, as recording a cash
      * payment does; `none` when the invoice can't be paid or stores no session or another one, and `review` when the
