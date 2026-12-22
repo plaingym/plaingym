@@ -54,6 +54,8 @@ export interface JobRecovery {
   existingJobs?(name: string, idempotencyKeys: readonly string[], options: { gymId: string }): Promise<string[]>;
   /** Caller keys of this gym's jobs with this name that still wait or run (not succeeded or failed); refuses transaction I/O. */
   unfinishedJobs?(name: string, idempotencyKeys: readonly string[], options: { gymId: string }): Promise<string[]>;
+  /** This gym's jobs with this name that still wait or run, whatever their keys, with their payloads; refuses transaction I/O. */
+  unfinishedPayloads?(name: string, options: { gymId: string }): Promise<{ jobId: string; payload: unknown }[]>;
   /** The gym's failed jobs with these keys; an active caller transaction can share its snapshot. */
   failedJobs(name: string, idempotencyKeys: readonly string[], options: { gymId: string }, transaction?: JobTransaction): Promise<FailedJob[]>;
   /** Resets one failed job to pending; an active caller transaction commits the reset with application writes. */
@@ -189,6 +191,12 @@ export class FakeJobs implements Jobs, JobRecovery {
       && (job.status === 'queued' || job.status === 'running')
       && job.options.idempotencyKey !== undefined && idempotencyKeys.includes(job.options.idempotencyKey))
       .map(job => job.options.idempotencyKey!);
+  }
+  async unfinishedPayloads(name: string, options: { gymId: string }): Promise<{ jobId: string; payload: unknown }[]> {
+    assertNoTransaction('jobs.unfinishedPayloads');
+    return this.#jobs.filter(job => job.name === name && job.options.gymId === options.gymId
+      && (job.status === 'queued' || job.status === 'running'))
+      .map(job => ({ jobId: job.id, payload: job.payload }));
   }
   async failedJobs(name: string, idempotencyKeys: readonly string[], options: { gymId: string }, transaction?: JobTransaction): Promise<FailedJob[]> {
     if (transaction) assertJobTransaction(transaction, options.gymId);

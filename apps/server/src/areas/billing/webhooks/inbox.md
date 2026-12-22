@@ -182,7 +182,9 @@ past itself and the event still blocks, unless it already counted as tried under
 key. Dispatch tells by comparing `restarted_at` with the value it read before it resolved the
 key, not by times, since processes' clocks can differ. The next save moves `restarted_at` in its
 own transaction for the failed events an earlier save queued again, so they block until they
-fail under the new key. An event the job skips (another account's, a live event under a test
+fail under the new key. `saved_restart_at` holds the start the latest save gave, set by that
+transaction and by the save's requeue job. Such an attempt leaves it alone, and what clears
+`restarted_at` clears it too. An event the job skips (another account's, a live event under a test
 key, an object the key can't read, or every one when the gym has no key left by the time the
 job runs) goes back to not blocking, with `restarted_at` set back to its failure time, once no
 try of it waits or runs: the job reads this from the recovery row, so it holds also when two
@@ -190,13 +192,18 @@ saves came before their jobs ran. One whose dispatch job still waits or runs blo
 try fails. An event whose own requeue job fails its last attempt goes back the same way, wherever
 that attempt failed, and the job still fails with that error. Where the job couldn't put it back
 (its last lease ran out, or the put-back failed, which is logged), the sweep does at its next run,
-before it resets any dispatch. The job's payload names the fresh start it was queued under, and only
-that start is put back: one that has moved since (a later save, or an earlier attempt's failure) is
-left alone. An own job's idempotency key names the start its save gave, so a retry of the list's job
-queues no second one, and the sweep finds the job by the event's current start. It doesn't find one
-whose event has another start than its save gave (the save found the recovery row locked, or the
-start had moved). Nor does it find an own job an earlier release queued, which names no start, so
-its last attempt puts the event back whatever its start. An event that first fails after the save blocks as any other does.
+before it resets any dispatch. The job's payload names the save's start the event counted from when
+it was queued, and it puts the event back only while `saved_restart_at` still holds that: an event
+a later save started again is left alone. Neither puts one back while another own job for it still
+waits or runs, since that one hasn't tried yet; the last to fail does, or the sweep. An event
+restarted before `saved_restart_at` was recorded has none, and `restarted_at` stands in for it, so
+an earlier attempt's failure that moves it leaves that event alone. An own job's idempotency key
+names the start its save gave, so a retry of the list's job queues no second one, and the sweep
+finds the job by the event's `saved_restart_at`. It doesn't find one queued by a save that found
+the recovery row locked, whose key names another start, until that job queues the event: the payload
+carries its save's start too, which `saved_restart_at` then takes. Nor does it find an own job an earlier
+release queued, which names no start, so its last attempt puts the event back whatever its start.
+An event that first fails after the save blocks as any other does.
 
 ## Missed events
 

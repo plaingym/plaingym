@@ -67,6 +67,13 @@ describe.each(['fake', 'postgres'] as const)('%s retained recovery keys', kind =
     await runInTransaction(async () => {
       await expect(queue.unfinishedJobs('recovery.fixture', keys, { gymId })).rejects.toThrow('transaction');
     });
+    // The same jobs whatever their keys, each with its own ID and payload.
+    const unfinished = await queue.unfinishedPayloads('recovery.fixture', { gymId });
+    expect(unfinished.map(job => (job.payload as { outcome: string }).outcome).sort()).toEqual(['running', 'waiting']);
+    expect(unfinished.map(job => job.jobId)).toContain(ids.running);
+    await runInTransaction(async () => {
+      await expect(queue.unfinishedPayloads('recovery.fixture', { gymId })).rejects.toThrow('transaction');
+    });
     release();
     await running;
   });

@@ -701,6 +701,14 @@ export class PostgresJobs implements Jobs, JobRecovery {
         inArray(jobs.status, ['pending', 'running']))));
     return rows.map(row => keys.get(row.key)!);
   }
+  /** The gym's pending or running jobs of this name, with the payload each was queued with. */
+  async unfinishedPayloads(name: string, options: { gymId: string }): Promise<{ jobId: string; payload: unknown }[]> {
+    assertNoTransaction('jobs.unfinishedPayloads');
+    idSchema.parse(options.gymId);
+    const rows = await this.#database.forGym(options.gymId, tx => tx.select({ id: jobs.id, payload: jobs.payload }).from(jobs)
+      .where(and(eq(jobs.name, name), inArray(jobs.status, ['pending', 'running']))));
+    return rows.map(row => ({ jobId: row.id, payload: envelope(row.payload).value }));
+  }
   /** Only rows marked failed: an expired final lease counts once a claim marks it failed. */
   async failedJobs(name: string, idempotencyKeys: readonly string[], options: { gymId: string }, transaction?: JobTransaction): Promise<FailedJob[]> {
     if (transaction) assertJobTransaction(transaction, options.gymId);

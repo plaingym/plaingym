@@ -353,8 +353,8 @@ can never name another gym's invoice, household, link or audit row:
   `skip_mandate_id` and `skip_setup_id`, and `collection_completed_at` with `collection_outcome` (`completed`,
   `abandoned` or `unlinked`; both set or both null).
 * `stripe_event_recovery`: one row per gym and webhook event (`event_id` is the `stripe_events` row's ID): `resets`
-  (not negative), `last_reset_at`, `last_reset_stamp`, `exhausted_at`, `last_dispatch_stamp` and, from `0082`,
-  `restarted_at`.
+  (not negative), `last_reset_at`, `last_reset_stamp`, `exhausted_at`, `last_dispatch_stamp`, from `0082`
+  `restarted_at` and, from `0097`, `saved_restart_at`.
 * `signed_link_sessions`: one row per gym and Checkout `session_id`, naming its signed link (`link_id`, indexed) and
   its `kind` (`checkout` or `card_setup`), with `started_at`. Each Checkout start inserts its row beside its
   `billing.checkout.started` or `billing.card_setup.started` audit. Webhook link completion reads a link's rows, and
@@ -723,6 +723,11 @@ existing row:
 * Any other whose `recorded_at` is still in the future takes the migration's time. An app clock ahead of the database's
   wrote it, so an erasure soon after the upgrade would otherwise look older than the debit. A household with a member's
   erasure in the future too is left out, since the same app clock timed both.
+
+Migration `0097_stripe_event_saved_restart.sql` adds the nullable `stripe_event_recovery.saved_restart_at`: the start the
+latest saved Stripe key gave a failed webhook event, which stays when `restarted_at` moves past an attempt that may have
+used an older key. Existing rows keep null until the next saved key, and `restarted_at` stands in for it. The previous
+minor release neither reads nor writes it.
 
 `databaseCode(error)` returns a database error's SQLSTATE code, also when Drizzle wraps the driver
 error as a cause. `isConnectionError(error)` says whether an error, or one of its causes, means the

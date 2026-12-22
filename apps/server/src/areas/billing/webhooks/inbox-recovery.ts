@@ -2,6 +2,7 @@
 import { and, asc, eq, exists, gt, gte, inArray, isNotNull, isNull, lt, ne, not, or, type SQL, type SQLWrapper } from 'drizzle-orm';
 import { forGym, stripeEventRecovery, stripeEvents, writeAudit, type Transaction } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
+import { z } from 'zod';
 import { clock as defaultClock } from '../../../core/clock.js';
 import { logError } from '../../../core/log.js';
 import { withJobTransaction, type JobRecovery } from '../../../infra/jobs/index.js';
@@ -23,12 +24,14 @@ type EventId = string | SQLWrapper;
  * A reset that reopens an exhausted event clears `exhaustedAt`; an open row can still hold an exhaustion an earlier
  * release or the audit catch-up left there, which nothing reads. A saved Stripe key starts a failed event's count again
  * and sets `restartedAt` to when the key queued the event, with no exhaustion audit, so a later failure is one under that
- * key (`triedSinceSave`). An exhaustion, and a reset that reopens one, clear `restartedAt`.
+ * key (`triedSinceSave`). `savedRestartAt` is the start the latest save gave: `restartedAt` moves past an attempt that
+ * may have used an older key (`discountEarlierAttempt`), this one doesn't, so the event's own requeue job still knows it.
+ * A row restarted before it was recorded has none. An exhaustion, and a reset that reopens one, clear both.
  */
 type RecoveryState = Pick<typeof stripeEventRecovery.$inferSelect,
-  'resets' | 'lastResetAt' | 'lastResetStamp' | 'exhaustedAt' | 'lastDispatchStamp' | 'restartedAt'>;
+  'resets' | 'lastResetAt' | 'lastResetStamp' | 'exhaustedAt' | 'lastDispatchStamp' | 'restartedAt' | 'savedRestartAt'>;
 const noRecovery: RecoveryState = { resets: 0, lastResetAt: null, lastResetStamp: null, exhaustedAt: null, lastDispatchStamp: null,
-  restartedAt: null };
+  restartedAt: null, savedRestartAt: null };
 
 function recoveryOf(gymId: string, eventId: EventId) {
   return and(eq(stripeEventRecovery.gymId, gymId), eq(stripeEventRecovery.eventId, eventId));
@@ -69,52 +72,80 @@ const unprocessed = (gymId: string) => and(eq(stripeEvents.gymId, gymId), isNull
  * another write holds; the requeue job marks that one. Returns the new start.
  */
 export async function restartTriedEvents(tx: Transaction, gymId: string, now: Date): Promise<Date> {
-  const rows = await tx.select({ id: stripeEventRecovery.id, failedAt: stripeEvents.failedAt, restartedAt: stripeEventRecovery.restartedAt })
+  const rows = await tx.select({ id: stripeEventRecovery.id, failedAt: stripeEvents.failedAt, restartedAt: stripeEventRecovery.restartedAt,
+    savedRestartAt: stripeEventRecovery.savedRestartAt })
     .from(stripeEventRecovery)
     .innerJoin(stripeEvents, and(eq(stripeEvents.gymId, gymId), eq(stripeEvents.id, stripeEventRecovery.eventId)))
     .where(and(eq(stripeEventRecovery.gymId, gymId), isNull(stripeEvents.processedAt), isNotNull(stripeEvents.error),
       isNotNull(stripeEventRecovery.restartedAt), not(closedRecovery)))
     .for('update', { of: stripeEventRecovery, skipLocked: true });
-  const start = startAfter(now, rows.flatMap(row => [row.failedAt, row.restartedAt]));
+  const start = startAfter(now, rows.flatMap(row => [row.failedAt, row.restartedAt, row.savedRestartAt]));
   for (let index = 0; index < rows.length; index += 500)
-    await tx.update(stripeEventRecovery).set({ restartedAt: start })
+    await tx.update(stripeEventRecovery).set({ restartedAt: start, savedRestartAt: start })
       .where(and(eq(stripeEventRecovery.gymId, gymId), inArray(stripeEventRecovery.id, rows.slice(index, index + 500).map(row => row.id))));
   return start;
 }
 
-/** The events among `eventIds` that a saved key queued again and that haven't failed under it, with that start. */
-export async function untriedEvents(tx: Transaction, gymId: string, eventIds: string[]): Promise<{ id: string; restartedAt: Date }[]> {
-  const rows = await tx.select({ id: stripeEvents.id, restartedAt: stripeEventRecovery.restartedAt })
+/**
+ * An event a saved key queued again that hasn't failed under it: its stored row's ID, the provider's event ID, where its
+ * count stands (`restartedAt`), and the start its own requeue job goes by (`ownStart`): the save's (`savedRestartAt`), or
+ * `restartedAt` on a row restarted before that was recorded.
+ */
+export interface UntriedEvent { id: string; eventId: string; restartedAt: Date; ownStart: Date }
+
+/** The untried events among `eventIds`. */
+export async function untriedEvents(tx: Transaction, gymId: string, eventIds: string[]): Promise<UntriedEvent[]> {
+  const rows = await tx.select({ id: stripeEvents.id, eventId: stripeEvents.eventId, restartedAt: stripeEventRecovery.restartedAt,
+    savedRestartAt: stripeEventRecovery.savedRestartAt })
     .from(stripeEvents).innerJoin(stripeEventRecovery, recoveryOf(gymId, stripeEvents.id))
     .where(and(unprocessed(gymId), inArray(stripeEvents.id, eventIds), untriedSinceSave, not(closedRecovery)));
-  return rows as { id: string; restartedAt: Date }[];
+  return rows.map(({ savedRestartAt, restartedAt, ...row }) => ({ ...row, restartedAt: restartedAt!,
+    ownStart: savedRestartAt ?? restartedAt! }));
 }
 
 /**
- * The idempotency key of an event's own requeue job, queued for the save that gave its events the start `restartedAt`. It
- * names that start, so the sweep finds the job if it fails and passes it over once the event is started again.
+ * The idempotency key of an event's own requeue job, queued for the save that gave its events the start `start`. It names
+ * that start, so the sweep finds the job if it fails and passes it over once a later save starts the event again.
  */
-export const ownRequeueKey = (eventId: string, restartedAt: Date) => eventId + ':' + restartedAt.toISOString();
+export const ownRequeueKey = (eventId: string, start: Date) => eventId + ':' + start.toISOString();
+
+const ownRequeuePayload = z.object({ eventId: z.string() });
+
+/** For a put-back after an event's own requeue job used its attempts. */
+export interface FailedOwnRequeue {
+  /** The own requeue jobs' name. */
+  job: string;
+  /** Whether a failed job was queued for the save the event still counts from. */
+  queuedFor: (event: UntriedEvent) => boolean;
+  /** The calling job's ID while it still runs, so it doesn't count as another one. */
+  jobId?: string;
+}
 
 /**
  * For events the current key won't try (`eventIds`, at most a page): a key save's requeue skipped them, or an event's
  * own requeue job used its attempts. One a saved key queued again and that hasn't failed under it counts as tried again,
  * with `restartedAt` set back to its failure time, so it goes on not blocking a disconnect. For a skipped event that
  * holds also when a later save restarted it before the requeue ran, or a try that didn't count failed under it, since
- * the current key won't try it either way; a failed own job passes `only`, which keeps to the start that job was queued
- * under. One whose dispatch job still waits or runs keeps blocking until that try fails. The row is changed only while it
- * holds the start read before the jobs were checked: a save or a fresh start since leaves it for that save's requeue.
+ * the current key won't try it either way. A failed own job passes `failed`, which keeps to the save that job was queued
+ * for, and leaves an event that another own job still waits or runs for, since that one hasn't tried yet. One whose
+ * dispatch job still waits or runs keeps blocking until that try fails. The row is changed only while it holds the start
+ * read before the jobs were checked: a save or a fresh start since leaves it for that save's requeue.
  */
 export async function putBackSkipped(
   options: { job: string; scope: typeof forGym; recovery?: JobRecovery | undefined }, gymId: string, eventIds: string[],
-  only: (event: { id: string; restartedAt: Date }) => boolean = () => true,
+  failed?: FailedOwnRequeue,
 ): Promise<void> {
   const { job, scope, recovery } = options;
-  if (!eventIds.length || !recovery?.unfinishedJobs) return;
-  const untried = (await scope(gymId, tx => untriedEvents(tx, gymId, eventIds))).filter(only);
+  if (!eventIds.length || !recovery?.unfinishedJobs || (failed && !recovery.unfinishedPayloads)) return;
+  let untried = await scope(gymId, tx => untriedEvents(tx, gymId, eventIds));
+  if (failed) untried = untried.filter(failed.queuedFor);
   if (!untried.length) return;
   const waiting = new Set(await recovery.unfinishedJobs(job, untried.map(row => row.id), { gymId }));
-  const starts = new Map(untried.filter(row => !waiting.has(row.id)).map(row => [row.id, row.restartedAt.getTime()]));
+  // The provider's IDs of the events another own job still waits or runs for.
+  const others = new Set(failed ? (await recovery.unfinishedPayloads!(failed.job, { gymId }))
+    .flatMap(other => other.jobId === failed.jobId ? [] : ownRequeuePayload.safeParse(other.payload).data?.eventId ?? []) : []);
+  const starts = new Map(untried.filter(row => !waiting.has(row.id) && !others.has(row.eventId))
+    .map(row => [row.id, row.restartedAt.getTime()]));
   if (!starts.size) return;
   await scope(gymId, async tx => {
     await lockStoredEvents(tx, gymId, [...starts.keys()]);
@@ -173,6 +204,7 @@ async function recoveryState(tx: Transaction, gymId: string, eventId: string): P
     resets: stripeEventRecovery.resets, lastResetAt: stripeEventRecovery.lastResetAt,
     lastResetStamp: stripeEventRecovery.lastResetStamp, exhaustedAt: stripeEventRecovery.exhaustedAt,
     lastDispatchStamp: stripeEventRecovery.lastDispatchStamp, restartedAt: stripeEventRecovery.restartedAt,
+    savedRestartAt: stripeEventRecovery.savedRestartAt,
   }).from(stripeEventRecovery).where(recoveryOf(gymId, eventId));
   return row ?? noRecovery;
 }
@@ -216,9 +248,10 @@ async function recordDispatch(
     targetType: 'stripe_event', targetId: eventId, after, occurredAt: stamp,
   });
   const next: RecoveryState = kind === 'reset'
-    ? { ...state, resets: state.resets + 1, ...isClosed(state) ? { exhaustedAt: null, restartedAt: null } : {},
+    ? { ...state, resets: state.resets + 1, ...isClosed(state) ? { exhaustedAt: null, restartedAt: null, savedRestartAt: null } : {},
       lastResetAt: now, lastResetStamp: stamp, lastDispatchStamp: stamp }
-    : { resets: 0, lastResetAt: null, lastResetStamp: null, exhaustedAt: stamp, lastDispatchStamp: stamp, restartedAt: null };
+    : { resets: 0, lastResetAt: null, lastResetStamp: null, exhaustedAt: stamp, lastDispatchStamp: stamp, restartedAt: null,
+      savedRestartAt: null };
   await saveRecovery(tx, gymId, eventId, next);
   return next;
 }
@@ -230,15 +263,16 @@ async function saveRecovery(tx: Transaction, gymId: string, eventId: string, sta
 /**
  * Resets failed original dispatch jobs for a redelivered event and audits each reset under the event's row lock.
  * `queued` is the event's dispatch job: when an exhausted event has no failed one, that job was queued anew in place of a
- * deleted one, so it counts as a reset too and the sweep follows the event again. `savedKey` starts a failed event's
- * count again, also while its job is still queued or running.
+ * deleted one, so it counts as a reset too and the sweep follows the event again. `savedKey`, set by a saved key's
+ * requeue, starts a failed event's count again, also while its job is still queued or running. Its `start` is the one
+ * that save gave, kept unless a later save already gave one; an earlier release's job names none.
  */
 export function resetRedeliveredDispatch(
   options: { job: string; scope: typeof forGym; clock: Clock; recovery: JobRecovery },
   gymId: string,
   eventId: string,
   queued?: string,
-  savedKey = false,
+  savedKey?: { start: Date | null },
 ): Promise<number> {
   return withJobTransaction(options.scope, gymId, async transaction => {
     const { tx } = transaction;
@@ -258,8 +292,11 @@ export function resetRedeliveredDispatch(
       state = await recordDispatch(tx, gymId, eventId, state, now, 'reset', { jobId: queued, at: now.toISOString() });
     // An event that never failed keeps blocking a disconnect until it is processed. The start is later than the last
     // failure and the last start even when a clock ahead recorded them, and reopens a closed row.
-    if (savedKey && (reset || row.error !== null)) await saveRecovery(tx, gymId, eventId,
-      { ...state, resets: 1, exhaustedAt: null, restartedAt: startAfter(now, [row.failedAt, state.restartedAt]) });
+    if (savedKey && (reset || row.error !== null)) await saveRecovery(tx, gymId, eventId, {
+      ...state, resets: 1, exhaustedAt: null, restartedAt: startAfter(now, [row.failedAt, state.restartedAt]),
+      savedRestartAt: savedKey.start && (!state.savedRestartAt || state.savedRestartAt < savedKey.start)
+        ? savedKey.start : state.savedRestartAt,
+    });
     return reset;
   });
 }
@@ -301,11 +338,11 @@ export function createWebhookInboxRecovery(options: {
       // Before any reset below: a put-back leaves alone an event whose dispatch job waits.
       if (options.requeueJob && untried.length) {
         try {
-          const key = (event: { id: string; restartedAt: Date }) => ownRequeueKey(event.id, event.restartedAt);
+          const key = (event: UntriedEvent) => ownRequeueKey(event.id, event.ownStart);
           const lost = new Set((await recovery.failedJobs(options.requeueJob, untried.map(key), { gymId }))
             .map(job => job.idempotencyKey));
           if (lost.size) await putBackSkipped({ job: options.job, scope, recovery }, gymId, untried.map(event => event.id),
-            event => lost.has(key(event)));
+            { job: options.requeueJob, queuedFor: event => lost.has(key(event)) });
         } catch (error) {
           logError('billing.webhook.recovery_failed', { gymId }, error);
         }

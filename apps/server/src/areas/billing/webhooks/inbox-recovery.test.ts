@@ -551,10 +551,11 @@ it.each(['still waits', 'used its attempts'])('a later requeue under the same st
   if (first === 'used its attempts') await f.loseLastLease();
   vi.spyOn(f.provider, 'readPaymentObject').mockRejectedValueOnce(new Error('Stripe is unavailable'));
   // A save that found the event's recovery row locked leaves its start as it was.
-  await f.inbox.requeue({ sameAccount: false, restartedAt: new Date(f.clock.now().getTime() + 1000).toISOString() }, f.context());
+  const savedStart = new Date(f.clock.now().getTime() + 1000).toISOString();
+  await f.inbox.requeue({ sameAccount: false, restartedAt: savedStart }, f.context());
   const jobsNow = await db.forGym(f.gymId, tx => tx.select().from(jobs).where(eq(jobs.name, webhookRequeueJob)));
   const { id } = await f.own(), later = jobsNow.filter(job => job.status === 'pending' && job.id !== id);
-  expect(later.map(job => (job.payload as { value: unknown }).value)).toEqual([f.payload]);
+  expect(later.map(job => (job.payload as { value: unknown }).value)).toEqual([{ ...f.payload as object, savedStart }]);
 });
 
 it('a retry of the list’s job gives an event it still can’t queue no second job of its own', async () => {
@@ -590,6 +591,223 @@ it('an event’s own requeue job changes only its gym’s event', async () => {
   expect(await other.blocking()).toEqual([other.saved.id]);
   await other.inbox.recoverFailed(other.gymId);
   expect(await other.blocking()).toEqual([]);
+});
+
+/**
+ * A restarted event whose replay began before a key was saved and fails after the save's requeue job gave the event a
+ * job of its own. The replay is then dropped, so only that own job is left to run, with a key that can't be read.
+ */
+async function attemptAcrossSave() {
+  const f = await restartedEvent(true);
+  const requeues = () => db.forGym(f.gymId, tx => tx.select().from(jobs).where(eq(jobs.name, webhookRequeueJob)));
+  f.handler.mockClear();
+  f.handler.mockImplementationOnce(async () => {
+    vi.spyOn(f.provider, 'readPaymentObject').mockRejectedValueOnce(new Error('Stripe is unavailable'));
+    await f.save();
+    // The gym runs one job at a time, so the save's job runs here as a direct call.
+    const [list] = await requeues();
+    await f.inbox.requeue((list!.payload as { value: unknown }).value, { ...f.context(), jobId: list!.id });
+    await db.forSystem(tx => tx.delete(jobs).where(eq(jobs.id, list!.id)));
+    f.clock.advance(1000);
+    throw new Error('Unavailable');
+  });
+  const { jobId } = await f.inbox.replay(f.gymId, f.saved.eventId);
+  expect(await f.queue.runNext()).toBe(true);
+  expect(f.handler).toHaveBeenCalledTimes(1);
+  await db.forSystem(tx => tx.delete(jobs).where(eq(jobs.id, jobId)));
+  expect(await requeues()).toHaveLength(1);
+  Object.assign(f.options, { paymentsFor: async () => { throw new Error('The key can’t be read'); } });
+  const fail = async (attempts: number) => {
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      expect(await f.queue.runNext()).toBe(true);
+      f.clock.advance(3_600_000);
+    }
+  };
+  return { ...f, fail };
+}
+
+const recoveryRow = async (gymId: string) => (await db.forGym(gymId, tx => tx.select().from(stripeEventRecovery)))[0]!;
+const requeueJobs = (gymId: string) => db.forGym(gymId, tx => tx.select().from(jobs).where(eq(jobs.name, webhookRequeueJob))
+  .orderBy(asc(jobs.id)));
+const inputOf = (job: { payload: unknown }) => (job.payload as { value: { eventId?: string; restartedAt: string | null } }).value;
+/** A run time no test clock reaches, so the job waits. */
+const never = new Date('2100-01-01T00:00:00Z');
+/** The sweep, with the dispatch it resets failed again, as when that used its attempts without a try the event could count. */
+async function sweepAndFailDispatch(f: { gymId: string; inbox: { recoverFailed(gymId: string): Promise<unknown> } }) {
+  await f.inbox.recoverFailed(f.gymId);
+  await db.forSystem(tx => tx.update(jobs).set({ status: 'failed', attempts: 10 })
+    .where(and(eq(jobs.gymId, f.gymId), eq(jobs.name, webhookDispatchJob))));
+}
+
+it.each(['its last attempt', 'the sweep'])('an attempt across the save that fails afterwards leaves the event’s own job able to put it back, at %s', async (by) => {
+  const f = await attemptAcrossSave();
+  // The attempt may have used the old key, so it doesn't count as a try: it moved the event's start, not the save's.
+  expect(await f.blocking()).toEqual([f.saved.id]);
+  const row = await recoveryRow(f.gymId), [own] = await requeueJobs(f.gymId);
+  expect(row.restartedAt!.getTime()).toBeGreaterThan(row.savedRestartAt!.getTime());
+  expect(inputOf(own!).restartedAt).toBe(row.savedRestartAt!.toISOString());
+  if (by === 'the sweep') vi.spyOn(f.queue, 'unfinishedJobs').mockRejectedValueOnce(new Error('The queue is unavailable'));
+  await f.fail(10);
+  if (by === 'the sweep') {
+    expect(await f.blocking()).toEqual([f.saved.id]);
+    await f.inbox.recoverFailed(f.gymId);
+  }
+  expect(await f.blocking()).toEqual([]);
+  expect(await recoveryRow(f.gymId)).toMatchObject({ restartedAt: (await f.stored()).failedAt, savedRestartAt: row.savedRestartAt });
+});
+
+it('after an attempt across a save, a newer key still keeps the earlier save’s job from putting the event back', async () => {
+  const f = await attemptAcrossSave(), { savedRestartAt } = await recoveryRow(f.gymId);
+  f.clock.advance(1000);
+  await f.save();
+  // The newer save's own requeue hasn't run yet.
+  const [, list] = await requeueJobs(f.gymId);
+  await db.forSystem(tx => tx.update(jobs).set({ runAt: never }).where(eq(jobs.id, list!.id)));
+  expect((await recoveryRow(f.gymId)).savedRestartAt!.getTime()).toBeGreaterThan(savedRestartAt!.getTime());
+  await f.fail(10);
+  await f.inbox.recoverFailed(f.gymId);
+  expect(await f.blocking()).toEqual([f.saved.id]);
+});
+
+/** A save that finds the event's recovery row locked, so it gives the event no new start, and whose requeue gives it an own job. */
+async function lockedSave(f: Awaited<ReturnType<typeof ownRequeue>>) {
+  const first = await f.own();
+  f.clock.advance(1000);
+  let locked!: () => void, release!: () => void;
+  const isLocked = new Promise<void>(resolve => { locked = resolve; }), held = new Promise<void>(resolve => { release = resolve; });
+  const holder = db.forGym(f.gymId, async tx => {
+    await tx.select().from(stripeEventRecovery).for('update');
+    locked();
+    await held;
+  });
+  await isLocked;
+  await f.save();
+  release();
+  await holder;
+  const list = (await requeueJobs(f.gymId)).find(job => job.status === 'pending' && job.id !== first.id)!;
+  vi.spyOn(f.provider, 'readPaymentObject').mockRejectedValueOnce(new Error('Stripe is unavailable'));
+  await f.inbox.requeue(inputOf(list), { ...f.context(), jobId: list.id });
+  await db.forSystem(tx => tx.delete(jobs).where(eq(jobs.id, list.id)));
+  const second = (await requeueJobs(f.gymId)).find(job => job.status === 'pending' && job.id !== first.id)!;
+  return { first, second, start: new Date(inputOf(list).restartedAt!) };
+}
+
+/** Two own jobs that hold one start: a second save found the event's recovery row locked, and couldn't queue the event either. */
+async function twoOwnJobs() {
+  const f = await ownRequeue(), { first, second } = await lockedSave(f);
+  expect(inputOf(second).restartedAt).toBe(inputOf(first).restartedAt);
+  const runAt = (id: string, at: Date) => db.forSystem(tx => tx.update(jobs).set({ runAt: at }).where(eq(jobs.id, id)));
+  return { ...f, first, second, runAt };
+}
+
+it.each(['first', 'second'])('two own jobs with one start leave the event blocking until both have used their attempts, the %s save’s job going first', async (which) => {
+  const f = await twoOwnJobs();
+  f.loseKey();
+  const [early, late] = which === 'first' ? [f.first, f.second] : [f.second, f.first];
+  await f.runAt(late.id, never);
+  await f.fail(10);
+  expect((await requeueJobs(f.gymId)).find(job => job.id === early.id)).toMatchObject({ status: 'failed', attempts: 10 });
+  expect(await f.blocking()).toEqual([f.saved.id]);
+  // Nor does the sweep put it back while the other one waits.
+  await sweepAndFailDispatch(f);
+  expect(await f.blocking()).toEqual([f.saved.id]);
+  await f.runAt(late.id, f.clock.now());
+  await f.fail(10);
+  expect(await f.blocking()).toEqual([]);
+});
+
+it('the sweep puts back an event with two own jobs once neither waits, after the last lease of each ran out', async () => {
+  const f = await twoOwnJobs();
+  f.loseKey();
+  await f.runAt(f.second.id, never);
+  await f.fail(9);
+  await f.loseLastLease();
+  await sweepAndFailDispatch(f);
+  expect(await f.blocking()).toEqual([f.saved.id]);
+  await db.forSystem(tx => tx.update(jobs).set({ status: 'failed', attempts: 10 }).where(eq(jobs.id, f.second.id)));
+  await f.inbox.recoverFailed(f.gymId);
+  expect(await f.blocking()).toEqual([]);
+});
+
+it('an own job that queues the event records its save’s start, so the sweep doesn’t put the event back for an earlier save’s failed job', async () => {
+  const f = await ownRequeue(), { paymentsFor } = f.options;
+  f.loseKey();
+  await f.fail(10);
+  expect(await f.blocking()).toEqual([]);
+  Object.assign(f.options, { paymentsFor });
+  const { second, start } = await lockedSave(f);
+  expect((await recoveryRow(f.gymId)).savedRestartAt!.getTime()).toBeLessThan(start.getTime());
+  await db.forSystem(tx => tx.delete(jobs).where(eq(jobs.id, second.id)));
+  // The second save's own job queues the event while an attempt that began before it still runs, and fails afterwards.
+  f.handler.mockImplementationOnce(async () => {
+    vi.spyOn(f.provider, 'readPaymentObject').mockResolvedValueOnce({ status: 'found' } as never);
+    await f.inbox.requeue(inputOf(second), { ...f.context(), jobId: second.id });
+    f.clock.advance(1000);
+    throw new Error('Unavailable');
+  });
+  await db.forSystem(tx => tx.update(jobs).set({ runAt: never }).where(and(eq(jobs.gymId, f.gymId), eq(jobs.status, 'pending'))));
+  await f.inbox.replay(f.gymId, f.saved.eventId);
+  f.handler.mockClear();
+  expect(await f.queue.runNext()).toBe(true);
+  expect(f.handler).toHaveBeenCalledTimes(1);
+  await db.forSystem(tx => tx.update(jobs).set({ status: 'failed', attempts: 10 })
+    .where(and(eq(jobs.gymId, f.gymId), eq(jobs.name, webhookDispatchJob))));
+  // The newer key hasn't tried it.
+  await f.inbox.recoverFailed(f.gymId);
+  expect(await f.blocking()).toEqual([f.saved.id]);
+  expect(await recoveryRow(f.gymId)).toMatchObject({ savedRestartAt: start });
+});
+
+it('another gym’s unfinished requeue job doesn’t hold this gym’s event, also when it names the same provider event', async () => {
+  const f = await ownRequeue(), other = uuidv7();
+  await factory('gyms', other);
+  await f.queue.enqueue(webhookRequeueJob, { sameAccount: false, eventId: f.saved.eventId, restartedAt: null },
+    { gymId: other, timezone: 'UTC', idempotencyKey: 'other gym', maxAttempts: 10, runAt: never });
+  f.loseKey();
+  await f.fail(10);
+  expect(await f.blocking()).toEqual([]);
+});
+
+it.each(['where its save left it', 'moved by an earlier attempt'])('an event restarted before the save’s start was recorded keeps to where its count stands, %s', async (where) => {
+  const f = await ownRequeue(), { failedAt } = await f.stored();
+  await db.forGym(f.gymId, tx => tx.update(stripeEventRecovery)
+    .set({ savedRestartAt: null, ...where === 'moved by an earlier attempt' ? { restartedAt: new Date(f.clock.now().getTime() + 5000) } : {} }));
+  f.loseKey();
+  await f.fail(10);
+  await f.inbox.recoverFailed(f.gymId);
+  if (where === 'where its save left it') {
+    expect(await f.blocking()).toEqual([]);
+    expect(await recoveryRow(f.gymId)).toMatchObject({ restartedAt: failedAt, savedRestartAt: null });
+  } else expect(await f.blocking()).toEqual([f.saved.id]);
+});
+
+it('a saved key’s requeue records the save’s start for an event it starts for the first time, and a later retry keeps it', async () => {
+  const f = await fixture();
+  f.handler.mockRejectedValue(new Error('Unavailable'));
+  await f.deliver(); await f.exhaust();
+  f.clock.advance(1000);
+  await withJobTransaction(db.forGym, f.gymId, transaction => f.inbox.keySaved(transaction, { id: uuidv7(), timezone: 'UTC', sameAccount: true }));
+  const [list] = await requeueJobs(f.gymId), start = new Date(inputOf(list!).restartedAt!);
+  f.clock.advance(1000);
+  const context = { jobId: list!.id, gymId: f.gymId, timezone: 'UTC', attempt: 1, clock: f.clock };
+  await f.inbox.requeue(inputOf(list!), context);
+  expect(await recoveryRow(f.gymId)).toMatchObject({ savedRestartAt: start, restartedAt: f.clock.now() });
+  f.clock.advance(1000);
+  await f.inbox.requeue(inputOf(list!), { ...context, attempt: 2 });
+  expect(await recoveryRow(f.gymId)).toMatchObject({ savedRestartAt: start, restartedAt: f.clock.now() });
+});
+
+it('an exhaustion clears the save’s start with the event’s own, as does a reset that reopens one', async () => {
+  const f = await restartedEvent(true), start = f.clock.now(), cleared = { restartedAt: null, savedRestartAt: null };
+  const set = (values: { resets: number; exhaustedAt: Date | null }) => db.forGym(f.gymId, tx => tx.update(stripeEventRecovery)
+    .set({ ...values, restartedAt: start, savedRestartAt: start }));
+  await set({ resets: webhookRecoveryLimit, exhaustedAt: null });
+  f.clock.advance(webhookRecoveryDelayMs * 2 ** webhookRecoveryLimit);
+  expect(await f.inbox.recoverFailed(f.gymId)).toEqual({ recovered: 0, exhausted: 1 });
+  expect(await recoveryRow(f.gymId)).toMatchObject(cleared);
+  await set({ resets: 0, exhaustedAt: start });
+  await f.deliver();
+  expect(await recoveryRow(f.gymId)).toMatchObject({ ...cleared, exhaustedAt: null, resets: 1 });
 });
 
 it('marks and recovers a terminal dispatch whose stored-event reads failed before the marker path', async () => {

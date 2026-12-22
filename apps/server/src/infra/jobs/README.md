@@ -362,3 +362,8 @@ Queue access stays inside infrastructure, and the method refuses transaction I/O
 `JobRecovery.unfinishedJobs(name, keys, { gymId })` returns, the same way, only the
 keys whose job is still pending or running; the daily erasure check uses it so it
 never queues a second customer redaction beside one that hasn't finished.
+
+`JobRecovery.unfinishedPayloads(name, { gymId })` returns the gym's pending or
+running jobs of that name whatever their keys, each with its ID and payload, for a
+producer that can't name the keys; a webhook event's requeue job uses it to see
+whether another one for the same event has yet to finish.

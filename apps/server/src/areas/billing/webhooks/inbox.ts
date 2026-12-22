@@ -14,7 +14,7 @@ import { ensureCaughtUp } from '../../../core/ensure-caught-up.js';
 import { stripeDisconnected } from '../../settings/stripe-disconnected.js';
 import { recordExpiredSessions } from '../expired-sessions.js';
 import { createWebhookInboxRecovery, discountEarlierAttempt, ownRequeueKey, putBackSkipped, recoveryStart, resetRedeliveredDispatch,
-  restartTriedEvents, untriedEvents } from './inbox-recovery.js';
+  restartTriedEvents, untriedEvents, type FailedOwnRequeue } from './inbox-recovery.js';
 import { createMissedEventReader, deliveredEvent, isReadBack, type MissedEvents } from './inbox-missed.js';
 import { closingEvent, unprocessedStripeEvents } from './inbox-unfinished.js';
 import { expiryFinishedAction, latestTestSwitch, stripeSwitchSnapshot, StripeTestModeSwitched, withProviderWrites } from '../stripe-writes.js';
@@ -93,10 +93,11 @@ export function handlerFailureFields(error: unknown): LogFields {
 // Read from a stored job: unknown keys are ignored for the same reason.
 const dispatchSchema = z.object({ eventId: z.string().min(1), replay: z.boolean().optional() });
 // An earlier release's payload also lists the events its save restarted; the job reads their recovery rows instead.
-// `restartedAt`: the start the save gave its events; in an event's own job, the start it was queued under, or null when a
-// key had started none it still waits on.
+// `restartedAt`: the start the save gave its events; in an event's own job, the save's start the event counted from when
+// it was queued (`ownStart`), or null when a key had started none it still waits on. `savedStart`, only in an own job: the
+// start its own save gave, which differs when that save found the recovery row locked or the event untouched by a key.
 const requeueSchema = z.object({ sameAccount: z.boolean(), eventId: z.string().min(1).optional(),
-  restartedAt: z.string().nullable().optional() });
+  restartedAt: z.string().nullable().optional(), savedStart: z.string().optional() });
 const requeueAttempts = 10;
 
 export function createWebhookInbox(options: {
@@ -134,10 +135,11 @@ export function createWebhookInbox(options: {
    * sweep's limit. Only this gym's failed original job is reset, never queued or running work. Only a call that finds one
    * waits for the catch-up, and so does one that queues the job anew while the event has an error marker (the job was
    * deleted, and a release that was rolled back may have audited its exhaustion); the reset checks again under the event's
-   * row lock. An exhausted event always has an error marker, so a first delivery never takes that lock. `savedKey` starts
-   * a failed event's count again.
+   * row lock. An exhausted event always has an error marker, so a first delivery never takes that lock. `savedKey`, from a
+   * saved key's requeue, starts a failed event's count again.
    */
-  async function queueDispatch(gymId: string, timezone: string, row: { id: string; eventId: string; error: string | null }, savedKey = false) {
+  async function queueDispatch(gymId: string, timezone: string, row: { id: string; eventId: string; error: string | null },
+    savedKey?: { start: Date | null }) {
     if (options.recovery && row.error !== null
       && !(await options.recovery.existingJobs?.(webhookDispatchJob, [row.id], { gymId }) ?? [row.id]).length) await caughtUp(gymId);
     const { jobId } = await options.jobs.enqueue(webhookDispatchJob, { eventId: row.eventId },
@@ -148,11 +150,12 @@ export function createWebhookInbox(options: {
     if (failed || row.error !== null)
       await resetRedeliveredDispatch({ job: webhookDispatchJob, scope, clock, recovery: options.recovery }, gymId, row.id, jobId, savedKey);
   }
-  const skip = (gymId: string, ids: string[], only?: Parameters<typeof putBackSkipped>[3]) =>
-    putBackSkipped({ job: webhookDispatchJob, scope, recovery: options.recovery }, gymId, ids, only);
+  const skip = (gymId: string, ids: string[], failed?: FailedOwnRequeue) =>
+    putBackSkipped({ job: webhookDispatchJob, scope, recovery: options.recovery }, gymId, ids, failed);
   /** A requeue job's work: the gym's whole list, or the one event of an event's own job (`eventId`). */
   async function queueAgain(input: z.infer<typeof requeueSchema>, { gymId, timezone, jobId }: JobContext) {
     const { sameAccount, eventId } = input;
+    const start = input.savedStart ?? input.restartedAt, savedKey = { start: start ? new Date(start) : null };
     const provider = await options.paymentsFor(gymId);
     let cursor: string | undefined;
     for (;;) {
@@ -180,7 +183,7 @@ export function createWebhookInbox(options: {
             await skip(gymId, [row.id]);
             continue;
           }
-          await queueDispatch(gymId, timezone, row, true);
+          await queueDispatch(gymId, timezone, row, savedKey);
         } catch (error) {
           logError('billing.webhook.requeue_failed', { gymId, eventId: row.eventId, ...handlerFailureFields(error) });
           if (eventId !== undefined) throw error;
@@ -196,9 +199,10 @@ export function createWebhookInbox(options: {
    */
   async function queueOwnRequeue(list: z.infer<typeof requeueSchema>, row: typeof stripeEvents.$inferSelect,
     { gymId, timezone, jobId }: Pick<JobContext, 'gymId' | 'timezone' | 'jobId'>) {
-    const start = await scope(gymId, async tx => (await untriedEvents(tx, gymId, [row.id]))[0]?.restartedAt);
+    const start = await scope(gymId, async tx => (await untriedEvents(tx, gymId, [row.id]))[0]?.ownStart);
     await options.jobs.enqueue(webhookRequeueJob,
-      { sameAccount: list.sameAccount, eventId: row.eventId, restartedAt: start?.toISOString() ?? null }, { gymId, timezone,
+      { sameAccount: list.sameAccount, eventId: row.eventId, restartedAt: start?.toISOString() ?? null,
+        ...(list.restartedAt ? { savedStart: list.restartedAt } : {}) }, { gymId, timezone,
         idempotencyKey: list.restartedAt ? ownRequeueKey(row.id, new Date(list.restartedAt)) : jobId + ':' + row.id, maxAttempts: requeueAttempts });
   }
   return {
@@ -246,7 +250,8 @@ export function createWebhookInbox(options: {
      * leftover test events, which dispatch finishes unread. One it can't queue gets a job of its own (`eventId`), so
      * retrying that one gives the others no second fresh start. An event it skips, or whose own job runs out of attempts,
      * goes back to not blocking a disconnect if a save had restarted it from there (`putBackSkipped`); the sweep does that
-     * for an own job whose last lease ran out.
+     * for an own job whose last lease ran out. An own job that fails leaves the event while another one for it has yet to
+     * finish.
      */
     async requeue(payload: unknown, context: JobContext): Promise<void> {
       const input = requeueSchema.parse(payload);
@@ -258,9 +263,9 @@ export function createWebhookInbox(options: {
         if (eventId !== undefined && context.attempt >= requeueAttempts) {
           try {
             const row = await stored(gymId, eventId);
-            // Left alone once started again. An earlier release's job names no start.
-            if (row) await skip(gymId, [row.id], restartedAt === undefined ? undefined
-              : event => event.restartedAt.toISOString() === restartedAt);
+            // Left alone once a later save started it again. An earlier release's job names no start.
+            if (row) await skip(gymId, [row.id], { job: webhookRequeueJob, jobId: context.jobId,
+              queuedFor: event => restartedAt === undefined || event.ownStart.toISOString() === restartedAt });
           } catch (putBackError) {
             logError('billing.webhook.requeue_failed', { gymId, eventId, ...handlerFailureFields(putBackError) });
           }
