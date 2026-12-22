@@ -70,6 +70,10 @@ are never returned.
 whatever this member has done. The progress page words itself by it: a member with
 no ranked program or promotion reads that rank progress will show after training in
 a ranked program, and in a gym without one nothing mentions ranks.
+`activity` is the member's last twelve months of visits as counts by gym-local day, this
+week's count and the streak (`attendanceActivity`; [the attendance README](../attendance/README.md)
+has the rules). It is read in the same `forHousehold` call as the rest, needs
+`attendance.read` as well as `progress.read`, and carries no visit's class, program or time.
 
 `GET /api/portal/members/{memberId}/attendance` pages the member's visits,
 newest first, through the shared attendance queries in household scope.

@@ -4,9 +4,10 @@ import { useBootstrap } from '../../app/context.js';
 import { timeLabel } from '../../lib/instant.js';
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import { canStaff } from '@plaingym/shared';
-import { attendanceOverrideReasonLimit, type Attendance, type AttendanceTotals, type ClassBooking, type Member } from '@plaingym/shared/contracts';
+import { attendanceOverrideReasonLimit, type Attendance, type AttendanceActivity as Activity, type AttendanceTotals, type ClassBooking, type Member } from '@plaingym/shared/contracts';
 import type { ExtensionViewProps } from '../../lib/registries.js';
 import { displayLocale, t } from '../../lib/i18n.js';
+import { AttendanceActivity } from '../../components/attendance-activity.js';
 import { Alert } from '../../components/ui/alert.js';
 import { Autocomplete } from '../../components/ui/autocomplete.js';
 import { Button } from '../../components/ui/button.js';
@@ -508,6 +509,7 @@ function Breakdown({ caption, heading, rows }: { caption: string; heading: strin
 function MemberAttendance({ memberId }: { memberId: string }) {
   const selectId = useId();
   const [totals, setTotals] = useState<AttendanceTotals | null>(null);
+  const [activity, setActivity] = useState<Activity | null>(null), [activityFailed, setActivityFailed] = useState(false);
   const [labels, setLabels] = useState<Awaited<ReturnType<typeof attendanceClient.labels>> | null>(null);
   const [programId, setProgramId] = useState(''), [reload, setReload] = useState(0);
   const [loading, setLoading] = useState(true), [saving, setSaving] = useState(false);
@@ -515,11 +517,14 @@ function MemberAttendance({ memberId }: { memberId: string }) {
   const [needsCredits, setNeedsCredits] = useState(false);
   useEffect(() => {
     let active = true;
-    setLoading(true); setError(false);
+    setLoading(true); setError(false); setActivityFailed(false);
     void Promise.all([attendanceClient.totals(memberId), attendanceClient.labels()]).then(([counts, names]) => {
       if (active) { setTotals(counts); setLabels(names); }
     }).catch(() => { if (active) setError(true); })
       .finally(() => { if (active) setLoading(false); });
+    // Read on its own, so staff can still see the totals and record a visit when the year can't be read.
+    void attendanceClient.activity(memberId).then(year => { if (active) setActivity(year); })
+      .catch(() => { if (active) setActivityFailed(true); });
     return () => { active = false; };
   }, [memberId, reload]);
   // The types a credential requirement named when it refused the visit, until staff give a reason or close.
@@ -546,10 +551,12 @@ function MemberAttendance({ memberId }: { memberId: string }) {
       <h3 className="text-lg font-semibold">{text('title')}</h3>
       <Button variant="outline" disabled={loading || saving} onClick={() => setReload((value) => value + 1)}>{text('refresh')}</Button>
     </div>
-    {error && !override && <Alert variant="error" focusOnReveal>{text('error')}</Alert>}
+    {(error || activityFailed) && !override && <Alert variant="error" focusOnReveal>{text('error')}</Alert>}
     {loading && <LoadingState label={text('loading')}/>}
     {override && <OverrideDialog description={text('overrideHelpMember')} types={override} saving={saving} failed={error}
       onClose={() => { setOverride(null); setError(false); }} onConfirm={reason => void record(reason)}/>}
+    {/* A member who has never visited reads zero below, once, rather than over an empty year. */}
+    {activity && !!totals?.total && <AttendanceActivity activity={activity}/>}
     <div className="grid items-start gap-6 lg:grid-cols-2">
       {totals && <div className="min-w-0 space-y-4">
         <ul className="grid grid-cols-2 gap-2 text-center">{([['total', totals.total], ['openMatTotal', totals.openMat]] as const).map(([key, count]) =>

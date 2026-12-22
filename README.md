@@ -157,18 +157,20 @@ and drop-in waivers signed before class.
 ### Member portal
 
 An installable app for members: book classes, show a check-in QR code, follow rank
-progress, pay invoices and manage the household. A household's login can say which adult
-uses it, so a parent who only pays is never mistaken for a member who trains.
+progress, pay invoices and manage the household. A heatmap shows their last 12 months of
+visits day by day, with this week's count and how many weeks in a row they've trained; staff
+see the same on the member's page. A household's login can say which adult uses it, so a
+parent who only pays is never mistaken for a member who trains.
 
 The gym's own look reaches it, and the kiosk, public pages and display screens: an accent,
 background and card color, bundled or uploaded heading and body fonts, corner rounding and a display
 background image, under **Settings → Gym details → Brand**, with text contrast checked when saved.
 
 <p align="center">
-<a href="apps/server/src/demo/screenshots/portal-light-2x-468eb53bd16d96d7.webp">
+<a href="apps/server/src/demo/screenshots/portal-light-2x-1be7dc944ed041c0.webp">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/portal-dark-2x-1b6f04fbc146eef9.webp">
-  <img src="apps/server/src/demo/screenshots/portal-light-2x-468eb53bd16d96d7.webp" alt="Rank progress in the phone-sized member portal" width="55%">
+  <source media="(prefers-color-scheme: dark)" srcset="apps/server/src/demo/screenshots/portal-dark-2x-513687fd23a79a3d.webp">
+  <img src="apps/server/src/demo/screenshots/portal-light-2x-1be7dc944ed041c0.webp" alt="A member's year of attendance as a heatmap in the phone-sized member portal" width="55%">
 </picture>
 </a>
 </p>

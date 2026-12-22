@@ -64,6 +64,15 @@ describe('attendance contracts', () => {
     expect(attendanceTotalsResponseSchema.safeParse({ data: { ...result.data, total: -1 } }).success).toBe(false);
     expect(attendanceTotalsResponseSchema.safeParse({ data: { ...result.data, byTag: [{ tagId: id, count: 1.5 }] } }).success).toBe(false);
   });
+  it("answers one member's year as counts by day, without a visit's class, time or member", () => {
+    const { query, response } = attendanceContracts.activity;
+    expect(query.safeParse({ memberId: id }).success).toBe(true);
+    for (const refused of [{}, { memberId: 'someone' }, { memberId: id, gymId: id }, { memberId: id, householdId: id }]) expect(query.safeParse(refused).success).toBe(false);
+    const data = { from: '2025-12-22', to: '2026-12-21', days: [{ date: '2026-12-20', count: 2 }], total: 2, thisWeek: 0, streakWeeks: 1 };
+    expect(response.parse({ data })).toEqual({ data });
+    for (const change of [{ memberId: id }, { total: -1 }, { from: '2025-02-29' }, { streakWeeks: 0.5 }, { days: [{ date: '2026-12-20', count: 0 }] },
+      { days: [{ date: '2026-12-20', count: 1, occurredAt }] }]) expect(response.safeParse({ data: { ...data, ...change } }).success).toBe(false);
+  });
   it('matches the persisted projection without exposing internal source keys or override reasons', () => {
     // `kind` stays in the table, unread, until a later release drops it.
     expectTypeOf<Omit<Attendance, 'createdAt' | 'occurredAt'>>()

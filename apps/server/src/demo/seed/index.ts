@@ -5,6 +5,7 @@ import { clock as defaultClock } from '../../core/clock.js';
 import { logError, logInfo } from '../../core/log.js';
 import { foundationSeed } from './foundation.js';
 import { matSeed } from './mat.js';
+import { attendanceYearSeed } from './attendance-year.js';
 import { promotionCertificatesSeed } from './promotion-certificates.js';
 import { householdsSeed, membersSeed, staffSeed } from './members.js';
 import { billingSeed } from './billing.js';
@@ -55,7 +56,7 @@ export function createSeeds(options: SeedOptions): readonly SeedStep[] {
   };
   return [householdsSeed(options), billing, waiversSeed(options), studentSeed(options), smsSeed(options), displaySettingsSeed(options), memberNotesSeed(options),
     websiteDesignSeed(options), catalogExtrasSeed(options),
-    foundationSeed(options), staffSeed(options), matSeed(options), promotionCertificatesSeed(options), studentTrainingSeed(options), websiteSeed(options),
+    foundationSeed(options), staffSeed(options), matSeed(options), promotionCertificatesSeed(options), studentTrainingSeed(options), attendanceYearSeed(options), websiteSeed(options),
     brandSeed(options), privatesSeed(options), coverSeed(options), privateBookingsSeed(options), credentialsSeed(options), displayContentSeed(options)];
 }
 type RunOptions = Partial<SeedOptions> & {

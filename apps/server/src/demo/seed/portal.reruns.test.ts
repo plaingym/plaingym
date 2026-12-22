@@ -41,16 +41,19 @@ describe('demo portal seed on a sandbox seeded without the test account', { time
     const f = fixture(false), { gymId } = db.seeded, rows = await studentRows(db, gymId);
     // As if the first run had stopped after one booking and three visits, before the waitlist.
     const [kept] = rows.bookings.filter(row => row.booking.status === 'booked');
+    // Their year of older visits is the attendance year seed's (`attendance-year.test.ts`).
+    const seeded = rows.visits.filter(visit => visit.source !== 'import');
     await db.forGym(gymId, async tx => {
       for (const row of rows.bookings) if (row.booking.id !== kept!.booking.id) await tx.delete(classBookings).where(eq(classBookings.id, row.booking.id));
-      for (const visit of rows.visits.slice(3)) await tx.delete(attendances).where(eq(attendances.id, visit.id));
+      for (const visit of seeded.slice(3)) await tx.delete(attendances).where(eq(attendances.id, visit.id));
     });
     const io = { stdout: vi.fn(), stderr: vi.fn() };
     expect(await createSeedCommand(db.forGym, f.seed).run([gymId], io)).toBe(0);
     const again = await studentRows(db, gymId);
     expect(again.bookings.map(row => row.booking.status).sort()).toEqual(['booked', 'booked', 'waitlisted']);
     expect(again.bookings.some(row => row.booking.id === kept!.booking.id)).toBe(true);
-    expect(again.visits).toHaveLength(4 * studentClassesPerWeek);
+    expect(again.visits.filter(visit => visit.source !== 'import')).toHaveLength(4 * studentClassesPerWeek);
+    expect(again.visits).toHaveLength(rows.visits.length);
   });
 
   it('fails rather than shrinking another class when the waitlist class is missing, and needs it only for a missing place', async () => {

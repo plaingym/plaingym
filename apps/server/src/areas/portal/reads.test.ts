@@ -187,9 +187,19 @@ const reads: Record<string, Oracle> = {
     new: async (s, f) => (await s.waivers.pending(f.identity, 'household', { limit: 100, offset: 0, memberId: f.child.id })).data.map(row => [row.memberId, row.template.id]),
     old: pendingOracle },
   'rank history': {
-    new: async (s, f) => (await s.progress.progress(f.identity, f.child.id)).history.map(row => row.id),
+    new: async (s, f) => (await s.progress.progress(f.identity, f.child.id, { now: clock.now(), timezone: 'UTC' })).history.map(row => row.id),
     old: async f => (await all.ranks(f)).filter(row => row.memberId === f.child.id)
       .sort((a, b) => b.promotedAt.getTime() - a.promotedAt.getTime() || b.subRank - a.subRank).map(row => row.id) },
+  'visits by day': {
+    new: async (s, f) => (await s.progress.progress(f.identity, f.child.id, { now: clock.now(), timezone: 'UTC' })).activity.days,
+    old: async f => {
+      const days = new Map<string, number>();
+      for (const row of await attendanceRows(f, {})) {
+        const date = row.occurredAt.toISOString().slice(0, 10);
+        days.set(date, (days.get(date) ?? 0) + 1);
+      }
+      return [...days].map(([date, count]) => ({ date, count })).sort((a, b) => a.date.localeCompare(b.date));
+    } },
   'attendance': {
     new: async (s, f) => ids(await s.progress.attendance(f.identity, f.child.id, page)),
     old: async f => idsOf(paged(await attendanceRows(f, {}), page)) },
@@ -207,6 +217,8 @@ const reads: Record<string, Oracle> = {
       { memberId: f.child.id, programId: program, since: '2026-01-01T00:00:00.000Z' }),
     old: async f => (await attendanceRows(f, { programId: program, since: '2026-01-01T00:00:00.000Z' })).length },
 };
+/** The reads of the progress answer. */
+const countsVisits = new Set(['rank history', 'visits by day']);
 
 describe('bounded portal reads', () => {
   it.each(Object.keys(reads))('%s returns the rows of the whole-collection read, in its order', async name => {
@@ -235,8 +247,10 @@ describe('bounded portal reads', () => {
       sizes.push(seen);
     }
     expect(sizes[1]!.queries).toBe(sizes[0]!.queries);
-    // A page is at most 100 rows, plus the grant's few member and template lookups.
-    expect(sizes[1]!.rows).toBeLessThanOrEqual(120);
+    // A page is at most 100 rows, plus the grant's few member and template lookups. The progress answer counts the
+    // member's visits by day, so it also reads each of their last twelve months' visits, once.
+    const visits = countsVisits.has(name) ? (await attendanceRows(large, {})).length : 0;
+    expect(sizes[1]!.rows).toBeLessThanOrEqual(120 + visits);
   });
 
   it('never reads another household through any bounded read', async () => {
@@ -248,7 +262,7 @@ describe('bounded portal reads', () => {
     await expect(s.bookings.cancel(stranger, booking!.id, outside.child.id)).rejects.toEqual(missing);
     await expect(s.bookings.cancel(f.identity, booking!.id, f.adult.id)).rejects.toEqual(missing);
     await expect(s.household.memberships(stranger, f.child.id, { limit: 20, offset: 0 })).rejects.toEqual(missing);
-    await expect(s.progress.progress(stranger, f.child.id)).rejects.toEqual(missing);
+    await expect(s.progress.progress(stranger, f.child.id, { now: clock.now(), timezone: 'UTC' })).rejects.toEqual(missing);
     await expect(s.progress.attendance(stranger, f.child.id, { limit: 20, offset: 0 })).rejects.toEqual(missing);
     await expect(s.attendance.countSince({ kind: 'household', identity: stranger }, { memberId: f.child.id, since: '2026-01-01T00:00:00.000Z' })).rejects.toEqual(missing);
     await expect(s.waivers.pending(stranger, 'household', { limit: 20, offset: 0, memberId: f.child.id })).rejects.toEqual(missing);

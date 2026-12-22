@@ -7,9 +7,9 @@ import {
 } from '@plaingym/db';
 import { AppError, canStaff, type Clock, type StaffRole } from '@plaingym/shared';
 import {
-  attendanceCredentialRefusal, attendanceListQuerySchema, attendanceSchema, attendanceSourceSchema, attendanceTotalsQuerySchema,
+  attendanceActivityQuerySchema, attendanceCredentialRefusal, attendanceListQuerySchema, attendanceSchema, attendanceSourceSchema, attendanceTotalsQuerySchema,
   idSchema, instantSchema, paginationSchema, recordAttendanceRequestSchema,
-  type Attendance, type AttendanceListQuery, type AttendanceSource, type AttendanceTotals,
+  type Attendance, type AttendanceActivity, type AttendanceActivityQuery, type AttendanceListQuery, type AttendanceSource, type AttendanceTotals,
   type AttendanceTotalsQuery, type Pagination, type RecordAttendanceRequest,
 } from '@plaingym/shared/contracts';
 import { addDays, localDate, localMidnight } from '@plaingym/shared/time';
@@ -23,6 +23,7 @@ import { isLeadMember } from '../leads/eligibility.js';
 import { memberWriteScope } from '../members/member-write.js';
 import { drawCredits, hasActiveMembership, isPackHolder, lockMemberCredits, returnCredit } from '../billing/packs/ledger.js';
 import { checkinRefusals, type CheckinShortfall } from '../credentials/checkin.js';
+import { attendanceActivity } from './activity.js';
 
 const t = createContextTranslator();
 /** How far ahead of the server's clock a visit may be dated, for clock drift between devices; any past time is accepted. */
@@ -296,6 +297,15 @@ export function createAttendanceService(options: AttendanceOptions = {}) {
         return { memberId: filter.memberId, total: rows.length, openMat,
           byProgram: [...byProgram].sort(([a], [b]) => a.localeCompare(b)).map(([programId, count]) => ({ programId, count })),
           byTag: [...byTag].sort(([a], [b]) => a.localeCompare(b)).map(([tagId, count]) => ({ tagId, count })) };
+      });
+    },
+    /** A member's last twelve months by day, this week's count and their streak, from the visits the list shows. */
+    async activity(gymId: string, input: AttendanceActivityQuery, timezone: string): Promise<AttendanceActivity> {
+      const filter = attendanceActivityQuerySchema.parse(input);
+      return scope(gymId, async (tx) => {
+        await requireReferences(tx, gymId, filter);
+        return attendanceActivity(async ({ since, until }) => (await tx.select({ at: attendances.occurredAt }).from(attendances)
+          .where(attendanceFilterPredicate(tx, gymId, { ...filter, since, until }))).map((row) => row.at), { now: clock.now(), timezone });
       });
     },
   };

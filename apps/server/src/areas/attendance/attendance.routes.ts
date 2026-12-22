@@ -11,7 +11,7 @@ function staff(context: RequestContext) {
   return { gymId: context.gym.gymId, actor: { kind: 'user' as const, userId: context.principal.userId }, roles: context.principal.roles };
 }
 export function createAttendanceRoutes(service = createAttendanceService()) {
-  const { record, undo, list, totals } = attendanceContracts;
+  const { record, undo, list, totals, activity } = attendanceContracts;
   return [
     route({ ...record, request: { body: { required: true, content: { 'application/json': { schema: record.body } } } },
       responses: { 200: { description: 'Recorded attendance', content: { 'application/json': { schema: record.response } } } },
@@ -25,6 +25,12 @@ export function createAttendanceRoutes(service = createAttendanceService()) {
     route({ ...totals, request: { query: totals.query },
       responses: { 200: { description: 'Attendance totals', content: { 'application/json': { schema: totals.response } } } },
     }, async (c) => c.json({ data: await service.totals(staff(c.get('context')).gymId, c.req.valid('query')) }, 200)),
+    route({ ...activity, request: { query: activity.query },
+      responses: { 200: { description: 'A member\'s last twelve months of attendance by day', content: { 'application/json': { schema: activity.response } } } },
+    }, async (c) => {
+      const context = c.get('context');
+      return c.json({ data: await service.activity(staff(context).gymId, c.req.valid('query'), context.gym.timezone) }, 200);
+    }),
   ];
 }
 export const routes = createAttendanceRoutes();

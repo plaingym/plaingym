@@ -10,6 +10,7 @@ import { Button } from '../../../components/ui/button.js';
 import { Badge } from '../../../components/ui/table.js';
 import { EmptyState, ErrorState, LoadingState } from '../../../components/ui/states.js';
 import { Page, PageHeader, PageSection } from '../../../components/ui/page.js';
+import { AttendanceActivity } from '../../../components/attendance-activity.js';
 import { Criteria } from '../../ranks/page.js';
 import { portalClient, type PortalClient } from '../schedule/client.js';
 import { MemberPicker, usePortalMembers } from '../schedule/members.js';
@@ -79,6 +80,8 @@ export function PortalProgressPage({ client = portalClient }: { client?: PortalC
           </PageSection>}
         </>}
     <PageSection title={text('attendance')}>
+      {/* A member without any visit reads that below, once, rather than over an empty year. */}
+      {data && (data.activity.total > 0 || visits.length > 0) && <AttendanceActivity key={memberId} activity={data.activity} />}
       {attendance.isPending || (!attendance.data && scope.settling) ? <LoadingState label={text('loading')} />
         : !attendance.data ? <ErrorState message={text('error')} onRetry={() => void attendance.refetch()} />
           : !visits.length ? <EmptyState title={text('noAttendance')} description={text(gymHasRanks && !unranked ? 'noAttendanceHelp' : 'noAttendanceHelpVisits')} />

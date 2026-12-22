@@ -91,6 +91,16 @@ names an imported visit without a session **Imported visit**, not **Open
 training**. The totals are `total` (every visit), `openMat` (visits without a
 session, imports included), and the per-program and per-tag counts.
 
+`GET /api/attendance/activity?memberId=` (`attendance.manage`, as the totals) answers one
+member's year: `days`, the gym-local days with a visit and how many, from the day after the
+same date a year ago up to today, their `total`, `thisWeek` and `streakWeeks`. Each
+attendance row counts once, imports included, as in the history. Weeks start on Monday. The
+streak is how many weeks in a row have a visit; the current week adds to it once it has one
+and can't end it before it is over, and a streak older than the year is followed back 52
+weeks at a time. `attendanceActivity` in `activity.ts` holds these rules and reads only visit
+times through the function it is given, so the portal's progress answer uses it over
+`forHousehold`.
+
 A visit is attributed to a program through its own program or its session's
 program links, and counts toward that program's promotion criteria
 (classes since promotion) whatever the session is. A visit attributed to no
@@ -125,7 +135,8 @@ program and tag links only to apply those filters. Adult members see only themse
 payers see their household. A missing or revoked grant returns not found.
 
 The prewired attendance route barrel imports `attendance.routes.ts`. The web contribution
-registers the totals/open-mat panel under `memberTabs`. The session dialog's one list,
+registers the totals/open-mat panel under `memberTabs`; it opens with the member's year as a heatmap
+(`AttendanceActivity`, shared with the portal's progress page) once they have a visit. The session dialog's one list,
 **Bookings and check-ins** (`SessionListPanel` in `features/attendance/panels.tsx`), is
 registered under `sessionPanels` by the bookings feature, behind `bookings.manage`.
 

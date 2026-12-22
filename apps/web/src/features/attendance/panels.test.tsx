@@ -12,7 +12,7 @@ import { Dialog } from '../../components/ui/dialog.js';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { stubWarnings, warning } from '../credentials/warnings.test-helper.js';
 import { CredentialCheckinRefused } from './client.js';
-const client = vi.hoisted(() => ({ members: vi.fn(), roster: vi.fn(), record: vi.fn(), undo: vi.fn(), totals: vi.fn(), labels: vi.fn(), visitExists: vi.fn() }));
+const client = vi.hoisted(() => ({ members: vi.fn(), roster: vi.fn(), record: vi.fn(), undo: vi.fn(), totals: vi.fn(), activity: vi.fn(), labels: vi.fn(), visitExists: vi.fn() }));
 // A roster read that names no left-out bookings has none.
 vi.mock('./client.js', async (original) => ({ ...await original<typeof import('./client.js')>(), attendanceClient: { ...client,
   roster: async (id: string, offset: number) => ({ unlisted: [], ...await client.roster(id, offset) }) } }));
@@ -75,6 +75,7 @@ beforeEach(() => {
     return { id, memberId: row.memberId, source: 'coach' };
   });
   client.totals.mockResolvedValue({ memberId, total: 1200, openMat: 1200, byProgram: [{ programId, count: 1200 }], byTag: [{ tagId, count: 1200 }] });
+  client.activity.mockResolvedValue({ from: '2025-11-21', to: '2026-11-20', days: [{ date: '2026-11-18', count: 1 }], total: 1, thisWeek: 1, streakWeeks: 1 });
   client.labels.mockResolvedValue({ programs: [{ id: programId, name: 'Fundamentals', active: true }], tags: [{ id: tagId, name: 'Practice' }] });
   client.visitExists.mockImplementation(async (id: string) => rows.some(entry => entry.attendance?.id === id));
 });
@@ -85,6 +86,32 @@ describe('registered attendance panels', () => {
     render(<MemberAttendancePanel memberId={memberId}/>);
     expect(await screen.findByText(/Repeat check-ins on the same gym-local day return the existing visit/)).toBeDefined();
     expect(screen.queryByText(/Each submission records a separate visit/)).toBeNull();
+  });
+  it("draws the member's year of visits, reads it again after a recorded visit, and leaves it out for someone who never visited", async () => {
+    const user = userEvent.setup(), view = render(<MemberAttendancePanel memberId={memberId}/>);
+    const grid = await screen.findByRole('grid', { name: 'Visits by day' });
+    expect(within(grid).getByRole('gridcell', { name: 'Wednesday, November 18, 2026: 1 visit' })).toBeDefined();
+    expect(client.activity).toHaveBeenCalledWith(memberId);
+    client.activity.mockResolvedValue({ from: '2025-11-21', to: '2026-11-20', days: [{ date: '2026-11-18', count: 1 }, { date: '2026-11-20', count: 1 }],
+      total: 2, thisWeek: 2, streakWeeks: 1 });
+    await user.click(screen.getByRole('button', { name: 'Record open training visit' }));
+    await screen.findByRole('gridcell', { name: 'Friday, November 20, 2026: 1 visit' });
+    view.unmount();
+    client.totals.mockResolvedValue({ memberId, total: 0, openMat: 0, byProgram: [], byTag: [] });
+    render(<MemberAttendancePanel memberId={memberId}/>);
+    await screen.findByText('Total visits: 0');
+    expect(screen.queryByRole('grid')).toBeNull();
+  });
+  it("keeps the totals and recording a visit when the year can't be read, and draws it once Refresh reads it", async () => {
+    client.activity.mockRejectedValueOnce(new Error('unavailable'));
+    const user = userEvent.setup(); render(<MemberAttendancePanel memberId={memberId}/>);
+    await screen.findByText('Total visits: 1,200');
+    expect(await screen.findByRole('alert')).toBeDefined();
+    expect(screen.queryByRole('grid')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Record open training visit' }).hasAttribute('disabled')).toBe(false);
+    await user.click(screen.getByRole('button', { name: 'Refresh attendance' }));
+    await screen.findByRole('grid', { name: 'Visits by day' });
+    expect(screen.queryByRole('alert')).toBeNull();
   });
   it('lists the eligible session roster in order with waitlist places, and never the gym-wide member list', async () => {
     rows = [booked(memberId, 'River Lee'), waitlisted('w1', 'Ada One', 1), waitlisted('w2', 'Bo Two', 2)];

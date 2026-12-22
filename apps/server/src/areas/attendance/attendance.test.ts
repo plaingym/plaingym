@@ -496,6 +496,22 @@ describe('attendance HTTP authorization and tenant isolation', () => {
     expect(attendanceContracts.list.response.safeParse(await listed.json()).success).toBe(true);
     const totals = await server.request('/api/attendance/totals?memberId=' + f.member.id); expect(totals.status).toBe(200);
     expect(attendanceContracts.totals.response.safeParse(await totals.json()).success).toBe(true);
+    const activity = await server.request('/api/attendance/activity?memberId=' + f.member.id); expect(activity.status).toBe(200);
+    expect(attendanceContracts.activity.response.parse(await activity.json()).data).toEqual({ from: '2025-10-23', to: '2026-10-22',
+      days: [{ date: '2026-10-22', count: 1 }], total: 1, thisWeek: 1, streakWeeks: 1 });
+  });
+  it("counts each of one member's visits once by day, whatever its source, class or programs, as the list and totals do", async () => {
+    const f = await fixture(), server = app(f), at = (occurredAt: string) => ({ gymId: f.gymId, occurredAt: new Date(occurredAt) });
+    // A class with two programs and two tags is one visit.
+    await service.record(f.context, { ...f.input, occurredAt: '2026-10-22T10:00:00.000Z' });
+    await factory('attendances', f.gymId, { ...at('2026-10-22T08:00:00Z'), memberId: f.member.id, source: 'import' });
+    await factory('attendances', f.gymId, { ...at('2026-10-13T08:00:00Z'), memberId: f.member.id, source: 'kiosk' });
+    await factory('attendances', f.gymId, { ...at('2025-10-22T08:00:00Z'), memberId: f.member.id, source: 'kiosk' });
+    for (const other of [f.sibling, f.outsider]) await factory('attendances', f.gymId, { ...at('2026-10-21T08:00:00Z'), memberId: other.id });
+    const { data } = attendanceContracts.activity.response.parse(await (await server.request('/api/attendance/activity?memberId=' + f.member.id)).json());
+    expect(data).toMatchObject({ days: [{ date: '2026-10-13', count: 1 }, { date: '2026-10-22', count: 2 }], total: 3, thisWeek: 2, streakWeeks: 2 });
+    const listed = attendanceContracts.list.response.parse(await (await server.request(`/api/attendance?memberId=${f.member.id}&since=2025-10-23T00:00:00Z`)).json());
+    expect(listed.pagination.total).toBe(data.total);
   });
   it('denies every endpoint to non-staff, unprivileged staff, and a staff session from another gym', async () => {
     const f = await fixture();
@@ -511,6 +527,7 @@ describe('attendance HTTP authorization and tenant isolation', () => {
       expect((await post(server, f.input)).status).toBe(status);
       expect((await server.request('/api/attendance')).status).toBe(status);
       expect((await server.request('/api/attendance/totals?memberId=' + f.member.id)).status).toBe(status);
+      expect((await server.request('/api/attendance/activity?memberId=' + f.member.id)).status).toBe(status);
       expect((await undo(server, uuidv7())).status).toBe(status);
     }
     expect(await snapshot(f.gymId)).toEqual({ rows: [], audits: [] });
@@ -523,6 +540,7 @@ describe('attendance HTTP authorization and tenant isolation', () => {
     for (const [key, value] of Object.entries({ memberId: b.member.id, sessionId: b.session.id, programId: b.program.id, tagId: b.tag.id }))
       expect((await server.request('/api/attendance?' + key + '=' + value)).status).toBe(404);
     expect((await server.request('/api/attendance/totals?memberId=' + b.member.id)).status).toBe(404);
+    expect((await server.request('/api/attendance/activity?memberId=' + b.member.id)).status).toBe(404);
     expect((await service.queries.history({ kind: 'gym', gymId: a.gymId }, {}, page)).data).toEqual([]);
     expect(await service.queries.countSince({ kind: 'gym', gymId: a.gymId }, { memberId: b.member.id, since })).toBe(0);
     expect((await snapshot(b.gymId)).rows).toHaveLength(1);

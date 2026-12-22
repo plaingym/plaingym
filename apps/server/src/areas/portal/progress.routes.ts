@@ -17,7 +17,8 @@ export function createPortalProgressRoutes(service: PortalProgressService = crea
       async c => {
         c.header('Cache-Control', 'no-store');
         const context = c.get('context');
-        return c.json({ data: await service.progress(portalIdentity(context), c.req.valid('param').memberId, context.gym.enabledModules) }, 200);
+        return c.json({ data: await service.progress(portalIdentity(context), c.req.valid('param').memberId,
+          { now: context.clock.now(), timezone: context.gym.timezone, enabledModules: context.gym.enabledModules }) }, 200);
       }),
     route({ ...attendance, request: { params: attendance.params, query: attendance.query }, responses: { 200: { description: 'Member attendance history', content: { 'application/json': { schema: attendance.response } } } } },
       async c => {

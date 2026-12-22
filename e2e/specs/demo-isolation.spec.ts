@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { test, expect, Client, demoClient, type Person, type Program, type Rank, type RecordId } from '../support.js';
+import { accessibleLayout, accessibleThemes } from '../responsive.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
@@ -51,6 +52,28 @@ test('local demo has lived-in data and working owner and coach logins', async ({
   expect((await owner.request('/api/auth/sign-in/email', 'POST', { email: 'nobody@example.invalid', password: 'unused-password' })).status).toBe(404);
 });
 
+test('the owner, coach and student logins see a filled year of attendance, on a phone and on desktop', async ({ browser, sandboxes }, info) => {
+  const sandbox = sandboxes[0], owner = await demoClient(sandbox, 'owner');
+  const marcus = (await owner.json<{ data: Person[] }>('/api/members?limit=100')).data.find((member) => member.firstName === 'Marcus')!;
+  for (const role of ['owner', 'coach', 'student'] as const) {
+    const context = await browser.newContext({ ignoreHTTPSErrors: true });
+    try {
+      await (await demoClient(sandbox, role)).browser(context);
+      const page = await context.newPage();
+      await page.setViewportSize({ width: 360, height: 740 });
+      await page.goto(sandbox.origin + (role === 'student' ? '/portal/progress' : `/admin/members/${marcus.id}#memberTabs.attendance`));
+      const year = page.getByRole('grid', { name: 'Visits by day' });
+      // Visits in most weeks of the year, not only in the seeded month of classes.
+      await expect(year).toBeVisible();
+      expect(await year.getByRole('gridcell').and(page.getByLabel(/: \d+ visits?$/)).count(), role).toBeGreaterThan(80);
+      await accessibleThemes(page, info, `attendance-year-${role}-360`);
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await expect(year).toBeVisible();
+      await accessibleLayout(page, info, `attendance-year-${role}-1280`);
+    } finally { await context.close(); }
+  }
+});
+
 test('foreign resource IDs, sessions, device tokens and household PINs stay isolated', async ({ sandboxes }) => {
   const [a, b] = sandboxes, clientA = await demoClient(a, 'owner'), clientB = await demoClient(b, 'owner');
   const foreign = (await clientB.json<{ data: Person[] }>('/api/members?limit=100')).data.find((member) => member.firstName === 'Marcus')!;
@@ -69,6 +92,7 @@ test('foreign resource IDs, sessions, device tokens and household PINs stay isol
     `/api/staff/profiles/${profile.id}`, `/api/staff/profiles/${profile.id}/photo`,
     `/api/schedule/templates/${template.id}`, `/api/schedule/sessions/${session.id}`,
     `/api/kiosk/standing/${foreign.id}`, `/api/attendance/totals?memberId=${foreign.id}`,
+    `/api/attendance/activity?memberId=${foreign.id}`,
     `/api/attendance?memberId=${foreign.id}`, `/api/promotions?memberId=${foreign.id}`,
     `/api/promotions/eligibility?programId=${program.id}&rankId=${rank.id}`,
   ];

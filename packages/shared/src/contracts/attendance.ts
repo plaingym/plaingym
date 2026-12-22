@@ -2,7 +2,7 @@
 import { z } from 'zod';
 import type { EndpointContract } from './definition.js';
 import { attendanceSourceSchema } from './states.js';
-import { idSchema, instantSchema, listResponseSchema, paginationSchema } from './common.js';
+import { dateSchema, idSchema, instantSchema, listResponseSchema, paginationSchema } from './common.js';
 import type { RoutePermission } from '../permissions.js';
 
 const manageAttendance = { kind: 'staff', capability: 'attendance.manage' } as const satisfies RoutePermission;
@@ -61,12 +61,26 @@ export const attendanceTotalsSchema = z.strictObject({
   byTag: z.array(z.strictObject({ tagId: idSchema, count: z.int().nonnegative() })),
 });
 export const attendanceTotalsResponseSchema = z.strictObject({ data: attendanceTotalsSchema });
+export const attendanceActivityQuerySchema = z.strictObject({ memberId: idSchema });
+/**
+ * One member's visits over the last twelve months, by day in the gym's zone: `days` holds only the days with a visit,
+ * oldest first, between `from` and `to` (today), both included, and `total` is their sum. `thisWeek` counts the current
+ * week, which starts on Monday. `streakWeeks` is how many weeks in a row have a visit; the current week adds to it once
+ * it has one and doesn't end it before the week is over.
+ */
+export const attendanceActivitySchema = z.strictObject({
+  from: dateSchema, to: dateSchema,
+  days: z.array(z.strictObject({ date: dateSchema, count: z.int().positive() })),
+  total: z.int().nonnegative(), thisWeek: z.int().nonnegative(), streakWeeks: z.int().nonnegative(),
+});
+export const attendanceActivityResponseSchema = z.strictObject({ data: attendanceActivitySchema });
 /** Duplicate member/session or import-source keys return the original record. Staff may undo live visits. */
 export const attendanceContracts = {
   record: { method: 'post', path: '/api/attendance', permission: manageAttendance, body: recordAttendanceRequestSchema, response: recordAttendanceResponseSchema },
   undo: { method: 'post', path: '/api/attendance/{id}/undo', permission: manageAttendance, params: z.strictObject({ id: idSchema }), response: attendanceResponseSchema },
   list: { method: 'get', path: '/api/attendance', permission: manageAttendance, query: attendanceListQuerySchema, response: attendanceListResponseSchema },
   totals: { method: 'get', path: '/api/attendance/totals', permission: manageAttendance, query: attendanceTotalsQuerySchema, response: attendanceTotalsResponseSchema },
+  activity: { method: 'get', path: '/api/attendance/activity', permission: manageAttendance, query: attendanceActivityQuerySchema, response: attendanceActivityResponseSchema },
 } as const satisfies Record<string, EndpointContract>;
 
 export type AttendanceSource = z.infer<typeof attendanceSourceSchema>;
@@ -75,6 +89,8 @@ export type RecordAttendanceRequest = z.infer<typeof recordAttendanceRequestSche
 export type AttendanceListQuery = z.infer<typeof attendanceListQuerySchema>;
 export type AttendanceTotalsQuery = z.infer<typeof attendanceTotalsQuerySchema>;
 export type AttendanceTotals = z.infer<typeof attendanceTotalsSchema>;
+export type AttendanceActivityQuery = z.infer<typeof attendanceActivityQuerySchema>;
+export type AttendanceActivity = z.infer<typeof attendanceActivitySchema>;
 
 export type AttendanceResponse = z.infer<typeof attendanceResponseSchema>;
 export type AttendanceListResponse = z.infer<typeof attendanceListResponseSchema>;

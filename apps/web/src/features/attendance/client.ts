@@ -101,6 +101,10 @@ export const attendanceClient = {
   async totals(memberId: string) {
     return parseResponse(attendanceTotalsResponseSchema, await get('/api/attendance/totals', { memberId })).data;
   },
+  /** The member's last twelve months by day, with this week's count and their streak. */
+  async activity(memberId: string) {
+    return parseResponse(attendanceContracts.activity.response, await get(attendanceContracts.activity.path, { memberId })).data;
+  },
   async labels() {
     const [programs, tags] = await Promise.all([
       catalog('/api/programs', (value) => parseResponse(ranksContracts.listPrograms.response, value)),

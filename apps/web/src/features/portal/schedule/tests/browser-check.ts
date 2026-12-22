@@ -4,6 +4,8 @@ import { createServer } from 'node:http';
 import { readFile, mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import type { GymBranding } from '@plaingym/shared/contracts';
+import { brandCss, brandScheme } from '../../../../../../server/src/public/pages/theme.js';
 
 const { chromium, expect } = await import(pathToFileURL(resolve('e2e/node_modules/@playwright/test/index.mjs')).href);
 const { default: AxeBuilder } = await import(pathToFileURL(resolve('e2e/node_modules/@axe-core/playwright/dist/index.mjs')).href);
@@ -30,7 +32,14 @@ const schedule = () => sessions.map(session => ({ id: session.id, name: session.
   coachId: null, capacity: session.capacity, status: 'scheduled', revision: 1, bookingOpensAt: at(-7 * day), cancelBefore: at(session.cancelBefore),
   placesLeft: session.places, bookings: [...bookings.values()].filter(row => row.sessionId === session.id && members().some(member => member.id === row.memberId)).map(view) }));
 let code: string | null = null, revision = 3;
-const progress = { hasRankedPrograms: true, history: [{ id: id(30), memberId: child, programId: program, rankId: first, rankSystemId: id(9), subRank: 1, promotedAt: at(-30 * day), certificateNumber: 'REG-2026-0412' }],
+/** The twelve months up to the page's own day, with a visit every other day and now and then two or three. */
+const today = at(-day).slice(0, 10), yearAgo = at(-365 * day).slice(0, 10);
+const noVisits = { from: yearAgo, to: today, days: [], total: 0, thisWeek: 0, streakWeeks: 0 };
+const visitDays = Array.from({ length: 180 }, (_, n) => ({ date: at((2 * n - 359) * day).slice(0, 10), count: n % 17 === 0 ? 3 : n % 5 === 0 ? 2 : 1 }));
+const activity = { ...noVisits, days: visitDays, total: visitDays.reduce((sum, row) => sum + row.count, 0), thisWeek: 1, streakWeeks: 51 };
+/** The brand the page's gym answers with; its stylesheet is the server's own. */
+let branding: GymBranding | null = null;
+const progress = { hasRankedPrograms: true, activity, history: [{ id: id(30), memberId: child, programId: program, rankId: first, rankSystemId: id(9), subRank: 1, promotedAt: at(-30 * day), certificateNumber: 'REG-2026-0412' }],
   programs: [{ id: program, name: 'Fundamentals program', current: { rankId: first, subRank: 1 }, next: { rankId: second, subRank: 0 } }],
   ranks: [{ id: first, name: 'First rank', color: '#f5f5f5', subRanks: [{ id: 'one', name: 'One stripe' }] }, { id: second, name: 'Second rank', color: '#1d4ed8', subRanks: [] }],
   criteria: [{ programId: program, rankId: second, criterionId: 'classes-since-promotion', labelKey: 'ranks/ranks:classes', current: 14, required: 30, eligible: false },
@@ -44,7 +53,7 @@ const server = createServer(async (req, res) => {
     const named = path.startsWith('/api/portal/') && path !== '/api/portal/households' && !path.includes('/bookings');
     const send = (data: unknown) => res.end(JSON.stringify(named ? { ...data as object, householdId: household } : data));
     if (path === '/api/demo') return send({ data: { mode: 'disabled' } });
-    if (path === '/api/auth/bootstrap') return send({ data: bootstrap });
+    if (path === '/api/auth/bootstrap') return send({ data: branding ? { ...bootstrap, gym: { ...bootstrap.gym, brand: { version: 1, scheme: brandScheme(branding, 'app') } } } : bootstrap });
     if (path === '/api/portal/households') return send({ data: { current: household, households: [{ householdId: household, name: 'Parent household', role }] } });
     if (path === '/api/portal/context') return send({ data: role === 'payer' ? { role, householdId: household, memberId: parent } : { role, householdId: household, memberId: child } });
     if (path === '/api/portal/schedule/members') return send({ data: members() });
@@ -61,7 +70,7 @@ const server = createServer(async (req, res) => {
       if (req.method === 'POST') { await json(req); revision++; code = 'pgci1_' + String(revision).repeat(43).slice(0, 43); }
       return send({ data: { memberId: url.pathname.split('/')[4], code, version: revision, revision } });
     }
-    if (path.endsWith('/progress')) return send({ data: path.includes(child) ? progress : { history: [], programs: [], ranks: [], criteria: [], hasRankedPrograms: true } });
+    if (path.endsWith('/progress')) return send({ data: path.includes(child) ? progress : { history: [], programs: [], ranks: [], criteria: [], hasRankedPrograms: true, activity: noVisits } });
     if (path.endsWith('/attendance')) {
       const visits = Array.from({ length: 25 }, (_, n) => ({ id: id(100 + n), memberId: child, sessionId: n % 4 ? id(200 + n) : null, programId: n % 3 ? program : null, programName: n % 3 ? 'Fundamentals program' : null, occurredAt: at(-(n + 1) * day), source: n % 8 === 4 ? 'import' : 'kiosk' }));
       const offset = Number(url.searchParams.get('offset') ?? 0), limit = Number(url.searchParams.get('limit') ?? 20);
@@ -70,6 +79,7 @@ const server = createServer(async (req, res) => {
     res.statusCode = 404; return send({ error: { code: 'not_found' } });
   }
   if (path.startsWith('/assets/')) { res.setHeader('Content-Type', path.endsWith('.css') ? 'text/css' : 'text/javascript'); res.end(await readFile(resolve(dist, 'assets', path.split('/').at(-1)!))); return; }
+  if (path === '/public/pages/theme.css') { res.setHeader('Content-Type', 'text/css'); res.end(branding ? brandCss(branding, 'app') : ''); return; }
   if (path.startsWith('/portal/sw.js') || path.startsWith('/portal/manifest')) { res.statusCode = 404; res.end(); return; }
   res.setHeader('Content-Type', 'text/html'); res.end(await readFile(resolve(dist, 'index.html')));
 });
@@ -112,8 +122,8 @@ try {
     const early = page.getByRole('button', { name: /^Early class, / });
     const fundamentals = page.getByRole('button', { name: /^Fundamentals with a long class name/ });
     const later = page.getByRole('button', { name: /^Later full class, / });
-    if (width === 360) await expect(page.getByRole('list', { name: 'Class schedule' }).locator(':scope > li')).toHaveCount(2);
-    else await expect(page.getByRole('main').getByRole('region')).toHaveCount(7);
+    // The portal has one width, so the week is the list of its days at every size.
+    await expect(page.getByRole('list', { name: 'Class schedule' }).locator(':scope > li')).toHaveCount(2);
     await early.click();
     await expect(dialog.getByText(/cancellation cutoff has passed/)).toBeVisible();
     await close.click();
@@ -170,7 +180,35 @@ try {
     await expect(page.getByRole('button', { name: 'Show more' })).toBeHidden();
     await expect(page.getByText('Imported visit · Fundamentals program', { exact: true })).toHaveCount(2);
     await expect(page.getByText('Imported visit', { exact: true })).toHaveCount(1);
+    // The year of visits: one Tab stop, arrow keys between the days, a tap, and the same days in words.
+    const year = page.getByRole('grid', { name: 'Visits by day' }), days = year.getByRole('gridcell'), chosen = page.getByTestId('heatmap-chosen');
+    await expect(page.getByText('51 weeks', { exact: true })).toBeVisible();
+    await expect(year.locator('[tabindex="0"]')).toHaveCount(1);
+    await days.last().focus();
+    await expect(chosen).toHaveText('Monday, November 16, 2026: 1 visit');
+    await page.keyboard.press('ArrowUp');
+    await expect(chosen).toHaveText('Sunday, November 15, 2026: No visits');
+    await page.keyboard.press('Home');
+    await expect(days.first()).toBeFocused();
+    await days.nth(100).click();
+    await expect(chosen).toHaveText(await days.nth(100).getAttribute('aria-label') ?? '');
+    await page.getByText('Show as a table').click();
+    await expect(page.getByRole('row', { name: /^Monday, November 16, 2026/ }).last()).toBeVisible();
+    await page.getByText('Show as a table').click();
     await check('progress');
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await check('progress-dark');
+    await page.emulateMedia({ colorScheme: 'light' });
+    for (const [name, look] of [['branded', { accentColor: '#9a3412', headingFont: 'oswald', cornerRadius: 'small', primaryColor: '#9a3412' }],
+      ['branded-dark', { primaryColor: '#facc15', backgroundColor: '#111827', surfaceColor: '#1f2937' }]] as const) {
+      branding = look;
+      await page.goto(origin + '/portal/progress');
+      await page.getByLabel('Progress for').selectOption(child);
+      await expect(year).toBeVisible();
+      await expect(page.locator('link[data-brand]')).toHaveCount(1);
+      await check('progress-' + name);
+    }
+    branding = null;
     role = 'member';
     await page.goto(origin + '/portal/schedule');
     await expect(page.getByRole('heading', { name: 'Class schedule' })).toBeVisible();

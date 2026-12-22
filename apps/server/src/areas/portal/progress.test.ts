@@ -45,6 +45,9 @@ async function progress(f: PortalFixture, principal: Principal, memberId: string
   return { raw: JSON.stringify(body), data: portalContracts.progress.response.parse(body).data };
 }
 const attendancePath = (memberId: string, query = '') => `/api/portal/members/${memberId}/attendance${query}`;
+/** The twelve months up to the clock's Thursday, with these days' visits, none of them in the last two weeks. */
+const activityOf = (...days: { date: string; count: number }[]) => ({ from: '2025-10-30', to: '2026-10-29', days,
+  total: days.reduce((sum, day) => sum + day.count, 0), thisWeek: 0, streakWeeks: 0 });
 
 describe('portal progress', () => {
   it("a parent sees the child's next step, criterion bars and referenced ranks only", async () => {
@@ -115,7 +118,8 @@ describe('portal progress', () => {
     expect(child.programs[2]).toEqual({ id: unranked.id, name: 'Aikido', current: null, next: { rankId: first.id, subRank: 0 } });
     expect(child.ranks).toContainEqual({ id: first.id, name: 'Beginner', color: '#00ff00', subRanks: [] });
     // Without any rank or attendance, nothing shows.
-    expect((await progress(f, f.principal('adult'), f.grown.id)).data).toEqual({ history: [], programs: [], ranks: [], criteria: [], hasRankedPrograms: true });
+    expect((await progress(f, f.principal('adult'), f.grown.id)).data).toEqual({ history: [], programs: [], ranks: [], criteria: [], hasRankedPrograms: true,
+      activity: activityOf() });
     // One class through a session's program shows that program with its first rank.
     const grappling = await factory('classSessions', f.gymId);
     await factory('classSessionPrograms', f.gymId, { sessionId: grappling.id, programId: r.program.id });
@@ -136,12 +140,14 @@ describe('portal progress', () => {
     for (const program of [plain, inactive])
       await factory('attendances', f.gymId, { memberId: f.child.id, programId: program.id, occurredAt: new Date('2026-03-01T18:00:00Z') });
     const both = async () => [(await progress(f, f.principal('payer'), f.child.id)).data, (await progress(f, f.principal('adult'), f.grown.id)).data];
-    const nothing = { history: [], programs: [], ranks: [], criteria: [] };
-    expect(await both()).toEqual([{ ...nothing, hasRankedPrograms: false }, { ...nothing, hasRankedPrograms: false }]);
+    const nothing = { history: [], programs: [], ranks: [], criteria: [], activity: activityOf() };
+    const twice = { date: '2026-03-01', count: 2 };
+    expect(await both()).toEqual([{ ...nothing, hasRankedPrograms: false, activity: activityOf(twice) }, { ...nothing, hasRankedPrograms: false }]);
     // An active program on a rank system with no ranks yet, attended or not, shows nothing about ranks.
     const empty = await factory('programs', f.gymId, { name: 'Ranked', rankSystemId: system.id });
     await factory('attendances', f.gymId, { memberId: f.child.id, programId: empty.id, occurredAt: new Date('2026-03-02T18:00:00Z') });
-    expect(await both()).toEqual([{ ...nothing, hasRankedPrograms: false }, { ...nothing, hasRankedPrograms: false }]);
+    expect(await both()).toEqual([{ ...nothing, hasRankedPrograms: false, activity: activityOf(twice, { date: '2026-03-02', count: 1 }) },
+      { ...nothing, hasRankedPrograms: false }]);
     // With a rank, the gym has ranks; the adult, who never attended, has no progress yet.
     await factory('ranks', f.gymId, { rankSystemId: system.id });
     expect((await progress(f, f.principal('adult'), f.grown.id)).data).toEqual({ ...nothing, hasRankedPrograms: true });
@@ -195,6 +201,39 @@ describe('portal progress', () => {
     for (const row of all.data) expect(row).not.toHaveProperty('kind');
     const recent = portalContracts.attendance.response.parse(await (await server.request(attendancePath(f.child.id, '?since=2026-10-01T00:00:00Z&limit=1'))).json());
     expect(recent.pagination).toEqual({ limit: 1, offset: 0, total: 1 });
+  });
+  it("counts the member's own visits by day over twelve months, with this week and the streak, and no other member's, household's or gym's", async () => {
+    const f = await portalFixture(factory), foreign = await portalFixture(factory);
+    const attend = (gymId: string, memberId: string, occurredAt: string, more: object = {}) =>
+      factory('attendances', gymId, { memberId, occurredAt: new Date(occurredAt), ...more });
+    // One class with two programs is one visit, as in the visit list.
+    const session = await factory('classSessions', f.gymId);
+    for (const name of ['One', 'Two'])
+      await factory('classSessionPrograms', f.gymId, { sessionId: session.id, programId: (await factory('programs', f.gymId, { name })).id });
+    await attend(f.gymId, f.child.id, '2026-10-29T10:00:00Z', { sessionId: session.id });
+    for (const at of ['2026-10-27T10:00:00Z', '2026-10-27T18:00:00Z', '2026-10-20T10:00:00Z', '2025-10-30T00:00:00Z', '2025-10-29T23:59:00Z'])
+      await attend(f.gymId, f.child.id, at);
+    // On days of their own, so one of theirs in the child's answer shows.
+    await attend(f.gymId, f.parent.id, '2026-10-01T10:00:00Z');
+    await attend(f.gymId, f.grown.id, '2026-10-02T10:00:00Z');
+    await attend(f.gymId, f.other.id, '2026-10-03T10:00:00Z');
+    await attend(foreign.gymId, foreign.child.id, '2026-10-04T10:00:00Z');
+    const { data } = await progress(f, f.principal('payer'), f.child.id);
+    expect(data.activity).toEqual({ from: '2025-10-30', to: '2026-10-29', total: 5, thisWeek: 3, streakWeeks: 2, days: [
+      { date: '2025-10-30', count: 1 }, { date: '2026-10-20', count: 1 }, { date: '2026-10-27', count: 2 }, { date: '2026-10-29', count: 1 }] });
+    const listed = portalContracts.attendance.response.parse(await (await services.app(f.gymId, f.principal('payer'))
+      .request(attendancePath(f.child.id, '?since=2025-10-30T00:00:00Z'))).json());
+    expect(listed.pagination.total).toBe(data.activity.total);
+    // The payer reads each member of the household on their own, and the adult only themselves.
+    expect((await progress(f, f.principal('payer'), f.parent.id)).data.activity).toEqual(activityOf({ date: '2026-10-01', count: 1 }));
+    expect((await progress(f, f.principal('adult'), f.grown.id)).data.activity).toEqual(activityOf({ date: '2026-10-02', count: 1 }));
+    for (const [gymId, principal, memberId] of [[f.gymId, f.principal('neighbour'), f.child.id], [f.gymId, f.principal('adult'), f.child.id],
+      [f.gymId, f.principal('payer'), f.other.id], [f.gymId, f.principal('payer'), foreign.child.id], [f.gymId, foreign.principal('payer'), foreign.child.id],
+      [f.gymId, foreign.principal('payer'), f.child.id]] as const) {
+      const refused = await services.app(gymId, principal).request(`/api/portal/members/${memberId}/progress`);
+      expect(refused.status).toBe(404);
+      expect(await refused.text()).not.toMatch(/activity|2026-10/);
+    }
   });
   it('keeps other households and gyms out of progress and attendance', async () => {
     const f = await portalFixture(factory), foreign = await portalFixture(factory);

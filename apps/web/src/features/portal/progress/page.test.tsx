@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { answer, portalTestCache, storedFor, stubHouseholdLists } from '../household/test-cache.test-helper.js';
@@ -17,9 +17,11 @@ const progress = {
   ranks: [{ id: first, name: 'First', color: '#ffffff', subRanks: [{ id: 'one', name: 'One stripe' }] }, { id: second, name: 'Second', color: '#0000ff', subRanks: [] }],
   criteria: [{ programId: program, rankId: second, criterionId: 'classes-since-promotion', labelKey: 'ranks/ranks:classes', current: 1, required: 2, eligible: false }],
   hasRankedPrograms: true,
+  activity: { from: '2025-10-30', to: '2026-10-29', days: [{ date: '2026-10-11', count: 1 }, { date: '2026-10-28', count: 2 }], total: 3, thisWeek: 2, streakWeeks: 1 },
 };
+const emptyYear = { from: '2025-10-30', to: '2026-10-29', days: [], total: 0, thisWeek: 0, streakWeeks: 0 };
 /** A member with no ranked program or promotion, in a gym that has ranks or has none. */
-const nothing = (hasRankedPrograms: boolean) => ({ history: [], programs: [], ranks: [], criteria: [], hasRankedPrograms });
+const nothing = (hasRankedPrograms: boolean) => ({ history: [], programs: [], ranks: [], criteria: [], hasRankedPrograms, activity: emptyYear });
 const awaiting = 'Attendance history. Rank progress will show here after training in a program that has ranks.';
 const visitsHelp = 'Visits show here after a check-in.';
 const rankHelp = 'Visits show here after a check-in, along with rank progress in any program that has ranks.';
@@ -62,6 +64,24 @@ describe('portal progress', () => {
     await screen.findByText('Class · Grappling');
     expect(client.attendance).toHaveBeenLastCalledWith(child, 1, 'household');
     expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull();
+  });
+  it("draws the chosen member's year of visits from the progress answer, and none for a member who never visited", async () => {
+    const user = userEvent.setup(); page();
+    await screen.findByText('No attendance recorded yet');
+    expect(screen.queryByRole('grid')).toBeNull();
+    await user.selectOptions(screen.getByLabelText('Progress for'), child);
+    const grid = await screen.findByRole('grid', { name: 'Visits by day' });
+    expect(within(grid).getByRole('gridcell', { name: 'Wednesday, October 28, 2026: 2 visits' })).toBeDefined();
+    expect(screen.getByText('This week').parentElement!.textContent).toContain('2 visits');
+    expect(screen.getByText('Last 12 months').parentElement!.textContent).toContain('3 visits');
+  });
+  it('shows an empty year to a member whose visits are all older', async () => {
+    client.progress.mockResolvedValue(answer(nothing(false)));
+    client.attendance.mockResolvedValue({ data: [visit(1)], pagination: { limit: 20, offset: 0, total: 1 }, householdId: 'household' });
+    page();
+    await screen.findByRole('grid', { name: 'Visits by day' });
+    expect(screen.getByText('No visits in the last 12 months.')).toBeDefined();
+    expect(screen.getByText('No streak yet')).toBeDefined();
   });
   it('names a visit without a class by where it came from', async () => {
     const rows = [

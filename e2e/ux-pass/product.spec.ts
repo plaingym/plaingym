@@ -121,6 +121,14 @@ test('capture the seeded product screens in both themes and densities, in each l
               // The board lays its rows out again for the room the switcher leaves, as after a resize.
               await page.evaluate(() => { dispatchEvent(new Event('resize')); });
             }
+            if (key === 'portal') {
+              // The student's year of attendance, under the ranks and promotions that fill the page's first screen.
+              const year = page.locator('main section').filter({ has: page.getByRole('grid') });
+              await expect(year.getByRole('gridcell').first()).toBeVisible();
+              await year.evaluate(element => element.scrollIntoView({ block: 'start' }));
+              await page.evaluate(() => scrollBy(0, -96));
+              await settle(page);
+            }
             if (key === 'credentials') {
               // The report's rows, from its first, rather than its filters: the lapsed and expiring come first.
               const table = page.locator('main table').first();

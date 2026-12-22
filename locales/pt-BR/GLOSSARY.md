@@ -39,6 +39,7 @@ it: **Cancelar reserva** → "Cancelar reserva de {name}", **Presente** → "Mar
 | lead / prospect / visitor | lead / interessado / visitante |
 | announcement | comunicado |
 | rank / belt / promotion | graduação / faixa / promoção de graduação |
+| streak (weeks in a row with a visit) | sequência |
 | leaderboard | ranking |
 | gym displays / round timer | telas da academia / cronômetro de rounds |
 | member portal | portal do aluno |

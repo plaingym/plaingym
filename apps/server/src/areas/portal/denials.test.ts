@@ -31,7 +31,7 @@ const mappers: Record<string, (householdScope: typeof forHousehold) => Promise<u
   'portal bookings': scope => createPortalBookingService({ households, householdScope: scope }).list(identity, { limit: 20, offset: 0 }, memberId),
   'portal check-in': scope => createPortalCheckinService({ households, householdScope: scope, codes: () => undefined }).read(identity, memberId),
   'portal household': scope => createPortalHouseholdService({ households, householdScope: scope }).household(identity),
-  'portal progress': scope => createPortalProgressService({ households, householdScope: scope, ranks: () => ({}) as RanksService }).progress(identity, memberId),
+  'portal progress': scope => createPortalProgressService({ households, householdScope: scope, ranks: () => ({}) as RanksService }).progress(identity, memberId, { now: new Date(), timezone: 'UTC' }),
   'portal schedule': scope => createPortalScheduleService({ households, householdScope: scope }).members(identity),
   'household attendance': scope => createAttendanceQueries({ householdScope: scope }).history({ kind: 'household', identity }, { memberId }, { limit: 20, offset: 0 }),
   'signed-link pages': scope => createLinkPageService({ scope, waivers: {} as never, checkout: {} as never }).read(linkContext),

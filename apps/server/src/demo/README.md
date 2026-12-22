@@ -598,8 +598,15 @@ Runtime and shared composition use these exports:
   join page shows the note on its `continue` and `cancelled` steps.
 - `createSeedCommand()` for the CLI registry and a root `pnpm seed <gym-uuid> [--flavour <id>]` script.
   `runSeeds(context)` applies the shared steps (members, billing, waivers, the student's portal setup, SMS, display
-  settings, member notes, website design, class pack and discount), then the flavour steps (foundation, staff, mat, the student's training, website, private lesson, cover,
+  settings, member notes, website design, class pack and discount), then the flavour steps (foundation, staff, mat, the student's training, the attendance year, website, private lesson, cover,
   private lesson booking, credentials and display content seeds); see **Flavours**.
+  The attendance year seed (`seed/attendance-year.ts`) gives the sample members who train, and the one-click student,
+  older visits back to a year before the seed, or to the day they joined (the student's go back the whole year), so
+  the attendance heatmaps are filled for the owner, coach and student logins. They sit at the flavour's class times,
+  up to four a week with a week off now and then, and end where the recorded classes begin. They are written directly,
+  in one transaction with one audit row, as imported visits in no class or program: they count toward no promotion,
+  credit, leaderboard or display milestone. Each has a source key made of its member and time, so a retry adds only
+  what is missing.
   The credentials seed (`seed/credentials.ts`) writes its rows directly in one transaction, only in a gym with no
   credential type yet: a restricted **Background check** (provider and reference only), a **Safeguarding course**
   (needed to coach classes with the flavour's kids tag, `required_to_coach` `tags`) and **First aid** (members and

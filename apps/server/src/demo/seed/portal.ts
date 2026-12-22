@@ -205,7 +205,8 @@ async function progress(scope: typeof forGym, ranks: ReturnType<typeof createRan
   }
   const at = settableClock(now), attendance = createAttendanceService({ scope, clock: at }), target = 4 * studentClassesPerWeek;
   // A retry finishes a partial run; a later rerun, whose weeks have shifted, adds nothing once the target is reached.
-  const visited = new Set((await attendance.list(gymId, { memberId, limit: 100, offset: 0 })).data.map(row => row.sessionId));
+  // Their visits without a class (this week's open training, the older year) take none of these places.
+  const visited = new Set((await attendance.list(gymId, { memberId, limit: 100, offset: 0 })).data.flatMap(row => row.sessionId ?? []));
   const weeks = new Map<number, ClassSession[]>();
   for (const row of past) {
     const index = Math.floor((now.getTime() - Date.parse(row.startsAt)) / (7 * day));

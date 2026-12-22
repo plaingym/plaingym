@@ -14,6 +14,7 @@ import {
   waiverSignatureResponseSchema, waiverSignRequestSchema, waiverTemplateSchema,
   waiverUploadRequestSchema, waiverUploadResponseSchema,
 } from './waivers.js';
+import { attendanceActivitySchema } from './attendance.js';
 import { memberBookingSchema } from './bookings.js';
 import { paymentMethodTypeSchema } from './billing/payments.js';
 import { rankSchema } from './ranks.js';
@@ -163,10 +164,13 @@ export const portalProgressProgramSchema = z.strictObject({
   id: idSchema, name: z.string().min(1), current: portalRankStepSchema.nullable(), next: portalRankStepSchema.nullable(),
 });
 export const portalProgressRankSchema = rankSchema.pick({ id: true, name: true, color: true, subRanks: true });
-/** hasRankedPrograms says whether the gym has any active program whose rank system has ranks, whatever the member has done. */
+/**
+ * hasRankedPrograms says whether the gym has any active program whose rank system has ranks, whatever the member has done.
+ * activity is the member's last twelve months of visits by day, whatever their program.
+ */
 export const portalMemberProgressResponseSchema = z.strictObject({
   data: portalProgressResponseSchema.shape.data.extend({ programs: z.array(portalProgressProgramSchema), ranks: z.array(portalProgressRankSchema),
-    hasRankedPrograms: z.boolean() }),
+    hasRankedPrograms: z.boolean(), activity: attendanceActivitySchema }),
 });
 export const portalScheduleContracts = {
   members: { method: 'get', path: '/api/portal/schedule/members', permission: { kind: 'member', capability: 'bookings.self' }, response: portalAnswerSchema(portalScheduleMembersResponseSchema) },

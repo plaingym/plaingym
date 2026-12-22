@@ -28,7 +28,8 @@ for (const width of [360, 1280]) {
       }], { limit: 100, offset: 0, total: 1 });
       if (path.endsWith('/waivers/pending')) return answer([], { limit: 1, offset: 0, total: 2 });
       if (path === '/api/portal/invoices') { invoiceReads++; return answer([], { limit: 1, offset: 0, total: 1 }); }
-      if (path.endsWith('/progress')) return answer({ history: [], hasRankedPrograms: true,
+      if (path.endsWith('/progress')) return answer({ history: [], hasRankedPrograms: true, activity: { from: '2025-12-02', to: '2026-12-01',
+        days: [{ date: '2025-12-31', count: 1 }, { date: '2026-01-01', count: 3 }, { date: '2026-12-01', count: 2 }], total: 6, thisWeek: 2, streakWeeks: 1 },
         programs: [{ id: programId, name: 'Grappling', current: { rankId: firstRank, subRank: 0 }, next: { rankId: nextRank, subRank: 0 } }],
         ranks: [{ id: firstRank, name: 'First', color: '#ffffff', subRanks: [] }, { id: nextRank, name: 'Second', color: '#0000ff', subRanks: [] }],
         criteria: [{ programId, rankId: nextRank, criterionId: 'classes', labelKey: 'ranks/ranks:classes', current: 4, required: 10, eligible: false }],
@@ -47,6 +48,17 @@ for (const width of [360, 1280]) {
     await info.attach('portal-home-' + width, { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' });
     await page.goto(gymOrigin + '/portal/progress');
     await expect(page.getByText('Evening fundamentals · Grappling')).toBeVisible();
+    // The year of visits is one Tab stop: the arrow keys and a tap choose a day, whose visits the line under it words.
+    const days = page.getByRole('grid', { name: 'Visits by day' }).getByRole('gridcell'), chosen = page.getByTestId('heatmap-chosen');
+    await expect(days).toHaveCount(365);
+    await days.last().focus();
+    await expect(chosen).toHaveText('Tuesday, December 1, 2026: 2 visits');
+    await page.keyboard.press('ArrowUp');
+    await expect(chosen).toHaveText('Monday, November 30, 2026: No visits');
+    await days.and(page.getByLabel('Thursday, January 1, 2026: 3 visits')).click();
+    await expect(chosen).toHaveText('Thursday, January 1, 2026: 3 visits');
+    await page.getByText('Show as a table', { exact: true }).click();
+    await expect(page.getByRole('row', { name: 'Wednesday, December 31, 2025 1' })).toBeVisible();
     await accessibleLayout(page, info, 'portal-named-attendance-' + width);
     await info.attach('portal-named-attendance-' + width, { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' });
     const previousReads = invoiceReads; role = 'member';
