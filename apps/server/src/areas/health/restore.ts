@@ -97,6 +97,14 @@ export async function restoreCheckUnstarted(queue: PostgresJobs, check: { gymId:
 }
 
 /**
+ * The restores of the gym's payment checks that are queued or running, a busy check's follow-up among them. `undefined`
+ * is a check that names no restore, and so checks the latest.
+ */
+export async function restoreChecksUnfinished(queue: PostgresJobs, gymId: string): Promise<(string | undefined)[]> {
+  return (await queue.unfinishedPayloads(restoreCheckJob, { gymId })).map(job => (job.payload as { restoreId?: string }).restoreId);
+}
+
+/**
  * A snapshot holds its own backup run, and a manual backup's job, as running. After the restore the snapshot's run
  * counts as succeeded (this restore just verified it), any other running run failed, and a backup job the snapshot
  * caught running failed and acknowledged. Changes only running rows, so a resumed restore can repeat it.

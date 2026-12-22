@@ -383,9 +383,9 @@ its latest restore) and `check`:
 
 | `check` | Meaning |
 | :--- | :--- |
-| `waiting` | The check hasn't finished. A suspended gym's runs once it is resumed. |
+| `waiting` | The check hasn't finished: it is queued or running. A suspended gym's runs once it is resumed. |
 | `clear` | Every payment since the moment is accounted for. |
-| `needs_attention` | The check found payments to settle, couldn't read Stripe or the gym's key, or read another Stripe account mode than the one saved now. The gym's staff see it in Go live. |
+| `needs_attention` | The check found payments to settle, couldn't read Stripe or the gym's key, or read another Stripe account mode than the one saved now. The gym's staff see it in Go live. Also a check that stopped without a result, with none left queued or running: the gym's staff choose **Check restored payments again** there. |
 | `no_stripe_key` | The gym has no Stripe key and its records refer to no Stripe payment. |
 | `not_covered` | Other gyms were covered for the latest restore and this one wasn't: run the command again with that moment, with the app stopped. |
 | `not_restored` | No restore has reached this gym. |

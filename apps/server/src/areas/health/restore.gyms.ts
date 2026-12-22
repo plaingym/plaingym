@@ -11,7 +11,8 @@ import { withJobTransaction } from '../../infra/jobs/index.js';
 import { PostgresJobs } from '../../infra/jobs/postgres.js';
 import { readRestoreCheck, readSavedStripeMode, restoreCheckCoversStripe } from '../settings/go-live.restore.js';
 import { countAppSessions, drainAppSessions, recordGymRestore } from './backups.database.js';
-import { queueRestoreCheck, recordRestoreCheckRequest, restoreCheckUnstarted } from './restore.js';
+import { restoreCheckHeld } from './restore.billing-lease.js';
+import { queueRestoreCheck, recordRestoreCheckRequest, restoreChecksUnfinished, restoreCheckUnstarted } from './restore.js';
 
 /**
  * Columns the migrations keep and the schema leaves out, since the previous release still selects them. A test compares
@@ -207,7 +208,10 @@ function createRestoredGyms(connection: Connection, options: RestoredGymsOptions
       await assertThisSchema();
       const found = [];
       for (const { createdAt, ...gym } of await list()) {
-        found.push({ createdAt, ...await scope.forGym(gym.gymId, async tx => {
+        const probe = async () => ({ queued: await restoreChecksUnfinished(queue, gym.gymId), held: await restoreCheckHeld(connection.sql, gym.gymId) });
+        // Looked for before the report is read, so a check that finishes in between isn't missed by both.
+        const before = await probe();
+        const readGym = () => scope.forGym(gym.gymId, async tx => {
           const { restore, request, report } = await readRestoreCheck(tx);
           const restores = await readRestores(tx), record = restores.find(row => row.restoreAuditId === restore?.id);
           const [stored] = await tx.select({ stripeConfig: gyms.stripeConfig }).from(gyms).where(eq(gyms.id, gym.gymId));
@@ -215,14 +219,23 @@ function createRestoredGyms(connection: Connection, options: RestoredGymsOptions
           const settled = report?.unresolved === 0 && restoreCheckCoversStripe(report, stripe, await readSavedStripeMode(tx));
           const check: GymCheck = !restore ? 'not_restored' : !report ? 'waiting' : !settled ? 'needs_attention' : stripe ? 'clear' : 'no_stripe_key';
           return { ...gym, status: gym.status as GymStatus, check, restores, restoredAt: record?.completedAt,
-            restoredTo: (request?.after as { snapshotAt?: string } | undefined)?.snapshotAt ?? null };
-        }) });
+            restoredTo: (request?.after as { snapshotAt?: string } | undefined)?.snapshotAt ?? null, restoreId: restore?.id };
+        });
+        let read = await readGym();
+        // Without a report, one follows only from a check of this restore. A rerun may also have started since the first look.
+        const live = ({ queued, held }: typeof before) => held || queued.some(id => id === undefined || id === read.restoreId);
+        if (read.check === 'waiting' && !live(before) && !live(await probe())) {
+          // A rerun may also have finished between the two looks, so only a report still missing means the check stopped.
+          read = await readGym();
+          if (read.check === 'waiting') read = { ...read, check: 'needs_attention' };
+        }
+        found.push({ createdAt, ...read });
       }
       const latest = found.flatMap(gym => gym.restoredAt ? [{ at: gym.restoredAt.getTime(), to: gym.restoredTo }] : [])
         .reduce<{ at: number; to: string | null } | undefined>((newest, restore) => newest && newest.at >= restore.at ? newest : restore, undefined);
       // The latest restore's own time covers one this command didn't make, whose record doesn't say its moment.
       const first = latest ? Math.min(latest.at, latest.to ? firstCovered(found, new Date(latest.to)) : Infinity) : -Infinity;
-      return found.map(({ createdAt, restores, restoredAt: _restoredAt, ...gym }) =>
+      return found.map(({ createdAt, restores, restoredAt: _restoredAt, restoreId: _restoreId, ...gym }) =>
         latest && gym.restoredTo !== latest.to && (restores.length > 0 || createdAt.getTime() <= first) ? { ...gym, check: 'not_covered' } : gym);
     },
   };

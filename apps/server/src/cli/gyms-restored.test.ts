@@ -27,6 +27,18 @@ import { createGymSettingsAccessor } from '../areas/settings/settings.js';
 import { createGoLiveService } from '../areas/settings/go-live.js';
 import { createGymStatusService } from '../areas/operator/status.js';
 import { createRestoredSubcommand } from './gyms-restored.js';
+import type * as BillingLease from '../areas/health/restore.billing-lease.js';
+
+// Lets a test act around each look `--status` takes at a gym's lease.
+const lease = vi.hoisted(() => ({ around: undefined as undefined | ((gymId: string, look: () => Promise<boolean>) => Promise<boolean>) }));
+vi.mock('../areas/health/restore.billing-lease.js', async importOriginal => {
+  const actual = await importOriginal<typeof BillingLease>();
+  const restoreCheckHeld: typeof actual.restoreCheckHeld = (sql, gymId) => {
+    const look = () => actual.restoreCheckHeld(sql, gymId);
+    return lease.around ? lease.around(gymId, look) : look();
+  };
+  return { ...actual, restoreCheckHeld };
+});
 
 const db = useTestDatabase(), factory = createFactories(db), clock = new TestClock('2028-03-01T17:00:00Z');
 // A database no pool of this process has opened, for the command's own count of app sessions.
@@ -73,7 +85,7 @@ function app(payments: Parameters<typeof createChargeRunner>[0]['payments'] = as
   const runner = createChargeRunner({ scope, clock, settings, jobs: queue, transitions: createInvoiceTransitions({ scope, clock }), payments });
   for (const job of createRunnerJobs(() => runner, settings, lease, async () => [])) queue.handle(job.id, job.handler);
   const goLive = createGoLiveService({ scope, clock, smtpConfigured: async () => true, restoreCheckLease: lease });
-  return { queue, goLive, check: async () => { while (await queue.runNext()) { /* Every due check. */ } },
+  return { queue, goLive, runner, check: async () => { while (await queue.runNext()) { /* Every due check. */ } },
     turnOn: async (gymId: string) => goLive.update({ gymId, actor: { kind: 'system' } }, { revision: (await goLive.checklist(gymId)).revision, ...on, memberSmsEnabled: false }) };
 }
 /** As the runtime resolves a gym's Stripe: `unavailable` for one with no settings, and another error for unreadable ones. */
@@ -341,6 +353,93 @@ describe('gyms restored', () => {
     const status = await run(['--status']);
     expect(status.code).toBe(0);
     expect(status.gyms.get(gymA)).toMatchObject({ ...on, restoredTo: null, check: 'not_restored' });
+  });
+});
+
+describe('gyms restored --status says waiting only while a check is queued or running', () => {
+  const checks = async (args = ['--status']) => {
+    const result = await run(args);
+    return { code: result.code, checks: [gymA, gymB].map(gymId => result.gyms.get(gymId)!.check) };
+  };
+  const setJobs = (gymId: string, values: Partial<typeof jobs.$inferInsert>) => scope(gymId, tx => tx.update(jobs).set(values));
+  const held = createRestoreCheckLease(() => db.appUrl);
+  beforeEach(async () => { expect((await confirm()).code).toBe(0); });
+
+  it.each(['pending', 'running'] as const)('while its job is %s', async status => {
+    await setJobs(gymA, { status });
+    expect(await checks()).toEqual({ code: 4, checks: ['waiting', 'waiting'] });
+  });
+
+  it('while the follow-up of a check that found another one busy is queued', async () => {
+    const running = app(fromSettings);
+    await held(gymA, () => running.check());
+    const queued = (await stored(gymA)).jobs;
+    expect(queued.map(job => job.status).sort()).toEqual(['pending', 'succeeded']);
+    expect(await checks()).toEqual({ code: 4, checks: ['waiting', 'no_stripe_key'] });
+  });
+
+  it('while a staff rerun holds the lease, and not once it stopped without a report or a job', async () => {
+    await app(fromSettings).check();
+    expect(await checks()).toEqual({ code: 0, checks: ['no_stripe_key', 'no_stripe_key'] });
+    let during: Awaited<ReturnType<typeof checks>> | undefined;
+    const goLive = createGoLiveService({ scope, clock, smtpConfigured: async () => true, restoreCheckLease: held,
+      restoreCheck: async () => { during = await checks(); throw new Error('stopped'); } });
+    const list = await goLive.checklist(gymA);
+    await expect(goLive.rerunReconciliation({ gymId: gymA, actor: { kind: 'system' } },
+      { revision: list.revision, restoreId: list.restoreReconciliation!.restoreId })).rejects.toMatchObject({ code: 'unavailable' });
+    expect(during).toEqual({ code: 4, checks: ['waiting', 'no_stripe_key'] });
+    const before = await everything();
+    expect(await checks()).toEqual({ code: 3, checks: ['needs_attention', 'no_stripe_key'] });
+    expect(await everything()).toEqual(before);
+  });
+
+  it('not when a staff rerun starts and finishes while the command is looking', async () => {
+    const running = app(fromSettings);
+    await running.check();
+    let entered!: () => void, finish!: () => void;
+    const started = new Promise<void>(resolve => { entered = resolve; }), released = new Promise<void>(resolve => { finish = resolve; });
+    const goLive = createGoLiveService({ scope, clock, smtpConfigured: async () => true, restoreCheckLease: held,
+      restoreCheck: async (gymId, snapshotAt, restoreId) => {
+        entered();
+        await released;
+        return (await running.runner.postRestore(gymId, snapshotAt, restoreId))!;
+      } });
+    const list = await goLive.checklist(gymA);
+    let looks = 0, rerun: Promise<unknown> | undefined;
+    // The rerun takes the lease after the first look and has written its report before the second.
+    lease.around = async (gymId, look) => {
+      if (gymId !== gymA) return look();
+      if (++looks === 1) {
+        const before = await look();
+        rerun = goLive.rerunReconciliation({ gymId: gymA, actor: { kind: 'system' } },
+          { revision: list.revision, restoreId: list.restoreReconciliation!.restoreId });
+        await started;
+        return before;
+      }
+      finish();
+      await rerun;
+      return look();
+    };
+    try { expect(await checks()).toEqual({ code: 0, checks: ['no_stripe_key', 'no_stripe_key'] }); }
+    finally { lease.around = undefined; finish(); }
+    expect(looks).toBe(2);
+  });
+
+  it('not after its job failed its last attempt, whatever another gym has queued or running', async () => {
+    await setJobs(gymA, { status: 'failed' });
+    expect(await checks()).toEqual({ code: 3, checks: ['needs_attention', 'waiting'] });
+    await held(gymB, async () => expect(await checks()).toEqual({ code: 3, checks: ['needs_attention', 'waiting'] }));
+  });
+
+  it('not for a job of an earlier restore', async () => {
+    clock.advance(60_000);
+    expect((await run(['2028-03-01T15:00:00.000Z', '--confirm'])).code).toBe(0);
+    const { restores } = await stored(gymA);
+    const newest = restores.reduce((latest, restore) => restore.completedAt > latest.completedAt ? restore : latest);
+    for (const job of (await stored(gymA)).jobs)
+      if ((job.payload as { value: { restoreId: string } }).value.restoreId === newest.restoreAuditId)
+        await scope(gymA, tx => tx.update(jobs).set({ status: 'failed' }).where(eq(jobs.id, job.id)));
+    expect(await checks()).toEqual({ code: 3, checks: ['needs_attention', 'waiting'] });
   });
 });
 

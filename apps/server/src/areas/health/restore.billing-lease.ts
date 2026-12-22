@@ -8,6 +8,18 @@ export class RestoreCheckBusyError extends Error {
   constructor() { super('Restore reconciliation is already running'); this.name = 'RestoreCheckBusyError'; }
 }
 export type RestoreCheckLease = <T>(gymId: string, action: () => Promise<T>) => Promise<T>;
+/** Queued checks and explicit reruns share one lease for the gym. */
+const leaseKey = (gymId: string) => `billing.runner.restore:${gymId}`;
+
+/** Whether a check of the gym holds the lease, read from the lock list: taking the lock to find out could turn a check away. */
+export async function restoreCheckHeld(sql: ReturnType<typeof openConnection>['sql'], gymId: string): Promise<boolean> {
+  // The list splits an advisory lock's 64-bit key into two unsigned halves.
+  const [found] = await sql<{ held: boolean }[]>`select exists(select 1 from pg_locks
+    where locktype = 'advisory' and granted and objsubid = 1
+      and database = (select oid from pg_database where datname = current_database())
+      and ((classid::bigint << 32) | objid::bigint) = hashtextextended(${leaseKey(gymId)}, 0)) as held`;
+  return found!.held;
+}
 
 /** One running check per gym, released on completion or process death, with no age-based takeover. */
 export function createRestoreCheckLease(url: () => string | undefined = () => process.env.DATABASE_URL): RestoreCheckLease {
@@ -19,8 +31,7 @@ export function createRestoreCheckLease(url: () => string | undefined = () => pr
     try {
       const session = await connection.sql.reserve();
       try {
-        // Queued checks and explicit reruns share one lease for the gym.
-        const key = `billing.runner.restore:${gymId}`;
+        const key = leaseKey(gymId);
         const [lease] = await session<{ acquired: boolean }[]>`select pg_try_advisory_lock(hashtextextended(${key}, 0)) as acquired`;
         if (!lease?.acquired) throw new RestoreCheckBusyError();
         try { return await action(); }

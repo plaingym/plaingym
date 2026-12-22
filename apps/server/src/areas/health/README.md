@@ -54,7 +54,9 @@ database was restored again.
 read the migrations' journal. Columns the migrations keep and the schema leaves out go in
 `undeclaredColumns`; `cli/gyms-restored.test.ts` fails on a migrated database while one is
 missing from it. `--status` reads a gym's check with go-live's own readers
-(`areas/settings/go-live.restore.ts`).
+(`areas/settings/go-live.restore.ts`). Without a report it says `waiting` only while a
+check of that restore is queued or running, or one holds the gym's restore lease, which
+it reads from `pg_locks` so that looking never turns a check away.
 
 ## Startup and the activity monitor
 
