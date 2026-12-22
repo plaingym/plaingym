@@ -161,7 +161,7 @@ describe.each(['fake', 'postgres'] as const)('%s atomic erasure', kind => {
       options: { idempotencyKey: `redact:${erasure.id}`, maxAttempts: 12, timezone: 'UTC' }, runAt: new Date(clock.now().getTime() + 60_000) });
     else expect((await redactions(customerId))[0]).toMatchObject({ name: redactCustomerJob, maxAttempts: 12,
       payload: { timezone: 'UTC', value: { customerId } }, runAt: new Date(clock.now().getTime() + 60_000) });
-    expect(server.redactCustomer).toHaveBeenCalledExactlyOnceWith(gymId, customerId);
+    expect(server.redactCustomer).toHaveBeenCalledExactlyOnceWith(gymId, customerId, { immediate: true });
     // One detach per revoked card (key `detach:<card>`, 12 attempts, billing details cleared first), and one release of the
     // photo and signature image, a minute after the inline attempt.
     expect((await database.forGym(gymId, tx => tx.select().from(paymentMethods).where(inArray(paymentMethods.id, cards.map(card => card.id)))))

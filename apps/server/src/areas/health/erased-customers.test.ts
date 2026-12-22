@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
 import { OpenAPIHono } from '@hono/zod-openapi';
-import { eq, inArray } from 'drizzle-orm';
-// eslint-disable-next-line database/system-tables -- Fail and inspect the durable erasure jobs the tile and its confirmation settle.
-import { auditEvents, erasureBillingEmailClears, households, jobs as jobRows, uuidv7 } from '@plaingym/db';
+import { asc, eq, inArray } from 'drizzle-orm';
+// eslint-disable-next-line database/system-tables -- Fail and inspect the durable erasure jobs the tile and its confirmation settle, and store or clear the gym's Stripe settings.
+import { auditEvents, erasureBillingEmailClears, erasureCustomerRedactions, gyms, households, jobs as jobRows, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { AppError, errorResponse, staffRoles, type StaffRole } from '@plaingym/shared';
@@ -11,14 +11,17 @@ import { confirmErasedCustomerResponseSchema, healthContracts, healthTileSchema 
 import type { RequestEnvironment } from '../../core/context.js';
 import { TestClock } from '../../core/clock.js';
 import { createServerRegistry } from '../../core/registry.js';
+import { JobDeferred } from '../../infra/jobs/index.js';
 import { PostgresJobs } from '../../infra/jobs/postgres.js';
 import { CustomerDeleted, FakePayments } from '../../infra/payments/index.js';
-import { createCustomersService } from '../billing/customers.js';
+import { createCustomersService, recordCustomerUnlinks } from '../billing/customers.js';
+import { recordStripeSave } from '../billing/stripe-writes.js';
 import { authorize } from '../staff/auth.permissions.js';
 import { createMembersService } from '../members/members.js';
 import { createErasureJobs } from '../members/members.routes.js';
-import { billingEmailMaxResets, billingEmailResetDelayMs, clearBillingEmailJob, givenUpRetryDelayMs, queueEarlierRedactions, redactCustomerJob } from '../members/erasure-redaction.js';
-import { billingEmailRetriedAction, customerConfirmedAction, customerRedactionRetriedAction } from '../members/erasure-redaction.query.js';
+import { billingEmailMaxResets, billingEmailResetDelayMs, clearBillingEmailJob, endErasedCustomerLinks, givenUpRetryDelayMs, guardRedaction, queueEarlierRedactions, redactCustomerJob } from '../members/erasure-redaction.js';
+import { billingEmailRetriedAction, billingEmailSkippedAction, customerConfirmedAction, customerRedactionRetriedAction } from '../members/erasure-redaction.query.js';
+import { recordStripeDisconnect } from '../settings/stripe-disconnected.js';
 import { createHealthService } from './status.js';
 import { createStatusProviders } from './status.providers.js';
 import { createStatusRoutes } from './status.routes.js';
@@ -162,6 +165,180 @@ describe('a given-up clear of a household\'s customer', () => {
     await g.service.eraseMember({ gymId: g.gymId, actor: { kind: 'system' } }, next.id, { revision: 1 }, { jobs: g.jobs, timezone: 'UTC' });
     await g.giveUp(clearBillingEmailJob);
     expect((await g.tile()).details).toMatchObject({ abandoned: 1, customers: [{ customerId: fresh }] });
+  });
+});
+
+/** Stores what a saved Stripe key or the owner's disconnect leaves behind. */
+const connect = (g: Gym, connected: boolean) => database.forGym(g.gymId, async tx => {
+  await tx.update(gyms).set({ stripeConfig: connected ? 'stored' : null }).where(eq(gyms.id, g.gymId));
+  const audit = { id: uuidv7(), occurredAt: g.clock.now() };
+  await recordStripeSave(tx, g.gymId, { auditId: audit.id, before: connected ? null : 'live', after: connected ? 'live' : null });
+  if (!connected) await recordStripeDisconnect(tx, g.gymId, audit);
+});
+/** Starts a customer generation for the household, as every unlink does, and leaves it with no customer. */
+const unlink = (g: Gym, householdId: string) => database.forGym(g.gymId, async tx => {
+  await tx.update(households).set({ stripeCustomerId: null }).where(eq(households.id, householdId));
+  await endErasedCustomerLinks(tx, g.gymId, [householdId], g.clock.now());
+  await recordCustomerUnlinks(tx, g.gymId, [{ householdId, generationId: uuidv7() }]);
+});
+const link = (g: Gym, householdId: string, stripeCustomerId: string) =>
+  database.forGym(g.gymId, tx => tx.update(households).set({ stripeCustomerId }).where(eq(households.id, householdId)));
+const storedClears = (g: Gym) => database.forGym(g.gymId, tx => tx.select().from(erasureBillingEmailClears).orderBy(asc(erasureBillingEmailClears.id)));
+const none = { status: 'healthy', details: { abandoned: 0, customers: [] } };
+
+describe('an erasure while Stripe is disconnected', () => {
+  /** A gym that disconnected Stripe, then erased a household's last member and one member of another household. */
+  async function disconnected() {
+    const g = await gym();
+    await connect(g, true);
+    await connect(g, false);
+    const erased = await erasure(g, false), kept = await erasure(g);
+    const calls: string[] = [];
+    /** Runs both erasure jobs as the worker does; the provider is there only while a key is stored. */
+    const run = async () => {
+      const provider = async (customerId: string) => {
+        const [row] = await database.forGym(g.gymId, tx => tx.select({ key: gyms.stripeConfig }).from(gyms).where(eq(gyms.id, g.gymId)));
+        if (!row?.key) throw new AppError('unavailable', 'Payments are not configured');
+        calls.push(customerId);
+        return customerId === erased.customerId ? erased.payments : kept.payments;
+      };
+      const handlers = createErasureJobs({ billingEmailSecret, jobs: g.jobs, scope: database.forGym,
+        redactCustomer: guardRedaction(async (_gym, customerId) => (await provider(customerId)).redactCustomer(customerId), { clock: g.clock, scope: database.forGym }),
+        clearBillingEmail: async (_gym, customerId, options) => (await provider(customerId)).clearCustomerEmail(customerId, options) });
+      const outcomes: string[] = [];
+      for (const name of [redactCustomerJob, clearBillingEmailJob]) {
+        const row = await g.job(name);
+        try {
+          await handlers.find(job => job.id === name)!.handler((row.payload as { value: unknown }).value,
+            { gymId: g.gymId, jobId: row.id, timezone: 'UTC', attempt: 1, clock: g.clock });
+          await database.forGym(g.gymId, tx => tx.update(jobRows).set({ status: 'succeeded' }).where(eq(jobRows.id, row.id)));
+          outcomes.push('done');
+        } catch (error) { if (!(error instanceof JobDeferred)) throw error; outcomes.push('waits'); }
+      }
+      return outcomes;
+    };
+    return { g, erased, kept, calls, run };
+  }
+  it('shows both as waiting for Stripe, only in their gym, and connecting the account finishes them', async () => {
+    const { g, erased, kept, calls, run } = await disconnected(), other = await gym();
+    await connect(other, true);
+    await connect(other, false);
+    expect(await run()).toEqual(['waits', 'waits']);
+    const tile = await g.tile();
+    expect(tile).toMatchObject({ status: 'warning', details: { abandoned: 0, waiting: 2, customers: [
+      { customerId: erased.customerId, household: null, waiting: true },
+      { customerId: kept.customerId, household: { id: kept.home.id, name: 'Silva family', memberId: kept.remaining!.id }, waiting: true }] } });
+    for (const customerId of [erased.customerId, kept.customerId]) expect(tile.message).toContain(customerId);
+    expect(tile.message).toContain('Stripe is disconnected');
+    expect(await other.tile()).toMatchObject(none);
+    for (const customerId of [erased.customerId, kept.customerId]) expect((await other.confirm(customerId)).status).toBe(404);
+    await connect(g, true);
+    expect(await g.tile()).toMatchObject(none);
+    expect(await run()).toEqual(['done', 'done']);
+    expect(calls).toEqual([erased.customerId, kept.customerId]);
+    expect(kept.payments.customer(kept.customerId)!.email).toBeNull();
+    // Nothing is left to wait for at the next disconnect.
+    await connect(g, false);
+    expect(await g.tile()).toMatchObject(none);
+  });
+  it('settles both once staff confirm them, and their waiting jobs end without calling Stripe when a key comes back', async () => {
+    const { g, erased, kept, calls, run } = await disconnected();
+    expect((await g.confirm(erased.customerId)).status).toBe(200);
+    expect((await g.tile()).details).toMatchObject({ waiting: 1, customers: [{ customerId: kept.customerId }] });
+    expect((await g.confirm(kept.customerId)).status).toBe(200);
+    expect(await g.tile()).toMatchObject(none);
+    expect(await g.audits(customerConfirmedAction)).toHaveLength(2);
+    expect((await g.confirm(erased.customerId)).status).toBe(404);
+    await connect(g, true);
+    expect(await run()).toEqual(['done', 'done']);
+    expect(calls).toEqual([]);
+    g.clock.advance(2 * givenUpRetryDelayMs);
+    expect(await g.sweep()).toBe(0);
+  });
+  it('tells one given up before from one that waits, and leaves out a customer another household uses now', async () => {
+    const { g, erased, kept } = await disconnected();
+    await g.giveUp(clearBillingEmailJob);
+    const tile = await g.tile();
+    expect(tile).toMatchObject({ status: 'error', details: { abandoned: 1, waiting: 1 } });
+    expect(tile.details!.customers).toEqual([{ customerId: kept.customerId, household: expect.objectContaining({ id: kept.home.id }) },
+      { customerId: erased.customerId, household: null, waiting: true }]);
+    await factory('households', g.gymId, { stripeCustomerId: erased.customerId });
+    expect((await g.tile()).details).toMatchObject({ abandoned: 1, customers: [{ customerId: kept.customerId }] });
+    expect((await g.confirm(erased.customerId)).status).toBe(404);
+  });
+  it('leaves the tile of a gym that never connected Stripe as it was', async () => {
+    const g = await gym(), f = await erasure(g, false);
+    await erasure(g);
+    expect(await g.tile()).toMatchObject(none);
+    expect((await g.confirm(f.customerId)).status).toBe(404);
+  });
+});
+
+describe('the customer a clear was queued for', () => {
+  it('is listed again once an import links it back after an unlink', async () => {
+    const g = await gym(), f = await erasure(g);
+    await g.giveUp(clearBillingEmailJob);
+    await unlink(g, f.home.id);
+    expect(await g.tile()).toMatchObject(none);
+    await link(g, f.home.id, f.customerId);
+    expect((await g.tile()).details).toMatchObject({ abandoned: 1, customers: [{ customerId: f.customerId, household: { id: f.home.id } }] });
+    expect(await storedClears(g)).toEqual([expect.objectContaining({ stripeCustomerId: f.customerId })]);
+    expect((await g.confirm(f.customerId)).status).toBe(200);
+    expect(await g.tile()).toMatchObject(none);
+  });
+  it('is never taken for the customer the household gets after its last member is erased, and is dropped once redacted', async () => {
+    const g = await gym(), f = await erasure(g), other = await gym(), theirs = await erasure(other);
+    await g.giveUp(clearBillingEmailJob);
+    // The payments of another gym, and of another household, keep their own.
+    const third = await erasure(g);
+    await g.service.eraseMember({ gymId: g.gymId, actor: { kind: 'system' } }, f.remaining!.id, { revision: 1 }, { jobs: g.jobs, timezone: 'UTC' });
+    const fresh = 'cus_' + uuidv7().replaceAll('-', '');
+    await factory('members', g.gymId, { householdId: f.home.id });
+    await link(g, f.home.id, fresh);
+    expect(await g.tile()).toMatchObject(none);
+    expect((await g.confirm(fresh)).status).toBe(404);
+    // Its redaction removes what the clear would have: the daily check drops the ID from both, and settles the clear.
+    await guardRedaction(async () => undefined, { clock: g.clock, scope: database.forGym })(g.gymId, f.customerId);
+    await database.forGym(g.gymId, tx => tx.update(jobRows).set({ status: 'succeeded' }).where(eq(jobRows.name, redactCustomerJob)));
+    await g.sweep();
+    expect(await database.forGym(g.gymId, tx => tx.select().from(erasureCustomerRedactions))).toEqual([expect.objectContaining({ stripeCustomerId: null })]);
+    const [dropped, untouched] = await storedClears(g);
+    expect(dropped).toMatchObject({ householdId: f.home.id, stripeCustomerId: null, skippedAt: g.clock.now() });
+    expect(untouched).toMatchObject({ householdId: third.home.id, stripeCustomerId: third.customerId, skippedAt: null });
+    expect(await storedClears(other)).toEqual([expect.objectContaining({ stripeCustomerId: theirs.customerId, skippedAt: null })]);
+    expect(await g.audits(billingEmailSkippedAction)).toEqual([expect.objectContaining({ actorKind: 'system', targetId: f.home.id })]);
+    expect(await g.tile()).toMatchObject(none);
+  });
+  it('stays with a clear queued after the customer was redacted, by a household that reused it', async () => {
+    const g = await gym(), first = await erasure(g, false);
+    await guardRedaction(async () => undefined, { clock: g.clock, scope: database.forGym })(g.gymId, first.customerId);
+    // Before the daily check drops the ID, another household gets the customer, with its own details, and its payer is erased.
+    g.clock.advance(60_000);
+    const home = await factory('households', g.gymId, { name: 'Souza family', email: address, stripeCustomerId: first.customerId });
+    const payer = await factory('members', g.gymId, { householdId: home.id, email: address });
+    await factory('members', g.gymId, { householdId: home.id });
+    await g.service.eraseMember({ gymId: g.gymId, actor: { kind: 'system' } }, payer.id, { revision: 1 }, { jobs: g.jobs, timezone: 'UTC' });
+    const payments = new FakePayments(g.gymId, g.clock);
+    payments.seedCustomer({ id: first.customerId, householdId: home.id, email: address, name: 'Souza family' });
+    // The check runs while the customer is unlinked: the earlier redaction didn't remove the later details.
+    await database.forGym(g.gymId, tx => tx.update(jobRows).set({ status: 'succeeded' }).where(eq(jobRows.name, redactCustomerJob)));
+    await unlink(g, home.id);
+    await g.sweep();
+    expect(await database.forGym(g.gymId, tx => tx.select().from(erasureCustomerRedactions))).toEqual([expect.objectContaining({ stripeCustomerId: null })]);
+    expect(await storedClears(g)).toEqual([expect.objectContaining({ stripeCustomerId: first.customerId, skippedAt: null })]);
+    await link(g, home.id, first.customerId);
+    await runClear(g, payments);
+    expect(payments.customer(first.customerId)!.email).toBeNull();
+    expect(await storedClears(g)).toEqual([expect.objectContaining({ clearedAt: g.clock.now(), skippedAt: null })]);
+  });
+  it('is unknown for a clear from before it was stored, which shows the household\'s customer until an unlink', async () => {
+    const g = await gym(), f = await erasure(g);
+    await database.forGym(g.gymId, tx => tx.update(erasureBillingEmailClears).set({ stripeCustomerId: null }));
+    await g.giveUp(clearBillingEmailJob);
+    expect((await g.tile()).details).toMatchObject({ abandoned: 1, customers: [{ customerId: f.customerId }] });
+    await unlink(g, f.home.id);
+    await link(g, f.home.id, f.customerId);
+    expect(await g.tile()).toMatchObject(none);
   });
 });
 

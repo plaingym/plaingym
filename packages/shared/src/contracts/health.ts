@@ -86,15 +86,18 @@ export const updateAvailableHealthDetailsSchema = z.strictObject({
 export const googleLoginHealthDetailsSchema = z.strictObject({ configured: z.boolean() });
 const stripeCustomerIdSchema = z.string().regex(/^cus_[A-Za-z0-9_]+$/).max(255);
 /**
- * Stripe customers that may still hold an erased person's details after the automatic cleanup gave up. `abandoned` counts
- * them all; `customers` lists the first of them. `household` is null for an erased household's customer, and names the
- * household to check for one it still uses, with a member whose page opens it. A response without `customers` comes from
- * an app that predates the list.
+ * Stripe customers that may still hold an erased person's details. `abandoned` counts those the automatic cleanup gave up.
+ * `waiting`, sent only when there are any, counts those whose cleanup waits because Stripe is disconnected: connecting the
+ * account again finishes them. `customers` lists the first of both, those given up first. `household` is null for an erased
+ * household's customer, and names the household to check for one it still uses, with a member whose page opens it. A
+ * response without `customers` comes from an app that predates the list.
  */
 export const customerRedactionsHealthDetailsSchema = z.strictObject({
   abandoned: count,
+  waiting: count.optional(),
   customers: z.array(z.strictObject({ customerId: stripeCustomerIdSchema,
-    household: z.strictObject({ id: idSchema, name: z.string(), memberId: idSchema.nullable() }).nullable() })).optional(),
+    household: z.strictObject({ id: idSchema, name: z.string(), memberId: idSchema.nullable() }).nullable(),
+    waiting: z.literal(true).optional() })).optional(),
 });
 export const updateAvailableHealthTileSchema =z.strictObject({ ...common, id: z.literal('update_available'), details: updateAvailableHealthDetailsSchema.nullable() });
 export const healthTileSchema = z.discriminatedUnion('id', [
@@ -269,8 +272,8 @@ export const healthContracts = {
     body: acknowledgeFailedJobsRequestSchema, response: acknowledgeFailedJobsResponseSchema },
   confirmErasedCustomer: { method: 'post', path: '/api/health/erased-customers/confirm', permission: manageSettings,
     description: 'Records that staff deleted an erased household\'s customer in Stripe, or removed an erased person\'s details from a '
-      + 'household\'s customer there, so the app stops trying. Only a customer the Erased customers in Stripe tile lists; any other '
-      + 'answers 404. Nothing is sent to Stripe.',
+      + 'household\'s customer there, so the app stops trying. Only a customer the Erased customers in Stripe tile lists, given up or '
+      + 'waiting for Stripe to be connected; any other answers 404. Nothing is sent to Stripe.',
     body: confirmErasedCustomerRequestSchema, response: confirmErasedCustomerResponseSchema },
 } as const satisfies Record<string, EndpointContract>;
 

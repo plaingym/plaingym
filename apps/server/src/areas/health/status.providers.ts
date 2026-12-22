@@ -18,6 +18,7 @@ import { readEmailSendFailure } from '../settings/email-status.js';
 import { createSmsResolver } from '../settings/sms.js';
 import { createGymSettingsAccessor } from '../settings/settings.js';
 import { createGoogleClientResolver } from '../settings/google-login.js';
+import { stripeDisconnected } from '../settings/stripe-disconnected.js';
 import { healthProvider, statusMessage } from './status.js';
 import { createBackupHealthProvider } from './status-backups.js';
 import { createUpdateAvailableProvider } from './updates.js';
@@ -75,16 +76,24 @@ export function createStatusProviders(options: StatusOptions = {}) {
         message: statusMessage(exhausted ? 'effectsExhausted' : 'effectsHealthy', counted('exhausted', exhausted)), details: { exhausted } };
     }),
     healthProvider('customer_redactions', async context => {
-      const { erased, kept } = await scope(context.gymId, async tx => ({ erased: await unredactedCustomers(tx, context.gymId),
-        kept: await householdsToCheck(tx, context.gymId) }));
+      const { erased, kept } = await scope(context.gymId, async tx => {
+        const disconnected = await stripeDisconnected(tx, context.gymId);
+        return { erased: (await unredactedCustomers(tx, context.gymId, disconnected)).map(customer => ({ ...customer, household: null })),
+          kept: await householdsToCheck(tx, context.gymId, disconnected) };
+      });
       const list = new Intl.ListFormat(currentFormattingLocale(), { style: 'narrow', type: 'unit' });
-      const message = (key: string, customers: readonly string[]) => customers.length > 0 && statusMessage(customers.length > namedCustomers ? key + 'More' : key,
-        { ...counted('abandoned', customers.length), customers: list.format(customers.slice(0, namedCustomers)) });
-      const abandoned = erased.length + kept.length;
-      return { id: 'customer_redactions', status: abandoned ? 'error' : 'healthy', checkedAt: context.clock.now().toISOString(),
-        message: abandoned ? [message('redactionsAbandoned', erased), message('clearsAbandoned', kept.map(clear => clear.customerId))].filter(Boolean).join(' ')
-          : statusMessage('redactionsHealthy'),
-        details: { abandoned, customers: [...erased.map(customerId => ({ customerId, household: null })), ...kept].slice(0, listedCustomers) } };
+      /** One kind's message for its customers given up, or for those waiting for Stripe to be connected. */
+      const message = (kind: string, found: readonly { customerId: string; waiting: boolean }[], waits: boolean) => {
+        const ids = found.filter(customer => customer.waiting === waits).map(customer => customer.customerId);
+        return ids.length > 0 && statusMessage(kind + (waits ? 'Waiting' : 'Abandoned') + (ids.length > namedCustomers ? 'More' : ''),
+          { ...counted(waits ? 'waiting' : 'abandoned', ids.length), customers: list.format(ids.slice(0, namedCustomers)) });
+      };
+      const customers = [...erased, ...kept], waiting = customers.filter(customer => customer.waiting).length, abandoned = customers.length - waiting;
+      return { id: 'customer_redactions', status: abandoned ? 'error' : waiting ? 'warning' : 'healthy', checkedAt: context.clock.now().toISOString(),
+        message: customers.length ? [message('redactions', erased, false), message('clears', kept, false), message('redactions', erased, true), message('clears', kept, true)]
+          .filter(Boolean).join(' ') : statusMessage('redactionsHealthy'),
+        details: { abandoned, ...(waiting ? { waiting } : {}), customers: customers.sort((a, b) => Number(a.waiting) - Number(b.waiting)).slice(0, listedCustomers)
+          .map(({ customerId, household, waiting: waits }) => ({ customerId, household, ...(waits ? { waiting: true } : {}) })) } };
     }),
     healthProvider('failed_jobs', async (context) => {
       const stats = await jobs.get(context.gymId);

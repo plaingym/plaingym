@@ -889,13 +889,13 @@ describe('members and households', () => {
     try {
       expect((await send(app, `/api/members/${person.id}/anonymize`, 'POST', { revision: 1 })).status).toBe(200);
     } finally { setLogSink(previousLog); }
-    expect(redactCustomer).toHaveBeenCalledExactlyOnceWith(gymA, customerId);
+    expect(redactCustomer).toHaveBeenCalledExactlyOnceWith(gymA, customerId, { immediate: true });
     const cleared = { phone: null, description: null, address: null, shipping: null, individualName: null, businessName: null, customFields: null, taxIds: [] };
     expect(payments.customer(customerId)).toEqual(failure ? { name: null, email: 'payer@example.test', ...details, individualName: null, businessName: null, customFields: null, taxIds: [] }
       : { name: 'Erased member', email: null, ...cleared });
     expect(jobs.jobs.map(job => job.name)).toEqual([redactCustomerJob, removeErasedLoginsJob]);
     expect(jobs.jobs[0]!.payload).toEqual({ customerId });
-    // The retry waits a minute, after the inline attempt, which it then finds already redacted.
+    // The job redacts once more, a minute after the inline attempt.
     expect(jobs.jobs[0]!.runAt.getTime()).toBe(clock.now().getTime() + 60_000);
     expect(logs.filter(entry => (entry as { event?: string }).event === 'members.erasure.redact_failed'))
       .toEqual(failure ? [expect.objectContaining({ gymId: gymA, memberId: person.id })] : []);

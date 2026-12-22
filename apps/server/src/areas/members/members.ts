@@ -606,7 +606,7 @@ export function createMembersService(options: MembersOptions = {}) {
             keyId: billingEmailKeyId(secret) },
           { ...queued, idempotencyKey: `clear-billing-email:${erasure.id}` }, transaction);
           const marker = await audit(tx, context, billingEmailQueuedAction, 'household', home.id, undefined, { erasure: erasure.id });
-          await recordBillingEmailQueued(tx, context.gymId, { id: marker.id, erasureId: erasure.id, householdId: home.id });
+          await recordBillingEmailQueued(tx, context.gymId, { id: marker.id, erasureId: erasure.id, householdId: home.id, customerId: billing.customerId, at: now });
         }
         // Each card's billing details are cleared before it is detached (a staff card removal leaves them). The job carries
         // the customer ID cleared above, so it can still adopt an untagged customer a people CSV saved the card on.

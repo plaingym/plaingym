@@ -1284,10 +1284,12 @@ or signed copies.
   the sweep audits `members.erasure.customer_redaction_retried` and queues the erasure
   again, so fixing the Stripe connection or deleting the customer in Stripe clears the tile.
   The tile also names each household's customer whose clear was given up, with the household to check.
+  While Stripe is disconnected these jobs wait for a key instead of giving up, so the tile needs attention and names
+  every customer still owed a redaction or clear; connecting the same account again finishes them.
   Without a working connection nothing can check Stripe, so owners and admins can confirm on the tile that
   they deleted an erased household's customer, or removed the old details from one a household still uses
   (`POST /api/health/erased-customers/confirm`). That records the redaction or clear as done, stops its
-  retries and audits `members.erasure.customer_confirmed` with the user and the customer ID. The route answers 404 for
+  retries (a job still waiting for a key ends without calling Stripe) and audits `members.erasure.customer_confirmed` with the user and the customer ID. The route answers 404 for
   any customer the gym's tile doesn't list, another gym's included.
   This state lives in gym-scoped tables with forced row-level security, not in
   audit rows (the audits stay as history): `erasure_customer_redactions` keeps
@@ -1299,7 +1301,9 @@ or signed copies.
   detach keeps it once the household's customer link moved on (an unlink or a later
   erasure);
   `erasure_redaction_jobs` and `erasure_billing_email_clears` keep the queued
-  jobs, their outcomes, resets and abandonments (members README).
+  jobs, their outcomes, resets and abandonments (members README). A clear's row also
+  keeps the Stripe customer ID it was queued for, which the sweep drops with the erased
+  customer's.
   Erasure and deletion unlink staff profiles and advance their revisions, so stale
   staff forms cannot restore the member link. They also queue
   `members.erasure.remove_logins` in their own transaction, with IDs only. That

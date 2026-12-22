@@ -704,6 +704,10 @@ drops them, once the previous minor no longer selects them. Because the snapshot
 `drizzle-kit generate` won't write that drop: it needs a `--custom` migration, listed as a contract exception in
 `e2e/upgrade/history.mjs`.
 
+Migration `0094_billing_email_clear_customer.sql` adds the nullable `stripe_customer_id` (checked as a Stripe customer
+ID) to `erasure_billing_email_clears`: the customer the clear was queued for. Clears queued before it, or by an earlier
+release, keep it null, and the daily erasure check drops it with the erased customer's ID.
+
 `databaseCode(error)` returns a database error's SQLSTATE code, also when Drizzle wraps the driver
 error as a cause. `isConnectionError(error)` says whether an error, or one of its causes, means the
 database itself is unusable: a lost, refused or timed-out connection (SQLSTATE class `08`, the
@@ -1091,7 +1095,7 @@ guaranteed order either.
 | payment_method_imports | Saved payment methods imported from Stripe, and when |
 | erasure_customer_redactions | Each erasure that cleared a Stripe customer, keeping the customer ID until its redaction is confirmed and no redaction job for it, or card detach of the household's revoked methods, is pending or running |
 | erasure_redaction_jobs | The daily erasure check's queued redaction jobs, with their keys, ends, releases and resets |
-| erasure_billing_email_clears | Each billing email clear an erasure queued, with its outcomes, abandonment, retired method and resets |
+| erasure_billing_email_clears | Each billing email clear an erasure queued, with the Stripe customer it is for, its outcomes, abandonment, retired method and resets |
 | gym_markers | Once-only decisions a gym's rules read back (a key, a subject and when it was set), apart from the audit log |
 | audit_catchup_marks | How far each audit catch-up step has read the gym's audit rows |
 | website_designs | The gym's website design draft, published design and the one before it: mode, stylesheet key and hash, assets |

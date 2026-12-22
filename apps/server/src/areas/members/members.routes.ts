@@ -18,7 +18,7 @@ import { ensureCaughtUp } from '../../core/ensure-caught-up.js';
 import { promoteWaitlist, type PromotionNoticeOptions } from '../bookings/bookings.js';
 import { PaymentMethodCustomerDeleted, PaymentObjectUntagged, type DetachOptions } from '../../infra/payments/index.js';
 import { releaseFiles } from '../../infra/storage/release.js';
-import { clearBillingEmailJob, clearErasedBillingEmail, type ClearBillingEmail, queueEarlierRedactions, redactCustomerJob, redactEarlierJob, releaseErasedFiles, releaseErasedFilesJob } from './erasure-redaction.js';
+import { clearBillingEmailJob, clearErasedBillingEmail, type ClearBillingEmail, queueEarlierRedactions, redactCustomerJob, redactEarlierJob, releaseErasedFiles, releaseErasedFilesJob, type RedactionRun } from './erasure-redaction.js';
 import { createErasedLoginCleanup, removeLoginsPayload, type ErasedLoginCleanup } from '../../infra/auth/erased-login-cleanup.js';
 import { recordErasureDetach } from '../billing/payments.mutations.js';
 import type { PrivateCancellation } from '../privates/cancel.js';
@@ -56,9 +56,10 @@ type ErasureOptions = { clock?: Clock; scope?: typeof forGym; detachCard?: (gymI
   removeLogins?: ErasedLoginCleanup;
   /**
    * Payments.redactCustomer for the gym (through `guardRedaction`): the erased household's provider customer keeps no name
-   * or email. The redaction job passes the erasure and marker a daily check job names, so a linked skip settles that job's marker.
+   * or email. The redaction job passes the erasure and marker a daily check job names, so a linked skip settles that job's marker;
+   * the erase route says its attempt is the immediate one, which leaves the redaction to the job to record.
    */
-  redactCustomer?: (gymId: string, customerId: string, job?: { erasure?: string | undefined; marker?: string | undefined }) => Promise<void>;
+  redactCustomer?: (gymId: string, customerId: string, job?: RedactionRun) => Promise<void>;
   /** Expires the Checkout an erased household's held invoice still stores (the payment service's `releaseStoredCheckout`, as the system). */
   releaseCheckout?: (gymId: string, invoiceId: string, sessionId: string) => Promise<unknown>;
   /** Gym-scoped Payments.clearCustomerEmail; the job checks the local household link before calling it. */
@@ -195,7 +196,7 @@ export function createMembersRoutes(service?: MembersService, uploadsFor?: Membe
           catch (error) { logError('members.erasure.detach_record_failed', { gymId, memberId, paymentMethodId: card.id }, error); }
         }),
         ...(redactCustomer && erasedCustomerId ? [erasedCustomerId] : []).map(async customerId => {
-          try { await redactCustomer!(gymId, customerId); }
+          try { await redactCustomer!(gymId, customerId, { immediate: true }); }
           catch (error) { logError('members.erasure.redact_failed', { gymId, memberId }, error); }
         }),
         ...(uploadsFor ? [releaseFiles(gymId, files, uploadsFor, 'members.erasure.release_failed')] : []),

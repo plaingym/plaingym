@@ -326,9 +326,11 @@ clear jobs, retaining their payload and key. Completed clears are excluded. Rese
 `members.erasure.billing_email_reset`. An exhausted job at that cap writes
 `members.erasure.billing_email_abandoned`, logs an error with identifiers only, and is given up. Markers whose jobs
 retention removed resolve with `members.erasure.billing_email_job_missing`, without
-claiming that any email was cleared. Health's Erased customers in Stripe tile lists both kinds (`givenUpClears`) while
-nothing settled them and the household still has the Stripe customer it had then (no customer generation in
-`stripe_customer_creations` is newer than the erasure). The sweep resets an abandoned clear's failed job again seven days
+claiming that any email was cleared. Health's Erased customers in Stripe tile lists both kinds (`clearsToCheck`) while
+nothing settled them and the household has the Stripe customer the clear was queued for, which its row stores
+(`stripe_customer_id`), also when it was unlinked and linked again. A clear queued before the row stored it counts for the
+household's customer while no customer generation in `stripe_customer_creations` is newer than the erasure. While Stripe
+is disconnected the tile lists every other unsettled clear too, as waiting. The sweep resets an abandoned clear's failed job again seven days
 after each final failure (`retryGivenUpClears`, audited as `members.erasure.billing_email_retried` on the marker); one
 whose job is gone can't be retried, since only the job held its digests, and waits for staff's confirmation. The sweep pages outstanding markers 200 at a time
 and resets at most 200 jobs per gym per run; it uses the queue's `failedJobs`,
@@ -399,7 +401,8 @@ detaches each card, redacts the customer and marks the files deleted, each attem
 logged on failure (identifiers and safe error classifications, never message text)
 and left to its job. While Stripe is disconnected, the detach, redaction and billing email jobs wait
 for a key without using up their attempts (`untilStripeConnected` in
-`areas/settings/stripe-disconnected.ts`); a gym that never saved a key fails them as any error does.
+`areas/settings/stripe-disconnected.ts`), and Health lists the customers of the last two as waiting; a gym that never
+saved a key fails them as any error does.
 An immediate detach that Stripe refuses because the customer has no
 gym tag (recognised by its `PaymentObjectUntagged` class, when a people CSV linked it) is
 instead logged at info as `members.erasure.detach_deferred` (identifiers only) and left to
@@ -447,18 +450,21 @@ is logged with identifiers only and the erasure still succeeds, since its commit
 The erasure cleanup keeps its state in three gym-scoped tables (`packages/db/src/schema/erasure.ts`, forced row-level
 security), never in audit rows: the audits named below are still written beside each change, as history only.
 `erasure_customer_redactions` holds, under the erasure's ID (its `household.anonymized` audit's), each last-member
-erasure that cleared a Stripe customer, with the customer ID, when a redaction of it succeeded, and when the
+erasure that cleared a Stripe customer, with the customer ID, when a job's redaction of it succeeded, and when the
 household's link moved on (an unlink, or a later erasure of the household). The customer ID is kept until the
 customer is redacted: the daily check drops it once no redaction job for it and no `billing.payments.detach` job for a
 revoked method of its household is pending or running (a detach queued before the erasure finds its customer through the
 ID), leaving the row's identifiers and times. A detach that failed for good also keeps the ID, while the queue
 keeps the job (90 days from that failure) and the card has no `billing.card.detached` audit, so staff's retry of the
 card removal can still find the customer; the ID goes at the next daily check once the card is removed. A redaction that
-failed for good keeps nothing, and once the household's link moved on no detach does. A run reads at most 1,000
+failed for good keeps nothing, and once the household's link moved on no detach does. The billing email clears queued for
+that customer before the redaction lose its ID with it, unless their household has the customer again; one still open is
+recorded as skipped (with its audit), since the redaction removed what it would have. A clear queued after the redaction,
+by a household that reused the customer, keeps its ID and stays open. A run reads at most 1,000
 redacted erasures that still keep an ID, oldest first, 200 at a time and past those it keeps.
 `erasure_redaction_jobs` holds each job the daily check queued (its marker), with its key, how it
 ended, what released it (a linked skip, or the retry of one given up) and its resets; `erasure_billing_email_clears` each billing email clear an
-erasure queued, with its outcomes, abandonment, retired method and resets. An upgrade fills all three from the audit
+erasure queued, with the customer it is for, its outcomes, abandonment, retired method and resets. An upgrade fills all three from the audit
 rows the cleanup read before. An earlier release that runs after that upgrade (a rollback) writes only the audit rows;
 once the install upgrades again, the audit catch-up (`erasure.catchup.ts`, `areas/health/README.md`) adds what they say
 before the daily check reads the tables. It adds missing rows and fills in missing times, a job's end, newer linked
@@ -495,10 +501,12 @@ same audit with `reason: 'missing_job'` on the marker, written by the run that f
 is given up (abandoned, or its job gone), while its erasure is still unredacted, a run audits
 `members.erasure.customer_redaction_retried` on it and releases it, so the erasure is queued again with a new marker,
 whose key names that audit, and four resets of its own. Until a redaction succeeds, Health's Erased customers in Stripe tile
-names the customer (`unredactedCustomers`), unless a household links it. Staff who deleted the customer in Stripe
+names the customer (`unredactedCustomers`), unless a household links it; while Stripe is disconnected it names every
+unredacted erasure's customer, since the job waits for a key and is never given up. Staff who deleted the customer in Stripe
 themselves can confirm it there (`confirmErasedCustomer`), which records the redaction as a successful run does and audits
-`members.erasure.customer_confirmed`; for a household's given-up clears it records them as cleared. It settles only what the
-gym's tile lists, and nothing retries it afterwards. Another daily check job's
+`members.erasure.customer_confirmed`; for a household's listed clears it records them as cleared. It settles only what the
+gym's tile lists, and nothing retries it afterwards: a job that waited for a key ends without calling Stripe
+(`customerSettled`, read by `guardRedaction`, or the clear's recorded outcome). Another daily check job's
 linked skip settles only that job's marker, so an exhausted marker for the same customer is still reset, and redacts
 the customer once no household links it. A linked skip on a marker settles it for the reset sweep for good: once a
 household lets the customer go without an erasure, an erasure whose marker its own job's skip settled is queued again,
@@ -526,7 +534,11 @@ per run while the other job holds it back), and a later run with no such job aba
 of the customer or a skip has settled it by then.
 `guardRedaction(redact, { clock, scope })` wraps the provider redaction: it checks again when the redaction runs,
 skipping, logging (`members.erasure.redaction_skipped_linked`) and auditing (the linked skip above) a customer a
-household links by then, and audits a redaction that succeeds. It also checks after the provider call and logs an
+household links by then, and records and audits a redaction that succeeds. The erase route's immediate attempt
+(`immediate: true`) redacts without recording it: details can still reach the customer just after it (a card saved on a
+setup page left open), so the erasure stays due until its own job redacts once more, a minute later, and records it. If
+that job fails for good, the daily check queues the erasure as above. A job ends without a call only when every erasure of
+the customer is recorded as redacted, by another job or by a staff confirmation. The guard also checks after the provider call and logs an
 error, `members.erasure.redaction_relinked`, if a household linked the customer during that call; the external call and
 a local link cannot be atomic. Redaction is idempotent, so a repeat is harmless.
 Unused households can be deleted; referenced households return a conflict.

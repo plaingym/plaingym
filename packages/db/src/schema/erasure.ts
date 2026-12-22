@@ -58,7 +58,9 @@ export const erasureRedactionJobs = pgTable('erasure_redaction_jobs', {
  * erasure's (its `household.pin.cleared` audit row's), which the job's key names. Each outcome is recorded once, at its
  * time: `cleared_at`, `no_match_at`, `skipped_at` (the household no longer held the customer), `missing_at` (the queue
  * no longer held the job), `abandoned_at` (its resets ran out). `retired_at`: when the clear first revoked a method left
- * holding the placeholder email. `resets` counts the times the daily check reset the job.
+ * holding the placeholder email. `resets` counts the times the daily check reset the job. `stripe_customer_id` is the
+ * customer the household had when the clear was queued, the one that may hold the erased details: null for a clear
+ * queued before the column existed or by an earlier release, and once the customer's own erasure drops its ID.
  */
 export const erasureBillingEmailClears = pgTable('erasure_billing_email_clears', {
   ...base(),
@@ -71,6 +73,8 @@ export const erasureBillingEmailClears = pgTable('erasure_billing_email_clears',
   abandonedAt: instant('abandoned_at'),
   retiredAt: instant('retired_at'),
   resets: integer('resets').notNull().default(0),
+  stripeCustomerId: text('stripe_customer_id'),
 }, (t) => [...scoped('erasure_billing_email_clears', t),
   unique('erasure_billing_email_clears_erasure_key').on(t.gymId, t.erasureId),
+  check('erasure_billing_email_clears_customer_check', sql`${t.stripeCustomerId} ~ '^cus_[A-Za-z0-9_]+$'`),
   check('erasure_billing_email_clears_resets_check', sql`${t.resets} >= 0`)]).enableRLS();

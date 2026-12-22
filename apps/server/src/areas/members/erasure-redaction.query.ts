@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, lte, notExists, or } from 'drizzle-orm';
+import { and, asc, desc, eq, exists, gt, gte, inArray, isNotNull, isNull, lt, lte, notExists, or } from 'drizzle-orm';
 // eslint-disable-next-line database/system-tables -- Isolated fragments: counters and first-time stamps (coalesce), the newest release, the page cursor and an advisory lock, with values bound as data.
 import { sql } from 'drizzle-orm';
 import { auditEvents, erasureBillingEmailClears, erasureCustomerRedactions, erasureRedactionJobs, households, members, paymentMethods, stripeCustomerCreations, uuidv7, type Transaction } from '@plaingym/db';
@@ -135,43 +135,60 @@ export async function releaseGivenUpRedaction(tx: Transaction, gymId: string, ma
 }
 
 /**
- * The Stripe customers whose redaction the daily check gave up and that still hold an erased household's details, for
- * Health. One stays until a redaction of it succeeds, also while it is tried again. A customer a household of the gym
- * links today is left out: the gym reused it, so its details are that household's.
+ * The Stripe customers that still hold an erased household's details, for Health: those whose redaction the daily check
+ * gave up, then, with Stripe `disconnected`, every other one still due (`waiting`), since its job waits for a key and is
+ * never given up. One stays until a redaction of it succeeds, also while it is tried again. A customer a household of the
+ * gym links today is left out: the gym reused it, so its details are that household's.
  */
-export async function unredactedCustomers(tx: Transaction, gymId: string): Promise<string[]> {
+export async function unredactedCustomers(tx: Transaction, gymId: string, disconnected: boolean): Promise<{ customerId: string; waiting: boolean }[]> {
   const linked = tx.select({ id: households.id }).from(households)
     .where(and(eq(households.gymId, gymId), eq(households.stripeCustomerId, erasures.stripeCustomerId)));
-  const rows = await tx.selectDistinct({ customerId: erasures.stripeCustomerId }).from(markers).innerJoin(erasures, erasureOfMarker)
-    .where(and(givenUp(gymId), notExists(linked))).orderBy(asc(erasures.stripeCustomerId));
-  return rows.map(row => row.customerId!);
+  const abandoned = (await tx.selectDistinct({ customerId: erasures.stripeCustomerId }).from(markers).innerJoin(erasures, erasureOfMarker)
+    .where(and(givenUp(gymId), notExists(linked))).orderBy(asc(erasures.stripeCustomerId))).map(row => row.customerId!);
+  const due = disconnected ? (await tx.selectDistinct({ customerId: erasures.stripeCustomerId }).from(erasures)
+    .where(and(eq(erasures.gymId, gymId), isNotNull(erasures.stripeCustomerId), isNull(erasures.redactedAt), notExists(linked)))
+    .orderBy(asc(erasures.stripeCustomerId))).map(row => row.customerId!) : [];
+  return [...abandoned.map(customerId => ({ customerId, waiting: false })),
+    ...due.filter(customerId => !abandoned.includes(customerId)).map(customerId => ({ customerId, waiting: true }))];
 }
 
 /**
- * A billing email clear the daily check gave up (its resets ran out, or its job is gone) that nothing has settled. One
- * whose run found nothing to clear left nothing at the provider, also once its finished job is gone.
+ * A billing email clear nothing has settled. One whose run found nothing to clear left nothing at the provider, also
+ * once its finished job is gone.
  */
-const givenUpClear = (gymId: string) => and(eq(clears.gymId, gymId), or(isNotNull(clears.abandonedAt), isNotNull(clears.missingAt)),
-  isNull(clears.clearedAt), isNull(clears.noMatchAt), isNull(clears.skippedAt));
+const openClear = (gymId: string) => and(eq(clears.gymId, gymId), isNull(clears.clearedAt), isNull(clears.noMatchAt), isNull(clears.skippedAt));
+/** One the daily check gave up: its resets ran out, or its job is gone. */
+const givenUpClear = (gymId: string) => and(openClear(gymId), or(isNotNull(clears.abandonedAt), isNotNull(clears.missingAt)));
 
 /**
- * The given-up billing email clears whose household still has the Stripe customer it had at the erasure, for Health: that
- * customer may hold the erased member's email, name or phone. A household whose customer was unlinked since is left out,
- * also once it has a new one, which never held them: its clear would only skip. An unlink starts a new customer
- * generation, and a generation's ID and an erasure's are both audit IDs, which are time-ordered.
+ * The billing email clears whose household has the Stripe customer they were queued for, for Health: that customer may
+ * hold the erased member's email, name or phone. Those given up, and, with Stripe `disconnected`, every other one nothing
+ * settled (`waiting`), since its job waits for a key. A household without that customer is left out, also once it has
+ * another, which never held them: its clear would only skip. A clear with no stored customer (queued before it was
+ * stored) counts for the household's customer until an unlink, which starts a new customer generation: a generation's ID
+ * and an erasure's are both audit IDs, which are time-ordered.
  */
-export async function givenUpClears(tx: Transaction, gymId: string): Promise<{ erasureId: string; householdId: string; customerId: string }[]> {
-  const rows = await tx.select({ erasureId: clears.erasureId, householdId: clears.householdId, customerId: households.stripeCustomerId }).from(clears)
+export async function clearsToCheck(tx: Transaction, gymId: string, disconnected: boolean): Promise<{ erasureId: string; householdId: string; customerId: string; waiting: boolean }[]> {
+  const unlinkedSince = tx.select({ id: stripeCustomerCreations.id }).from(stripeCustomerCreations)
+    .where(and(eq(stripeCustomerCreations.gymId, clears.gymId), eq(stripeCustomerCreations.householdId, clears.householdId),
+      gt(stripeCustomerCreations.generationId, clears.erasureId)));
+  const rows = await tx.select({ erasureId: clears.erasureId, householdId: clears.householdId, customerId: households.stripeCustomerId,
+    abandonedAt: clears.abandonedAt, missingAt: clears.missingAt }).from(clears)
     .innerJoin(households, and(eq(households.gymId, clears.gymId), eq(households.id, clears.householdId)))
-    .where(and(givenUpClear(gymId), isNotNull(households.stripeCustomerId), notExists(tx.select({ id: stripeCustomerCreations.id }).from(stripeCustomerCreations)
-      .where(and(eq(stripeCustomerCreations.gymId, clears.gymId), eq(stripeCustomerCreations.householdId, clears.householdId),
-        gt(stripeCustomerCreations.generationId, clears.erasureId)))))).orderBy(asc(households.stripeCustomerId), asc(clears.id));
-  return rows.map(row => ({ ...row, customerId: row.customerId! }));
+    .where(and(disconnected ? openClear(gymId) : givenUpClear(gymId), isNotNull(households.stripeCustomerId),
+      or(eq(clears.stripeCustomerId, households.stripeCustomerId), and(isNull(clears.stripeCustomerId), notExists(unlinkedSince)))))
+    .orderBy(asc(households.stripeCustomerId), asc(clears.id));
+  return rows.map(({ abandonedAt, missingAt, ...row }) => ({ ...row, customerId: row.customerId!, waiting: !abandonedAt && !missingAt }));
 }
 
-/** `givenUpClears` by household, one row each: its customer and name, and its oldest member who isn't erased, whose page shows it. */
-export async function householdsToCheck(tx: Transaction, gymId: string) {
-  const customers = new Map((await givenUpClears(tx, gymId)).map(clear => [clear.householdId, clear.customerId]));
+/**
+ * `clearsToCheck` by household, one row each, those given up first: its customer and name, and its oldest member who isn't
+ * erased, whose page shows it. A household waits only while none of its clears was given up.
+ */
+export async function householdsToCheck(tx: Transaction, gymId: string, disconnected: boolean) {
+  const customers = new Map<string, { customerId: string; waiting: boolean }>();
+  for (const { householdId, customerId, waiting } of (await clearsToCheck(tx, gymId, disconnected)).sort((a, b) => Number(a.waiting) - Number(b.waiting)))
+    if (!customers.has(householdId)) customers.set(householdId, { customerId, waiting });
   if (customers.size === 0) return [];
   const ids = [...customers.keys()];
   const homes = new Map((await tx.select({ id: households.id, name: households.name }).from(households)
@@ -179,7 +196,7 @@ export async function householdsToCheck(tx: Transaction, gymId: string) {
   const people = await tx.select({ id: members.id, householdId: members.householdId }).from(members)
     .where(and(eq(members.gymId, gymId), inArray(members.householdId, ids), isNull(members.anonymizedAt)))
     .orderBy(asc(members.createdAt), asc(members.id));
-  return ids.map(id => ({ customerId: customers.get(id)!, household: { id, name: homes.get(id) ?? '',
+  return ids.map(id => ({ ...customers.get(id)!, household: { id, name: homes.get(id) ?? '',
     memberId: people.find(person => person.householdId === id)?.id ?? null } }));
 }
 
@@ -206,9 +223,14 @@ export async function lockBillingEmailErasure(tx: Transaction, gymId: string, er
   await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${'members.erasure.billing_email:' + gymId + ':' + erasureId}, 0))`);
 }
 
-/** Records the billing email clear an erasure queued, under its marker's ID; committed with the job and its marker audit. */
-export async function recordBillingEmailQueued(tx: Transaction, gymId: string, clear: { id: string; erasureId: string; householdId: string }) {
-  await tx.insert(clears).values({ id: clear.id, gymId, erasureId: clear.erasureId, householdId: clear.householdId });
+/**
+ * Records the billing email clear an erasure queued, under its marker's ID, with the customer it is for; committed with
+ * the job and its marker audit. A stored value that isn't a Stripe customer ID is left out, so it never fails the erasure.
+ * `at`, the erasure's time, is compared with a redaction's (`clearsOfRedacted`), so both come from the app's clock.
+ */
+export async function recordBillingEmailQueued(tx: Transaction, gymId: string, clear: { id: string; erasureId: string; householdId: string; customerId: string; at: Date }) {
+  await tx.insert(clears).values({ id: clear.id, gymId, erasureId: clear.erasureId, householdId: clear.householdId, createdAt: clear.at,
+    stripeCustomerId: stripeCustomerId.test(clear.customerId) ? clear.customerId : null });
 }
 
 export type BillingEmailEvent = typeof billingEmailClearedAction | typeof billingEmailNoMatchAction | typeof billingEmailSkippedAction
@@ -325,6 +347,13 @@ export async function resettableRedactionKeys(tx: Transaction, gymId: string, cu
   return rows.map(row => row.key);
 }
 
+/** Whether nothing is owed for this erased customer any more: a job's redaction succeeded, or staff confirmed it, for every erasure of it. */
+export async function customerSettled(tx: Transaction, gymId: string, customerId: string): Promise<boolean> {
+  const rows = await tx.select({ redactedAt: erasures.redactedAt }).from(erasures)
+    .where(and(eq(erasures.gymId, gymId), eq(erasures.stripeCustomerId, customerId)));
+  return rows.length > 0 && rows.every(row => row.redactedAt !== null);
+}
+
 /** Whether a redaction of the erasure's customer succeeded at or after the erasure. */
 export async function redactedSinceErasure(tx: Transaction, gymId: string, erasureId: string): Promise<boolean> {
   const [row] = await tx.select({ redactedAt: erasures.redactedAt }).from(erasures).where(and(eq(erasures.gymId, gymId), eq(erasures.id, erasureId)));
@@ -360,9 +389,32 @@ export async function redactedCustomers(tx: Transaction, gymId: string, limit: n
   });
 }
 
-/** Drops the customer ID of redacted erasures. */
+const redactedAmong = (gymId: string, erasureIds: readonly string[]) =>
+  and(eq(erasures.gymId, gymId), inArray(erasures.id, [...erasureIds]), isNotNull(erasures.redactedAt), isNotNull(erasures.stripeCustomerId));
+/**
+ * The billing email clears a redaction of these erasures covered: queued for the same customer by the time it was redacted.
+ * One queued later is for details a household that reused the customer wrote after the redaction, so it stays. So does one
+ * whose household has the customer now.
+ */
+const clearsOfRedacted = (tx: Transaction, gymId: string, erasureIds: readonly string[]) => and(eq(clears.gymId, gymId),
+  exists(tx.select({ id: erasures.id }).from(erasures).where(and(redactedAmong(gymId, erasureIds),
+    eq(erasures.stripeCustomerId, clears.stripeCustomerId), gte(erasures.redactedAt, clears.createdAt)))),
+  notExists(tx.select({ id: households.id }).from(households).where(and(eq(households.gymId, gymId), eq(households.id, clears.householdId),
+    eq(households.stripeCustomerId, clears.stripeCustomerId)))));
+
+/**
+ * The clears `dropRedactedCustomers` drops the customer ID of that nothing has settled. The caller settles them first: the
+ * redaction removed what they would have, and one left open with no customer would count for the household's next one.
+ */
+export async function openClearsOfRedacted(tx: Transaction, gymId: string, erasureIds: readonly string[]) {
+  if (erasureIds.length === 0) return [];
+  return tx.select({ erasureId: clears.erasureId, householdId: clears.householdId, customerId: clears.stripeCustomerId }).from(clears)
+    .where(and(openClear(gymId), clearsOfRedacted(tx, gymId, erasureIds))).orderBy(asc(clears.id));
+}
+
+/** Drops the customer ID of redacted erasures, and of the billing email clears their redactions covered. */
 export async function dropRedactedCustomers(tx: Transaction, gymId: string, erasureIds: readonly string[]) {
   if (erasureIds.length === 0) return;
-  await tx.update(erasures).set({ stripeCustomerId: null })
-    .where(and(eq(erasures.gymId, gymId), inArray(erasures.id, [...erasureIds]), isNotNull(erasures.redactedAt)));
+  await tx.update(clears).set({ stripeCustomerId: null }).where(clearsOfRedacted(tx, gymId, erasureIds));
+  await tx.update(erasures).set({ stripeCustomerId: null }).where(redactedAmong(gymId, erasureIds));
 }

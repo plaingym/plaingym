@@ -56,6 +56,13 @@ it('says when the customer was settled meanwhile and refreshes, and lets another
   expect(invalidate).toHaveBeenCalledWith({ queryKey: ['health', 'gym-a'] });
   expect(dialog.queryByRole('button', { name: 'Confirm' })).toBeNull();
 });
+it('says which customers only wait for Stripe to be connected', () => {
+  start({ abandoned: 1, waiting: 1, customers: [customers[1]!, { ...customers[0]!, waiting: true }] });
+  const [givenUp, waiting] = screen.getAllByRole('listitem');
+  expect(within(givenUp!).queryByText('Waiting for Stripe to be connected')).toBeNull();
+  expect(within(waiting!).getByText('Waiting for Stripe to be connected')).toBeDefined();
+  expect(within(waiting!).getByRole('button', { name: 'I deleted it: cus_erased' })).toBeDefined();
+});
 it('shows nothing without customers, as from an app that predates the list', () => {
   expect(start({ abandoned: 1 }).container.textContent).toBe('');
 });

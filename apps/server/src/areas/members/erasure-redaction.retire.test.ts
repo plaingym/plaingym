@@ -55,7 +55,7 @@ function marker(f: Household, erasureId: string) {
   return db.forGym(f.gymId, async tx => {
     const row = await writeAudit(tx, { gymId: f.gymId, actorKind: 'system', action: billingEmailQueuedAction, targetType: 'household',
       targetId: f.home.id, after: { stripeCustomerId: 'cus_test', erasure: erasureId }, occurredAt: f.clock.now() });
-    await recordBillingEmailQueued(tx, f.gymId, { id: row.id, erasureId, householdId: f.home.id });
+    await recordBillingEmailQueued(tx, f.gymId, { id: row.id, erasureId, householdId: f.home.id, customerId: 'cus_test', at: f.clock.now() });
     return row;
   });
 }

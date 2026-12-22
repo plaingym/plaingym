@@ -17,7 +17,8 @@ class CustomerGone extends Error {}
 
 /**
  * The customers the Erased customers in Stripe tile names, each with a confirmation that staff cleaned it in Stripe: an
- * erased household's customer was deleted, or a household's customer no longer has the erased member's details.
+ * erased household's customer was deleted, or a household's customer no longer has the erased member's details. One whose
+ * cleanup only waits for Stripe to be connected says so.
  */
 export function ErasedCustomers({ gymId, tile }: { gymId: string; tile: ShownHealthTile | undefined }) {
   const cache = useQueryClient();
@@ -44,6 +45,7 @@ export function ErasedCustomers({ gymId, tile }: { gymId: string; tile: ShownHea
         {household && (household.memberId
           ? <a className="inline-flex min-h-11 items-center wrap-anywhere underline" href={'/admin/members/' + household.memberId}>{label('household', { name: household.name })}</a>
           : <p className="wrap-anywhere">{label('household', { name: household.name })}</p>)}
+        {customer.waiting && <p className="text-muted-foreground">{label('waiting')}</p>}
         <Button variant="outline" className="w-full sm:w-auto" aria-label={label(done + 'Named', { customer: customerId })}
           onClick={() => { mutation.reset(); setConfirming(customer); }}>{label(done)}</Button>
       </li>;
