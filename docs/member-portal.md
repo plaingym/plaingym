@@ -153,9 +153,12 @@ Erasing a member's personal data clears their saved language.
 
 Booking confirmations from the waitlist, staff cancellations of a booking and
 notices that a whole class was cancelled or restored, by email or text, are written
-in the reader's own language, else the gym's. So is the portal's sign-in link. A
-receipt follows the language the portal shows. The check-in kiosk shows the gym's
-language.
+in the reader's own language, else the gym's. So is the portal's sign-in link. When
+one of these emails, or an announcement, goes to a household's billing address, it
+follows the single adult there, even when it is about a child who chose another
+language. That adult must be a payer: a payer login is linked to them, or the
+household has payer logins and none is linked to a member. A receipt follows
+the language the portal shows. The check-in kiosk shows the gym's language.
 
 | Page | Who | What it does |
 | :--- | :--- | :--- |

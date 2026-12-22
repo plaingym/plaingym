@@ -97,6 +97,36 @@ describe('login link language', () => {
     await factory('members', gymId, { email: address.toUpperCase(), language: 'pt-BR' });
     expect((await sentTo(gymId, address)).subject).toBe(portuguese.subject);
   });
+  it('writes the link to a household’s billing address in its one adult’s language, from the login’s own household', async () => {
+    const address = `${uuidv7()}@example.test`;
+    const user = await factory('authUser', gymId, { email: address });
+    const home = await factory('households', gymId, { email: address.toUpperCase() });
+    await factory('householdUsers', gymId, { householdId: home.id, userId: user.id, scope: 'payer', memberId: null });
+    await factory('members', gymId, { householdId: home.id, email: address, language: 'pt-BR', dateOfBirth: '1985-01-01' });
+    await factory('members', gymId, { householdId: home.id, email: address, language: 'en', dateOfBirth: '2015-01-01' });
+    // Another household's member at the same address, who would outvote them.
+    await factory('members', gymId, { email: address, language: 'en' });
+    expect((await sentTo(gymId, address)).subject).toBe(portuguese.subject);
+    // The same address at another gym, where this login has no household, is read by that gym's members alone.
+    await factory('members', brazilian, { email: address, language: 'en' });
+    expect((await sentTo(brazilian, address)).subject).toBe(english.subject);
+  });
+  it('runs the same queries for an unknown address as for a household’s whose members’ ages decide', async () => {
+    const address = `${uuidv7()}@example.test`;
+    const user = await factory('authUser', gymId, { email: address });
+    const home = await factory('households', gymId, { email: address });
+    await factory('householdUsers', gymId, { householdId: home.id, userId: user.id, scope: 'payer', memberId: null });
+    await factory('members', gymId, { householdId: home.id, email: address, language: 'pt-BR', dateOfBirth: '1985-01-01' });
+    const queries = async (email: string) => {
+      const run: string[] = [], { options } = database.system.sql, before = options.debug;
+      options.debug = (_connection, query) => { run.push(query); };
+      try { return { run, language: (await recipients(gymId, email)).locale.language }; } finally { options.debug = before; }
+    };
+    const known = await queries(address), unknown = await queries(`${uuidv7()}@example.test`);
+    expect([known.language, unknown.language]).toEqual(['pt-BR', 'en']);
+    expect(known.run.length).toBeGreaterThan(5);
+    expect(unknown.run).toEqual(known.run);
+  });
   it('writes the gym’s language when the person has none of their own, never the asking request’s', async () => {
     const address = await portalMember(gymId, null);
     expect((await sentTo(gymId, address)).subject).toBe(english.subject);

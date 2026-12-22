@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, asc, eq, inArray, isNotNull, type SQL } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, or, type SQL } from 'drizzle-orm';
 import { householdUsers, households, leads, members, type Transaction } from '@plaingym/db';
 import { clock } from '../../core/clock.js';
 import type { LoginIdentity } from '../../infra/auth/login-identities.js';
@@ -41,11 +41,12 @@ export function addressLanguage(readers: readonly LanguageReader[]): string | nu
 }
 
 /**
- * Members matching `where` in the gym, with what the language choice reads: one row each, oldest first (a stable
- * order, so a retried message reads the same). Erased members are included, since they still count for suppression;
- * callers leave them out of the language choice. Called inside forGym.
+ * Members matching `where` in the gym, with what the language choice reads (their household's billing address among
+ * it): one row each, oldest first (a stable order, so a retried message reads the same). Erased members are included,
+ * since they still count for suppression; callers leave them out of the language choice. It is one query, and a second
+ * for the gym's timezone when an age matters, unless the caller passes `gymTimezone`. Called inside forGym.
  */
-export async function readLanguageReaders(tx: Transaction, gymId: string, where: SQL | undefined) {
+export async function readLanguageReaders(tx: Transaction, gymId: string, where: SQL | undefined, gymTimezone?: string) {
   // A household whose payer logins are all linked to no member (`/join` and onboarding create them so) has no linked
   // payer to find; its payer at the household's address is the one adult there (`familyAddressLanguage`).
   // (Inside each subquery `household_users` is its own table, not the join below.)
@@ -54,7 +55,9 @@ export async function readLanguageReaders(tx: Transaction, gymId: string, where:
   const rows = await tx.select({ id: members.id, householdId: members.householdId, email: members.email,
     anyPayerLogin: payerLogins(), linkedPayerLogin: payerLogins(isNotNull(householdUsers.memberId)),
     emailAddress: members.emailAddress, firstName: members.firstName, lastName: members.lastName, optOut: members.emailOptOut, deliverable: members.emailDeliverable, anonymizedAt: members.anonymizedAt,
-    dateOfBirth: members.dateOfBirth, own: members.language, lead: leads.language, payerLogin: householdUsers.id }).from(members)
+    dateOfBirth: members.dateOfBirth, own: members.language, lead: leads.language, payerLogin: householdUsers.id,
+    billing: households.email }).from(members)
+    .innerJoin(households, and(eq(households.gymId, members.gymId), eq(households.id, members.householdId)))
     .leftJoin(leads, and(eq(leads.gymId, members.gymId), eq(leads.memberId, members.id)))
     // At most one login per member; only a payer's counts.
     .leftJoin(householdUsers, and(eq(householdUsers.gymId, members.gymId), eq(householdUsers.householdId, members.householdId),
@@ -63,7 +66,8 @@ export async function readLanguageReaders(tx: Transaction, gymId: string, where:
     .orderBy(asc(members.createdAt), asc(members.id));
   // The gym's timezone is read only for a member of such a household whose age matters.
   const unlinked = (row: { anyPayerLogin: number; linkedPayerLogin: number }) => row.anyPayerLogin > 0 && row.linkedPayerLogin === 0;
-  const timezone = rows.some(row => unlinked(row) && row.dateOfBirth && !row.anonymizedAt) ? await readGymTimezone(tx, gymId) : 'UTC';
+  const timezone = gymTimezone
+    ?? (rows.some(row => unlinked(row) && row.dateOfBirth && !row.anonymizedAt) ? await readGymTimezone(tx, gymId) : 'UTC');
   const now = clock.now();
   return rows.map(({ own, lead, payerLogin, dateOfBirth, anyPayerLogin, linkedPayerLogin, ...row }) => ({ ...row, language: own ?? lead,
     payer: payerLogin !== null, unlinkedPayer: unlinked({ anyPayerLogin, linkedPayerLogin }),
@@ -74,16 +78,70 @@ export async function readLanguageReaders(tx: Transaction, gymId: string, where:
 type Family = Awaited<ReturnType<typeof readLanguageReaders>>;
 const folded = (email: string | null | undefined) => email?.trim().toLowerCase() || undefined;
 
+/** The members of `family` who have `address` as their own; erased ones don't count. */
+const membersAt = (family: Family, address: string) =>
+  family.filter(member => !member.anonymizedAt && folded(member.email) === address);
+
 /**
- * The choice among one household's members (`family`) whose own address is `address` (`addressLanguage`). When the
- * household has payer logins and none is linked to a member, its one adult at the address (not erased, 18 or older, an
- * unknown birth date counting as an adult) is the payer; no adult or several leave the rule as it is.
+ * The one adult among the members at a household's address (`there`) who reads for it: not erased, 18 or older, an
+ * unknown birth date counting as an adult, and either a linked payer or, when the household has payer logins and none
+ * is linked to a member, its payer for being the only adult there. Undefined with no adult or several.
+ */
+function oneAdult(there: Family) {
+  const [adult, ...others] = there.filter(member => member.adult);
+  if (!adult || others.length) return undefined;
+  return adult.payer || (!there.some(member => member.payer) && adult.unlinkedPayer) ? adult : undefined;
+}
+
+/**
+ * The choice among one household's members (`family`) whose own address is `address` (`addressLanguage`), where its
+ * one adult (`oneAdult`) counts as the payer.
  */
 function familyAddressLanguage(family: Family, address: string | undefined) {
   if (!address) return null;
-  const there = family.filter(member => !member.anonymizedAt && folded(member.email) === address);
-  const adults = there.some(member => member.payer) || !there.some(member => member.unlinkedPayer) ? [] : there.filter(member => member.adult);
-  return addressLanguage(adults.length === 1 ? there.map(member => ({ ...member, payer: member === adults[0] })) : there);
+  const there = membersAt(family, address), adult = oneAdult(there);
+  return addressLanguage(adult && !adult.payer ? there.map(member => ({ ...member, payer: member === adult })) : there);
+}
+
+/**
+ * The household's own choice for an email to its billing address (`address`, trimmed and in lower case) when one adult
+ * there reads for it: that of its billing notices, null the gym's. Undefined otherwise, so the caller keeps its own
+ * rule. `family` is the household's members.
+ */
+export function oneAdultChoice(family: Family, address: string) {
+  return oneAdult(membersAt(family, address)) ? { language: familyAddressLanguage(family, address) } : undefined;
+}
+
+/**
+ * `oneAdultChoice` for emails members get at their own address, in the order given: `reached` are those members as
+ * `readLanguageReaders` read them, and `householdIds` the households whose other members the same email is about.
+ * Undefined also when it reaches several households, or a member of another household has the address. Nothing is read
+ * for an address that isn't its household's billing address, and the query count doesn't grow with the number of
+ * emails. Called inside forGym.
+ */
+export async function readOneAdultChoices(tx: Transaction, gymId: string,
+  emails: readonly ({ address: string; reached: Family; householdIds: readonly string[] } | undefined)[]) {
+  const billed = emails.map(email => {
+    const [first] = email?.reached ?? [];
+    if (!email || !first) return undefined;
+    const address = folded(email.address), { householdId } = first;
+    return address && folded(first.billing) === address && email.reached.every(member => member.householdId === householdId)
+      && email.householdIds.every(id => id === householdId) ? { address, householdId } : undefined;
+  });
+  const wanted = billed.flatMap(email => email ?? []);
+  if (!wanted.length) return billed.map(() => undefined);
+  const byHome = new Map<string, Family>(), homesAt = new Map<string, Set<string>>();
+  for (const member of await readLanguageReaders(tx, gymId, or(inArray(members.householdId, wanted.map(email => email.householdId)),
+    inArray(members.emailAddress, wanted.map(email => email.address))))) {
+    const own = byHome.get(member.householdId);
+    if (own) own.push(member); else byHome.set(member.householdId, [member]);
+    const at = member.anonymizedAt ? undefined : folded(member.email);
+    if (at) homesAt.set(at, (homesAt.get(at) ?? new Set()).add(member.householdId));
+  }
+  return billed.map(email => {
+    if (!email || [...homesAt.get(email.address) ?? []].some(id => id !== email.householdId)) return undefined;
+    return oneAdultChoice(byHome.get(email.householdId) ?? [], email.address);
+  });
 }
 
 /** Whether two names are the same person's: ignoring case and extra spaces. */

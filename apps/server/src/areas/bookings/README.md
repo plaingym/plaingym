@@ -139,7 +139,10 @@ definite non-send is retried.
 Every promotion and cancellation notice, email and text, is written in its
 reader's language, else the gym's: the member's own language (else the one their
 lead chose) at their own email or consenting phone, otherwise that of whoever reads
-for the household (`readReaderLanguages`, `areas/members/reader-language.ts`). It runs under `withLocale`, so dates and times follow
+for the household (`readReaderLanguages`, `areas/members/reader-language.ts`). An
+email to the household's billing address, also when it is the member's own, follows
+its single adult there ([`areas/members`](../members/README.md)); a text doesn't.
+It runs under `withLocale`, so dates and times follow
 the language with the gym's country; English with no country keeps `YYYY-MM-DD`
 dates (`emails/bookings/when.ts`). A booking refusal's message follows the
 request's language.

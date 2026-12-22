@@ -7,7 +7,8 @@ import { readReaderLanguages } from '../members/reader-language.js';
 /**
  * Class notices prefer the member's own email, then their household's billing email. `language` is the reader's own
  * (`readReaderLanguages`): the member's at their own address (else the one their lead chose), else that of whoever
- * reads the household's. Null follows the gym's.
+ * reads the household's; a member whose own address is the household's billing address follows its one adult there.
+ * Null follows the gym's.
  */
 export async function readMemberNoticeEmails(tx: Transaction, gymId: string, memberIds: readonly string[]) {
   if (!memberIds.length) return [];
@@ -24,7 +25,7 @@ export async function readMemberNoticeEmails(tx: Transaction, gymId: string, mem
       emailDeliverable: person.deliverable, address }] : [];
   });
   const languages = await readReaderLanguages(tx, gymId, reached.map(person => person.email
-    ? { memberIds: [person.id] } : { householdIds: [person.householdId] }), { people: rows, homes });
+    ? { memberIds: [person.id], address: person.address } : { householdIds: [person.householdId] }), { people: rows, homes });
   return reached.map((person, index) => ({ ...person, language: languages[index] ?? null }));
 }
 

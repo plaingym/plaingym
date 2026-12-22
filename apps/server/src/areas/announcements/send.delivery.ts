@@ -38,7 +38,7 @@ export function createAnnouncementDelivery(options: AnnouncementDeliveryOptions)
     const addressOf = new Map(named.map(row => [row.id, row.address]));
     const locales = await readReaderLocales(tx, gymId, memberIds.map(id => {
       const address = addressOf.get(id);
-      return { memberIds: [id, ...address ? at.filter(row => row.address === address).map(row => row.id) : []] };
+      return { address: address ?? undefined, memberIds: [id, ...address ? at.filter(row => row.address === address).map(row => row.id) : []] };
     }));
     return new Map(memberIds.map((id, index) => [id, locales[index]!]));
   }

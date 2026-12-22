@@ -27,7 +27,8 @@ async function inviteeLocale(tx: Transaction, gymId: string, householdId: string
   const people = memberId ? [] : await tx.select({ id: members.id, email: members.email }).from(members)
     .where(and(eq(members.gymId, gymId), eq(members.householdId, householdId), isNull(members.anonymizedAt)));
   const memberIds = memberId ? [memberId] : people.filter(person => person.email && normalizeAddress(person.email) === address).map(person => person.id);
-  return readReaderLocale(tx, gymId, { memberIds });
+  // A named member's language stays theirs; one sent to the household's billing address follows the household's choice.
+  return readReaderLocale(tx, gymId, { memberIds, address: memberId ? undefined : address });
 }
 /** The invitation email in the current locale: the sender runs it in the invitee's. */
 function invitationMessage(to: string, url: string) {

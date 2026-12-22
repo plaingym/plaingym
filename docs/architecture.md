@@ -188,9 +188,12 @@ to a person (an email, a text, a document) renders inside
 an email address or phone shared by members (billing notices, signed links, announcements, class notices), one rule
 picks whose language that is (`addressLanguage`, `areas/members/household-recipient.ts`): the household's payer (a member
 a payer login is linked to) decides when at that address; otherwise a language is used only if every member there has
-it; else the gym's. For the household's own choice at its billing address (billing notices, signed links, household
-notices), a household whose payer logins are linked to no member has its one adult there as the payer. A billing text
-first takes the language of the first of its members, in its own order, who has one.
+it; else the gym's. At its own billing address, a household whose payer logins are linked to no member has its one adult
+there as the payer, and these emails to that address follow its single adult who is a payer: billing notices, signed
+links, household notices, announcements, class notices and sign-in links (not an email that another household's members
+at that address get too, except a sign-in link, which reads only the login's own household). A signed link or invitation
+that names a member, and a private lesson's emails, follow that member. A billing text first takes the language of
+the first of its members, in its own order, who has one.
 A message to staff goes in each staff member's own language, else the gym's: one sent to several staff (a cover request,
 a dispute or a lesson payment owed back) is one message per language among them, each under its own delivery key.
 

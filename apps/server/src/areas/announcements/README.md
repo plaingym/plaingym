@@ -200,10 +200,13 @@ frames them follows each recipient: the email's footer, unsubscribe line and
 written entirely in the reader's language, with dates and times in their format
 (English with no country keeps the ISO date).
 
-The reader of an address or phone (`areas/members/reader-language.ts`) is the
-oldest of its members who chose a language, their own or else the one their lead
-chose on a public form; else the household's email reader (`householdRecipients`);
-else the gym's. A notice's text reads whoever consented for the phone. A member
+The language of an address or phone is chosen in `areas/members/reader-language.ts`.
+An email to a household's billing address follows its single adult there
+([`areas/members`](../members/README.md)). Otherwise, when one of the members
+there chose a language (their own, else the one their lead chose on a public form),
+a payer among them decides, else only a language they all have; else the
+household's email reader (`householdRecipients`); else the gym's. A notice's text
+reads whoever consented for the phone. A member
 whose language changes while a job runs may get the language read a moment
 earlier. Test sends use the sender's current language.
 

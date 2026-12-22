@@ -105,17 +105,28 @@ household that has payer logins, none of them linked to a member (`/join` and
 onboarding create them so), has its payer at the household's own address instead:
 the one adult there (not erased, 18 or older today in the gym's timezone, a member
 with no date of birth counting as an adult); with no adult or several, the
-every-member rule stands. Only the household's own choice (`householdRecipient`,
-`householdLanguage`) does this: a phone, an announcement or class notice reaching
-members at their own address (even the household's), and a sign-in link keep the
-every-member rule. It reads only the household's own members.
+every-member rule stands. It reads only the household's own members.
+
+An email to a household's own billing address follows that single adult's
+language (or the gym's, when they chose none), when they are a linked payer or
+counted as the payer as above: also an announcement, a class notice, a sign-in
+link and an invitation that names no member, which reach the address as some
+member's own (`readOneAdultChoices`; the sign-in link `oneAdultChoice`). A link
+or invitation that names a member stays in that member's language, and a private
+lesson's emails in that of the member they are sent to. An email to members keeps the rule for members at an address when it reaches
+several households or a member of another household has the address. A sign-in
+link reads only the login's own household, and does so when exactly one of the
+login's households bills that address; a login linked to a member still follows
+that member. A text to a phone keeps the every-member rule.
+
 `householdRecipient` reports the reader's
 `language` with the address: the named member's, else the choice among the members
 whose own address is the household's, else null. `householdLanguage` gives billing
 notices and signed links the same choice (a billing text first takes the language
 of the first member whose own phone it is who has one, in its member order).
 `reader-language.ts` picks whose language a message to an address or phone shared
-by members is written in (`readReaderLocales`: the choice among the members who own
+by members is written in (`readReaderLocales`: for an email to a household's billing
+address, the one adult's choice above; else the choice among the members who own
 it when one of them has a language, else the households' email reader, else the
 gym's); booking promotions and staff cancellations read it too. A message that
 follows its reader's language renders under
