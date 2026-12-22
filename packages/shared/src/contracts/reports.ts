@@ -34,10 +34,14 @@ export const attendanceHoursReportResponseSchema = z.strictObject({ data: z.stri
   from: reportMonthSchema, to: reportMonthSchema, timezone: z.string(),
   /** The day the gym's week starts on, by its country's custom. */
   weekStartsOn: weekdaySchema,
-  /** How many of each weekday, Sunday first, the range has had up to today in the gym's time zone. */
+  /** The day the weekly average counts from: the later of the range's start and the gym's first check-in. */
+  averageFrom: dateSchema,
+  /** How many of each weekday, Sunday first, has come from `averageFrom` to the range's end or today in the gym. */
   weekdayCounts: z.array(z.int().nonnegative()).length(7),
   checkIns: z.int().nonnegative(),
-  /** Check-ins by gym-local weekday and hour of day; an hour with none is left out. */
+  /** Those of `checkIns` imported with a date and no time, which `hours` leaves out. */
+  withoutTime: z.int().nonnegative(),
+  /** The other check-ins by gym-local weekday and hour of day; an hour with none is left out. */
   hours: z.array(z.strictObject({ weekday: weekdaySchema, hour: z.int().min(0).max(23), checkIns: z.int().positive() })),
 }) });
 export const membersReportQuerySchema = reportRangeQuerySchema;

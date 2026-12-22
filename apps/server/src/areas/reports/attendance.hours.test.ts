@@ -97,7 +97,10 @@ describe('check-ins by weekday and hour with real PostgreSQL and RLS', () => {
     const f = await fixture();
     await visit(f, '2026-02-03T12:00:00Z');
     const { data } = attendanceHoursReportResponseSchema.parse(await service.get(f, march));
-    expect(data).toMatchObject({ checkIns: 0, hours: [], timezone: 'America/New_York' });
+    expect(data).toMatchObject({ checkIns: 0, withoutTime: 0, hours: [], averageFrom: '2026-03-01', timezone: 'America/New_York' });
+    // A gym with no check-in at all counts from the range's start too.
+    expect((await service.get(await fixture(), march)).data)
+      .toMatchObject({ averageFrom: '2026-03-01', weekdayCounts: [5, 5, 5, 4, 4, 4, 4] });
   });
   it('starts the week where the gym country does, and on Monday without one', async () => {
     expect([null, undefined, 'DE', 'GB', 'US', 'BR', 'EG'].map(weekStartsOn)).toEqual([1, 1, 1, 1, 0, 0, 6]);
@@ -107,6 +110,59 @@ describe('check-ins by weekday and hour with real PostgreSQL and RLS', () => {
     // The route takes the country from the request's gym.
     const body = attendanceHoursReportResponseSchema.parse(await (await app(american).request(url())).json());
     expect(body.data.weekStartsOn).toBe(sunday);
+  });
+  async function imported(f: Fixture, ...instants: string[]) {
+    for (const instant of instants)
+      await factory('attendances', f.gymId, { memberId: f.member.id, occurredAt: new Date(instant), source: 'import' });
+  }
+  const placed = (data: { hours: { checkIns: number }[]; withoutTime: number }) =>
+    data.hours.reduce((sum, slot) => sum + slot.checkIns, data.withoutTime);
+  it('leaves a history imported as dates alone out of the hours, and counts it in the total', async () => {
+    const f = await fixture();
+    await imported(f, '2026-03-02T05:00:00Z', '2026-03-02T05:00:00Z', '2026-03-10T04:00:00Z'); // Local midnights.
+    const { data } = attendanceHoursReportResponseSchema.parse(await service.get(f, march));
+    expect(data).toMatchObject({ checkIns: 3, withoutTime: 3, hours: [] });
+  });
+  it('places imported check-ins with a time, and only an import at exactly midnight is without one', async () => {
+    const f = await fixture('Asia/Kathmandu'); // UTC+05:45, so local midnight is at 18:15 UTC.
+    // Midnight; a millisecond and fifteen minutes after it; an ordinary evening; midnight UTC, which is not local midnight.
+    await imported(f, '2026-03-01T18:15:00Z', '2026-03-01T18:15:00.001Z', '2026-03-01T18:30:00Z', '2026-03-02T12:00:00Z',
+      '2026-03-03T00:00:00Z');
+    await visit(f, '2026-03-01T18:15:00Z'); // Checked in at midnight in the app.
+    const { data } = await service.get(f, march);
+    expect(data.withoutTime).toBe(1);
+    expect(data.hours).toEqual([
+      { weekday: monday, hour: 0, checkIns: 3 }, { weekday: monday, hour: 17, checkIns: 1 }, { weekday: tuesday, hour: 5, checkIns: 1 },
+    ]);
+    expect(data.checkIns).toBe(6);
+    expect(placed(data)).toBe(data.checkIns);
+  });
+  it('finds a date without a time on a day whose midnight a clock change skips', async () => {
+    const f = await fixture('America/Santiago'); // On Sunday 6 September 2026, 00:00 becomes 01:00.
+    await imported(f, '2026-09-06T04:00:00Z', '2026-09-07T04:00:00Z');
+    const { data } = await service.get(f, { from: '2026-09', to: '2026-09' });
+    // The first is the start of the skipped day; the second is 01:00 on an ordinary Monday.
+    expect(data).toMatchObject({ checkIns: 2, withoutTime: 1, hours: [{ weekday: monday, hour: 1, checkIns: 1 }] });
+  });
+  it('counts weekdays from the gym first check-in when it is later than the range start', async () => {
+    const f = await fixture();
+    await visit(f, '2026-03-20T03:30:00Z'); // Thursday 19 March in New York.
+    await imported(f, '2026-03-25T04:00:00Z');
+    const { data } = await service.get(f, march);
+    expect(data.averageFrom).toBe('2026-03-19');
+    expect(data.weekdayCounts).toEqual([2, 2, 2, 1, 2, 2, 2]);
+    // Nothing yet in a range that ends before it.
+    const earlier = await service.get(f, { from: '2026-02', to: '2026-02' });
+    expect(earlier.data).toMatchObject({ checkIns: 0, withoutTime: 0, hours: [], weekdayCounts: [0, 0, 0, 0, 0, 0, 0] });
+  });
+  it('counts weekdays from the range start when the first check-in is before it', async () => {
+    const f = await fixture();
+    // An imported date is a first check-in too.
+    await imported(f, '2026-01-05T05:00:00Z');
+    await visit(f, '2026-03-20T12:00:00Z');
+    const { data } = await service.get(f, march);
+    expect(data.averageFrom).toBe('2026-03-01');
+    expect(data.weekdayCounts).toEqual([5, 5, 5, 4, 4, 4, 4]);
   });
   it('never counts gym B check-ins, on the service or HTTP path', async () => {
     const a = await fixture('UTC'), b = await fixture('UTC');

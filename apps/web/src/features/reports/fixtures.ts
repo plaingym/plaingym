@@ -20,7 +20,7 @@ export const attendanceFixture: AttendanceReportResponse['data'] = { ...range, g
 })) };
 /** The same nine check-ins by weekday (0 is Sunday) and hour, for a gym whose week starts on Sunday, read on 10 November. */
 export const busyHoursFixture: AttendanceHoursReportResponse['data'] = { ...range, weekStartsOn: 0,
-  weekdayCounts: [6, 6, 6, 5, 6, 6, 6], checkIns: 9,
+  averageFrom: '2026-10-01', weekdayCounts: [6, 6, 6, 5, 6, 6, 6], checkIns: 9, withoutTime: 0,
   hours: [{ weekday: 1, hour: 6, checkIns: 1 }, { weekday: 1, hour: 18, checkIns: 4 }, { weekday: 3, hour: 18, checkIns: 2 },
     { weekday: 6, hour: 10, checkIns: 2 }] };
 export const membersFixture: MembersReportResponse['data'] ={ ...range, buckets: buckets.map((bucket, index) => ({ ...bucket,

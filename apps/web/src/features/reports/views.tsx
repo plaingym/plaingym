@@ -3,6 +3,7 @@ import { useEffect, useMemo, type ReactNode } from 'react';
 import { useQuery, type UseQueryResult } from '@tanstack/react-query';
 import { formatMinorUnits } from '@plaingym/shared/money';
 import { displayLocale } from '../../lib/i18n.js';
+import { calendarDateLabel } from '../../lib/instant.js';
 import type { AttendanceReportQuery, ReportRangeQuery } from '@plaingym/shared/contracts';
 import { LoadingState, EmptyState, ErrorState } from '../../components/ui/states.js';
 import { Label } from '../../components/ui/label.js';
@@ -98,16 +99,22 @@ export function BusyHoursReport({ gymId, userId, range, client }: ReportViewProp
     <Result query={query}>{data => {
       const { rowLabels, columns, splitAt, rows, csv } = model!;
       return <>
-        <Disclosure summary={text('busyHowCounted')}>{text('busyHelp', { timezone: data.timezone })}</Disclosure>
-        <p>{text('busyTotal', { count: data.checkIns })}</p>
-        <Button variant="outline" onClick={() => downloadCsv(csv, filename('attendance-hours', range))}
-          aria-label={text('downloadNamed', { name: text('busyTitle') })}>{text('download')}</Button>
-        <div className="max-w-3xl">
-          <Heatmap label={text('busyGrid')} rowLabels={rowLabels} columns={columns} {...(splitAt ? { splitAt } : {})} hint={text('busyHint')}
-            legend={{ label: text('busyLegend'), levels: [text('busyNone'), text('busyFew'), text('busySome'), text('busyMost')] }}
-            table={{ summary: text('busyTable'), caption: text('busyTableCaption'), headings: [text('busySlotColumn'), text('checkIns')],
-              rows, empty: text('empty') }} />
+        <Disclosure summary={text('busyHowCounted')}>{text('busyHelp', { timezone: data.timezone, date: calendarDateLabel(data.averageFrom) })}</Disclosure>
+        <div>
+          <p>{text('busyTotal', { count: data.checkIns })}</p>
+          {data.withoutTime > 0 && <p className="text-sm text-muted-foreground">{text('busyWithoutTime', { count: data.withoutTime })}</p>}
         </div>
+        {/* Nothing but imported dates leaves no hour to draw or download. */}
+        {rows.length > 0 && <>
+          <Button variant="outline" onClick={() => downloadCsv(csv, filename('attendance-hours', range))}
+            aria-label={text('downloadNamed', { name: text('busyTitle') })}>{text('download')}</Button>
+          <div className="max-w-3xl">
+            <Heatmap label={text('busyGrid')} rowLabels={rowLabels} columns={columns} {...(splitAt ? { splitAt } : {})} hint={text('busyHint')}
+              legend={{ label: text('busyLegend'), levels: [text('busyNone'), text('busyFew'), text('busySome'), text('busyMost')] }}
+              table={{ summary: text('busyTable'), caption: text('busyTableCaption'), headings: [text('busySlotColumn'), text('checkIns')],
+                rows, empty: text('empty') }} />
+          </div>
+        </>}
       </>;
     }}</Result>
   </PageSection>;

@@ -60,9 +60,11 @@ try {
       }
       if (report === 'revenue') data.currencies[0].buckets[0].groups[0].name = '@Plan ' + 'x'.repeat(160);
       if (report === 'credentials') data.rows[0].holder.name = '=Member ' + 'x'.repeat(160);
+      // Three imported dates with no time, so the line under the busy hours total is checked at every width.
+      if (report === 'hours') Object.assign(data, { checkIns: data.checkIns + 3, withoutTime: 3 });
       if (mode === 'empty') {
         if (report === 'revenue') data.currencies = []; else if (report === 'credentials') data.rows = [];
-        else if (report === 'hours') Object.assign(data, { checkIns: 0, hours: [] }); else data.buckets = [];
+        else if (report === 'hours') Object.assign(data, { checkIns: 0, withoutTime: 0, hours: [] }); else data.buckets = [];
       }
       return route.fulfill({ json: { data } });
     });
@@ -99,6 +101,7 @@ try {
     const busy = page.getByRole('grid', { name: 'Check-ins by day and hour' });
     await busy.getByRole('gridcell', { name: /^Monday, 6:00\sPM: 4 check-ins/ }).click();
     await expect(page.getByTestId('heatmap-chosen')).toContainText('Monday, 6:00 PM');
+    await expect(page.getByText('3 of them are imported check-ins with no time', { exact: false })).toBeVisible();
     await check('attendance');
     await page.getByText('Show as a table').click();
     await expect(page.getByRole('table', { name: 'Hours with check-ins, by day of the week' })).toContainText('Saturday, 10:00 AM');

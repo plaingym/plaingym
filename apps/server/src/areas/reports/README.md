@@ -56,15 +56,25 @@ total row.
 
 `GET /api/reports/attendance/hours?from=2026-01&to=2026-11` returns the range's
 check-ins by gym-local weekday and hour of day, with the attendance report's
-access (`reports.read`), range rules and `Cache-Control: no-store`. `hours` lists
-only the weekday and hour pairs that have check-ins (weekday 0 is Sunday), and
-`checkIns` is their total, which equals the attendance report's check-in total
-for the same range: both count the visits between the same two instants. A
-check-in belongs to the hour it was recorded in, so someone who arrives before a
-class counts in the hour they arrive, and an imported visit with a date and no
-time counts at midnight, where the import stores it. `weekdayCounts` says how many of each
-weekday, Sunday first, the range has had up to today in the gym's time zone, for
-a weekly average that the current month's later days don't water down.
+access (`reports.read`), range rules and `Cache-Control: no-store`. `checkIns`
+equals the attendance report's check-in total for the same range: both count the
+visits between the same two instants. `hours` lists only the weekday and hour
+pairs that have check-ins (weekday 0 is Sunday), and `withoutTime` counts the
+check-ins they leave out, so the two add up to `checkIns`. A check-in belongs to
+the hour it was recorded in, so someone who arrives before a class counts in the
+hour they arrive.
+
+A check-in is without a time when it was imported and is stored exactly at the
+start of its local day, where the import puts a date with no time (01:00 on a
+day whose midnight a clock change skips). An import that gave that time itself
+can't be told apart. A check-in made in the app at midnight counts at midnight.
+
+`averageFrom` is the later of the range's first day and the local date of the
+gym's first check-in, imported ones included, and the range's first day for a
+gym with none. `weekdayCounts` says how many of each weekday, Sunday first, have
+come from that day to the range's end or today in the gym's time zone, for a
+weekly average that neither the current month's later days nor the time before
+the gym's first check-in waters down.
 
 `weekStartsOn` is the day the gym's week starts on, by the custom of its country
 (`Intl.Locale`'s week information: Sunday in the United States, Monday in
@@ -76,7 +86,9 @@ statement in one `forGym` transaction for any range. `attendance.hours.query.ts`
 counts visits by UTC quarter hour and converts no time zone: every zone is a
 whole number of quarter hours from UTC, so the service places each quarter hour
 in one local weekday and hour with `@plaingym/shared/time`, on both sides of a
-daylight saving change.
+daylight saving change. The statement also counts, per quarter hour, the imports
+stored exactly at its start, and reads the gym's first check-in from the
+`(gym_id, occurred_at)` index.
 
 ## Members
 

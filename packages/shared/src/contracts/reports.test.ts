@@ -48,10 +48,12 @@ describe('reports contracts', () => {
       permission: { kind: 'staff', capability: 'reports.read' } });
     const schema = reportsContracts.attendanceHours.response;
     const slot = { weekday: 0, hour: 23, checkIns: 2 };
-    const data = { ...range, timezone: 'UTC', weekStartsOn: 1, weekdayCounts: [9, 9, 9, 9, 8, 8, 9], checkIns: 2, hours: [slot] };
+    const data = { ...range, timezone: 'UTC', weekStartsOn: 1, averageFrom: '2026-10-01', weekdayCounts: [9, 9, 9, 9, 8, 8, 9],
+      checkIns: 2, withoutTime: 0, hours: [slot] };
     expect(schema.safeParse({ data }).success).toBe(true);
     expect(schema.safeParse({ data: { ...data, checkIns: 0, hours: [] } }).success).toBe(true);
-    for (const wrong of [{ weekStartsOn: 7 }, { weekdayCounts: [9] }, { hours: [{ ...slot, weekday: 7 }] },
+    for (const wrong of [{ weekStartsOn: 7 }, { weekdayCounts: [9] }, { averageFrom: '2026-10' }, { withoutTime: -1 },
+      { hours: [{ ...slot, weekday: 7 }] },
       { hours: [{ ...slot, hour: 24 }] }, { hours: [{ ...slot, checkIns: 0 }] }])
       expect(schema.safeParse({ data: { ...data, ...wrong } }).success).toBe(false);
   });

@@ -296,6 +296,8 @@ describe('when the gym is busy', () => {
     expect(screen.getByRole('heading', { name: title })).toBeDefined();
     // The attendance fixture's check-in total for the same range.
     expect(screen.getByText('9 check-ins in this range.')).toBeDefined();
+    expect(screen.queryByText(/with no time/)).toBeNull();
+    expect(document.body.textContent).toContain('counting from Oct 1, 2026');
     expect(within(grid).getByRole('gridcell', { name: 'Monday, 6:00 PM: 4 check-ins, 0.67 a week on average' })).toBeDefined();
     expect(within(grid).getAllByRole('gridcell')).toHaveLength(7 * 13);
     const table = screen.getByRole('table', { name: 'Hours with check-ins, by day of the week' });
@@ -318,6 +320,24 @@ describe('when the gym is busy', () => {
     await userEvent.selectOptions(await screen.findByLabelText('Program', { exact: true }), fixtureId);
     await userEvent.selectOptions(screen.getByLabelText('Attendance period'), 'week');
     expect(service.attendanceHours).toHaveBeenCalledTimes(calls);
+  });
+  it('says how many imported check-ins have no time, and draws and downloads only the others', async () => {
+    const downloads: string[] = [];
+    vi.spyOn(csv, 'downloadCsv').mockImplementation(table => { downloads.push(csv.reportCsv(table)); });
+    mount(busy({ ...busyHoursFixture, checkIns: 12, withoutTime: 3 }));
+    const grid = await screen.findByRole('grid', { name: 'Check-ins by day and hour' });
+    expect(screen.getByText('12 check-ins in this range.')).toBeDefined();
+    expect(screen.getByText("3 of them are imported check-ins with no time, so they aren't counted by day and hour.")).toBeDefined();
+    expect(within(grid).getByRole('gridcell', { name: 'Sunday, 12:00 PM: no check-ins' })).toBeDefined();
+    await userEvent.click(screen.getByRole('button', { name: 'Download CSV: ' + title }));
+    expect(csvCells(downloads.at(-1)!, 4).slice(1).reduce((sum, row) => sum + Number(row[2]), 0)).toBe(9);
+  });
+  it('shows the total and why there is no grid when every check-in is an imported date', async () => {
+    mount(busy({ ...busyHoursFixture, checkIns: 1, withoutTime: 1, hours: [] }));
+    expect(await screen.findByText('1 check-in in this range.')).toBeDefined();
+    expect(screen.getByText("1 of them is an imported check-in with no time, so it isn't counted by day and hour.")).toBeDefined();
+    expect(screen.queryByRole('grid')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Download CSV: ' + title })).toBeNull();
   });
   it('leaves the section out of a range without check-ins', async () => {
     const service = client(); mount(service);

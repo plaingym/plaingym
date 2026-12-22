@@ -31,9 +31,12 @@ its total is the report's check-in total for the range. The shared heatmap
 a check-in and at least twelve, and a row per weekday from the day the gym's week
 starts on. A cell's words, the table under the grid and the CSV file give the
 total and the average per week: the total divided by how many times that weekday
-has come round in the range up to today. A phone draws more than fourteen hours
-as two halves. A range without check-ins leaves the section out, and its own
-failure leaves the report above it in place.
+has come round up to today, from the range's start or, if later, the gym's first
+check-in. Imported check-ins with a date and no time are in the total and not in
+the grid, table or file, and a line under the total says how many; when the range
+has no others, the total and that line stand alone. A phone draws more than
+fourteen hours as two halves. A range without check-ins leaves the section out,
+and its own failure leaves the report above it in place.
 
 The **Credentials** tab, last (`credentials.tsx`), is a standing on the gym's
 current day, so the month range form and its shown-range line are hidden while
