@@ -87,6 +87,19 @@ and Firefox send the whole upload again on one without telling the page). The av
 from the start of the upload, so one that starts fast and then stalls may keep its slot just as
 long, and only while the body is arriving: checking and storing the file isn't timed.
 
+For 2 minutes after an upload is ended as too slow (`slowLoginMs`, by the request's clock), its
+login can't take its gym's last free slot and gets `busy` instead, so two slow logins can't hold
+both slots again and again. While the gym has no large upload running it uploads as before. The
+marks are in the process's memory: each follows a slot held for 30 seconds at least, and expired
+ones are dropped at the next large upload, so there are only ever a few.
+
+Through `deploy/Caddyfile`, Chromium shows the `too_slow` answer at once over HTTP/2. Over
+HTTP/1.1 it doesn't: the answer arrives while it is still sending, Caddy closes the connection,
+and Chromium sends the whole upload again, over and over. It reads an HTTP/1.1 answer only once
+it has sent the whole body, so showing this one would take reading the rest at the sender's
+speed before answering, which would hold it back from HTTP/2 browsers too (the app can't tell
+them apart).
+
 ## Content-Security-Policy reports
 
 Responses that set no policy of their own enforce the policy in `csp.ts`

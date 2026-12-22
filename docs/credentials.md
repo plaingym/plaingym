@@ -92,7 +92,8 @@ its location and camera details. Staff open a file from the record (**Open proof
 public address, and only the gym's staff can open it. A restricted type never takes a file. The server takes only a
 few large files at once: one sent while it is full gets "The server is busy with other files", and can be sent again a
 moment later. A file over 1 MB that arrives too slowly is stopped (a 10 MB file may take about four minutes); try again on a
-faster connection, or send a smaller file.
+faster connection, or send a smaller file. For two minutes after that, the same person gets the busy message whenever another
+large file is being sent at the gym.
 
 The install setting `CREDENTIAL_PROOF_RETENTION` ([configuration.md](configuration.md)) picks the choice a type
 starts from, or makes every type delete its file once a record is approved; Settings then shows that choice

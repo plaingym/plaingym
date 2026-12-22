@@ -25,6 +25,8 @@ export interface UploadPace {
 }
 /** Slow enough for a phone on a weak connection: a 10 MiB file may take a little over four minutes. */
 export const uploadPace: UploadPace = { graceMs: 30_000, bytesPerSecond: 40 * 1024 };
+/** How long after an upload was ended as too slow its login can't take its gym's last free slot. */
+export const slowLoginMs = 2 * 60_000;
 /**
  * The reason a 400 carries when an upload was ended for arriving too slowly. Not a 408: over HTTP/1.1, Chromium and
  * Firefox send the whole upload again on one without telling the page.
@@ -83,18 +85,28 @@ function holdToPace(context: Context<RequestEnvironment>, pace: UploadPace) {
  * held until the route has answered, failed or lost its client, whose unfinished body fails to read. A login gets one
  * slot at a time, and an upload slower than `pace` is ended. The pace is an average from the upload's start, so one that
  * sends most of its body quickly and then stalls keeps its slot for as long as a steady one of that size may take.
+ * For `slowLoginMs` after an upload is ended as too slow, its login can't take a slot that would leave its gym none free,
+ * so two slow logins can't hold both of a gym's slots again and again; while the gym has no large upload running it
+ * uploads as before.
  */
 export function createUploadLimit(limits: UploadLimits, pace: UploadPace = uploadPace): MiddlewareHandler<RequestEnvironment> {
   if (!(Number.isSafeInteger(limits.perGym) && limits.perGym > 0 && Number.isSafeInteger(limits.install) && limits.install > limits.perGym))
     throw new Error('A gym\'s upload limit must be a positive integer below the install\'s');
   if (!(pace.graceMs > 0 && pace.bytesPerSecond > 0)) throw new Error('An upload\'s pace must be positive');
   const running = new Map<string, number>(), logins = new Set<string>();
+  // The gym's logins whose upload was ended as too slow, each with the time that stops counting. Each of those uploads
+  // held a slot for the grace period at least and the expired ones are dropped here, so there are never many.
+  const slow = new Map<string, number>();
   let total = 0;
   return async (context, next) => {
     if (isSmall(context)) return next();
-    const { gym: { gymId }, principal } = context.get('context'), own = running.get(gymId) ?? 0;
+    const { gym: { gymId }, principal, clock } = context.get('context'), own = running.get(gymId) ?? 0;
     const login = 'userId' in principal ? `${gymId}:${principal.userId}` : null;
-    if (total >= limits.install || own >= limits.perGym || (login && logins.has(login)))
+    const now = clock.now().getTime();
+    for (const [marked, until] of slow) if (until <= now) slow.delete(marked);
+    // Beside another upload of the gym, the one that would leave it no free slot.
+    const takesLast = own > 0 && own === limits.perGym - 1;
+    if (total >= limits.install || own >= limits.perGym || (login && (logins.has(login) || (takesLast && slow.has(login)))))
       throw new AppError('rate_limited', pdfText('uploadsBusy'), { reason: [busyReason] });
     total++; running.set(gymId, own + 1);
     if (login) logins.add(login);
@@ -106,6 +118,7 @@ export function createUploadLimit(limits: UploadLimits, pace: UploadPace = uploa
       paced?.stop();
       total--;
       if (login) logins.delete(login);
+      if (login && paced?.tooSlow()) slow.set(login, clock.now().getTime() + slowLoginMs);
       const left = running.get(gymId)! - 1;
       if (left > 0) running.set(gymId, left); else running.delete(gymId);
     }

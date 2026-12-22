@@ -1000,9 +1000,22 @@ Details: `apps/server/src/infra/auth/README.md`.
   limit. Each must average 40 KiB a second once it has run for 30 seconds; a slower
   one ends with a 400 and frees its place. The average counts from the start, so an
   upload that sends most of a 10 MiB file quickly and then stalls holds its place for a
-  little over four minutes at most. Logins that keep starting new slow uploads can still
-  take up their gym's two places much of the time; uploads of 1 MiB or less are never
-  refused by this limit.
+  little over four minutes at most. For two minutes after an upload is ended as too slow,
+  its login can't take its gym's last free place and gets `busy` instead, so two slow
+  logins can't hold both places again and again; with both places free it uploads as
+  before. Each app process remembers this in memory. What is left: several logins taking
+  turns, a login that breaks off its own slow upload before it is ended, or uploads that
+  send most of their bytes first can still take up both of a gym's places for part or much
+  of the time. On an install with several gyms, slow logins of different gyms can together
+  still hold all four of a process's places, since the two minutes count only within a
+  login's own gym. Uploads of 1 MiB or less are never refused by this limit. A browser that
+  connects without HTTP/2 (through a proxy that doesn't offer it) doesn't show the answer
+  to an upload ended as too slow, and on a very slow connection can miss `busy` too: the
+  connection closes while it is still sending. Chromium then sends the whole file again,
+  over and over while the page waits. Each try takes a place only until it is answered,
+  and can't take the gym's last free one. Showing the answer would mean reading the rest
+  of the file at the sender's speed first, which would hold it back from HTTP/2 browsers
+  too, so the app doesn't.
 * **Headers.** Every response enforces a Content Security Policy. By default (the
   admin, portal, kiosk, setup wizard and API) scripts, styles, fonts, connections and
   form submissions stay on the app's origin, server-rendered inline scripts need the

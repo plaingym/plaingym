@@ -205,7 +205,8 @@ async function realServer(pace?: UploadPace) {
   const app = new Hono<RequestEnvironment>();
   app.onError(errorHandler);
   app.use(async (context, next) => {
-    context.set('context', { gym: { gymId: 'a' }, principal: { kind: 'anonymous' }, requestId: 'upload-test' } as RequestContext);
+    context.set('context', { gym: { gymId: 'a' }, principal: { kind: 'anonymous' }, clock: new TestClock('2026-01-01T00:00:00Z'),
+      requestId: 'upload-test' } as unknown as RequestContext);
     await next();
   }, createUploadLimit({ install: 2, perGym: 1 }, pace));
   app.post('/form', async context => {
@@ -281,6 +282,90 @@ it('takes a slow but steady 10 MiB upload', async () => {
   expect(await answer).toEqual({ status: 200, body: String(10 * 1024 * 1024) });
   expect(performance.now() - from).toBeGreaterThan(2000);
 }, 15_000);
+/**
+ * The limit alone, with the shipped limits, a clock the test moves and a short grace period. `slow` never sends its body,
+ * so its upload is ended; `hold` is read and keeps its place until released; `quick` is answered at once.
+ */
+function limiter() {
+  const clock = new TestClock('2026-01-01T00:00:00Z'), held: (() => void)[] = [];
+  const app = new Hono<RequestEnvironment>();
+  app.onError(errorHandler);
+  app.use(async (context, next) => {
+    const gymId = context.req.header('x-gym')!;
+    context.set('context', { gym: { gymId }, principal: { kind: 'staff', userId: context.req.header('x-user')!, gymId, roles: ['owner'] },
+      clock, requestId: 'upload-test' } as unknown as RequestContext);
+    await next();
+  }, createUploadLimit(uploadLimits, { graceMs: 200, bytesPerSecond: 1024 * 1024 * 1024 }));
+  app.post('/', async context => {
+    await context.req.arrayBuffer();
+    if (context.req.header('x-hold')) await new Promise<void>(resolve => { held.push(resolve); });
+    return context.text('taken');
+  });
+  const body = new Uint8Array(smallUploadBytes + 1);
+  const send = (user: string, gym: string, sent: BodyInit, hold = false) => Promise.resolve(app.request('/', { method: 'POST', body: sent, duplex: 'half',
+    headers: { 'content-length': String(body.byteLength), 'x-user': user, 'x-gym': gym, ...(hold ? { 'x-hold': '1' } : {}) } } as RequestInit));
+  const quick = (user: string, gym = 'a') => send(user, gym, body);
+  const slow = (user: string, gym = 'a') => send(user, gym, new ReadableStream<Uint8Array>({ pull: () => new Promise<void>(() => {}) }, { highWaterMark: 0 }));
+  const hold = async (user: string, gym = 'a') => {
+    const before = held.length, reply = send(user, gym, body, true);
+    await vi.waitFor(() => { expect(held).toHaveLength(before + 1); });
+    cleanups.push(async () => { held[before]!(); await reply; });
+    return { reply, finish: held[before]! };
+  };
+  vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  cleanups.push(async () => { vi.restoreAllMocks(); });
+  return { clock, quick, slow, hold };
+}
+async function expectTooSlow(...replies: Promise<Response>[]) {
+  for (const reply of replies) expect(await (await reply).json()).toMatchObject({ error: { details: { reason: ['too_slow'] } } });
+}
+
+it('keeps two logins that send slowly from holding both of a gym\'s places, so a third gets in', async () => {
+  const { slow, hold, quick } = limiter();
+  // Before either has been ended, they take both places.
+  const first = [slow('first'), slow('second')];
+  await expectBusy(await quick('third'));
+  await expectTooSlow(...first);
+  // Both start again: the one that comes first gets a place, the other can't have the last one.
+  const again = slow('first');
+  await expectBusy(await slow('second'));
+  const third = await hold('third');
+  third.finish();
+  expect((await third.reply).status).toBe(200);
+  await expectTooSlow(again);
+});
+it('lets a login whose upload was too slow upload as before while both places are free', async () => {
+  const { slow, hold, quick } = limiter();
+  await expectTooSlow(slow('slow'));
+  for (let index = 0; index < 3; index++) expect((await quick('slow')).status).toBe(200);
+  // With one place taken it can't have the other; a login that was never too slow can.
+  await hold('other');
+  await expectBusy(await quick('slow'));
+  expect((await quick('third')).status).toBe(200);
+});
+it('forgets a too-slow upload after two minutes, counted from when it was ended', async () => {
+  const { clock, slow, hold, quick } = limiter();
+  await expectTooSlow(slow('first'));
+  clock.advance(60_000);
+  await expectTooSlow(slow('second'));
+  await hold('other');
+  clock.advance(60_000 - 1);
+  await expectBusy(await quick('first'));
+  clock.advance(1);
+  expect((await quick('first')).status).toBe(200);
+  await expectBusy(await quick('second'));
+  clock.advance(60_000);
+  expect((await quick('second')).status).toBe(200);
+});
+it('keeps a slow login of one gym from affecting another gym', async () => {
+  const { slow, hold, quick } = limiter();
+  await expectTooSlow(slow('same', 'a'));
+  await hold('other', 'b');
+  // The same login, in the gym where none of its uploads was too slow, takes the last place.
+  expect((await quick('same', 'b')).status).toBe(200);
+  await hold('other', 'a');
+  await expectBusy(await quick('same', 'a'));
+});
 it('lets a 10 MiB file take a little over four minutes', () => {
   const seconds = 10 * 1024 * 1024 / uploadPace.bytesPerSecond;
   expect(uploadPace.graceMs).toBe(30_000);
