@@ -39,6 +39,7 @@ import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import https from 'node:https';
 import { join } from 'node:path';
+import { diagnostics, waitForPortsFree } from './host-ports.mjs';
 import { buildAssets, cleanups, deploy, docker, options, project, request, run, runTest, secretDirectory, setupLinkLog, temporary } from './nas-stack.mjs';
 
 const stable = 'v9.8.7', nightly = 'v9.9.0-nightly.1', email = 'test@example.org';
@@ -363,7 +364,10 @@ await runTest(async () => {
   removeAfterwards(folder, name);
   // A short placeholder left in TUNNEL_TOKEN with another way in, which the setup link's line holds: it hides nothing.
   const installer = scriptCopy(script, 'install.sh', port, values(folder, { TUNNEL_TOKEN: 'token' }));
+  // The script runs this first start itself, so it isn't retried: wait for the port, and log its holders on a failure.
+  await waitForPortsFree([8443]);
   const first = await runScript(installer, ca);
+  if (first.status !== 0) console.error(diagnostics());
   assert.equal(first.status, 0, first.output);
   const installed = checkInstalled(folder, name, first, { release: `${stable} (release)`, asset: 'compose.yaml (one file)', verifier: 'this machine\'s OpenSSL' });
   assert.match(installed.report, /^TUNNEL_TOKEN is filled in, but HTTPS_ROUTE is local, so the file leaves it out\.$/m);

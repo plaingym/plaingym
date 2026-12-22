@@ -10,6 +10,7 @@ import https from 'node:https';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { firstUp, heldOnOtherLoopback, waitForPortsFree } from './host-ports.mjs';
 
 export const deploy = resolve(fileURLToPath(new URL('../', import.meta.url)));
 export const run = randomUUID().slice(0, 8);
@@ -22,6 +23,11 @@ export const secretNames = ['POSTGRES_PASSWORD', 'APP_PASSWORD', 'MAINTENANCE_PA
 export const nonceFile = '/run/plaingym-origin/nonce';
 export const cleanups = [];
 const stacks = [];
+// A proxy of the machine's own on another loopback address (host-ports.mjs): this run's stacks then publish 80 and 443
+// on 127.0.0.1 only, where every request of these tests goes anyway. The shipped files stay as they are.
+export const loopbackOnly = heldOnOtherLoopback([80, 443]);
+if (loopbackOnly) console.log('Another loopback address already holds port 80 or 443: publishing them on 127.0.0.1 only.');
+export const waitForPorts = (ports) => waitForPortsFree(ports, { beside: loopbackOnly });
 
 /**
  * The values an owner fills in, each on its own line at the top of the file, and the x-https line of the route, the
@@ -55,6 +61,7 @@ export function project(folder, name, overrides = [], { asRoot = false } = {}) {
   const text = asRoot ? execFileSync('sudo', ['-n', 'cat', join(folder, 'compose.yaml')], options) : readFileSync(join(folder, 'compose.yaml'), 'utf8');
   const read = new Set([...text.matchAll(/\$\{([A-Z][A-Z0-9_]*)/g)].map(([, variable]) => variable));
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !read.has(key) && !key.startsWith('COMPOSE_')));
+  if (loopbackOnly) Object.assign(env, { HTTP_PORT: '127.0.0.1:80', HTTPS_PORT: '127.0.0.1:443' });
   const prefix = ['compose', '--project-directory', folder, '-f', join(folder, 'compose.yaml'), ...overrides.flatMap((file) => ['-f', file]), '-p', name];
   // A folder root made (the Synology script's) keeps the updater's .env root's own, mode 600: Compose reads it as root.
   const [command, base] = asRoot ? ['sudo', ['-n', 'docker']] : ['docker', []];
@@ -70,6 +77,13 @@ export function project(folder, name, overrides = [], { asRoot = false } = {}) {
   stacks.push(stack);
   return stack;
 }
+
+/**
+ * A stack's first start, publishing the host `ports` (host-ports.mjs): a start that loses one of them starts again after
+ * `reset`, which by default removes the stack and its volumes.
+ */
+export const startFirst = (stack, args, ports, reset = ['down', '--volumes', '--remove-orphans', '--timeout', '10']) =>
+  firstUp(() => stack.compose(args), { ports, reset: () => stack.compose(reset), wait: waitForPorts });
 
 export async function waitHealthy(stack) {
   const deadline = Date.now() + 180_000;

@@ -25,7 +25,7 @@ import { dirname, join } from 'node:path';
 import { readZip } from '../release/nas-assets.mjs';
 import {
   buildAssets, caddyImage, certificateOverride, deploy, docker, fillIn, nonceFile, pause, project, request, run, runTest, secretDirectory,
-  secretNames, temporary, waitForSetupLink, waitHealthy,
+  secretNames, startFirst, temporary, waitForSetupLink, waitHealthy,
 } from './nas-stack.mjs';
 
 const hostname = 'gym.localhost', email = 'test@example.org', origin = `https://${hostname}`;
@@ -127,10 +127,14 @@ async function checkUpdater(stack) {
   return pinned;
 }
 
-/** `up -d`, then the init's lines and the link the setup-link service prints for this start. */
-async function start(stack, command = [['up', '-d']]) {
+/**
+ * `up -d`, then the init's lines and the link the setup-link service prints for this start. A stack's first start names
+ * the host `ports` it publishes.
+ */
+async function start(stack, command = [['up', '-d']], ports) {
   const since = new Date(Date.now() - 1000).toISOString();
-  for (const args of command) stack.compose(args);
+  if (ports) await startFirst(stack, ['up', '-d'], ports);
+  else for (const args of command) stack.compose(args);
   const files = initRun(stack);
   const { link, token } = await waitForSetupLink(stack, origin, since);
   return { files, link, token };
@@ -143,7 +147,7 @@ async function installOneFile(asset) {
   writeFileSync(join(folder, 'compose.yaml'), text);
   assert.deepEqual(readdirSync(folder), ['compose.yaml'], 'the folder holds only compose.yaml: no .env, no config files');
   const stack = project(folder, `plaingym-nas-${run}`, [certificateOverride(caddyImage(text), hostname)]);
-  const first = await start(stack);
+  const first = await start(stack, undefined, [80, 443]);
   assert.deepEqual(first.files, fileLines('generated'));
   console.log(`The setup-link service printed the setup link (${first.link.replace(/#token=.*/, '#token=…')}).`);
   await waitHealthy(stack);
@@ -263,7 +267,7 @@ async function installZip(asset) {
     writeFileSync(join(folder, name), name === 'compose.yaml' ? text : entry.data);
   }
   const stack = project(folder, `plaingym-nas-zip-${run}`, [certificateOverride(caddyImage(text), hostname)]);
-  const first = await start(stack);
+  const first = await start(stack, undefined, [80, 443]);
   assert.deepEqual(first.files, fileLines('generated'));
   await waitHealthy(stack);
   checkImages(stack);

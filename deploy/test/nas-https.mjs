@@ -27,7 +27,7 @@ import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import {
   buildAssets, caddyImage, certificateOverride, cleanups, docker, fillIn, options, pause, project, request, run, runTest, setupLinkLog,
-  temporary, waitForSetupLink, waitHealthy, writeOverride,
+  loopbackOnly, startFirst, temporary, waitForPorts, waitForSetupLink, waitHealthy, writeOverride,
 } from './nas-stack.mjs';
 
 const hostname = 'gym.localhost', email = 'test@example.org';
@@ -64,8 +64,12 @@ function standInFiles(route, caddyfiles) {
   return { directory, ca: readFileSync(join(directory, 'test.crt')) };
 }
 
+/** The address `host-gateway` gives a container, where the setup-link service reaches the machine's own network. */
+const bridgeGateway = () => docker(['network', 'inspect', 'bridge', '--format', '{{(index .IPAM.Config 0).Gateway}}']).trim();
+
 /** A stand-in's Caddyfile: the test certificate for gym.localhost on 443, and the visitor appended to X-Forwarded-For. */
-const standIn = (upstream, extra = []) => ['{', '\tadmin off', '\tauto_https disable_redirects', '}', `https://${hostname}:443 {`,
+const standIn = (upstream, extra = [], bind = []) => ['{', '\tadmin off', '\tauto_https disable_redirects', '}', `https://${hostname}:443 {`,
+  ...(bind.length ? [`\tbind ${bind.join(' ')}`] : []),
   '\ttls /stand-in/test.crt /stand-in/test.key', `\treverse_proxy ${upstream} {`, '\t\ttrusted_proxies 0.0.0.0/0 ::/0',
   ...extra.map((line) => `\t\t${line}`), '\t}', '}', ''].join('\n');
 
@@ -127,7 +131,8 @@ async function checkRoute(route, text, lan) {
   if (route === 'certificate') overrides.push(certificateOverride(caddy, hostname));
   if (route === 'proxy' || route === 'tunnel') {
     files = standInFiles(route, route === 'proxy'
-      ? { 'stand-in.Caddyfile': standIn('127.0.0.1:8080') }
+      // On the machine's network: where 443 is held on another loopback address, on the two addresses its visitors use.
+      ? { 'stand-in.Caddyfile': standIn('127.0.0.1:8080', [], loopbackOnly ? ['127.0.0.1', bridgeGateway()] : []) }
       : { 'stand-in.Caddyfile': standIn('caddy:8081', ['header_up CF-Connecting-IP {remote_host}']) });
     const mount = `${files.directory}:/stand-in:ro`;
     const trusting = { environment: { NODE_EXTRA_CA_CERTS: '/stand-in/test.crt' }, volumes: [mount] };
@@ -139,7 +144,7 @@ async function checkRoute(route, text, lan) {
         services: {
           tunnel: {
             image: caddy, entrypoint: ['caddy'], command: ['run', '--config', '/stand-in/stand-in.Caddyfile', '--adapter', 'caddyfile'],
-            cap_add: ['NET_BIND_SERVICE'], tmpfs: ['/data', '/config'], ports: ['443:443'], volumes: [mount],
+            cap_add: ['NET_BIND_SERVICE'], tmpfs: ['/data', '/config'], ports: [loopbackOnly ? '127.0.0.1:443:443' : '443:443'], volumes: [mount],
             networks: { tunnel: {}, web: { aliases: [hostname] } },
           },
           'setup-link': trusting,
@@ -149,16 +154,18 @@ async function checkRoute(route, text, lan) {
   const stack = project(folder, `plaingym-nas-${route}-${run}`, overrides);
   const since = new Date(Date.now() - 1000).toISOString();
   if (route === 'proxy' || route === 'tunnel') {
-    stack.compose(['up', '-d', 'init', 'postgres', 'app', 'caddy', 'setup-link']);
+    // The proxy route publishes the plain HTTP port here; in the tunnel route Caddy publishes nothing.
+    await startFirst(stack, ['up', '-d', 'init', 'postgres', 'app', 'caddy', 'setup-link'], route === 'proxy' ? [8080] : []);
     console.log(`${route}: before the way in, the setup-link service logged "${await waitForAdvice(stack, since)}"`);
-    if (route === 'tunnel') stack.compose(['up', '-d', 'tunnel']);
+    if (route === 'tunnel') await startFirst(stack, ['up', '-d', 'tunnel'], [443], ['rm', '--stop', '--force', 'tunnel']);
     else {
+      await waitForPorts([443]);
       const name = `plaingym-nas-dsm-${run}`;
       cleanups.push(() => spawnSync('docker', ['rm', '-f', '-v', name], options));
       docker(['run', '-d', '--name', name, '--network', 'host', '-v', `${files.directory}:/stand-in:ro`, caddy,
         'caddy', 'run', '--config', '/stand-in/stand-in.Caddyfile', '--adapter', 'caddyfile']);
     }
-  } else stack.compose(['up', '-d']);
+  } else await startFirst(stack, ['up', '-d'], route === 'local' ? [8443] : [80, 443]);
   const { token } = await waitForSetupLink(stack, origin, since);
   await waitHealthy(stack);
   console.log(`${route}: the setup-link service printed the link once ${origin} reached the install.`);

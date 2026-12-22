@@ -8,6 +8,7 @@ import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { firstUp } from './host-ports.mjs';
 import { expectedSourceLocation } from './source-link.mjs';
 
 const root = resolve(fileURLToPath(new URL('../', import.meta.url)));
@@ -67,11 +68,13 @@ try {
   assert.equal(requestCuts('Caddyfile').filter((line) => line === originCut).length, 2, 'both logs drop the origin secret header');
   assert.equal(docker(['run', '--rm', '--network', 'none', '--entrypoint', 'cat', image, '/app/cloudflare-ranges.txt']),
     readFileSync(join(root, 'cloudflare-ranges.txt'), 'utf8'), 'the app image packages the canonical proxy list');
+  // The ports are the system's to pick, so this stack's first start only logs what holds the host's ports if it fails.
+  const up = ['up', '-d', '--wait', '--wait-timeout', '120'];
   if (process.env.SMOKE_MIGRATE_IMAGE) {
-    compose(['up', '-d', '--wait', '--wait-timeout', '120'], { env: { ...env, APP_IMAGE: process.env.SMOKE_MIGRATE_IMAGE } });
+    await firstUp(() => compose(up, { env: { ...env, APP_IMAGE: process.env.SMOKE_MIGRATE_IMAGE } }));
     compose(['stop', 'app']);
-  }
-  compose(['up', '-d', '--wait', '--wait-timeout', '120']);
+    compose(up);
+  } else await firstUp(() => compose(up));
   const appId = compose(['ps', '-q', 'app']).trim();
   const configuration = JSON.parse(docker(['inspect', appId]))[0];
   assert.equal(configuration.Config.User, 'node');
