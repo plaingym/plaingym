@@ -622,6 +622,7 @@ export class StripePayments implements Payments {
       const alreadyCleared = bank && email === ERASED_METHOD_EMAIL;
       // Already cleared: an earlier call left the placeholder, even if the erased address normalizes to it.
       if (alreadyCleared) placeholderMethods.push(methodId);
+      if (options.keepSavedMethods) continue;
       if (refused) { failedMethods.push(methodId); continue; }
       if (alreadyCleared) continue;
       if (!matchesBillingEmail(email, options.emailDigest, options.secret)) continue;

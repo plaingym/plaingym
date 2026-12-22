@@ -391,7 +391,8 @@ trimmed, lowercased erased address, and the customer's name, individual name and
 household's cleared contact name (`contactNameDigest`, ignoring case and extra spaces) and phone (`contactPhoneDigests`, one
 for its international form and one for its digits, reading a national number in `country`). Each digest is optional: without `emailDigest` no card is
 read or written. It preserves the cards' names and other billing fields,
-and keeps the cards attached. A method Stripe won't leave without an email (a
+and keeps the cards attached. With `keepSavedMethods` (a member who stays has the address) it writes the customer only,
+and still lists a bank account already holding the placeholder. A method Stripe won't leave without an email (a
 pre-authorized debit account, or a US bank account if Stripe refuses a blank email
 there) gets the placeholder `erased-member@example.com` instead, its name unchanged.
 A bank account (`acss_debit` or `us_bank_account`) already holding that placeholder counts

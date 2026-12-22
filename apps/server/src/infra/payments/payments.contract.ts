@@ -89,6 +89,12 @@ export function customerEmailErasureContract(name: string, create: (fixture?: Em
       await noCard.payments.clearCustomerEmail(noCard.customerId, { ...noCard.options, paymentMethodId: undefined, paymentMethodIds: [] });
       expect(noCard.state()).toMatchObject({ email: null, cardEmail: 'payer@example.invalid' });
     });
+    it('clears the customer only when the saved methods are kept', async () => {
+      const { payments, customerId, options, state } = create();
+      expect(await payments.clearCustomerEmail(customerId, { ...options, keepSavedMethods: true }))
+        .toEqual({ matched: true, placeholderMethods: [], failedMethods: [] });
+      expect(state()).toEqual({ email: null, name: 'Household', cardEmail: 'payer@example.invalid', cardName: 'Card holder', attached: true });
+    });
     it('rejects network work inside a transaction and invalid processor IDs', async () => {
       const { payments, customerId, options } = create();
       await runInTransaction(async () => { await expect(payments.clearCustomerEmail(customerId, options)).rejects.toThrow('transaction'); });

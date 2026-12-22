@@ -74,6 +74,13 @@ export async function erasedCustomerOf(tx: Transaction, gymId: string, household
   return row && !row.linkEndedAt ? row.customerId ?? undefined : undefined;
 }
 
+/** The addresses of the household's members who aren't erased, trimmed and lowercased; called in the clear's job. */
+export async function remainingMemberAddresses(tx: Transaction, gymId: string, householdId: string): Promise<string[]> {
+  const rows = await tx.select({ address: members.emailAddress }).from(members)
+    .where(and(eq(members.gymId, gymId), eq(members.householdId, householdId), isNull(members.anonymizedAt), isNotNull(members.emailAddress)));
+  return rows.map(row => row.address!);
+}
+
 /**
  * The daily check job an erasure's redaction runs as: `markerId`, the one its payload names, when it is a job of this
  * gym for the erasure; for a job queued before payloads named their marker, the erasure's newest job (the check queues

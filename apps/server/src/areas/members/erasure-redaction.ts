@@ -5,7 +5,7 @@ import { AppError, type Clock } from '@plaingym/shared';
 import { z } from 'zod';
 import { withJobTransaction, type JobRecovery, type Jobs } from '../../infra/jobs/index.js';
 import type { Uploads } from '../../infra/storage/index.js';
-import { billingEmailKeyId, type ClearCustomerEmail, type ClearedCustomerEmail } from '../../infra/payments/index.js';
+import { billingEmailKeyId, matchesBillingEmail, type ClearCustomerEmail, type ClearedCustomerEmail } from '../../infra/payments/index.js';
 import { detachJob } from '../billing/payments.mutations.js';
 import { stripeDisconnected } from '../settings/stripe-disconnected.js';
 import { logError, logInfo } from '../../core/log.js';
@@ -15,7 +15,7 @@ import { abandonedClears, billingEmailAbandonedAction, billingEmailClearedAction
   clearsToCheck, customerRedactionsToRetry, customerSettled, dropRedactedCustomers, erasuresToRedact, givenUpRedactions, lockBillingEmailErasure,
   openClearsOfRedacted, recordBillingEmailEvent,
   recordCustomerRedacted, recordLinkedSkip, recordRedactionEnded, recordRedactionQueued, recordRetryReset, redactedCustomers, redactedSinceErasure,
-  redactionMarkerFor, redactionQueuedAction, releaseGivenUpRedaction, resettableRedactionKeys, unredactedCustomers } from './erasure-redaction.query.js';
+  redactionMarkerFor, redactionQueuedAction, releaseGivenUpRedaction, remainingMemberAddresses, resettableRedactionKeys, unredactedCustomers } from './erasure-redaction.query.js';
 
 /**
  * With `eraseRemovalReasons`, the only updates of either credit ledger: erase free text while preserving the append-only
@@ -42,6 +42,7 @@ const billingEmailPayload = z.object({ householdId: z.uuid(), customerId: z.stri
   erasureId: z.uuid().optional(), emailDigest: z.string().regex(/^(?:k1:)?[a-f0-9]{64}$/).optional(), // Absent when only the name or phone goes.
   nameDigest: contactDigest.optional(), phoneDigests: z.array(contactDigest).optional(), country: z.string().optional(),
   keyId: z.string().regex(/^[a-f0-9]{16}$/).optional(), // The key the digest was made with; older jobs carry none.
+  addressReplaced: z.boolean().optional(), // The erased address wasn't the billing email at the erasure.
   paymentMethodIds: z.array(z.string().regex(/^(?:pm|card|ba|src)_[A-Za-z0-9_]+$/)).optional(),
   paymentMethodId: z.string().regex(/^(?:pm|card|ba|src)_[A-Za-z0-9_]+$/).optional() }); // Imported cards and already queued jobs keep legacy IDs.
 export type ClearBillingEmail = (gymId: string, customerId: string, options: ClearCustomerEmail) => Promise<ClearedCustomerEmail>;
@@ -66,7 +67,7 @@ const retiredReason = 'notice_email_erased';
  */
 export async function clearErasedBillingEmail(payload: unknown, gymId: string, clear: ClearBillingEmail,
   config: { secret: string; clock: Clock; timezone: string; jobs?: Pick<Jobs, 'enqueue'> | undefined; scope?: typeof forGym }): Promise<void> {
-  const { customerId, erasureId, keyId, ...options } = billingEmailPayload.parse(payload);
+  const { customerId, erasureId, keyId, addressReplaced, ...options } = billingEmailPayload.parse(payload);
   if ([options.emailDigest, options.nameDigest, ...options.phoneDigests ?? []].some(digest => digest?.startsWith('k1:')) && !config.secret) throw new Error('Billing email erasure is not configured');
   const jobs = config.jobs;
   if (!jobs) throw new Error('Billing email erasure is not configured');
@@ -77,8 +78,7 @@ export async function clearErasedBillingEmail(payload: unknown, gymId: string, c
     logInfo('members.erasure.billing_email_replayed', { gymId, householdId: options.householdId });
     return;
   }
-  const linked = await scope(gymId, tx => tx.select({ id: households.id }).from(households)
-    .where(eq(households.stripeCustomerId, customerId)));
+  const linked = await scope(gymId, tx => tx.select({ id: households.id }).from(households).where(eq(households.stripeCustomerId, customerId)));
   if (linked.length !== 1 || linked[0]!.id !== options.householdId) {
     logInfo('members.erasure.billing_email_skipped_linked', { gymId, householdId: options.householdId });
     await scope(gymId, async tx => {
@@ -103,7 +103,15 @@ export async function clearErasedBillingEmail(payload: unknown, gymId: string, c
     logError('members.erasure.billing_email_key_changed', { gymId, householdId: options.householdId, ...(erasureId ? { erasureId } : {}) });
     throw new Error('Billing email erasure key changed');
   }
-  const { matched, placeholderMethods, failedMethods } = await clear(gymId, customerId, { ...options, secret: config.secret });
+  // A family that joined online shares the contact's address. When the erased one wasn't the billing email, a member who
+  // stays may still have it: it then goes from the customer only, and the saved methods keep it, so a bank account that
+  // must keep an email goes on being debited. The payload says whether it was the billing email (staff may have changed
+  // that since); who still has the address is judged now. An address that was the billing email goes from all.
+  const keepSavedMethods = addressReplaced === true
+    && (await scope(gymId, tx => remainingMemberAddresses(tx, gymId, options.householdId)))
+      .some(address => matchesBillingEmail(address, options.emailDigest, config.secret));
+  const { matched, placeholderMethods, failedMethods } = await clear(gymId, customerId,
+    { ...options, secret: config.secret, ...(keepSavedMethods ? { keepSavedMethods } : {}) });
   const complete = failedMethods.length === 0;
   // One transaction for the outcome: the retirements and the household's outcome audit commit or roll back together, so
   // recovery keeps retrying the erasure until both have. With a failed method no outcome audit is written, but the

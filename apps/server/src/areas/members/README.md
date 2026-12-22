@@ -275,8 +275,14 @@ keeps other members and has a Stripe Customer, the erasure
 queues `members.erasure.clear_billing_email` in that transaction (key
 `clear-billing-email:<erasure audit ID>`, 12 attempts) when the member's address or the household's contact name or phone
 goes. The address goes from Stripe unless it stays the household's billing email (the rule above); one staff had already replaced
-goes whoever else has it, so a remaining member's cards that hold it lose it too. The contact name and phone go when the
-erasure cleared the household's own. The household audit carries
+goes from the customer whoever else has it. It stays on the saved methods while another member of the household who isn't
+erased has it, compared trimmed and lowercased (joining online gives every member the contact's address): a
+pre-authorized debit account, which must keep an email, would otherwise be retired and its automatic payments stop. This
+applies only to an address that wasn't the household's billing email at the erasure (replaced, or removed), which the job's
+payload says (`addressReplaced`); who still has it is judged when the job runs. With no such member, and for an address
+that was the billing email (the erased payer's own, say), it goes from everywhere, whatever staff enter before the job
+runs. So does the address of a job queued without the flag. The contact name and phone go when the erasure cleared the
+household's own. The household audit carries
 `after.billingEmailCleared: true` whenever erasure clears its email, including the
 last member's erasure.
 The job carries the household, customer and erasure audit IDs, every unrevoked card's
@@ -290,7 +296,8 @@ Before calling Stripe the job checks that exactly this household still links the
 customer. Entering a new local billing email does not prevent clearing the old
 copy at Stripe. The payments
 adapter checks gym and household metadata and card ownership before any write,
-then clears only matching customer and card emails, and the customer's name and phone when they match. Card names,
+then clears only matching customer and card emails (no method is written while the saved methods are kept,
+`keepSavedMethods`), and the customer's name and phone when they match. Card names,
 other contact fields, payment history and the card attachment stay intact. A retry rereads the fields
 and preserves any replacement. A name or number Stripe holds in another form than the household did doesn't match and
 stays, which is why the erase form asks staff to review the household. As with other provider operations, the

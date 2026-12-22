@@ -94,6 +94,16 @@ it('writes the placeholder email to a debit account that must keep one, leaving 
   expect(posts()).toHaveLength(before);
 });
 
+it('still lists a debit account already holding the placeholder when the saved methods are kept', async () => {
+  const { payments, posts, options: debitOptions } = debitStripe();
+  // An earlier run wrote the placeholder; its retry finds that a member who stays has the address now.
+  await payments.clearCustomerEmail(customerId, debitOptions);
+  const before = posts().length;
+  expect(await payments.clearCustomerEmail(customerId, { ...debitOptions, keepSavedMethods: true }))
+    .toEqual({ matched: false, placeholderMethods: [paymentMethodId], failedMethods: [] });
+  expect(posts()).toHaveLength(before);
+});
+
 it('treats the placeholder as cleared when the erased address normalizes to it', async () => {
   const { payments, state, posts, options: debitOptions } = debitStripe(' Erased-Member@Example.com ');
   expect(await payments.clearCustomerEmail(customerId, debitOptions)).toEqual({ matched: true, placeholderMethods: [paymentMethodId], failedMethods: [] });

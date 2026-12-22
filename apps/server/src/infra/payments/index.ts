@@ -5,7 +5,7 @@ import { assertNoTransaction } from '@plaingym/shared/transaction';
 import { clock as systemClock } from '../../core/clock.js';
 import { matchesBillingEmail, matchesContactName, matchesContactPhone, type ClearCustomerEmail } from './email-erasure.js';
 import { logWarn } from '../../core/log.js';
-export { billingEmailDigest, billingEmailKeyId, contactNameDigest, contactPhoneDigests, type ClearCustomerEmail } from './email-erasure.js';
+export { billingEmailDigest, billingEmailKeyId, contactNameDigest, contactPhoneDigests, matchesBillingEmail, type ClearCustomerEmail } from './email-erasure.js';
 
 export type ChargeReference = { kind: 'charge' | 'checkout'; id: string };
 export interface PaymentMetadata {
@@ -1058,7 +1058,7 @@ export class FakePayments implements Payments {
     if (matchesContactName(customer.name, options)) { delete customer.name; matched = true; }
     if (matchesContactName(customer.individualName, options)) { customer.individualName = null; matched = true; }
     if (matchesContactPhone(customer.phone, options)) { customer.phone = null; matched = true; }
-    for (const method of methods) {
+    for (const method of options.keepSavedMethods ? [] : methods) {
       const details = this.#billing.get(method.id);
       if (details && matchesBillingEmail(details.email, options.emailDigest, options.secret)) { details.email = null; matched = true; }
     }

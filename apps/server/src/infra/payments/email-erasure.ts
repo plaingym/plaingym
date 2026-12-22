@@ -55,6 +55,11 @@ export interface ClearCustomerEmail {
   readonly paymentMethodIds?: readonly string[] | undefined;
   /** Compatibility with jobs queued before every card was included. */
   readonly paymentMethodId?: string | undefined;
+  /**
+   * Clears the customer only, writing none of the methods above: a member who stays has the address. A bank account
+   * already holding the placeholder is still listed.
+   */
+  readonly keepSavedMethods?: boolean | undefined;
 }
 
 /** Whether the provider's customer name is the cleared contact name. */

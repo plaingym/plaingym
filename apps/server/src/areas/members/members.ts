@@ -624,6 +624,8 @@ export function createMembersService(options: MembersOptions = {}) {
           const phones = contact.phone ? [...new Set([home.phone, home.phoneE164].flatMap(phone => contactPhoneDigests(phone, phoneRegion, secret)))] : [];
           await cleanup.jobs.enqueue(clearBillingEmailJob, { householdId: home.id, customerId: billing.customerId, erasureId: erasure.id,
             ...(erasedAddress ? { emailDigest: billingEmailDigest(erasedAddress, secret), paymentMethodIds: cards.map(card => card.processorId) } : {}),
+            // Only an address that wasn't the billing email may stay on the saved methods: the job can't tell that later.
+            ...(erasedAddress && !billingAddress ? { addressReplaced: true } : {}),
             ...(contact.name ? { nameDigest: contactNameDigest(home.name, secret) } : {}),
             ...(phones.length ? { phoneDigests: phones, ...(phoneRegion ? { country: phoneRegion } : {}) } : {}),
             keyId: billingEmailKeyId(secret) },
