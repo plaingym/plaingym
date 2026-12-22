@@ -200,24 +200,31 @@ The email goes to the holder the weekly digest and the Credentials report list t
 | :--- | :--- |
 | An adult member (or one without a birth date) | Their own address, else their household's billing address. |
 | A member under 18 | The household's billing address, read by its payers. |
-| A current staff profile | The address of its staff login. Without a login, a record kept on the member it is linked to goes to that member as above, unless they are cancelled or erased; one kept on the profile itself sends nothing. |
+| A current staff profile | The address of its staff login, or of another current login linked to the same member when that profile has none. With neither, a record kept on the member goes to that member as above, unless they are cancelled or erased; one kept on the profile itself sends nothing. |
 
 So a record of a type members hold goes to the active or frozen member, also when it was left on a staff profile linked
 to them, a former coach's included (their login lost its staff role). A record of a type staff hold goes to the coach's
 staff login: also when it sits on a member whose membership ended, or on a former profile while the same member has a
 current one. A type both hold goes to the member while they are active or frozen, else to the staff login. A record of a
 type members hold, kept on a trial, visitor or prospect member, reaches them too, though the report doesn't list it; for
-a type both hold, only while they aren't also a current coach. A staff type's record that no current coach holds sends
-nothing.
+a type both hold, only while they aren't also a current coach.
 
-It is in the reader's own language, else the gym's. Like other member notices, it skips an address that opted
-out of email or bounced, a cancelled or erased member (a coach is still reached as staff), and every member while the gym has member emails off.
+A record kept on a current coach's own profile has one more way to reach them. When the linked member can't be
+written to (their address bounced or is missing, the gym has member emails off, or their status gets no reminder for
+this record), it goes to that profile's staff login. It doesn't when the member opted out of email, or when
+the login's address is the one that bounced or, for a coach read at the household's address, opted out. A former
+coach's login is never written to, and a staff type's record that no current coach holds sends nothing.
+
+It is in the reader's own language, else the gym's. Like other member notices, the email to a member skips an address
+that opted out of email or bounced, a cancelled or erased member, and every member while the gym has member emails off
+(a coach is still reached as staff, as above).
 When the morning job finds no address it can use, it leaves the step open, so the reminder can still go on a
 later day before the expiry date.
 Nothing is sent, and no step is taken, while the gym has no email settings. When the type lets holders send
 their own records, the email's button opens the renewal form for that credential: on the member portal's
 **Credentials** page for the member (`/portal/credentials?member=…&type=…`), or on **Your account** for staff
-(`/admin/account?type=…`). The form opens once the holder is signed in, if they can still send that credential
+(`/admin/account?type=…`). A member who is also staff, reading the reminder at their staff login's address, gets
+**Your account** too: the portal sends a staff login to the staff area. The form opens once the holder is signed in, if they can still send that credential
 in — carrying the link through sign-in when they start signed out (in the same browser for Google and email
 sign-in links) — and the query is cleared so reloading doesn't open it again.
 For a type that doesn't take submissions, the email says to renew with the gym and has no button.

@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 // eslint-disable-next-line database/system-tables -- The tests read the queued send jobs in their isolated database.
-import { auditEvents, credentialRecords, credentialReminderSends, credentialTypes, jobs, uuidv7 } from '@plaingym/db';
+import { auditEvents, credentialRecords, credentialReminderSends, credentialTypes, jobs, members, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { TestClock } from '../../core/clock.js';
@@ -16,6 +16,7 @@ import { createCredentialDigest } from './digest.js';
 import { createCredentialNoticeJobs, credentialReminderScanJob } from './reminders.jobs.js';
 import { createCredentialReminders, credentialReminderJob, type CredentialNoticeOptions } from './reminders.js';
 import { dueStep, reminderSteps, takenForEarlierExpiry } from './reminders.steps.js';
+import { createCredentialSubmissionsService } from './submissions.js';
 
 const db = useTestDatabase(), factory = createFactories(db);
 const accounts = createAccountService(authConfig({ AUTH_SECRET: 'credential-reminders-test-secret-at-least-32-chars' }, false), () => db.system.db);
@@ -315,7 +316,7 @@ describe('expiry reminders', () => {
       factory('staffProfiles', f.gymId, { userId, displayName: 'Coach', memberId });
     const kim = await f.member(), ana = await f.member({ firstName: 'Ana', email: 'ana@example.invalid' });
     await profile(kim);
-    // The report lists the older profile, which has no login; the newer one has.
+    // The report lists the older profile, which has no login; the newer one has, so the reminder goes there.
     await profile(ana);
     const login = await factory('authUser', f.gymId, { email: `ana.${f.gymId.slice(-12)}@example.invalid` });
     await factory('staffRoles', f.gymId, { userId: login.id, role: 'coach' });
@@ -328,8 +329,151 @@ describe('expiry reminders', () => {
     await f.record(license, { staffProfileId: own.id, expiresOn: '2026-06-10' });
     await day(f, '2026-05-11T15:00:00Z');
     await day(f, '2026-05-12T15:00:00Z');
-    expect(f.email.messages.map(message => message.to).sort()).toEqual(['ana@example.invalid', 'kim@example.invalid']);
+    expect(f.email.messages.map(message => message.to).sort()).toEqual([`ana.${f.gymId.slice(-12)}@example.invalid`, 'kim@example.invalid']);
     expect(await f.sends()).toHaveLength(2);
+  });
+
+  /** A staff login with a profile linked to the member; `current` false for one whose login lost its staff role. */
+  async function coachOf(f: Awaited<ReturnType<typeof fixture>>, name: string, memberId: string | null,
+    options: { current?: boolean; email?: string } = {}) {
+    const email = options.email ?? `${name}.${f.gymId.slice(-12)}@example.invalid`;
+    const user = await factory('authUser', f.gymId, { email });
+    if (options.current ?? true) await factory('staffRoles', f.gymId, { userId: user.id, role: 'coach' });
+    const profile = await factory('staffProfiles', f.gymId, { userId: user.id, displayName: name, memberId });
+    return { id: profile.id, userId: user.id, email };
+  }
+  const recipients = (f: Awaited<ReturnType<typeof fixture>>) => f.email.messages.map(message => message.to).sort();
+
+  it('reach a coach\'s login for a record on their own profile when the member can\'t be reached, unless they opted out', async () => {
+    const f = await fixture(), typeId = await f.type();
+    const bounced = await coachOf(f, 'bounced', await f.member({ email: 'bounced@example.invalid', emailDeliverable: false }));
+    const nowhere = await factory('households', f.gymId, { email: null });
+    const unaddressed = await coachOf(f, 'unaddressed', await f.member({ email: null, householdId: nowhere.id }));
+    const optedOut = await coachOf(f, 'optedout', await f.member({ email: 'out@example.invalid', emailOptOut: true }));
+    const former = await coachOf(f, 'former', await f.member({ email: 'former@example.invalid', emailDeliverable: false }), { current: false });
+    const reached = await coachOf(f, 'reached', await f.member({ email: 'reached@example.invalid' }));
+    for (const coach of [bounced, unaddressed, optedOut, former, reached]) await f.record(typeId, { staffProfileId: coach.id, expiresOn: '2026-06-10' });
+    // A record kept on the member, not on the coach's profile, never goes round to the login.
+    const onMember = await f.member({ email: 'member@example.invalid', emailDeliverable: false });
+    await coachOf(f, 'onmember', onMember);
+    await f.record(typeId, { memberId: onMember, expiresOn: '2026-06-10' });
+    await day(f, '2026-05-11T15:00:00Z');
+    await day(f, '2026-05-12T15:00:00Z');
+    expect(recipients(f)).toEqual([bounced.email, 'reached@example.invalid', unaddressed.email]);
+    for (const message of f.email.messages.filter(message => message.to !== 'reached@example.invalid'))
+      expect(message.text).toContain('expires on June 10, 2026');
+    expect(await f.sends()).toHaveLength(3);
+
+    // With member emails off, the coach's login too, but not against an opt-out.
+    const quiet = await fixture({ memberEmails: false }), quietType = await quiet.type();
+    const on = await coachOf(quiet, 'on', await quiet.member());
+    const off = await coachOf(quiet, 'off', await quiet.member({ emailOptOut: true }));
+    for (const coach of [on, off]) await quiet.record(quietType, { staffProfileId: coach.id, expiresOn: '2026-06-10' });
+    await day(quiet, '2026-05-11T15:00:00Z');
+    expect(recipients(quiet)).toEqual([on.email]);
+    expect(await quiet.sends()).toHaveLength(1);
+    expect(f.email.messages).toHaveLength(3);
+  });
+
+  it('never go round to a coach\'s login at the very address that bounced or opted out, and leave the step open', async () => {
+    const f = await fixture(), typeId = await f.type(), suffix = `.${f.gymId.slice(-12)}@example.invalid`;
+    // One address for the membership and the login, written as the gym typed it.
+    const bounced = await f.member({ email: `Kim${suffix}`, emailDeliverable: false });
+    const kim = await coachOf(f, 'kim', bounced, { email: `kim${suffix}` });
+    // A coach under 18 whose login is the household's address, where the parent opted out.
+    const household = await factory('households', f.gymId, { email: `home${suffix}` });
+    await f.member({ email: `home${suffix}`, householdId: household.id, emailOptOut: true });
+    const young = await coachOf(f, 'young', await f.member({ email: null, householdId: household.id, dateOfBirth: '2010-01-01' }), { email: `home${suffix}` });
+    for (const coach of [kim, young]) await f.record(typeId, { staffProfileId: coach.id, expiresOn: '2026-06-10' });
+    await day(f, '2026-05-11T15:00:00Z');
+    expect(f.email.messages).toHaveLength(0);
+    expect(await f.sends()).toHaveLength(0);
+    // The address works again: the step was left open.
+    await db.forGym(f.gymId, tx => tx.update(members).set({ emailDeliverable: true }).where(eq(members.id, bounced)));
+    await day(f, '2026-05-12T15:00:00Z');
+    expect(recipients(f).map(to => to.toLowerCase())).toEqual([`kim${suffix}`]);
+    expect(await f.sends()).toHaveLength(1);
+  });
+
+  it('reach a coach\'s login for a record left on their profile once its type is for members only and their member status gets none', async () => {
+    const f = await fixture(), typeId = await f.type({ holders: 'members', allowsSelfSubmission: true });
+    const linked = async (name: string, values: Record<string, unknown>, current = true) => {
+      const memberId = await f.member({ email: `${name}.member@example.invalid`, ...values });
+      const coach = await coachOf(f, name, memberId, { current });
+      await f.record(typeId, { staffProfileId: coach.id, expiresOn: '2026-06-10' });
+      return coach;
+    };
+    const reached = [await linked('trial', { status: 'trial' }), await linked('visitor', { status: 'visitor' }),
+      await linked('prospect', { status: 'prospect' }), await linked('left', { status: 'cancelled' })];
+    await linked('optedout', { status: 'trial', emailOptOut: true });
+    await linked('former', { status: 'trial' }, false);
+    // Another gym's run takes nothing from this gym, and this gym's nothing from it.
+    const other = await fixture(), otherType = await other.type({ holders: 'members' });
+    const elsewhere = await coachOf(other, 'elsewhere', await other.member({ status: 'trial' }));
+    await other.record(otherType, { staffProfileId: elsewhere.id, expiresOn: '2026-06-10' });
+    await day(f, '2026-05-11T15:00:00Z');
+    expect(recipients(f)).toEqual(reached.map(coach => coach.email).sort());
+    for (const message of f.email.messages) expect(message.text).toContain(`https://gym.example.invalid/admin/account?type=${typeId}`);
+    expect(await f.sends()).toHaveLength(4);
+    expect(other.email.messages).toHaveLength(0);
+    expect(await other.sends()).toHaveLength(0);
+  });
+
+  it('link a member who is also staff to their account page, which holds the form, and anyone else to the portal', async () => {
+    const f = await fixture(), typeId = await f.type({ allowsSelfSubmission: true });
+    const suffix = `.${f.gymId.slice(-12)}@example.invalid`;
+    const memberAt = async (address: string, values: Record<string, unknown> = {}) => {
+      const memberId = await f.member({ email: address, ...values });
+      await f.record(typeId, { memberId, expiresOn: '2026-06-10' });
+      return memberId;
+    };
+    // The same address as their login, written as the gym typed it.
+    const coaching = await memberAt(`Kim${suffix}`);
+    const kim = await coachOf(f, 'kim', coaching, { email: `kim${suffix}` });
+    const plain = await memberAt(`ana${suffix}`);
+    const former = await memberAt(`bo${suffix}`);
+    await coachOf(f, 'bo', former, { current: false, email: `bo${suffix}` });
+    // A parent who coaches reads a child's reminder: their account page holds their own credentials, not the child's.
+    const household = await factory('households', f.gymId, { email: `parent${suffix}` });
+    const child = await memberAt(`child${suffix}`, { householdId: household.id, dateOfBirth: '2016-01-01' });
+    await coachOf(f, 'parent', await f.member({ email: `parent${suffix}`, householdId: household.id }), { email: `parent${suffix}` });
+    // A coach login in another gym only is not staff here.
+    const elsewhere = await memberAt(`uma${suffix}`);
+    const other = await fixture();
+    await coachOf(other, 'uma', await other.member(), { email: `uma${suffix}` });
+    await day(f, '2026-05-11T15:00:00Z');
+    const sent = new Map(f.email.messages.map(message => [message.to.toLowerCase(), message.text]));
+    expect(sent.size).toBe(5);
+    expect(sent.get(`kim${suffix}`)).toContain(`https://gym.example.invalid/admin/account?type=${typeId}`);
+    for (const [address, memberId] of [[`ana${suffix}`, plain], [`bo${suffix}`, former], [`parent${suffix}`, child], [`uma${suffix}`, elsewhere]] as const)
+      expect(sent.get(address)).toContain(`https://gym.example.invalid/portal/credentials?member=${memberId}&type=${typeId}`);
+    // The account page offers the form for the type the link names.
+    const own = await createCredentialSubmissionsService({ scope: db.forGym, clock: f.clock })
+      .own({ gymId: f.gymId, userId: kim.userId, roles: ['coach'], timezone });
+    expect(own.data.credentials.find(credential => credential.type.id === typeId)?.canSubmit).toBe(true);
+  });
+
+  it('prefer the profile with a login when two current profiles sit on one member', async () => {
+    const f = await fixture(), license = await f.type({ name: 'Coaching license', holders: 'staff' });
+    const profile = (memberId: string) => factory('staffProfiles', f.gymId, { userId: null, displayName: 'Old', memberId });
+    // A cancelled member's record stays on the member; the older profile has no login, the newer one has.
+    const left = await f.member({ email: 'left@example.invalid', status: 'cancelled' });
+    await profile(left);
+    const newer = await coachOf(f, 'newer', left);
+    await f.record(license, { memberId: left, expiresOn: '2026-06-10' });
+    // The record on the older profile itself.
+    const active = await f.member({ email: 'active@example.invalid' });
+    const older = await profile(active);
+    const second = await coachOf(f, 'second', active);
+    await f.record(license, { staffProfileId: older.id, expiresOn: '2026-06-10' });
+    // A newer login without a staff role is no coach's: the member is reached as before.
+    const gone = await f.member({ email: 'gone@example.invalid' });
+    await profile(gone);
+    await coachOf(f, 'gone', gone, { current: false });
+    await f.record(license, { memberId: gone, expiresOn: '2026-06-10' });
+    await day(f, '2026-05-11T15:00:00Z');
+    expect(recipients(f)).toEqual(['gone@example.invalid', newer.email, second.email].sort());
+    expect(await f.sends()).toHaveLength(3);
   });
 
   it('link only a type that takes submissions to the renewal form, and send the others to the desk', async () => {

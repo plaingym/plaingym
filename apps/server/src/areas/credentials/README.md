@@ -171,15 +171,23 @@ Both are off until a gym turns them on, and neither ever names a restricted type
   for older jobs), and rereads the record. A different date drops it and, with the record locked, deletes that row
   unless an attempt under the old key may have reached the holder (a delivery state other than `not_accepted`), so the
   next scan can take the step for the new date, also when the date moved earlier. It rereads its
-  type's steps and its standing, resolves the recipient through `recordHolders`, the holder the digest and the report
-  list the record under (a member holder at their own address else the household's, a minor's household address, a staff
-  holder at that profile's login, or without one as the member the record sits on, unless they are cancelled or erased;
-  a member type's record nobody is listed for still reaches the trial, visitor or
-  prospect member it sits on, `waitingMemberStatuses`), renders in their language and sends through
+  type's steps and its standing, finds the recipient, renders in their language and sends through
   `createEmailDeliveries` under the key `credentials.reminder:<record>:<expiry date>:<step>`, so each date's step
   goes at most once (a job stored without the date keeps `credentials.reminder:<record>:<step>`). Audit rows are never read to decide.
-  For a type that takes submissions the email links to the renewal form (`renewalUrl`): `/portal/credentials?member=…&type=…`
-  for a member, `/admin/account?type=…` for a staff login.
+* Who gets a reminder: the holder `recordHolders` gives the record, the one the digest and the report list it under.
+  * A member holder: their own address else the household's, a minor's household address. A member type's record
+    nobody is listed for still reaches the trial, visitor or prospect member it sits on (`waitingMemberStatuses`).
+  * A staff holder: that profile's login, else the login of another current profile of the same member (the oldest);
+    with neither, the member the record sits on, unless they are cancelled or erased.
+  * Else, for a record on a current staff profile linked to a member (the member has no address, one that bounced or
+    a status that gets no reminder, or member emails are off): that profile's login. Not when the member opted out of
+    email, nor when the login's address is the one that bounced or, for a coach read at the household's address, opted
+    out (`refused`, checked before the step is taken and again at send); never a former coach's, and never for a record
+    on the member's row.
+  * Nobody: no step is taken, so a later day can still send it.
+* For a type that takes submissions the email links to the renewal form (`renewalUrl`): `/portal/credentials?member=…&type=…`
+  for a member, `/admin/account?type=…` for a staff login, and for a member whose address is the login of a current
+  staff profile linked to them (the portal sends a staff login to the admin without the query).
 * `digest.ts`: `composeDigest` reads the four sections for a day in one transaction (expiring in 30 days, lapsed in
   the last 30, pending, and coaches of scheduled classes in the next 14 days who won't hold a credential the class
   requires, read through `unmetCoachingBySession` in `requirements.ts`, the check `coachLapses` makes, without

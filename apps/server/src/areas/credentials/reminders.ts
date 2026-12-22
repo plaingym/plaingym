@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Credential expiry reminders: a daily scan per gym takes each due step in the transaction that queues its email, and
 // the send job rereads the record before the email goes, so a renewal recorded meanwhile cancels it.
-import { and, asc, eq, gt, gte, inArray, isNull, lte } from 'drizzle-orm';
-import { credentialRecords, credentialReminderSends, credentialTypes, forGym, members, staffProfiles, uuidv7, writeAudit,
-  type Transaction } from '@plaingym/db';
+import { and, asc, eq, gt, gte, inArray, isNotNull, isNull, lte, type SQL } from 'drizzle-orm';
+import { credentialRecords, credentialReminderSends, credentialTypes, forGym, members, staffProfiles, staffRoles, uuidv7,
+  writeAudit, type Transaction } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
 import { dateSchema, idSchema } from '@plaingym/shared/contracts';
 import { z } from 'zod';
@@ -69,7 +69,8 @@ async function stillDeciding(tx: Transaction, record: CredentialRecordRow, today
 
 /**
  * Where a reminder's holder sends a renewal, with the record's type (and a member's own id, since a portal login can read
- * a household) chosen: the portal's Credentials page for a member, the account page for a staff login.
+ * a household) chosen: the portal's Credentials page for a member, the account page for a staff login (a member who is
+ * also staff included).
  */
 export function renewalUrl(origin: string, record: Pick<CredentialRecordRow, 'typeId' | 'memberId'>, holder: 'member' | 'staff'): string {
   const url = new URL(holder === 'member' ? '/portal/credentials' : '/admin/account', origin);
@@ -78,33 +79,28 @@ export function renewalUrl(origin: string, record: Pick<CredentialRecordRow, 'ty
   return url.href;
 }
 
-type Recipient = { kind: 'member'; memberId: string; to: string; name: string; locale: Locale }
-  | { kind: 'staff'; userId: string; name: string; locale: Locale };
+type MemberRecipient = { kind: 'member'; memberId: string; to: string; name: string; locale: Locale };
+/** `refused`: lower-case addresses that bounced or opted out, which the login's own must not be. */
+type StaffRecipient = { kind: 'staff'; userId: string; name: string; locale: Locale; refused?: readonly string[] };
+type Recipient = MemberRecipient | StaffRecipient;
+type GymLocale = Awaited<ReturnType<typeof readGymLocale>>;
+
 /**
- * Who a reminder reaches, read inside forGym: the holder the digest and the Credentials report list the record under
- * (`recordHolders`). A member holder is reached at their own address (else their household's), a minor through the
- * household's payers at its address, and a staff holder at that profile's login. A record on the row of a trial,
- * visitor or prospect member that nobody is listed for reaches that member, and so does one on a member's row listed
- * under a profile without a login, unless the member is cancelled or erased. Null when nobody can get it: no holder, an
- * address opted out or undeliverable, member emails off, or a profile's own record without a login.
+ * The login of the oldest profile matching `where` whose login holds a staff role. `where` may name the linked member's
+ * columns, which are null for a profile without one.
  */
-async function recipient(tx: Transaction, gymId: string, record: CredentialRecordRow, now: Date, timezone: string,
-  memberEmails: boolean): Promise<Recipient | null> {
-  const [type] = await tx.select({ holders: credentialTypes.holders }).from(credentialTypes).where(eq(credentialTypes.id, record.typeId));
-  if (!type) return null;
-  const kinds = { memberTypes: new Set(type.holders === 'staff' ? [] : [record.typeId]), staffTypes: new Set(type.holders === 'members' ? [] : [record.typeId]) };
-  const holder = (await recordHolders(tx, [record], kinds))(record)
-    ?? (record.memberId ? (await recordHolders(tx, [record], kinds, waitingMemberStatuses))(record) : null);
-  if (!holder) return null;
-  const gym = await readGymLocale(tx, gymId);
-  if (holder.kind === 'staff') {
-    const [profile] = await tx.select({ userId: staffProfiles.userId, name: staffProfiles.displayName, language: staffProfiles.language })
-      .from(staffProfiles).where(eq(staffProfiles.id, holder.id));
-    if (profile?.userId) return { kind: 'staff', userId: profile.userId, name: profile.name, locale: personLocale(profile.language, gym) };
-  }
-  // A coach without a login is still reached as the member the record sits on, unless their membership ended.
-  const memberId = holder.kind === 'member' ? holder.id : record.memberId;
-  if (!memberId || !memberEmails) return null;
+async function coachLogin(tx: Transaction, gym: GymLocale, where: SQL | undefined): Promise<StaffRecipient | null> {
+  const [profile] = await tx.select({ userId: staffRoles.userId, name: staffProfiles.displayName, language: staffProfiles.language })
+    .from(staffProfiles)
+    .innerJoin(staffRoles, and(eq(staffRoles.gymId, staffProfiles.gymId), eq(staffRoles.userId, staffProfiles.userId)))
+    .leftJoin(members, and(eq(members.gymId, staffProfiles.gymId), eq(members.id, staffProfiles.memberId)))
+    .where(where).orderBy(asc(staffProfiles.id)).limit(1);
+  return profile ? { kind: 'staff', userId: profile.userId, name: profile.name, locale: personLocale(profile.language, gym) } : null;
+}
+
+/** A member at their own address, else their household's; a minor through the household's payers at its address. */
+async function memberRecipient(tx: Transaction, gym: GymLocale, gymId: string, memberId: string, now: Date,
+  timezone: string): Promise<MemberRecipient | null> {
   const [member] = await tx.select({ householdId: members.householdId, firstName: members.firstName, dateOfBirth: members.dateOfBirth,
     status: members.status, anonymizedAt: members.anonymizedAt }).from(members).where(eq(members.id, memberId));
   if (!member || member.anonymizedAt || member.status === 'cancelled') return null;
@@ -118,9 +114,70 @@ async function recipient(tx: Transaction, gymId: string, record: CredentialRecor
   return reader ? { kind: 'member', memberId, to: reader.address, name: member.firstName, locale: personLocale(reader.language, gym) } : null;
 }
 
+/** The linked member's addresses a reminder was refused at: their own when it bounced, and the household's they are read at. */
+async function refusedAddresses(tx: Transaction, gymId: string, profileId: string, now: Date, timezone: string): Promise<string[]> {
+  const [member] = await tx.select({ householdId: members.householdId, email: members.emailAddress, deliverable: members.emailDeliverable,
+    dateOfBirth: members.dateOfBirth }).from(staffProfiles)
+    .innerJoin(members, and(eq(members.gymId, staffProfiles.gymId), eq(members.id, staffProfiles.memberId))).where(eq(staffProfiles.id, profileId));
+  if (!member) return [];
+  const atHome = !member.email || (member.dateOfBirth && needsGuardian(member.dateOfBirth, now, timezone));
+  const home = atHome ? await householdRecipient(tx, gymId, member.householdId) : null;
+  return [member.deliverable ? null : member.email, home?.suppressed ? home.email : null]
+    .flatMap(address => address ? [address.trim().toLowerCase()] : []);
+}
+
+/**
+ * Who a reminder reaches, read inside forGym: the holder the digest and the Credentials report list the record under
+ * (`recordHolders`). A member holder is reached at their own address (else their household's), a minor through the
+ * household's payers at its address, and a staff holder at that profile's login, or, when it has none, at the login of
+ * another current profile of the same member. A record on the row of a trial, visitor or prospect member that nobody is
+ * listed for reaches that member, and so does one on a member's row listed under profiles without a login, unless the
+ * member is cancelled or erased. A record on a coach's own profile that no member can be reached for goes to that
+ * profile's login, unless the linked member opted out of email or the login's address is one of `refused`, which the
+ * caller checks (`loginAddress`). Null when nobody can get it.
+ */
+async function recipient(tx: Transaction, gymId: string, record: CredentialRecordRow, now: Date, timezone: string,
+  memberEmails: boolean): Promise<Recipient | null> {
+  const [type] = await tx.select({ holders: credentialTypes.holders }).from(credentialTypes).where(eq(credentialTypes.id, record.typeId));
+  if (!type) return null;
+  const kinds = { memberTypes: new Set(type.holders === 'staff' ? [] : [record.typeId]), staffTypes: new Set(type.holders === 'members' ? [] : [record.typeId]) };
+  const holder = (await recordHolders(tx, [record], kinds))(record)
+    ?? (record.memberId ? (await recordHolders(tx, [record], kinds, waitingMemberStatuses))(record) : null);
+  const gym = await readGymLocale(tx, gymId);
+  if (holder?.kind === 'staff') {
+    const [profile] = await tx.select({ memberId: staffProfiles.memberId }).from(staffProfiles).where(eq(staffProfiles.id, holder.id));
+    const login = await coachLogin(tx, gym, eq(staffProfiles.id, holder.id))
+      ?? (profile?.memberId ? await coachLogin(tx, gym, eq(staffProfiles.memberId, profile.memberId)) : null);
+    if (login) return login;
+  }
+  // A coach without a login is still reached as the member the record sits on, unless their membership ended.
+  const memberId = holder?.kind === 'member' ? holder.id : holder ? record.memberId : null;
+  const reached = memberId && memberEmails ? await memberRecipient(tx, gym, gymId, memberId, now, timezone) : null;
+  if (reached) return reached;
+  if (!record.staffProfileId) return null;
+  const login = await coachLogin(tx, gym, and(eq(staffProfiles.id, record.staffProfileId), eq(members.emailOptOut, false)));
+  return login && { ...login, refused: await refusedAddresses(tx, gymId, record.staffProfileId, now, timezone) };
+}
+
 export function createCredentialReminders(options: CredentialNoticeOptions) {
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
   const deliveries = createEmailDeliveries({ scope, clock });
+
+  /** The address a staff recipient's login signs in with; null when it is one the reminder was refused at. */
+  async function loginAddress(gymId: string, to: StaffRecipient) {
+    const address = (await options.accounts.userEmail(gymId, to.userId))?.trim();
+    return address && !to.refused?.includes(address.toLowerCase()) ? address : null;
+  }
+
+  /**
+   * Whether the only way left to a record's holder is a login at an address the reminder was refused at. Asked before
+   * the step is taken, so it stays open: a login's address can't be read inside that transaction.
+   */
+  async function refusedLogin(gymId: string, timezone: string, record: CredentialRecordRow, memberEmails: boolean) {
+    if (!record.staffProfileId) return false;
+    const to = await scope(gymId, tx => recipient(tx, gymId, record, clock.now(), timezone, memberEmails));
+    return to?.kind === 'staff' && Boolean(to.refused?.length) && !await loginAddress(gymId, to);
+  }
 
   /**
    * Takes one step of one record and queues its email, in one transaction: the step's row and the job commit together,
@@ -180,7 +237,10 @@ export function createCredentialReminders(options: CredentialNoticeOptions) {
             return step !== null && standings.get(holderOf(row), type.id).record?.id === row.id ? [{ row, step }] : [];
           }) };
         });
-        for (const { row, step } of due.records) if (await take(gymId, gym.timezone, row, step, gym.memberEmailsEnabled)) taken++;
+        for (const { row, step } of due.records) {
+          if (await refusedLogin(gymId, gym.timezone, row, gym.memberEmailsEnabled)) continue;
+          if (await take(gymId, gym.timezone, row, step, gym.memberEmailsEnabled)) taken++;
+        }
         if (due.count < page) break;
         cursor = due.last;
       }
@@ -221,15 +281,26 @@ export function createCredentialReminders(options: CredentialNoticeOptions) {
       if (!row || row.record.status !== 'current' || !row.record.expiresOn || row.record.expiresOn < today) return null;
       if (!reminderSteps(row.type).includes(step) || !await stillDeciding(tx, row.record, today)) return null;
       const to = await recipient(tx, gymId, row.record, now, gym.timezone, gym.memberEmailsEnabled);
-      return to ? { ...row, to } : null;
+      if (!to) return null;
+      const linked = to.kind === 'member' ? await tx.select({ userId: staffProfiles.userId }).from(staffProfiles)
+        .where(and(eq(staffProfiles.memberId, to.memberId), isNotNull(staffProfiles.userId))) : [];
+      return { ...row, to, linkedUserIds: linked.map(profile => profile.userId!) };
     });
     if (!found) return;
     const prepared = await options.prepare(gymId);
     if (!prepared) return;
-    const address = found.to.kind === 'member' ? found.to.to : await options.accounts.userEmail(gymId, found.to.userId);
+    const address = found.to.kind === 'member' ? found.to.to : await loginAddress(gymId, found.to);
     if (!address?.trim()) return;
-    const submitUrl = found.type.allowsSelfSubmission ? renewalUrl(prepared.origin,
-      { typeId: found.record.typeId, memberId: found.to.kind === 'member' ? found.to.memberId : null }, found.to.kind) : undefined;
+    let submitUrl: string | undefined;
+    if (found.type.allowsSelfSubmission) {
+      // The portal sends a login with a staff role to the admin home, without the link's query. A member who reads this
+      // address with their own staff login gets the account page, which holds their form.
+      let onAccount = found.to.kind === 'staff';
+      for (const userId of found.linkedUserIds)
+        onAccount ||= (await options.accounts.userEmail(gymId, userId))?.toLowerCase() === address.trim().toLowerCase();
+      submitUrl = renewalUrl(prepared.origin, { typeId: found.record.typeId,
+        memberId: found.to.kind === 'member' ? found.to.memberId : null }, onAccount ? 'staff' : 'member');
+    }
     const message = await withLocale(found.to.locale, () => renderCredentialReminder({ gymName: prepared.gymName, timezone: gym.timezone,
       holder: found.to.name, type: found.type.name, expiresOn: found.record.expiresOn!, onDay: step === 0, submitUrl }));
     // An accepted or possibly accepted email under this key is never sent again; a suppressed one is dropped.
