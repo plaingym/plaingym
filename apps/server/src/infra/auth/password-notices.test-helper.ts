@@ -8,7 +8,7 @@ import { TestClock } from '../../core/clock.js';
 import { createContextTranslator } from '../../core/language.js';
 import { FakeEmail } from '../email/index.js';
 import { PostgresJobs } from '../jobs/postgres.js';
-import { createPasswordNoticeJobs, createPasswordNoticeQueue, createPasswordNotices, passwordNoticeJob, type PasswordNoticeQueue } from './password-notices.js';
+import { createPasswordNoticeJobs, createPasswordNoticeQueue, createPasswordNotices, signInNoticeJob, type PasswordNoticeQueue } from './password-notices.js';
 
 interface NoticeGym { readonly origin: string; readonly name: string; readonly passwordLogin?: boolean; readonly email?: boolean }
 
@@ -37,9 +37,9 @@ export function createNoticeRunner(database: ReturnType<typeof useTestDatabase>,
       gyms.set(gymId, { ...gym, inbox });
       return inbox;
     },
-    queued: (gymId: string) => database.forGym(gymId, tx => tx.select().from(jobs).where(and(eq(jobs.gymId, gymId), eq(jobs.name, passwordNoticeJob)))),
+    queued: (gymId: string) => database.forGym(gymId, tx => tx.select().from(jobs).where(and(eq(jobs.gymId, gymId), eq(jobs.name, signInNoticeJob)))),
     /** Queues a payload as given, such as one an earlier release wrote. */
-    enqueue: (gymId: string, payload: unknown) => queue.enqueue(passwordNoticeJob, payload, { gymId, timezone: 'UTC', maxAttempts: 12 }),
+    enqueue: (gymId: string, payload: unknown) => queue.enqueue(signInNoticeJob, payload, { gymId, timezone: 'UTC', maxAttempts: 12 }),
     /** Runs every due job. */
     async deliver(): Promise<void> { while (await queue.runNext()); },
     /** A new process: nothing the old one held in memory is left. */

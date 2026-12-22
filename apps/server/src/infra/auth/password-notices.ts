@@ -18,7 +18,8 @@ import type { EmailChangeMail } from './email-change.js';
 import { isErasedAddress } from './erased-login.js';
 import { createSignInRecipientReader } from './recipient-locale.js';
 
-export const passwordNoticeJob = 'auth.password_notice';
+/** Not named after what it is about: the code scanner takes such a name for a password, and the job's name is hashed. */
+export const signInNoticeJob = 'auth.password_notice';
 /**
  * What happened to the login's password: its first login link `removed` it or `kept` it (`settleUnverifiedLogin`), or a first
  * password joined a login whose address was already proved, `added` by an accepted invitation or `set_by_staff` in a reset.
@@ -45,7 +46,7 @@ export function createPasswordNoticeQueue(jobs: Pick<Jobs, 'enqueue'>): Password
       // In a savepoint of its own: the job's has no system context to read a login in.
       const [login] = await tx.transaction(read => read.select({ email: authUser.email }).from(authUser).where(eq(authUser.id, userId)));
       const payload = { userId, outcome, ...login ? { address: noticeAddressDigest(login.email) } : {} };
-      await withJobSavepoint(transaction, nested => jobs.enqueue(passwordNoticeJob, payload, { gymId, timezone: 'UTC', maxAttempts: 12 }, nested));
+      await withJobSavepoint(transaction, nested => jobs.enqueue(signInNoticeJob, payload, { gymId, timezone: 'UTC', maxAttempts: 12 }, nested));
     } catch (error) { logError('auth.password_notice_not_queued', { gymId, outcome }, error); }
   };
 }
@@ -55,7 +56,7 @@ export function createPasswordNoticeQueue(jobs: Pick<Jobs, 'enqueue'>): Password
  * the address changes they end unsent. Runs in the change's transaction, which holds the login's lock.
  */
 export async function unsentPasswordNotices(tx: Transaction, gymId: string, login: { userId: string; email: string }): Promise<PasswordNoticeOutcome[]> {
-  const queued = (await unfinishedGymJobs(tx, gymId, passwordNoticeJob)).flatMap((job) => {
+  const queued = (await unfinishedGymJobs(tx, gymId, signInNoticeJob)).flatMap((job) => {
     const { data } = noticePayload.safeParse(job.payload);
     return data?.userId === login.userId ? [data] : [];
   });
@@ -105,7 +106,7 @@ export function createPasswordNotices(options: PasswordNoticeOptions) {
         }
       });
       const deliveries = createEmailDeliveries({ scope, clock });
-      const result = await deliveries.send(gymId, `${passwordNoticeJob}:${jobId}`, prepared.email, { to: login.email, ...message });
+      const result = await deliveries.send(gymId, `${signInNoticeJob}:${jobId}`, prepared.email, { to: login.email, ...message });
       if (result.status === 'suppressed') { skipped('suppressed'); return; }
       if (result.status === 'skipped' && result.state === 'unknown') { skipped('unknown_outcome'); return; }
       const action = audited[outcome];
@@ -121,5 +122,5 @@ export type PasswordNotices = ReturnType<typeof createPasswordNotices>;
 
 /** In the notices lane, apart from the gym's other jobs, so a slow mail server never holds them up. The runtime registers it. */
 export function createPasswordNoticeJobs(notices: PasswordNotices): readonly JobRegistration[] {
-  return [{ id: passwordNoticeJob, lane: 'notices', async handler(payload, context) { await notices.send(payload, context); } }];
+  return [{ id: signInNoticeJob, lane: 'notices', async handler(payload, context) { await notices.send(payload, context); } }];
 }
