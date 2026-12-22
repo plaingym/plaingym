@@ -99,7 +99,7 @@ streak is how many weeks in a row have a visit; the current week adds to it once
 and can't end it before it is over, and a streak older than the year is followed back 52
 weeks at a time. `attendanceActivity` in `activity.ts` holds these rules and reads only visit
 times through the function it is given, so the portal's progress answer uses it over
-`forHousehold`.
+`forHousehold`'s `visitTimes`, which selects those times alone.
 
 A visit is attributed to a program through its own program or its session's
 program links, and counts toward that program's promotion criteria

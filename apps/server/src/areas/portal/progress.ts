@@ -12,9 +12,6 @@ import { createAttendanceQueries } from '../attendance/attendance.js';
 import type { RanksService } from '../ranks/ranks.service.js';
 import { householdReader } from './household.js';
 
-/** A year of daily visits fits in one read. */
-const visitsPerRead = 1000;
-
 export interface PortalProgressOptions {
   households?: MemberHouseholdContext; householdScope?: typeof forHousehold;
   /** The ranks service built over the runtime's criterion registry; unconfigured means unavailable. */
@@ -36,15 +33,8 @@ export function createPortalProgressService(options: PortalProgressOptions) {
       const { member, history, attendedProgramIds, activity } = await read(identity, async queries => ({
         member: (await queries.member(memberId))[0], history: await queries.rankHistory(memberId),
         attendedProgramIds: await queries.attendedPrograms(memberId),
-        // The rows the visit list pages, read whole for the range.
-        activity: await attendanceActivity(async ({ since, until }) => {
-          const times: Date[] = [];
-          for (;;) {
-            const { rows, total } = await queries.attendancePage({ memberId, since, until }, { limit: visitsPerRead, offset: times.length });
-            times.push(...rows.map(row => row.occurredAt));
-            if (!rows.length || times.length >= total) return times;
-          }
-        }, { now, timezone }),
+        // The visits the visit list pages, read as their times alone; the days are counted here, in the gym's time zone.
+        activity: await attendanceActivity(range => queries.visitTimes(memberId, range), { now, timezone }),
       }));
       if (!member) notFound();
       const progress = await ranks.memberProgress(identity.gymId, { memberId, dateOfBirth: member.dateOfBirth, createdAt: member.createdAt,

@@ -39,6 +39,7 @@ type SoldInvoice = Pick<InvoiceRow, 'id' | 'status' | 'amountCents' | 'reversedC
  * Which of these sales' invoices stand refunded in full, so that a pack they paid for gives up its credits: by their status,
  * and once their money was collected again, when refunds have returned the sale's whole price and the gym holds nothing of
  * any of its payments. Only refunds count towards the price, never what a lost dispute took: that alone takes no credits back.
+ * `packSaleRefundedInFull` (`packages/db`, the household's private lesson reads) has the same rule in SQL.
  */
 export async function refundedInFull(tx: Transaction, sold: readonly SoldInvoice[]): Promise<Set<string>> {
   const made = await collectingInvoices(tx, sold.map(row => row.id)), refunded = new Set<string>();

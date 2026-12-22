@@ -916,13 +916,24 @@ Members are limited to the grant's members; the household needs household-profil
 only the grant's own household counts. IDs outside the grant are left out, never an error,
 and only the date leaves either table.
 
+`privateBookingPage` and `privateBooking` give the household that paid for a lesson whether its
+credit's pack sale stands refunded now (`creditSaleRefunded`, false once the booking is
+cancelled): more `reverse` than `reinstate` credit entries, or the sale refunded in full. That
+is `refundedInFull` of `apps/server/src/areas/billing/sale-invoices.ts`, written again in SQL:
+the sale's invoice reads `refunded`, or, once other invoices collect its money again (void ones
+aside), refunds have returned the whole price and the gym holds nothing of any of their
+payments. Only the answer leaves the read, no invoice, payment or refund.
+
 The portal reads a household's history as pages and single lookups: `bookingPage`,
 `booking`, `sessionBookings`, `attendancePage`, `attendanceCount`, `attendedPrograms`,
 `rankHistory`, `membershipPage`, `signaturePage`, `signature`, `signedTemplates`,
 `latestSignatures` and `invoicePage` filter, order and project in SQL, inside the same grant,
 and a page answers `{ rows, total }`. An ID outside the grant finds nothing. `members()` and
 `waiverTemplates()` stay whole: they are as long as the household and the gym's current
-documents, not its history. No read returns a household's whole history. `signaturePage`
+documents, not its history. No read returns a household's whole history.
+`visitTimes(memberId, { since, until })` isn't paged: it answers when one member's visits
+happened in that range, `since` included and `until` not, and selects no other column, so the
+portal can count a year of visits by day. `signaturePage`
 takes optional template IDs to read only those templates' signatures. `latestSignatures`
 takes member and template IDs and returns, without a count, the newest signature of each
 member and template pair (latest `signedAt`, then the larger ID); signed-link pages use it

@@ -2,12 +2,14 @@
 import '@hono/zod-openapi';
 import { eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
-import { attendances, invoices, members, privateCreditEntries, privateLessonPackSales, uuidv7 } from '@plaingym/db';
+import { attendances, invoices, members, payments as paymentRows, privateCreditEntries, privateLessonPackSales, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import type { StaffRole } from '@plaingym/shared';
 import { portalPrivatesListContracts, privatesListContracts } from '@plaingym/shared/contracts';
 import { createApp } from '../../core/app.js';
 import type { Principal } from '../../core/context.js';
+import { createDisputeRefundWriter } from '../billing/disputes-refunds.js';
+import { createInvoiceTransitions } from '../billing/transitions/index.js';
 import { createMemberHouseholdContext } from '../members/household-users.context.js';
 import { createPortalAuthorization } from '../portal/auth.permissions.js';
 import { cancelFixture, fixtureNow, hours, lessonStart, type CancelFixture } from './cancel.test-helper.js';
@@ -150,7 +152,8 @@ describe('private lesson staff routes', () => {
 });
 
 describe('a credit whose pack has expired', () => {
-  type Row = { id: string; status: string; payment: string | null; cancelReturned: boolean | null; creditExpired: boolean | null };
+  type Row = { id: string; status: string; payment: string | null; cancelReturned: boolean | null; creditExpired: boolean | null;
+    creditWithheld: boolean | null };
   const read = async (response: Response) => ((await response.json()) as { data: Row[] }).data;
   const byId = (rows: Row[], id: string) => rows.find(row => row.id === id);
   it('reads as expired to staff and the household that paid, before and after a cancellation', async () => {
@@ -232,6 +235,56 @@ describe('a credit whose pack has expired', () => {
       .toMatchObject({ creditWithheld: true, creditExpired: false });
     expect(byId(await read(await server(f, payer(f)).request('/api/portal/privates/bookings')), booking.id))
       .toMatchObject({ creditWithheld: true });
+  });
+  it('reads a pack collected again after a lost dispute as withheld only once refunds returned it all, as cancelling decides', async () => {
+    const f = await cancelFixture(db), foreign = await cancelFixture(db), usd = (amountCents: number) => ({ amountCents, currency: 'USD' as const });
+    const transitions = createInvoiceTransitions({ scope: db.forGym, clock: f.clock });
+    const paymentOf = async (invoiceId: string) =>
+      (await db.forGym(f.gymId, tx => tx.select().from(paymentRows).where(eq(paymentRows.invoiceId, invoiceId))))[0]!;
+    /** A lesson on a one-credit pack whose $80 card payment the bank took back, and the invoice that collects it again. */
+    async function collected(day: number) {
+      const startsAt = new Date(lessonStart.getTime() + hours(24 * day));
+      const booking = await f.creditBooking({ startsAt, endsAt: new Date(startsAt.getTime() + hours(1)) });
+      const sold = await f.payments.createOneOff(f.context, { source: 'custom', householdId: f.home.id, dueOn: '2027-03-08',
+        description: 'One private lesson', ...usd(8000) });
+      expect(await f.payments.charge(f.context, sold.id)).toMatchObject({ status: 'succeeded' });
+      const [use] = await f.read.credits(booking.id);
+      await db.forGym(f.gymId, async tx => {
+        const [lot] = await tx.select().from(privateCreditEntries).where(eq(privateCreditEntries.id, use!.lotId!));
+        await tx.update(privateLessonPackSales).set({ invoiceId: sold.id }).where(eq(privateLessonPackSales.id, lot!.saleId!));
+      });
+      const payment = await paymentOf(sold.id);
+      await createDisputeRefundWriter({ scope: db.forGym, clock: f.clock, transitions })
+        .dispute(f.gymId, payment, { id: 'dp_' + sold.id, chargeId: payment.paymentIntentId!, amount: 8000, status: 'lost' });
+      return { booking, again: await f.payments.collectAgain(f.context, sold.id, usd(8000)) };
+    }
+    async function payAndRefund(invoiceId: string, amountCents: number) {
+      expect(await f.payments.charge(f.context, invoiceId)).toMatchObject({ status: 'succeeded' });
+      await f.payments.refund(f.context, (await paymentOf(invoiceId)).id, { ...usd(amountCents), reason: null });
+    }
+    const full = await collected(1), part = await collected(2), voided = await collected(3);
+    await payAndRefund(full.again.id, 8000);
+    await payAndRefund(part.again.id, 4000);
+    await f.payments.voidInvoice(f.context, voided.again.id, { reason: 'Collected another way' });
+    const all = [full, part, voided].map(made => made.booking.id);
+    // The refunded pack's one credit was spent already, so no reversal entry says the sale stands refunded.
+    expect((await db.forGym(f.gymId, tx => tx.select().from(privateCreditEntries))).filter(entry => entry.kind === 'reverse')).toEqual([]);
+    const withheld = async (app: App, path: string) => {
+      const rows = await read(await app.request(path));
+      return all.map(id => byId(rows, id)?.creditWithheld);
+    };
+    const portal = '/api/portal/privates/bookings';
+    expect(await withheld(server(f, payer(f)), portal)).toEqual([true, false, false]);
+    expect(await withheld(server(f, staff(f, 'owner')), privatesListContracts.list.path + range)).toEqual([true, false, false]);
+    // Another household, a sibling's own login and another gym read none of these lessons.
+    for (const app of [server(f, otherPayer(f)), server(f, sibling(f)), server(foreign, payer(foreign))])
+      expect(await withheld(app, portal)).toEqual([undefined, undefined, undefined]);
+    for (const [app, household] of [[server(f, otherPayer(f)), f.otherHome.id], [server(foreign, payer(foreign)), foreign.home.id]] as const)
+      expect((await send(app, 'POST', `${portal}/${full.booking.id}/cancel`, undefined, household)).status).toBe(404);
+    for (const [made, returned] of [[full, false], [part, true], [voided, true]] as const) {
+      const response = await send(server(f, payer(f)), 'POST', `${portal}/${made.booking.id}/cancel`, undefined, f.home.id);
+      expect(await response.json()).toMatchObject({ data: { booking: { status: 'cancelled', cancelReturned: returned } } });
+    }
   });
   it('reads the household\'s credit fields through the household scope alone, as the default service reads them', async () => {
     const f = await cancelFixture(db), expiry = new Date(fixtureNow.getTime() + hours(1));

@@ -5,7 +5,7 @@ import { uuidv7 } from './id.js';
 import { auditEvents, credentialRecords } from './schema/index.js';
 import { createFactories } from './testing/factories.js';
 import { useTestDatabase } from './testing/database.js';
-import { HouseholdAccessError, type HouseholdScope } from './household.js';
+import { HouseholdAccessError, householdQueries, type HouseholdScope } from './household.js';
 const database = useTestDatabase();
 const factory = createFactories(database);
 const gym = uuidv7(), otherGym = uuidv7();
@@ -238,6 +238,51 @@ it('reads the newest signature of each member and template pair in one read, tie
     expect(await queries.latestSignatures([m.id], [])).toEqual([]);
     expect(await queries.latestSignatures([], [a.id])).toEqual([]);
   });
+});
+it('reads one granted member\'s visit times in a range, selecting no other column', async () => {
+  const first = await factory('households', gym), second = await factory('households', gym);
+  const payer = await factory('authUser', gym), adult = await factory('authUser', gym), foreignPayer = await factory('authUser', otherGym);
+  const member = await factory('members', gym, { householdId: first.id });
+  const child = await factory('members', gym, { householdId: first.id });
+  const outsider = await factory('members', gym, { householdId: second.id });
+  const foreignHome = await factory('households', otherGym), foreign = await factory('members', otherGym, { householdId: foreignHome.id });
+  await factory('householdUsers', gym, { householdId: first.id, userId: payer.id, scope: 'payer' });
+  await factory('householdUsers', gym, { householdId: first.id, userId: adult.id, scope: 'member', memberId: member.id });
+  await factory('householdUsers', otherGym, { householdId: foreignHome.id, userId: foreignPayer.id, scope: 'payer' });
+  const range = { since: new Date('2026-01-01T00:00:00Z'), until: new Date('2026-02-01T00:00:00Z') };
+  const inside = new Date('2026-01-10T18:00:00Z');
+  for (const occurredAt of [new Date(range.since.getTime() - 1), range.since, inside, range.until])
+    await factory('attendances', gym, { memberId: child.id, occurredAt });
+  for (const person of [member, outsider]) await factory('attendances', gym, { memberId: person.id, occurredAt: inside });
+  await factory('attendances', otherGym, { memberId: foreign.id, occurredAt: inside });
+  const scope = { kind: 'user' as const, gymId: gym, householdId: first.id, userId: payer.id };
+  const read = async (by: HouseholdScope, memberId: string) =>
+    (await database.forHousehold(by, queries => queries.visitTimes(memberId, range))).sort((a, b) => a.getTime() - b.getTime());
+  expect(await read(scope, child.id)).toEqual([range.since, inside]);
+  expect(await read(scope, member.id)).toEqual([inside]);
+  for (const id of [outsider.id, foreign.id, uuidv7()]) expect(await read(scope, id)).toEqual([]);
+  // The adult member login reads only its own, and the other gym's household none of this gym's.
+  expect(await read({ ...scope, userId: adult.id }, child.id)).toEqual([]);
+  expect(await read({ kind: 'user', gymId: otherGym, householdId: foreignHome.id, userId: foreignPayer.id }, child.id)).toEqual([]);
+  await expect(read({ ...scope, householdId: second.id }, outsider.id)).rejects.toBeInstanceOf(HouseholdAccessError);
+  const link = await factory('signedLinks', gym, { householdId: first.id, purpose: 'onboarding', expiresAt: new Date('2030-01-01Z') });
+  await expect(read({ kind: 'signed_link', gymId: gym, linkId: link.id, now: new Date('2026-01-01Z') }, child.id)).rejects.toThrow('access denied');
+  // The columns the read selects, seen on the transaction it runs in.
+  const selected: string[][] = [];
+  await database.forGym(gym, async tx => {
+    const recorded = new Proxy(tx, { get(target, key) {
+      const value: unknown = Reflect.get(target, key);
+      if (typeof value !== 'function') return value;
+      return (...args: unknown[]) => {
+        if (String(key).startsWith('select')) selected.push(Object.keys((args.at(-1) ?? { everyColumn: true }) as object));
+        return (value as (...inner: unknown[]) => unknown).apply(target, args);
+      };
+    } });
+    const queries = await householdQueries(recorded, scope);
+    selected.length = 0;
+    expect(await queries.visitTimes(child.id, range)).toHaveLength(2);
+  });
+  expect(selected).toEqual([['occurredAt']]);
 });
 it('limits successful refund totals to the granted gym, household and invoice, including single-invoice links', async () => {
   const first = await factory('households', gym), second = await factory('households', gym), foreign = await factory('households', otherGym);

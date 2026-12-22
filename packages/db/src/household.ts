@@ -5,7 +5,7 @@ import type { Transaction } from './client.js';
 import { writeAudit } from './audit.js';
 import {
   attendances, auditEvents, classBookings, classSessions, classSessionPrograms, classSessionTags, householdUsers, households, invoiceLineItems, invoices,
-  announcementOptOuts, classCreditEntries, leads, memberRanks, members, memberships, paymentMethods, payments, refunds, signedLinks, smsOptedOutNumbers, waiverSignatures, waiverTemplates,
+  announcementOptOuts, classCreditEntries, invoicePaymentIntents, leads, memberRanks, members, memberships, paymentMethods, payments, refunds, signedLinks, smsOptedOutNumbers, waiverSignatures, waiverTemplates,
   privateBookings, privateCreditEntries, privateInstructors, privateLessonPackSales, privateLessonTypes, programs, staffProfiles,
   credentialRecords, credentialTypes,
 } from './schema/index.js';
@@ -80,6 +80,40 @@ export function attendanceFilterPredicate(tx: Transaction, gymId: string, filter
         eq(classSessionTags.gymId, gymId), eq(classSessionTags.tagId, filter.tagId),
       ))) : undefined,
   );
+}
+
+/**
+ * Whether the private lesson pack sale `saleId` stands refunded in full, in SQL: the rule of `refundedInFull`
+ * (apps/server/src/areas/billing/sale-invoices.ts), which packages/db can't import. While no invoice collects the sale's
+ * money again (void ones aside), the status of the sale's own invoice says so. With one, refunds must have returned the
+ * whole price and the gym must hold nothing of any payment of the sale's invoices. A payment staff recorded from a Checkout
+ * that didn't match counts as `unrefundable` and `chargedAmounts` there count it.
+ */
+function packSaleRefundedInFull(gymId: string, saleId: AnyPgColumn) {
+  return sql`exists (select 1 from ${privateLessonPackSales} s
+    inner join ${invoices} sold on sold.gym_id = s.gym_id and sold.id = s.invoice_id
+    where s.gym_id = ${gymId} and s.id = ${saleId} and (
+      select case when count(*) = 1 then sold.status = 'refunded'
+        else sum(held.returned) >= sold.amount_cents - sum(held.not_charged)
+          and sum(held.charged) - sum(held.returned) - sum(sale.reversed_cents) <= 0 end
+      from (select sold.id, sold.reversed_cents
+        union all select again.id, again.reversed_cents from ${invoices} again
+          where again.gym_id = sold.gym_id and again.collects_invoice_id = sold.id and again.status <> 'void') sale
+      cross join lateral (
+        select coalesce(sum(back.cents), 0) as returned,
+          coalesce(sum(case when v.reported_currency = p.currency then greatest(0, p.amount_cents - v.reported_amount_cents) else 0 end), 0)
+            as not_charged,
+          coalesce(sum(case when v.id is null then p.amount_cents
+            when v.reported_currency = p.currency then least(p.amount_cents, v.reported_amount_cents)
+            when v.refund_reported_at is null then p.amount_cents else 0 end), 0) as charged
+        from ${payments} p
+        left join ${invoicePaymentIntents} v on v.gym_id = p.gym_id and v.invoice_id = p.invoice_id
+          and v.payment_intent_id = p.payment_intent_id and v.review_reason = 'checkout_refused' and v.resolved_code = 'recorded'
+        cross join lateral (select coalesce(sum(r.amount_cents), 0) as cents from ${refunds} r
+          where r.gym_id = p.gym_id and r.payment_id = p.id and r.status = 'succeeded') back
+        where p.gym_id = ${gymId} and p.invoice_id = sale.id and p.accepted
+      ) held
+    ))`;
 }
 
 function requireAccess(allowed: boolean, code: HouseholdDenialCode = 'household_access_denied'): asserts allowed {
@@ -231,7 +265,7 @@ export async function householdQueries(tx: Transaction, scope: HouseholdScope) {
    * for a lot that never expires or a booking that spent no credit). `creditReturnWithheld` and `creditSaleRefunded` are
    * false unless this household paid: whether a cancellation kept the credit because the lot's sale stood refunded (a
    * `privates.credits.return_withheld` audit names the booking), and whether that sale stands refunded now for a booking
-   * not cancelled (more `reverse` than `reinstate` entries, or its invoice refunded in full).
+   * not cancelled (more `reverse` than `reinstate` entries, or refunded in full: `packSaleRefundedInFull`).
    */
   function privateBookingRows(where: SQL | undefined) {
     const paidHere = sql`${privateBookings.householdId} = ${grant.householdId}`;
@@ -249,9 +283,7 @@ export async function householdQueries(tx: Transaction, scope: HouseholdScope) {
         (select count(*) filter (where ${privateCreditEntries.kind} = 'reverse') > count(*) filter (where ${privateCreditEntries.kind} = 'reinstate')
           from ${privateCreditEntries} where ${privateCreditEntries.gymId} = ${grant.gymId} and ${privateCreditEntries.saleId} = ${creditLot.saleId}
             and ${privateCreditEntries.kind} in ('reverse', 'reinstate'))
-        or exists (select 1 from ${privateLessonPackSales} inner join ${invoices} on ${invoices.gymId} = ${privateLessonPackSales.gymId}
-          and ${invoices.id} = ${privateLessonPackSales.invoiceId} where ${privateLessonPackSales.gymId} = ${grant.gymId}
-            and ${privateLessonPackSales.id} = ${creditLot.saleId} and ${invoices.status} = 'refunded')), false)`;
+        or ${packSaleRefundedInFull(grant.gymId, creditLot.saleId)}), false)`;
     return tx.select({
       id: privateBookings.id, memberId: privateBookings.memberId, memberFirstName: members.firstName, memberLastName: members.lastName,
       instructorId: privateBookings.instructorId, instructorDisplayName: staffProfiles.displayName,
@@ -303,7 +335,7 @@ export async function householdQueries(tx: Transaction, scope: HouseholdScope) {
   const optOutPredicate = () => and(eq(announcementOptOuts.gymId, grant.gymId),
     eq(announcementOptOuts.memberId, grant.announcementMemberId!));
   // No raw transaction, arbitrary predicate or unscoped relation loader escapes this API.
-  // History is read only through bounded pages and lookups, never whole collections.
+  // History is read only through bounded pages, lookups and one member's visit times over a given range, never whole collections.
   return {
     announcementPreference: async () => {
       requireAccess(scope.kind === 'signed_link');
@@ -411,6 +443,16 @@ export async function householdQueries(tx: Transaction, scope: HouseholdScope) {
     attendanceCount: async (filter: HouseholdAttendanceFilter) => {
       requireAccess(grant.memberActivity);
       return countRows(tx, attendances, attendancePredicate(filter));
+    },
+    /**
+     * When one member's visits happened, from `since` up to but not including `until`: one time for each visit, in no
+     * particular order, and no other column.
+     */
+    visitTimes: async (memberId: string, range: { since: Date; until: Date }) => {
+      requireAccess(grant.memberActivity);
+      const rows = await tx.select({ occurredAt: attendances.occurredAt }).from(attendances)
+        .where(and(attendancePredicate({ since: range.since, until: range.until }), eq(attendances.memberId, memberId)));
+      return rows.map(row => row.occurredAt);
     },
     /**
      * The programs one member has any attendance in, through the attendance's program or its session's programs,

@@ -3,7 +3,7 @@ import { eq } from 'drizzle-orm';
 import { expect, it } from 'vitest';
 import { HouseholdAccessError } from './household.js';
 import { uuidv7 } from './id.js';
-import { invoices, members, privateLessonPackSales } from './schema/index.js';
+import { householdUsers, invoices, members, privateLessonPackSales } from './schema/index.js';
 import { createFactories } from './testing/factories.js';
 import { useTestDatabase } from './testing/database.js';
 
@@ -152,6 +152,82 @@ it('reads whether the pack sale of a booking\'s credit stands refunded, only whi
   const rows = (await db.forHousehold(f.scope, queries => queries.privateBookingPage({ memberIds: [f.member.id] }, page))).rows;
   expect(rows.map(row => [row.id, row.creditSaleRefunded, row.creditReturnWithheld])).toEqual([[invoiced.id, false, false],
     [standing.booking.id, false, false], [refunded.booking.id, true, false], [reinstated.booking.id, false, false], [reversed.booking.id, true, false]]);
+});
+
+/** How a $100 pack sale was paid for, lost in a dispute and collected again on another invoice. */
+interface Collected {
+  /** What a lost dispute took of the sale's own payment. */
+  readonly lost: number;
+  /** The collecting invoice: what it asks, and whether it was paid or voided. */
+  readonly again: number; readonly voided?: boolean;
+  /** The status the sale's own invoice reads. */
+  readonly sold?: 'paid' | 'refunded';
+  /** Succeeded refunds of the sale's own payment and of the collecting one. */
+  readonly refundedSold?: number; readonly refundedAgain?: number;
+  /** Staff recorded the collecting payment from a Checkout that didn't match: what Stripe reported. */
+  readonly checkout?: { amount: number; currency: string; refundReported?: boolean };
+}
+
+it('reads a pack sale whose lost payment was collected again as refunded by what all its invoices hold', async () => {
+  const f = await fixture();
+  let number = 200, day = 1;
+  async function refunds(paymentId: string, amountCents: number, status = 'succeeded') {
+    if (amountCents) await factory('refunds', f.gymId, { paymentId, amountCents, status });
+  }
+  async function spend(of: Collected) {
+    const sold = await factory('invoices', f.gymId, { householdId: f.home.id, status: of.sold ?? 'paid', number: ++number, reversedCents: of.lost });
+    const sale = await factory('privateLessonPackSales', f.gymId, { memberId: f.member.id, householdId: f.home.id, lessonTypeId: f.type.id,
+      lessons: 1, invoiceId: sold.id });
+    const lot = await factory('privateCreditEntries', f.gymId, { memberId: f.member.id, lessonTypeId: f.type.id, kind: 'grant', credits: 1, saleId: sale.id });
+    const booking = await f.book(f.member.id, f.home.id, `2027-04-${String(++day).padStart(2, '0')}T10:00:00Z`, { payment: 'credit' });
+    await factory('privateCreditEntries', f.gymId, { memberId: f.member.id, lessonTypeId: f.type.id, kind: 'use', credits: -1, lotId: lot.id, bookingId: booking.id });
+    const first = await factory('payments', f.gymId, { invoiceId: sold.id, method: 'card', paymentIntentId: 'pi_first_' + day });
+    await refunds(first.id, of.refundedSold ?? 0);
+    const again = await factory('invoices', f.gymId, { householdId: f.home.id, collectsInvoiceId: sold.id, amountCents: of.again,
+      status: of.voided ? 'void' : 'paid', number: ++number });
+    if (!of.voided) {
+      const second = await factory('payments', f.gymId, { invoiceId: again.id, method: 'card', amountCents: of.again, paymentIntentId: 'pi_again_' + day });
+      await refunds(second.id, of.refundedAgain ?? 0);
+      // A refund still waiting returns nothing, and a payment beside the settled one (refunded as a duplicate) counts for nothing.
+      await refunds(second.id, of.again - (of.refundedAgain ?? 0), 'pending');
+      await factory('payments', f.gymId, { invoiceId: again.id, amountCents: of.again, accepted: false });
+      if (of.checkout) await factory('invoicePaymentIntents', f.gymId, { invoiceId: again.id, paymentIntentId: 'pi_again_' + day, kind: 'review',
+        sequence: null, reviewReason: 'checkout_refused', resolvedAt: now, resolvedCode: 'recorded', checkoutSessionId: 'cs_' + day, mismatch: 'amount',
+        reportedAmountCents: of.checkout.amount, reportedCurrency: of.checkout.currency, refundReportedAt: of.checkout.refundReported ? now : null });
+    }
+    return booking.id;
+  }
+  const cases: [string, Collected, boolean][] = [
+    ['refunded in full through the collecting invoice', { lost: 10000, again: 10000, refundedAgain: 10000 }, true],
+    ['refunded in part', { lost: 10000, again: 10000, refundedAgain: 4000 }, false],
+    ['refunded on both, the price once', { lost: 6000, again: 6000, refundedSold: 4000, refundedAgain: 6000 }, true],
+    ['the price returned, money still held', { lost: 5000, again: 8000, refundedSold: 10000 }, false],
+    ['nothing returned of the collected money, though the sale\'s invoice reads refunded', { lost: 10000, again: 10000, sold: 'refunded' }, false],
+    ['a voided collecting invoice', { lost: 10000, again: 10000, voided: true }, false],
+    ['a voided collecting invoice beside a refunded sale', { lost: 0, again: 10000, voided: true, sold: 'refunded' }, true],
+    // Stripe took $90 of the $100 staff recorded, so $90 back is the whole price.
+    ['a recorded Checkout Stripe took less on', { lost: 10000, again: 10000, refundedAgain: 9000, checkout: { amount: 9000, currency: 'USD' } }, true],
+    ['another currency, not yet reported refunded', { lost: 0, again: 5000, refundedSold: 10000, checkout: { amount: 4000, currency: 'EUR' } }, false],
+    ['another currency, refunded in Stripe', { lost: 0, again: 5000, refundedSold: 10000, checkout: { amount: 4000, currency: 'EUR', refundReported: true } }, true],
+  ];
+  const expected: [string, string, boolean][] = [];
+  for (const [name, collected, refunded] of cases) expected.push([name, await spend(collected), refunded]);
+  const read = async (scope: typeof f.scope) => (await db.forHousehold(scope, queries => queries.privateBookingPage({ memberIds: [f.member.id] }, page))).rows;
+  const answers = new Map((await read(f.scope)).map(row => [row.id, row.creditSaleRefunded]));
+  expect(expected.map(([name, id]) => [name, answers.get(id)])).toEqual(expected.map(([name, , refunded]) => [name, refunded]));
+  const [, full] = expected[0]!;
+  expect(await db.forHousehold(f.scope, queries => queries.privateBooking(full, [f.member.id]))).toMatchObject({ creditSaleRefunded: true });
+  // Another household, and another gym, read nothing of it.
+  const other = { ...f.scope, householdId: f.other.id, userId: f.otherPayer.id };
+  expect(await read(other)).toEqual([]);
+  expect(await db.forHousehold(other, queries => queries.privateBooking(full, [f.member.id]))).toBeNull();
+  expect(await read((await fixture()).scope)).toEqual([]);
+  // Once the member moves, their new household's payer reads the lesson but nothing about the sale the other one paid for.
+  await db.forGym(f.gymId, async tx => {
+    await tx.delete(householdUsers).where(eq(householdUsers.userId, f.adult.id));
+    await tx.update(members).set({ householdId: f.other.id }).where(eq(members.id, f.member.id));
+  });
+  expect((await read(other)).map(row => [row.paidHere, row.creditSaleRefunded])).toEqual(cases.map(() => [false, false]));
 });
 
 it('reads one of the grant\'s members\' private lessons by its ID, and nothing outside the grant', async () => {
