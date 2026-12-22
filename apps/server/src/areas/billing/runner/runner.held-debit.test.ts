@@ -18,7 +18,7 @@ import { createWebhookInbox } from '../webhooks/inbox.js';
 import { retryAt } from './eligibility.js';
 import { useRunnerFixture, type Fixture } from './runner.fixture.test-helper.js';
 
-const { db, factory, fixture, invoice } = useRunnerFixture();
+const { db, factory, fixture, invoice, oneOff } = useRunnerFixture();
 const day = 86_400_000;
 
 describe('releasing a held debit of an erased household', () => {
@@ -243,6 +243,89 @@ describe('releasing a held debit of an erased household', () => {
       expect(await readEffects(db.forGym, f.gymId, { invoiceId: bill.id })).toEqual(before);
       expect(await queuedAudits(f)).toHaveLength(0);
     });
+});
+
+describe('releasing a held debit of an erased household whose failure started no dunning', () => {
+  type Outcome = 'failed' | 'insufficient_funds' | 'payment_method_unusable';
+  type Source = 'staff' | 'automatic' | 'a Checkout' | 'a released Checkout';
+  /** A debit of `kind`'s invoice that ended as `outcome` after its household's last member was erased. Its first `declined` attempts failed before. */
+  async function held(kind: 'cycle' | 'charge' | 'assignment', source: Source, outcome: Outcome, declined = 0) {
+    const f = await fixture(), context = { gymId: f.gymId, actor: { kind: 'system' as const } };
+    const bill = kind === 'cycle' ? await invoice(f) : await oneOff(f, kind === 'charge' ? 'charge' : 'membership');
+    await db.forGym(f.gymId, tx => tx.update(paymentMethods).set({ type: 'us_bank_account' }).where(eq(paymentMethods.processorId, 'pm_test')));
+    const runner = source === 'staff' || source === 'automatic';
+    const start = async (attemptNumber: number) => {
+      const paymentIntentId = `pi_debit_${attemptNumber}`;
+      const attempt = runner ? await factory('paymentAttempts', f.gymId, { invoiceId: bill.id, attemptNumber, status: 'pending', paymentIntentId,
+        reservedMode: source, stripeCustomerId: 'cus_test', savedPaymentMethod: 'pm_test', amountCents: bill.amountCents, currency: bill.currency }) : undefined;
+      const request = { invoiceId: bill.id, paymentIntentId, ...(attempt ? { attemptId: attempt.id } : {}) };
+      expect(await f.transitions.paymentProcessing(context, request)).toMatchObject({ outcome: 'applied' });
+      f.clock.advance(3_600_000);
+      return { request, attempt };
+    };
+    const effects = () => readEffects(db.forGym, f.gymId, { invoiceId: bill.id });
+    for (let number = 1; number <= declined; number++) {
+      const { request, attempt } = await start(number);
+      await f.transitions.cardFailed(context, { ...request, attemptId: attempt!.id, outcome: 'failed' });
+    }
+    const { request, attempt } = await start(declined + 1), before = await effects();
+    await createMembersService({ scope: db.forGym, clock: f.clock })
+      .eraseMember(context, f.member.id, { revision: 1 }, { jobs: new FakeJobs(f.clock), timezone: 'UTC' });
+    if (attempt) await f.transitions.cardFailed(context, { ...request, attemptId: attempt.id, outcome });
+    else if (source === 'a released Checkout')
+      await f.transitions.releaseProcessing(context, { ...request, code: outcome === 'failed' ? 'declined' : outcome });
+    else {
+      const code = outcome === 'failed' ? 'declined' as const : outcome;
+      const found = { id: request.paymentIntentId, status: 'failed' as const, code, paymentMethodId: 'pm_test', metadata: { gymId: f.gymId, invoiceId: bill.id } };
+      await createInvoiceTransitions({ ...f.serviceOptions,
+        paymentsFor: () => Promise.resolve({ findCharge: () => Promise.resolve(found) } as unknown as FakePayments) }).processingFailed(context, { ...request, code });
+    }
+    const read = async () => (await f.read()).invoices.find(row => row.id === bill.id)!;
+    expect(await read()).toMatchObject({ needsReview: true, dunningStartedAt: null });
+    // The hold itself sent nothing and queued no retry.
+    expect(await effects()).toEqual(before);
+    /** What the release queues. */
+    const release = async () => {
+      const known = new Set((await effects()).map(row => row.id));
+      expect(await f.transitions.releaseHold(context, { invoiceId: bill.id })).toMatchObject({ outcome: 'applied' });
+      return (await effects()).filter(row => !known.has(row.id)).map(row => row.work);
+    };
+    return { f, bill, context, attempt, effects, read, release };
+  }
+
+  it.each([
+    ['an unusable method', 'cycle', 'automatic', 'payment_method_unusable', 0, { bankCode: 'payment_method_unusable' }],
+    ['the bank attempts used up', 'assignment', 'automatic', 'insufficient_funds', 2, { bankCode: 'insufficient_funds' }],
+    ['an unusable method of a Checkout', 'cycle', 'a Checkout', 'payment_method_unusable', 0, { bankCode: 'payment_method_unusable' }],
+    ['a one-off staff charged', 'charge', 'staff', 'failed', 0, { staffCharge: true }],
+    ['a one-off staff charged with an unusable method', 'charge', 'staff', 'payment_method_unusable', 0, { bankCode: 'payment_method_unusable' }],
+    ['an open assignment invoice', 'assignment', 'automatic', 'failed', 0, { assignmentCharge: true }],
+  ] as const)('queues the skipped notice once and no retry: %s', async (_name, kind, source, outcome, declined, wording) => {
+    const { f, bill, context, attempt, effects, read, release } = await held(kind, source, outcome, declined);
+    expect(!!(await read()).retriesStoppedAt).toBe(outcome !== 'failed');
+    await expect(f.transitions.releaseHold({ ...context, gymId: (await fixture()).gymId }, { invoiceId: bill.id })).rejects.toMatchObject({ code: 'not_found' });
+    expect(await release()).toEqual([{ kind: 'dunning', invoiceId: bill.id, ...(attempt ? { attemptId: attempt.id } : {}), ...wording }]);
+    expect((await effects()).filter(row => row.work.kind === 'retry')).toEqual([]);
+    expect(await f.transitions.releaseHold(context, { invoiceId: bill.id })).toMatchObject({ outcome: 'ignored' });
+    // Held again for another reason: this debit already has its notice.
+    await db.forGym(f.gymId, tx => tx.update(invoices).set({ needsReview: true }).where(eq(invoices.id, bill.id)));
+    expect(await release()).toEqual([]);
+    expect(await read()).toMatchObject({ dunningStartedAt: null, needsReview: false });
+  });
+  it.each([
+    ['a debit staff stopped waiting for', 'cycle', 'a released Checkout', 'payment_method_unusable'],
+    ['a one-off\'s Checkout, whose failure tells nobody', 'charge', 'a Checkout', 'failed'],
+    ['a one-off without funds, whose failure tells nobody', 'charge', 'staff', 'insufficient_funds'],
+  ] as const)('queues nothing: %s', async (_name, kind, source, outcome) => {
+    const { f, release } = await held(kind, source, outcome);
+    expect(await release()).toEqual([]);
+    expect((await f.read()).audits.filter(row => row.action === heldNoticeQueued)).toEqual([]);
+  });
+  it('queues nothing for a Checkout debit an earlier release recorded no end for, which staff may have released', async () => {
+    const { f, bill, release } = await held('cycle', 'a Checkout', 'payment_method_unusable');
+    await db.forGym(f.gymId, tx => tx.update(invoicePaymentIntents).set({ failureCode: null }).where(eq(invoicePaymentIntents.invoiceId, bill.id)));
+    expect(await release()).toEqual([]);
+  });
 });
 
 describe('releasing a held Checkout debit of an erased household', () => {

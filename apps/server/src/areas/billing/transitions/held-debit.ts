@@ -6,6 +6,7 @@ import { localDate } from '@plaingym/shared/time';
 import type { MutationContext } from '../../../core/interfaces/common.js';
 import { readGymTimezone } from '../../settings/settings.js';
 import type { JobRecovery, JobTransaction } from '../../../infra/jobs/index.js';
+import { isAssignmentInvoice } from '../assignment-invoices.js';
 import { retryAt } from '../runner/eligibility.js';
 import { erasedSinceDebit } from './bank.js';
 import { acknowledgeFailedJob, hasFailureNotice, listUnfinishedRetries, markDismissed } from './effect-rows.js';
@@ -15,21 +16,37 @@ const dayMs = 86_400_000;
 export const heldNoticeQueued = 'billing.invoice.held_notice_queued';
 
 /**
+ * What marks the notice of a declined charge of an open invoice nothing retries: a staff charge of a saved method, or the
+ * runner's own charge (`automatic` or `retry`) of an assignment invoice. None for any other, whose payer isn't told.
+ */
+export async function oneTimeNotice(tx: Transaction, invoiceId: string, attemptId: string):
+  Promise<Pick<TransitionEffect, 'staffCharge' | 'assignmentCharge'> | undefined> {
+  // The runner's reserve sets the mode; null without one.
+  const [row] = await tx.select({ mode: paymentAttempts.reservedMode }).from(paymentAttempts).where(eq(paymentAttempts.id, attemptId));
+  if (row?.mode === 'staff') return { staffCharge: true };
+  return row?.mode && await isAssignmentInvoice(tx, invoiceId) ? { assignmentCharge: true } : undefined;
+}
+
+/**
  * Caller holds the invoice, just released from review. A failed bank debit in a household whose last member was erased
- * is held without a failure notice (`holdErasedDebit`), yet dunning started, so the retries would charge a payer who
- * never heard of the failure. Queues that notice now, to whoever the household's recipient is at delivery, unless one
- * is already queued for that debit, and moves the next retry to a day after `now` when it would run sooner.
+ * is held without a failure notice (`holdErasedDebit`), so the payer never heard of the failure, and any retries would
+ * charge them all the same. Queues that notice now, to whoever the household's recipient is at delivery, unless one is
+ * already queued for that debit, and moves the next retry to a day after `now` when it would run sooner.
  *
  * Stored state alone can't tell an erased-debit hold from another review hold, so this runs for any released hold on an
- * unpaid invoice with dunning started, whose latest debit failed without a queued notice and whose household's last
- * member was erased after that debit began (`erasedSinceDebit`, as the hold itself asks). A debit staff stopped waiting
- * for sent no notice by design, so its hold's release queues none and moves no retry. The decision reads the invoice, its
- * intents, attempts, methods and effects and the household's members, never `audit_events`.
+ * unpaid invoice whose latest debit failed without a queued notice and whose household's last member was erased after that
+ * debit began (`erasedSinceDebit`, as the hold itself asks). Dunning needn't have started: an unusable method or used-up
+ * bank attempts stop the retries before it does, and a one-off has none. A failure that would have sent no notice without
+ * the hold sends none here either. A debit staff stopped waiting for sent no notice by design, so its hold's release
+ * queues none and moves no retry. The decision reads the invoice, its lines, intents, attempts, methods and effects and
+ * the household's members, never `audit_events`.
  */
 export async function queueHeldDebitNotice(transaction: JobTransaction, context: MutationContext, clock: Clock, invoice: InvoiceRow,
   recovery?: JobRecovery) {
   const { tx } = transaction;
-  if (!invoice.dunningStartedAt || !['open', 'past_due'].includes(invoice.status)) return false;
+  if (!['open', 'past_due'].includes(invoice.status)) return false;
+  // A failure that makes an invoice past due either starts its dunning or stops its retries, and always sends a notice.
+  const recurring = !!invoice.dunningStartedAt || invoice.status === 'past_due' && !!invoice.retriesStoppedAt;
   const [debit] = await tx.select({ intentId: invoicePaymentIntents.paymentIntentId, recordedAt: invoicePaymentIntents.recordedAt,
     failureCode: invoicePaymentIntents.failureCode, staffReleased: invoicePaymentIntents.staffReleased })
     .from(invoicePaymentIntents).where(and(eq(invoicePaymentIntents.invoiceId, invoice.id), eq(invoicePaymentIntents.kind, 'processing')))
@@ -47,14 +64,19 @@ export async function queueHeldDebitNotice(transaction: JobTransaction, context:
     if (attempt.id !== latest?.id) return false;
     if (attempt.status !== 'failed' || canceledAttempt(attempt) || await hasFailureNotice(tx, invoice.id, { attemptId: attempt.id })) return false;
     const failure = bankFailure(attempt.declineCode);
+    const oneTime = recurring || failure ? undefined : await oneTimeNotice(tx, invoice.id, attempt.id);
+    if (!recurring && failure !== 'payment_method_unusable' && !oneTime) return false;
     // A card declines with the same codes; only a bank debit's notice has the bank wording.
     const bankCode = failure && await savedBankMethod(tx, invoice, attempt.savedPaymentMethod) ? failure : undefined;
-    notice = { kind: 'dunning', invoiceId: invoice.id, attemptId: attempt.id, ...(bankCode ? { bankCode } : {}) };
+    notice = { kind: 'dunning', invoiceId: invoice.id, attemptId: attempt.id, ...(bankCode ? { bankCode } : {}), ...oneTime };
   } else {
     // A Checkout debit has no attempt row: its failure notice is any one queued since the debit began. The intent holds
     // the bank's code, worded as the failure itself would have; a failure from before that column has the general wording.
-    if (!debit || await hasFailureNotice(tx, invoice.id, { since: debit.recordedAt })) return false;
+    if (!debit) return false;
     const bankCode = bankFailure(debit.failureCode);
+    // Without dunning, a debit with no stored code may be one staff released before releases were stored.
+    if (!invoice.dunningStartedAt && !(recurring && debit.failureCode) && bankCode !== 'payment_method_unusable') return false;
+    if (await hasFailureNotice(tx, invoice.id, { since: debit.recordedAt })) return false;
     notice = { kind: 'dunning', invoiceId: invoice.id, ...(bankCode ? { bankCode } : { checkoutBankFailure: true }) };
   }
   await effect(tx, context, clock, notice);

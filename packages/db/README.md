@@ -639,10 +639,10 @@ Migration `0089_held_debit_state.sql` adds the stored state behind holding and r
   `invoice_payment_intents_failure_code_check`). Existing rows keep null, with no backfill from audit rows.
 * `invoice_payment_intents.staff_released` (not null, default false): staff stopped waiting for the debit. Only a
   `processing` row has either (`invoice_payment_intents_outcome_check`).
-* A `processing` row's `created_at` now says when its debit began, by the database's clock under the invoice's lock. The
-  migration sets it to `recorded_at`, the app's time, on existing rows: theirs was the start of a transaction that may
-  have waited for that lock, or the later time an audit backfill added them. The audit catch-up does the same for a row
-  it adds.
+* The migration sets an existing `processing` row's `created_at` to `recorded_at`, the app's time for when its debit
+  began: it was the start of a transaction that may have waited for the invoice's lock, or the later time an audit
+  backfill added the row. The audit catch-up does the same for a row it adds. `started_at` (`0096`) now says when a
+  debit began.
 
 Migration `0090_checkout_review_state.sql` adds the review of a completed Checkout whose payment the app couldn't record
 (`areas/billing/transitions/README.md`): an `invoice_payment_intents` row of kind `review` with the new reason
@@ -712,6 +712,17 @@ Migration `0095_credential_record_import_run.sql` adds the nullable `credential_
 that created or verified the record, so a credentials import can tell its own records from any other. It has no foreign
 key, so runs are pruned as before. Existing rows, and those an earlier release writes, keep null and count as no run's.
 It names this install's run, which isn't exported, so the gym export leaves it out.
+
+Migration `0096_debit_started_at.sql` adds the nullable `invoice_payment_intents.started_at`: when a `processing` row's
+debit began, by the database's clock under the invoice's lock, to compare with a member's erasure. An earlier release and
+the audit catch-up leave it null, and then `recorded_at`, the app's time, counts. The migration fills it on two kinds of
+existing row:
+
+* One whose `created_at` differs from its `recorded_at` takes its `created_at`: a nightly build since `0089` stored the
+  database's time for the start there.
+* Any other whose `recorded_at` is still in the future takes the migration's time. An app clock ahead of the database's
+  wrote it, so an erasure soon after the upgrade would otherwise look older than the debit. A household with a member's
+  erasure in the future too is left out, since the same app clock timed both.
 
 `databaseCode(error)` returns a database error's SQLSTATE code, also when Drizzle wraps the driver
 error as a cause. `isConnectionError(error)` says whether an error, or one of its causes, means the

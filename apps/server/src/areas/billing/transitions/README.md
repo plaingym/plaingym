@@ -113,12 +113,16 @@ household later is charged for it. A failed debit held this way queues no failur
 notice either, so that person doesn't hear of the erased person's invoice. The
 last member is the one erased when everyone else there was erased already or joined
 later: `erasedSinceDebit` compares `members.household_joined_at`, `anonymized_at` and
-the debit row's `created_at`, all written from the database's clock
+the debit row's `started_at`, all written from the database's clock
 (`lib/database-clock.ts`) under the household's or the invoice's lock, so app
 processes whose clocks differ can't misorder them, and a longtime member moved there
-after the erasure counts as joining after it. Times stored before migration `0089`
-came from the app's clock, so a debit in flight across that upgrade is ordered only as
-well as the two clocks agree. `recordFlaggedDebit` is the owner's record
+after the erasure counts as joining after it. A row an earlier release wrote has no
+`started_at`, and its `recorded_at` counts instead: the app's time, read under the
+invoice's lock (its `created_at` can be from before a wait for that lock). For a debit
+in flight across the upgrade, migration `0096` sets a start when the app's clock was
+ahead of the database's. A member's join from before the upgrade, and a debit started
+during a rollback, are ordered against a later erasure only as well as the two clocks
+agree. `recordFlaggedDebit` is the owner's record
 of a settled Checkout debit the sweep flagged for a `customer_mismatch`, called
 after the payments service read the intent from Stripe as succeeded with the
 invoice's amount and currency. In one transaction under the invoice lock it is

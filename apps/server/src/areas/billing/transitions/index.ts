@@ -14,7 +14,7 @@ import { isAssignmentInvoice } from '../assignment-invoices.js';
 import { databaseClock } from '../../../lib/database-clock.js';
 import { bankAttemptsExhausted, holdErasedDebit, invoiceLateProcessing, invoiceProcessing, processingIntents, recordDebitOutcome, retriesStopped,
   revokeBankMethod } from './bank.js';
-import { queueHeldDebitNotice } from './held-debit.js';
+import { oneTimeNotice, queueHeldDebitNotice } from './held-debit.js';
 import { paymentConflict } from '../payments.errors.js';
 import { nextProcessingAudit } from './processing-audit.js';
 import { logError, logWarn } from '../../../core/log.js';
@@ -219,8 +219,9 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
         const next = { ...invoice, status: 'processing' };
         await tx.update(invoices).set({ status: next.status }).where(eq(invoices.id, invoice.id));
         const { paymentIntentId } = request, audited = await nextProcessingAudit(tx, context.gymId, invoice.id);
-        await tx.insert(invoicePaymentIntents).values({ id: uuidv7(), gymId: context.gymId, invoiceId: invoice.id,
-          kind: 'processing', paymentIntentId, sequence: history.length + 1, recordedAt: clock.now(), createdAt: databaseClock });
+        // A nightly build from before `started_at` reads the start from `created_at`, after a rollback to it.
+        await tx.insert(invoicePaymentIntents).values({ id: uuidv7(), gymId: context.gymId, invoiceId: invoice.id, kind: 'processing',
+          paymentIntentId, sequence: history.length + 1, recordedAt: clock.now(), startedAt: databaseClock, createdAt: databaseClock });
         await audit(tx, context, clock, invoiceProcessing, 'invoice', invoice.id,
           { ...snapshot(next), paymentIntentId, sequence: audited }, snapshot(invoice));
         await endMatchedReview(tx, clock, paymentIntentId);
@@ -465,13 +466,11 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
     // and nothing retries. Cancelling an action-needed intent (before another charge or a cash or check payment) queues
     // no new notice, for one-off and recurring invoices alike: the payer already had the authentication notice for that
     // attempt, if any.
-    const chargedBy = !canceled && !recurring && !bankCode && attemptId ? await reservedMode(tx, attemptId) : null;
-    const staffCharge = chargedBy === 'staff';
-    const assignmentCharge = (chargedBy === 'automatic' || chargedBy === 'retry') && await isAssignmentInvoice(tx, invoice.id);
+    const oneTime = !canceled && !recurring && !bankCode && attemptId ? await oneTimeNotice(tx, invoice.id, attemptId) : undefined;
     // A held invoice sends no notice: a person added to the household since would hear of the erased person's invoice.
-    if (!held && canceled !== 'action_needed' && (recurring || bankCode === 'payment_method_unusable' || staffCharge || assignmentCharge))
-      await effect(tx, context, clock, { kind: 'dunning', invoiceId: invoice.id, ...source, ...(staffCharge ? { staffCharge: true as const } : {}),
-        ...(assignmentCharge ? { assignmentCharge: true as const } : {}) });
+    // Releasing the hold queues the one skipped here, by the same conditions (`queueHeldDebitNotice`).
+    if (!held && canceled !== 'action_needed' && (recurring || bankCode === 'payment_method_unusable' || oneTime))
+      await effect(tx, context, clock, { kind: 'dunning', invoiceId: invoice.id, ...source, ...oneTime });
     if (recurring && !stop && !invoice.dunningStartedAt && !invoice.retriesStoppedAt) {
       const { retryDays } = await readBillingRules(tx, context.gymId);
       await tx.update(invoices).set({ dunningStartedAt: clock.now(), dunningRetryDays: retryDays }).where(eq(invoices.id, invoice.id));
@@ -515,11 +514,6 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
     refund: (context, request) => published(context, service.refund(context, request)),
     processorRefund: (context, request) => published(context, service.processorRefund(context, request)),
   };
-}
-/** Who charged the attempt: `staff`, or the runner on its own (`automatic` or `retry`). The runner's reserve sets it; null without one. */
-async function reservedMode(tx: Transaction, attemptId: string) {
-  const [row] = await tx.select({ mode: paymentAttempts.reservedMode }).from(paymentAttempts).where(eq(paymentAttempts.id, attemptId));
-  return row?.mode ?? null;
 }
 function samePayment(row: PaymentRow, request: CardSuccess | ManualPayment, method: string) {
   return row.invoiceId === request.invoiceId && row.amountCents === request.amountCents && row.currency === request.currency

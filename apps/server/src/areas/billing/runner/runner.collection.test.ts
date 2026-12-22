@@ -143,9 +143,21 @@ describe('charge runner with PostgreSQL', () => {
       const later = await processing();
       await later.erase();
       const afterwards = await later.fromErasure(60);
-      await db.forGym(later.f.gymId, tx => tx.update(invoicePaymentIntents).set({ createdAt: afterwards }));
+      await db.forGym(later.f.gymId, tx => tx.update(invoicePaymentIntents).set({ startedAt: afterwards }));
       await later.fail();
       expect(await later.held()).toMatchObject({ invoice: { status: 'past_due', needsReview: false }, audits: [] });
+    });
+    // Run again after a rollback, an earlier release leaves `started_at` empty, and its row's `created_at` is when its
+    // transaction started: before it waited for the invoice, which the erasure held.
+    it.each([
+      ['waited for the invoice until after the erasure', -5, 5, false], ['started before the erasure', -10, -5, true],
+    ] as const)('orders a debit an earlier release recorded by when it was recorded: it %s', async (_name, created, recorded, needsReview) => {
+      const { f, erase, fail, held, fromErasure } = await processing();
+      await erase();
+      const createdAt = await fromErasure(created), recordedAt = await fromErasure(recorded);
+      await db.forGym(f.gymId, tx => tx.update(invoicePaymentIntents).set({ startedAt: null, createdAt, recordedAt }));
+      await fail();
+      expect(await held()).toMatchObject({ invoice: { status: 'past_due', needsReview }, audits: needsReview ? [{ reason: 'household_anonymized' }] : [] });
     });
     it('orders the debit, the erasure and a person joining later as they happened when each process\'s clock differs', async () => {
       const { f, bill, context, fail, held } = await processing();

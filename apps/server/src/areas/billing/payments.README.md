@@ -60,12 +60,17 @@ next daily run unless staff charge or record a payment first. The runner never
 holds a released invoice again.
 
 A bank debit that fails after its household's last member was erased is held
-without a failure notice, yet dunning still starts. The release therefore also
+without a failure notice, though any dunning still starts. The release therefore also
 queues that notice, in the release's own transaction, when the invoice is still
-unpaid with dunning started, its household's last member was erased after the
+unpaid, its household's last member was erased after the
 latest debit began (the hold's own check), and that debit failed with no notice
 queued for it (keyed by the failed attempt, or, for a Checkout debit, any notice
-queued since the debit began). A failed attempt that a later one replaced gets
+queued since the debit began). It does so also when dunning never started, because
+the method was unusable, the bank attempts were used up or the invoice is a one-off;
+then there is no retry to move. A failure that sends no notice without a hold (a
+one-off's Checkout debit that was declined, say) sends none on release, and without
+dunning neither does a Checkout debit with no stored failure code, which staff may
+have released before releases were stored. A failed attempt that a later one replaced gets
 none, unless the later one was abandoned before charging. A debit staff stopped
 waiting for gets none either, and its retries stay where they are: that release
 sends no notice by design. The notice gives a bank failure's reason for a saved bank

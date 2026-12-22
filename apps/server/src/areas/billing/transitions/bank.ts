@@ -34,10 +34,12 @@ export async function recordDebitOutcome(tx: Transaction, invoiceId: string, pay
  * Caller holds the invoice. Whether its household's last member was erased after its latest debit started. This release
  * writes the times compared from the database's clock, read under the lock that orders the two writes: the household's for
  * a member's join and an erasure, the invoice's for an erasure of the last member and a debit's start. So no app process's
- * clock can turn their order around. Times an earlier release wrote, which migration `0089` and the audit catch-up carry
- * over, are the app's, so a debit in flight across the upgrade is ordered only as well as the two clocks agree. A runner
- * debit's `attemptId` stands in for an intent row the audit catch-up hasn't added yet (a debit that began before the table
- * existed): the attempt's own processing time, also the app's.
+ * clock can turn their order around. A debit without a `started_at` was recorded by an earlier release, whose
+ * `recorded_at` counts instead: the app's time, but read under the lock, while its `created_at` can be from before a wait
+ * for it. For a debit in flight across the upgrade, migration `0096` sets a start when the app's clock ran ahead. One an
+ * earlier release starts after a rollback is ordered only as well as the two clocks agree. A runner debit's `attemptId`
+ * stands in for an intent row the audit catch-up hasn't added yet (a debit that began before the table existed): the
+ * attempt's own processing time, also the app's.
  */
 export async function erasedSinceDebit(tx: Transaction, invoice: InvoiceRow, attemptId?: string) {
   const people = await tx.select({ joinedAt: members.householdJoinedAt, erasedAt: members.anonymizedAt }).from(members)
@@ -46,12 +48,12 @@ export async function erasedSinceDebit(tx: Transaction, invoice: InvoiceRow, att
   const erasures = people.flatMap(({ erasedAt: at }) => at && people.every(other =>
     other.joinedAt >= at || other.erasedAt && other.erasedAt <= at) ? [at] : []);
   if (!erasures.length) return false;
-  const [debit] = await tx.select({ startedAt: invoicePaymentIntents.createdAt }).from(invoicePaymentIntents)
+  const [debit] = await tx.select({ startedAt: invoicePaymentIntents.startedAt, recordedAt: invoicePaymentIntents.recordedAt }).from(invoicePaymentIntents)
     .where(and(eq(invoicePaymentIntents.invoiceId, invoice.id), eq(invoicePaymentIntents.kind, 'processing')))
     .orderBy(desc(invoicePaymentIntents.sequence)).limit(1);
   const [attempt] = debit || !attemptId ? [] : await tx.select({ startedAt: paymentAttempts.processingAt }).from(paymentAttempts)
     .where(and(eq(paymentAttempts.id, attemptId), eq(paymentAttempts.invoiceId, invoice.id)));
-  const startedAt = debit?.startedAt ?? attempt?.startedAt;
+  const startedAt = debit ? debit.startedAt ?? debit.recordedAt : attempt?.startedAt;
   return !!startedAt && erasures.some(at => at >= startedAt);
 }
 

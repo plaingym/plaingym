@@ -343,9 +343,9 @@ const checkoutMismatches = ['invoice', 'customer', 'currency', 'amount', 'unreso
  *
  * On a `processing` row, `failure_code` is why a Checkout debit failed or the
  * code a staff release read (null for an app charge that failed, whose attempt holds its code, and for debits from before
- * the column), and `staff_released` is set when staff stopped waiting for the debit, which sends the payer no notice. A
- * `processing` row's `created_at` is when the debit began by the database's clock, read under the invoice's lock;
- * `recorded_at` is the app's time for it.
+ * the column), and `staff_released` is set when staff stopped waiting for the debit, which sends the payer no notice.
+ * `started_at` is when the debit began by the database's clock, read under the invoice's lock. It is null on a row an
+ * earlier release or the audit catch-up wrote, where `recorded_at`, the app's time for it, says when.
  */
 export const invoicePaymentIntents = pgTable('invoice_payment_intents', {
   ...base(), invoiceId: uuid('invoice_id').notNull(), paymentIntentId: text('payment_intent_id').notNull(),
@@ -353,6 +353,7 @@ export const invoicePaymentIntents = pgTable('invoice_payment_intents', {
   stripeTestSwitchId: text('stripe_test_switch_id'), reviewReason: text('review_reason'),
   resolvedAt: instant('resolved_at'), resolvedCode: text('resolved_code'), recordedAt: instant('recorded_at').notNull(),
   failureCode: text('failure_code', { enum: checkoutFailureCodes }), staffReleased: boolean('staff_released').notNull().default(false),
+  startedAt: instant('started_at'),
   checkoutSessionId: text('checkout_session_id'), mismatch: text('mismatch', { enum: checkoutMismatches }),
   // Stripe's own amount, which can be in a currency with more minor units than the invoice's: wider than an invoice amount.
   reportedAmountCents: bigint('reported_amount_cents', { mode: 'number' }), reportedCurrency: text('reported_currency'),

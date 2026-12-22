@@ -111,7 +111,8 @@ describe('billing state tables', () => {
     const intent = (values: Partial<typeof invoicePaymentIntents.$inferInsert>) => factory('invoicePaymentIntents', gymA, { invoiceId: invoice.id, ...values });
     const refused = (name: string) => ({ cause: { code: '23514', constraint_name: 'invoice_payment_intents_' + name + '_check' } });
     const debit = await intent({ kind: 'processing', sequence: 1 });
-    expect(debit).toMatchObject({ failureCode: null, staffReleased: false });
+    // Nothing named the start, as for an earlier release's row.
+    expect(debit).toMatchObject({ failureCode: null, staffReleased: false, startedAt: null });
     for (const failureCode of ['declined', 'canceled', 'provider_error', 'insufficient_funds', 'payment_method_unusable'] as const)
       await expect(intent({ kind: 'processing', sequence: 2, failureCode, staffReleased: true })).resolves.toMatchObject({ failureCode, staffReleased: true });
     await expect(intent({ kind: 'processing', sequence: 2, failureCode: 'unknown' as 'declined' })).rejects.toMatchObject(refused('failure_code'));
