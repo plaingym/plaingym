@@ -8,8 +8,8 @@ import { automaticUpdatesHealthDetailsSchema, instantSchema, type AutomaticUpdat
 import messages from '../../../../../locales/en/health/auto-update.json' with { type: 'json' };
 import { createContextTranslator, currentFormattingLocale } from '../../core/language.js';
 import { tenancyMode, type TenancyMode } from '../../core/tenancy.js';
-import { createAutoUpdateSettings, requestLapsed, type AutoUpdateSettings } from '../settings/auto-update.js';
-import { atOrPast } from './release-version.js';
+import { createAutoUpdateSettings, requestLapsed, type AutoUpdateSettings, type UpdaterBehind } from '../settings/auto-update.js';
+import { atOrPast, isOlderVersion } from './release-version.js';
 import { healthProvider } from './status.js';
 import { runningVersion } from './version.js';
 import type { StaffProviderContext } from '../../core/interfaces/extensions.js';
@@ -228,7 +228,9 @@ export interface AutoUpdateState { enabled: boolean; attempt: AutoUpdateAttempt 
   /** A request the updater didn't install within a day (`requestLapsed`): it is no longer pending, and `request` is null. */
   lapsedRequest?: AutoUpdateRequestView | null;
   /** Whether the updater container found that accounts other than the project folder's owner can write there. */
-  folderWritable?: boolean }
+  folderWritable?: boolean;
+  /** The updater container's release while its checks say it is older than the app's, and since when. */
+  updaterBehind?: UpdaterBehind | null }
 const transientReasons: readonly string[] = ['release_list_unavailable', 'manifest_unavailable', 'pull_failed', 'snapshot_failed', 'check_failed'];
 const transient = (attempt: AutoUpdateAttempt | null | undefined) => attempt?.result === 'skipped' && transientReasons.includes(attempt.reason ?? '');
 export function formatAutoUpdateTime(instant: string, timezone = 'UTC'): string {
@@ -373,8 +375,9 @@ export function createAutoUpdateStateReader(options: Pick<AutoUpdateOptions, 'sc
   const scope = options.scope ?? forGym;
   return async (gymId: string, clock: Clock): Promise<AutoUpdateState> => {
     const settings = options.settings ?? createAutoUpdateSettings({ scope, clock });
-    const [setting, history, recorded, request, checkIn, folderWritable] = await Promise.all([settings.get(gymId), createAutoUpdateAttempts({ scope, clock }).history(gymId),
-      settings.firstSeen(gymId), settings.namedRequest(gymId), settings.lastCheckIn(gymId), settings.folderWritable(gymId)]);
+    const [setting, history, recorded, request, checkIn, folderWritable, updaterBehind] = await Promise.all([settings.get(gymId),
+      createAutoUpdateAttempts({ scope, clock }).history(gymId), settings.firstSeen(gymId), settings.namedRequest(gymId), settings.lastCheckIn(gymId),
+      settings.folderWritable(gymId), settings.updaterBehind(gymId)]);
     const lapsed = !!request.request && requestLapsed(request.request, clock.now());
     const { attempts, lastChange, restoredAt } = history;
     const later = (first: string, second: string | null | undefined) => second && Date.parse(second) > Date.parse(first) ? second : first;
@@ -385,7 +388,7 @@ export function createAutoUpdateStateReader(options: Pick<AutoUpdateOptions, 'sc
     const lastCheckIn = later(checkIn ? later(checkIn, restoredAt) : firstSeen, attempts[0]?.attemptedAt);
     return { enabled: setting.enabled, timezone: setting.timezone, firstSeen, lastCheckIn, attempt: attempts[0] ?? null, previousAttempt: attempts[1] ?? null,
       recentAttempts: attempts, lastChange, request: lapsed ? null : request.request, lapsedRequest: lapsed ? request.request : null,
-      lastRequest: request.lastRequest, folderWritable };
+      lastRequest: request.lastRequest, folderWritable, updaterBehind };
   };
 }
 /** The health service passes the same context to both tiles; a new request gets a fresh read. */
@@ -470,6 +473,20 @@ function withFolder(described: Pick<Tile, 'status' | 'message'>, state: AutoUpda
   if (updater !== 'sidecar' || !state.folderWritable) return described;
   return { status: described.status === 'error' ? 'error' : 'warning', message: join(described.message, message('tile.folderWritable')) };
 }
+/** Hours an updater container older than the app stays unnamed: its own move follows each update within minutes. */
+export const updaterBehindAfterHours = 1;
+/**
+ * The tile with a warning while the updater container runs an older release than the app (`running`): its move with an
+ * update didn't happen, or one of the install's own Compose files names its image. It checks new releases with that
+ * older release's rules and signing keys. It shows with the owner's switch off too, and stops no update.
+ */
+function withUpdaterBehind(described: Pick<Tile, 'status' | 'message'>, state: AutoUpdateState, now: Date, running: string, updater: Updater): Pick<Tile, 'status' | 'message'> {
+  const behind = state.updaterBehind;
+  if (updater !== 'sidecar' || !behind || !isOlderVersion(behind.version, running)
+    || now.getTime() - Date.parse(behind.since) <= updaterBehindAfterHours * 3_600_000) return described;
+  return { status: described.status === 'error' ? 'error' : 'warning',
+    message: join(described.message, message('tile.updaterBehind', { updater: behind.version.replace(/^v/, ''), version: running.replace(/^v/, '') })) };
+}
 /** The `automatic_updates` health tile: the owner's switch and the host updater's latest reported attempt. */
 export function createAutoUpdateHealthProvider(options: AutoUpdateOptions = {}) {
   const readState = options.state ?? (options.scope || options.settings ? createRequestAutoUpdateStateReader(createAutoUpdateStateReader(options)) : requestAutoUpdateState);
@@ -484,8 +501,9 @@ export function createAutoUpdateHealthProvider(options: AutoUpdateOptions = {}) 
       lastAttemptAt: lead?.attemptedAt ?? null, result: lead?.result ?? 'never_run',
       fromVersion: lead?.fromVersion ?? null, toVersion: lead?.toVersion ?? null });
     const env = options.env ?? process.env, updater = options.updater ?? updaterMode(env);
-    const now = context.clock.now(), described = withFolder(withCheckIn(describeAttempt(enabled, attempt, now, state, updater, updateChannel(env)), state, now, updater), state, updater);
-    const running = runningVersion(env).version.trim();
+    const now = context.clock.now(), running = runningVersion(env).version.trim();
+    const checkedIn = withCheckIn(describeAttempt(enabled, attempt, now, state, updater, updateChannel(env)), state, now, updater);
+    const described = withUpdaterBehind(withFolder(checkedIn, state, updater), state, now, running, updater);
     return { id: 'automatic_updates', checkedAt, details, ...described, message: join(join(described.message, lastChangeText(state)), requestText(state, running, updater)) };
   });
 }

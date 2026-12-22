@@ -568,8 +568,11 @@ signed release manifest. When an update installs a newer release, the updater al
 that image, by its exact digest, as the `UPDATER_IMAGE` line of `.env`, and once the update
 has finished it replaces its own container with one on the new image, so the updater's own
 fixes reach the NAS too. If the new updater doesn't keep running, the updater puts the line
-back and keeps running on the image it had. An update that went back to the version before
-changes neither line.
+back and keeps running on the image it had until the next release. If the new image couldn't
+be downloaded or checked, the next nightly check tries again, while automatic updates are on.
+**System health → Automatic updates** says when the updater is older than the gym's version,
+also when a Compose file of your own names the updater's image and so holds it there. An
+update that went back to the version before changes neither line.
 
 **Where the installed version is kept.** On its first start the updater writes the app's
 image, by its exact digest, as the `APP_IMAGE` line of a file named `.env` in the project

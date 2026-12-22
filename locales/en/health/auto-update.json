@@ -127,6 +127,7 @@
   "tile.requestPending": "Update now: version {version} was requested by {name} on {time}. The updater installs it at its next check.",
   "tile.requestLapsed": "Update now: the request for version {version} by {name} on {time} lapsed, because the updater didn't install it within 24 hours. To install it, ask again in Settings → Updates.",
   "tile.folderWritable": "Accounts other than administrators may be able to change the project folder, and its compose.yaml and .env files decide what this server runs. Let only administrators write to it, as the NAS guide describes. Updates go on.",
+  "tile.updaterBehind": "The updater container is still from {updater}, older than the installed {version}, so it may refuse a later release. While automatic updates are on, the nightly check tries to move it again, unless a Compose file of your own names its image or the new image didn't keep running. Its log says which.",
   "tile.requestFinished": "Version {version} was requested with Update now by {name} on {time}.",
   "requester.removed": "a removed staff member",
   "tile.overtaken": "Update now asked for version {to}, but this server already runs {from}, so there was nothing to install.",

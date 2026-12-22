@@ -64,6 +64,13 @@ export const requestLapsed = (request: AutoUpdateRequest, now: Date) =>
 function storedFolderWritable(settings: unknown): boolean {
   return (settings as { automaticUpdatesFolderWritable?: unknown } | null)?.automaticUpdatesFolderWritable === true;
 }
+/** The release the updater container came with (`v1.2.3`), older than the app's, and since when its checks have said so. */
+export interface UpdaterBehind { readonly version: string; readonly since: string }
+function storedUpdaterBehind(settings: unknown): UpdaterBehind | null {
+  const value = (settings as { automaticUpdatesUpdaterBehind?: { version?: unknown; since?: unknown } | null } | null)?.automaticUpdatesUpdaterBehind;
+  return typeof value?.version === 'string' && typeof value.since === 'string' && Number.isFinite(Date.parse(value.since))
+    ? { version: value.version, since: value.since } : null;
+}
 /** A version as the updater reports it (`v1.2.3`) in the update check's form (`1.2.3`). */
 const bareVersion = (version: string) => version.replace(/^v/, '');
 /** The results that end an attempt at a requested version: the updater tried it, so the request is done. */
@@ -125,11 +132,16 @@ export function createAutoUpdateSettings(options: { scope?: typeof forGym; clock
      * `folderWritable` is what the updater container said about the project folder in the same check: whether accounts
      * other than its owner can write there. A change is kept at once, as `automaticUpdatesFolderWritable`; left out (the
      * server's own updater, or an older container), what is stored stays.
+     *
+     * `updaterBehind` is the release the updater container came with when that is older than this app's, or null when it
+     * isn't. A change is kept at once too, as `automaticUpdatesUpdaterBehind` with the time the first such check came;
+     * left out, what is stored stays.
      */
-    async recordCheckIn(gymId: string, folderWritable?: boolean): Promise<void> {
+    async recordCheckIn(gymId: string, folderWritable?: boolean, updaterBehind?: string | null): Promise<void> {
       const now = clock.now();
       const fresh = (settings: unknown) => {
         if (folderWritable !== undefined && folderWritable !== storedFolderWritable(settings)) return false;
+        if (updaterBehind !== undefined && updaterBehind !== (storedUpdaterBehind(settings)?.version ?? null)) return false;
         const last = storedCheckIn(settings), age = last === null ? -1 : now.getTime() - Date.parse(last);
         // A time ahead of the clock (the server's was set back) is replaced.
         return age >= 0 && age < checkInIntervalMs;
@@ -138,9 +150,15 @@ export function createAutoUpdateSettings(options: { scope?: typeof forGym; clock
       await scope(gymId, async (tx) => {
         const row = await readGym(tx, gymId, true);
         if (fresh(row.settings)) return;
+        const behind = updaterBehind && { version: updaterBehind, since: storedUpdaterBehind(row.settings)?.since ?? now.toISOString() };
         await tx.update(gyms).set({ settings: { ...row.settings as object, automaticUpdatesCheckedInAt: now.toISOString(),
-          ...folderWritable === undefined ? {} : { automaticUpdatesFolderWritable: folderWritable } } }).where(eq(gyms.id, gymId));
+          ...folderWritable === undefined ? {} : { automaticUpdatesFolderWritable: folderWritable },
+          ...updaterBehind === undefined ? {} : { automaticUpdatesUpdaterBehind: behind || null } } }).where(eq(gyms.id, gymId));
       });
+    },
+    /** The updater container's release while its last check said it is older than the app's, else null. */
+    async updaterBehind(gymId: string): Promise<UpdaterBehind | null> {
+      return storedUpdaterBehind((await scope(gymId, tx => readGym(tx, gymId, false))).settings);
     },
     /** Whether the updater container last said that accounts other than the project folder's owner can write there. */
     async folderWritable(gymId: string): Promise<boolean> {

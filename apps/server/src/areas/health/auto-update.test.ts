@@ -612,8 +612,41 @@ describe('gym-app auto-update', () => {
     await f.turn(true);
     await check('--folder', 'closed');
     expect((await tile('sidecar')).status).toBe('healthy');
-    for (const args of [['--folder'], ['--folder', 'open'], ['--mode', 'loose'], ['--folder', 'loose', 'now']])
+    for (const args of [['--folder'], ['--folder', 'open'], ['--mode', 'loose'], ['--folder', 'loose', 'now'], ['--folder', 'loose', '--folder', 'closed'],
+      ['--updater'], ['--updater', 'latest'], ['--updater', 'v1.2.3', '--updater', 'v1.2.3']])
       expect(await check(...args), args.join(' ')).toMatchObject({ status: 2, out: [] });
+  });
+  it('warns while the updater container stays on an older release than the app, once its move had time to follow', async () => {
+    const f = await fixture(), env = { TENANCY: 'single', APP_ENCRYPTION_KEY: '07'.repeat(32), APP_VERSION: '1.2.5' };
+    const check = async (...args: string[]) => { const out = f.io(); expect(await f.command({ env }).run(['check', ...args], out.io)).toBe(0); return out.out; };
+    const tile = (updater = 'sidecar', APP_VERSION = '1.2.5') => createAutoUpdateHealthProvider({ scope: db.forGym, settings: f.settings, tenancy: 'single', env: { APP_VERSION, UPDATER: updater } })
+      .read({ gymId: f.gymId, roles: ['owner'], clock: f.clock });
+    await f.attempts.record(f.gymId, attempt({}));
+    const plain = await check('--folder', 'closed', '--updater', 'v1.2.5');
+    expect((await tile()).status).toBe('healthy');
+    // Right after an update the updater before the move still asks: nothing is said for the first hour.
+    expect(await check('--folder', 'closed', '--updater', 'v1.2.3')).toEqual(plain);
+    f.clock.advance(3_600_000);
+    await check('--folder', 'closed', '--updater', 'v1.2.3');
+    expect((await tile()).status).toBe('healthy');
+    f.clock.advance(1);
+    const behind = await tile();
+    expect(behind).toMatchObject({ status: 'warning', message: expect.stringContaining('The updater container is still from 1.2.3, older than the installed 1.2.5') });
+    expect((await withLocale({ language: 'pt-BR', formattingLocale: 'pt-BR' }, () => tile())).message).toContain('O contêiner de atualização ainda é da versão 1.2.3');
+    // Not on a server with its own timer, nor once the app went back to that release. It shows with updates off too.
+    expect((await tile('host')).status).toBe('healthy');
+    expect((await tile('sidecar', '1.2.3')).status).toBe('healthy');
+    await f.turn(false);
+    // A check that doesn't name the updater's release leaves what is stored.
+    await check('--folder', 'closed');
+    expect((await tile()).status).toBe('warning');
+    await f.turn(true);
+    // The moved updater's first check clears it at once; one newer than the app is fine.
+    await check('--updater', 'v1.2.5');
+    expect((await tile()).status).toBe('healthy');
+    await check('--updater', 'v1.3.0');
+    f.clock.advance(7_200_000);
+    expect((await tile()).status).toBe('healthy');
   });
   it('leaves out a request the app already runs or has passed, off the tile too, and ends it as updated', async () => {
     const f = await fixture(), env = { TENANCY: 'single', APP_ENCRYPTION_KEY: '07'.repeat(32) };

@@ -127,6 +127,7 @@
   "tile.requestPending": "Atualizar agora: a versão {version} foi solicitada por {name} em {time}. O atualizador a instala na próxima verificação.",
   "tile.requestLapsed": "Atualizar agora: a solicitação da versão {version} feita por {name} em {time} expirou, porque o atualizador não a instalou em 24 horas. Para instalar, solicite de novo em Configurações → Atualizações.",
   "tile.folderWritable": "Contas que não são de administradores talvez possam alterar a pasta do projeto, e os arquivos compose.yaml e .env dela decidem o que este servidor executa. Permita que só administradores gravem nela, como o guia do NAS descreve. As atualizações continuam.",
+  "tile.updaterBehind": "O contêiner de atualização ainda é da versão {updater}, mais antiga que a {version} instalada, então pode recusar uma versão futura. Com as atualizações automáticas ativadas, a verificação noturna tenta trocá-lo de novo, a não ser que um arquivo do Compose seu indique a imagem dele ou que a nova imagem não tenha continuado rodando. O log dele diz qual é o caso.",
   "tile.requestFinished": "A versão {version} foi solicitada com Atualizar agora por {name} em {time}.",
   "requester.removed": "um membro removido da equipe",
   "tile.overtaken": "O Atualizar agora pediu a versão {to}, mas este servidor já roda a {from}, então não havia nada para instalar.",

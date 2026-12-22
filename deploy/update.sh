@@ -227,9 +227,15 @@ infra_caddy_before=
 infra_tunnel_before=
 infra_tunnel_running=false
 infra_started=false
+# Whether that container was in a restart loop, so it is started on its new image but not checked there.
+infra_tunnel_restarting=false
 # The updater image this update moves the updater sidecar to (updater_plan), or nothing, and whether this run pulled it.
 updater_next=
 updater_fresh=false
+# Whether a nightly run got far enough that its result leaves the app on its release (finish then retries the updater's
+# move, updater_retry), and whether that retry pinned the image the exit handler moves the updater to.
+updater_retry_ready=false
+updater_retried=false
 # The journal line of this run's own result (queue_result), which the updater's move keeps for the moved updater's log.
 run_result=
 infra_step=
@@ -282,21 +288,26 @@ infrastructure_restore() ( # PostgreSQL, Caddy and a tunnel being moved, on the 
   # A call that failed under set -e leaves its APP_IMAGE=, POSTGRES_IMAGE=, CADDY_IMAGE= or TUNNEL_IMAGE= in the exit
   # handler's environment; here every value comes from .env.
   unset APP_IMAGE POSTGRES_IMAGE CADDY_IMAGE TUNNEL_IMAGE
-  set -- postgres caddy
+  compose up -d --no-deps --pull never --wait --wait-timeout 120 postgres caddy || return 1
   # Naming the tunnel starts it, even in a route its profile leaves off. So only the tunnel's container an update was
-  # moving (the marker says so, and only a running one is moved) is named, and only while the project has it.
-  if grep -qx tunnel "$INFRA" 2>/dev/null && [ -n "$(compose ps -a -q tunnel 2>/dev/null)" ]; then set -- "$@" tunnel; fi
-  compose_exec up -d --no-deps --pull never --wait --wait-timeout 120 "$@"
+  # moving (the marker says so) is named, and only while the project has it. In its own call: the app needs PostgreSQL
+  # and Caddy, never the tunnel, so a tunnel that doesn't start is reported and holds nothing back. The marker stays for
+  # it, so the next run tries it again; else it goes.
+  if grep -qx tunnel "$INFRA" 2>/dev/null && [ -n "$(compose ps -a -q tunnel 2>/dev/null)" ] \
+    && ! compose up -d --no-deps --pull never --wait --wait-timeout 30 tunnel; then
+    echo "The tunnel did not start on the image .env names; PostgreSQL, Caddy and the app don't wait for it, and the updater's next run tries it again. Read the tunnel container's log." >&2
+    return 0
+  fi
+  rm -f "$INFRA" || true
 )
 rollback() {
   # PostgreSQL first, so the attempt can be settled and the previous app started against the image .env names.
   if [ "$infra_started" = true ]; then
     compose stop app || true
     if ! infrastructure_restore; then
-      echo "Could not start $(infrastructure_names and the) on their previous images." >&2
+      echo 'Could not start PostgreSQL and Caddy on their previous images.' >&2
       return 1
     fi
-    rm -f "$INFRA"
     infra_started=false
   fi
   settle_attempt || return 1
@@ -370,8 +381,9 @@ cleanup() {
   send_notices || true
   [ -z "$work" ] || rm -rf -- "$work"
   [ -z "$snapshot_file" ] || rm -f -- "$snapshot_file"
-  # Last: an update that pinned a newer updater image moves the updater to it once this run has released the lock.
-  if [ "$stage" = finished ] && [ -n "$updater_next" ] && [ "$(read_env UPDATER_IMAGE 2>/dev/null || true)" = "$updater_next" ]; then
+  # Last: an update, or a nightly run's retry (updater_retry), that pinned a newer updater image moves the updater to it
+  # once this run has released the lock.
+  if { [ "$stage" = finished ] || [ "$updater_retried" = true ]; } && [ -n "$updater_next" ] && [ "$(read_env UPDATER_IMAGE 2>/dev/null || true)" = "$updater_next" ]; then
     updater_replace_start || echo "Could not start the updater's move to $updater_next; it moves with the project's next start." >&2
   elif [ -n "$updater_next" ] && [ "$updater_fresh" = true ]; then
     # An update that didn't finish leaves no updater image of its own behind.
@@ -501,7 +513,13 @@ swap_image() { # TARGET
     infra_step=
   fi
   # The tunnel's container last, and only one that ran before the update: naming the service starts it.
-  if [ -n "$infra_tunnel" ] && [ "$infra_tunnel_running" = true ]; then
+  if [ -n "$infra_tunnel" ] && [ "$infra_tunnel_restarting" = true ]; then
+    # It didn't keep running before the update either, so nothing it does on the new image fails the update.
+    printf 'tunnel\n' > "$INFRA"
+    infra_started=true
+    TUNNEL_IMAGE="$infra_tunnel" compose up -d --no-deps --pull never tunnel \
+      || echo "The tunnel, which kept restarting before the update, did not start on $infra_tunnel either; the update goes on. Read the tunnel container's log." >&2
+  elif [ -n "$infra_tunnel" ] && [ "$infra_tunnel_running" = true ]; then
     printf 'tunnel\n' > "$INFRA"
     infra_started=true
     infra_step=tunnel
@@ -613,6 +631,7 @@ infrastructure_plan() { # MANIFEST
   infra_caddy=
   infra_tunnel=
   infra_tunnel_running=false
+  infra_tunnel_restarting=false
   [ -n "$(manifest_value "$1" postgres_image)$(manifest_value "$1" tunnel_image)" ] || return 0
   [ -z "$recovery_version" ] || return 0
   # The running version may be a nightly an install that left the nightly channel still runs.
@@ -649,9 +668,13 @@ infrastructure_plan() { # MANIFEST
   done
   [ -n "$infra_postgres$infra_caddy$infra_tunnel" ] || return 0
   if [ -n "$infra_tunnel" ]; then
-    # Only a tunnel container that runs now (not one restarting) is started on the new image: naming the service starts
-    # it, even in a route its profile leaves off. TUNNEL_IMAGE moves either way, so the tunnel route starts the new image.
-    if [ -n "$(compose ps -q --status running tunnel 2>/dev/null)" ]; then infra_tunnel_running=true
+    # Only a tunnel container that runs now, or one in a restart loop, is recreated on the new image: naming the service
+    # starts it, even in a route its profile leaves off. TUNNEL_IMAGE moves either way, so the tunnel route starts the
+    # new image. One in a restart loop isn't checked there: the loop isn't the new image's doing.
+    if [ -n "$(compose ps -a -q --status restarting tunnel 2>/dev/null)" ]; then
+      infra_tunnel_restarting=true
+      echo "The tunnel keeps restarting, so it is started on $infra_tunnel without checking that it keeps running there."
+    elif [ -n "$(compose ps -q --status running tunnel 2>/dev/null)" ]; then infra_tunnel_running=true
     else echo "The tunnel isn't running, so it isn't started; it runs $infra_tunnel once the tunnel route starts it."; fi
   fi
   settle_infrastructure_pulls
@@ -814,7 +837,7 @@ infrastructure_pin_notice() {
 # The restore after a run killed outright failed. With an automatic update's marker this is that update's failed
 # rollback: report it once, as the in-flight block reports its own failed start, and each later run tries again.
 infrastructure_restore_failed() {
-  infra_message="$(infrastructure_names or the) did not start on the images .env names. Fix the error above and run update.sh again."
+  infra_message='PostgreSQL or Caddy did not start on the images .env names. Fix the error above and run update.sh again.'
   [ -f "$INFLIGHT" ] || fail "$infra_message"
   read -r from_version to_version down_at left_by < "$INFLIGHT" || true
   valid_published_version "$from_version" || from_version=-
@@ -837,29 +860,36 @@ infrastructure_restore_failed() {
 # updater to the image its manifest names: updater_plan pulls and checks it before anything stops, the pin's rename
 # commits it to .env with APP_IMAGE, and once this run has ended the updater replaces itself (updater_replace_start; lib.sh,
 # updater_replace). A rolled-back update writes nothing, and an image that can't be pulled or checked leaves the updater
-# as it is: neither ever stops the update.
+# as it is: neither ever stops the update. A nightly run that leaves the app on its release tries a move that didn't
+# happen again (updater_retry).
 updater_plan() { # MANIFEST: sets updater_next to the image to move to, or to nothing
   updater_next=
   updater_new=$(manifest_value "$1" updater_image)
   [ -n "$updater_new" ] && [ -z "$recovery_version" ] || return 0
   valid_published_version "$from_version" && "$published" "$to_version" || return 0
   [ "$to_version" != "$from_version" ] && version_at_least "$to_version" "$from_version" || return 0
+  updater_named || return 0
+  [ "$updater_new" != "$updater_current" ] || return 0
+  updater_fetch
+}
+updater_named() { # Sets updater_current to the image the updater's service is named; 1 where UPDATER_IMAGE names none
   updater_base=$(compose_image "$ROOT/compose.yaml" updater) || updater_base=
   # shellcheck disable=SC2016 # compose.yaml's own text, which Compose expands.
   case "$updater_base" in
     '${UPDATER_IMAGE:-'*'}') updater_base=${updater_base#'${UPDATER_IMAGE:-'}; updater_base=${updater_base%'}'} ;;
     '${UPDATER_IMAGE:'*) updater_base= ;;
-    *) return 0 ;; # No updater service, or one whose image compose.yaml names itself.
+    *) return 1 ;; # No updater service, or one whose image compose.yaml names itself.
   esac
-  updater_current=$(read_env UPDATER_IMAGE) || return 0
+  updater_current=$(read_env UPDATER_IMAGE) || return 1
   [ -n "$updater_current" ] || updater_current=$updater_base
-  [ "$updater_new" != "$updater_current" ] || return 0
+}
+updater_fetch() { # Pulls and checks updater_new, and sets updater_next to it; says why where it can't
   if own_compose_files; then
     # Compose's own message is shown only when it can't read the files at all, which is not an image named for the
     # updater (a ${VAR:?} whose variable isn't set, say).
     if ! updater_images=$(UPDATER_IMAGE=$updater_new compose config --images updater 2> "$work/updater-config"); then
       cat "$work/updater-config" >&2
-      echo "Compose could not read this install's Compose files (the error above), so the updater stays on its image. Fix them; the next release's update moves it." >&2
+      echo "Compose could not read this install's Compose files (the error above), so the updater stays on its image. Fix them; a later nightly check moves it." >&2
       return 0
     fi
     if ! printf '%s\n' "$updater_images" | grep -qxF -- "$updater_new"; then
@@ -870,7 +900,7 @@ updater_plan() { # MANIFEST: sets updater_next to the image to move to, or to no
   updater_fresh=false
   docker image inspect "$updater_new" >/dev/null 2>&1 || updater_fresh=true
   if ! UPDATER_IMAGE=$updater_new compose pull updater; then
-    echo "Could not pull the updater's image $updater_new, so the updater stays on its image until a later update." >&2
+    echo "Could not pull the updater's image $updater_new, so the updater stays on its image until a later nightly check or update." >&2
     return 0
   fi
   updater_repository=${updater_new%@sha256:*}
@@ -882,6 +912,45 @@ updater_plan() { # MANIFEST: sets updater_next to the image to move to, or to no
     return 0
   fi
   updater_next=$updater_new
+}
+# The nightly run's retry, once its result is reported (finish) and the app stays on from_version: an updater that runs an
+# older release's image, because its move with an update didn't happen, moves to the one from_version's signed manifest
+# names. Whatever the night's result: a release signed with a new key is refused by the very updater that missed it. An
+# image that didn't keep running (updater_replace_report) waits for the next release, or the owner's run with --now. The
+# night's own check limits it to once a night; nothing here changes the run's result or its exit status.
+updater_retry() {
+  [ "$updater_retry_ready" = true ] || return 0
+  updater_next=
+  updater_named || return 0
+  # What the updater runs, which can be older than what .env names (a move that waited too long, say).
+  retry_container=$(compose ps -q updater 2>/dev/null | head -n 1) || retry_container=
+  if [ -n "$retry_container" ]; then
+    retry_state=$(docker inspect --format '{{.State.Running}} {{.Config.Image}} {{.Image}}' "$retry_container" 2>/dev/null) || return 0
+    updater_current=${retry_state#* }
+    updater_current=${updater_current% *}
+  fi
+  # Its tag is its release: one of this release or a newer one (after a rollback of the app) stays, with no download.
+  retry_tag=${updater_current%@sha256:*}
+  retry_tag=${retry_tag##*:}
+  if valid_published_version "$retry_tag" && version_at_least "$retry_tag" "$from_version"; then return 0; fi
+  signing_key=$(release_key_for "$from_version")
+  if ! fetch_manifest "$from_version"; then
+    # A manifest only a newer updater reads: that release's own updater takes the night's run again, and this retry.
+    [ "$problem" != updater_outdated ] || self_update_night "$from_version"
+    echo "The updater is older than $from_version, and the signed manifest that names its image could not be used ($problem). A later nightly check tries again." >&2
+    return 0
+  fi
+  updater_new=$(manifest_value "$work/manifest" updater_image)
+  [ -n "$updater_new" ] && [ "$updater_new" != "$updater_current" ] || return 0
+  if [ "$now" = false ] && [ "$(value_of "$STATE" updater_kept)" = "$updater_new" ]; then
+    echo "The updater's image $updater_new did not keep running before, so the updater stays on its image until the next release."
+    return 0
+  fi
+  echo "The updater is older than $from_version; trying its move to $updater_new again."
+  updater_fetch
+  [ -n "$updater_next" ] || return 0
+  updater_retried=true
+  updater_replace_pin "$updater_next" || echo "Could not write .env, so the updater stays on its image; a later nightly check tries again." >&2
 }
 # The run's last step, from the exit handler once the pin named updater_next: a container of the updater's current
 # image, with the socket and the project folder at its path on the host, that waits for the update lock (up to two
@@ -995,6 +1064,12 @@ updater_replace_report() {
   replaced_result=''; replaced_new=''; replaced_previous=''; replaced_previous_id=''
   IFS='	' read -r replaced_result replaced_new replaced_previous replaced_previous_id < "$ROOT/.updater-replaced" || true
   replaced_run=$(sed -n '2{p;q;}' "$ROOT/.updater-replaced" | tr -cd '[:print:]')
+  # An image that didn't keep running isn't tried again every night (updater_retry).
+  case "${replaced_result:-}:$replaced_previous_id" in
+    failed:unwritten) ;;
+    kept:*|failed:*) state_set updater_kept "$replaced_new" || true ;;
+    moved:*) state_unset updater_kept || true ;;
+  esac
   rm -f "$ROOT/.updater-replaced"
   [ -z "$replaced_run" ] || echo "Before the updater's move: $replaced_run"
   case "${replaced_result:-}" in
@@ -1038,29 +1113,44 @@ value_of() { # FILE KEY; nothing when the file doesn't exist yet
   [ -f "$1" ] || return 0
   read_env "$2" "$1"
 }
+# A write cut short (a full disk) leaves the state as it was: a caller that carries on has no set -e in here.
 state_set() { # KEY VALUE
-  { [ ! -f "$STATE" ] || awk -v key="$1" 'index($0, key "=") != 1' "$STATE"; printf '%s=%s\n' "$1" "$2"; } > "$STATE.next"
-  mv "$STATE.next" "$STATE"
+  if { { [ ! -f "$STATE" ] || awk -v key="$1" 'index($0, key "=") != 1' "$STATE"; } && printf '%s=%s\n' "$1" "$2"; } > "$STATE.next" \
+    && mv "$STATE.next" "$STATE"; then return 0; fi
+  rm -f "$STATE.next"
+  return 1
 }
 state_unset() { # KEY
   { [ -f "$STATE" ] && grep -q "^$1=" "$STATE"; } || return 0
-  awk -v key="$1" 'index($0, key "=") != 1' "$STATE" > "$STATE.next"
-  mv "$STATE.next" "$STATE"
+  if awk -v key="$1" 'index($0, key "=") != 1' "$STATE" > "$STATE.next" && mv "$STATE.next" "$STATE"; then return 0; fi
+  rm -f "$STATE.next"
+  return 1
 }
 # The manual update's attempt record names one attempt: its database state, versions, image and snapshot.
 attempt_id() { sha256sum < "$ATTEMPT" | cut -c1-64; }
 app_running() { compose ps --status running --services 2>/dev/null | grep -qx app; }
 # The app's answer to `gym-app auto-update check`, in $work/check. The updater container also says in UPDATER_FOLDER
 # whether others can write in the project folder (updater/updater.sh), which Health shows; an app from before that
-# refuses the flag with exit 2, and is asked without it.
+# refuses the flag with exit 2, and is asked without it. So with the release the container's own image came with
+# (lib.sh, updater_version), which Health compares with the app's: only its own scripts carry it, not a newer release's
+# that it runs for one run (self_update).
 ask_app() {
   case "${UPDATER_FOLDER:-}" in
     loose|closed)
-      ask_status=0
-      compose exec -T app gym-app auto-update check --folder "$UPDATER_FOLDER" > "$work/check" 2> "$work/check-error" || ask_status=$?
-      if [ "$ask_status" -ne 2 ]; then cat "$work/check-error" >&2; return "$ask_status"; fi ;;
+      set -- --folder "$UPDATER_FOLDER"
+      if [ "$own_scripts" = true ] && [ "$self_updated" = false ] && valid_published_version "${updater_version:-}"; then
+        ask_flags "$@" --updater "$updater_version"
+        [ "$ask_status" -eq 2 ] || return "$ask_status"
+      fi
+      ask_flags "$@"
+      [ "$ask_status" -eq 2 ] || return "$ask_status" ;;
   esac
   compose exec -T app gym-app auto-update check > "$work/check"
+}
+ask_flags() { # FLAGS...: one check with them, its exit status in ask_status; an app that refuses them says nothing here
+  ask_status=0
+  compose exec -T app gym-app auto-update check "$@" > "$work/check" 2> "$work/check-error" || ask_status=$?
+  [ "$ask_status" -eq 2 ] || cat "$work/check-error" >&2
 }
 pending_args() { # COMMAND: the current checked queue line, shared by result recording and notice retries.
   set -- "$1" --at "$pending_at" --result "$pending_result"
@@ -1212,6 +1302,7 @@ finish() { # RESULT REASON [STATUS]: report and stop. Expected situations exit 0
   # A chosen nightly that is held back or fails a later check still names the newer ones refused or held that night.
   [ "$refusals_follow" = false ] || refused_report "$from_version"
   send_results
+  updater_retry || true
   exit "${3:-0}"
 }
 # A release whose automatic attempts failed twice (rolled back or failed, an interrupted run too) waits for a newer patch
@@ -1546,7 +1637,6 @@ updater_replace_report
 if [ -f "$INFRA" ]; then
   echo "An earlier update stopped while changing $(infrastructure_names or the); starting the images .env names." >&2
   infrastructure_restore || infrastructure_restore_failed
-  rm -f "$INFRA"
 fi
 
 # A run killed outright during a manual update left its record: finish what its exit handler would have done.
@@ -1997,6 +2087,9 @@ fi
 repository=$(read_env RELEASE_REPOSITORY)
 [ -n "$repository" ] || repository=plaingym/plaingym
 valid_repository "$repository" || finish skipped release_list_unavailable 1
+# Every result from here on that isn't an update leaves the app on its release, so the updater's own move is tried again
+# after it where it didn't happen.
+updater_retry_ready=true
 # Only tag names are read from the list; the signed manifest below is what is trusted. Read up to 10 pages of 100
 # releases, until a page that isn't full. A page that can't be read ends the run: never choose from part of the list.
 tags=

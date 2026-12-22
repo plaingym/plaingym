@@ -34,3 +34,7 @@ export function atOrPast(running: string | null | undefined, wanted: string | nu
   const a = running ? parseVersion(running) : null, b = wanted ? parseVersion(wanted) : null;
   return !!a && !!b && compareVersions(a, b) >= 0;
 }
+/** Whether `version` is older than `than`; false when either can't be compared ({@link atOrPast}). */
+export function isOlderVersion(version: string, than: string): boolean {
+  return atOrPast(than, version) && !atOrPast(version, than);
+}

@@ -87,6 +87,30 @@ describe('automatic update setting', () => {
     expect(await f.service.folderWritable(f.gymId)).toBe(false);
     expect(await db.forGym(f.gymId, tx => tx.select().from(auditEvents))).toEqual([]);
   });
+  it('keeps an updater older than the app with the time it was first seen, in its own gym, with no audit row', async () => {
+    const f = await fixture(), other = await fixture(), first = f.clock.now().toISOString();
+    expect(await f.service.updaterBehind(f.gymId)).toBeNull();
+    await f.service.recordCheckIn(f.gymId, false, 'v1.2.3');
+    expect(await f.service.updaterBehind(f.gymId)).toEqual({ version: 'v1.2.3', since: first });
+    expect(await other.service.updaterBehind(other.gymId)).toBeNull();
+    // Said again, or another old release: the time stays. Unsaid, what is stored stays.
+    f.clock.advance(checkInIntervalMs);
+    await f.service.recordCheckIn(f.gymId, false, 'v1.2.3');
+    await f.service.recordCheckIn(f.gymId, false, 'v1.2.4');
+    await f.service.recordCheckIn(f.gymId);
+    expect(await f.service.updaterBehind(f.gymId)).toEqual({ version: 'v1.2.4', since: first });
+    // Once it caught up, a later one starts a new time.
+    await f.service.recordCheckIn(f.gymId, false, null);
+    expect(await f.service.updaterBehind(f.gymId)).toBeNull();
+    f.clock.advance(60_000);
+    await f.service.recordCheckIn(f.gymId, false, 'v1.2.4');
+    expect(await f.service.updaterBehind(f.gymId)).toEqual({ version: 'v1.2.4', since: f.clock.now().toISOString() });
+    expect(await db.forGym(f.gymId, tx => tx.select().from(auditEvents))).toEqual([]);
+    for (const automaticUpdatesUpdaterBehind of [null, 'v1.2.3', { version: 'v1.2.3' }, { version: 5, since: first }, { version: 'v1.2.3', since: 'soon' }]) {
+      const odd = await fixture({ automaticUpdatesUpdaterBehind });
+      expect(await odd.service.updaterBehind(odd.gymId)).toBeNull();
+    }
+  });
   it('is on by default and reports the gym timezone the updater uses for its nightly window', async () => {
     const f = await fixture();
     expect(await f.service.get(f.gymId)).toEqual({ enabled: true, revision: 1, windowStart: 2, timezone: 'America/Denver' });

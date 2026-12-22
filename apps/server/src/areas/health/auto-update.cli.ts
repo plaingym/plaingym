@@ -9,9 +9,9 @@ import { restoreStagingDirectory } from '../../core/maintenance-credentials.js';
 import { parseEncryptionKey } from '../../core/secrets.js';
 import { listGyms, singleGymId, tenancyMode } from '../../core/tenancy.js';
 import { createAutoUpdateSettings, requestLapsed, type AutoUpdateSettings } from '../settings/auto-update.js';
-import { autoUpdateAttemptSchema, createAutoUpdateAttempts, type AutoUpdateAttempt } from './auto-update.js';
+import { autoUpdateAttemptSchema, autoUpdateVersionSchema, createAutoUpdateAttempts, type AutoUpdateAttempt } from './auto-update.js';
 import { createAutoUpdateNotices, retryableAutoUpdateNoticeError } from './auto-update.notices.js';
-import { atOrPast } from './release-version.js';
+import { atOrPast, isOlderVersion } from './release-version.js';
 import { backupsConfigured } from './restore.config.js';
 import { RestoreGate } from './restore.gate.js';
 import { runningVersion } from './version.js';
@@ -30,11 +30,22 @@ export interface AutoUpdateCommandOptions {
   hasGym?: () => Promise<boolean>;
   notify?: (gymId: string, attempt: AutoUpdateAttempt) => Promise<void>;
 }
-const usage = 'Usage: gym-app auto-update check [--folder loose|closed] | gym-app auto-update record|notice --at INSTANT --result RESULT [--reason REASON] [--from VERSION] [--to VERSION] [--failures COUNT] [--down-at INSTANT] [--notice deferred] [--trigger request]';
+const usage = 'Usage: gym-app auto-update check [--folder loose|closed] [--updater VERSION] | gym-app auto-update record|notice --at INSTANT --result RESULT [--reason REASON] [--from VERSION] [--to VERSION] [--failures COUNT] [--down-at INSTANT] [--notice deferred] [--trigger request]';
 const flags = { '--at': 'attemptedAt', '--result': 'result', '--reason': 'reason', '--from': 'fromVersion', '--to': 'toVersion',
   '--failures': 'failures', '--down-at': 'downAt' } as const;
 /** How long a statement that keeps the check-in time may wait, such as for the gym row's lock, before it is given up. */
 const checkInTimeoutMs = 2000;
+/** What the updater container says about itself with `check`: each flag at most once, or null when they don't parse. */
+function checkFlags(args: readonly string[]): { folderWritable?: boolean; updater?: string } | null {
+  const said: { folderWritable?: boolean; updater?: string } = {};
+  for (let index = 0; index < args.length; index += 2) {
+    const value = args[index + 1];
+    if (args[index] === '--folder' && said.folderWritable === undefined && (value === 'loose' || value === 'closed')) said.folderWritable = value === 'loose';
+    else if (args[index] === '--updater' && said.updater === undefined && autoUpdateVersionSchema.safeParse(value).success) said.updater = value!;
+    else return null;
+  }
+  return said;
+}
 /**
  * The stored zone as the host's zone files name it (`PST` is `America/Los_Angeles`, `america/denver` is
  * `America/Denver`); a name Temporal doesn't know goes out as `readableZone` gives it.
@@ -55,7 +66,8 @@ function hostZone(timezone: string): string {
  *   request is 24 hours old and has lapsed. After answering, it keeps the
  *   time the updater asked, which the health tile reads (a failure to keep it never fails the check). With `--folder`
  *   the updater container also says whether accounts other than the project folder's owner can write there (`loose`) or
- *   not (`closed`), which is kept with that time and which the health tile warns about.
+ *   not (`closed`), which is kept with that time and which the health tile warns about. With `--updater` it names the
+ *   release its own image came with; one older than this app's is kept too, and the tile warns once it stays so.
  * * `record` stores one attempt's result for the `automatic_updates` health tile; one that leaves the server at the
  *   requested version or past it ends the request as updated, one that rolled back from or failed at the requested
  *   version finishes it so, and so does a skip of it with `--trigger request` (a result of `update.sh --request`, Update
@@ -74,8 +86,8 @@ export function createAutoUpdateCommand(options: AutoUpdateCommandOptions = {}):
       const restoring = options.restoring ?? (async () => staging ? new RestoreGate(dirname(staging)).isClosed() : false);
       const resolveGymId = options.resolveGymId ?? (() => singleGymId());
       const settings = options.settings ?? createAutoUpdateSettings({ ...options.scope ? { scope: options.scope } : {}, clock: options.clock ?? defaultClock });
-      const folder = args[2];
-      if (args[0] === 'check' && (args.length === 1 || (args.length === 3 && args[1] === '--folder' && (folder === 'loose' || folder === 'closed')))) {
+      const said = args[0] === 'check' ? checkFlags(args.slice(1)) : null;
+      if (said) {
         // A restore may be replacing the database: answer before reading it.
         if (await restoring()) { io.stdout('restore=true'); return 0; }
         // A new install has no gym until the wizard's first step: nothing to update yet, and nothing wrong.
@@ -96,7 +108,8 @@ export function createAutoUpdateCommand(options: AutoUpdateCommandOptions = {}):
           `window_start=${setting.windowStart}`, ...pending ? [`request=${pending.version}`] : []].join('\n'));
         // Health warns once an updater container stops asking. The answer is already out, and a failure to save changes nothing.
         // The updater waits for this command to exit, so a save stuck behind another session's lock is given up too.
-        await withStatementTimeout(checkInTimeoutMs, () => settings.recordCheckIn(gymId, folder === undefined ? undefined : folder === 'loose')).catch(() => undefined);
+        const updaterBehind = said.updater === undefined ? undefined : isOlderVersion(said.updater, running) ? said.updater : null;
+        await withStatementTimeout(checkInTimeoutMs, () => settings.recordCheckIn(gymId, said.folderWritable, updaterBehind)).catch(() => undefined);
         return 0;
       }
       if (['record', 'notice'].includes(args[0] ?? '') && args.length % 2 === 1) {

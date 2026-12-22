@@ -928,7 +928,21 @@ own Compose files name no other image for it (`update.sh`, `updater_plan`):
   container the move replaced), and removes the image the updater no longer runs (never
   forced): the one it moved from, or the new one it didn't keep. A record no run has
   printed yet is never replaced by a later replacement's wait that ran out. An update that
-  didn't finish removes the updater image it pulled.
+  didn't finish removes the updater image it pulled;
+* a move that didn't happen is tried again (`updater_retry`), at most once a night: after a
+  nightly run's result that leaves the app on its release (up to date, or a newer release it
+  skipped or refused, which one signed with a key only the missed updater has would be), an
+  updater whose image has an older release's tag, or none, is moved from the running
+  release's manifest, downloaded again and used only when its signature verifies. The same
+  pull, digest and own-Compose-file checks apply, and it changes neither the night's result
+  nor its exit status. A running release whose manifest format the updater doesn't
+  understand has its own `update.sh` take the night's run again. An image that didn't keep
+  running is kept as `updater_kept` in `auto-update.state` and left until the next release,
+  except by `patch --now`. With automatic updates off, nothing is tried;
+* the updater names the release its image came with to the app at each check
+  (`check --updater vX.Y.Z`; an app from before the flag is asked without it). Once it has
+  been older than the app for an hour, the **Automatic updates** tile on the Health page
+  warns, whatever held it back.
 
 **What it runs** is the installer's own updater, so its lock, signed manifests, rollback
 floor, snapshot, health check and rollback are the same as on an installer install. But it
@@ -1492,8 +1506,9 @@ journal. An older app (after a rollback) refuses `infrastructure_check_failed` a
 `release_key_copy_failed` as `manifest_invalid`, which still sends no notice). Only a single-gym app
 keeps results: before sending, `update.sh` asks the running app for its own `TENANCY`
 (which `compose.yaml` sets, not `.env`), and on a multi-gym app it drops every queued
-result and says so in the journal. `auto-update.state` holds the timezone and start hour, the night of the
-last check (its date, zone, start hour and time), and the failed attempts per release.
+result and says so in the journal. `auto-update.state` holds the timezone and start hour,
+the night of the last check (its date, zone, start hour and time), the failed attempts per
+release, and the updater image that didn't keep running.
 Concurrent reports are serialized per gym before checking for a recent replay,
 so a replay of one of the gym's five latest attempts records nothing new.
 
@@ -1561,11 +1576,13 @@ Each night, in order, the updater:
    recreates PostgreSQL on its new image if there is one, starts the new image,
    runs the health check, waits a minute, and checks again that the same container
    is healthy and never restarted, then recreates Caddy on its new image if there is one,
-   and then the tunnel's container on its new image if there is one and the container runs;
+   and then the tunnel's container on its new image if there is one and the container runs
+   (one in a restart loop is recreated too, without checking that it then keeps running);
 6. pins the new image in `.env`, with any new `POSTGRES_IMAGE`, `CADDY_IMAGE` and
-   `TUNNEL_IMAGE` in the same rename, or on any failure starts PostgreSQL, Caddy and a
-   tunnel it was moving on the images `.env` names, then the previous image by image ID,
-   and reports the rollback, counting the failed attempt;
+   `TUNNEL_IMAGE` in the same rename, or on any failure starts PostgreSQL and Caddy, then a
+   tunnel it was moving, on the images `.env` names, then the previous image by image ID,
+   and reports the rollback, counting the failed attempt. A tunnel that doesn't start then
+   gets a line in the log and holds nothing back, and the next run tries it again;
 7. after success, keeps the current image and the two before it on the rollback
    stack. Older stack entries have their images removed, the installer's too
    once it falls off, and then get a `trimmed` row in `version-history.tsv`, so
@@ -1594,11 +1611,12 @@ once; once the pinned image runs, the recovery is reported with the time the app
 stopped. A run killed while PostgreSQL, Caddy or the tunnel may run another image
 than `.env` names leaves `.infrastructure-update`, and the next run of any kind first
 starts PostgreSQL and Caddy on the images `.env` names, and the tunnel when that run
-was moving it and its container is there; if they don't start after an automatic update
-was killed, that is reported once as `failed rollback_failed` and each hourly run
-tries again. Once `.env` names a PostgreSQL, Caddy or tunnel image, an edited image line
-in `compose.yaml` does nothing, and the update says so. Its log is in the
-journal: `journalctl -u plaingym-update`.
+was moving it and its container is there (its failure is only logged, and the file stays,
+so each later run tries the tunnel again until it starts or an update succeeds); if PostgreSQL or
+Caddy doesn't start after an automatic update was killed, that is reported once as
+`failed rollback_failed` and each hourly run tries again. Once `.env` names a
+PostgreSQL, Caddy or tunnel image, an edited image line in `compose.yaml` does nothing,
+and the update says so. Its log is in the journal: `journalctl -u plaingym-update`.
 
 ### Following nightly prereleases
 

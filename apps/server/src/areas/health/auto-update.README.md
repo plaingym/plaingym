@@ -98,6 +98,13 @@ The app never holds the Docker socket. This area reports update status and sends
   keeps it beside the check-in as `automaticUpdatesFolderWritable`, a change at once, also without an audit row. While it
   is true, the tile on a server with `UPDATER=sidecar` adds a warning (`tile.folderWritable`), with the switch off too; an
   error stays an error, and no update waits for it. A `check` without the flag leaves what is stored.
+* **Updater behind.** The updater container also adds `--updater vX.Y.Z`, the release its own image came with. While that
+  is older than the running app, `recordCheckIn` keeps it as `automaticUpdatesUpdaterBehind` (the version, and since when),
+  a change at once and without an audit row; a check from a current one clears it. After an hour
+  (`updaterBehindAfterHours`: the container's own move follows an update within minutes) the tile on a server with
+  `UPDATER=sidecar` adds a warning (`tile.updaterBehind`), whatever held the move back, one of the install's own Compose
+  files included, and with the switch off too. A version that isn't a release or a nightly can't be compared and says
+  nothing.
 * **Server steps.** The messages listed in `sidecarKeys` (`auto-update.ts`) name a step on the server, and each has
   a second text for `UPDATER=sidecar` (`*.sidecar.*`), which names Update now, the updater container's command
   (`docker compose exec updater plaingym-updater patch --now`) or the NAS guide's step instead. The tile, the

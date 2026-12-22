@@ -49,7 +49,9 @@ off (`UPDATE_CHECK=off`) or not answered yet, there is nothing to ask for.
 * **What the updater reads.** `gym-app auto-update check` prints `request=1.2.3` as its
   last line while a request is pending. The updater sidecar adds `--folder loose` or
   `--folder closed` to that check: whether the group or others can write in the project
-  folder, which the Health page then warns about. The [updater sidecar](../deploy/README.md#the-updater-sidecar)
+  folder, which the Health page then warns about, and `--updater vX.Y.Z`, the release its
+  own image came with, which Health warns about once it stays older than the app for an
+  hour. The [updater sidecar](../deploy/README.md#the-updater-sidecar)
   runs `update.sh --request` every few minutes, which reads it as untrusted: it installs the
   version only when it is a newer release of the install's channel, its signed release
   manifest names it with the image's digest, and its signed rollback floor covers the running
@@ -273,10 +275,11 @@ or `infrastructure_check_failed`, which also covers a failed write of
 recreated on its new image after the pre-upgrade snapshot, while the app is stopped; the
 updater then checks that the server is major 18 and that the database's recorded collation
 version matches the new image's. Caddy is recreated once the new app is healthy, then a running
-tunnel, and each must keep running for ten seconds without a restart. Any failure, of these or
+tunnel, and each must keep running for ten seconds without a restart. A tunnel that was already
+in a restart loop is recreated on the new image without that check. Any failure, of these or
 of the app, puts PostgreSQL, Caddy and a tunnel it was moving back on their previous images,
-then starts the previous app. A PostgreSQL, Caddy or tunnel
-failure after the snapshot reports `infrastructure_failed`, and counts toward the release's
+then starts the previous app, which waits for PostgreSQL and Caddy but never for the tunnel. A
+PostgreSQL, Caddy or tunnel failure after the snapshot reports `infrastructure_failed`, and counts toward the release's
 two failed attempts as an app failure does. After a successful update the image each service ran
 before is removed, never forced. Each image an update pulls is listed in
 `infrastructure-pulled.txt` in the install directory, so one that never ran (its update failed,
@@ -306,9 +309,11 @@ of `compose.yaml`; an update says so when a service's image line in `compose.yam
 update is cut off while PostgreSQL, Caddy or the tunnel may run another
 image than `.env` names (`.infrastructure-update` in the install directory), the next run starts
 PostgreSQL and Caddy on the images `.env` names before anything else, and the tunnel too when
-that update was moving it and its container is still there. If they don't start while an automatic
-update's marker is there, that failure is reported once, as `failed rollback_failed`, and each
-hourly run tries again.
+that update was moving it and its container is still there. If PostgreSQL or Caddy doesn't start
+while an automatic update's marker is there, that failure is reported once, as
+`failed rollback_failed`, and each hourly run tries again. A tunnel that doesn't start, then or
+after a rollback, is only logged, and each later run tries it again until it starts or an update
+succeeds.
 
 Two kinds of install keep their images, and each update says so in its output. One with
 Compose files of its own (an override file in the install directory, or a
@@ -339,7 +344,12 @@ manifest's `updater_image`, pinned in `.env` as `UPDATER_IMAGE` in the same rena
 `APP_IMAGE`, where `compose.yaml` takes the updater's image from it and your own Compose files
 name no other. The updater replaces itself once the update's run has ended, and goes back to
 its previous image when the new one doesn't keep running
-([The updater sidecar](../deploy/README.md#the-updater-sidecar)).
+([The updater sidecar](../deploy/README.md#the-updater-sidecar)). A move that didn't happen (a
+failed pull, a digest that doesn't match, an own Compose file that has since let go of the
+image) is tried again by the next nightly check that leaves the app on its release, from that
+release's signed manifest and only while automatic updates are on; an image that didn't keep
+running waits for the next release. While the updater stays older than the app, the
+**Automatic updates** tile on the Health page says so.
 
 ## The release signing key
 
