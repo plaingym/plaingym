@@ -7,6 +7,7 @@ import { idSchema } from '@plaingym/shared/contracts';
 import { clock as defaultClock } from '../../../core/clock.js';
 import { conflict, instant, notFound, requireMoney, type MutationContext } from '../../../core/interfaces/common.js';
 import type { CardSuccess, CardFailure, ManualPayment, ProcessingFailure, RefundTransition, ProcessorRefundTransition, InvoiceTransitions, InvoiceTransitionResult } from '../../../core/interfaces/invoice-transitions.js';
+import { withJobTransaction, type JobRecovery } from '../../../infra/jobs/index.js';
 import type { ChargeOutcome } from '../../../infra/payments/index.js';
 import type { PaymentsResolver } from '../webhooks/inbox.js';
 import { isAssignmentInvoice } from '../assignment-invoices.js';
@@ -35,6 +36,8 @@ export interface TransitionOptions {
   clock?: Clock;
   /** Runs after every transition commits, outside its transaction: publishes the follow-up work it recorded. */
   afterCommit?: (gymId: string) => Promise<unknown>;
+  /** The queue's recovery capability: releasing a held debit acknowledges the failed job of the retry it moves. */
+  recovery?: JobRecovery;
 }
 type PaymentRow = typeof payments.$inferSelect;
 type CheckoutFailureCode = Extract<ChargeOutcome, { status: 'failed' }>['code'];
@@ -280,14 +283,15 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
     // this transaction (`queueHeldDebitNotice`); a release of an invoice no longer held changes nothing.
     async releaseHold(context, request) {
       idSchema.parse(request.invoiceId);
-      return scope(context.gymId, async tx => {
+      return withJobTransaction(scope, context.gymId, async transaction => {
+        const { tx } = transaction;
         const invoice = await lockInvoice(tx, request.invoiceId);
         if (!['open', 'past_due'].includes(invoice.status)) paymentConflict('not_payable', 'Invoice is not available for review');
         if (!invoice.needsReview) return result('ignored', invoice);
         const next = { ...invoice, needsReview: false };
         await tx.update(invoices).set({ needsReview: false }).where(eq(invoices.id, invoice.id));
         await audit(tx, context, clock, 'billing.invoice.review_released', 'invoice', invoice.id, { needsReview: false }, { needsReview: true });
-        await queueHeldDebitNotice(tx, context, clock, invoice);
+        await queueHeldDebitNotice(transaction, context, clock, invoice, options.recovery);
         return result('applied', next);
       });
     },

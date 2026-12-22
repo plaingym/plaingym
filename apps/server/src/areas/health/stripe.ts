@@ -18,8 +18,12 @@ export function createStripeHealthProvider(options: {
   configured: (gymId: string) => Promise<boolean>;
   /** Asked only when the gym would be warned that no webhook has arrived; `false` turns that warning off. */
   silenceCheck?: ((gymId: string) => Promise<boolean>) | undefined;
-  /** Asks Stripe whether the gym's webhook endpoint is disabled. A failed or slow answer is logged and ignored. */
-  endpointDisabled?: ((gymId: string) => Promise<boolean>) | undefined;
+  /**
+   * Asks Stripe whether the gym's webhook endpoint is disabled. A failed or slow answer is logged and ignored. Its
+   * `enabledAt`, asked only before a silence warning, gives when the app last enabled the endpoint again, from the
+   * database: charges before that say nothing about whether webhooks arrive now.
+   */
+  endpointDisabled?: (((gymId: string) => Promise<boolean>) & { enabledAt?: (gymId: string) => Promise<Date | null> }) | undefined;
   endpointReadMs?: number;
   scope?: typeof forGym;
 }) {
@@ -35,22 +39,28 @@ export function createStripeHealthProvider(options: {
     catch (error) { logError('health.stripe_endpoint_unread', { gymId }, error); return false; }
     finally { clearTimeout(timer); }
   }
-  /**
-   * The first charge attempt since the latest Stripe save that no event has followed, or null. Creating a charge sends
-   * an event at once, so an attempt with nothing after it for a day means webhooks have stopped.
-   */
-  async function unansweredSince(gymId: string, health: WebhookHealth, now: number): Promise<number | null> {
-    if (health.firstChargeAttemptAt == null) return null;
-    const first = new Date(health.firstChargeAttemptAt);
-    if (!health.lastReceivedAt) return first.getTime();
-    const received = new Date(health.lastReceivedAt);
-    if (first > received) return first.getTime();
-    // Anything after a recent event is too new to warn about.
-    if (now - received.getTime() < silenceWarningMs) return null;
+  /** The first charge attempt after `received` (any, when null) and at or after `from`, or null. */
+  async function firstAttempt(gymId: string, received: Date | null, from: Date): Promise<number | null> {
     const [next] = await scope(gymId, (tx) => tx.select({ at: min(paymentAttempts.createdAt) }).from(paymentAttempts)
       .where(and(eq(paymentAttempts.gymId, gymId), isNotNull(paymentAttempts.paymentIntentId),
-        gt(paymentAttempts.createdAt, received), gte(paymentAttempts.createdAt, first))));
+        received ? gt(paymentAttempts.createdAt, received) : undefined, gte(paymentAttempts.createdAt, from))));
     return next?.at?.getTime() ?? null;
+  }
+  /**
+   * Whether a charge attempt since the latest Stripe save, and since the endpoint was last enabled again, has gone a day
+   * with no event after it. Creating a charge sends an event at once, so then webhooks have stopped.
+   */
+  async function isSilent(gymId: string, health: WebhookHealth, now: number): Promise<boolean> {
+    if (health.firstChargeAttemptAt == null) return false;
+    const overdue = (at: number | null) => at !== null && now - at >= silenceWarningMs;
+    const first = new Date(health.firstChargeAttemptAt), received = health.lastReceivedAt ? new Date(health.lastReceivedAt) : null;
+    // Anything after a recent event is too new to warn about.
+    if (received && !overdue(received.getTime())) return false;
+    const unanswered = !received || first > received ? first.getTime() : await firstAttempt(gymId, received, first);
+    if (!overdue(unanswered)) return false;
+    const enabledAt = await options.endpointDisabled?.enabledAt?.(gymId);
+    if (!enabledAt || enabledAt.getTime() <= unanswered!) return true;
+    return overdue(await firstAttempt(gymId, received, enabledAt));
   }
 
   return healthProvider('stripe_webhooks', async context => {
@@ -58,8 +68,7 @@ export function createStripeHealthProvider(options: {
     if (!await options.configured(context.gymId)) return { id: 'stripe_webhooks', status: 'not_configured',
       checkedAt, details: null, message: t('health/stripe:missing') };
     const [health, off] = await Promise.all([options.webhooks.get(context.gymId), disabled(context.gymId)]);
-    const now = context.clock.now().getTime(), unanswered = await unansweredSince(context.gymId, health, now);
-    let silent = unanswered !== null && now - unanswered >= silenceWarningMs;
+    let silent = await isSilent(context.gymId, health, context.clock.now().getTime());
     if (silent && options.silenceCheck) silent = await options.silenceCheck(context.gymId);
     // A disabled endpoint comes first: until it is repaired, no payment, refund or dispute reaches the gym.
     // A failure from the last 7 days needs attention now; an older one that nobody replayed is a reminder, not an alarm.

@@ -324,7 +324,11 @@ only when it does not.
 `areas/setup/stripe-step.endpoints.ts` runs `check` for every gym with Stripe
 settings in the background after the server starts (`core/runtime.ts`), and the
 Stripe setup step applies the same event update and repair when settings are saved.
-The check logs what it did (`payments.webhook_endpoint_reenabled` for a disabled one). Replacing
+The check logs what it did (`payments.webhook_endpoint_reenabled` for a disabled one). When it
+enables a disabled endpoint it also stores the time in the encrypted settings (`enabledAt`),
+unless they changed meanwhile, and audits it under the same name: Health's silence warning then
+counts only charges made since. Events Stripe couldn't deliver while the endpoint was off are
+not fetched. Replacing
 or recreating an endpoint compare-and-sets the stored settings and writes an audit
 event (`payments.webhook_endpoint_replaced` or `payments.webhook_endpoint_recreated`,
 with the before and after endpoint IDs), then retires the gym's other stale

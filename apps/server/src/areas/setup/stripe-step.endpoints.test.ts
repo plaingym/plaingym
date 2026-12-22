@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { beforeEach, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { auditEvents, gyms, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
@@ -10,6 +10,8 @@ import { decryptSecret, encryptSecret } from '../../core/secrets.js';
 import { STRIPE_API_VERSION, STRIPE_EVENTS } from '../../infra/payments/stripe.js';
 import { StripeFixtures } from '../../infra/payments/stripe-fixtures.js';
 import { stripeProvisioner } from '../../infra/payments/setup.js';
+import { createWebhookHealthQuery } from '../billing/webhooks/inbox.js';
+import { createStripeHealthProvider } from '../health/stripe.js';
 import { createStripeEndpointCheck, createStripeEndpointDisabled } from './stripe-step.endpoints.js';
 import type { StripeConfig, StripeProvisioner } from './stripe-step.js';
 
@@ -84,8 +86,66 @@ it('enables an endpoint Stripe disabled, keeping its secret, and reports it', as
   try { await checkFor([gym.gymId]).run(); } finally { logs.done(); }
   expect(account(gym.apiKey).objects.get(gym.config.endpointId)).toMatchObject({ status: 'enabled' });
   expect(account(gym.apiKey).objects.get(foreign)).toMatchObject({ status: 'disabled' });
-  expect(await readConfig(gym.gymId)).toEqual(gym.config);
+  expect(await readConfig(gym.gymId)).toEqual({ ...gym.config, enabledAt: clock.now().toISOString() });
   expect(logs.lines).toEqual([expect.objectContaining({ event: 'payments.webhook_endpoint_reenabled', gymId: gym.gymId })]);
+  const audits = await database.forGym(gym.gymId, (tx) => tx.select().from(auditEvents));
+  expect(audits).toMatchObject([{ actorKind: 'system', action: 'payments.webhook_endpoint_reenabled',
+    before: { endpointId: gym.config.endpointId }, after: { endpointId: gym.config.endpointId } }]);
+  // The next start finds it enabled and keeps the time.
+  await checkFor([gym.gymId], { clock: new TestClock('2026-11-05T12:00:00Z') }).run();
+  expect((await readConfig(gym.gymId))!.enabledAt).toBe(clock.now().toISOString());
+});
+it('keeps settings saved while a disabled endpoint was being enabled, storing no time over them', async () => {
+  const gym = await gymWith((gymId, apiKey) => add(apiKey, params(gymId)));
+  await disable(gym.apiKey, gym.config.endpointId);
+  const changed = { ...gym.config, webhookSecret: 'whsec_saved_meanwhile' };
+  await checkFor([gym.gymId], { provisioner: (apiKey) => {
+    const real = stripeProvisioner(account(apiKey));
+    return { ...real, async check(...args) {
+      const result = await real.check(...args);
+      await database.forGym(gym.gymId, (tx) => tx.update(gyms).set({ stripeConfig: encryptSecret(key,
+        { secretClass: 'stripe_config', owner: gym.gymId }, JSON.stringify(changed)) }).where(eq(gyms.id, gym.gymId)));
+      return result;
+    } };
+  } }).run();
+  expect(await readConfig(gym.gymId)).toEqual(changed);
+  expect(await database.forGym(gym.gymId, (tx) => tx.select().from(auditEvents))).toEqual([]);
+});
+describe('Health\'s silence warning after the startup check enables an endpoint again', () => {
+  const hours = (count: number) => new Date(clock.now().getTime() + count * 3_600_000);
+  /** A gym charged at these hours around the repair, whose last event (if any) came ten days before it. */
+  async function repaired(charges: readonly number[], event = true) {
+    const gym = await gymWith((gymId, apiKey) => add(apiKey, params(gymId)));
+    if (event) await factory('stripeEvents', gym.gymId, { receivedAt: hours(-240), processedAt: hours(-240) });
+    for (const [index, at] of charges.entries())
+      await factory('paymentAttempts', gym.gymId, { paymentIntentId: `pi_${gym.gymId}_${index}`, createdAt: hours(at) });
+    await disable(gym.apiKey, gym.config.endpointId);
+    /** The tile `at` hours after the repair; `down` makes every Stripe read fail. */
+    const tile = async (at: number, down = false) => {
+      const now = new TestClock(hours(at).toISOString());
+      const transport = down ? { request: () => Promise.reject(new Error('down')) } : account(gym.apiKey);
+      return createStripeHealthProvider({ webhooks: createWebhookHealthQuery(database.forGym, now), configured: async () => true, scope: database.forGym,
+        endpointDisabled: createStripeEndpointDisabled({ key, scope: database.forGym, origin: async () => origin, provisioner: () => stripeProvisioner(transport) }),
+      }).read({ gymId: gym.gymId, roles: ['owner'], clock: now });
+    };
+    expect(await tile(0)).toMatchObject({ status: 'error', message: expect.stringContaining('disabled in Stripe') });
+    await checkFor([gym.gymId]).run();
+    return tile;
+  }
+  it.each([['with', true], ['without', false]] as const)('stays off for a charge made before the repair, in a gym %s earlier events', async (_name, event) => {
+    const tile = await repaired([-48, -30], event);
+    for (const at of [0, 200]) expect(await tile(at)).toMatchObject({ status: 'healthy' });
+  });
+  it.each([['with', true], ['without', false]] as const)('comes back a day after a charge made since the repair, in a gym %s earlier events', async (_name, event) => {
+    const tile = await repaired([-48, 5], event);
+    expect(await tile(28)).toMatchObject({ status: 'healthy' });
+    expect(await tile(30)).toMatchObject({ status: 'warning', message: expect.stringContaining(event ? 'has arrived since' : 'no Stripe webhook has arrived') });
+  });
+  it('reads the repair\'s time from the database, so Stripe being down brings no warning back', async () => {
+    const tile = await repaired([-48]), logs = capture();
+    try { expect(await tile(1, true)).toMatchObject({ status: 'healthy' }); } finally { logs.done(); }
+    expect(logs.lines).toMatchObject([{ event: 'health.stripe_endpoint_unread' }]);
+  });
 });
 it('replaces a disabled endpoint Stripe refuses to enable, storing the new signing secret and deleting the old endpoint', async () => {
   const gym = await gymWith((gymId, apiKey) => add(apiKey, params(gymId)));
@@ -108,6 +168,8 @@ it('reads whether each gym\'s own stored endpoint is disabled, and raises a fail
   const options = { key, scope: database.forGym, origin: async () => origin };
   const disabled = createStripeEndpointDisabled({ ...options, provisioner: (apiKey) => stripeProvisioner(account(apiKey)) });
   expect([await disabled(off.gymId), await disabled(on.gymId), await disabled(none)]).toEqual([true, false, false]);
+  await checkFor([off.gymId, on.gymId, none]).run();
+  expect([await disabled.enabledAt(off.gymId), await disabled.enabledAt(on.gymId), await disabled.enabledAt(none)]).toEqual([clock.now(), null, null]);
   const failing = createStripeEndpointDisabled({ ...options, provisioner: () => stripeProvisioner({ request: () => Promise.reject(new Error('down')) }) });
   await expect(failing(off.gymId)).rejects.toThrow('down');
 });

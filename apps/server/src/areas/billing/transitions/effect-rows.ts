@@ -2,6 +2,7 @@
 // eslint-disable-next-line database/system-tables -- Only increments the effect's own reset count in place, on one gym table.
 import { and, asc, eq, gte, isNotNull, isNull, sql } from 'drizzle-orm';
 import { billingTransitionEffects as effects, uuidv7, type Transaction } from '@plaingym/db';
+import type { JobRecovery, JobTransaction } from '../../../infra/jobs/index.js';
 import type { TransitionEffect } from './store.js';
 
 /**
@@ -9,6 +10,19 @@ import type { TransitionEffect } from './store.js';
  * Every change below happens at most once: marking a state again leaves the row as it is and returns false.
  */
 export type EffectRow = typeof effects.$inferSelect;
+
+/** The queue job that runs an effect; its idempotency key is the effect's ID. */
+export const effectJob = 'billing.transitions.effect';
+/**
+ * Acknowledges the effect's retained failed job, if it has one, in the transaction that dismisses the effect: nothing
+ * runs that job again, so Health must not go on counting it. The caller holds the invoice lock, as recovery does when it
+ * resets the job.
+ */
+export async function acknowledgeFailedJob(recovery: JobRecovery | undefined, transaction: JobTransaction, effectId: string, at: Date): Promise<void> {
+  if (!recovery?.acknowledgeFailed) return;
+  const { gymId } = transaction, [failed] = await recovery.failedJobs(effectJob, [effectId], { gymId }, transaction);
+  if (failed) await recovery.acknowledgeFailed(failed.jobId, { gymId, at }, transaction);
+}
 
 /** Stores an instruction under `id` (the effect's job payload and idempotency key) at the transition's time. */
 export async function insertEffect(tx: Transaction, gymId: string, work: TransitionEffect, at: Date, id = uuidv7()): Promise<string> {

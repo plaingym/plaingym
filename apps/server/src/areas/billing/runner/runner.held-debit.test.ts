@@ -1,16 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import '@hono/zod-openapi';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { invoicePaymentIntents, invoices, members as memberRows, paymentAttempts, paymentMethods, uuidv7 } from '@plaingym/db';
 import { localDate } from '@plaingym/shared/time';
-import { FakeJobs } from '../../../infra/jobs/index.js';
+import { FakeEmail } from '../../../infra/email/index.js';
+import { FakeJobs, PostgresJobs, PostgresJobStatsQuery } from '../../../infra/jobs/index.js';
 import type { FakePayments } from '../../../infra/payments/index.js';
 import { createMembersService } from '../../members/members.js';
 import { createInvoiceTransitions } from '../transitions/index.js';
 import { readEffects, seedEffectEvent, type EffectRecord } from '../transitions/effects.test-helper.js';
 import { heldNoticeQueued } from '../transitions/held-debit.js';
 import { createAbandoned } from '../transitions/store.js';
+import { createTransitionJobs } from '../transitions/transitions.jobs.js';
+import { composeBillingWebhooks } from '../webhooks/handlers/composition.js';
+import { createWebhookInbox } from '../webhooks/inbox.js';
 import { retryAt } from './eligibility.js';
 import { useRunnerFixture, type Fixture } from './runner.fixture.test-helper.js';
 
@@ -100,6 +104,46 @@ describe('releasing a held debit of an erased household', () => {
     expect(after).toHaveLength(rest.length + 3);
     expect(after.filter(row => row.work.runAt).map(row => row.work)).toEqual([{ ...next!.work, runAt }]);
     expect(await queuedAudits(f)).toMatchObject([{ targetId: bill.id, after: { retryRunAt: runAt } }]);
+  });
+  it('moves a failed retry automatic recovery still waits for, leaving no failed job in Health and charging once', async () => {
+    const { f, bill, context, retries } = await held(), tz = (await f.settings.get(f.gymId)).timezone;
+    const queue = new PostgresJobs({ database: db, clock: f.clock }), retry = vi.fn(async (): Promise<void> => { throw new Error('Runner unavailable'); });
+    const paymentsFor = async () => f.provider, options = { ...f.serviceOptions, jobs: queue, recovery: queue, paymentsFor };
+    // The production composition, which must pass the queue's recovery on to the release.
+    const billing = composeBillingWebhooks({ ...options, inbox: createWebhookInbox({ ...options, gymSettings: f.settings, system: db.forSystem }),
+      prepare: async () => ({ email: new FakeEmail(), origin: 'https://gym.example.invalid' }), staffRecipients: async () => [] });
+    billing.attachRetry(retry);
+    for (const job of createTransitionJobs(() => billing.effects)) queue.handle(job.id, job.handler);
+    const drain = async () => { while (await queue.runNext()); };
+    const failed = async () => (await new PostgresJobStatsQuery(db).get(f.gymId)).failed;
+    await billing.effects.publish(f.gymId);
+    const [due, ...rest] = unfinished(await retries()).sort((a, b) => a.work.retryDay! - b.work.retryDay!);
+    f.clock.set(retryAt(localDate(due!.createdAt, tz), due!.work.retryDay!, tz));
+    // All twelve queue attempts, with their exponential backoff.
+    for (let attempt = 0; attempt < 12; attempt++) { await drain(); f.clock.advance(1000 * 2 ** attempt); }
+    expect(retry).toHaveBeenCalledTimes(12);
+    expect(await failed()).toBe(1);
+
+    const releasedAt = f.clock.now(), runAt = new Date(releasedAt.getTime() + day).toISOString();
+    expect(await billing.transitions.releaseHold(context, { invoiceId: bill.id })).toMatchObject({ outcome: 'applied' });
+    expect(await failed()).toBe(0);
+    const after = await retries();
+    expect(after.find(row => row.id === due!.id)).toMatchObject({ dismissedAt: releasedAt, exhaustedAt: null });
+    expect(unfinished(after).map(row => row.work)).toEqual(expect.arrayContaining([{ ...due!.work, runAt }, ...rest.map(row => row.work)]));
+    expect(unfinished(after)).toHaveLength(rest.length + 1);
+    expect(await billing.transitions.releaseHold(context, { invoiceId: bill.id })).toMatchObject({ outcome: 'ignored' });
+
+    // Recovery leaves the dismissed retry's job alone, and only the moved one runs, a day after the release.
+    f.clock.advance(day - 1);
+    expect(await billing.effects.recoverFailed(f.gymId)).toEqual({ recovered: 0, exhausted: 0 });
+    await drain();
+    expect(retry).toHaveBeenCalledTimes(12);
+    retry.mockImplementation(async () => {});
+    f.clock.advance(1);
+    await drain();
+    expect(retry).toHaveBeenCalledTimes(13);
+    expect(await failed()).toBe(0);
+    expect(await retries()).toHaveLength(rest.length + 2);
   });
   it('queues nothing and moves no retry when a later attempt replaced the debit\'s, unless that one was abandoned', async () => {
     for (const abandoned of [false, true]) {

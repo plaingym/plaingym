@@ -24,7 +24,11 @@ disabled; `createStripeEndpointDisabled` (`areas/setup/stripe-step.endpoints.ts`
 the real one. When it is, the tile is an error that comes before every other message
 and says to save the key again, which repairs the endpoint. An answer that fails or
 takes over 3 seconds is logged (`health.stripe_endpoint_unread`), and the tile shows
-what the database says.
+what the database says. Its `enabledAt(gymId)`, asked only before the silence warning,
+reads from the gym's stored Stripe settings when the startup check last enabled a
+disabled endpoint again. Charge attempts from before that don't count either, so the
+warning ends with the repair and comes back only when a later charge goes a day
+unanswered.
 
 `monitorChargeRunner(runner, { scope, clock, settings })` returns a runner whose
 `daily` method records start and completion in append-only `audit_events`, with

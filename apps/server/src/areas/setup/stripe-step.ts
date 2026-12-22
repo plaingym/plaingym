@@ -17,7 +17,9 @@ import { pauseRestoredBillingForStripe } from '../settings/go-live.restore.js';
 import { importedOnly, readsStripeReference, savedStripeMode, stripeReference } from '../settings/integrations.query.js';
 import { setupError } from './setup.language.js';
 
-export interface StripeConfig { apiKey: string; endpointId: string; webhookSecret: string; mode: 'test' | 'live' }
+export interface StripeConfig { apiKey: string; endpointId: string; webhookSecret: string; mode: 'test' | 'live';
+  /** When the startup check last enabled this endpoint again after Stripe had disabled it (ISO). A key save drops it. */
+  enabledAt?: string }
 export type StripeProvisioner = ReturnType<typeof stripeProvisioner>;
 /** A test's fake provisioner for a key; it's told `testOnly`, so it can refuse a live key as the real transport does. */
 export type StripeProvisionerFactory = (key: string, testOnly: boolean) => StripeProvisioner;

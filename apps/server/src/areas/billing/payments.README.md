@@ -74,7 +74,9 @@ wording when it has none, as for a debit that failed before codes were stored).
 Releasing again, or a notice already queued, adds none, and the decision reads only
 stored rows, never audit history. With the notice, the invoice's next unfinished retry moves to a day after the
 release when it was due sooner; later retries keep their days, and a retry that
-automatic recovery gave up on stays listed for staff to retry or dismiss. Other
+automatic recovery gave up on stays listed for staff to retry or dismiss. A retry whose
+job failed and still waits for that recovery moves too, and its failed job is acknowledged
+in the same transaction, so Health doesn't count it. Other
 review holds follow the same rule, since stored state doesn't say why an invoice
 is held.
 

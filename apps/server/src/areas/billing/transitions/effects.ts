@@ -24,11 +24,11 @@ import { isTerminalDispute } from '../dispute-records.js';
 import type { PromotionNoticeOptions } from '../../bookings/bookings.js';
 import { createPrivatePackCredits, reinstatePrivateCredits } from '../../privates/packs.credits.js';
 import { pastRefundWindow, sameRefund, settleLapsed } from './lapsed-refunds.js';
-import { listOpenExhaustions, listUnpublished, markCompleted, markDismissed, markPublished, readEffect, recordExhausted, recordReset,
-  recordStaffRetry } from './effect-rows.js';
+import { acknowledgeFailedJob, effectJob, listOpenExhaustions, listUnpublished, markCompleted, markDismissed, markPublished, readEffect,
+  recordExhausted, recordReset, recordStaffRetry } from './effect-rows.js';
 import { abandonedAttempt, audit, lockInvoice, snapshot, systemContext as system, terminal, type TransitionEffect } from './store.js';
 
-export const effectJob = 'billing.transitions.effect';
+export { effectJob };
 /** How far back the publisher looks. A publish normally follows its commit at once, or within the hour. */
 export const publishWindowDays = 30;
 export const effectRecoveryDelayMs = 15 * 60_000, effectRecoveryLimit = 5;
@@ -123,14 +123,10 @@ export function createTransitionEffects(options: TransitionEffectOptions) {
     });
   }
   async function dismissEffect(context: MutationContext, effectId: string) {
-    const recovery = options.recovery;
     return withJobTransaction(scope, context.gymId, async transaction => {
       const { tx } = transaction, state = await lockedEffect(tx, effectId);
       if (state.completed || state.dismissed || !state.exhaustedAt) conflict('Effect is no longer exhausted');
-      if (recovery?.acknowledgeFailed) {
-        const [failed] = await recovery.failedJobs(effectJob, [effectId], { gymId: context.gymId }, transaction);
-        if (failed) await recovery.acknowledgeFailed(failed.jobId, { gymId: context.gymId, at: clock.now() }, transaction);
-      }
+      await acknowledgeFailedJob(options.recovery, transaction, effectId, clock.now());
       await markDismissed(tx, effectId, clock.now());
       await audit(tx, context, clock, effectDismissed, 'invoice_effect', effectId,
         { invoiceId: state.work.invoiceId, kind: state.work.kind, reason: 'handled_by_hand' });

@@ -5,9 +5,10 @@ import type { Clock } from '@plaingym/shared';
 import { localDate } from '@plaingym/shared/time';
 import type { MutationContext } from '../../../core/interfaces/common.js';
 import { readGymTimezone } from '../../settings/settings.js';
+import type { JobRecovery, JobTransaction } from '../../../infra/jobs/index.js';
 import { retryAt } from '../runner/eligibility.js';
 import { erasedSinceDebit } from './bank.js';
-import { hasFailureNotice, listUnfinishedRetries, markDismissed } from './effect-rows.js';
+import { acknowledgeFailedJob, hasFailureNotice, listUnfinishedRetries, markDismissed } from './effect-rows.js';
 import { abandonedAttempt, audit, canceledAttempt, effect, type InvoiceRow, type TransitionEffect } from './store.js';
 
 const dayMs = 86_400_000;
@@ -25,7 +26,9 @@ export const heldNoticeQueued = 'billing.invoice.held_notice_queued';
  * for sent no notice by design, so its hold's release queues none and moves no retry. The decision reads the invoice, its
  * intents, attempts, methods and effects and the household's members, never `audit_events`.
  */
-export async function queueHeldDebitNotice(tx: Transaction, context: MutationContext, clock: Clock, invoice: InvoiceRow) {
+export async function queueHeldDebitNotice(transaction: JobTransaction, context: MutationContext, clock: Clock, invoice: InvoiceRow,
+  recovery?: JobRecovery) {
+  const { tx } = transaction;
   if (!invoice.dunningStartedAt || !['open', 'past_due'].includes(invoice.status)) return false;
   const [debit] = await tx.select({ intentId: invoicePaymentIntents.paymentIntentId, recordedAt: invoicePaymentIntents.recordedAt,
     failureCode: invoicePaymentIntents.failureCode, staffReleased: invoicePaymentIntents.staffReleased })
@@ -55,7 +58,7 @@ export async function queueHeldDebitNotice(tx: Transaction, context: MutationCon
     notice = { kind: 'dunning', invoiceId: invoice.id, ...(bankCode ? { bankCode } : { checkoutBankFailure: true }) };
   }
   await effect(tx, context, clock, notice);
-  const moved = await moveNextRetry(tx, context, clock, invoice);
+  const moved = await moveNextRetry(transaction, context, clock, invoice, recovery);
   await audit(tx, context, clock, heldNoticeQueued, 'invoice', invoice.id,
     { ...(notice.attemptId ? { attemptId: notice.attemptId } : {}), ...(moved ? { retryRunAt: moved } : {}) });
   return true;
@@ -72,10 +75,12 @@ async function savedBankMethod(tx: Transaction, invoice: InvoiceRow, processorId
 
 /**
  * Moves the earliest unfinished retry to a day after now when it is due sooner: the dismissed row is replaced by one at
- * the new time. An exhausted retry runs again only when staff retry it, so it stays theirs to retry or dismiss, which
- * also acknowledges its failed job.
+ * the new time. One whose job failed and waits for automatic recovery moves too, or recovery would run it before the
+ * payer has had the notice for a day; its failed job is acknowledged here, since nothing runs it again. An exhausted
+ * retry runs again only when staff retry it, so it stays theirs to retry or dismiss, which also acknowledges its failed job.
  */
-async function moveNextRetry(tx: Transaction, context: MutationContext, clock: Clock, invoice: InvoiceRow) {
+async function moveNextRetry(transaction: JobTransaction, context: MutationContext, clock: Clock, invoice: InvoiceRow, recovery?: JobRecovery) {
+  const { tx } = transaction;
   if (invoice.retriesStoppedAt) return undefined;
   const timezone = await readGymTimezone(tx, context.gymId);
   const due = (await listUnfinishedRetries(tx, invoice.id)).filter(row => !row.exhaustedAt).map(row => {
@@ -84,6 +89,7 @@ async function moveNextRetry(tx: Transaction, context: MutationContext, clock: C
   }).sort((a, b) => a.at.getTime() - b.at.getTime() || (a.row.id < b.row.id ? -1 : 1))[0];
   const earliest = new Date(clock.now().getTime() + dayMs);
   if (!due || due.at >= earliest) return undefined;
+  await acknowledgeFailedJob(recovery, transaction, due.row.id, clock.now());
   await markDismissed(tx, due.row.id, clock.now());
   await effect(tx, context, clock, { ...due.work, runAt: earliest.toISOString() });
   return earliest.toISOString();
