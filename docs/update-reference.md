@@ -236,7 +236,9 @@ Every release keeps these the same, whatever else changes in its manifest:
 * release tags `vX.Y.Z`, with an optional `-` suffix after it (an older updater orders
   releases by `X.Y.Z`); a `+` suffix marks a development build, never a release;
 * a new `update.sh` keeps the update lock it is given and settles `.host-self-update` as
-  described above.
+  described above;
+* a new `update.sh` that gets a night's exit status with it (`PLAINGYM_NIGHT_STATUS`) only moves
+  the updater container to its release's image, reports nothing and exits with that status.
 
 ### Installs whose updater can't update itself
 
@@ -276,7 +278,8 @@ recreated on its new image after the pre-upgrade snapshot, while the app is stop
 updater then checks that the server is major 18 and that the database's recorded collation
 version matches the new image's. Caddy is recreated once the new app is healthy, then a running
 tunnel, and each must keep running for ten seconds without a restart. A tunnel that was already
-in a restart loop is recreated on the new image without that check. Any failure, of these or
+in a restart loop is recreated on the new image without that check; to tell, the updater first
+watches a running tunnel that has restarted before for ten seconds. Any failure, of these or
 of the app, puts PostgreSQL, Caddy and a tunnel it was moving back on their previous images,
 then starts the previous app, which waits for PostgreSQL and Caddy but never for the tunnel. A
 PostgreSQL, Caddy or tunnel failure after the snapshot reports `infrastructure_failed`, and counts toward the release's
@@ -313,7 +316,7 @@ that update was moving it and its container is still there. If PostgreSQL or Cad
 while an automatic update's marker is there, that failure is reported once, as
 `failed rollback_failed`, and each hourly run tries again. A tunnel that doesn't start, then or
 after a rollback, is only logged, and each later run tries it again until it starts or an update
-succeeds.
+succeeds; an update that fails in between doesn't end that.
 
 Two kinds of install keep their images, and each update says so in its output. One with
 Compose files of its own (an override file in the install directory, or a
@@ -347,9 +350,10 @@ its previous image when the new one doesn't keep running
 ([The updater sidecar](../deploy/README.md#the-updater-sidecar)). A move that didn't happen (a
 failed pull, a digest that doesn't match, an own Compose file that has since let go of the
 image) is tried again by the next nightly check that leaves the app on its release, from that
-release's signed manifest and only while automatic updates are on; an image that didn't keep
-running waits for the next release. While the updater stays older than the app, the
-**Automatic updates** tile on the Health page says so.
+release's signed manifest and only while automatic updates are on, also while an install that
+left the nightly channel waits for a stable release; an image that didn't keep
+running waits for the next release. The retry adds no result of its own to the night's. While
+the updater stays older than the app, the **Automatic updates** tile on the Health page says so.
 
 ## The release signing key
 

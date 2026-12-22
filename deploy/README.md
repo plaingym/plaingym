@@ -939,7 +939,11 @@ own Compose files name no other image for it (`update.sh`, `updater_plan`):
   release's manifest, downloaded again and used only when its signature verifies. The same
   pull, digest and own-Compose-file checks apply, and it changes neither the night's result
   nor its exit status. A running release whose manifest format the updater doesn't
-  understand has its own `update.sh` take the night's run again. An image that didn't keep
+  understand has its own `update.sh` make the move, and only that: it reports nothing and
+  ends with the night's exit status, so a night has one result
+  ([Updating the updater](#updating-the-updater)). An install that left the nightly channel
+  and waits for a stable release (`waiting_for_stable`) retries it too, from the running
+  nightly's manifest. An image that didn't keep
   running is kept as `updater_kept` in `auto-update.state` and left until the next release,
   except by `patch --now`. With automatic updates off, nothing is tried;
 * the updater names the release its image came with to the app at each check
@@ -1050,7 +1054,7 @@ back itself; otherwise (`.schema-recovery`, above) the way out is forward recove
 [restoring a backup](../docs/restoring.md), the only way back.
 
 **Tests.** `node test/updater-sidecar.mjs IMAGE UPDATER_IMAGE` (the **updater-sidecar** job
-of Deploy tests) publishes releases v1.0.0 to v1.2.3 from the two images, relabelled, with
+of Deploy tests) publishes releases v1.0.0 to v1.2.4 from the two images, relabelled, with
 `release/publish.sh` to a registry on the runner and signs them with a throwaway key;
 `test/github-stand-in.mjs` serves their release list and assets as `github.com` and
 `api.github.com`, with a certificate from a throwaway authority the app and the updater
@@ -1071,12 +1075,15 @@ had, that after an update by hand (v1.2.0's `compose.yaml` and no pins) the upda
 v1.2.0 and runs v1.2.0's updater and a stop and start keeps it, that a patch whose manifest
 names another Caddy moves Caddy with the app and names `infrastructure-images.yaml` in
 `.env`'s `COMPOSE_FILE`, which a stop and start keeps, and that only the updater holds the
-Docker socket and the folder. Two more patches name a different `cloudflared` image (an older
-one, then the pinned one), which the updater pulls from Docker Hub and checks as it does on
+Docker socket and the folder. Three more patches name a different `cloudflared` image (an older
+one, the pinned one, then the older one again), which the updater pulls from Docker Hub and checks as it does on
 any install: on the default route, which leaves the tunnel off, the update moves `.env`'s
 `TUNNEL_IMAGE` and starts nothing; on the tunnel route, where the tunnel's service runs a
 Caddy copied into it in place of `cloudflared` (a token needs Cloudflare), the update
-recreates the running tunnel on the new image and a stop and start keeps it. It waits for
+recreates the running tunnel on the new image and a stop and start keeps it. The third patch
+comes once that stand-in exits as it starts: the update rolls back and the previous app starts
+though the tunnel doesn't, and the same patch tried again finds the tunnel in a restart loop,
+installs, and recreates it on the new image. It waits for
 each of the updater's moves to have happened and reads what a run printed and what it left,
 not `docker compose exec`'s exit status, which a move can change.
 `test/patch.sh` covers `--request` with fixtures, including a failed
@@ -1582,7 +1589,9 @@ Each night, in order, the updater:
    runs the health check, waits a minute, and checks again that the same container
    is healthy and never restarted, then recreates Caddy on its new image if there is one,
    and then the tunnel's container on its new image if there is one and the container runs
-   (one in a restart loop is recreated too, without checking that it then keeps running);
+   (one in a restart loop is recreated too, without checking that it then keeps running; a
+   loop is seen between two restarts as well, since a tunnel that has restarted before is
+   first watched for ten seconds, before anything stops);
 6. pins the new image in `.env`, with any new `POSTGRES_IMAGE`, `CADDY_IMAGE` and
    `TUNNEL_IMAGE` in the same rename, or on any failure starts PostgreSQL and Caddy, then a
    tunnel it was moving, on the images `.env` names, then the previous image by image ID,
@@ -1617,7 +1626,8 @@ stopped. A run killed while PostgreSQL, Caddy or the tunnel may run another imag
 than `.env` names leaves `.infrastructure-update`, and the next run of any kind first
 starts PostgreSQL and Caddy on the images `.env` names, and the tunnel when that run
 was moving it and its container is there (its failure is only logged, and the file stays,
-so each later run tries the tunnel again until it starts or an update succeeds); if PostgreSQL or
+so each later run tries the tunnel again until it starts or an update succeeds, also after an
+update that moved PostgreSQL or Caddy and failed); if PostgreSQL or
 Caddy doesn't start after an automatic update was killed, that is reported once as
 `failed rollback_failed` and each hourly run tries again. Once `.env` names a
 PostgreSQL, Caddy or tunnel image, an edited image line in `compose.yaml` does nothing,
@@ -1792,6 +1802,12 @@ updater always matches the installed release. A run killed in between leaves the
 and the next `update.sh` run settles it first, before loading `lib.sh`, then restarts from
 the restored script; `rotate-key.sh` refuses to run until then.
 
+A nightly run that has reported its result, and retries only the updater container's own move
+([The updater sidecar](#the-updater-sidecar)), also passes its exit status and result line, in
+`PLAINGYM_NIGHT_STATUS` and `PLAINGYM_NIGHT_RESULT`. The new `update.sh` then makes that move
+and nothing else: it checks for no release, records no result and exits with that status. The
+line goes to the moved updater's log.
+
 It updates itself at most once per run (a run with `PLAINGYM_SELF_UPDATE` never does), and
 only to a release whose version sorts above the one the running updater came with (by
 `X.Y.Z`, then by `version_order` where it understands both; `loosely_newer`). The updater
@@ -1809,7 +1825,8 @@ it stops with the label or manifest, its own version and the reason, and never s
 The manifest's signature format (Ed25519 over the exact bytes, 64 raw bytes in
 `release-manifest.txt.sig`), its `key=value` lines without repeats, the lines step 2 reads,
 the `channel` line, release tags `vX.Y.Z` with an optional `-` suffix, and the
-`.host-self-update` and `PLAINGYM_SELF_UPDATE` protocol stay stable from here on: they are
+`.host-self-update`, `PLAINGYM_SELF_UPDATE`, `PLAINGYM_NIGHT_STATUS` and
+`PLAINGYM_NIGHT_RESULT` protocol stay stable from here on: they are
 what an older updater relies on to reach a newer one
 ([docs/update-reference.md](../docs/update-reference.md#the-contract-older-updaters-rely-on)).
 

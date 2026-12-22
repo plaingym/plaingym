@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The updater sidecar on the one-file Compose install (deploy/README.md, "The updater sidecar"), end to end on a plain
-// Docker host. Releases v1.0.0 to v1.2.3 are built from IMAGE and UPDATER_IMAGE (relabelled; v1.0.2's health check
+// Docker host. Releases v1.0.0 to v1.2.4 are built from IMAGE and UPDATER_IMAGE (relabelled; v1.0.2's health check
 // always fails, v1.1.1's updater image exits as it starts, and v1.2.1's manifest names another Caddy), published with
 // release/publish.sh to a registry on this machine and signed with a throwaway key, which the updater images hold in place
 // of the release key, and served by a GitHub stand-in (github-stand-in.mjs) that the updater and the app reach as
@@ -33,7 +33,10 @@
 //      route, which leaves the tunnel off;
 //  11. on the tunnel route (a Caddy copied into the tunnel's service in place of cloudflared, which needs a token Cloudflare
 //      checks), the patch v1.2.3, whose manifest names the pinned cloudflared again, recreates the running tunnel on it,
-//      which a stop and start keeps.
+//      which a stop and start keeps;
+//  12. the patch v1.2.4, whose manifest names the older cloudflared, fails because the tunnel now exits as it starts, on
+//      that image and on the previous one the rollback starts: the app runs v1.2.3 again all the same;
+//  13. the same patch tried again finds the tunnel in that restart loop, installs, and recreates the tunnel on its image.
 //
 // The updater's move replaces its container, which can end a `compose exec` in it before the run's command returns, and
 // starts only once a run has ended: the steps assert on a run's output and the install's state, never the exec status,
@@ -113,7 +116,7 @@ async function movedLog(outcome, run) {
 }
 /** An older Caddy compose.yaml once pinned, which v1.2.1's manifest names: the test needs one that isn't the current pin. */
 const otherCaddy = 'caddy:2.11.7-alpine@sha256:3095ad245c353e3bdb27a38f22a095c1cfa9e295ab21c0214c3e72b0e2960525';
-/** An older cloudflared release than the one compose.yaml pins, which v1.2.2's manifest names for the tunnel. */
+/** An older cloudflared release than the one compose.yaml pins, which v1.2.2's and v1.2.4's manifests name for the tunnel. */
 const olderTunnel = 'cloudflare/cloudflared:2026.9.3@sha256:072c067d25ccbe61d46e18f0d0723255f2bb5304f7317caa95b27031520ff92c';
 const tunnelLine = /^ {4}image: (cloudflare\/cloudflared:\S+@sha256:[a-f0-9]{64})$/m;
 
@@ -286,7 +289,7 @@ async function main() {
     rmSync(work, { recursive: true, force: true });
   });
 
-  step('Publish v1.0.0 to v1.2.1 to a registry on this machine, signed with a throwaway key');
+  step('Publish v1.0.0 to v1.2.4 to a registry on this machine, signed with a throwaway key');
   const port = 20000 + Math.floor(Math.random() * 12000), registry = `localhost:${port}`;
   cleanups.push(() => run('docker', ['rm', '-f', '-v', `${project}-registry`], { check: false }));
   docker(['run', '-d', '--name', `${project}-registry`, '--network', 'host', '-e', `REGISTRY_HTTP_ADDR=127.0.0.1:${port}`,
@@ -349,12 +352,13 @@ async function main() {
   publish('v1.2.0', { ...release, floor: 'v1.1.5' });
   // A patch of it that moves Caddy.
   publish('v1.2.1', { ...release, floor: 'v1.1.5', caddy: otherCaddy });
-  // Two more patches that move only the tunnel's image, back and forth between an older cloudflared and the one
-  // compose.yaml pins (v1.2.2 names the older, v1.2.3 the pinned one), both real images that Docker Hub serves.
+  // Three more patches that move only the tunnel's image, back and forth between an older cloudflared and the one
+  // compose.yaml pins (v1.2.2 and v1.2.4 name the older, v1.2.3 the pinned one), both real images that Docker Hub serves.
   const pinnedTunnel = tunnelLine.exec(readFileSync(join(github, 'download/v1.0.0/nas/compose.yaml'), 'utf8'))?.[1];
   assert.ok(pinnedTunnel && pinnedTunnel !== olderTunnel, 'the one-file install pins a cloudflared image other than the older one');
   publish('v1.2.2', { ...release, floor: 'v1.1.5', caddy: otherCaddy, tunnel: olderTunnel });
   publish('v1.2.3', { ...release, floor: 'v1.1.5', caddy: otherCaddy, tunnel: pinnedTunnel });
+  publish('v1.2.4', { ...release, floor: 'v1.1.5', caddy: otherCaddy, tunnel: olderTunnel });
   // The image the test brings in goes again, once the project that runs it is gone.
   if (run('docker', ['image', 'inspect', otherCaddy], { check: false }).status !== 0) {
     cleanups.push(() => run('docker', ['image', 'rm', otherCaddy], { check: false }));
@@ -755,6 +759,47 @@ async function main() {
   compose(['up', '-d']);
   await appHealthy('on v1.2.3 after a stop and start');
   assert.equal(tunnelState(tunnelContainer()), `${pinnedTunnel} running 0`, 'the tunnel starts on the release\'s image');
+
+  step('12. A tunnel that exits as it starts fails the patch that moves it, and the rollback starts the app without it');
+  const markerLeft = () => inFolder(['test', '-e', '.infrastructure-update'], { check: false }).status === 0;
+  // The running stand-in read its configuration as it started; every start from here on exits at once, on any image.
+  writeFileSync(join(standIn, 'Caddyfile'), '{\n\tno_such_option\n}\n');
+  list('v1.0.0', 'v1.0.1', 'v1.0.2', 'v1.1.0', 'v1.1.1', 'v1.2.0', 'v1.2.1', 'v1.2.2', 'v1.2.3', 'v1.2.4');
+  const exited = await updater(['patch', '--now']);
+  assert.ok(!exited.includes('The tunnel keeps restarting'), 'the update found the tunnel running');
+  assert.match(exited, /Automatic patch update: rolled_back, infrastructure_failed \(running v1\.2\.3, newest v1\.2\.4\)\./);
+  await appHealthy('on v1.2.3 after the rollback');
+  assert.equal(running(), 'v1.2.3');
+  assertPinned('v1.2.3');
+  assert.equal(envValue('TUNNEL_IMAGE'), pinnedTunnel, '.env keeps the previous tunnel image');
+  // Compose may see the tunnel run for a moment between two exits, now or in a scheduled run since. The marker stays only
+  // for a tunnel the rollback said did not start.
+  if (markerLeft()) assert.ok(exited.includes('The tunnel did not start on the image .env names;'), 'the rollback said the tunnel did not start');
+  const looping = tunnelContainer();
+  let loop;
+  for (let attempt = 0; ; attempt += 1) {
+    loop = tunnelState(looping);
+    if (/ [1-9]\d*$/.test(loop)) break;
+    assert.ok(attempt < 30, `the tunnel is in no restart loop: ${loop}`);
+    await pause(1000);
+  }
+  console.log(`    the tunnel: ${loop}`);
+  assert.ok(loop.startsWith(`${pinnedTunnel} `), 'the rollback put the tunnel back on its previous image');
+
+  step('13. The same patch, with the tunnel in a restart loop, installs and starts the tunnel on its new image');
+  const looped = await updater(['patch', '--now']);
+  assert.ok(looped.includes(`The tunnel keeps restarting, so it is started on ${olderTunnel} without checking that it keeps running there.`),
+    'the update found the tunnel in a restart loop');
+  assert.match(looped, /Automatic patch update: updated from v1\.2\.3 to v1\.2\.4\./);
+  await appHealthy('on v1.2.4');
+  assert.equal(running(), 'v1.2.4');
+  assertPinned('v1.2.4');
+  await assertUpdaterOn('v1.2.4');
+  assert.equal(envValue('TUNNEL_IMAGE'), olderTunnel, '.env names the release\'s tunnel image');
+  const recreated = tunnelContainer();
+  assert.ok(recreated && recreated !== looping, 'the tunnel\'s container was recreated');
+  assert.ok(tunnelState(recreated).startsWith(`${olderTunnel} `), 'the tunnel is on the release\'s image');
+  assert.ok(!markerLeft(), 'the update removed the marker');
   assertPlantedUnused();
 
   console.log('PASS: an earlier updater installed a nightly patch and moved to its updater image, which ran only its own scripts and key, '
@@ -764,7 +809,8 @@ async function main() {
     + 'refused and recorded requests for a version above its rollback floor, an unlisted one and an older one, kept its image '
     + 'when a patch\'s updater image did not keep running, pinned the release of an update by hand, moved Caddy with a patch '
     + 'that names another one and kept it across a stop and start, alone holds the Docker socket, moved .env\'s tunnel image '
-    + 'without starting a tunnel on the route that leaves it off, and recreated a running tunnel on the tunnel route.');
+    + 'without starting a tunnel on the route that leaves it off, recreated a running tunnel on the tunnel route, started the app '
+    + 'again after a tunnel that exits as it starts failed a patch, and moved a tunnel in a restart loop.');
 }
 
 try {

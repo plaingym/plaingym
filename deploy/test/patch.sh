@@ -79,7 +79,10 @@ export PREVIOUS_ID
 # Docker: logs each call with the images it targets, and fails where FAIL_AT says. A start that fails leaves the app
 # down (the file `down`) until a start succeeds. DISTINCT_IDS gives each release's image its own ID and label. A
 # PostgreSQL, Caddy or tunnel image's ID is its digest; PG_CHECK is what the database check on a new PostgreSQL answers.
-# TUNNEL_STATE is the tunnel's container: running (the default), restarting, stopped, or none.
+# TUNNEL_STATE is the tunnel's container until an update recreates it: running (the default), restarting, stopped, or
+# none; looping: a restart loop between two restarts, with one more each time it is read; ending: the same, but at its
+# second reading it waits to be restarted; recovered: it restarted once, long ago; restarted_by_hand and stopped_by_hand:
+# the same, until someone does that before its second reading. TUNNEL_EXITS=1: it exits at every start.
 cat > "$temporary/bin/docker" <<'MOCK'
 #!/bin/sh
 set -eu
@@ -98,10 +101,22 @@ case "$*" in
   *' ps -q app') echo container-1 ;;
   'inspect container-1 '*) if [ "${FAIL_AT:-}" = settle ]; then echo 'healthy 1'; else echo 'healthy 0'; fi ;;
   *' ps -q caddy') echo caddy-1 ;;
-  *' ps -q tunnel'|*' ps -q --status running tunnel') [ "${TUNNEL_STATE:-running}" != running ] || echo tunnel-1 ;;
-  *' ps -a -q --status restarting tunnel') [ "${TUNNEL_STATE:-running}" != restarting ] || echo tunnel-1 ;;
+  *' ps -q tunnel') case "${TUNNEL_STATE:-running}" in none|stopped|restarting) ;; *) echo tunnel-1 ;; esac ;;
   *' ps -a -q tunnel') [ "${TUNNEL_STATE:-running}" = none ] || echo tunnel-1 ;;
-  'inspect tunnel-1 '*) if [ "${FAIL_AT:-}" = tunnel_settle ]; then echo 'running 1'; else echo 'running 0'; fi ;;
+  'inspect tunnel-1 '*) readings=$(grep -c '^inspect tunnel-1 ' "$CALLS")
+    if grep -q ' up -d .* tunnel IMAGE=' "$CALLS"; then
+      if [ "${FAIL_AT:-}" = tunnel_settle ]; then echo 'running 1'; else echo 'running 0'; fi
+    else
+      case "${TUNNEL_STATE:-running}:$readings" in
+        restarting:*|ending:2) echo 'restarting 4' ;;
+        stopped:*) echo 'exited 0' ;;
+        looping:*) echo "running $((readings + 3))" ;;
+        ending:*) echo 'running 4' ;;
+        stopped_by_hand:2) echo 'exited 1' ;;
+        recovered:*|restarted_by_hand:1|stopped_by_hand:*) echo 'running 1' ;;
+        *) echo 'running 0' ;;
+      esac
+    fi ;;
   # The updater sidecar's container (UPDATER=none: there is none), which runs the image UPDATER_RUNNING, and the one that
   # moves it to another image (REPLACER=1: it exists).
   *' ps -a -q updater'|*' ps -q updater') [ "${UPDATER:-}" = none ] || echo updater-1 ;;
@@ -139,7 +154,7 @@ case "$*" in
   *' up -d '*' postgres caddy') [ "${FAIL_AT:-}" != infra_restore ] ;;
   *' up -d '*' postgres') case "${FAIL_AT:-}" in postgres_up|infra_restore) exit 1 ;; esac ;;
   *' up -d '*' caddy') [ "${FAIL_AT:-}" != caddy_up ] ;;
-  *' up -d '*' tunnel') [ "${FAIL_AT:-}" != tunnel_up ] ;;
+  *' up -d '*' tunnel') [ "${FAIL_AT:-}" != tunnel_up ] && [ -z "${TUNNEL_EXITS:-}" ] ;;
   *' exec -T postgres '*server_version_num*) echo "${PG_CHECK:-18|t}" ;;
   *' exec -T app gym-app auto-update check') cat "$FIXTURES/check" ;;
   # NO_FOLDER: an app from before --folder refuses it.
@@ -2011,7 +2026,7 @@ for check in "pull $T1" "run --rm --network none --read-only --cap-drop ALL --se
 done
 called "up -d --no-deps --pull never --wait --wait-timeout $tunnel_started"
 [ "$(line_of '60 caddy IMAGE')" -lt "$(line_of "$tunnel_started")" ]
-[ "$(line_of "$tunnel_started")" -lt "$(line_of 'inspect tunnel-1 ')" ]
+[ "$(line_of "$tunnel_started")" -lt "$(grep -n '^inspect tunnel-1 ' "$CALLS" | tail -n 1 | cut -d: -f1)" ]
 # The image it ran before goes, and the pulled one is listed.
 called "image rm $(infra_digest 8)"
 printf '%s\n' "$(infra_digest 4)" "$(infra_digest 7)" "$(infra_digest 9)" | cmp -s - "$case_dir/infrastructure-pulled.txt"
@@ -2086,7 +2101,7 @@ with_tunnel_image "$T1"
 cp "$case_dir/.env" "$temporary/env-before"
 expect_status 1 TUNNEL_STATE=stopped FAIL_AT=caddy_up --patch --now
 recorded "--result rolled_back --reason infrastructure_failed --from v1.2.3 --to v1.2.5 --failures 1"
-called "$restored"; never 'ps -a -q tunnel'
+called "$restored"
 no_tunnel_start
 grep -v '^COMPOSE_FILE=' "$case_dir/.env" | cmp -s - "$temporary/env-before"
 
@@ -2100,12 +2115,47 @@ for failure in none tunnel_up; do
   expect_status 0 TUNNEL_STATE=restarting FAIL_AT=$failure --patch --now
   recorded "--result updated --from v1.2.3 --to v1.2.5"
   called "up -d --no-deps --pull never tunnel IMAGE=configured POSTGRES_IMAGE=unset CADDY_IMAGE=unset TUNNEL_IMAGE=$T1"
-  never 'inspect tunnel-1 '; never "$restored"; never "$restored_tunnel"
+  never "$tunnel_started"; never "$restored"; never "$restored_tunnel"
   grep -qx "TUNNEL_IMAGE=$T1" "$case_dir/.env"
   grep -qxF "The tunnel keeps restarting, so it is started on $T1 without checking that it keeps running there." "$temporary/output"
   if [ "$failure" = tunnel_up ]; then grep -qF "did not start on $T1 either; the update goes on." "$temporary/output"; fi
   [ ! -e "$case_dir/.infrastructure-update" ]
 done
+# So is one whose loop is between two restarts when the update looks: it runs, but it restarted before, and doesn't keep
+# running while the update watches it.
+for tunnel_state in looping ending; do
+  make_install "tunnel-$tunnel_state"
+  with_tunnel
+  with_images "$P1" "$C1"
+  with_tunnel_image "$T1"
+  expect_status 0 TUNNEL_STATE=$tunnel_state FAIL_AT=tunnel_settle --patch --now
+  recorded "--result updated --from v1.2.3 --to v1.2.5"
+  called "up -d --no-deps --pull never tunnel IMAGE=configured POSTGRES_IMAGE=unset CADDY_IMAGE=unset TUNNEL_IMAGE=$T1"
+  never "$tunnel_started"; never "$restored"
+  grep -qx "TUNNEL_IMAGE=$T1" "$case_dir/.env"
+  grep -qxF "The tunnel keeps restarting, so it is started on $T1 without checking that it keeps running there." "$temporary/output"
+done
+# One that restarted long ago and has run since is no loop, nor is one its owner restarts while the update watches it: its
+# new image is checked, and fails the update.
+for tunnel_state in recovered restarted_by_hand; do
+  make_install "tunnel-$tunnel_state"
+  with_tunnel
+  with_images "$P1" "$C1"
+  with_tunnel_image "$T1"
+  expect_status 1 TUNNEL_STATE=$tunnel_state FAIL_AT=tunnel_settle --patch --now
+  recorded "--result rolled_back --reason infrastructure_failed --from v1.2.3 --to v1.2.5 --failures 1"
+  called "$tunnel_started"; called "$restored_tunnel"
+  no_line TUNNEL_IMAGE
+done
+# One its owner stops while the update watches it stays stopped, and starts on the new image later.
+make_install tunnel-stopped-by-hand
+with_tunnel
+with_images "$P1" "$C1"
+with_tunnel_image "$T1"
+expect_status 0 TUNNEL_STATE=stopped_by_hand --patch --now
+recorded "--result updated --from v1.2.3 --to v1.2.5"
+no_tunnel_start
+grep -qx "TUNNEL_IMAGE=$T1" "$case_dir/.env"
 
 # The tunnel doesn't start on its new image, or doesn't keep running: PostgreSQL and Caddy, then the tunnel, go back to
 # the images .env names before the previous app starts, and .env keeps every image it named. A tunnel that exits at once
@@ -2148,7 +2198,7 @@ with_tunnel_image "$T1"
 expect_status 1 FAIL_AT=infra_restore --patch --now
 grep -qxF 'Could not start PostgreSQL and Caddy on their previous images.' "$temporary/output"
 recorded "--result failed --reason rollback_failed --from v1.2.3 --to v1.2.5 --failures 1"
-called "$restored"; never 'ps -a -q tunnel'
+called "$restored"
 no_tunnel_start
 
 # A tunnel image that can't be pulled, or fails its check, skips the update before anything stops.
@@ -2202,6 +2252,23 @@ expect_status 1 FAIL_AT=infra_restore --patch
 grep -qxF 'PostgreSQL or Caddy did not start on the images .env names. Fix the error above and run update.sh again.' "$temporary/output"
 called "$restored"; no_tunnel_start
 grep -qx tunnel "$case_dir/.infrastructure-update"
+# A tunnel still to be tried again when an update that moves PostgreSQL or Caddy fails: that update's own marker and
+# restore keep naming the tunnel, so a later run still starts it.
+for failure in postgres_up caddy_up; do
+  make_install "tunnel-marker-$failure"
+  with_tunnel
+  with_images "$P1" "$C1"
+  printf 'tunnel\n' > "$case_dir/.infrastructure-update"
+  expect_status 1 TUNNEL_EXITS=1 FAIL_AT=$failure --patch --now
+  recorded "--result rolled_back --reason infrastructure_failed --from v1.2.3 --to v1.2.5 --failures 1"
+  [ "$(grep -c "$restored_tunnel" "$CALLS")" -eq 2 ]
+  called " 90 app IMAGE=$PREVIOUS_ID"
+  grep -qx tunnel "$case_dir/.infrastructure-update"
+  : > "$CALLS"
+  expect_status 0 --patch
+  called "$restored_tunnel"
+  [ ! -e "$case_dir/.infrastructure-update" ]
+done
 
 # A compose.yaml naming its own tunnel image keeps it; PostgreSQL and Caddy still move, and the override has no tunnel.
 make_install tunnel-own-image
@@ -3322,6 +3389,45 @@ grep -qF 'Could not write .env, so the updater stays on its image' "$temporary/o
 called "image rm sha256:${updater_v5##*@sha256:}"
 no_updater_pin
 never '^run -d '
+# An install that left the nightly channel waits for a stable release, and its nights retry the move too: to the image the
+# running nightly's manifest names, which only the prerelease key signs. Once a night, never an image that didn't keep
+# running, and nothing for an updater that runs it. The night's result and exit status stay.
+updater_n3="ghcr.io/example/updater:v1.2.0-nightly.3@sha256:$(printf '7%.0s' $(seq 64))"
+updater_n2="ghcr.io/example/updater:v1.2.0-nightly.2@${updater_v3##*@}"
+nightly_updater_digest="UPDATER_REPO_DIGEST=ghcr.io/example/updater@${updater_n3##*@}"
+nightly_updater_manifest() { # KEY: the running nightly's manifest, which names its updater's image, signed with KEY
+  tag_manifest v1.2.0-nightly.3 c
+  printf 'updater_image=%s\n' "$updater_n3" >> "$FIXTURES/v1.2.0-nightly.3.manifest"
+  openssl pkeyutl -sign -inkey "$1" -rawin -in "$FIXTURES/v1.2.0-nightly.3.manifest" -out "$FIXTURES/v1.2.0-nightly.3.manifest.sig"
+}
+waiting_night() { # DAY [NAME=VALUE...]: that night's run on the nightly, which waits for a stable release
+  night "$1" CURRENT_LABEL=1.2.0-nightly.3 "UPDATER_RUNNING=$updater_n2" "$nightly_updater_digest" ${2:+"$2"}
+  recorded '--result skipped --reason waiting_for_stable --from v1.2.0-nightly.3'
+}
+updater_install updater-retry-waiting
+cp "$temporary/release/prerelease-public.pem" "$case_dir/prerelease-signing.pem"
+nightly_updater_manifest "$temporary/release/key.pem"
+waiting_night 2026-11-04
+grep -qF 'could not be used (signature_invalid).' "$temporary/output"
+not_retried
+no_updater_pin
+nightly_updater_manifest "$temporary/release/prerelease.pem"
+night 2026-11-04 CURRENT_LABEL=1.2.0-nightly.3 "UPDATER_RUNNING=$updater_n2" "$nightly_updater_digest"
+not_retried; never 'curl '
+printf 'updater_kept=%s\n' "$updater_n3" >> "$case_dir/auto-update.state"
+waiting_night 2026-11-05
+grep -qF "The updater's image $updater_n3 did not keep running before" "$temporary/output"
+not_retried
+sed -i '/^updater_kept=/d' "$case_dir/auto-update.state"
+waiting_night 2026-11-06 "UPDATER_RUNNING=$updater_n3"
+not_retried; never 'curl '
+waiting_night 2026-11-07
+grep -qx "UPDATER_IMAGE=$updater_n3" "$case_dir/.env"
+grep -qxF "The updater is older than v1.2.0-nightly.3; trying its move to $updater_n3 again." "$temporary/output"
+called " updater-replace $case_dir updater-1 $updater_n3 Automatic patch update: skipped, waiting_for_stable (running v1.2.0-nightly.3, newest -)"
+pinned ghcr.io/example/app:v1.2.3
+[ "$(wc -l < "$RECORDS")" -eq 4 ]
+rm -f "$FIXTURES/v1.2.0-nightly.3.manifest" "$FIXTURES/v1.2.0-nightly.3.manifest.sig"
 
 # --- The updater container's own scripts (PLAINGYM_INSTALL_ROOT) -----------------------------------------------------
 # own_install NAME: the install's folder with an earlier release's updater files in it, which say so when they run, and
@@ -3445,22 +3551,78 @@ never 'auto-update check --folder loose IMAGE='
 own_run 0 NO_UPDATER_FLAG=1 UPDATER_FOLDER=loose --request
 called 'auto-update check --folder loose IMAGE='
 never 'auto-update check IMAGE='
-# A running release whose manifest this updater doesn't understand: that release's own updater takes the night's run
-# again, and moves the updater.
-own_install own-retry-outdated
-own_dir=$case_dir
-case_dir="$temporary/own-retry-source"
-mkdir "$case_dir"
-cp "$own_scripts/update.sh" "$own_scripts/lib.sh" "$own_scripts/release-signing.pem" "$own_dir/compose.yaml" "$case_dir/"
+# A running release whose manifest this updater doesn't understand: that release's own updater moves the updater, and only
+# that. The night keeps the one result and exit status the first run gave, which the move carries.
+outdated_install() { # NAME: an install on v1.2.5, whose manifest its v1.2.3 updater can't read
+  own_install "$1"
+  own_dir=$case_dir
+  case_dir="$temporary/$1-source"
+  mkdir "$case_dir"
+  cp "$own_scripts/update.sh" "$own_scripts/lib.sh" "$own_scripts/release-signing.pem" "$own_dir/compose.yaml" "$case_dir/"
+  self_release v1.2.5 3 3
+  printf 'updater_image=%s\n' "$updater_v5" >> "$FIXTURES/v1.2.5.manifest"
+  self_sign v1.2.5
+  case_dir=$own_dir
+  sed -i 's/^updater_version=$/updater_version=v1.2.3/' "$own_scripts/lib.sh"
+  sed -i "s#^APP_IMAGE=.*#APP_IMAGE=$target#" "$case_dir/.env"
+  : > "$RECORDS"
+}
+results_are() { [ "$(wc -l < "$RECORDS")" -eq "$1" ] || { echo "Expected $1 results." >&2; cat "$RECORDS" >&2; exit 1; }; }
+outdated_install own-retry-outdated
+own_run 0 "UPDATER_RUNNING=$updater_v3" "$updater_digest" --patch
+recorded '--result up_to_date --from v1.2.5'
+results_are 1
+[ "$(generations)" -eq 1 ]
+retried
+[ "$(grep -c '^Automatic patch update: ' "$temporary/output")" -eq 1 ]
+called " updater-replace $case_dir updater-1 $updater_v5 Automatic patch update: up to date (v1.2.5; no newer patch)"
+# What holds the updater back is said each night, and each night still has one result: an own Compose file that names its
+# image, and an image that didn't keep running. A night whose check fails is one failed night, and two are two.
+for held_by in own kept failed; do
+  outdated_install "own-outdated-$held_by"
+  held_status=0; held_setting=; held_record='--result up_to_date --from v1.2.5'
+  case "$held_by" in
+    own) printf 'services: {}\n' > "$case_dir/compose.override.yaml"
+      held_setting=UPDATER_CONFIG=own; held_line="This install's own Compose files name an image for the updater, so it stays on its image." ;;
+    kept) printf 'updater_kept=%s\n' "$updater_v5" > "$case_dir/auto-update.state"
+      held_line="The updater's image $updater_v5 did not keep running before, so the updater stays on its image until the next release." ;;
+    failed) held_status=1; held_setting=FAIL_AT=releases; held_record='--result skipped --reason release_list_unavailable --from v1.2.5'
+      held_line="Once this run ends, the updater moves to $updater_v5." ;;
+  esac
+  held_nights=0
+  for held_day in 2026-11-04 2026-11-05; do
+    held_nights=$((held_nights + 1))
+    own_run "$held_status" "FAKE_DAY=$held_day" "UPDATER_RUNNING=$updater_v3" "$updater_digest" ${held_setting:+"$held_setting"} --patch
+    recorded "$held_record"
+    results_are "$held_nights"
+    [ "$(generations)" -eq "$held_nights" ]
+    grep -qxF "$held_line" "$temporary/output"
+    # The same night's later hours do nothing.
+    own_run 0 "FAKE_DAY=$held_day" FAKE_HOUR=04 "UPDATER_RUNNING=$updater_v3" "$updater_digest" ${held_setting:+"$held_setting"} --patch
+    results_are "$held_nights"
+  done
+done
+# So on an install whose updater still runs the folder's scripts, where the server's restart comes once, after the move
+# has started, and the folder's own update.sh and lib.sh are back.
+updater_install outdated-restart
 self_release v1.2.5 3 3
 printf 'updater_image=%s\n' "$updater_v5" >> "$FIXTURES/v1.2.5.manifest"
 self_sign v1.2.5
-case_dir=$own_dir
-sed -i 's/^updater_version=$/updater_version=v1.2.3/' "$own_scripts/lib.sh"
 sed -i "s#^APP_IMAGE=.*#APP_IMAGE=$target#" "$case_dir/.env"
-own_run 0 "UPDATER_RUNNING=$updater_v3" "$updater_digest" --patch
+sed -i 's/^updater_version=$/updater_version=v1.2.3/' "$case_dir/lib.sh"
+cp "$case_dir/lib.sh" "$temporary/install-lib.sh"
+: > "$RESTART_FILES_ROOT/var/run/reboot-required"
+expect_status 0 FAKE_HOUR=02 "UPDATER_RUNNING=$updater_v3" "$updater_digest" --patch
 recorded '--result up_to_date --from v1.2.5'
+results_are 1
 [ "$(generations)" -eq 1 ]
 retried
+stamped_kept
+restarts_are 1
+[ "$(line_of '^run -d ')" -lt "$(line_of '^systemctl reboot')" ]
+expect_status 0 FAKE_HOUR=03 "UPDATER_RUNNING=$updater_v3" "$updater_digest" --patch
+results_are 1
+restarts_are 1
+rm "$RESTART_FILES_ROOT/var/run/reboot-required"
 
 echo 'PASS:patch selection,signature, digest and migration checks, setting off, skipped snapshot, rollback, window, pending results; signed host generations, tampering, partial failure, interruption and rollback; PostgreSQL and Caddy image updates, checks, restores and the marker, pulled images that never ran, a failed restore after a killed automatic update, and an edited compose.yaml image line; the tunnel'"'"'s image, moved only where compose.yaml has its service and started only where it ran, its failed swap, restore and marker, and one in a restart loop; the nightly channel; the updater updating itself, labels it does not understand, and restoring the old updater; Update now (--request), its refusals and their trigger, its settle and rollback, its failed rollbacks and their recovery reported once, its marker beside a recovery record, and an interrupted nightly run it finishes; Update now'"'"'s marker, reported as Update now by the run that finishes it, an update by hand settling its attempt included; the updater'"'"'s move to a release'"'"'s image, its record and the run'"'"'s result, the images it leaves, a move cut short, also with no updater container, an unreported record a wait keeps, a container that can'"'"'t remove itself, and a move that can'"'"'t write in the folder; a missed move, tried again by a later nightly run; the updater container'"'"'s own scripts and key, whatever the project folder holds.'

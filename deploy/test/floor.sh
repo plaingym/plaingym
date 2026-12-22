@@ -62,7 +62,7 @@ case "$*" in
   *' --entrypoint cloudflared '*) echo 'cloudflared version 2026.12.1 (built 2026-12-10-1200 UTC)' ;;
   *' up -d '*' postgres caddy'|*' up -d '*' postgres caddy tunnel'|*' up -d '*' postgres'|*' up -d '*' caddy'|*' up -d '*' tunnel') ;;
   *' ps -q caddy') echo caddy-1 ;;
-  *' ps -q tunnel'|*' ps -q --status running tunnel'|*' ps -a -q tunnel') echo tunnel-1 ;;
+  *' ps -q tunnel'|*' ps -a -q tunnel') echo tunnel-1 ;;
   'inspect caddy-1 '*|'inspect tunnel-1 '*) echo 'running 0' ;;
   *' exec -T postgres '*server_version_num*) echo '18|t' ;;
   "image inspect "*" --format {{.Id}}")

@@ -33,7 +33,12 @@ own_scripts=false
 # An updater that updated itself (self_update below) runs the new update.sh with the update lock still held on fd 9 and
 # its release in PLAINGYM_SELF_UPDATE; that run keeps the lock instead of opening it again.
 self_label=${PLAINGYM_SELF_UPDATE:-}
-unset PLAINGYM_SELF_UPDATE
+# Set by updater_retry for the update.sh it hands over to: the exit status and the result line of the night's run, which
+# has reported already. That update.sh then only moves the updater (below, "The updater's own move").
+night_status=${PLAINGYM_NIGHT_STATUS:-}
+night_result=${PLAINGYM_NIGHT_RESULT:-}
+unset PLAINGYM_SELF_UPDATE PLAINGYM_NIGHT_STATUS PLAINGYM_NIGHT_RESULT
+case "$night_status" in *[!0-9]*|????*) night_status= ;; esac
 # Compare resolved paths: ROOT keeps any symbolic link in the install's path, and /proc never does.
 self_lock_fd=$(readlink "/proc/$$/fd/9" 2>/dev/null || true)
 if [ -z "$self_label" ] || [ -z "$self_lock_fd" ] || [ "$self_lock_fd" != "$(readlink -f "$ROOT/.update.lock" 2>/dev/null || true)" ]; then
@@ -527,7 +532,8 @@ swap_image() { # TARGET
   stage=startup
   # The snapshot above ran on the old PostgreSQL, and the app is stopped.
   if [ -n "$infra_postgres" ]; then
-    : > "$INFRA"
+    # Appended to, here and for Caddy: a tunnel an earlier run left to be tried again stays named in the marker.
+    : >> "$INFRA"
     infra_started=true
     infra_step=postgres
     POSTGRES_IMAGE="$infra_postgres" compose up -d --no-deps --pull never --wait --wait-timeout 120 postgres
@@ -540,7 +546,7 @@ swap_image() { # TARGET
   # The unattended runs, the nightly one and Update now, wait for the start to settle; an update by hand doesn't.
   if [ "$patch" = true ] || [ "$owner_request" = true ]; then settle "$1"; fi
   if [ -n "$infra_caddy" ]; then
-    : > "$INFRA"
+    : >> "$INFRA"
     infra_started=true
     infra_step=caddy
     CADDY_IMAGE="$infra_caddy" compose up -d --no-deps --pull never --wait --wait-timeout 60 caddy
@@ -706,11 +712,13 @@ infrastructure_plan() { # MANIFEST
     # Only a tunnel container that runs now, or one in a restart loop, is recreated on the new image: naming the service
     # starts it, even in a route its profile leaves off. TUNNEL_IMAGE moves either way, so the tunnel route starts the
     # new image. One in a restart loop isn't checked there: the loop isn't the new image's doing.
-    if [ -n "$(compose ps -a -q --status restarting tunnel 2>/dev/null)" ]; then
-      infra_tunnel_restarting=true
-      echo "The tunnel keeps restarting, so it is started on $infra_tunnel without checking that it keeps running there."
-    elif [ -n "$(compose ps -q --status running tunnel 2>/dev/null)" ]; then infra_tunnel_running=true
-    else echo "The tunnel isn't running, so it isn't started; it runs $infra_tunnel once the tunnel route starts it."; fi
+    case "$(infrastructure_tunnel_state)" in
+      restarting)
+        infra_tunnel_restarting=true
+        echo "The tunnel keeps restarting, so it is started on $infra_tunnel without checking that it keeps running there." ;;
+      running) infra_tunnel_running=true ;;
+      *) echo "The tunnel isn't running, so it isn't started; it runs $infra_tunnel once the tunnel route starts it." ;;
+    esac
   fi
   settle_infrastructure_pulls
   for infra_new in "$infra_postgres" "$infra_caddy" "$infra_tunnel"; do
@@ -755,6 +763,29 @@ infrastructure_plan() { # MANIFEST
         && printf 'COMPOSE_FILE=%s\n' "${infra_listed:-compose.yaml}:infrastructure-images.yaml" >> "$ROOT/.env.infrastructure-next" \
         && env_install "$ROOT/.env.infrastructure-next" COMPOSE_FILE; } \
         || { rm -f "$ROOT/.env.infrastructure-next"; return 1; } ;;
+  esac
+}
+# The tunnel's container before an update moves it: running, restarting (in a restart loop) or stopped (none too). A loop
+# is `running` between two restarts, so one that runs but has restarted before is watched for as long as its new image
+# would be (infrastructure_settle): one that doesn't get through that now can't be expected to there. One that does, such
+# as a tunnel that restarted once long ago, keeps the check of its new image.
+infrastructure_tunnel_state() {
+  infra_container=$(compose ps -a -q tunnel 2>/dev/null | head -n 1) || infra_container=
+  [ -n "$infra_container" ] || { echo stopped; return 0; }
+  infra_state=$(docker inspect "$infra_container" --format '{{.State.Status}} {{.RestartCount}}' 2>/dev/null) || infra_state=
+  case "$infra_state" in
+    'running 0') ;;
+    running\ *)
+      infra_state_before=$infra_state
+      sleep "${UPDATE_INFRA_SETTLE_SECONDS:-10}"
+      infra_state=$(docker inspect "$infra_container" --format '{{.State.Status}} {{.RestartCount}}' 2>/dev/null) || infra_state=
+      # Someone starting it again meanwhile sets its count back to 0, and one they stopped isn't running: no loop either.
+      case "$infra_state" in "$infra_state_before"|'running 0') ;; running\ *) infra_state=restarting ;; esac ;;
+  esac
+  case "$infra_state" in
+    running\ *) echo running ;;
+    restarting*) echo restarting ;;
+    *) echo stopped ;;
   esac
 }
 infrastructure_database_check() { # PostgreSQL answers on major 18, with the collation version its database recorded.
@@ -953,7 +984,7 @@ updater_fetch() { # Pulls and checks updater_new, and sets updater_next to it; s
 # names. Whatever the night's result: a release signed with a new key is refused by the very updater that missed it. An
 # image that didn't keep running (updater_replace_report) waits for the next release, or the owner's run with --now. The
 # night's own check limits it to once a night; nothing here changes the run's result or its exit status.
-updater_retry() {
+updater_retry() { # STATUS: the exit status the run ends with
   [ "$updater_retry_ready" = true ] || return 0
   updater_next=
   updater_named || return 0
@@ -970,8 +1001,13 @@ updater_retry() {
   if valid_published_version "$retry_tag" && version_at_least "$retry_tag" "$from_version"; then return 0; fi
   signing_key=$(release_key_for "$from_version")
   if ! fetch_manifest "$from_version"; then
-    # A manifest only a newer updater reads: that release's own updater takes the night's run again, and this retry.
-    [ "$problem" != updater_outdated ] || self_update_night "$from_version"
+    # A manifest only a newer updater reads: that release's own updater takes this retry, and nothing else of the night.
+    # It gets the exit status and the result this run has reported, for its own end and the moved updater's log.
+    if [ "$problem" = updater_outdated ]; then
+      export PLAINGYM_NIGHT_STATUS="$1" PLAINGYM_NIGHT_RESULT="$run_result"
+      self_update_night "$from_version"
+      unset PLAINGYM_NIGHT_STATUS PLAINGYM_NIGHT_RESULT
+    fi
     echo "The updater is older than $from_version, and the signed manifest that names its image could not be used ($problem). A later nightly check tries again." >&2
     return 0
   fi
@@ -1337,7 +1373,7 @@ finish() { # RESULT REASON [STATUS]: report and stop. Expected situations exit 0
   # A chosen nightly that is held back or fails a later check still names the newer ones refused or held that night.
   [ "$refusals_follow" = false ] || refused_report "$from_version"
   send_results
-  updater_retry || true
+  updater_retry "${3:-0}" || true
   exit "${3:-0}"
 }
 # A release whose automatic attempts failed twice (rolled back or failed, an interrupted run too) waits for a newer patch
@@ -2093,6 +2129,21 @@ fi
 restart_ready=true
 # The run an updater that updated itself started is tonight's run, already in the window.
 if [ "$now" = false ] && [ "$self_updated" = false ] && [ -n "$timezone" ] && ! due "$timezone" "$window_start"; then exit 0; fi
+repository=$(read_env RELEASE_REPOSITORY)
+[ -n "$repository" ] || repository=plaingym/plaingym
+# The updater's own move, handed over by the run that took the night and reported its result (updater_retry): only that,
+# with no check, no result and that run's exit status. The exit handler still restarts a server that needs it, which the
+# run that handed over left to this one.
+if [ "$self_updated" = true ] && [ -n "$night_status" ]; then
+  run_result=$night_result
+  from_version=$(image_version "$current")
+  from_version=${from_version%%+*}
+  if valid_published_version "$from_version" && valid_repository "$repository"; then
+    updater_retry_ready=true
+    updater_retry "$night_status" || true
+  fi
+  exit "$night_status"
+fi
 if [ "$answered" = false ]; then
   [ "$app_up" = true ] || echo 'The app is not running.' >&2
   finish skipped check_failed 1
@@ -2115,13 +2166,13 @@ if "$published" "$version"; then from_version=$version; fi
 if [ "$from_version" = - ] && [ "$channel" = stable ] && nightly_version "$version"; then
   # Only the checked version goes in the result, without any build metadata after it.
   from_version=${version%%+*}
+  # The updater's own move is tried again here too, from the running nightly's manifest.
+  ! valid_repository "$repository" || updater_retry_ready=true
   finish skipped waiting_for_stable
 fi
 [ "$from_version" != - ] || finish skipped version_unknown 1
 [ "$from_version" != v0.0.0 ] || finish skipped version_unknown 1
 
-repository=$(read_env RELEASE_REPOSITORY)
-[ -n "$repository" ] || repository=plaingym/plaingym
 valid_repository "$repository" || finish skipped release_list_unavailable 1
 # Every result from here on that isn't an update leaves the app on its release, so the updater's own move is tried again
 # after it where it didn't happen.
