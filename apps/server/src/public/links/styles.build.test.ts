@@ -54,11 +54,14 @@ describe('public stylesheet sources', () => {
     expect(css).toContain('::-webkit-details-marker');
   });
 
-  it("compiles the child variants that give a design's extra pages their headings and lists", async () => {
+  it("compiles the variants that give a design's extra pages their headings and lists at any depth, outside built-in blocks", async () => {
     const css = await stylesheet([fileURLToPath(new URL('../../modules/website/site.page.ts', import.meta.url))]);
     for (const [element, utility] of [['h2', 'text-2xl'], ['h2', 'font-bold'], ['h3', 'text-xl'], ['h3', 'font-semibold'],
-      ['ol', 'list-decimal'], ['ol', 'pl-6'], ['ul', 'list-disc'], ['ul', 'pl-6']])
-      expect(css).toContain(`.\\[\\&\\>${element}\\]\\:${utility}`);
+      ...['h4', 'h5', 'h6'].flatMap(h => [[h, 'text-lg'], [h, 'font-semibold']]),
+      ['ol', 'list-decimal'], ['ol', 'pl-6'], ['ul', 'list-disc'], ['ul', 'pl-6']]) {
+      // A descendant selector that skips everything inside a block, adding no specificity for that exception.
+      expect(css).toContain(`.\\[\\&_${element}\\]\\:not-in-\\[\\.pg-block\\]\\:${utility} ${element}:not(:where(:is(.pg-block)) *) {`);
+    }
   });
 
   it('keeps the staff invitation layout classes even without any other page', async () => {

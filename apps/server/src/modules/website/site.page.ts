@@ -389,6 +389,16 @@ function contactPage(input: SitePageInput) {
         !phone && !email ? h('p', { class: 'pg-empty font-semibold' }, text('noContact')) : null)),
     calls(input, true)];
 }
+/** A plain look for an extra page's own headings and lists at any depth; a built-in block keeps its own. */
+const pageText = [
+  '[&_h2]:not-in-[.pg-block]:text-2xl [&_h2]:not-in-[.pg-block]:font-bold',
+  '[&_h3]:not-in-[.pg-block]:text-xl [&_h3]:not-in-[.pg-block]:font-semibold',
+  '[&_h4]:not-in-[.pg-block]:text-lg [&_h4]:not-in-[.pg-block]:font-semibold',
+  '[&_h5]:not-in-[.pg-block]:text-lg [&_h5]:not-in-[.pg-block]:font-semibold',
+  '[&_h6]:not-in-[.pg-block]:text-lg [&_h6]:not-in-[.pg-block]:font-semibold',
+  '[&_ol]:not-in-[.pg-block]:list-decimal [&_ol]:not-in-[.pg-block]:pl-6',
+  '[&_ul]:not-in-[.pg-block]:list-disc [&_ul]:not-in-[.pg-block]:pl-6',
+].join(' ');
 /**
  * One of the design's extra pages: its title as the heading, the gym's HTML, and the calls to action. Under the default
  * theme the HTML's own headings, lists and tables get a plain look; a wide table scrolls inside itself.
@@ -397,7 +407,7 @@ function extraPage(input: SitePageInput) {
   const page = input.site.design?.page;
   if (!page) return [];
   return [h('h1', { class: pageTitle + ' break-words' }, page.title),
-    partial(input, page.part, 'div', 'pg-partial pg-partial-page min-w-0 space-y-4 break-words [&>h2]:text-2xl [&>h2]:font-bold [&>h3]:text-xl [&>h3]:font-semibold [&>ol]:list-decimal [&>ol]:pl-6 [&>ul]:list-disc [&>ul]:pl-6 [&_p_a]:underline [&_table]:block [&_table]:max-w-full [&_table]:overflow-x-auto'),
+    partial(input, page.part, 'div', 'pg-partial pg-partial-page min-w-0 space-y-4 break-words ' + pageText + ' [&_p_a]:underline [&_table]:block [&_table]:max-w-full [&_table]:overflow-x-auto'),
     calls(input)];
 }
 /** Each built-in block's container, written in full. */
