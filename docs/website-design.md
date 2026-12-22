@@ -71,7 +71,8 @@ A **warning** never stops you. There are two kinds:
 * **A name the website doesn't promise.** A selector such as `.hero` or `#prices` names a class or ID that is not in
   the [structure contract](../apps/server/src/modules/website/README.md#structure-contract) and that your draft's
   own HTML doesn't use, so it may style nothing, or stop working after an update. Use the `pg-` names, your own
-  HTML's names, or plain elements such as `h1` and `a`.
+  HTML's names, or plain elements such as `h1` and `a`. You also get this warning for `.pg-source`, the strip
+  holding the [Source code link](#the-source-code-link): the app styles it, so your rules do nothing to it.
 * **Text that may be hard to read.** A rule states both a text color and a background color whose contrast is under
   WCAG AA (4.5 to 1, or 3 to 1 for large text). Only colors stated together in one rule can be checked: check the
   rest by eye.

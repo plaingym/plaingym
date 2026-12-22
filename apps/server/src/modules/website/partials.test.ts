@@ -35,6 +35,12 @@ describe('a gym\'s HTML part', () => {
       + '<ul><li value="2">One</li></ul><table><tr><th scope="col" colspan="2">A</th></tr></table><details open=""><summary>More</summary>Text</details></div>');
   });
 
+  it('repeats a list\'s type where a stylesheet can tell its case apart, and takes no such attribute from the gym', () => {
+    expect(render('<ol type="a"><li>x</li></ol><ol type="I" start="4"></ol><ol></ol>'))
+      .toBe('<ol type="a" data-list="a"><li>x</li></ol><ol type="I" data-list="I" start="4"></ol><ol></ol>');
+    expect(refusal('<ol data-list="a"></ol>')).toMatchObject({ reason: 'attribute', detail: 'data-list' });
+  });
+
   it('fills text placeholders escaped, addresses the app made, and blocks with the app\'s markup', () => {
     const page = render('<section><h1>{{gym.name}}</h1><p>Call {{ gym.phone }}{{gym.tagline}}</p><a href="{{links.join}}">Join</a>'
       + '<a href=" {{links.privates}} ">Privates</a><img src="{{gym.logo}}" alt="{{gym.name}} logo">{{schedule}}<div>{{plans}}</div>{{actions}}</section>', upload('page'));

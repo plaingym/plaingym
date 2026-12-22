@@ -54,9 +54,27 @@ describe('public stylesheet sources', () => {
     expect(css).toContain('::-webkit-details-marker');
   });
 
+  it("compiles the variants that space, underline and number a design's extra pages at any depth, outside built-in blocks", async () => {
+    const css = await stylesheet([fileURLToPath(new URL('../../modules/website/site.page.ts', import.meta.url))]);
+    const skip = ':not(:where(:is(.pg-block)) *)';
+    for (const element of ['section', 'article', 'aside', 'nav', 'blockquote', 'figure', 'li', 'dd', 'td', 'th'])
+      expect(css).toContain(`:where(.\\[\\&_${element}\\]\\:not-in-\\[\\.pg-block\\]\\:space-y-4 ${element}${skip} > :not(:last-child)) {`);
+    // A closed `details` still holds its content after the `summary`, so only an open one is spaced.
+    expect(css).toContain(`:where(.\\[\\&_details\\[open\\]\\]\\:not-in-\\[\\.pg-block\\]\\:space-y-4 details[open]${skip} > :not(:last-child)) {`);
+    expect(css).not.toContain(`details${skip} > :not(:last-child)`);
+    // A block's own container is a `div`, so that rule skips it too.
+    expect(css).toContain(`:where(.\\[\\&_div\\]\\:not-\\[\\.pg-block\\]\\:not-in-\\[\\.pg-block\\]\\:space-y-4 div:not(:is(.pg-block))${skip} > :not(:last-child)) {`);
+    expect(css).toContain(`.\\[\\&_a\\]\\:not-in-\\[\\.pg-block\\]\\:underline a${skip} {`);
+    for (const [type, style] of [['a', 'lower-alpha'], ['A', 'upper-alpha'], ['i', 'lower-roman'], ['I', 'upper-roman']]) {
+      const selector = `.\\[\\&_ol\\[data-list\\=${type}\\]\\]\\:not-in-\\[\\.pg-block\\]\\:list-\\[${style}\\] ol[data-list=${type}]${skip} {`;
+      expect(css).toContain(selector);
+      expect(css.slice(css.indexOf(selector), css.indexOf('}', css.indexOf(selector)))).toContain(`list-style-type: ${style};`);
+    }
+  });
+
   it("compiles the variants that give a design's extra pages their headings and lists at any depth, outside built-in blocks", async () => {
     const css = await stylesheet([fileURLToPath(new URL('../../modules/website/site.page.ts', import.meta.url))]);
-    for (const [element, utility] of [['h2', 'text-2xl'], ['h2', 'font-bold'], ['h3', 'text-xl'], ['h3', 'font-semibold'],
+    for (const [element, utility] of [['h1', 'text-3xl'], ['h1', 'font-bold'], ['h2', 'text-2xl'], ['h2', 'font-bold'], ['h3', 'text-xl'], ['h3', 'font-semibold'],
       ...['h4', 'h5', 'h6'].flatMap(h => [[h, 'text-lg'], [h, 'font-semibold']]),
       ['ol', 'list-decimal'], ['ol', 'pl-6'], ['ul', 'list-disc'], ['ul', 'pl-6']]) {
       // A descendant selector that skips everything inside a block, adding no specificity for that exception.

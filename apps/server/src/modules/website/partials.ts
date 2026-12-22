@@ -226,6 +226,8 @@ export function compilePart(source: string, check: PartCheck): CompiledPart {
       if (rule !== 'text' && !rule.test(value)) refusePart('attribute', line, attribute);
       if (attribute === 'target') blank = true;
       emit(` ${attribute}="`); attributeText(attribute, value, line); emit('"');
+      // A list's `type` again, for a stylesheet: CSS matches `type` without regard to case, so `a` and `A` look alike.
+      if (name === 'ol' && attribute === 'type') emit(` data-list="${escapeHtml(value)}"`);
     }
     if (blank) emit(' rel="noopener noreferrer"');
     emit('>');

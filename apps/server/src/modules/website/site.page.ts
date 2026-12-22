@@ -389,8 +389,20 @@ function contactPage(input: SitePageInput) {
         !phone && !email ? h('p', { class: 'pg-empty font-semibold' }, text('noContact')) : null)),
     calls(input, true)];
 }
-/** A plain look for an extra page's own headings and lists at any depth; a built-in block keeps its own. */
+/**
+ * A plain look for an extra page's own headings, lists, links and wrappers at any depth; a built-in block keeps its own.
+ * A block's container is a `div`, so the `div` rule skips it as well as what is inside. A list's `type` is read from
+ * `data-list` (`partials.ts`): CSS matches the `type` attribute without regard to case. A `details` is spaced only
+ * while open: its hidden content still follows the `summary`, so closed it would keep a gap under it.
+ */
 const pageText = [
+  '[&_div]:not-[.pg-block]:not-in-[.pg-block]:space-y-4 [&_section]:not-in-[.pg-block]:space-y-4',
+  '[&_article]:not-in-[.pg-block]:space-y-4 [&_aside]:not-in-[.pg-block]:space-y-4 [&_nav]:not-in-[.pg-block]:space-y-4',
+  '[&_blockquote]:not-in-[.pg-block]:space-y-4 [&_figure]:not-in-[.pg-block]:space-y-4 [&_details[open]]:not-in-[.pg-block]:space-y-4',
+  '[&_li]:not-in-[.pg-block]:space-y-4 [&_dd]:not-in-[.pg-block]:space-y-4',
+  '[&_td]:not-in-[.pg-block]:space-y-4 [&_th]:not-in-[.pg-block]:space-y-4',
+  '[&_a]:not-in-[.pg-block]:underline',
+  '[&_h1]:not-in-[.pg-block]:text-3xl [&_h1]:not-in-[.pg-block]:font-bold',
   '[&_h2]:not-in-[.pg-block]:text-2xl [&_h2]:not-in-[.pg-block]:font-bold',
   '[&_h3]:not-in-[.pg-block]:text-xl [&_h3]:not-in-[.pg-block]:font-semibold',
   '[&_h4]:not-in-[.pg-block]:text-lg [&_h4]:not-in-[.pg-block]:font-semibold',
@@ -398,16 +410,18 @@ const pageText = [
   '[&_h6]:not-in-[.pg-block]:text-lg [&_h6]:not-in-[.pg-block]:font-semibold',
   '[&_ol]:not-in-[.pg-block]:list-decimal [&_ol]:not-in-[.pg-block]:pl-6',
   '[&_ul]:not-in-[.pg-block]:list-disc [&_ul]:not-in-[.pg-block]:pl-6',
+  '[&_ol[data-list=a]]:not-in-[.pg-block]:list-[lower-alpha] [&_ol[data-list=A]]:not-in-[.pg-block]:list-[upper-alpha]',
+  '[&_ol[data-list=i]]:not-in-[.pg-block]:list-[lower-roman] [&_ol[data-list=I]]:not-in-[.pg-block]:list-[upper-roman]',
 ].join(' ');
 /**
  * One of the design's extra pages: its title as the heading, the gym's HTML, and the calls to action. Under the default
- * theme the HTML's own headings, lists and tables get a plain look; a wide table scrolls inside itself.
+ * theme the HTML's own headings, lists, links and tables get a plain look; a wide table scrolls inside itself.
  */
 function extraPage(input: SitePageInput) {
   const page = input.site.design?.page;
   if (!page) return [];
   return [h('h1', { class: pageTitle + ' break-words' }, page.title),
-    partial(input, page.part, 'div', 'pg-partial pg-partial-page min-w-0 space-y-4 break-words ' + pageText + ' [&_p_a]:underline [&_table]:block [&_table]:max-w-full [&_table]:overflow-x-auto'),
+    partial(input, page.part, 'div', 'pg-partial pg-partial-page min-w-0 space-y-4 break-words ' + pageText + ' [&_table]:block [&_table]:max-w-full [&_table]:overflow-x-auto'),
     calls(input)];
 }
 /** Each built-in block's container, written in full. */

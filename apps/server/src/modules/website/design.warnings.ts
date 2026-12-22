@@ -10,7 +10,8 @@ import { maxWebsiteDesignWarnings, type WebsiteDesignWarning } from '@plaingym/s
 import contract from './structure-contract.json' with { type: 'json' };
 
 type ParsedNode = ReturnType<typeof parseDocument>['children'][number];
-const hooks = new Set(contract.hooks.map((entry) => entry.hook));
+/** The hooks a stylesheet can style. The app's guard styles the Source code strip (`pg-source`) over any rule of a design's. */
+const hooks = new Set(contract.hooks.map((entry) => entry.hook).filter((hook) => hook !== 'pg-source'));
 /** The only ID the website's pages carry: the `main` landmark the skip link leads to. */
 const pageIds = new Set(['main']);
 /** WCAG AA asks less of large text: from 24 CSS pixels, or from about 18.66 when bold. */

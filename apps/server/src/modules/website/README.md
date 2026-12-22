@@ -331,7 +331,8 @@ uploads, unnamed by any row.
 
 `design.warnings.ts` reads an accepted stylesheet for what is worth checking, and never refuses: a class or
 ID selector the pages don't promise (not a hook in `structure-contract.json`; `#main` is the one ID) and the
-draft's own HTML doesn't use (the class and ID names in its partials and pages that pass the HTML check), and a
+draft's own HTML doesn't use (the class and ID names in its partials and pages that pass the HTML check;
+`pg-source` counts as not promised, since the app styles that strip over any rule), and a
 rule stating both a text color and a background under WCAG AA (hex, `rgb()`, `hsl()`, common color names and
 the stylesheet's own `:root` variables; a translucent color or an image says nothing). The design state
 carries them for the draft as `warnings`.
@@ -393,7 +394,9 @@ page under the slug of an unreadable one still replaces it (with the new HTML, d
   replaces the home page's opening block's text and photo, on its `pg-hero` section.
 * **Pages**, at most 10 of 32 KiB each, at `/p/<slug>` (lower-case letters, digits and single hyphens,
   up to 40 characters) with a title of up to 40 characters, which the navigation shows. A page
-  renders its title as the `h1`, its HTML, then the app's calls to action.
+  renders its title as the `h1`, its HTML, then the app's calls to action. Under the default theme the
+  HTML's headings, lists, links and tables get a plain look, and elements stacked in a wrapper are spaced,
+  everywhere but inside the app's blocks; a rule of the design's outside a cascade layer wins over it.
 
 The HTML holds placeholders, filled from the app's data when the page renders:
 
@@ -414,7 +417,8 @@ phone, private lessons off, no logo) leaves its link without an `href` and its i
 
 `partials.ts` parses the HTML with htmlparser2 (MIT) and rebuilds it from the tree: element and
 attribute names from an allow-list (text, headings, lists, tables, links, images, `details`), every
-text and attribute value escaped again, comments dropped. It refuses, naming the reason, the line and
+text and attribute value escaped again, comments dropped. An `ol`'s `type` is repeated as `data-list`, which
+the default theme reads (CSS matches `type` without regard to case). It refuses, naming the reason, the line and
 the element or attribute: a whole document (`html`, `head`, `body`, `meta`, `link`, `base`, `header`,
 `footer`, `main`), `script` and `noscript`, `style` elements and attributes, event handlers (`on…`),
 forms and their controls, embedded content (`iframe`, `object`, `embed`, `video`, `audio` and the like), any other

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
 import { checkDesignCss, designBaseCss, designGuardCss, sourceGuardCss, sourceGuardLayer } from './design.css.js';
+import { designWarnings } from './design.warnings.js';
 
 const assets = new Map([['hero.jpg', '0123456789abcdef0123456789abcdef.jpg'], ['brand.woff2', 'fedcba9876543210fedcba9876543210.woff2']]);
 const refusal = (source: string) => {
@@ -42,6 +43,15 @@ describe('the app\'s own CSS around a design', () => {
 });
 
 describe('a design stylesheet', () => {
+  it.each([
+    ['alone', '.pg-source{display:none}', 1],
+    ['in a list', '.pg-footer,\n.pg-source a{color:#000}', 2],
+    ['in a media query', '@media print{\n.pg-source{display:none}}', 2],
+  ])('is accepted with a warning for the Source code strip, which styling does nothing to, %s', (_where, source, line) => {
+    expect(checkDesignCss(source, assets).css).toContain('.pg-source');
+    expect(designWarnings(source)).toEqual([{ kind: 'selector', name: '.pg-source', line }]);
+  });
+
   it('rewrites each asset address to its content-hashed file and reports the names used', () => {
     const { css, uses } = checkDesignCss(`@font-face{font-family:Brand;src:url("brand.woff2") format("woff2")}
       .hero{background:url(./hero.jpg) center/cover;--accent:#c00}
