@@ -68,13 +68,18 @@ A check-in is without a time when it was imported and is stored exactly at the
 start of its local day, where the import puts a date with no time (01:00 on a
 day whose midnight a clock change skips). An import that gave that time itself
 can't be told apart. A check-in made in the app at midnight counts at midnight.
+The start of a day is read in the gym's time zone as it is now, so after a
+change of time zone, dates imported before it are no longer at midnight: they
+show in the hours at a false time (11 PM after a change from New York to
+Chicago) and count as check-ins with a time.
 
 `averageFrom` is the later of the range's first day and the local date of the
-gym's first check-in, imported ones included, and the range's first day for a
-gym with none. `weekdayCounts` says how many of each weekday, Sunday first, have
-come from that day to the range's end or today in the gym's time zone, for a
-weekly average that neither the current month's later days nor the time before
-the gym's first check-in waters down.
+gym's first check-in with a time, ever and by the rule above, so that months of
+imported dates don't water down the hours recorded since. A gym with dates alone
+counts from the first of them, and a gym with no check-in from the range's first
+day. `weekdayCounts` says how many of each weekday, Sunday first, have come from
+`averageFrom` to the range's end or today in the gym's time zone, for a weekly
+average that the current month's later days don't water down either.
 
 `weekStartsOn` is the day the gym's week starts on, by the custom of its country
 (`Intl.Locale`'s week information: Sunday in the United States, Monday in
@@ -88,7 +93,11 @@ whole number of quarter hours from UTC, so the service places each quarter hour
 in one local weekday and hour with `@plaingym/shared/time`, on both sides of a
 daylight saving change. The statement also counts, per quarter hour, the imports
 stored exactly at its start, and reads the gym's first check-in from the
-`(gym_id, occurred_at)` index.
+`(gym_id, occurred_at)` index. For the first one with a time, it returns the
+first that is surely timed (made in the app, or imported off the quarter hour)
+and each distinct earlier instant of an import on a quarter hour, and the
+service takes the earliest of those that doesn't start a local day. A gym that
+never imported has no such earlier instant.
 
 ## Members
 

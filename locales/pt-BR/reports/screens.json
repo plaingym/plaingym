@@ -100,7 +100,7 @@
   "noStaffProfile": "Seu login não tem perfil de equipe, então não há aulas para contar. Peça a um proprietário para criar um em Equipe.",
   "busyTitle": "Quando a academia está cheia",
   "busyHowCounted": "Como os horários de movimento são contados",
-  "busyHelp": "Todos os check-ins do período, de qualquer programa ou etiqueta de aula, pelo dia e pela hora em que foram registrados, no horário de {timezone}. Cada hora reúne os check-ins do seu início até a hora seguinte, então quem chega antes da aula conta na hora em que chegou. Um check-in importado com data e sem horário, ou registrado exatamente à meia-noite, entra no total, mas em nenhum dia ou hora. A média semanal divide pelo número de vezes que aquele dia da semana já passou no período, contando a partir de {date}: o início do período ou, se for mais tarde, o primeiro check-in da academia.",
+  "busyHelp": "Todos os check-ins do período, de qualquer programa ou etiqueta de aula, pelo dia e pela hora em que foram registrados, no horário de {timezone}. Cada hora reúne os check-ins do seu início até a hora seguinte, então quem chega antes da aula conta na hora em que chegou. Um check-in importado com data e sem horário, ou registrado exatamente à meia-noite, entra no total, mas em nenhum dia ou hora. A média semanal divide pelo número de vezes que aquele dia da semana já passou no período, contando a partir de {date}: o início do período ou, se for mais tarde, o primeiro check-in com horário da academia.",
   "busyTotal_one": "{count} check-in neste período.",
   "busyTotal_other": "{count} check-ins neste período.",
   "busyWithoutTime_one": "{count} deles é um check-in importado sem horário, por isso não entra na contagem por dia e hora.",

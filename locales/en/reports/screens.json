@@ -100,7 +100,7 @@
   "noStaffProfile": "Your login has no staff profile, so there are no classes to count. Ask an owner to add one in Staff.",
   "busyTitle": "When the gym is busy",
   "busyHowCounted": "How busy hours are counted",
-  "busyHelp": "Every check-in in the range, whatever its program or class tag, by the day and hour it was recorded, in {timezone} time. An hour holds the check-ins from its start until the next hour, so someone who arrives before a class counts in the hour they arrive. An imported check-in with a date and no time, or stored at exactly midnight, is in the total but in no day or hour. The weekly average divides by how many times that weekday has come round in the range so far, counting from {date}: the start of the range, or the gym's first check-in if that is later.",
+  "busyHelp": "Every check-in in the range, whatever its program or class tag, by the day and hour it was recorded, in {timezone} time. An hour holds the check-ins from its start until the next hour, so someone who arrives before a class counts in the hour they arrive. An imported check-in with a date and no time, or stored at exactly midnight, is in the total but in no day or hour. The weekly average divides by how many times that weekday has come round in the range so far, counting from {date}: the start of the range, or the gym's first check-in with a time if that is later.",
   "busyTotal_one": "{count} check-in in this range.",
   "busyTotal_other": "{count} check-ins in this range.",
   "busyWithoutTime_one": "{count} of them is an imported check-in with no time, so it isn't counted by day and hour.",

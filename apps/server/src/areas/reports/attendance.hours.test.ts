@@ -155,14 +155,57 @@ describe('check-ins by weekday and hour with real PostgreSQL and RLS', () => {
     const earlier = await service.get(f, { from: '2026-02', to: '2026-02' });
     expect(earlier.data).toMatchObject({ checkIns: 0, withoutTime: 0, hours: [], weekdayCounts: [0, 0, 0, 0, 0, 0, 0] });
   });
-  it('counts weekdays from the range start when the first check-in is before it', async () => {
+  it('counts weekdays from the range start when the first timed check-in is before it', async () => {
     const f = await fixture();
-    // An imported date is a first check-in too.
-    await imported(f, '2026-01-05T05:00:00Z');
-    await visit(f, '2026-03-20T12:00:00Z');
+    await visit(f, '2026-01-05T23:00:00Z', '2026-03-20T12:00:00Z');
     const { data } = await service.get(f, march);
     expect(data.averageFrom).toBe('2026-03-01');
     expect(data.weekdayCounts).toEqual([5, 5, 5, 4, 4, 4, 4]);
+  });
+  it('counts weekdays from the first timed check-in, not from the imported dates before it', async () => {
+    const f = await fixture();
+    // Dates without a time in January and March, then the first check-in in the app on Thursday 19 March.
+    await imported(f, '2026-01-05T05:00:00Z', '2026-03-02T05:00:00Z', '2026-03-10T04:00:00Z');
+    await visit(f, '2026-03-20T03:30:00Z');
+    await imported(f, '2026-03-25T04:00:00Z');
+    const { data } = await service.get(f, march);
+    expect(data).toMatchObject({ averageFrom: '2026-03-19', weekdayCounts: [2, 2, 2, 1, 2, 2, 2], checkIns: 4, withoutTime: 3 });
+    // A range of dates alone, all before it, has no day to average over.
+    expect((await service.get(f, { from: '2026-01', to: '2026-01' })).data)
+      .toMatchObject({ checkIns: 1, withoutTime: 1, hours: [], averageFrom: '2026-03-19', weekdayCounts: [0, 0, 0, 0, 0, 0, 0] });
+  });
+  it.each([
+    ['on a quarter hour', '2026-03-12T22:00:00Z'], // Thursday 12 March, 18:00 in New York.
+    ['off the quarter hour', '2026-03-12T22:03:20Z'],
+    ['at midnight in UTC', '2026-03-13T00:00:00Z'], // 20:00 the evening before in New York.
+  ])('counts an imported check-in with a time %s as the first timed one', async (_, instant) => {
+    const f = await fixture();
+    await imported(f, '2026-03-02T05:00:00Z', instant, '2026-03-16T04:00:00Z');
+    await visit(f, '2026-03-20T12:00:00Z');
+    expect((await service.get(f, march)).data).toMatchObject({ averageFrom: '2026-03-12', withoutTime: 2 });
+    // It holds for a range that doesn't include it.
+    expect((await service.get(f, { from: '2026-04', to: '2026-04' })).data.averageFrom).toBe('2026-04-01');
+    expect((await service.get(f, { from: '2026-02', to: '2026-02' })).data.averageFrom).toBe('2026-03-12');
+  });
+  it('takes the earliest of several imported check-ins with a time', async () => {
+    const f = await fixture();
+    await imported(f, '2026-03-12T22:00:00Z', '2026-03-10T22:00:00Z', '2026-03-17T22:00:00Z');
+    expect((await service.get(f, march)).data).toMatchObject({ averageFrom: '2026-03-10', withoutTime: 0 });
+  });
+  it('counts weekdays from the first imported date for a gym with dates alone', async () => {
+    const f = await fixture();
+    await imported(f, '2026-03-10T04:00:00Z', '2026-03-24T04:00:00Z');
+    expect((await service.get(f, march)).data)
+      .toMatchObject({ averageFrom: '2026-03-10', weekdayCounts: [3, 3, 4, 3, 3, 3, 3], checkIns: 2, withoutTime: 2, hours: [] });
+  });
+  it('never starts the average at gym B first timed check-in', async () => {
+    const a = await fixture('UTC'), b = await fixture('UTC');
+    await imported(a, '2026-03-02T00:00:00Z');
+    await visit(a, '2026-03-20T12:00:00Z');
+    await visit(b, '2026-03-04T12:00:00Z');
+    await imported(b, '2026-03-05T12:00:00Z');
+    expect((await service.get(a, march)).data).toMatchObject({ averageFrom: '2026-03-20', checkIns: 2 });
+    expect((await service.get(b, march)).data).toMatchObject({ averageFrom: '2026-03-04', checkIns: 2 });
   });
   it('never counts gym B check-ins, on the service or HTTP path', async () => {
     const a = await fixture('UTC'), b = await fixture('UTC');
