@@ -58,6 +58,7 @@ fi
 current=$(read_env APP_IMAGE)
 work=
 changed=false
+interrupted=false
 previous=
 auto_attempt=false
 rollback_result=unchanged
@@ -87,10 +88,12 @@ cleanup() {
     else demo_auto_report "$rollback_result" update_failed; fi
   fi
   if [ -n "$work" ]; then rm -rf -- "$work"; fi
+  # Last, whatever the nightly run did about the app, unless a signal ended it (`result` may have changed since).
+  if [ "$automatic" = true ] && [ "$interrupted" = false ] && demo_restart_due; then restart_server "$zone"; fi
   exit "$result"
 }
 trap cleanup EXIT
-trap 'exit 130' HUP INT TERM
+trap 'interrupted=true; exit 130' HUP INT TERM
 
 demo_drain() {
   running=$(compose ps --status running --services)

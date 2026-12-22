@@ -207,7 +207,8 @@ families together. Payment issues stay off the shared screen.
 ### Your server, looked after
 
 A one-command install and setup wizard, encrypted backups with restore, nightly patch
-updates with rollback, health checks, CSV import and export, and an optional gym website.
+updates with rollback, an overnight server restart when an Ubuntu security update needs one,
+health checks, CSV import and export, and an optional gym website.
 The website can wear the gym's own design: the owner uploads a stylesheet with its images and WOFF2 fonts,
 previews the draft, then publishes it, with **Roll back** and **Reset to default** always there. The server checks
 the CSS before keeping it (no `@import`, no addresses on other sites, no script), and only the website's pages load

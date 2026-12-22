@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Installed by install.sh, which replaces @ROOT@ with the install directory.
-# Run by plaingym-update.timer: installs the newest signed patch release once a night (deploy/README.md, "Automatic patch updates").
+# Run by plaingym-update.timer: installs the newest signed patch release once a night (deploy/README.md, "Automatic patch updates"),
+# then restarts the server if an Ubuntu security update needs it ("Overnight restarts").
 [Unit]
 Description=PlainGym automatic patch update
 Documentation=https://github.com/plaingym/plaingym/blob/main/deploy/README.md

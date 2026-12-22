@@ -205,6 +205,7 @@ Set these host-only options in the root-only installed `.env`:
 | `DEMO_AUTO_UPDATE` | `on` | `off` disables automatic updates, including `--now`. |
 | `DEMO_RELEASE_CHANNEL` | `prerelease` | `prerelease` considers prereleases and stable releases in ascending version order; `stable` considers only the newest stable release. |
 | `DEMO_UPDATE_TIMEZONE` | `America/New_York` | IANA timezone for the nightly window. |
+| `SERVER_RESTART` | `on` | `off` stops the nightly run from restarting the server when an Ubuntu security update needs it. |
 | `RELEASE_REPOSITORY` | `plaingym/plaingym` | Repository publishing releases, including for forks. |
 
 The GitHub prerelease flag selects one installed key: `prerelease-signing.pem`
@@ -286,6 +287,14 @@ sudo systemctl list-timers plaingym-demo-update.timer
 Each nightly action writes a summary (up to date, updated from/to, rolled back,
 or skipped with its reason) to the journal and `auto-update.status`. Off-window,
 already-checked and disabled runs are quiet. No gym email configuration is needed.
+
+The nightly run ends with a restart of the server when an Ubuntu security update needs one,
+as a gym's does (`deploy/README.md`, "Overnight restarts"): in the 02:00–05:00 window of
+`DEMO_UPDATE_TIMEZONE`, at most once a night, also with `DEMO_AUTO_UPDATE=off`, never from `--now`, and
+not while an update is unfinished or a package install runs. The demo is offline for a few
+minutes and its services start again by themselves; a sample gym whose seeding was cut
+short is discarded and seeded again. `SERVER_RESTART=off` in `.env` turns it off, and the journal then
+says each night that a restart is waiting.
 
 ### Explicit updates
 

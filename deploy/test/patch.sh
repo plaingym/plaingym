@@ -39,6 +39,12 @@ snapshot = re.search(r"(?ms)^maintenance_snapshot\(\) \{.*?app -ec \x27\n(.*?)(?
 def steps(text):
     return [line.strip() for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#")]
 assert steps(single) == steps(snapshot), "Snapshot pre-migration steps differ from the single-gym entrypoint"
+
+# The locks that hold back an overnight restart are the ones the app takes.
+locks = (root.parent / "packages/db/src/locks.ts").read_text()
+namespace = re.search(r"advisoryLockNamespace = (\d+);", locks).group(1)
+keys = tuple(re.search(r"(?m)^  " + name + r": (\d+),", locks).group(1) for name in ("migrations", "backups"))
+assert "classid::bigint = %s and objid::bigint in (%s, %s)" % ((namespace,) + keys) in scripts[0], "Restart lock query differs from the app"
 ' "$source_dir"
 [ "$(id -u)" -eq 0 ] || { echo 'Run this test as root in a disposable environment.' >&2; exit 1; }
 [ -f /usr/share/zoneinfo/America/Denver ] || { echo 'Install tzdata first.' >&2; exit 1; }
@@ -52,6 +58,11 @@ trap cleanup EXIT
 mkdir "$temporary/bin" "$temporary/release"
 export PATH="$temporary/bin:$PATH" CALLS="$temporary/calls" RECORDS="$temporary/records" NOTIFIED="$temporary/notified" FIXTURES="$temporary/release"
 export UPDATE_SETTLE_SECONDS=0 UPDATE_INFRA_SETTLE_SECONDS=0
+# Ubuntu's restart marker and package locks come from here, never from the machine that runs this test, and the
+# systemctl fixture below only writes down a restart.
+export RESTART_FILES_ROOT="$temporary/host"
+mkdir -p "$RESTART_FILES_ROOT/var/run" "$RESTART_FILES_ROOT/var/lib/dpkg/updates" "$RESTART_FILES_ROOT/var/cache/apt/archives"
+: > "$RESTART_FILES_ROOT/var/lib/dpkg/status"
 digest=sha256:$(printf 'd%.0s' $(seq 64))
 # PostgreSQL, Caddy and tunnel images: P0, C0 and T0 are the install's compose.yaml pins (T0 only where a case adds the
 # tunnel's service), P1, P2, C1 and T1 newer releases' images.
@@ -78,6 +89,12 @@ version_in() { tag=${1#*:v}; printf 'v%s\n' "${tag%%@*}"; }
 id_in() { tag=${1##*.}; printf 'sha256:%064d\n' "${tag%%@*}"; }
 case "$*" in
   *' ps --status running --services') [ "${FAIL_AT:-}" = app_down ] || [ -e "$FIXTURES/down" ] || echo app ;;
+  # The containers that run now, one of them not the install's own, and whether Docker starts them again; BACKUP_LOCKS:
+  # backups that hold their lock (down: PostgreSQL doesn't answer).
+  'ps -q') printf 'container-1\nother-1\n' ;;
+  'inspect --format {{.HostConfig.RestartPolicy.Name}} container-1') echo "${RESTART_POLICY:-unless-stopped}" ;;
+  'inspect --format {{.HostConfig.RestartPolicy.Name}} other-1') echo "${OTHER_POLICY:-always}" ;;
+  *' exec -T postgres '*pg_locks*) [ "${BACKUP_LOCKS:-0}" != down ] || exit 1; echo "${BACKUP_LOCKS:-0}" ;;
   *' ps -q app') echo container-1 ;;
   'inspect container-1 '*) if [ "${FAIL_AT:-}" = settle ]; then echo 'healthy 1'; else echo 'healthy 0'; fi ;;
   *' ps -q caddy') echo caddy-1 ;;
@@ -196,6 +213,8 @@ case "$*" in
     [ "${FAIL_AT:-}" != snapshot_signal ] || { kill -TERM "$PPID"; exit 143; }
     # snapshot_killed: update.sh is killed outright, so its exit handler never runs.
     [ "${FAIL_AT:-}" != snapshot_killed ] || { kill -KILL "$PPID"; exit 137; }
+    # window_closes: the update takes until after the nightly window.
+    [ "${FAIL_AT:-}" != window_closes ] || echo 05 > "$FIXTURES/hour"
     [ "${FAIL_AT:-}" != snapshot ] || { echo 'S3 refused the upload' >&2; exit 1; } ;;
   # The app's image as the loaded files give it: OWN_APP_IMAGE stands for an own Compose file naming one. Compose lists
   # the image of each service the app depends on too.
@@ -244,7 +263,7 @@ MOCK
 cat > "$temporary/bin/date" <<'MOCK'
 #!/bin/sh
 case "$*" in
-  '+%H') echo "${FAKE_HOUR:-03}" ;;
+  '+%H') if [ -f "$FIXTURES/hour" ]; then cat "$FIXTURES/hour"; else echo "${FAKE_HOUR:-03}"; fi ;;
   '+%F') echo "${FAKE_DAY:-2026-11-03}" ;;
   # clock-offset: seconds the clock has moved on past the real one (a slow app's record call adds to it).
   '-u +'*) [ -s "$FIXTURES/clock-offset" ] || exec /bin/date "$@"
@@ -282,6 +301,14 @@ MOCK
 cat > "$temporary/bin/systemctl" <<'MOCK'
 #!/bin/sh
 printf 'systemctl %s\n' "$*" >> "$CALLS"
+# A restart: the night must be recorded by now, and the update lock still held.
+if [ "$*" = reboot ]; then
+  sed 's/^/at restart: /' "${SYSTEMD_UNIT_DIR%/units}/server-restart.state" >> "$CALLS"
+  if flock -n "${SYSTEMD_UNIT_DIR%/units}/.update.lock" true; then echo 'at restart: unlocked' >> "$CALLS"; fi
+  [ "${FAIL_AT:-}" != reboot ] || exit 1
+fi
+# BOOT_DISABLED: Docker doesn't start with the server.
+case "$*" in 'is-enabled '*) [ -z "${BOOT_DISABLED:-}" ] || exit 1 ;; esac
 [ "${FAIL_AT:-}" != host_reload_always ] || exit 1
 if [ "${FAIL_AT:-}" = host_reload ] && [ ! -f "$FIXTURES/reload_failed" ]; then
   touch "$FIXTURES/reload_failed"; exit 1
@@ -1088,6 +1115,206 @@ never 'inspect container-1'
 cmp -s "$case_dir/update.sh" "$FIXTURES/host/deploy/update.sh"
 expect_status 0 --rollback
 old_hosts "$PREVIOUS_ID"
+
+# --- Overnight restarts: Ubuntu's marker says a security update needs one, and the night's run does it at its end. ---
+restart_install() { # NAME: an install whose server needs a restart
+  make_install "$1"
+  : > "$RESTART_FILES_ROOT/var/run/reboot-required"
+  printf 'linux-image-6.8.0-99-generic\nlinux-base\nlinux-base\n' > "$RESTART_FILES_ROOT/var/run/reboot-required.pkgs"
+}
+restarts_are() { # COUNT: the restarts since the calls were last cleared
+  [ "$(grep -c '^systemctl reboot$' "$CALLS")" -eq "$1" ] || { echo "Expected $1 restarts." >&2; cat "$CALLS" >&2; exit 1; }
+}
+waits() { grep -qF "The server needs a restart for a security update (linux-base linux-image-6.8.0-99-generic), but $1" "$temporary/output"; }
+next_night() { echo $(($(cat "$FIXTURES/clock-offset" 2>/dev/null || echo 0) + 86400)) > "$FIXTURES/clock-offset"; }
+
+# No marker: nothing is asked, recorded or restarted.
+make_install restart-not-needed
+expect_status 0 FAKE_HOUR=02 --patch
+restarts_are 0; never 'pg_locks'; never 'systemctl is-enabled'
+[ ! -e "$case_dir/server-restart.state" ]
+# After the night's update, once: the night is recorded first, under the update lock, and the journal names the packages.
+restart_install restart
+expect_status 0 FAKE_HOUR=02 --patch
+recorded '--result updated --from v1.2.3 --to v1.2.5'
+restarts_are 1
+[ "$(line_of 'auto-update record')" -lt "$(line_of '^systemctl reboot')" ]
+called '^at restart: restarted=2026-11-03 [0-9]*$'; never 'at restart: unlocked'
+grep -qxF 'Restarting the server for a security update (linux-base linux-image-6.8.0-99-generic). The app starts again by itself.' "$temporary/output"
+[ -z "$(find "$case_dir" -maxdepth 1 -name '*.next' -print)" ]
+# The marker stays: not again that night, once the next night, and not again after a change of timezone.
+expect_status 0 FAKE_HOUR=03 --patch
+expect_status 0 FAKE_HOUR=04 --patch
+restarts_are 1
+next_night
+expect_status 0 FAKE_HOUR=02 FAKE_DAY=2026-11-04 --patch
+restarts_are 2
+sed -i 's|^timezone=.*|timezone=Asia/Riyadh|' "$FIXTURES/check"
+expect_status 0 FAKE_HOUR=02 FAKE_DAY=2026-11-05 --patch
+restarts_are 2
+rm "$FIXTURES/clock-offset"
+# A clock that was years ahead doesn't hold restarts back.
+restart_install restart-clock
+printf 'restarted=2031-01-01 1924992000\n' > "$case_dir/server-restart.state"
+expect_status 0 FAKE_HOUR=02 --patch
+restarts_are 1
+# A restart that fails is tried the next night, not the next hour.
+restart_install restart-fails
+expect_status 0 FAIL_AT=reboot FAKE_HOUR=02 --patch
+grep -qxF 'The server did not restart; the next night tries again.' "$temporary/output"
+expect_status 0 FAKE_HOUR=03 --patch
+restarts_are 1
+
+# Only the nightly run in its window: not outside it, not with --now, not in an update, rollback or Update now by hand.
+restart_install restart-other-runs
+expect_status 0 FAKE_HOUR=01 --patch
+expect_status 0 FAKE_HOUR=05 --patch
+expect_status 0 FAKE_HOUR=03 --patch --now
+expect_status 0 FAKE_HOUR=03 --request
+expect_status 0 FAKE_HOUR=03 CURRENT_LABEL=v1.2.5 --rollback
+expect_status 0 FAKE_HOUR=03 "$target"
+restarts_are 0
+[ ! -e "$case_dir/server-restart.state" ]
+# An update that ends after the window leaves the restart for the next night.
+restart_install restart-window-closed
+expect_status 0 FAIL_AT=window_closes FAKE_HOUR=04 --patch
+recorded '--result updated --from v1.2.3 --to v1.2.5'
+restarts_are 0
+rm "$FIXTURES/hour"
+# The owner's own window decides.
+restart_install restart-own-window
+checks false true true 21
+expect_status 0 FAKE_HOUR=02 --patch
+restarts_are 0
+expect_status 0 FAKE_HOUR=23 --patch
+restarts_are 1
+
+# Whatever the run did about the app: updates off, no backups, or an update that rolled back.
+restart_install restart-updates-off
+checks false false true
+expect_status 0 FAKE_HOUR=02 --patch
+recorded '--result skipped --reason disabled --from v1.2.3'
+restarts_are 1
+restart_install restart-rolled-back
+expect_status 1 FAIL_AT=health FAKE_HOUR=02 --patch
+recorded '--result rolled_back --reason health_check_failed --from v1.2.3 --to v1.2.5 --failures 1'
+[ "$(line_of "up -d .* IMAGE=$PREVIOUS_ID")" -lt "$(line_of '^systemctl reboot')" ]
+restarts_are 1
+# Not while an update is unfinished: its rollback failed, or a signal stopped the run. The run that repairs it leaves the
+# restart to the one after.
+restart_install restart-rollback-failed
+expect_status 1 FAIL_AT=rollback FAKE_HOUR=02 --patch
+waits 'an update or key rotation is unfinished'
+expect_status 1 FAKE_HOUR=03 --patch
+restarts_are 0
+expect_status 0 FAKE_HOUR=04 --patch
+restarts_are 1
+restart_install restart-interrupted
+expect_status 130 FAIL_AT=snapshot_signal FAKE_HOUR=02 --patch
+restarts_are 0
+restart_install restart-rotation
+touch "$case_dir/.rotate-key.inflight"
+expect_status 0 FAKE_HOUR=02 --patch
+restarts_are 0
+# Another update, a key rotation or the installer holds the lock.
+restart_install restart-locked
+FAKE_HOUR=02 flock "$case_dir/.update.lock" sh "$case_dir/update.sh" --patch > "$temporary/output" 2>&1
+restarts_are 0
+
+# Turned off: a line each night, and no restart. A value that is neither on nor off counts as off.
+restart_install restart-off
+printf 'SERVER_RESTART=off\n' >> "$case_dir/.env"
+off_line='A restart of the server is waiting: a security update needs it (linux-base linux-image-6.8.0-99-generic), and SERVER_RESTART'
+expect_status 0 FAKE_HOUR=02 --patch
+grep -qxF "$off_line is off in .env. Restart the server yourself (sudo reboot)." "$temporary/output"
+expect_status 0 FAKE_HOUR=03 --patch
+if grep -q 'restart' "$temporary/output"; then echo 'Said twice in a night that a restart waits.' >&2; exit 1; fi
+next_night
+expect_status 0 FAKE_HOUR=02 FAKE_DAY=2026-11-04 --patch
+grep -qF "$off_line is off in .env." "$temporary/output"
+rm "$FIXTURES/clock-offset"
+restarts_are 0
+# On again the same night: the line about waiting doesn't count as the restart.
+sed -i 's/^SERVER_RESTART=.*/SERVER_RESTART=on/' "$case_dir/.env"
+expect_status 0 FAKE_HOUR=03 FAKE_DAY=2026-11-04 --patch
+restarts_are 1
+restart_install restart-setting-typo
+printf 'SERVER_RESTART=no\n' >> "$case_dir/.env"
+expect_status 0 FAKE_HOUR=02 --patch
+grep -qF "$off_line in .env is neither on nor off." "$temporary/output"
+restarts_are 0
+
+# A package install that runs (apt and dpkg hold fcntl locks) or was left half done: a later run that night restarts.
+hold_lock() { # FILE COMMAND...: run COMMAND while another process holds FILE's fcntl lock
+  python3 -c '
+import fcntl, subprocess, sys
+with open(sys.argv[1], "w") as lock:
+    fcntl.lockf(lock, fcntl.LOCK_EX)
+    sys.exit(subprocess.run(sys.argv[2:]).returncode)' "$@"
+}
+for lock in lib/dpkg/lock-frontend lib/dpkg/lock cache/apt/archives/lock run/unattended-upgrades.lock; do
+  restart_install "restart-$(printf '%s' "$lock" | tr '/' '-')"
+  FAKE_HOUR=02 hold_lock "$RESTART_FILES_ROOT/var/$lock" sh "$case_dir/update.sh" --patch > "$temporary/output" 2>&1
+  waits 'a package install is running or unfinished'
+  restarts_are 0
+  # The file stays; only its lock counts.
+  expect_status 0 FAKE_HOUR=03 --patch
+  restarts_are 1
+done
+restart_install restart-dpkg-unfinished
+printf 'Package: linux-image\nStatus: install ok half-configured\nVersion: 1\nArchitecture: amd64\nMaintainer: a\nDescription: a\n' > "$RESTART_FILES_ROOT/var/lib/dpkg/status"
+expect_status 0 FAKE_HOUR=02 --patch
+waits 'a package install is running or unfinished'
+sed -i 's/half-configured/installed/' "$RESTART_FILES_ROOT/var/lib/dpkg/status"
+: > "$RESTART_FILES_ROOT/var/lib/dpkg/updates/0001"
+expect_status 0 FAKE_HOUR=03 --patch
+waits 'a package install is running or unfinished'
+restarts_are 0
+rm "$RESTART_FILES_ROOT/var/lib/dpkg/updates/0001"
+expect_status 0 FAKE_HOUR=04 --patch
+restarts_are 1
+: > "$RESTART_FILES_ROOT/var/lib/dpkg/status"
+
+# A restore, a backup, or an app or database that can't say: it waits for a later run.
+restart_install restart-restoring
+printf 'timezone=America/Denver\n' > "$case_dir/auto-update.state"
+checks true
+expect_status 0 FAKE_HOUR=02 --patch
+waits 'a restore is in progress'
+expect_status 1 FAIL_AT=app_down FAKE_HOUR=02 --patch
+waits "the app doesn't answer"
+checks
+expect_status 0 BACKUP_LOCKS=1 FAKE_HOUR=02 --patch
+waits 'a backup or restore is running'
+expect_status 0 BACKUP_LOCKS=down FAKE_HOUR=03 --patch
+waits "the database doesn't answer"
+# Nor when something that runs now wouldn't come back, or the night can't be recorded.
+expect_status 0 RESTART_POLICY=no FAKE_HOUR=03 --patch
+waits 'not everything that runs now would start again by itself'
+expect_status 0 OTHER_POLICY=no FAKE_HOUR=03 --patch
+waits 'not everything that runs now would start again by itself'
+expect_status 0 BOOT_DISABLED=1 FAKE_HOUR=03 --patch
+waits 'not everything that runs now would start again by itself'
+mkdir "$case_dir/server-restart.state.next"
+expect_status 0 FAKE_HOUR=03 --patch
+grep -qF "the night couldn't be recorded" "$temporary/output"
+restarts_are 0
+rmdir "$case_dir/server-restart.state.next"
+expect_status 0 FAKE_HOUR=04 --patch
+restarts_are 1
+
+# An install from before this gets it with the release's signed host files, and needs no line in .env: the old updater
+# installs them, and the next hourly run restarts the server.
+restart_install restart-refreshed
+host_release
+grep -v 'server_restart_due; then restarting' "$source_dir/update.sh" > "$case_dir/update.sh"
+expect_status 0 FAKE_HOUR=02 --patch
+recorded '--result updated --from v1.2.3 --to v1.2.5'
+restarts_are 0
+cmp -s "$case_dir/update.sh" "$FIXTURES/host/deploy/update.sh"
+expect_status 0 CURRENT_LABEL=v1.2.5 FAKE_HOUR=03 --patch
+restarts_are 1
+rm "$RESTART_FILES_ROOT/var/run/reboot-required" "$RESTART_FILES_ROOT/var/run/reboot-required.pkgs"
 
 for failure in host_midway host_reload host_history_mkdir host_history_copy; do
   make_install "$failure"
@@ -3136,6 +3363,14 @@ recorded '--result updated --from v1.2.3 --to v1.2.5'
 grep -qx "UPDATER_IMAGE=$updater_v5" "$case_dir/.env"
 called '^run -d --restart unless-stopped --name plaingym-updater-replace '
 called " updater-replace $case_dir updater-1 $updater_v5 .* /usr/share/plaingym-updater"
+# It never restarts the server it runs on, which it doesn't manage.
+own_install own-no-restart
+: > "$RESTART_FILES_ROOT/var/run/reboot-required"
+own_run 0 FAKE_HOUR=02 --patch
+recorded '--result updated --from v1.2.3 --to v1.2.5'
+restarts_are 0
+if grep -q 'restart' "$temporary/output" || [ -e "$case_dir/server-restart.state" ]; then echo 'The updater container considered a restart.' >&2; exit 1; fi
+rm "$RESTART_FILES_ROOT/var/run/reboot-required"
 own_install own-request
 printf 'request=1.2.5\n' >> "$FIXTURES/check"
 own_run 0 --request

@@ -407,6 +407,16 @@ once, for example after setting up backups:
 sudo /opt/plaingym/update.sh --patch --now
 ```
 
+### Overnight restarts
+
+Ubuntu installs its own security updates. When one needs a restart of the server, such as a new
+kernel, the nightly run restarts it in the same three hours, at most once a night, also when
+automatic patch updates are off. The gym is offline for usually one to three minutes, and everything
+starts again by itself. To restart the server yourself instead, add `SERVER_RESTART=off` to
+`/opt/plaingym/.env`; the updater's log (`journalctl -u plaingym-update`) then says each night that
+a restart is waiting. [What happens each night](updating.md#overnight-restarts) has the
+details and how to check which kernel runs.
+
 ### Minor and major releases
 
 Once a day the app reads the newest release from GitHub's public releases list (no
@@ -492,6 +502,7 @@ A background or card color too close to mid-tone to read text on is refused.
 | Health | The admin's **Health** page: last backup, email, Stripe webhooks, charge runs, invoice effects needing attention (with owner/admin Retry and Dismiss), erased households whose details are still in Stripe, disk capacity and free space for uploads and backup staging (shown once when both directories are on one device and the capacity difference is at most 64 MiB and at most 0.1% relative to the larger total). The shared rows use the figures from the path with less free space and use uploads on ties. Staging is left out when it is unconfigured. The disk figures are for single-gym installs; on a multi-gym install the tile says whoever runs the install watches its disk space. The page also shows unacknowledged failed jobs with their oldest failure time, the running version, the last automatic update, available updates and Google sign-in (which names a malformed `GOOGLE_*` variable). Dismissing an invoice effect acknowledges its retained failed job. When the list of effects, or of a charge run's failed charges, can't be read again, the page keeps it, says so, and hides its Retry and Dismiss actions until a read works. |
 | Automatic updates | On by default; owners switch them in **Settings → Updates**. The timer's log: `journalctl -u plaingym-update` |
 | Restart | `sudo docker compose up -d` in `/opt/plaingym` |
+| Restart the server | By itself at night when an Ubuntu security update needs it ([above](#overnight-restarts)); by hand: `sudo reboot` |
 | Replay a Stripe event | `sudo docker compose exec -T app gym-app replay --gym <gym-id> <event-id>` |
 | Replace the encryption key | `sudo ./rotate-key.sh` in `/opt/plaingym` (below) |
 

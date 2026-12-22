@@ -266,6 +266,7 @@ if [ "$channel" = nightly ]; then
 else
   printf 'Patch releases install automatically each night (plaingym-update.timer); owners can turn this off in Settings → Updates.\n'
 fi
+printf 'In the same hours the server restarts, at most once a night, when an Ubuntu security update needs it; SERVER_RESTART=off in %s/.env turns this off.\n' "$ROOT"
 # First-boot setup endpoints close (404) once the gym is set up.
 if [ "$(public_get /api/setup | tail -n 1)" = 404 ]; then
   printf 'Setup is complete. Sign in at https://%s/login\n' "$hostname"

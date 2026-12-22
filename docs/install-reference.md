@@ -60,7 +60,8 @@ In order, the installer:
 4. starts Caddy, the app and PostgreSQL, and waits for a valid certificate and
    `https://gym.example.org/healthz`;
 5. installs and starts the nightly update timer (`plaingym-update.timer`), which
-   installs patch releases automatically ([updating.md](updating.md));
+   installs patch releases automatically and restarts the server overnight when an Ubuntu
+   security update needs it ([updating.md](updating.md));
 6. prints `https://gym.example.org/setup#token=…`.
 
 Running the same command again is safe: it keeps `.env`, starts anything that has
@@ -197,7 +198,10 @@ units from the extracted `deploy/` folder (not `/opt/plaingym`, which has no `sy
 the install directory filled in. The timer verifies later releases with the
 `release-signing.pem` you copied in [step 1](#route-3-docker-compose-by-hand); if
 `/opt/plaingym/release-signing.pem` is missing (an install made without it),
-copy it there first, as [Before you update](update-by-hand.md#before-you-update) says:
+copy it there first, as [Before you update](update-by-hand.md#before-you-update) says.
+The timer also [restarts the server overnight](updating.md#overnight-restarts) when an
+Ubuntu security update needs it. If other things run on this server, you may want to
+restart it yourself: add `SERVER_RESTART=off` to `/opt/plaingym/.env` first.
 
 ```sh
 for unit in plaingym-update.service plaingym-update.timer; do

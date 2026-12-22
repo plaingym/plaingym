@@ -50,6 +50,31 @@ the server over SSH ([how](install.md#3-log-in-to-the-server)) and run:
 sudo /opt/plaingym/update.sh --patch --now
 ```
 
+## Overnight restarts
+
+Ubuntu installs its own security updates. Some, such as a new kernel, protect the server only
+after it restarts. When one is waiting, the nightly run restarts the server at its end:
+
+* **When:** in the same three-hour window as the nightly update, at most once a night, also
+  when automatic updates are switched off. Never during a backup, a restore, an update or
+  a package install; then it tries again an hour later, or the next night.
+* **How long:** the gym's site, portal and kiosk are offline for usually one to three minutes.
+  Everything starts again by itself.
+* **To turn it off:** add the line `SERVER_RESTART=off` to `/opt/plaingym/.env`. Then restart the server
+  yourself (`sudo reboot`) when the updater's log says a restart is waiting:
+  `sudo journalctl -u plaingym-update | grep -i restart`.
+
+To check that the server runs its newest kernel, compare the running one with the newest one
+installed. They match after a restart:
+
+```sh
+uname -r
+ls /boot/vmlinuz-* | sort -V | tail -n 1
+```
+
+An install on a NAS (the one-file Compose install) never restarts the NAS.
+[Overnight restarts](../deploy/README.md#overnight-restarts) in `deploy/README.md` has the rest.
+
 ## Where to see the result
 
 The admin's **System health** page has an **Automatic updates** tile. It shows the last

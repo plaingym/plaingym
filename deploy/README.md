@@ -419,7 +419,8 @@ anything, refuses a bundle for another CPU architecture, and runs
 
 The installer configures Docker, firewall rules, unattended OS security
 updates, swap, and the automatic patch update timer (**Automatic patch
-updates**, below). It generates six independent secrets into `.env`, writes
+updates**, below), which also restarts the server overnight when a security update
+needs it (**Overnight restarts**, below). It generates six independent secrets into `.env`, writes
 them as files too (**Secret files**, below), then starts the stack in
 `/opt/plaingym`. Its `.env` is mode 0600 in a mode-0700 directory;
 public bootstrap/configuration files are readable by their containers.
@@ -1622,6 +1623,60 @@ Caddy doesn't start after an automatic update was killed, that is reported once 
 PostgreSQL, Caddy or tunnel image, an edited image line in `compose.yaml` does nothing,
 and the update says so. Its log is in the journal: `journalctl -u plaingym-update`.
 
+### Overnight restarts
+
+Ubuntu installs its security updates by itself (`unattended-upgrades`, which `host.sh`
+turns on), but a new kernel, and some libraries, take effect only after a restart of the
+server. Ubuntu then leaves the file `/var/run/reboot-required`, with the packages that ask
+for the restart in `/var/run/reboot-required.pkgs`. The nightly run looks for that file and
+restarts the server at its end, whatever it did about the app: updated it, rolled it back,
+found nothing newer or skipped, also when the owner has turned automatic patch updates off.
+
+**When.** Only in the same three hours as the patch update, from the start hour in Settings →
+Updates (default 02:00–05:00) in the gym's timezone, and at most once a night. Never from
+`update.sh --patch --now`, an update by hand or **Update now**. The night is recorded in
+`server-restart.state` before the restart, so a marker that stays is tried again the next
+night and never makes the server restart twice in one. Until the setup wizard has
+created the gym, the server doesn't restart by itself.
+
+**How long.** The gym's site, portal and kiosk are offline while the server restarts, usually
+one to three minutes. Docker starts with the server and starts PostgreSQL, the app and Caddy
+again; nobody has to sign in. The update timer starts again too.
+
+**What makes it wait.** The run holds the update lock, so no update, key rotation or
+installer run is under way. It also doesn't restart while a snapshot, a restore or a migration runs,
+while an earlier update or key rotation is unfinished, while a package install runs or was left
+half done, while the app or the database can't answer, or when a running container
+wouldn't start again by itself (its restart policy isn't `unless-stopped` or `always`, or
+Docker doesn't start with the server). Each hourly run in the window looks again; after the
+window, the next night does. The journal says what it waited for.
+
+**Turning it off.** Add `SERVER_RESTART=off` to `.env` in the install directory. It is on when the line is
+absent; any value but `on` counts as off. Nothing needs restarting for the change. Each
+night a restart is waiting, the updater then writes one line to the journal, and you restart the server
+yourself with `sudo reboot`, at a time that suits the gym. Ubuntu's own
+`Unattended-Upgrade::Automatic-Reboot` setting is left as you set it, and works beside this.
+
+**Checking.** The journal names the packages before each restart, and says when one is waiting:
+
+```sh
+sudo journalctl -u plaingym-update | grep -i restart
+cat /var/run/reboot-required.pkgs     # exists only while a restart is needed
+```
+
+To see whether the server runs its newest installed kernel, compare the two; they are the
+same after a restart:
+
+```sh
+uname -r                                          # the running kernel
+ls /boot/vmlinuz-* | sort -V | tail -n 1          # the newest installed one
+```
+
+On a server with Canonical's Livepatch, Ubuntu doesn't ask for a restart after a kernel
+update, so there is none for it. An existing install gets overnight restarts, turned on, with the release
+that brings them: the update installs that release's host files. The updater container of
+the one-file Compose install (a NAS) never restarts the machine it runs on.
+
 ### Following nightly prereleases
 
 An install can follow the nightly prereleases of `next` (**Prereleases**, below) as well
@@ -1906,7 +1961,9 @@ check or second check, a failed rollback with retries while the app is still dow
 and once it runs (the failure and one recovery recorded, in order), the nightly
 window and a change of timezone, a release held after two failures, five updates
 that leave only the kept images, results kept in order until the app can record
-them, and an interrupted run. It also compares the host snapshot's safety steps
+them, and an interrupted run. With a stubbed restart command and marker file it checks the
+overnight restart: once a night and only in the window, never from `--now`, and never beside an
+unfinished update, a backup, a restore or a package install. It also compares the host snapshot's safety steps
 with the single-gym entrypoint's steps before migrations. The floor test adds a fixture that
 refuses the previous image under a guard above it, as the app does: a failed update
 across a floor before and after migrating, an earlier guard put back, a skipped

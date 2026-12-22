@@ -15,6 +15,11 @@ import tempfile
 import unittest
 from unittest import mock
 
+try:
+    import fcntl
+except ImportError:  # Windows, where these fixtures are skipped
+    fcntl = None
+
 HERE = Path(__file__).resolve().parent
 DEPLOY = HERE.parent
 spec = importlib.util.spec_from_file_location("deploy_files", HERE / "deploy-files.py")
@@ -44,6 +49,8 @@ class UpdateFixture(unittest.TestCase):
             path.mkdir()
         self.env = {**os.environ, "PATH": str(self.bin) + os.pathsep + os.environ["PATH"],
                     "FIXTURE": str(self.base), "SYSTEMD_UNIT_DIR": str(self.base / "units"),
+                    # Ubuntu's restart marker and package locks come from here, never from this machine.
+                    "RESTART_FILES_ROOT": str(self.base / "host"),
                     "PYTHONDONTWRITEBYTECODE": "1", "FAKE_NIGHT": "2026-11-14", "FAKE_EPOCH": "1794639600"}
         subprocess.run(["openssl", "genpkey", "-algorithm", "ED25519", "-out", str(self.base / "private.pem")],
                        check=True, capture_output=True)
@@ -80,6 +87,8 @@ elif a[:2]==['image','inspect']:
     elif 'image.version' in fmt:
         print('1.2.3' if pin=='ghcr.io/example/app:v1.2.3' else ('9.0.0' if os.environ.get('BAD_LABEL') else pin.split(':v')[1].split('@')[0]))
     elif '.Id' in fmt: print('sha256:'+('c' if ':v0.2.0@' in pin else 'b')*64)
+elif a==['ps','-q']: print('container-1')
+elif a[:2]==['inspect','--format'] and 'RestartPolicy' in a[2]: print(os.environ.get('RESTART_POLICY','unless-stopped'))
 elif a and a[0]=='run' and '--entrypoint' in a:
     if 'RUNNING_MIGRATIONS' not in os.environ: sys.exit(1)
     print(os.environ['RUNNING_MIGRATIONS']+'  -')
@@ -337,6 +346,99 @@ class AutoUpdateTests(UpdateFixture):
         self.assertEqual(self.calls().count("curl "), 1)
         self.run_update(FAKE_HOUR="12")
         self.assertEqual(self.calls().count("curl "), 2)
+
+    def needs_restart(self):
+        for name in ("var/run", "var/lib/dpkg/updates"):
+            (self.base / "host" / name).mkdir(parents=True)
+        (self.base / "host/var/lib/dpkg/status").write_text("")
+        (self.base / "host/var/run/reboot-required").write_text("")
+        (self.base / "host/var/run/reboot-required.pkgs").write_text("linux-base\n")
+
+    def restarts(self):
+        return self.calls().count("systemctl reboot")
+
+    def nightly(self, *args, **env):
+        result = self.run_update(*(args or ("--auto",)), **env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+    def test_restart_follows_the_night_s_update_once_a_night(self):
+        self.needs_restart()
+        self.assertIn("Restarting the server for a security update (linux-base).", self.nightly())
+        self.assertIn("updated", self.status())
+        self.assertEqual(self.restarts(), 1)
+        self.assertGreater(self.calls().index("systemctl reboot"), self.calls().rindex("docker compose"))
+        self.assertIn("restarted=2026-11-14 1794639600\n", (self.root / "server-restart.state").read_text())
+        # The marker stays: not again that night, and once the next one.
+        self.nightly(FAKE_HOUR="04", FAKE_EPOCH="1794643200")
+        self.assertEqual(self.restarts(), 1)
+        self.nightly(FAKE_NIGHT="2026-11-15", FAKE_EPOCH="1794726000")
+        self.assertEqual(self.restarts(), 2)
+
+    def test_restart_only_in_the_nightly_window_and_only_when_needed(self):
+        self.tags(["v1.2.3"])
+        self.nightly()
+        self.needs_restart()
+        self.nightly("--auto", "--now")
+        self.nightly(FAKE_HOUR="01")
+        self.nightly(FAKE_HOUR="05")
+        self.publish("v1.2.4")
+        self.nightly(f"{IMAGE}:v1.2.4")
+        self.assertEqual(self.restarts(), 0)
+        # The night's run is done, and a later run in the window still restarts.
+        self.nightly(FAKE_HOUR="04")
+        self.assertEqual(self.restarts(), 1)
+
+    def test_restart_with_updates_off_and_with_restarts_off(self):
+        self.needs_restart()
+        with (self.root / ".env").open("a") as file:
+            file.write("DEMO_AUTO_UPDATE=off\nSERVER_RESTART=off\n")
+        self.assertIn("A restart of the server is waiting", self.nightly())
+        self.assertEqual(self.nightly(FAKE_HOUR="04"), "")
+        self.assertEqual(self.restarts(), 0)
+        with (self.root / ".env").open("a") as file:
+            file.write("SERVER_RESTART=on\n")
+        self.nightly("--auto", "--now")
+        self.assertEqual(self.restarts(), 0)
+        self.nightly(FAKE_HOUR="04")
+        self.assertEqual(self.restarts(), 1)
+        self.assertNotIn("curl ", self.calls())
+
+    def test_restart_after_a_rolled_back_update_but_not_an_unfinished_one(self):
+        self.needs_restart()
+        self.assertNotEqual(self.run_update("--auto", INTERRUPT_STARTUP="1").returncode, 0)
+        self.assertIn("recovered", self.nightly(FAKE_HOUR="03"))
+        self.assertEqual(self.restarts(), 0)
+        self.assertNotEqual(self.run_update("--auto", FAIL_UPDATE="1", FAKE_NIGHT="2026-11-15", FAKE_EPOCH="1794726000").returncode, 0)
+        self.assertIn("rolled_back", self.status())
+        self.assertEqual(self.restarts(), 1)
+
+    def test_no_restart_from_a_run_that_was_stopped_just_after_its_update(self):
+        self.needs_restart()
+        # The update is committed and its marker gone when the signal arrives, so the run still ends as updated.
+        executable(self.bin / "rm", '#!/bin/sh\n# SPDX-License-Identifier: AGPL-3.0-only\n'
+                                    '[ "$2" != "${STOP_AT:-}" ] || kill -TERM "$PPID"\nexec /bin/rm "$@"\n')
+        self.nightly("--auto", STOP_AT=str(self.root / ".demo-update.inflight"))
+        self.assertIn("updated", self.status())
+        self.assertFalse((self.root / ".demo-update.inflight").exists())
+        self.assertEqual(self.restarts(), 0)
+        self.nightly(FAKE_HOUR="04")
+        self.assertEqual(self.restarts(), 1)
+
+    def test_restart_waits_for_locks_and_for_services_that_would_not_return(self):
+        self.tags(["v1.2.3"])
+        self.needs_restart()
+        for args in (("--auto",), ("--auto",)):  # The night's own run, then a later one with nothing to update.
+            subprocess.run(["flock", str(self.root / ".install.lock"), "bash", str(self.root / "update.sh"), *args],
+                           env=self.env, check=True, capture_output=True, timeout=30)
+        self.assertIn("would start again by itself", self.nightly(RESTART_POLICY="no"))
+        lock = self.base / "host/var/lib/dpkg/lock-frontend"
+        with lock.open("w") as held:
+            fcntl.lockf(held, fcntl.LOCK_EX)
+            self.assertIn("a package install is running or unfinished", self.nightly())
+        self.assertEqual(self.restarts(), 0)
+        self.nightly()
+        self.assertEqual(self.restarts(), 1)
 
     def test_locked_install_is_skipped_without_network_or_stop(self):
         result = subprocess.run(["flock", str(self.root / ".install.lock"), "bash", str(self.root / "update.sh"), "--auto", "--now"],

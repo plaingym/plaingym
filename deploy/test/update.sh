@@ -9,6 +9,8 @@ trap 'rm -rf -- "$temporary"' EXIT
 mkdir "$temporary/bin"
 export PATH="$temporary/bin:$PATH"
 export CALLS="$temporary/calls"
+# No restart marker of the machine that runs this test is ever read (lib.sh, restart_required).
+export RESTART_FILES_ROOT="$temporary/host"
 cat > "$temporary/bin/docker" <<'MOCK'
 #!/bin/sh
 set -eu

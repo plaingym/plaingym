@@ -6,7 +6,9 @@
 #                             version, once a night in the three hours from the start hour the owner picks in
 #                             Settings → Updates (default 02:00–05:00), in the gym's timezone (--now: at once). With
 #                             UPDATE_CHANNEL=nightly: the newest newer release or nightly prerelease of the running
-#                             major whose migrations are the running image's.
+#                             major whose migrations are the running image's. Whatever it did about the app, a run in
+#                             that window ends with a restart of the server when an Ubuntu security update needs one,
+#                             at most once a night (SERVER_RESTART=off in .env turns that off; never with --now).
 # ./update.sh --request       The updater container's run for Update now (deploy/README.md, "The updater sidecar"):
 #                             install the version an owner asked for in Settings → Updates, as an update by hand does,
 #                             only when its signed release lists it, it is newer than the running version and its
@@ -236,6 +238,9 @@ updater_fresh=false
 # move, updater_retry), and whether that retry pinned the image the exit handler moves the updater to.
 updater_retry_ready=false
 updater_retried=false
+# Whether a nightly run knows the gym's timezone and window, so its end may restart the server (server_restart_due).
+restart_ready=false
+restarting=false
 # The journal line of this run's own result (queue_result), which the updater's move keeps for the moved updater's log.
 run_result=
 infra_step=
@@ -379,6 +384,7 @@ cleanup() {
   fi
   # Send once, after every result for this run has reached the app.
   send_notices || true
+  if server_restart_due; then restarting=true; fi
   [ -z "$work" ] || rm -rf -- "$work"
   [ -z "$snapshot_file" ] || rm -f -- "$snapshot_file"
   # Last: an update, or a nightly run's retry (updater_retry), that pinned a newer updater image moves the updater to it
@@ -389,7 +395,36 @@ cleanup() {
     # An update that didn't finish leaves no updater image of its own behind.
     remove_image "$(docker image inspect "$updater_next" --format '{{.Id}}' 2>/dev/null || true)" || true
   fi
+  # With the update lock still held, so no other update, key rotation or installer run starts before the restart.
+  if [ "$restarting" = true ]; then restart_server "$timezone" "$window_start"; fi
   exit "$exit_status"
+}
+# Whether this run ends with a restart of the server for a security update (lib.sh, restart_due): only a nightly run in
+# its window, whatever it did about the app, and only once nothing is left half done and the app says that no restore
+# runs. The updater container's runs never do: they don't manage the host. A run that isn't the night's first one checks
+# too, so a restart that had to wait for a package install, say, still happens tonight.
+server_restart_due() {
+  if [ "$restart_ready" = false ] || [ "$now" = true ] || [ "$interrupted" = true ] || [ "$own_scripts" = true ]; then return 1; fi
+  restart_due "$timezone" "$window_start" || return 1
+  for restart_leftover in "$INFLIGHT" "$ATTEMPT" "$RECOVERY" "$INFRA" "$ROOT/.rotate-key.inflight" "$ROOT/.host-update" "$ROOT/.host-self-update"; do
+    if [ -e "$restart_leftover" ]; then restart_waits 'an update or key rotation is unfinished'; return 1; fi
+  done
+  # Asked again: the night's run may have taken an hour since its first question.
+  if ! app_running || ! ask_app; then
+    restart_waits "the app doesn't answer, so a restore can't be ruled out"
+    return 1
+  fi
+  if [ "$(value_of "$work/check" restore)" != false ]; then restart_waits 'a restore is in progress'; return 1; fi
+  # Snapshots, restores and migrations hold these locks from start to end (packages/db/src/locks.ts).
+  # shellcheck disable=SC2016 # Expanded by the database container's shell.
+  restart_locks=$(compose exec -T postgres sh -c 'psql -X -U postgres -d "$POSTGRES_DB" -qtAc "$1"' sh \
+    "select count(*) from pg_locks where locktype = 'advisory' and classid::bigint = 1886151021 and objid::bigint in (1, 2) and objsubid = 2" 2>/dev/null) || restart_locks=
+  case "$restart_locks" in
+    0) return 0 ;;
+    '') restart_waits "the database doesn't answer, so a backup can't be ruled out" ;;
+    *) restart_waits 'a backup or restore is running' ;;
+  esac
+  return 1
 }
 # Both snapshot paths bypass the normal entrypoint, which may be why the app cannot start.
 # Keep its database checks and verified restore resumption, but never migrate before the snapshot.
@@ -2055,6 +2090,7 @@ if [ "$answered" = true ] && [ "$(value_of "$work/check" restore)" != true ]; th
   valid_window_start "$window_start" || window_start=2
   [ "$window_start" = "$(value_of "$STATE" window_start)" ] || state_set window_start "$window_start"
 fi
+restart_ready=true
 # The run an updater that updated itself started is tonight's run, already in the window.
 if [ "$now" = false ] && [ "$self_updated" = false ] && [ -n "$timezone" ] && ! due "$timezone" "$window_start"; then exit 0; fi
 if [ "$answered" = false ]; then

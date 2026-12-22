@@ -1509,7 +1509,10 @@ The app container runs as `node` on a read-only root filesystem, with all Linux
 capabilities dropped, `no-new-privileges`, a process limit and no Docker socket.
 Only Caddy publishes ports, and PostgreSQL sits on an internal network only the
 app can reach. The installer turns on the firewall (SSH, 80 and 443) and
-unattended OS security updates. Release images pin every system package and are
+unattended OS security updates. When one of those needs a restart, such as a new kernel, the
+nightly update run restarts the server, at most once a night, in the gym's nightly window
+(`SERVER_RESTART=off` in `.env` leaves it to the owner; `deploy/README.md`, "Overnight
+restarts"). The app has no part in it beyond saying whether a restore runs. Release images pin every system package and are
 scanned for known vulnerabilities each week, as are the PostgreSQL and Caddy images
 `compose.yaml` pins and the `cloudflared` image the tunnel service of `compose.nas.yaml`
 pins (`deploy/README.md`). Updates move the PostgreSQL and Caddy images, and a

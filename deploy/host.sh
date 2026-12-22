@@ -36,6 +36,8 @@ if ! docker compose version >/dev/null 2>&1; then
   apt_get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 fi
 systemctl enable --now docker
+# Security updates install by themselves. One that needs a restart (a new kernel) leaves /var/run/reboot-required, which the
+# nightly update run acts on (deploy/README.md, "Overnight restarts"), so Ubuntu's own Automatic-Reboot stays as it is.
 printf 'APT::Periodic::Update-Package-Lists "1";\nAPT::Periodic::Unattended-Upgrade "1";\n' > /etc/apt/apt.conf.d/20auto-upgrades
 systemctl enable --now unattended-upgrades
 # Preserve the configured SSH listener, including a nonstandard port.

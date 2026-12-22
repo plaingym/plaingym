@@ -349,13 +349,14 @@ reads these as well; its `x-https` and `x-tunnel-token` lines hold their usual v
 
 ## Automatic patch updates
 
-`update.sh --patch`, which the installer's nightly timer runs, reads this from `.env`, and Compose passes the same
-value to the app, so the "Update available" banner reads the releases the updater follows. Whether patch releases install on their own, and the start hour of their nightly window, are the owner's choices in **Settings → Updates**, stored in
+`update.sh --patch`, which the installer's nightly timer runs, reads these from `.env`, and Compose passes
+`RELEASE_REPOSITORY` to the app too, so the "Update available" banner reads the releases the updater follows. Whether patch releases install on their own, and the start hour of their nightly window, are the owner's choices in **Settings → Updates**, stored in
 the database ([self-hosting.md](self-hosting.md#updates)).
 
 | Variable | Default | Meaning |
 | :--- | :--- | :--- |
 | `RELEASE_REPOSITORY` | `plaingym/plaingym` | The GitHub repository whose releases the updater checks, as `owner/name`. Unset or empty means the default; a value that is not `owner/name` (a segment made only of dots is not valid either) raises a warning and the banner, saying patches can't install (the updater skips its night). A fork that publishes its own releases sets it and replaces `release-signing.pem` in the install directory with its own public key; on the one-file Compose install its releases' own updater image brings the key ([the release signing key](update-reference.md#the-release-signing-key)). |
+| `SERVER_RESTART` | `on` | Read by the updater only, not the app: whether the nightly run restarts the server when an Ubuntu security update needs it ([overnight restarts](updating.md#overnight-restarts)). Any value but `on` counts as `off`: the updater's log then says each night that a restart is waiting. The one-file Compose install doesn't read it. |
 
 ## Development only
 

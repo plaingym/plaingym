@@ -865,6 +865,98 @@ in_window() {
   window_from=${2:-2}; hour=$(TZ="$1" date +%H); hour=${hour#0}
   [ "$hour" -ge "$window_from" ] && [ "$hour" -lt $((window_from + 3)) ]
 }
+# --- Restarting the server for a security update (deploy/README.md, "Overnight restarts") -----------------------------
+# Ubuntu installs security updates by itself and leaves a marker when one needs a restart, such as a new kernel. The
+# nightly run (update.sh --patch, and the demo's update.sh --auto) restarts the server at its end, while it holds the
+# update lock. server-restart.state keeps the night of the last restart (`restarted`) and of the last line about one
+# that SERVER_RESTART holds back (`waiting`), each with its time. RESTART_FILES_ROOT is a test's stand-in for /.
+restart_files=${RESTART_FILES_ROOT:-}
+restart_required() { [ -e "$restart_files/var/run/reboot-required" ]; }
+restart_packages() { # The packages that asked for the restart, for the journal
+  restart_names=$(awk 'NF' "$restart_files/var/run/reboot-required.pkgs" 2>/dev/null | tr -cd 'A-Za-z0-9.+:~_\n-' | sort -u | tr '\n' ' ' | cut -c1-500) || restart_names=
+  restart_names=${restart_names% }
+  printf '%s\n' "${restart_names:-no package named}"
+}
+restart_remember() { # KEY ZONE: KEY is tonight's; fails when that can't be stored
+  restart_state="$ROOT/server-restart.state"
+  if { { [ ! -f "$restart_state" ] || awk -v key="$1" 'index($0, key "=") != 1' "$restart_state"; } \
+      && printf '%s=%s %s\n' "$1" "$(TZ="$2" date +%F)" "$(date -u +%s)"; } > "$restart_state.next" \
+    && [ -n "$(read_env "$1" "$restart_state.next")" ] && mv "$restart_state.next" "$restart_state" && sync -f "$ROOT"; then return 0; fi
+  rm -f "$restart_state.next"
+  return 1
+}
+# Whether KEY is already tonight's: the same date in ZONE, or less than 12 hours ago, so a change of timezone or window
+# never makes two nights of one. A time further off in the future is a clock that was wrong, and doesn't count.
+restart_tonight() { # KEY ZONE
+  [ -f "$ROOT/server-restart.state" ] || return 1
+  restart_record=$(read_env "$1" "$ROOT/server-restart.state")
+  [ -n "$restart_record" ] || return 1
+  [ "${restart_record% *}" != "$(TZ="$2" date +%F)" ] || return 0
+  restart_at=${restart_record##* }
+  case "$restart_at" in ''|*[!0-9]*) return 1 ;; esac
+  restart_age=$(($(date -u +%s) - restart_at))
+  [ "$restart_age" -gt -43200 ] && [ "$restart_age" -lt 43200 ]
+}
+restart_waits() { # REASON
+  echo "The server needs a restart for a security update ($(restart_packages)), but $1. A later run in the nightly window tries again."
+}
+# Whether a package install runs or was left half done. apt, dpkg and unattended-upgrades hold fcntl locks, which
+# flock(1) doesn't see, so /proc/locks is searched for the lock files' inodes; one on another disk with the same number
+# only makes the restart wait. What can't be read counts as an install.
+restart_packages_busy() {
+  [ -r /proc/locks ] || return 0
+  for restart_lock in lib/dpkg/lock-frontend lib/dpkg/lock cache/apt/archives/lock run/unattended-upgrades.lock; do
+    restart_lock="$restart_files/var/$restart_lock"
+    [ -e "$restart_lock" ] || continue
+    restart_inode=$(stat -L -c %i "$restart_lock") || return 0
+    ! awk -v inode="$restart_inode" '{ for (i = 1; i <= NF; i++) if ($i ~ /^[0-9a-f]+:[0-9a-f]+:[0-9]+$/) { split($i, part, ":"); if (part[3] == inode) found = 1 } }
+      END { exit !found }' /proc/locks || return 0
+  done
+  # dpkg's journal of an install that was cut short, then packages between two states.
+  for restart_journal in "$restart_files"/var/lib/dpkg/updates/[0-9]*; do [ ! -e "$restart_journal" ] || return 0; done
+  # shellcheck disable=SC2016 # dpkg-query's own format.
+  restart_states=$(dpkg-query --admindir="$restart_files/var/lib/dpkg" -W -f='${db:Status-Status}\n') || return 0
+  # Read to the end (no grep -q): under the demo's pipefail, a printf cut short would hide the match.
+  printf '%s\n' "$restart_states" | grep -Ex 'half-installed|unpacked|half-configured|triggers-awaited|triggers-pending' >/dev/null
+}
+# Whether Docker starts with the server, and starts every container that runs now, those of other projects included.
+restart_services_return() {
+  systemctl is-enabled --quiet docker.service 2>/dev/null || systemctl is-enabled --quiet snap.docker.dockerd.service 2>/dev/null || return 1
+  restart_containers=$(docker ps -q) || return 1
+  for restart_container in $restart_containers; do
+    case "$(docker inspect --format '{{.HostConfig.RestartPolicy.Name}}' "$restart_container")" in always|unless-stopped) ;; *) return 1 ;; esac
+  done
+}
+# Whether the server restarts now, as far as the host can tell; the caller adds what its own updates and app say. Says
+# why when a restart waits: each run while something is in the way, once a night while SERVER_RESTART is not on.
+restart_due() { # ZONE [WINDOW_START]
+  restart_required && [ -n "$1" ] && in_window "$1" "${2:-2}" && ! restart_tonight restarted "$1" || return 1
+  restart_setting=$(read_env SERVER_RESTART | tr '[:upper:]' '[:lower:]')
+  case "$restart_setting" in
+    ''|on) ;;
+    *)
+      ! restart_tonight waiting "$1" || return 1
+      restart_held='SERVER_RESTART is off in .env'
+      [ "$restart_setting" = off ] || restart_held='SERVER_RESTART in .env is neither on nor off'
+      echo "A restart of the server is waiting: a security update needs it ($(restart_packages)), and $restart_held. Restart the server yourself (sudo reboot)."
+      restart_remember waiting "$1" || true
+      return 1 ;;
+  esac
+  if restart_packages_busy; then restart_waits 'a package install is running or unfinished'; return 1; fi
+  if ! restart_services_return; then
+    restart_waits "not everything that runs now would start again by itself (Docker must be enabled at boot, and each running container needs the restart policy unless-stopped or always)"
+    return 1
+  fi
+}
+restart_server() { # ZONE [WINDOW_START]: record the night first, so a marker that stays never restarts twice
+  in_window "$1" "${2:-2}" || return 0
+  if ! restart_remember restarted "$1"; then
+    echo "The server needs a restart for a security update, but the night couldn't be recorded (is the disk full?), so it doesn't restart." >&2
+    return 0
+  fi
+  echo "Restarting the server for a security update ($(restart_packages)). The app starts again by itself."
+  systemctl reboot || echo 'The server did not restart; the next night tries again.' >&2
+}
 # The newest patch of VERSION's minor among TAGS (one per line), or nothing if VERSION is the newest.
 newest_patch() { # VERSION TAGS
   printf '%s\n' "$2" | grep -E "$version_pattern" | awk -v current="$1" '

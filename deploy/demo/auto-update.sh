@@ -91,19 +91,38 @@ print(len(page),int(reached))' "$work/page.json" "$work/releases.json" "$1") || 
     page=$((page + 1))
   done
 }
+# Whether this nightly run ends with a restart of the server for a security update (base-lib.sh, restart_due), as a
+# gym's does. Needs the install lock. The demo takes no backups and has no restore; a seed that a restart cuts short is
+# discarded and seeded again.
+demo_restart_due() {
+  if [ "$now" = true ] || [ -z "${zone:-}" ]; then return 1; fi
+  restart_due "$zone" || return 1
+  if [ -e "$ROOT/.demo-update.inflight" ] || [ -d "$ROOT/.demo-deploy-update" ]; then restart_waits 'an update is unfinished'; return 1; fi
+}
+demo_restart_only() { # An hourly run with no update to do: updates are off, or the night's run is done
+  if [ "$now" = false ] && restart_required; then
+    exec 9>"$ROOT/.install.lock"
+    if flock -n 9 && demo_restart_due; then restart_server "$zone"; fi
+  fi
+  exit 0
+}
 demo_auto_schedule() {
   touch "$ROOT/auto-update.state"
-  [ "$(read_env DEMO_AUTO_UPDATE)" != off ] || exit 0
+  auto_update=$(read_env DEMO_AUTO_UPDATE)
   zone=$(read_env DEMO_UPDATE_TIMEZONE)
   zone=${zone:-America/New_York}
-  valid_timezone "$zone" || demo_auto_finish skipped invalid_timezone
+  if ! valid_timezone "$zone"; then
+    [ "$auto_update" != off ] || exit 0
+    demo_auto_finish skipped invalid_timezone
+  fi
+  [ "$auto_update" != off ] || demo_restart_only
   if [ "$now" = false ]; then
     in_window "$zone" || exit 0
     night=$(TZ="$zone" date +%F)
-    [ "$(demo_state night)" != "$night" ] || exit 0
+    [ "$(demo_state night)" != "$night" ] || demo_restart_only
     # A timezone change cannot cause two nights within six hours.
     last=$(demo_state night_at)
-    if [[ "$last" =~ ^[0-9]+$ ]] && [ $(($(date -u +%s) - last)) -lt 21600 ]; then exit 0; fi
+    if [[ "$last" =~ ^[0-9]+$ ]] && [ $(($(date -u +%s) - last)) -lt 21600 ]; then demo_restart_only; fi
   fi
   demo_state_set night "$(TZ="$zone" date +%F)"
   demo_state_set night_at "$(date -u +%s)"
