@@ -102,7 +102,8 @@ describe('kiosk name and PIN check-in', () => {
     const pinLimitReached = vi.fn(async () => {});
     const app = createApp({ clock, authorize,
       resolveGym: async (c, next) => { c.set('context', { ...c.get('context'), gym: { gymId: gymA, timezone: 'UTC', enabledModules: new Set() } }); await next(); },
-      session: createKioskAuthMiddleware({ service: devices, pinLimitReached }),
+      // The gym here has several kiosks: the address's limit is kept at one kiosk's, so both budgets show any spend.
+      session: createKioskAuthMiddleware({ service: devices, pinLimitReached, extraKioskPinLimit: 0 }),
       contributions: { routes: createKioskCheckinRoutes({ ...keyed,
         lookup: (...args) => current.lookup(...args), checkin: (...args) => current.checkin(...args) }) },
     });

@@ -159,8 +159,11 @@ pages.
   portal with that sign-in. A demo skips the notice, and the page shows check-in
   until it has read both the session and whether it is a demo.
   Name-and-PIN check-in is limited to
-  10 wrong PINs per minute per device and per client address, and a used-up
-  budget is audited and shown on the dashboard. A search matching no household, or
+  10 wrong PINs per minute per device. The limit per client address, which a
+  gym's kiosks usually share, is 10 for its first registered kiosk and 5 more
+  for each other one, up to 50; removed kiosks don't count, and each gym has its
+  own budget at an address. A used-up budget is audited, with the limit that was
+  reached, and shown on the dashboard. A search matching no household, or
   too many, counts like a wrong PIN, so the limit doesn't tell whether a name
   exists. Five wrong PINs in a row on one
   household lock that household's name-and-PIN check-in for 15 minutes, with the

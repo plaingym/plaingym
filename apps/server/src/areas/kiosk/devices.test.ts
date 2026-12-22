@@ -117,7 +117,9 @@ describe('kiosk devices', () => {
   it('uses the injected clock, revokes immediately, and keeps repeated revocation idempotent', async () => {
     const registered = await service.register(mutation(), { name: 'Revocable' });
     clock.advance(1000);
-    expect(await service.authenticate(gymA, registered.token)).toEqual({ kind: 'kiosk', gymId: gymA, deviceId: registered.device.id });
+    // The count is of this gym's kiosks that aren't revoked.
+    const kiosks = (await database.forGym(gymA, (tx) => tx.select().from(kioskDevices))).filter((row) => !row.revokedAt).length;
+    expect(await service.authenticate(gymA, registered.token)).toEqual({ kind: 'kiosk', gymId: gymA, deviceId: registered.device.id, kiosks });
     const [seen] = await database.forGym(gymA, (tx) => tx.select().from(kioskDevices).where(eq(kioskDevices.id, registered.device.id)));
     expect(seen!.lastSeenAt).toEqual(clock.now());
     const firstSeen = clock.now();

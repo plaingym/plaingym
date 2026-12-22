@@ -22,6 +22,8 @@ const database = useTestDatabase(), factory = createFactories(database);
 const clock = new TestClock('2026-10-22T12:00:00Z');
 const service = createKioskDeviceService({ scope: database.forGym, clock });
 const gymA = uuidv7(), gymB = uuidv7();
+/** The hostnames of gyms of their own; every other hostname is gym A, but b.example. */
+const gymHosts = new Map([['b.example', gymB]]);
 let token: string, deviceId: string, secondToken: string;
 beforeAll(async () => {
   await factory('gyms', gymA); await factory('gyms', gymB);
@@ -80,11 +82,13 @@ function server(options: KioskAuthOptions = {}, principal: Principal = { kind: '
   const session = vi.fn<MiddlewareHandler<RequestEnvironment>>(async (c, next) => {
     c.set('context', { ...c.get('context'), principal }); await next();
   });
-  const middleware = createKioskAuthMiddleware({ service, session, pinLimitReached: createPinLimitAudit({ scope: database.forGym }), ...options });
+  // A test that shrinks the limit to reach it quickly keeps it the same however many kiosks the shared gyms have.
+  const middleware = createKioskAuthMiddleware({ service, session, pinLimitReached: createPinLimitAudit({ scope: database.forGym }),
+    ...(options.pinLimit === undefined ? {} : { extraKioskPinLimit: 0 }), ...options });
   const app = createApp({
     clock, authorize,
     resolveGym: async (c, next) => {
-      const gymId = new URL(c.req.url).hostname === 'b.example' ? gymB : gymA;
+      const gymId = gymHosts.get(new URL(c.req.url).hostname) ?? gymA;
       c.set('context', { ...c.get('context'), gym: { gymId, timezone: 'UTC', enabledModules: new Set() } }); await next();
     },
     session: middleware, contributions: { routes: [...createKioskDeviceRoutes(service), ...checkinRoutes] },
@@ -112,7 +116,7 @@ describe('kiosk authentication middleware', () => {
       expect(JSON.stringify(await result.json())).not.toContain(token);
     }
     expect(session).not.toHaveBeenCalled();
-    expect(await service.authenticate(gymA, token)).toEqual({ kind: 'kiosk', gymId: gymA, deviceId });
+    expect(await service.authenticate(gymA, token)).toEqual({ kind: 'kiosk', gymId: gymA, deviceId, kiosks: 2 });
   });
   it('does not grant any management, portal, auth or unlisted endpoint access, even with a staff cookie', async () => {
     const { app, session } = server({}, { kind: 'staff', gymId: gymA, userId: uuidv7(), roles: ['owner'] });
@@ -440,5 +444,120 @@ describe('kiosk authentication middleware', () => {
   it.each([0, -1, 1.5, NaN, Infinity])('rejects invalid rate settings: %s', (value) => {
     for (const key of ['pinLimit', 'windowMs', 'maxBuckets'])
       expect(() => createKioskAuthMiddleware({ [key]: value })).toThrow();
+    // Zero is a flat limit, so only the others are refused here.
+    if (value !== 0) expect(() => createKioskAuthMiddleware({ extraKioskPinLimit: value })).toThrow();
+  });
+});
+
+/** A gym of its own with `count` registered kiosks, at its own hostname. */
+async function gymWithKiosks(count: number) {
+  const gymId = uuidv7(), host = gymId + '.example';
+  await factory('gyms', gymId);
+  gymHosts.set(host, gymId);
+  const kiosks: { token: string; id: string }[] = [];
+  for (let i = 0; i < count; i++) {
+    const issued = await service.register({ gymId, actor: { kind: 'system' } }, { name: `Kiosk ${i + 1}` });
+    kiosks.push({ token: issued.token, id: issued.device.id });
+  }
+  return { gymId, host, kiosks };
+}
+type KioskGym = Awaited<ReturnType<typeof gymWithKiosks>>;
+/** The statuses of `count` guesses from the gym's kiosk at `index`; every name but 'Verified' is a refused guess. */
+async function guesses(app: ReturnType<typeof server>['app'], gym: KioskGym, index: number, count = 1, name = 'Alex') {
+  const statuses: number[] = [];
+  for (let i = 0; i < count; i++)
+    statuses.push((await request(app, bodies[0][0], gym.kiosks[index]!.token, { ...pinBody, name }, {}, gym.host)).status);
+  return statuses;
+}
+const answered = (count: number) => Array<number>(count).fill(200);
+const recorder = () => vi.fn(async (_event: PinLimitReached) => {});
+const reachedEvents = (reached: ReturnType<typeof recorder>) =>
+  reached.mock.calls.map(([event]) => ({ gymId: event.gymId, deviceId: event.deviceId, budgets: event.budgets, limit: event.limit }));
+
+describe('the PIN limit of an address a gym\'s kiosks share', () => {
+  const peerAddress = () => '198.51.100.20';
+
+  it('is ten for a gym with one kiosk', async () => {
+    const gym = await gymWithKiosks(1), reached = recorder();
+    const { app } = server({ pinLimitReached: reached, peerAddress });
+    expect(await guesses(app, gym, 0, 9)).toEqual(answered(9));
+    expect(reached).not.toHaveBeenCalled();
+    expect(await guesses(app, gym, 0, 2)).toEqual([200, 429]);
+    expect(reachedEvents(reached)).toEqual([
+      { gymId: gym.gymId, deviceId: gym.kiosks[0]!.id, budgets: ['device', 'address'], limit: 10 }]);
+  });
+  it('is twenty for three kiosks, while each keeps its own limit of ten', async () => {
+    const gym = await gymWithKiosks(3), reached = recorder();
+    const { app } = server({ pinLimitReached: reached, peerAddress });
+    expect(await guesses(app, gym, 0, 11)).toEqual([...answered(10), 429]);
+    expect(reachedEvents(reached)).toEqual([
+      { gymId: gym.gymId, deviceId: gym.kiosks[0]!.id, budgets: ['device'], limit: 10 }]);
+    // The first kiosk is at its own limit while the address has room for the others.
+    expect(await guesses(app, gym, 1, 10)).toEqual(answered(10));
+    // The second kiosk's last guess used up both budgets, and each event names the limit that was reached.
+    expect(reachedEvents(reached).slice(1)).toEqual([
+      { gymId: gym.gymId, deviceId: gym.kiosks[1]!.id, budgets: ['device'], limit: 10 },
+      { gymId: gym.gymId, deviceId: gym.kiosks[1]!.id, budgets: ['address'], limit: 20 }]);
+    expect(await guesses(app, gym, 2)).toEqual([429]);
+    expect(reached).toHaveBeenCalledTimes(3);
+    clock.advance(60_000);
+    expect(await guesses(app, gym, 2)).toEqual([200]);
+  });
+  it('stops at fifty for twenty kiosks, and records that limit', async () => {
+    const gym = await gymWithKiosks(20);
+    const { app } = server({ pinLimitReached: createPinLimitAudit({ scope: database.forGym }), peerAddress });
+    for (let kiosk = 0; kiosk < 5; kiosk++) expect(await guesses(app, gym, kiosk, 10)).toEqual(answered(10));
+    expect(await guesses(app, gym, 5)).toEqual([429]);
+    const audits = await database.forGym(gym.gymId, (tx) => tx.select().from(auditEvents)
+      .where(and(eq(auditEvents.action, pinLimitReachedAction), eq(auditEvents.targetId, gym.kiosks[4]!.id))));
+    expect(audits.map((row) => row.after)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ budgets: ['device'], limit: 10 }), expect.objectContaining({ budgets: ['address'], limit: 50 })]));
+    expect(audits).toHaveLength(2);
+  });
+  it('shrinks when a kiosk is removed within the minute, and records the lockout once', async () => {
+    const gym = await gymWithKiosks(3), reached = recorder();
+    const { app } = server({ pinLimitReached: reached, peerAddress });
+    expect(await guesses(app, gym, 0, 9)).toEqual(answered(9));
+    expect(await guesses(app, gym, 1, 6)).toEqual(answered(6));
+    expect(reached).not.toHaveBeenCalled();
+    await service.revoke({ gymId: gym.gymId, actor: { kind: 'system' } }, gym.kiosks[2]!.id);
+    // Two kiosks have a limit of fifteen, which is already used.
+    expect(await guesses(app, gym, 1)).toEqual([429]);
+    expect(await guesses(app, gym, 0)).toEqual([429]);
+    expect(reachedEvents(reached)).toEqual([
+      { gymId: gym.gymId, deviceId: gym.kiosks[1]!.id, budgets: ['address'], limit: 15 }]);
+  });
+  it('is not raised by another gym\'s kiosks behind the same address', async () => {
+    const large = await gymWithKiosks(9), small = await gymWithKiosks(2), reached = recorder();
+    const { app } = server({ pinLimitReached: reached, peerAddress });
+    expect(await guesses(app, large, 0, 10)).toEqual(answered(10));
+    expect(await guesses(app, large, 1, 10)).toEqual(answered(10));
+    expect(await guesses(app, small, 0, 10)).toEqual(answered(10));
+    expect(await guesses(app, small, 1, 6)).toEqual([...answered(5), 429]);
+    expect(reachedEvents(reached).filter((event) => event.budgets.includes('address'))).toEqual([
+      { gymId: small.gymId, deviceId: small.kiosks[1]!.id, budgets: ['address'], limit: 15 }]);
+    // The larger gym has thirty of its fifty left.
+    expect(await guesses(app, large, 2, 10)).toEqual(answered(10));
+  });
+  it('is ten when the kiosks were not counted', async () => {
+    const gym = await gymWithKiosks(3), reached = recorder();
+    const uncounted: typeof service = { ...service,
+      authenticate: async (gymId, bearer) => ({ ...await service.authenticate(gymId, bearer), kiosks: 0 }) };
+    const { app } = server({ service: uncounted, pinLimitReached: reached, peerAddress });
+    expect(await guesses(app, gym, 0, 5)).toEqual(answered(5));
+    expect(await guesses(app, gym, 1, 6)).toEqual([...answered(5), 429]);
+    expect(reachedEvents(reached)).toEqual([
+      { gymId: gym.gymId, deviceId: gym.kiosks[1]!.id, budgets: ['address'], limit: 10 }]);
+  });
+  it('cannot be passed by guesses made at the same time', async () => {
+    const gym = await gymWithKiosks(3);
+    const { app } = server({ pinLimitReached: recorder(), peerAddress });
+    const held = holdVerification();
+    // Ten from each kiosk, as many as each may make on its own.
+    const all = Array.from({ length: 30 }, (_value, i) =>
+      request(app, bodies[0][0], gym.kiosks[i % 3]!.token, { ...pinBody, name: 'SlowWrong' }, {}, gym.host));
+    try { await held.started(20); } finally { held.release(); }
+    const statuses = (await Promise.all(all)).map((response) => response.status).sort((a, b) => a - b);
+    expect(statuses).toEqual([...answered(20), ...Array<number>(10).fill(429)]);
   });
 });

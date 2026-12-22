@@ -7,7 +7,8 @@ runtime configures it before serving requests. Unconfigured PIN lookup fails
 closed. `createKioskCheckinRoutes(service)` supports isolated route tests.
 
 The device middleware authenticates each request and limits PIN lookup and
-submission to 10 failed PIN attempts per minute per device and client address. A
+submission to 10 failed PIN attempts per minute per device. The limit of a client
+address starts at 10 and grows with the gym's registered kiosks (`../devices.md`). A
 search matching no household, or more than three, counts as a failed attempt too.
 Requests reserve a slot while verification runs; a uniquely verified household
 PIN releases its own slot, including when standing returns the neutral front-desk

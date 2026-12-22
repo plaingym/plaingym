@@ -21,7 +21,10 @@ export interface KioskAuthOptions extends ClientIpOptions {
   readonly service?: ReturnType<typeof createKioskDeviceService>;
   /** Wrap the existing session middleware: it must not overwrite a kiosk principal. */
   readonly session?: MiddlewareHandler<RequestEnvironment>;
+  /** Refused guesses a device may make per window; also the limit of an address while its gym has one kiosk. */
   readonly pinLimit?: number;
+  /** What each further registered kiosk of the gym adds to its limit at one address, up to five times `pinLimit`. */
+  readonly extraKioskPinLimit?: number;
   readonly windowMs?: number;
   readonly maxBuckets?: number;
   /** Records a device or client address using up its PIN budget, once per budget and window (an audit event by default). */
@@ -35,11 +38,26 @@ export function createKioskAuthMiddleware(options: KioskAuthOptions = {}): Middl
   const limit = options.pinLimit ?? 10, windowMs = options.windowMs ?? 60_000, maxBuckets = options.maxBuckets ?? 10_000;
   for (const value of [limit, windowMs, maxBuckets])
     if (!Number.isSafeInteger(value) || value <= 0) throw new Error('Kiosk rate limit settings must be positive integers');
+  const extraKiosk = options.extraKioskPinLimit ?? 5;
+  if (!Number.isSafeInteger(extraKiosk) || extraKiosk < 0) throw new Error('The extra kiosk PIN limit must be a whole number');
+  // A gym's kiosks usually share one address, so its limit there grows with them. Without a count it is one kiosk's.
+  const addressLimit = (kiosks: number) => Math.min(limit * 5, limit + extraKiosk * (Math.max(1, kiosks || 1) - 1));
   // Process-local limits are independent for device and client address; neither can bypass the other.
   // `failures` counts settled refused guesses (any of them is "a wrong PIN" below), so in-flight reservations never
-  // report a used-up budget.
-  const buckets = new RateBuckets<{ count: number; resetAt: number; failures: number; reported?: boolean }>(
-    maxBuckets, (bucket) => bucket.count >= limit);
+  // report a used-up budget. `limit` is the budget's limit as the latest request at it read it.
+  type Bucket = { count: number; resetAt: number; limit: number; failures: number; reported?: boolean };
+  const buckets = new RateBuckets<Bucket>(maxBuckets, (bucket) => bucket.count >= bucket.limit);
+  // The device and the shared address budget are each reported once per window, in one event when both run out together
+  // and their windows end together at the same limit. Recording is best effort: it never changes the answer the kiosk gets.
+  const report = async (device: { gymId: string; deviceId: string }, used: readonly { budget: PinBudget; bucket: Bucket }[], occurredAt: Date) => {
+    const reached = used.filter(({ bucket }) => bucket.failures >= bucket.limit && !bucket.reported);
+    for (const { bucket } of reached) bucket.reported = true;
+    const event = ({ bucket }: { bucket: Bucket }) => `${bucket.resetAt}/${bucket.limit}`;
+    const events = Object.values(Object.groupBy(reached, event)).map((group) => ({ gymId: device.gymId, deviceId: device.deviceId,
+      limit: group![0]!.bucket.limit, budgets: group!.map(({ budget }) => budget), occurredAt, windowEndsAt: new Date(group![0]!.bucket.resetAt) }));
+    await Promise.all(events.map((reachedEvent) => pinLimitReached(reachedEvent)
+      .catch((error: unknown) => logError('kiosk.pin_limit.audit_failed', { gymId: device.gymId }, error))));
+  };
   return async (c, next) => {
     const authorization = c.req.header('authorization');
     if (authorization === undefined) return options.session ? options.session(c, next) : next();
@@ -48,23 +66,30 @@ export function createKioskAuthMiddleware(options: KioskAuthOptions = {}): Middl
     const match = /^Bearer ([A-Za-z0-9_-]{43})$/i.exec(authorization);
     if (!match) throw new AppError('not_found', 'Device not found');
     const current = c.get('context');
-    const principal = await service.authenticate(current.gym.gymId, match[1]!);
+    const { kiosks, ...principal } = await service.authenticate(current.gym.gymId, match[1]!);
     c.set('context', { ...current, principal });
     c.header('Cache-Control', 'no-store');
     if (pinPaths.has(c.req.path)) {
       const now = current.clock.now().getTime();
-      const budgets: readonly { budget: PinBudget; key: string }[] = [
-        { budget: 'device', key: JSON.stringify([principal.gymId, 'device', principal.deviceId]) },
-        { budget: 'address', key: JSON.stringify([principal.gymId, 'address', clientKey(clientIp(c, options))]) }];
+      const budgets: readonly { budget: PinBudget; key: string; limit: number }[] = [
+        { budget: 'device', key: JSON.stringify([principal.gymId, 'device', principal.deviceId]), limit },
+        { budget: 'address', key: JSON.stringify([principal.gymId, 'address', clientKey(clientIp(c, options))]), limit: addressLimit(kiosks) }];
       const keys = budgets.map(({ key }) => key);
-      const live = keys.map((key) => buckets.get(key, now));
-      const blocked = live.find((bucket) => bucket && bucket.count >= limit);
+      const live = budgets.map(({ budget, key, limit: budgetLimit }) => {
+        const bucket = buckets.get(key, now);
+        if (bucket) bucket.limit = budgetLimit;
+        return { budget, key, limit: budgetLimit, bucket };
+      });
+      const blocked = live.find(({ bucket }) => bucket && bucket.count >= bucket.limit)?.bucket;
       if (blocked) {
         c.header('Retry-After', String(Math.max(1, Math.ceil((blocked.resetAt - now) / 1000))));
+        // A removed kiosk lowers the address's limit, perhaps to no more than the wrong PINs already counted there:
+        // that lockout is reported by the first guess it refuses.
+        await report(principal, live.flatMap(({ budget, bucket }) => bucket ? [{ budget, bucket }] : []), current.clock.now());
         throw new AppError('rate_limited', 'Too many requests.');
       }
-      const reservations = budgets.map(({ budget, key }, index) => {
-        const bucket = live[index] ?? buckets.add(key, { count: 0, resetAt: now + windowMs, failures: 0 }, now, keys);
+      const reservations = live.map(({ budget, key, limit: budgetLimit, bucket: found }) => {
+        const bucket = found ?? buckets.add(key, { count: 0, resetAt: now + windowMs, limit: budgetLimit, failures: 0 }, now, keys);
         bucket.count++;
         return { budget, key, bucket };
       });
@@ -85,19 +110,11 @@ export function createKioskAuthMiddleware(options: KioskAuthOptions = {}): Middl
             if (--bucket.count === 0) buckets.delete(key);
           }
         } else {
-          // The device and the shared address budget are each reported once per window, in one event when both run out together
-          // and their windows end together. A wrong PIN counts against the window it reserved in, even when that window ended,
-          // or its bucket was evicted or replaced, before it settled: the reservation keeps the bucket, so the last wrong PIN
-          // of a used-up budget always reports it, and the bucket outlives the table only while its own guesses are in flight.
-          const occurredAt = current.clock.now();
-          const reached = reservations.filter(({ bucket }) => ++bucket.failures >= limit && !bucket.reported);
-          for (const { bucket } of reached) bucket.reported = true;
-          // Recording is best effort: it never changes the answer the kiosk gets.
-          await Promise.all([...new Set(reached.map(({ bucket }) => bucket.resetAt))].map((resetAt) =>
-            pinLimitReached({ gymId: principal.gymId, deviceId: principal.deviceId, limit,
-              budgets: reached.filter(({ bucket }) => bucket.resetAt === resetAt).map(({ budget }) => budget),
-              occurredAt, windowEndsAt: new Date(resetAt) })
-              .catch((error: unknown) => logError('kiosk.pin_limit.audit_failed', { gymId: principal.gymId }, error))));
+          // A wrong PIN counts against the window it reserved in, even when that window ended, or its bucket was evicted or
+          // replaced, before it settled: the reservation keeps the bucket, so the last wrong PIN of a used-up budget always
+          // reports it, and the bucket outlives the table only while its own guesses are in flight.
+          for (const { bucket } of reservations) bucket.failures++;
+          await report(principal, reservations, current.clock.now());
         }
       }
       return;

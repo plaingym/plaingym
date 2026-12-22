@@ -13,8 +13,12 @@ const day = 24 * 60 * 60 * 1000;
 export type PinBudget = 'device' | 'address';
 export interface PinLimitReached {
   readonly gymId: string;
-  /** The device whose wrong PIN used up the budgets. */
+  /**
+   * The device whose wrong PIN used up the budgets; when a removed kiosk lowered the address's limit to what was
+   * already counted, the first device refused.
+   */
   readonly deviceId: string;
+  /** The limit those budgets reached: the address's grows with the gym's registered kiosks. */
   readonly limit: number;
   readonly budgets: readonly PinBudget[];
   readonly occurredAt: Date;

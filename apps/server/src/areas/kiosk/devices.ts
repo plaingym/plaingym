@@ -67,14 +67,17 @@ export function createKioskDeviceService(options: { scope?: typeof forGym; clock
         const predicate = and(
           eq(kioskDevices.gymId, gymId), eq(kioskDevices.tokenHash, hash(token)), isNull(kioskDevices.revokedAt),
         );
-        // Read revocation every time; only stale activity timestamps need a write.
-        const [device] = await tx.select({ id: kioskDevices.id, lastSeenAt: kioskDevices.lastSeenAt }).from(kioskDevices).where(predicate);
+        // Read revocation every time; only stale activity timestamps need a write. The gym's registered (not revoked)
+        // kiosks are counted in the same read: they size the PIN limit of an address its kiosks share.
+        const [device] = await tx.select({ id: kioskDevices.id, lastSeenAt: kioskDevices.lastSeenAt,
+          kiosks: tx.$count(kioskDevices, and(eq(kioskDevices.gymId, gymId), isNull(kioskDevices.revokedAt))),
+        }).from(kioskDevices).where(predicate);
         if (!device) throw new AppError('not_found', 'Device not found');
         const cutoff = new Date(now.getTime() - 60_000);
         if (!device.lastSeenAt || device.lastSeenAt <= cutoff) await tx.update(kioskDevices).set({ lastSeenAt: now }).where(and(
           predicate, or(isNull(kioskDevices.lastSeenAt), lte(kioskDevices.lastSeenAt, cutoff)),
         ));
-        return { kind: 'kiosk' as const, gymId, deviceId: device.id };
+        return { kind: 'kiosk' as const, gymId, deviceId: device.id, kiosks: device.kiosks };
       });
     },
   };
