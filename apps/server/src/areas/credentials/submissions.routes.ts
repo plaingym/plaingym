@@ -11,14 +11,15 @@ import { proofTooLarge, proofUploadBytes } from './proofs.js';
 import { credentialRoute, credentialStaff } from './route-helpers.js';
 import { createCredentialSubmissionsService, type CredentialSubmissionsService } from './submissions.js';
 
-/** A submission's form is multipart, its file at most a proof's size, and one of the few large uploads running at once;
- * anything else is refused before it is read. */
+/** A submission is one of the few large uploads running at once, one of at most 10 a minute from each network address (a
+ * `busy` answer isn't counted), and a multipart form whose file is at most a proof's size; anything else is refused
+ * before it is read. Each route that calls this gets a budget of its own. */
 export function submissionBody(): MiddlewareHandler<RequestEnvironment>[] {
-  return [async (ctx, next) => {
+  return [largeUploadLimit, rateLimit({ limit: 10, windowMs: 60_000 }), async (ctx, next) => {
     if (ctx.req.header('content-type')?.split(';', 1)[0]?.trim().toLowerCase() !== 'multipart/form-data')
       throw new AppError('invalid_request', 'Send the submission as multipart/form-data');
     await next();
-  }, largeUploadLimit, bodyLimit({ maxSize: proofUploadBytes, onError: () => { throw proofTooLarge(); } })];
+  }, bodyLimit({ maxSize: proofUploadBytes, onError: () => { throw proofTooLarge(); } })];
 }
 
 export function createCredentialSubmissionsRoutes(supplied?: CredentialSubmissionsService): readonly RouteRegistration[] {
@@ -28,8 +29,7 @@ export function createCredentialSubmissionsRoutes(supplied?: CredentialSubmissio
   return [
     credentialRoute(contracts.ownCredentials, (actor, _params, _query, _body, context) => current(context).own(actor)),
     route({ method: submit.method, path: submit.path, permission: submit.permission, description: submit.description,
-      // At most 10 a minute from each network address.
-      middleware: [rateLimit({ limit: 10, windowMs: 60_000 }), ...submissionBody()],
+      middleware: submissionBody(),
       request: { body: { required: true, content: { 'multipart/form-data': { schema: submit.body } } } },
       responses: { 200: { description: 'The submission, waiting for review', content: { 'application/json': { schema: submit.response } } } },
     }, async ctx => {

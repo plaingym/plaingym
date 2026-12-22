@@ -36,7 +36,7 @@ export function createCredentialProofsRoutes(supplied?: CredentialProofsService)
     credentialRoute(contracts.updateTypeProofs, (actor, params, _query, body, context) =>
       current(context).updateType(actor, params.typeId!, body as c.UpdateCredentialTypeProofsRequest)),
     route({ method: upload.method, path: upload.path, permission: upload.permission, description: upload.description,
-      middleware: [uploadLimit, recordFound, multipartOnly, largeUploadLimit,
+      middleware: [largeUploadLimit, uploadLimit, recordFound, multipartOnly,
         bodyLimit({ maxSize: proofUploadBytes, onError: () => { throw proofTooLarge(); } })],
       request: { params: upload.params, body: { required: true, content: { 'multipart/form-data': { schema: upload.body } } } },
       responses: { 200: { description: 'The record with its new file', content: { 'application/json': { schema: upload.response } } } },

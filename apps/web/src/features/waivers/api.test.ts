@@ -27,6 +27,13 @@ describe('waivers HTTP client', () => {
       unsubscribe();
     }
   });
+  it.each([[400, 'invalid_request', 'too_slow'], [429, 'rate_limited', 'busy']])(
+    'shows the server\'s message when an upload is refused (%s %s %s)', async (status, code, reason) => {
+      const client = createWaiversClient(async () => Response.json({ error: { code, message: 'What to do now.', details: { reason: [reason] } } }, { status }));
+      const failure = await client.uploadDocument(new File(['%PDF-1.4'], 'waiver.pdf', { type: 'application/pdf' })).catch((error: unknown) => error);
+      expect(failure).toBeInstanceOf(WaiverRequestError);
+      expect((failure as Error).message).toBe('What to do now.');
+    });
   it.each([['en', 'The PDF must be no larger than 10 MiB.'], ['pt-BR', 'O PDF deve ter no máximo 10 MiB.']])(
     'words the app\'s refusal of a large PDF in the page\'s language (%s)', async (language, message) => {
       await loadLanguage(language);

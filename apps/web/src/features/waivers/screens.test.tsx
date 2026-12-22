@@ -5,7 +5,7 @@ import { cleanup, render, screen, within, waitFor } from '@testing-library/react
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Templates, MemberWaivers } from './screens.js';
-import { createWaiversClient, type WaiversClient } from './api.js';
+import { createWaiversClient, WaiverRequestError, type WaiversClient } from './api.js';
 const template = { id: '01900000-0000-7000-8000-000000000001', name: 'Participation', kind: 'waiver', version: 2, body: 'Original text', retiredAt: null, createdAt: '2026-10-24T12:00:00Z' };
 function fixture() {
   const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
@@ -260,6 +260,21 @@ it('shows a full PDF queue\'s 429 on a document upload', async () => {
     details: { reason: ['busy'] } } }, { status: 429, headers: { 'Retry-After': '1' } }));
   await expect(client.uploadDocument(new File(['%PDF-1.7'], 'waiver.pdf', { type: 'application/pdf' })))
     .rejects.toThrow('PDF processing is busy; please retry shortly');
+});
+it('uploads the same PDF again after a refusal', async () => {
+  const user = userEvent.setup(), pdf = new File(['%PDF-1.7'], 'waiver.pdf', { type: 'application/pdf' });
+  const uploadDocument = vi.fn().mockRejectedValueOnce(new WaiverRequestError('The server is busy with other files.'))
+    .mockResolvedValue({ data: { key: 'gym/waiver.pdf', hash: 'a'.repeat(64), pages: 2, bytes: 8 } });
+  const client = { call: vi.fn(async () => ({ data: [], pagination: { limit: 20, offset: 0, total: 0 } })), uploadDocument } as unknown as WaiversClient;
+  mount(<Templates gymId="gym" manage client={client} />);
+  await user.click(await screen.findByRole('button', { name: 'New template' }));
+  await user.selectOptions(screen.getByLabelText('Document format'), 'pdf');
+  await user.upload(screen.getByLabelText('Upload a PDF'), pdf);
+  expect((await screen.findByRole('alert')).textContent).toContain('The server is busy with other files.');
+  await user.upload(screen.getByLabelText('Upload a PDF'), pdf);
+  expect((await screen.findByRole('status')).textContent).toContain('Pages: 2.');
+  expect(uploadDocument).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole('alert')).toBeNull();
 });
 it.each([
   [403, 'Uploads are disabled in the demo', 'Uploads are disabled in the demo'],

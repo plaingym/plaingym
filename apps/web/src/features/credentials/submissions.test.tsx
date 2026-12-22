@@ -137,6 +137,10 @@ describe('the portal Credentials page', () => {
       { status: 429, headers: { 'Content-Type': 'application/json', 'Retry-After': '1' } }));
     await user.click(within(dialog).getByRole('button', { name: 'Send' }));
     await waitFor(() => expect(within(dialog).getByRole('alert').textContent).toBe('The server is busy with other files. Wait a moment, then try again.'));
+    fetcher.mockResolvedValue(new Response(JSON.stringify({ error: { code: 'invalid_request', details: { reason: ['too_slow'] } } }),
+      { status: 400, headers: { 'Content-Type': 'application/json' } }));
+    await user.click(within(dialog).getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(within(dialog).getByRole('alert').textContent).toContain('The file was arriving too slowly'));
     expect((within(dialog).getByLabelText('Expiry date') as HTMLInputElement).value).toBe('2027-02-28');
   });
 

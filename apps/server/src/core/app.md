@@ -74,10 +74,18 @@ clients word the refusal from its `details.reason`.
 `largeUploadLimit` (`upload-limit.ts`) limits how many large uploads run at once, since a
 10 MiB file sent as a form takes several times its size in memory: 4 in each app
 process and 2 for each gym (`uploadLimits`), one of them for each login. The credential
-submissions, credential proofs and display documents share it. It goes in a route's
-middleware before anything that reads the body. An upload over any of these is never
-queued: it gets a 429 with the `busy` reason, its body unread. The slot is freed when the
-route answers, fails or loses its client. A body of at most 1 MiB takes no slot.
+submissions, credential proofs, display documents and waiver template PDFs share it. It goes
+first in a route's middleware, before anything that reads the body and before the route's rate
+limit. An upload over any of these is never queued: it gets a 429 with the `busy` reason, its
+body unread, and costs none of the route's budget. The slot is freed when the route answers,
+fails or loses its client. A body of at most 1 MiB takes no slot.
+
+While it holds a slot, an upload must average 40 KiB a second once it has run for 30 seconds
+(`uploadPace`), so a 10 MiB file may take a little over four minutes. A slower one ends with a
+400 and the `too_slow` reason, and its slot is free at once (not a 408: over HTTP/1.1, Chromium
+and Firefox send the whole upload again on one without telling the page). The average counts
+from the start of the upload, so one that starts fast and then stalls may keep its slot just as
+long, and only while the body is arriving: checking and storing the file isn't timed.
 
 ## Content-Security-Policy reports
 

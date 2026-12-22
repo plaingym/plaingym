@@ -117,7 +117,8 @@ describe('the documents panel', () => {
   it.each([
     [400, 'invalid_request', 'tooLarge', 'O arquivo deve ter no máximo 10 MiB.'],
     [429, 'rate_limited', 'busy', 'O servidor está ocupado com outros arquivos. Espere um momento e tente de novo.'],
-  ])('words the upload\'s %s refusal in the page\'s language', async (status, code, reason, message) => {
+    [429, 'rate_limited', undefined, 'Muitos arquivos foram enviados no último minuto. Espere um minuto e tente de novo.'],
+  ])('words the upload\'s %s %s refusal (%s) in the page\'s language', async (status, code, reason, message) => {
     client.GET.mockResolvedValue(list());
     await loadLanguage('pt-BR');
     try {
@@ -126,7 +127,7 @@ describe('the documents panel', () => {
       const dialog = screen.getByRole('dialog');
       await user.selectOptions(within(dialog).getByLabelText('Formato'), 'pdf');
       await user.type(within(dialog).getByLabelText('Título'), 'Regras');
-      fetcher.mockResolvedValue(new Response(JSON.stringify({ error: { code, message: 'An English message', details: { reason: [reason] } } }),
+      fetcher.mockResolvedValue(new Response(JSON.stringify({ error: { code, message: 'An English message', ...(reason ? { details: { reason: [reason] } } : {}) } }),
         { status, headers: { 'content-type': 'application/json' } }));
       await user.upload(within(dialog).getByLabelText('Arquivo'), new File(['%PDF-1.7'], 'rules.pdf', { type: 'application/pdf' }));
       await user.click(within(dialog).getByRole('button', { name: 'Salvar' }));

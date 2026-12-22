@@ -16,6 +16,7 @@
   "pageCount": "O PDF deve ter entre 1 e 20 páginas",
   "busy": "O processamento de PDF está ocupado; tente de novo em instantes",
   "uploadsBusy": "O servidor está ocupado com outros arquivos. Espere um momento e tente de novo.",
+  "uploadsSlow": "O arquivo estava chegando devagar demais e o envio foi interrompido. Tente de novo com uma conexão mais rápida ou envie um arquivo menor.",
   "rendererBusy": "O gerador de PDF está ocupado; tente de novo em instantes",
   "inputLimit": "O PDF é grande demais",
   "outputLimit": "PDF grande demais",

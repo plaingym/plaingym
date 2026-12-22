@@ -75,6 +75,7 @@ describe('proof files on credential records', () => {
   it.each([
     [400, 'file_type', 'Choose a PNG, JPEG or WebP photo, or a PDF.'],
     [429, 'busy', 'The server is busy with other files. Wait a moment, then try again.'],
+    [400, 'too_slow', 'The file was arriving too slowly, so the upload was stopped. Try again on a faster connection, or send a smaller file.'],
   ])('keeps the record when its file is refused, and says why (%s %s)', async (status, reason, message) => {
     const user = userEvent.setup(), type = credentialType();
     const files = proofs('keep', { upload: vi.fn(async () => { throw new ApiError(status, 'request_failed', [reason]); }) });

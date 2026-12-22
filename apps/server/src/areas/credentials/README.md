@@ -129,7 +129,9 @@ only through the staff route, never a public or signed address.
   transaction; a failed save releases the new object, and a replaced file is released after commit. Only a current or
   pending record of a type with `allows_proof` takes one, and never a restricted type. Another gym's record answers
   404 before the body is read. An upload or submission over 1 MiB counts in the app's limit on large uploads running
-  at once (`largeUploadLimit`, `core/app.md`); one over it answers 429 with the `busy` reason.
+  at once (`largeUploadLimit`, `core/app.md`); one over it answers 429 with the `busy` reason, which the rate limits
+  (20 proofs a minute for each gym, 10 submissions a minute for each network address) don't count, and one that arrives
+  too slowly ends with 400 `too_slow`.
 * **Read** (`GET /api/credentials/proofs/{recordId}`): the file inline, `private, no-store`, `nosniff`, and a
   sandboxed content security policy, as the waiver and display documents.
 * **Retention** (`effectiveRetention`): each type's `proof_retention` is `keep` or `delete_on_approval`; the install

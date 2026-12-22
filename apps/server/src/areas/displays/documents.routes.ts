@@ -73,7 +73,7 @@ export function createDocumentRoutes(options: DocumentRouteOptions = {}): readon
   return [
     route({ ...staff(documents), responses: json(200, 'The gym\'s display documents, in order', documents.response) },
       async (c) => c.json({ data: await service().list(mutation(c).gymId) }, 200)),
-    route({ ...staff(uploadDocumentFile), middleware: [uploadLimit, multipartOnly, largeUploadLimit, bodyLimit({ maxSize: documentUploadBytes,
+    route({ ...staff(uploadDocumentFile), middleware: [largeUploadLimit, uploadLimit, multipartOnly, bodyLimit({ maxSize: documentUploadBytes,
       onError: () => { throw documentUploadTooLarge(); } })],
     request: { body: { required: true, content: { 'multipart/form-data': { schema: uploadSchema } } } },
     responses: json(200, 'The checked file, named for creating or changing a document', uploadDocumentFile.response) },

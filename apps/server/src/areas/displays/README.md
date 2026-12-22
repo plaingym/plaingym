@@ -161,7 +161,8 @@ still marked; the run then fails with the first error.
 `documents.routes.ts` serves the staff API (`displayContracts`, under `displays.manage`; the upload is multipart,
 up to `documentUploadBytes`, 10 MiB plus framing, the same constant as its `core/body-limit.ts` entry, which answers
 an oversized body with the route's own too-large reason, each gym
-gets 10 a minute, and one over 1 MiB counts in the app's limit on large uploads running at once, `core/app.md`)
+gets 10 a minute, and one over 1 MiB counts in the app's limit on large uploads running at once, whose `busy` answers
+the 10 don't count and which ends an upload that arrives too slowly, `core/app.md`)
 and, behind `displayAccess()`, `GET /display/{token}/documents/{id}` (the page from
 `documents.page.ts`: text escaped in paragraphs, an image filling the screen, or a link to a PDF, whose words also
 point to its QR code in Settings except on the demo showcase, where Settings shows none) and

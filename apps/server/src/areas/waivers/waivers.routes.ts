@@ -8,6 +8,7 @@ import * as c from '@plaingym/shared/contracts';
 import { route } from '../../core/registry.js';
 import { readJsonBody } from '../../core/errors.js';
 import { rateLimit } from '../../core/rate-limit.js';
+import { largeUploadLimit } from '../../core/upload-limit.js';
 import type { RequestContext, RequestEnvironment } from '../../core/context.js';
 import { createWaiversService, type WaiversService, type WaiverOptions } from './waivers.js';
 import { documentByteLimit, documentTooLarge } from '../../infra/pdf/document.js';
@@ -50,7 +51,7 @@ export function createWaiverRoutes(service?: WaiversService) {
   return [createWaiverDocumentDownloadRoute(() => get().documentDelivery()), ...Object.entries(c.waiverContracts).map(([key, value]) => {
     const contract: c.EndpointContract = value;
     return route({ ...contract,
-      middleware: [bodyLimit({ maxSize: key === 'uploadDocument' ? documentByteLimit : 400_000, onError: () => { throw key === 'uploadDocument' ? documentTooLarge() : new AppError('invalid_request', waiverValidation('requestSize')); } }),
+      middleware: [...(key === 'uploadDocument' ? [largeUploadLimit] : []), bodyLimit({ maxSize: key === 'uploadDocument' ? documentByteLimit : 400_000, onError: () => { throw key === 'uploadDocument' ? documentTooLarge() : new AppError('invalid_request', waiverValidation('requestSize')); } }),
         ...(key === 'pdf' ? [limitDemoPdf] : key === 'document' ? [documentLimit] : key === 'uploadDocument' ? [uploadLimit] : [])],
       request: { ...(contract.params instanceof z.ZodObject ? { params: contract.params } : {}), ...(contract.query instanceof z.ZodObject ? { query: contract.query } : {}),
         ...(key === 'uploadDocument' ? { body: { required: true, content: { 'application/pdf': { schema: z.string().openapi({ format: 'binary' }) } } } }

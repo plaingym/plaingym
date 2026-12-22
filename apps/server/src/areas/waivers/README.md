@@ -145,6 +145,10 @@ creating or publishing a version. A version can switch between text and PDF.
 Documents are limited to 10 MiB and 20 pages, validated before storage under a new
 immutable `${gymId}/waivers/templates/<uuid>.pdf` key, and never logged. The demo
 refuses these uploads with its existing uploads-disabled message.
+A PDF over 1 MiB counts in the app's limit on large uploads running at once
+(`largeUploadLimit`, `core/app.md`): one over it answers 429 with the `busy` reason,
+which the ten-a-minute budget below doesn't count, and one that arrives too slowly
+ends with 400 `too_slow`.
 An upload that nothing names, such as one whose dialog was closed or whose save
 was refused, is marked deleted by the daily `waivers.template-documents.sweep`
 gym job (`template-documents.sweep.ts`, registered in `waivers.jobs.ts`) once it

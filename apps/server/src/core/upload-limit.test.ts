@@ -2,10 +2,10 @@
 import { once } from 'node:events';
 import { request as httpRequest } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { serve } from '@hono/node-server';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { Hono } from 'hono';
 import { afterEach, expect, it, vi } from 'vitest';
-import { credentialSubmissionContracts, portalCredentialContracts } from '@plaingym/shared/contracts';
+import { credentialSubmissionContracts, portalCredentialContracts, waiverContracts } from '@plaingym/shared/contracts';
 import { createCredentialProofsRoutes } from '../areas/credentials/proofs.routes.js';
 import { proofTooLarge, type CredentialProofsService } from '../areas/credentials/proofs.js';
 import { createCredentialSubmissionsRoutes } from '../areas/credentials/submissions.routes.js';
@@ -14,26 +14,33 @@ import { createDocumentRoutes } from '../areas/displays/documents.routes.js';
 import type { DisplayDocumentService } from '../areas/displays/documents.js';
 import { createPortalCredentialRoutes } from '../areas/portal/credentials.routes.js';
 import type { PortalCredentialService } from '../areas/portal/credentials.js';
+import type { WaiversService } from '../areas/waivers/waivers.js';
+import { createWaiverRoutes } from '../areas/waivers/waivers.routes.js';
+import { listen } from '../listen.js';
 import { createApp } from './app.js';
 import { TestClock } from './clock.js';
 import type { Principal, RequestContext, RequestEnvironment } from './context.js';
 import { errorHandler } from './errors.js';
-import { createUploadLimit, smallUploadBytes, uploadLimits } from './upload-limit.js';
+import { createUploadLimit, smallUploadBytes, uploadLimits, uploadPace, type UploadPace } from './upload-limit.js';
 
 const id = (n: number) => `00000000-0000-7000-8000-${String(n).padStart(12, '0')}`;
 const typeId = id(1), memberId = id(2), householdId = id(3), recordId = id(4);
 const paths = { proof: `/api/credentials/proofs/${recordId}`, own: credentialSubmissionContracts.submitOwn.path,
-  portal: portalCredentialContracts.submit.path, display: '/api/displays/document-files' };
+  portal: portalCredentialContracts.submit.path, display: '/api/displays/document-files', waiver: waiverContracts.uploadDocument.path };
 type Route = keyof typeof paths;
+/** Every route that shares the limit, with the uploads a minute its own budget allows. */
+const budgets: Record<Route, number> = { proof: 20, own: 10, portal: 10, display: 10, waiver: 10 };
+const allRoutes = Object.keys(budgets) as Route[];
 const submitted = { data: { id: memberId, typeId, number: null, issuedOn: null, expiresOn: null, status: 'pending' as const, state: 'pending' as const,
   hasProof: true, rejectionReason: null, verifiedAt: null, createdAt: '2026-01-01T00:00:00.000Z' } };
 
 /**
- * The four upload routes in the app, their services held open until released. The shared limit counts for the whole
+ * The five upload routes in the app, their services held open until released. The shared limit counts for the whole
  * process, so every test releases what it holds. `X-Gym` names the request's gym, and `X-User` its login (a new one
- * for each request without it).
+ * for each request without it). Each request comes from an address of its own, so no budget per address answers before
+ * the upload limit, unless `oneAddress` is set.
  */
-function fixture() {
+function fixture({ oneAddress = false } = {}) {
   const held: { finish: () => void; fail: (error: Error) => void }[] = [];
   const hold = <T>(value: T) => new Promise<T>((resolve, reject) => { held.push({ finish: () => resolve(value), fail: reject }); });
   let holding = true;
@@ -42,10 +49,11 @@ function fixture() {
   const own = { submitOwn: () => answer(submitted) } as unknown as CredentialSubmissionsService;
   const portal = { submit: () => answer(submitted) } as unknown as PortalCredentialService;
   const display = { uploadFile: () => answer({ key: 'gym/file.pdf', hash: 'a'.repeat(64), pages: 1, bytes: 1 }) } as unknown as DisplayDocumentService;
+  const waivers = { uploadDocument: () => answer({ key: 'gym/file.pdf', hash: 'a'.repeat(64), pages: 1, bytes: 1 }) } as unknown as WaiversService;
   let address = 0, users = 0;
   const app = createApp({ clock: new TestClock('2026-01-01T00:00:00Z'),
     contributions: { routes: [...createCredentialProofsRoutes(proofs), ...createCredentialSubmissionsRoutes(own), ...createPortalCredentialRoutes(portal),
-      ...createDocumentRoutes({ service: () => display, access: async (_context, next) => { await next(); } })] },
+      ...createDocumentRoutes({ service: () => display, access: async (_context, next) => { await next(); } }), ...createWaiverRoutes(waivers)] },
     resolveGym: async (context, next) => {
       context.set('context', { ...context.get('context'), gym: { gymId: context.req.header('x-gym') ?? 'a', timezone: 'UTC', enabledModules: new Set() } });
       await next();
@@ -58,8 +66,7 @@ function fixture() {
       await next();
     },
     authorize: () => async (_context, next) => { await next(); },
-    // Each request comes from an address of its own, so no budget per address answers before the upload limit.
-    rateLimit: { peerAddress: () => `198.51.100.${++address % 250}` },
+    rateLimit: { peerAddress: () => `198.51.100.${oneAddress ? 1 : ++address % 250}` },
   });
   const release = async () => { holding = false; held.splice(0).forEach(({ finish }) => finish()); await Promise.all(sent.map(reply => reply.catch(() => undefined))); };
   const sent: Promise<Response>[] = [];
@@ -79,12 +86,13 @@ function fixture() {
     return { reply, ...held[before]! };
   };
   cleanups.push(release);
-  return { app, held, send, start, answerAtOnce: () => { holding = false; } };
+  return { app, held, sent, send, start, answerAtOnce: () => { holding = false; } };
 }
 const cleanups: (() => Promise<unknown>)[] = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
 
 async function form(route: Route, size: number) {
+  if (route === 'waiver') return { body: new Uint8Array(size), type: 'application/pdf' };
   const data = new FormData();
   if (route === 'proof') data.set('revision', '1');
   if (route === 'own' || route === 'portal') data.set('typeId', typeId);
@@ -98,7 +106,7 @@ function unread(app: ReturnType<typeof fixture>['app'], route: Route, gym = 'a')
   let pulled = 0;
   const body = new ReadableStream<Uint8Array>({ pull() { pulled++; } }, { highWaterMark: 0 });
   const reply = app.request(paths[route], { method: route === 'proof' ? 'PUT' : 'POST', body, duplex: 'half', headers: { 'x-gym': gym,
-    'content-type': 'multipart/form-data; boundary=x', 'content-length': String(10 * 1024 * 1024), 'x-portal-household': householdId } } as RequestInit);
+    'content-type': route === 'waiver' ? 'application/pdf' : 'multipart/form-data; boundary=x', 'content-length': String(10 * 1024 * 1024), 'x-portal-household': householdId } } as RequestInit);
   return { reply: Promise.resolve(reply), pulled: () => pulled };
 }
 async function expectBusy(reply: Response) {
@@ -108,15 +116,30 @@ async function expectBusy(reply: Response) {
     details: { reason: ['busy'] } } });
 }
 
-it.each(['proof', 'own', 'portal', 'display'] as const)('refuses an upload over the gym\'s limit before its body is read (%s)', async route => {
+it.each(allRoutes)('refuses an upload over the gym\'s limit before its body is read (%s)', async route => {
   const f = fixture();
-  for (let index = 0; index < uploadLimits.perGym; index++) await f.start('own');
+  for (let index = 0; index < uploadLimits.perGym; index++) await f.start(route);
   const extra = unread(f.app, route);
   await expectBusy(await extra.reply);
   expect(extra.pulled()).toBe(0);
 });
+it.each(allRoutes)('leaves the route\'s budget alone when it answers busy, and still ends it with a plain 429 (%s)', async route => {
+  const f = fixture({ oneAddress: true }), gym = 'budget-' + route;
+  // Two uploads on another route fill the gym, so this route's whole budget is left.
+  for (let index = 0; index < uploadLimits.perGym; index++) await f.start(route === 'display' ? 'waiver' : 'display', gym);
+  for (let index = 0; index < budgets[route] + 1; index++) await expectBusy(await unread(f.app, route, gym).reply);
+  f.answerAtOnce();
+  f.held.splice(0).forEach(({ finish }) => finish());
+  await Promise.all(f.sent);
+  // The large one took a slot again; the service's stand-in answer for a proof isn't a whole record, hence not 200.
+  for (let index = 0; index < budgets[route]; index++)
+    expect((await f.send(route, { gym, ...(index ? { size: 1000 } : {}) })).status).toBe(route === 'proof' ? 400 : 200);
+  const over = await f.send(route, { gym });
+  expect(over.status).toBe(429);
+  expect((await over.json() as { error: { details?: unknown } }).error.details).toBeUndefined();
+});
 it('shares one limit between the routes, leaves a second gym its uploads and holds the install to its own limit', async () => {
-  const f = fixture(), routes = ['proof', 'own', 'portal', 'display'] as const;
+  const f = fixture(), routes = allRoutes;
   const gyms = Array.from({ length: uploadLimits.install }, (_, index) => 'gym' + Math.floor(index / uploadLimits.perGym));
   for (const [index, gym] of gyms.entries()) await f.start(routes[index % routes.length]!, gym);
   // The first gym is at its limit and the rest fill the install's: neither it nor a gym with none running gets another.
@@ -175,39 +198,99 @@ it('frees the slot after a success, a refusal by the service, a thrown error, an
   last.finish();
   expect((await last.reply).status).toBe(200);
 });
-it('frees the slot when the client drops the connection halfway through its body', async () => {
+/** The server as the process starts it, with one slot for each gym. `/form` reads a multipart body, `/raw` the bytes; both answer the file's size. */
+async function realServer(pace?: UploadPace) {
   let reading = () => {};
   const started = new Promise<void>(resolve => { reading = resolve; });
   const app = new Hono<RequestEnvironment>();
   app.onError(errorHandler);
-  app.post('/upload', async (context, next) => {
+  app.use(async (context, next) => {
     context.set('context', { gym: { gymId: 'a' }, principal: { kind: 'anonymous' }, requestId: 'upload-test' } as RequestContext);
     await next();
-  }, createUploadLimit({ install: 2, perGym: 1 }), async context => {
+  }, createUploadLimit({ install: 2, perGym: 1 }, pace));
+  app.post('/form', async context => {
     reading();
-    await context.req.formData();
-    return context.body(null, 204);
+    return context.text(String(((await context.req.formData()).get('file') as File).size));
   });
-  const server = serve({ fetch: app.fetch, port: 0, hostname: '127.0.0.1' });
+  app.post('/raw', async context => { reading(); return context.text(String((await context.req.arrayBuffer()).byteLength)); });
+  const server = listen({ fetch: app.fetch, port: 0, hostname: '127.0.0.1' }, () => undefined);
   cleanups.push(() => new Promise(resolve => { server.close(resolve); }));
   if (!server.listening) await once(server, 'listening');
   const { port } = server.address() as AddressInfo;
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
   cleanups.push(async () => { vi.restoreAllMocks(); });
-  const client = httpRequest({ host: '127.0.0.1', port, path: '/upload', method: 'POST', headers: {
-    'content-type': 'multipart/form-data; boundary=x', 'content-length': String(10 * 1024 * 1024) } });
-  client.on('error', () => undefined);
+  /** Starts a 10 MiB upload and leaves sending its body to the test. */
+  const begin = (path: '/form' | '/raw', type: string, length = 10 * 1024 * 1024) => {
+    const client = httpRequest({ host: '127.0.0.1', port, path, method: 'POST', headers: { 'content-type': type, 'content-length': String(length) } });
+    client.on('error', () => undefined);
+    cleanups.push(async () => { client.destroy(); });
+    const answer = new Promise<{ status: number; body: string }>(resolve => {
+      client.on('response', async response => {
+        let body = '';
+        for await (const chunk of response.setEncoding('utf8')) body += chunk;
+        resolve({ status: response.statusCode!, body });
+      });
+    });
+    return { client, answer };
+  };
+  const { body, type } = await form('own', smallUploadBytes + 1);
+  const upload = () => fetch(`http://127.0.0.1:${port}/form`, { method: 'POST', body, headers: { 'content-type': type } });
+  return { started, begin, upload };
+}
+it('frees the slot when the client drops the connection halfway through its body', async () => {
+  const { started, begin, upload } = await realServer();
+  const { client } = begin('/form', 'multipart/form-data; boundary=x');
   client.write(new Uint8Array(64 * 1024));
   await started;
-  const { body, type } = await form('own', smallUploadBytes + 1);
-  const upload = () => fetch(`http://127.0.0.1:${port}/upload`, { method: 'POST', body, headers: { 'content-type': type } });
   // The half-sent upload holds the gym's only slot until its connection is gone.
   await expectBusy(await upload());
   client.destroy();
-  await vi.waitFor(async () => { expect((await upload()).status).toBe(204); }, { timeout: 5000 });
+  await vi.waitFor(async () => { expect((await upload()).status).toBe(200); }, { timeout: 5000 });
+});
+it.each([['/form', 'multipart/form-data; boundary=x'], ['/raw', 'application/pdf']] as const)(
+  'ends an upload that sends a few bytes at a time, says why and frees its slot at once (%s)', async (path, type) => {
+    const { started, begin, upload } = await realServer({ graceMs: 500, bytesPerSecond: 1024 * 1024 });
+    const { client, answer } = begin(path, type), from = performance.now();
+    client.write(new Uint8Array(64 * 1024));
+    const trickle = setInterval(() => { client.write('abc'); }, 20);
+    cleanups.push(async () => { clearInterval(trickle); });
+    await started;
+    await expectBusy(await upload());
+    const { status, body } = await answer;
+    // The client is still sending: the slot is free because the upload was ended, not because it left.
+    expect((await upload()).status).toBe(200);
+    expect(performance.now() - from).toBeGreaterThan(450);
+    // Browsers send an upload again on a 408.
+    expect(status).toBe(400);
+    expect(JSON.parse(body)).toEqual({ requestId: 'upload-test', error: { code: 'invalid_request', details: { reason: ['too_slow'] },
+      message: 'The file was arriving too slowly, so the upload was stopped. Try again on a faster connection, or send a smaller file.' } });
+  });
+it('ends an upload that starts fast and then stalls once its average is too low', async () => {
+  const { begin } = await realServer({ graceMs: 100, bytesPerSecond: 4 * 1024 * 1024 });
+  const { client, answer } = begin('/raw', 'application/pdf'), from = performance.now();
+  client.write(new Uint8Array(4 * 1024 * 1024));
+  expect(JSON.parse((await answer).body)).toMatchObject({ error: { details: { reason: ['too_slow'] } } });
+  // Four MiB sent at once buy it a second.
+  expect(performance.now() - from).toBeGreaterThan(900);
+});
+it('takes a slow but steady 10 MiB upload', async () => {
+  const { begin } = await realServer({ graceMs: 500, bytesPerSecond: 1024 * 1024 });
+  const { client, answer } = begin('/raw', 'application/pdf'), from = performance.now();
+  // 40 pieces of 256 KiB, 75 ms apart: about 3 MiB a second, for six times the grace period.
+  for (let piece = 0; piece < 40; piece++) { client.write(new Uint8Array(256 * 1024)); await sleep(75); }
+  expect(await answer).toEqual({ status: 200, body: String(10 * 1024 * 1024) });
+  expect(performance.now() - from).toBeGreaterThan(2000);
+}, 15_000);
+it('lets a 10 MiB file take a little over four minutes', () => {
+  const seconds = 10 * 1024 * 1024 / uploadPace.bytesPerSecond;
+  expect(uploadPace.graceMs).toBe(30_000);
+  // Node ends any request after five minutes.
+  expect(seconds).toBeGreaterThan(240);
+  expect(seconds).toBeLessThan(300);
 });
 it('refuses limits that would let one gym take every slot', () => {
   expect(() => createUploadLimit({ install: 2, perGym: 2 })).toThrow('below the install');
   expect(() => createUploadLimit({ install: 2, perGym: 0 })).toThrow('positive integer');
+  expect(() => createUploadLimit(uploadLimits, { graceMs: 1000, bytesPerSecond: 0 })).toThrow('pace must be positive');
   expect(uploadLimits.perGym).toBeLessThan(uploadLimits.install);
 });

@@ -17,6 +17,19 @@ export interface UploadLimits {
  * 300 MiB in the default 512 MiB (`APP_MEMORY_LIMIT`).
  */
 export const uploadLimits: UploadLimits = { install: 4, perGym: 2 };
+export interface UploadPace {
+  /** How long an upload may take before its speed counts. */
+  readonly graceMs: number;
+  /** The least a longer upload may average, counted from its start. */
+  readonly bytesPerSecond: number;
+}
+/** Slow enough for a phone on a weak connection: a 10 MiB file may take a little over four minutes. */
+export const uploadPace: UploadPace = { graceMs: 30_000, bytesPerSecond: 40 * 1024 };
+/**
+ * The reason a 400 carries when an upload was ended for arriving too slowly. Not a 408: over HTTP/1.1, Chromium and
+ * Firefox send the whole upload again on one without telling the page.
+ */
+export const slowUploadReason = 'too_slow';
 /** Bodies up to the size any route takes (`defaultBodyLimits.default`) need no slot. */
 export const smallUploadBytes = 1024 * 1024;
 
@@ -27,14 +40,54 @@ const isSmall = (context: Context<RequestEnvironment>) => {
 };
 
 /**
- * Limits how many large uploads run at once. It goes before anything that reads the body (`bodyLimit`, the form's
- * validator): an upload over either limit is refused at once with the `busy` reason, never queued, and its body is not
- * read. The slot is held until the route has answered, failed or lost its client, whose unfinished body fails to read.
- * A login gets one slot at a time, so one that sends slowly or never finishes can't hold all of its gym's.
+ * Passes the request's body on as it arrives, and fails it once its average falls below the pace, so whatever is
+ * reading it stops. The client's connection stays open for the answer: cancelling the body would close it.
  */
-export function createUploadLimit(limits: UploadLimits): MiddlewareHandler<RequestEnvironment> {
+function holdToPace(context: Context<RequestEnvironment>, pace: UploadPace) {
+  const { raw } = context.req;
+  if (!raw.body) return { tooSlow: () => false, stop: () => undefined };
+  const reader = raw.body.getReader(), started = performance.now();
+  let received = 0, tooSlow = false, timer: NodeJS.Timeout | undefined;
+  const stop = () => clearTimeout(timer);
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      // Waits until the moment the average would reach the minimum if nothing more came, then looks again.
+      const check = () => {
+        const left = Math.max(pace.graceMs, received / pace.bytesPerSecond * 1000) - (performance.now() - started);
+        if (left > 0) { timer = setTimeout(check, Math.ceil(left)); return; }
+        tooSlow = true;
+        controller.error(new Error('The upload arrived too slowly'));
+      };
+      check();
+    },
+    async pull(controller) {
+      try {
+        const { done, value } = await reader.read();
+        if (tooSlow) return;
+        if (done) { stop(); controller.close(); return; }
+        received += value.byteLength;
+        controller.enqueue(value);
+      } catch (error) { stop(); if (!tooSlow) controller.error(error); }
+    },
+    cancel(reason) { stop(); return reader.cancel(reason); },
+  }, { highWaterMark: 0 });
+  const init: RequestInit & { duplex: 'half' } = { body, duplex: 'half' };
+  context.req.raw = new Request(raw, init);
+  return { tooSlow: () => tooSlow, stop };
+}
+
+/**
+ * Limits how many large uploads run at once. It goes first in a route's middleware: before anything that reads the body
+ * (`bodyLimit`, the form's validator), and before the route's rate limit, so a refusal costs none of that budget. An
+ * upload over a limit is refused at once with the `busy` reason, never queued, and its body is not read. The slot is
+ * held until the route has answered, failed or lost its client, whose unfinished body fails to read. A login gets one
+ * slot at a time, and an upload slower than `pace` is ended. The pace is an average from the upload's start, so one that
+ * sends most of its body quickly and then stalls keeps its slot for as long as a steady one of that size may take.
+ */
+export function createUploadLimit(limits: UploadLimits, pace: UploadPace = uploadPace): MiddlewareHandler<RequestEnvironment> {
   if (!(Number.isSafeInteger(limits.perGym) && limits.perGym > 0 && Number.isSafeInteger(limits.install) && limits.install > limits.perGym))
     throw new Error('A gym\'s upload limit must be a positive integer below the install\'s');
+  if (!(pace.graceMs > 0 && pace.bytesPerSecond > 0)) throw new Error('An upload\'s pace must be positive');
   const running = new Map<string, number>(), logins = new Set<string>();
   let total = 0;
   return async (context, next) => {
@@ -45,14 +98,20 @@ export function createUploadLimit(limits: UploadLimits): MiddlewareHandler<Reque
       throw new AppError('rate_limited', pdfText('uploadsBusy'), { reason: [busyReason] });
     total++; running.set(gymId, own + 1);
     if (login) logins.add(login);
-    try { await next(); }
-    finally {
+    let paced: ReturnType<typeof holdToPace> | undefined;
+    try {
+      paced = holdToPace(context, pace);
+      await next();
+    } finally {
+      paced?.stop();
       total--;
       if (login) logins.delete(login);
       const left = running.get(gymId)! - 1;
       if (left > 0) running.set(gymId, left); else running.delete(gymId);
     }
+    // Whatever was reading the body has answered that it couldn't be read; this says why.
+    if (paced?.tooSlow()) throw new AppError('invalid_request', pdfText('uploadsSlow'), { reason: [slowUploadReason] });
   };
 }
-/** The one limit every large multipart upload route shares. */
+/** The one limit every upload route that takes files of up to 10 MiB shares. */
 export const largeUploadLimit = createUploadLimit(uploadLimits);

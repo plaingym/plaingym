@@ -51,11 +51,13 @@ function TemplateEditor({ row, client, close, saved }: { row: WaiverTemplate | '
   const [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null);
   const [format, setFormat] = useState(row !== 'new' && row.document ? 'pdf' : 'text');
   const [document, setDocument] = useState<DocumentReference | undefined>(row === 'new' ? undefined : row.document);
-  async function upload(file: File | undefined) {
+  async function upload(input: HTMLInputElement) {
+    const file = input.files?.[0];
     if (!file) return;
     setBusy(true); setError(null); setDocument(undefined);
     try { setDocument((await client.uploadDocument(file)).data); }
-    catch (failure) { setError(errorText(failure, 'saveError')); }
+    // Cleared, because a browser reports no change when the same file is chosen again.
+    catch (failure) { input.value = ''; setError(errorText(failure, 'saveError')); }
     finally { setBusy(false); }
   }
   async function save(event: FormEvent<HTMLFormElement>) {
@@ -87,7 +89,7 @@ function TemplateEditor({ row, client, close, saved }: { row: WaiverTemplate | '
       {format === 'text' ? <div><Label htmlFor="waiver-body">{text('body')}</Label><Textarea id="waiver-body" name="body" required maxLength={80_000} rows={14} defaultValue={row === 'new' ? '' : row.body} /></div>
         : <div className="min-w-0 space-y-2"><div className="flex items-center gap-1"><Label htmlFor="waiver-document">{text('uploadDocument')}</Label>
             <HelpTip label={text('uploadDocument')}>{text('documentRules')}</HelpTip></div>
-          <Input id="waiver-document" type="file" accept="application/pdf,.pdf" disabled={busy} onChange={event => void upload(event.target.files?.[0])} />
+          <Input id="waiver-document" type="file" accept="application/pdf,.pdf" disabled={busy} onChange={event => void upload(event.target)} />
           <p className="text-sm text-muted-foreground">{text('documentLimits')}</p>{document && <p role="status">{text('documentUploaded', { pages: formatCount(document.pages), bytes: formatCount(document.bytes) })}</p>}
         </div>}
       <div className="flex flex-wrap gap-3"><Button type="submit" disabled={busy}>{text('publish')}</Button>

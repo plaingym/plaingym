@@ -992,11 +992,17 @@ Details: `apps/server/src/infra/auth/README.md`.
 * **Body limits** per route, applied before parsing. Routes allowing more than
   1 MiB require a valid `Content-Length` for a body and refuse transfer encoding
   before buffering (including join forms, signatures, CSV uploads, documents,
-  credential proofs and website design images). Credential submissions and proofs
-  and display documents over 1 MiB also share a limit on uploads running at once,
-  one for each login, two for each gym and four in each app process, so these
-  uploads can't fill the app's memory. One over it gets a 429 with the `busy`
-  reason before its body is read.
+  credential proofs and website design images). Credential submissions and proofs,
+  display documents and waiver template PDFs over 1 MiB also share a limit on
+  uploads running at once, one for each login, two for each gym and four in each app
+  process, so these uploads can't fill the app's memory. One over it gets a 429 with
+  the `busy` reason before its body is read, and isn't counted by the route's rate
+  limit. Each must average 40 KiB a second once it has run for 30 seconds; a slower
+  one ends with a 400 and frees its place. The average counts from the start, so an
+  upload that sends most of a 10 MiB file quickly and then stalls holds its place for a
+  little over four minutes at most. Logins that keep starting new slow uploads can still
+  take up their gym's two places much of the time; uploads of 1 MiB or less are never
+  refused by this limit.
 * **Headers.** Every response enforces a Content Security Policy. By default (the
   admin, portal, kiosk, setup wizard and API) scripts, styles, fonts, connections and
   form submissions stay on the app's origin, server-rendered inline scripts need the
