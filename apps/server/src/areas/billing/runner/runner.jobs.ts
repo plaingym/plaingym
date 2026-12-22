@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { caughtUpFirst } from '../../../core/audit-catchup.js';
+import { caughtUpFirst, deferIfCutShort } from '../../../core/audit-catchup.js';
 import { ensureCaughtUp } from '../../../core/ensure-caught-up.js';
 import { restoresCatchup } from '../../health/restore.catchup.js';
 import type { JobRegistration } from '../../../core/registry.js';
@@ -63,6 +63,7 @@ export function createRunnerJobs(read: () => ChargeRunner | undefined = () => co
     // Catches up itself rather than through `caughtUpFirst`, since it reads which steps are left behind.
     { id: 'billing.runner.restore', async handler(payload, context) {
       const behind = await caughtUp(context.gymId);
+      deferIfCutShort(behind);
       const snapshotAt = instantSchema.parse((payload as { snapshotAt?: unknown } | null)?.snapshotAt);
       const restoreId = idSchema.optional().parse((payload as { restoreId?: unknown } | null)?.restoreId);
       const after = z.string().min(1).max(200).optional().parse((payload as { after?: unknown } | null)?.after);

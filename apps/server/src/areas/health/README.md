@@ -52,9 +52,15 @@ loads each step and each caller first and checks that every action name is set.
 * **Mark.** `audit_catchup_marks` holds, per gym and step, how far the step has
   read the gym's audit rows by `created_at` and then ID (compared in SQL, to the
   microsecond). With no mark a step reads the whole history once.
-* **Page.** One short transaction locks the mark, reads at most 500 audit rows of
-  any action, applies the step's own and moves the mark. Two runs at once take
-  turns, and neither moves the mark back. A page that throws leaves its mark.
+* **Page.** One short transaction locks the gym row and then the mark, reads at most
+  500 audit rows of any action, applies the step's own and moves the mark. Two runs of
+  a step at once take turns (an advisory lock, taken first, so a waiting page holds
+  nothing), and neither moves the mark back. A page that throws leaves its mark.
+* **A deleted gym.** The page's lock on the gym row is `for key share`, and a deletion
+  locks that row before the cascade reaches the marks, so the two wait for each other
+  in turn instead of deadlocking. A run that finds its gym gone ends without an error.
+  In memory a process keeps only the ID of each gym it has caught up, and which steps
+  failed; a gym's deletion (`forgetGym`) drops both.
 * **Clock.** A mark later than the database clock was written while that clock was
   ahead, and rows written since can lie behind it. It counts as old, and the step reads
   the gym's whole history again.
@@ -76,8 +82,16 @@ loads each step and each caller first and checks that every action name is set.
   run.
 * **After a failure.** `ensureCaughtUp` leaves a failed step alone for a minute, then
   tries it again whatever its mark says. The 15-minute job never waits. The call
-  returns the keys of the steps that aren't caught up: failed, waiting or cut short
-  (every step's when the marks can't be read).
+  returns the keys of the steps that aren't caught up: failed, waiting, not finished or
+  not reached (every step's when the marks can't be read).
+* **A shutdown or a restore.** The server's catch-up (`startAuditCatchup`) runs each
+  page as restore-gate activity, so a restore waits for the running page and lets no
+  other start. A shutdown does the same (`stop`), before the database closes. Either
+  way the run ends there, logs `audit_catchup.cut_short` with the steps left, and
+  counts no step as failed; the next run goes on from the marks. The 15-minute job and
+  every job below are then deferred (`deferIfCutShort`, which `caughtUpFirst` calls),
+  which uses none of their attempts, rather than run on state nobody tried to catch up.
+  Requests go on as after a failure.
 * **Long histories.** A first read of 200,000 audit rows takes about a minute for all
   the steps. A web request stops waiting after 5 seconds, logs
   `audit_catchup.request_went_on` and goes on as after a failure, while the steps
@@ -115,6 +129,6 @@ loads each step and each caller first and checks that every action name is set.
   among them, fails its first attempt without checking when the restore has no record
   or the job names no restore, and the retry checks without the record
   (`areas/billing/runner/README.md`).
-* **Gym row first.** The `gym_markers` step locks the gym row `for key share`
+* **Gym row first.** The `gym_markers` step too locks the gym row `for key share`
   (`lockGymForMarkers`) before it sets a marker, the order an operator's suspend and
   a gym deletion's start take them, so they can't deadlock.

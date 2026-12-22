@@ -12,7 +12,7 @@ import { createMembersService, releaseErasedCheckoutJob, removeErasedLoginsJob, 
 import type { StaffNotesReader } from './staff-notes.js';
 import { createMemberPhotoService, type MemberUploads } from './photos.js';
 import type { HouseholdPinSecret } from './pin.js';
-import { caughtUpFirst, type EnsureCaughtUp } from '../../core/audit-catchup.js';
+import { caughtUpFirst, deferIfCutShort, type EnsureCaughtUp } from '../../core/audit-catchup.js';
 import { JobDeferred, type JobRecovery, type Jobs } from '../../infra/jobs/index.js';
 import { ensureCaughtUp } from '../../core/ensure-caught-up.js';
 import { promoteWaitlist, type PromotionNoticeOptions } from '../bookings/bookings.js';
@@ -143,7 +143,7 @@ export function createErasureJobs(supplied?: Pick<ErasureOptions, 'redactCustome
   // Customers erased before the redaction covered every field are queued once each (a marker audit keeps a rerun quiet), then
   // the same check keeps every later erasure's redaction from being lost with an exhausted job. It needs no start-up wiring.
   { id: redactEarlierJob, cron: '29 4 * * *', async handler(_payload, ctx) {
-    await caughtUp(ctx.gymId);
+    deferIfCutShort(await caughtUp(ctx.gymId));
     const jobs = (supplied ?? configured)?.jobs;
     if (!jobs) throw new Error('Customer redaction is not configured');
     await queueEarlierRedactions({ gymId: ctx.gymId, timezone: ctx.timezone, jobs, clock: ctx.clock, ...(supplied?.scope ? { scope: supplied.scope } : {}) });

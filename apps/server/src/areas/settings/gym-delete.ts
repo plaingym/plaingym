@@ -9,6 +9,7 @@ import { removeGymInvitees } from '../../infra/auth/portal-invitations.js';
 import { earliestLiveGymJobLease, PostgresJobs, unfinishedGymJobs, waitForGymJobs } from '../../infra/jobs/postgres.js';
 import { removeErasedLoginsJob } from '../members/members.js';
 import { sandboxSettings } from '../../demo/config.js';
+import { forgetGym } from '../../core/audit-catchup.js';
 import { logInfo } from '../../core/log.js';
 
 export function createGymDeleteService(options: {
@@ -70,6 +71,7 @@ export function createGymDeleteService(options: {
       // After the gym's rows, each seeded login in its own savepoint: one another gym still references stays, and the gym still goes.
       return deleteDemoIdentities(tx, gymId, liveGyms);
     });
+    forgetGym(gymId);
     if (keptLogins) logInfo('demo.sandbox_deleted', { gymId, keptLogins: keptLogins.join(',') });
     return 'removed';
   } };
