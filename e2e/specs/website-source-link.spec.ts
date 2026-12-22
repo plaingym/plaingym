@@ -47,7 +47,8 @@ test('a published design cannot hide the Source code link, in either mode, at 36
           await page.mouse.wheel(0, 5000);
           return link.evaluate((a) => {
             const box = a.getBoundingClientRect(), top = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
-            return box.top >= 0 && box.bottom <= innerHeight && box.left >= 0 && box.right <= innerWidth && !!top && a.contains(top);
+            // Half a pixel of slack: a page of fractional height ends its scroll on a whole pixel.
+            return box.top >= -0.5 && box.bottom <= innerHeight + 0.5 && box.left >= 0 && box.right <= innerWidth + 0.5 && !!top && a.contains(top);
           });
         }, { message: mode + path }).toBe(true);
         await expect(link, mode + path).toHaveCSS('font-size', '14px');
