@@ -152,7 +152,9 @@ authentication pool (`infra/auth/login-identities.ts`), and only compares them; 
 another payer's. The Stripe customer's email follows (below). Receipts and notices stop for a cleared address until staff
 enter a new billing email. A remaining member's own record keeps the address either way. An opt-out or undeliverable
 mark on the erased member would otherwise stop counting for the address, so `keepAddressSuppressed` copies each to the
-household's remaining members who have it, with a new revision and a `member.email_suppression_kept` audit; `deleteMember`
+household's remaining members who have it, with a new revision and a `member.email_suppression_kept` audit. An
+announcement-only opt-out (`announcement_opt_outs`) is copied to them too, with an audit row of its own
+(`after: { announcementOptOut: true }`) and no new revision. `deleteMember`
 does the same, since the household keeps its billing email. While another member remains, the household's contact name becomes
 `Anonymized household` when it is the erased member's (ignoring case and extra spaces), and its contact
 phone goes, with its text consent, when it is theirs (compared as E.164, or by digits when either has no
@@ -540,7 +542,9 @@ customer ID. A household's card, customer and invoices don't block
 deleting a member while another member stays in the household, since they stay with it. Everything else goes with the
 member in one transaction: memberships that were never invoiced, attendance and bookings, the check-in code, rank
 history and promotion notes, signed waivers, tag links, the lead and its contacts, announcement recipients and opt-outs
-(the delivery records lose their address digests, as on erasure), member logins and member links; a staff profile
+(the delivery records lose their address digests, as on erasure), their own login and member links. A payer login that names
+them stays while someone who isn't erased remains in the household, and names nobody from then on (audit
+`household_user.member_changed`); an erasure removes it, since it is the erased person's. A staff profile
 linked to the member is unlinked and its revision advances, after the oldest linked profile takes the member's credential
 records of a type staff hold (`keepStaffCredentials` in `areas/credentials`; the member's other records go with them). With the household's last member the household goes too, with its portal logins,
 signed links (with the Checkout session rows each started), Stripe customer link rows (a customer a test-to-live switch cleared; one still linked refuses the
@@ -666,6 +670,13 @@ deletion, a member's assigned tags, and photo upload. The photo read
 
 A member with a `member` portal login keeps an adult birth date: clearing it, or setting
 one under 18, is a 400 with the reason `member_login_birth_date` until the login is revoked.
+The people import reports a row that would set one as an error, and checks again with the member
+locked at commit (`areas/imports/mappers/people.ts`).
+
+A payer invitation that names a member is accepted also when its address got the household's
+payer login meanwhile, through the onboarding link say. The login stays as it is, and the
+`household_user.claimed` audit then holds the member it names and the invited one
+(`memberId`, `invitedMemberId`); an owner or admin chooses on the login.
 
 Stored household addresses and member emergency contacts strip unknown keys on
 read, so a rollback can read extensions a newer minor stored. A stored household

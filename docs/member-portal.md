@@ -71,7 +71,14 @@ for the household. It does mean that:
   themselves, and can open those about the rest of their household.
 
 A member with their own **This member only** login keeps an adult date of birth: it can't
-be cleared, or changed to one under 18, until that login is revoked.
+be cleared, or changed to one under 18, until that login is revoked. A CSV import that
+would change it so reports that row as an error.
+
+If the payer opened their onboarding link before accepting an invitation that names a
+member, the invitation is still accepted and the login stays as it is: choose its user on
+the login. When the member a payer login names is **deleted** while others remain in the
+household, the login stays for them and names nobody. When that member is **erased**, the
+login goes with them, so invite the household's payer again.
 
 What the member sees when they accept depends on your email setup:
 
@@ -109,7 +116,8 @@ Revoking a login (**Revoke access**) removes access at once, including an open
 session. Front desk can't revoke their own login, since it is what hides the staff
 notes about them; someone else has to. When revoking a coach's or front desk user's login
 would open those notes to them, the dialog says so: link their staff profile to their
-member first to keep the notes hidden. A person with logins to several households
+member first to keep the notes hidden. The staff profile form (**Staff**) says the same when
+clearing or changing its member or account would open them. A person with logins to several households
 picks one when they sign in and can switch from the portal header.
 **Account** → **Your account** shows their sign-in email and lets them change it. They first give their current password
 (where they have one and the gym has password sign-in on) or open a link sent to

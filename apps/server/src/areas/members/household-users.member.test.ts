@@ -174,6 +174,92 @@ describe('naming the member when a payer login is made', () => {
     expect(await claim()).toEqual({ data: { status: 'claimed' } });
     expect(await linked(claimed.id)).toBe(adult.id);
   });
+  describe('with an onboarding link and an invitation that names them both open', () => {
+    const claims = (loginId: string) => db.forGym(gym, tx => tx.select().from(auditEvents)
+      .where(and(eq(auditEvents.targetId, loginId), eq(auditEvents.action, 'household_user.claimed'))));
+    const print = async (householdId: string, email: string, memberId: string | null, services = invitations) => {
+      const { data } = await services.invite({ gymId: gym, userId: users.owner, clock }, householdId, { email, scope: 'payer', memberId, delivery: 'print' }, 'https://gym.example.test');
+      if (data.delivery !== 'print') throw new Error('Expected a printed invitation');
+      return { userId: data.invitation.userId, token: new URL(data.invitationUrl).hash.slice(1) };
+    };
+    /**
+     * The household's onboarding link, and an owner's printed invitation naming `memberId`, for one address. With passwords,
+     * the address already has one from another household: the invitation gives a new account none, so the link would refuse it.
+     */
+    async function both(f: Awaited<ReturnType<typeof home>>, memberId: string, services = invitations) {
+      const email = `${uuidv7()}@example.invalid`;
+      if (services === invitations) {
+        const elsewhere = await home();
+        await elsewhere.person(birth.adult);
+        await invitations.accept(gym, { token: (await print(elsewhere.householdId, email, null)).token, password }, clock);
+      }
+      const link = await factory('signedLinks', gym, { householdId: f.householdId, purpose: 'onboarding', expiresAt: new Date('2027-01-01T00:00:00Z') });
+      const { userId, token } = await print(f.householdId, email, memberId, services);
+      const login = async () => (await service.list(gym, f.householdId, { limit: 50, offset: 0 })).data.find(row => row.userId === userId);
+      return { email, link, token, login };
+    }
+    const userAt = async (email: string) => (await db.system.sql<{ id: string }[]>`select id from auth_user where email = ${email}`)[0]!.id;
+    const password = 'portal-member-password-123';
+    it('accepts the invitation after the link and leaves the login as it is, for an owner to choose', async () => {
+      const f = await home(), adult = await f.person(null), open = await both(f, adult.id);
+      await invitations.claimOnboarding(gym, open.link.id, { email: open.email, password }, clock);
+      const claimed = (await open.login())!;
+      expect(claimed).toMatchObject({ scope: 'payer', memberId: null });
+      expect(await invitations.accept(gym, { token: open.token, password }, clock)).toEqual({ data: { status: 'claimed' } });
+      expect(await open.login()).toEqual(claimed);
+      expect(await claims(claimed.id)).toEqual([expect.objectContaining({ actorKind: 'user', actorUserId: claimed.userId, targetType: 'household_user',
+        after: { memberId: null, invitedMemberId: adult.id } })]);
+      // The invitation is used up, and the owner can still choose.
+      await expect(invitations.accept(gym, { token: open.token, password }, clock)).rejects.toMatchObject({ code: 'not_found' });
+      expect((await send(staff('owner'), `/api/households/${f.householdId}/users/${claimed.id}/member`, 'PUT', { memberId: adult.id })).status).toBe(200);
+    });
+    it('keeps the member an owner chose in between', async () => {
+      const f = await home(), adult = await f.person(null), chosen = await f.person(birth.adult), open = await both(f, adult.id);
+      await invitations.claimOnboarding(gym, open.link.id, { email: open.email, password }, clock);
+      const claimed = (await open.login())!;
+      await send(staff('owner'), `/api/households/${f.householdId}/users/${claimed.id}/member`, 'PUT', { memberId: chosen.id });
+      await invitations.accept(gym, { token: open.token, password }, clock);
+      expect(await open.login()).toMatchObject({ memberId: chosen.id });
+    });
+    it('keeps the invitation\'s member when it is accepted before the link', async () => {
+      const f = await home(), adult = await f.person(null), open = await both(f, adult.id);
+      await invitations.accept(gym, { token: open.token, password }, clock);
+      await invitations.claimOnboarding(gym, open.link.id, { email: open.email, password }, clock);
+      expect(await open.login()).toMatchObject({ scope: 'payer', memberId: adult.id });
+      expect((await claims((await open.login())!.id))[0]!.after).toBeNull();
+    });
+    it('does the same through emailed login links', async () => {
+      const sent: string[] = [];
+      const passwordless = createPortalInvitationService({ config: authConfig({ AUTH_SECRET: 'portal-test-secret-at-least-32-characters', AUTH_PASSWORD_LOGIN: 'off' }, false),
+        database: () => db.system.db, scope: db.forGym, householdScope: db.forHousehold, smtpConfigured: async () => true, mailer: async () => null,
+        loginLink: async ({ claim }) => { sent.push(claim); } });
+      const f = await home(), adult = await f.person(null), open = await both(f, adult.id, passwordless);
+      const userId = await userAt(open.email);
+      await passwordless.claimOnboarding(gym, open.link.id, { email: open.email }, clock);
+      await passwordless.accept(gym, { token: open.token }, clock);
+      for (const claim of sent) expect(await passwordless.completeClaim(gym, userId, { claim }, clock)).toBe(f.householdId);
+      expect(sent).toHaveLength(2);
+      expect(await open.login()).toMatchObject({ scope: 'payer', memberId: null });
+    });
+    it('still refuses a login with another role, a member another login has, and anyone else\'s household or gym', async () => {
+      const f = await home(), adult = await f.person(birth.adult), other = await f.person(birth.adult), open = await both(f, adult.id);
+      const userId = await userAt(open.email);
+      const own = await factory('householdUsers', gym, { householdId: f.householdId, userId, scope: 'member', memberId: other.id });
+      await expect(invitations.accept(gym, { token: open.token, password }, clock)).rejects.toMatchObject({ code: 'conflict' });
+      expect(await linked(own.id)).toBe(other.id);
+      const taken = await both(f, adult.id);
+      await factory('householdUsers', gym, { householdId: f.householdId, scope: 'payer', memberId: adult.id });
+      await expect(invitations.accept(gym, { token: taken.token, password }, clock)).rejects.toMatchObject({ code: 'conflict' });
+      expect(await taken.login()).toBeUndefined();
+      // The login of the same address in another household is that household's: the invitation makes its own.
+      const beside = await home(), theirs = await beside.person(null), here = await both(beside, theirs.id), elsewhere = await home();
+      const outside = await factory('householdUsers', gym, { householdId: elsewhere.householdId, userId: await userAt(here.email), scope: 'payer', memberId: null });
+      await expect(invitations.accept(otherGym, { token: here.token, password }, clock)).rejects.toMatchObject({ code: 'not_found' });
+      await invitations.accept(gym, { token: here.token, password }, clock);
+      expect(await here.login()).toMatchObject({ householdId: beside.householdId, memberId: theirs.id });
+      expect(await linked(outside.id)).toBeNull();
+    });
+  });
   it('refuses front desk a name, and everyone a recorded child, on invitations and direct logins', async () => {
     const f = await home(), adult = await f.person(birth.adult), child = await f.person(birth.child), user = await factory('authUser', gym);
     const create = (role: StaffRole, memberId: string | null) => send(staff(role), `/api/households/${f.householdId}/users`, 'POST', { userId: user.id, scope: 'payer', memberId });

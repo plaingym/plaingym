@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
-import { auditEvents, households, members, memberTags, memberTagLinks, paymentMethodImports, paymentMethods, revisionGuard, assertRevised, uuidv7, writeAudit, type forGym,
+import { auditEvents, households, householdUsers, members, memberTags, memberTagLinks, paymentMethodImports, paymentMethods, revisionGuard, assertRevised, uuidv7, writeAudit, type forGym,
   type Transaction } from '@plaingym/db';
 import type { ImportIssue, ImportPlanRequest, ImportPreviewRow } from '@plaingym/shared/contracts';
 import { normalizePhone } from '@plaingym/shared/phone';
@@ -8,6 +8,7 @@ import type { BankAccountImportRead, Payments } from '../../../infra/payments/in
 import { bankAccountType, importedBankDetails } from '../../billing/customer-card-import.js';
 import { auditSmsCleared, clearedMemberSms, smsPhoneChange } from '../../members/member-write.js';
 import { holdGymSettings, readGymSettings } from '../../settings/settings.js';
+import { needsGuardian } from '../../waivers/snapshot.js';
 import { t } from '../pipeline.messages.js';
 import { csvValue, type CsvRow } from '../pipeline.csv.js';
 import { ImportPreparationChanged, type CsvMapper, type MapperContext, type PlannedRow } from './registry.js';
@@ -177,7 +178,7 @@ function positionOf(source: readonly CsvRow[], row: CsvRow): number {
   return -1;
 }
 
-interface Existing { id: string; householdId: string }
+interface Existing { id: string; householdId: string; dateOfBirth: string | null }
 async function existingMembers(tx: Reader, lastNames: readonly string[]): Promise<Map<string, Existing[]>> {
   const found = new Map<string, Existing[]>();
   if (!lastNames.length) return found;
@@ -185,13 +186,19 @@ async function existingMembers(tx: Reader, lastNames: readonly string[]): Promis
   const rows = await tx.select({ id: members.id, householdId: members.householdId, firstName: members.firstName, lastName: members.lastName,
     email: members.email, dateOfBirth: members.dateOfBirth }).from(members)
     .where(and(isNull(members.anonymizedAt), inArray(members.lastNameFolded, lastNames))).orderBy(asc(members.id));
-  for (const row of rows) for (const key of knownKeys(row)) found.set(key, [...(found.get(key) ?? []),{ id: row.id, householdId: row.householdId }]);
+  for (const row of rows) for (const key of knownKeys(row)) found.set(key, [...(found.get(key) ?? []),{ id: row.id, householdId: row.householdId, dateOfBirth: row.dateOfBirth }]);
   return found;
 }
 function matches(found: Map<string, Existing[]>, person: Person): Existing[] {
   const result = new Map<string, Existing>();
   for (const key of lookupKeys(person)) for (const member of found.get(key) ?? []) result.set(member.id, member);
   return [...result.values()];
+}
+/** Those of the members who have their own login: it needs an adult date of birth, as the member profile's form does (`member_login_birth_date`). */
+async function withOwnLogin(tx: Reader, memberIds: readonly string[]): Promise<ReadonlySet<string | null>> {
+  if (!memberIds.length) return new Set();
+  return new Set((await tx.select({ memberId: householdUsers.memberId }).from(householdUsers)
+    .where(and(inArray(householdUsers.memberId, memberIds), eq(householdUsers.scope, 'member')))).map((row) => row.memberId));
 }
 
 /**
@@ -289,7 +296,19 @@ async function analyze(tx: Reader, rows: readonly CsvRow[], plan: ImportPlanRequ
   const savedMethods = new Map((methodIds.length ? await tx.select({ id: paymentMethods.processorId,
     householdId: paymentMethods.householdId })
     .from(paymentMethods).where(inArray(paymentMethods.processorId, methodIds)) : []).map((row) => [row.id, row]));
-  return targets.map(({ position, person, family, duplicates, householdId }) => {
+  // The member each update row would record as a child, whose date on record an earlier row of the chunk may have corrected.
+  // The commit checks again with the member locked.
+  const corrected = new Set<string>();
+  const madeChild = targets.map(({ person: { dateOfBirth }, duplicates }) => {
+    const [member] = duplicates;
+    if (plan.duplicatePolicy !== 'update' || !member || duplicates.length > 1 || dateOfBirth === null) return null;
+    const changes = dateOfBirth !== member.dateOfBirth;
+    if (needsGuardian(dateOfBirth, context.clock.now(), context.timezone)) return changes || corrected.has(member.id) ? member.id : null;
+    if (changes) corrected.add(member.id);
+    return null;
+  });
+  const ownLogin = await withOwnLogin(tx, unique(madeChild.flatMap((id) => id ?? [])));
+  return targets.map(({ position, person, family, duplicates, householdId }, index) => {
     const issues: ImportIssue[] = [...person.issues];
     const issue = (field: string, code: ImportIssue['code'], key: string, values?: Record<string, string>) =>
       issues.push({ rowNumber: person.rowNumber, column: column(field), code, message: message(key, values) });
@@ -300,6 +319,8 @@ async function analyze(tx: Reader, rows: readonly CsvRow[], plan: ImportPlanRequ
         && !issues.some((other) => other.column === column(field) && other.message === message('familyMismatch')))
         issue(field, 'invalid_value', 'familyMismatch');
     }
+    const child = madeChild[index];
+    if (child && ownLogin.has(child)) issue('dateOfBirth', 'invalid_value', 'memberLoginBirthDate');
     if ((familyHouseholds.get(family.key)?.length ?? 0) > 1) issue('householdExternalId', 'conflict', 'ambiguousFamily');
     const customer = family.stripeCustomerId, current = householdId ? householdCustomers.get(householdId) ?? null : null;
     if (customer) {
@@ -415,6 +436,10 @@ async function commit(tx: Transaction, rows: readonly PlannedRow[], context: Map
       const changes = Object.fromEntries(Object.entries({ firstName: value.firstName, lastName: value.lastName, email: value.email,
         phone: value.phone, dateOfBirth: value.dateOfBirth, status: value.status, emailOptOut: value.emailOptOut })
         .filter(([key, next]) => next !== null && current[key as keyof typeof current] !== next));
+      // A login made since the analysis: a new one waits for the household, held here. The next attempt reports the row.
+      if (value.dateOfBirth && value.dateOfBirth !== current.dateOfBirth && needsGuardian(value.dateOfBirth, now, context.timezone)
+        && (await withOwnLogin(tx, [memberId])).size)
+        throw new ImportPreparationChanged('Member got their own login after analysis');
       if (Object.keys(changes).length) {
         const { changedPhone, phoneE164, changedNumber } = smsPhoneChange(current, value.phone ?? undefined, country);
         const guard = revisionGuard(members.revision, current.revision);

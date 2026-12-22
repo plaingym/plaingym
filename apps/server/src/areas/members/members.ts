@@ -2,7 +2,7 @@
 import { databaseClock } from '../../lib/database-clock.js';
 import { escapeLike } from '../../lib/escape-like.js';
 // eslint-disable-next-line database/system-tables -- Reviewed `pinSet` expression over the imported households column, used inside forGym only.
-import { and, asc, eq, gt, ilike, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, ilike, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
 import { forGym, members, memberRanks, memberships, households, householdUsers, memberTags, memberTagLinks, signedLinks, signedLinkSessions, waiverSignatures,
   invoices, invoiceLineItems, membershipDiscounts, paymentMethods, unsavedPaymentMethods, classBookings, classSessions, classCreditEntries, classPackSales, attendances,
   announcementRecipients, announcementOptOuts, staffProfiles, leads, leadContacts, publicRequests, privateBookings, privateCreditEntries, privateLessonPackSales, databaseCode, revisionGuard, assertRevised, RevisionConflictError, uuidv7, writeAudit, type Transaction } from '@plaingym/db';
@@ -11,7 +11,7 @@ import * as c from '@plaingym/shared/contracts';
 import { normalizePhone } from '@plaingym/shared/phone';
 import { localDate } from '@plaingym/shared/time';
 import type { MutationContext } from '../../core/interfaces/common.js';
-import { forgetErasedAddressDigests } from '../announcements/erasure.js';
+import { forgetErasedAddressDigests, hearsAnnouncements, keepAnnouncementOptOut, optedOutOfAnnouncements } from '../announcements/erasure.js';
 import { clock as defaultClock } from '../../core/clock.js';
 import { hashHouseholdPin, verifyHouseholdPin, type HouseholdPinSecret } from './pin.js';
 import { withJobTransaction, type Jobs, type JobTransaction } from '../../infra/jobs/index.js';
@@ -132,7 +132,7 @@ export function createMembersService(options: MembersOptions = {}) {
     withLoginAddress(gymId, options.loginEmail ?? createPortalInvitationStore().loginEmail, address => scope(gymId, tx => run(tx, address)));
   const phoneCountry = (tx: Transaction, gymId: string, phones: readonly (string | null | undefined)[]) =>
     readPhoneCountry(phones, async () => (await readGymSettings(tx, gymId)).address.country);
-  const audit = (tx: Transaction, context: MutationContext, action: string, targetType: string, targetId: string, before?: Record<string, string | null>, after?: Record<string, string | boolean>) =>
+  const audit = (tx: Transaction, context: MutationContext, action: string, targetType: string, targetId: string, before?: Record<string, string | null>, after?: Record<string, string | boolean | null>) =>
     writeAudit(tx, { gymId: context.gymId, actorKind: context.actor.kind,
       ...(context.actor.kind === 'user' ? { actorUserId: context.actor.userId } : {}),
       action, targetType, targetId, occurredAt: clock.now(), ...(before ? { before } : {}), ...(after ? { after } : {}) }); // No PII or PINs in the append-only log.
@@ -153,16 +153,22 @@ export function createMembersService(options: MembersOptions = {}) {
       throw new AppError('invalid_request', 'Date of birth cannot be after today', { fields: ['dateOfBirth'] });
   };
   /**
-   * Mail to an address is held back while any member there opted out or it can't be delivered to. When one of them is
-   * erased or deleted, the household's members who stay at the address take both over, each with its own audit. Another
-   * household never changes. Called with the household locked, so those rows are locked without waiting.
+   * Mail to an address is held back while any member there opted out or it can't be delivered to, and announcements also
+   * while one opted out of those only. When one of them is erased or deleted, the household's members who stay at the
+   * address take all three over, each with its own audit. Another household never changes. Called with the household
+   * locked, so those rows are locked without waiting, and before the leaving member's announcement opt-out is deleted.
    */
   const keepAddressSuppressed = async (tx: Transaction, context: MutationContext, householdId: string, leavingId: string,
     leaving: { emailAddress: string | null; emailOptOut: boolean; emailDeliverable: boolean }) => {
-    if (!leaving.emailAddress || (!leaving.emailOptOut && leaving.emailDeliverable)) return;
+    if (!leaving.emailAddress) return;
+    const atAddress = and(eq(members.householdId, householdId), ne(members.id, leavingId), eq(members.emailAddress, leaving.emailAddress), isNull(members.anonymizedAt));
+    if (await optedOutOfAnnouncements(tx, leavingId)) for (const other of await lockWithoutWaiting(tx, members, and(atAddress, hearsAnnouncements(tx)), 'update')) {
+      await keepAnnouncementOptOut(tx, context.gymId, other, clock.now());
+      await audit(tx, context, 'member.email_suppression_kept', 'member', other, undefined, { announcementOptOut: true });
+    }
+    if (!leaving.emailOptOut && leaving.emailDeliverable) return;
     const optOut = leaving.emailOptOut, undeliverable = !leaving.emailDeliverable;
-    const others = await lockWithoutWaiting(tx, members, and(eq(members.householdId, householdId), ne(members.id, leavingId),
-      eq(members.emailAddress, leaving.emailAddress), isNull(members.anonymizedAt),
+    const others = await lockWithoutWaiting(tx, members, and(atAddress,
       or(optOut ? eq(members.emailOptOut, false) : undefined, undeliverable ? eq(members.emailDeliverable, true) : undefined)), 'update');
     for (const other of others) {
       await tx.update(members).set({ ...(optOut ? { emailOptOut: true } : {}), ...(undeliverable ? { emailDeliverable: false } : {}),
@@ -620,6 +626,7 @@ export function createMembersService(options: MembersOptions = {}) {
     },
     /**
      * Deletes a member added by mistake, with everything that is theirs alone, and their household with its last member.
+     * A payer login that names them stays with the others, naming nobody; an erasure removes it, as the erased person's own.
      * Refused (`conflict`, reason `billing_records`) once the member has any billing record: Cancel or Erase stay for those.
      * The household, link, member and membership rows are locked first, so a charge, sale or card that starts at the same
      * moment either commits first and refuses the delete, or waits and then fails its own reference to the deleted rows.
@@ -635,7 +642,10 @@ export function createMembersService(options: MembersOptions = {}) {
           const { tx } = transaction;
           const found = missing((await tx.select({ householdId: members.householdId }).from(members).where(eq(members.id, id)))[0]);
           const home = await getHouseholdRow(tx, found.householdId);
-          const last = !(await tx.select({ id: members.id }).from(members).where(and(eq(members.householdId, home.id), ne(members.id, id))).limit(1)).length;
+          // Someone who isn't erased comes first, so one row says both whether anybody stays and whether anybody can use the household.
+          const [other] = await tx.select({ anonymizedAt: members.anonymizedAt }).from(members).where(and(eq(members.householdId, home.id), ne(members.id, id)))
+            .orderBy(desc(isNull(members.anonymizedAt))).limit(1);
+          const last = !other;
           // Every link deleted below, then the member, in an erasure's order and for its reasons.
           await lockWithoutWaiting(tx, signedLinks, or(eq(signedLinks.memberId, id), last ? eq(signedLinks.householdId, home.id) : undefined), 'update');
           await lockWithoutWaiting(tx, members, eq(members.id, id), 'update');
@@ -683,6 +693,10 @@ export function createMembersService(options: MembersOptions = {}) {
           await keepAddressSuppressed(tx, context, home.id, id, before);
           await tx.delete(announcementRecipients).where(eq(announcementRecipients.memberId, id));
           await tx.delete(announcementOptOuts).where(eq(announcementOptOuts.memberId, id));
+          // A payer login is the household's: while someone stays in it, the login stays too and only stops naming this member.
+          const kept = other && !other.anonymizedAt ? await tx.update(householdUsers).set({ memberId: null })
+            .where(and(eq(householdUsers.memberId, id), eq(householdUsers.scope, 'payer'))).returning({ id: householdUsers.id }) : [];
+          for (const login of kept) await audit(tx, context, 'household_user.member_changed', 'household_user', login.id, { memberId: id }, { memberId: null });
           const unlinked = await tx.delete(householdUsers).where(eq(householdUsers.memberId, id)).returning({ userId: householdUsers.userId });
           // A link's Checkout session rows reference it, so they go first.
           await tx.delete(signedLinkSessions).where(inArray(signedLinkSessions.linkId, tx.select({ id: signedLinks.id }).from(signedLinks).where(eq(signedLinks.memberId, id))));

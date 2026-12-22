@@ -104,7 +104,9 @@ PostgreSQL's `lower()` is the only case folding they group by. The
 the original email and member write paths are unchanged. Any member at an
 address with `email_opt_out`, `announcement_opt_outs`, or undeliverable email blocks
 the whole address, even when that member is outside the selected status/program
-audience. Anonymized members and missing addresses are excluded. Confirmation
+audience. Erasing or deleting a member who had opted out passes the opt-out to the
+household's remaining members at the address (`keepAnnouncementOptOut`, `erasure.ts`).
+Anonymized members and missing addresses are excluded. Confirmation
 fixes the recipient member IDs. Delivery reloads those members' current addresses,
 statuses, ranks and preferences; it never adds newly eligible members.
 

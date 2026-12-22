@@ -65,10 +65,16 @@ async function grant(tx: Transaction, gymId: string, binding: PortalInvitationBi
   await assertLoginKept(tx, binding.userId);
   const [created] = await tx.insert(householdUsers).values({ gymId, householdId: binding.householdId, userId: binding.userId, scope: binding.scope, memberId: binding.memberId, createdAt: clock.now() }).onConflictDoNothing().returning();
   const login = created ?? (await tx.select().from(householdUsers).where(and(eq(householdUsers.householdId, binding.householdId), eq(householdUsers.userId, binding.userId))).for('update'))[0];
-  // An existing link with another role, or a member already linked to another login, is a conflict. A claim that names nobody
-  // finds its login as staff left it, whoever they have since said it belongs to.
-  if (!login || login.scope !== binding.scope || binding.memberId !== null && login.memberId !== binding.memberId) throw new AppError('conflict', 'Portal login already linked');
+  // An existing link with another role, or a member already linked to another login, is a conflict. A payer login made meanwhile,
+  // through the onboarding link say, stays as staff left it, naming nobody or whoever they said: they choose on the login.
+  if (!login || login.scope !== binding.scope || binding.scope === 'member' && login.memberId !== binding.memberId) throw new AppError('conflict', 'Portal login already linked');
   return login;
+}
+/** Accepts an invitation. The audit says so when the login doesn't name the invitation's member. */
+async function grantInvited(tx: Transaction, gymId: string, binding: PortalInvitationBinding, clock: Clock) {
+  const login = await grant(tx, gymId, binding, clock);
+  await writeAudit(tx, { gymId, actorKind: 'user', actorUserId: binding.userId, action: 'household_user.claimed', targetType: 'household_user', targetId: login.id,
+    ...(binding.memberId && login.memberId !== binding.memberId ? { after: { memberId: login.memberId, invitedMemberId: binding.memberId } } : {}), occurredAt: clock.now() });
 }
 async function lockOnboardingLink(tx: Transaction, linkId: string, clock: Clock) {
   const [link] = await tx.select().from(signedLinks).where(eq(signedLinks.id, linkId)).for('update');
@@ -181,8 +187,7 @@ export function createPortalInvitationService(options: PortalInvitationOptions) 
       const consume = async (tx: Transaction, binding: PortalInvitationBinding) => {
         await refuseStaff(tx, binding.userId);
         await assertPortalLoginTarget(tx, binding.householdId, binding.memberId, binding.scope, clock, timezone);
-        const login = await grant(tx, gymId, binding, clock);
-        await writeAudit(tx, { gymId, actorKind: 'user', actorUserId: binding.userId, action: 'household_user.claimed', targetType: 'household_user', targetId: login.id, occurredAt: clock.now() });
+        await grantInvited(tx, gymId, binding, clock);
       };
       if (passwordMode) {
         await store.accept({ gymId, token: input.token, password: input.password, passwordMode, clock }, consume);
@@ -239,8 +244,7 @@ export function createPortalInvitationService(options: PortalInvitationOptions) 
         await store.redeem({ gymId, invitationId: claim.invitationId, userId, clock }, async (tx, binding) => {
           await refuseStaff(tx, userId);
           await assertPortalLoginTarget(tx, binding.householdId, binding.memberId, binding.scope, clock, timezone);
-          const login = await grant(tx, gymId, binding, clock);
-          await writeAudit(tx, { gymId, actorKind: 'user', actorUserId: userId, action: 'household_user.claimed', targetType: 'household_user', targetId: login.id, occurredAt: clock.now() });
+          await grantInvited(tx, gymId, binding, clock);
           householdId = binding.householdId;
         });
       } else {

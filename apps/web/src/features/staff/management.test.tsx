@@ -21,7 +21,7 @@ function services(): StaffClient {
     roles: vi.fn().mockResolvedValue({ data: [{ id: 'coach-role', userId: profile.userId, displayName: 'Alex Coach', role: 'coach', revision: 2, createdAt: profile.createdAt }, { id: 'owner-role', userId: 'owner', displayName: 'Morgan Owner', role: 'owner', revision: 1, createdAt: profile.createdAt }], pagination: { limit: 25, offset: 0, total: 2 } }),
     createProfile: vi.fn().mockResolvedValue(profile), updateProfile: vi.fn().mockResolvedValue(profile),
     invite: vi.fn().mockResolvedValue({ delivery: 'print', staffRole: { id: 'new-role', userId: 'new-user', role: 'coach', revision: 1, createdAt: profile.createdAt }, invitationUrl: 'https://gym.example.test/staff-invitation#private-token' }),
-    grantRole: vi.fn().mockResolvedValue(undefined), changeRole: vi.fn().mockResolvedValue(undefined), revokeRole: vi.fn().mockResolvedValue(undefined), resetPassword: vi.fn().mockResolvedValue(undefined), uploadPhoto: vi.fn().mockResolvedValue(profile) };
+    grantRole: vi.fn().mockResolvedValue(undefined), changeRole: vi.fn().mockResolvedValue(undefined), revokeRole: vi.fn().mockResolvedValue(undefined), resetPassword: vi.fn().mockResolvedValue(undefined), uploadPhoto: vi.fn().mockResolvedValue(profile), opensStaffNotes: vi.fn().mockResolvedValue(false) };
 }
 // The warnings tests stub `fetch`; a failed one must not leave the stub to the tests after it.
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -82,6 +82,40 @@ it('searches profile links by person and preserves an existing link until explic
   await user.click(await within(screen.getByRole('dialog')).findByRole('button', { name: 'Clear selection' }));
   await user.click(screen.getByRole('button', { name: 'Save profile' }));
   await waitFor(() => expect(service.updateProfile).toHaveBeenLastCalledWith(profile.id, expect.objectContaining({ userId: null })));
+});
+it('says when clearing or changing the linked member opens the staff notes about them, and waits for the check to save', async () => {
+  const linked: StaffProfile = { ...profile, memberId: '01900000-0000-7000-8000-000000000008' }, other = '01900000-0000-7000-8000-000000000009';
+  const service = services(), user = userEvent.setup();
+  vi.mocked(service.profiles).mockResolvedValue({ data: [linked], pagination: { limit: 25, offset: 0, total: 1 } });
+  vi.mocked(service.person).mockImplementation(async (kind, id) => ({ id, displayName: kind === 'member' ? 'Alex Member' : 'Alex Coach', email: null }));
+  vi.mocked(service.people).mockImplementation(async kind => ({ data: kind === 'member' ? [{ id: linked.memberId!, displayName: 'Alex Member', email: null }, { id: other, displayName: 'Sam Member', email: null }] : [], total: 2 }));
+  render(<StaffManagement roles={['owner']} passwordEnabled timezone="America/Los_Angeles" services={service}/>);
+  await user.click(await screen.findByRole('button', { name: 'Edit Alex Coach' }));
+  const dialog = within(screen.getByRole('dialog')), save = () => dialog.getByRole<HTMLButtonElement>('button', { name: 'Save profile' });
+  await dialog.findByRole('button', { name: 'Sam Member' });
+  expect(service.opensStaffNotes).not.toHaveBeenCalled();
+  const links = { userId: linked.userId, memberId: linked.memberId }, answer = Promise.withResolvers<boolean>();
+  vi.mocked(service.opensStaffNotes).mockReturnValueOnce(answer.promise);
+  await user.click(dialog.getAllByRole('button', { name: 'Clear selection' })[0]!);
+  expect(service.opensStaffNotes).toHaveBeenLastCalledWith(links, { ...links, memberId: null }, 'America/Los_Angeles');
+  expect(save().disabled).toBe(true);
+  answer.resolve(true);
+  expect(await dialog.findByText(/they can open those notes/)).toBeDefined();
+  expect(save().disabled).toBe(false);
+  // Choosing the member again takes the warning back; another member is checked anew, and a failed check says so.
+  await user.click(dialog.getByRole('button', { name: 'Alex Member' }));
+  expect(dialog.queryByText(/they can open those notes/)).toBeNull();
+  vi.mocked(service.opensStaffNotes).mockRejectedValueOnce(new Error('offline'));
+  await user.click(dialog.getByRole('button', { name: 'Sam Member' }));
+  expect(service.opensStaffNotes).toHaveBeenLastCalledWith(links, { ...links, memberId: other }, 'America/Los_Angeles');
+  expect(await dialog.findByText(/couldn't check whether this change/)).toBeDefined();
+  await user.click(save());
+  await waitFor(() => expect(service.updateProfile).toHaveBeenCalledWith(linked.id, expect.objectContaining({ memberId: other })));
+  // The next form starts from the saved links.
+  vi.mocked(service.opensStaffNotes).mockClear();
+  await user.click(await screen.findByRole('button', { name: 'Edit Alex Coach' }));
+  expect(screen.queryByText(/open the staff notes/)).toBeNull();
+  expect(service.opensStaffNotes).not.toHaveBeenCalled();
 });
 it('denies coaches without fetching staff data', () => {
   const service = services(); render(<StaffManagement roles={['coach']} passwordEnabled services={service}/>);

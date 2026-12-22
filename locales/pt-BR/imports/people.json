@@ -6,6 +6,7 @@
   "medicalNotes": "Observações médicas nunca são importadas. Remova esta coluna das colunas relacionadas e anote no perfil do aluno.",
   "invalidEmail": "Digite um e-mail válido.",
   "invalidDate": "Digite uma data real no passado, de 1900 em diante, como 2012-04-25.",
+  "memberLoginBirthDate": "Este aluno tem o próprio acesso ao portal, que exige uma data de nascimento que comprove que ele tem pelo menos 18 anos. Primeiro revogue esse acesso em Acesso ao portal.",
   "ambiguousDate": "Esta data pode ser dia/mês ou mês/dia. Use o formato AAAA-MM-DD.",
   "invalidStatus": "Use prospect, trial, active, frozen, cancelled ou visitor.",
   "invalidBoolean": "Use yes ou no.",

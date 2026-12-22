@@ -34,6 +34,8 @@
   "linkUnavailable": "A pessoa vinculada não está disponível. Limpe ou escolha outra.",
   "selectedPerson": "Selecionado",
   "clearPerson": "Limpar seleção",
+  "linkOpensNotes": "Este perfil oculta as anotações da equipe sobre o aluno vinculado do professor ou da pessoa da recepção a quem ele pertence. Depois de salvar esta mudança, essa pessoa pode abrir essas anotações. Para mantê-las ocultas, deixe esse aluno vinculado aqui ou, antes, indique-o no acesso dessa pessoa em Acesso ao portal.",
+  "linkNotesUnknown": "Não foi possível verificar se esta mudança permite que um professor ou alguém da recepção abra as anotações da equipe sobre si.",
   "loadingPeople": "Carregando pessoas…",
   "peopleResults": "Pessoas encontradas",
   "noPeople": "Nenhuma pessoa encontrada. Tente outro nome ou e-mail.",

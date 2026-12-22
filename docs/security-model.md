@@ -1194,9 +1194,9 @@ or signed copies.
   contact who joined online may be a parent who is no member. The erasure compares the names and sign-in addresses of
   that household's payer logins and shows them to nobody. It decides before it deletes the login, and the erase form asks staff to check the billing email afterwards.
   Household mail stops until staff enter a new billing address. A remaining member's own record always keeps the address.
-  Mail to an address is held back while a member of the household there opted out or can't be reached. When that member is
-  erased or deleted, the household's remaining members at the same address take over the opt-out and the undeliverable
-  mark in the same transaction, each audited as `member.email_suppression_kept`. Another household never changes.
+  Mail to an address is held back while a member of the household there opted out, of all email or of announcements only, or
+  can't be reached. When that member is erased or deleted, the household's remaining members at the same address take over
+  either opt-out and the undeliverable mark in the same transaction, each audited as `member.email_suppression_kept`. Another household never changes.
   When other members remain and the household has a Stripe Customer, the same
   transaction queues `members.erasure.clear_billing_email` once when the erased member's address, or the
   household's contact name or phone, goes. An address staff had already replaced as the billing email goes from
@@ -1304,6 +1304,9 @@ or signed copies.
   member, or a deleted household, is refused; a payer invitation for a household
   whose last member was erased is also refused: every payer target requires a
   non-anonymized member, regardless of whether invitation revocation succeeded.
+
+  An erasure removes every login that names the member, a payer login too. A deletion (a member added by mistake) keeps a
+  payer login for the members who remain and only stops it naming anyone, audited as `household_user.member_changed`.
 
   The same job then removes each sign-in identity (`auth_user`) the erasure unlinked
   or whose invitation it revoked, if nothing uses it any more: its sessions,
@@ -1490,7 +1493,8 @@ or signed copies.
   which keeps their notes open to a parent who coaches, unless the child may be the user:
   their email is the login's address, or they are the household's only member. A staff
   user with neither a portal login nor a linked staff profile can't be recognised, so
-  nothing is hidden from them; revoking a login that hides the notes says so first.
+  nothing is hidden from them; revoking a login that hides the notes says so first, and so does
+  clearing or changing the member or account of a staff profile that does.
   Owners and admins can open all notes. So that front desk can't open the notes about
   themselves another way, they can't remove their own portal login (an owner, admin or
   colleague can), nor make a change that would open them while the login names nobody:

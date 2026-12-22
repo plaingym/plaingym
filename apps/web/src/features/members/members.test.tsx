@@ -117,6 +117,9 @@ describe('member admin UI', () => {
     const danger = screen.getByRole('region', { name: 'Erase or delete member data' });
     expect(within(danger).getByRole('button', { name: 'Erase personal data' })).toBeDefined();
     expect(within(danger).getByRole('button', { name: 'Delete member' })).toBeDefined();
+    // Each says what becomes of the household's payer login.
+    expect(danger.textContent).toMatch(/login that names this member goes, also when it is the household’s payer login/);
+    expect(danger.textContent).toMatch(/household’s payer login, it stays for the members who remain/);
     expect(danger.parentElement?.lastElementChild).toBe(danger);
   });
   it('shows a lapsed credential beside the member status, wrapping at 360 px, and nothing once none warns', async () => {

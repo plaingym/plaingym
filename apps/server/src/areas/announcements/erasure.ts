@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, asc, eq, gte, inArray, isNotNull, like, lt, or } from 'drizzle-orm';
-import { announcementRecipients, announcementSmsRecipients, emailDeliveries, members, smsDeliveries, type Transaction } from '@plaingym/db';
+import { and, asc, eq, gte, inArray, isNotNull, like, lt, notExists, or } from 'drizzle-orm';
+import { announcementOptOuts, announcementRecipients, announcementSmsRecipients, emailDeliveries, members, smsDeliveries, type Transaction } from '@plaingym/db';
 import { cancellationNoticeKeyPrefix } from './cancellation.js';
 import { cancellationSmsKeyPrefix } from './cancellation.sms.js';
 import { restoreNoticeKeyPrefix } from './restored.js';
@@ -36,6 +36,19 @@ async function forgetAnnouncementSms(tx: Transaction, gymId: string, memberId: s
       memberIds, ...(anchorLeaving && (deleting || (row.state === 'pending' && !hasKey)) ? { memberId: memberIds[0]! } : {}),
     } : { phoneDigest: null, memberIds: [row.memberId] }).where(rowWhere);
   }
+}
+
+/** Whether the member opted out of announcements only. */
+export async function optedOutOfAnnouncements(tx: Transaction, memberId: string): Promise<boolean> {
+  return (await tx.select({ id: announcementOptOuts.id }).from(announcementOptOuts).where(eq(announcementOptOuts.memberId, memberId)).limit(1)).length > 0;
+}
+/** For a query of members: those who haven't opted out of announcements only. */
+export const hearsAnnouncements = (tx: Transaction) => notExists(tx.select({ id: announcementOptOuts.id }).from(announcementOptOuts)
+  .where(eq(announcementOptOuts.memberId, members.id)));
+/** Opts the member out of announcements, as a leaving member at their address had. The caller holds the member's lock and audits it. */
+export async function keepAnnouncementOptOut(tx: Transaction, gymId: string, memberId: string, at: Date): Promise<void> {
+  await tx.insert(announcementOptOuts).values({ gymId, memberId, createdAt: at })
+    .onConflictDoNothing({ target: [announcementOptOuts.gymId, announcementOptOuts.memberId] });
 }
 
 /**

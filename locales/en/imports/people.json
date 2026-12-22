@@ -6,6 +6,7 @@
   "medicalNotes": "Medical notes are never imported. Remove this column from the mapping and add notes on the member's profile.",
   "invalidEmail": "Enter a valid email address.",
   "invalidDate": "Enter a real past date from 1900 on, such as 2012-04-25.",
+  "memberLoginBirthDate": "This member has their own portal login, which needs a date of birth showing they are at least 18. Revoke that login under Portal access first.",
   "ambiguousDate": "This date could be day-first or month-first. Use the YYYY-MM-DD format.",
   "invalidStatus": "Use prospect, trial, active, frozen, cancelled, or visitor.",
   "invalidBoolean": "Use yes or no.",

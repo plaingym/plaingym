@@ -34,6 +34,8 @@
   "linkUnavailable": "Linked person unavailable. Clear it or choose someone else.",
   "selectedPerson": "Selected",
   "clearPerson": "Clear selection",
+  "linkOpensNotes": "This profile hides the staff notes about its linked member from the coach or front desk user it belongs to. Once you save this change, they can open those notes. To keep the notes hidden, keep that member linked here, or first name them on the user's portal login under Portal access.",
+  "linkNotesUnknown": "We couldn't check whether this change lets a coach or front desk user open the staff notes about themselves.",
   "loadingPeople": "Loading people…",
   "peopleResults": "Matching people",
   "noPeople": "No matching people. Try another name or email.",

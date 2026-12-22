@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type FormEvent, type ReactNode } from 'react';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type FormEvent, type ReactNode } from 'react';
 import { QueryClientContext } from '@tanstack/react-query';
 import { canStaff, type StaffRole } from '@plaingym/shared';
 import type { StaffProfile, StaffRoleRecord, StaffProfileListResponse, AssignableStaffRole } from '@plaingym/shared/contracts';
@@ -17,7 +17,7 @@ import { Badge, StackedItem, StackedList } from '../../components/ui/table.js';
 import { t } from '../../lib/i18n.js';
 import { useSendGeneration } from '../../lib/send-generation.js';
 import { ApiError } from '../../lib/api.js';
-import { createStaffClient, StaffRequestError, type StaffClient } from './client.js';
+import { createStaffClient, StaffRequestError, type ProfileLinks, type StaffClient } from './client.js';
 import { resizeStaffPhoto } from './photo.js';
 import { PersonPicker } from './person-picker.js';
 import { refreshCredentials, StaffCredentialWarnings, warningBatch } from '../credentials/warning-badge.js';
@@ -38,9 +38,23 @@ function Notice({ message }: { message: string }) {
 export function canResetStaffPassword(actorRoles: readonly StaffRole[], target: StaffRole) {
   return target !== 'owner' && (actorRoles.includes('owner') || (actorRoles.includes('admin') && ['coach', 'front_desk'].includes(target)));
 }
+/** Whether saving the profile with other links would open the staff notes it hides from its user (`opensStaffNotes`). */
+function useOpensNotes(services: StaffClient, profile: StaffProfile | null, next: ProfileLinks, timezone: string):'no' | 'checking' | 'opens' | 'unknown' {
+  const { userId, memberId } = next, links = useMemo(() => profile && { userId: profile.userId, memberId: profile.memberId }, [profile]);
+  const key = links?.userId && links.memberId && (links.userId !== userId || links.memberId !== memberId) ? JSON.stringify([links, userId, memberId]) : null;
+  const [answer, setAnswer] = useState<{ key: string; is: 'no' | 'opens' | 'unknown' } | null>(null);
+  useEffect(() => {
+    if (!key || !links) return;
+    let active = true;
+    const settle = (is: 'no' | 'opens' | 'unknown') => { if (active) setAnswer({ key, is }); };
+    void services.opensStaffNotes(links, { userId, memberId }, timezone).then(opens => settle(opens ? 'opens' : 'no'), () => settle('unknown'));
+    return () => { active = false; };
+  }, [key, links, userId, memberId, services, timezone]);
+  return !key ? 'no' : answer?.key === key ? answer.is : 'checking';
+}
 /** Shown below a saved profile's form, such as the profile's credentials. */
 export type StaffProfileSection = ComponentType<{ staffProfileId: string }>;
-export function StaffManagement({ roles: actorRoles, passwordEnabled, services = client, profileSection: ProfileSection }: { roles: readonly StaffRole[]; passwordEnabled: boolean; services?: StaffClient; profileSection?: StaffProfileSection }) {
+export function StaffManagement({ roles: actorRoles, passwordEnabled, timezone = 'UTC', services = client, profileSection: ProfileSection }: { roles: readonly StaffRole[]; passwordEnabled: boolean; timezone?: string; services?: StaffClient; profileSection?: StaffProfileSection }) {
   // The profile page on screen, with the offset and search it was read with.
   const [profiles, setProfiles] = useState<(StaffProfileListResponse & { asked: { offset: number; search: string } }) | null>(null), [roles, setRoles] = useState<StaffRoleRecord[]>([]);
   const [totalRoles, setTotalRoles] = useState(0), [roleOffset, setRoleOffset] = useState(0), [search, setSearch] = useState('');
@@ -57,6 +71,9 @@ export function StaffManagement({ roles: actorRoles, passwordEnabled, services =
     shown.current = { offset: term === filter.search ? filter.offset : 0, search: term, roleOffset };
   }, [filter, search, roleOffset]);
   const [editing, setEditing] = useState<StaffProfile | null>(null), [creating, setCreating] = useState(false);
+  // The links chosen in the open form; one not touched is the saved profile's.
+  const [chosen, setChosen] = useState<Partial<ProfileLinks>>({});
+  const notes = useOpensNotes(services, editing, { userId: editing?.userId ?? null, memberId: editing?.memberId ?? null, ...chosen }, timezone);
   const [message, setMessage] = useState(''), [busy, setBusy] = useState(false), [invitationUrl, setInvitationUrl] = useState('');
   const inviteSend = useSendGeneration('staff-invitation'), { uncertain } = inviteSend;
   const [revoking, setRevoking] = useState<string | null>(null);
@@ -109,7 +126,7 @@ export function StaffManagement({ roles: actorRoles, passwordEnabled, services =
     event.preventDefault(); const form = event.currentTarget, data = new FormData(form);
     void action(async () => { try { await work(data, form); } finally { form.querySelectorAll<HTMLInputElement>('input[type="password"]').forEach((input) => { input.value = ''; }); } });
   }
-  const closeEditor = () => { setEditing(null); setCreating(false); };
+  const closeEditor = () => { setEditing(null); setCreating(false); setChosen({}); };
   if (!allowed) return <Page><Alert variant="error">{label('forbidden')}</Alert></Page>;
   // One credential warnings read for the listed profiles, prepared once for the rows.
   const warnings = warningBatch(profiles?.data.map((item) => item.id));
@@ -169,15 +186,16 @@ export function StaffManagement({ roles: actorRoles, passwordEnabled, services =
           <Field text={label('displayName')} className="sm:col-span-2"><Input name="displayName" defaultValue={editing?.displayName} required/></Field>
           <Field text={label('bio')} className="sm:col-span-2"><Textarea name="bio" defaultValue={editing?.bio ?? ''}/></Field>
           <Field text={label('rank')} className="sm:col-span-2"><Input name="rank" defaultValue={editing?.rank ?? ''}/></Field>
-          <PersonPicker name="memberId" kind="member" initialId={editing?.memberId ?? ''} services={services}/>
-          <PersonPicker name="userId" kind="staff" initialId={editing?.userId ?? ''} services={services}/>
+          <PersonPicker name="memberId" kind="member" initialId={editing?.memberId ?? ''} services={services} onChange={(id) => setChosen((links) => ({ ...links, memberId: id || null }))}/>
+          <PersonPicker name="userId" kind="staff" initialId={editing?.userId ?? ''} services={services} onChange={(id) => setChosen((links) => ({ ...links, userId: id || null }))}/>
           {editing?.photoKey && <img className="size-24 rounded-lg object-cover" src={'/api/staff/profiles/' + encodeURIComponent(editing.id) + '/photo'} alt={editing.displayName}/>}
           <div className="space-y-2 sm:col-span-2"><Field text={label('photo')}><Input name="photo" type="file" accept="image/jpeg,image/png,image/webp" className="py-2"/></Field>
             <p className="text-sm text-muted-foreground">{label('photoHelp')}</p>
             {editing?.photoKey && <CheckboxField name="removePhoto" label={label('removePhoto')}/>}</div>
           <CheckboxField className="sm:col-span-2" name="isPublic" defaultChecked={editing?.isPublic} label={label('public')}/>
         </fieldset>
-        <div className="flex flex-col gap-2 sm:flex-row"><Button type="submit" disabled={busy}>{label('save')}</Button><Button variant="outline" disabled={busy} onClick={closeEditor}>{label('cancel')}</Button></div>
+        {(notes === 'opens' || notes === 'unknown') && <Alert>{label(notes === 'opens' ? 'linkOpensNotes' : 'linkNotesUnknown')}</Alert>}
+        <div className="flex flex-col gap-2 sm:flex-row"><Button type="submit" disabled={busy || notes === 'checking'}>{label('save')}</Button><Button variant="outline" disabled={busy} onClick={closeEditor}>{label('cancel')}</Button></div>
       </form>
       {editing && ProfileSection && <div className="mt-6"><ProfileSection staffProfileId={editing.id}/></div>}
     </Dialog>}

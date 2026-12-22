@@ -11,6 +11,6 @@ function StaffPage() {
   const bootstrap = useBootstrap();
   if (bootstrap.isPending) return <Page><LoadingState label={t('staff/profiles:loading')}/></Page>;
   if (!bootstrap.data?.session) return null;
-  return <StaffManagement roles={bootstrap.data.session.roles} passwordEnabled={bootstrap.data.login.password} profileSection={StaffProfileCredentials}/>;
+  return <StaffManagement roles={bootstrap.data.session.roles} passwordEnabled={bootstrap.data.login.password} timezone={bootstrap.data.gym.timezone} profileSection={StaffProfileCredentials}/>;
 }
 export const Route = createFileRoute('/admin/staff/')({ component: StaffPage });

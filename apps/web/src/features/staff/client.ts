@@ -3,13 +3,16 @@ import { parseResponse } from '../../lib/response.js';
 import { createApiClient, reasonsIn } from '../../lib/api.js';
 import { staffProfileListResponseSchema, staffProfileResponseSchema, staffRoleListResponseSchema, inviteStaffResponseSchema,
   createStaffProfileRequestSchema, updateStaffProfileRequestSchema, inviteStaffRequestSchema, grantStaffRoleRequestSchema,
-  staffAccountListResponseSchema, memberListResponseSchema, memberResponseSchema,
+  staffAccountListResponseSchema, memberListResponseSchema, memberResponseSchema, portalAccessContracts,
   type CreateStaffProfileRequest, type UpdateStaffProfileRequest, type InviteStaffRequest, type AssignableStaffRole } from '@plaingym/shared/contracts';
+import { adultAge, hasReachedAge, localDate } from '@plaingym/shared/time';
 export class StaffRequestError extends Error {
   constructor(readonly status: number, readonly reason: readonly string[] = []) { super('Staff request failed'); }
 }
 export type PersonKind = 'member' | 'account' | 'staff';
 export interface PersonOption { id: string; displayName: string; email: string | null }
+/** The account and the member a staff profile is linked to. */
+export interface ProfileLinks { userId: string | null; memberId: string | null }
 function defined<T extends object>(value: T): { [K in keyof T]: Exclude<T[K], undefined> } {
   return Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined)) as { [K in keyof T]: Exclude<T[K], undefined> };
 }
@@ -35,6 +38,35 @@ export function createStaffClient(fetcher: typeof fetch = fetch) {
       }
       const page = parseResponse(staffAccountListResponseSchema, check(await api.GET('/api/staff/accounts', { params: { query: { userId: id, limit: 1, offset: 0, staffOnly: kind === 'staff' ? 'true' : 'false' } } })));
       return page.data[0] ?? null;
+    },
+    /**
+     * Whether giving the saved profile the links in `next` lets its user, a coach or front desk user, open the staff notes on
+     * the member it names now: the server keeps them from that user while the profile or their portal login says who they are.
+     * `timezone` is the gym's, whose date decides who is a child.
+     */
+    async opensStaffNotes(profile: ProfileLinks, next: ProfileLinks, timezone = 'UTC'): Promise<boolean> {
+      const { userId, memberId } = profile;
+      if (!userId || !memberId || (next.userId === userId && next.memberId === memberId)) return false;
+      const roles: string[] = [];
+      for (let offset = 0, total = 1; offset < total; offset += 100) {
+        const page = parseResponse(staffRoleListResponseSchema, check(await api.GET('/api/staff/roles', { params: { query: { limit: 100, offset } } })));
+        roles.push(...page.data.filter(row => row.userId === userId).map(row => row.role));
+        total = page.pagination.total;
+      }
+      if (!roles.length || roles.includes('owner') || roles.includes('admin')) return false;
+      const member = async (id: string) => parseResponse(memberResponseSchema, check(await api.GET('/api/members/{memberId}', { params: { path: { memberId: id } } }))).data;
+      const { householdId, dateOfBirth } = await member(memberId);
+      let login: { memberId: string | null } | undefined;
+      for (let offset = 0, total = 1; !login && offset < total; offset += 100) {
+        const page = parseResponse(portalAccessContracts.logins.response, check(await api.GET('/api/households/{householdId}/portal-logins', { params: { path: { householdId }, query: { limit: 100, offset } } })));
+        login = page.data.find(row => row.userId === userId);
+        total = page.pagination.total;
+      }
+      if (!login) return true;
+      if (login.memberId) return login.memberId !== memberId;
+      // A login that names nobody keeps the notes on every adult of the household, until the profile names another member of it.
+      if (dateOfBirth && !hasReachedAge(dateOfBirth, adultAge, localDate(new Date(), timezone))) return true;
+      return next.userId === userId && !!next.memberId && (await member(next.memberId)).householdId === householdId;
     },
     async uploadPhoto(id: string, revision: number, photo: File) {
       let binary = '';

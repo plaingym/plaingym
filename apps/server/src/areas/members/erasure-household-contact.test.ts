@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { beforeAll, describe, expect, it } from 'vitest';
 import { and, eq, inArray } from 'drizzle-orm';
-import { auditEvents, households, members, uuidv7 } from '@plaingym/db';
+import { announcementOptOuts, auditEvents, households, members, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { TestClock } from '../../core/clock.js';
@@ -215,10 +215,36 @@ describe('an opt-out only the leaving member had', () => {
     expect(await recipient(foreign.home.id, otherGym)).toMatchObject({ suppressed: false });
     expect(await kept([elsewhere.id, held.id, sibling.payer.id, sibling.child.id])).toEqual([]);
   });
-  it('copies nothing from a member who had none', async () => {
-    const f = await family();
-    await erase(f.child.id);
+  it.each(['erasing', 'deleting'] as const)('goes on holding announcements to the address back after %s them, for this household only', async how => {
+    const f = await family(), sibling = await family(), foreign = await family({}, otherGym);
+    const other = await factory('members', gymId, { householdId: f.home.id, email: address });
+    const elsewhere = await factory('members', gymId, { householdId: f.home.id, email: 'other@example.invalid' });
+    for (const id of [f.child.id, other.id]) await factory('announcementOptOuts', gymId, { memberId: id });
+    if (how === 'erasing') await erase(f.child.id); else await remove(f.child.id);
+    const optedOut = await database.forGym(gymId, tx => tx.select({ id: announcementOptOuts.memberId }).from(announcementOptOuts)
+      .where(inArray(announcementOptOuts.memberId, [f.payer.id, other.id, elsewhere.id, sibling.payer.id, sibling.child.id])));
+    expect(optedOut.map(row => row.id).sort()).toEqual([f.payer.id, other.id].sort());
+    expect(await database.forGym(otherGym, tx => tx.select().from(announcementOptOuts))).toEqual([]);
+    expect(await member(foreign.payer.id, otherGym)).toMatchObject({ revision: 1 });
+    // Only announcements are held back: the member's own record is as it was, and the one who had opted out isn't audited again.
     expect(await member(f.payer.id)).toMatchObject({ revision: 1, emailOptOut: false, emailDeliverable: true });
     expect(await recipient(f.home.id)).toMatchObject({ suppressed: false });
+    expect(await kept([f.payer.id, other.id, elsewhere.id, sibling.payer.id, sibling.child.id])).toEqual([
+      expect.objectContaining({ actorKind: 'system', targetType: 'member', targetId: f.payer.id, after: { announcementOptOut: true } })]);
+  });
+  it.each(['erasing', 'deleting'] as const)('keeps both after %s a member with an email and an announcement opt-out', async how => {
+    const f = await family({ child: { emailOptOut: true } });
+    await factory('announcementOptOuts', gymId, { memberId: f.child.id });
+    if (how === 'erasing') await erase(f.child.id); else await remove(f.child.id);
+    expect(await member(f.payer.id)).toMatchObject({ revision: 2, emailOptOut: true });
+    expect((await kept([f.payer.id])).map(row => row.after)).toEqual(expect.arrayContaining([{ emailOptOut: true }, { announcementOptOut: true }]));
+    expect(await database.forGym(gymId, tx => tx.select().from(announcementOptOuts).where(eq(announcementOptOuts.memberId, f.payer.id)))).toHaveLength(1);
+  });
+  it.each(['erasing', 'deleting'] as const)('copies nothing after %s a member who had none', async how => {
+    const f = await family();
+    if (how === 'erasing') await erase(f.child.id); else await remove(f.child.id);
+    expect(await member(f.payer.id)).toMatchObject({ revision: 1, emailOptOut: false, emailDeliverable: true });
+    expect(await recipient(f.home.id)).toMatchObject({ suppressed: false });
+    expect(await database.forGym(gymId, tx => tx.select().from(announcementOptOuts).where(eq(announcementOptOuts.memberId, f.payer.id)))).toEqual([]);
   });
 });
