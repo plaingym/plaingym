@@ -14,6 +14,7 @@ import { renderEmailChangeLink, renderEmailChangedNotice, renderEmailChangeProof
 import { consumeAccountAttempt, releaseAccountAttempt, reserveAccountAttempt, signInLimits, type SignInRule } from './account-limit.js';
 import type { AuthConfig } from './config.js';
 import { passwordAdapter } from './password.js';
+import { unsentPasswordNotices, type PasswordNoticeOutcome } from './password-notices.js';
 import { readSignInRecipient } from './recipient-locale.js';
 
 /** How long each link (to the current address, then to the new one) stays usable. */
@@ -75,6 +76,11 @@ export interface AppliedEmailChange { readonly userId: string; readonly from: st
 /** What opening a link did: applied the change (the new address's link), or sent the new address its link (the current address's). */
 export type ConfirmedEmailChange = (AppliedEmailChange & { readonly status: 'changed' }) | { readonly status: 'sent'; readonly to: string };
 type PreparedMail = Awaited<ReturnType<EmailChangeMail>>;
+/**
+ * The gym's own rule on a login's change, which throws to refuse it. It runs in the transaction that records the change and
+ * again in the one that opens either link, with the login locked, so a refusal records, sends and uses up nothing.
+ */
+export type EmailChangeRule = (tx: Transaction, change: { gymId: string; userId: string; from: string; to: string; now: Date }) => Promise<void>;
 
 /**
  * Sign-in email changes. A signed-in login asks for one after proving itself: with its current password where it has one
@@ -110,13 +116,16 @@ export function createEmailChangeService(options: EmailChangeOptions) {
       after: { googleUnlinked: google.length > 0, sessionsEnded: ended.length } });
     return { userId: user.id, from: input.from, to: input.to, googleUnlinked: google.length > 0 };
   }
-  /** The old address hears about the change after it commits. A failed notice doesn't undo the change; it is logged. */
-  async function notify(gymId: string, applied: AppliedEmailChange, locale: Locale, mail?: EmailChangeMail) {
+  /**
+   * The old address hears about the change after it commits, and with it what an `unsent` notice about the login's password
+   * was still to tell it. A failed notice doesn't undo the change; it is logged.
+   */
+  async function notify(gymId: string, applied: AppliedEmailChange, unsent: readonly PasswordNoticeOutcome[], locale: Locale, mail?: EmailChangeMail) {
     if (!mail) return;
     try {
-      const prepared = await mail(gymId);
+      const prepared = await mail(gymId), news = { set: unsent.some(outcome => outcome !== 'removed'), removed: unsent.includes('removed') };
       await prepared.email.sendEmail({ to: applied.from,
-        ...withLocale(locale, () => renderEmailChangedNotice(maskAddress(applied.to), prepared.gymName, prepared.t)) });
+        ...withLocale(locale, () => renderEmailChangedNotice(maskAddress(applied.to), prepared.gymName, news, prepared.t)) });
     } catch (error) { logError('auth.email_change_notice_failed', { gymId }, error); }
   }
   const linkTo = (mail: PreparedMail, token: string) => {
@@ -180,7 +189,7 @@ export function createEmailChangeService(options: EmailChangeOptions) {
      * the login's other sessions in the gym end when it applies.
      */
     async request(input: { gymId: string; userId: string; sessionId: string | null; newEmail: string; clock: Clock; mail: EmailChangeMail;
-      passwordLogin: boolean; currentPassword?: string | undefined }) {
+      passwordLogin: boolean; currentPassword?: string | undefined; rule?: EmailChangeRule }) {
       assertNoTransaction('auth.requestEmailChange');
       single();
       const to = accountEmailSchema.parse(input.newEmail.trim()).toLowerCase();
@@ -204,6 +213,7 @@ export function createEmailChangeService(options: EmailChangeOptions) {
         // Another change applied, or an erasure blanked the login, since the read above: the proof was for the old address.
         if (user.email !== login.email) throw new AppError('conflict', 'Account changed, try again');
         if (user.email === to) throw new AppError('invalid_request', 'This is already your sign-in email', { newEmail: ['same_email'] });
+        await input.rule?.(tx, { gymId: input.gymId, userId: user.id, from: user.email, to, now: input.clock.now() });
         const [taken] = await tx.select({ id: authUser.id }).from(authUser).where(eq(authUser.email, to));
         await tx.delete(authVerification).where(pendingOf(input.gymId, user.id));
         const value: Binding = { userId: user.id, sessionId: input.sessionId, from: user.email, to, stage };
@@ -244,7 +254,8 @@ export function createEmailChangeService(options: EmailChangeOptions) {
      * complete a change for another's. The session that asked for the change stays signed in. The row is read first without a
      * lock; the transaction then locks the login and the row again, and refuses a row that changed in between.
      */
-    async confirm(input: { gymId: string; token: string; sessionUserId: string | null; clock: Clock; mail?: EmailChangeMail }): Promise<ConfirmedEmailChange> {
+    async confirm(input: { gymId: string; token: string; sessionUserId: string | null; clock: Clock; mail?: EmailChangeMail;
+      rule?: EmailChangeRule }): Promise<ConfirmedEmailChange> {
       assertNoTransaction('auth.confirmEmailChange');
       single();
       if (!emailChangeTokenSchema.safeParse(input.token).success) throw invalid();
@@ -268,9 +279,9 @@ export function createEmailChangeService(options: EmailChangeOptions) {
         // The login first, then its change row: the order `request` takes them in, so the two never wait on each other.
         const [user] = await tx.select({ email: authUser.email }).from(authUser).where(eq(authUser.id, binding.userId)).for('update');
         const [locked] = await row(tx).for('update');
-        if (!locked || locked.expiresAt <= input.clock.now() || locked.value !== found.value) throw invalid();
+        if (!locked || locked.expiresAt <= input.clock.now() || locked.value !== found.value || !user || user.email !== binding.from) throw invalid();
+        await input.rule?.(tx, { gymId: input.gymId, userId: binding.userId, from: binding.from, to: binding.to, now: input.clock.now() });
         if (binding.stage === 'current') {
-          if (!user || user.email !== binding.from) throw invalid();
           // The proof is used once: its row goes, and the new address's link takes its place.
           await tx.delete(authVerification).where(pendingOf(input.gymId, binding.userId));
           const [taken] = await tx.select({ id: authUser.id }).from(authUser).where(eq(authUser.email, binding.to));
@@ -285,7 +296,8 @@ export function createEmailChangeService(options: EmailChangeOptions) {
         }
         // Read while the login still has the old address, which the notice goes to.
         const { locale } = await readSignInRecipient(tx, input.gymId, binding.from);
-        return { stage: 'new' as const, locale, applied: await apply(tx, { gymId: input.gymId, userId: binding.userId, from: binding.from, to: binding.to,
+        const unsent = await unsentPasswordNotices(tx, input.gymId, { userId: binding.userId, email: binding.from });
+        return { stage: 'new' as const, locale, unsent, applied: await apply(tx, { gymId: input.gymId, userId: binding.userId, from: binding.from, to: binding.to,
           keepSessionId: binding.sessionId, actorUserId: binding.userId, clock: input.clock }) };
       });
       if (opened.stage === 'current') {
@@ -293,7 +305,7 @@ export function createEmailChangeService(options: EmailChangeOptions) {
         await sendNewAddressLink(input.gymId, opened.token, opened.to, opened.taken, opened.locale, async () => prepared);
         return { status: 'sent', to: opened.to };
       }
-      await notify(input.gymId, opened.applied, opened.locale, input.mail);
+      await notify(input.gymId, opened.applied, opened.unsent, opened.locale, input.mail);
       return { ...opened.applied, status: 'changed' };
     },
     /**

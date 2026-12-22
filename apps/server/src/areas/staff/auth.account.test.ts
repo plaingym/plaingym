@@ -3,12 +3,12 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { and, eq } from 'drizzle-orm';
 // eslint-disable-next-line database/system-tables -- The route test checks the login's address, password and the gym's audit in real PostgreSQL.
-import { authAccount, authUser, auditEvents, staffProfiles, uuidv7 } from '@plaingym/db';
+import { authAccount, authUser, auditEvents, householdUsers, members, staffProfiles, staffRoles as staffRolesTable, uuidv7 } from '@plaingym/db';
 // eslint-disable-next-line no-restricted-imports -- Initialize the real database pools for this isolated composition test.
 import { closeDatabase, initializeDatabase } from '@plaingym/db/client';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
-import { AppError, createTranslator, errorResponse } from '@plaingym/shared';
+import { AppError, createTranslator, errorResponse, type StaffRole } from '@plaingym/shared';
 import { locales } from '@plaingym/shared/locales';
 import { accountContracts } from '@plaingym/shared/contracts';
 import { TestClock } from '../../core/clock.js';
@@ -238,6 +238,91 @@ describe('your account routes', () => {
     expect((await summary(app, f, otherCookie, f.otherGymId)).body).toMatchObject({ roles: ['owner'], households: [], pendingEmail: null });
   });
 
+  describe('a change that would open the staff notes about the user', () => {
+    const child = '2010-05-01', refusal = { error: { code: 'forbidden', details: { reason: ['opens_own_notes'] } } };
+    /** A staff user who signs in as `email` and pays for a household, through a login that names no member, with these members. */
+    async function household(f: Fixture, role: StaffRole, people: readonly { own?: boolean; dateOfBirth?: string }[]) {
+      const login = await factory('householdUsers', f.gymId, { scope: 'payer' }), user = await f.withPassword(login.userId);
+      await factory('staffRoles', f.gymId, { userId: user.id, role });
+      const added = [];
+      for (const { own, dateOfBirth } of people) added.push(await factory('members', f.gymId, { householdId: login.householdId, dateOfBirth: dateOfBirth ?? null,
+        email: own ? user.email.toUpperCase() : 'sibling@example.test', staffNotes: 'What the owner wrote' }));
+      return { user, login, people: added, cookie: await f.signIn(f.gymId, user.email) };
+    }
+    const recorded = (f: Fixture, userId: string) => database.forGym(f.gymId, tx => tx.select().from(auditEvents)
+      .where(and(eq(auditEvents.targetId, userId), eq(auditEvents.action, 'auth.email_change_requested'))));
+    const ask = (app: ReturnType<typeof routeApp>, f: Fixture, cookie: string, newEmail: string) =>
+      request(app, f, f.gymId, '/api/account/email', cookie, { newEmail, currentPassword: password });
+    const open = (app: ReturnType<typeof routeApp>, f: Fixture, token: string) => request(app, f, f.gymId, '/api/account/email/confirm', '', { token });
+    const newAddress = () => uuidv7() + '@example.test';
+
+    it.each([['coach', 'on'], ['front_desk', 'on'], ['coach', 'auto'], ['front_desk', 'auto']] as const)(
+      'is refused when a %s under 18 asks for it, with password sign-in %s, and records and sends nothing', async (role, passwordLogin) => {
+        const f = await fixture(), app = routeApp(f, { passwordLogin });
+        const { user, cookie } = await household(f, role, [{ own: true, dateOfBirth: child }, { dateOfBirth: '2016-05-01' }]);
+        const response = await ask(app, f, cookie, newAddress()), text = await response.text();
+        expect(response.status, text).toBe(403);
+        expect(JSON.parse(text)).toMatchObject(refusal);
+        expect(text).not.toContain('What the owner wrote');
+        expect(f.email.messages).toEqual([]);
+        expect(await recorded(f, user.id)).toEqual([]);
+        expect((await summary(app, f, cookie)).body).toMatchObject({ email: user.email, pendingEmail: null });
+      });
+
+    it('is refused again when either link is opened, which stays usable once their staff profile is linked', async () => {
+      const f = await fixture(), app = routeApp(f, { passwordLogin: 'auto' }), to = newAddress();
+      // Nothing to open yet: they are the household's only member until a sibling joins.
+      const { user, login, people, cookie } = await household(f, 'coach', [{ own: true, dateOfBirth: child }]);
+      expect((await ask(app, f, cookie, to)).status).toBe(200);
+      const sibling = await factory('members', f.gymId, { householdId: login.householdId, dateOfBirth: '2016-05-01' });
+      const first = tokenOf(f.email.messages[0]!), refused = await open(app, f, first);
+      expect(refused.status).toBe(403);
+      expect(await refused.json()).toMatchObject(refusal);
+      expect(f.email.messages).toHaveLength(1);
+      // The sibling leaves, so the first link works; back again, the second is refused.
+      const present = (anonymizedAt: Date | null) => database.forGym(f.gymId, tx => tx.update(members).set({ anonymizedAt }).where(eq(members.id, sibling.id)));
+      await present(clock.now());
+      expect((await open(app, f, first)).status).toBe(200);
+      await present(null);
+      const second = tokenOf(f.email.messages[1]!), again = await open(app, f, second);
+      expect(again.status).toBe(403);
+      expect(await again.json()).toMatchObject(refusal);
+      expect(await emailOf(user.id)).toBe(user.email);
+      await factory('staffProfiles', f.gymId, { userId: user.id, memberId: people[0]!.id });
+      expect((await open(app, f, second)).status).toBe(200);
+      expect(await emailOf(user.id)).toBe(to);
+    });
+
+    it('goes ahead when it opens nothing: an adult, a household of one, a linked staff profile or login, an owner or admin, or no staff role', async () => {
+      const f = await fixture(), app = routeApp(f), two = [{ own: true, dateOfBirth: child }, { dateOfBirth: '2016-05-01' }];
+      const adult = await household(f, 'coach', [{ own: true, dateOfBirth: '1990-05-01' }, { dateOfBirth: '2016-05-01' }]);
+      const undated = await household(f, 'coach', [{ own: true }, { dateOfBirth: '2016-05-01' }]);
+      const alone = await household(f, 'front_desk', [{ own: true, dateOfBirth: child }]);
+      const parent = await household(f, 'coach', [{ dateOfBirth: child }, { dateOfBirth: '2016-05-01' }]);
+      const profile = await household(f, 'coach', two), named = await household(f, 'front_desk', two);
+      await factory('staffProfiles', f.gymId, { userId: profile.user.id, memberId: profile.people[0]!.id });
+      await database.forGym(f.gymId, tx => tx.update(householdUsers).set({ memberId: named.people[0]!.id }).where(eq(householdUsers.id, named.login.id)));
+      const owner = await household(f, 'owner', two), admin = await household(f, 'admin', two);
+      const member = await household(f, 'coach', two);
+      await database.forGym(f.gymId, tx => tx.delete(staffRolesTable).where(eq(staffRolesTable.userId, member.user.id)));
+      for (const [who, { user, cookie }] of Object.entries({ adult, undated, alone, parent, profile, named, owner, admin, member })) {
+        const sent = f.email.messages.length, to = newAddress();
+        expect((await ask(app, f, cookie, to)).status, who).toBe(200);
+        expect((await open(app, f, tokenOf(f.email.messages[sent]!))).status, who).toBe(200);
+        expect(await emailOf(user.id), who).toBe(to);
+      }
+    });
+
+    it('looks at every household they pay for', async () => {
+      const f = await fixture(), app = routeApp(f);
+      const { user, cookie } = await household(f, 'coach', [{ dateOfBirth: '1990-05-01' }]);
+      const second = await factory('householdUsers', f.gymId, { userId: user.id, scope: 'payer' });
+      await factory('members', f.gymId, { householdId: second.householdId, email: user.email, dateOfBirth: child });
+      await factory('members', f.gymId, { householdId: second.householdId, dateOfBirth: '2016-05-01' });
+      expect((await ask(app, f, cookie, newAddress())).status).toBe(403);
+    });
+  });
+
   it('says when the change is unavailable: no email for the gym, or several gyms on the install', async () => {
     const f = await fixture(), cookie = await f.signIn(f.gymId, f.owner.email);
     const noEmail = routeApp(f, { smtp: false });
@@ -307,7 +392,7 @@ describe('your account routes', () => {
   it('says on the confirmation page that the next link wasn\'t sent only for its own 503, and could not confirm for other failures', async () => {
     const f = await fixture(), html = await (await routeApp(f).request(f.origins[f.gymId] + '/account-email')).text();
     const script = scriptOf(html);
-    const ids = ['error', 'notSent', 'expired', 'other', 'taken', 'sent', 'success', 'address'];
+    const ids = ['error', 'notSent', 'expired', 'other', 'ownNotes', 'taken', 'sent', 'success', 'address'];
     const elements = new Map(ids.map(id => [id, { hidden: true, textContent: '' }]));
     let press: () => Promise<void> = async () => undefined;
     const button = { hidden: false, disabled: false, addEventListener: (_: string, listener: () => Promise<void>) => { press = listener; } };
@@ -329,6 +414,7 @@ describe('your account routes', () => {
       [503, notSent, 'notSent'], [500, failure('internal'), 'error'], [404, failure('not_found'), 'expired'],
       [503, failure('unavailable'), 'error'], [503, failure('unavailable', { reason: ['busy'] }), 'error'],
       [503, async () => { throw new SyntaxError('not JSON'); }, 'error'], [503, notSent, 'notSent'],
+      [403, failure('forbidden', { reason: ['opens_own_notes'] }), 'ownNotes'], [403, failure('forbidden'), 'other'],
     ];
     for (const [status, body, id] of cases) {
       answers.push({ status, body });

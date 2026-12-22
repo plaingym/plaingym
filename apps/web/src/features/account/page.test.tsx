@@ -121,6 +121,13 @@ describe('your account page', () => {
     expect(screen.getByText(/An email was sent to pending@example.test/)).toBeTruthy();
   });
 
+  it('says who can help when the change would open staff notes about the user (403)', async () => {
+    start({}, undefined, async () => { throw new AccountRequestError(403, 'forbidden', { reason: ['opens_own_notes'] }); });
+    await userEvent.type(await screen.findByLabelText('New email'), 'another@example.test');
+    await userEvent.click(screen.getByRole('button', { name: 'Send link' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('Ask an owner or admin to link your staff profile to your member first');
+  });
+
   it('drops a pending notice whose link a failed send withdrew (503)', async () => {
     let withdrawn = false;
     const client = start({ pendingEmail: { email: 'pending@example.test', expiresAt: '2026-11-12T11:00:00.000Z', awaiting: 'new_address' } }, undefined,

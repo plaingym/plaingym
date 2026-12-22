@@ -78,6 +78,27 @@ export async function notesHiddenFromActor(tx: Transaction, context: MutationCon
   const roles = (await tx.select({ role: staffRoles.role }).from(staffRoles).where(eq(staffRoles.userId, context.actor.userId))).map(row => row.role);
   return roles.length > 0 && !manages(roles) && mayBeMember(tx, context.gymId, memberId, context.actor.userId, now, address);
 }
+/**
+ * Refuses a coach's or front desk user's change of their own sign-in address that would open staff notes that may be about
+ * them: those on a recorded child whose email is the address they leave, while neither a login nor a staff profile names them.
+ */
+export async function refuseAddressOpeningNotes(tx: Transaction, change: { gymId: string; userId: string; from: string; to: string; now: Date }) {
+  const { gymId, userId, now } = change;
+  const roles = (await tx.select({ role: staffRoles.role }).from(staffRoles).where(eq(staffRoles.userId, userId))).map(row => row.role);
+  if (!roles.length || manages(roles)) return;
+  const logins = await tx.select({ householdId: householdUsers.householdId, memberId: householdUsers.memberId }).from(householdUsers)
+    .where(and(eq(householdUsers.userId, userId), isNull(householdUsers.memberId)));
+  if (!logins.length) return;
+  const [profile] = await tx.select({ memberId: staffProfiles.memberId }).from(staffProfiles).where(eq(staffProfiles.userId, userId));
+  const child = childOn(now, await readGymTimezone(tx, gymId));
+  for (const login of logins) {
+    const people = await tx.select(personFields).from(members).where(liveIn(login.householdId));
+    const ties = { userId, login, profileMemberId: people.find(person => person.id === profile?.memberId)?.id };
+    const hiddenAs = (person: Person, address: string) => mayBe(person, ties, { child, only: people.length === 1, address });
+    if (people.some(person => hiddenAs(person, change.from) && !hiddenAs(person, change.to)))
+      throw new AppError('forbidden', 'This change would open staff notes that may be about you', { reason: ['opens_own_notes'] });
+  }
+}
 /** The household's member when they are the only one, whose notes adding a second member may open. */
 export async function onlyMember(tx: Transaction, householdId: string): Promise<string | undefined> {
   const people = await tx.select({ id: members.id }).from(members).where(liveIn(householdId)).limit(2);

@@ -10,10 +10,12 @@ import { createFactories } from '@plaingym/db/testing/factories';
 import { createPortalInvitationService } from '../../areas/members/household-users.invitations.js';
 import { createStaffInvitationService } from '../../areas/staff/profiles.invitations.js';
 import { TestClock } from '../../core/clock.js';
+import { createContextTranslator } from '../../core/language.js';
 import { setLogSink } from '../../core/log.js';
 import { DeliveryError, FakeEmail } from '../email/index.js';
 import { createAccountService } from './accounts.js';
 import { authConfig } from './config.js';
+import { createEmailChangeService, type EmailChangeMail } from './email-change.js';
 import { passwordAdapter } from './password.js';
 import { createPasswordNoticeQueue, type PasswordNoticeQueue } from './password-notices.js';
 import { createNoticeRunner } from './password-notices.test-helper.js';
@@ -247,11 +249,77 @@ describe('sending a queued notice', () => {
     expect(await runner.queued(f.gymId)).toMatchObject([{ status: 'succeeded' }]);
   });
 
-  it('goes to the address the login has when it is sent', async () => {
-    const f = await queued(), changed = newAddress();
-    await database.system.db.update(authUser).set({ email: changed }).where(eq(authUser.id, f.userId));
+  it('is sent without a digest, as an earlier release queued it, to the address the login has then', async () => {
+    const f = await fixture(), email = newAddress(), { id } = await f.accounts.provisionUser(f.gymId, email, 'Coach', f.clock);
+    await runner.enqueue(f.gymId, { userId: id, outcome: 'added' });
     await runner.deliver();
-    expect(f.notices.messages).toMatchObject([{ to: changed }]);
+    expect(f.notices.messages).toMatchObject([{ to: email, subject: addedSubject }]);
+    expect(await f.addedNotices(id)).toHaveLength(1);
+  });
+
+  describe('when the sign-in email changes first', () => {
+    const changes = createEmailChangeService({ config: { tenancy: 'single' }, database: () => database.system.db });
+    /** The login moves to `to` as its user does it: the link to the current address, then the one to the new address. */
+    async function move(f: Awaited<ReturnType<typeof fixture>>, userId: string, to: string) {
+      const inbox = new FakeEmail(), mail: EmailChangeMail = async () => ({ origin: f.origin, email: inbox, gymName: 'Alder Gym', t: createContextTranslator() });
+      await changes.request({ gymId: f.gymId, userId, sessionId: null, newEmail: to, passwordLogin: false, clock: f.clock, mail });
+      for (const status of ['sent', 'changed'])
+        expect(await changes.confirm({ gymId: f.gymId, token: emailedToken(inbox), sessionUserId: null, clock: f.clock, mail })).toMatchObject({ status });
+      const notice = inbox.messages.at(-1)!;
+      expect(notice.subject).toBe('Your sign-in email for Alder Gym was changed');
+      return notice;
+    }
+    const passwordNews = 'someone who accepted an invitation, or staff at Alder Gym, set a password';
+
+    it('ends unsent after a failed attempt, and the old address hears of the password with the change', async () => {
+      const f = await queued(), changed = newAddress();
+      f.notices.respondNext(new DeliveryError('not_accepted', 'connection refused'));
+      await runner.deliver();
+      expect(await runner.queued(f.gymId)).toMatchObject([{ status: 'pending', attempts: 1 }]);
+      const notice = await move(f, f.userId, changed);
+      expect(notice.to).toBe(f.email);
+      for (const content of [notice.text, notice.html]) {
+        expect(content).toContain(passwordNews);
+        expect(content).toContain('set it or ask for it, contact Alder Gym right away');
+        expect(content).not.toContain(changed);
+      }
+      const logs: string[] = [], previous = setLogSink(line => logs.push(line));
+      runner.clock.advance(3_600_000);
+      try { await runner.deliver(); } finally { setLogSink(previous); }
+      expect(f.notices.messages).toEqual([]);
+      expect(await f.addedNotices(f.userId)).toEqual([]);
+      const jobs = await runner.queued(f.gymId);
+      expect(jobs).toMatchObject([{ status: 'succeeded' }]);
+      const skipped = logs.filter(line => line.includes('auth.password_notice_skipped'));
+      expect(skipped).toHaveLength(1);
+      expect(JSON.parse(skipped[0]!)).toMatchObject({ outcome: 'added', reason: 'address_changed' });
+      const audits = await database.forGym(f.gymId, tx => tx.select().from(auditEvents));
+      for (const address of [f.email, changed]) expect(JSON.stringify([jobs, audits]) + logs.join('\n')).not.toContain(address);
+    });
+
+    it('says nothing of a password in the change\'s notice once the password notice was sent, or for another login\'s', async () => {
+      const f = await queued();
+      await runner.deliver();
+      expect(f.notices.messages).toMatchObject([{ to: f.email }]);
+      const other = await f.accounts.provisionUser(f.gymId, newAddress(), 'Other', f.clock);
+      await runner.enqueue(f.gymId, { userId: other.id, outcome: 'added' });
+      const { text, html } = await move(f, f.userId, newAddress());
+      for (const content of [text, html]) expect(content).not.toContain('password');
+    });
+
+    it('says that a password was removed, also for a notice without a digest', async () => {
+      const f = await fixture(), email = newAddress(), { id } = await f.accounts.provisionUser(f.gymId, email, 'Coach', f.clock);
+      await runner.enqueue(f.gymId, { userId: id, outcome: 'removed' });
+      expect((await move(f, id, newAddress())).text).toContain('a password set before this address was confirmed was removed');
+    });
+
+    it('tells only the address the notice was for, not one the login has moved to since', async () => {
+      const f = await queued(), second = newAddress();
+      expect((await move(f, f.userId, second)).text).toContain(passwordNews);
+      const later = await move(f, f.userId, newAddress());
+      expect(later.to).toBe(second);
+      expect(later.text).not.toContain('password');
+    });
   });
 });
 

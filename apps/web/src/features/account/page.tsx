@@ -23,6 +23,7 @@ const defaultClient = createAccountClient();
 function errorText(error: unknown) {
   if (error instanceof AccountRequestError) {
     if (error.details?.newEmail?.includes('same_email')) return text('errorSame');
+    if (error.details?.reason?.includes('opens_own_notes')) return text('opensOwnNotes');
     if (error.details?.currentPassword?.includes('wrong_password')) return text('passwordWrong');
     if (error.details?.currentPassword?.includes('required')) return text('errorPasswordRequired');
     if (error.status === 429) return text('errorRateLimited');

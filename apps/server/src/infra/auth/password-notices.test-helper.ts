@@ -38,6 +38,8 @@ export function createNoticeRunner(database: ReturnType<typeof useTestDatabase>,
       return inbox;
     },
     queued: (gymId: string) => database.forGym(gymId, tx => tx.select().from(jobs).where(and(eq(jobs.gymId, gymId), eq(jobs.name, passwordNoticeJob)))),
+    /** Queues a payload as given, such as one an earlier release wrote. */
+    enqueue: (gymId: string, payload: unknown) => queue.enqueue(passwordNoticeJob, payload, { gymId, timezone: 'UTC', maxAttempts: 12 }),
     /** Runs every due job. */
     async deliver(): Promise<void> { while (await queue.runNext()); },
     /** A new process: nothing the old one held in memory is left. */

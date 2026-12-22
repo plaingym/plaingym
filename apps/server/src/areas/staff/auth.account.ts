@@ -11,6 +11,7 @@ import type { RequestEnvironment } from '../../core/context.js';
 import { cspNonce } from '../../core/csp.js';
 import { createContextTranslator, currentLanguage, forgetSwitcherChoice, withPrincipalLanguage } from '../../core/language.js';
 import { buildLabel, buildLabelItem } from '../health/build-label.js';
+import { refuseAddressOpeningNotes } from '../members/staff-notes.js';
 import { requestSession } from '../../infra/auth/middleware.js';
 import { createEmailChangeService, emailChangePagePath, type EmailChangeMail, type EmailChangeService } from '../../infra/auth/email-change.js';
 import type { AccountService } from '../../infra/auth/accounts.js';
@@ -48,10 +49,11 @@ const t = createContextTranslator();
  * The page the emailed link opens. The token stays in the fragment and is posted as JSON; the markup never contains it.
  * The fragment never reaches the server with the page's own request, so the script posts the token back to the page,
  * which answers in the language of the account the link names, and takes that answer's text unless Confirm was pressed
- * first or either page lacks its `main` or `footer`. The script is a fixed string: `'not_sent'` is `notSentReason` written out, which the page test holds them to.
+ * first or either page lacks its `main` or `footer`. The script is a fixed string: `'not_sent'` is `notSentReason` written out, which the page test holds them to,
+ * and `'opens_own_notes'` the reason of `refuseAddressOpeningNotes`, which its route tests hold.
  */
 export function emailChangePage(text: Translator, nonce: string) {
-  const script = `const token=location.hash.slice(1);history.replaceState(null,'',location.pathname);const show=(id)=>{document.getElementById(id).hidden=false;};const send=(path)=>fetch(path,{method:'POST',credentials:'same-origin',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify({token})});let pressed=false;const bind=()=>{const button=document.getElementById('confirm');button.addEventListener('click',async()=>{pressed=true;button.disabled=true;for(const id of ['error','notSent','expired','other','taken'])document.getElementById(id).hidden=true;try{const response=await send('/api/account/email/confirm');if(response.ok){const body=await response.json();button.hidden=true;if(body.data.status==='sent'){show('sent');return;}document.getElementById('address').textContent=body.data.email;show('success');return;}const reason=response.status===503?await response.json().then((body)=>body?.error?.details?.reason,()=>undefined):undefined;show(response.status===404?'expired':response.status===403?'other':response.status===409?'taken':Array.isArray(reason)&&reason.includes('not_sent')?'notSent':'error');}catch{show('error');}finally{button.disabled=false;}});};bind();const follow=async()=>{const response=await send(location.pathname);if(!response.ok)return;const page=new DOMParser().parseFromString(await response.text(),'text/html');if(pressed||page.documentElement.lang===document.documentElement.lang)return;const parts=['main','footer'].map((tag)=>[document.querySelector(tag),page.querySelector(tag)]);if(parts.some(([from,to])=>!from||!to))return;for(const [from,to] of parts)from.replaceWith(to);document.documentElement.lang=page.documentElement.lang;document.title=page.title;bind();};if(token)follow().catch(()=>undefined);`;
+  const script = `const token=location.hash.slice(1);history.replaceState(null,'',location.pathname);const show=(id)=>{document.getElementById(id).hidden=false;};const send=(path)=>fetch(path,{method:'POST',credentials:'same-origin',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify({token})});let pressed=false;const bind=()=>{const button=document.getElementById('confirm');button.addEventListener('click',async()=>{pressed=true;button.disabled=true;for(const id of ['error','notSent','expired','other','ownNotes','taken'])document.getElementById(id).hidden=true;try{const response=await send('/api/account/email/confirm');if(response.ok){const body=await response.json();button.hidden=true;if(body.data.status==='sent'){show('sent');return;}document.getElementById('address').textContent=body.data.email;show('success');return;}const reason=response.status===403||response.status===503?await response.json().then((body)=>body?.error?.details?.reason,()=>undefined):undefined;const says=(name)=>Array.isArray(reason)&&reason.includes(name);show(response.status===404?'expired':response.status===403?says('opens_own_notes')?'ownNotes':'other':response.status===409?'taken':says('not_sent')?'notSent':'error');}catch{show('error');}finally{button.disabled=false;}});};bind();const follow=async()=>{const response=await send(location.pathname);if(!response.ok)return;const page=new DOMParser().parseFromString(await response.text(),'text/html');if(pressed||page.documentElement.lang===document.documentElement.lang)return;const parts=['main','footer'].map((tag)=>[document.querySelector(tag),page.querySelector(tag)]);if(parts.some(([from,to])=>!from||!to))return;for(const [from,to] of parts)from.replaceWith(to);document.documentElement.lang=page.documentElement.lang;document.title=page.title;bind();};if(token)follow().catch(()=>undefined);`;
   return jsx('html', { lang: currentLanguage(), class: 'theme-system', children: [
     jsx('head', { children: [jsx('meta', { charset: 'utf-8' }), jsx('meta', { name: 'viewport', content: 'width=device-width, initial-scale=1' }), jsx('meta', { name: 'color-scheme', content: 'light dark' }), jsx('meta', { name: 'referrer', content: 'no-referrer' }), jsx('title', { children: text('auth/account:confirmTitle') })] }),
     jsx('body', { children: [jsx('main', { children: [
@@ -59,6 +61,7 @@ export function emailChangePage(text: Translator, nonce: string) {
       jsx('button', { id: 'confirm', type: 'button', children: text('auth/account:confirmButton') }),
       jsx('p', { id: 'expired', role: 'alert', hidden: true, children: text('auth/account:confirmExpired') }),
       jsx('p', { id: 'other', role: 'alert', hidden: true, children: text('auth/account:confirmOtherLogin') }),
+      jsx('p', { id: 'ownNotes', role: 'alert', hidden: true, children: text('auth/account:opensOwnNotes') }),
       jsx('p', { id: 'taken', role: 'alert', hidden: true, children: text('auth/account:confirmTaken') }),
       jsx('p', { id: 'error', role: 'alert', hidden: true, children: text('auth/account:confirmError') }),
       jsx('p', { id: 'notSent', role: 'alert', hidden: true, children: text('auth/account:confirmNotSent') }),
@@ -133,7 +136,7 @@ export function createAccountRoutes(options?: AccountRouteOptions) {
     if (!deps || !await deps.smtpConfigured(gym.gymId)) throw new AppError('unavailable', 'This gym can\'t send email');
     const { newEmail, currentPassword } = context.req.valid('json');
     const sent = await deps.service.request({ gymId: gym.gymId, userId, sessionId: requestSession(context.req.raw)?.sessionId ?? null,
-      newEmail, currentPassword, passwordLogin: await passwordOn(gym.gymId), clock, mail: deps.mail });
+      newEmail, currentPassword, passwordLogin: await passwordOn(gym.gymId), clock, mail: deps.mail, rule: refuseAddressOpeningNotes });
     return context.json({ data: { email: sent.email, expiresAt: sent.expiresAt, awaiting: sent.awaiting } }, 200);
   }), route({
     method: confirmEmailChange.method, path: confirmEmailChange.path, permission: confirmEmailChange.permission, description: confirmEmailChange.description,
@@ -144,7 +147,8 @@ export function createAccountRoutes(options?: AccountRouteOptions) {
     context.header('Cache-Control', 'no-store');
     const sessionUserId = sessionLogin(context);
     const deps = dependencies();
-    const opened = await service().confirm({ gymId: gym.gymId, token: context.req.valid('json').token, sessionUserId, clock, ...deps ? { mail: deps.mail } : {} });
+    const opened = await service().confirm({ gymId: gym.gymId, token: context.req.valid('json').token, sessionUserId, clock, rule: refuseAddressOpeningNotes,
+      ...deps ? { mail: deps.mail } : {} });
     return context.json({ data: { email: opened.to, status: opened.status } }, 200);
   }), route({
     method: changePassword.method, path: changePassword.path, permission: changePassword.permission, description: changePassword.description,

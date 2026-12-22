@@ -993,8 +993,9 @@ export async function waitForGymJobs(gymId: string, options: {
 
 /**
  * A gym's jobs with this name that haven't succeeded: pending, running, or failed for good. For the `forSystem`
- * transaction that deletes the gym, whose cascade takes the jobs, so their work can be carried over. A row this release
- * can't read is left out and logged, since it must not keep the gym from being deleted.
+ * transaction that deletes the gym, whose cascade takes the jobs, so their work can be carried over, and for a sign-in
+ * email change, which ends the login's unsent password notices. A row this release can't read is left out and logged,
+ * since it must not keep the gym from being deleted.
  */
 export async function unfinishedGymJobs(tx: Transaction, gymId: string, name: string): Promise<{ id: string; payload: unknown }[]> {
   const rows = await tx.select({ id: jobs.id, payload: jobs.payload }).from(jobs)

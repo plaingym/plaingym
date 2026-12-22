@@ -635,11 +635,14 @@ the person's own.
   An unverified login is left to its first link's notice, so an address never gets
   both, and the owner role's logins and a reset made on the server are never told.
 * **These password notices are sent at most once, and hold nothing up.** Each is queued
-  in the transaction that makes the change, with the login's ID and no address, and
+  in the transaction that makes the change, with the login's ID and only a keyed digest
+  of its address, and
   sent by a job, so a restart doesn't lose it and a failing mail server is tried again
-  for about half an hour. It goes to the address the login has when it is sent, so
-  after a sign-in email change in between, the new address gets it; the old one gets
-  only the change's own notices, each tried once. A sign-in, acceptance or reset never
+  for about half an hour. It goes only to the address it was queued for: after a
+  sign-in email change in between it ends unsent, since the new address may belong to
+  whoever set the password. The change's own notice to the old address, tried once,
+  then says that a password was set or removed. (Changing `AUTH_SECRET` in that half
+  hour ends a waiting notice unsent too.) A sign-in, acceptance or reset never
   waits for a notice and never fails because one can't be queued or sent. One whose sending has an unknown outcome
   isn't repeated. **A gym without email can't tell anyone:** the notice ends unsent, is
   only logged, and isn't sent once email is set up. That is also where
@@ -789,7 +792,13 @@ the person's own.
   Applying the change marks the new address
   verified, ends the login's other sessions (the session that asked stays signed
   in), writes an audit event without either address, and sends the old address a
-  notice that names the new one only masked.
+  notice that names the new one only masked, and tells it what a password notice that
+  wasn't sent yet was about (see above).
+  * **Staff notes.** A coach or front desk user can't make a change that would open
+    staff notes that may be about them (see **Staff notes** under
+    [Secrets and personal data](#secrets-and-personal-data)). It is refused when it is asked for, before any
+    email, and again when either link is opened; the refusal says to have an owner or
+    admin link their staff profile to their member first.
   * **Language.** Each of these mails is written in its reader's own language,
     else the gym's, never the asking request's: the changing login's, and for the
     in-use notice that of the login holding the address. The page a link opens
@@ -1484,11 +1493,14 @@ or signed copies.
   themselves another way, they can't remove their own portal login (an owner, admin or
   colleague can), nor make a change that would open them while the login names nobody:
   a child's birth date on a member who may be them, another email on that child, or a
-  second member in that child's household. The email match follows the login's current
-  address, which its user can change under **Your account**, so for staff under 18 link the
-  staff profile to their member. Like medical notes they never reach the portal, signed links, the kiosk, the gym's
-  display pages or a public page; the gym's data export, for owners and admins,
-  includes them.
+  second member in that child's household. For the same reason a coach or front desk
+  user can't move their own sign-in email away from that child's under **Your account**
+  while the household has other members. Each check covers only what the change itself
+  opens: someone alone in their household can move it, and a colleague who adds a second
+  member later then opens the notes to them. Linking the staff profile to their member
+  settles who they are and lifts these refusals, so do it for staff under 18. Like medical
+  notes they never reach the portal, signed links, the kiosk, the gym's display pages or a
+  public page; the gym's data export, for owners and admins, includes them.
 * **Audit.** State-changing actions write an `audit_events` row (the app role can
   insert and read audits, never change or delete them), with secrets and
   sensitive fields left out. The one exception is a round timer's run actions

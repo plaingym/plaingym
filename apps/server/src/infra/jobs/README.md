@@ -188,7 +188,7 @@ statistics. Database statuses are `pending`, `running`, `succeeded`, and `failed
 transaction, so the job commits with that transaction's writes; it refuses a gym's
 transaction. A gym's deletion uses it to carry work over that the gym's own jobs
 haven't finished, which `unfinishedGymJobs(tx, gymId, name)` reads before the cascade
-takes them.
+takes them; a sign-in email change reads the login's unsent password notices with it.
 `pendingSystemPayloads(name)` reads only pending/running install payloads for an
 exact job name. Internal orchestration uses it to retain polling progress while
 a failed demo seed's tenant reservation is being replaced; gym jobs are excluded.

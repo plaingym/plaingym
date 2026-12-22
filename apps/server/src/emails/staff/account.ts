@@ -24,11 +24,16 @@ export function renderEmailChangeProofLink(url: string, maskedNewEmail: string, 
   return { subject, html: fragment(`<p>${escape(description)}</p><p><a href="${escape(url)}">${escape(button)}</a></p><p>${escape(ignore)}</p>`),
     text: `${description}\n\n${button}: ${url}\n\n${ignore}` };
 }
-/** Sent to the old address once the change has applied. Names the new address only masked. */
-export function renderEmailChangedNotice(maskedNewEmail: string, gymName: string, t: Translator): RenderedEmail {
+/**
+ * Sent to the old address once the change has applied. Names the new address only masked. `unsent` is what notices about
+ * the login's password were still to say to the old address, which they can no longer reach: one was `set`, or `removed`.
+ */
+export function renderEmailChangedNotice(maskedNewEmail: string, gymName: string, unsent: { set: boolean; removed: boolean }, t: Translator): RenderedEmail {
   const subject = t('auth/account:noticeSubject', { gym: gymName });
-  const description = t('auth/account:noticeDescription', { gym: gymName, email: maskedNewEmail }), help = t('auth/account:noticeHelp', { gym: gymName });
-  return { subject, html: fragment(`<p>${escape(description)}</p><p>${escape(help)}</p>`), text: `${description}\n\n${help}` };
+  const parts = [t('auth/account:noticeDescription', { gym: gymName, email: maskedNewEmail }),
+    ...unsent.removed ? [t('auth/account:noticePasswordRemoved')] : [], ...unsent.set ? [t('auth/account:noticePasswordSet', { gym: gymName })] : [],
+    t('auth/account:noticeHelp', { gym: gymName })];
+  return { subject, html: fragment(parts.map(part => `<p>${escape(part)}</p>`).join('')), text: parts.join('\n\n') };
 }
 /**
  * Sent to a login whose first login link removed a password set before anyone proved the address. It says to ask for a new
