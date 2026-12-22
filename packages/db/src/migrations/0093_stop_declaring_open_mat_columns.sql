@@ -1,0 +1,6 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- Changes no table. The schema stops declaring `class_templates.kind`, `class_sessions.kind`, `attendances.kind`
+-- and `gyms.open_mat_counts_as_class`, and this migration's snapshot records that, so a later generation writes no
+-- drop for them. The columns, their defaults and their checks stay in the database: the previous minor release still
+-- selects them, and it has to run on this database after a rollback. Drizzle wrote the DROP statements for this
+-- snapshot; they were removed on purpose.

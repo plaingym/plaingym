@@ -26,7 +26,6 @@ export const gyms = pgTable('gyms', {
   smsDailyCap: integer('sms_daily_cap').notNull().default(1000),
   bookingWindowDays: integer('booking_window_days').notNull().default(14),
   cancellationCutoffMinutes: integer('cancellation_cutoff_minutes').notNull().default(60),
-  openMatCountsAsClass: boolean('open_mat_counts_as_class').notNull().default(false),
   /**
    * The charge type whose current price the public drop-in page shows; null shows no price. Its composite foreign key
    * to one of the gym's own charge types, `gyms_drop_in_charge_type_fk` on (id, drop_in_charge_type_id), is declared in

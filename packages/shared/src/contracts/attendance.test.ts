@@ -74,9 +74,8 @@ describe('attendance contracts', () => {
       { days: [{ date: '2026-12-20', count: 1, occurredAt }] }]) expect(response.safeParse({ data: { ...data, ...change } }).success).toBe(false);
   });
   it('matches the persisted projection without exposing internal source keys or override reasons', () => {
-    // `kind` stays in the table, unread, until a later release drops it.
     expectTypeOf<Omit<Attendance, 'createdAt' | 'occurredAt'>>()
-      .toExtend<Omit<typeof attendances.$inferSelect, 'gymId' | 'createdAt' | 'occurredAt' | 'sourceKey' | 'kind' | 'credentialOverrideReason'>>();
+      .toExtend<Omit<typeof attendances.$inferSelect, 'gymId' | 'createdAt' | 'occurredAt' | 'sourceKey' | 'credentialOverrideReason'>>();
     expect(attendanceSchema.safeParse({ ...attendance, sourceKey: 'private-key' }).success).toBe(false);
     expect(attendanceSchema.safeParse({ ...attendance, credentialOverrideReason: 'Private reason' }).success).toBe(false);
   });

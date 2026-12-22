@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { expect, it } from 'vitest';
+import { sql } from 'drizzle-orm';
 import { openConnection } from './client.js';
 import { uuidv7 } from './id.js';
 import { migrateDatabase } from './migrate.js';
@@ -29,7 +30,7 @@ it('adds only the report time indexes to populated tables, preserving rows and g
   // Visit, payment and refund columns this fixture's starting migration already had.
   const visit = { id: attendances.id, gymId: attendances.gymId, createdAt: attendances.createdAt, memberId: attendances.memberId,
     sessionId: attendances.sessionId, programId: attendances.programId, occurredAt: attendances.occurredAt, source: attendances.source,
-    sourceKey: attendances.sourceKey, kind: attendances.kind };
+    sourceKey: attendances.sourceKey, kind: sql<string>`kind` };
   const receipt = { id: payments.id, gymId: payments.gymId, createdAt: payments.createdAt, invoiceId: payments.invoiceId, method: payments.method,
     amountCents: payments.amountCents, currency: payments.currency, paidAt: payments.paidAt };
   const refund = { id: refunds.id, gymId: refunds.gymId, createdAt: refunds.createdAt, paymentId: refunds.paymentId,

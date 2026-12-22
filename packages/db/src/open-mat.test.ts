@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { expect, it } from 'vitest';
-import { asc } from 'drizzle-orm';
+import { asc, sql } from 'drizzle-orm';
 import { openConnection } from './client.js';
 import { migrateDatabase } from './migrate.js';
 import { attendances } from './schema/index.js';
@@ -32,7 +32,9 @@ it('upgrades attendance in place, marking earlier session-less live visits as op
   } finally { await maintenance.close(); }
 
   await migrateDatabase(database.maintenanceUrl);
-  const rows = await database.forGym(gymId, (tx) => tx.select({ id: attendances.id, kind: attendances.kind }).from(attendances).orderBy(asc(attendances.id)));
+  // The schema no longer declares `kind`, so the column the database still has is read by name.
+  const rows = await database.forGym(gymId, (tx) => tx.select({ id: attendances.id, kind: sql<string>`kind` })
+    .from(attendances).orderBy(asc(attendances.id)));
   expect(rows).toEqual(visits.map((visit, index) => ({ id: visit.id, kind: index === 1 || index === 2 ? 'open_mat' : 'class' }))
     .sort((a, b) => a.id.localeCompare(b.id)));
 });

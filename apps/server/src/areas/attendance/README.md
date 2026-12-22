@@ -105,8 +105,9 @@ A visit is attributed to a program through its own program or its session's
 program links, and counts toward that program's promotion criteria
 (classes since promotion) whatever the session is. A visit attributed to no
 program, such as open training without a chosen program, counts toward none.
-The `kind` columns and `gyms.open_mat_counts_as_class` stay in the schema but are
-no longer read or written.
+The database still has the `kind` columns and `gyms.open_mat_counts_as_class`, which
+the schema no longer declares and the app never reads or writes
+(`packages/db/README.md`, `0093`, says why and when they go).
 
 Program filters include the attendance's direct program and the materialized session's
 program links. Tags come only from materialized session links. A visit counts once in

@@ -14,11 +14,10 @@ export const classTemplates = pgTable('class_templates', {
   ...base(), name: text('name').notNull(), weekday: integer('weekday').notNull(),
   localStartTime: text('local_start_time').notNull(), durationMinutes: integer('duration_minutes').notNull(),
   coachId: uuid('coach_id'), capacity: integer('capacity'), notes: text('notes'),
-  kind: text('kind').notNull().default('class'), ...revision(),
+  ...revision(),
 }, (t) => [...scoped('class_templates', t), revisionCheck('class_templates_revision_check', t.revision), ref('class_templates_coach_fk', t.gymId, t.coachId, staffProfiles),
   check('class_templates_schedule_check', sql`${t.weekday} between 0 and 6 and ${t.durationMinutes} > 0 and ${t.localStartTime} ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'`),
-  check('class_templates_capacity_check', sql`${t.capacity} > 0`),
-  choice('class_templates_kind_check', t.kind, ['class', 'open_mat'])]).enableRLS();
+  check('class_templates_capacity_check', sql`${t.capacity} > 0`)]).enableRLS();
 export const classTemplatePrograms = pgTable('class_template_programs', {
   ...base(), templateId: uuid('template_id').notNull(), programId: uuid('program_id').notNull(),
 }, (t) => [...scoped('class_template_programs', t), ref('class_template_programs_template_fk', t.gymId, t.templateId, classTemplates),
@@ -35,7 +34,7 @@ export const classSessions = pgTable('class_sessions', {
   // The start its template originally scheduled (null for one-off sessions, kept when the template is deleted); moving the session never changes it.
   occurrenceStartsAt: instant('occurrence_starts_at'),
   coachId: uuid('coach_id'), capacity: integer('capacity'), notes: text('notes'),
-  status: text('status').notNull().default('scheduled'), kind: text('kind').notNull().default('class'),
+  status: text('status').notNull().default('scheduled'),
   // How many times a cancelled session was restored; it scopes each cancellation's and restore's notice keys.
   restoreCount: integer('restore_count').notNull().default(0), ...revision(),
 }, (t) => [...scoped('class_sessions', t), revisionCheck('class_sessions_revision_check', t.revision),
@@ -47,7 +46,6 @@ export const classSessions = pgTable('class_sessions', {
   check('class_sessions_times_check', sql`${t.endsAt} > ${t.startsAt}`),
   check('class_sessions_capacity_check', sql`${t.capacity} > 0`),
   choice('class_sessions_status_check', t.status, ['scheduled', 'cancelled']),
-  choice('class_sessions_kind_check', t.kind, ['class', 'open_mat']),
   check('class_sessions_restore_count_check', sql`${t.restoreCount} >= 0`)]).enableRLS();
 // A coach's request for someone to take a session: `requestedBy` and `coveredBy` are staff profiles; a session has at most one open request.
 export const classCoverRequests = pgTable('class_cover_requests', {
@@ -76,8 +74,6 @@ export const attendances = pgTable('attendances', {
   ...base(), memberId: uuid('member_id').notNull(), sessionId: uuid('session_id'),
   programId: uuid('program_id'), occurredAt: instant('occurred_at').notNull(), source: text('source').notNull(),
   sourceKey: text('source_key'),
-  // No longer read or written (new rows take the default); programs decide what a visit counts toward.
-  kind: text('kind').notNull().default('class'),
   // Why staff checked in a member past a credential requirement; the member's erasure clears it.
   credentialOverrideReason: text('credential_override_reason'),
 }, (t) => [...scoped('attendances', t), ref('attendances_member_fk', t.gymId, t.memberId, members),
@@ -87,8 +83,7 @@ export const attendances = pgTable('attendances', {
   index('attendances_member_time_idx').on(t.gymId, t.memberId, t.occurredAt),
   index('attendances_gym_occurred_at_idx').on(t.gymId, t.occurredAt),
   check('attendances_credential_override_reason_check', sql`char_length(${t.credentialOverrideReason}) between 1 and 500`),
-  choice('attendances_source_check', t.source, ['kiosk', 'coach', 'import']),
-  choice('attendances_kind_check', t.kind, ['class', 'open_mat'])]).enableRLS();
+  choice('attendances_source_check', t.source, ['kiosk', 'coach', 'import'])]).enableRLS();
 export const classBookings = pgTable('class_bookings', {
   ...base(), memberId: uuid('member_id').notNull(), sessionId: uuid('session_id').notNull(),
   status: text('status').notNull().default('booked'), waitlistPosition: integer('waitlist_position'),

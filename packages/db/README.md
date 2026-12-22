@@ -24,8 +24,8 @@ existing ranks keep null. Its journal entry and snapshot are numbered 0002.
 Migration `0003_open_mat.sql` adds `kind` (`class` or `open_mat`, default `class`)
 to class templates, class sessions and attendance, and `gyms.open_mat_counts_as_class`
 (default false). It marks existing session-less kiosk and coach visits as open mat.
-The app no longer reads or writes these columns; their defaults fill new rows, and a
-later release drops them.
+The app no longer reads or writes these columns, and from `0093` (below) the schema no
+longer declares them; their defaults fill new rows, and a later release drops them.
 Migration `0004_occurrence_keys.sql` adds nullable `class_sessions.occurrence_starts_at`
 (the start a template originally scheduled) with a unique `(gym_id, template_id,
 occurrence_starts_at)` constraint, and backfills it from `starts_at` for existing
@@ -693,6 +693,16 @@ Migration `0092_credential_override_reasons.sql` adds the nullable `credential_o
 `attendances` and `member_ranks`: why staff checked in or promoted a member short of a required credential. The member's
 erasure clears it. Reasons in earlier audit rows aren't copied, and an earlier release leaves the columns null. Both are
 included in gym exports.
+
+Migration `0093_stop_declaring_open_mat_columns.sql` changes no table. The schema stops declaring the four unused
+columns of `0003` (`class_templates.kind`, `class_sessions.kind`, `attendances.kind` and
+`gyms.open_mat_counts_as_class`) and the three `kind` checks, and the migration's snapshot records that. The database
+keeps the columns, their defaults (`class` and false) and the checks: the previous minor release still selects them, and
+it has to run on this database after a rollback. New rows take the defaults. No query built from the schema names the
+columns, so a test that needs one reads it with SQL, and the gym export has no `kind` column. A later minor release
+drops them, once the previous minor no longer selects them. Because the snapshot no longer has them,
+`drizzle-kit generate` won't write that drop: it needs a `--custom` migration, listed as a contract exception in
+`e2e/upgrade/history.mjs`.
 
 `databaseCode(error)` returns a database error's SQLSTATE code, also when Drizzle wraps the driver
 error as a cause. `isConnectionError(error)` says whether an error, or one of its causes, means the

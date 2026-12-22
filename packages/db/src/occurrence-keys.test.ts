@@ -13,7 +13,7 @@ it('upgrades class sessions in place, keying generated sessions by their start a
   const gymId = uuidv7(), templateId = uuidv7();
   const defaults = {
     gymId, name: 'Test Class', createdAt: new Date('2026-01-15T12:00:00Z'),
-    kind: 'class', coachId: null, capacity: null, notes: null, status: 'scheduled', revision: 1,
+    coachId: null, capacity: null, notes: null, status: 'scheduled', revision: 1,
   };
   const sessions = [
     { ...defaults, id: uuidv7(), templateId, startsAt: new Date('2026-01-15T12:00:00Z'), endsAt: new Date('2026-01-15T13:00:00Z') },

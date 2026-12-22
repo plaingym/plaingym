@@ -10,6 +10,7 @@ and [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
 - If your install has a Compose file of its own (`compose.override.yaml`, or one `COMPOSE_FILE` lists), the updater of `v1.1.1` to `v1.3.0` refuses this update, saying the file names an image for the app, even when it names no image or only another service's. It refuses before it installs the new host files, so the nightly check refuses it too. Install this release's own `update.sh` and `lib.sh` first, checked against its signed manifest (docs/update-by-hand.md, "When the updater is too old for the release"), then run the update again.
 - On a NAS (the one-file Compose install), the updater now runs the scripts and trusts the signing keys of its own image, not files in the project folder. The `update.sh`, `lib.sh` and `release-signing.pem` an earlier updater left there have no effect once this update has finished, and can be deleted. Only administrators should be able to write to the folder; the Health page warns when its permissions let others (docs/install-nas.md, "Who can change the project folder").
+- The gym data export's `class_templates`, `class_sessions` and `attendances` CSV files no longer have a `kind` column, which the app had stopped using. Change any spreadsheet or script that expects it.
 
 ## [1.3.0] - 2026-12-10
 

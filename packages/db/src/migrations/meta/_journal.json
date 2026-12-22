@@ -645,6 +645,13 @@
       "when": 1797627165589,
       "tag": "0092_credential_override_reasons",
       "breakpoints": true
+    },
+    {
+      "idx": 93,
+      "version": "7",
+      "when": 1797910116347,
+      "tag": "0093_stop_declaring_open_mat_columns",
+      "breakpoints": true
     }
   ]
 }

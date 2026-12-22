@@ -171,11 +171,10 @@ describe('weekly templates and materialized sessions', () => {
     type TemplateRow = typeof classTemplates.$inferSelect;
     type SessionRow = typeof classSessions.$inferSelect;
     type TagRow = typeof classTags.$inferSelect;
-    // `kind` stays in both tables, unread, until a later release drops it.
     expectTypeOf<Omit<ClassTemplate, 'programIds' | 'tagIds' | 'createdAt'>>()
-      .toExtend<Omit<TemplateRow, 'gymId' | 'createdAt' | 'kind'>>();
+      .toExtend<Omit<TemplateRow, 'gymId' | 'createdAt'>>();
     expectTypeOf<Omit<ClassSession, 'programIds' | 'tagIds' | 'createdAt' | 'startsAt' | 'endsAt'>>()
-      .toExtend<Omit<SessionRow, 'gymId' | 'createdAt' | 'startsAt' | 'endsAt' | 'occurrenceStartsAt' | 'restoreCount' | 'kind'>>();
+      .toExtend<Omit<SessionRow, 'gymId' | 'createdAt' | 'startsAt' | 'endsAt' | 'occurrenceStartsAt' | 'restoreCount'>>();
     expectTypeOf<Omit<ClassTag, 'createdAt'>>().toExtend<Omit<TagRow, 'gymId' | 'createdAt'>>();
   });
   it('lets all staff read schedules and edit notes; only scheduling roles change sessions', () => {

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { asc, eq } from 'drizzle-orm';
+import { asc, eq, sql } from 'drizzle-orm';
 import { expect, it } from 'vitest';
 import { openConnection, type Connection } from '../client.js';
 import { migrateDatabase } from '../migrate.js';
@@ -66,7 +66,7 @@ it('upgrades a secured install in place: data migrations still reach every gym a
   // 0003 marks session-less live visits as open mat. Rows the app wrote under forced row-level security in two
   // gyms are all reached by the maintenance role (BYPASSRLS), and the secured start state doesn't block the upgrade.
   for (const [index, gymId] of [gymA, gymB].entries()) {
-    const rows = await database.forGym(gymId, (tx) => tx.select({ id: attendances.id, kind: attendances.kind })
+    const rows = await database.forGym(gymId, (tx) => tx.select({ id: attendances.id, kind: sql<string>`kind` })
       .from(attendances).orderBy(asc(attendances.id)));
     expect(rows).toEqual(seeded[index]!.visits.map((visit) => ({ id: visit.id, kind: visit.sessionId ? 'class' : 'open_mat' }))
       .sort((a, b) => a.id.localeCompare(b.id)));
