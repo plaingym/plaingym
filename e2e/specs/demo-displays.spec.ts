@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { Client, test, expect, clientAddress, createClass, demoClient, type Person } from '../support.js';
 import { awaitLastingShowcase, listsPlaces, showcase, showcaseFilledAt } from '../boards.js';
 import { accessibleLayout } from '../responsive.js';
@@ -13,6 +13,12 @@ const seededTiles = [['Weekly leaderboard', 'leaderboard'], ['Student creed', 'c
 /** Every board style the switcher offers, by its button's name. */
 const styles = [['List', 'list'], ['Podium', 'podium'], ['Pips', 'pips'], ['Week grid', 'week_grid'], ['Race', 'race'], ['Gym pulse', 'pulse']] as const;
 const student = 'Alex S.';
+/**
+ * Checks that `target` is a touch target at least 44 px high. A page opened by a click can be read before its stylesheet
+ * applies, with its links still one line high, so the height is read until it passes or the expect timeout runs out.
+ */
+const expectTouchHeight = (target: Locator) =>
+  expect.poll(async () => (await target.boundingBox())?.height ?? 0, { message: `height of ${target}` }).toBeGreaterThanOrEqual(44);
 
 test.beforeAll(async () => {
   test.setTimeout(180_000);
@@ -79,7 +85,7 @@ for (const { gym, width } of [{ gym: 'showcase', width: 1280 }, { gym: 'private 
     for (const [name, screen] of screens) {
       const link = start.getByRole('link', { name, exact: true });
       await expect(link).toHaveAttribute('href', '/api/demo/screens/' + screen);
-      expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      await expectTouchHeight(link);
       // Only a private copy offers codes: the showcase's display link changes when the showcase is replaced.
       await expect(start.getByRole('img', { name: 'QR code for ' + name, exact: true })).toHaveCount(gym === 'showcase' ? 0 : 1);
     }
@@ -97,7 +103,7 @@ for (const { gym, width } of [{ gym: 'showcase', width: 1280 }, { gym: 'private 
     expect(await styleLinks.evaluateAll((links) => links.map((link) => link.getAttribute('href'))))
       .toEqual(styles.map(([, style]) => `/api/demo/screens/leaderboard?style=${style}`));
     const openBoard = featured.getByRole('link', { name: 'Open the leaderboard', exact: true });
-    expect((await openBoard.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await expectTouchHeight(openBoard);
     await accessibleLayout(page, info, `leaderboard-card-${width}`);
     // A copy's board gets a check-in of its own, so it shows one even once the week of its sample check-ins has turned.
     const undo: (() => Promise<unknown>)[] = [];
@@ -129,7 +135,7 @@ for (const { gym, width } of [{ gym: 'showcase', width: 1280 }, { gym: 'private 
     await expect(page.locator('meta[http-equiv="refresh"]')).toHaveCount(0);
     const updates = page.getByRole('button', { name: 'Pause updates', exact: true });
     await expect(updates).toBeVisible();
-    expect((await updates.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await expectTouchHeight(updates);
     await accessibleLayout(page, info, `leaderboard-${width}`);
     await updates.click();
     await expect(page.getByRole('button', { name: 'Resume updates', exact: true })).toBeVisible();
@@ -211,7 +217,7 @@ test('the showcase leaderboard shows every style through its switcher for this s
   await expect(switcher.getByRole('link', { name: 'Podium', exact: true })).toHaveAttribute('aria-current', 'page');
   for (const [name, style] of styles) {
     const link = switcher.getByRole('link', { name, exact: true });
-    expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await expectTouchHeight(link);
     await link.click();
     await expect(page).toHaveURL(`${board}?style=${style}`);
     await expect(shown).toHaveAttribute('data-board', style);
