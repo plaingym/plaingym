@@ -1216,6 +1216,9 @@ or signed copies.
   Mail to an address is held back while a member of the household there opted out, of all email or of announcements only, or
   can't be reached. When that member is erased or deleted, the household's remaining members at the same address take over
   either opt-out and the undeliverable mark in the same transaction, each audited as `member.email_suppression_kept`. Another household never changes.
+  Staff with `members.manage` can clear an announcement opt-out at the person's request, for the member and their household's
+  members at the address, each audited as `member.announcement_opt_out_cleared`. A member's profile says when another
+  household's opt-out holds the same address back, without naming the household or the person.
   When other members remain and the household has a Stripe Customer, the same
   transaction queues `members.erasure.clear_billing_email` once when the erased member's address, or the
   household's contact name or phone, goes. An address staff had already replaced as the billing email goes from

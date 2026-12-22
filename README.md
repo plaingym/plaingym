@@ -49,7 +49,9 @@ Families, contact details and member records in one place. One payer per househo
 statuses, tags, photos, emergency contacts, staff-only notes and medical notes. Each
 profile shows the member's age beside their birth date and marks their birthday, the
 dashboard's **Birthdays today** lists the active members celebrating one, and a
-session's staff roster marks members whose birthday falls on that session's date.
+session's staff roster marks members whose birthday falls on that session's date. A
+profile also says when an opt-out holds announcement emails back, and staff can clear
+it when the person asks to get them again.
 
 <p align="center">
 <a href="apps/server/src/demo/screenshots/members-light-2x-61df464679d30359.webp">

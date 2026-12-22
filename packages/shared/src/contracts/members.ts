@@ -84,6 +84,16 @@ export const memberSchema = householdMemberSchema.extend({
    * member is erased), other reads leave it out.
    */
   leadLanguage: storedLanguageSchema.nullable().optional(),
+  /**
+   * What holds announcement emails to the member's address back. Read-only; only the single-member read and the request
+   * that clears it fill it, and neither value is ever true for an erased member. Other reads leave it out.
+   */
+  announcementOptOut: z.strictObject({
+    /** This member, or one of their household at the same address, opted out; staff can clear it. */
+    household: z.boolean(),
+    /** A member of another household at the same address opted out, whom nothing here names; clearing leaves theirs. */
+    elsewhere: z.boolean(),
+  }).optional(),
 });
 export const memberMedicalNotesSchema = z.strictObject({
   id: idSchema,
@@ -128,6 +138,7 @@ export const updateMemberStaffNotesRequestSchema = z.strictObject({
   revision: revisionSchema,
 });
 export const anonymizeMemberRequestSchema = z.strictObject({ revision: revisionSchema });
+export const clearAnnouncementOptOutRequestSchema = z.strictObject({ revision: revisionSchema });
 export const memberParamsSchema = z.strictObject({ memberId: idSchema });
 /**
  * Query flag for check-in pickers: `true` leaves out erased and Cancelled members. Accepts the query strings `true`
@@ -272,6 +283,14 @@ export const membersContracts = {
     body: createMemberRequestSchema, response: memberResponseSchema },
   updateMember: { method: 'patch', path: '/api/members/{memberId}', permission: { kind: 'staff', capability: 'members.manage' },
     params: memberParamsSchema, body: updateMemberRequestSchema, response: memberResponseSchema },
+  /**
+   * Clears the announcement opt-out of the member and of everyone in their household at the same address, once the person
+   * asked for it; staff can't set one. Another household's stays, as do the email opt-out and an undeliverable mark.
+   * Refused with a conflict (reason `member_busy`), with nothing changed, when other work holds one of the members
+   * through every try.
+   */
+  clearAnnouncementOptOut: { method: 'post', path: '/api/members/{memberId}/announcement-opt-out/clear', permission: { kind: 'staff', capability: 'members.manage' },
+    params: memberParamsSchema, body: clearAnnouncementOptOutRequestSchema, response: memberResponseSchema },
   anonymizeMember: { method: 'post', path: '/api/members/{memberId}/anonymize', permission: { kind: 'staff', capability: 'members.anonymize' },
     params: memberParamsSchema, body: anonymizeMemberRequestSchema, response: memberResponseSchema },
   /**
@@ -354,6 +373,7 @@ export type UpdateMemberRequest = z.infer<typeof updateMemberRequestSchema>;
 export type UpdateMemberMedicalNotesRequest = z.infer<typeof updateMemberMedicalNotesRequestSchema>;
 export type MemberStaffNotes = z.infer<typeof memberStaffNotesSchema>;
 export type UpdateMemberStaffNotesRequest = z.infer<typeof updateMemberStaffNotesRequestSchema>;
+export type ClearAnnouncementOptOutRequest = z.infer<typeof clearAnnouncementOptOutRequestSchema>;
 export type AnonymizeMemberRequest = z.infer<typeof anonymizeMemberRequestSchema>;
 export type MemberListQuery = z.infer<typeof memberListQuerySchema>;
 export type MemberResponse = z.infer<typeof memberResponseSchema>;

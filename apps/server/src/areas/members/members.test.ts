@@ -270,7 +270,7 @@ async function requestFor(definition: ReturnType<typeof createMembersRoutes>[num
       : definition.path.endsWith('/anonymize') ? { revision: 1 }
       : definition.path.endsWith('/billing-settings') ? { revision: 1, billingDay: 31, familyDiscountBasisPoints: 0, collection: 'automatic' }
       : definition.path.endsWith('/pin') ? { revision: 1, pin: '1234' }
-      : definition.path.endsWith('/pin-lock/clear') ? { revision: 1 }
+      : definition.path.endsWith('/pin-lock/clear') || definition.path.endsWith('/announcement-opt-out/clear') ? { revision: 1 }
       : definition.path.endsWith('/sms-consent') ? { revision: 1, consent: false, ...(definition.path.includes('/members/') ? { kind: 'notices' } : {}) }
       : definition.path.endsWith('/photo') ? { revision: 1, contentType: 'image/png', base64: png.toString('base64') }
       : definition.path.endsWith('/tags') ? { tagId: tag.id }

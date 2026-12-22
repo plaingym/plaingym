@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { attendances, classBookings, classSessions, gyms, members } from '@plaingym/db';
+import { announcementOptOuts, attendances, auditEvents, classBookings, classSessions, gyms, members } from '@plaingym/db';
 import { localDate } from '@plaingym/shared/time';
 import { TestClock } from '../../core/clock.js';
 import { createBookingService } from '../../areas/bookings/bookings.js';
@@ -10,7 +10,7 @@ import { createDashboardService } from '../../areas/dashboard/dashboard.js';
 import { createNotSeenRead } from '../../areas/dashboard/not-seen.js';
 import { createScheduleService } from '../../areas/schedule/schedule.js';
 import { useUnconfiguredSandbox } from './portal.fixture.test-helper.js';
-import { demoBirthday, demoStaffNotes, memberNotesSeed, seedBirthdaySession, topUpBirthday } from './member-notes.js';
+import { demoAnnouncementOptOut, demoBirthday, demoStaffNotes, memberNotesSeed, seedBirthdaySession, topUpBirthday } from './member-notes.js';
 import { findDemoMembers } from './members.js';
 
 const { db, fixture } = useUnconfiguredSandbox();
@@ -43,6 +43,17 @@ describe('demo member notes seed', () => {
     const rosters = await Promise.all(sessions.map(session => createBookingService({ scope: db.forGym, clock: seededAt })
       .roster(gymId, session.id, { limit: 50, offset: 0, checkInEligible: true })));
     expect(rosters.some(roster => roster.data.some(row => row.displayName === 'Kenji Watanabe' && row.birthday))).toBe(true);
+  });
+
+  it('opts one member out of announcements once, which their profile shows and staff can clear', async () => {
+    const gymId = db.seeded.gymId, service = createMembersService({ scope: db.forGym, clock: seededAt });
+    const { id } = (await findDemoMembers(service, gymId)).get(demoAnnouncementOptOut)!;
+    const state = () => db.forGym(gymId, async tx => ({ optedOut: (await tx.select().from(announcementOptOuts)).map(row => row.memberId),
+      audits: (await tx.select().from(auditEvents).where(eq(auditEvents.action, 'announcement.unsubscribed'))).map(row => row.targetId) }));
+    expect(await state()).toEqual({ optedOut: [id], audits: [id] });
+    await memberNotesSeed({ scope: db.forGym, clock: seededAt }).run({ gymId, timezone: await timezoneOf(gymId), enabledModules: new Set() });
+    expect(await state()).toEqual({ optedOut: [id], audits: [id] });
+    expect(await service.getMember(gymId, id)).toMatchObject({ emailOptOut: false, announcementOptOut: { household: true, elsewhere: false } });
   });
 
   it('changes nothing when run again the same day, and the pool\'s top-up moves a waiting gym\'s birthday to a later day', { timeout: 120_000 }, async () => {

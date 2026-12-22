@@ -29,6 +29,7 @@ import { MemberForm } from './member-form.js';
 import { HouseholdDetails } from './households.js';
 import { MemberTabActivity } from './tab-activity.js';
 import { samePhoneAs, StaffSmsConsent } from './sms-consent.js';
+import { AnnouncementOptOut } from './announcement-opt-out.js';
 import { StaffLeaderboardChoices } from './leaderboard.js';
 import { defaultLanguageLabel, languageName, useGymLanguage } from '../account/language.js';
 import { MemberCredentialWarnings, refreshCredentials } from '../credentials/warning-badge.js';
@@ -121,6 +122,7 @@ function Profile({ memberId, gymId, timezone, roles, enabledModules }: { memberI
             <p className="text-sm">{contact.phone}{contact.email && ' · ' + contact.email}</p></li>)}</ul>
             : <p className="text-sm text-muted-foreground">{text('noContacts')}</p>}
         </>}</Panel>
+        <AnnouncementOptOut member={member} manage={manage}/>
         {manage && <StaffSmsConsent record={member} samePhone={samePhoneAs(member, household.data?.data, { other: 'household' })}/>}
         {manage && <StaffLeaderboardChoices member={member}/>}
         <Photo member={member} manage={manage}/><MemberTags gymId={gymId} memberId={memberId} manage={canStaff(roles, 'tags.manage')}/>

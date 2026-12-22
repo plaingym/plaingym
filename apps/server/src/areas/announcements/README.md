@@ -106,6 +106,8 @@ address with `email_opt_out`, `announcement_opt_outs`, or undeliverable email bl
 the whole address, even when that member is outside the selected status/program
 audience. Erasing or deleting a member who had opted out passes the opt-out to the
 household's remaining members at the address (`keepAnnouncementOptOut`, `erasure.ts`).
+A member ends their own on the unsubscribe page; staff clear a household's at the address
+from a member's profile (`areas/members/README.md`), and never set one.
 Anonymized members and missing addresses are excluded. Confirmation
 fixes the recipient member IDs. Delivery reloads those members' current addresses,
 statuses, ranks and preferences; it never adds newly eligible members.

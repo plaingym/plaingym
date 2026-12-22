@@ -563,7 +563,7 @@ Each seed step is `shared` or `flavour` (`SeedStep.kind`). Shared steps never re
 runs before every flavour step, so `runSeeds(context, steps, { part: 'shared' })` fills a gym that a later
 `{ part: 'flavour' }` run turns into any flavour, row for row the gym one run would have written. Shared: the
 households and members, billing, waivers, the student's PIN, waiver, check-in code and billing (`portal`), SMS, the
-display settings and avatars (`displays`), the staff notes and today's birthday (`memberNotes`), a sample website
+display settings and avatars (`displays`), the staff notes, an announcement opt-out and today's birthday (`memberNotes`), a sample website
 design left as a draft (`website-design`), and a class pack and a discount that nothing has used
 (`catalogExtras`). Flavour: the
 content pack (`foundation`), the staff profiles (`staff`), the schedule, promotions and attendance history (`mat`), a
@@ -631,7 +631,8 @@ Runtime and shared composition use these exports:
   types already there, or fails, releases them. Its tests (`credentials.test.ts`, and every flavour's sandbox test
   through `credentials.test-helper.ts`) read the seed as the owner, coach and student logins do.
   The member notes seed (`seed/member-notes.ts`) saves staff notes on Marcus Rivera and Grace O'Neill through the
-  members service when they have none, and moves Kenji Watanabe's birth date to the gym's today at age 27 (24 on
+  members service when they have none, opts Tom Becker out of announcement emails as his own unsubscribe link would
+  (`demoAnnouncementOptOut`; his profile says so, and staff can clear it), and moves Kenji Watanabe's birth date to the gym's today at age 27 (24 on
   29 February, so the birth date is a leap year's), so the dashboard's **Birthdays today** lists him and his profile shows the
   birthday mark. The student seed's last step checks him in to the latest adult class of that day that has started, or books him
   into the next one that takes reservations when none has (`seedBirthdaySession`, never a youth class; once a day), so

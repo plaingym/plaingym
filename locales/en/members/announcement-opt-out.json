@@ -1,0 +1,13 @@
+{
+  "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
+  "title": "Announcement emails",
+  "household": "Announcements to this email address are held back: this member, or someone in their household with the same address, opted out of them.",
+  "elsewhere": "Announcements to this email address are held back: someone outside this household has the same address and opted out of them.",
+  "elsewhereToo": "Someone outside this household has the same address and opted out too, so it stays held back after you clear this one.",
+  "only": "Only announcements are affected, not other emails.",
+  "clear": "Clear the opt-out",
+  "clearTitle": "Clear the announcement opt-out?",
+  "clearHelp": "This clears it for everyone in this household at this address. The email opt-out on a profile stays as it is.",
+  "asked": "This person asked to get announcements again",
+  "cleared": "Announcement opt-out cleared."
+}

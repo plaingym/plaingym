@@ -37,6 +37,7 @@ import { needsGuardian } from '../waivers/snapshot.js';
 import { lockMemberForWrite, memberWriteScope, smsState, smsPhoneChange, readPhoneCountry, withoutSmsColumns, clearedMemberSms, clearedHouseholdSms, auditSmsCleared, auditSmsConsent, type SmsSource } from './member-write.js';
 import { readGymSettings, readGymTimezone } from '../settings/settings.js';
 import { clearSmsOptOut, forgetUnheldSmsOptOut, readSmsOptedOut } from './sms-opt-out.js';
+import { deleteAnnouncementOptOuts, readAnnouncementOptOut } from './announcement-opt-out.js';
 
 /** The queue and gym timezone an erasure's cleanup jobs are inserted with. */
 export interface ErasureQueue { jobs: Pick<Jobs, 'enqueue'>; timezone: string }
@@ -233,7 +234,7 @@ export function createMembersService(options: MembersOptions = {}) {
       const lead = row.anonymizedAt ? null
         : (await tx.select({ language: leads.language }).from(leads).where(eq(leads.memberId, id)))[0]?.language ?? null;
       // The stored number first: the opt-out writes the stored number; older records may have none.
-      return { ...read, leadLanguage: lead, sms: { ...read.sms, optedOutAt: read.sms.phoneE164 ? await readSmsOptedOut(tx, 'member', id, row.phoneE164 ?? read.sms.phoneE164) : null } };
+      return { ...read, leadLanguage: lead, announcementOptOut: await readAnnouncementOptOut(tx, id), sms: { ...read.sms, optedOutAt: read.sms.phoneE164 ? await readSmsOptedOut(tx, 'member', id, row.phoneE164 ?? read.sms.phoneE164) : null } };
     }); },
     async createMember(context: MutationContext, input: c.CreateMemberRequest) {
       const data = c.createMemberRequestSchema.parse(input);
@@ -291,6 +292,27 @@ export function createMembersService(options: MembersOptions = {}) {
       });
       if (bookable) await promoteWaitlistForMember(context.gymId, id, { scope, clock, notices: options.promotionNotices });
       return updated;
+    },
+    /**
+     * Clears the announcement opt-outs that hold the member's address back in their household (theirs, and those of the
+     * household's members there), at the person's request, each with its own audit. Another household's stays, and so do the
+     * email opt-out and the undeliverable mark. With none to clear it writes nothing.
+     */
+    async clearAnnouncementOptOut(context: MutationContext, id: string, input: c.ClearAnnouncementOptOutRequest) {
+      const { revision } = c.clearAnnouncementOptOutRequestSchema.parse(input);
+      return restartWhileBusy(scope, context.gymId, () => scope(context.gymId, async tx => {
+        // The household first, as an erasure or deletion that passes an opt-out on takes them, so neither misses the other's rows.
+        const found = missing((await tx.select({ householdId: members.householdId }).from(members).where(eq(members.id, id)))[0]);
+        await getHouseholdRow(tx, found.householdId);
+        await lockWithoutWaiting(tx, members, eq(members.id, id), 'update');
+        const before = await getMemberRow(tx, id); editable(before);
+        if (before.revision !== revision) throw new RevisionConflictError();
+        const cleared = await deleteAnnouncementOptOuts(tx, id), guard = revisionGuard(members.revision, revision);
+        for (const holder of cleared) await audit(tx, context, 'member.announcement_opt_out_cleared', 'member', holder, undefined, { announcementOptOut: false });
+        const row = cleared.length ? assertRevised(await tx.update(members).set({ revision: guard.next })
+          .where(and(eq(members.id, id), guard.matches)).returning(memberFields)) : before;
+        return { ...member(row, await phoneCountry(tx, context.gymId, [row.phone])), announcementOptOut: await readAnnouncementOptOut(tx, id) };
+      }));
     },
     async changeMemberSmsConsent(context: MutationContext, id: string, input: c.ChangeSmsConsentRequest, source: 'staff' | 'portal' = 'staff') {
       const { kind, consent, revision } = c.changeSmsConsentRequestSchema.parse(input);

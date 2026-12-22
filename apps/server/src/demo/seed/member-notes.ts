@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { eq } from 'drizzle-orm';
-import { forGym, gyms } from '@plaingym/db';
+import { forGym, gyms, writeAudit } from '@plaingym/db';
 import { AppError, type Clock } from '@plaingym/shared';
 import { latestBirthDateForAge, localDate } from '@plaingym/shared/time';
 import { clock as defaultClock } from '../../core/clock.js';
 import type { MutationContext } from '../../core/interfaces/common.js';
+import { keepAnnouncementOptOut, optedOutOfAnnouncements } from '../../areas/announcements/erasure.js';
 import { createAttendanceService } from '../../areas/attendance/attendance.js';
 import { createBookingService } from '../../areas/bookings/bookings.js';
 import { createMembersService } from '../../areas/members/members.js';
@@ -20,13 +21,29 @@ export const demoStaffNotes: Readonly<Record<string, string>> = {
   'Marcus Rivera': 'Helps run the Saturday morning class. Happy to mentor new members.',
   "Grace O'Neill": 'Asked about private lessons before her first competition. Prefers evening classes.',
 };
+/** The sample member who opted out of announcement emails, which their profile shows and staff can clear. */
+export const demoAnnouncementOptOut = 'Tom Becker';
 /** The sample member whose birthday is the gym's today, and the age it marks. */
 export const demoBirthday = { member: 'Kenji Watanabe', age: 27 } as const;
 
 type Options = { scope?: typeof forGym; clock?: Clock };
 const actor = (gymId: string): MutationContext => ({ gymId, actor: { kind: 'system' } });
 
-/** Staff notes on the sample members, and a birthday today. Repeating it changes nothing. */
+/**
+ * Opts the sample member out of announcement emails, as their own unsubscribe link would (staff can only clear an opt-out),
+ * so their profile says so to the owner and coach logins.
+ */
+async function seedAnnouncementOptOut(gymId: string, memberId: string, { scope, clock }: Required<Options>) {
+  await scope(gymId, async tx => {
+    if (await optedOutOfAnnouncements(tx, memberId)) return;
+    const now = clock.now();
+    await keepAnnouncementOptOut(tx, gymId, memberId, now);
+    await writeAudit(tx, { gymId, actorKind: 'system', action: 'announcement.unsubscribed', targetType: 'member', targetId: memberId,
+      before: { optedOut: false }, after: { optedOut: true }, occurredAt: now });
+  });
+}
+
+/** Staff notes on the sample members, one opted out of announcements, and a birthday today. Repeating it changes nothing. */
 export function memberNotesSeed(options: Options = {}): SeedStep {
   return { id: 'memberNotes', kind: 'shared', async run(context) {
     const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
@@ -38,6 +55,8 @@ export function memberNotesSeed(options: Options = {}): SeedStep {
       if (notes.staffNotes === null)
         await service.updateStaffNotes(actor(context.gymId), member.id, { staffNotes: note, revision: notes.revision }, 'system');
     }
+    const optedOut = found.get(demoAnnouncementOptOut);
+    if (optedOut) await seedAnnouncementOptOut(context.gymId, optedOut.id, { scope, clock });
     await seedBirthday(context.gymId, context.timezone, { scope, clock });
   } };
 }

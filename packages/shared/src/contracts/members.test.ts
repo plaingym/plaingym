@@ -196,9 +196,13 @@ describe('people contract permissions and schema compatibility', () => {
   it('exposes only columns present in the locked tables, with timestamps serialized as strings', () => {
     // Optional fields (the leaderboard switch, which some reads leave out) are checked as the column's type.
     type Present<T> = { [K in keyof T]-?: Exclude<T[K], undefined> };
-    // `leadLanguage` comes from the member's lead, not the members table.
-    expectTypeOf<Present<Omit<Member, 'sms' | 'leadLanguage'>>>().toExtend<Wire<Pick<typeof members.$inferSelect, Exclude<keyof Member, 'sms' | 'leadLanguage'>>>>();
+    // `leadLanguage` comes from the member's lead and `announcementOptOut` from its own table, not the members table.
+    type Derived = 'sms' | 'leadLanguage' | 'announcementOptOut';
+    expectTypeOf<Present<Omit<Member, Derived>>>().toExtend<Wire<Pick<typeof members.$inferSelect, Exclude<keyof Member, Derived>>>>();
     expectTypeOf<Member['leadLanguage']>().toEqualTypeOf<string | null | undefined>();
+    // Staff read it, staff clear it by its own request, and neither the portal's members nor an ordinary edit know it.
+    expect(Object.keys(householdMemberSchema.shape)).not.toContain('announcementOptOut');
+    expect(updateMemberRequestSchema.safeParse({ revision: 1, announcementOptOut: { household: false, elsewhere: false } }).success).toBe(false);
     expectTypeOf<Present<Omit<HouseholdMember, 'sms'>>>().toExtend<Wire<Pick<typeof members.$inferSelect, Exclude<keyof HouseholdMember, 'sms'>>>>();
     expectTypeOf<MemberMedicalNotes>().toExtend<Pick<typeof members.$inferSelect, keyof MemberMedicalNotes>>();
     // `pinSet` is derived from the PIN hash column, which no response carries.

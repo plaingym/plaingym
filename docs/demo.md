@@ -52,6 +52,7 @@ use a test Stripe key ([going-live.md](going-live.md#1-try-it-in-test-mode-optio
   Coaches have asked for cover: three past classes were covered (two taken by another coach, one
   swapped by the owner), so the coaching report counts covers. Upcoming, one of Sam's classes and one of
   the coach login's own still need cover, and another coach already took one of the owner's classes.
+  Tom Becker has opted out of announcement emails: his profile says so, and the owner login can clear it.
 * **Credentials are kept** ([credentials.md](credentials.md)). Every coach has a **Background check**
   (restricted: only the owner and admins see it), a **Safeguarding course** and **First aid**; one coach's
   first aid has lapsed and a few records expire within 30 days. The safeguarding course is needed to coach

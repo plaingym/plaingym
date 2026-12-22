@@ -172,6 +172,7 @@ export function createMembersRoutes(service?: MembersService, uploadsFor?: Membe
       const input = c.updateMemberRequestSchema.parse(b), { service, photos } = current();
       return { data: photos ? await photos.update(mutation(ctx), p.memberId!, input) : await service.updateMember(mutation(ctx), p.memberId!, input) };
     }),
+    jsonRoute(contracts.clearAnnouncementOptOut, async (ctx, p, _q, b) => ({ data: await current().service.clearAnnouncementOptOut(mutation(ctx), p.memberId!, c.clearAnnouncementOptOutRequestSchema.parse(b)) })),
     jsonRoute(contracts.anonymizeMember, async (ctx, p, _q, b) => {
       const { revision } = c.anonymizeMemberRequestSchema.parse(b), { service, uploadsFor, detachCard, redactCustomer, jobs, clock, scope, privateCancellation } = current();
       // The erasure commits its cleanup jobs with it, so it never runs without a queue.

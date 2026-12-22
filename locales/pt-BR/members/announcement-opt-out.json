@@ -1,0 +1,13 @@
+{
+  "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
+  "title": "Comunicados por e-mail",
+  "household": "Os comunicados para este e-mail estão suspensos: este aluno, ou alguém da família com o mesmo e-mail, cancelou o recebimento.",
+  "elsewhere": "Os comunicados para este e-mail estão suspensos: alguém de fora desta família tem o mesmo e-mail e cancelou o recebimento.",
+  "elsewhereToo": "Alguém de fora desta família tem o mesmo e-mail e também cancelou o recebimento, então os comunicados continuam suspensos depois que você remover este cancelamento.",
+  "only": "Isso afeta só os comunicados, não os outros e-mails.",
+  "clear": "Remover o cancelamento",
+  "clearTitle": "Remover o cancelamento de comunicados?",
+  "clearHelp": "Isto remove o cancelamento de todos desta família com este e-mail. A opção de não enviar e-mails, no perfil, continua como está.",
+  "asked": "Esta pessoa pediu para voltar a receber comunicados",
+  "cleared": "Cancelamento de comunicados removido."
+}

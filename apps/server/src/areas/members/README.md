@@ -51,6 +51,21 @@ own number is also their household's billing phone, the staff and portal panels
 each say so with the other record's notices consent; consent stays with each
 record.
 
+`announcementOptOut` says what holds announcement emails to a member's address back:
+`household` when they, or a member of their household at the same address, opted out of
+announcements (their unsubscribe page, or an opt-out passed on by an erasure or
+deletion), and `elsewhere` when a member of another household at that address did. Only
+`GET /api/members/{memberId}` and the request below fill it; lists, updates and the
+portal leave it out, it names nobody, and both are false for an erased member. The
+profile shows it to every staff role. `POST /api/members/{memberId}/announcement-opt-out/clear`
+(`members.manage`, the current revision) deletes the household's opt-outs at the address
+(`announcement-opt-out.ts`), once the person asked. Each member whose opt-out went gets a
+`member.announcement_opt_out_cleared` audit, and the named member a new revision; with
+none to clear it writes nothing. Another household's opt-out stays, as do `emailOptOut`
+and the undeliverable mark, so the address may still be held back. Staff can't set the
+opt-out, and no import or member update changes it. The request locks the household and
+then its members without waiting, like an erasure, and can answer `member_busy`.
+
 `leaderboardHidden` keeps a member's name off the gym's check-in leaderboard. Staff
 member reads report it, and staff with `members.manage` change it through the member
 update (`PATCH /api/members/{memberId}`). The portal changes it through
